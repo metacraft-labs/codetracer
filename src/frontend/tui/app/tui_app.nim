@@ -321,6 +321,8 @@ type
       ## Editor-Hosted-Front-Ends §E15. THE MACRO EXPANSION pane's model, as a
       ## value, filled by the host (`tui_session.refreshMacroExpansion`) from
       ## the session's `MacroExpansionVM`; its `scrollTop` is the pane's own.
+    ci*: CiPaneModel
+      ## CTFEAT-M4 (CIP-AREQ3). Narrow-sidebar CodeTracer CI pane model.
     pixelHistory*: PixelHistoryPaneModel
     shaderDebug*: ShaderDebugPaneModel
       ## PLAT-59: the Pixel History and Shader Debug panes, as values
@@ -483,6 +485,9 @@ type
       ## press, a menu built or chosen, a key — done through the window's
       ## `ConstraintsVM` (`constraints_source.act`), the pane's model
       ## refreshed. Nil when no host owns the pane.
+    testsAct*: proc(act: TestsAct): TestsActResult {.closure.}
+      ## CTFEAT-M3: the HOST's answer to Test Results row context menu and
+      ## keyboard row operations, through the window's `TestResultsVM`.
     requestsAct*: proc(act: RequestsAct): RequestsActResult {.closure.}
     shellAct*: proc(act: ShellAct): ShellActResult {.closure.}
       ## PLAT-61: the HOST's answer to an act on the Shell pane — a key, a
@@ -917,6 +922,7 @@ proc shellModel*(app: TuiApp; width, height: int): ShellModel =
     requests: app.requests,
     lowLevel: app.lowLevel,
     macroExpansion: app.macroExpansion,
+    ci: app.ci,
     verification: app.verification,
     constraints: app.constraints,
     shellPane: app.shellPane,

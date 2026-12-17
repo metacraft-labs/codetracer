@@ -261,14 +261,14 @@ suite "CTUI-3: breakpoint profiles and pane geometry":
     let node = profileLayout(lpCompact)
     ck stackTabs(node) == @[
       @[paneState, paneScratchpad, paneCalltrace, paneAgentActivity,
-        paneFileTree, paneVcs, paneTestResults],
+        paneFileTree, paneVcs, paneTestResults, paneCi],
       @[paneEventLog, paneTerminalOutput]]
 
-    # `allPanes` sees all ten (PLAT-51: the Timeline is removed);
+    # `allPanes` sees all eleven (PLAT-51 removed Timeline; CTFEAT-M4 added CI);
     # `visiblePanes` sees three. That difference
     # IS the stacks, and it is the reason a shell need not load an invisible
     # tab.
-    ck allPanes(node).len == 10
+    ck allPanes(node).len == 11
     ck visiblePanes(node) == @[paneEditor, paneState, paneEventLog]
 
     let body = bodyArea(80, 24)

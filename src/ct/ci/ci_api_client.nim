@@ -1,25 +1,31 @@
-## CI-specific API methods for the CodeTracer Monolith backend.
+## CI-specific API client for the CodeTracer CI backend (`/api/v1`).
 ##
-## Wraps the existing ``ApiClient`` from ``api_client.nim`` with
-## higher-level procedures that target the ``/api/v1/ci/`` endpoint group.
-## Authentication uses a CI API token (``ci:write`` scope) passed via the
-## ``Authorization: Bearer <token>`` header.
+## Wraps `ApiClient` from `../online_sharing/api_client.nim` and exposes
+## complete parity with every CodeTracer CI web UI capability:
+##   - Identity & orgs: `GET /api/v1/me`, `GET /api/v1/tenants`
+##   - Projects & insights: `GET/POST /api/v1/tenants/{tenantId}/projects`,
+##     `GET/PATCH .../projects/{slugOrId}`, `GET .../projects/{slugOrId}/insights`,
+##     `GET /api/v1/tenants/{tenantId}/insights`
+##   - CI runs: `POST/GET /api/v1/tenants/{tenantId}/ci/runs`,
+##     `GET /api/v1/ci/runs/{runId}`, `POST .../start|complete|cancel|retry`
+##   - Logs: `POST/GET /api/v1/ci/runs/{runId}/logs` (JSON + SSE streaming),
+##     `GET .../logs/raw`, `GET .../processes/{pid}/logs`
+##   - Processes: `POST/GET /api/v1/ci/runs/{runId}/processes`,
+##     `GET .../processes/{pid}`, `GET .../processes/{pid}/metrics`,
+##     `GET .../processes/{pid}/environment`
+##   - Traces: `POST/GET /api/v1/ci/runs/{runId}/traces`,
+##     `GET .../traces/{traceId}/download-url`
+##   - CI tokens: `GET/POST/DELETE /api/v1/tenants/{tenantId}/ci/tokens`
 ##
-## Endpoint reference (from the Monolith CI controller):
-## - POST ``/api/v1/ci/runs``                    -- create a new run
-## - POST ``/api/v1/ci/runs/{runId}/start``      -- mark run as Running
-## - POST ``/api/v1/ci/runs/{runId}/complete``    -- mark run as Completed
-## - POST ``/api/v1/ci/runs/{runId}/cancel``      -- mark run as Cancelled
-## - POST ``/api/v1/ci/runs/{runId}/logs``        -- append a log chunk
-## - GET  ``/api/v1/ci/runs/{runId}``            -- get run details/status
-## - POST ``/api/v1/ci/runs/{runId}/traces``      -- upload trace metadata
+## Authentication sends `Authorization: Bearer <token>` using `mcl login`
+## credentials (or a `ct_ci_*` runner token for pipeline producer steps).
 
-import std/[httpclient, json, net, strformat, os, times]
+import std/[httpclient, json, net, options, os, streams, strformat, strutils,
+            tables, times, uri]
 import ../online_sharing/api_client
 
 type
   CreateRunRequest* = object
-    ## Payload for POST /api/v1/ci/runs.
     repositoryUrl*: string
     commitSha*: string
     branchName*: string
@@ -28,48 +34,99 @@ type
     processMonitoring*: bool
 
   CreateRunResponse* = object
-    ## Response from POST /api/v1/ci/runs.
     id*: string
     tenantId*: string
+    projectId*: string
     sequenceNumber*: int
+    status*: string
 
   CIRunStatus* = object
-    ## Response from GET /api/v1/ci/runs/{runId}.
+    ## Full run detail returned by `GET /api/v1/ci/runs/{runId}` and list items.
     id*: string
+    tenantId*: string
+    projectId*: string
     status*: string
     label*: string
     repositoryUrl*: string
     commitSha*: string
+    baseCommitSha*: string
     branchName*: string
+    sequenceNumber*: int
+    processMonitoring*: bool
+    osInfo*: string
+    cpuModel*: string
+    queuedAt*: string
+    startedAt*: string
+    finishedAt*: string
+    durationSeconds*: Option[int]
+    exitCode*: Option[int]
     createdAt*: string
 
+  CIRunListResponse* = object
+    items*: seq[CIRunStatus]
+    totalCount*: int
+    page*: int
+    pageSize*: int
+
+  CITenantInfo* = object
+    tenantId*: string
+    displayName*: string
+    slug*: string
+    role*: string
+
+  CIMeInfo* = object
+    userId*: string
+    email*: string
+    displayName*: string
+    authScheme*: string
+    tenants*: seq[CITenantInfo]
+
+  CIProjectLastRun* = object
+    sequenceNumber*: int
+    runId*: string
+    status*: string
+    branchName*: string
+    headCommitSha*: string
+    queuedAt*: string
+
+  CIProjectInfo* = object
+    id*: string
+    slug*: string
+    displayName*: string
+    repositoryUrl*: string
+    defaultBranch*: string
+    isRegistered*: bool
+    runCount*: int
+    lastRun*: Option[CIProjectLastRun]
+
   LogLine* = object
-    ## A single log line for the log-append endpoint.
     timestamp*: string
     stream*: string
+    pid*: Option[int]
     text*: string
 
-  # -- Process monitoring event types (M9) -----------------------------------
-  # These DTOs mirror the ``CIProcessEventBatch`` and related records in the
-  # Monolith's ``CIRunProcessService.cs``.
+  LogChunk* = object
+    sequence*: int
+    lines*: seq[LogLine]
+
+  GetLogsResult* = object
+    chunks*: seq[LogChunk]
+    nextSequence*: int
+    isFinal*: bool
 
   ProcessStartEvent* = object
-    ## A process exec event assembled from BPFTrace EXEC sub-events.
     pid*: int
     parentPid*: int
     binaryPath*: string
     commandLine*: string
     workingDirectory*: string
     environmentId*: string
-    startedAt*: string  # ISO 8601
+    startedAt*: string
 
   ProcessExitEvent* = object
-    ## A process exit event from BPFTrace.
     pid*: int
     exitCode*: int
-    exitedAt*: string  # ISO 8601
-    # Cumulative resource totals (carried for informational purposes;
-    # the backend only stores pid, exitCode, exitedAt).
+    exitedAt*: string
     maxMemoryBytes*: int64
     totalNetRecvBytes*: int64
     totalNetSendBytes*: int64
@@ -78,9 +135,8 @@ type
     cpuTimeNs*: int64
 
   ProcessMetricsEvent* = object
-    ## A periodic resource usage snapshot from BPFTrace INTV events.
     pid*: int
-    timestamp*: string  # ISO 8601
+    timestamp*: string
     cpuPercent*: float
     memoryBytes*: int64
     diskReadBytes*: int64
@@ -89,12 +145,47 @@ type
     netRecvBytes*: int64
 
   ProcessEnvironment* = object
-    ## Content-addressed snapshot of a process's environment variables.
-    id*: string  # SHA-256 hex digest of sorted env vars
+    id*: string
     variables*: seq[tuple[key: string, value: string]]
 
+  CIRunTraceInfo* = object
+    id*: string
+    runId*: string
+    tenantId*: string
+    pid*: Option[int]
+    fileName*: string
+    sizeBytes*: int64
+    s3Key*: string
+    contentHash*: string
+    uploadedAt*: string
+
+  CITraceDownloadInfo* = object
+    traceId*: string
+    runId*: string
+    fileName*: string
+    sizeBytes*: int64
+    contentHash*: string
+    downloadUrl*: string
+    expiresAt*: string
+
+  CIApiTokenMeta* = object
+    tokenId*: string
+    name*: string
+    projectId*: string
+    scopes*: seq[string]
+    createdAt*: string
+    lastUsedAt*: string
+    revokedAt*: string
+
+  CICreatedToken* = object
+    tokenId*: string
+    rawToken*: string
+    projectId*: string
+
   CIApiError* = object of CatchableError
-    ## Raised when a CI API call fails after all retries.
+    statusCode*: int
+    errorCode*: string
+    responseBody*: string
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -102,29 +193,43 @@ type
 
 const
   MaxRetries = 3
-  InitialBackoffMs = 1000
-  MaxBackoffMs = 30_000
+  InitialBackoffMs = 500
+  MaxBackoffMs = 15_000
 
-proc ciHeaders(token: string): HttpHeaders =
-  newHttpHeaders({
-    "Authorization": "Bearer " & token,
-    "Content-Type": "application/json",
-  })
+proc ciHeaders(token: string, accept = "application/json"): HttpHeaders =
+  var pairs = @[
+    ("Content-Type", "application/json"),
+    ("Accept", accept),
+  ]
+  if token.len > 0:
+    pairs.add(("Authorization", "Bearer " & token))
+  newHttpHeaders(pairs)
+
+proc extractProblemCode(body: string): string =
+  if body.len == 0:
+    return ""
+  try:
+    let j = parseJson(body)
+    if j.kind == JObject:
+      return j{"code"}.getStr("")
+  except CatchableError:
+    discard
+  return ""
 
 proc ensureCISuccess(response: Response, context: string) =
-  ## Raises ``CIApiError`` if the response status is not 2xx.
   let code = response.code.int
   if code < 200 or code >= 300:
     let body = response.body
-    raise newException(CIApiError,
+    let err = newException(CIApiError,
       fmt"CI API error: {response.status}" &
       (if body.len > 0: " -- " & body else: "") &
       " (during " & context & ")")
+    err.statusCode = code
+    err.errorCode = extractProblemCode(body)
+    err.responseBody = body
+    raise err
 
 template withRetry(retryContext: string, body: untyped) =
-  ## Executes ``body`` with exponential backoff retries on network failure.
-  ## CIApiError (non-2xx responses) are NOT retried since they indicate
-  ## a problem with the request itself.
   var backoffMs = InitialBackoffMs
   for attempt in 0 .. MaxRetries:
     try:
@@ -134,24 +239,259 @@ template withRetry(retryContext: string, body: untyped) =
       raise
     except CatchableError as e:
       if attempt == MaxRetries:
-        raise newException(CIApiError,
+        let err = newException(CIApiError,
           "CI API call failed after " & $(MaxRetries + 1) &
           " attempts (" & retryContext & "): " & e.msg)
+        err.statusCode = 0
+        err.errorCode = "transport_error"
+        raise err
       let sleepMs = min(backoffMs, MaxBackoffMs)
       sleep(sleepMs)
       backoffMs = backoffMs * 2
 
+proc buildQuery(params: openArray[(string, string)]): string =
+  var parts: seq[string] = @[]
+  for (k, v) in params:
+    if v.len > 0:
+      parts.add(encodeUrl(k) & "=" & encodeUrl(v))
+  if parts.len > 0: "?" & parts.join("&") else: ""
+
+proc optIntField(j: JsonNode, key: string): Option[int] =
+  if j.kind == JObject and j.hasKey(key) and j[key].kind == JInt:
+    return some(j[key].getInt())
+  none(int)
+
+proc strField(j: JsonNode, keys: openArray[string], default = ""): string =
+  if j.kind != JObject:
+    return default
+  for k in keys:
+    if j.hasKey(k) and j[k].kind == JString:
+      return j[k].getStr()
+  default
+
+proc parseCIRunJson*(j: JsonNode): CIRunStatus =
+  let queued = strField(j, ["queuedAt", "createdAt"])
+  CIRunStatus(
+    id: strField(j, ["runId", "id"]),
+    tenantId: strField(j, ["tenantId"]),
+    projectId: strField(j, ["projectId"]),
+    status: strField(j, ["status"]),
+    label: strField(j, ["label"]),
+    repositoryUrl: strField(j, ["repositoryUrl"]),
+    commitSha: strField(j, ["headCommitSha", "commitSha"]),
+    baseCommitSha: strField(j, ["baseCommitSha"]),
+    branchName: strField(j, ["branchName"]),
+    sequenceNumber: j{"sequenceNumber"}.getInt(0),
+    processMonitoring: j{"processMonitoring"}.getBool(false),
+    osInfo: strField(j, ["osInfo"]),
+    cpuModel: strField(j, ["cpuModel"]),
+    queuedAt: queued,
+    startedAt: strField(j, ["startedAt"]),
+    finishedAt: strField(j, ["finishedAt"]),
+    durationSeconds: optIntField(j, "durationSeconds"),
+    exitCode: optIntField(j, "exitCode"),
+    createdAt: queued,
+  )
+
+proc parseProjectJson*(j: JsonNode): CIProjectInfo =
+  var lastRun = none(CIProjectLastRun)
+  if j.hasKey("lastRun") and j["lastRun"].kind == JObject:
+    let lr = j["lastRun"]
+    lastRun = some(CIProjectLastRun(
+      sequenceNumber: lr{"sequenceNumber"}.getInt(0),
+      runId: strField(lr, ["runId", "id"]),
+      status: strField(lr, ["status"]),
+      branchName: strField(lr, ["branchName"]),
+      headCommitSha: strField(lr, ["headCommitSha", "commitSha"]),
+      queuedAt: strField(lr, ["queuedAt"]),
+    ))
+  CIProjectInfo(
+    id: strField(j, ["id", "projectId"]),
+    slug: strField(j, ["slug"]),
+    displayName: strField(j, ["displayName"]),
+    repositoryUrl: strField(j, ["repositoryUrl"]),
+    defaultBranch: strField(j, ["defaultBranch"]),
+    isRegistered: j{"isRegistered"}.getBool(false),
+    runCount: j{"runCount"}.getInt(0),
+    lastRun: lastRun,
+  )
+
+proc isUuidLike*(s: string): bool =
+  let t = s.strip()
+  if t.len != 36:
+    return false
+  for idx in [8, 13, 18, 23]:
+    if t[idx] != '-':
+      return false
+  for i, ch in t:
+    if i in [8, 13, 18, 23]:
+      continue
+    if ch notin {'0'..'9', 'a'..'f', 'A'..'F'}:
+      return false
+  true
+
 # ---------------------------------------------------------------------------
-# CI Run lifecycle
+# Identity & Organizations
+# ---------------------------------------------------------------------------
+
+proc getMe*(client: ApiClient, token: string): CIMeInfo =
+  ## GET /api/v1/me -- verify authenticated user and tenant memberships.
+  withRetry("getMe"):
+    let url = client.baseApiUrl & "me"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token))
+    ensureCISuccess(response, "getMe")
+    let j = parseJson(response.body)
+    var tenants: seq[CITenantInfo] = @[]
+    if j.hasKey("tenants") and j["tenants"].kind == JArray:
+      for t in j["tenants"]:
+        tenants.add(CITenantInfo(
+          tenantId: strField(t, ["tenantId", "id"]),
+          displayName: strField(t, ["displayName"]),
+          slug: strField(t, ["slug"]),
+          role: strField(t, ["role"]),
+        ))
+    result = CIMeInfo(
+      userId: strField(j, ["userId"]),
+      email: strField(j, ["email"]),
+      displayName: strField(j, ["displayName"]),
+      authScheme: strField(j, ["authScheme"]),
+      tenants: tenants,
+    )
+
+proc listTenants*(client: ApiClient, token: string): seq[CITenantInfo] =
+  ## GET /api/v1/tenants -- list caller's organizations.
+  withRetry("listTenants"):
+    let url = client.baseApiUrl & "tenants"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token))
+    ensureCISuccess(response, "listTenants")
+    let j = parseJson(response.body)
+    result = @[]
+    let arr = if j.kind == JArray: j elif j.hasKey("tenants"): j["tenants"] else: newJArray()
+    for t in arr:
+      result.add(CITenantInfo(
+        tenantId: strField(t, ["tenantId", "id"]),
+        displayName: strField(t, ["displayName"]),
+        slug: strField(t, ["slug"]),
+        role: strField(t, ["role"]),
+      ))
+
+proc resolveTenantId*(client: ApiClient, token: string, orgOrId: string): string =
+  ## Resolves an organization slug or UUID to a tenant UUID. If `orgOrId` is
+  ## empty, uses the caller's first organization.
+  let trimmed = orgOrId.strip()
+  if isUuidLike(trimmed):
+    return trimmed
+  let tenants = listTenants(client, token)
+  if tenants.len == 0:
+    let err = newException(CIApiError, "No organizations found for the authenticated account.")
+    err.statusCode = 404
+    err.errorCode = "no_organizations"
+    raise err
+  if trimmed.len == 0:
+    return tenants[0].tenantId
+  for t in tenants:
+    if cmpIgnoreCase(t.slug, trimmed) == 0 or cmpIgnoreCase(t.displayName, trimmed) == 0:
+      return t.tenantId
+  let err = newException(CIApiError, fmt"Organization '{trimmed}' not found.")
+  err.statusCode = 404
+  err.errorCode = "organization_not_found"
+  raise err
+
+# ---------------------------------------------------------------------------
+# Projects & Insights
+# ---------------------------------------------------------------------------
+
+proc listProjects*(client: ApiClient, token, tenantId: string): seq[CIProjectInfo] =
+  ## GET /api/v1/tenants/{tenantId}/projects
+  withRetry("listProjects"):
+    let url = client.baseApiUrl & fmt"tenants/{tenantId}/projects"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token))
+    ensureCISuccess(response, "listProjects")
+    let j = parseJson(response.body)
+    result = @[]
+    let arr = if j.hasKey("items") and j["items"].kind == JArray: j["items"] else: newJArray()
+    for item in arr:
+      result.add(parseProjectJson(item))
+
+proc getProject*(client: ApiClient, token, tenantId, slugOrId: string): JsonNode =
+  ## GET /api/v1/tenants/{tenantId}/projects/{slugOrId}
+  withRetry("getProject"):
+    let url = client.baseApiUrl & fmt"tenants/{tenantId}/projects/{encodeUrl(slugOrId)}"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token))
+    ensureCISuccess(response, "getProject")
+    result = parseJson(response.body)
+
+proc createProject*(client: ApiClient, token, tenantId, repositoryUrl: string,
+                    displayName = "", defaultBranch = "",
+                    createToken = false): JsonNode =
+  ## POST /api/v1/tenants/{tenantId}/projects
+  withRetry("createProject"):
+    let url = client.baseApiUrl & fmt"tenants/{tenantId}/projects"
+    var payload = %*{
+      "repositoryUrl": repositoryUrl,
+      "createToken": createToken,
+    }
+    if displayName.len > 0:
+      payload["displayName"] = %displayName
+    if defaultBranch.len > 0:
+      payload["defaultBranch"] = %defaultBranch
+    let response = client.httpClient.request(
+      url, httpMethod = HttpPost, headers = ciHeaders(token), body = $payload)
+    ensureCISuccess(response, "createProject")
+    result = parseJson(response.body)
+
+proc updateProject*(client: ApiClient, token, tenantId, slugOrId: string,
+                    displayName = "", defaultBranch = ""): JsonNode =
+  ## PATCH /api/v1/tenants/{tenantId}/projects/{slugOrId}
+  withRetry("updateProject"):
+    let url = client.baseApiUrl & fmt"tenants/{tenantId}/projects/{encodeUrl(slugOrId)}"
+    var payload = newJObject()
+    if displayName.len > 0:
+      payload["displayName"] = %displayName
+    if defaultBranch.len > 0:
+      payload["defaultBranch"] = %defaultBranch
+    let response = client.httpClient.request(
+      url, httpMethod = HttpPatch, headers = ciHeaders(token), body = $payload)
+    ensureCISuccess(response, "updateProject")
+    result = parseJson(response.body)
+
+proc getProjectInsights*(client: ApiClient, token, tenantId, slugOrId: string): JsonNode =
+  ## GET /api/v1/tenants/{tenantId}/projects/{slugOrId}/insights
+  withRetry("getProjectInsights"):
+    let url = client.baseApiUrl & fmt"tenants/{tenantId}/projects/{encodeUrl(slugOrId)}/insights"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token))
+    ensureCISuccess(response, "getProjectInsights")
+    result = parseJson(response.body)
+
+proc getOrgInsights*(client: ApiClient, token, tenantId: string): JsonNode =
+  ## GET /api/v1/tenants/{tenantId}/insights
+  withRetry("getOrgInsights"):
+    let url = client.baseApiUrl & fmt"tenants/{tenantId}/insights"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token))
+    ensureCISuccess(response, "getOrgInsights")
+    result = parseJson(response.body)
+
+# ---------------------------------------------------------------------------
+# CI Run lifecycle & query endpoints
 # ---------------------------------------------------------------------------
 
 proc createRun*(client: ApiClient, token: string,
-                req: CreateRunRequest): CreateRunResponse =
-  ## POST /api/v1/ci/runs -- create a new CI run.
+                req: CreateRunRequest,
+                tenantId: string = ""): CreateRunResponse =
+  ## POST /api/v1/tenants/{tenantId}/ci/runs (or legacy /api/v1/ci/runs if tenantId empty).
   withRetry("createRun"):
-    let url = client.baseApiUrl & "ci/runs"
+    let url =
+      if tenantId.len > 0: client.baseApiUrl & fmt"tenants/{tenantId}/ci/runs"
+      else: client.baseApiUrl & "ci/runs"
     let reqBody = $ %*{
       "repositoryUrl": req.repositoryUrl,
+      "headCommitSha": req.commitSha,
       "commitSha": req.commitSha,
       "branchName": req.branchName,
       "baseCommitSha": req.baseCommitSha,
@@ -163,18 +503,66 @@ proc createRun*(client: ApiClient, token: string,
     ensureCISuccess(response, "createRun")
     let j = parseJson(response.body)
     result = CreateRunResponse(
-      id: j["id"].getStr(),
-      tenantId: j["tenantId"].getStr(),
+      id: strField(j, ["runId", "id"]),
+      tenantId: strField(j, ["tenantId"]),
+      projectId: strField(j, ["projectId"]),
       sequenceNumber: j{"sequenceNumber"}.getInt(0),
+      status: strField(j, ["status"], "Queued"),
     )
 
-proc startRun*(client: ApiClient, token: string, runId: string) =
+proc listRuns*(client: ApiClient, token, tenantId: string,
+               status = "", branch = "", repository = "",
+               projectId = "", projectSlug = "", search = "",
+               page = 1, pageSize = 50): CIRunListResponse =
+  ## GET /api/v1/tenants/{tenantId}/ci/runs
+  withRetry("listRuns"):
+    let qs = buildQuery([
+      ("status", status),
+      ("branch", branch),
+      ("repository", repository),
+      ("projectId", projectId),
+      ("projectSlug", projectSlug),
+      ("search", search),
+      ("page", $page),
+      ("pageSize", $pageSize),
+    ])
+    let url = client.baseApiUrl & fmt"tenants/{tenantId}/ci/runs{qs}"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token))
+    ensureCISuccess(response, "listRuns")
+    let j = parseJson(response.body)
+    var items: seq[CIRunStatus] = @[]
+    if j.hasKey("items") and j["items"].kind == JArray:
+      for it in j["items"]:
+        items.add(parseCIRunJson(it))
+    result = CIRunListResponse(
+      items: items,
+      totalCount: j{"totalCount"}.getInt(items.len),
+      page: j{"page"}.getInt(page),
+      pageSize: j{"pageSize"}.getInt(pageSize),
+    )
+
+proc startRun*(client: ApiClient, token: string, runId: string,
+               osInfo = "", cpuModel = "") =
   ## POST /api/v1/ci/runs/{runId}/start -- transition run to Running.
   withRetry("startRun"):
     let url = client.baseApiUrl & fmt"ci/runs/{runId}/start"
+    let nowIso = now().utc().format("yyyy-MM-dd'T'HH:mm:ss'.'fff'Z'")
+    var payload = %*{"startedAt": nowIso}
+    if osInfo.len > 0:
+      payload["osInfo"] = %osInfo
+    if cpuModel.len > 0:
+      payload["cpuModel"] = %cpuModel
     let response = client.httpClient.request(
-      url, httpMethod = HttpPost, headers = ciHeaders(token), body = "{}")
+      url, httpMethod = HttpPost, headers = ciHeaders(token), body = $payload)
     ensureCISuccess(response, "startRun")
+
+proc normalizeTerminalStatus(status: string): string =
+  case status.toLowerAscii()
+  of "passed", "succeeded", "success": "Succeeded"
+  of "failed", "error", "failure": "Failed"
+  of "canceled", "cancelled": "Canceled"
+  else: status
 
 proc completeRun*(client: ApiClient, token: string, runId: string,
                   status: string, exitCode: int,
@@ -182,10 +570,12 @@ proc completeRun*(client: ApiClient, token: string, runId: string,
   ## POST /api/v1/ci/runs/{runId}/complete -- mark run as completed.
   withRetry("completeRun"):
     let url = client.baseApiUrl & fmt"ci/runs/{runId}/complete"
+    let nowIso = now().utc().format("yyyy-MM-dd'T'HH:mm:ss'.'fff'Z'")
     let reqBody = $ %*{
-      "status": status,
+      "status": normalizeTerminalStatus(status),
+      "finishedAt": nowIso,
       "exitCode": exitCode,
-      "durationSeconds": durationSeconds,
+      "durationSeconds": int(durationSeconds),
     }
     let response = client.httpClient.request(
       url, httpMethod = HttpPost, headers = ciHeaders(token), body = reqBody)
@@ -199,27 +589,14 @@ proc cancelRun*(client: ApiClient, token: string, runId: string) =
       url, httpMethod = HttpPost, headers = ciHeaders(token), body = "{}")
     ensureCISuccess(response, "cancelRun")
 
-proc appendLogs*(client: ApiClient, token: string, runId: string,
-                 lines: seq[LogLine], sequence: int,
-                 isFinal: bool) =
-  ## POST /api/v1/ci/runs/{runId}/logs -- append a chunk of log lines.
-  withRetry("appendLogs"):
-    let url = client.baseApiUrl & fmt"ci/runs/{runId}/logs"
-    var jsonLines = newJArray()
-    for line in lines:
-      jsonLines.add(%*{
-        "timestamp": line.timestamp,
-        "stream": line.stream,
-        "text": line.text,
-      })
-    let reqBody = $ %*{
-      "lines": jsonLines,
-      "sequence": sequence,
-      "isFinal": isFinal,
-    }
+proc retryRun*(client: ApiClient, token: string, runId: string): CIRunStatus =
+  ## POST /api/v1/ci/runs/{runId}/retry -- queue a fresh run cloning this run.
+  withRetry("retryRun"):
+    let url = client.baseApiUrl & fmt"ci/runs/{runId}/retry"
     let response = client.httpClient.request(
-      url, httpMethod = HttpPost, headers = ciHeaders(token), body = reqBody)
-    ensureCISuccess(response, "appendLogs")
+      url, httpMethod = HttpPost, headers = ciHeaders(token), body = "{}")
+    ensureCISuccess(response, "retryRun")
+    result = parseCIRunJson(parseJson(response.body))
 
 proc getRunStatus*(client: ApiClient, token: string,
                    runId: string): CIRunStatus =
@@ -229,26 +606,141 @@ proc getRunStatus*(client: ApiClient, token: string,
     let response = client.httpClient.request(
       url, httpMethod = HttpGet, headers = ciHeaders(token))
     ensureCISuccess(response, "getRunStatus")
+    result = parseCIRunJson(parseJson(response.body))
+
+# ---------------------------------------------------------------------------
+# Logs (append, JSON pagination, raw text, SSE live streaming)
+# ---------------------------------------------------------------------------
+
+proc appendLogs*(client: ApiClient, token: string, runId: string,
+                 lines: seq[LogLine], sequence: int,
+                 isFinal: bool) =
+  ## POST /api/v1/ci/runs/{runId}/logs -- append a chunk of log lines.
+  withRetry("appendLogs"):
+    let url = client.baseApiUrl & fmt"ci/runs/{runId}/logs"
+    var jsonLines = newJArray()
+    for line in lines:
+      let streamVal =
+        if line.stream == "stderr": "stderr"
+        else: "stdout"
+      var obj = %*{
+        "ts": line.timestamp,
+        "stream": streamVal,
+        "text": line.text,
+      }
+      if line.pid.isSome:
+        obj["pid"] = %line.pid.get()
+      jsonLines.add(obj)
+    let reqBody = $ %*{
+      "lines": jsonLines,
+      "sequence": sequence,
+      "isFinal": isFinal,
+    }
+    let response = client.httpClient.request(
+      url, httpMethod = HttpPost, headers = ciHeaders(token), body = reqBody)
+    ensureCISuccess(response, "appendLogs")
+
+proc getLogs*(client: ApiClient, token, runId: string,
+              afterSequence = 0, limit = 100,
+              pid = none(int), stream = ""): GetLogsResult =
+  ## GET /api/v1/ci/runs/{runId}/logs (JSON pagination mode, optional pid/stream filters).
+  withRetry("getLogs"):
+    let qs = buildQuery([
+      ("afterSequence", $afterSequence),
+      ("limit", $limit),
+      ("pid", if pid.isSome: $pid.get() else: ""),
+      ("stream", stream),
+    ])
+    let url = client.baseApiUrl & fmt"ci/runs/{runId}/logs{qs}"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token))
+    ensureCISuccess(response, "getLogs")
     let j = parseJson(response.body)
-    result = CIRunStatus(
-      id: j["id"].getStr(),
-      status: j["status"].getStr(),
-      label: j{"label"}.getStr(""),
-      repositoryUrl: j{"repositoryUrl"}.getStr(""),
-      commitSha: j{"commitSha"}.getStr(""),
-      branchName: j{"branchName"}.getStr(""),
-      createdAt: j{"createdAt"}.getStr(""),
+    var chunks: seq[LogChunk] = @[]
+    if j.hasKey("chunks") and j["chunks"].kind == JArray:
+      for ch in j["chunks"]:
+        var lines: seq[LogLine] = @[]
+        if ch.hasKey("lines") and ch["lines"].kind == JArray:
+          for ln in ch["lines"]:
+            lines.add(LogLine(
+              timestamp: strField(ln, ["ts", "timestamp"]),
+              stream: strField(ln, ["stream"], "stdout"),
+              pid: optIntField(ln, "pid"),
+              text: strField(ln, ["text"]),
+            ))
+        chunks.add(LogChunk(
+          sequence: ch{"sequence"}.getInt(0),
+          lines: lines,
+        ))
+    result = GetLogsResult(
+      chunks: chunks,
+      nextSequence: j{"nextSequence"}.getInt(afterSequence),
+      isFinal: j{"isFinal"}.getBool(false),
     )
+
+proc getRawLogs*(client: ApiClient, token, runId: string,
+                 pid = none(int), stream = "", stripAnsi = false): string =
+  ## GET /api/v1/ci/runs/{runId}/logs/raw
+  withRetry("getRawLogs"):
+    let qs = buildQuery([
+      ("pid", if pid.isSome: $pid.get() else: ""),
+      ("stream", stream),
+      ("stripAnsi", if stripAnsi: "true" else: ""),
+    ])
+    let url = client.baseApiUrl & fmt"ci/runs/{runId}/logs/raw{qs}"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token, accept = "text/plain"))
+    ensureCISuccess(response, "getRawLogs")
+    result = response.body
+
+proc streamLogsSse*(client: ApiClient, token, runId: string,
+                    afterSequence = 0, pid = none(int), stream = "",
+                    onEvent: proc(eventType, data: string)) =
+  ## Streams live SSE events from `GET /api/v1/ci/runs/{runId}/logs` with
+  ## `Accept: text/event-stream`. Falls back gracefully on EOF or terminal `complete`.
+  let qs = buildQuery([
+    ("afterSequence", $afterSequence),
+    ("pid", if pid.isSome: $pid.get() else: ""),
+    ("stream", stream),
+  ])
+  let url = client.baseApiUrl & fmt"ci/runs/{runId}/logs{qs}"
+  let resp = client.httpClient.request(
+    url, httpMethod = HttpGet, headers = ciHeaders(token, accept = "text/event-stream"))
+  ensureCISuccess(resp, "streamLogsSse")
+  let bodyStream = resp.bodyStream
+  if bodyStream == nil:
+    return
+  var curEvent = "message"
+  var dataLines: seq[string] = @[]
+  var line = ""
+  while bodyStream.readLine(line):
+    let trimmed = line.strip(leading = false, chars = {'\r'})
+    if trimmed.len == 0:
+      if dataLines.len > 0:
+        let payload = dataLines.join("\n")
+        if onEvent != nil:
+          onEvent(curEvent, payload)
+        if curEvent == "complete":
+          break
+      curEvent = "message"
+      dataLines.setLen(0)
+    elif trimmed.startsWith(":"):
+      continue
+    elif trimmed.startsWith("event:"):
+      curEvent = trimmed[6..^1].strip()
+    elif trimmed.startsWith("data:"):
+      dataLines.add(trimmed[5..^1].strip())
+
+# ---------------------------------------------------------------------------
+# Processes, metrics, and environments
+# ---------------------------------------------------------------------------
 
 proc reportProcessEvents*(client: ApiClient, token: string, runId: string,
     starts: seq[ProcessStartEvent],
     exits: seq[ProcessExitEvent],
     metrics: seq[ProcessMetricsEvent],
     environments: seq[ProcessEnvironment]) =
-  ## POST /api/v1/ci/runs/{runId}/processes -- report a batch of process events.
-  ##
-  ## Maps the Nim event types to the ``CIProcessEventBatch`` DTO expected by
-  ## the Monolith backend (see ``CIRunProcessService.cs``).
+  ## POST /api/v1/ci/runs/{runId}/processes
   withRetry("reportProcessEvents"):
     let url = client.baseApiUrl & fmt"ci/runs/{runId}/processes"
 
@@ -275,6 +767,7 @@ proc reportProcessEvents*(client: ApiClient, token: string, runId: string,
     var jsonMetrics = newJArray()
     for m in metrics:
       jsonMetrics.add(%*{
+        "runId": runId,
         "pid": m.pid,
         "timestamp": m.timestamp,
         "cpuPercent": m.cpuPercent,
@@ -305,31 +798,187 @@ proc reportProcessEvents*(client: ApiClient, token: string, runId: string,
       url, httpMethod = HttpPost, headers = ciHeaders(token), body = reqBody)
     ensureCISuccess(response, "reportProcessEvents")
 
+proc getProcessTree*(client: ApiClient, token, runId: string): JsonNode =
+  ## GET /api/v1/ci/runs/{runId}/processes
+  withRetry("getProcessTree"):
+    let url = client.baseApiUrl & fmt"ci/runs/{runId}/processes"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token))
+    ensureCISuccess(response, "getProcessTree")
+    result = parseJson(response.body)
+
+proc getProcessDetail*(client: ApiClient, token, runId: string, pid: int): JsonNode =
+  ## GET /api/v1/ci/runs/{runId}/processes/{pid}
+  withRetry("getProcessDetail"):
+    let url = client.baseApiUrl & fmt"ci/runs/{runId}/processes/{pid}"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token))
+    ensureCISuccess(response, "getProcessDetail")
+    result = parseJson(response.body)
+
+proc getProcessMetrics*(client: ApiClient, token, runId: string, pid: int): JsonNode =
+  ## GET /api/v1/ci/runs/{runId}/processes/{pid}/metrics
+  withRetry("getProcessMetrics"):
+    let url = client.baseApiUrl & fmt"ci/runs/{runId}/processes/{pid}/metrics"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token))
+    ensureCISuccess(response, "getProcessMetrics")
+    result = parseJson(response.body)
+
+proc getProcessEnvironment*(client: ApiClient, token, runId: string, pid: int): JsonNode =
+  ## GET /api/v1/ci/runs/{runId}/processes/{pid}/environment
+  withRetry("getProcessEnvironment"):
+    let url = client.baseApiUrl & fmt"ci/runs/{runId}/processes/{pid}/environment"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token))
+    ensureCISuccess(response, "getProcessEnvironment")
+    result = parseJson(response.body)
+
+# ---------------------------------------------------------------------------
+# Traces & Downloads
+# ---------------------------------------------------------------------------
+
 proc uploadTraceMetadata*(client: ApiClient, token: string, runId: string,
                           recordingId: string,
                           fileName: string, sizeBytes: int64, s3Key: string,
                           contentHash: string,
                           pid: int = 0): string =
-  ## POST /api/v1/ci/runs/{runId}/traces -- register trace metadata.
-  ## Returns the canonical ``recordingId`` (UUIDv7) the server stored
-  ## for this trace.
-  ##
-  ## M-REC-8: the client-minted UUIDv7 ``recordingId`` is now passed in
-  ## the request body so the server records it as the canonical
-  ## identity (rather than minting a fresh server-side integer).  The
-  ## response echoes back the same value.
+  ## POST /api/v1/ci/runs/{runId}/traces
   withRetry("uploadTraceMetadata"):
     let url = client.baseApiUrl & fmt"ci/runs/{runId}/traces"
-    let reqBody = $ %*{
+    var payload = %*{
       "recordingId": recordingId,
       "fileName": fileName,
       "sizeBytes": sizeBytes,
       "s3Key": s3Key,
       "contentHash": contentHash,
-      "pid": pid,
     }
+    if pid > 0:
+      payload["pid"] = %pid
     let response = client.httpClient.request(
-      url, httpMethod = HttpPost, headers = ciHeaders(token), body = reqBody)
+      url, httpMethod = HttpPost, headers = ciHeaders(token), body = $payload)
     ensureCISuccess(response, "uploadTraceMetadata")
     let j = parseJson(response.body)
-    result = j["recordingId"].getStr()
+    result = strField(j, ["id", "recordingId"])
+
+proc listTraces*(client: ApiClient, token, runId: string): seq[CIRunTraceInfo] =
+  ## GET /api/v1/ci/runs/{runId}/traces
+  withRetry("listTraces"):
+    let url = client.baseApiUrl & fmt"ci/runs/{runId}/traces"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token))
+    ensureCISuccess(response, "listTraces")
+    let j = parseJson(response.body)
+    result = @[]
+    if j.kind == JArray:
+      for t in j:
+        result.add(CIRunTraceInfo(
+          id: strField(t, ["id", "traceId"]),
+          runId: strField(t, ["runId"]),
+          tenantId: strField(t, ["tenantId"]),
+          pid: optIntField(t, "pid"),
+          fileName: strField(t, ["fileName"]),
+          sizeBytes: t{"sizeBytes"}.getBiggestInt(0).int64,
+          s3Key: strField(t, ["s3Key"]),
+          contentHash: strField(t, ["contentHash"]),
+          uploadedAt: strField(t, ["uploadedAt"]),
+        ))
+
+proc getTraceDownloadUrl*(client: ApiClient, token, runId, traceId: string): CITraceDownloadInfo =
+  ## GET /api/v1/ci/runs/{runId}/traces/{traceId}/download-url
+  withRetry("getTraceDownloadUrl"):
+    let url = client.baseApiUrl & fmt"ci/runs/{runId}/traces/{traceId}/download-url"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token))
+    ensureCISuccess(response, "getTraceDownloadUrl")
+    let j = parseJson(response.body)
+    result = CITraceDownloadInfo(
+      traceId: strField(j, ["traceId", "id"], traceId),
+      runId: strField(j, ["runId"], runId),
+      fileName: strField(j, ["fileName"]),
+      sizeBytes: j{"sizeBytes"}.getBiggestInt(0).int64,
+      contentHash: strField(j, ["contentHash"]),
+      downloadUrl: strField(j, ["downloadUrl"]),
+      expiresAt: strField(j, ["expiresAt"]),
+    )
+
+proc downloadFromUrl*(client: ApiClient, downloadUrl, outputPath: string) =
+  ## Downloads bytes from `downloadUrl` (supporting `http://`, `https://`, and
+  ## `file://` for local storage providers) to `outputPath`.
+  if outputPath.parentDir().len > 0:
+    createDir(outputPath.parentDir())
+  if downloadUrl.startsWith("file://"):
+    let parsed = parseUri(downloadUrl)
+    let srcPath = decodeUrl(parsed.path)
+    copyFile(srcPath, outputPath)
+    return
+  let resp = client.httpClient.request(downloadUrl, httpMethod = HttpGet)
+  ensureCISuccess(resp, "downloadFromUrl")
+  writeFile(outputPath, resp.body)
+
+# ---------------------------------------------------------------------------
+# CI API Tokens
+# ---------------------------------------------------------------------------
+
+proc listTokens*(client: ApiClient, token, tenantId: string,
+                 projectId = "", projectSlug = ""): seq[CIApiTokenMeta] =
+  ## GET /api/v1/tenants/{tenantId}/ci/tokens
+  withRetry("listTokens"):
+    let qs = buildQuery([
+      ("projectId", projectId),
+      ("projectSlug", projectSlug),
+    ])
+    let url = client.baseApiUrl & fmt"tenants/{tenantId}/ci/tokens{qs}"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpGet, headers = ciHeaders(token))
+    ensureCISuccess(response, "listTokens")
+    let j = parseJson(response.body)
+    result = @[]
+    let arr = if j.hasKey("tokens") and j["tokens"].kind == JArray: j["tokens"] else: newJArray()
+    for t in arr:
+      var scopes: seq[string] = @[]
+      if t.hasKey("scopes") and t["scopes"].kind == JArray:
+        for s in t["scopes"]:
+          if s.kind == JString:
+            scopes.add(s.getStr())
+      result.add(CIApiTokenMeta(
+        tokenId: strField(t, ["tokenId", "id"]),
+        name: strField(t, ["name"]),
+        projectId: strField(t, ["projectId"]),
+        scopes: scopes,
+        createdAt: strField(t, ["createdAt"]),
+        lastUsedAt: strField(t, ["lastUsedAt"]),
+        revokedAt: strField(t, ["revokedAt"]),
+      ))
+
+proc createToken*(client: ApiClient, token, tenantId, name: string,
+                  scopes: seq[string],
+                  projectId = "", projectSlug = ""): CICreatedToken =
+  ## POST /api/v1/tenants/{tenantId}/ci/tokens
+  withRetry("createToken"):
+    let url = client.baseApiUrl & fmt"tenants/{tenantId}/ci/tokens"
+    var payload = %*{
+      "name": name,
+      "scopes": scopes,
+    }
+    if projectId.len > 0:
+      payload["projectId"] = %projectId
+    elif projectSlug.len > 0:
+      payload["projectSlug"] = %projectSlug
+    let response = client.httpClient.request(
+      url, httpMethod = HttpPost, headers = ciHeaders(token), body = $payload)
+    ensureCISuccess(response, "createToken")
+    let j = parseJson(response.body)
+    result = CICreatedToken(
+      tokenId: strField(j, ["tokenId", "id"]),
+      rawToken: strField(j, ["rawToken"]),
+      projectId: strField(j, ["projectId"]),
+    )
+
+proc revokeToken*(client: ApiClient, token, tenantId, tokenId: string) =
+  ## DELETE /api/v1/tenants/{tenantId}/ci/tokens/{tokenId}
+  withRetry("revokeToken"):
+    let url = client.baseApiUrl & fmt"tenants/{tenantId}/ci/tokens/{tokenId}"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpDelete, headers = ciHeaders(token))
+    ensureCISuccess(response, "revokeToken")

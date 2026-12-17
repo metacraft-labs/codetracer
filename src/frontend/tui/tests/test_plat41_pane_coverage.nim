@@ -110,14 +110,16 @@ suite "PLAT-41 LAW-P1 — the three sets COVER PaneKind":
     # the session's `VisualReplayPanesVM`.
     # Editor-Hosted-Front-Ends §E15 added `paneMacroExpansion`, drawn in the
     # vocabulary from the session's `MacroExpansionVM`.
-    ck card(allPanes()) == 25
+    # CTFEAT-M4 added `paneCi`, drawn in the vocabulary from `CiPanelVM`.
+    ck card(allPanes()) == 26
     # PLAT-58 moved `paneRequests` into the vocabulary: it draws the
     # session's `RequestPanelVM`.
     # PLAT-63's Verification is in the vocabulary from its first day.
     # PLAT-62 moved `paneConstraints`, the last accepted exception, into the
     # vocabulary: it draws the window's `ConstraintsVM`.
     # §E15's `paneMacroExpansion` is in the vocabulary from its first day.
-    ck card(PaneVocabularyPanes) == 24
+    # CTFEAT-M4's `paneCi` is in the vocabulary from its first day.
+    ck card(PaneVocabularyPanes) == 25
     ck card(PaneNativePanes) == 1
     ck card(PaneAcceptedExceptions) == 0
     ck paneFileTree in PaneVocabularyPanes

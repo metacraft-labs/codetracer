@@ -260,6 +260,8 @@ export origin_walk
 
 import viewmodels/editor_vm
 export editor_vm
+import viewmodels/extensions_page_vm
+export extensions_page_vm
 
 import viewmodels/debug_controls_vm
 export debug_controls_vm
@@ -346,6 +348,20 @@ import viewmodels/verification_payload
 export verification_payload
 import viewmodels/counterexample_session_vm
 export counterexample_session_vm
+
+# CTFEAT-M3 (`Test-Results-Pane.md` TR-AREQ1..3): the Test Results pane's
+# smart single-button freshness model and right-click context menu descriptor
+# with live router-resolved shortcuts, shared by Desktop/Web, GPUI, and TUI.
+from viewmodels/test_results_vm import
+  TestResultsVM, TestResultsRow, TestFreshness, TestStalenessVerdict,
+  TestRowMenuAction, TestRowMenuItem, TestShortcutResolver,
+  rowContextMenu, rowContextMenuFor, runRowMenuAction,
+  operationOf, testRowMenuActionOfOperation, testResultsScopePath, labelOf
+export
+  TestResultsVM, TestResultsRow, TestFreshness, TestStalenessVerdict,
+  TestRowMenuAction, TestRowMenuItem, TestShortcutResolver,
+  rowContextMenu, rowContextMenuFor, runRowMenuAction,
+  operationOf, testRowMenuActionOfOperation, testResultsScopePath, labelOf
 
 # PLAT-70 Part C: the editor's find session — highlight as you type, the
 # walk, accept and cancel, the seeds and the word-under-the-caret launchers
@@ -633,7 +649,13 @@ export about_vm
 # zero I/O, compiles under C, JS, and WASM); native targets attach the
 # incremental Tree-sitter engine (`syntax/ts_incremental.newTreeSitterBackend`).
 import syntax/syntax_highlight_vm
-export syntax_highlight_vm
+export syntax_highlight_vm except normalizeLanguageId
+
+# CodeTracer CI panel and read-only virtual-file log tabs (CTFEAT-M4, CIP-AREQ2..4):
+# front-end-agnostic headless ViewModels over `std/*` and `isonim/core/*`,
+# re-exported through the SDK facade so GPUI, TUI, and embedders consume one model.
+import viewmodels/[virtual_file_model, ci_panel_vm]
+export virtual_file_model, ci_panel_vm
 const
   CodeTracerEmbedFacadeModule* = "codetracer_embed"
     ## The one module name a consumer may import from this SDK. The import

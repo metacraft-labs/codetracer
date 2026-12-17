@@ -111,6 +111,8 @@ from ../viewmodel/viewmodels/test_results_vm import TraceOpenPolicy,
 import ./host/build_output_source   # PLAT-56
 import ./host/word_wrap_host        # soft word wrap: the default and the remembered toggles
 import ../host/plugin_processes      # Extensibility-Model.md §11: plugins
+import ../host/extensions_port_native
+from ../viewmodel/viewmodels/extensions_page_vm import createExtensionsPageVM
 import ./host/plugin_service
 import ./host/agent_harbor_source   # CTF-M3: the Agent Harbor fleet
 import ../viewmodel/plugin_host/supervisor as plugin_supervisor
@@ -920,6 +922,7 @@ proc interactive(command: TuiCommand): int =
   let projectRoot = getCurrentDir()
   app.projectRoot = projectRoot
   let rt = newTuiRuntime(app, negotiation.caps, size.cols, size.rows)
+  rt.extensionsVM = createExtensionsPageVM(nil, createNativeExtensionsPort())
   wireWordWrap(rt)
   # A MOVE IN FLIGHT IS DRAWN AS ONE. The frame painted just before a move
   # is sent carries the desktop's busy state on the status line
@@ -1502,7 +1505,12 @@ proc interactive(command: TuiCommand): int =
     resolveFolder = proc(id: string): string = recordingFolderOf(id),
     openFolder = proc(testId, recordingId, folder: string;
                       policy: TraceOpenPolicy): string =
-      placeTestRecording(testId, recordingId, folder, policy))
+      placeTestRecording(testId, recordingId, folder, policy),
+    goToSource = proc(path: string; line: int): string =
+      if rt.app.modes.product == pmEdit:
+        rt.openWorkingFileAt(path, max(1, line), 1)
+      else:
+        session.showFileAt(rt, path, max(1, line), 1))
   defer: tests.close()
   proc syncTestsTabs(): bool =
     ## §9: the current tab, and whether a replay may replace it — a live
@@ -2372,6 +2380,7 @@ proc editInteractive(command: TuiCommand): int =
   app.projectRoot = root
 
   let rt = newTuiRuntime(app, negotiation.caps, size.cols, size.rows)
+  rt.extensionsVM = createExtensionsPageVM(nil, createNativeExtensionsPort())
   wireWordWrap(rt)
   rt.eraseByte = driver.eraseByte()
   rt.themeService = themeSwitch(negotiation, driver, rt)
@@ -2483,7 +2492,9 @@ proc editInteractive(command: TuiCommand): int =
     resolveFolder = proc(id: string): string = recordingFolderOf(id),
     openFolder = proc(testId, recordingId, folder: string;
                       policy: TraceOpenPolicy): string =
-      NoSessionTabsText & folder)
+      NoSessionTabsText & folder,
+    goToSource = proc(path: string; line: int): string =
+      rt.openWorkingFileAt(path, max(1, line), 1))
   defer: tests.close()
   # §9: no session tabs here.
   discard tests.setTabs(-1, false, false)

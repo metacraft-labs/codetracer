@@ -133,6 +133,10 @@ type
     ## .onRunTestSuite` with `CODETRACER::test-suite-settled`. Returns "" when
     ## it was taken, or why it was not: `DesktopTestDispatch`'s contract.
 
+  DesktopSingleTestDispatch* = proc(workspaceRoot, file, selector: string): string
+    ## Run a single test WITHOUT recording (`TR-AREQ2`: "Run Without Recording"),
+    ## settled via `settleDesktopSuiteRun` so genuine pass/fail verdicts arrive.
+
   DesktopProgramDispatch* = proc(workspaceRoot: string): string
     ## Record the PROGRAM of the project at `workspaceRoot` — the project's
     ## Run (Edit-Mode-Toolbar.md §9.4): on the desktop
@@ -213,6 +217,8 @@ type
       ## `installDesktopRowActions`.
     suiteDispatch*: DesktopSuiteDispatch
       ## Nil until `installDesktopSuiteRun`.
+    singleTestDispatch*: DesktopSingleTestDispatch
+      ## Nil until `installDesktopSecondaryRowActions`.
     workspaceRoot*: DesktopWorkspaceRoot
       ## Nil until `installDesktopSuiteRun`; also resolves a catalog row's
       ## project-relative file for the row controls.
@@ -869,6 +875,54 @@ proc installDesktopRowActions*(host: DesktopTestHost;
     recordAndOpen = proc(testId, selector: string) =
       host.recordRow(testId, selector, keepWindow = false)
   host.vm.setRowActions(refresh, openExisting, recordAndOpen)
+
+proc runSingleTestRow(host: DesktopTestHost; testId, selector: string) =
+  ## Run a single test without recording (`TR-AREQ2`: Run Without Recording),
+  ## using the same single-pending suite settle path so genuine pass/fail
+  ## verdicts reach the pane.
+  if host.isNil or host.vm.isNil:
+    return
+  if host.singleTestDispatch.isNil:
+    host.vm.noteRowActionRefusal(NoSingleTestRunnerHostText)
+    return
+  if host.pending.isSome:
+    host.vm.noteRowActionRefusal(DesktopRunAlreadyGoingText)
+    return
+  let root = host.currentWorkspaceRoot().strip()
+  if root.len == 0:
+    host.vm.noteRowActionRefusal(DesktopNoProjectText)
+    return
+  let item = host.vm.catalogItemFor(testId)
+  let relFile = if item.isSome: item.get.file else: ""
+  inc host.runCounter
+  let run = DesktopTestRun(
+    kind: drkSuite,
+    workspaceRoot: root,
+    testId: testId,
+    selector: selector,
+    file: relFile,
+    runId: "ct-test-single-" & $host.runCounter,
+    commandLine: desktopSuiteCommandLine(root) &
+      (if relFile.len > 0: " --file " & relFile else: ""))
+  let dispatch = host.singleTestDispatch
+  host.noteRowRefusal(host.runDispatch(run, proc(): string =
+    dispatch(root, relFile, selector)))
+
+proc installDesktopSecondaryRowActions*(
+    host: DesktopTestHost;
+    singleTestDispatch: DesktopSingleTestDispatch = nil;
+    goToSource: TestGoToSourceProc = nil;
+    deleteRecording: TestDeleteRecordingProc = nil) =
+  ## Install the context menu's secondary row actions (`TR-AREQ2`):
+  ## Run Without Recording, Go to Test Source, and Delete Recording.
+  if host.isNil or host.vm.isNil:
+    return
+  host.singleTestDispatch = singleTestDispatch
+  var runSingle: TestRowActionProc
+  if not singleTestDispatch.isNil:
+    runSingle = proc(testId, selector: string) =
+      host.runSingleTestRow(testId, selector)
+  host.vm.setSecondaryRowActions(runSingle, goToSource, deleteRecording)
 
 # ---------------------------------------------------------------------------
 # The project's Run (Edit-Mode-Toolbar.md §9.4, EMT-D32 / EMT-D33)

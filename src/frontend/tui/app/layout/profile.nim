@@ -140,7 +140,9 @@ proc terminalCapability*(): PaneCapability =
      paneVideoPlayer, panePixelHistory, paneShaderDebug,
      # Editor-Hosted-Front-Ends §E15: the open macro expansions
      # (`views/macro_expansion_pane.nim`).
-     paneMacroExpansion},
+     paneMacroExpansion,
+     # CTFEAT-M4 (CIP-AREQ3): narrow-sidebar CodeTracer CI pane (`views/ci_panel_pane.nim`).
+     paneCi},
     [(paneDebugControls, "the terminal draws the debugger controls in its " &
                          "top bar, not as a pane"),
      (paneFlow, "the terminal draws flow inside the source pane")])

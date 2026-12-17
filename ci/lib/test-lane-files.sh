@@ -331,6 +331,7 @@ ct-trace-units
 mcr-enrichment-units
 online-sharing-live
 identity-device-grant-live
+extensions-marketplace-live
 host-instantiations
 renderer-electron
 renderer-web
@@ -392,6 +393,7 @@ test_lane_description() {
 	mcr-enrichment-units) echo "ct upload / MCR-enrichment unit suites" ;;
 	online-sharing-live) echo "live sharing round-trip (compile-checked only, never executed)" ;;
 	identity-device-grant-live) echo "live OIDC device-grant probe (compile-checked only; it needs a running issuer AND a browser)" ;;
+	extensions-marketplace-live) echo "live Extensions Marketplace E2E suite (compile-checked only in CI; spawns local IsoNim marketplace binary when run)" ;;
 	host-instantiations) echo "JS-backend modules no other lane compiles: the facade's host instantiations and platform_host's Electron arm (compile-checked only)" ;;
 	renderer-electron) echo "the renderer entry points, BROWSER target, Electron arm (compile-checked only)" ;;
 	renderer-web) echo "the renderer entry point, BROWSER target, -d:ctWeb arm (compile-checked only)" ;;
@@ -679,7 +681,7 @@ test_lane_backend() {
 # ADD compile-only, never remove it.
 test_lane_is_compile_only() {
 	case "$1" in
-	online-sharing-live | identity-device-grant-live) echo 1 ;;
+	online-sharing-live | identity-device-grant-live | extensions-marketplace-live) echo 1 ;;
 	*) echo 0 ;;
 	esac
 }
@@ -814,6 +816,11 @@ test_lane_extra_flags() {
 		# exist and the probe does not compile.
 		echo "-d:ssl -d:useOpenssl3"
 		;;
+	extensions-marketplace-live)
+		# The E2E suite drives the native extensions client (std/httpclient),
+		# SessionPlugins, and ExtensionsPageVM together.
+		echo "--mm:orc --threads:on --path:src/frontend/viewmodel -d:ssl -d:useOpenssl3"
+		;;
 	ct-cli-units)
 		# src/ct/sourcemap.nim calls `GC_disable`, which only exists under the
 		# refc memory manager; with Nim 2.x's default ORC it is an undeclared
@@ -826,6 +833,12 @@ test_lane_extra_flags() {
 		# before the define was added: `undeclared identifier: 'newContext'`,
 		# i.e. the whole lane red, from a suite that touches no network.
 		echo "--mm:refc -d:ssl -d:useOpenssl3"
+		;;
+	cli-record)
+		# `src/tests/cli/ct_ci_parity_test.nim` exercises `ct ci` HTTP + OIDC
+		# refresh + loopback fixture server over `std/asynchttpserver` and
+		# `std/httpclient` (`api_client.nim` requires OpenSSL 3 and threads).
+		echo "-d:ssl -d:useOpenssl3 --threads:on"
 		;;
 	ct-test-incremental | ct-test-incremental-e2e)
 		# test_incremental_adapter_seam.nim imports `ct_incremental_adapter`,
@@ -1106,6 +1119,13 @@ test_lane_files() {
 		# it. A file nothing collects and no guard misses is the quietest hole
 		# there is; naming it here is the whole fix.
 		echo ci/test/identity_live_device_grant_probe.nim
+		;;
+
+	extensions-marketplace-live)
+		# Compile-checked in CI; executed live against a running
+		# extensions_marketplace_server binary (from sibling codetracer-ci)
+		# when CODETRACER_MARKETPLACE_SERVER_BIN or sibling checkout is present.
+		echo src/tests/e2e/test_extensions_marketplace_e2e.nim
 		;;
 
 	host-instantiations)

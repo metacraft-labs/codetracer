@@ -602,6 +602,9 @@ type
       ## PLAT-59: the Visual Replay panes have work due soon — playback
       ## running, a held scrubber's coalesced frame, a request in flight —
       ## so the loop wakes on the panes' clock (`VisualTickMs`).
+    extensionsVM*: ExtensionsPageVM
+      ## EXT-AREQ1: shared headless Extensions Marketplace ViewModel for the
+      ## editor-area virtual tab (`ct-virtual://extensions`).
     operations: OperationHub[ContextTarget, RuntimeOutcome]
       ## The tables `runOperation` dispatches through (`buildOperationTables`).
     lowLevelCursor*: (string, int)
@@ -3120,6 +3123,7 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
   ## followed (§4.5) — before the frame is painted from it.
   # PLAT-60: the Low Level Code listing's cross-reference back to the source —
   # the line its selected instruction came from — while the pane is shown.
+  model.extensionsVM = rt.extensionsVM
   let ll = rt.app.lowLevel
   if ll.loaded and ll.crossRefLine > 0 and
      rt.paneAreaOf(paneLowLevelCode).width > 0 and
@@ -3456,7 +3460,6 @@ proc testsControlTitleAt(rt: TuiRuntime; row, col: int): string =
   let t = rt.app.tests.testsTargetAt(screen, area, row, col)
   case t.kind
   of tpRun: rt.app.tests.run.title
-  of tpRefresh: rt.app.tests.rows[t.row].refresh.title
   of tpOpen: rt.app.tests.rows[t.row].open.title
   else: ""
 
@@ -4571,6 +4574,28 @@ proc constraintsPaneScreen*(rt: TuiRuntime): tuple[area: CellArea,
                         result.area.row + result.area.height)
   result.screen = paintConstraints(g, result.area, rt.app.constraints)
 
+proc testResultsChordFor*(rt: TuiRuntime; operation: string): string =
+  ## Live router-resolved shortcut chord for a Test Results row operation.
+  rt.router.chordFor(operation, rt.sessionFacts, testResultsScopePath(),
+                     rt.navMode, "")
+
+proc actOnTests*(rt: TuiRuntime; act: TestsAct;
+                 outcome: var RuntimeOutcome): TestsActResult =
+  ## CTFEAT-M3: hand `act` to the host (`TuiApp.testsAct`), which runs it
+  ## through `TestResultsVM` and refreshes the pane.
+  outcome.repaint = true
+  if rt.app.testsAct.isNil:
+    rt.note("this window has no Test Results pane host")
+    return
+  result = rt.app.testsAct(act)
+  if result.note.len > 0:
+    rt.note(result.note)
+  if result.opened:
+    rt.hasDockKeys = false
+    if rt.layoutBindingEnabled():
+      rt.app.layoutBinding.focus = paneEditor
+    discard rt.focus.focusPaneKind(paneEditor)
+
 proc actOnConstraints*(rt: TuiRuntime; act: ConstraintsAct;
                        outcome: var RuntimeOutcome): ConstraintsActResult =
   ## PLAT-62: hand `act` to the host (`TuiApp.constraintsAct`), which does it
@@ -5459,6 +5484,8 @@ proc applyBarTop(rt: TuiRuntime; bar: BarSpot; top: int;
     of paneMacroExpansion:
       # §E15: the expansions' view moves; nothing is fetched.
       rt.app.macroExpansion.scrollTop = top
+    of paneCi:
+      rt.app.ci.scrollTop = top
     of paneVerification:
       # PLAT-63: the list's view moves.
       rt.app.verification.scrollTop = top
@@ -6394,6 +6421,11 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     if row.kind == mpHeading:
       rt.toggleMacroExpansionAt(row.callPath, row.callLine, outcome)
     return true
+  of paneCi:
+    if event.button != mbLeft or not rt.app.ci.loaded:
+      return false
+    rt.app.layoutBinding.focus = paneCi
+    return true
   of paneLowLevelCode:
     # PLAT-60 (K61 – K63): a press on an instruction goes to the source line
     # it came from (the desktop's click; the listing's cursor goes on it); a
@@ -6465,31 +6497,38 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     of vtNone:
       return false
   of paneTestResults:
-    # PLAT-53: the ▶ runs the suite; a row's `⟳` records it again and `⏵`
-    # opens its recording in a new tab; a press elsewhere on a row (or its
-    # message) selects it; the scrollbar is the scrollbars' (`routeScrollbars`).
-    # The desktop opens no menu on a row, so a right press does nothing here.
-    if event.button != mbLeft or not rt.app.tests.loaded:
+    # PLAT-53 + CTFEAT-M3: ▶ runs the suite; each row has one smart action
+    # button (⏵ / ⏺⏵ / ⟳⏵); right-click on a row opens its context menu with
+    # disabled states and live router-resolved shortcuts; clicking a row selects
+    # it; the scrollbar is the scrollbars' (`routeScrollbars`).
+    if event.button notin {mbLeft, mbRight} or not rt.app.tests.loaded:
       return false
     let (area, screen) = rt.testsPaneScreen()
     let t = rt.app.tests.testsTargetAt(screen, area, event.row, event.col)
+    if event.button == mbRight:
+      if t.kind in {tpRow, tpOpen} and t.row >= 0 and
+         t.row < rt.app.tests.rows.len:
+        rt.selectTestRow(t.row)
+        let r = rt.app.tests.rows[t.row]
+        let res = rt.actOnTests(TestsAct(kind: takRowMenu, testId: r.testId),
+                                outcome)
+        if res.menu.entries.len > 0:
+          rt.openContextMenu(res.menu, event.row, event.col, outcome)
+        return true
+      return false
     case t.kind
     of tpRun:
       rt.pressTestsControl(rt.app.tests.run,
                            PaneClickRequest(kind: pcTestsRun), outcome)
       return true
-    of tpRefresh, tpOpen:
+    of tpOpen:
       let r = rt.app.tests.rows[t.row]
       rt.app.tests.selected = t.row
-      if t.kind == tpRefresh:
-        rt.pressTestsControl(r.refresh, PaneClickRequest(kind: pcTestsRefresh,
-                             text: r.testId), outcome)
-      else:
-        # §9.3: Ctrl on the press inverts the destination for this press.
-        rt.pressTestsControl(r.open, PaneClickRequest(kind: pcTestsOpen,
-                             text: r.testId,
-                             behaviour: (if event.ctrl: TestsRedirectBehaviour
-                                         else: "")), outcome)
+      # §9.3: Ctrl on the press inverts the destination for this press.
+      rt.pressTestsControl(r.open, PaneClickRequest(kind: pcTestsOpen,
+                           text: r.testId,
+                           behaviour: (if event.ctrl: TestsRedirectBehaviour
+                                       else: "")), outcome)
       return true
     of tpRow:
       rt.selectTestRow(t.row)
@@ -6751,6 +6790,13 @@ proc runContextAction(rt: TuiRuntime; action: ContextAction;
     discard rt.actOnConstraints(ConstraintsAct(kind: cakMenuChoice,
                                                action: action,
                                                target: target), outcome)
+  of caTestSmartOpenOrRecord, caTestRerecord, caTestEnterLastRecording,
+     caTestRunWithoutRecording, caTestOpenInCurrentTab, caTestGoToSource,
+     caTestDeleteRecording:
+    # CTFEAT-M3: a Test Results row's context menu entry.
+    discard rt.actOnTests(TestsAct(kind: takMenuChoice,
+                                   action: action,
+                                   target: target), outcome)
   of caPixelShowValueOrigin:
     # K76: the pixel's origin question; its answer (today the refusal by
     # name) on the status line.
@@ -7761,6 +7807,9 @@ type
     mrAbout
       ## Help > About CodeTracer: the shared About model (`about_vm`) in the
       ## content overlay (About-Dialog.md §5).
+    mrExtensions
+      ## View > Extensions: opens the Extensions Marketplace virtual page tab
+      ## in the main editor pane (`ExtensionsPageVM`, EXT-AREQ1).
 
   MenuBufferOp* = enum
     mboClose, mboReopen, mboNext, mboPrevious, mboSwitch
@@ -7905,6 +7954,8 @@ proc menuRouteOf*(rt: TuiRuntime; action: string): MenuRoute =
       result.reason = NoWrapFileReason
   of AboutAction:
     result = MenuRoute(kind: mrAbout)
+  of "aExtensions":
+    result = MenuRoute(kind: mrExtensions)
   of StopMenuAction:
     # M76: Stop ends the session behind the tab; with none, it is disabled
     # and says so.
@@ -8630,6 +8681,11 @@ proc runMenuAction*(rt: TuiRuntime; action: string;
   of mrAbout:
     rt.showContent(AboutTitle, aboutText(aboutModel(afTerminal)),
                    outcome = outcome)
+  of mrExtensions:
+    if rt.extensionsVM.isNil:
+      rt.extensionsVM = createExtensionsPageVM()
+    rt.extensionsVM.openExtensionsPage()
+    outcome.repaint = true
   of mrNone:
     # Unreachable: `menuRouteOf` gives `mrNone` a reason.
     rt.note(action & " is not available in the terminal")
@@ -10338,6 +10394,23 @@ proc runTestsKeyOperation(rt: TuiRuntime; operation: string;
       else: (if sel < 0: n - 1 else: sel - 1)
     rt.selectTestRow(clamp(next, 0, n - 1))
     true
+  of "context-menu.open":
+    if sel < 0 or sel >= n:
+      rt.note("no test of the Test Results pane is selected")
+      outcome.repaint = true
+      return true
+    let r = rt.app.tests.rows[sel]
+    let res = rt.actOnTests(TestsAct(kind: takRowMenu, testId: r.testId),
+                            outcome)
+    if res.menu.entries.len > 0:
+      let (area, screen) = rt.testsPaneScreen()
+      let rowIdx = screen.listRowOf(sel)
+      let first = clampTestsTop(screen.wrapped.len, rt.app.tests.scrollTop,
+                                screen.listRows)
+      let anchorRow = if rowIdx >= 0: screen.listTop + max(0, rowIdx - first)
+                      else: area.row + 1
+      rt.openContextMenu(res.menu, anchorRow, area.col + 2, outcome)
+    true
   of "list.activate", "list.activate-redirected":
     if sel < 0 or sel >= n:
       rt.note("no test of the Test Results pane is selected")
@@ -10351,6 +10424,18 @@ proc runTestsKeyOperation(rt: TuiRuntime; operation: string;
                          text: r.testId,
                          behaviour: (if redirected: TestsRedirectBehaviour
                                      else: "")), outcome)
+    true
+  of "tests.smart-open-or-record", "tests.rerecord-test",
+     "tests.enter-last-recording", "tests.run-without-recording",
+     "tests.open-test-in-current-tab", "tests.go-to-source",
+     "tests.delete-recording":
+    if sel < 0 or sel >= n:
+      rt.note("no test of the Test Results pane is selected")
+      outcome.repaint = true
+      return true
+    let r = rt.app.tests.rows[sel]
+    discard rt.actOnTests(TestsAct(kind: takKeyOp, testId: r.testId,
+                                   operation: operation), outcome)
     true
   else: false
 
@@ -10625,7 +10710,16 @@ proc buildOperationTables(rt: TuiRuntime) =
 
   let tests = newOperationTable[ContextTarget, RuntimeOutcome]("pane:testResults",
     proc(): bool = focusedOn(paneTestResults) and rt.app.tests.loaded)
-  tests.onEach(ListMoveOperations & @["list.activate", "list.activate-redirected"],
+  tests.onEach(ListMoveOperations &
+               @["list.activate", "list.activate-redirected",
+                 "context-menu.open",
+                 "tests.smart-open-or-record",
+                 "tests.rerecord-test",
+                 "tests.enter-last-recording",
+                 "tests.run-without-recording",
+                 "tests.open-test-in-current-tab",
+                 "tests.go-to-source",
+                 "tests.delete-recording"],
                ask(rt.runTestsKeyOperation(c.name, outcome)))
   hub.add tests
 
@@ -12316,9 +12410,6 @@ proc hostedHotspots*(rt: TuiRuntime; pane: PaneKind;
         case t.kind
         of tpRun:
           result[r].addRun(c, "tests.run-suite", PaneOpArgs())
-        of tpRefresh:
-          result[r].addRun(c, "tests.refresh-test",
-                           PaneOpArgs(path: rt.app.tests.rows[t.row].testId))
         of tpOpen:
           result[r].addRun(c, "tests.open-test",
                            PaneOpArgs(path: rt.app.tests.rows[t.row].testId))
@@ -12657,9 +12748,11 @@ proc paneBodyTargetAt(rt: TuiRuntime; pane: PaneKind; under: CellArea;
     let (area, screen) = rt.testsPaneScreen()
     case rt.app.tests.testsTargetAt(screen, area, r, c).kind
     of tpRow, tpOpen: paneTarget(hkRow)
-    of tpRun, tpRefresh: paneTarget(hkControl)
+    of tpRun: paneTarget(hkControl)
     of tpTrack: paneTarget(hkScrubber)
     of tpText, tpNone: HitTarget()
+  of paneCi:
+    if rt.app.ci.loaded: paneTarget(hkRow) else: HitTarget()
   of paneRequests:
     let (area, screen) = rt.requestsPaneScreen()
     case rt.app.requests.requestsTargetAt(screen, area, r, c).kind

@@ -258,6 +258,14 @@ TEST_MARK_REFRESH = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000
   opacity: 1
   // `colors-ui-text-information-primary` AND NOT an invented `…-accent-…`.
   // The header of this file records what an unknown token costs here: Stylus
+  color: colors-ui-text-information-primary
+
+// STALE RECORDING VISUAL HINT (`TR-AREQ1`): when `codetracer test` marks a
+// test stale, brighten its single smart button so the user sees at a glance
+// that clicking it will re-record & enter rather than enter a cached trace.
+.test-results-open-btn.stale
+  opacity: 1
+  color: colors-ui-text-warning-primary
   // emits the identifier verbatim, the browser drops the declaration, and the
   // rule silently does nothing. This one is in `generated/mapped.styl`; the
   // first name tried was not.

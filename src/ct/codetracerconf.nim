@@ -28,7 +28,19 @@ type
     run,        ## All-in-one: start + exec + finish
     log,        ## Append a manual log line
     status,     ## Print run status
-    cancel      ## Cancel a run
+    cancel,     ## Cancel a run
+    whoami,     ## Show authenticated CodeTracer CI identity (mcl login)
+    orgs,       ## List organizations
+    projects,   ## List, inspect, create, update projects or view project insights
+    runs,       ## List CI runs with filters
+    list,       ## Alias for runs: list CI runs
+    logs,       ## Read or stream CI run logs
+    processes,  ## Inspect process tree, metrics, or environment for a run
+    traces,     ## List recorded traces for a run
+    download,   ## Download a recorded CI trace
+    retry,      ## Retry / re-run a CI run
+    insights,   ## Show organization or project CI insights
+    token       ## Manage CI API tokens (list, create, revoke)
 
   OmniscientDbMode* {.pure.} = enum
     ## M31 — client-controlled omniscient-DB upload mode for
@@ -141,6 +153,7 @@ type
     `gfx-replay`,  ## ct gfx-replay — forwards to ``ct_gfx_player``
     doctor,        ## ct doctor [<lang>] — recorder readiness probe
     plugins,       ## ct plugins [status] — installed plugins and their faults
+    extensions,    ## ct extensions <cmd> — Extensions Marketplace client
 
     # M7 (CodeTracer Launcher campaign): help delegate subcommands.
     # These power the `help-delegate` protocol from the launcher
@@ -533,6 +546,8 @@ type
     of StartUpCommand.ci:
       ciToken*: Option[string]
       ciBaseUrl*: Option[string]
+      ciOrg*: Option[string]
+      ciJson*: bool
       case ciCommand*: CICommand
       of CICommand.noCommand:
         discard
@@ -565,9 +580,67 @@ type
       of CICommand.log:
         ciLogMessage*: string
       of CICommand.status:
-        discard
+        ciStatusRunId*: Option[string]
       of CICommand.cancel:
+        ciCancelRunId*: Option[string]
+      of CICommand.whoami:
         discard
+      of CICommand.orgs:
+        discard
+      of CICommand.projects:
+        ciProjectsAction*: string
+        ciProjectsTarget*: Option[string]
+        ciProjectsRepo*: Option[string]
+        ciProjectsName*: Option[string]
+        ciProjectsDefaultBranch*: Option[string]
+        ciProjectsCreateToken*: bool
+      of CICommand.runs:
+        ciRunsStatus*: Option[string]
+        ciRunsBranch*: Option[string]
+        ciRunsRepo*: Option[string]
+        ciRunsProject*: Option[string]
+        ciRunsSearch*: Option[string]
+        ciRunsPage*: int
+        ciRunsPageSize*: int
+      of CICommand.list:
+        ciListStatus*: Option[string]
+        ciListBranch*: Option[string]
+        ciListRepo*: Option[string]
+        ciListProject*: Option[string]
+        ciListSearch*: Option[string]
+        ciListPage*: int
+        ciListPageSize*: int
+      of CICommand.logs:
+        ciLogsRunId*: Option[string]
+        ciLogsPid*: Option[int]
+        ciLogsStream*: Option[string]
+        ciLogsAfterSequence*: int
+        ciLogsLimit*: int
+        ciLogsFollow*: bool
+        ciLogsRaw*: bool
+        ciLogsStripAnsi*: bool
+      of CICommand.processes:
+        ciProcessesRunId*: Option[string]
+        ciProcessesPid*: Option[int]
+        ciProcessesMetrics*: bool
+        ciProcessesEnv*: bool
+      of CICommand.traces:
+        ciTracesRunId*: Option[string]
+      of CICommand.download:
+        ciDownloadRunId*: string
+        ciDownloadTraceId*: string
+        ciDownloadOutput*: Option[string]
+        ciDownloadUrlOnly*: bool
+      of CICommand.retry:
+        ciRetryRunId*: string
+      of CICommand.insights:
+        ciInsightsProject*: Option[string]
+      of CICommand.token:
+        ciTokenAction*: string
+        ciTokenId*: Option[string]
+        ciTokenName*: Option[string]
+        ciTokenScopes*: Option[string]
+        ciTokenProject*: Option[string]
     of StartUpCommand.`index-diff`:
       indexDiffTracePath*: string
     of StartUpCommand.edit:
@@ -647,6 +720,8 @@ type
     # Plugins pane shows, from what is on disk.
     of StartUpCommand.plugins:
       pluginsAction*: string
+    of StartUpCommand.extensions:
+      extensionsAction*: string
 
     # M7: Help delegate subcommands. The full machinery lives in
     # ``src/ct/launch/help_delegate.nim``; here we just declare the
@@ -893,10 +968,82 @@ proc toCodetracerConf*(c: CtCli): CodetracerConf =
       result.ciLogMessage = c.`ci`.`log`.ciLogMessage
     of CtCliCiCommand.`status`:
       result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`status`)
+      result.ciStatusRunId = c.`ci`.`status`.ciStatusRunId
     of CtCliCiCommand.`cancel`:
       result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`cancel`)
+      result.ciCancelRunId = c.`ci`.`cancel`.ciCancelRunId
+    of CtCliCiCommand.`whoami`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`whoami`)
+    of CtCliCiCommand.`orgs`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`orgs`)
+    of CtCliCiCommand.`projects`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`projects`)
+      result.ciProjectsAction = c.`ci`.`projects`.ciProjectsAction
+      result.ciProjectsTarget = c.`ci`.`projects`.ciProjectsTarget
+      result.ciProjectsRepo = c.`ci`.`projects`.ciProjectsRepo
+      result.ciProjectsName = c.`ci`.`projects`.ciProjectsName
+      result.ciProjectsDefaultBranch = c.`ci`.`projects`.ciProjectsDefaultBranch
+      result.ciProjectsCreateToken = c.`ci`.`projects`.ciProjectsCreateToken
+    of CtCliCiCommand.`runs`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`runs`)
+      result.ciRunsStatus = c.`ci`.`runs`.ciRunsStatus
+      result.ciRunsBranch = c.`ci`.`runs`.ciRunsBranch
+      result.ciRunsRepo = c.`ci`.`runs`.ciRunsRepo
+      result.ciRunsProject = c.`ci`.`runs`.ciRunsProject
+      result.ciRunsSearch = c.`ci`.`runs`.ciRunsSearch
+      result.ciRunsPage = c.`ci`.`runs`.ciRunsPage
+      result.ciRunsPageSize = c.`ci`.`runs`.ciRunsPageSize
+    of CtCliCiCommand.`list`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`list`)
+      result.ciListStatus = c.`ci`.`list`.ciListStatus
+      result.ciListBranch = c.`ci`.`list`.ciListBranch
+      result.ciListRepo = c.`ci`.`list`.ciListRepo
+      result.ciListProject = c.`ci`.`list`.ciListProject
+      result.ciListSearch = c.`ci`.`list`.ciListSearch
+      result.ciListPage = c.`ci`.`list`.ciListPage
+      result.ciListPageSize = c.`ci`.`list`.ciListPageSize
+    of CtCliCiCommand.`logs`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`logs`)
+      result.ciLogsRunId = c.`ci`.`logs`.ciLogsRunId
+      result.ciLogsPid = c.`ci`.`logs`.ciLogsPid
+      result.ciLogsStream = c.`ci`.`logs`.ciLogsStream
+      result.ciLogsAfterSequence = c.`ci`.`logs`.ciLogsAfterSequence
+      result.ciLogsLimit = c.`ci`.`logs`.ciLogsLimit
+      result.ciLogsFollow = c.`ci`.`logs`.ciLogsFollow
+      result.ciLogsRaw = c.`ci`.`logs`.ciLogsRaw
+      result.ciLogsStripAnsi = c.`ci`.`logs`.ciLogsStripAnsi
+    of CtCliCiCommand.`processes`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`processes`)
+      result.ciProcessesRunId = c.`ci`.`processes`.ciProcessesRunId
+      result.ciProcessesPid = c.`ci`.`processes`.ciProcessesPid
+      result.ciProcessesMetrics = c.`ci`.`processes`.ciProcessesMetrics
+      result.ciProcessesEnv = c.`ci`.`processes`.ciProcessesEnv
+    of CtCliCiCommand.`traces`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`traces`)
+      result.ciTracesRunId = c.`ci`.`traces`.ciTracesRunId
+    of CtCliCiCommand.`download`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`download`)
+      result.ciDownloadRunId = c.`ci`.`download`.ciDownloadRunId
+      result.ciDownloadTraceId = c.`ci`.`download`.ciDownloadTraceId
+      result.ciDownloadOutput = c.`ci`.`download`.ciDownloadOutput
+      result.ciDownloadUrlOnly = c.`ci`.`download`.ciDownloadUrlOnly
+    of CtCliCiCommand.`retry`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`retry`)
+      result.ciRetryRunId = c.`ci`.`retry`.ciRetryRunId
+    of CtCliCiCommand.`insights`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`insights`)
+      result.ciInsightsProject = c.`ci`.`insights`.ciInsightsProject
+    of CtCliCiCommand.`token`:
+      result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`token`)
+      result.ciTokenAction = c.`ci`.`token`.ciTokenAction
+      result.ciTokenId = c.`ci`.`token`.ciTokenId
+      result.ciTokenName = c.`ci`.`token`.ciTokenName
+      result.ciTokenScopes = c.`ci`.`token`.ciTokenScopes
+      result.ciTokenProject = c.`ci`.`token`.ciTokenProject
     result.ciToken = c.`ci`.ciToken
     result.ciBaseUrl = c.`ci`.ciBaseUrl
+    result.ciOrg = c.`ci`.ciOrg
+    result.ciJson = c.`ci`.ciJson
   of CtCliCommand.`indexDiff`:
     result = CodetracerConf(cmd: StartUpCommand.`index-diff`)
     result.indexDiffTracePath = c.`indexDiff`.indexDiffTracePath
@@ -971,6 +1118,9 @@ proc toCodetracerConf*(c: CtCli): CodetracerConf =
   of CtCliCommand.`plugins`:
     result = CodetracerConf(cmd: StartUpCommand.`plugins`)
     result.pluginsAction = c.`plugins`.pluginsAction
+  of CtCliCommand.`extensions`:
+    result = CodetracerConf(cmd: StartUpCommand.`extensions`)
+    result.extensionsAction = c.`extensions`.extensionsAction
   of CtCliCommand.`ctDescribeCommands`:
     result = CodetracerConf(cmd: StartUpCommand.`ct-describe-commands`)
   of CtCliCommand.`ctHelp`:

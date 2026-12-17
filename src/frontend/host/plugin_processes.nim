@@ -54,6 +54,11 @@ type
     bisect*: Bisect
     problems*: seq[string]
     launcherRoot: string
+    startDir: string
+    frontEnd: string
+    surfaces: FrontEnd
+    attachedSession: SessionViewModel
+    attachedSessionId: string
     toStart: seq[string]
       ## Plugins the host's activation reached, started by `attach` AFTER
       ## `activateFor` returns (`activationFor`).
@@ -140,6 +145,9 @@ proc openSessionPlugins*(session: SessionViewModel; sessionId: string;
   p.host = newPluginHost(semver(1, 0, 0), frontEnd = surfaces,
                          extensionsEnabled = extensionsEnabled)
   p.launcherRoot = launcherRoot
+  p.startDir = startDir
+  p.frontEnd = frontEnd
+  p.surfaces = surfaces
   p.settingsPath = pluginSettingsPath(launcherRoot)
   p.settings = readSettings(p.settingsPath)
   p.sup.logDir = ctStateDir() / "plugin-logs" /
@@ -198,6 +206,8 @@ proc attach*(p: SessionPlugins; session: SessionViewModel; sessionId: string) =
   ## Mirror the session to the plugins and activate those `trace-opened`
   ## reaches (§4.2).
   if p.isNil or not p.sup.extensionsEnabled: return
+  p.attachedSession = session
+  p.attachedSessionId = sessionId
   p.sup.attachSession(session, sessionId)
   discard p.host.activateFor(ActivationEvent(kind: aeTraceOpened))
   for f in p.host.activationFaults:
@@ -209,6 +219,80 @@ proc attach*(p: SessionPlugins; session: SessionViewModel; sessionId: string) =
       p.sup.activate(id)
     except CatchableError as e:
       p.problems.add "plugin '" & id & "' could not be started: " & e.msg
+
+proc reloadInstalledPlugins*(p: SessionPlugins; startDir = "") =
+  ## Re-discovers installed plugin packages from disk after an install, update,
+  ## enable/disable, or uninstall from the Extensions page or `ct extensions`
+  ## CLI, reconciling `Supervisor` and `PluginHost` live while strictly
+  ## preserving Extensibility-Model.md §11.3 explicit capability consent
+  ## (newly installed plugins with undecided capabilities wait in
+  ## `awaitingConsent` and are never auto-granted).
+  if p.isNil or p.sup.isNil or not p.sup.extensionsEnabled:
+    return
+  let dir = if startDir.len > 0: startDir else: p.startDir
+  let oldLogDir = p.sup.logDir
+  let oldWasmHost = p.sup.wasmHost
+  p.sup.shutdown()
+  if not p.host.isNil:
+    p.host.deactivateAll()
+
+  p.problems = @[]
+  p.awaitingConsent = @[]
+  p.toStart = @[]
+  p.settings = readSettings(p.settingsPath)
+  p.sup = newSupervisor(p.frontEnd, "1.0.0", true)
+  p.sup.wasmHost = oldWasmHost
+  p.sup.logDir = oldLogDir
+  try:
+    p.sup.applyTestThresholds(getEnv(TestThresholdsEnv, ""))
+  except ValueError as e:
+    p.problems.add TestThresholdsEnv & " ignored: " & e.msg
+  p.sup.onDisable = proc(id: string; enabled: bool) =
+    p.entryFor(id)["enabled"] = %enabled
+    p.writeSettings()
+  p.host = newPluginHost(semver(1, 0, 0), frontEnd = p.surfaces,
+                         extensionsEnabled = true)
+
+  p.load = loadPluginPackages(discoverInstalledPlugins(dir))
+  for e in p.load.problems:
+    p.problems.add render(e)
+  var installed: seq[string]
+  for lp in p.load.packages:
+    p.sup.addPackage(lp.installed.dir, lp.package)
+    for pp in lp.package.plugins:
+      let id = pp.parsed.manifest.id
+      installed.add id
+      p.host.register(pp.text, lp.installed.manifestPath,
+                      activationFor(p, id))
+  for e in p.sup.bindingConflicts():
+    p.problems.add render(e)
+
+  let parse = loadGrantLedger(p.launcherRoot)
+  var ledger = parse.ledger
+  var swept = false
+  for id in ledger.plugins:
+    if id notin installed:
+      discard ledger.forget(id)
+      swept = true
+  if swept:
+    discard updateGrantLedger(p.launcherRoot, proc(l: var GrantLedger) =
+      for id in l.plugins:
+        if id notin installed: discard l.forget(id))
+  p.host.attachGrantLedger(ledger)
+  p.host.resolveAll()
+  for e in p.host.loadErrors():
+    p.problems.add render(e)
+  for id in installed:
+    let entry = p.settings{"plugins"}{id}
+    let enabled = entry.isNil or entry{"enabled"}.getBool(true)
+    p.sup.configure(id, enabled and not p.refused(id),
+                    if entry.isNil: nil else: entry{"settings"})
+    if p.needsConsent(id):
+      p.awaitingConsent.add id
+      p.sup.slot(id).sessionDisabled = true
+
+  if not p.attachedSession.isNil:
+    p.attach(p.attachedSession, p.attachedSessionId)
 
 proc closedPanes*(p: SessionPlugins): seq[string] =
   ## The plugin panes the user closed in the terminal's layout, remembered in

@@ -54,6 +54,8 @@ from ../viewmodel/viewmodels/test_results_vm import TestResultsVM,
   createTestResultsVM
 from ../viewmodel/viewmodels/constraints_vm import ConstraintsVM,
   createConstraintsVM
+from ../viewmodel/viewmodels/ci_panel_vm import CiPanelVM, createCiPanelVM,
+  attachEditorVM
 import isonim/viewmodel as isovm
 from isonim/web/dom_api import nil
 from ./pane_host_lookup import tabOfPaneHost
@@ -82,8 +84,9 @@ type
       ## PLAT-60: the same, for `supportsSteppingGranularity`.
     testResultsVM*: TestResultsVM
     constraintsVM*: ConstraintsVM
-      ## The Test Results and Constraints panes' ViewModels for this tab,
-      ## created on first use (`testResultsVMOf`, `constraintsVMOf`).
+    ciPanelVM*: CiPanelVM
+      ## The Test Results, Constraints, and CI panes' ViewModels for this tab,
+      ## created on first use (`testResultsVMOf`, `constraintsVMOf`, `ciPanelVMOf`).
     wired*: bool
       ## Whether the session's middleware and subscriptions are installed —
       ## each session's are, exactly once.
@@ -295,6 +298,18 @@ proc constraintsVMOf*(session: ReplaySession): ConstraintsVM =
     vms.constraintsVM = createPageLived(proc(): ConstraintsVM = createConstraintsVM())
   vms.constraintsVM
 
+proc ciPanelVMOf*(session: ReplaySession): CiPanelVM =
+  ## The CI panel ViewModel of `session`'s tab, created on first use and
+  ## attached to the tab's `EditorVM` whenever one exists so virtual CI log
+  ## tabs live in that tab's editor model.
+  let vms = ensureViewModels(session)
+  if vms.ciPanelVM.isNil:
+    let editor = if not vms.vm.isNil: vms.vm.editorVM else: nil
+    vms.ciPanelVM = createPageLived(proc(): CiPanelVM = createCiPanelVM(editor))
+  elif not vms.vm.isNil and not vms.vm.editorVM.isNil and vms.ciPanelVM.editorVM.isNil:
+    vms.ciPanelVM.attachEditorVM(vms.vm.editorVM)
+  vms.ciPanelVM
+
 proc needsServerSession*(vms: SessionViewModels;
                          serverOwnsSession: bool): bool =
   ## Whether a tab that now holds a recording must turn its page-owned
@@ -351,6 +366,8 @@ proc disposeViewModels*(session: ReplaySession) =
     isovm.dispose(vms.testResultsVM)
   if not vms.constraintsVM.isNil:
     isovm.dispose(vms.constraintsVM)
+  if not vms.ciPanelVM.isNil:
+    isovm.dispose(vms.ciPanelVM)
   vms.vm = nil
   vms.debuggerSession = nil
   vms.mirror = nil
@@ -358,3 +375,4 @@ proc disposeViewModels*(session: ReplaySession) =
   vms.collabAdapter = nil
   vms.testResultsVM = nil
   vms.constraintsVM = nil
+  vms.ciPanelVM = nil

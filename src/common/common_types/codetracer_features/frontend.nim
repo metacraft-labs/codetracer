@@ -398,7 +398,8 @@ type
     aCodeFont4,                   # View > Fonts > Cascadia Code
     aCodeFont5,                   # View > Fonts > Victor Mono
     aCodeFont6,                   # View > Fonts > SF Mono
-    aCodeFont7                    # View > Fonts > Recursive Mono
+    aCodeFont7,                   # View > Fonts > Recursive Mono
+    aExtensions                   # View > Extensions (opens Extensions virtual page tab)
 
   InputShortcutMap* = TableLike[langstring, langstring]
 
@@ -598,7 +599,15 @@ type
       ## Multi-process Sequence Diagram pane (`ct/sequence-diagram-load`),
       ## strictly backend-windowed and lazily virtualized. Absent from default
       ## single-process layouts; opened on demand in multi-process sessions.
-    Notifications = 52
+    CI = 52
+    CiLog = 53
+      ## CodeTracer CI narrow-sidebar panel (`CIP-AREQ1`–`CIP-AREQ4`). Placed
+      ## beside Files / VCS / Tests in the default left sidebar stack; opens
+      ## CI logs as read-only virtual files (`ct-ci://...`) in the editor area.
+    ExtensionsPage = 54
+      ## Extensions Marketplace virtual page tab (`ct-virtual://extensions`)
+      ## opened inside the main editor area (`ExtensionsPageVM`, EXT-AREQ1).
+    Notifications = 55
       ## View › Notifications: every notice this window was given, newest
       ## first, laid out as the PROBLEMS pane. A sidebar pane: `ui/layout`
       ## pins it to the RIGHT auto-hide edge on startup (the way BUILD and
@@ -842,14 +851,15 @@ proc paneHomesForMode*(mode: LayoutMode): seq[seq[int]] =
   case mode
   of DebugMode, CalltraceLayoutMode:
     @[
-      @[ord(Content.TestResults), ord(Content.Filesystem)]
+      @[ord(Content.TestResults), ord(Content.Filesystem)],
+      @[ord(Content.CI), ord(Content.Filesystem)]
     ]
   of EditMode, QuickEditMode, InteractiveEditMode:
-    # CONSTRAINTS keeps its column here and TESTS does not: the editing surface
-    # has no EVENT LOG to nest CONSTRAINTS under (`modeHiddenContentIds`), and
-    # a circuit's cost is a thing you act on while editing the circuit.
+    # CONSTRAINTS keeps its column here and TESTS/CI nest in the narrow left
+    # sidebar stack alongside Files and VCS (`CIP-AREQ3`).
     @[
-      @[ord(Content.TestResults), ord(Content.Filesystem)]
+      @[ord(Content.TestResults), ord(Content.Filesystem)],
+      @[ord(Content.CI), ord(Content.Filesystem)]
     ]
 
 proc modeDefaultOmittedContentIds*(mode: LayoutMode): seq[int] =

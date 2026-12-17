@@ -30,7 +30,7 @@ import
   asyncjs, strformat, strutils, sequtils, jsffi, algorithm, jsconsole, macros,
   options, json, tables,
   ui/[agent_activity, agent_workspace, layout, editor, trace, event_log,
-      sequence_diagram, state, calltrace, menu, status,
+      sequence_diagram, extensions_page, state, calltrace, menu, status,
       debug_toolbar, flow, filesystem, vcs, value, repl,
       build, errors, search_results, welcome_screen, scratchpad,
       trace_log, terminal_output, shell,
@@ -41,7 +41,7 @@ import
   # so) precisely so a non-Electron caller can use it; `onNoTrace` reads the
   # editor's declared width out of the layout config with it.
   index/[layout_config_repair, editor_working_set],
-  ui/[test_results, constraints, generated_code, low_level_code_host,
+  ui/[test_results, constraints, ci_panel, generated_code, low_level_code_host,
       editor_chrome, point_list, editor_points, verification],
   # Extensibility-Model.md §11: the installed plugins' panes, palette
   # entries, status item and keys (`ui/plugin_panes`, over `plugin_hooks`).
@@ -79,7 +79,7 @@ import
   platform_host,
   ../ct_test/contracts,
   ../common/noir_constraints,
-  viewmodel/viewmodels/[test_results_vm, constraints_vm, point_list_vm],
+  viewmodel/viewmodels/[test_results_vm, constraints_vm, ci_panel_vm, point_list_vm],
   # THE DESKTOP TEST-RUNNER HOST (`GUI/Core-Panes/Test-Results-Pane.md` §4).
   # Imported unconditionally: it is backend-agnostic by construction — its two
   # effects are injected — and compiling it on both arms is what keeps the
@@ -2929,6 +2929,8 @@ proc bindWindowToSession(session: ReplaySession) =
     test_results.bindTestResultsVM(testResultsVMOf(session))
   initPanelVM("bindConstraintsVM"):
     constraints.bindConstraintsVM(constraintsVMOf(session))
+  initPanelVM("bindCiPanelVM"):
+    ci_panel.bindCiPanelVM(ciPanelVMOf(session))
   let vm = sessionVMOf(session)
   if vm.isNil:
     # A tab with no session yet — a "+" tab's welcome screen. It has no
@@ -7446,6 +7448,7 @@ var actions*: array[ClientAction, ClientActionHandler] = [
   aCodeFont5: proc(actionData: JsObject) = data.selectCodeFont(5),
   aCodeFont6: proc(actionData: JsObject) = data.selectCodeFont(6),
   aCodeFont7: proc(actionData: JsObject) = data.selectCodeFont(7),
+  aExtensions: proc(actionData: JsObject) = openExtensionsVirtualTab(data),
 ]
 
 data.actions = actions
@@ -8115,7 +8118,17 @@ when defined(ctWeb):
                 if refusal.len > 0 and
                    not test_results.testResultsVMInstance.isNil:
                   test_results.testResultsVMInstance.noteRowActionRefusal(
-                    refusal)))
+                    refusal))
+            testsVM.setSecondaryRowActions(
+              runSingleTest = proc(testId, selector: string) =
+                let refusal = web_noir_build.startNoirTests()
+                if refusal.len > 0 and
+                   not test_results.testResultsVMInstance.isNil:
+                  test_results.testResultsVMInstance.noteRowActionRefusal(
+                    refusal),
+              goToSource = test_results.openTestSourceLocation,
+              deleteRecording = proc(testId, recordingId: string): string =
+                ""))
 
           # AND THE PANE IS TOLD WHICH RECORDING NOW EXISTS.
           #
@@ -8276,6 +8289,9 @@ when defined(ctWeb):
             # GCL-D18: marks the generated-code tab stale, suspends the
             # correspondence, and KEEPS the rows.
             generated_code.noteEditorSourceEdited(path)
+            # TR-AREQ1: editing source marks cached test recordings stale so
+            # the smart button immediately switches to re-record & enter.
+            test_results.noteEditorSourceEdited(path)
 
         # THE CURSOR IS THE SUBJECT OF THE OPERATION (GCL-D10), and this is
         # where the editor's caret reaches it. Named procs on both ends rather
@@ -9334,6 +9350,19 @@ if inElectron:
                              policy: TraceOpenPolicy): string =
           data.desktopPlaceTestRecording(desktopTestRunHost.vm, testId,
                                          recordingId, policy))
+      desktopTestRunHost.installDesktopSecondaryRowActions(
+        singleTestDispatch = proc(workspaceRoot, file, selector: string): string =
+          data.runTestSuite(workspaceRoot)
+          "",
+        goToSource = test_results.openTestSourceLocation,
+        deleteRecording = proc(testId, recordingId: string): string =
+          "")
+      block:
+        let prevSourceChanged = editor.editorSourceChangedHook
+        editor.editorSourceChangedHook = proc(path: cstring) =
+          if not prevSourceChanged.isNil:
+            prevSourceChanged(path)
+          test_results.noteEditorSourceEdited(path)
       # THE PROJECT'S RUN (Edit-Mode-Toolbar.md §9.4): `ct record <folder>` by
       # the main process (`CODETRACER::run-program`), its recording opened by
       # `openRecording` above — the same placement as a test's, keyed by the

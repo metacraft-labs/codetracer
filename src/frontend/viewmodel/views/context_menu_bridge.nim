@@ -173,8 +173,13 @@ when defined(js):
             hideContextMenu()
 
       let sublabel =
-        if option.disabled and option.disabledReason.len > 0: option.disabledReason
-        else: option.hint
+        if option.disabled and option.disabledReason.len > 0:
+          if option.hint.len > 0 and ($option.hint) notin ($option.disabledReason):
+            cstring(($option.disabledReason) & " · " & ($option.hint))
+          else:
+            option.disabledReason
+        else:
+          option.hint
       if sublabel.len > 0:
         let hint = kdom.document.createElement(cstring"span")
         hint.classList.add(cstring"ct-menu-item-sublabel")

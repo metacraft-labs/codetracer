@@ -154,6 +154,7 @@ var
     ## Set by the host (`ui_js`): the menus and tooltips re-read their
     ## chords.
   toggleSidePanelsHook*: proc(data: Data) = nil
+  testResultsKeyHook*: proc(operation: string): bool = nil
     ## `ui/layout.toggleSidePanels`, installed by `ui_js` (the layout reaches
     ## the editor, which reaches this module, so it cannot be imported here).
   toggleMacroExpansionHook*: proc(editor: EditorViewComponent) = nil
@@ -1030,6 +1031,12 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
       return nkLeaveToElement
     discard viewOperation(scroller, res.operation)
     return nkHandled
+  of "tests.smart-open-or-record", "tests.rerecord-test",
+     "tests.enter-last-recording", "tests.run-without-recording",
+     "tests.open-test-in-current-tab", "tests.go-to-source",
+     "tests.delete-recording":
+    if not testResultsKeyHook.isNil and testResultsKeyHook(res.operation):
+      return nkHandled
   else: discard
   let action = clientActionOf(op)
   if action.len > 0 and runAction(action):
@@ -1386,6 +1393,13 @@ proc testChordForOperation(operation: cstring): cstring =
 copyChordOf = proc(): string =
   deskRouter.chordFor("list.copy", desktopFacts(), desktopScopePath(),
                       nmNormal, "")
+
+proc chordForTestResultsOp*(operation: string): string =
+  ## Live router-resolved keyboard shortcut for a Test Results pane operation
+  ## (`Test-Results-Pane.md` TR-AREQ3, matching DM-AREQ5). Consults the active
+  ## base keymap plus user `keybindings.json` in `pane:testResults` scope.
+  let path = @[element(ekWindow, "window"), pane("testResults")]
+  deskRouter.chordFor(operation, desktopFacts(), path, nmNormal, "")
 
 proc importStoredPreset() =
   ## The ONE-TIME IMPORT of the old shortcuts dialog's stepping preset, which

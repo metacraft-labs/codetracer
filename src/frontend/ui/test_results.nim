@@ -30,13 +30,20 @@ import
 
 from isonim/web/dom_api import nil
 from ./pane_host_lookup import tabOfPaneHost
+import isonim/core/signals
 import isonim/web/web_renderer
 import ../viewmodel/page_lifetime
-import ./panel_host
+from ./panel_host import setPanelRenderer
+import ../viewmodel/input/[dom_pointer, dom_pane_presses, pane_presses]
+from std/jsffi import JsObject
 from ../viewmodel/session_vm import SessionViewModel
 from ../viewmodel/viewmodels/test_results_vm import
   TestResultsVM, createTestResultsVM, setCatalog, setRunAbsence, clearRun,
-  ingestEvent, applyRunText
+  ingestEvent, applyRunText, setShortcutResolver, testRowMenuActionOfOperation,
+  runSelectedRowMenuAction, noteRowActionRefusal, markAllTestsStale,
+  refreshStaleness, selectTest
+from ../viewmodel/viewmodels/build_diagnostics import resolvedPath
+from ./key_router import chordForTestResultsOp, testResultsKeyHook
 import ../viewmodel/views/isonim_test_results_view
 
 var testResultsVMInstance*: TestResultsVM
@@ -56,6 +63,9 @@ proc applyHostInstallers(vm: TestResultsVM) =
   if vm.isNil or vm in installedVMs:
     return
   installedVMs.add vm
+  # TR-AREQ3: every Test Results VM resolves live keyboard shortcuts through
+  # the desktop/web keymap router so context menus always reflect user rebinds.
+  vm.setShortcutResolver(chordForTestResultsOp)
   for install in hostInstallers:
     install(vm)
 
@@ -120,6 +130,65 @@ setPanelRenderer(Content.TestResults,
     renderTestResultsPanel[WebRenderer, dom_api.Element](r,
       testResultsVMForHost(host)))
 
+proc openTestSourceLocation*(file: string; line: int): string =
+  ## `TR-AREQ2` Go to Test Source on Desktop/Web: open the test's file at its
+  ## 1-based line in the editor (mirrors `ui/constraints.openConstraintSource`).
+  if file.len == 0:
+    return "This test has no source file location"
+  let folder = if data.isNil or data.startOptions.folder.isNil: ""
+               else: $data.startOptions.folder
+  discard data.openLocation(cstring(resolvedPath(file, folder)),
+                            max(line, 1), 1)
+  ""
+
+proc noteEditorSourceEdited*(path: cstring) =
+  ## `TR-AREQ1`: when source code is edited in the editor, re-evaluate
+  ## staleness (if a live `ct test` checker is installed) or mark recorded
+  ## tests stale so the single smart button immediately offers re-record & enter.
+  let reason =
+    if path.isNil or ($path).len == 0: "source modified"
+    else: "source modified: " & $path
+  for vm in installedVMs:
+    if not vm.isNil:
+      if not vm.stalenessChecker.val.isNil:
+        vm.refreshStaleness()
+      else:
+        vm.markAllTestsStale(reason)
+  if not testResultsVMInstance.isNil and testResultsVMInstance notin installedVMs:
+    if not testResultsVMInstance.stalenessChecker.val.isNil:
+      testResultsVMInstance.refreshStaleness()
+    else:
+      testResultsVMInstance.markAllTestsStale(reason)
+
 method register*(self: TestResultsComponent, api: MediatorWithSubscribers) =
   self.api = api
   initTestResultsVM()
+
+# TR-AREQ2 / TR-AREQ3: right-click or keyboard `context-menu.open` on a Test
+# Results row selects it and displays all 7 per-test operations with explicit
+# disabled states and live router-resolved shortcuts.
+proc closestTestId(el: JsObject): string
+  {.importjs: "(function(e){if(!e||!e.closest)return '';var r=e.closest('[data-ct-test-id]');return r?(r.getAttribute('data-ct-test-id')||''):'';})(#)".}
+
+registerPaneOperation("context-menu.open", "testResults", proc(p: ElementPress): bool =
+  let vm = testResultsVMForHost(cast[dom_api.Element](p.element))
+  if vm.isNil:
+    return false
+  var testId = closestTestId(p.element)
+  if testId.len == 0:
+    testId = vm.selectedTestId.val
+  if testId.len == 0:
+    return false
+  vm.selectTest(testId)
+  p.showMenuAt(rowMenuItems(vm, testId)))
+
+# TR-AREQ3: route focused Test Results pane keyboard shortcuts through the
+# shared ViewModel's `runSelectedRowMenuAction`.
+testResultsKeyHook = proc(operation: string): bool =
+  let (ok, action) = testRowMenuActionOfOperation(operation)
+  if not ok or testResultsVMInstance.isNil:
+    return false
+  let refusal = testResultsVMInstance.runSelectedRowMenuAction(action)
+  if refusal.len > 0:
+    testResultsVMInstance.noteRowActionRefusal(refusal)
+  true

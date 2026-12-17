@@ -146,12 +146,11 @@ suite "PLAT-53: the terminal's Test Results painter":
       if not (row0.contains("test_passes_with_a_rather_long_name") or
               row0.contains("…")):
         inc bad; checkpoint("cut at " & $width & ": " & row0)
-      # Every control hit-tests as drawn.
+      # Every control hit-tests as drawn (single smart action button + row + run).
       let a = area.col + f.starts[4]
-      if f.mode != fmScroll and a + 3 < area.col + area.width:
+      if f.mode != fmScroll and a + 1 < area.col + area.width:
         let r1 = s.listTop + 1
-        if m.testsTargetAt(s, area, r1, a).kind != tpRefresh or
-           m.testsTargetAt(s, area, r1, a + 2).kind != tpOpen or
+        if m.testsTargetAt(s, area, r1, a).kind != tpOpen or
            m.testsTargetAt(s, area, r1, area.col + 3).kind != tpRow or
            m.testsTargetAt(s, area, s.listTop + 2, area.col + 4).kind != tpRow:
           inc bad; checkpoint("hits at " & $width)
@@ -310,10 +309,10 @@ suite "PLAT-53: the terminal's Test Results pane over the real host":
     ck src.host.running
     ck rt.app.tests.headline == "running…"
     ck not rt.app.tests.run.enabled
-    # A DISABLED CONTROL SAYS WHY and runs nothing: ⟳ while the suite runs.
+    # A DISABLED CONTROL SAYS WHY and runs nothing: smart button while the suite runs (unrecorded).
     let (_, s1) = rt.testsPaneScreen()
-    let refreshCol = area.col + s1.fit.starts[4]
-    let busy = rt.press(s1.listTop, refreshCol)
+    let openCol = area.col + s1.fit.starts[4]
+    let busy = rt.press(s1.listTop, openCol)
     ck busy.paneClick.kind == pcNone
     ck rt.app.notification == "A test run is already in progress"
     ck rt.settle(src)
@@ -366,7 +365,7 @@ suite "PLAT-53: the terminal's Test Results pane over the real host":
     # THE FAILING TEST'S ⏵ — record-and-open: the real `ct record-test`.
     let (_, s3) = rt.testsPaneScreen()
     let failRow = s3.listTop + s3.listRowOf(1)
-    let openCol = area.col + s3.fit.starts[4] + 2
+    let openCol = area.col + s3.fit.starts[4]
     let o = rt.press(failRow, openCol)
     ck o.paneClick.kind == pcTestsOpen and o.paneClick.text == rt.app.tests.rows[1].testId
     ck src.applyClick(rt, o.paneClick)
@@ -389,7 +388,7 @@ suite "PLAT-53: the terminal's Test Results pane over the real host":
     # no longer overflows, so the columns took back the scrollbar's cell.)
     let (_, s5) = rt.testsPaneScreen()
     let o2 = rt.press(s5.listTop + s5.listRowOf(1),
-                      area.col + s5.fit.starts[4] + 2)
+                      area.col + s5.fit.starts[4])
     ck src.applyClick(rt, o2.paneClick)
     ck not src.host.running
     ck opened.len == 2 and opened[1] == opened[0]
@@ -526,7 +525,7 @@ suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":
       "Opens in a new tab; Ctrl+click opens it in this tab.")
     let (area, s) = rt.testsPaneScreen()
     let row = s.listTop + s.listRowOf(1)
-    let col = area.col + s.fit.starts[4] + 2
+    let col = area.col + s.fit.starts[4]
     # Plain: the setting (a new tab). Ctrl (SGR bit 16): inverted.
     let plain = rt.press(row, col)
     ck plain.paneClick.kind == pcTestsOpen and plain.paneClick.behaviour == ""
@@ -587,17 +586,19 @@ suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":
     rt.app.notification = "what the line said"
     let (area, s) = rt.testsPaneScreen()
     let row = s.listTop + s.listRowOf(1)
-    let openCol = area.col + s.fit.starts[4] + 2
+    let openCol = area.col + s.fit.starts[4]
     proc statusLine(): string = rt.shellScreenOf().rows[^1]
-    # `?1003` motion with no button (SGR 35) over the failing test's `⏵`.
+    # `?1003` motion with no button (SGR 35) over the failing test's smart button `⏵`.
     let moved = rt.handleToken(sgr(35, row, openCol, true), 0)
     ck moved.repaint
     let title = rt.app.tests.rows[1].open.title
     ck rt.app.testsHover == title
     ck statusLine().contains(title[0 ..< 30])
-    # Over `⟳`, then the ▶: their titles.
-    discard rt.handleToken(sgr(35, row, openCol - 2, true), 0)
-    ck rt.app.testsHover == rt.app.tests.rows[1].refresh.title
+    # Right-clicking a row opens the full 7-item context menu with live shortcuts and disabled states.
+    discard rt.press(row, area.col + 4, button = 2)
+    ck rt.app.contextMenu.open and rt.app.contextMenu.menu.entries.len == 7
+    rt.app.contextMenu.close()
+    # Over the ▶: its title.
     discard rt.handleToken(sgr(35, area.row, s.runCol, true), 0)
     ck rt.app.testsHover == rt.app.tests.run.title
     ck statusLine().contains(rt.app.tests.run.title[0 ..< 20])
@@ -646,7 +647,7 @@ suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":
     ck rt.app.tests.selected == 1
     # And its `⏵` is a press on that test.
     let open = rt.press(s.listTop + s.listRowOf(1),
-                        area.col + s.fit.starts[4] + 2)
+                        area.col + s.fit.starts[4])
     ck open.paneClick.kind == pcTestsOpen and
        open.paneClick.text == rt.app.tests.rows[1].testId
     src.close()

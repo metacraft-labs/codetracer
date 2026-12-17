@@ -3,6 +3,7 @@
 import
   launch/[launch, ui_dispatch],
   agent_cli,
+  extensions_cli,
   cli/e2e_tests,
   ../ct_test/incremental_cli,
   ../ct_test/ct_test,
@@ -242,6 +243,9 @@ try:
         # stdio. Internal, and before confutils: its `--` arguments are the
         # shell's, not ct's, and confutils would read them as ct's options.
         quit(runShellSessionCommand(args[1 .. ^1]))
+      of "extensions":
+        # Extensions Marketplace client (`ct extensions search|info|install|update|uninstall|list|enable|disable|publish`).
+        quit(extensionsCommand(args[1 .. ^1]))
       else:
         discard
 
