@@ -23,6 +23,19 @@ use crate::value::{Type, Value};
 pub(crate) use crate::call_run_line_index::count_function_last_step_reads;
 pub use crate::call_run_line_index::{CallRunLineIndex, max_line_over_call_run_from_line_map};
 
+/// Whether a step record has a source position, i.e. is a place a source
+/// motion (Step Over / Into / Out and their reverses) may stop.
+///
+/// The step table is indexed by exec record, so it also holds the records the
+/// trace format says are NOT steps: `Raise` and `Catch` markers and thread
+/// records carry no source line, and a reader gives them line 0 to keep the
+/// index aligned. Lines are 1-based, so line 0 is "no position". A motion that
+/// stopped on one landed nowhere: the editor showed line 0 and the frame of
+/// whichever function the marker was filed under.
+pub fn has_source_position(step: &DbStep) -> bool {
+    step.line.0 > 0
+}
+
 /// Facade for reading trace data.
 ///
 /// Implementations may load data from in-memory arrays (current `Db`),
@@ -128,6 +141,21 @@ pub trait TraceReader: std::fmt::Debug + Send {
                 .rev()
                 .map(|i| StepId(i as i64))
                 .find(|id| self.step(*id).is_some())
+        }
+    }
+
+    /// The nearest step before (`!forward`) or after (`forward`) `start`
+    /// that a source motion may stop on: [`Self::adjacent_step_id`],
+    /// skipping exec records that have no source position (see
+    /// [`has_source_position`]). `None` at a trace boundary.
+    fn adjacent_source_step_id(&self, start: StepId, forward: bool) -> Option<StepId> {
+        let mut at = start;
+        loop {
+            let next = self.adjacent_step_id(at, forward)?;
+            if self.step(next).is_some_and(has_source_position) {
+                return Some(next);
+            }
+            at = next;
         }
     }
 
@@ -1045,11 +1073,20 @@ pub trait TraceReader: std::fmt::Debug + Send {
         // steps back from the current position.
         self.scan_steps_from(start_step_id, forward, &mut |new_step| {
             let new_call_key = new_step.call_key;
-            current_step_id = new_step.step_id;
+            // A record with no source position (a `Raise` / `Catch` /
+            // thread marker) is not a step a motion may stop on, so it is
+            // neither a destination nor the position a cancelled walk keeps.
+            let positioned = has_source_position(new_step);
+            if positioned {
+                current_step_id = new_step.step_id;
+            }
             // A DAP `pause`: a step-over or step-out walking a long call stops
             // where it has got to, inside it (`move_cancel`).
             if crate::move_cancel::requested() {
                 return false;
+            }
+            if !positioned {
+                return true;
             }
             let Some(new_call) = self.call(new_call_key) else {
                 warn!(

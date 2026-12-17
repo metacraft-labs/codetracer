@@ -2174,13 +2174,15 @@ impl Handler {
 
     fn on_step_id_limit(&self, step_index: usize, forward: bool) -> bool {
         self.reader
-            .adjacent_step_id(StepId(step_index as i64), forward)
+            .adjacent_source_step_id(StepId(step_index as i64), forward)
             .is_none()
     }
 
+    /// One source step in `forward`'s direction, skipping exec records with
+    /// no source position (`trace_reader::has_source_position`).
     fn single_step_line(&self, step_index: usize, forward: bool) -> usize {
         self.reader
-            .adjacent_step_id(StepId(step_index as i64), forward)
+            .adjacent_source_step_id(StepId(step_index as i64), forward)
             .map_or(step_index, |id| id.0 as usize)
     }
 
