@@ -55,6 +55,11 @@
   // italic, the only one of these that was; stating it here keeps any one
   // panel from drifting off the shared treatment the same way.
   font-style: normal
+  // Running interface text: 300 in the dark theme, 400 in the light one
+  // (typography.md, "Dark theme: no weight above 300").  Most of these
+  // messages inherited 400 in both, so they read heavier than Shader Debug's
+  // and Pixel History's, which already followed the rule.
+  font-weight: by-mode(300, 400)
   // The body text colour, dimmed.  Stated here because several panels gave
   // their message a greyer colour of their own, which the 60% then made
   // darker still than every other panel's.
@@ -95,6 +100,7 @@
   font-family: FONT_UI
   font-size: 0.875rem
   font-style: normal
+  font-weight: by-mode(300, 400)
   color: colors-ui-text-primary-body
 
 // Centre every message in its panel, not just across it.  Most of these were

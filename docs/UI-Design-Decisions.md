@@ -1469,7 +1469,8 @@ src/frontend/styles/components/unified_diff.styl :: // D-70: 20px tall, the dens
 ### D-78: Every empty panel's message looks the same, centred in the panel
 
 When a panel has nothing to show, its message is the UI font, 14px, upright,
-in the body text colour at 60% opacity, centred across and down the panel,
+at the body weight (300 dark, 400 light, as typography.md sets for running
+interface text), in the body text colour at 60% opacity, centred across and down the panel,
 with the empty-state side gap. There is one rule for it, in
 `empty_states.styl`; a panel adds its message's class there and does not set
 its own font, size, style or colour. Where a panel's stylesheet styles the
@@ -1485,6 +1486,10 @@ Three panels had their own look and now take the shared one:
 - Test Results: "No tests found in this project." sat at the top left, small.
 - Constraints: the line saying why there are no counts sat at the top left,
   small.
+
+Ten of them inherited weight 400 in the dark theme too, so they read heavier
+than Shader Debug's and Pixel History's, which already used the body weight
+(Nikolay, 2026-12-17).
 
 And four had drifted in size or colour: Trace Log's "No trace results" was
 13px; Pixel History, Shader Debug and Video Player used a greyer text colour,
@@ -1520,6 +1525,7 @@ src/frontend/styles/components/empty_states.styl :: .shader-debug-component > di
 src/frontend/styles/components/empty_states.styl :: .point-list-component > .point-list-empty,
 src/frontend/styles/components/empty_states.styl :: .build-panel > .build-empty
 src/frontend/viewmodel/views/isonim_request_panel_view.nim :: tdiv(ref = emptyNode, class = "request-panel-empty hidden"):
+src/frontend/styles/components/empty_states.styl :: font-weight: by-mode(300, 400)
 ```
 
 ## Focus rules
