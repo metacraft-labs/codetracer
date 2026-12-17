@@ -1816,7 +1816,8 @@ Raw view's toolbar wrote its colours inline. All of it now lives in
 
 Not changed: a program's own terminal colours are one fixed palette shared by
 every front-end and the BUILD pane (`AnsiPalette16`), drawn for a dark ground.
-On the light theme, bright yellow and cyan are faint.
+On the light theme, bright yellow and cyan are faint (fixed for the light
+theme by D-79).
 
 ```guard
 src/frontend/styles/components/terminal.styl :: background: colors-ui-surface-base-panel
@@ -1971,6 +1972,47 @@ src/frontend/styles/components/font_stacks.styl :: FONT_CODE = FONT_CODE_FACE, F
 src/frontend/ui/code_font.nim :: document.documentElement.style.setProperty('--ct-code-font', s);
 src/frontend/utils.nim :: cstring(currentCodeFontEditorFamily())
 src/frontend/ui_js.nim :: ed.setFont(ed.fontSize, face)
+```
+
+### D-79: A program's terminal colours read on the light theme
+
+A recorded program's coloured output (Terminal Output, Shell, BUILD) is drawn in
+the desktop's sixteen terminal colours, `AnsiPalette16`: one fixed palette made
+for a dark background, written inline on each run and shared with the terminal
+and GPUI front-ends, whose tests pin its values. On the light theme's pale
+panel, yellow (1.8:1), cyan (2.1:1), bright yellow (1.1:1) and white (1.2:1)
+all but vanished, and coloured backgrounds were full-strength blocks that hid
+the text on them.
+
+- **The dark themes do not change.** Their stylesheets compile byte for byte
+  as before, and the inline colours, the shared palette and every recorded
+  answer stay as they are.
+- **The light theme has its own sixteen.** Each run in one of the sixteen
+  named colours also carries `ansi-fg-N` / `ansi-bg-N` (`ansiClassOf`), and
+  `ansi_palette.styl` repaints those classes in the light theme only. The
+  colours are the editor's light code colours (Alucard), already tuned for a
+  light background: red = error, green = function, yellow = string, blue =
+  number (Alucard's purple, as Dracula's terminal blue), magenta = keyword,
+  cyan = type, black = the primary code colour, white = the darker code grey,
+  bright black = comment. The bright eight repeat the normal eight. Every text
+  colour is 5:1 or better on the light panel.
+- **Backgrounds are tints.** A coloured background is its colour at 16 %, so
+  text of any colour on it stays readable. Reverse video becomes dark text on
+  a light grey band.
+- **256-colour and 24-bit colours** are the program's exact choice and are left
+  as written.
+
+Found, not changed: in the dark themes, ANSI black (0,0,0) and blue (0,0,187)
+are hard to read on the dark panel.
+
+```guard
+src/frontend/styles/codetracer.styl :: @import "components/ansi_palette"
+src/frontend/styles/components/ansi_palette.styl :: if COLOR_MODE is defined and COLOR_MODE == "Light"
+src/frontend/styles/components/ansi_palette.styl :: color: c !important
+src/frontend/styles/components/ansi_palette.styl :: background-color: alpha(c, 0.16) !important
+src/frontend/viewmodel/views/isonim_build_view.nim :: let ansi = ansiClassOf(run.style)
+src/frontend/viewmodel/views/isonim_shell_view.nim :: let ansi = ansiClassOf(style)
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: let ansi = ansiClassOf(style)
 ```
 
 ### D-82: The Point List shows a point's kind as its gutter mark, and its text never touches the edge

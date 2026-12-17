@@ -435,6 +435,21 @@ func cssOf*(a: TermAttrs): string =
   if a.hidden: parts.add "visibility:hidden"
   parts.join(";")
 
+func ansiClassOf*(a: TermAttrs): string =
+  ## The desktop's classes for a run drawn in one of the sixteen named
+  ## colours: `ansi-fg-N` / `ansi-bg-N`, N the palette index (0-15). The
+  ## inline colour `cssOf` writes stays the dark themes' colour; the light
+  ## theme repaints these classes in its own palette (`ansi_palette.styl`,
+  ## D-79). Colours from the 256-colour cube and 24-bit colours are the
+  ## program's exact choice and get no class.
+  let (fg, bg) = drawnColours(a)
+  var parts: seq[string] = @[]
+  if fg.kind == tckIndexed and fg.index in 0 .. 15:
+    parts.add "ansi-fg-" & $fg.index
+  if bg.kind == tckIndexed and bg.index in 0 .. 15:
+    parts.add "ansi-bg-" & $bg.index
+  parts.join(" ")
+
 func describe*(a: TermAttrs): string =
   ## One line, for a test's failure message and a capture's JSON.
   var parts: seq[string] = @[]

@@ -512,6 +512,9 @@ proc styledSpan[R](r: R; text: string; style: TermAttrs): auto =
   let css = cssOf(style)
   if css.len > 0:
     r.setAttribute(result, "style", css)
+  let ansi = ansiClassOf(style)
+  if ansi.len > 0:
+    r.setAttribute(result, "class", ansi)
   r.appendChild(result, r.createTextNode(text))
 
 proc styleToolbarBtn[R, N](r: R; btn: N; baseClass: string; active: bool) =

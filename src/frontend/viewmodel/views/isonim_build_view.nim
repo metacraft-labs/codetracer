@@ -229,6 +229,11 @@ proc lineNodeOf[R](r: R; vm: BuildVM; line: BuildOutputLine;
       let css = cssOf(run.style)
       if css.len > 0:
         r.setAttribute(span, "style", css)
+      # D-79: the run's palette class, which the light theme repaints
+      # (`ansi_palette.styl`); the dark themes keep the inline colour.
+      let ansi = ansiClassOf(run.style)
+      if ansi.len > 0:
+        r.setAttribute(span, "class", ansi)
       r.appendChild(span, r.createTextNode(run.text))
       r.appendChild(result, span)
   if line.located:
