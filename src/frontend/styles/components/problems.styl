@@ -52,6 +52,11 @@
   gap: 0.75rem
 
 .problems-count-badge
+  // A count is the kind's icon (`.problems-icon`, below) and its number, 4px
+  // apart.
+  display: inline-flex
+  align-items: center
+  gap: 0.25rem
   font-size: 0.75rem
   // Full strength in light: at 80% on the light header band (#CFCCC7) the
   // counts came to 3.31:1 (error) and 3.39:1 (warning), under AA
@@ -150,23 +155,31 @@
   overflow: hidden
   text-overflow: ellipsis
 
+// A severity icon — a row's, and a header count's. The Design System's
+// `alert-icons`, the notifications' ones (D-38, notifications.styl), 14px, as
+// a mask in each kind's status icon token, so one file serves both themes. It
+// replaced the typed ● ⚠ ⓘ, which no theme drew the same way twice
+// (Nikolay, 2026-12-17).
+//
+// It has no text baseline: in a row (which lines its texts up on theirs) it
+// centres itself instead.
 .problems-icon
-  flex-shrink: 0
-  width: 1rem
-  text-align: center
-  // D-70: ~10px symbols, the same as the editor margin's (was 0.75rem, ~9px).
-  font-size: 0.8125rem
+  mask-icon(ICON_ALERT_INFO, 0.875rem)
+  align-self: center
+  color: colors-ui-icon-information-primary
 
 .problems-icon-error
-  color: by-mode(#f85149, colors-ui-text-error-primary)
+  color: colors-ui-icon-error-primary
+  -webkit-mask-image: ICON_ALERT_ERROR
+  mask-image: ICON_ALERT_ERROR
 
-// The severity glyphs and the dimmed path text were written for the dark
-// ground; the light theme takes the icon and caption tokens (`by-mode`, defaults.styl).
 .problems-icon-warning
-  color: by-mode(#d29922, colors-ui-icon-warning-primary)
+  color: colors-ui-icon-warning-primary
+  -webkit-mask-image: ICON_ALERT_WARNING
+  mask-image: ICON_ALERT_WARNING
 
-.problems-icon-info
-  color: by-mode(#58a6ff, colors-ui-icon-information-primary)
+// The dimmed path text was written for the dark ground; the light theme takes
+// the caption token (`by-mode`, defaults.styl).
 
 .problems-path
   color: by-mode(#8b949e, colors-ui-text-primary-caption)
