@@ -22,7 +22,9 @@
 
 import std/[httpclient, json, net, options, os, streams, strformat, strutils,
             tables, times, uri]
+import nimcrypto/[sha2, hash]
 import ../online_sharing/api_client
+import ci_safe_file
 
 type
   CreateRunRequest* = object
@@ -902,19 +904,62 @@ proc getTraceDownloadUrl*(client: ApiClient, token, runId, traceId: string): CIT
       expiresAt: strField(j, ["expiresAt"]),
     )
 
-proc downloadFromUrl*(client: ApiClient, downloadUrl, outputPath: string) =
-  ## Downloads bytes from `downloadUrl` (supporting `http://`, `https://`, and
-  ## `file://` for local storage providers) to `outputPath`.
-  if outputPath.parentDir().len > 0:
-    createDir(outputPath.parentDir())
-  if downloadUrl.startsWith("file://"):
-    let parsed = parseUri(downloadUrl)
-    let srcPath = decodeUrl(parsed.path)
-    copyFile(srcPath, outputPath)
-    return
+proc newDownloadError(msg, code: string): ref CIApiError =
+  result = newException(CIApiError, msg)
+  result.statusCode = 0
+  result.errorCode = code
+
+proc fetchDownloadBytes*(client: ApiClient, downloadUrl: string): string =
+  ## Fetches the bytes behind a trace download URL. Only `http://` and
+  ## `https://` URLs are fetched; any other scheme is refused.
+  let scheme = parseUri(downloadUrl).scheme.toLowerAscii()
+  if scheme != "http" and scheme != "https":
+    raise newDownloadError(
+      "Refusing to download from a non-HTTP(S) URL (scheme '" & scheme & "').",
+      "unsupported_download_scheme")
   let resp = client.httpClient.request(downloadUrl, httpMethod = HttpGet)
   ensureCISuccess(resp, "downloadFromUrl")
-  writeFile(outputPath, resp.body)
+  resp.body
+
+proc verifyContentHash*(bytes, expectedHash: string) =
+  ## Checks `bytes` against a trace's declared content hash: SHA-256, as
+  ## 64 hex digits, optionally prefixed with `sha256:` (case-insensitive).
+  ## A missing hash or one in any other format is refused, as is a mismatch.
+  var expected = expectedHash.strip().toLowerAscii()
+  if expected.len == 0:
+    raise newDownloadError(
+      "The server did not provide a content hash for this trace; refusing to save it unverified.",
+      "content_hash_missing")
+  if expected.startsWith("sha256:"):
+    expected = expected["sha256:".len .. ^1]
+  if expected.len != 64 or not expected.allCharsInSet(HexDigits):
+    raise newDownloadError(
+      "Unsupported content hash format '" & expectedHash & "'; expected a SHA-256 hex digest.",
+      "content_hash_unsupported")
+  let actual = toLowerAscii($sha256.digest(bytes))
+  if actual != expected:
+    raise newDownloadError(
+      "Downloaded trace does not match its content hash (expected sha256:" &
+      expected & ", got sha256:" & actual & "); nothing was saved.",
+      "content_hash_mismatch")
+
+proc downloadFromUrl*(client: ApiClient, downloadUrl, outputPath,
+                      expectedHash: string, force = false) =
+  ## Downloads `downloadUrl` (http/https only), verifies it against
+  ## `expectedHash` and only then writes it to `outputPath`. The output is
+  ## never overwritten unless `force` is set, and a symlink at `outputPath` is
+  ## never followed (see `ci_safe_file.writeFileSafely`). The parent directory
+  ## of `outputPath` must already exist.
+  let bytes = fetchDownloadBytes(client, downloadUrl)
+  verifyContentHash(bytes, expectedHash)
+  try:
+    writeFileSafely(outputPath, bytes, replace = force)
+  except SafeFileError as e:
+    if e.alreadyExists:
+      raise newDownloadError(
+        outputPath & " already exists; pass --force to replace it.",
+        "output_exists")
+    raise newDownloadError(e.msg, "output_write_failed")
 
 # ---------------------------------------------------------------------------
 # CI API Tokens
