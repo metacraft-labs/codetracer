@@ -299,7 +299,7 @@ const
     dtColorsUiRoleReviewer: ["#4ade80", "#16a34a"],
     dtColorsUiRoleStartup: ["#60a5fa", "#2563eb"],
     dtColorsUiRoleSupervisor: ["#facc15", "#ca8a04"],
-    dtColorsUiSurfaceActionPrimary: ["#6366f1", "#4f46e5"],
+    dtColorsUiSurfaceActionPrimary: ["#4f46e5", "#4f46e5"],
     dtColorsUiSurfaceActionPrimaryHover: ["#4338ca", "#4338ca"],
     dtColorsUiSurfaceAlertError: ["#b91c1c", "#b91c1c"],
     dtColorsUiSurfaceAlertErrorSubtle: ["#dc2626", "#dc2626"],

@@ -135,7 +135,7 @@ test.describe("desktop: the ct-lens plugins", () => {
       .toBe("JUMP MODE (ct-lens.jump)");
     await pressRecoveryChord(ctPage);
     const dialog = ctPage.locator("[data-ct-plugin-dialog]");
-    await expect(dialog).toContainText("RECOVER INPUT", { timeout: 30_000 });
+    await expect(dialog).toContainText("Keyboard taken back from a plugin", { timeout: 30_000 });
     await expect(dialog).toContainText(JUMP);
     await dialog.locator("button", { hasText: "Close" }).click();
     await expect.poll(async () => (await pluginState(ctPage))?.layerLabel ?? "x", { timeout: 30_000 })
