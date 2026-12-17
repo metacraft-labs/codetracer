@@ -328,9 +328,11 @@ TEST_MARK_REFRESH = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000
 // absence is now a statement about a DEPLOYMENT that placed no Noir compiler
 // module rather than about the product — an ordinary web bundle runs its tests
 // and leaves this line empty.
+//
+// "No tests found" and the Constraints absence line are the pane's whole
+// message when there is nothing to list, so they take every empty panel's
+// treatment instead (empty_states.styl, D-78).
 .test-results-absence,
-.test-results-empty,
-.constraints-absence,
 .constraints-provenance
   padding: 0.375rem 0.5rem
   font-size: 0.85em

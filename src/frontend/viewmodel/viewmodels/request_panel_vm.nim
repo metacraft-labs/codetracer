@@ -461,6 +461,21 @@ proc recordedCount*(vm: RequestPanelVM): int =
   else:
     vm.requests.val.len
 
+const
+  RequestsEmptyText* = "No requests recorded."
+    ## The list's words when the recording served no request (D-78).
+  RequestsNoMatchText* = "No request matches the filters."
+    ## The list's words when requests were served but the filters hide them
+    ## all (D-78).
+
+proc emptyListText*(vm: RequestPanelVM): string =
+  ## What the list says when it shows no row: "" while it shows any. Whether
+  ## nothing was served or the filters hide everything are told apart, so a
+  ## filter left on is not read as an empty recording (D-78).
+  if vm.matchingCount > 0: ""
+  elif vm.recordedCount > 0: RequestsNoMatchText
+  else: RequestsEmptyText
+
 proc setViewport*(vm: RequestPanelVM; v: Viewport) =
   ## The rows the view shows — the ONE way a view tells this ViewModel what
   ## it shows (Viewport-Driven-Loading V1). For a completed recording the

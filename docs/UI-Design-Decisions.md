@@ -1466,6 +1466,62 @@ src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: height: 20px;  /
 src/frontend/styles/components/unified_diff.styl :: // D-70: 20px tall, the dense floor (was 19px).
 ```
 
+### D-78: Every empty panel's message looks the same, centred in the panel
+
+When a panel has nothing to show, its message is the UI font, 14px, upright,
+in the body text colour at 60% opacity, centred across and down the panel,
+with the empty-state side gap. There is one rule for it, in
+`empty_states.styl`; a panel adds its message's class there and does not set
+its own font, size, style or colour. Where a panel's stylesheet styles the
+message under its own class (which would outrank the shared rule), the shared
+file repeats that selector so the shared look still wins.
+(Nikolay, 2026-12-17.)
+
+Three panels had their own look and now take the shared one:
+
+- REPL: "not supported for this trace" and "disabled" were italic, full size
+  and full strength. The "disabled" message keeps its line breaks, because it
+  is numbered steps.
+- Test Results: "No tests found in this project." sat at the top left, small.
+- Constraints: the line saying why there are no counts sat at the top left,
+  small.
+
+And four had drifted in size or colour: Trace Log's "No trace results" was
+13px; Pixel History, Shader Debug and Video Player used a greyer text colour,
+and the Agent Workspace a label colour, which the 60% made darker than every
+other panel's message.
+
+A panel with a title, search or header row keeps it at the top; the message
+centres in the rest of the panel.
+
+Five messages sat at the top of their panel instead of in the middle, and are
+centred now (Nikolay, 2026-12-17): Shader Debug and Pixel History (the message
+was in a slot only as tall as its text), Breakpoints and BUILD (the empty list
+or output area took the spare height, and the message's `display` is written
+inline, so it is centred with `align-content`), and Disassembly (its slot did
+not grow). BUILD's "No build has run." was also 13px in the label colour.
+
+Requests showed only its column headings while it had no row. It now says
+"No requests recorded." or, when the filters hide every request, "No request
+matches the filters." (the words are the ViewModel's, `RequestsEmptyText` /
+`RequestsNoMatchText`).
+
+Left as they are: lines inside a list next to real rows (VCS "no files", the
+Request panel's "No data available for this tab."), the "Loading calls…"
+placeholder in Call Trace, and the No Source "Whoops!" page.
+
+```guard
+src/frontend/styles/components/empty_states.styl :: .repl-msg-wrapper,
+src/frontend/styles/components/empty_states.styl :: .test-results-empty:not(.hidden),
+src/frontend/styles/components/repl.styl :: empty_states.styl (D-78).
+src/frontend/styles/components/empty_states.styl :: .traceLog .trace-log-empty,
+src/frontend/styles/components/empty_states.styl :: .pixel-history-component .pixel-history-empty,
+src/frontend/styles/components/empty_states.styl :: .shader-debug-component > div:has(> .shader-debug-empty),
+src/frontend/styles/components/empty_states.styl :: .point-list-component > .point-list-empty,
+src/frontend/styles/components/empty_states.styl :: .build-panel > .build-empty
+src/frontend/viewmodel/views/isonim_request_panel_view.nim :: tdiv(ref = emptyNode, class = "request-panel-empty hidden"):
+```
+
 ## Focus rules
 
 Agreed by Nikolay on 2026-11-02, from

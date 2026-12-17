@@ -8464,6 +8464,27 @@ suite "IsoNim Request Panel — structure":
 
       dispose()
 
+  test "the list's message: none served, then filtered away, then hidden (D-78)":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createRequestPanelVM(store)
+      let r = MockRenderer()
+
+      let panel = renderRequestPanel[MockRenderer, MockNode](r, vm)
+      let empty = findByClass(panel, "request-panel-empty")
+      check empty.attributes["class"] == "request-panel-empty"
+      check empty.textContent == RequestsEmptyText
+
+      vm.addRequest("GET", "/api/users", 200, 25, 512, 100)
+      check "hidden" in empty.attributes["class"]
+      check empty.textContent == ""
+
+      vm.setFilterMethod("POST")
+      check empty.attributes["class"] == "request-panel-empty"
+      check empty.textContent == RequestsNoMatchText
+
+      dispose()
+
 # ---------------------------------------------------------------------------
 # Row rendering
 # ---------------------------------------------------------------------------
