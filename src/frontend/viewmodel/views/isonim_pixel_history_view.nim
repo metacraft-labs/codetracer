@@ -1,6 +1,6 @@
 ## IsoNim DOM-rendering view for the visual replay Pixel History panel.
 
-import std/[math, options, strformat]
+import std/[math, options, strformat, strutils]
 
 import isonim/core/[computation, signals]
 import isonim/dsl/[ui, components]
@@ -21,6 +21,16 @@ proc colorCss(color: VisualReplayPixelColor): string =
   let b = colorByte(color.b)
   let a = max(0.0, min(color.a, 1.0))
   &"rgba({r}, {g}, {b}, {a:.3f})"
+
+proc passClass(entry: VisualReplayPixelHistoryEntry): string =
+  ## The result is the Design System badge (D-75): green passed, red failed.
+  if entry.passed: "pixel-history-pass passed"
+  else: "pixel-history-pass failed"
+
+proc testClass(status: string): string =
+  ## A failed test stands out in the error colour (D-75).
+  if "fail" in status: "pixel-history-test failed"
+  else: "pixel-history-test"
 
 proc entryClass(vm: PixelHistoryVM; index: int): string =
   if vm.selectedEntry.val.isSome and vm.selectedEntry.val.get == index:
@@ -58,7 +68,7 @@ proc renderPixelHistoryEntry[R, N](r: R; vm: PixelHistoryVM;
           text drawText(entry())
         span(class = "pixel-history-geid"):
           text geidText(entry())
-        span(class = "pixel-history-pass"):
+        span(class = passClass(entry())):
           text passText(entry())
       tdiv(class = "pixel-history-colors"):
         span(class = "pixel-history-color"):
@@ -66,21 +76,37 @@ proc renderPixelHistoryEntry[R, N](r: R; vm: PixelHistoryVM;
                style = "background: " & colorCss(entry().preColor)):
             text ""
           span(class = "pixel-history-color-label"):
-            text "Pre " & colorText(entry().preColor)
+            span(class = "pixel-history-color-name"):
+              text "Pre "
+            span(class = "pixel-history-color-value"):
+              text colorText(entry().preColor)
         span(class = "pixel-history-color"):
           span(class = "pixel-history-swatch",
                style = "background: " & colorCss(entry().shaderOutput)):
             text ""
           span(class = "pixel-history-color-label"):
-            text "Shader " & colorText(entry().shaderOutput)
+            span(class = "pixel-history-color-name"):
+              text "Shader "
+            span(class = "pixel-history-color-value"):
+              text colorText(entry().shaderOutput)
         span(class = "pixel-history-color"):
           span(class = "pixel-history-swatch",
                style = "background: " & colorCss(entry().postColor)):
             text ""
           span(class = "pixel-history-color-label"):
-            text "Post " & colorText(entry().postColor)
+            span(class = "pixel-history-color-name"):
+              text "Post "
+            span(class = "pixel-history-color-value"):
+              text colorText(entry().postColor)
       tdiv(class = "pixel-history-tests"):
-        text testsText(entry())
+        span(class = testClass(entry().testStatus.depth)):
+          text "Depth " & entry().testStatus.depth & " "
+        span(class = testClass(entry().testStatus.stencil)):
+          text "Stencil " & entry().testStatus.stencil & " "
+        span(class = testClass(entry().testStatus.blend)):
+          text "Blend " & entry().testStatus.blend & " "
+        span(class = testClass(entry().testStatus.cull)):
+          text "Cull " & entry().testStatus.cull
 
 proc renderPixelHistoryPanel*[R, N](r: R; vm: PixelHistoryVM): N =
   ## The Pixel History panel, under any renderer (Shared-DOM-Front-Ends D3).

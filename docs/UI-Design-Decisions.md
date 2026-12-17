@@ -1613,6 +1613,37 @@ src/frontend/styles/components/shader_debug.styl :: editor-execution-pointer()
 src/frontend/styles/components/shader_debug.styl :: color: colors-editor-syntax-keyword
 ```
 
+### D-75: Pixel History sits beside the Shader Debugger
+
+The visual replay Pixel History now matches its neighbours, the Shader
+Debugger (D-74) and the Video Player (D-73). Its words are unchanged; the
+terminal and native panes print the same ones.
+
+- **Title bar.** The Shader Debugger's: 40px on the panel's fill, 8px from the
+  sides, a `border/secondary` line. The title is in the label colour at the
+  body weight (it was bold on `surface/primary/tertiary`, the selected-row
+  grey); the pixel is interface text in `body-subtle` with tabular figures.
+- **Result.** A draw call's result is the Design System badge, subtle (D-73):
+  green "Passed", red "Failed: …". It was plain text.
+- **Colours.** Pre, Shader and Post wrap onto more lines when the pane is
+  narrow; a value is never cut short (the shader colour lost its alpha).
+  The words are interface text, the RGBA is Space Mono. Swatches are 12px
+  with 2px corners and a `border/primary` outline, so a colour close to the
+  panel's still shows.
+- **Tests.** Depth, Stencil, Blend and Cull are spaced 12px apart, and a
+  failed test is in the error colour. They ran together in one string.
+- **Rows.** The shared hover (D-64) and the selected fill, split by
+  `border/secondary` lines, 8px inside, square (the app-wide button corners
+  are undone). The fixed 84px minimum height is gone.
+
+```guard
+src/frontend/styles/components/pixel_history.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/pixel_history.styl :: ds-badge-type('success')
+src/frontend/styles/components/pixel_history.styl :: ds-badge-type('error')
+src/frontend/styles/components/pixel_history.styl :: flex-wrap: wrap
+src/frontend/viewmodel/views/isonim_pixel_history_view.nim :: "pixel-history-test failed"
+```
+
 ### D-76: The Terminal Output's timeline uses the Video Player's pieces
 
 The Terminal Output's timeline (the two rows under the terminal) had not been
