@@ -111,6 +111,11 @@ pub trait TraceReader: std::fmt::Debug + Send {
     }
 
     /// Next actual source step in the requested direction, across annotations.
+    ///
+    /// The primitive of **Step Into** (`forward`) and **Reverse Step Into**
+    /// (`!forward`): one recorded step at any depth. Backward from the first
+    /// step after a call returned, it is that call's last executed step.
+    /// `None` at the trace boundary, where the motion keeps its position.
     fn adjacent_step_id(&self, start: StepId, forward: bool) -> Option<StepId> {
         if forward {
             let lo = start.0.saturating_add(1).max(0) as usize;
@@ -979,6 +984,13 @@ pub trait TraceReader: std::fmt::Debug + Send {
     /// * `delta == 0` → "next" (same level or shallower)
     /// * `delta == 1` → "step out" (shallower level only)
     ///
+    /// This is the depth rule of the core motions (codetracer-pm
+    /// `Debugger-Controls.md`, DM-AREQ1), from a start at depth `d`:
+    /// `delta == 0` is the hop under **Step Over** / **Reverse Step Over**
+    /// (`depth <= d`, so a callee's steps are skipped), and `delta == 1` is
+    /// **Step Out** / **Reverse Step Out** (`depth < d`: forward the caller
+    /// right after the return, backward the caller's call site).
+    ///
     /// Returns the new `StepId` (unchanged if no suitable step was found).
     #[allow(clippy::expect_used)]
     fn step_over_depths_step_id(&self, start_step_id: StepId, forward: bool, delta: usize) -> StepId {
@@ -1061,6 +1073,12 @@ pub trait TraceReader: std::fmt::Debug + Send {
 
     /// Find the step id after stepping out of the current call (one level shallower).
     ///
+    /// **Step Out** (`forward`, DAP `stepOut`): the caller's first step after
+    /// the current call returns. **Reverse Step Out** (`!forward`, DAP
+    /// `ct/reverseStepOut`): the caller's call site, the last step before the
+    /// current call was entered. Both are the first step strictly shallower
+    /// than the start (`depth < d`).
+    ///
     /// Returns `(new_step_id, moved)` where `moved` is `true` when
     /// the position actually changed.
     fn step_out_step_id_relative_to(&self, step_id: StepId, forward: bool) -> (StepId, bool) {
@@ -1070,6 +1088,13 @@ pub trait TraceReader: std::fmt::Debug + Send {
 
     /// Find the next step id at the same call depth (stepping over deeper calls),
     /// optionally requiring a different source line.
+    ///
+    /// With `step_to_different_line`, this is **Step Over** (`forward`, DAP
+    /// `next`) and **Reverse Step Over** (`!forward`, DAP `stepBack`): the
+    /// first step at the same or a shallower depth (`depth <= d`) on another
+    /// path, line or frame. It never stops inside a callee, provided the
+    /// recorder attributes a callee's definition-line step to the callee's
+    /// frame (it is emitted after `register_call`).
     ///
     /// Returns `(new_step_id, moved)`.
     fn next_step_id_relative_to(&self, step_id: StepId, forward: bool, step_to_different_line: bool) -> (StepId, bool) {
