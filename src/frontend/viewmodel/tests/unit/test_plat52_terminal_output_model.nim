@@ -37,7 +37,7 @@ import viewmodels/scrollbar_scrubber
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 158
+const ExpectedAssertions = 164
 
 var countedAssertions = 0
 
@@ -121,6 +121,17 @@ suite "PLAT-52: SGR attributes, as data":
        "background-color:rgb(0,0,187);font-style:italic;" &
        "text-decoration:underline"
     ck cssOf(TermAttrs()) == ""
+
+  test "the sixteen named colours carry a class the light theme repaints (D-79)":
+    ck ansiClassOf(TermAttrs(fg: termIndexed(3))) == "ansi-fg-3"
+    ck ansiClassOf(TermAttrs(fg: termIndexed(11), bg: termIndexed(1))) ==
+       "ansi-fg-11 ansi-bg-1"
+    # Reverse video draws the defaults as the palette's black on white.
+    ck ansiClassOf(TermAttrs(reverse: true)) == "ansi-fg-0 ansi-bg-7"
+    # The 256-colour cube and 24-bit colours are the program's own: no class.
+    ck ansiClassOf(TermAttrs(fg: termIndexed(16))) == ""
+    ck ansiClassOf(TermAttrs(fg: termRgbColor(10, 20, 30))) == ""
+    ck ansiClassOf(TermAttrs()) == ""
 
 suite "PLAT-52: the line view":
 

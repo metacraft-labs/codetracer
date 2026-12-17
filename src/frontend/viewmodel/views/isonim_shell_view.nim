@@ -115,8 +115,12 @@ proc el[R](r: R; tag, class: string): auto =
 
 proc styledSpan[R](r: R; text: string; style: TermAttrs; class = ""): auto =
   result = r.createElement("span")
-  if class.len > 0:
-    r.setAttribute(result, "class", class)
+  let ansi = ansiClassOf(style)
+  let classes =
+    if class.len > 0 and ansi.len > 0: class & " " & ansi
+    else: class & ansi
+  if classes.len > 0:
+    r.setAttribute(result, "class", classes)
   let css = cssOf(style)
   if css.len > 0:
     r.setAttribute(result, "style", css)
