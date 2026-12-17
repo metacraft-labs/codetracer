@@ -23,9 +23,10 @@
 ## answering while a suite runs; `close` ends a run still going (its whole
 ## process group) when the loop ends.
 
-import std/strutils
+import std/[os, strutils]
 
 import ../../viewmodel/host/native_test_host
+import headless_app/test_results_menu
 import ../app/runtime
 import ../app/tui_app
 import ../app/views/test_results_pane
@@ -44,6 +45,7 @@ type
   TestsSource* = ref object
     vm*: TestResultsVM
     host*: NativeTestHost
+    openedSource: bool
     dispose: proc()
 
 proc controlOf(label, title: string; enabled: bool;
@@ -75,6 +77,7 @@ proc paneModelOf*(vm: TestResultsVM): TestResultsPaneModel =
   for row in vm.rows.val:
     result.rows.add TestsPaneRow(
       testId: row.testId, selector: row.selector, state: $row.state,
+      freshness: $row.freshness,
       tone: toneOf(row.state), mark: stateMark(row.state), name: row.name,
       where: rowWhere(row), duration: rowDuration(row),
       recordingId: row.recordingId,
@@ -91,7 +94,8 @@ proc paneModelOf*(vm: TestResultsVM): TestResultsPaneModel =
 proc newTestsSource*(projectRoot: NativeProjectRoot;
                      ctBinary: NativeCtBinary;
                      resolveFolder: NativeResolveFolder;
-                     openFolder: NativeOpenFolder): TestsSource =
+                     openFolder: NativeOpenFolder;
+                     goToSource: TestGoToSourceProc = nil): TestsSource =
   ## A source for the window's project, its host installed on a fresh
   ## `TestResultsVM`.
   result = TestsSource()
@@ -99,8 +103,54 @@ proc newTestsSource*(projectRoot: NativeProjectRoot;
   createRoot proc(dispose: proc()) =
     src.vm = createTestResultsVM()
     src.dispose = dispose
+  let wrappedGoToSource: TestGoToSourceProc =
+    if goToSource.isNil: nil
+    else:
+      proc(file: string; line: int): string =
+        let root = if projectRoot.isNil: "" else: projectRoot()
+        let full = if file.len > 0 and not isAbsolute(file) and root.len > 0:
+                     root / file
+                   else: file
+        let why = goToSource(full, line)
+        src.openedSource = why.len == 0
+        why
   src.host = newNativeTestHost(src.vm, projectRoot, ctBinary, resolveFolder,
-                               openFolder)
+                               openFolder, goToSource = wrappedGoToSource)
+
+proc publish*(s: TestsSource; rt: TuiRuntime)
+
+proc act(s: TestsSource; rt: TuiRuntime; a: TestsAct): TestsActResult =
+  s.openedSource = false
+  let chordOf: TestShortcutResolver = proc(op: string): string =
+    rt.testResultsChordFor(op)
+  s.vm.setShortcutResolver(chordOf)
+  case a.kind
+  of takRowMenu:
+    s.vm.selectTest(a.testId)
+    result.menu = testResultsRowContextMenuOf(s.vm, a.testId, chordOf)
+  of takMenuChoice:
+    let outcome = runTestResultsMenuAction(s.vm, a.action, a.target)
+    let note = s.host.takeNote()
+    result.note = if outcome.refusal.len > 0: outcome.refusal else: note
+    result.opened = s.openedSource
+  of takKeyOp:
+    let (ok, action) = testRowMenuActionOfOperation(a.operation)
+    if ok:
+      s.vm.selectTest(a.testId)
+      let refusal = s.vm.runRowMenuAction(a.testId, action)
+      let note = s.host.takeNote()
+      result.note = if refusal.len > 0: refusal else: note
+      result.opened = s.openedSource
+  s.publish(rt)
+
+proc bindRuntime*(s: TestsSource; rt: TuiRuntime) =
+  ## Wire `rt.app.testsAct` and live router shortcut resolution onto `s`.
+  if s.isNil or rt.isNil:
+    return
+  s.vm.setShortcutResolver(proc(op: string): string =
+    rt.testResultsChordFor(op))
+  rt.app.testsAct = proc(a: TestsAct): TestsActResult =
+    s.act(rt, a)
 
 proc publish*(s: TestsSource; rt: TuiRuntime) =
   ## Hand the app layer the pane's value. The selection and the reading
@@ -108,6 +158,8 @@ proc publish*(s: TestsSource; rt: TuiRuntime) =
   ## the scroll; a selection past the rows is dropped).
   if s.isNil:
     return
+  if rt.app.testsAct.isNil:
+    s.bindRuntime(rt)
   let selected = rt.app.tests.selected
   let top = rt.app.tests.scrollTop
   rt.app.tests = paneModelOf(s.vm)
@@ -176,10 +228,10 @@ proc applyClick*(s: TestsSource; rt: TuiRuntime; c: PaneClickRequest): bool =
       # release), so Ctrl is read off the press: held for this one press,
       # through the same Signal the GPUI window and the desktop hold.
       s.vm.setRedirectHeld(true)
-      try: s.vm.triggerOpen(row)
+      try: s.vm.triggerSmartAction(row)
       finally: s.vm.setRedirectHeld(false)
     else:
-      s.vm.triggerOpen(row)
+      s.vm.triggerSmartAction(row)
   of pcTestsOpenIn:
     let (ok, policy) = parsePolicyWord(c.text)
     if ok:

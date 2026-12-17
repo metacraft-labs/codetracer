@@ -224,6 +224,7 @@ import ./visual_replay_leaf   # PLAT-59: the Visual Replay panes, drawn natively
 import ../viewmodel/host/native_visual_replay_host   # PLAT-59: their producer
 import headless_app/low_level_menu   # PLAT-60: its row menu (K59)
 import headless_app/verification_menu   # PLAT-63: its row menu (K65)
+import headless_app/test_results_menu   # CTFEAT-M3: Test Results row menu
 import ./build_output_leaf     # PLAT-56: Build Output, drawn natively
 # PLAT-55: the window's builds (`:build`, the terminal's runner) and the
 # shared reader that fills its Problems pane — PLAT-56's Build Output reads
@@ -4146,7 +4147,7 @@ proc agentLive(): bool =
       return true
 
 proc pressSearch(r: GpuiRenderer; x, y: int): bool
-proc pressTests(r: GpuiRenderer; x, y: int): bool
+proc pressTests(r: GpuiRenderer; x, y: int; right = false): bool
 proc pressRequests(r: GpuiRenderer; x, y: int; right = false): bool
 proc pressConstraints(r: GpuiRenderer; x, y: int; right = false): bool
   ## PLAT-62: forward-declared; defined beside the Constraints pane's host.
@@ -4667,6 +4668,9 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       return
     # PLAT-62 (K68): a right press on a Constraints row opens its menu.
     if pressConstraints(r, x, y, right = true):
+      return
+    # CTFEAT-M3: a right press on a Test Results row opens its menu.
+    if pressTests(r, x, y, right = true):
       return
     # K76: a right press on a Pixel History row opens its menu.
     if pressPixelHistoryMenu(r, x, y):
@@ -6002,14 +6006,30 @@ proc drawPopovers(r: GpuiRenderer) =
                       if selected: chromeOf(crTabActiveBackground) else: "")
       r.setAttribute(rb, "data-ct-context-entry", e.label)
       r.setAttribute(rb, "data-ct-context-enabled", $e.enabled)
+      if e.hint.len > 0:
+        r.setAttribute(rb, "data-ct-context-hint", e.hint)
+      if not e.enabled and e.reason.len > 0:
+        r.setAttribute(rb, "data-ct-context-reason", e.reason)
+      r.setStyle(rb, "display", "flex")
+      r.setStyle(rb, "flex-direction", "row")
+      r.setStyle(rb, "justify-content", "space-between")
+      r.setStyle(rb, "align-items", "center")
       r.setStyle(rb, "padding-left", $TabPadPx & "px")
+      r.setStyle(rb, "padding-right", $TabPadPx & "px")
       r.setStyle(rb, "white-space", "nowrap")
       r.setStyle(rb, "color", chromeOf(
         if not e.enabled: crTabInactiveForeground
         elif selected: crTabActiveForeground
         else: crWindowForeground))
-      r.appendChild(rb, r.createTextNode(
-        e.label & (if e.hint.len > 0: "   " & e.hint else: "")))
+      let labelSpan = r.createElement("span")
+      r.appendChild(labelSpan, r.createTextNode(e.label))
+      r.appendChild(rb, labelSpan)
+      if e.hint.len > 0:
+        let hintSpan = r.createElement("span")
+        r.setStyle(hintSpan, "color", chromeOf(crTabInactiveForeground))
+        r.setStyle(hintSpan, "padding-left", "16px")
+        r.appendChild(hintSpan, r.createTextNode(e.hint))
+        r.appendChild(rb, hintSpan)
       gTopEls.add rb
   if gContent.open:
     let w = min(pendingViewportWidth - 80, 960)
@@ -9559,6 +9579,13 @@ const NoSessionTabsInEditText* =
   ## The `⏵` refusal of the GPUI Edit window, followed by the recording's
   ## folder (§8.3): stated on the pane, never a silent no-op.
 
+proc openProblemFile(r: GpuiRenderer; path: string; line, col: int): string
+
+proc chordForTestResultsOp(op: string): string =
+  ## Live router-resolved shortcut chord for a Test Results row operation.
+  gRouter.chordFor(op, windowSessionFacts(), testResultsScopePath(),
+                   nmNormal, "")
+
 proc installTestsHost(root: string; openFolder: NativeOpenFolder) =
   ## The window's Test Results ViewModel and the desktop's host over the
   ## native producers, for the project at `root` (§8.2), its catalog read.
@@ -9569,11 +9596,22 @@ proc installTestsHost(root: string; openFolder: NativeOpenFolder) =
   when defined(macosx):
     # Test-Results-Pane.md §9.3: the redirect modifier is Cmd there.
     gTestsVM.redirectKeyName = "Cmd"
+  gTestsVM.setShortcutResolver(chordForTestResultsOp)
   gTestsHost = newNativeTestHost(gTestsVM,
     projectRoot = proc(): string = gTestsRoot,
     ctBinary = proc(): string = nativeCtBinary(),
     resolveFolder = proc(id: string): string = recordingFolderOf(id),
-    openFolder = openFolder)
+    openFolder = openFolder,
+    goToSource = proc(file: string; line: int): string =
+      if file.len == 0:
+        return "this test has no recorded source location"
+      var rr: GpuiRenderer
+      let full = if isAbsolute(file) or gTestsRoot.len == 0: file
+                 else: gTestsRoot / file
+      let why = openProblemFile(rr, full, max(1, line), 1)
+      if why.len == 0:
+        revealOpenedEditor(rr)
+      why)
   discard gTestsHost.refreshCatalog(force = true)
 
 proc syncTestsTabs() =
@@ -9725,17 +9763,28 @@ proc testsRowNamed(name: string): int =
       return i
   -1
 
-proc pressTests(r: GpuiRenderer; x, y: int): bool =
-  ## A left press on Test Results: the ▶ runs the suite, a row's `⟳`
-  ## records it again, `⏵` opens its recording in a new tab (recording it
-  ## first when it has none; Shift held arms the re-record, as on the
-  ## desktop), a row is selected, the scrubber moves the view. A disabled
-  ## control says why (the trace) and runs nothing.
+proc pressTests(r: GpuiRenderer; x, y: int; right = false): bool =
+  ## A press on Test Results: right-click on a row opens its context menu
+  ## (with disabled states + live keyboard shortcuts); left press runs the
+  ## suite (▶), invokes the row's single smart action button (⏵ / ⏺⏵ / ⟳⏵),
+  ## selects a row, or scrubs the list.
   let body = testsBody()
   if gTestsVM.isNil or body.w <= 0 or not body.contains(x, y):
     return false
   let vm = gTestsVM
   let hit = testsHitAt(vm, gTests, body, x, y)
+  if right:
+    if hit.kind in {gtRow, gtOpen} and hit.row >= 0 and
+       hit.row < vm.rows.val.len:
+      gTests.selected = hit.row
+      let row = vm.rows.val[hit.row]
+      vm.selectTest(row.testId)
+      syncTestsTabs()
+      drawTestsPane(r)
+      openContextMenuAt(r,
+        testResultsRowContextMenuOf(vm, row.testId, chordForTestResultsOp),
+        x, y)
+    return true
   case hit.kind
   of gtNone, gtText: discard
   of gtRun:
@@ -9743,7 +9792,9 @@ proc pressTests(r: GpuiRenderer; x, y: int): bool =
     else: traceGesture("tests: " & vm.runButtonTitle())
   of gtRow:
     gTests.selected = hit.row
-  of gtRefresh, gtOpen:
+    if hit.row >= 0 and hit.row < vm.rows.val.len:
+      vm.selectTest(vm.rows.val[hit.row].testId)
+  of gtOpen:
     gTests.selected = hit.row
     # The hover label goes with the press (§9.6).
     if gHoverTests.title.len > 0:
@@ -9752,18 +9803,14 @@ proc pressTests(r: GpuiRenderer; x, y: int): bool =
     vm.setShiftHeld(gPointerShift)
     vm.setRedirectHeld(gPointerCtrl)
     let row = vm.rows.val[hit.row]
-    if hit.kind == gtRefresh:
-      if vm.refreshAbsence().len > 0:
-        traceGesture("tests: " & vm.refreshButtonTitle(row))
-      else:
-        vm.triggerRefresh(row)
+    vm.selectTest(row.testId)
+    syncTestsTabs()
+    if vm.openAbsence(row).len > 0:
+      traceGesture("tests: " & vm.openButtonTitle(row))
     else:
-      if vm.openAbsence(row).len > 0:
-        traceGesture("tests: " & vm.openButtonTitle(row))
-      else:
-        traceGesture("tests: open " & row.name & " (" &
-                     $vm.openButtonMode(row) & ")")
-        vm.triggerOpen(row)
+      traceGesture("tests: open " & row.name & " (" &
+                   $vm.openButtonMode(row) & ")")
+      vm.triggerSmartAction(row)
     vm.setShiftHeld(false)
     vm.setRedirectHeld(false)
   of gtTrack, gtThumb:
@@ -9780,8 +9827,9 @@ proc pressTests(r: GpuiRenderer; x, y: int): bool =
   true
 
 proc testsKey(r: GpuiRenderer; operation: string): bool =
-  ## PLAT-53 from the keyboard, the pane focused (§8.4): the list's moves
-  ## select a row, `list.activate` is its `⏵`. Whether it was the pane's.
+  ## PLAT-53 + CTFEAT-M3 from the keyboard, the pane focused: the list's moves
+  ## select a row, `context-menu.open` opens the row's menu, and every `tests.*`
+  ## row action dispatches through `TestResultsVM.runRowMenuAction`.
   if gTestsVM.isNil or gFocusPane != $paneTestResults:
     return false
   let n = gTestsVM.rows.val.len
@@ -9793,26 +9841,61 @@ proc testsKey(r: GpuiRenderer; operation: string): bool =
   of "list.focus-last": gTests.selected = n - 1
   of "list.focus-page-down": gTests.selected = clamp(sel + 10, 0, max(0, n - 1))
   of "list.focus-page-up": gTests.selected = clamp(sel - 10, 0, max(0, n - 1))
+  of "context-menu.open":
+    if sel < 0 or sel >= n:
+      traceGesture("tests: no test is selected")
+      return true
+    let row = gTestsVM.rows.val[sel]
+    gTestsVM.selectTest(row.testId)
+    syncTestsTabs()
+    let body = testsBody()
+    let lay = testsLayout(gTestsVM, body)
+    let top = gTests.visibleTop(lay.lines.len, lay.rows)
+    let rowIdx = lay.lineOfRow(sel)
+    let y = if rowIdx >= 0: lay.list.y + (rowIdx - top) * TestsRowPx + TestsRowPx div 2
+            else: body.y + TestsHeaderPx + 12
+    openContextMenuAt(r,
+      testResultsRowContextMenuOf(gTestsVM, row.testId, chordForTestResultsOp),
+      lay.list.x + 16, y)
+    return true
   of "list.activate", "list.activate-redirected":
     if sel < 0 or sel >= n:
       traceGesture("tests: no test is selected")
       return true
     let row = gTestsVM.rows.val[sel]
+    gTestsVM.selectTest(row.testId)
+    syncTestsTabs()
     if gTestsVM.openAbsence(row).len > 0:
       traceGesture("tests: " & gTestsVM.openButtonTitle(row))
     else:
       # §9.3: `Ctrl+Enter` is Ctrl on the press — held for this one open.
       gTestsVM.setRedirectHeld(operation == "list.activate-redirected")
       try:
-        gTestsVM.triggerOpen(row)
+        gTestsVM.triggerSmartAction(row)
       finally:
         gTestsVM.setRedirectHeld(false)
       armRecordTick()
   else:
-    return false
+    let (ok, act) = testRowMenuActionOfOperation(operation)
+    if not ok:
+      return false
+    if sel < 0 or sel >= n:
+      traceGesture("tests: no test is selected")
+      return true
+    let row = gTestsVM.rows.val[sel]
+    gTestsVM.selectTest(row.testId)
+    syncTestsTabs()
+    let why = gTestsVM.runRowMenuAction(row.testId, act)
+    if why.len > 0:
+      traceGesture("tests: " & why)
+    let note = if gTestsHost.isNil: "" else: gTestsHost.takeNote()
+    if note.len > 0:
+      traceGesture("tests: " & note)
+    armRecordTick()
   if n == 0:
     gTests.selected = -1
   else:
+    gTestsVM.selectTest(gTestsVM.rows.val[gTests.selected].testId)
     gTests.revealRow(gTestsVM, testsBody(), gTests.selected)
   drawTestsPane(r)
   true
@@ -12484,6 +12567,11 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
                    # PLAT-62: the Constraints pane is the window's project's.
                    caConstraintGoToSource, caConstraintCopyName,
                    caConstraintCopySourceLocation,
+                   # CTFEAT-M3: the Test Results pane is the window's project's.
+                   caTestSmartOpenOrRecord, caTestRerecord,
+                   caTestEnterLastRecording, caTestRunWithoutRecording,
+                   caTestOpenInCurrentTab, caTestGoToSource,
+                   caTestDeleteRecording,
                    # A Nim trace runs the compiler, not the replay.
                    caTraceMacro, caTraceStaticBlock, caTraceConstant,
                    caTraceEval,
@@ -12635,6 +12723,21 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
     # PLAT-62 (K68): a Constraints row's entry, as the shared model decides
     # it now.
     runConstraintsMenu(r, action, target)
+  of caTestSmartOpenOrRecord, caTestRerecord, caTestEnterLastRecording,
+     caTestRunWithoutRecording, caTestOpenInCurrentTab, caTestGoToSource,
+     caTestDeleteRecording:
+    # CTFEAT-M3: a Test Results row's context menu entry.
+    if gTestsVM.isNil:
+      return
+    syncTestsTabs()
+    let outcome = runTestResultsMenuAction(gTestsVM, action, target)
+    if outcome.refusal.len > 0:
+      traceGesture("tests: " & outcome.refusal)
+    let note = if gTestsHost.isNil: "" else: gTestsHost.takeNote()
+    if note.len > 0:
+      traceGesture("tests: " & note)
+    drawTestsPane(r)
+    armRecordTick()
   of caRequestGoToHandler, caRequestCopyUrl, caRequestFilterMethod,
      caRequestFilterStatus, caRequestClearFilters:
     # PLAT-58 (K59, K60): a Requests row's entry or a picker's option, as
@@ -14051,8 +14154,17 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
   paneTable("pane:requests", everyList, ask(requestsKey(r, c.name)))
   # PLAT-62: and the focused Constraints pane.
   paneTable("pane:constraints", everyList, ask(constraintsKey(r, c.name)))
-  # PLAT-53: the focused Test Results pane's list.
-  paneTable("pane:testResults", ListNames, ask(testsKey(r, c.name)))
+  # PLAT-53 + CTFEAT-M3: the focused Test Results pane's list, menu, and row actions.
+  paneTable("pane:testResults",
+            @ListNames & @["context-menu.open",
+                           "tests.smart-open-or-record",
+                           "tests.rerecord-test",
+                           "tests.enter-last-recording",
+                           "tests.run-without-recording",
+                           "tests.open-test-in-current-tab",
+                           "tests.go-to-source",
+                           "tests.delete-recording"],
+            ask(testsKey(r, c.name)))
   # PLAT-55: and the focused Problems pane's.
   paneTable("pane:problems", ListNames, ask(problemsKey(r, c.name)))
   # PLAT-60: and the focused Low Level Code listing's.
@@ -16091,7 +16203,7 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
         of "run":
           let (x, y) = centreOf(testsLayout(gTestsVM, body).run)
           pressAt(x, y)
-        of "row", "refresh", "open":
+        of "row", "open", "menu":
           let i = testsRowNamed(parts[2])
           if i < 0:
             return "no test " & parts[2]
@@ -16103,14 +16215,16 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
                   TestsRowPx div 2
           let a = lay.list.x + lay.fit.starts[4]
           let x = case parts[1]
-                  of "row": lay.list.x + TestsActionPx
-                  of "refresh": a + TestsActionPx div 2
-                  else: a + TestsActionPx + TestsActionPx div 2
-          gPointerShift = "shift" in parts[3 .. ^1]
-          gPointerCtrl = "ctrl" in parts[3 .. ^1]
-          pressAt(x, y)
-          gPointerShift = false
-          gPointerCtrl = false
+                  of "row", "menu": lay.list.x + TestsActionPx
+                  else: a + TestsActionPx div 2
+          if parts[1] == "menu":
+            windowPointer(r, gekContextMenu, x, y)
+          else:
+            gPointerShift = "shift" in parts[3 .. ^1]
+            gPointerCtrl = "ctrl" in parts[3 .. ^1]
+            pressAt(x, y)
+            gPointerShift = false
+            gPointerCtrl = false
         of "hover":
           # §9.6: the pointer moving over a control, through the window's
           # own motion handler.
@@ -16129,8 +16243,7 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
             y = lay2.list.y + (lay2.lineOfRow(i) - top) * TestsRowPx +
                 TestsRowPx div 2
             let a = lay2.list.x + lay2.fit.starts[4]
-            x = if parts[2] == "refresh": a + TestsActionPx div 2
-                else: a + TestsActionPx + TestsActionPx div 2
+            x = a + TestsActionPx div 2
           handleTopHover(r, x, y)
         of "wheel":
           let (cx, cy) = centreOf(body)

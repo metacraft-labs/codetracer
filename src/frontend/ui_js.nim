@@ -8115,7 +8115,17 @@ when defined(ctWeb):
                 if refusal.len > 0 and
                    not test_results.testResultsVMInstance.isNil:
                   test_results.testResultsVMInstance.noteRowActionRefusal(
-                    refusal)))
+                    refusal))
+            testsVM.setSecondaryRowActions(
+              runSingleTest = proc(testId, selector: string) =
+                let refusal = web_noir_build.startNoirTests()
+                if refusal.len > 0 and
+                   not test_results.testResultsVMInstance.isNil:
+                  test_results.testResultsVMInstance.noteRowActionRefusal(
+                    refusal),
+              goToSource = test_results.openTestSourceLocation,
+              deleteRecording = proc(testId, recordingId: string): string =
+                ""))
 
           # AND THE PANE IS TOLD WHICH RECORDING NOW EXISTS.
           #
@@ -8276,6 +8286,9 @@ when defined(ctWeb):
             # GCL-D18: marks the generated-code tab stale, suspends the
             # correspondence, and KEEPS the rows.
             generated_code.noteEditorSourceEdited(path)
+            # TR-AREQ1: editing source marks cached test recordings stale so
+            # the smart button immediately switches to re-record & enter.
+            test_results.noteEditorSourceEdited(path)
 
         # THE CURSOR IS THE SUBJECT OF THE OPERATION (GCL-D10), and this is
         # where the editor's caret reaches it. Named procs on both ends rather
@@ -9334,6 +9347,19 @@ if inElectron:
                              policy: TraceOpenPolicy): string =
           data.desktopPlaceTestRecording(desktopTestRunHost.vm, testId,
                                          recordingId, policy))
+      desktopTestRunHost.installDesktopSecondaryRowActions(
+        singleTestDispatch = proc(workspaceRoot, file, selector: string): string =
+          data.runTestSuite(workspaceRoot)
+          "",
+        goToSource = test_results.openTestSourceLocation,
+        deleteRecording = proc(testId, recordingId: string): string =
+          "")
+      block:
+        let prevSourceChanged = editor.editorSourceChangedHook
+        editor.editorSourceChangedHook = proc(path: cstring) =
+          if not prevSourceChanged.isNil:
+            prevSourceChanged(path)
+          test_results.noteEditorSourceEdited(path)
       # THE PROJECT'S RUN (Edit-Mode-Toolbar.md §9.4): `ct record <folder>` by
       # the main process (`CODETRACER::run-program`), its recording opened by
       # `openRecording` above — the same placement as a test's, keyed by the

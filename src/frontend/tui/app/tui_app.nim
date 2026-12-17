@@ -483,6 +483,9 @@ type
       ## press, a menu built or chosen, a key — done through the window's
       ## `ConstraintsVM` (`constraints_source.act`), the pane's model
       ## refreshed. Nil when no host owns the pane.
+    testsAct*: proc(act: TestsAct): TestsActResult {.closure.}
+      ## CTFEAT-M3: the HOST's answer to Test Results row context menu and
+      ## keyboard row operations, through the window's `TestResultsVM`.
     requestsAct*: proc(act: RequestsAct): RequestsActResult {.closure.}
     shellAct*: proc(act: ShellAct): ShellActResult {.closure.}
       ## PLAT-61: the HOST's answer to an act on the Shell pane — a key, a

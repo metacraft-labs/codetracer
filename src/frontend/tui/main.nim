@@ -1502,7 +1502,12 @@ proc interactive(command: TuiCommand): int =
     resolveFolder = proc(id: string): string = recordingFolderOf(id),
     openFolder = proc(testId, recordingId, folder: string;
                       policy: TraceOpenPolicy): string =
-      placeTestRecording(testId, recordingId, folder, policy))
+      placeTestRecording(testId, recordingId, folder, policy),
+    goToSource = proc(path: string; line: int): string =
+      if rt.app.modes.product == pmEdit:
+        rt.openWorkingFileAt(path, max(1, line), 1)
+      else:
+        session.showFileAt(rt, path, max(1, line), 1))
   defer: tests.close()
   proc syncTestsTabs(): bool =
     ## §9: the current tab, and whether a replay may replace it — a live
@@ -2483,7 +2488,9 @@ proc editInteractive(command: TuiCommand): int =
     resolveFolder = proc(id: string): string = recordingFolderOf(id),
     openFolder = proc(testId, recordingId, folder: string;
                       policy: TraceOpenPolicy): string =
-      NoSessionTabsText & folder)
+      NoSessionTabsText & folder,
+    goToSource = proc(path: string; line: int): string =
+      rt.openWorkingFileAt(path, max(1, line), 1))
   defer: tests.close()
   # §9: no session tabs here.
   discard tests.setTabs(-1, false, false)

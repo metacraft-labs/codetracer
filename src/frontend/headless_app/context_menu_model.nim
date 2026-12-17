@@ -114,6 +114,15 @@ type
       ## of the recorded value the colour that draw wrote came from, or the
       ## refusal by name (`pixel_history_vm.valueOriginOf`); the entry is
       ## `ContextTarget.index`.
+    caTestSmartOpenOrRecord = "test-smart-open-or-record"
+      ## CTFEAT-M3 (`Test-Results-Pane.md` TR-AREQ1..3): per-row Test Results
+      ## context menu operations, backed by `TestResultsVM.rowContextMenu`.
+    caTestRerecord = "test-rerecord"
+    caTestEnterLastRecording = "test-enter-last-recording"
+    caTestRunWithoutRecording = "test-run-without-recording"
+    caTestOpenInCurrentTab = "test-open-in-current-tab"
+    caTestGoToSource = "test-go-to-source"
+    caTestDeleteRecording = "test-delete-recording"
 
   ContextMenuKind* = enum
     cmkTab = "tab"
@@ -148,6 +157,9 @@ type
     cmkAgentHarborSessions = "agent-harbor-sessions"
       ## CTF-M3: the Agent Harbor session list, opened from the top bar's
       ## item: every listed session without a tab.
+    cmkTestResultsRow = "test-results-row"
+      ## CTFEAT-M3: a test row's right-click context menu in the Test Results
+      ## pane (`Test-Results-Pane.md` TR-AREQ2/TR-AREQ3).
 
   ContextMenuEntry* = object
     label*: string
@@ -269,7 +281,14 @@ const ContextActionOperations*: array[ContextAction, string] = [
     caTraceEval: "editor.trace-eval",
     caToggleMacroExpansion: "editor.toggle-macro-expansion",
     caPixelShowValueOrigin: "pixel-history.show-value-origin",
-    caOpenAgentHarborSession: "agent-harbor.open-session"]
+    caOpenAgentHarborSession: "agent-harbor.open-session",
+    caTestSmartOpenOrRecord: "tests.smart-open-or-record",
+    caTestRerecord: "tests.rerecord-test",
+    caTestEnterLastRecording: "tests.enter-last-recording",
+    caTestRunWithoutRecording: "tests.run-without-recording",
+    caTestOpenInCurrentTab: "tests.open-test-in-current-tab",
+    caTestGoToSource: "tests.go-to-source",
+    caTestDeleteRecording: "tests.delete-recording"]
   ## The operation each context menu action runs (Input-Routing §3.2): the
   ## array's index type makes it total, and `test_plat64_operation_mapping`
   ## asserts every name is catalogued and none is listed twice.

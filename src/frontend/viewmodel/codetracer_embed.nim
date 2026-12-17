@@ -347,6 +347,20 @@ export verification_payload
 import viewmodels/counterexample_session_vm
 export counterexample_session_vm
 
+# CTFEAT-M3 (`Test-Results-Pane.md` TR-AREQ1..3): the Test Results pane's
+# smart single-button freshness model and right-click context menu descriptor
+# with live router-resolved shortcuts, shared by Desktop/Web, GPUI, and TUI.
+from viewmodels/test_results_vm import
+  TestResultsVM, TestResultsRow, TestFreshness, TestStalenessVerdict,
+  TestRowMenuAction, TestRowMenuItem, TestShortcutResolver,
+  rowContextMenu, rowContextMenuFor, runRowMenuAction,
+  operationOf, testRowMenuActionOfOperation, testResultsScopePath, labelOf
+export
+  TestResultsVM, TestResultsRow, TestFreshness, TestStalenessVerdict,
+  TestRowMenuAction, TestRowMenuItem, TestShortcutResolver,
+  rowContextMenu, rowContextMenuFor, runRowMenuAction,
+  operationOf, testRowMenuActionOfOperation, testResultsScopePath, labelOf
+
 # PLAT-70 Part C: the editor's find session — highlight as you type, the
 # walk, accept and cancel, the seeds and the word-under-the-caret launchers
 # (Find-And-Incremental-Search.md §3, §4). Imports only `editing_core` (here

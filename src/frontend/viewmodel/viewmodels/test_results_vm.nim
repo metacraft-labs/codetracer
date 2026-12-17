@@ -153,11 +153,12 @@ import isonim/core/[signals, computation, owner]
 import isonim/viewmodel
 
 import ../../../ct_test/contracts
+import ../keymap/scope_path
 import test_run_summary_vm
 import table_fit
 import trace_open
 
-export test_run_summary_vm, table_fit, trace_open
+export test_run_summary_vm, table_fit, trace_open, scope_path
 
 type
   RunTestsProc* = proc(): string
@@ -190,6 +191,72 @@ type
     ## takes `selector` (`nargo test --exact`'s string); a host that had only
     ## one of them would have to re-derive the other, and the derivation is
     ## exactly what `noirRunTestId` exists to keep in one place.
+
+  TestFreshness* = enum
+    ## `codetracer test` incremental staleness verdict for one test row
+    ## (`Test-Results-Pane.md` TR-AREQ1).
+    tfUnrecorded = "unrecorded"
+      ## No recording exists yet for this test.
+    tfFresh = "fresh"
+      ## An up-to-date recording exists; activating the smart button enters it
+      ## directly without re-running the test or spawning a recorder.
+    tfStale = "stale"
+      ## Underlying code or inputs changed since the last recording (or the
+      ## incremental engine failed safe to re-run); activating the smart button
+      ## re-records the test and immediately enters the new trace.
+
+  TestStalenessVerdict* = object
+    freshness*: TestFreshness
+    reason*: string
+      ## Human-readable reason when stale (e.g. changed functions from
+      ## `ct_test/incremental/engine.decide`), or "".
+
+  TestFreshnessRef* = object
+    testId*: string
+    freshness*: TestFreshness
+    reason*: string
+
+  TestStalenessCheckProc* = proc(row: TestResultsRow): TestStalenessVerdict
+    ## Host-supplied staleness query backed by `codetracer test`'s incremental
+    ## engine (`TR-AREQ1`). Called on refresh and right before a smart-button
+    ## activation so edits made immediately prior to click never produce a
+    ## false skip.
+
+  TestGoToSourceProc* = proc(file: string; line: int): string
+    ## Navigate the editor to the test's definition (`file` and 1-based `line`).
+    ## Returns "" on success or a human-readable refusal sentence.
+
+  TestDeleteRecordingProc* = proc(testId: string; recordingId: string): string
+    ## Delete the cached recording on the host side (disk store / retention
+    ## table / incremental cache). Returns "" on success or a refusal sentence.
+
+  TestShortcutResolver* = proc(operation: string): string
+    ## Live keymap-router chord lookup for a catalogued operation name in
+    ## `pane:testResults` scope (`TR-AREQ3`, matching `DM-AREQ5`). Returns ""
+    ## when unbound.
+
+  TestRowMenuAction* = enum
+    ## Every per-test operation exposed in the test row's right-click context
+    ## menu (`Test-Results-Pane.md` TR-AREQ2 / TR-AREQ3), in canonical order.
+    trmSmartOpenOrRecord = "smart-open-or-record"
+    trmRerecord = "rerecord"
+    trmEnterLastRecording = "enter-last-recording"
+    trmRunWithoutRecording = "run-without-recording"
+    trmOpenInCurrentTab = "open-in-current-tab"
+    trmGoToSource = "go-to-source"
+    trmDeleteRecording = "delete-recording"
+
+  TestRowMenuItem* = object
+    ## Front-end-agnostic descriptor for one row of the test row context menu.
+    ## Unavailable actions stay visible with `enabled = false` and a non-empty
+    ## `disabledReason` (`TR-AREQ2`); every item carries its live router chord
+    ## in `shortcut` (`TR-AREQ3`).
+    action*: TestRowMenuAction
+    operation*: string
+    label*: string
+    shortcut*: string
+    enabled*: bool
+    disabledReason*: string
 
   TestRecordingRef* = object
     ## THAT a recording exists for a test, and WHICH ONE — never the recording
@@ -282,6 +349,13 @@ type
       ## comparing two strings instead of by watching for a spinner.
     recordedAtText*: string
       ## When that recording was made, in local wall-clock text, or "".
+    freshness*: TestFreshness
+      ## `codetracer test` freshness/staleness state (`TR-AREQ1`): `tfUnrecorded`
+      ## when `recordingId == ""`, `tfFresh` when up-to-date, `tfStale` when
+      ## source/inputs changed since recording.
+    staleReason*: string
+      ## Why the recording is stale (from `codetracer test` incremental logic),
+      ## or "" when fresh/unrecorded.
 
   TestResultsVM* = ref object of ViewModel
     # -- Mutable state --
@@ -373,6 +447,19 @@ type
       ## Enter the recording that already exists. Must execute nothing.
     recordAndOpenRecording*: Signal[TestRowActionProc]
       ## Record this test and then enter the recording that produces.
+    runSingleTest*: Signal[TestRowActionProc]
+      ## Run this single test for a pass/fail verdict without recording a trace
+      ## (`TR-AREQ2`: "Run Without Recording").
+    goToTestSource*: Signal[TestGoToSourceProc]
+      ## Jump the editor to this test's source definition (`TR-AREQ2`).
+    deleteRecording*: Signal[TestDeleteRecordingProc]
+      ## Delete the cached recording for this test on the host (`TR-AREQ2`).
+    freshness*: Signal[seq[TestFreshnessRef]]
+      ## Per-test staleness verdicts reported by `codetracer test` (`TR-AREQ1`).
+    stalenessChecker*: Signal[TestStalenessCheckProc]
+      ## Optional live staleness evaluator backed by `ct_test/incremental/engine`.
+    shortcutResolver*: Signal[TestShortcutResolver]
+      ## Live keymap-router lookup for context-menu shortcut hints (`TR-AREQ3`).
 
     # -- Derived state --
     rows*: Memo[seq[TestResultsRow]]
@@ -414,10 +501,30 @@ proc recordingFor*(recordings: seq[TestRecordingRef];
       return recording
   TestRecordingRef()
 
+proc freshnessFor*(entries: seq[TestFreshnessRef];
+                   testId: string): Option[TestFreshnessRef] =
+  for entry in entries:
+    if entry.testId == testId:
+      return some(entry)
+  none(TestFreshnessRef)
+
+proc resolvedFreshness(recordingId: string;
+                       entry: Option[TestFreshnessRef]):
+    tuple[freshness: TestFreshness; reason: string] =
+  if recordingId.len == 0:
+    return (tfUnrecorded, "")
+  if entry.isSome:
+    let f = entry.get
+    if f.freshness == tfUnrecorded:
+      return (tfStale, if f.reason.len > 0: f.reason else: "recording freshness unknown")
+    return (f.freshness, f.reason)
+  (tfFresh, "")
+
 proc joinRows*(items: seq[TestItem]; summary: TestRunSummary;
-               recordings: seq[TestRecordingRef] = @[]):
+               recordings: seq[TestRecordingRef] = @[];
+               freshnessEntries: seq[TestFreshnessRef] = @[]):
     seq[TestResultsRow] =
-  ## Catalog ∪ run ∪ recordings, keyed by the runner's own test id.
+  ## Catalog ∪ run ∪ recordings ∪ freshness, keyed by the runner's own test id.
   ##
   ## The catalog is the ORDER, because it is the stable one: a run reports
   ## tests as they finish, which on a parallel runner is arrival order and
@@ -436,6 +543,8 @@ proc joinRows*(items: seq[TestItem]; summary: TestRunSummary;
   for item in items:
     seen[item.id] = true
     let recording = recordings.recordingFor(item.id)
+    let (fresh, reason) = resolvedFreshness(recording.recordingId,
+                                            freshnessEntries.freshnessFor(item.id))
     if byId.hasKey(item.id):
       let row = byId[item.id]
       result.add TestResultsRow(
@@ -445,7 +554,8 @@ proc joinRows*(items: seq[TestItem]; summary: TestRunSummary;
         state: stateFromOutcome(row.outcome),
         durationMs: row.durationMs, message: row.output.strip(),
         recordingId: recording.recordingId,
-        recordedAtText: recording.recordedAtText)
+        recordedAtText: recording.recordedAtText,
+        freshness: fresh, staleReason: reason)
     else:
       result.add TestResultsRow(
         testId: item.id, selector: item.selector,
@@ -453,18 +563,22 @@ proc joinRows*(items: seq[TestItem]; summary: TestRunSummary;
         file: item.file, line: item.range.startLine,
         state: trsNotRun, durationMs: 0, message: "",
         recordingId: recording.recordingId,
-        recordedAtText: recording.recordedAtText)
+        recordedAtText: recording.recordedAtText,
+        freshness: fresh, staleReason: reason)
 
   for row in summary.rows:
     if seen.hasKey(row.testId): continue
     let recording = recordings.recordingFor(row.testId)
+    let (fresh, reason) = resolvedFreshness(recording.recordingId,
+                                            freshnessEntries.freshnessFor(row.testId))
     result.add TestResultsRow(
       testId: row.testId, selector: row.testId,
       name: displayName(row.testId), file: "", line: 0,
       state: stateFromOutcome(row.outcome),
       durationMs: row.durationMs, message: row.output.strip(),
       recordingId: recording.recordingId,
-      recordedAtText: recording.recordedAtText)
+      recordedAtText: recording.recordedAtText,
+      freshness: fresh, staleReason: reason)
 
 const RunFailedHeadline* = "run failed, no tests ran"
   ## The headline for a run that faulted before any test reported.
@@ -611,13 +725,19 @@ const
     ## without a dispatch, so a host that cannot run and a pane that says so
     ## now read from ONE string instead of two that can drift apart
     ## (`Testing/Verification-Harness-Traps.md` §30).
+  NoSingleTestRunnerHostText* =
+    "No host in this build can run a single test without recording"
+  NoSourceHostText* = "No host in this build can open test source"
+  NoSourceLocationText* = "This test has no source file location"
+  EditSessionNotReplaceableText* =
+    "Current tab is an editing session and cannot be replaced"
   RunInProgressText* = "A test run is already in progress"
   NeverRecordedText* = "this test has no recording yet"
-  NoShiftRecordAgainText* = "Press ⟳ to record it again first."
+  NoShiftRecordAgainText* = "Right-click to re-record it."
     ## The open title's last clause on a front-end where Shift cannot arm
     ## `⏵` — the terminal (`Test-Results-Pane.md` §8.4): a terminal reports
     ## no key release, and a Shift-modified press belongs to the terminal's
-    ## own menu. `⟳` then `⏵` is the same act, so the clause names `⟳`.
+    ## own menu. Right-click opens the context menu with Re-record Test.
   RecordingDiscardedText* = "this test ran, but no recording was kept"
     ## THE STATE THAT IS NOT "NEVER RUN", and the reason it has its own
     ## sentence. A row that ran and whose recording is gone looks identical to
@@ -801,9 +921,108 @@ proc setRowActions*(vm: TestResultsVM;
   vm.openExistingRecording.val = openExisting
   vm.recordAndOpenRecording.val = recordAndOpen
 
+proc setSecondaryRowActions*(vm: TestResultsVM;
+                             runSingleTest: TestRowActionProc = nil;
+                             goToSource: TestGoToSourceProc = nil;
+                             deleteRecording: TestDeleteRecordingProc = nil) =
+  ## Install the context menu's secondary per-row actions (`TR-AREQ2`):
+  ## Run Without Recording, Go to Test Source, and Delete Recording.
+  vm.runSingleTest.val = runSingleTest
+  vm.goToTestSource.val = goToSource
+  vm.deleteRecording.val = deleteRecording
+
+proc setStalenessChecker*(vm: TestResultsVM; checker: TestStalenessCheckProc) =
+  ## Install the host's `codetracer test` incremental staleness evaluator
+  ## (`TR-AREQ1`).
+  vm.stalenessChecker.val = checker
+
+proc setShortcutResolver*(vm: TestResultsVM; resolver: TestShortcutResolver) =
+  ## Install the live keymap-router chord resolver (`TR-AREQ3`, matching
+  ## `DM-AREQ5`). Context menus call it dynamically on every open.
+  vm.shortcutResolver.val = resolver
+
+proc setTestFreshness*(vm: TestResultsVM; testId: string;
+                       freshness: TestFreshness; reason = "") =
+  ## Update the staleness verdict for one test reactively.
+  if testId.len == 0:
+    return
+  var updated = vm.freshness.val
+  for i in 0 ..< updated.len:
+    if updated[i].testId == testId:
+      if updated[i].freshness == freshness and updated[i].reason == reason:
+        return
+      updated[i] = TestFreshnessRef(testId: testId, freshness: freshness,
+                                    reason: reason)
+      vm.freshness.val = updated
+      return
+  updated.add TestFreshnessRef(testId: testId, freshness: freshness,
+                               reason: reason)
+  vm.freshness.val = updated
+
+proc markTestStale*(vm: TestResultsVM; testId: string;
+                    reason = "source changed") =
+  ## Mark a recorded test stale so its smart button flips to re-record & enter.
+  if vm.recordings.val.recordingFor(testId).recordingId.len > 0:
+    vm.setTestFreshness(testId, tfStale, reason)
+
+proc markAllTestsStale*(vm: TestResultsVM; reason = "source changed") =
+  ## Mark every recorded test stale (used when a host without per-function
+  ## cache metadata observes a project source edit).
+  var updated = vm.freshness.val
+  var changed = false
+  for rec in vm.recordings.val:
+    var found = false
+    for i in 0 ..< updated.len:
+      if updated[i].testId == rec.testId:
+        found = true
+        if updated[i].freshness != tfStale or updated[i].reason != reason:
+          updated[i] = TestFreshnessRef(testId: rec.testId, freshness: tfStale,
+                                        reason: reason)
+          changed = true
+        break
+    if not found:
+      updated.add TestFreshnessRef(testId: rec.testId, freshness: tfStale,
+                                   reason: reason)
+      changed = true
+  if changed:
+    vm.freshness.val = updated
+
+proc checkRowStaleness*(vm: TestResultsVM;
+                        row: TestResultsRow): TestResultsRow =
+  ## Re-query `vm.stalenessChecker` for `row` if installed and a recording
+  ## exists, updating `vm.freshness` and returning the updated row value.
+  result = row
+  let checker = vm.stalenessChecker.val
+  if checker.isNil or not row.hasRecording():
+    return
+  let verdict = checker(row)
+  let nextFresh =
+    if verdict.freshness == tfUnrecorded: tfStale else: verdict.freshness
+  vm.setTestFreshness(row.testId, nextFresh, verdict.reason)
+  result.freshness = nextFresh
+  result.staleReason = verdict.reason
+
+proc refreshStaleness*(vm: TestResultsVM) =
+  ## Query `vm.stalenessChecker` across all recorded rows and update reactive
+  ## freshness signals in one batch.
+  let checker = vm.stalenessChecker.val
+  if checker.isNil:
+    return
+  var updated: seq[TestFreshnessRef] = @[]
+  for row in vm.rows.val:
+    if not row.hasRecording():
+      continue
+    let verdict = checker(row)
+    let nextFresh =
+      if verdict.freshness == tfUnrecorded: tfStale else: verdict.freshness
+    updated.add TestFreshnessRef(testId: row.testId, freshness: nextFresh,
+                                 reason: verdict.reason)
+  vm.freshness.val = updated
+
 proc rememberRecording*(vm: TestResultsVM;
                         testId, recordingId, recordedAtText: string) =
-  ## A recording now exists for `testId`. Replaces any previous one.
+  ## A recording now exists for `testId`. Replaces any previous one and marks
+  ## its freshness as `tfFresh`.
   ##
   ## REPLACES RATHER THAN APPENDS, because "the recording of this test" is
   ## singular from the pane's point of view: `⏵` enters one, and a list would
@@ -812,15 +1031,53 @@ proc rememberRecording*(vm: TestResultsVM;
   if testId.len == 0 or recordingId.len == 0:
     return
   var updated = vm.recordings.val
+  var replaced = false
   for i in 0 ..< updated.len:
     if updated[i].testId == testId:
       updated[i] = TestRecordingRef(testId: testId, recordingId: recordingId,
                                     recordedAtText: recordedAtText)
-      vm.recordings.val = updated
-      return
-  updated.add TestRecordingRef(testId: testId, recordingId: recordingId,
-                               recordedAtText: recordedAtText)
+      replaced = true
+      break
+  if not replaced:
+    updated.add TestRecordingRef(testId: testId, recordingId: recordingId,
+                                 recordedAtText: recordedAtText)
   vm.recordings.val = updated
+  vm.setTestFreshness(testId, tfFresh, "")
+
+proc forgetRecording*(vm: TestResultsVM; testId: string): bool =
+  ## Remove one test's cached recording and its freshness state (`TR-AREQ2`:
+  ## Delete Recording). Returns true if a recording was removed.
+  if testId.len == 0:
+    return false
+  var kept: seq[TestRecordingRef] = @[]
+  var removed = false
+  for rec in vm.recordings.val:
+    if rec.testId == testId:
+      removed = true
+    else:
+      kept.add rec
+  if removed:
+    vm.recordings.val = kept
+  var keptFresh: seq[TestFreshnessRef] = @[]
+  var freshChanged = false
+  for f in vm.freshness.val:
+    if f.testId == testId:
+      freshChanged = true
+    else:
+      keptFresh.add f
+  if freshChanged:
+    vm.freshness.val = keptFresh
+  # Also drop any remembered tab association for the deleted recording.
+  var keptTabs: seq[TestTab] = @[]
+  var tabsChanged = false
+  for t in vm.testTabs.val:
+    if t.testId == testId:
+      tabsChanged = true
+    else:
+      keptTabs.add t
+  if tabsChanged:
+    vm.testTabs.val = keptTabs
+  removed
 
 proc testIdForSelector*(vm: TestResultsVM; selector: string): string =
   ## The id the pane joins on, for the identity a RUNNER knows.
@@ -859,6 +1116,7 @@ proc forgetRecordings*(vm: TestResultsVM) =
   ## was kept" state honestly, instead of leaving `⏵` pointing at a blob
   ## nothing holds any more.
   vm.recordings.val = @[]
+  vm.freshness.val = @[]
 
 proc refreshAbsence*(vm: TestResultsVM): string =
   ## Why `⟳` cannot run. "" when it can.
@@ -872,32 +1130,31 @@ proc refreshAbsence*(vm: TestResultsVM): string =
   else: ""
 
 proc openButtonMode*(vm: TestResultsVM; row: TestResultsRow): OpenButtonMode =
-  ## What `⏵` would do if pressed now. THE one decision; four consumers.
+  ## What the single smart button (`TR-AREQ1`) will do if pressed now.
+  ## THE one decision; four consumers (title, class, glyph, click handler).
   ##
-  ## The no-recording arm is FIRST, and that ordering is the whole of the
-  ## "pleasing collapse": with nothing to reuse, Shift is not consulted, so
-  ## plain and shifted presses do the same thing without a special case saying
-  ## so.
+  ##   * No recording yet -> `obmRecordAndOpen` (record & enter).
+  ##   * Recording is stale per `codetracer test`, or Shift is held ->
+  ##     `obmRefreshAndOpen` (re-record & enter).
+  ##   * Recording exists and is fresh -> `obmOpenExisting` (enter cached trace
+  ##     immediately without invoking any recorder).
   if not row.hasRecording(): obmRecordAndOpen
-  elif vm.shiftHeld.val: obmRefreshAndOpen
+  elif row.freshness == tfStale or vm.shiftHeld.val: obmRefreshAndOpen
   else: obmOpenExisting
 
 proc openAbsence*(vm: TestResultsVM; row: TestResultsRow): string =
-  ## Why `⏵` cannot run, IN THE MODE IT IS IN. "" when it can.
+  ## Why the smart button cannot run, IN THE MODE IT IS IN. "" when it can.
   ##
-  ## The two modes have genuinely different requirements and this is where that
-  ## is stated. Entering an existing recording executes nothing, so it is not
+  ## Entering an up-to-date cached recording executes nothing, so it is not
   ## blocked by a run in flight and not blocked by a deployment that cannot
-  ## compile — a bundle with no Noir module can still replay a recording it
-  ## already holds. Greying the control out for either would be a control dead
-  ## for a reason that does not apply to it.
+  ## compile.
   case vm.openButtonMode(row)
   of obmOpenExisting:
     if vm.openExistingRecording.val.isNil: NoReplayHostText else: ""
   of obmRefreshAndOpen, obmRecordAndOpen:
-    let absence = vm.refreshAbsence()
-    if absence.len > 0: absence
-    elif vm.recordAndOpenRecording.val.isNil: NoReplayHostText
+    if vm.inFlight.val or row.state == trsRunning: RunInProgressText
+    elif vm.runAbsence.val.len > 0: vm.runAbsence.val
+    elif vm.recordAndOpenRecording.val.isNil: NoRecorderHostText
     else: ""
 
 proc refreshButtonClass*(vm: TestResultsVM): string =
@@ -905,11 +1162,7 @@ proc refreshButtonClass*(vm: TestResultsVM): string =
   else: "test-results-refresh-btn"
 
 proc refreshButtonTitle*(vm: TestResultsVM; row: TestResultsRow): string =
-  ## What `⟳` will do, or why it will not.
-  ##
-  ## The enabled sentence says BOTH halves — that it records, and that it does
-  ## not navigate — because "refresh" alone does not tell a reader whether they
-  ## are about to lose the pane they are looking at.
+  ## What re-recording without navigating will do, or why it will not.
   let absence = vm.refreshAbsence()
   if absence.len > 0:
     return absence
@@ -922,20 +1175,23 @@ proc refreshButtonTitle*(vm: TestResultsVM; row: TestResultsRow): string =
       "). Stays in this pane."
 
 proc openButtonClass*(vm: TestResultsVM; row: TestResultsRow): string =
-  ## `shift-armed` is the VISIBLE half of the modifier.
-  ##
-  ## Only in `obmRefreshAndOpen` — the mode Shift actually changed. Painting it
-  ## in `obmRecordAndOpen` would tell a user Shift had done something on a row
-  ## where it did nothing, which is a worse lie than not showing it at all.
+  ## Visual state classes on the single smart button (`TR-AREQ1`):
+  ##   * `stale` when `codetracer test` says the recording is stale;
+  ##   * `shift-armed` when Shift is forcing a re-record over a fresh trace;
+  ##   * `disabled` when the button cannot currently act.
   result = "test-results-open-btn"
-  if vm.openButtonMode(row) == obmRefreshAndOpen:
+  if row.hasRecording() and row.freshness == tfStale:
+    result.add " stale"
+  elif vm.openButtonMode(row) == obmRefreshAndOpen:
     result.add " shift-armed"
   if vm.openAbsence(row).len > 0:
     result.add " disabled"
 
 proc openButtonMark*(vm: TestResultsVM; row: TestResultsRow): string =
-  ## The glyph, which changes with the mode for `shift-armed`'s reason: a
-  ## modifier that alters what a button does should alter what it looks like.
+  ## The glyph, which changes with the mode (`TR-AREQ1`):
+  ##   * `⏵`   — fresh cached recording (enters immediately, no re-run)
+  ##   * `⟳⏵`  — stale recording or Shift-armed (re-records & enters)
+  ##   * `⏺⏵`  — unrecorded (records & enters)
   case vm.openButtonMode(row)
   of obmOpenExisting: "⏵"
   of obmRefreshAndOpen: "⟳⏵"
@@ -943,22 +1199,12 @@ proc openButtonMark*(vm: TestResultsVM; row: TestResultsRow): string =
 
 proc openButtonTitle*(vm: TestResultsVM; row: TestResultsRow;
                       shiftReachable = true): string =
-  ## What `⏵` will do, or why it will not.
-  ##
-  ## THE UNSHIFTED SENTENCE NAMES THE MODIFIER. That clause is the only thing
-  ## standing between the combined action and a user who never thinks to press
-  ## Shift, and this campaign has found about twenty capabilities that were
-  ## present, correct and never reached for want of exactly it.
-  ##
-  ## It also names the recording, by time. "Open the recording" is a promise
-  ## that something already exists; naming WHICH one is what lets a reader
-  ## notice when it is older than the edit they just made.
+  ## What the single smart button will do, or why it will not (`TR-AREQ1`).
+  ## Clearly distinguishes fresh cached entry vs. stale re-record-and-enter vs.
+  ## unrecorded record-and-enter, and names the destination (§9.4).
   let absence = vm.openAbsence(row)
   if absence.len > 0:
-    # A disabled control that explains itself. In `obmRecordAndOpen` the row's
-    # own absence is appended, so a user is told both that nothing can run and
-    # that there was nothing to open either.
-    if vm.openButtonMode(row) == obmOpenExisting:
+    if vm.openButtonMode(row) == obmOpenExisting or row.hasRecording():
       return absence
     return absence & " — and " & row.recordingAbsenceText()
   let action =
@@ -970,41 +1216,25 @@ proc openButtonTitle*(vm: TestResultsVM; row: TestResultsRow;
         (if shiftReachable: "Hold Shift to record it again first."
          else: NoShiftRecordAgainText)
     of obmRefreshAndOpen:
-      "Record " & row.name & " again and open the NEW recording, replacing " &
-        (if row.recordedAtText.len > 0: "the one from " & row.recordedAtText
-         else: "the existing one") & "."
+      if row.freshness == tfStale:
+        "Recording of " & row.name & " is stale" &
+          (if row.staleReason.len > 0: " (" & row.staleReason & ")" else: "") &
+          " — re-record and open the NEW recording."
+      else:
+        "Record " & row.name & " again and open the NEW recording, replacing " &
+          (if row.recordedAtText.len > 0: "the one from " & row.recordedAtText
+           else: "the existing one") & "."
     of obmRecordAndOpen:
-      # NOT "OPEN". There is nothing to open and the button is about to spend a
-      # compile; a label promising otherwise is the lie the header names.
       "Record " & row.name & " and open the recording (" &
         row.recordingAbsenceText() & ")."
-  # WHERE IT OPENS (§9.4), from the facts the press reads.
   action & " " & vm.openDestinationText(row)
 
 proc noteRowActionRefusal*(vm: TestResultsVM; message: string) =
-  ## A per-row control was pressed and the host could not honour it.
-  ##
-  ## FILED AS A RUN-LEVEL DIAGNOSTIC, so it renders in the pane's existing
-  ## `.test-results-failure` block — the surface that already exists for "an
-  ## attempt was made and it did not work".
-  ##
-  ## SPECIFICALLY NOT `setRunAbsence`, which was the first thing tried and is
-  ## a category error with real consequences. `runAbsence` means "this
-  ## DEPLOYMENT cannot run tests"; writing a failed replay into it would grey
-  ## out the header's ▶ and every row's `⟳` because a `⏵` did not work — a
-  ## refusal in one control disabling three others, and a standing claim about
-  ## the bundle made out of a transient event.
-  ##
-  ## ONE BODY, shared with `noteRunRefusal`: the header's ▶ and a row's `⟳`
-  ## are different controls with the same obligation, and two copies of "file
-  ## it as a diagnostic" is how one of them would later stop doing it.
   vm.noteRunRefusal(message)
 
 proc triggerRefresh*(vm: TestResultsVM; row: TestResultsRow) =
-  ## The `⟳` click. Guarded HERE and not in the view, so the mock and web
-  ## renderers cannot disagree about when the control is live — the rule
-  ## `startRun` already follows for the header's ▶.
-  if vm.refreshAbsence().len > 0:
+  ## Re-record this test without navigating (`TR-AREQ2`: Re-record Test).
+  if vm.refreshAbsence().len > 0 or row.state == trsRunning:
     return
   let action = vm.refreshRecording.val
   if action.isNil:
@@ -1012,20 +1242,249 @@ proc triggerRefresh*(vm: TestResultsVM; row: TestResultsRow) =
   action(row.testId, row.selector)
 
 proc triggerOpen*(vm: TestResultsVM; row: TestResultsRow) =
-  ## The `⏵` click, dispatched on the SAME `openButtonMode` the tooltip was
-  ## rendered from. Reading `shiftHeld` again here rather than taking a
-  ## modifier off the event is what makes that identity structural.
-  if vm.openAbsence(row).len > 0:
+  ## Single smart button activation (`TR-AREQ1`): re-evaluates `codetracer test`
+  ## staleness live before deciding so a recent edit never triggers a false
+  ## cache hit. Fresh existing recording -> enter directly; stale/unrecorded ->
+  ## re-record and immediately enter.
+  let freshRow = vm.checkRowStaleness(row)
+  if vm.openAbsence(freshRow).len > 0:
     return
-  case vm.openButtonMode(row)
+  case vm.openButtonMode(freshRow)
   of obmOpenExisting:
     let action = vm.openExistingRecording.val
     if not action.isNil:
-      action(row.testId, row.selector)
+      action(freshRow.testId, freshRow.selector)
   of obmRefreshAndOpen, obmRecordAndOpen:
     let action = vm.recordAndOpenRecording.val
     if not action.isNil:
-      action(row.testId, row.selector)
+      action(freshRow.testId, freshRow.selector)
+
+proc triggerSmartAction*(vm: TestResultsVM; row: TestResultsRow) =
+  ## Alias of `triggerOpen` naming the `TR-AREQ1` smart single-button contract.
+  vm.triggerOpen(row)
+
+proc rowOfTest*(vm: TestResultsVM; testId: string): int =
+  ## The index in `vm.rows` of `testId`, -1 when none.
+  for i, row in vm.rows.val:
+    if row.testId == testId:
+      return i
+  -1
+
+proc smartOpenOrRecordTest*(vm: TestResultsVM; testId: string): string =
+  ## Smart enter/run for `testId` (`TR-AREQ1`): returns "" on dispatch, or the
+  ## refusal sentence explaining why it could not act.
+  if testId.len == 0:
+    return "no test of the Test Results pane is selected — select one first"
+  let i = vm.rowOfTest(testId)
+  if i < 0:
+    return "the selected test is no longer listed"
+  let freshRow = vm.checkRowStaleness(vm.rows.val[i])
+  let absence = vm.openAbsence(freshRow)
+  if absence.len > 0:
+    return absence
+  vm.triggerOpen(freshRow)
+  ""
+
+# ---------------------------------------------------------------------------
+# Per-row right-click context menu & live keyboard shortcuts (TR-AREQ2/AREQ3)
+# ---------------------------------------------------------------------------
+
+proc testResultsScopePath*(): ScopePath =
+  ## The canonical scope path for resolving `pane:testResults` shortcuts via
+  ## `KeymapRouter.chordFor` (`TR-AREQ3`, matching `DM-AREQ5`).
+  @[element(ekWindow, "window"), pane("testResults")]
+
+proc operationOf*(action: TestRowMenuAction): string =
+  ## The catalogued operation name in `operation_catalogue.nim` (`TR-AREQ3`).
+  case action
+  of trmSmartOpenOrRecord: "tests.smart-open-or-record"
+  of trmRerecord: "tests.rerecord-test"
+  of trmEnterLastRecording: "tests.enter-last-recording"
+  of trmRunWithoutRecording: "tests.run-without-recording"
+  of trmOpenInCurrentTab: "tests.open-test-in-current-tab"
+  of trmGoToSource: "tests.go-to-source"
+  of trmDeleteRecording: "tests.delete-recording"
+
+proc testRowMenuActionOfOperation*(operation: string):
+    tuple[ok: bool; action: TestRowMenuAction] =
+  ## Reverse map from a catalogued `tests.*` operation to its menu action.
+  case operation
+  of "tests.smart-open-or-record": (true, trmSmartOpenOrRecord)
+  of "tests.rerecord-test": (true, trmRerecord)
+  of "tests.enter-last-recording": (true, trmEnterLastRecording)
+  of "tests.run-without-recording": (true, trmRunWithoutRecording)
+  of "tests.open-test-in-current-tab": (true, trmOpenInCurrentTab)
+  of "tests.go-to-source": (true, trmGoToSource)
+  of "tests.delete-recording": (true, trmDeleteRecording)
+  else: (false, trmSmartOpenOrRecord)
+
+proc labelOf*(action: TestRowMenuAction): string =
+  ## Canonical display label for each right-click menu item (`TR-AREQ2`).
+  case action
+  of trmSmartOpenOrRecord: "Smart Open / Run Test"
+  of trmRerecord: "Re-record Test"
+  of trmEnterLastRecording: "Enter Last Recording"
+  of trmRunWithoutRecording: "Run Without Recording"
+  of trmOpenInCurrentTab: "Open in Current Tab"
+  of trmGoToSource: "Go to Test Source"
+  of trmDeleteRecording: "Delete Recording"
+
+proc rowContextMenu*(vm: TestResultsVM; row: TestResultsRow;
+                     resolveShortcut: TestShortcutResolver = nil):
+    seq[TestRowMenuItem] =
+  ## Build the complete, deterministic right-click context menu for `row`
+  ## (`TR-AREQ2` & `TR-AREQ3`).
+  ##
+  ## EVERY operation is always listed in canonical order. Unavailable actions
+  ## remain visible with `enabled = false` and a non-empty `disabledReason`
+  ## (never silently hidden). Every item resolves its live keyboard shortcut
+  ## chord via `resolveShortcut` (or `vm.shortcutResolver.val`).
+  let resolver = if not resolveShortcut.isNil: resolveShortcut
+                 else: vm.shortcutResolver.val
+  let rowRunning = row.state == trsRunning
+  let busy = vm.inFlight.val or rowRunning
+
+  proc makeItem(action: TestRowMenuAction; disabledReason: string): TestRowMenuItem =
+    let op = operationOf(action)
+    let chord = if not resolver.isNil: resolver(op) else: ""
+    TestRowMenuItem(
+      action: action,
+      operation: op,
+      label: labelOf(action),
+      shortcut: chord,
+      enabled: disabledReason.len == 0,
+      disabledReason: disabledReason)
+
+  # 1. Smart Open / Run Test
+  let smartReason = vm.openAbsence(row)
+  result.add makeItem(trmSmartOpenOrRecord, smartReason)
+
+  # 2. Re-record Test (forces fresh recording)
+  let rerecordReason =
+    if busy: RunInProgressText
+    elif vm.runAbsence.val.len > 0: vm.runAbsence.val
+    elif vm.refreshRecording.val.isNil: NoRecorderHostText
+    else: ""
+  result.add makeItem(trmRerecord, rerecordReason)
+
+  # 3. Enter Last Recording (enters cached trace directly without re-running)
+  let enterLastReason =
+    if not row.hasRecording(): row.recordingAbsenceText()
+    elif rowRunning: RunInProgressText
+    elif vm.openExistingRecording.val.isNil: NoReplayHostText
+    else: ""
+  result.add makeItem(trmEnterLastRecording, enterLastReason)
+
+  # 4. Run Without Recording
+  let runOnlyReason =
+    if busy: RunInProgressText
+    elif vm.runAbsence.val.len > 0: vm.runAbsence.val
+    elif vm.runSingleTest.val.isNil: NoSingleTestRunnerHostText
+    else: ""
+  result.add makeItem(trmRunWithoutRecording, runOnlyReason)
+
+  # 5. Open in Current Tab (smart enter/re-record targeting `topCurrentTab`)
+  let currentTabReason =
+    if not vm.sessionTabsShown.val: NoSessionTabsOpenText
+    elif not vm.currentTabReplaceable.val and vm.testTabOf(row.testId) < 0:
+      EditSessionNotReplaceableText
+    elif smartReason.len > 0: smartReason
+    else: ""
+  result.add makeItem(trmOpenInCurrentTab, currentTabReason)
+
+  # 6. Go to Test Source
+  let goToSourceReason =
+    if row.file.len == 0: NoSourceLocationText
+    elif vm.goToTestSource.val.isNil: NoSourceHostText
+    else: ""
+  result.add makeItem(trmGoToSource, goToSourceReason)
+
+  # 7. Delete Recording
+  let deleteReason =
+    if not row.hasRecording(): row.recordingAbsenceText()
+    elif busy: RunInProgressText
+    else: ""
+  result.add makeItem(trmDeleteRecording, deleteReason)
+
+proc rowContextMenuFor*(vm: TestResultsVM; testId: string;
+                        resolveShortcut: TestShortcutResolver = nil):
+    seq[TestRowMenuItem] =
+  ## Convenience lookup of `rowContextMenu` by `testId`. Returns `@[]` when
+  ## `testId` is not currently listed.
+  let i = vm.rowOfTest(testId)
+  if i < 0:
+    return @[]
+  vm.rowContextMenu(vm.rows.val[i], resolveShortcut)
+
+proc runRowMenuAction*(vm: TestResultsVM; testId: string;
+                       action: TestRowMenuAction): string =
+  ## Execute one per-row context-menu or keyboard operation on `testId`
+  ## (`TR-AREQ2` / `TR-AREQ3`), guarded by the exact same enabled predicate
+  ## `rowContextMenu` exposes. A disabled action never throws or invokes its
+  ## callback and returns its `disabledReason`.
+  if testId.len == 0:
+    return "no test of the Test Results pane is selected — select one first"
+  let i = vm.rowOfTest(testId)
+  if i < 0:
+    return "the selected test is no longer listed"
+  let row =
+    if action in {trmSmartOpenOrRecord, trmOpenInCurrentTab}:
+      vm.checkRowStaleness(vm.rows.val[i])
+    else:
+      vm.rows.val[i]
+  let menu = vm.rowContextMenu(row)
+  for item in menu:
+    if item.action == action:
+      if not item.enabled:
+        return item.disabledReason
+      break
+  case action
+  of trmSmartOpenOrRecord:
+    vm.triggerOpen(row)
+    ""
+  of trmRerecord:
+    vm.triggerRefresh(row)
+    ""
+  of trmEnterLastRecording:
+    let opener = vm.openExistingRecording.val
+    if not opener.isNil:
+      opener(row.testId, row.selector)
+    ""
+  of trmRunWithoutRecording:
+    let runner = vm.runSingleTest.val
+    if not runner.isNil:
+      runner(row.testId, row.selector)
+    ""
+  of trmOpenInCurrentTab:
+    vm.hasCommandPolicy = true
+    vm.commandPolicy = topCurrentTab
+    try:
+      vm.triggerOpen(row)
+    finally:
+      vm.hasCommandPolicy = false
+    ""
+  of trmGoToSource:
+    let go = vm.goToTestSource.val
+    if go.isNil:
+      return NoSourceHostText
+    let refusal = go(row.file, row.line)
+    if refusal.len > 0:
+      vm.noteRowActionRefusal(refusal)
+    refusal
+  of trmDeleteRecording:
+    let deleter = vm.deleteRecording.val
+    if not deleter.isNil:
+      let refusal = deleter(row.testId, row.recordingId)
+      if refusal.len > 0:
+        vm.noteRowActionRefusal(refusal)
+        return refusal
+    discard vm.forgetRecording(row.testId)
+    ""
+
+proc runSelectedRowMenuAction*(vm: TestResultsVM;
+                               action: TestRowMenuAction): string =
+  ## Execute a per-row test operation against `vm.selectedTestId`.
+  vm.runRowMenuAction(vm.selectedTestId.val, action)
 
 # ---------------------------------------------------------------------------
 # What every front-end draws — the words and marks, in ONE place
@@ -1145,13 +1604,6 @@ proc displayRowOf*(display: seq[TestResultsDisplayRow]; row: int): int =
   ## The list row of test `row`, -1 when it is not listed.
   for i, d in display:
     if d.kind == tdRow and d.row == row:
-      return i
-  -1
-
-proc rowOfTest*(vm: TestResultsVM; testId: string): int =
-  ## The index in `vm.rows` of `testId`, -1 when none.
-  for i, row in vm.rows.val:
-    if row.testId == testId:
       return i
   -1
 
@@ -1291,13 +1743,23 @@ proc createTestResultsVM*(): TestResultsVM =
     # `createSignal(TestRowActionProc(nil))` compiles on both backends and runs
     # on one: `nim js` emits the conversion as `null.bind(null)`, which throws
     # at module scope and takes down every test that merely CONSTRUCTS this VM.
-    var noRefresh, noOpenExisting, noRecordAndOpen: TestRowActionProc
+    var noRefresh, noOpenExisting, noRecordAndOpen, noSingleTest: TestRowActionProc
+    var noGoToSource: TestGoToSourceProc
+    var noDeleteRecording: TestDeleteRecordingProc
+    var noStalenessChecker: TestStalenessCheckProc
+    var noShortcutResolver: TestShortcutResolver
     let refreshRecording = createSignal(noRefresh)
     let openExistingRecording = createSignal(noOpenExisting)
     let recordAndOpenRecording = createSignal(noRecordAndOpen)
+    let runSingleTest = createSignal(noSingleTest)
+    let goToTestSource = createSignal(noGoToSource)
+    let deleteRecording = createSignal(noDeleteRecording)
+    let freshness = createSignal(newSeq[TestFreshnessRef]())
+    let stalenessChecker = createSignal(noStalenessChecker)
+    let shortcutResolver = createSignal(noShortcutResolver)
 
     let rows = createMemo[seq[TestResultsRow]] proc(): seq[TestResultsRow] =
-      joinRows(catalog.val, summary.val, recordings.val)
+      joinRows(catalog.val, summary.val, recordings.val, freshness.val)
 
     let isEmpty = createMemo[bool] proc(): bool =
       catalog.val.len == 0 and summary.val.rows.len == 0
@@ -1340,6 +1802,12 @@ proc createTestResultsVM*(): TestResultsVM =
       refreshRecording: refreshRecording,
       openExistingRecording: openExistingRecording,
       recordAndOpenRecording: recordAndOpenRecording,
+      runSingleTest: runSingleTest,
+      goToTestSource: goToTestSource,
+      deleteRecording: deleteRecording,
+      freshness: freshness,
+      stalenessChecker: stalenessChecker,
+      shortcutResolver: shortcutResolver,
       rows: rows,
       isEmpty: isEmpty,
       headline: headline,

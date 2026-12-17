@@ -136,6 +136,11 @@ const
     ## The Agent Harbor Inbox's keys (`agent_harbor_changes_inbox_words`):
     ## Previous / Next over the server's cursor and the item's priority,
     ## while the Inbox panel or an inbox item's page has the focus.
+  TestResultsTable* = PaneTablePrefix & "testResults"
+    ## The Test Results pane's per-row operations (`Test-Results-Pane.md`
+    ## `TR-AREQ3`): smart open/record, re-record, enter last recording, run
+    ## without recording, open in current tab, go to test source, delete
+    ## recording.
   PointerTable* = "pointer"
     ## The rows whose key is a pointer gesture (`pointer_rows`). Never on a
     ## scope path: only `keymap_router.routePointer` consults it.
@@ -486,6 +491,18 @@ const
     op("tests.run-test", PaneTablePrefix & "testResults", "Run Test"),
     op("tests.run-test-in-current-tab", PaneTablePrefix & "testResults",
        "Run Test in the Current Tab"),
+    # --- Test Results row actions (`Test-Results-Pane.md` TR-AREQ1..3) ------
+    op("tests.smart-open-or-record", TestResultsTable,
+       "Smart Open / Run Test"),
+    op("tests.rerecord-test", TestResultsTable, "Re-record Test"),
+    op("tests.enter-last-recording", TestResultsTable,
+       "Enter Last Recording"),
+    op("tests.run-without-recording", TestResultsTable,
+       "Run Without Recording"),
+    op("tests.open-test-in-current-tab", TestResultsTable,
+       "Open in Current Tab"),
+    op("tests.go-to-source", TestResultsTable, "Go to Test Source"),
+    op("tests.delete-recording", TestResultsTable, "Delete Recording"),
     op("build.run-program-in-current-tab", GlobalTable,
        "Build and Run in the Current Tab"),
     op("palette.fixed-search", GlobalTable, "Search in Project"),

@@ -1960,12 +1960,17 @@ proc showContextMenu*(options: seq[ContextMenuItem], x: int, yPos: int): void =
             contextMenuHandlers[itemIndex](ev)
         if not shouldKeep:
           cast[kdom.Element](dom.document.getElementById("context-menu-container")).style.display = "none"
-    # THE REASON TAKES THE SUBLABEL SLOT when there is one, because a disabled
-    # row's shortcut is not what the reader needs and the reason is.  The row
-    # cannot be hovered, so a `title` would be unreachable.
+    # Show BOTH disabledReason and live shortcut hint when a disabled item also
+    # carries a keyboard binding (`TR-AREQ2` + `TR-AREQ3`), never overwriting
+    # the shortcut.
     let sublabel =
-      if option.disabled and option.disabledReason.len > 0: option.disabledReason
-      else: option.hint
+      if option.disabled and option.disabledReason.len > 0:
+        if option.hint.len > 0 and ($option.hint) notin ($option.disabledReason):
+          cstring(($option.disabledReason) & " · " & ($option.hint))
+        else:
+          option.disabledReason
+      else:
+        option.hint
     if sublabel != "":
       let hint = kdom.document.createElement("span")
       hint.classList.add("ct-menu-item-sublabel")
