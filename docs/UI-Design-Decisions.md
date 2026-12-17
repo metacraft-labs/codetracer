@@ -1466,6 +1466,77 @@ src/frontend/styles/components/terminal.styl :: (D-70: 20px, the dense floor)
 src/frontend/styles/components/unified_diff.styl :: // D-70: 20px tall, the dense floor (was 19px).
 ```
 
+### D-71: The BUILD pane says the result first, folds what passed, opens what broke
+
+The BUILD pane is drawn from the Figma "BUILD redesign" page (CodeTracer Design
+System, 5914:2 for a failed build, 5918:69 while building), chosen by Nikolay
+on 2026-12-16 from a study of GitHub Actions, Buildkite, Xcode, Vercel,
+JetBrains, Turborepo and Warp.
+
+- **Verdict bar, first line.** A status icon, the result in words ("Build
+  failed", "Building…", "Build succeeded", "Build cancelled"), then the counts
+  in a caption: errors (error colour), warnings (warning colour), the time and
+  the exit code ("3 errors · 21 warnings · 1.1 s · exit code 1"). On the right,
+  labelled buttons, not icons: the task picker (the `Ctrl+Shift+B` list), then
+  **Jump to first error** (only when the build failed and names an error),
+  **Rerun** and **Clear** — every one the Event Log toolbar's Filter and
+  Columns button (`ct-button-md-secondary`, 26px, 14px words; Nikolay,
+  2026-12-16), Jump included: no action fill. Their corners are the control
+  corner (4px), 6px apart (the control gap), the task picker's chevron 6px
+  from its name and 8px from its edge; the bar and the step rows keep the
+  panel inset, 8px, at both sides. While a build runs, **Stop** is
+  the only action, and a 2px line under the bar shows how far it is. History
+  stays, as a button, once there is an earlier build. Its list ("Latest
+  build", then the earlier builds) opens under the bar with no lines above or
+  below it, on the VCS working tree's darker fill (halfway from the panel to
+  the canvas).
+- **The pane is where a build's result is read, so nothing covers it.** A
+  failed build reveals the Build pane only: the first error is highlighted in
+  Problems (so `next error` starts there) but Problems is not revealed over
+  it — an auto-hide edge shows one pane at a time, and Problems on top hid
+  the failed step. A build that succeeds leaves the pane on screen with its
+  verdict instead of putting it away two seconds later; it goes when the user
+  clicks outside it. (`ui/build.nim` `onBuildCode`; the build before a
+  recording still closes when the debugger opens, or its overlay would block
+  the editor.)
+- **Steps come from the log.** A line `[n/m] Title (detail)` or a CI group
+  marker (`::group::Title`, `##[group]Title`) starts a step. Each step is one
+  32px row: chevron (D-57), status icon, name, its detail in the code font,
+  its time on the right. Lines before the first step are the "Start" step. A
+  build that prints no step header is drawn as one log, as before.
+- **Fold what passed, open what broke.** Failed steps open by themselves (and
+  the first one is scrolled into view, once); the step a running build is in
+  is open and streams; every other step is folded until clicked. Steps
+  announced by `[n/m]` and not reached are dimmed ("waiting", or "skipped"
+  once the build has ended).
+- **Warnings in one row.** All warnings are also gathered into one folded row
+  at the end ("21 warnings · across 5 files"). The step logs stay complete.
+- **Log lines.** Each line has its number in a gutter (CSS, so a copied line
+  is the compiler's text alone). An error or warning with a location is drawn
+  as its icon, the location as an underlined link to the editor, and the
+  message without its "error:" word; the line as written is its tooltip.
+  Error rows (and a failed step's row) take a faint red: `alert/error-subtle`
+  mixed into the panel at 20% (dark) / 10% (light; at 22% the row's grey
+  words fell under 4.5:1) (`mix-ink`, as D-64), as
+  the design system has no lighter error tint.
+- **Type.** Interface words in Space Grotesk at 300 (the dark theme's limit;
+  the buttons keep the shared button's type, as in the Event Log),
+  the log, details and times in Space Mono. The auto-scroll toggle is gone: a
+  running build follows its output by itself.
+
+```guard
+src/frontend/viewmodel/viewmodels/build_output_model.nim :: proc stepHeaderOf*(text: string)
+src/frontend/viewmodel/viewmodels/build_output_model.nim :: proc stepOpensByItself*(st: BuildStep): bool =
+src/frontend/viewmodel/viewmodels/build_output_model.nim :: st.state in {bssFailed, bssRunning, bssStopped}
+src/frontend/viewmodel/viewmodels/build_output_model.nim :: BuildJumpToFirstErrorLabel* = "Jump to first error"
+src/frontend/viewmodel/views/isonim_build_view.nim :: let jumpBtn = actionButton(r, "build-jump-btn ct-button-md-secondary",
+src/frontend/viewmodel/views/isonim_build_view.nim :: proc foldRowOf[R](r: R; vm: BuildVM; key, iconClass, title, detail,
+src/frontend/viewmodel/views/isonim_build_view.nim :: r.setAttribute(result, "data-line", $(index + 1))
+src/frontend/styles/components/status_bar.styl :: // D-71: the BUILD pane — "say the result first, fold what passed, open
+src/frontend/styles/components/status_bar.styl :: .build-step--failed > .build-step-row
+src/frontend/styles/components/status_bar.styl :: content: attr(data-line)
+```
+
 ### D-72: The Frame Viewer uses the shared pieces
 
 The visual replay Frame Viewer had not been polished. It now takes the shared

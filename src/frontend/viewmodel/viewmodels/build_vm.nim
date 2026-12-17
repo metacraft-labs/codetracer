@@ -116,6 +116,10 @@ type
     diagnosticsOff*: bool
       ## The current build's task says `problemMatcher: none`: its lines are
       ## read and drawn, and none becomes a Problems row.
+    folds*: Signal[seq[tuple[key: string; open: bool]]]
+      ## D-71: the steps (and the warnings row) the user opened or folded by
+      ## hand, by `stepKey`. A step nobody touched is open when
+      ## `stepOpensByItself` says so.
 
     # -- Derived state --
     status*: Memo[BuildStatus]
@@ -140,6 +144,9 @@ type
       ## compiler's, as written; resolving a relative one is the host's
       ## (`build_diagnostics.resolvedPath`).
     runBuild*: proc() ## Trigger a build-only (no re-record) action.
+    pickTask*: proc()
+      ## D-71: the verdict bar's task picker — open the host's list of build
+      ## tasks (the desktop's `Ctrl+Shift+B` palette). Nil: no picker.
     cancelBuildProc*: proc()
       ## Stop the in-flight build, when the host has a way to.
       ##
@@ -185,7 +192,7 @@ proc setCode*(vm: BuildVM; code: int) =
 proc currentSnapshot*(vm: BuildVM): BuildSnapshot =
   ## The current build as a value (reactive: reads its signals).
   BuildSnapshot(number: vm.number.val, noun: vm.noun.val,
-                command: vm.command.val,
+                command: vm.command.val, task: vm.taskName.val,
                 output: vm.output.val, problems: vm.problems.val,
                 status: vm.status.val, code: vm.code.val,
                 startMs: vm.buildStartTime.val, endMs: vm.buildEndTime.val,
@@ -264,12 +271,17 @@ proc beginBuild*(vm: BuildVM; command: string; startMs: float;
   vm.shownIndex.val = -1
   vm.running.val = true
 
-proc feedOutput*(vm: BuildVM; raw: string; isStdout: bool): ReadBuildLine =
+proc feedOutput*(vm: BuildVM; raw: string; isStdout: bool;
+                 nowMs = 0.0): ReadBuildLine =
   ## One raw line of the current build's output (no newline): read by the
   ## build's reader, appended, and — when the shared rule makes it a
   ## diagnostic — appended to the build's problems too. The caller feeds the
   ## same row to the Problems pane's `ErrorsVM` (`result.fed`).
+  ##
+  ## `nowMs` is when it arrived (D-71: the steps' times); without one, the
+  ## build's clock.
   result = vm.reader.read(raw, isStdout)
+  result.line.atMs = (if nowMs > 0.0: nowMs else: vm.clockMs.val)
   if vm.diagnosticsOff:
     result.fed.problem = false
   var lines = vm.output.val
@@ -393,6 +405,47 @@ proc cancelBuild*(vm: BuildVM) =
   vm.cancelBuildProc()
 
 # ---------------------------------------------------------------------------
+# D-71: folding steps, the first error
+# ---------------------------------------------------------------------------
+
+const BuildWarningsRowKey* = "warnings"
+
+proc stepKey*(s: BuildSnapshot; index: int): string =
+  ## A step's key in `folds`: the build's number and the step's place.
+  $s.number & ":" & $index
+
+proc warningsKey*(s: BuildSnapshot): string =
+  $s.number & ":" & BuildWarningsRowKey
+
+proc isOpen*(vm: BuildVM; key: string; byItself: bool): bool =
+  ## Whether the row `key` is open: as the user left it, else `byItself`.
+  for f in vm.folds.val:
+    if f.key == key:
+      return f.open
+  byItself
+
+proc toggleFold*(vm: BuildVM; key: string; byItself: bool) =
+  ## Open a folded row, fold an open one.
+  let now = not vm.isOpen(key, byItself)
+  var f = vm.folds.val
+  var found = false
+  for x in f.mitems:
+    if x.key == key:
+      x.open = now
+      found = true
+  if not found:
+    f.add((key: key, open: now))
+  vm.folds.val = f
+
+proc jumpToFirstError*(vm: BuildVM) =
+  ## The verdict bar's main action: open the first error the shown build
+  ## names, in the editor.
+  let s = vm.shownSnapshot()
+  let i = s.firstErrorLine
+  if i >= 0:
+    vm.jumpToLine(s.output[i])
+
+# ---------------------------------------------------------------------------
 # Factory
 # ---------------------------------------------------------------------------
 
@@ -421,6 +474,7 @@ proc createBuildVM*(store: ReplayDataStore): BuildVM =
     let history = createSignal(newSeq[BuildHistoryEntry]())
     let shownIndex = createSignal(-1)
     let taskName = createSignal("")
+    let folds = createSignal(newSeq[tuple[key: string; open: bool]]())
 
     # Derived: coarse status, recomputed from running/code/output.
     # PLAT-56: idle means NO BUILD — no command and no output — rather than
@@ -462,6 +516,7 @@ proc createBuildVM*(store: ReplayDataStore): BuildVM =
       history: history,
       shownIndex: shownIndex,
       taskName: taskName,
+      folds: folds,
       status: status,
       isRunning: isRunning,
       hasOutput: hasOutput,

@@ -674,6 +674,9 @@ type
     locationPath*: string
     locationLine*: int
     locationCol*: int
+    atMs*: float
+      ## When the line arrived (ms since the epoch; 0 = not known). The BUILD
+      ## pane's steps (D-71) time themselves from their header lines' times.
 
   BuildErrorLine* = object
     ## One row in the Problems / Errors view.  ``rawLocation`` is the

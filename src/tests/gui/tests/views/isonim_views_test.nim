@@ -5054,7 +5054,11 @@ suite "IsoNim Build Panel — structure":
       check findByClassOrNil(panel, "build-header-controls") != nil
       check findByClassOrNil(panel, "build-stop-btn") != nil
       check findByClassOrNil(panel, "build-clear-btn") != nil
-      check findByClassOrNil(panel, "build-scroll-btn") != nil
+      # D-71: the verdict bar's actions are labelled; the auto-scroll toggle
+      # is gone (a running build follows its output by itself).
+      check findByClassOrNil(panel, "build-run-btn") != nil
+      check findByClassOrNil(panel, "build-jump-btn") != nil
+      check findByClassOrNil(panel, "build-scroll-btn") == nil
 
       let outputContainer = findByClass(panel, "build-output-container")
       check outputContainer != nil
@@ -5095,7 +5099,7 @@ suite "IsoNim Build Panel — structure":
 
 suite "IsoNim Build Panel — header reactivity":
 
-  test "running build shows 'running <command>' header":
+  test "running build shows the 'Building…' verdict":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createBuildVM(store)
@@ -5107,7 +5111,7 @@ suite "IsoNim Build Panel — header reactivity":
       vm.setRunning(true)
 
       let label = findByClass(panel, "build-command-label")
-      check label.textContent == "running cargo build"
+      check label.textContent == "Building…"
 
       let header = findByClass(panel, "build-header")
       # No success / failure modifier while running.
@@ -5132,7 +5136,7 @@ suite "IsoNim Build Panel — header reactivity":
       vm.setCode(0)
 
       let label = findByClass(panel, "build-command-label")
-      check label.textContent == "build succeeded"
+      check label.textContent == "Build succeeded"
       let header = findByClass(panel, "build-header")
       check "build-succeeded" in header.attributes["class"]
 
@@ -5150,7 +5154,10 @@ suite "IsoNim Build Panel — header reactivity":
       vm.setCode(7)
 
       let label = findByClass(panel, "build-command-label")
-      check label.textContent == "build failed (exit code 7)"
+      check label.textContent == "Build failed"
+      # D-71: the exit code is one of the counts beside the verdict.
+      let counts = findByClass(panel, "build-verdict-counts")
+      check "exit code 7" in counts.textContent
       let header = findByClass(panel, "build-header")
       check "build-failed" in header.attributes["class"]
 
@@ -5328,25 +5335,28 @@ suite "IsoNim Build Panel — interactions":
 
       dispose()
 
-  test "auto-scroll button toggles the active modifier":
+  test "D-71: Stop shows only while running; Rerun and Clear only after":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createBuildVM(store)
       let r = MockRenderer()
 
       let panel = renderBuildPanel[MockRenderer, MockNode](r, vm)
-      let scrollBtn = findByClass(panel, "build-scroll-btn")
+      let stopBtn = findByClass(panel, "build-stop-btn")
+      let runBtn = findByClass(panel, "build-run-btn")
+      let clearBtn = findByClass(panel, "build-clear-btn")
 
-      # autoScroll defaults to true; the active class is present.
-      check "active" in scrollBtn.attributes["class"]
+      vm.setCommand("cargo build")
+      vm.setRunning(true)
+      check stopBtn.styles.getOrDefault("display", "") == "inline-flex"
+      check runBtn.styles.getOrDefault("display", "") == "none"
+      check clearBtn.styles.getOrDefault("display", "") == "none"
 
-      scrollBtn.fireEvent("click")
-      check vm.autoScroll.val == false
-      check "active" notin scrollBtn.attributes["class"]
-
-      scrollBtn.fireEvent("click")
-      check vm.autoScroll.val == true
-      check "active" in scrollBtn.attributes["class"]
+      vm.appendLine(makeBuildLine("Compiling foo"))
+      vm.setCode(0)
+      check stopBtn.styles.getOrDefault("display", "") == "none"
+      check runBtn.styles.getOrDefault("display", "") == "inline-flex"
+      check clearBtn.styles.getOrDefault("display", "") == "inline-flex"
 
       dispose()
 

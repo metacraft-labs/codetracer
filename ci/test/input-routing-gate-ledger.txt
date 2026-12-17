@@ -41,7 +41,7 @@ src/frontend/viewmodel/views/isonim_auto_hide_bottom_strip_view.nim click 3
 src/frontend/viewmodel/views/isonim_auto_hide_collapsed_icons_view.nim click 6
 src/frontend/viewmodel/views/isonim_auto_hide_overlay_tabs_view.nim click 1
 src/frontend/viewmodel/views/isonim_auto_hide_side_strip_view.nim click 5
-src/frontend/viewmodel/views/isonim_build_view.nim click 7
+src/frontend/viewmodel/views/isonim_build_view.nim click 6
 src/frontend/viewmodel/views/isonim_command_palette_view.nim click 1
 src/frontend/viewmodel/views/isonim_counterexample_view.nim click 5
 src/frontend/viewmodel/views/isonim_debug_controls_view.nim click 16

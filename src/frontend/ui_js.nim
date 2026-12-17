@@ -3120,11 +3120,20 @@ proc wireSessionViewModelHooks(vms: SessionViewModels; dapRef: DapApi) =
           let shown = build_vm.shownSnapshot(vm)
           let why =
             if shown.command.len == 0: build.runDesktopBuildLine(":build")
+            # D-71: Rerun runs the same TASK again (its matcher and folder
+            # with it), so the task picker keeps its name.
+            elif shown.task.len > 0:
+              build.runDesktopBuildLine(":build: " & shown.task)
             else: build.startDesktopBuild(shown.command,
                     (if data.startOptions.folder.isNil: ""
                      else: $data.startOptions.folder), "", "")
           build.sayDesktopBuild(why, before)
         vm.cancelBuildProc = proc() = discard build.stopDesktopBuild()
+        # D-71: the verdict bar's task picker is the `Ctrl+Shift+B` list.
+        vm.pickTask = proc() =
+          let why = build.desktopBuildTaskHost().openPicker()
+          if why.len > 0:
+            build.sayDesktopBuild(why, build.desktopBuildsRequested)
 
 proc buildSessionViewModels(session: ReplaySession; vms: SessionViewModels;
                             realBackend: BackendService; asMirror: bool) =
