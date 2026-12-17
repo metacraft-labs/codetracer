@@ -260,6 +260,8 @@ export origin_walk
 
 import viewmodels/editor_vm
 export editor_vm
+import viewmodels/extensions_page_vm
+export extensions_page_vm
 
 import viewmodels/debug_controls_vm
 export debug_controls_vm

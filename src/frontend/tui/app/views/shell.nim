@@ -85,6 +85,7 @@ import ./scratchpad_pane
 import ./terminal_output_pane
 import ./welcome_view
 import ./agent_session_view
+import ./extensions_view
 import ./tooltip   # PLAT-70 Part B: a truncated cell's tooltip
 
 export header, status_bar, profile, project, source_pane, styled_row
@@ -150,6 +151,9 @@ type
       ## (Terminal-Adaptation §6), handed to the painters on the grid.
     ambiguous*: AmbiguousWidth
       ## PLAT-71: the width policy for East Asian Width `A` (§6.6).
+    extensionsVM*: ExtensionsPageVM
+      ## EXT-AREQ1: when non-nil and `isOpen.val`, renders the Extensions
+      ## Marketplace virtual page inside the main editor pane.
     fileInfo*: string
       ## The status bar's file info — the current file's language and
       ## encoding (`headless_app/footer_info`), drawn first on the status row
@@ -1129,12 +1133,15 @@ proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
   # the pane up, `binding.onMouse`), so the label's width moves nothing.
   var lone = paneTitle(region.pane, region.title)
   if region.pane == paneEditor:
-    let file =
-      if model.product == pmEdit: editorTabLabel(model.edit.path,
-                                                 model.edit.dirty)
-      else: editorTabLabel(model.source.path, false)
-    if file.len > 0:
-      lone = file
+    if not model.extensionsVM.isNil and model.extensionsVM.isOpen.val:
+      lone = ExtensionsVirtualTabTitle
+    else:
+      let file =
+        if model.product == pmEdit: editorTabLabel(model.edit.path,
+                                                   model.edit.dirty)
+        else: editorTabLabel(model.source.path, false)
+      if file.len > 0:
+        lone = file
   let stripTabs = if stacked: region.tabs else: @[lone]
   let stripActive = if stacked: region.activeTab else: 0
   let under = CellArea(col: a.col, row: a.row, width: inner, height: a.height)
@@ -1151,7 +1158,10 @@ proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
   # Debug shows the recording's source through `SourceVM`'s window, Edit the
   # working tree through a whole mutable buffer — two models, two painters,
   # and the branch is on `model.product`, never on "is there an edit buffer".
-  if region.pane == paneEditor and
+  if region.pane == paneEditor and not model.extensionsVM.isNil and model.extensionsVM.isOpen.val:
+    belowStrip:
+      paintExtensionsPage(g, content, model.extensionsVM)
+  elif region.pane == paneEditor and
      (model.product == pmEdit or model.editorWritable):
     underStrip:
       let painted = paintEditPane(g, under, model.edit, model.highlighting)

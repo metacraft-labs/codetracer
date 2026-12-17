@@ -156,6 +156,8 @@ import codetracer_embed
 import ./app/shell
 import ../../common/content_file_cache
 import ./app/leaves
+import ./app/extensions_view
+import ../host/extensions_port_native
 from ../../common/view_vocabulary/layout_questions import trPaneTitle
 import ./app/pane_names
 import ./app/edit_arm
@@ -1078,6 +1080,7 @@ var
     ## leaf of an Edit window or a folder tab draws.
   editViewportRows = 0
   gEditorSurface: EditorSurface
+  gExtensionsVM: ExtensionsPageVM
     ## **The surface the editor pane was last drawn from** (`PLAT35-F3`).
     ## Kept so a horizontal scroll can draw the rows again without rebuilding
     ## the surface from the session — a second derivation of one value is
@@ -2696,7 +2699,8 @@ proc adoptNewLeaves(r: GpuiRenderer) =
         leaf.vm = ViewModel(vm)
     # A plugin's pane docked by the omnibar draws its plugin's last view.
     let (node, _) = renderLeaf(r, leaf, gEditorSurface, gEditorViewportPx,
-                               contributedView = pluginView(leaf))
+                               contributedView = pluginView(leaf),
+                               extensionsVM = gExtensionsVM)
     stripHeading(r, node)
     applyTextFaces(r, node)
     gPanes[leaf.paneId] = node
@@ -5460,6 +5464,9 @@ type
     gmrAbout
       ## Help › About CodeTracer: the shared About model (`about_vm`) in the
       ## window's content overlay, as the terminal shows it (About-Dialog.md).
+    gmrExtensions
+      ## View › Extensions: opens the Extensions Marketplace virtual page tab
+      ## inside the main editor leaf (`ExtensionsPageVM`, EXT-AREQ1).
     gmrExit
       ## File › Exit CodeTracer: the event loop stopped (`gpui_quit`), which
       ## ends the window as its own close does.
@@ -5551,6 +5558,7 @@ proc gpuiMenuRouteOf(action: string): GpuiMenuRoute =
                            else: ""))
   of "aExit": GpuiMenuRoute(kind: gmrExit)
   of AboutAction: GpuiMenuRoute(kind: gmrAbout)
+  of "aExtensions": GpuiMenuRoute(kind: gmrExtensions)
   # File: the Welcome Screen's own flows (Multi-Window-Tab-Management.md rule
   # 3, Welcome-Screen.md § The native front-ends), as in the terminal.
   of "aNewTraceTab": GpuiMenuRoute(kind: gmrNewTab)
@@ -8243,6 +8251,12 @@ proc runGpuiMenuAction(r: GpuiRenderer; action: string) =
   of gmrFindInFiles: openFindInFiles(r)
   of gmrWordWrap: toggleWordWrap(r)
   of gmrAbout: showContent(r, AboutTitle, aboutText(aboutModel(afGpui)))
+  of gmrExtensions:
+    if gExtensionsVM.isNil:
+      let edVm = if not gSession.isNil and not gSession.session.isNil: gSession.session.editorVM else: nil
+      gExtensionsVM = createExtensionsPageVM(edVm, createNativeExtensionsPort())
+    gExtensionsVM.openExtensionsPage()
+    showPaneFromMenu(r, paneEditor)
   of gmrPane: showPaneFromMenu(r, route.pane)
   of gmrGeneratedC: showGeneratedC(r)
   of gmrExit:

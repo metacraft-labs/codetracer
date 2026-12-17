@@ -398,7 +398,8 @@ type
     aCodeFont4,                   # View > Fonts > Cascadia Code
     aCodeFont5,                   # View > Fonts > Victor Mono
     aCodeFont6,                   # View > Fonts > SF Mono
-    aCodeFont7                    # View > Fonts > Recursive Mono
+    aCodeFont7,                   # View > Fonts > Recursive Mono
+    aExtensions                   # View > Extensions (opens Extensions virtual page tab)
 
   InputShortcutMap* = TableLike[langstring, langstring]
 
@@ -598,11 +599,18 @@ type
       ## Multi-process Sequence Diagram pane (`ct/sequence-diagram-load`),
       ## strictly backend-windowed and lazily virtualized. Absent from default
       ## single-process layouts; opened on demand in multi-process sessions.
+<<<<<<< HEAD
     CI = 52
     CiLog = 53
       ## CodeTracer CI narrow-sidebar panel (`CIP-AREQ1`–`CIP-AREQ4`). Placed
       ## beside Files / VCS / Tests in the default left sidebar stack; opens
       ## CI logs as read-only virtual files (`ct-ci://...`) in the editor area.
+||||||| parent of 6890ee347d (feat(extensions): add Extensions Marketplace virtual tab, CLI, and client)
+=======
+    ExtensionsPage = 52
+      ## Extensions Marketplace virtual page tab (`ct-virtual://extensions`)
+      ## opened inside the main editor area (`ExtensionsPageVM`, EXT-AREQ1).
+>>>>>>> 6890ee347d (feat(extensions): add Extensions Marketplace virtual tab, CLI, and client)
 
   ConnectionLossReason* = enum
     ConnectionLossNone,

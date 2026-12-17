@@ -457,6 +457,11 @@ proc makeSequenceDiagramComponent*(data: Data, id: int): SequenceDiagramComponen
   when defined(ctRenderer):
     data.registerComponent(result, Content.SequenceDiagram)
 
+proc makeExtensionsPageComponent*(data: Data, id: int): ExtensionsPageComponent =
+  result = ExtensionsPageComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.ExtensionsPage)
+
 proc makeTraceLogComponent*(data: Data, id: int): TraceLogComponent =
   result = TraceLogComponent(
     id: id,
@@ -1222,6 +1227,7 @@ proc makeComponent*(data: Data, content: Content, id: int, path: cstring = "", n
   of Content.CiLog:           data.makeCiLogTabComponent(id)
   of Content.Constraints:     data.makeConstraintsComponent(id)
   of Content.SequenceDiagram: data.makeSequenceDiagramComponent(id)
+  of Content.ExtensionsPage:  data.makeExtensionsPageComponent(id)
   of Content.TerminalOutput:  data.makeTerminalOutputComponent(id)
   of Content.Shell:           data.makeShellComponent(id)
   of Content.StepList:        data.makeStepListComponent(id)

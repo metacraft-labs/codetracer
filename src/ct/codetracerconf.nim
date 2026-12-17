@@ -153,6 +153,7 @@ type
     `gfx-replay`,  ## ct gfx-replay — forwards to ``ct_gfx_player``
     doctor,        ## ct doctor [<lang>] — recorder readiness probe
     plugins,       ## ct plugins [status] — installed plugins and their faults
+    extensions,    ## ct extensions <cmd> — Extensions Marketplace client
 
     # M7 (CodeTracer Launcher campaign): help delegate subcommands.
     # These power the `help-delegate` protocol from the launcher
@@ -719,6 +720,8 @@ type
     # Plugins pane shows, from what is on disk.
     of StartUpCommand.plugins:
       pluginsAction*: string
+    of StartUpCommand.extensions:
+      extensionsAction*: string
 
     # M7: Help delegate subcommands. The full machinery lives in
     # ``src/ct/launch/help_delegate.nim``; here we just declare the
@@ -1115,6 +1118,9 @@ proc toCodetracerConf*(c: CtCli): CodetracerConf =
   of CtCliCommand.`plugins`:
     result = CodetracerConf(cmd: StartUpCommand.`plugins`)
     result.pluginsAction = c.`plugins`.pluginsAction
+  of CtCliCommand.`extensions`:
+    result = CodetracerConf(cmd: StartUpCommand.`extensions`)
+    result.extensionsAction = c.`extensions`.extensionsAction
   of CtCliCommand.`ctDescribeCommands`:
     result = CodetracerConf(cmd: StartUpCommand.`ct-describe-commands`)
   of CtCliCommand.`ctHelp`:

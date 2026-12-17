@@ -602,6 +602,9 @@ type
       ## PLAT-59: the Visual Replay panes have work due soon — playback
       ## running, a held scrubber's coalesced frame, a request in flight —
       ## so the loop wakes on the panes' clock (`VisualTickMs`).
+    extensionsVM*: ExtensionsPageVM
+      ## EXT-AREQ1: shared headless Extensions Marketplace ViewModel for the
+      ## editor-area virtual tab (`ct-virtual://extensions`).
     operations: OperationHub[ContextTarget, RuntimeOutcome]
       ## The tables `runOperation` dispatches through (`buildOperationTables`).
     lowLevelCursor*: (string, int)
@@ -3120,6 +3123,7 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
   ## followed (§4.5) — before the frame is painted from it.
   # PLAT-60: the Low Level Code listing's cross-reference back to the source —
   # the line its selected instruction came from — while the pane is shown.
+  model.extensionsVM = rt.extensionsVM
   let ll = rt.app.lowLevel
   if ll.loaded and ll.crossRefLine > 0 and
      rt.paneAreaOf(paneLowLevelCode).width > 0 and
@@ -7803,6 +7807,9 @@ type
     mrAbout
       ## Help > About CodeTracer: the shared About model (`about_vm`) in the
       ## content overlay (About-Dialog.md §5).
+    mrExtensions
+      ## View > Extensions: opens the Extensions Marketplace virtual page tab
+      ## in the main editor pane (`ExtensionsPageVM`, EXT-AREQ1).
 
   MenuBufferOp* = enum
     mboClose, mboReopen, mboNext, mboPrevious, mboSwitch
@@ -7947,6 +7954,8 @@ proc menuRouteOf*(rt: TuiRuntime; action: string): MenuRoute =
       result.reason = NoWrapFileReason
   of AboutAction:
     result = MenuRoute(kind: mrAbout)
+  of "aExtensions":
+    result = MenuRoute(kind: mrExtensions)
   of StopMenuAction:
     # M76: Stop ends the session behind the tab; with none, it is disabled
     # and says so.
@@ -8672,6 +8681,11 @@ proc runMenuAction*(rt: TuiRuntime; action: string;
   of mrAbout:
     rt.showContent(AboutTitle, aboutText(aboutModel(afTerminal)),
                    outcome = outcome)
+  of mrExtensions:
+    if rt.extensionsVM.isNil:
+      rt.extensionsVM = createExtensionsPageVM()
+    rt.extensionsVM.openExtensionsPage()
+    outcome.repaint = true
   of mrNone:
     # Unreachable: `menuRouteOf` gives `mrNone` a reason.
     rt.note(action & " is not available in the terminal")

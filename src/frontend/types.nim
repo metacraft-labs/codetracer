@@ -1885,6 +1885,11 @@ type
     ## `viewmodel/viewmodels/sequence_diagram_vm.SequenceDiagramVM`.
     discard
 
+  ExtensionsPageComponent* = ref object of Component
+    ## Extensions Marketplace virtual page tab (`ct-virtual://extensions`);
+    ## see `viewmodel/viewmodels/extensions_page_vm.ExtensionsPageVM`.
+    discard
+
   TraceLogComponent* = ref object of Component
     table*: DataTableComponent
     renderedLength*: int

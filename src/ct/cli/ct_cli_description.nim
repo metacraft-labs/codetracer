@@ -326,6 +326,8 @@ cliConfiguration(CtCli, "ct", exported = true):
     pos doctorLanguage is string, required = false, help = "Recorder to probe " & "(python, ruby, javascript, ...), or `terminal` for this " & "terminal's capability report and glyph test card. " & "Omit to probe every known recorder.", env = ["DOCTORLANGUAGE"]
   subcmd "plugins":
     pos pluginsAction is string, required = false, help = "status (the default): every installed plugin, whether it is enabled, its grants, why a package did not load, and the last session's plugin faults.", env = ["PLUGINSACTION"]
+  subcmd "extensions", help = "Search, install, update, uninstall, list, or publish CodeTracer extensions":
+    pos extensionsAction is string, required = false, values = ["search", "info", "install", "update", "uninstall", "list", "enable", "disable", "publish", "help"], help = "Extensions subcommand (search, info, install, update, uninstall, list, enable, disable, publish).", env = ["EXTENSIONSACTION"]
   subcmd "ct-describe-commands":
     discard
   subcmd "ct-help":

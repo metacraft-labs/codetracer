@@ -17,6 +17,7 @@ import
   ../stylus/[deploy, record, arb_node_utils],
   ../doctor,
   ../plugins_cli,
+  ../extensions_cli,
   ui_dispatch,
   ../gfx_replay,
   backends,
@@ -772,6 +773,10 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
     of StartupCommand.plugins:
       # Extensibility-Model.md §11.6.5: the Plugins pane's report from disk.
       quit(pluginsCommand(conf.pluginsAction))
+    of StartupCommand.extensions:
+      # Dispatched directly in codetracer.nim with full argv; fallback here for confutils callers.
+      let sub = if conf.extensionsAction.len > 0: @[conf.extensionsAction] else: @[]
+      quit(extensionsCommand(sub))
     of StartupCommand.`ct-describe-commands`:
       # M7: emit the line-oriented description used by the launcher's
       # help-delegate algorithm. See spec §2.6.

@@ -24,10 +24,65 @@ import ./virtual_file_model
 export virtual_file_model
 
 type
+<<<<<<< HEAD
   OpenVirtualFileProc* = proc(tab: VirtualFileTab)
   OpenTraceFromVirtualFileProc* = proc(runId, traceId: string)
 
+||||||| parent of 6890ee347d (feat(extensions): add Extensions Marketplace virtual tab, CLI, and client)
+=======
+  VirtualEditorTab* = object
+    ## A virtual page opened as a tab inside the main editor area
+    ## (e.g. `ct-virtual://extensions` for Extensions, `ct-virtual://settings`).
+    uri*: string
+    title*: string
+    kind*: string
+
+>>>>>>> 6890ee347d (feat(extensions): add Extensions Marketplace virtual tab, CLI, and client)
   EditorVM* = ref object of ViewModel
+<<<<<<< HEAD
+||||||| parent of 6890ee347d (feat(extensions): add Extensions Marketplace virtual tab, CLI, and client)
+    ## Reactive state for the Editor panel.
+    ##
+    ## Mutable signals:
+    ##   activeTabIndex       — index of the currently focused editor tab
+    ##   cursorLine           — current cursor line (1-based)
+    ##   cursorColumn         — current cursor column (1-based)
+    ##   scrollTop            — scroll offset in lines from the top
+    ##   showFlowOverlay      — whether the flow overlay is displayed
+    ##   showBreakpointGutter — whether the breakpoint gutter is visible
+    ##
+    ## Derived memos:
+    ##   activeFileName       — file name from the store's debugger location
+    ##   activeSourceGeneration — source revision generation for the active
+    ##                            debugger location
+    ##   activeSourceDigest   — optional content digest for the active source
+    ##                          revision
+    ##   executionCursorKind  — semantic cursor kind for live/historical stops
+    ##
+    ## The store reference is kept for deriving state from the debugger.
+=======
+    ## Reactive state for the Editor panel.
+    ##
+    ## Mutable signals:
+    ##   activeTabIndex       — index of the currently focused editor tab
+    ##   cursorLine           — current cursor line (1-based)
+    ##   cursorColumn         — current cursor column (1-based)
+    ##   scrollTop            — scroll offset in lines from the top
+    ##   showFlowOverlay      — whether the flow overlay is displayed
+    ##   showBreakpointGutter — whether the breakpoint gutter is visible
+    ##   virtualTabs          — virtual page tabs open in the main editor area
+    ##   activeVirtualTabUri  — URI of the focused virtual tab ("" when viewing source)
+    ##
+    ## Derived memos:
+    ##   activeFileName       — file name from the store's debugger location
+    ##   activeSourceGeneration — source revision generation for the active
+    ##                            debugger location
+    ##   activeSourceDigest   — optional content digest for the active source
+    ##                          revision
+    ##   executionCursorKind  — semantic cursor kind for live/historical stops
+    ##
+    ## The store reference is kept for deriving state from the debugger.
+>>>>>>> 6890ee347d (feat(extensions): add Extensions Marketplace virtual tab, CLI, and client)
     store*: ReplayDataStore
 
     # -- Mutable state --
@@ -37,6 +92,8 @@ type
     scrollTop*: Signal[int]
     showFlowOverlay*: Signal[bool]
     showBreakpointGutter*: Signal[bool]
+    virtualTabs*: Signal[seq[VirtualEditorTab]]
+    activeVirtualTabUri*: Signal[string]
 
     # -- Virtual files in the main editor area (CIP-AREQ4) --
     virtualFiles*: Signal[seq[VirtualFileTab]]
@@ -82,6 +139,48 @@ proc toggleFlowOverlay*(vm: EditorVM) =
 
 proc toggleBreakpointGutter*(vm: EditorVM) =
   vm.showBreakpointGutter.val = not vm.showBreakpointGutter.val
+
+proc openVirtualTab*(vm: EditorVM; uri, title, kind: string) =
+  ## Open or focus a deduplicated virtual page tab in the main editor area.
+  if vm.isNil or uri.len == 0:
+    return
+  var tabs = vm.virtualTabs.val
+  var found = false
+  for i in 0 ..< tabs.len:
+    if tabs[i].uri == uri:
+      tabs[i].title = title
+      tabs[i].kind = kind
+      found = true
+      break
+  if not found:
+    tabs.add(VirtualEditorTab(uri: uri, title: title, kind: kind))
+  vm.virtualTabs.val = tabs
+  vm.activeVirtualTabUri.val = uri
+
+proc closeVirtualTab*(vm: EditorVM; uri: string) =
+  ## Close a virtual page tab in the main editor area.
+  if vm.isNil or uri.len == 0:
+    return
+  var nextTabs: seq[VirtualEditorTab] = @[]
+  for t in vm.virtualTabs.val:
+    if t.uri != uri:
+      nextTabs.add(t)
+  vm.virtualTabs.val = nextTabs
+  if vm.activeVirtualTabUri.val == uri:
+    vm.activeVirtualTabUri.val = if nextTabs.len > 0: nextTabs[^1].uri else: ""
+
+proc focusSourceEditor*(vm: EditorVM) =
+  ## Return editor focus from any virtual tab back to source code tabs.
+  if not vm.isNil:
+    vm.activeVirtualTabUri.val = ""
+
+proc hasVirtualTab*(vm: EditorVM; uri: string): bool =
+  if vm.isNil:
+    return false
+  for t in vm.virtualTabs.val:
+    if t.uri == uri:
+      return true
+  false
 
 # ---------------------------------------------------------------------------
 # Virtual file tab actions (CIP-AREQ4)
@@ -307,6 +406,8 @@ proc createEditorVM*(store: ReplayDataStore): EditorVM =
     let scrollTop = createSignal(0)
     let showFlowOverlay = createSignal(false)
     let showBreakpointGutter = createSignal(true)
+    let virtualTabs = createSignal(newSeq[VirtualEditorTab]())
+    let activeVirtualTabUri = createSignal("")
 
     let virtualFiles = createSignal(newSeq[VirtualFileTab]())
     let activeVirtualUri = createSignal("")
@@ -365,12 +466,18 @@ proc createEditorVM*(store: ReplayDataStore): EditorVM =
       scrollTop: scrollTop,
       showFlowOverlay: showFlowOverlay,
       showBreakpointGutter: showBreakpointGutter,
+<<<<<<< HEAD
       virtualFiles: virtualFiles,
       activeVirtualUri: activeVirtualUri,
       activeVirtualFile: activeVirtualFile,
       hasOpenVirtualFile: hasOpenVirtualFile,
       onOpenVirtualFile: onOpenVirtualFile,
       onOpenTraceFromVirtualFile: onOpenTraceFromVirtualFile,
+||||||| parent of 6890ee347d (feat(extensions): add Extensions Marketplace virtual tab, CLI, and client)
+=======
+      virtualTabs: virtualTabs,
+      activeVirtualTabUri: activeVirtualTabUri,
+>>>>>>> 6890ee347d (feat(extensions): add Extensions Marketplace virtual tab, CLI, and client)
       activeFileName: activeFileName,
       activeSourceGeneration: activeSourceGeneration,
       activeSourceDigest: activeSourceDigest,

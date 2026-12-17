@@ -30,7 +30,7 @@ import
   asyncjs, strformat, strutils, sequtils, jsffi, algorithm, jsconsole, macros,
   options, json, tables,
   ui/[agent_activity, agent_workspace, layout, editor, trace, event_log,
-      sequence_diagram, state, calltrace, menu, status,
+      sequence_diagram, extensions_page, state, calltrace, menu, status,
       debug_toolbar, flow, filesystem, vcs, value, repl,
       build, errors, search_results, welcome_screen, scratchpad,
       trace_log, terminal_output, shell,
@@ -7448,6 +7448,7 @@ var actions*: array[ClientAction, ClientActionHandler] = [
   aCodeFont5: proc(actionData: JsObject) = data.selectCodeFont(5),
   aCodeFont6: proc(actionData: JsObject) = data.selectCodeFont(6),
   aCodeFont7: proc(actionData: JsObject) = data.selectCodeFont(7),
+  aExtensions: proc(actionData: JsObject) = openExtensionsVirtualTab(data),
 ]
 
 data.actions = actions

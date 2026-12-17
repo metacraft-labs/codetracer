@@ -143,6 +143,7 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
       sep(codeFontFolder()),
       # Tools
       sep(item("Shell", "aShell")),
+      item("Extensions", "aExtensions"),
       # A toggle: the active file's soft wrap (`word_wrap_setting`), ticked
       # by each front end from that state.
       toggleItem("Word Wrap", "aToggleWordWrap"),

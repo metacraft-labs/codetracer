@@ -52,7 +52,7 @@ import ../viewmodel/views/[isonim_calltrace_view, isonim_state_view,
                             isonim_command_palette_view]
 import ../viewmodel/views/[isonim_search_results_view, isonim_trace_log_view,
                             isonim_terminal_output_view, isonim_event_log_view,
-                            isonim_sequence_diagram_view]
+                            isonim_sequence_diagram_view, isonim_extensions_page_view]
 from ../viewmodel/viewmodels/sequence_diagram_vm import followDebuggerMoves,
   fetchWindow, SequenceDefaultWindowCount
 from ../viewmodel/viewmodels/event_log_vm import followStop, EventLogVM,
@@ -74,7 +74,7 @@ const
                      Content.CI, Content.CiLog,
                      Content.CommandPalette, Content.Verification,
                      Content.UnifiedDiff, Content.VCS, Content.EventLog,
-                     Content.SequenceDiagram, Content.Shell}
+                     Content.SequenceDiagram, Content.ExtensionsPage, Content.Shell}
     ## The panes `mountPanel` renders.
 
 type
@@ -403,6 +403,11 @@ proc render(m: PanelMount; session: SessionViewModel) =
         let panel = renderCommandPalettePanel[WebRenderer, dom_api.Element](
           r, session.commandPaletteVM)
         dom_api.appendChild(node, dom_api.Node(panel))
+      of Content.ExtensionsPage:
+        if not session.extensionsPageVM.isNil:
+          let panel = renderExtensionsPage[WebRenderer, dom_api.Element](
+            r, session.extensionsPageVM)
+          dom_api.appendChild(node, dom_api.Node(panel))
       else:
         let renderPane = renderers[mount.kind]
         if not renderPane.isNil:

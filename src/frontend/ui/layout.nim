@@ -1935,6 +1935,7 @@ proc mountPaneForState(state: GoldenItemState; host: Element = nil) =
       Content.CI,
       Content.CiLog,
       Content.SequenceDiagram,
+      Content.ExtensionsPage,
       # PLAT-40: an IsoNim view over the session's `PointListVM`.
       Content.PointList,
       Content.Scratchpad,

@@ -541,6 +541,7 @@ const
     op("view.code-font-5", GlobalTable, "Code Font: Victor Mono"),
     op("view.code-font-6", GlobalTable, "Code Font: SF Mono"),
     op("view.code-font-7", GlobalTable, "Code Font: Recursive Mono"),
+    op("view.extensions", GlobalTable, "Extensions: Open Marketplace"),
     op("view.editor-theme-0", GlobalTable, "Editor Theme"),
     op("view.preview-multiline", GlobalTable, "Preview: Multiline"),
     op("view.preview-single-line", GlobalTable, "Preview: Single Line"),

@@ -90,6 +90,7 @@ import std/[json, math, options, sets, strutils, tables]
 from std/unicode import runeLen, runeSubstr, Rune, toUTF8
 
 import isonim_gpui/renderer
+import ./extensions_view
 # `PLAT35-F3`: the pane's own padding, so the scrollbar's track covers
 # exactly the span the rows do. `chrome.ChromePaddingPx`'s own comment says
 # why the number lives there — "two spellings of one number is §30" — and an
@@ -5121,7 +5122,8 @@ proc renderLeaf*(r: GpuiRenderer; leaf: GpuiLeaf;
                 editorScrollLeftCols = 0;
                 editorContentCols = -1;
                 editorCaretMark = -1;
-                contributedView: ViewNode = nil): (GpuiElement, bool) =
+                contributedView: ViewNode = nil;
+                extensionsVM: ExtensionsPageVM = nil): (GpuiElement, bool) =
   ## One leaf's subtree, and whether it is a REPORT rather than a live pane.
   ##
   ## Three states and not two, which is PLAT-9's `PaneRefKind` arriving at a
@@ -5163,6 +5165,13 @@ proc renderLeaf*(r: GpuiRenderer; leaf: GpuiLeaf;
     # .report`), so moving the decision here loses no honesty: it moves it to
     # the value that actually knows.
     if leaf.kind == glkBuiltin and leaf.builtin == paneEditor:
+      if not extensionsVM.isNil and extensionsVM.isOpen.val:
+        r.setAttribute(node, StateAttribute, "live")
+        let heading = r.createElement("div")
+        r.appendChild(heading, r.createTextNode("Extensions"))
+        r.appendChild(node, heading)
+        renderGpuiExtensionsPage(r, node, extensionsVM)
+        return (node, false)
       r.setAttribute(node, StateAttribute,
                      if surface.report.len > 0: "editor-report" else: "live")
       let heading = paneTitleElement(r, leaf)

@@ -48,6 +48,7 @@ import viewmodels/[
   event_log_vm,
   flow_vm,
   editor_vm,
+  extensions_page_vm,
   timeline_vm,
   debug_controls_vm,
   search_vm,
@@ -123,6 +124,9 @@ type
       ## Strictly backend-windowed multi-process Sequence Diagram VM.
     flowVM*: FlowVM
     editorVM*: EditorVM
+    extensionsPageVM*: ExtensionsPageVM
+      ## Headless VM for the Extensions virtual page tab opened inside the
+      ## main editor area (`ct-virtual://extensions`).
     timelineVM*: TimelineVM
     debugControlsVM*: DebugControlsVM
     debugCommands*: DebugCommands
@@ -443,6 +447,8 @@ proc initializePanelViewModels*(session: SessionViewModel) =
     session.traceLogVM = createTraceLogVM(session.store)
   if session.commandPaletteVM.isNil:
     session.commandPaletteVM = createCommandPaletteVM(session.store)
+  if session.extensionsPageVM.isNil:
+    session.extensionsPageVM = createExtensionsPageVM(session.editorVM)
   session.syncCalltraceProcessPicker()
   session.wireTimelineScrollSync()
 
@@ -764,6 +770,8 @@ proc dispose*(session: SessionViewModel; disconnectBackend: bool = true) =
     session.traceLogVM.dispose()
   if not session.commandPaletteVM.isNil:
     session.commandPaletteVM.dispose()
+  if not session.extensionsPageVM.isNil:
+    session.extensionsPageVM.dispose()
   if not session.processTree.isNil:
     session.processTree.dispose()
   if not session.store.isNil:

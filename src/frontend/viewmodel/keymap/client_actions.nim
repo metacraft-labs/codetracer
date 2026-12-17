@@ -165,6 +165,7 @@ const
     ("view.code-font-5", "aCodeFont5"),
     ("view.code-font-6", "aCodeFont6"),
     ("view.code-font-7", "aCodeFont7"),
+    ("view.extensions", "aExtensions"),
     ("session.debug", "aDebug"),
     ("editor.toggle-breakpoint", "aBreakpoint"),
     ("editor.delete-breakpoint", "aDeleteBreakpoint"),
