@@ -10,8 +10,10 @@
 ## shallower depth. Ruby's recorder did exactly that.
 ##
 ## This suite records a three-deep call chain (`outer -> middle -> inner`,
-## called twice from the top level) with the real Ruby and JavaScript
-## recorders, replays each recording with the real `replay-server`, and
+## called twice from the top level; the Ruby program is the Ruby recorder's
+## `test-programs/rb_frame_attribution/`, the JavaScript one is
+## `test-programs/js_frame_attribution/` here) with the real Ruby and
+## JavaScript recorders, replays each recording with the real `replay-server`, and
 ## drives every motion through `DebugControlsVM.invokeToolbarStep`, the path
 ## a toolbar click takes. Each landing is checked as `(line, function,
 ## depth)` against the `@m:<id>` markers in the program source, so the
@@ -77,10 +79,38 @@ proc requireTool(envVar, sibling, hint: string): string =
     (if fromEnv.len == 0: "unset" else: "'" & fromEnv & "' (no such file)") &
     " and " & candidate & " does not exist. " & hint)
 
+proc rubyRecorderRepo(): string =
+  ## The Ruby recorder checkout: `CODETRACER_RUBY_RECORDER_PATH` names the
+  ## REPOSITORY (not its launcher), else the sibling checkout. Usable only
+  ## when its native extension is built, and the launcher is checked into
+  ## git, so the probe looks for the files the gem's loader
+  ## (`CodeTracer::Native.load_extension!`) accepts, not for the launcher.
+  let fromEnv = getEnv("CODETRACER_RUBY_RECORDER_PATH", "")
+  result = if fromEnv.len > 0: fromEnv
+           else: repoRoot() / ".." / "codetracer-ruby-recorder"
+  let release = result / "gems" / "codetracer-ruby-recorder" / "ext" /
+    "native_tracer" / "target" / "release"
+  var built = false
+  for name in ["codetracer_ruby_recorder.so", "codetracer_ruby_recorder.bundle",
+               "libcodetracer_ruby_recorder.so", "libcodetracer_ruby_recorder.bundle",
+               "libcodetracer_ruby_recorder.dylib", "libcodetracer_ruby_recorder.dll"]:
+    if fileExists(release / name):
+      built = true
+  if not built:
+    raise newException(IOError, "prerequisite missing: the Ruby recorder at " &
+      result & " has no built native extension in " & release &
+      (if fromEnv.len == 0: " (CODETRACER_RUBY_RECORDER_PATH is unset)" else: "") &
+      ". Build it with `cd " & result & " && just build-extension`.")
+
 proc rubyRecorder(): string =
-  requireTool("CODETRACER_RUBY_RECORDER_PATH",
-    "codetracer-ruby-recorder/gems/codetracer-ruby-recorder/bin/codetracer-ruby-recorder",
-    "Build it with `cd ../codetracer-ruby-recorder && just build-extension`.")
+  rubyRecorderRepo() / "gems" / "codetracer-ruby-recorder" / "bin" / "codetracer-ruby-recorder"
+
+proc rubyProgram(): string =
+  ## Ruby test programs live in the Ruby recorder's own `test-programs/`.
+  result = rubyRecorderRepo() / "test-programs" / "rb_frame_attribution" / "frame_attribution.rb"
+  if not fileExists(result):
+    raise newException(IOError, "prerequisite missing: " & result &
+      " (the Ruby recorder checkout predates the program; update it)")
 
 proc jsRecorder(): string =
   requireTool("CODETRACER_JS_RECORDER_PATH",
@@ -133,7 +163,7 @@ proc runRecorder(cmd: string; what: string) =
   doAssert code == 0, what & " failed (exit " & $code & "):\n" & output
 
 proc recordRuby(): Probe =
-  let source = repoRoot() / "test-programs" / "rb_frame_attribution" / "frame_attribution.rb"
+  let source = rubyProgram()
   let outDir = scratchDir("ruby")
   runRecorder("ruby " & quoteShell(rubyRecorder()) & " --out-dir " &
     quoteShell(outDir) & " " & quoteShell(source), "the Ruby recorder")
@@ -149,7 +179,7 @@ proc recordJs(): Probe =
 proc preFixRuby(): Probe =
   ## The pre-fix recording of the SAME Ruby program: markers come from the
   ## current source, which has the same line numbers.
-  let source = repoRoot() / "test-programs" / "rb_frame_attribution" / "frame_attribution.rb"
+  let source = rubyProgram()
   let recording = currentSourcePath().parentDir / "fixtures" / "frame_attribution" / "pre_fix_ruby"
   doAssert dirExists(recording), "negative-control fixture missing: " & recording
   Probe(name: "ruby (pre-fix recording)", source: source, recording: recording,
