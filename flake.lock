@@ -1071,11 +1071,11 @@
     "codetracer-native-recorder": {
       "flake": false,
       "locked": {
-        "lastModified": 1796285756,
-        "narHash": "sha256-HLwasvjuSU0lHQstVsCvMJnSwW3e1dBrSklpWkNAVY0=",
+        "lastModified": 1796899722,
+        "narHash": "sha256-Vlvn4tB13yw+hROUxlw+uhcxIuGq847dF7Zsg9ITEbs=",
         "owner": "metacraft-labs",
         "repo": "codetracer-native-recorder",
-        "rev": "f31b729ab5c307900c31a47d87f35166a57f48ca",
+        "rev": "a050f09a929c2eded4edda90ba48665a5eb15fd5",
         "type": "github"
       },
       "original": {

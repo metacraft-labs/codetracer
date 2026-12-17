@@ -263,14 +263,15 @@ var desktopLanguagesAdded = false
 
 proc editorLexerFor*(path, language: string): LexerId =
   ## The tokenizer the shared editor colours `path` with: the extension's,
-  ## else Monaco's language id's. Nim, which the terminal colours with its
-  ## grammar, is coloured with the desktop's own Monarch definition
-  ## (`languages/nimLanguage.js`), as Monaco colours it.
-  if language == "nim" or lowerExtension(path) in [".nim", ".nims", ".nimble"]:
+  ## else Monaco's language id's. Nim and Web3/ZK languages (`.sol`, `.cairo`,
+  ## `.move`, `.circom`, `.leo`, `.masm`, `.sw`, `.ak`, `.cdc`, `.tolk`) use
+  ## CodeTracer's own desktop Monarch definitions (`monarch_desktop_languages.json`).
+  let desktop = desktopLexerForLanguage(path, language)
+  if desktop != lxNone:
     if not desktopLanguagesAdded:
       desktopLanguagesAdded = true
       addMonarchDefinitions(DesktopMonarchDefinitions)
-    return lxNim
+    return desktop
   if language in ["assembly", "asm"] or lowerExtension(path) in [".asm", ".s"]:
     return lxAsm
   result = lexerForPath(path)
@@ -320,7 +321,7 @@ proc editorStyleThemeRules(dark: bool): string =
   "  box-sizing: border-box; }\n" &
   scope & " .margin .ct-gutter-separator { background: " & gutterSep & "; }\n" &
   scope & " .margin .current-line-margin-both { background: " & activeLineTint & "; border: none; }\n" &
-  scope & " .margin .ct-gutter-exec-row { background: linear-gradient(to right, " & execLineTint & " 0, " & execLineTint & " var(--ct-gutter-sep-left, 100%), transparent var(--ct-gutter-sep-left, 100%)); }\n" &
+  scope & " .margin .ct-gutter-exec-row { background-color: " & execLineTint & "; }\n" &
   scope & " .margin .ct-gutter-exec-row .current-line-margin-both { background: transparent; }\n" &
   scope & " .line-numbers { color: var(--vscode-editorLineNumber-foreground, " & num & "); }\n" &
   scope & " .line-numbers.active-line-number {\n" &
@@ -858,8 +859,7 @@ proc gutterRow[R, N](r: R; g: EditorFrameGeometry; l: EditorFrameLine): N =
     r.setStyle(hl, "position", "absolute")
     r.setStyle(hl, "top", "0px")
     r.setStyle(hl, "left", "0px")
-    let hlW = if g.foldPx > 0: max(0, g.gutterPx - g.foldPx) else: g.gutterPx
-    r.setStyle(hl, "width", $hlW & "px")
+    r.setStyle(hl, "width", "100%")
     r.setStyle(hl, "height", "100%")
     r.setStyle(hl, "pointer-events", "none")
     r.appendChild(row, hl)

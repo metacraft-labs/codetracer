@@ -1,0 +1,991 @@
+@import "../generated/index"
+@import "widget_constants"
+
+// Multi-Process Sequence Diagram Pane
+// Strictly virtualized viewport using CodeTracer's Dark & Light design tokens.
+
+SEQ_FONT_UI = "SpaceGrotesk", -apple-system, BlinkMacSystemFont, sans-serif
+SEQ_FONT_MONO = "SpaceMono", monospace
+
+seq-chevron(color)
+  hex = replace('#', '%23', '' + color)
+  svg = "<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'><path d='M3 4.5L6 7.5L9 4.5' fill='none' stroke='" + hex + "' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/></svg>"
+  unquote('url("data:image/svg+xml;utf8,' + svg + '")')
+
+.ct-sequence-diagram,
+.ct-sequence-diagram.component-container
+  height: 100%
+  display: flex
+  flex-direction: column
+  overflow: hidden
+  background: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  font-family: SEQ_FONT_UI
+  font-size: 0.75rem !important
+  line-height: 1.35 !important
+  box-sizing: border-box
+
+// ---------------------------------------------------------------------------
+// Toolbar: Preset Selector + Structured Query + Compact Mode Controls
+// ---------------------------------------------------------------------------
+
+.ct-seq-toolbar
+  display: flex
+  flex-wrap: nowrap
+  align-items: center
+  gap: CONTROL_GAP
+  padding: 0.3125rem PANEL_INSET
+  flex-shrink: 0
+  background: colors-ui-surface-base-panel
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+  min-width: 0
+
+.ct-seq-config-select
+  appearance: none
+  -webkit-appearance: none
+  flex: 0 0 auto
+  height: CONTROL_HEIGHT_MD
+  max-width: 13.5rem
+  padding: 0 1.625rem 0 0.5625rem
+  border-radius: CONTROL_RADIUS
+  border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
+  background-color: colors-ui-surface-base-card
+  background-image: seq-chevron(colors-ui-text-primary-label-subtle)
+  background-repeat: no-repeat
+  background-position: right 0.4375rem center
+  background-size: 0.75rem
+  color: colors-ui-text-primary-headings
+  font-family: SEQ_FONT_UI
+  font-size: 0.75rem
+  font-weight: 500
+  cursor: pointer
+  transition: BUTTON_TRANSITION
+  box-sizing: border-box
+  text-overflow: ellipsis
+
+  &:hover
+    background-color: LIST_HOVER_BG
+    border-color: colors-ui-border-primary
+
+  &:focus,
+  &:focus-visible
+    outline: none
+    border-color: colors-ui-border-action
+
+.ct-seq-search
+  flex: 1 1 10rem
+  min-width: 7rem
+  font-family: SEQ_FONT_MONO !important
+  font-size: 0.75rem !important
+  padding-left: 1.875rem !important
+  height: INPUT_HEIGHT_MD
+  max-height: INPUT_HEIGHT_MD
+  border-radius: CONTROL_RADIUS
+  border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
+  background-color: field-fill(colors-ui-surface-input-default)
+  box-sizing: border-box
+
+.ct-seq-toolbar-controls
+  display: flex
+  flex-wrap: nowrap
+  align-items: center
+  gap: CONTROL_GAP
+  flex: 0 0 auto
+
+.ct-seq-btn
+  appearance: none
+  flex: 0 0 auto !important
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  height: CONTROL_HEIGHT_MD
+  padding: 0 0.5625rem
+  border-radius: CONTROL_RADIUS !important
+  border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
+  background: colors-ui-surface-base-card
+  color: colors-ui-text-primary-body-subtle
+  font-family: SEQ_FONT_UI
+  font-size: 0.75rem
+  font-weight: 500
+  white-space: nowrap
+  cursor: pointer
+  transition: BUTTON_TRANSITION
+
+  &:hover
+    background: LIST_HOVER_BG
+    border-color: colors-ui-border-primary
+    color: colors-ui-text-primary-headings
+
+  &[data-active="true"]
+    background: by-mode(alpha(colors-brand-500, 0.16), colors-indigo-50)
+    border-color: by-mode(alpha(colors-brand-400, 0.6), colors-ui-border-action)
+    color: by-mode(colors-brand-200, colors-brand-800)
+
+.ct-seq-live-badge
+  display: none
+  align-items: center
+  padding: 0.125rem 0.4375rem
+  border-radius: 999rem
+  font-family: SEQ_FONT_MONO
+  font-size: 0.625rem
+  font-weight: 700
+  letter-spacing: 0.06em
+  background: by-mode(alpha(colors-green-500, 0.16), colors-green-50)
+  border: 0.0625rem solid by-mode(alpha(colors-green-400, 0.45), colors-ui-border-success)
+  color: by-mode(colors-green-300, colors-green-700)
+
+  &[data-live="true"]
+    display: inline-flex
+
+// ---------------------------------------------------------------------------
+// Header Quick-Jump Anomaly Counter Chips
+// ---------------------------------------------------------------------------
+
+.ct-seq-counters
+  display: flex
+  flex-wrap: nowrap
+  align-items: center
+  gap: 0.375rem
+  padding: 0.25rem PANEL_INSET
+  flex-shrink: 0
+  overflow-x: auto
+  scrollbar-width: none
+  background: colors-ui-surface-base-panel
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+
+  &::-webkit-scrollbar
+    display: none
+
+  &:empty
+    display: none
+
+.ct-seq-counter-chip
+  flex: 0 0 auto
+  display: inline-flex
+  align-items: center
+  border-radius: CONTROL_RADIUS
+  border: 0.0625rem solid colors-ui-border-secondary
+  background: colors-ui-surface-base-card
+  color: colors-ui-text-primary-body
+  overflow: hidden
+  transition: BUTTON_TRANSITION
+
+  &.is-error
+    border-color: by-mode(alpha(colors-red-400, 0.45), colors-ui-border-error)
+    background: by-mode(alpha(colors-red-500, 0.12), colors-red-50)
+    color: by-mode(colors-red-200, colors-red-800)
+
+    .ct-seq-counter-dot
+      background: by-mode(colors-red-400, colors-red-600)
+
+    .ct-seq-counter-step-btn
+      border-left-color: by-mode(alpha(colors-red-400, 0.32), colors-ui-border-error)
+
+  &.is-warn
+    border-color: by-mode(alpha(colors-amber-400, 0.45), colors-amber-700)
+    background: by-mode(alpha(colors-amber-500, 0.12), colors-amber-50)
+    color: by-mode(colors-amber-200, colors-amber-800)
+
+    .ct-seq-counter-dot
+      background: by-mode(colors-amber-400, colors-amber-700)
+
+    .ct-seq-counter-step-btn
+      border-left-color: by-mode(alpha(colors-amber-400, 0.32), colors-amber-700)
+
+  &.is-info
+    border-color: by-mode(alpha(colors-brand-400, 0.45), colors-ui-border-action)
+    background: by-mode(alpha(colors-brand-500, 0.12), colors-indigo-50)
+    color: by-mode(colors-brand-200, colors-brand-800)
+
+    .ct-seq-counter-dot
+      background: by-mode(colors-brand-400, colors-brand-600)
+
+    .ct-seq-counter-step-btn
+      border-left-color: by-mode(alpha(colors-brand-400, 0.32), colors-ui-border-action)
+
+  &.is-zero
+    opacity: 0.54
+
+  &.is-active
+    box-shadow: 0 0 0 0.0625rem colors-ui-border-action
+
+.ct-seq-counter-dot
+  width: 0.375rem
+  height: 0.375rem
+  border-radius: 999rem
+  flex: 0 0 auto
+  background: colors-ui-text-primary-label-subtle
+
+.ct-seq-counter-label-btn
+  appearance: none
+  flex: 0 0 auto !important
+  display: inline-flex
+  align-items: center
+  gap: 0.3125rem
+  height: 1.375rem
+  padding: 0 0.5rem
+  border: 0
+  border-radius: 0 !important
+  background: transparent
+  color: inherit
+  font-family: SEQ_FONT_UI
+  font-size: 0.6875rem
+  font-weight: 600
+  line-height: 1
+  white-space: nowrap
+  cursor: pointer
+
+  &:hover
+    background: by-mode(alpha(colors-base-white, 0.07), alpha(colors-base-black, 0.05))
+
+.ct-seq-counter-count
+  font-family: SEQ_FONT_MONO
+  font-size: 0.6875rem
+  font-weight: 700
+  font-variant-numeric: tabular-nums
+
+.ct-seq-counter-step-btn
+  appearance: none
+  flex: 0 0 1.25rem !important
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  width: 1.25rem
+  height: 1.375rem
+  padding: 0
+  border: 0
+  border-left: 0.0625rem solid colors-ui-border-secondary
+  border-radius: 0 !important
+  background: transparent
+  color: inherit
+  font-family: SEQ_FONT_UI
+  font-size: 0.5625rem
+  line-height: 1
+  cursor: pointer
+
+  &:hover
+    background: by-mode(alpha(colors-base-white, 0.12), alpha(colors-base-black, 0.08))
+
+// ---------------------------------------------------------------------------
+// Topic Filter Chips Strip
+// ---------------------------------------------------------------------------
+
+.ct-seq-chips
+  display: flex
+  flex-wrap: nowrap
+  align-items: center
+  gap: 0.375rem
+  padding: 0.25rem PANEL_INSET
+  flex-shrink: 0
+  overflow-x: auto
+  scrollbar-width: none
+  background: colors-ui-surface-base-panel
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+
+  &::-webkit-scrollbar
+    display: none
+
+  &:empty
+    display: none
+
+.ct-seq-chip
+  appearance: none
+  flex: 0 0 auto !important
+  display: inline-flex
+  align-items: center
+  gap: 0.3125rem
+  height: 1.375rem
+  padding: 0 0.5rem
+  border-radius: DROPDOWN_RADIUS !important
+  border: 0.0625rem solid colors-ui-border-secondary
+  background: colors-ui-surface-base-card
+  color: colors-ui-text-primary-body-subtle
+  font-family: SEQ_FONT_UI
+  font-size: 0.6875rem
+  font-weight: 500
+  line-height: 1
+  white-space: nowrap
+  cursor: pointer
+  transition: BUTTON_TRANSITION
+
+  &:hover
+    background: LIST_HOVER_BG
+    color: colors-ui-text-primary-body
+
+  &.is-active
+    background: by-mode(colors-ui-surface-primary-secondary-hover, colors-ui-surface-base-card)
+    border-color: colors-ui-border-action
+    color: colors-ui-text-primary-headings
+
+.ct-seq-chip-count
+  font-family: SEQ_FONT_MONO
+  font-size: 0.625rem
+  font-variant-numeric: tabular-nums
+  color: colors-ui-text-primary-label-subtle
+
+// ---------------------------------------------------------------------------
+// Virtualized Scroll Viewport & Sticky Participant Header
+// ---------------------------------------------------------------------------
+
+.ct-seq-viewport
+  flex: 1 1 0
+  min-height: 0
+  overflow: auto
+  position: relative
+  background: by-mode(colors-grey-850, colors-ui-surface-base-panel)
+
+.ct-seq-header
+  position: sticky
+  top: 0
+  z-index: 6
+  display: flex
+  align-items: stretch
+  min-width: 100%
+  background: colors-ui-surface-base-card
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+
+.ct-seq-participant
+  appearance: none
+  flex: 0 0 auto !important
+  display: flex
+  flex-direction: column
+  align-items: center
+  justify-content: center
+  gap: 0.1875rem
+  padding: 0.3125rem 0.5rem
+  border: 0
+  border-right: 0.0625rem solid colors-ui-border-secondary
+  border-radius: 0 !important
+  background: transparent
+  color: colors-ui-text-primary-headings
+  cursor: pointer
+  box-sizing: border-box
+  transition: BUTTON_TRANSITION
+
+  &:last-child
+    border-right: 0
+
+  &:hover
+    background: LIST_HOVER_BG
+
+  &.is-active
+    background: colors-editor-surface-select
+    box-shadow: inset 0 -0.125rem 0 colors-ui-border-action
+
+.ct-seq-participant-top
+  display: flex
+  align-items: center
+  justify-content: center
+  max-width: 100%
+
+.ct-seq-participant-label
+  font-family: SEQ_FONT_UI
+  font-size: 0.75rem
+  font-weight: 600
+  letter-spacing: -0.01em
+  white-space: nowrap
+  overflow: hidden
+  text-overflow: ellipsis
+  color: colors-ui-text-primary-headings
+
+.ct-seq-participant-meta
+  display: inline-flex
+  align-items: center
+  gap: 0.375rem
+
+// Language badges matched 1:1 to Call Trace Process Picker tones
+.ct-seq-lang-pill
+  display: inline-flex
+  align-items: center
+  padding: 0.0625rem 0.375rem
+  border-radius: 999rem
+  font-family: SEQ_FONT_MONO
+  font-size: 0.625rem
+  font-weight: 600
+  line-height: 1.2
+  border: 0.0625rem solid transparent
+
+.ct-seq-lang-nim
+  background: by-mode(alpha(colors-yellow-400, 0.14), colors-yellow-50)
+  border-color: by-mode(alpha(colors-yellow-400, 0.35), colors-ui-border-secondary)
+  color: by-mode(colors-yellow-300, colors-yellow-700)
+
+.ct-seq-lang-go
+  background: by-mode(alpha(colors-cyan-400, 0.14), colors-cyan-50)
+  border-color: by-mode(alpha(colors-cyan-400, 0.35), colors-ui-border-secondary)
+  color: by-mode(colors-cyan-300, colors-cyan-700)
+
+.ct-seq-lang-rust
+  background: by-mode(alpha(colors-orange-400, 0.14), colors-orange-50)
+  border-color: by-mode(alpha(colors-orange-400, 0.35), colors-ui-border-secondary)
+  color: by-mode(colors-orange-300, colors-orange-700)
+
+.ct-seq-lang-ts
+  background: by-mode(alpha(colors-blue-400, 0.14), colors-blue-50)
+  border-color: by-mode(alpha(colors-blue-400, 0.35), colors-ui-border-secondary)
+  color: by-mode(colors-blue-300, colors-blue-700)
+
+.ct-seq-lang-py
+  background: by-mode(alpha(colors-green-400, 0.14), colors-green-50)
+  border-color: by-mode(alpha(colors-green-400, 0.35), colors-ui-border-secondary)
+  color: by-mode(colors-green-300, colors-green-700)
+
+.ct-seq-lang-vm
+  background: by-mode(alpha(colors-violet-400, 0.14), colors-violet-50)
+  border-color: by-mode(alpha(colors-violet-400, 0.35), colors-ui-border-secondary)
+  color: by-mode(colors-violet-300, colors-violet-700)
+
+.ct-seq-lang-default
+  background: colors-ui-surface-base-panel
+  border-color: colors-ui-border-secondary
+  color: colors-ui-text-primary-label
+
+.ct-seq-participant-count
+  font-family: SEQ_FONT_MONO
+  font-size: 0.625rem
+  font-variant-numeric: tabular-nums
+  color: colors-ui-text-primary-label-subtle
+
+// ---------------------------------------------------------------------------
+// Virtual Spacer, Translated Window & SVG Arrows
+// ---------------------------------------------------------------------------
+
+.ct-seq-spacer
+  position: relative
+  min-width: 100%
+  box-sizing: border-box
+
+.ct-seq-window
+  position: relative
+  min-width: 100%
+  will-change: transform
+
+.ct-seq-row
+  position: relative
+  box-sizing: border-box
+  border-bottom: 0.0625rem solid by-mode(alpha(colors-base-white, 0.04), colors-ui-divider-subtle)
+
+  &:hover
+    background: LIST_HOVER_BG
+
+  &.is-selected
+    background: colors-editor-surface-select
+
+  &.is-playhead
+    background: by-mode(alpha(colors-brand-500, 0.10), alpha(colors-brand-600, 0.07))
+
+  &.is-future
+    opacity: by-mode(0.54, 0.62)
+
+.ct-seq-row-svg
+  display: block
+  pointer-events: none
+
+.ct-seq-lifeline
+  stroke: by-mode(alpha(colors-base-white, 0.10), colors-stone-300)
+  stroke-width: 1
+  stroke-dasharray: 2 4
+
+.ct-seq-shaft
+  stroke-width: 1.65
+  stroke: by-mode(colors-slate-400, colors-slate-600)
+
+  &.ct-seq-kind-matched
+    stroke: by-mode(colors-cyan-400, colors-cyan-600)
+
+  &.ct-seq-kind-multicast
+    stroke: by-mode(colors-violet-400, colors-violet-600)
+
+  &.is-slow
+    stroke: by-mode(colors-amber-400, colors-amber-700)
+
+  &.is-late,
+  &.is-missed
+    stroke: by-mode(colors-red-400, colors-red-600)
+
+  &.ct-seq-arrow-pending
+    stroke: by-mode(colors-amber-400, colors-amber-700)
+
+  &.ct-seq-arrow-undelivered
+    stroke: by-mode(colors-red-400, colors-red-600)
+
+  &.ct-seq-arrow-in-flight
+    stroke: by-mode(colors-slate-400, colors-slate-500)
+
+.ct-seq-shaft-dashed
+  stroke-dasharray: 5 3
+
+.ct-seq-arrowhead
+  fill: by-mode(colors-slate-400, colors-slate-600)
+
+  &.ct-seq-kind-matched
+    fill: by-mode(colors-cyan-400, colors-cyan-600)
+
+  &.ct-seq-kind-multicast
+    fill: by-mode(colors-violet-400, colors-violet-600)
+
+  &.is-slow
+    fill: by-mode(colors-amber-400, colors-amber-700)
+
+  &.is-late,
+  &.is-missed
+    fill: by-mode(colors-red-400, colors-red-600)
+
+  &.ct-seq-arrow-pending
+    fill: by-mode(colors-amber-400, colors-amber-700)
+
+  &.ct-seq-arrow-undelivered
+    fill: by-mode(colors-red-400, colors-red-600)
+
+.ct-seq-recv-dot
+  fill: by-mode(colors-violet-300, colors-violet-600)
+  stroke: by-mode(colors-grey-850, colors-ui-surface-base-panel)
+  stroke-width: 1
+
+  &.ct-seq-kind-matched
+    fill: by-mode(colors-cyan-300, colors-cyan-600)
+
+  &.is-slow
+    fill: by-mode(colors-amber-400, colors-amber-700)
+
+  &.is-late,
+  &.is-missed
+    fill: by-mode(colors-red-400, colors-red-600)
+
+  &.ct-seq-arrow-undelivered
+    fill: by-mode(colors-red-400, colors-red-600)
+
+.ct-seq-sender-dot
+  fill: by-mode(colors-slate-200, colors-slate-700)
+  stroke: by-mode(colors-grey-850, colors-ui-surface-base-panel)
+  stroke-width: 1.5
+
+  &.ct-seq-kind-matched
+    fill: by-mode(colors-cyan-400, colors-cyan-600)
+
+  &.ct-seq-kind-multicast
+    fill: by-mode(colors-violet-400, colors-violet-600)
+
+  &.is-slow
+    fill: by-mode(colors-amber-400, colors-amber-700)
+
+  &.is-late,
+  &.is-missed
+    fill: by-mode(colors-red-400, colors-red-600)
+
+  &.ct-seq-arrow-pending
+    fill: by-mode(colors-amber-400, colors-amber-700)
+
+  &.ct-seq-arrow-undelivered
+    fill: by-mode(colors-red-400, colors-red-600)
+
+.ct-seq-undelivered-x
+  stroke: by-mode(colors-red-400, colors-red-600)
+  stroke-width: 2
+  stroke-linecap: round
+
+.ct-seq-stub-end
+  fill: by-mode(colors-grey-850, colors-ui-surface-base-panel)
+  stroke: by-mode(colors-slate-400, colors-slate-500)
+  stroke-width: 1.5
+
+// Floating label pill above arrow
+.ct-seq-label-pill
+  appearance: none
+  flex: 0 0 auto !important
+  position: absolute
+  top: 0.125rem
+  transform: translateX(-50%)
+  z-index: 2
+  display: inline-flex
+  align-items: center
+  gap: 0.3125rem
+  max-width: 30rem
+  padding: 0.125rem 0.4375rem
+  border-radius: CONTROL_RADIUS !important
+  border: 0.0625rem solid colors-ui-border-secondary
+  background: colors-ui-surface-base-card
+  color: colors-ui-text-primary-body
+  font-family: SEQ_FONT_UI
+  font-size: 0.6875rem
+  line-height: 1.2
+  white-space: nowrap
+  cursor: pointer
+  transition: BUTTON_TRANSITION
+
+  &:hover
+    border-color: colors-ui-border-primary
+    color: colors-ui-text-primary-headings
+
+  &.is-slow
+    border-color: by-mode(alpha(colors-amber-400, 0.55), colors-amber-700)
+
+  &.is-late,
+  &.is-missed,
+  &.is-undelivered
+    border-color: by-mode(alpha(colors-red-400, 0.55), colors-ui-border-error)
+
+.ct-seq-label-topic
+  flex: 0 0 auto
+  font-family: SEQ_FONT_MONO
+  font-size: 0.625rem
+  color: colors-ui-text-primary-label-subtle
+
+.ct-seq-label-text
+  min-width: 5.5rem
+  overflow: hidden
+  text-overflow: ellipsis
+  font-family: SEQ_FONT_MONO
+  font-size: 0.6875rem
+  font-weight: 500
+  color: colors-ui-text-primary-headings
+
+.ct-seq-fanout-badge
+  flex: 0 0 auto
+  font-family: SEQ_FONT_MONO
+  font-size: 0.625rem
+  font-weight: 700
+  padding: 0 0.25rem
+  border-radius: 0.1875rem
+  background: by-mode(alpha(colors-violet-400, 0.18), colors-violet-50)
+  color: by-mode(colors-violet-200, colors-violet-700)
+
+.ct-seq-label-latency
+  flex: 0 0 auto
+  font-family: SEQ_FONT_MONO
+  font-size: 0.625rem
+  font-variant-numeric: tabular-nums
+  color: colors-ui-text-primary-label-subtle
+
+.ct-seq-state-pill
+  flex: 0 0 auto
+  font-family: SEQ_FONT_MONO
+  font-size: 0.5625rem
+  font-weight: 700
+  text-transform: uppercase
+  padding: 0 0.25rem
+  border-radius: 0.1875rem
+
+.ct-seq-state-pill-pending
+  background: by-mode(alpha(colors-amber-400, 0.18), colors-amber-50)
+  color: by-mode(colors-amber-200, colors-amber-800)
+
+.ct-seq-state-pill-undelivered
+  background: by-mode(alpha(colors-red-400, 0.18), colors-red-50)
+  color: by-mode(colors-red-200, colors-red-800)
+
+.ct-seq-state-pill-in-flight
+  background: by-mode(alpha(colors-slate-400, 0.18), colors-ui-surface-base-panel)
+  color: colors-ui-text-primary-label
+
+// Clickable sender tail & receiver arrowhead hit targets
+.ct-seq-hit
+  appearance: none
+  flex: 0 0 auto !important
+  position: absolute
+  top: 1.25rem
+  width: 1rem
+  height: 1rem
+  margin-left: -0.5rem
+  padding: 0
+  border: 0
+  border-radius: 999rem !important
+  background: transparent
+  cursor: pointer
+  z-index: 3
+
+  &:hover,
+  &:focus-visible
+    background: by-mode(alpha(colors-brand-500, 0.28), alpha(colors-brand-600, 0.20))
+    outline: 0.09375rem solid by-mode(colors-brand-400, colors-brand-600)
+
+// Live indigo horizontal playhead bar with left-edge marker
+.ct-seq-playhead-bar
+  position: absolute
+  left: 0
+  height: 0.125rem
+  z-index: 4
+  pointer-events: none
+  background: by-mode(colors-brand-500, colors-brand-600)
+  box-shadow: 0 0 0.375rem by-mode(alpha(colors-brand-500, 0.65), alpha(colors-brand-600, 0.35))
+
+  &::before
+    content: ""
+    position: absolute
+    left: 0
+    top: -0.1875rem
+    width: 0.375rem
+    height: 0.5rem
+    border-radius: 0 0.125rem 0.125rem 0
+    background: by-mode(colors-brand-400, colors-brand-600)
+
+// Project-configured full-width horizontal milestone / divider rows (`Slot N`)
+.ct-seq-row-milestone
+  display: flex
+  align-items: center
+  background: by-mode(alpha(colors-brand-500, 0.05), alpha(colors-brand-600, 0.04))
+  border-bottom-color: transparent
+
+  &:hover
+    background: by-mode(alpha(colors-brand-500, 0.10), alpha(colors-brand-600, 0.08))
+
+.ct-seq-milestone-divider
+  display: flex
+  align-items: center
+  gap: 0.625rem
+  padding: 0 0.75rem
+  box-sizing: border-box
+
+.ct-seq-milestone-line
+  flex: 1 1 auto
+  height: 0.0625rem
+  background: by-mode(alpha(colors-brand-400, 0.42), alpha(colors-brand-600, 0.38))
+
+.ct-seq-milestone-pill
+  appearance: none
+  flex: 0 0 auto !important
+  display: inline-flex
+  align-items: center
+  gap: 0.375rem
+  padding: 0.1875rem 0.6875rem
+  border-radius: 999rem !important
+  border: 0.0625rem solid by-mode(alpha(colors-brand-400, 0.55), colors-ui-border-action)
+  background: colors-ui-surface-base-card
+  color: by-mode(colors-brand-200, colors-brand-800)
+  font-family: SEQ_FONT_MONO
+  font-size: 0.6875rem
+  font-weight: 700
+  line-height: 1.25
+  white-space: nowrap
+  cursor: pointer
+  transition: BUTTON_TRANSITION
+
+  &:hover
+    border-color: by-mode(colors-brand-400, colors-brand-600)
+    background: by-mode(alpha(colors-brand-500, 0.18), colors-indigo-50)
+    color: colors-ui-text-primary-headings
+
+.ct-seq-milestone-dot
+  width: 0.375rem
+  height: 0.375rem
+  border-radius: 0.0625rem
+  transform: rotate(45deg)
+  flex: 0 0 auto
+  background: by-mode(colors-brand-400, colors-brand-600)
+
+// ---------------------------------------------------------------------------
+// Lifeline Activation Bars (`Span`) & SLA Badges (`late`, `slow`, `missed`)
+// ---------------------------------------------------------------------------
+
+.ct-seq-row-span
+  &.is-late,
+  &.is-missed
+    background: by-mode(alpha(colors-red-500, 0.07), alpha(colors-red-600, 0.05))
+
+  &.is-slow
+    background: by-mode(alpha(colors-amber-500, 0.07), alpha(colors-amber-600, 0.05))
+
+.ct-seq-span-bar
+  position: absolute
+  top: 0.25rem
+  bottom: 0.25rem
+  width: 0.75rem
+  z-index: 3
+  border-radius: 0.1875rem
+  border: 0.09375rem solid by-mode(colors-cyan-400, colors-cyan-700)
+  background: by-mode(alpha(colors-cyan-400, 0.22), alpha(colors-cyan-600, 0.14))
+  box-sizing: border-box
+
+  &.is-pending
+    border-style: dashed
+    border-color: by-mode(colors-amber-400, colors-amber-700)
+    background: by-mode(alpha(colors-amber-400, 0.18), alpha(colors-amber-600, 0.12))
+
+  &.is-slow
+    border-color: by-mode(colors-amber-400, colors-amber-700)
+    background: by-mode(alpha(colors-amber-500, 0.24), alpha(colors-amber-600, 0.16))
+
+  &.is-late,
+  &.is-missed
+    border-color: by-mode(colors-red-400, colors-ui-border-error)
+    background: by-mode(alpha(colors-red-500, 0.26), alpha(colors-red-600, 0.16))
+
+.ct-seq-span-cap
+  appearance: none
+  flex: 0 0 auto !important
+  position: absolute
+  left: -0.1875rem
+  right: -0.1875rem
+  height: 0.6875rem
+  padding: 0
+  border: 0
+  border-radius: 0.1875rem !important
+  background: transparent
+  cursor: pointer
+  z-index: 4
+
+  &::after
+    content: ""
+    position: absolute
+    left: 0.1875rem
+    right: 0.1875rem
+    height: 0.125rem
+    border-radius: 0.0625rem
+    background: by-mode(alpha(colors-base-white, 0.45), alpha(colors-base-black, 0.30))
+    transition: BUTTON_TRANSITION
+
+  &:hover,
+  &:focus-visible
+    background: by-mode(alpha(colors-brand-500, 0.32), alpha(colors-brand-600, 0.22))
+    outline: 0.09375rem solid by-mode(colors-brand-400, colors-brand-600)
+
+    &::after
+      background: by-mode(colors-brand-200, colors-brand-700)
+
+.ct-seq-span-cap-start
+  top: -0.1875rem
+
+  &::after
+    top: 0.125rem
+
+.ct-seq-span-cap-end
+  bottom: -0.1875rem
+
+  &::after
+    bottom: 0.125rem
+
+.ct-seq-span-pill
+  top: 50%
+  transform: translateY(-50%)
+
+  &.is-align-left
+    transform: translate(-100%, -50%)
+
+  &.is-slow
+    border-color: by-mode(alpha(colors-amber-400, 0.55), colors-amber-700)
+
+  &.is-late,
+  &.is-missed
+    border-color: by-mode(alpha(colors-red-400, 0.55), colors-ui-border-error)
+
+.ct-seq-sla-badge
+  flex: 0 0 auto
+  font-family: SEQ_FONT_MONO
+  font-size: 0.625rem
+  font-weight: 700
+  font-variant-numeric: tabular-nums
+  padding: 0.0625rem 0.3125rem
+  border-radius: 0.1875rem
+  background: by-mode(alpha(colors-amber-500, 0.22), colors-amber-100)
+  color: by-mode(colors-amber-200, colors-amber-800)
+
+  &.is-late,
+  &.is-missed
+    background: by-mode(alpha(colors-red-500, 0.24), colors-red-100)
+    color: by-mode(colors-red-200, colors-red-800)
+
+  &.is-slow
+    background: by-mode(alpha(colors-amber-500, 0.24), colors-amber-100)
+    color: by-mode(colors-amber-200, colors-amber-800)
+
+// ---------------------------------------------------------------------------
+// Inline Point Notes (`Note`)
+// ---------------------------------------------------------------------------
+
+.ct-seq-note-pill
+  appearance: none
+  flex: 0 0 auto !important
+  position: absolute
+  top: 50%
+  transform: translate(-50%, -50%)
+  z-index: 3
+  display: inline-flex
+  align-items: center
+  max-width: 15rem
+  padding: 0.125rem 0.5rem
+  border-radius: CONTROL_RADIUS !important
+  border: 0.0625rem dashed by-mode(alpha(colors-slate-400, 0.55), colors-slate-600)
+  background: colors-ui-surface-base-card
+  color: colors-ui-text-primary-body
+  font-family: SEQ_FONT_MONO
+  font-size: 0.625rem
+  line-height: 1.3
+  white-space: nowrap
+  cursor: pointer
+  transition: BUTTON_TRANSITION
+
+  &:hover
+    border-color: colors-ui-border-primary
+    color: colors-ui-text-primary-headings
+
+.ct-seq-note-label
+  overflow: hidden
+  text-overflow: ellipsis
+
+.ct-seq-empty
+  padding: 1.5rem PANEL_INSET
+  color: colors-ui-text-primary-label
+  font-size: 0.75rem
+  text-align: center
+
+// ---------------------------------------------------------------------------
+// Footer & Color-Coded Micro-Swatch Legend
+// ---------------------------------------------------------------------------
+
+.ct-seq-footer
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.75rem
+  padding: 0.25rem PANEL_INSET
+  flex-shrink: 0
+  background: colors-ui-surface-base-card
+  border-top: 0.0625rem solid colors-ui-border-secondary
+  color: colors-ui-text-primary-label-subtle
+  font-family: SEQ_FONT_MONO
+  font-size: 0.625rem
+  font-variant-numeric: tabular-nums
+
+.ct-seq-footer-legend
+  display: inline-flex
+  align-items: center
+  gap: 0.625rem
+  flex-wrap: nowrap
+  white-space: nowrap
+
+.ct-seq-legend-item
+  display: inline-flex
+  align-items: center
+  gap: 0.25rem
+
+.ct-seq-legend-swatch
+  display: inline-block
+  flex: 0 0 auto
+  width: 0.4375rem
+  height: 0.4375rem
+  border-radius: 999rem
+
+.ct-seq-swatch-matched
+  background: by-mode(colors-cyan-400, colors-cyan-600)
+
+.ct-seq-swatch-multicast
+  background: by-mode(colors-violet-400, colors-violet-600)
+
+.ct-seq-swatch-span
+  width: 0.3125rem
+  height: 0.5625rem
+  border-radius: 0.0625rem
+  background: by-mode(colors-cyan-400, colors-cyan-700)
+
+.ct-seq-swatch-milestone
+  border-radius: 0.0625rem
+  transform: rotate(45deg)
+  width: 0.375rem
+  height: 0.375rem
+  background: by-mode(colors-brand-400, colors-brand-600)
+
+.ct-seq-swatch-slow
+  background: by-mode(colors-amber-400, colors-amber-700)
+
+.ct-seq-swatch-late
+  background: by-mode(colors-red-400, colors-red-600)

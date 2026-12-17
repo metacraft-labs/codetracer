@@ -14,18 +14,20 @@
   color: colors-ui-text-primary-body
   overflow: hidden
 
+// The pane's message when the REPL is not available.  Only the layout is
+// here; the text (font, size, upright, dimmed) is every empty panel's, from
+// empty_states.styl (D-78).
 .repl-msg-wrapper
   width: inherit
   height: inherit
   display: flex
   justify-content: center
   align-items: center
-  color: colors-ui-text-primary-body
-  font-style: italic
 
+  // The "disabled" message is numbered steps, so its own line breaks stay.
   .repl-disabled-msg
     text-align: center
-    white-space: break-spaces
+    white-space: pre-line
 
 #repl
   height: 100%

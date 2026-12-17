@@ -439,12 +439,18 @@ pub async fn run_dap_init(
     // Reference: codetracer/src/replay-server/src/dap.rs — `LaunchRequestArguments`
     let trace_folder_str = trace_folder.to_string_lossy().to_string();
 
+    let is_manifest_file = trace_folder.is_file()
+        && trace_folder
+            .extension()
+            .is_some_and(|ext| ext == "toml");
+    let has_manifest_in_dir = trace_folder.is_dir() && trace_folder.join("session.toml").is_file();
+
     // Replay-worker bundles (RR, TTD) carry a metadata-only `.ct`
     // sidecar that must NOT be advertised as the trace file.
     let is_replay_worker_bundle =
         trace_folder.join("rr").is_dir() || trace_folder.join("ttd-trace-manifest.json").is_file();
 
-    let ctfs_file = if is_replay_worker_bundle {
+    let ctfs_file = if is_replay_worker_bundle || is_manifest_file || has_manifest_in_dir {
         None
     } else {
         std::fs::read_dir(trace_folder)
@@ -457,18 +463,24 @@ pub async fn run_dap_init(
             .and_then(|p| p.file_name().map(|f| f.to_string_lossy().to_string()))
     };
 
-    let trace_file = if trace_folder.join("trace.bin").is_file() {
-        "trace.bin"
+    let trace_file = if is_manifest_file {
+        None
+    } else if has_manifest_in_dir {
+        Some("session.toml")
+    } else if trace_folder.join("trace.bin").is_file() {
+        Some("trace.bin")
     } else {
-        ctfs_file.as_deref().unwrap_or("trace.ct")
+        Some(ctfs_file.as_deref().unwrap_or("trace.ct"))
     };
 
     let mut launch_args = json!({
         "traceFolder": trace_folder_str,
-        "trace_file": trace_file,
         "program": "main",
         "pid": std::process::id(),
     });
+    if let Some(tf) = trace_file {
+        launch_args["trace_file"] = json!(tf);
+    }
     if let Some(worker_exe) = &opts.ct_rr_worker_exe {
         launch_args["ctRRWorkerExe"] = json!(worker_exe.to_string_lossy());
     }

@@ -1,5 +1,23 @@
 @import "../generated/index"
 @import "font_stacks"
+
+// The visual replay Frame Viewer (isonim_frame_viewer_view.nim), polished to
+// the Design System in UI design improvements, part 21 (D-72):
+//
+//   * interface text in Space Grotesk at the body weight (300 dark / 400
+//     light). Program data stays in Space Mono (code_font.styl): the player's
+//     address, the GL call's name and its pipeline. "No pixel selected" and a
+//     call's place ("#0 · GEID 120") are interface text;
+//   * the toolbar, scrubber and side panel sit on the panel's own fill, split
+//     by `border/secondary` lines. They had the selected-row fill
+//     (`surface/primary/tertiary`), so a selected draw call barely showed;
+//   * previous / next are chevron icon buttons (D-38, D-57) with the shared
+//     button look, 24px targets (D-70);
+//   * the connection state is the Design System badge, subtle (D-73);
+//   * the scrubber is the review loop slider's track, fill and handle;
+//   * draw-call rows have no lines between them, the shared row hover (D-64)
+//     and the stronger selected fill;
+//   * no colour outside the `mapped` tokens.
 .frame-viewer-component
   display: flex
   flex-direction: column
@@ -12,71 +30,125 @@
   background: colors-ui-surface-base-panel
   font-family: FONT_UI
   font-size: 0.8125rem
+  // type/ui/fontWeight/body, written as numbers: the generated token is the
+  // style name ("Light"), which is not a CSS weight. button.styl does the same.
+  font-weight: by-mode(300, 400)
   line-height: 1.25rem
 
   .frame-viewer-toolbar
     display: flex
     align-items: center
-    justify-content: space-between
-    gap: 0.75rem
-    padding: 0.375rem 0.625rem
+    gap: CONTROL_GAP
+    min-height: 2.5rem
+    padding: 0.5rem PANEL_INSET
+    box-sizing: border-box
     flex: 0 0 auto
-    border-bottom: 0.0625rem solid colors-ui-surface-input-default
-    background: colors-ui-surface-primary-tertiary
 
+  // The player's address: read-only, so text, not a field. A URL, so code
+  // face, as the Requests panel's (code_font.styl). Quieter than the frame it
+  // shows; cut with an ellipsis, it shows the whole address in the tooltip
+  // (tooltips.nim).
   .frame-viewer-player-url
+    flex: 1 1 auto
     min-width: 0
     overflow: hidden
     text-overflow: ellipsis
     white-space: nowrap
-    color: colors-ui-text-primary-body
+    color: colors-ui-text-primary-body-subtle
 
+  // The Design System badge, subtle (ds-badge, shared_widgets.styl; D-73).
   .frame-viewer-connection-status
-    border-radius: 0.125rem
-    font-size: 0.6875rem
-    font-weight: 600
-    padding: 0.125rem 0.4375rem
-    text-transform: uppercase
-    white-space: nowrap
+    ds-badge()
 
     &.connected
-      background: rgba(61, 135, 90, 0.24)
-      // Pale green and amber read on the dark toolbar; on the light one the
-      // success / warning text tokens (`by-mode`, defaults.styl).
-      color: by-mode(#8cd9a8, colors-ui-text-success-primary)
+      ds-badge-type('success')
 
     &.disconnected,
     &.absent
-      background: rgba(142, 119, 56, 0.24)
-      color: by-mode(#d8c06f, colors-ui-text-warning-primary)
+      ds-badge-type('warning')
 
   .frame-viewer-frame-controls
     display: inline-flex
     align-items: center
-    gap: 0.375rem
+    gap: 0.25rem
     flex: 0 0 auto
 
-    button
-      width: 1.5rem
-      height: 1.5rem
-      border: 0
-      border-radius: 0.125rem
-      background: colors-ui-surface-primary-tertiary
-      color: colors-ui-text-primary-body
-      font: inherit
+  .frame-viewer-prev-frame,
+  .frame-viewer-next-frame
+    control-button()
+    display: inline-flex
+    align-items: center
+    justify-content: center
+    width: CONTROL_HEIGHT_SM
+    height: CONTROL_HEIGHT_SM
+    // The app-wide `button { flex: 0 0 1.75em !important }` made them 23px.
+    flex: 0 0 CONTROL_HEIGHT_SM !important
+    padding: 0
+    border-radius: CONTROL_RADIUS
+    cursor: pointer
+
+    &:hover:not(:disabled)
+      control-button-hover()
+
+    &:active:not(:disabled)
+      control-button-active()
+
+  .frame-viewer-prev-frame
+    button-icon(ICON_CHEVRON_LEFT)
+
+  .frame-viewer-next-frame
+    button-icon(ICON_CHEVRON_RIGHT)
 
   .frame-viewer-frame-label
-    min-width: 8em
+    min-width: 6.5rem
     text-align: center
+    white-space: nowrap
+    font-variant-numeric: tabular-nums
     color: colors-ui-text-primary-body
 
+  // The scrubber: the review loop slider's look (flow.styl `.review-loop-slider`)
+  // on a native range input. A 3px `border/primary` track, the part already
+  // played in `editor/action/primary`, and a small rounded handle in the icon
+  // colour. `--frame-viewer-fill` comes from the view.
   .frame-viewer-scrubber
-    padding: 0.375rem 0.625rem
+    display: flex
+    align-items: center
+    height: 1.5rem
+    padding: 0 PANEL_INSET
     flex: 0 0 auto
-    border-bottom: 0.0625rem solid colors-ui-surface-input-default
+    border-bottom: 0.0625rem solid colors-ui-border-secondary
 
   .frame-viewer-frame-range
+    -webkit-appearance: none
+    appearance: none
     width: 100%
+    height: 1rem
+    margin: 0
+    padding: 0
+    // `!important`: input.styl gives every input with a value a text field's
+    // fill and an action border (D-43), which a slider is not.
+    border: 0 !important
+    background: transparent !important
+    cursor: pointer
+
+    &::-webkit-slider-runnable-track
+      height: 0.1875rem
+      border-radius: 0.125rem
+      background: linear-gradient(to right, colors-editor-action-primary var(--frame-viewer-fill, 0%), colors-ui-border-primary var(--frame-viewer-fill, 0%))
+
+    &::-webkit-slider-thumb
+      -webkit-appearance: none
+      appearance: none
+      width: 0.625rem
+      height: 1rem
+      margin-top: -0.40625rem
+      border: 0
+      border-radius: 0.1875rem
+      background: colors-ui-icon-primary-default
+      transition: background-color BUTTON_TRANSITION_TIMING
+
+    &:hover::-webkit-slider-thumb
+      background: colors-ui-icon-primary-subtle-hover
 
   .frame-viewer-body
     display: grid
@@ -84,6 +156,8 @@
     min-height: 0
     flex: 1 1 auto
 
+  // The frame sits on the window's frame colour (D-46), so the panel's own
+  // fill frames the picture in both themes.
   .frame-viewer-frame-stage
     display: flex
     align-items: center
@@ -92,7 +166,7 @@
     min-height: 0
     overflow: auto
     padding: 0.75rem
-    background: #101010
+    background: colors-ui-surface-base-canvas
 
   .frame-viewer-image
     display: block
@@ -100,7 +174,6 @@
     max-height: 100%
     image-rendering: pixelated
     border: 0.0625rem solid colors-ui-border-secondary
-    background: #000
 
     &[display="none"]
       display: none
@@ -122,46 +195,50 @@
     flex-direction: column
     min-width: 0
     min-height: 0
-    border-left: 0.0625rem solid colors-ui-surface-input-default
-    background: colors-ui-surface-primary-tertiary
+    border-left: 0.0625rem solid colors-ui-border-secondary
 
   .frame-viewer-selected-pixel
-    padding: 0.5rem 0.625rem
+    padding: 0.5rem PANEL_INSET
     flex: 0 0 auto
-    color: colors-ui-text-primary-body
-    border-bottom: 0.0625rem solid colors-ui-surface-input-default
+    color: colors-ui-text-primary-body-subtle
+    border-bottom: 0.0625rem solid colors-ui-border-secondary
 
   .frame-viewer-draw-calls
     min-height: 0
     overflow: auto
     flex: 1 1 auto
 
+  // A section label: quieter than the rows it heads.
   .frame-viewer-draw-calls-header
     position: sticky
     top: 0
     z-index: 1
-    padding: 0.375rem 0.625rem
-    color: colors-ui-text-primary-body
-    background: colors-ui-surface-primary-tertiary
-    border-bottom: 0.0625rem solid colors-ui-surface-input-default
+    padding: 0.5rem PANEL_INSET 0.25rem
+    font-size: 0.75rem
+    color: colors-ui-text-primary-body-subtle
+    background: colors-ui-surface-base-panel
 
   .frame-viewer-draw-calls-empty
-    padding: 0.5rem 0.625rem
+    padding: 0.5rem PANEL_INSET
     color: colors-ui-text-primary-body
 
+  // Name and place on the first line, the pass under them. No line between
+  // rows; the row's fill is its only state (D-64).
   .frame-viewer-draw-call
     display: grid
-    grid-template-columns: 1fr
-    gap: 0.125rem
+    grid-template-columns: minmax(0, 1fr) auto
+    column-gap: 0.5rem
+    row-gap: 0.125rem
+    align-items: baseline
     width: 100%
-    min-height: 2.625rem
-    padding: 0.375rem 0.625rem
+    padding: 0.375rem PANEL_INSET
     border: 0
-    border-bottom: 0.0625rem solid colors-ui-border-secondary
+    border-radius: 0
     background: transparent
     color: colors-ui-text-primary-body
     font: inherit
     text-align: left
+    cursor: pointer
 
     &:hover
       background: LIST_HOVER_BG
@@ -176,6 +253,13 @@
     text-overflow: ellipsis
     white-space: nowrap
 
-  .frame-viewer-draw-call-pipeline
-    color: colors-ui-text-primary-body
+  .frame-viewer-draw-call-meta
+    white-space: nowrap
     font-size: 0.75rem
+    font-variant-numeric: tabular-nums
+    color: colors-ui-text-primary-body-subtle
+
+  .frame-viewer-draw-call-pipeline
+    grid-column: 1 / -1
+    font-size: 0.75rem
+    color: colors-ui-text-primary-body-subtle

@@ -512,6 +512,10 @@ func sequenceDelimiters(v: PValue; lang: PresentationLang): (string, string) =
   if lang == plRust:
     let open = if v.sourceKind == "Array": "[" else: "vec!["
     return (open, "]")
+  if lang == plPython:
+    case v.sourceKind
+    of "Set", "HashSet", "OrderedSet": return ("{", "}")
+    else: return ("[", "]")
   case v.sourceKind
   of "Set": ("{", "}")
   of "HashSet": ("HashSet{", "}")
@@ -1180,6 +1184,27 @@ func joinEntries(v: PValue; ctx: PresentationContext; depth: int;
     parts.add Ellipsis
   parts.join(", ")
 
+func joinPythonDictPairs(v: PValue; ctx: PresentationContext; depth: int;
+                         presenters: PresenterSet; tally: var RenderTally): string =
+  ## Python `dict` arrives on the wire as a `Seq` with `typeName == "Dict"`
+  ## whose elements are 2-element `(key, value)` tuples. Render it as
+  ## `{"k": v, ...}` under the same member-budget and ellipsis rules as
+  ## `joinEntries`.
+  let total = v.members.len
+  let cap = if ctx.budget.members <= 0: 0 else: min(ctx.budget.members, total)
+  var parts: seq[string] = @[]
+  for i in 0 ..< cap:
+    let mv = v.members[i].value
+    if not mv.isNil and mv.members.len == 2:
+      parts.add inlineText(mv.members[0].value, ctx, depth + 1, presenters, tally) & ": " &
+                inlineText(mv.members[1].value, ctx, depth + 1, presenters, tally)
+    elif not mv.isNil:
+      parts.add inlineText(mv, ctx, depth + 1, presenters, tally)
+  if cap < total or v.elementsTotal > v.members.len:
+    tally.truncated = true
+    parts.add Ellipsis
+  parts.join(", ")
+
 func builtinInlineText(v: PValue; ctx: PresentationContext; depth: int;
                        presenters: PresenterSet; tally: var RenderTally;
                        hide: openArray[string]): string =
@@ -1225,7 +1250,9 @@ func builtinInlineText(v: PValue; ctx: PresentationContext; depth: int;
       if v.text.len == 0: (if v.kind == pvkReference: "" else: "NULL")
       else: v.text
     if v.target.isNil:
-      if address.len == 0: "nil" else: address
+      if address.len == 0:
+        if ctx.lang == plPython: "None" else: "nil"
+      else: address
     elif address.len == 0:
       inlineText(v.target, ctx, depth, presenters, tally)
     else:
@@ -1249,6 +1276,11 @@ func builtinInlineText(v: PValue; ctx: PresentationContext; depth: int;
   of "builtin.tuple":
     "(" & joinMembers(v, ctx, depth, presenters, tally, false, hide) & ")"
   of "builtin.sequence":
+    if ctx.lang == plPython and v.typeName == "Dict":
+      var body = joinPythonDictPairs(v, ctx, depth, presenters, tally)
+      if v.partial:
+        body.add ".."
+      return "{" & body & "}"
     let (open, close) = sequenceDelimiters(v, ctx.lang)
     var body = joinMembers(v, ctx, depth, presenters, tally, false, hide)
     if v.partial:
@@ -1264,7 +1296,8 @@ func builtinInlineText(v: PValue; ctx: PresentationContext; depth: int;
     "function<" & (if v.text.len > 0: v.text else: v.typeName) & ">"
   of "builtin.scalar":
     case v.kind
-    of pvkNil: "nil"
+    of pvkNil:
+      if ctx.lang == plPython: "None" else: "nil"
     of pvkString, pvkCString:
       # A `String`-encoded field element (`0x…` — Noir's `Field`, Aztec's
       # address) is a number, not a string literal; show it without quotes.

@@ -151,7 +151,7 @@ import ../viewmodel/host/table_column_widths
 from codetracer_embed import withColumnWidths, ColumnWidthEntry
 
 const
-  IdlePollMs = 200
+  IdlePollMs = 40
   PluginPollMs = 5
     ## While a plugin request is in flight (`PluginsService.busy`).
     ## How long the loop blocks when nothing is happening.
@@ -1755,6 +1755,19 @@ proc interactive(command: TuiCommand): int =
   # bounds, and those are what `ct/event-load`'s `maxRRTicks` just supplied.
   if command.gotoTick != NoGotoTick:
     app.notification = session.seekToStartupTick(rt, command.gotoTick)
+  let collabUrl =
+    if command.collabJoin.len > 0: command.collabJoin
+    else: getEnv("CT_COLLAB_JOIN")
+  if collabUrl.len > 0:
+    let collabName =
+      if command.collabName.len > 0: command.collabName
+      else: getEnv("CT_COLLAB_NAME")
+    let collabSurface =
+      if command.collabSurface.len > 0: command.collabSurface
+      else: "tui"
+    app.notification = session.joinCollab(rt, collabUrl,
+                                          surface = collabSurface,
+                                          displayName = collabName)
   if journal.isReplaying:
     app.notification = describe(journal)
   # A SAVED LAYOUT THAT COULD NOT BE READ OUTLIVES THE "opened" MESSAGE, and
@@ -1943,6 +1956,8 @@ proc interactive(command: TuiCommand): int =
       let shellChanged = session.pumpShell(rt)
       # PLAT-59: the player's answers, playback, a held scrubber's frame.
       let visualChanged = session.pumpVisual(rt, nowMs())
+      # Cross-surface collaborative debugging room pump (non-blocking).
+      let collabChanged = not session.moving and session.pumpCollab(rt)
       # PLAT-51: a welcome tab's recording, when it finishes; a Nim trace's
       # too.
       # HSF-E11: Edit mode's generated C, when its compile settles.
@@ -2015,7 +2030,7 @@ proc interactive(command: TuiCommand): int =
          hoverChanged or frameOwed or recorded or keysChanged or searched or
          barsChanged or testsChanged or agentChanged or problemsChanged or
          requestsChanged or verified or constraintsChanged or shellChanged or visualChanged or
-         definitionsChanged or pluginsChanged or harborChanged or hcrReloaded:
+         definitionsChanged or pluginsChanged or harborChanged or hcrReloaded or collabChanged:
         paint(driver, rt)
         frameOwed = false
     of dekResize:

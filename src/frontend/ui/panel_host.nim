@@ -28,7 +28,7 @@
 
 import std/[options, sequtils, json, jsffi]
 
-import isonim/core/[owner, signals, computation]
+import isonim/core/[owner, signals, computation, batch]
 import isonim/web/web_renderer
 from isonim/web/dom_api import nil
 from ./pane_host_lookup import findPaneHost
@@ -39,6 +39,7 @@ from ../communication import emit
 from ../../common/ct_event import InternalAddToScratchpad
 import ../viewmodel/session_vm
 from ../viewmodel/viewmodels/calltrace_vm import followDebuggerCall
+from ../viewmodel/viewmodels/state_vm import StateVM
 from ../viewmodel/viewmodels/low_level_code_vm import setShown
 from ../viewmodel/store/replay_data_store import nil
 from ../viewmodel/store/types as vm_types import nil
@@ -50,7 +51,10 @@ import ../viewmodel/views/[isonim_calltrace_view, isonim_state_view,
                             isonim_repl_view, isonim_filesystem_view,
                             isonim_command_palette_view]
 import ../viewmodel/views/[isonim_search_results_view, isonim_trace_log_view,
-                            isonim_terminal_output_view, isonim_event_log_view]
+                            isonim_terminal_output_view, isonim_event_log_view,
+                            isonim_sequence_diagram_view]
+from ../viewmodel/viewmodels/sequence_diagram_vm import followDebuggerMoves,
+  fetchWindow, SequenceDefaultWindowCount
 from ../viewmodel/viewmodels/event_log_vm import followStop, EventLogVM,
   columnsToJson, columnsFromJson
 import ../viewmodel/views/pane_measure_dom
@@ -69,7 +73,7 @@ const
                      Content.TestResults, Content.Constraints,
                      Content.CommandPalette, Content.Verification,
                      Content.UnifiedDiff, Content.VCS, Content.EventLog,
-                     Content.Shell}
+                     Content.SequenceDiagram, Content.Shell}
     ## The panes `mountPanel` renders.
 
 type
@@ -193,6 +197,18 @@ when defined(ctWasmPanes):
   proc ctwShellMirror(session: SessionViewModel; json: cstring)
       {.importjs: "globalThis.ctwPanels.shellMirror(#, #)".}
 
+  proc notifyProcessSwitched*(session: SessionViewModel) =
+    ## Tell the WebAssembly pane core that the tab's active process rotated so
+    ## it drops stale Variables / Calltrace rows, resets StopLoader keys, and
+    ## reloads the Event Log for the newly selected process immediately.
+    if not session.isNil:
+      ctwShellMirror(session, cstring($(%*{"resetProcess": true})))
+else:
+  proc notifyProcessSwitched*(session: SessionViewModel) =
+    discard
+
+when defined(ctWasmPanes):
+
   proc mirrorEventLog(session: SessionViewModel) =
     ## The tab's EventLogVM is the one the shell's Event Log integrations act
     ## on (`ui/event_log`: the filter drop-down, the header grips and the
@@ -216,6 +232,28 @@ when defined(ctWasmPanes):
         first = false
         return
       ctwShellMirror(session, cstring($(%*{"reload": true})))
+
+  proc mirrorProcessList(session: SessionViewModel) =
+    ## Mirror `session.processTree.entries` and `session.activeProcessRecordingId`
+    ## into the WebAssembly core so its Call Trace panel header Process Picker
+    ## stays in sync with the page's multi-process session state.
+    if session.isNil or session.processTree.isNil:
+      return
+    createEffect proc() =
+      let entries = session.processTree.entries.val
+      let activeId = session.activeProcessRecordingId.val
+      var arr = newJArray()
+      for e in entries:
+        arr.add(%*{
+          "recordingId": e.recordingId,
+          "role": e.role,
+          "displayName": e.displayName,
+          "threadCount": int(e.threadCount),
+        })
+      ctwShellMirror(session, cstring($(%*{
+        "processes": arr,
+        "activeProcessRecordingId": activeId,
+      })))
 
   proc ctwMount(pane: cstring; host: dom_api.Element; session: SessionViewModel)
       {.importjs: "globalThis.ctwPanels.mount(#, #, #)".}
@@ -250,6 +288,8 @@ proc render(m: PanelMount; session: SessionViewModel) =
         # the engine; the shell draws the panes it feeds
         # (`ui/wasm_pane_split.nim`).
         ctwMount(cstring(wasmPaneName(mount.kind)), host, session)
+        if mount.kind == Content.Calltrace and not session.isNil:
+          mirrorProcessList(session)
         if mount.kind == Content.EventLog and not session.isNil:
           mirrorEventLog(session)
         if mount.kind == Content.State and not session.isNil and
@@ -267,9 +307,35 @@ proc render(m: PanelMount; session: SessionViewModel) =
           r, session.calltraceVM)
         dom_api.appendChild(node, dom_api.Node(panel))
       of Content.State:
-        let panel = renderStatePanel[WebRenderer, dom_api.Element](
-          r, session.stateVM)
-        dom_api.appendChild(node, dom_api.Node(panel))
+        # Track `session.activeStateVM()` reactively using `createDetachedRoot`
+        # so multi-process switches rebind the State panel cleanly without
+        # disposing the rendered panel on `activeProcessRecordingId` updates.
+        var activeSubDispose: proc() = nil
+        var activeVm: StateVM = nil
+        onCleanup proc() =
+          if not activeSubDispose.isNil:
+            let d = activeSubDispose
+            activeSubDispose = nil
+            d()
+        createEffect proc() =
+          let vm = session.activeStateVM()
+          if vm.isNil or vm == activeVm:
+            return
+          activeVm = vm
+          if not activeSubDispose.isNil:
+            let prev = activeSubDispose
+            activeSubDispose = nil
+            prev()
+          while not dom_api.isNodeNil(node.firstChild):
+            discard dom_api.removeChild(node, node.firstChild)
+          untrack proc() =
+            createDetachedRoot proc(subDispose: proc()) =
+              activeSubDispose = subDispose
+              let panel = renderStatePanel[WebRenderer, dom_api.Element](r, vm)
+              dom_api.appendChild(node, dom_api.Node(panel))
+              let decorate = decorators[Content.State]
+              if not decorate.isNil:
+                decorate(host, session)
       of Content.LowLevelCode:
         let panel = renderLowLevelCodePanel[WebRenderer, dom_api.Element](
           r, session.lowLevelCodeVM)
@@ -307,6 +373,19 @@ proc render(m: PanelMount; session: SessionViewModel) =
         let panel = renderEventLogPanel[WebRenderer, dom_api.Element](
           r, session.eventLogVM)
         dom_api.appendChild(node, dom_api.Node(panel))
+      of Content.SequenceDiagram:
+        if not session.sequenceDiagramVM.isNil:
+          let vm = session.sequenceDiagramVM
+          if vm.onSwitchProcessProc.isNil:
+            let s = session
+            vm.onSwitchProcessProc = proc(recordingId: string) =
+              s.onSwitchProcess(recordingId, runToEntry = false)
+          vm.followDebuggerMoves(session.activeProcessRecordingId)
+          vm.fetchWindow(0, SequenceDefaultWindowCount,
+                         anchorToCurrentStep = vm.followPlayhead.val)
+          let panel = renderSequenceDiagramPanel[WebRenderer, dom_api.Element](
+            r, vm)
+          dom_api.appendChild(node, dom_api.Node(panel))
       of Content.Scratchpad:
         let panel = renderScratchpadPanel[WebRenderer, dom_api.Element](
           r, session.scratchpadVM)
@@ -328,20 +407,28 @@ proc render(m: PanelMount; session: SessionViewModel) =
         if not renderPane.isNil:
           dom_api.appendChild(node, dom_api.Node(renderPane(r, host, session)))
     let decorate = decorators[mount.kind]
-    if not decorate.isNil:
+    if not decorate.isNil and not (not byCore and mount.kind == Content.State):
       decorate(host, session)
     mount.startMeasuring(session)
 
 proc reportShown(session: SessionViewModel) =
   ## Tell the session's ViewModels which of the panes that load only while
   ## shown are mounted: the stop loader asks for the low-level code only
-  ## then. Only `session`'s own mounts count — another tab's Low Level Code
-  ## pane does not make this session load its code.
-  if session.isNil or session.lowLevelCodeVM.isNil:
+  ## then, and Sync Scroll enables cleanly when both Event Log and Sequence
+  ## Diagram panes are open. Only `session`'s own mounts count.
+  if session.isNil:
     return
-  session.lowLevelCodeVM.setShown(
-    live.anyIt(it.kind == Content.LowLevelCode and it.session == session and
-               not it.disposeRoot.isNil))
+  if not session.lowLevelCodeVM.isNil:
+    session.lowLevelCodeVM.setShown(
+      live.anyIt(it.kind == Content.LowLevelCode and it.session == session and
+                 not it.disposeRoot.isNil))
+  let bothTimelinePanesOpen =
+    live.anyIt(it.kind == Content.EventLog and it.session == session and not it.disposeRoot.isNil) and
+    live.anyIt(it.kind == Content.SequenceDiagram and it.session == session and not it.disposeRoot.isNil)
+  if not session.eventLogVM.isNil and not session.eventLogVM.syncScrollAvailable.isNil:
+    session.eventLogVM.syncScrollAvailable.val = bothTimelinePanesOpen
+  if not session.sequenceDiagramVM.isNil and not session.sequenceDiagramVM.syncScrollAvailable.isNil:
+    session.sequenceDiagramVM.syncScrollAvailable.val = bothTimelinePanesOpen
 
 proc sessionFor(host: dom_api.Element): SessionViewModel =
   ## The session `host`'s pane shows: the resolver's answer, or the shown
@@ -500,7 +587,8 @@ when defined(ctWasmPanes):
         vm_types.Location(file: o{"file"}.getStr, line: o{"line"}.getInt,
                           column: o{"column"}.getInt))
     if j.hasKey("switchProcess") and not session.isNil:
-      session.onSwitchProcess(j["switchProcess"].getStr)
+      let runToEntry = not j{"skipRunToEntry"}.getBool(false)
+      session.onSwitchProcess(j["switchProcess"].getStr, runToEntry = runToEntry)
     if j.hasKey("scratchpad"):
       let v = j["scratchpad"]
       addToScratchpadHook(v{"name"}.getStr, v{"text"}.getStr)

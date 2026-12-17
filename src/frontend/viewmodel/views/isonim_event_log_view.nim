@@ -544,18 +544,21 @@ proc markerDirectionLabel(direction: MarkerDirection): string =
   case direction
   of mdSend: "Sent"
   of mdRecv: "Received"
+  of mdMilestone: "Milestone"
   of mdUnknown: "Unknown direction"
 
 proc markerDirectionGlyph(direction: MarkerDirection): string =
-  ## Send / receive are icons drawn by CSS (event_log.styl); only an
-  ## unknown direction keeps a text glyph.
-  if direction == mdUnknown: directionDisplayIcon(direction) else: ""
+  ## Send / receive are icons drawn by CSS (event_log.styl); milestones and
+  ## unknown directions keep a text glyph.
+  if direction in {mdMilestone, mdUnknown}: directionDisplayIcon(direction) else: ""
 
 proc renderMarkerRow*[R, N](r: R; vm: EventLogVM;
                             item: proc(): MarkerEventRow): N =
-  ## §5.1 marker row: direction icon, boundary chip (§5.3, the jump to the
-  ## counterpart on the other side of the boundary), formatted show value.
-  ui(r):
+  ## §5.1 marker row: direction icon, boundary chip (§5.3, jumping directly
+  ## for 1:1 / recv->send or opening a native peer dropdown for 1:N multicast
+  ## fan-out), formatted show value.
+  var menuEl: N
+  result = ui(r):
     tdiv(class = "marker-row marker-direction-" & directionWireText(item().direction),
          `data-marker-id` = $item().markerId,
          `data-boundary-id` = item().boundaryId,
@@ -569,12 +572,39 @@ proc renderMarkerRow*[R, N](r: R; vm: EventLogVM;
            role = "img",
            `aria-label` = markerDirectionLabel(item().direction)):
         text markerDirectionGlyph(item().direction)
-      span(class = "marker-boundary-chip",
-           role = "button", tabindex = "0",
-           onclick = proc() = vm.jumpToCounterpartOf(item())):
-        text markerBoundaryChip(item())
+      span(class = "marker-boundary-chip-wrapper"):
+        span(class = "marker-boundary-chip",
+             role = "button", tabindex = "0",
+             `aria-haspopup` = "menu",
+             `aria-expanded` = (if vm.isCounterpartPickerOpenFor(item()): "true" else: "false"),
+             onclick = proc() = vm.jumpToCounterpartOf(item())):
+          text markerBoundaryChip(item())
+        tdiv(ref = menuEl,
+             class = "marker-counterpart-menu",
+             role = "menu",
+             display = displayIf(vm.isCounterpartPickerOpenFor(item()))):
+          discard
       span(class = "marker-show-value"):
         text formatShowValue(item())
+
+  indexEach[MarkerEventRow, R, N](r, menuEl,
+    proc(): seq[MarkerEventRow] =
+      if vm.isCounterpartPickerOpenFor(item()):
+        vm.counterpartPicker.val.counterparts
+      else:
+        @[],
+    proc(cp: proc(): MarkerEventRow, index: int): N =
+      ui(r):
+        tdiv(class = "marker-counterpart-option ct-menu-item",
+             role = "menuitem", tabindex = "-1",
+             `data-recording-id` = cp().recordingId,
+             `data-role` = cp().role,
+             `data-step-id` = $cp().stepId,
+             onclick = proc() = vm.selectCounterpart(cp())):
+          span(class = "marker-counterpart-peer ct-menu-item-label"):
+            text counterpartDisplayLabel(cp())
+          span(class = "marker-counterpart-meta"):
+            text counterpartDisplayMeta(cp()))
 
 # ---------------------------------------------------------------------------
 # Browser decoration
@@ -585,6 +615,10 @@ when defined(js):
     {.importjs: "(#.value || '')".}
   proc setInputValue(el: isonim_dom.Element; v: cstring)
     {.importjs: "#.value = #".}
+  proc eventLogSetTimeout(cb: proc(); ms: int): int
+    {.importjs: "setTimeout(#, #)".}
+  proc eventLogClearTimeout(id: int)
+    {.importjs: "clearTimeout(#)".}
   proc onDomEvent(el: isonim_dom.Element; name: cstring;
                   handler: proc(ev: JsObject); capture: bool)
     {.importjs: "#.addEventListener(#, #, #)".}
@@ -642,8 +676,38 @@ when defined(js):
     attachEventLogFit(cast[JsObject](scrollBody), cast[JsObject](dataTable),
                       proc(cells: int; charPx: float) =
                         vm.setTableMetrics(cells, charPx))
+    var searchDebounceTimer = 0
     onDomEvent(searchInput, cstring"input", proc(ev: JsObject) =
-      vm.setSearchQuery($inputValueOf(searchInput)), false)
+      if searchDebounceTimer != 0:
+        eventLogClearTimeout(searchDebounceTimer)
+        searchDebounceTimer = 0
+      let q = $inputValueOf(searchInput)
+      if q.len == 0:
+        vm.setSearchQuery("")
+      else:
+        searchDebounceTimer = eventLogSetTimeout(proc() =
+          searchDebounceTimer = 0
+          vm.setSearchQuery(q)
+        , 120), false)
+    createEffect proc() =
+      let q = vm.searchQuery.val
+      if not searchInput.isFocused and $inputValueOf(searchInput) != q:
+        searchInput.setInputValue(cstring(q))
+
+    var lastSyncSerial = 0
+    createEffect proc() =
+      if vm.syncScrollRequest.isNil:
+        return
+      let req = vm.syncScrollRequest.val
+      if req.serial == 0 or req.serial == lastSyncSerial:
+        return
+      lastSyncSerial = req.serial
+      let prevSuppress = vm.suppressSyncEmit
+      vm.suppressSyncEmit = true
+      try:
+        scrollBody.setScrollTop(float(max(0, req.targetRow)) * rowPx())
+      finally:
+        vm.suppressSyncEmit = prevSuppress
 
     createEffect proc() =
       let shown = $vm.footerStart
@@ -747,6 +811,27 @@ when defined(js):
         rowEl.clearDropMarks()
         drag.column = none(EventLogColumn))
 
+proc eventLogSearchClearDisplay(vm: EventLogVM): string =
+  if vm.searchQuery.val.len > 0: "inline-flex" else: "none"
+
+proc eventLogSearchCountDisplay(vm: EventLogVM): string =
+  if vm.searchQuery.val.len > 0: "inline-flex" else: "none"
+
+proc eventLogSyncScrollDisplay(vm: EventLogVM): string =
+  if not vm.syncScrollAvailable.isNil and vm.syncScrollAvailable.val: "inline-flex"
+  else: "none"
+
+proc eventLogSyncScrollActive(vm: EventLogVM): string =
+  if not vm.syncScrollEnabled.isNil and vm.syncScrollEnabled.val: "true"
+  else: "false"
+
+proc eventLogSyncScrollClass(vm: EventLogVM): string =
+  let base = "ct-button-md-secondary eventLog-sync-scroll-btn"
+  if not vm.syncScrollEnabled.isNil and vm.syncScrollEnabled.val:
+    base & " active"
+  else:
+    base
+
 proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
                                 links: RowLinks = nil;
                                 messagesOpen = true): N =
@@ -791,17 +876,37 @@ proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
       # button wherever the toolbar is.
       tdiv(class = "ct-flex " & EventLogToolbarClass):
         renderEventLogMessagesHeader[R, N](r, vm, messagesFold)
-        input(ref = searchInput,
-              class = "ct-input-panel ct-input-search-image eventLog-search-field",
-              `type` = "text",
-              placeholder = "Find event",
-              value = vm.searchQuery.val)
+        tdiv(class = "ct-chronology-search-wrap"):
+          input(ref = searchInput,
+                class = "ct-input-panel ct-input-search-image eventLog-search-field ct-chronology-search",
+                `type` = "text",
+                placeholder = "Find event",
+                `aria-label` = "Search event log",
+                value = vm.searchQuery.val)
+          span(class = "ct-chronology-search-count",
+               display = eventLogSearchCountDisplay(vm)):
+            text vm.filteredRowCountLabel()
+          button(class = "ct-chronology-search-clear",
+                 `type` = "button",
+                 title = "Clear search",
+                 `aria-label` = "Clear search",
+                 display = eventLogSearchClearDisplay(vm),
+                 onclick = proc() = vm.clearSearchQuery()):
+            text "×"
         button(id = "category-image",
                class = "ct-button-md-secondary " & EventLogFilterButtonClass,
                title = "Filter", `aria-label` = "Filter", tabindex = "0"):
           span(class = EventLogToolbarLabelClass):
             text EventLogFilterButtonText
           span(class = EventLogFilterIconClass, `aria-hidden` = "true"): discard
+        button(class = eventLogSyncScrollClass(vm),
+               `type` = "button",
+               title = "Synchronize timeline scrolling between Event Log and Sequence Diagram",
+               `aria-pressed` = eventLogSyncScrollActive(vm),
+               `data-active` = eventLogSyncScrollActive(vm),
+               display = eventLogSyncScrollDisplay(vm),
+               onclick = proc() = vm.toggleSyncScroll()):
+          text "Sync Scroll"
         button(class = columnsButtonClass(vm),
                title = "Show, hide or move the event log's columns",
                `aria-label` = EventLogColumnsButtonText,
@@ -914,6 +1019,11 @@ proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
       when defined(js):
         when N is isonim_dom.Element:
           wireColumnDrag(vm, rowEl, item, dragged))
+
+  when N is MockNode:
+    let captureSearch = searchInput
+    r.addEventListener(searchInput, "input", proc() =
+      vm.setSearchQuery(captureSearch.attributes.getOrDefault("value", "")))
 
   when defined(js):
     when N is isonim_dom.Element:

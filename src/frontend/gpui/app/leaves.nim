@@ -2107,6 +2107,30 @@ proc editorRunsOf*(surface: EditorSurface): seq[seq[TokenRun]] =
     else:
       result.add tokenRuns(lexer, row.text, context)
 
+func gpuiRunsToTokenRuns*(runs: openArray[GpuiRun]): seq[TokenRun] =
+  ## Project unified `GpuiRun`s from `codetracer_embed`'s shared syntax core
+  ## into GPUI `TokenRun`s (preserving exact contiguous text and `TokenClass`).
+  result = newSeqOfCap[TokenRun](runs.len)
+  for run in runs:
+    if run.text.len > 0:
+      result.add TokenRun(text: run.text, class: run.class)
+
+proc editorRunsFromSyntaxVM*(vm: SyntaxHighlightVM;
+                             surface: EditorSurface): seq[seq[TokenRun]] =
+  ## Project GPUI editor row runs directly from the shared headless
+  ## `SyntaxHighlightVM` (Tree-sitter + nested injections + LSP semantic
+  ## tokens + Monarch Tier 2), strictly over the surface's visible window.
+  if vm.isNil or surface.rows.len == 0:
+    return @[]
+  let firstLine = max(1, surface.viewportTop)
+  let vmRuns = vm.viewportGpuiRuns(firstLine, surface.rows.len)
+  result = newSeq[seq[TokenRun]](surface.rows.len)
+  for i, row in surface.rows:
+    if not row.held or i >= vmRuns.len:
+      result[i] = @[]
+    else:
+      result[i] = gpuiRunsToTokenRuns(vmRuns[i])
+
 func stickyScopeLines*(lines: openArray[string]; firstRow, offset: int;
                        maxLines = 5;
                        policy = DefaultColumnPolicy): seq[tuple[line, top: int]] =

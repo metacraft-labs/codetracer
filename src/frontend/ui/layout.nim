@@ -1928,6 +1928,7 @@ proc mountPaneForState(state: GoldenItemState; host: Element = nil) =
       # shows them on the desktop and in a browser from one declaration.
       Content.TestResults,
       Content.Constraints,
+      Content.SequenceDiagram,
       # PLAT-40: an IsoNim view over the session's `PointListVM`.
       Content.PointList,
       Content.Scratchpad,

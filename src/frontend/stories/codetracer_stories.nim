@@ -1130,6 +1130,41 @@ func panelsSection(): CodeTracerStorySection =
           "below lines 4, 5, 6, 8, 9, 10, 11 with zebra striping, duplicated gutter line " &
           "numbers, repeated values, and interactive Call 1 / 2 <-> Call 2 / 2 vertical jump"),
       panel("Editor", "Editor", "editor", check = "editor-gutter"),
+      CodeTracerStory(
+        exportName: "GutterExplorationSharedEditor",
+        name: "Gutter: Exploration (SharedEditor)",
+        frameTitle: "src/settlement_guard.nr",
+        kind: "panel",
+        surface: "gutter-exploration",
+        fixture: "shared",
+        state: "data",
+        description: "Interactive SharedEditor gutter exploration with live knobs for " &
+          "Left Rail, Nested, Full IDE, and Compact gutter styles, Folding, Fold Icons, " &
+          "VCS diff bars/deleted triangle, Diagnostics/Quick-Fix, and click-any-line " &
+          "active execution-pointer nesting"),
+      CodeTracerStory(
+        exportName: "GutterExplorationMonaco",
+        name: "Gutter: Exploration (Monaco)",
+        frameTitle: "src/settlement_guard.nr",
+        kind: "panel",
+        surface: "gutter-exploration",
+        fixture: "monaco",
+        state: "data",
+        description: "Interactive Monaco gutter exploration with exact 1:1 parity across " &
+          "Left Rail, Nested, Full IDE, and Compact gutter styles, Folding, Fold Icons, " &
+          "VCS diff, Diagnostics/Quick-Fix, and click-any-line execution-pointer nesting"),
+      CodeTracerStory(
+        exportName: "GutterAllStatesGallery",
+        name: "Gutter: All States Gallery",
+        frameTitle: "Gutter Architecture Gallery",
+        kind: "panel",
+        surface: "gutter-exploration",
+        fixture: "gallery",
+        state: "data",
+        description: "4-column visual comparison board showing Option A (Left Rail), " &
+          "Option B (Nested Execution Pointer), Option C (Full Modern IDE with Diagnostics, " &
+          "Quick-Fix & VCS), and Option D (Compact Debugger) side-by-side with all nested " &
+          "active glyph states in Dark and Light themes"),
       panel("Errors", "Errors", "errors"),
       panel("EventLog", "Event Log", "event-log"),
       # The Messages section proposal (isonim_event_log_messages_view.nim):

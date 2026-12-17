@@ -14,6 +14,7 @@ pub mod browser_stream_receiver;
 mod config;
 mod dap_init;
 mod dap_parser;
+mod dive_in_slice;
 mod errors;
 pub mod mcp_server;
 mod meta_dat;
@@ -25,6 +26,7 @@ mod replay_supervision;
 mod script_confinement;
 mod script_executor;
 mod session;
+pub mod session_api;
 mod trace_metadata;
 
 use std::error::Error;

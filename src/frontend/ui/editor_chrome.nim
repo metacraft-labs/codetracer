@@ -56,8 +56,8 @@ proc chromeSettingsOfConfig*(config: Config): tuple[
   let gutterObj = readSub(editorBlock, cstring"gutter")
   if not isNilOrUndef(gutterObj):
     applySection(result.settings, gutterObj, "gutter.",
-                 ["showGitChanges", "showFoldControls",
-                  "highlightActiveLineNumber"],
+                 ["style", "showGitChanges", "showDiagnostics",
+                  "showFoldControls", "highlightActiveLineNumber"],
                  result.problems)
 
   let statusObj = readSub(editorBlock, cstring"statusBar")
@@ -84,7 +84,9 @@ proc chromeSettingsOfConfig*(config: Config): tuple[
     "scrollbar.overviewRuler.showBreakpoints",
     "scrollbar.overviewRuler.showSearchMatches",
     "scrollbar.overviewRuler.showCursor",
+    "gutter.style",
     "gutter.showGitChanges",
+    "gutter.showDiagnostics",
     "gutter.showFoldControls",
     "gutter.highlightActiveLineNumber",
     "statusBar.visible",
@@ -131,7 +133,9 @@ proc chromeOptionsJs*(settings: EditorChromeSettings): JsObject =
   result["ctScrollbar"] = sb
 
   let gut = jsNew()
+  gut["style"] = cstring($s.gutter.style)
   gut["showGitChanges"] = s.gutter.showGitChanges
+  gut["showDiagnostics"] = s.gutter.showDiagnostics
   gut["showFoldControls"] = cstring($s.gutter.showFoldControls)
   gut["highlightActiveLineNumber"] = s.gutter.highlightActiveLineNumber
   result["ctGutter"] = gut
@@ -153,3 +157,17 @@ proc applyEditorChromeToEditor*(data: Data; editor: JsObject) =
   for p in problems:
     cwarn "configuration: " & p
   applyChromeOptions(editor, chromeOptionsJs(settings))
+  let g = settings.normalized.gutter
+  {.emit: """
+    (function(ed, style, showVcs, showDiag, foldCtrl, activeNum) {
+      if (!ed || typeof ed.getDomNode !== 'function') return;
+      var root = ed.getDomNode();
+      if (!root || root.classList.contains('ct-shared-editor')) return;
+      root.setAttribute('data-ct-gutter-style', style);
+      root.setAttribute('data-ct-gutter-git-changes', showVcs ? 'true' : 'false');
+      root.setAttribute('data-ct-gutter-diagnostics', showDiag ? 'true' : 'false');
+      root.setAttribute('data-ct-fold-controls', foldCtrl);
+      root.setAttribute('data-ct-gutter-active-line-number', activeNum ? 'true' : 'false');
+    })(`editor`, `cstring($g.style)`, `g.showGitChanges`, `g.showDiagnostics`,
+       `cstring($g.showFoldControls)`, `g.highlightActiveLineNumber`);
+  """.}

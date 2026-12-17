@@ -69,6 +69,8 @@ mkdir -p "${inputs_dir}/nimcache"
 
 mkdir -p storybook/dist
 nim \
+	-d:release \
+	--checks:off \
 	-d:chronicles_enabled=off \
 	-d:ctRenderer \
 	--path:../nim-everywhere/src \

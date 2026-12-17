@@ -108,7 +108,9 @@ editor:
       showSearchMatches: true
       showCursor: true
   gutter:
+    style: "rail"
     showGitChanges: true
+    showDiagnostics: true
     showFoldControls: "mouseover"
     highlightActiveLineNumber: true
   statusBar:

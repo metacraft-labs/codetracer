@@ -164,8 +164,17 @@ static NODE_NAMES: Lazy<HashMap<Lang, NodeNames>> = Lazy::new(|| {
             if_conditions: vec!["if_stmt".to_string(), "when_stmt".to_string(), "case_stmt".to_string()],
             else_conditions: vec!["else_branch".to_string()],
             loops: vec!["for_stmt".to_string(), "while_stmt".to_string()],
-            branches_body: vec!["inline_stmt_list".to_string()],
-            branches: vec!["inline_stmt_list".to_string()],
+            branches_body: vec![
+                "inline_stmt_list".to_string(),
+                "simple_stmt_line".to_string(),
+                "compound_stmt".to_string(),
+                "section_stmt".to_string(),
+            ],
+            // Multi-line Nim `if`/`else` bodies are flattened child lists of
+            // `simple_stmt_line` / `compound_stmt` / `section_stmt`; leaving
+            // `branches` empty lets `extract_branches` accumulate all body lines
+            // into a single Branch before flushing on `else_branch` or loop end.
+            branches: vec![],
             functions: vec!["routine_definition".to_string()],
             values: vec!["identifier".to_string()],
             comments: vec!["comment".to_string()],
@@ -311,19 +320,23 @@ static NODE_NAMES: Lazy<HashMap<Lang, NodeNames>> = Lazy::new(|| {
         },
     );
 
-    // Cairo language support
-    // tree-sitter-cairo node types: if_expression (Cairo 1), loop_expression, block, function_definition
+    // Cairo language support (Cairo 1/2 uses Rust-family syntax; tree-sitter-rust
+    // parses loop_expression, while_expression, for_expression, if_expression, and function_item cleanly)
     m.insert(
         Lang::Cairo,
         NodeNames {
             if_conditions: vec!["if_expression".to_string()],
             else_conditions: vec!["else_clause".to_string()],
-            loops: vec!["loop_expression".to_string()],
+            loops: vec![
+                "for_expression".to_string(),
+                "loop_expression".to_string(),
+                "while_expression".to_string(),
+            ],
             branches_body: vec!["block".to_string()],
             branches: vec!["block".to_string()],
-            functions: vec!["function_definition".to_string()],
+            functions: vec!["function_item".to_string(), "function_definition".to_string()],
             values: vec!["identifier".to_string()],
-            comments: vec!["comment".to_string()],
+            comments: vec!["//".to_string(), "comment".to_string()],
         },
     );
 
@@ -637,6 +650,47 @@ fn locatable_extent(branch: &Branch) -> Option<BranchExtent> {
         first_line: branch.code_first_line.0 as usize,
         last_line: branch.code_last_line.0 as usize,
     })
+}
+
+/// Whether ANY sibling arm in `branch`'s `if`/`else if`/`else` chain was
+/// observed `Taken` in `check_list`.
+///
+/// Walks the full `opposite` connected component (guarded by `visited`) so
+/// multi-arm `if / else if / else` chains work identically to two-arm
+/// `if / else` pairs.
+fn sibling_observed_taken(branches: &[Branch], branch: &Branch, check_list: &HashMap<usize, BranchState>) -> bool {
+    let start_idx = branch.branch_id.0;
+    if start_idx < 0 || (start_idx as usize) >= branches.len() {
+        return false;
+    }
+    let start_idx = start_idx as usize;
+    let mut visited = vec![false; branches.len()];
+    visited[start_idx] = true;
+    let mut stack: Vec<usize> = branch
+        .opposite
+        .iter()
+        .filter_map(|id| usize::try_from(id.0).ok().filter(|&i| i < branches.len()))
+        .collect();
+    while let Some(idx) = stack.pop() {
+        if visited[idx] {
+            continue;
+        }
+        visited[idx] = true;
+        let sib = &branches[idx];
+        let sib_header = sib.header_line.0 as usize;
+        if check_list.get(&sib_header) == Some(&BranchState::Taken) {
+            return true;
+        }
+        for op in &sib.opposite {
+            if let Ok(next) = usize::try_from(op.0)
+                && next < branches.len()
+                && !visited[next]
+            {
+                stack.push(next);
+            }
+        }
+    }
+    false
 }
 
 thread_local! {
@@ -1108,6 +1162,14 @@ impl ExprLoader {
                 Lang::Erlang
             } else if extension == "gd" {
                 Lang::GDScript
+            } else if extension == "cairo" {
+                Lang::Cairo
+            } else if extension == "circom" {
+                Lang::Circom
+            } else if extension == "leo" {
+                Lang::Leo
+            } else if extension == "sw" {
+                Lang::Sway
             } else {
                 Lang::Unknown
             }
@@ -1129,7 +1191,7 @@ impl ExprLoader {
         );
 
         let mut parser = Parser::new();
-        if lang == Lang::Noir || lang == Lang::Rust {
+        if lang == Lang::Noir || lang == Lang::Rust || lang == Lang::Cairo {
             parser.set_language(&tree_sitter_rust::LANGUAGE.into())?;
         } else if lang == Lang::C {
             parser.set_language(&tree_sitter_c::LANGUAGE.into())?;
@@ -1153,8 +1215,6 @@ impl ExprLoader {
             parser.set_language(&tree_sitter_d::LANGUAGE.into())?;
         } else if lang == Lang::Solidity {
             parser.set_language(&tree_sitter_solidity::LANGUAGE.into())?;
-        } else if lang == Lang::Cairo {
-            parser.set_language(&tree_sitter_cairo::LANGUAGE.into())?;
         } else if lang == Lang::Circom {
             parser.set_language(&tree_sitter_circom::LANGUAGE.into())?;
         } else if lang == Lang::Leo {
@@ -1371,6 +1431,7 @@ impl ExprLoader {
         let mut branch = Branch::new();
         branch.header_line = *start;
         branch.code_first_line = self.get_first_line(node).inc();
+        let mut pushed_branch = false;
 
         for (i, n) in node.children(&mut node.walk()).enumerate() {
             if NODE_NAMES[&lang].branches_body.contains(&n.kind().to_string()) {
@@ -1385,6 +1446,7 @@ impl ExprLoader {
                             .push(branch.branch_id.clone());
                     }
                     self.processed_files.get_mut(path).unwrap().branch.push(branch.clone());
+                    pushed_branch = true;
                 }
             } else if (NODE_NAMES[&lang].if_conditions.contains(&n.kind().to_string())
                 || NODE_NAMES[&lang].else_conditions.contains(&n.kind().to_string()))
@@ -1399,11 +1461,22 @@ impl ExprLoader {
                         .push(branch.branch_id.clone());
                 }
                 self.processed_files.get_mut(path).unwrap().branch.push(branch.clone());
+                pushed_branch = true;
                 self.extract_branches(&n, &self.get_first_line(&n), path, &branch.branch_id.clone());
                 if !NODE_NAMES[&lang].if_conditions.contains(&n.kind().to_string()) {
                     break;
                 }
             }
+        }
+        if !pushed_branch && !branch.is_none {
+            branch.branch_id = BranchId(self.processed_files[path].branch.len() as i64);
+            if opposite != &NO_BRANCH_ID {
+                branch.opposite.push(opposite.clone());
+                self.processed_files.get_mut(path).unwrap().branch[opposite.0 as usize]
+                    .opposite
+                    .push(branch.branch_id.clone());
+            }
+            self.processed_files.get_mut(path).unwrap().branch.push(branch);
         }
     }
 
@@ -2302,14 +2375,20 @@ impl ExprLoader {
                 let parent_kind = parent.kind();
                 // Filter out function definitions, use/import, type names
                 match parent_kind {
-                    "function_definition" => {
+                    "function_definition" | "function_item" => {
                         if let Some(field) = field_name_in_parent(node)
                             && field == "name"
                         {
                             return false;
                         }
                     }
-                    "use_path" | "use_clause" | "mod_item" | "trait_definition" | "impl_item" => return false,
+                    "use_path"
+                    | "use_clause"
+                    | "mod_item"
+                    | "trait_definition"
+                    | "impl_item"
+                    | "type_identifier"
+                    | "scoped_type_identifier" => return false,
                     "call_expression" => {
                         if let Some(field) = field_name_in_parent(node)
                             && field == "function"
@@ -2670,7 +2749,10 @@ impl ExprLoader {
             };
             let file = self.processed_files.get_mut(path).unwrap();
             if !file.non_variable_names.contains(&lookup) {
-                file.variables.entry(start).or_default().push(value);
+                let vars = file.variables.entry(start).or_default();
+                if lang != Lang::Cairo || !vars.contains(&value) {
+                    vars.push(value);
+                }
             }
         // extract function names and positions
         } else if NODE_NAMES[&lang].functions.contains(&node.kind().to_string()) {
@@ -2865,14 +2947,45 @@ impl ExprLoader {
         check_list: &HashMap<usize, BranchState>,
     ) -> HashMap<usize, BranchState> {
         let mut results: HashMap<usize, BranchState> = HashMap::default();
-        if self.processed_files.contains_key(path) {
-            for branch in &self.processed_files[path].branch {
-                if !check_list.contains_key(&(branch.header_line.0 as usize)) && branch.status == BranchState::Unknown {
-                    results.insert(branch.header_line.0 as usize, BranchState::NotTaken);
+        if let Some(file_info) = self.processed_files.get(path) {
+            let branches = &file_info.branch;
+            for branch in branches {
+                let header = branch.header_line.0 as usize;
+                if check_list.contains_key(&header) || branch.status != BranchState::Unknown {
+                    continue;
+                }
+                // Never stamp `NotTaken` onto an `if`/`else` sibling group when
+                // *neither* sibling arm was observed in the walk (e.g. a Noir
+                // branchless tail `if cond { a } else { b }` emitting zero
+                // source steps inside either arm): stamping both headers red
+                // and dimming both bodies equally is false. Only stamp
+                // `NotTaken` on an unobserved sibling arm when at least one
+                // sibling arm WAS observed `Taken`. Lone `if` headers (empty
+                // `opposite`) are decided by `resolve_pending_branches` or the
+                // per-iteration loop skip pass rather than fabricated here.
+                if !branch.opposite.is_empty() && sibling_observed_taken(branches, branch, check_list) {
+                    results.insert(header, BranchState::NotTaken);
                 }
             }
         }
         results
+    }
+
+    /// Every branch in `path` whose body extent was located by the grammar,
+    /// as `(header_line, extent, is_lone_if)` where `is_lone_if` is true when
+    /// the conditional has no sibling `else` / `else if` arm.
+    pub fn locatable_branches(&self, path: &PathBuf) -> Vec<(usize, BranchExtent, bool)> {
+        let Some(file_info) = self.processed_files.get(path) else {
+            return Vec::new();
+        };
+        file_info
+            .branch
+            .iter()
+            .filter_map(|branch| {
+                let extent = locatable_extent(branch)?;
+                Some((branch.header_line.0 as usize, extent, branch.opposite.is_empty()))
+            })
+            .collect()
     }
 
     /// Where every arm in `path` begins and ends, keyed by its header line.
@@ -4896,5 +5009,51 @@ fn main(initial_shield: Field, asteroid_masses: pub [Field; 8]) -> pub bool {
         // Lines 17-18: plain println("...") must have zero bogus variable exprs
         assert!(vars_at(17).is_empty());
         assert!(vars_at(18).is_empty());
+    }
+
+    #[test]
+    fn get_current_language_maps_cairo_circom_leo_and_sway_extensions() {
+        let loader = ExprLoader::new(CoreTrace::default());
+        assert_eq!(loader.get_current_language(Path::new("src/vault.cairo")), Lang::Cairo);
+        assert_eq!(
+            loader.get_current_language(Path::new("circuits/mixer.circom")),
+            Lang::Circom
+        );
+        assert_eq!(loader.get_current_language(Path::new("src/main.leo")), Lang::Leo);
+        assert_eq!(loader.get_current_language(Path::new("src/main.sw")), Lang::Sway);
+    }
+
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn cairo_source_parses_functions_loops_and_deduplicates_line_vars() {
+        let src = "\
+fn compute_reward(stake: u128, rate: u128) -> u128 {
+    let mut total = stake + stake;
+    while total < rate {
+        total = total + stake;
+    }
+    total
+}
+";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.cairo");
+        std::fs::write(&path, src).unwrap();
+        let mut loader = ExprLoader::new(CoreTrace::default());
+        loader.load_file(&path).expect("load vault.cairo");
+        let vars_at = |line: i64| -> Vec<String> {
+            loader.processed_files[&path]
+                .variables
+                .get(&Position(line))
+                .cloned()
+                .unwrap_or_default()
+        };
+        assert_eq!(vars_at(2), vec!["total", "stake"]);
+        assert_eq!(vars_at(4), vec!["total", "stake"]);
+        let loc = Location {
+            path: path.to_string_lossy().into_owned(),
+            line: 2,
+            ..Location::default()
+        };
+        assert_eq!(loader.get_first_last_fn_lines(&loc), (1, 7));
     }
 }

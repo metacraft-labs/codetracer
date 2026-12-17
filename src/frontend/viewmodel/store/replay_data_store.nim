@@ -1993,6 +1993,147 @@ func firstStr(node: JsonNode; names: varargs[string]): string =
       return child.getStr("")
   ""
 
+func parseEventImportance*(raw: string): EventImportance =
+  case raw.strip().toLowerAscii()
+  of "high_level", "high-level", "highlevel", "high": eiHighLevel
+  else: eiDetail
+
+func parseChronologyCategory*(raw: string): ChronologyCategory =
+  case raw.strip().toLowerAscii()
+  of "http", "web", "web-request", "request": ccHttp
+  of "tx", "evm", "blockchain", "on-chain", "on_chain", "transaction": ccTx
+  of "p2p", "gossipsub", "libp2p", "correlation", "marker", "message": ccP2p
+  of "error", "errors", "err": ccError
+  of "trace", "tracepoint": ccTrace
+  of "process", "proc", "exec": ccProcess
+  of "custom", "plugin", "user": ccCustom
+  else: ccIo
+
+func inferBaseChronologyClassification*(row: var EventLogRow) =
+  ## Pure base classification from `kind` / `kindId` (usable from `func`).
+  let kindLower = row.kind.toLowerAscii()
+  if kindLower == "http" or kindLower == "web-request" or kindLower.startsWith("http."):
+    row.importance = eiHighLevel
+    row.category = ccHttp
+    if row.schemaId.len == 0: row.schemaId = "http"
+  elif row.kindId == 13 or kindLower == "tx" or kindLower.startsWith("tx.") or
+       kindLower.startsWith("evm") or kindLower.startsWith("on-chain"):
+    # EventLogKind.EvmEvent ordinal = 13
+    row.importance = eiHighLevel
+    row.category = ccTx
+    if row.schemaId.len == 0: row.schemaId = "tx"
+  elif "p2p" in kindLower or "gossipsub" in kindLower or "libp2p" in kindLower:
+    row.importance = eiHighLevel
+    row.category = ccP2p
+    if row.schemaId.len == 0: row.schemaId = "p2p"
+  elif row.kindId == 11 or kindLower == "error":
+    # EventLogKind.Error ordinal = 11
+    row.importance = eiHighLevel
+    row.category = ccError
+    if row.statusLabel.len == 0: row.statusLabel = "ERROR"
+    if row.statusTone.len == 0: row.statusTone = "error"
+  elif row.kindId == 12 or kindLower == "trace":
+    # EventLogKind.TraceLogEvent ordinal = 12
+    row.category = ccTrace
+  elif row.kindId in [15, 16, 17, 23]:
+    # Exec, ReadEnv, WriteEnv, ChangeDir
+    row.category = ccProcess
+  else:
+    row.category = ccIo
+
+proc inferChronologyClassification*(row: var EventLogRow; metadata: string = "") =
+  ## Auto-classify an `EventLogRow` when the wire payload predates explicit
+  ## `importance`/`category` fields, keeping legacy traces 100% compatible.
+  inferBaseChronologyClassification(row)
+  let trimmed = metadata.strip()
+  if trimmed.len > 1 and trimmed[0] == '{':
+    try:
+      let obj = parseJson(trimmed)
+      if obj.kind == JObject:
+        if obj.getOrDefault("highLevel").getBool(false) or
+           obj.getOrDefault("high_level").getBool(false):
+          row.importance = eiHighLevel
+        let imp = firstStr(obj, "importance", "importance")
+        if imp.len > 0:
+          row.importance = parseEventImportance(imp)
+        let cat = firstStr(obj, "category", "category")
+        if cat.len > 0:
+          row.category = parseChronologyCategory(cat)
+        let sch = firstStr(obj, "schemaId", "schema_id")
+        if sch.len > 0:
+          row.schemaId = sch
+        let pname = firstStr(obj, "processName", "process_name")
+        if pname.len > 0:
+          row.processName = pname
+        let html = firstStr(obj, "customHtml", "custom_html")
+        if html.len > 0:
+          row.customHtml = html
+          row.importance = eiHighLevel
+          if row.category in {ccIo, ccTrace}:
+            row.category = ccCustom
+          if row.schemaId.len == 0:
+            row.schemaId = "custom"
+        if obj.hasKey("boundaryId") or obj.hasKey("boundary_id"):
+          row.importance = eiHighLevel
+          if row.category in {ccIo, ccTrace}:
+            row.category = ccP2p
+          if row.schemaId.len == 0:
+            row.schemaId = "p2p"
+    except CatchableError:
+      discard
+
+proc chronologyRowFromRequestRecord*(req: RequestRecord;
+                                     processName = ""): EventLogRow =
+  ## Project a `RequestRecord` (from `store.requestSpans.requests`) into a
+  ## unified high-level `EventLogRow` (`schemaId = "http"`).
+  let statusLbl =
+    if req.isOpen: "—"
+    elif req.statusCode > 0: $req.statusCode
+    elif req.status == "error": "ERR"
+    elif req.status == "ok": "OK"
+    else: "—"
+  let tone =
+    if req.isOpen: "neutral"
+    elif req.statusCode >= 200 and req.statusCode < 300: "success"
+    elif req.statusCode >= 300 and req.statusCode < 400: "redirect"
+    elif req.statusCode >= 400 and req.statusCode < 500: "warning"
+    elif req.statusCode >= 500 and req.statusCode < 600: "error"
+    elif req.status == "error": "error"
+    elif req.status == "ok": "success"
+    else: "neutral"
+  let geid = max(0'i64, req.startGeid)
+  EventLogRow(
+    eventId: uint64(max(1, req.id)),
+    eventIndex: max(0, req.id - 1),
+    kindId: 9, # EventLogKind.Socket
+    kind: "http",
+    file: req.externalTracePath,
+    line: 0,
+    value: req.httpMethod & " " & req.url,
+    rrTicks: uint64(geid),
+    noPosition: geid <= 0 and req.externalTracePath.len == 0,
+    maxRRTicks: uint64(geid),
+    importance: eiHighLevel,
+    category: ccHttp,
+    schemaId: "http",
+    processName: processName,
+    spanId: uint64(max(0, req.id)),
+    durationMs: req.durationMs,
+    responseSize: req.responseSize,
+    statusLabel: statusLbl,
+    statusTone: tone,
+    fields: @[
+      ("http.method", req.httpMethod),
+      ("http.url", req.url),
+      ("http.status_code", $req.statusCode),
+      ("http.duration_ms", $req.durationMs),
+      ("http.response_size", $req.responseSize),
+    ],
+    startGeid: req.startGeid,
+    externalTracePath: req.externalTracePath,
+    isOpen: req.isOpen,
+  )
+
 proc eventLogRowFromJson*(node: JsonNode; positionIndex: int): EventLogRow =
   ## ONE `ProgramEvent` off the wire as ONE `EventLogRow`.
   ##
@@ -2041,6 +2182,51 @@ proc eventLogRowFromJson*(node: JsonNode; positionIndex: int): EventLogRow =
     if rrEventId > 0: uint64(rrEventId)
     elif result.rrTicks > 0'u64: result.rrTicks
     else: uint64(result.eventIndex + 1)
+  # Unified chronology fields: infer defaults first, then apply explicit wire values.
+  inferChronologyClassification(result, node.getOrDefault("metadata").getStr(""))
+  let wireImp = firstStr(node, "importance", "importance")
+  if wireImp.len > 0:
+    result.importance = parseEventImportance(wireImp)
+  let wireCat = firstStr(node, "category", "category")
+  if wireCat.len > 0:
+    result.category = parseChronologyCategory(wireCat)
+  let wireSchema = firstStr(node, "schemaId", "schema_id")
+  if wireSchema.len > 0:
+    result.schemaId = wireSchema
+  let wireProc = firstStr(node, "processName", "process_name")
+  if wireProc.len > 0:
+    result.processName = wireProc
+  let wireSpan = firstTicks(node, "spanId", "span_id")
+  if wireSpan > 0'u64:
+    result.spanId = wireSpan
+  let wireDur = firstInt(node, "durationMs", "duration_ms")
+  if wireDur > 0:
+    result.durationMs = wireDur
+  let wireRespSize = firstInt(node, "responseSize", "response_size")
+  if wireRespSize > 0:
+    result.responseSize = wireRespSize
+  let wireStatusLbl = firstStr(node, "statusLabel", "status_label")
+  if wireStatusLbl.len > 0:
+    result.statusLabel = wireStatusLbl
+  let wireStatusTone = firstStr(node, "statusTone", "status_tone")
+  if wireStatusTone.len > 0:
+    result.statusTone = wireStatusTone
+  let wireHtml = firstStr(node, "customHtml", "custom_html")
+  if wireHtml.len > 0:
+    result.customHtml = wireHtml
+  let wireGeid = firstInt(node, "startGeid", "start_geid")
+  if wireGeid > 0:
+    result.startGeid = int64(wireGeid)
+  let fieldsNode = node.getOrDefault("fields")
+  if not fieldsNode.isNil and fieldsNode.kind == JArray:
+    for item in fieldsNode:
+      if item.kind == JArray and item.len >= 2:
+        result.fields.add((item[0].getStr(""), item[1].getStr("")))
+      elif item.kind == JObject:
+        let k = item.getOrDefault("key").getStr("")
+        let v = item.getOrDefault("value").getStr("")
+        if k.len > 0:
+          result.fields.add((k, v))
 
 proc eventLogRowsFromJson*(payload: JsonNode; start: int = 0): seq[EventLogRow] =
   ## Every row of a `ct/event-load` answer, tolerant of the three envelopes
@@ -2209,6 +2395,7 @@ func eventLogRowFromProgramEvent*[E](event: E;
     sourceDigest: $event.sourceDigest,
     stdout: event.stdout,
   )
+  inferBaseChronologyClassification(result)
 
 proc raiseEventLogExtent(store: ReplayDataStore; rows: openArray[EventLogRow]) =
   ## Raise the recording's extent to the largest `maxRRTicks` of `rows`.

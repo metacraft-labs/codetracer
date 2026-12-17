@@ -57,6 +57,7 @@ from ../viewmodel/viewmodels/editor_vm import
   EditorVM, createEditorVM
 import ./editor_points
 import ../view_vocabulary/editor_replay_classes
+from ../lib/monaco_appearance import installMonacoGutterSeparator
 import ./word_wrap
 # The shared flow line-styling rule over the flow model's window.
 from ../viewmodel/viewmodels/flow_vm import flowStyledLinesOf
@@ -494,15 +495,19 @@ proc toDeltaDecorations(
       else: endIndex
     if hasExplicitCols and rangeEnd <= rangeStart:
       continue
+    let clsStr = if line.class.isNil: "" else: $line.class
+    let isExecLine = "on" in clsStr.splitWhitespace()
+    let opts = js{
+      isWholeLine: (if hasExplicitCols: false
+                    else: isWholeLineStyle(clsStr, classSet = not line.class.isNil)),
+      stickiness: 1,
+      className: line.class,
+      inlineClassName: line.inlineClass}
+    if isExecLine:
+      opts["marginClassName"] = cstring"ct-gutter-exec-row"
     result.add(DeltaDecoration(
       `range`: newMonacoRange(line.line, rangeStart, line.line, rangeEnd),
-      options: js{
-        isWholeLine: (if hasExplicitCols: false
-                      else: isWholeLineStyle(if line.class.isNil: "" else: $line.class,
-                                             classSet = not line.class.isNil)),
-        stickiness: 1,
-        className: line.class,
-        inlineClassName: line.inlineClass}))
+      options: opts))
 
 proc styleLines(
     self: EditorViewComponent,
@@ -773,6 +778,24 @@ proc colorLines(self: EditorViewComponent): seq[MonacoLineStyle] =
 proc isLineStyleSet(conditionFlowLines: seq[MonacoLineStyle], position: int): bool =
   MonacoLineStyle(line: position, inlineClass: cstring"line-flow-hit") notin conditionFlowLines
 
+proc activeLoopIterations(flow: FlowComponent): seq[(int, int)] =
+  ## Currently displayed `(loopIndex, iteration)` for every loop in `flow`,
+  ## reading `loopStates` (the live source of truth updated on moves and slider
+  ## scrubs) and falling back to `flowLoops` if a loop's state has not been
+  ## created yet.
+  result = @[]
+  if flow.isNil or flow.flow.isNil:
+    return
+  for loopIdx in 1 ..< flow.flow.loops.len:
+    if flow.loopStates.hasKey(loopIdx):
+      result.add((loopIdx, flow.loopStates[loopIdx].activeIteration))
+    else:
+      let regLine = flow.flow.loops[loopIdx].registeredLine
+      if flow.flowLoops.hasKey(regLine):
+        let ls = flow.flowLoops[regLine].loopStep
+        if ls.loopIndex == loopIdx:
+          result.add((loopIdx, ls.iteration))
+
 proc flowStyleLines(self: EditorViewComponent, conditionFlowLines: seq[MonacoLineStyle]): seq[MonacoLineStyle] =
   var lines: seq[MonacoLineStyle] = @[]
   var flow = self.flow
@@ -801,7 +824,8 @@ proc flowStyleLines(self: EditorViewComponent, conditionFlowLines: seq[MonacoLin
     # other reader of `branchesTaken`. Before RV-5 this loop indexed
     # `branchesTaken[0][0]` with no bounds check — a latent `IndexDefect` that
     # aborted the whole of `applyEventualStylesLines`.
-    for styled in flowStyledLinesOf(flow.flow[], flow.flow.finished):
+    let activeIters = activeLoopIterations(flow)
+    for styled in flowStyledLinesOf(flow.flow[], flow.flow.finished, activeIters):
       if isLineStyleSet(conditionFlowLines, styled.position):
         lines.add(MonacoLineStyle(
           line: styled.position,
@@ -1084,18 +1108,9 @@ proc conditionStyleLines(self: EditorViewComponent): seq[MonacoLineStyle] =
   if not flow.isNil and not flow.flow.isNil:
     # conditions outside of loops:
     lines.add(self.conditionToLine(0, 0))
-    var currentStepCount = self.flow.getCurrentStepCount(currentPosition)
-
-    # conditions inside of loops:
-    if currentStepCount != NO_STEP_COUNT:
-      for flowLoop in flow.flowLoops:
-        var currentLoopStep = flowLoop.loopStep
-        if currentLoopStep.loopIndex >= 0 and currentLoopStep.loopIndex < flow.flow.loops.len:
-          var loop = flow.flow.loops[currentLoopStep.loopIndex]
-          var closestStep = self.flow.getClosestIterationStepCount(loop, currentLoopStep.stepCount)
-          if closestStep >= 0 and closestStep < flow.flow.steps.len:
-            var step = flow.flow.steps[closestStep]
-            lines.add(self.conditionToLine(step.loopIndex, step.iteration))
+    # conditions inside of loops (for each loop's currently active iteration):
+    for (loopIdx, iterIdx) in activeLoopIterations(flow):
+      lines.add(self.conditionToLine(loopIdx, iterIdx))
 
   lines
 
@@ -2575,6 +2590,7 @@ var onMonacoEditorReady*: proc()
 
 proc createMonacoEditor*(selector: cstring, options: MonacoEditorOptions): MonacoEditor =
   result = monaco.editor.create(jq(selector), options)
+  installMonacoGutterSeparator(cast[JsObject](result))
 
 proc createMonacoEditorIn(host: JsObject; options: MonacoEditorOptions): MonacoEditor
   {.importjs: "monaco.editor.create(#, #)".}
@@ -2609,6 +2625,7 @@ proc createSourceEditorIn(self: EditorViewComponent; host: JsObject;
     result = cast[MonacoEditor](facadeOf(ed))
   else:
     result = createMonacoEditorIn(host, options)
+    installMonacoGutterSeparator(cast[JsObject](result))
   if self.editorView == ViewSource and not self.isExpansion:
     # Soft wrap at the file's mode (`ui/word_wrap`: the configured default,
     # or the file's toggle).

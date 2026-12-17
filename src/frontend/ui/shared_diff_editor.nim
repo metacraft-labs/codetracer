@@ -638,6 +638,43 @@ proc diffFacade(d: SharedDiffEditor): JsObject =
   f["_diffModel"] = modelObs
   f
 
+proc applyDiffThemeVariables(c: JsObject; light: bool) =
+  ## The theme's diff colours (the change washes, the collapsed region's
+  ## band) as the CSS variables Monaco's theme service writes for its own
+  ## editors — which it does only once one of them exists, never in a window
+  ## drawing only shared editors. Every diff variable already on `c` comes
+  ## off first: the dark theme names the collapsed region's colours and the
+  ## light one does not, so a diff opened dark and switched to light kept the
+  ## dark band's #E8E8E8 text — the expand bar's labels, near-white on the
+  ## light band.
+  let decls = cstring(if light: CodeTracerWhiteDiffVariables
+                      else: CodeTracerDarkDiffVariables)
+  {.emit: ["""
+    (function(c, decls) {
+      for (const p of Array.from(c.style)) {
+        if (p.startsWith('--vscode-diffEditor-')) c.style.removeProperty(p);
+      }
+      for (const d of String(decls).split(';')) {
+        const i = d.indexOf(':');
+        if (i > 0) c.style.setProperty(d.slice(0, i).trim(), d.slice(i + 1).trim());
+      }
+    })(""", c, ", ", decls, ");"].}
+
+var diffsFollowTheme = false
+
+proc followThemeSwitches() =
+  ## Every shared diff in the document takes the new theme's colours when the
+  ## desktop switches theme (`monaco.editor.setTheme`), as Monaco's own diffs
+  ## do. Registered once, with the first diff.
+  if diffsFollowTheme: return
+  diffsFollowTheme = true
+  onSharedThemeChange(proc(dark: bool) =
+    var hosts: JsObject
+    {.emit: [hosts, " = typeof document === 'undefined' ? [] : ",
+             "Array.from(document.querySelectorAll('.ct-shared-diff-editor'));"].}
+    for i in 0 ..< int(jsNum(hosts["length"])):
+      applyDiffThemeVariables(hosts[i], not dark))
+
 proc newSharedDiffEditor*(host: JsObject; options: JsObject; fontSize: int;
                           fontFamily: string; darkTheme: bool;
                           language = ""): JsObject =
@@ -654,15 +691,12 @@ proc newSharedDiffEditor*(host: JsObject; options: JsObject; fontSize: int;
   c.setStyle("width", "100%")
   c.setStyle("height", "100%")
   c.setStyle("overflow", "hidden")
-  # The theme's diff colours (the change washes, the collapsed region's
-  # band) as the CSS variables Monaco's theme service writes for its own
-  # editors — which it does only once one of them exists, never in a window
-  # drawing only shared editors.
+  # The theme's diff colours, and again on every theme switch.
   let themeOpt = opts["theme"]
   let lightTheme = not isNilOrUndef(themeOpt) and
     ($jsStr(themeOpt)).toLowerAscii.contains("white")
-  c.setAttr("style", cstring($jsStr(c.getAttribute("style")) & ";" &
-    (if lightTheme: CodeTracerWhiteDiffVariables else: CodeTracerDarkDiffVariables)))
+  applyDiffThemeVariables(c, lightTheme)
+  followThemeSwitches()
   discard host.appendChild(c)
   d.container = c
   # The old revision: its gutter, as a strip beside the new revision.

@@ -1462,7 +1462,7 @@ src/frontend/styles/components/auto_hide.styl :: // D-70: drawn 16px, clicked 20
 src/frontend/styles/components/vcs.styl :: // D-70: drawn as the 16px chevron, clicked 20x24
 src/frontend/styles/components/problems.styl :: width: calc(var(--ct-gutter-pointer-lane, 0.75em) / 1.125)
 src/frontend/styles/components/problems.styl :: font-size: 0.8125rem
-src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: height: 20px;  /* D-70: 20px, the dense floor (was 16) */
+src/frontend/styles/components/terminal.styl :: (D-70: 20px, the dense floor)
 src/frontend/styles/components/unified_diff.styl :: // D-70: 20px tall, the dense floor (was 19px).
 ```
 
@@ -1535,6 +1535,386 @@ src/frontend/viewmodel/views/isonim_build_view.nim :: r.setAttribute(result, "da
 src/frontend/styles/components/status_bar.styl :: // D-71: the BUILD pane — "say the result first, fold what passed, open
 src/frontend/styles/components/status_bar.styl :: .build-step--failed > .build-step-row
 src/frontend/styles/components/status_bar.styl :: content: attr(data-line)
+```
+
+### D-72: The Frame Viewer uses the shared pieces
+
+The visual replay Frame Viewer had not been polished. It now takes the shared
+pieces, so it looks like the other panels in both themes:
+
+- **Type.** Interface text is Space Grotesk at 300 in dark and 400 in light. Program
+  data stays in Space Mono: the player's address, as in the Requests panel, and a
+  draw call's GL name and pipeline. "No pixel selected" and a call's place
+  ("#0 · GEID 120") are interface text, and "Draw calls" is in sentence case.
+- **Fills.** The toolbar, scrubber and side panel sit on the panel's fill, split by
+  `border/secondary` lines. Before, they used `surface/primary/tertiary`, the
+  selected-row grey, so a selected draw call hardly showed. The frame sits on the
+  window frame's colour, `surface/base/canvas` (D-46), and no hex colour is left.
+- **Controls.** Previous and next frame are Design System chevron buttons (D-38,
+  D-57) in the shared button look, 24px square (D-70). They were typed `<` and `>`.
+- **Connection.** The state is the Design System badge, subtle (D-73): green when
+  connected and amber otherwise, in sentence case. Before, it was small uppercase
+  text on a hand-mixed fill.
+- **Scrubber.** It uses the review loop slider's look: a 3px track, the played part
+  in `editor/action/primary` and a small rounded handle. It is never filled like a
+  text field (D-43 does not apply to it).
+- **Draw calls.** No lines between rows. The shared row hover (D-64) and the
+  stronger selected fill are a row's only states.
+
+The player's address stays plain text, not a text field, because it cannot be
+edited. When it is cut off, its tooltip shows the whole address. (Nikolay,
+2026-12-16.)
+
+```guard
+src/frontend/styles/components/frame_viewer.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/frame_viewer.styl :: button-icon(ICON_CHEVRON_LEFT)
+src/frontend/styles/components/frame_viewer.styl :: button-icon(ICON_CHEVRON_RIGHT)
+src/frontend/styles/components/frame_viewer.styl :: ds-badge-type('success')
+src/frontend/styles/components/frame_viewer.styl :: background: colors-ui-surface-base-canvas
+src/frontend/styles/components/frame_viewer.styl :: background: transparent !important
+src/frontend/styles/components/code_font.styl :: .frame-viewer-player-url
+```
+
+### D-73: The Video Player uses the shared pieces; one badge for every panel
+
+The visual replay Video Player had not been polished. Its look was ~760 lines of
+CSS with fixed dark colours, injected by the view at run time. Its light-theme
+overrides only switched on under a test hook, so in the real light theme its bars
+stayed dark. All of it now lives in `video_player.styl` on the `mapped` tokens, so
+both themes draw it in their own colours:
+
+- **Type.** Interface text is Space Grotesk at 300 in dark and 400 in light, in
+  sentence case ("History", "Live", "Fine", "Precision"), never under 10px.
+  Frame numbers and sizes are interface text with tabular figures. Program data
+  stays in Space Mono: the loupe's coordinates and RGBA, the selected pixel.
+- **Buttons.** Every button has the shared look (D-41) and is a 24px target
+  (D-70). Icons are Design System masks: play / pause, jump to start / end,
+  rewind / fast forward, the step chevrons (they were typed "d‹", "f›"), the
+  pixel picker, the Inspect and Pan tools, fit and zoom out / in. A tool or zoom
+  that is on shows the shared active line (D-66). The draw-call and frame
+  steppers carry the words "Draw call" and "Frame".
+- **Zoom.** One zoom level sits between − and +. It is a button: a click sets
+  100%, and it shows the active line while at 100%. There was a separate
+  "100%" button, which showed the same number twice. It is always a
+  percentage: in Fit it shows the scale the fit gives ("46%"), never the
+  word "Fit", which is the button's. (Nikolay, 2026-12-16.)
+- **Pixel picker loupe.** The magnified pixels fill the circle: 15×15 at 8×
+  (11×11 left a black band inside the ring). Coordinates and colour sit in
+  one raised box centred under the circle. The loupe sits above-right of the
+  pointer and moves left, down or up to stay inside the panel, never over the
+  pointer (as D-63 does for menus). Its canvas was drawn at the browser's
+  default 300x150 and squeezed into the circle, so the picture came out
+  narrow, tall and off-centre. (Nikolay, 2026-12-16.)
+- **Badges.** The mode (History / Live) and the speed ("Paused", "▶ 2×") are the
+  Design System badge, subtle: Live is green and playing is blue. The mode
+  badge shows only while a live program is attached; a finished recording is
+  all history, and there the badge read as a button that did nothing.
+  (Nikolay, 2026-12-16.)
+- **Sliders.** The three timeline sliders use the shared slider: a 3px
+  `border/primary` rail, the played part in `editor/action/primary` and a
+  10x16 handle, as the Frame Viewer's does.
+- **Fills.** The bars sit on the panel's fill, split by `border/secondary` lines.
+  The video sits on `surface/base/canvas` (D-46), as the Frame Viewer's picture
+  does. "Starting player…" and the error are raised boxes (D-61). The error has
+  the error outline and the Design System alert icon. The loupe's ring stays
+  white (D-40).
+- **Motion.** The buffering dot fades in and out instead of pulsing a shadow.
+  It and the start-up spinner stand still under reduced motion.
+- **Tabs.** Visual replay stacks no longer hide the pin and × of tabs at the
+  back. They rest at 40 % like every other panel's.
+
+**One badge.** The Design System badge (Figma "♦️ Badge", set 4137:55, emphasis
+subtle) is now one shared style, `ds-badge()` with `ds-badge-type()` in
+`shared_widgets.styl`. It is 20px high, with 4px corners, 2px 6px inside, a 1px
+outline in the type's border colour on `surface/primary/tertiary`, and a 6px dot
+and 10px label in the type's text colour. The Frame Viewer's connection badge
+uses it too: it had pill corners and no fill. A new badge takes `ds-badge()`.
+(Nikolay, 2026-12-16.)
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: ds-badge(dot = '&::before')
+src/frontend/styles/components/shared_widgets.styl :: background: colors-ui-surface-primary-tertiary
+src/frontend/styles/components/shared_widgets.styl :: SLIDER_FILL_COLOR = colors-editor-action-primary
+src/frontend/styles/components/video_player.styl :: ds-badge('.ct-vp-mode-dot')
+src/frontend/styles/components/video_player.styl :: vp-icon-button(ICON_PLAY)
+src/frontend/styles/components/video_player.styl :: vp-icon-button(ICON_PICKER)
+src/frontend/viewmodel/views/isonim_video_player_view.nim :: "ct-vp-spatial-btn ct-vp-spatial-100 ct-vp-spatial-readout is-active"
+src/frontend/styles/components/video_player.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/video_player.styl :: background: colors-ui-surface-base-canvas
+src/frontend/styles/components/video_player.styl :: animation: none
+src/frontend/viewmodel/views/isonim_video_player_view.nim :: if (loupe.width !== canvasSize) loupe.width = canvasSize;
+src/frontend/viewmodel/views/isonim_video_player_view.nim :: top = cy - LoupeCursorGap - LoupeBoxHeight
+src/frontend/viewmodel/views/isonim_video_player_view.nim :: display = modeBadgeDisplay(vm),
+src/frontend/styles/components/frame_viewer.styl :: ds-badge()
+```
+
+### D-74: The Shader Debugger reads as the editor
+
+The visual replay Shader Debugger had not been polished. Its look was ~330 lines
+of CSS with fixed dark colours (Dracula hex for the code, an indigo current
+line), injected by the view at run time, so the light theme kept a dark pane.
+All of it now lives in `shader_debug.styl` on the `mapped` tokens:
+
+- **Bars.** The title bar and the step bar sit on the panel's fill, 40px high,
+  8px from the sides, split by `border/secondary` lines, as the Video Player's
+  (D-73). Interface text is Space Grotesk at 300 in dark and 400 in light; the
+  pixel and step numbers have tabular figures. The stage ("fragment / main")
+  is program data, in Space Mono.
+- **Buttons.** First, Back, Step and Last are 24px icon buttons in the shared
+  look (D-41, D-70) with the Video Player's icons: to start, the chevrons, to
+  end. Each has a tooltip ("First step", "Step back", "Step forward", "Last
+  step"); the word stays in the button for screen readers. They were text
+  buttons.
+- **Source.** It reads as the editor: 24px lines, the editor's resting line
+  numbers (`line-number-type()` at LINE_NUMBER_OPACITY) and its syntax
+  tokens. The current step is the editor's execution line: the
+  `execution-line` band, the yellow arrow and a full-strength number, as the
+  Variables panel's code line draws it. A long line is never cut short; the
+  source scrolls sideways.
+- **Inspector.** Instruction, Variables and Registers are one section look,
+  16px apart, with sentence-case titles (they were 8.5–9px capitals). Rows
+  take the Variables panel's colours: the name in `syntax/plain`, the type in
+  `body-subtle`, the value in `syntax/number`, never under 12px.
+
+```guard
+src/frontend/styles/components/shader_debug.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/shader_debug.styl :: sd-icon-button(ICON_TO_START)
+src/frontend/styles/components/shader_debug.styl :: background-color: editor-theme-execution-line
+src/frontend/styles/components/shader_debug.styl :: editor-execution-pointer()
+src/frontend/styles/components/shader_debug.styl :: color: colors-editor-syntax-keyword
+```
+
+### D-75: Pixel History sits beside the Shader Debugger
+
+The visual replay Pixel History now matches its neighbours, the Shader
+Debugger (D-74) and the Video Player (D-73). Its words are unchanged; the
+terminal and native panes print the same ones.
+
+- **Title bar.** The Shader Debugger's: 40px on the panel's fill, 8px from the
+  sides, a `border/secondary` line. The title is in the label colour at the
+  body weight (it was bold on `surface/primary/tertiary`, the selected-row
+  grey); the pixel is interface text in `body-subtle` with tabular figures.
+- **Result.** A draw call's result is the Design System badge, subtle (D-73):
+  green "Passed", red "Failed: …". It was plain text.
+- **Colours.** Pre, Shader and Post wrap onto more lines when the pane is
+  narrow; a value is never cut short (the shader colour lost its alpha).
+  The words are interface text, the RGBA is Space Mono. Swatches are 12px
+  with 2px corners and a `border/primary` outline, so a colour close to the
+  panel's still shows.
+- **Tests.** Depth, Stencil, Blend and Cull are spaced 12px apart, and a
+  failed test is in the error colour. They ran together in one string.
+- **Rows.** The shared hover (D-64) and the selected fill, split by
+  `border/secondary` lines, 8px inside, square (the app-wide button corners
+  are undone). The fixed 84px minimum height is gone.
+
+```guard
+src/frontend/styles/components/pixel_history.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/pixel_history.styl :: ds-badge-type('success')
+src/frontend/styles/components/pixel_history.styl :: ds-badge-type('error')
+src/frontend/styles/components/pixel_history.styl :: flex-wrap: wrap
+src/frontend/viewmodel/views/isonim_pixel_history_view.nim :: "pixel-history-test failed"
+```
+
+### D-76: The Terminal Output's timeline uses the Video Player's pieces
+
+The Terminal Output's timeline (the two rows under the terminal) had not been
+polished. It was drawn by CSS the view put in at run time, in fixed dark
+colours, so the light theme kept a dark timeline, and in the light theme the
+line view's dark text sat on a dark background. It now takes the pieces of the
+Video Player's timeline (D-73), so the two read as one family:
+
+- **Rows and buttons.** Two 32px rows. Buttons are 24px with the shared look
+  (`dock-button`, now shared by both panels), and the active line (D-66) shows
+  when a tool is on (Raw, the cell picker).
+- **Icons.** Design System icons replace the hand-drawn ones: the same picker
+  and zoom-area icons as the Video Player, chevrons for one-write steps, and
+  `layout1` / `text-formatting-left-align` / `arrows-data-transfer-horizontal`
+  for the Alt Screen, Lines and Raw buttons.
+- **Live / Replay.** Sentence case ("Live", "Replay", was "LIVE", "REPLAY").
+  The clock and write count use tabular figures, in Space Grotesk. The button
+  stays one width, so the slider next to it never changes length. It turns
+  green while live, and its dot pulses its opacity only; the dot stands still
+  under reduced motion.
+- **Views.** Alt Screen | Lines is the shared segmented control, with 20px
+  tabs (D-70).
+- **Sliders.** All three use the shared slider (rail, fill, handle), as the
+  Video Player's do. Hot-reload marks use the warning colour; the live edge
+  uses the success colour.
+- **Type.** Interface text is 12px Space Grotesk at the body weight (it was
+  9.5–11px, partly mono).
+- **Panel.** The line view sits on the editor's paper colour: unchanged in
+  dark, light in the light theme. The full-screen terminal view keeps its own
+  terminal colours in both themes. (D-77 later put the whole pane, line view
+  included, on the panel fill.)
+
+The raw byte pills shown inside the whole-recording slider when Raw is on are
+still drawn by the view's own CSS.
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: dock-button()
+src/frontend/styles/components/terminal.styl :: dock-icon-button(ICON_PICKER)
+src/frontend/styles/components/terminal.styl :: segmented-tabs()
+src/frontend/styles/components/terminal.styl :: animation: none
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: if isLive: "Live" else: "Replay"
+```
+
+### D-77: The Terminal Output is one surface, and its timeline says what it means
+
+D-76 polished the Terminal Output's timeline. The rest of the pane still had
+~200 lines of CSS with fixed dark colours, injected by the view at run time
+(the full-screen view on #161616, the raw byte pills with indigo glows), and the
+Raw view's toolbar wrote its colours inline. All of it now lives in
+`terminal.styl` on the `mapped` tokens:
+
+- **One surface.** The output, the full-screen view and the timeline dock all
+  sit on the panel's fill, split only by the dock's line, as the Event Log
+  beside it. The output was on the editor's darker paper above a grey dock.
+  The output text is Space Mono at the editor's 14px on 24px lines, 8px from
+  the edge. Output not yet printed at the current point is the body colour at
+  60 % (dark) / 70 % (light), coloured words included; before, dark painted
+  it white at 50 %. 50 % dark and 60 % light fell under the 4.5:1 floor
+  (4.47:1, 3.95:1); 60 % / 70 % give 5.8:1 / 5.3:1, as the empty-panel
+  messages (D-78).
+- **Screen | Lines.** The views are words in the shared segmented control, and
+  both are always shown. Screen is greyed, with a tooltip, when the recording
+  never switched to the full screen. Before, the Screen tab was hidden, which
+  left a lone pressed lines icon that read as a toggle doing nothing.
+- **Live / Replay.** The button is as wide as its words ("● Replay 00:02.0
+  3/4"); it was 188px whatever it held. "Live" and "Replay" share one width,
+  and the count keeps the width of its longest form, so the slider beside it
+  does not move.
+- **The fine row.** The window's first and last write show only when they
+  differ; with one write or none they read "0 … 0". The window's width is in
+  words, "3 writes" (was "3w"). A recording with no writes (its output came
+  as plain text, as a Ruby program's) has nothing to move through: the
+  whole-recording slider gives way to a note, "No terminal timeline in this
+  recording. The output follows the program as you step.", and the second
+  row rests greyed, every part alike (no coloured fill on the Precision
+  slider, no green live-edge dot). Before, the sliders sat at 00:00.0
+  looking ready while the output followed the debugger.
+- **Raw.** The byte pills take the editor's syntax colours by kind (CSI keyword,
+  SGR number, OSC function, control string, Kitty type, Sixel parameter,
+  invalid error), outlined and faintly filled, so both themes draw them
+  legibly. The write on screen has the slider's colour around it, no glow. The
+  Raw view's All / stdout / stderr is the shared segmented control and Hex /
+  ASCII a shared button with the active line. Screen marks take the status
+  tokens: clear warning, entering the full screen information, leaving it
+  success.
+
+Not changed: a program's own terminal colours are one fixed palette shared by
+every front-end and the BUILD pane (`AnsiPalette16`), drawn for a dark ground.
+On the light theme, bright yellow and cyan are faint.
+
+```guard
+src/frontend/styles/components/terminal.styl :: background: colors-ui-surface-base-panel
+src/frontend/styles/components/terminal.styl :: > pre.terminal-lines
+src/frontend/styles/components/terminal.styl :: raw-kind(colors-editor-syntax-keyword)
+src/frontend/styles/components/terminal.styl :: &[data-kind="alt-enter"]
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: r.appendChild(screenButton, r.createTextNode("Screen"))
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: $span & (if span == 1: " write" else: " writes")
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: el(r, "span", "ct-term-empty-note")
+```
+
+### D-78: Every empty panel's message looks the same, centred in the panel
+
+When a panel has nothing to show, its message is the UI font, 14px, upright,
+at the body weight (300 dark, 400 light, as typography.md sets for running
+interface text), in the body text colour at 60% opacity in the dark theme
+and 70% in the light one (at 60% the light theme's message came to 3.95:1
+against the panel, under WCAG AA's 4.5:1; 70% is 5.3:1, near the dark
+theme's 5.8:1), centred across and down the panel,
+with the empty-state side gap. There is one rule for it, in
+`empty_states.styl`; a panel adds its message's class there and does not set
+its own font, size, style or colour. Where a panel's stylesheet styles the
+message under its own class (which would outrank the shared rule), the shared
+file repeats that selector so the shared look still wins.
+(Nikolay, 2026-12-17.)
+
+Three panels had their own look and now take the shared one:
+
+- REPL: "not supported for this trace" and "disabled" were italic, full size
+  and full strength. The "disabled" message keeps its line breaks, because it
+  is numbered steps. Both were also reworded (Nikolay, 2026-12-17): "The Repl
+  Component is not supported for Db based traces 'Ruby'" is now "The REPL
+  isn't available for Ruby traces." ("for this trace." with no language
+  name), and "The Repl Component is disabled with the current configuration.
+  *If you want to enable it please:" is now "The REPL is turned off in the
+  current configuration. To turn it on:", with the same two steps.
+- Test Results: "No tests found in this project." sat at the top left, small.
+- Constraints: the line saying why there are no counts sat at the top left,
+  small.
+
+Ten of them inherited weight 400 in the dark theme too, so they read heavier
+than Shader Debug's and Pixel History's, which already used the body weight
+(Nikolay, 2026-12-17).
+
+And four had drifted in size or colour: Trace Log's "No trace results" was
+13px; Pixel History, Shader Debug and Video Player used a greyer text colour,
+and the Agent Workspace a label colour, which the 60% made darker than every
+other panel's message.
+
+A panel with a title, search or header row keeps it at the top; the message
+centres in the rest of the panel.
+
+Five messages sat at the top of their panel instead of in the middle, and are
+centred now (Nikolay, 2026-12-17): Shader Debug and Pixel History (the message
+was in a slot only as tall as its text), Breakpoints and BUILD (the empty list
+or output area took the spare height, and the message's `display` is written
+inline, so it is centred with `align-content`), and Disassembly (its slot did
+not grow). BUILD's "No build has run." was also 13px in the label colour.
+
+Requests showed only its column headings while it had no row. It now says
+"No requests recorded." or, when the filters hide every request, "No request
+matches the filters." (the words are the ViewModel's, `RequestsEmptyText` /
+`RequestsNoMatchText`).
+
+Left as they are: lines inside a list next to real rows (VCS "no files", the
+Request panel's "No data available for this tab."), the "Loading calls…"
+placeholder in Call Trace, and the No Source "Whoops!" page.
+
+Checking the light theme for other text under AA's 4.5:1 found three, now
+fixed in the light theme only (Nikolay, 2026-12-17):
+
+- Panel tabs at the back of their group were in the disabled grey, 3.08:1;
+  they take the label-subtle tier, 4.80:1. A back tab is clickable, so it
+  is not disabled text.
+- The status bar's text was label-subtle, 4.30:1; it takes the caption tier,
+  5.41:1.
+- The Problems panel's error and warning counts were at 80% strength, 3.31:1
+  and 3.39:1; they are full strength now, and the error count is one red
+  darker (error-800), 5.19:1 and 4.56:1.
+- Call Trace's argument values (green) and return values (blue) were 4.33:1
+  and 4.46:1; each is one shade darker now (green-800, blue-700), 6.15:1 and
+  5.78:1.
+- Terminal Output: a coloured word not printed yet at the current point was
+  its terminal colour dimmed, 2.55:1 (yellow) and 2.65:1 (green). It now
+  shows in the dimmed body colour, as the rest of the not-printed output
+  (5.3:1, D-77), and takes its colour once printed.
+
+The dark theme's not-printed Terminal output failed the same way, and takes
+the same fix (Nikolay, 2026-12-17): the body text dims to 60 % (was 50 %,
+4.47:1; now about 5.8:1), and coloured words (green 2.4:1, yellow 2.88:1)
+show in that dimmed body colour until printed.
+
+```guard
+src/frontend/styles/components/empty_states.styl :: .repl-msg-wrapper,
+src/frontend/styles/components/empty_states.styl :: .test-results-empty:not(.hidden),
+src/frontend/styles/components/repl.styl :: empty_states.styl (D-78).
+src/frontend/styles/components/empty_states.styl :: .traceLog .trace-log-empty,
+src/frontend/styles/components/empty_states.styl :: .pixel-history-component .pixel-history-empty,
+src/frontend/styles/components/empty_states.styl :: .shader-debug-component > div:has(> .shader-debug-empty),
+src/frontend/styles/components/empty_states.styl :: .point-list-component > .point-list-empty,
+src/frontend/styles/components/empty_states.styl :: .build-panel > .build-empty
+src/frontend/viewmodel/views/isonim_request_panel_view.nim :: tdiv(ref = emptyNode, class = "request-panel-empty hidden"):
+src/frontend/styles/components/empty_states.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/empty_states.styl :: opacity: by-mode(0.6, 0.7)
+src/frontend/styles/components/golden_layout.styl :: color: by-mode(colors-ui-text-primary-disabled, colors-ui-text-primary-label-subtle) !important
+src/frontend/styles/components/status_bar.styl :: color: by-mode(colors-ui-text-primary-label-subtle, colors-ui-text-primary-caption)
+src/frontend/styles/components/problems.styl :: color: by-mode(#f85149, colors-error-800)
+src/frontend/styles/default_white_theme.styl :: CALLTRACE_ARGS_COLOR = colors-green-800
+src/frontend/styles/default_white_theme.styl :: CALLTRACE_RETURN_COLOR = colors-blue-700
+src/frontend/styles/components/terminal.styl :: .future [class*="ansi-fg-"]
+src/frontend/styles/components/terminal.styl :: opacity: by-mode(0.6, 0.7)
 ```
 
 ## Focus rules

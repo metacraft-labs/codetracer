@@ -1817,7 +1817,8 @@ proc mountOmniscienceInEditor*(
     decs.add(js{
       range: js{ startLineNumber: stopLn, startColumn: 1,
                  endLineNumber: stopLn, endColumn: 1 },
-      options: js{ isWholeLine: true, className: execCls }
+      options: js{ isWholeLine: true, className: execCls,
+                   marginClassName: cstring"ct-gutter-exec-row" }
     })
     if not isLoopScenario:
       let line9 = dispScenario.lines[8].text
@@ -3302,6 +3303,7 @@ proc mountOmniscienceInEditor*(
           editorGutterLineHtml(cstring($line), executionLine = line == stopLn)),
       }
       editor = fdmCreateEditor(host, options)
+      installMonacoGutterSeparator(cast[JsObject](editor))
       fdmSetModelTabSize(editor, 2)
 
     lastPaintedWidth = int(fdmMeasureEditorWidth(cast[dom.Element](host)))

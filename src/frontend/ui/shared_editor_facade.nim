@@ -418,6 +418,15 @@ var currentThemeName = ""
   ## The name `monaco.editor.setTheme` was last called with.
 proc currentThemeNameJs(): cstring = cstring(currentThemeName)
 
+var themeListeners: seq[proc(dark: bool)]
+  ## Called on every `monaco.editor.setTheme`, after the shared editors have
+  ## followed it: what a shared editor's host draws from the theme outside
+  ## the editors themselves (the diff's change colours, `shared_diff_editor`).
+
+proc onSharedThemeChange*(f: proc(dark: bool)) =
+  ## Run `f` with the new theme's darkness whenever the desktop switches theme.
+  themeListeners.add f
+
 proc facadeOf*(ed: SharedEditor): JsObject =
   ## The editor's Monaco-shaped face. Built once; `ed.facade` keeps it.
   if not ed.facade.isNil: return ed.facade
@@ -740,6 +749,7 @@ proc installMonacoGlobals*() =
     let dark = not ($name).toLowerAscii.contains("white") and
                not ($name).toLowerAscii.contains("light") and $name != "vs"
     for ed in sharedEditors: ed.setDarkTheme(dark)
+    for f in themeListeners: f(dark)
   let listModels = proc(): JsObject =
     result = jsArray()
     for ed in sharedEditors:

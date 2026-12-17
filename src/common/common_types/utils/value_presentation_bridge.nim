@@ -34,6 +34,7 @@ func presentationLangOf*(lang: Lang): PresentationLang =
   ## many languages CodeTracer supports.
   case lang
   of LangRust: plRust
+  of LangPythonDb: plPython
   of LangUnknown: plUnknown
   else: plOther
 

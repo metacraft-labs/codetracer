@@ -522,7 +522,8 @@ suite "IsoNim Frame Viewer — structure":
       check panel.countByClass("frame-viewer-draw-call") == 2
       check panel.countByClass("selected") == 1
       let list = panel.findByClass("frame-viewer-draw-calls")
-      check allText(list).contains("#1 ship GEID 11")
+      check allText(list).contains("ship")
+      check allText(list).contains("#1 · GEID 11")
       check allText(list).contains("pbr")
       dispose()
 
@@ -921,14 +922,28 @@ suite "IsoNim Video Player — structure":
       check LoupeGridPixels == LoupeGridSize * LoupePixelScale
       dispose()
 
-  test "the play button's glyph follows the play state":
+  test "the History / Live badge shows only while a live program is attached":
     createRoot proc(dispose: proc()) =
       let vm = makePlayer()
       var panel = renderVideoPlayerPanel[MockRenderer, MockNode](MockRenderer(), vm)
-      check panel.findByClass("video-player-play").allText == "▶"
+      check panel.findByClass("ct-vp-mode-badge").displayOf == "none"
+      vm.setLiveSessionAvailable(true, enterLive = true)
+      panel = renderVideoPlayerPanel[MockRenderer, MockNode](MockRenderer(), vm)
+      check panel.findByClass("ct-vp-mode-badge").displayOf == "inline-flex"
+      dispose()
+
+  test "the play button's icon follows the play state":
+    # The icon is a Design System mask (video_player.styl, D-73): play, or
+    # pause while `is-playing`.
+    createRoot proc(dispose: proc()) =
+      let vm = makePlayer()
+      var panel = renderVideoPlayerPanel[MockRenderer, MockNode](MockRenderer(), vm)
+      check panel.findByClass("video-player-play").attributes["class"] ==
+        "video-player-button video-player-play"
       vm.playState.val = Playing
       panel = renderVideoPlayerPanel[MockRenderer, MockNode](MockRenderer(), vm)
-      check panel.findByClass("video-player-play").allText == "⏸"
+      check panel.findByClass("video-player-play").attributes["class"] ==
+        "video-player-button video-player-play is-playing"
       dispose()
 
   test "the rate badge shows Paused, then a direction arrow and a multiplier":

@@ -31,11 +31,15 @@ use std::{error::Error, panic};
 
 mod async_continuation;
 mod calltrace;
+mod chronology;
 mod core;
+mod sequence_diagram;
+mod sequence_diagram_config;
 // M25 — Correlation markers. Both modules belong to the bin's tree
 // because `main.rs::run_correlations_subcommand` reaches in directly.
 mod correlation_index;
 mod correlation_markers;
+mod patch_anchor;
 // M29 — Cross-process origin chain extender. Mirror of the lib.rs
 // declaration above so the bin's `dap_handler` can reach the
 // extender via the `crate::cross_process_origin` path.
@@ -92,6 +96,8 @@ mod materialized_source;
 // resolver via the `crate::mixed_altitude` path.
 mod mixed_altitude;
 mod nim_mangling;
+#[allow(dead_code)]
+mod nimony_plugin_manifest;
 // M18 — Omniscient DB trait + FFI-backed default impl. Mirrors the
 // lib.rs declaration above; the bin needs its own copy because
 // `dap_handler` (and the M20 successor) reach for the trait via

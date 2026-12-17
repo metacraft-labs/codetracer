@@ -209,7 +209,11 @@ pane-tab-title()
   background-color: colors-ui-border-action
 
 .lm_title
-  color: colors-ui-text-primary-disabled !important
+  // A tab at the back of its group is clickable, not disabled.  In dark the
+  // disabled tier still clears AA on the panel; in light it came to 3.08:1
+  // (#8B8780 on #EFEEEC), so light uses label-subtle, 4.80:1 (Nikolay,
+  // 2026-12-17, D-78).
+  color: by-mode(colors-ui-text-primary-disabled, colors-ui-text-primary-label-subtle) !important
   // font-family: sans-serif !important
   // 14px.  Set here and not on `.lm_tab`: the tab's padding, its pin and close
   // icons and the active tab's connector curves are all sized in `em` off the

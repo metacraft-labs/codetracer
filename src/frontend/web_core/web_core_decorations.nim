@@ -42,6 +42,8 @@ proc toInt(o: JsObject): int {.importjs: "(Number(#) | 0)".}
 proc toFloat(o: JsObject): float {.importjs: "Number(#)".}
 proc onInput(el: JsObject; cb: proc()) {.importjs: "#.addEventListener('input', #)".}
 proc valueOf(el: JsObject): cstring {.importjs: "String(#.value || '')".}
+proc decSetTimeout(cb: proc(); ms: int): int {.importjs: "setTimeout(#, #)".}
+proc decClearTimeout(id: int) {.importjs: "clearTimeout(#)".}
 
 proc onKeyEnter(el: JsObject; cb: proc(row: int)) {.importjs: """((el, cb) => el.addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter') { const n = parseInt(el.value, 10); if (!isNaN(n)) cb(n); }
@@ -137,8 +139,19 @@ proc decorateEventLog(p: JsObject; core: JsObject) =
     core.callNF(cstring"eventLogMetrics", cells, charPx))
   if not search.isNull:
     let field = search
+    var searchTimer = 0
     field.onInput(proc() =
-      core.callStr(cstring"eventLogSearch", field.valueOf))
+      if searchTimer != 0:
+        decClearTimeout(searchTimer)
+        searchTimer = 0
+      let v = field.valueOf
+      if ($v).len == 0:
+        core.callStr(cstring"eventLogSearch", v)
+      else:
+        searchTimer = decSetTimeout(proc() =
+          searchTimer = 0
+          core.callStr(cstring"eventLogSearch", v)
+        , 120))
   # The footer's row field: Enter scrolls the body to that row, and
   # otherwise it shows the first row on screen (`footerStart`), as the
   # `nim js` pane's own effect writes it (`decorateEventLogPanel`). The view

@@ -647,14 +647,15 @@ const FlowFinishedKind* = 3
 proc flowLayoutWindowOf*(view: JsonNode; envelope: JsonNode = nil):
     FlowLayoutWindow
 
-proc flowStyledLinesOf*(window: FlowLayoutWindow; finished: bool):
+proc flowStyledLinesOf*(window: FlowLayoutWindow; finished: bool;
+                        activeIterations: openArray[(int, int)] = @[]):
     seq[FlowStyledLine] =
   ## The shared dimming rule (`common/flow_line_rule.flowStyledLines`) over a
   ## decoded window — the rule the desktop editor styles its lines with.
   ## Instantiated HERE, where `NotTaken` / `Taken` are the wire's ordinals;
   ## a consumer that also sees the `BranchState` enum (the desktop renderer)
   ## calls this rather than instantiating the rule over ints itself.
-  flowStyledLines(window, finished)
+  flowStyledLines(window, finished, activeIterations)
 
 proc flowLineFactsOf*(window: FlowLayoutWindow): seq[FlowStyledLine] =
   ## The per-line facts of one decoded window. See `flowLineFacts`.

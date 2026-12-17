@@ -1869,6 +1869,11 @@ type
     ## `viewmodel/viewmodels/constraints_vm.ConstraintsVM`.
     discard
 
+  SequenceDiagramComponent* = ref object of Component
+    ## Strictly backend-windowed multi-process Sequence Diagram pane; see
+    ## `viewmodel/viewmodels/sequence_diagram_vm.SequenceDiagramVM`.
+    discard
+
   TraceLogComponent* = ref object of Component
     table*: DataTableComponent
     renderedLength*: int

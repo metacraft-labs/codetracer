@@ -289,6 +289,9 @@ _tlf_tui_tier1_candidates() {
 	# (it needs no pty). Tier-1 flags are harmless to it: it links no
 	# grammar archive and imports no `isonim_tui`.
 	_tlf_glob src/tests/launcher 'test_*.nim'
+	# Unified syntax highlighting core suites (headless, linking the vendored
+	# Tree-sitter grammar archive that this lane provisions).
+	_tlf_glob src/frontend/viewmodel/syntax/tests 'test_*.nim'
 }
 
 # _tlf_reject PATTERN... — filter stdin, dropping any line matching any of the
@@ -1001,6 +1004,7 @@ test_lane_extra_flags() {
 		#       asserts the member count at both paths for the same reason.
 		local tui_flags="--path:src/frontend/viewmodel"
 		tui_flags="${tui_flags} -d:isonimTuiGrammarArchive=${PWD}/build/grammars/libcodetracer_tui_grammars.a"
+		tui_flags="${tui_flags} -d:ctGrammarArchive=${PWD}/build/grammars/libcodetracer_tui_grammars.a"
 		if [ -r build/grammars/tui-link-flags.txt ]; then
 			# `sed` rather than a read-and-loop: the file holds one line of
 			# whitespace-separated linker flags, and each has to reach `nim` as
@@ -1033,8 +1037,11 @@ test_lane_files() {
 
 	common-units)
 		# Discovery. src/common holds no test helpers, so the glob is the
-		# whole rule.
-		_tlf_find src/common '*_test.nim'
+		# whole rule. Also include top-level shared rich-html suite.
+		{
+			_tlf_find src/common '*_test.nim'
+			_tlf_find tests 'test_rich_html_*.nim'
+		} | LC_ALL=C sort
 		;;
 
 	ct-cli-units)

@@ -30,7 +30,7 @@ import
   asyncjs, strformat, strutils, sequtils, jsffi, algorithm, jsconsole, macros,
   options, json, tables,
   ui/[agent_activity, agent_workspace, layout, editor, trace, event_log,
-      state, calltrace, menu, status,
+      sequence_diagram, state, calltrace, menu, status,
       debug_toolbar, flow, filesystem, vcs, value, repl,
       build, errors, search_results, welcome_screen, scratchpad,
       trace_log, terminal_output, shell,
@@ -232,7 +232,7 @@ proc bootstrapCollabJoinFromLocation() {.importjs: """
   if (!tokenPart || tokenPart.includes("/")) return;
 
   const token = decodeURIComponent(tokenPart);
-  const response = await fetch("/api/v1/collab/invites/exchange", {
+  const response = await fetch("/api/v1/collab/invites/exchange" + (window.location.search || ""), {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
@@ -324,6 +324,7 @@ from isonim/web/dom_api as isonim_dom import nil
 import viewmodel/sdk/[debugger_session, trace_source]
 from viewmodel/viewport import timeoutScheduler
 from viewmodel/sdk/stop_loader import claimLocalsLoading, paneSettled, spLocals, spFlow
+from viewmodel/viewmodels/event_log_vm import resetLog
 import viewmodel/sync/[mirror_session, socket_transport]
 from viewmodel/platform/deployment_descriptor import SessionPlacement,
   spServer, decodePlacement, DescriptorError
@@ -333,6 +334,7 @@ when defined(ctWasmPanes):
   import web_core/renderer_transport
 import viewmodel/collab/[front_end_adapter, invite_bootstrap, join_session,
   reducer, session_core, types]
+import ui/collab_bridge
 import viewmodel/app/isonim_app
 import viewmodel/views/tooltips
 import viewmodel/viewmodels/visual_replay_layout
@@ -342,8 +344,7 @@ from viewmodel/viewmodels/product_menu import productMenuTree, MenuItem, mikFold
 from isonim/core/batch as isoBatch import batch
 import hmr_runtime
 from viewmodel/store/types import liveMcr
-from ui/process_tree import
-  consumeListProcessesEvent, mountProcessTree
+from ui/process_tree import consumeListProcessesEvent
 import viewmodel/viewmodels/state_vm
 from viewmodel/viewmodels/low_level_code_vm import instructionStepRequest
 import viewmodel/viewmodels/origin_chain_types
@@ -549,6 +550,7 @@ proc collabTestState*(): cstring {.exportc.} =
   }))
 
 bootstrapCollabJoinFromLocation()
+discard collab_bridge.ensureCollabClientInstalled()
 
 proc rrBackendPath(data: Data): cstring =
   ## Safely retrieve the RR backend executable path from the config.
@@ -2650,6 +2652,7 @@ proc onInit*(
   data.homedir = response.home
   data.config = response.config
   bootstrapCollabJoinFromLocation()
+  discard collab_bridge.ensureCollabClientInstalled()
   let preserveLiveLayout =
     response.bypass and not data.ui.layout.isNil and
     data.lastRestartKind in {RestartSubsystem, RestartRerecord}
@@ -2687,6 +2690,7 @@ proc onInit*(
   loadTheme(data.config.theme)
 
   configureShortcuts()
+  collab_bridge.maybeAutoJoinFromStartOptions(data)
 
   if not response.bypass:
     if not data.backgroundPreparingSession:
@@ -2929,8 +2933,6 @@ proc bindWindowToSession(session: ReplaySession) =
     return
   initPanelVM("initStateVMFromSession"):
     state.initStateVMFromSession(vm.stateVM, vm.originChainVM)
-  initPanelVM("mountProcessTree"):
-    mountProcessTree(vm)
   # The stepping toolbar only for a session with a replay to step (a dataset
   # review has none until it opens a recording; `configureSessionMiddleware`).
   let vms = viewModelsOf(session)
@@ -3041,7 +3043,23 @@ proc wireSessionViewModelHooks(vms: SessionViewModels; dapRef: DapApi) =
         return
       # This session's requests only: each tab routes to its own recording.
       dapRef.setRoutingThreadId(threadId)
-      dapRef.sendCtRequest(CtRunToEntry, JsObject{})
+      # Clear stale per-process locals/calltrace immediately in both the page
+      # store and the WASM pane core, and reload the Event Log for the newly
+      # selected recording.
+      if not sessionVM.store.isNil:
+        sessionVM.store.locals.locals.val = @[]
+        sessionVM.store.locals.watches.val = @[]
+        sessionVM.store.calltrace.lines.val = @[]
+        sessionVM.store.calltrace.heldQuery = ""
+        sessionVM.store.supersedeCalltraceRequests()
+      if not sessionVM.eventLogVM.isNil:
+        sessionVM.eventLogVM.resetLog()
+      panel_host.notifyProcessSwitched(sessionVM)
+      # Process-tree clicks move the newly selected recording to its entry
+      # point; correlation-chip jumps immediately issue `ct/goto-ticks` so
+      # they set `skipRunToEntryOnSwitch` to avoid a redundant `run-to-entry`.
+      if not sessionVM.skipRunToEntryOnSwitch:
+        dapRef.sendCtRequest(CtRunToEntry, JsObject{})
 
   # Spec §14.8 — the State Pane's "Switch process" right-click
   # entry. Offered only while a cross-process correlation is
@@ -3071,7 +3089,10 @@ proc wireSessionViewModelHooks(vms: SessionViewModels; dapRef: DapApi) =
     # that recording in the process tree would.
     if not sessionVM.eventLogVM.isNil:
       sessionVM.eventLogVM.onSwitchProcessProc = proc(recordingId: string) =
-        sessionVM.onSwitchProcess(recordingId)
+        sessionVM.onSwitchProcess(recordingId, runToEntry = false)
+    if not sessionVM.sequenceDiagramVM.isNil:
+      sessionVM.sequenceDiagramVM.onSwitchProcessProc = proc(recordingId: string) =
+        sessionVM.onSwitchProcess(recordingId, runToEntry = false)
 
   initPanelVM("installBuildRunner"):
     if not sessionVM.buildVM.isNil:
@@ -3200,6 +3221,7 @@ proc buildSessionViewModels(session: ReplaySession; vms: SessionViewModels;
     sessionVM.collabCore.localActorId
   )
   sessionVM.collabCore.installFrontEndAdapterProjection(vms.collabAdapter)
+  collab_bridge.attachCollabBridge(sessionVM, data)
   cdebug "[PIPELINE] configureSessionMiddleware: SessionVM + RealBackendService created for session " &
     $dapRef.sessionId
   clog "SessionViewModel: created with real DapApi backend for session " &
@@ -4253,6 +4275,7 @@ proc onStartDeepReview*(sender: js, response: jsobject(config=Config, startOptio
   # and without them every press routed through the pointer keymap did
   # nothing in a review — its call and loop step buttons among them.
   configureShortcuts()
+  collab_bridge.maybeAutoJoinFromStartOptions(data)
 
   # The review's first modified file is opened by `tryInitLayout` itself, as
   # soon as the GoldenLayout tree exists (DeepReview-GUI.md §7 step 2).  It
@@ -4728,6 +4751,7 @@ proc onNoTrace(
       js{ folder: data.startOptions.folder, tab: int(data.activeSession.id) }
 
   configureShortcuts()
+  collab_bridge.maybeAutoJoinFromStartOptions(data)
   redrawAll()
   if not data.ui.layout.isNil:
     data.ui.layout.updateSize()
@@ -4877,6 +4901,7 @@ proc onWelcomeScreen(
   data.stylusTransactions = response.recentTransactions
   loadTheme(data.config.theme)
   configureShortcuts()
+  collab_bridge.maybeAutoJoinFromStartOptions(data)
 
   if data.ui.welcomeScreen.isNil:
     discard data.makeWelcomeScreenComponent()
@@ -7193,10 +7218,7 @@ var actions*: array[ClientAction, ClientActionHandler] = [
   aTraceStaticBlockAtCursor: proc(actionData: JsObject) = # aTraceStaticBlockAtCursor
     data.runNimTraceInActiveEditor(ntaStaticBlock),
   aCollabInvite: proc(actionData: JsObject) = # aCollabInvite
-    openCollabInviteDialog(@[
-      cstring(cgpViewer.presetName),
-      cstring(cgpDriver.presetName),
-      cstring(cgpHost.presetName)]),
+    collab_bridge.openCollabPopover(),
   aRetiredTimeline: proc(actionData: JsObject) = discard, aStartAgenticWorktreeSession: # aRetiredTimeline: the Timeline panel is removed
   proc(actionData: JsObject) = # aStartAgenticWorktreeSession
     agentic_session_launcher.startAgenticWorktreeSessionFromCommandPalette(),

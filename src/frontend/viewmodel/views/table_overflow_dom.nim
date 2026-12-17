@@ -22,6 +22,7 @@
 ## wrapping, the cap and the hint are the shared model's.
 
 import std/[math, strutils]
+from isonim/core/owner import onCleanup
 
 import ../viewmodels/table_overflow
 
@@ -71,6 +72,7 @@ when defined(js):
       swallowClick: bool
         ## The press was a `…`'s: the click it ends is not the row's.
       observer: JsObject
+      resizeObserver: JsObject
       scheduled: bool
       fullValueOf*: proc(key: string): string
         ## The pane's whole value of row `key`, for a cell that carries no
@@ -93,13 +95,17 @@ when defined(js):
   proc nowMs(): float {.importjs: "Date.now()".}
   proc jsCharPx(el: JsObject): float {.importjs: """(function(el){
       const s = getComputedStyle(el);
+      const key = s.fontStyle + ' ' + s.fontWeight + ' ' + s.fontSize + ' ' + s.fontFamily;
+      const cache = (window.__ctCharPxCache = window.__ctCharPxCache || {});
+      if (cache[key] !== undefined) return cache[key];
       const c = (window.__ctCharCanvas = window.__ctCharCanvas ||
                  document.createElement('canvas')).getContext('2d');
       if (!c) return 8;
-      c.font = s.fontStyle + ' ' + s.fontWeight + ' ' + s.fontSize + ' ' +
-               s.fontFamily;
+      c.font = key;
       const w = c.measureText('0000000000').width / 10;
-      return w > 0 ? w : 8;
+      const res = w > 0 ? w : 8;
+      cache[key] = res;
+      return res;
     })(#)""".}
   proc containsJs(a, b: JsObject): bool {.importjs:
     "((a, b) => !!a && !!b && a.contains(b))(#, #)".}
@@ -268,38 +274,147 @@ when defined(js):
       return el.scrollWidth > el.clientWidth + 1.0;
     })(#)""".}
 
+  proc disconnectObserver(o: JsObject) {.importjs: "(function(o){if(o)o.disconnect();})(#)".}
+
+  proc measureCellsBatch(root: JsObject; selector: cstring): JsObject {.importjs: """(function(root, sel){
+      const els = root.querySelectorAll(sel);
+      const out = new Array(els.length);
+      const styleCache = new Map();
+      const charCache = (window.__ctCharPxCache = window.__ctCharPxCache || {});
+      const ctx = (window.__ctCharCanvas = window.__ctCharCanvas ||
+                   document.createElement('canvas')).getContext('2d');
+      for (let i = 0; i < els.length; i++) {
+        const el = els[i];
+        if (el.offsetParent === null && el.offsetWidth === 0 && el.offsetHeight === 0) {
+          out[i] = null;
+          continue;
+        }
+        const cr = el.getBoundingClientRect();
+        if (cr.width <= 0 && cr.height <= 0) {
+          out[i] = null;
+          continue;
+        }
+        const styleKey = el.tagName + '|' + (el.className || '');
+        let metrics = styleCache.get(styleKey);
+        if (!metrics) {
+          const s = getComputedStyle(el);
+          const inset = parseFloat(s.paddingLeft || '0') + parseFloat(s.paddingRight || '0') +
+                        parseFloat(s.borderLeftWidth || '0') + parseFloat(s.borderRightWidth || '0');
+          const fontKey = s.fontStyle + ' ' + s.fontWeight + ' ' + s.fontSize + ' ' + s.fontFamily;
+          let charPx = charCache[fontKey];
+          if (charPx === undefined) {
+            if (ctx) {
+              ctx.font = fontKey;
+              const w = ctx.measureText('0000000000').width / 10;
+              charPx = w > 0 ? w : 8;
+            } else {
+              charPx = 8;
+            }
+            charCache[fontKey] = charPx;
+          }
+          metrics = { inset, charPx };
+          styleCache.set(styleKey, metrics);
+        }
+        const innerW = cr.width - metrics.inset;
+        const cellsCap = Math.max(0, Math.floor((innerW + 0.5) / metrics.charPx));
+        let visOverflow = false;
+        if (el.clientWidth > 0) {
+          if (el.scrollWidth > el.clientWidth + 1.0) {
+            visOverflow = true;
+          } else if (el.children && el.children.length > 0) {
+            let maxRight = cr.left;
+            let sawBox = false;
+            for (const ch of el.children) {
+              const r = ch.getBoundingClientRect();
+              if (r.width > 0 || r.height > 0) sawBox = true;
+              if (r.right > maxRight) maxRight = r.right;
+            }
+            if (sawBox && maxRight > cr.right + 1.0) visOverflow = true;
+          }
+        }
+        out[i] = { el, cellsCap, visOverflow };
+      }
+      return out;
+    })(#, #)""".}
+
   proc fitPass(t: TablePaneDom) =
     ## §5.1: every cell's `truncated`, from the shared fit, marked.
-    for cell in t.root.queryAll(cstring("[" & TableCellAttribute & "]")):
-      # A cell with no layout box (its pane is in a hidden session tab or a
-      # background GoldenLayout tab) has no width to fit: measured, it holds
-      # 0 characters and every cell would be cut — a number column redrawn
-      # as nothing. It is left exactly as it is, text and marks, until it is
-      # shown again; the resize that showing it causes fits it then.
-      if not cell.isRendered:
+    ## Split into a single JS measurement pass (1 getBoundingClientRect per
+    ## rendered cell, cached computed styles) followed by a DOM write phase so
+    ## measuring all cells never triggers N forced layouts.
+    if not t.root.isConnectedJs:
+      return
+    type
+      CellWrite = object
+        cell: JsObject
+        column, key: string
+        isMiddleCut: bool
+        shown, whole, fittedText, drawn: string
+        truncated, rich: bool
+    let measured = measureCellsBatch(t.root, cstring("[" & TableCellAttribute & "]"))
+    var count = 0
+    {.emit: [count, " = ", measured, ".length;"].}
+    var pending: seq[CellWrite] = @[]
+    for idx in 0 ..< count:
+      var cell: JsObject
+      var cellsCap: int
+      var visOverflow: bool
+      {.emit: [
+        "var _m = ", measured, "[", idx, "];",
+        "if (_m) { ", cell, " = _m.el; ", cellsCap, " = _m.cellsCap; ", visOverflow, " = _m.visOverflow; } else { ", cell, " = null; }"
+      ].}
+      if cell.isNil:
         continue
       let parts = cell.parts
       let kind = cutKindOf(parts.pane, parts.column)
-      if kind != ckEnd and cell.attr(TableTextAttribute).len == 0 and
-         cell.middleCutPass(kind):
+      if kind != ckEnd and cell.attr(TableTextAttribute).len == 0:
+        let shown = $cell.textOf
+        var whole = shown
+        if cell.hasAttr(MidCutOfAttribute) and
+           $cell.attr(MidCutTextAttribute) == shown:
+          whole = $cell.attr(MidCutOfAttribute)
+        let fitted = fitCellAs(whole, cellsCap, kind)
+        pending.add CellWrite(
+          cell: cell, column: parts.column, key: parts.key,
+          isMiddleCut: true, shown: shown, whole: whole,
+          fittedText: fitted.text, truncated: fitted.truncated)
         continue
       let drawn = cell.drawnOf
-      let fitted = fitCell(drawn, cell.cellsOf)
-      let isTruncated = fitted.truncated or cell.visualOverflowOf
+      let fitted = fitCell(drawn, cellsCap)
+      let isTruncated = fitted.truncated or visOverflow
       let rich = cell.attr(TableRichTooltipAttribute).len > 0
-      if isTruncated or rich:
-        if not t.fullValueOf.isNil and
-           $cell.attr(TableFullOfAttribute) != drawn:
-          # A cut or rich-tooltip cell's whole value, from the pane (never sent
-          # with every row): asked again only when what the cell draws changed.
-          let whole = t.fullValueOf(cell.parts.key)
-          cell.setAttr(TableFullAttribute,
-                       cstring(if whole.len > 0: whole else: drawn))
-          cell.setAttr(TableFullOfAttribute, cstring(drawn))
-      if isTruncated:
-        cell.setAttr(TableCutAttribute, cstring(cell.parts.column))
-      elif cell.attr(TableCutAttribute).len > 0:
-        cell.removeAttr(TableCutAttribute)
+      pending.add CellWrite(
+        cell: cell, column: parts.column, key: parts.key,
+        isMiddleCut: false, drawn: drawn, truncated: isTruncated, rich: rich)
+
+    for w in pending:
+      if w.isMiddleCut:
+        if w.truncated:
+          if w.shown != w.fittedText:
+            w.cell.setDrawnText(cstring(w.fittedText))
+          w.cell.setAttr(MidCutTextAttribute, cstring(w.fittedText))
+          w.cell.setAttr(MidCutOfAttribute, cstring(w.whole))
+          w.cell.setAttr(TableFullAttribute, cstring(w.whole))
+          w.cell.setAttr(TableCutAttribute, cstring(w.column))
+        else:
+          if w.shown != w.whole:
+            w.cell.setDrawnText(cstring(w.whole))
+          w.cell.removeAttr(MidCutTextAttribute)
+          w.cell.removeAttr(MidCutOfAttribute)
+          if w.cell.attr(TableCutAttribute).len > 0:
+            w.cell.removeAttr(TableCutAttribute)
+      else:
+        if w.truncated or w.rich:
+          if not t.fullValueOf.isNil and
+             $w.cell.attr(TableFullOfAttribute) != w.drawn:
+            let whole = t.fullValueOf(w.key)
+            w.cell.setAttr(TableFullAttribute,
+                         cstring(if whole.len > 0: whole else: w.drawn))
+            w.cell.setAttr(TableFullOfAttribute, cstring(w.drawn))
+        if w.truncated:
+          w.cell.setAttr(TableCutAttribute, cstring(w.column))
+        elif w.cell.attr(TableCutAttribute).len > 0:
+          w.cell.removeAttr(TableCutAttribute)
 
   proc fitPassNow*(t: TablePaneDom) =
     ## Synchronous entry point for deterministic JS-DOM tests.
@@ -570,7 +685,15 @@ when defined(js):
     root.listen(cstring"dblclick", proc(ev: JsObject) = t.onClick(ev), true)
     t.observer = newObserver(proc() = t.schedule())
     t.observer.observe(root)
-    newResizeObserver(proc() = t.schedule()).observeSize(root)
+    t.resizeObserver = newResizeObserver(proc() = t.schedule())
+    t.resizeObserver.observeSize(root)
+    onCleanup proc() =
+      if not t.observer.isNil: disconnectObserver(t.observer)
+      if not t.resizeObserver.isNil: disconnectObserver(t.resizeObserver)
+      var remaining: seq[TablePaneDom] = @[]
+      for item in tablePanes:
+        if item != t: remaining.add item
+      tablePanes = remaining
     t.schedule()
     t
 

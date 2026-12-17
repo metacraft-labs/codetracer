@@ -4,7 +4,7 @@ import std/[os, osproc, strformat, sequtils, options],
   ../utilities/[ env, language_detection ],
   ../cli/[logging, build],
   ../globals,
-  record, record_assessment, recorder_dispatch
+  record, record_assessment, record_lang_forwarding, recorder_dispatch
 
 # run a recorded trace based on args, a saving project for it in the process
 # Note: This function does not return on POSIX (launchElectron uses execv)
@@ -60,10 +60,7 @@ proc runWithRestart(
       # ISA is asked of the assessment, which is the same `assessedSelector`
       # the route decision below already uses.
       let selector = assessedSelector(recordArgs[0], lang)
-      let extension = if selector.targetIsa == tiWasm:
-          "wasm"
-        else:
-          getExtension(lang)
+      let extension = runRecordLangArg(selector.targetIsa, lang)
 
       var outputFolder = ""
       var nimcachePath = ""

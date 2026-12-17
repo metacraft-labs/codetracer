@@ -618,6 +618,8 @@ proc renderStatusShell*[R, N](
                 `aria-live` = "polite",
                 title = model.base.disconnectedTitle):
               text model.base.disconnectedText
+          span(id = "ct-collab-status-host", class = "ct-collab-status-host"):
+            discard
           span(id = "location-status"):
             if model.base.showFinished:
               span(class = "finished"):

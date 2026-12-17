@@ -461,6 +461,21 @@ proc recordedCount*(vm: RequestPanelVM): int =
   else:
     vm.requests.val.len
 
+const
+  RequestsEmptyText* = "No requests recorded."
+    ## The list's words when the recording served no request (D-78).
+  RequestsNoMatchText* = "No request matches the filters."
+    ## The list's words when requests were served but the filters hide them
+    ## all (D-78).
+
+proc emptyListText*(vm: RequestPanelVM): string =
+  ## What the list says when it shows no row: "" while it shows any. Whether
+  ## nothing was served or the filters hide everything are told apart, so a
+  ## filter left on is not read as an empty recording (D-78).
+  if vm.matchingCount > 0: ""
+  elif vm.recordedCount > 0: RequestsNoMatchText
+  else: RequestsEmptyText
+
 proc setViewport*(vm: RequestPanelVM; v: Viewport) =
   ## The rows the view shows — the ONE way a view tells this ViewModel what
   ## it shows (Viewport-Driven-Loading V1). For a completed recording the
@@ -1041,13 +1056,20 @@ proc createRequestPanelVM*(store: ReplayDataStore): RequestPanelVM =
         let args = %*{"start": w.start, "limit": w.count,
                       "filters": {"method": m, "statusClass": st,
                                   "urlContains": q}}
+        # Subscribe to `recordedTotal` as well as `windowRevision` so if an
+        # early startup window request fails before the trace finishes loading
+        # (clearing `lastKey`), the first successful count poll retries it.
+        discard store.requestSpans.recordedTotal.val
         let key = $args & "|" & $store.requestSpans.windowRevision.val
         if key == lastKey:
           return
         lastKey = key
         onComplete(store.backend.send("ct/load-request-spans", args),
           proc(response: JsonNode) =
-            if not responseSucceeded(response) or key != lastKey:
+            if key != lastKey:
+              return
+            if not responseSucceeded(response):
+              lastKey = ""
               return
             let body = responseBody(response)
             var rows: seq[RequestRecord] = @[]
@@ -1064,6 +1086,8 @@ proc createRequestPanelVM*(store: ReplayDataStore): RequestPanelVM =
                   if r.id == vm.selectedId:
                     at = i
               selectedIndex.val = at),
-          proc(message: string) = discard)
+          proc(message: string) =
+            if key == lastKey:
+              lastKey = "")
 
     vm
