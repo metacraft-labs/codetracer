@@ -322,6 +322,7 @@ from ui/pane_host_lookup import tabOfPaneHost
 from ui/key_router import userBindsKey   # a key a user row binds is the user's, not a plugin's
 import ui/layout_preference   # Layout-Gestures §5.5: the desktop's layout settings
 from ui/shared_editor import sharedEditors, setFont   # View > Fonts reaches every open editor
+from ui/unified_diff import applyCodeFont   # ...and every Monaco diff tab
 from isonim/web/dom_api as isonim_dom import nil
 import viewmodel/sdk/[debugger_session, trace_source]
 from viewmodel/viewport import timeoutScheduler
@@ -6334,6 +6335,7 @@ proc selectCodeFont(data: Data; index: int) =
     for ed in sharedEditors:
       if not ed.disposed:
         ed.setFont(ed.fontSize, face)
+    data.applyCodeFont()
     redrawAll()
     discard setTimeout(proc =
       data.updateDataTables()
