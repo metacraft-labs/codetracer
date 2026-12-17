@@ -45,6 +45,7 @@ proc cleanToolDisplayName*(raw: string): string {.noSideEffect.} =
   if lower.contains("codetracer_jump_to_value_origin"): return "Value Origin"
   if lower.contains("codetracer_add_tracepoint"): return "Tracepoint"
   if lower.contains("codetracer_step_to_tracepoint_row"): return "Step to Tracepoint"
+  if lower.contains("codetracer_show_evidence"): return "Show Evidence"
   if lower.contains("codetracer_re_record_trace"): return "Record Trace"
   # Strip ephemeral scenario workspace prefixes if present.
   let projIdx = s.find("/project/")

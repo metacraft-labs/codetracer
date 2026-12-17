@@ -906,9 +906,18 @@ proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
                         let hasEvidenceTarget =
                           detail.evidenceLine > 0 or detail.evidenceRow >= 0 or
                           detail.evidenceStep >= 0 or detail.evidencePath.len > 0
+                        let shortEvidencePath =
+                          block:
+                            let fp = formatDiffDisplayPath(detail.evidencePath)
+                            if fp.len > 28 or fp.startsWith("/"):
+                              let sep = max(fp.rfind('/'), fp.rfind('\\'))
+                              if sep >= 0 and sep + 1 < fp.len: fp[(sep + 1)..^1]
+                              else: fp
+                            else:
+                              fp
                         let evidenceBtnLabel =
                           if detail.evidencePath.len > 0 and detail.evidenceLine > 0:
-                            AgentShowEvidenceLabel & " (" & formatDiffDisplayPath(detail.evidencePath) & ":" & $detail.evidenceLine & ")"
+                            AgentShowEvidenceLabel & " (" & shortEvidencePath & ":" & $detail.evidenceLine & ")"
                           elif detail.evidenceRow >= 0:
                             AgentShowEvidenceLabel & " (row " & $detail.evidenceRow & ")"
                           else:
@@ -969,9 +978,18 @@ proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
                   let currentHasEvidenceTarget =
                     currentDetail.evidenceLine > 0 or currentDetail.evidenceRow >= 0 or
                     currentDetail.evidenceStep >= 0 or currentDetail.evidencePath.len > 0
+                  let shortCurrentEvidencePath =
+                    block:
+                      let fp = formatDiffDisplayPath(currentDetail.evidencePath)
+                      if fp.len > 28 or fp.startsWith("/"):
+                        let sep = max(fp.rfind('/'), fp.rfind('\\'))
+                        if sep >= 0 and sep + 1 < fp.len: fp[(sep + 1)..^1]
+                        else: fp
+                      else:
+                        fp
                   let currentEvidenceBtnLabel =
                     if currentDetail.evidencePath.len > 0 and currentDetail.evidenceLine > 0:
-                      AgentShowEvidenceLabel & " (" & formatDiffDisplayPath(currentDetail.evidencePath) & ":" & $currentDetail.evidenceLine & ")"
+                      AgentShowEvidenceLabel & " (" & shortCurrentEvidencePath & ":" & $currentDetail.evidenceLine & ")"
                     elif currentDetail.evidenceRow >= 0:
                       AgentShowEvidenceLabel & " (row " & $currentDetail.evidenceRow & ")"
                     else:

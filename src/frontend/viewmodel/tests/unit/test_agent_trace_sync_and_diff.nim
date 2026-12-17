@@ -614,6 +614,7 @@ suite "GAP-3 & GAP-4: Tool call pills and Accept Changes / Discard DOM":
     check cleanToolDisplayName("Tool: codetracer-ui/codetracer_jump_to_value_origin") == "Value Origin"
     check cleanToolDisplayName("Tool: codetracer-ui/codetracer_add_tracepoint") == "Tracepoint"
     check cleanToolDisplayName("Tool: codetracer-ui/codetracer_step_to_tracepoint_row") == "Step to Tracepoint"
+    check cleanToolDisplayName("Tool: codetracer-ui/codetracer_show_evidence") == "Show Evidence"
     check cleanToolDisplayName("Tool: codetracer-ui/codetracer_re_record_trace") == "Record Trace"
     check cleanToolDisplayName("cat /tmp/ct-scenario-42/project/src/main.nr") == "cat src/main.nr"
 
