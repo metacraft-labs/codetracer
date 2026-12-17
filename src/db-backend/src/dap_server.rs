@@ -2436,6 +2436,39 @@ impl fmt::Display for CtDapError {
 
 type IsReverseAction = bool;
 
+/// The DAP commands of the eight core stepping motions, and the
+/// `(Action, reverse)` pair each one runs.
+///
+/// The motions form a 2 x 4 matrix, Direction x Depth rule (codetracer-pm
+/// `spec/GUI/Debugging-Features/Debugger-Controls.md`, "Core Stepping
+/// Motion Semantics", DM-AREQ1). From a stop at call depth `d`:
+///
+/// * **Step Over** — `next` → `(Next, false)`: forward to the first step at
+///   depth <= d on a distinct line (or another frame/path); never inside a
+///   callee.
+/// * **Reverse Step Over** — `stepBack` → `(Next, true)`: the same rule,
+///   backward.
+/// * **Step Into** — `stepIn` → `(StepIn, false)`: forward one logical source
+///   step at any depth, entering a call made on this line.
+/// * **Reverse Step Into** — `ct/reverseStepIn` → `(StepIn, true)`: backward
+///   one logical source step at any depth. Right after a return that is the
+///   returned call's LAST step, so it enters that call.
+/// * **Step Out** — `stepOut` → `(StepOut, false)`: forward to the first step
+///   at depth < d, the caller right after the return.
+/// * **Reverse Step Out** — `ct/reverseStepOut` → `(StepOut, true)`: backward
+///   to the first step at depth < d, the caller's call site.
+/// * **Continue** — `continue` → `(Continue, false)`: forward to the next
+///   breakpoint/watchpoint hit, else the end of the trace.
+/// * **Reverse Continue** — `reverseContinue` → `(Continue, true)`: backward
+///   to the previous hit, else the start of the trace.
+///
+/// At a trace boundary a motion keeps the current position and reports the
+/// boundary (`Handler::notify_record_limits`) rather than inventing a stop.
+///
+/// `next`, `stepBack`, `stepIn` and `stepOut` are intercepted earlier in
+/// [`handle_request`] (granularity, formatted views, native instruction
+/// motions); every other arm reaches `Handler::step` through here, and the
+/// intercepted ones end in the same `Handler` motions.
 fn dap_command_to_step_action(command: &str) -> Result<(Action, IsReverseAction), CtDapError> {
     match command {
         "stepIn" => Ok((Action::StepIn, false)),
@@ -2781,6 +2814,10 @@ pub fn handle_request(
             // fallback for instruction/line/None.
             //
             // Spec: codetracer-specs/Planned-Features/Column-Aware-Navigation.status.org §M2.
+            //
+            // The motion each step command performs (Step Over, Reverse
+            // Step Over, Step Into, ...) is the contract documented on
+            // `dap_command_to_step_action`.
             if req.command == "next" {
                 let granularity = req
                     .load_args::<dap_types::NextArguments>()

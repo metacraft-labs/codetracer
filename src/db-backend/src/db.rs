@@ -521,6 +521,11 @@ impl Db {
     }
 
     // returns the new step id and if a limit(first or last step) of the record is reached
+    //
+    // Step Out (`forward`) / Reverse Step Out (`!forward`): the first step
+    // strictly shallower than the start (`depth < d`) — the caller after the
+    // return, or the caller's call site before the call. Mirrors
+    // `TraceReader::step_out_step_id_relative_to`.
     pub fn step_out_step_id_relative_to(&self, step_id: StepId, forward: bool) -> (StepId, bool) {
         // depth = 1 => we target upper level
         let new_step_id = self.step_over_depths_step_id(step_id, forward, 1);
@@ -1992,6 +1997,12 @@ impl MaterializedReplaySession {
             .map_or(step_index, |id| id.0 as usize)
     }
 
+    /// **Step Into** (`forward`) / **Reverse Step Into** (`!forward`): one
+    /// recorded step at any depth. Backward from the first step after a call
+    /// returned, that is the returned call's last executed step, so Reverse
+    /// Step Into enters the call from its end. At a trace boundary the
+    /// position is kept. (`Handler::step_in` extends this to a whole source
+    /// line on column-aware traces.)
     fn step_in(&mut self, forward: bool) -> Result<bool, Box<dyn Error>> {
         // Guard against negative step IDs (e.g. NO_STEP_ID = -1) which would
         // wrap to usize::MAX and cause an out-of-bounds panic.
@@ -2006,12 +2017,20 @@ impl MaterializedReplaySession {
         Ok(moved)
     }
 
+    /// **Step Out** (`forward`) / **Reverse Step Out** (`!forward`): the
+    /// first step strictly shallower than the current one (`depth < d`) —
+    /// forward the caller right after the return, backward the caller's call
+    /// site before the call was entered.
     fn step_out(&mut self, forward: bool) -> Result<bool, Box<dyn Error>> {
         let old_step_id = self.step_id;
         (self.step_id, _) = self.reader.step_out_step_id_relative_to(self.step_id, forward);
         Ok(self.step_id != old_step_id)
     }
 
+    /// **Step Over** (`forward`) / **Reverse Step Over** (`!forward`) at line
+    /// granularity: the first step at the same or a shallower depth
+    /// (`depth <= d`) on another path, line or frame. Deeper steps (a
+    /// callee's) are skipped, so it never stops inside a callee.
     fn next(&mut self, forward: bool) -> Result<bool, Box<dyn Error>> {
         let step_to_different_line = true; // which is better/should be let the user configure it?
         let moved;
@@ -2057,7 +2076,12 @@ impl MaterializedReplaySession {
         Ok(moved)
     }
 
-    // returns if it has hit any breakpoints
+    /// **Continue** (`forward`) / **Reverse Continue** (`!forward`): at any
+    /// depth, to the next (previous) breakpoint or watchpoint hit (tracepoints
+    /// log on the way and do not stop), else to the last (first) recorded
+    /// step of the trace.
+    ///
+    /// Returns whether it has hit any breakpoints.
     #[allow(clippy::expect_used)] // Trace must have at least one step
     fn step_continue(&mut self, forward: bool) -> Result<bool, Box<dyn Error>> {
         // M10 — clear any leftover hits from a previous Continue.  The
@@ -2899,6 +2923,14 @@ impl ReplaySession for MaterializedReplaySession {
         crate::move_cancel::set(cancel);
     }
 
+    /// The materialized engine's dispatch of the core stepping motions, a
+    /// 2 x 4 matrix of direction (`forward`) and depth rule (`action`):
+    /// `StepIn` = Step Into / Reverse Step Into (any depth, one step),
+    /// `Next` = Step Over / Reverse Step Over (`depth <= d`, distinct line),
+    /// `StepOut` = Step Out / Reverse Step Out (`depth < d`), `Continue` =
+    /// Continue / Reverse Continue (to a breakpoint or the trace boundary).
+    /// The full contract, with the DAP command of each, is on
+    /// `dap_server::dap_command_to_step_action`.
     fn step(&mut self, action: Action, forward: bool) -> Result<bool, Box<dyn Error>> {
         match action {
             Action::StepIn => self.step_in(forward),
