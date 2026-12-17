@@ -823,6 +823,28 @@
   &.is-expand-all
     background-color by-mode(rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.82))
 
+// Light: the panels' button look (`control-button()`, button.styl) — the
+// design system's fill, hairline and ink, the app's hover fill, no indigo.
+// Under the band's own selector, because the band's `.center *` rule
+// (`color: inherit`, above) outranks a bare `.ct-diff-expand-btn`: the
+// buttons never had their own text colour, only the band's — and Monaco's
+// band colour is the dark theme's #E8E8E8 whenever the diff was opened
+// dark, so the labels read near-white on the light band (Nikolay,
+// 2026-12-17). Dark keeps its look.
+if BUTTON_IS_LIGHT
+  .monaco-editor .diff-hidden-lines .center .ct-diff-expand-btn
+    control-button()
+
+    &.is-expand-all
+      background-color colors-ui-surface-primary-default
+
+    &:hover
+      control-button-hover()
+      border-color BUTTON_BORDER_COLOR
+
+    &:focus-visible
+      key-focus()
+
 .ct-diff-expand-drag-hint
   margin-left auto
   padding-right 0.25rem
