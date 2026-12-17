@@ -649,7 +649,12 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     // `src/tests/gui/tests/status-bar/footer-contrast-guard.spec.ts` measures
     // this, and every other painted colour in the bar, against the compiled
     // theme in a browser.
-    color: colors-ui-text-primary-label-subtle
+    //
+    // LIGHT: label-subtle on the light bar (#6A6864 on #E4E2DF) came to
+    // 4.30:1, under AA, so the light theme takes the next tier up, caption,
+    // 5.41:1 — still below the active tab's label tier (Nikolay, 2026-12-17,
+    // D-78).
+    color: by-mode(colors-ui-text-primary-label-subtle, colors-ui-text-primary-caption)
     // THE BAR'S HEIGHT IS READ FROM A VALUE, and `#active-notifications`
     // reads the same one. These used to be `2em`/`0.25em` here and a bare
     // `38px` there, which is how the toast stack came to address a bar edge

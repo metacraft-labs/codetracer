@@ -53,10 +53,15 @@
 
 .problems-count-badge
   font-size: 0.75rem
-  opacity: 0.8
+  // Full strength in light: at 80% on the light header band (#CFCCC7) the
+  // counts came to 3.31:1 (error) and 3.39:1 (warning), under AA
+  // (Nikolay, 2026-12-17, D-78).
+  opacity: by-mode(0.8, 1)
 
 .problems-count-error
-  color: by-mode(#f85149, colors-ui-text-error-primary)
+  // Light: one shade darker than the error text tier, which is 4.04:1 on
+  // that band even at full strength; error-800 is 5.19:1.
+  color: by-mode(#f85149, colors-error-800)
 
 .problems-count-warning
   // GitHub-dark's amber, 2.3:1 on the light ground: the warning text token

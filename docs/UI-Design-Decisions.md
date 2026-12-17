@@ -1523,6 +1523,18 @@ Left as they are: lines inside a list next to real rows (VCS "no files", the
 Request panel's "No data available for this tab."), the "Loading calls…"
 placeholder in Call Trace, and the No Source "Whoops!" page.
 
+Checking the light theme for other text under AA's 4.5:1 found three, now
+fixed in the light theme only (Nikolay, 2026-12-17):
+
+- Panel tabs at the back of their group were in the disabled grey, 3.08:1;
+  they take the label-subtle tier, 4.80:1. A back tab is clickable, so it
+  is not disabled text.
+- The status bar's text was label-subtle, 4.30:1; it takes the caption tier,
+  5.41:1.
+- The Problems panel's error and warning counts were at 80% strength, 3.31:1
+  and 3.39:1; they are full strength now, and the error count is one red
+  darker (error-800), 5.19:1 and 4.56:1.
+
 ```guard
 src/frontend/styles/components/empty_states.styl :: .repl-msg-wrapper,
 src/frontend/styles/components/empty_states.styl :: .test-results-empty:not(.hidden),
@@ -1535,6 +1547,9 @@ src/frontend/styles/components/empty_states.styl :: .build-panel > .build-empty
 src/frontend/viewmodel/views/isonim_request_panel_view.nim :: tdiv(ref = emptyNode, class = "request-panel-empty hidden"):
 src/frontend/styles/components/empty_states.styl :: font-weight: by-mode(300, 400)
 src/frontend/styles/components/empty_states.styl :: opacity: by-mode(0.6, 0.7)
+src/frontend/styles/components/golden_layout.styl :: color: by-mode(colors-ui-text-primary-disabled, colors-ui-text-primary-label-subtle) !important
+src/frontend/styles/components/status_bar.styl :: color: by-mode(colors-ui-text-primary-label-subtle, colors-ui-text-primary-caption)
+src/frontend/styles/components/problems.styl :: color: by-mode(#f85149, colors-error-800)
 ```
 
 ## Focus rules
