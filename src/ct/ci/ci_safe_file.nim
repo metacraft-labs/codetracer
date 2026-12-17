@@ -1,0 +1,156 @@
+## File-system helpers for `ct ci` outputs that must not clobber, follow
+## symlinks, or be observed half-written.
+##
+## - `isSafeBaseName` decides whether a name that did not come from the user
+##   (for example a server-supplied trace file name) can be used as a plain
+##   file name in the current directory.
+## - `writeFileSafely` writes `data` to a temporary file in the destination's
+##   directory (created with `O_CREAT|O_EXCL|O_NOFOLLOW`), flushes it to disk,
+##   and then moves it into place:
+##     * without `replace`, via `link(2)`, which fails with `EEXIST` if
+##       anything (a file, a directory, or a symlink, dangling or not) already
+##       occupies the destination and never follows a symlink there;
+##     * with `replace`, via `rename(2)`, which atomically replaces the
+##       destination entry itself — a symlink at the destination is replaced,
+##       not followed.
+##   Readers therefore see either the previous file or the complete new one.
+
+import std/[os, posix, strutils, sysrand]
+
+var
+  O_NOFOLLOW_CI {.importc: "O_NOFOLLOW", header: "<fcntl.h>".}: cint
+
+proc c_rename(oldpath, newpath: cstring): cint {.importc: "rename", header: "<stdio.h>".}
+
+type
+  SafeFileError* = object of CatchableError
+    ## Raised when a safe write cannot be completed.
+    alreadyExists*: bool
+      ## The destination exists and `replace` was not requested.
+
+const
+  SafeBaseNameMaxLen* = 128
+  SafeBaseNameChars = {'A'..'Z', 'a'..'z', '0'..'9', '.', '_', '-'}
+
+proc isSafeBaseName*(name: string): bool =
+  ## True when `name` is 1..128 characters from `[A-Za-z0-9._-]` and does not
+  ## start with a dot (which also excludes "." and ".."). Such a name has no
+  ## directory component and cannot name a hidden file.
+  if name.len == 0 or name.len > SafeBaseNameMaxLen:
+    return false
+  if name[0] == '.':
+    return false
+  for c in name:
+    if c notin SafeBaseNameChars:
+      return false
+  true
+
+proc raiseSafeFileError(msg: string, alreadyExists = false) {.noreturn.} =
+  let err = newException(SafeFileError, msg)
+  err.alreadyExists = alreadyExists
+  raise err
+
+proc errnoMsg(): string = $strerror(errno)
+
+proc writeAll(fd: cint, data: string): bool =
+  var off = 0
+  while off < data.len:
+    let n = posix.write(fd, unsafeAddr data[off], data.len - off)
+    if n < 0:
+      if errno == EINTR: continue
+      return false
+    off += n
+  true
+
+proc fsyncDir(dir: string) =
+  ## Best effort: persist the directory entry created by link/rename.
+  let fd = posix.open((if dir.len > 0: dir else: ".").cstring, O_RDONLY or O_CLOEXEC)
+  if fd >= 0:
+    discard fsync(fd)
+    discard posix.close(fd)
+
+proc randomSuffix(): string =
+  var bytes: array[8, byte]
+  if not urandom(bytes):
+    raiseSafeFileError("cannot obtain random bytes for a temporary file name")
+  for b in bytes:
+    result.add(toHex(b.int, 2).toLowerAscii())
+
+proc createExclusive(path: string, mode: int): cint =
+  posix.open(path.cstring,
+             O_WRONLY or O_CREAT or O_EXCL or O_NOFOLLOW_CI or O_CLOEXEC,
+             Mode(mode))
+
+proc writeFileSafely*(path, data: string, replace: bool, mode = 0o644) =
+  ## Writes `data` to `path` (see the module documentation). Without
+  ## `replace`, raises `SafeFileError` with `alreadyExists = true` if `path`
+  ## already exists in any form. The new file is created with `mode`
+  ## (further restricted by the umask). On failure no temporary file is left.
+  let base = extractFilename(path)
+  if base.len == 0 or base == "." or base == "..":
+    raiseSafeFileError("not a file path: " & path)
+  let dir = parentDir(path)
+  # Keep the temporary name well under NAME_MAX even for long destinations.
+  let stem = if base.len > 64: base[0 ..< 64] else: base
+  var tmpPath = ""
+  var fd: cint = -1
+  for _ in 0 ..< 8:
+    let candidate = "." & stem & ".tmp-" & randomSuffix()
+    tmpPath = if dir.len > 0: dir / candidate else: candidate
+    fd = createExclusive(tmpPath, mode)
+    if fd >= 0 or errno != EEXIST:
+      break
+  if fd < 0:
+    raiseSafeFileError("cannot create a temporary file next to " & path &
+                       ": " & errnoMsg())
+  var tmpPresent = true
+  try:
+    if not writeAll(fd, data) or fsync(fd) != 0:
+      let msg = errnoMsg()
+      discard posix.close(fd)
+      fd = -1
+      raiseSafeFileError("cannot write " & tmpPath & ": " & msg)
+    if posix.close(fd) != 0:
+      fd = -1
+      raiseSafeFileError("cannot write " & tmpPath & ": " & errnoMsg())
+    fd = -1
+    if replace:
+      if c_rename(tmpPath.cstring, path.cstring) != 0:
+        raiseSafeFileError("cannot move the download into place at " & path &
+                           ": " & errnoMsg())
+      tmpPresent = false
+    else:
+      if link(tmpPath.cstring, path.cstring) != 0:
+        let linkErr = errno
+        if linkErr == EEXIST:
+          raiseSafeFileError(path & " already exists", alreadyExists = true)
+        # Some file systems do not support hard links. Fall back to creating
+        # the destination directly with the same exclusive, no-follow flags.
+        let outFd = createExclusive(path, mode)
+        if outFd < 0:
+          if errno == EEXIST or errno == ELOOP:
+            raiseSafeFileError(path & " already exists", alreadyExists = true)
+          raiseSafeFileError("cannot create " & path & ": " & errnoMsg())
+        if not writeAll(outFd, data) or fsync(outFd) != 0:
+          let msg = errnoMsg()
+          discard posix.close(outFd)
+          discard unlink(path.cstring)
+          raiseSafeFileError("cannot write " & path & ": " & msg)
+        discard posix.close(outFd)
+    fsyncDir(dir)
+  finally:
+    if fd >= 0:
+      discard posix.close(fd)
+    if tmpPresent:
+      discard unlink(tmpPath.cstring)
+
+proc ensurePrivateDir*(dir: string) =
+  ## Creates `dir` with mode 0700 if it does not exist (parents are created
+  ## with default permissions). An existing directory is left as is.
+  if dir.len == 0 or dirExists(dir):
+    return
+  let parent = parentDir(dir)
+  if parent.len > 0 and not dirExists(parent):
+    createDir(parent)
+  if posix.mkdir(dir.cstring, Mode(0o700)) != 0 and errno != EEXIST:
+    raiseSafeFileError("cannot create directory " & dir & ": " & errnoMsg())

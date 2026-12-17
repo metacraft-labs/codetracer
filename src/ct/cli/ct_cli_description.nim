@@ -255,6 +255,7 @@ cliConfiguration(CtCli, "ct", exported = true):
       pos ciDownloadTraceId is string, help = "Trace ID to download", env = ["CIDOWNLOADTRACEID"]
       flag ciDownloadOutput is Option[string], perSource = [cli = "output"], short = 'o', alias = "--o", help = "Destination file path", env = ["OUTPUT"]
       boolFlag ciDownloadUrlOnly is bool, perSource = [cli = "url-only"], default = false, help = "Print presigned download URL without downloading", env = ["URL_ONLY"]
+      boolFlag ciDownloadForce is bool, perSource = [cli = "force"], default = false, help = "Replace the destination file if it already exists (explicit flag only; no environment variable)"
     subcmd "retry":
       pos ciRetryRunId is string, help = "Run ID to retry", env = ["CIRETRYRUNID"]
     subcmd "insights":

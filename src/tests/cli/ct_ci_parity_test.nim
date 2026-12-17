@@ -38,6 +38,10 @@ proc runFixtureServer(tracePath: string) {.thread.} =
         gStopServer.store(true)
         await req.respond(Http200, "ok", newHttpHeaders({"Connection": "close"}))
         return
+      if req.reqMethod == HttpGet and path == "/_trace-blob":
+        # Stands in for the presigned storage URL: served without auth.
+        await req.respond(Http200, readFile(tracePath))
+        return
       let auth = req.headers.getOrDefault("authorization")
       if auth != "Bearer " & ValidMclJwt:
         await req.respond(Http401, $ %*{"code": "unauthorized", "detail": "Valid mcl login token required."},
@@ -225,8 +229,9 @@ proc runFixtureServer(tracePath: string) {.thread.} =
         await req.respond(Http200, $ %*{
           "traceId": TraceId, "runId": RunId,
           "fileName": "test_concurrent_writes.trace", "sizeBytes": 17,
-          "contentHash": "sha256:abc",
-          "downloadUrl": "file://" & tracePath,
+          # sha256("TRACE_BYTES_12345")
+          "contentHash": "sha256:bc2f56c53b285a3318da2dd5d453179f27285321860b52b8cccc708d71abe4f9",
+          "downloadUrl": "http://127.0.0.1:" & $gServerPort.load() & "/_trace-blob",
           "expiresAt": "2026-12-17T11:00:00Z",
         }, jsonHdrs)
       elif req.reqMethod == HttpGet and path == "/api/v1/tenants/" & TenantId & "/ci/tokens":

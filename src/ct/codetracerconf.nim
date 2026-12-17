@@ -631,6 +631,7 @@ type
         ciDownloadTraceId*: string
         ciDownloadOutput*: Option[string]
         ciDownloadUrlOnly*: bool
+        ciDownloadForce*: bool
       of CICommand.retry:
         ciRetryRunId*: string
       of CICommand.insights:
@@ -1027,6 +1028,7 @@ proc toCodetracerConf*(c: CtCli): CodetracerConf =
       result.ciDownloadTraceId = c.`ci`.`download`.ciDownloadTraceId
       result.ciDownloadOutput = c.`ci`.`download`.ciDownloadOutput
       result.ciDownloadUrlOnly = c.`ci`.`download`.ciDownloadUrlOnly
+      result.ciDownloadForce = c.`ci`.`download`.ciDownloadForce
     of CtCliCiCommand.`retry`:
       result = CodetracerConf(cmd: StartUpCommand.`ci`, ciCommand: CICommand.`retry`)
       result.ciRetryRunId = c.`ci`.`retry`.ciRetryRunId

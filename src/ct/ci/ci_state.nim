@@ -10,6 +10,7 @@
 
 import std/[json, os]
 import ../../common/ct_home
+import ci_safe_file
 
 type
   CIRunState* = object
@@ -74,10 +75,13 @@ proc loadState*(): CIRunState =
       "Missing field in CI state file at " & path & ": " & e.msg)
 
 proc saveState*(state: CIRunState) =
-  ## Persists the run state to disk, creating the directory if needed.
+  ## Persists the run state to disk, creating the directory (mode 0700) if
+  ## needed. The file may hold a bearer token, so it is written with mode
+  ## 0600, and atomically (temporary file in the same directory, fsync,
+  ## rename) so a concurrent reader never sees a partial file and a symlink
+  ## at the path is replaced rather than written through.
   let dir = stateDir()
-  if not dirExists(dir):
-    createDir(dir)
+  ensurePrivateDir(dir)
   let node = %*{
     "runId": state.runId,
     "tenantId": state.tenantId,
@@ -85,7 +89,7 @@ proc saveState*(state: CIRunState) =
     "token": state.token,
     "sequenceCounter": state.sequenceCounter,
   }
-  writeFile(stateFilePath(), $node)
+  writeFileSafely(stateFilePath(), $node, replace = true, mode = 0o600)
 
 proc clearState*() =
   ## Removes the state file, ending the active run context.

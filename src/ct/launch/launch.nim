@@ -587,7 +587,8 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
       of CICommand.download:
         let code = ciDownloadCommand(
           mclAuth, conf.ciDownloadRunId, conf.ciDownloadTraceId,
-          conf.ciDownloadOutput, conf.ciDownloadUrlOnly, conf.ciJson)
+          conf.ciDownloadOutput, conf.ciDownloadUrlOnly, conf.ciJson,
+          force = conf.ciDownloadForce)
         if code != 0: quit(code)
       of CICommand.retry:
         let code = ciRetryCommand(mclAuth, conf.ciRetryRunId, conf.ciJson)

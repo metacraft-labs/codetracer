@@ -8,7 +8,7 @@
 import std/[json, options, os, osproc, posix, streams,
             strformat, strutils, tables, times]
 import ../online_sharing/[api_client, remote_config]
-import ci_state, ci_api_client, mcl_credentials, bpf_monitor
+import ci_state, ci_api_client, ci_safe_file, mcl_credentials, bpf_monitor
 when defined(linux):
   import bpf_monitor_native
 
@@ -736,12 +736,28 @@ proc ciTracesCommand*(auth: MclAuthResolution,
   except CIApiError as e:
     return emitApiError(e, asJson)
 
+proc defaultDownloadName*(serverFileName, traceId: string): string =
+  ## The output name used when `-o` is not given: the server-supplied file
+  ## name if it is a safe basename (`isSafeBaseName`), else
+  ## `<traceId>.trace` if that is one, else "" (no safe default).
+  if isSafeBaseName(serverFileName):
+    return serverFileName
+  let fallback = traceId & ".trace"
+  if isSafeBaseName(traceId) and isSafeBaseName(fallback):
+    return fallback
+  ""
+
 proc ciDownloadCommand*(auth: MclAuthResolution,
                         runId: string,
                         traceId: string,
                         outputPath: Option[string],
                         urlOnly: bool,
-                        asJson: bool): int =
+                        asJson: bool,
+                        force = false): int =
+  ## Without `-o`, the trace is saved in the current directory under the
+  ## server-supplied file name when it is a safe basename (see
+  ## `defaultDownloadName`), otherwise as `<traceId>.trace`. A `-o` path is
+  ## used as given. An existing file is replaced only with `force`.
   if not auth.authenticated:
     emitUnauthenticated(auth, asJson)
     return ExitAuthRequired
@@ -752,10 +768,21 @@ proc ciDownloadCommand*(auth: MclAuthResolution,
     let info = getTraceDownloadUrl(client, auth.token, runId, traceId)
     var savedPath = ""
     if not urlOnly:
-      savedPath = if outputPath.isSome and outputPath.get().len > 0: outputPath.get()
-                  elif info.fileName.len > 0: info.fileName
-                  else: traceId & ".trace"
-      downloadFromUrl(client, info.downloadUrl, savedPath)
+      if outputPath.isSome and outputPath.get().len > 0:
+        savedPath = outputPath.get()
+        # The user chose this path; create its directory as before.
+        if savedPath.parentDir().len > 0:
+          createDir(savedPath.parentDir())
+      else:
+        savedPath = defaultDownloadName(info.fileName, traceId)
+        if savedPath.len == 0:
+          let err = newException(CIApiError,
+            "Neither the trace's file name nor its id is usable as a local " &
+            "file name; pass -o <path> to choose one.")
+          err.errorCode = "unsafe_output_name"
+          raise err
+      downloadFromUrl(client, info.downloadUrl, savedPath, info.contentHash,
+                      force = force)
     if asJson:
       echo pretty(%*{
         "traceId": info.traceId,
