@@ -1,13 +1,20 @@
 ## common/extension_archive.nim — pure-Nim `.ctext` extension package archive,
-## SHA-256/HMAC-SHA256 integrity primitives, and strict identifier validators.
+## SHA-256 integrity primitives, and strict identifier validators.
+##
+## Package signatures are Ed25519 and are verified by the native client
+## (`ct/extensions_client.nim` via `common/ed25519.nim`); this module stays
+## free of 64-bit-limb arithmetic so it keeps compiling on the JS backend.
 ##
 ## Zero external dependencies and compiles identically on C, JS, and WASM:
-## - FIPS 180-4 SHA-256 and RFC 2104 HMAC-SHA256 with constant-time comparison.
+## - FIPS 180-4 SHA-256 with constant-time comparison.
 ## - Standard POSIX ustar (`.tar`) reader & writer for `.ctext` packages.
 ## - Security-hardened extraction/validation: refuses path traversal (`..`),
 ##   absolute paths, backslashes, NUL bytes, symlinks, hardlinks, device nodes,
 ##   oversized archives, missing `plugin.json`, and ambiguous `capabilities`
 ##   co-existence (`distribution.nim` `crAmbiguous` invariant).
+## - Entry paths are compared case-folded, so an archive cannot carry two
+##   entries that collide on a case-insensitive filesystem (`plugin.json` and
+##   `PLUGIN.JSON`), and a file may not also be the parent of another entry.
 
 import std/[strutils, tables]
 
@@ -174,41 +181,6 @@ proc sha256Hex*(data: openArray[byte]): string =
 
 proc sha256Hex*(s: string): string =
   sha256Hex(stringToBytes(s))
-
-proc hmacSha256Hex*(key, data: string): string =
-  let keyBytes = stringToBytes(key)
-  let dataBytes = stringToBytes(data)
-  var kBlock: array[Sha256BlockSize, byte]
-  if keyBytes.len > Sha256BlockSize:
-    let kh = sha256Bytes(keyBytes)
-    for i in 0 ..< Sha256DigestSize:
-      kBlock[i] = kh[i]
-  else:
-    for i in 0 ..< keyBytes.len:
-      kBlock[i] = keyBytes[i]
-
-  var inner = newSeq[byte](Sha256BlockSize + dataBytes.len)
-  for i in 0 ..< Sha256BlockSize:
-    inner[i] = kBlock[i] xor 0x36'u8
-  for i in 0 ..< dataBytes.len:
-    inner[Sha256BlockSize + i] = dataBytes[i]
-  let innerHash = sha256Bytes(inner)
-
-  var outer: array[Sha256BlockSize + Sha256DigestSize, byte]
-  for i in 0 ..< Sha256BlockSize:
-    outer[i] = kBlock[i] xor 0x5c'u8
-  for i in 0 ..< Sha256DigestSize:
-    outer[Sha256BlockSize + i] = innerHash[i]
-  toHexLower(sha256Bytes(outer))
-
-proc verifyPackageSignature*(signingKey, extId, version, sha256Digest, signature: string): bool =
-  ## Verifies an `hmac-sha256:<hex>` marketplace package signature in constant time.
-  if signingKey.len == 0 or not signature.startsWith("hmac-sha256:"):
-    return false
-  let provided = signature["hmac-sha256:".len .. ^1].toLowerAscii()
-  let signingInput = "codetracer-extension-v1:" & extId & "@" & version & ":" & sha256Digest.toLowerAscii()
-  let expected = hmacSha256Hex(signingKey, signingInput)
-  ctEquals(provided, expected)
 
 # ---------------------------------------------------------------------------
 # Strict validators
@@ -391,7 +363,9 @@ proc parseCtextArchive*(data: openArray[byte]): CtextParseResult =
     return CtextParseResult(ok: false, error: "invalid .ctext archive: length is not a multiple of 512 bytes")
 
   var offset = 0
-  var seenPaths = initTable[string, bool]()
+  var seenPaths = initTable[string, bool]()   ## case-folded entry paths
+  var filePaths = initTable[string, bool]()   ## case-folded regular-file paths
+  var parentDirs = initTable[string, bool]()  ## case-folded ancestors of every entry
   var totalUncompressed = 0
   var hasManifest = false
   var hasCapabilitiesFile = false
@@ -445,9 +419,24 @@ proc parseCtextArchive*(data: openArray[byte]): CtextParseResult =
         error: "unsafe .ctext entry path refused: '" & rawPath & "'"
       )
 
-    if seenPaths.hasKey(cleanPath):
-      return CtextParseResult(ok: false, error: "duplicate entry in .ctext archive: '" & cleanPath & "'")
-    seenPaths[cleanPath] = true
+    # Case-folded so two entries that collide on a case-insensitive
+    # filesystem (macOS, Windows) are refused, not extracted over each other.
+    let foldedPath = cleanPath.toLowerAscii()
+    if seenPaths.hasKey(foldedPath):
+      return CtextParseResult(ok: false, error: "duplicate entry in .ctext archive (case-insensitive): '" & cleanPath & "'")
+    seenPaths[foldedPath] = true
+    # A regular file may not also be an ancestor directory of another entry.
+    let segs = foldedPath.split('/')
+    var ancestor = ""
+    for i in 0 ..< segs.len - 1:
+      ancestor = if ancestor.len == 0: segs[i] else: ancestor & "/" & segs[i]
+      if filePaths.hasKey(ancestor):
+        return CtextParseResult(ok: false, error: "entry '" & cleanPath & "' is nested under a regular file in .ctext archive")
+      parentDirs[ancestor] = true
+    if not isDir:
+      if parentDirs.hasKey(foldedPath):
+        return CtextParseResult(ok: false, error: "regular file '" & cleanPath & "' is also a parent directory in .ctext archive")
+      filePaths[foldedPath] = true
 
     offset += UstarBlockSize
     let entrySize = int(sizeVal)
@@ -470,7 +459,7 @@ proc parseCtextArchive*(data: openArray[byte]): CtextParseResult =
         result.manifestText = bytesToString(entryBytes)
       elif cleanPath == "README.md" or cleanPath == "readme.md":
         result.readmeText = bytesToString(entryBytes)
-      elif cleanPath == "capabilities":
+      elif foldedPath == "capabilities":
         hasCapabilitiesFile = true
 
     result.entries.add(CtextEntry(

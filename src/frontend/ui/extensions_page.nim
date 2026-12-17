@@ -4,8 +4,11 @@
 ## Opens `ExtensionsPageVM` as an independent tab in the main editor area
 ## (`isEditor = true`, matching `Content.UnifiedDiff`), connects the browser
 ## `ExtensionsPort` to the configured IsoNim Extensions Marketplace HTTP API
-## (with client-side SHA-256 verification before installing), and wires the
-## search input DOM event decorator.
+## for browsing, and wires the search input DOM event decorator.
+##
+## Installing is refused in this browser build: marketplace packages are
+## admitted only after Ed25519 signature verification against pinned keys,
+## which the native client (`ct extensions install`, desktop host) performs.
 
 import
   std/[json, options, strutils, tables],
@@ -58,31 +61,6 @@ when defined(js):
         return { ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, body: xhr.responseText || '' };
       } catch (e) {
         return { ok: false, status: 0, body: String(e) };
-      }
-    })(#)
-  """.}
-
-  proc jsSyncGetBinaryBase64(url: cstring): JsObject {.importjs: """
-    (function(u) {
-      try {
-        var xhr = new XMLHttpRequest();
-        xhr.open('GET', u, false);
-        xhr.overrideMimeType('text/plain; charset=x-user-defined');
-        xhr.send(null);
-        var raw = xhr.responseText || '';
-        var out = [];
-        for (var i = 0; i < raw.length; i++) {
-          out.push(raw.charCodeAt(i) & 0xff);
-        }
-        return {
-          ok: xhr.status >= 200 && xhr.status < 300,
-          status: xhr.status,
-          bytes: out,
-          sha256: xhr.getResponseHeader('X-Extension-SHA256') || '',
-          sig: xhr.getResponseHeader('X-Extension-Signature') || ''
-        };
-      } catch (e) {
-        return { ok: false, status: 0, bytes: [], sha256: '', sig: '', error: String(e) };
       }
     })(#)
   """.}
@@ -211,7 +189,7 @@ when defined(js):
               capabilities: parseStrSeq(it, "capabilities"),
               iconColor: it{"icon_color"}.getStr("#4f8ef7"),
               sha256: it{"sha256"}.getStr(""),
-              signed: it{"signed"}.getBool(false),
+              signed: false, # not verified in the browser build
             ))
           ExtensionsSearchReply(
             ok: true,
@@ -271,7 +249,9 @@ when defined(js):
               iconColor: j{"icon_color"}.getStr("#4f8ef7"),
               sha256: latestSha,
               signature: latestSig,
-              signed: latestSig.len > 0,
+              # The browser build does not verify signatures, so it never
+              # claims a package is signed-and-verified.
+              signed: false,
               permissions: perms,
               contributions: parseStrSeq(j, "contributions"),
               versions: vers,
@@ -283,46 +263,13 @@ when defined(js):
         for v in installedStore[].values:
           result.add(v),
       installProc: proc(id, version: string): ExtensionActionReply =
-        let detR = jsSyncGetText(cstring(baseUrl & "/v1/extensions/" & id))
-        if not detR.ok.to(bool):
-          return ExtensionActionReply(ok: false, error: "Could not resolve extension " & id)
-        let dj = parseJson($detR.body.to(cstring))
-        let ver = if version.len > 0: version else: dj{"latest_version"}.getStr("")
-        var expectedSha = ""
-        for v in dj{"versions"}.getElems():
-          if v{"version"}.getStr("") == ver:
-            expectedSha = v{"sha256"}.getStr("")
-            break
-        let dl = jsSyncGetBinaryBase64(cstring(baseUrl & "/v1/extensions/" & id & "/versions/" & ver & "/download"))
-        if not dl.ok.to(bool):
-          return ExtensionActionReply(ok: false, error: "Package download failed for " & id & "@" & ver)
-        let jsArr = dl.bytes
-        let n = jsArr.length.to(int)
-        var bytes = newSeq[byte](n)
-        for i in 0 ..< n:
-          bytes[i] = byte(jsArr[i].to(int))
-        let actualSha = sha256Hex(bytes)
-        if expectedSha.len > 0 and not ctEquals(actualSha, expectedSha.toLowerAscii()):
-          return ExtensionActionReply(ok: false, integrityFailure: true, error: "SHA-256 mismatch refused installation")
-        let arc = parseCtextArchive(bytes)
-        if not arc.ok:
-          return ExtensionActionReply(ok: false, error: arc.error)
-        installedStore[][id] = InstalledExtensionItem(
-          id: id,
-          version: ver,
-          displayName: dj{"display_name"}.getStr(id),
-          publisher: dj{"publisher"}.getStr(""),
-          summary: dj{"summary"}.getStr(""),
-          readme: dj{"readme"}.getStr(""),
-          category: dj{"category"}.getStr("tools"),
-          sha256: actualSha,
-          signature: $dl.sig.to(cstring),
-          source: baseUrl,
-          enabled: true,
-          capabilities: parseStrSeq(dj, "capabilities"),
-          contributions: parseStrSeq(dj, "contributions"),
-        )
-        ExtensionActionReply(ok: true, version: ver, sha256: actualSha, message: "Installed " & id & "@" & ver & " (SHA-256 verified)"),
+        ExtensionActionReply(
+          ok: false,
+          integrityFailure: true,
+          error: "Installing extensions is not available in the web build: " &
+                 "package signatures are verified only by the native client " &
+                 "(ct extensions install " & id & ")",
+        ),
       updateProc: proc(id: string): ExtensionActionReply =
         ExtensionActionReply(ok: false, error: "Use Install to update in web mode"),
       toggleEnabledProc: proc(id: string; enabled: bool): ExtensionActionReply =
