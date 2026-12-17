@@ -158,6 +158,14 @@ proc applyEditorChromeToEditor*(data: Data; editor: JsObject) =
     cwarn "configuration: " & p
   applyChromeOptions(editor, chromeOptionsJs(settings))
   let g = settings.normalized.gutter
+  # Only plain names are substituted inside `emit` backticks, so compute the
+  # values first; an expression such as `cstring($g.style)` would be emitted
+  # verbatim and throw a ReferenceError in the renderer.
+  let gStyle = cstring($g.style)
+  let gVcs = g.showGitChanges
+  let gDiag = g.showDiagnostics
+  let gFold = cstring($g.showFoldControls)
+  let gActiveNum = g.highlightActiveLineNumber
   {.emit: """
     (function(ed, style, showVcs, showDiag, foldCtrl, activeNum) {
       if (!ed || typeof ed.getDomNode !== 'function') return;
@@ -168,6 +176,5 @@ proc applyEditorChromeToEditor*(data: Data; editor: JsObject) =
       root.setAttribute('data-ct-gutter-diagnostics', showDiag ? 'true' : 'false');
       root.setAttribute('data-ct-fold-controls', foldCtrl);
       root.setAttribute('data-ct-gutter-active-line-number', activeNum ? 'true' : 'false');
-    })(`editor`, `cstring($g.style)`, `g.showGitChanges`, `g.showDiagnostics`,
-       `cstring($g.showFoldControls)`, `g.highlightActiveLineNumber`);
+    })(`editor`, `gStyle`, `gVcs`, `gDiag`, `gFold`, `gActiveNum`);
   """.}
