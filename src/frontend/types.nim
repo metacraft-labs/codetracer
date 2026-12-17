@@ -1874,6 +1874,12 @@ type
     ## `viewmodel/viewmodels/sequence_diagram_vm.SequenceDiagramVM`.
     discard
 
+  NotificationsComponent* = ref object of Component
+    ## The notification history sidebar pane (`Content.Notifications`). It
+    ## holds no state: the notices are the status component's, which draws
+    ## them into the pane's container (`ui/status.renderNotificationPanes`).
+    discard
+
   TraceLogComponent* = ref object of Component
     table*: DataTableComponent
     renderedLength*: int

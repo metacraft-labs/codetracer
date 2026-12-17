@@ -1607,53 +1607,6 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
           background-color: grey
 
 
-  #notifications-container
-    width: 100%
-    max-height: 50vh
-    overflow-y: auto
-    background-color: colors-ui-surface-base-panel
-    // THE HISTORY LIST STACKS THE SAME NOTIFICATIONS AS THE LIVE TOAST STACK,
-    // AND OWED THEM THE SAME GAP.
-    //
-    // `#active-notifications` above is `display: flex` with
-    // `gap: NOTIFICATION_STACK_GAP`, so two live toasts sit 0.5rem apart. This
-    // container renders the identical `.status-notification.ct-notification`
-    // elements — same markup, same per-kind 0.0625rem coloured border
-    // (`notifications.styl:11`) — but laid them out as plain blocks with no
-    // gap and no child margin. Adjacent notifications therefore ABUTTED, and
-    // two touching 1px borders read as one 2px divider rather than as two
-    // separate notices; a run of same-kind notifications read as a single
-    // block with lines ruled through it.
-    //
-    // The same token, not a new number, because these are the same objects in
-    // a different place — a second value here would be the thing that drifts.
-    display: flex
-    flex-direction: column
-    gap: NOTIFICATION_STACK_GAP
-    border-top: 0.3125rem solid colors-ui-surface-primary-tertiary
-    border-left: 0.3125rem solid colors-ui-surface-primary-tertiary
-    border-right: 0.3125rem solid colors-ui-surface-primary-tertiary
-    border-top-left-radius: 0.1875rem
-    border-top-right-radius: 0.1875rem
-    color: colors-ui-text-primary-body
-    position: absolute
-    z-index: 100
-
-    // The same type as a panel's tab title (`.lm_tab` / `.lm_title`,
-    // golden_layout.styl): Space Grotesk 14px Regular, -0.14px tracking, in
-    // the active title's colour.  Panel names are written in capitals ("FILES",
-    // "EVENT LOG"); this one comes from the status view as "Notifications",
-    // so the capitals are applied here rather than by changing the string.
-    // The indent is layout, not type — it lines the title up with the cards.
-    .status-notification-header
-      font-family: FONT_UI
-      font-size: 0.875rem
-      font-weight: 400
-      letter-spacing: -0.00875rem
-      text-transform: uppercase
-      color: colors-ui-text-primary-label !important
-      text-indent: 0.625rem
-
   // Help → Report a problem (Figma `issue-report-panel`, node 5793:2750): a
   // floating card, 480 wide, centred low in the window above the status bar.
   // States: editing · sending (fields locked) · failed (inline error) · sent.

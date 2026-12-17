@@ -598,6 +598,14 @@ type
       ## Multi-process Sequence Diagram pane (`ct/sequence-diagram-load`),
       ## strictly backend-windowed and lazily virtualized. Absent from default
       ## single-process layouts; opened on demand in multi-process sessions.
+    Notifications = 52
+      ## View › Notifications: every notice this window was given, newest
+      ## first, laid out as the PROBLEMS pane. A sidebar pane: `ui/layout`
+      ## pins it to the RIGHT auto-hide edge on startup (the way BUILD and
+      ## PROBLEMS go to the bottom one), so it reveals, pins, docks and
+      ## unpins like every other sidebar pane. Drawn by `ui/status`, which
+      ## owns the notifications, into the pane's `notificationsComponent-0`
+      ## container wherever that container is.
 
   ConnectionLossReason* = enum
     ConnectionLossNone,
