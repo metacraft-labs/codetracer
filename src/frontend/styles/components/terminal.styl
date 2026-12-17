@@ -111,6 +111,16 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
     color: inherit
     opacity: by-mode(0.5, 0.7)
 
+  // Light: a coloured word not printed yet shows in that dimmed body colour
+  // and takes its colour once printed. Dimmed, the terminal colours fell to
+  // 2.55:1 (yellow) and 2.65:1 (green) on the light panel, under 4.5:1; the
+  // body colour at 70 % is 5.3:1. `!important` beats the run's inline colour
+  // and the light ANSI palette's own `!important` (Nikolay, 2026-12-17, D-78).
+  if COLOR_MODE is defined and COLOR_MODE == "Light"
+    .future [style*="color"],
+    .future [class*="ansi-fg-"]
+      color: inherit !important
+
   // --- The line view ---------------------------------------------------------
   // Space Mono at the editor's 14px on 24px lines, 8px from the panel's
   // edges.

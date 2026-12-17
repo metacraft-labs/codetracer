@@ -1812,6 +1812,14 @@ fixed in the light theme only (Nikolay, 2026-12-17):
 - The Problems panel's error and warning counts were at 80% strength, 3.31:1
   and 3.39:1; they are full strength now, and the error count is one red
   darker (error-800), 5.19:1 and 4.56:1.
+- Call Trace's argument values (green) and return values (blue) were 4.33:1
+  and 4.46:1; each is one shade darker now (green-800, blue-700), 6.15:1 and
+  5.78:1.
+- Terminal Output: a coloured word not printed yet at the current point was
+  its terminal colour dimmed, 2.55:1 (yellow) and 2.65:1 (green). It now
+  shows in the dimmed body colour, as the rest of the not-printed output
+  (5.3:1, D-77), and takes its colour once printed. The dark theme's
+  not-printed text (50 %) is unchanged.
 
 ```guard
 src/frontend/styles/components/empty_states.styl :: .repl-msg-wrapper,
@@ -1828,6 +1836,9 @@ src/frontend/styles/components/empty_states.styl :: opacity: by-mode(0.6, 0.7)
 src/frontend/styles/components/golden_layout.styl :: color: by-mode(colors-ui-text-primary-disabled, colors-ui-text-primary-label-subtle) !important
 src/frontend/styles/components/status_bar.styl :: color: by-mode(colors-ui-text-primary-label-subtle, colors-ui-text-primary-caption)
 src/frontend/styles/components/problems.styl :: color: by-mode(#f85149, colors-error-800)
+src/frontend/styles/default_white_theme.styl :: CALLTRACE_ARGS_COLOR = colors-green-800
+src/frontend/styles/default_white_theme.styl :: CALLTRACE_RETURN_COLOR = colors-blue-700
+src/frontend/styles/components/terminal.styl :: .future [class*="ansi-fg-"]
 ```
 
 ## Focus rules
