@@ -551,6 +551,71 @@ proc applyPatchToIndex*(patch, cwd: cstring) =
     proc(message: string) =
       cerror "Failed to stage hunks: " & message)
 
+proc discardChangesInWorkingTree*(paths: seq[string]; cwd: cstring;
+                                  onDone: proc() = nil) =
+  ## Revert working-tree modifications for `paths` via the VCS facade
+  ## (`vcs.discardChanges`, i.e. `git restore -- <paths>` in Desktop/Electron
+  ## and the facade endpoint in web/server mode).
+  if paths.len == 0:
+    return
+  if not ctPlatform().can(capVcsWrite):
+    cerror "Failed to discard changes: version control is not available here"
+    return
+  let future = ctPlatform().vcs.discardChanges(
+    (if cwd.isNil: "" else: $cwd), paths)
+  let outcome = ctAwaitSync(future)
+  if outcome.ok:
+    gitMemo.clear()
+    if onDone != nil:
+      onDone()
+    return
+  if outcome.error.kind != pkTimeout:
+    cerror "Failed to discard changes: " & $outcome.error
+    return
+  future.onComplete(
+    proc(settled: PlatformOutcome[Nothing]) =
+      if not settled.ok:
+        cerror "Failed to discard changes: " & $settled.error
+      else:
+        gitMemo.clear()
+        if onDone != nil:
+          onDone()
+        if gitRedraw != nil:
+          gitRedraw(),
+    proc(message: string) =
+      cerror "Failed to discard changes: " & message)
+
+proc discardPatchFromWorkingTree*(patch, cwd: cstring; onDone: proc() = nil) =
+  ## Revert selected hunks from the working tree via `vcs.applyPatch(..., reverse = true)`.
+  if patch.isNil or ($patch).len == 0:
+    return
+  if not ctPlatform().can(capVcsWrite):
+    cerror "Failed to discard hunks: version control is not available here"
+    return
+  let future = ctPlatform().vcs.applyPatch(
+    (if cwd.isNil: "" else: $cwd), $patch, reverse = true)
+  let outcome = ctAwaitSync(future)
+  if outcome.ok:
+    gitMemo.clear()
+    if onDone != nil:
+      onDone()
+    return
+  if outcome.error.kind != pkTimeout:
+    cerror "Failed to discard hunks: " & $outcome.error
+    return
+  future.onComplete(
+    proc(settled: PlatformOutcome[Nothing]) =
+      if not settled.ok:
+        cerror "Failed to discard hunks: " & $settled.error
+      else:
+        gitMemo.clear()
+        if onDone != nil:
+          onDone()
+        if gitRedraw != nil:
+          gitRedraw(),
+    proc(message: string) =
+      cerror "Failed to discard hunks: " & message)
+
 proc isGitRepository*(cwd: cstring): bool =
   ## Check whether `cwd` is inside a git working tree.
   let result_str = gitExec(@[cstring"rev-parse", cstring"--is-inside-work-tree"], cwd)

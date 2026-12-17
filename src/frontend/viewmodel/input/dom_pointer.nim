@@ -114,8 +114,11 @@ const
     # Terminal Output (K32): a fragment, and a line past its text.
     ("terminalOutput", "[data-event-index]", "row"),
     ("terminalOutput", ".terminal-line", "row"),
-    # The VCS pane (K34, K53): a changed file's diff button, a commit's
-    # expander.
+    # The VCS pane (K34, K53): working-tree discard buttons own their own
+    # clicks; a changed file's diff button opens its diff; a commit's expander
+    # toggles its accordion.
+    ("vcs", "[data-ct-vcs-discard-path]", ""),
+    ("vcs", "[data-ct-vcs-discard-all]", ""),
     ("vcs", "[data-ct-vcs-file-diff]", "row"),
     ("vcs", "[data-ct-vcs-commit-toggle]", "toggle"),
     # Find in Files (K35).

@@ -1561,6 +1561,23 @@ proc stageSelectedHunks(self: UnifiedDiffComponent) =
   self.syncIntoVM()
   self.refreshModel()
 
+proc discardSelectedHunks(self: UnifiedDiffComponent) =
+  ## VCS-Panel.md, "Hunk Operations": "Discard hunk — revert individual hunks
+  ## in the working tree". Refused in DeepReview mode (`mutatingHunkOpsEnabled`).
+  let vm = self.ensureUnifiedDiffVM()
+  if vm.isNil or not vm.mutatingHunkOpsEnabled():
+    return
+  let patch = vm.buildPatchFromSelectedHunks()
+  if patch.len == 0:
+    return
+  discardPatchFromWorkingTree(cstring(patch), gitWorkingDirectory(self.data),
+    onDone = proc() =
+      self.initialized = false
+      self.ensureSourceCache().invalidate()
+      vm.clearHunkSelection()
+      self.syncIntoVM()
+      self.refreshModel())
+
 proc scheduleDeletedLineTokens*(self: UnifiedDiffComponent; attempt: int) =
   ## Repaint the deleted lines with their syntax tokens, once they have any
   ## (`review_diff_editor.scheduleReviewDeletedLineTokens`).
@@ -1870,6 +1887,7 @@ proc tabCallbacks(self: UnifiedDiffComponent; vm: VCSVM): UnifiedDiffCallbacks =
   UnifiedDiffCallbacks(
     onCopySelectedHunks: proc() = component.copySelectedHunks(),
     onStageSelectedHunks: proc() = component.stageSelectedHunks(),
+    onDiscardSelectedHunks: proc() = component.discardSelectedHunks(),
     onClearSelectedHunks: proc() =
       vm.clearHunkSelection()
       component.applyDecorations(),

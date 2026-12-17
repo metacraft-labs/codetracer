@@ -23,7 +23,7 @@ type
   JsEv {.importc: "Event".} = ref object
 
 const
-  PointerBindings: array[301, PointerBinding] = [
+  PointerBindings: array[303, PointerBinding] = [
     (cstring".ct-origin-inline-chain-hop", hkRow, false),
     (cstring".ct-origin-inline-chain-terminator", hkNone, false),
     (cstring".ct-origin-hop", hkRow, false),
@@ -302,6 +302,8 @@ const
     (cstring".hunk-toolbar-button", hkControl, false),
     (cstring".hunk-toolbar-button-subtle", hkControl, false),
     (cstring".vcs-file-diff-btn", hkControl, false),
+    (cstring".vcs-working-discard-btn", hkControl, false),
+    (cstring".vcs-working-discard-all-btn", hkControl, false),
     (cstring".video-player-component.picker-active", hkControl, false),
     (cstring".video-player-component .video-player-button", hkControl, false),
     (cstring".video-player-component .video-player-scrub-range:disabled", hkControl, true),

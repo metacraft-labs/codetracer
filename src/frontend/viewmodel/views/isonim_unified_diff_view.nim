@@ -61,6 +61,7 @@ type
     ## rely on.
     onCopySelectedHunks*: proc()
     onStageSelectedHunks*: proc()
+    onDiscardSelectedHunks*: proc()
     onClearSelectedHunks*: proc()
     onOpenFullFile*: proc(path: string)
       ## The heading's file name was clicked: open the full file
@@ -94,8 +95,8 @@ proc renderHunkToolbar[R, N](r: R; vm: VCSVM;
                    callbacks.onCopySelectedHunks()):
           text copyButtonText(vm.hunkCopyFeedback.val)
   # VCS-Panel.md, "DeepReview Mode": "Commit operations: Disabled (read-only
-  # view)".  Staging is offered only where there is a working tree to stage
-  # into; selection and copy-as-patch stay available in both modes.
+  # view)".  Staging and discarding are offered only where there is a working
+  # tree to mutate; selection and copy-as-patch stay available in both modes.
   if vm.mutatingHunkOpsEnabled():
     let stage = ui(r):
       button(class = "hunk-toolbar-button ct-button-text-xs-tertiary",
@@ -104,6 +105,14 @@ proc renderHunkToolbar[R, N](r: R; vm: VCSVM;
                  callbacks.onStageSelectedHunks()):
         text "Stage hunks"
     r.appendChild(actions, stage)
+    let discardHunks = ui(r):
+      button(class = "hunk-toolbar-button ct-button-text-xs-tertiary",
+             `data-ct-vcs-discard-hunks` = "1",
+             onclick = proc() =
+               if callbacks.onDiscardSelectedHunks != nil:
+                 callbacks.onDiscardSelectedHunks()):
+        text "Discard hunks"
+    r.appendChild(actions, discardHunks)
   let clear = ui(r):
     button(class = "hunk-toolbar-button hunk-toolbar-button-subtle ct-button-text-xs-tertiary",
            onclick = proc() =

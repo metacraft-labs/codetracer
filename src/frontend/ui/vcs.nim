@@ -27,6 +27,7 @@ import
 import git_cli
 import ../viewmodel/page_lifetime
 import agent_activity
+from agent_trace_sync import resolveEditorForPath
 from unified_diff import requestDocumentScroll
 from ../viewmodel/viewmodels/diff_target import isWholeCommitTarget
 import ../viewmodel/viewmodels/vcs_vm
@@ -954,6 +955,54 @@ proc startReviewForTraceDiff*(data: Data; diff: Diff; title: string;
   data.startOptions.deepReview = data.deepReviewData
   startDeepReviewNavigation(data)
 
+proc setRestoredEditorValue(editor: MonacoEditor; text: cstring) {.importjs: """
+(function(ed, txt) {
+  try {
+    var model = ed && ed.getModel ? ed.getModel() : null;
+    if (model) {
+      if (model.getAllDecorations && model.deltaDecorations) {
+        var ids = model.getAllDecorations().map(function(d) { return d.id; });
+        if (ids.length > 0) model.deltaDecorations(ids, []);
+      }
+      model.setValue(txt);
+    } else if (ed && ed.setValue) {
+      ed.setValue(txt);
+    }
+  } catch (e) {}
+})(#, #)""".}
+
+proc reloadEditorsAfterDiscard(self: VCSComponent; paths: seq[string]) =
+  ## After `git restore -- <paths>` completes, sync any open Monaco editor tab
+  ## displaying one of those paths so the editor reflects the restored disk text
+  ## immediately instead of showing stale pre-discard edits.
+  let root = $self.repositoryRoot()
+  for rel in paths:
+    if rel.len == 0:
+      continue
+    let full =
+      if utils.isAbsolutePath(rel) or root.len == 0: rel
+      else: root & "/" & rel
+    let ed = resolveEditorForPath(full)
+    if not ed.isNil and not ed.monacoEditor.isNil:
+      let diskText = fsReadTextFile(cstring(full))
+      if not diskText.isNil:
+        if not ed.flow.isNil:
+          try: ed.flow.clear()
+          except: discard
+        setRestoredEditorValue(ed.monacoEditor, diskText)
+
+proc discardWorkingFiles(self: VCSComponent; paths: seq[string]) =
+  ## Revert tracked working-tree edits via the VCS facade and refresh open
+  ## editors + VCS working-tree state immediately.
+  if self.isNil or paths.len == 0:
+    return
+  let cwd = self.getWorkingDirectory()
+  discardChangesInWorkingTree(paths, cwd, onDone = proc() =
+    self.reloadEditorsAfterDiscard(paths)
+    self.lastStatusSnapshot = nil
+    self.refreshVCSData()
+    self.syncLegacyVCSIntoVM())
+
 proc vcsCallbacks(component: VCSComponent): VCSCallbacks =
   ## What the pane's controls do, on `component`'s git data.
   VCSCallbacks(
@@ -989,6 +1038,14 @@ proc vcsCallbacks(component: VCSComponent): VCSCallbacks =
       component.syncLegacyVCSIntoVM(),
     onOpenFileDiff: proc(target: string) =
       component.openUnifiedDiffTab(target),
+    onDiscardFile: proc(path: string) =
+      component.discardWorkingFiles(@[path]),
+    onDiscardAll: proc() =
+      let vm = ensureVCSVM(component)
+      if not vm.isNil:
+        let paths = vm.discardableWorkingTreePaths()
+        if paths.len > 0:
+          component.discardWorkingFiles(paths),
     onOpenCommit: proc(index: int; target: string) =
       ## A plain click on a commit: expand it (exclusively, as a plain click
       ## always has) and open its whole-commit diff — VCS-Panel.md, "Commit

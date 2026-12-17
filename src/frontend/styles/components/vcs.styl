@@ -824,6 +824,43 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   max-height: 40%
   min-height: 0
 
+.vcs-working-header
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.5em
+
+.vcs-working-title
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+
+// Working-tree discard buttons share the hunk toolbar's extra-small tertiary
+// text-button look (`ct-button-text-xs-tertiary`), without uppercase or bold
+// inherited from `.vcs-section-header`.
+.vcs-working-discard-all-btn, .vcs-working-discard-btn
+  font-family: FONT_UI
+  font-size: unit(type-ui-size-label-sm / 16, 'rem')
+  font-weight: 500
+  text-transform: none
+  letter-spacing: 0
+  line-height: "calc(%s - 2 * %s)" % (CONTROL_HEIGHT_XS BUTTON_BORDER_WIDTH)
+  padding: 0 0.45em
+  white-space: nowrap
+  flex-shrink: 0
+  user-select: none
+
+.vcs-working-discard-btn
+  margin-left: auto
+  opacity: 0.78
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease
+
+.vcs-working-file:hover .vcs-working-discard-btn,
+.vcs-working-file.vcs-pointer-rests .vcs-working-discard-btn,
+.vcs-working-discard-btn:focus-visible
+  opacity: 1
+
 // The working tree's files sit on a darker fill than the commit history,
 // which keeps the panel colour. Halfway from the panel to the canvas
 // (#222222 dark / #eae8e6 light): the full canvas read too dark, and no

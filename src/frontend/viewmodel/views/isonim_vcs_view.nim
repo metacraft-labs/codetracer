@@ -99,6 +99,10 @@ type
     onSetTraceContext*: proc(id: int)
     onRefresh*: proc()
     onOpenFileDiff*: proc(target: string)
+    ## Discard working-tree edits for a single tracked path (`git restore --`).
+    onDiscardFile*: proc(path: string)
+    ## Discard working-tree edits for all tracked working-tree paths.
+    onDiscardAll*: proc()
 
 # ---------------------------------------------------------------------------
 # CSS class helpers
@@ -247,6 +251,14 @@ proc invokeRefresh(callbacks: VCSCallbacks) =
 proc invokeOpenFileDiff*(callbacks: VCSCallbacks; target: string) =
   if callbacks.onOpenFileDiff != nil:
     callbacks.onOpenFileDiff(target)
+
+proc invokeDiscardFile*(callbacks: VCSCallbacks; path: string) =
+  if callbacks.onDiscardFile != nil and path.len > 0:
+    callbacks.onDiscardFile(path)
+
+proc invokeDiscardAll*(callbacks: VCSCallbacks) =
+  if callbacks.onDiscardAll != nil:
+    callbacks.onDiscardAll()
 
 # ---------------------------------------------------------------------------
 # IntersectionObserver sentinel (JS only)
@@ -1016,10 +1028,14 @@ proc renderChangedFileRow*[R](r: R; callbacks: VCSCallbacks;
 
 proc renderWorkingTreeRow[R](r: R; callbacks: VCSCallbacks;
                              file: VCSFileRow): auto =
-  ## One working-tree file: its state letter and its repository path. A click
-  ## opens the file's working-tree diff (`file:<path>`), the target the
-  ## changed-file rows already use.
-  let rowTarget = "file:" & file.path
+  ## One working-tree file: its state letter, its repository path, and (for
+  ## tracked files) a Discard button that reverts working-tree edits via
+  ## `vcs.discardChanges`. Clicking the row itself opens the file's
+  ## working-tree diff (`file:<path>`), the target changed-file rows already
+  ## use.
+  let rowPath = file.path
+  let rowTarget = "file:" & rowPath
+  let canDiscard = isDiscardableWorkingFile(file.status)
   var row: typeof(r.createElement("div"))
   let node = ui(r):
     tdiv(ref = row, class = "vcs-file-item vcs-working-file"):
@@ -1027,7 +1043,16 @@ proc renderWorkingTreeRow[R](r: R; callbacks: VCSCallbacks;
                    statusClass(file.status)):
         text statusLabel(file.status)
       span(class = "vcs-file-name vcs-working-path"):
-        text file.path
+        text rowPath
+      if canDiscard:
+        button(class = "vcs-working-discard-btn ct-button-text-xs-tertiary",
+               `type` = "button",
+               title = "Discard changes to " & rowPath,
+               `aria-label` = "Discard changes to " & rowPath,
+               `data-ct-vcs-discard-path` = rowPath,
+               onclick = proc() =
+                 callbacks.invokeDiscardFile(rowPath)):
+          text "Discard"
   r.attachFileDiffClick(row, callbacks, rowTarget)
   node
 
@@ -1037,12 +1062,23 @@ proc renderWorkingTree[R](r: R; vm: VCSVM; callbacks: VCSCallbacks): auto =
   ## every changed file with its state, above the commit history.
   var list: typeof(r.createElement("div"))
   let files = vm.workingTreeFiles.val
+  let hasDiscardable = vm.discardableWorkingTreePaths().len > 0
   let panel = ui(r):
     tdiv(class = "vcs-working-tree"):
-      tdiv(class = "vcs-section-header"):
-        text VCSWorkingTreeTitle
-        span(class = "vcs-working-count"):
-          text " (" & $files.len & ")"
+      tdiv(class = "vcs-section-header vcs-working-header"):
+        span(class = "vcs-working-title"):
+          text VCSWorkingTreeTitle
+          span(class = "vcs-working-count"):
+            text " (" & $files.len & ")"
+        if hasDiscardable:
+          button(class = "vcs-working-discard-all-btn ct-button-text-xs-tertiary",
+                 `type` = "button",
+                 title = "Discard all working-tree changes",
+                 `aria-label` = "Discard all working-tree changes",
+                 `data-ct-vcs-discard-all` = "1",
+                 onclick = proc() =
+                   callbacks.invokeDiscardAll()):
+            text "Discard all"
       tdiv(ref = list, class = "vcs-file-list vcs-working-list")
   if files.len == 0:
     let empty = ui(r):

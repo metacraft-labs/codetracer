@@ -41,6 +41,7 @@ import isonim/testing/mock_dom
 
 import ../../viewmodels/vcs_vm
 import ../../views/isonim_vcs_view
+import ../../views/isonim_unified_diff_view
 import ../../platform/vcs
 import ../../host/desktop_native
 import ../../host/native_vcs
@@ -352,5 +353,110 @@ suite "PLAT-47 deliverable 4: one working tree for every VCS pane":
     ck s.changes[1].previousPath == "old.txt"
     let rows = workingTreeRowsOf(s)
     ck rows[4].baseName == "untracked.txt"
+
+  test "working-tree Discard buttons dispatch and restore tracked files in a real repo":
+    let repo = fixtureRepo()
+    createRoot proc(dispose: proc()) =
+      let vm = createVCSVM()
+      let facade = newDesktopNativePlatform().vcs
+      vm.refreshFromFacade(facade, repo)
+      ck vm.discardableWorkingTreePaths() == @["added.txt", "notes.txt"]
+      ck not isDiscardableWorkingFile("?")
+      ck not isDiscardableWorkingFile("untracked")
+      ck isDiscardableWorkingFile("M")
+
+      var discardedFiles: seq[string] = @[]
+      var discardAllCount = 0
+      let callbacks = VCSCallbacks(
+        onDiscardFile: proc(path: string) =
+          discardedFiles.add(path)
+          discard awaitSync(facade.discardChanges(repo, @[path]))
+          vm.refreshFromFacade(facade, repo),
+        onDiscardAll: proc() =
+          inc discardAllCount)
+      let root = renderVCSPanel[MockRenderer, MockNode](MockRenderer(), vm, callbacks)
+      var discardBtns, discardAllBtns: seq[MockNode] = @[]
+      root.allByClass("vcs-working-discard-btn", discardBtns)
+      root.allByClass("vcs-working-discard-all-btn", discardAllBtns)
+      # Only tracked rows (`A added.txt`, `M notes.txt`) get Discard; `? scratch.txt` does not.
+      ck discardBtns.len == 2
+      ck discardAllBtns.len == 1
+      var btnPaths: seq[string] = @[]
+      var notesBtn: MockNode = nil
+      for btn in discardBtns:
+        let p = btn.attributes.getOrDefault("data-ct-vcs-discard-path", "")
+        btnPaths.add(p)
+        if p == "notes.txt":
+          notesBtn = btn
+      ck btnPaths == @["added.txt", "notes.txt"]
+      ck notesBtn != nil
+
+      # Trigger Discard all callback.
+      discardAllBtns[0].fireEvent("click")
+      ck discardAllCount == 1
+
+      # Trigger per-file Discard on modified `notes.txt`: runs real `git restore -- notes.txt`
+      # and refreshes the working tree so `M notes.txt` disappears while `added.txt` and `scratch.txt` stay.
+      notesBtn.fireEvent("click")
+      ck discardedFiles == @["notes.txt"]
+      var remaining: seq[string] = @[]
+      for f in vm.workingTreeFiles.val:
+        remaining.add(f.status & " " & f.path)
+      ck "M notes.txt" notin remaining
+      ck "? scratch.txt" in remaining
+      dispose()
+    removeDir(repo.parentDir)
+
+  test "unified diff hunk toolbar offers Discard hunks in working tree and hides it in DeepReview":
+    createRoot proc(dispose: proc()) =
+      let vm = createVCSVM()
+      vm.setDeepReviewMode(false)
+      vm.setUnifiedDiff(true, @[
+        VCSDiffFileRow(
+          path: "pricing.php",
+          status: "M",
+          fileIndex: 0,
+          hunks: @[
+            VCSHunkRow(
+              oldStart: 70, oldCount: 3,
+              newStart: 70, newCount: 4,
+              lines: @[
+                VCSDiffLineRow(lineType: "context", oldLine: 70, newLine: 70, content: "    }"),
+                VCSDiffLineRow(lineType: "added", oldLine: 0, newLine: 71, content: "    unset($item);"),
+              ],
+            )
+          ],
+        )
+      ])
+      vm.selectHunk(0, 0)
+      var discardHunksClicks = 0
+      let callbacks = UnifiedDiffCallbacks(
+        onDiscardSelectedHunks: proc() =
+          inc discardHunksClicks)
+      let root = renderUnifiedDiffTab[MockRenderer, MockNode](
+        MockRenderer(), vm, "unifiedDiff-discard-test", callbacks)
+      var discardHunkBtns: seq[MockNode] = @[]
+      root.allByClass("hunk-toolbar-button", discardHunkBtns)
+      var foundDiscard: MockNode = nil
+      for b in discardHunkBtns:
+        if b.attributes.getOrDefault("data-ct-vcs-discard-hunks", "") == "1":
+          foundDiscard = b
+      ck foundDiscard != nil
+      ck textOf(foundDiscard) == "Discard hunks"
+      foundDiscard.fireEvent("click")
+      ck discardHunksClicks == 1
+
+      # Read-only DeepReview mode must hide Discard hunks (VCS-Panel.md).
+      vm.setDeepReviewMode(true)
+      let reviewRoot = renderUnifiedDiffTab[MockRenderer, MockNode](
+        MockRenderer(), vm, "unifiedDiff-discard-review-test", callbacks)
+      var reviewBtns: seq[MockNode] = @[]
+      reviewRoot.allByClass("hunk-toolbar-button", reviewBtns)
+      var reviewHasDiscard = false
+      for b in reviewBtns:
+        if b.attributes.getOrDefault("data-ct-vcs-discard-hunks", "") == "1":
+          reviewHasDiscard = true
+      ck not reviewHasDiscard
+      dispose()
 
 echo "CHECKS: ", CHECKS
