@@ -264,6 +264,9 @@ type
     panY*: Signal[float]
     viewportTool*: Signal[ViewportToolMode]
     stageCssWidth*, stageCssHeight*: float
+    ## Bumped when the stage's CSS size changes, so text that depends on it
+    ## (the fitted zoom percentage) re-renders on a panel resize.
+    stageCssRev*: Signal[int]
 
     ## Per-session Visual Replay snapshot store for multi-process choreography
     ## (preserves per-process live/history, FPS, frame, Precision, and viewport
@@ -1072,6 +1075,21 @@ proc spatialZoomLabel*(vm: VideoPlayerVM): string =
   of szActual100: "100%"
   of szCustom: $int(round(vm.spatialZoom.val * 100.0)) & "%"
 
+proc spatialZoomPercent*(vm: VideoPlayerVM): string =
+  ## The image's zoom as a percentage in every mode. In Fit it is the scale
+  ## the fit gives for the current panel size, so the desktop's zoom box
+  ## never repeats the Fit button's word (Nikolay, 2026-12-16). "–" until
+  ## the stage and the frame have a size.
+  if vm.isNil: return "–"
+  if not vm.stageCssRev.isNil:
+    discard vm.stageCssRev.val   # re-read on a panel resize
+  if vm.spatialZoomMode.val != szFit:
+    return vm.spatialZoomLabel()
+  if vm.stageCssWidth <= 0.0 or vm.stageCssHeight <= 0.0 or
+      vm.frameVm.frameWidth.val <= 0 or vm.frameVm.frameHeight.val <= 0:
+    return "–"
+  $int(round(vm.currentViewportLayout().effectiveScale * 100.0)) & "%"
+
 proc selectPixelFromStagePoint*(vm: VideoPlayerVM;
                                 stageX, stageY: float;
                                 stageW = 0.0; stageH = 0.0): Option[tuple[x, y: int]] =
@@ -1498,9 +1516,12 @@ proc setStageCssSize*(vm: VideoPlayerVM; width, height: float) =
   ## layout and pan clamping.
   if width <= 0.0 or height <= 0.0:
     return
+  let changed = width != vm.stageCssWidth or height != vm.stageCssHeight
   vm.stageCssWidth = width
   vm.stageCssHeight = height
   vm.clampPanToStage(width, height)
+  if changed and not vm.stageCssRev.isNil:
+    vm.stageCssRev.val = vm.stageCssRev.val + 1
 
 proc enterPickerMode*(vm: VideoPlayerVM) =
   vm.pause()
@@ -1682,6 +1703,7 @@ proc createVideoPlayerVM*(frameVm: FrameViewerVM): VideoPlayerVM =
       panY: createSignal(0.0),
       viewportTool: createSignal(vtInspectPixel),
       stageCssWidth: 0.0,
+      stageCssRev: createSignal(0),
       stageCssHeight: 0.0,
       activeSessionKey: "",
       sessionSnapshots: initTable[string, VideoPlayerSessionSnapshot](),

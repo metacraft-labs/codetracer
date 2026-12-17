@@ -56,8 +56,10 @@ proc drawCallClass(vm: FrameViewerVM; index: int): string =
   else:
     "frame-viewer-draw-call"
 
-proc drawCallText(call: VisualReplayDrawCall): string =
-  "#" & $call.index & " " & call.name & " GEID " & $call.geid
+proc drawCallMetaText(call: VisualReplayDrawCall): string =
+  ## The call's place in the frame, beside its name: interface text, while the
+  ## name is program data (the GL call), so the two take different faces.
+  "#" & $call.index & " · GEID " & $call.geid
 
 proc imageAltText(vm: FrameViewerVM): string =
   "Visual replay " & frameStatusText(vm)
@@ -81,6 +83,15 @@ proc frameInputValue(vm: FrameViewerVM): string =
 proc maxFrameValue(vm: FrameViewerVM): string =
   if vm.frameCount.val > 0: $(vm.frameCount.val - 1) else: "0"
 
+proc frameRangeStyle(vm: FrameViewerVM): string =
+  ## How far along the frames the scrubber is, for the track's filled part
+  ## (frame_viewer.styl): a native range input draws no fill of its own.
+  let last = vm.frameCount.val - 1
+  let percent =
+    if last > 0: min(100, max(0, vm.currentFrame.val * 100 div last))
+    else: 0
+  "--frame-viewer-fill: " & $percent & "%"
+
 proc onDrawCallClick(vm: FrameViewerVM; index: int): proc() =
   let captured = index
   result = proc() = vm.scrubToDrawCall(captured)
@@ -91,7 +102,9 @@ proc renderDrawCall[R, N](r: R; vm: FrameViewerVM;
     button(class = drawCallClass(vm, index),
            onclick = onDrawCallClick(vm, index)):
       span(class = "frame-viewer-draw-call-name"):
-        text drawCallText(call())
+        text call().name
+      span(class = "frame-viewer-draw-call-meta"):
+        text drawCallMetaText(call())
       span(class = "frame-viewer-draw-call-pipeline"):
         text call().pipeline
 
@@ -172,21 +185,25 @@ proc renderFrameViewerPanel*[R, N](r: R; vm: FrameViewerVM): N =
         span(class = connectionStatusClass(vm)):
           text connectionStatusText(vm)
         tdiv(class = "frame-viewer-frame-controls"):
+          # Design System chevrons (D-57), drawn by the stylesheet; the
+          # `title` is the tooltip and the button's name (D-31).
           button(class = "frame-viewer-prev-frame", title = "Previous frame",
                  onclick = proc() = vm.previousFrame()):
-            text "<"
+            discard
           span(class = "frame-viewer-frame-label"):
             text frameStatusText(vm)
             text frameCountText(vm)
           button(class = "frame-viewer-next-frame", title = "Next frame",
                  onclick = proc() = vm.nextFrame()):
-            text ">"
+            discard
       tdiv(class = "frame-viewer-scrubber"):
         input(class = "frame-viewer-frame-range",
               `type` = "range",
               min = "0",
               max = maxFrameValue(vm),
-              value = frameInputValue(vm))
+              value = frameInputValue(vm),
+              title = "Frame",
+              style = frameRangeStyle(vm))
       tdiv(class = "frame-viewer-body"):
         tdiv(class = "frame-viewer-frame-stage"):
           tdiv(class = "frame-viewer-empty", display = emptyDisplay(vm)):
@@ -204,7 +221,7 @@ proc renderFrameViewerPanel*[R, N](r: R; vm: FrameViewerVM): N =
             text selectedPixelText(vm)
           tdiv(class = "frame-viewer-draw-calls"):
             tdiv(class = "frame-viewer-draw-calls-header"):
-              text "Draw Calls"
+              text "Draw calls"
             tdiv(ref = drawCallsEmpty):
               discard
             tdiv(ref = drawCalls):
