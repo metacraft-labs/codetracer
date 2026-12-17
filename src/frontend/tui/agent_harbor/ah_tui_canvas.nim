@@ -142,13 +142,20 @@ type
       ## surface/base/card, the web's dropdown surface: a dropped surface's
       ## first choice of ground (`dropGround` steps off it where it is too
       ## near what the surface covers)
-    chip*: string    ## a control's own ground (+, +N, a badge, Retry)
+    chip*: string
+      ## A control's own ground (+, +N, a badge, Retry), at least
+      ## `DropGroundMinContrast` off the panel it lies on: Dark #3c3c3c on
+      ## #282828 (1.34:1), Light surface/primary/tertiary-hover #cfccc7 on
+      ## #efeeec (1.38:1). Light's tertiary (#d9d6d1) is 1.25:1 off its
+      ## panel since D-44 (codetracer-design-system#16).
     chipOnSelected*: string
       ## A control's ground on the selected-row ground (the `+N` chip of the
-      ## selected fleet row), where the web draws the chip's outline: the
-      ## panel's, a step off the selection in both modes (#282828 against
-      ## #3c3c3c, #e6e2db against #c8c2b5). `chip` is not: in Dark it is the
-      ## selected row's own grey.
+      ## selected fleet row), where the web draws the chip's outline: a step
+      ## off the selection in both modes. Dark: the panel (#282828 against
+      ## #3c3c3c, 1.34:1). Light: surface/base/card, lighter than the
+      ## selection (#f7f6f4 against #d9d6d1, 1.34:1); the panel (#efeeec) is
+      ## 1.25:1 off it since D-44. `chip` is not: in Dark it is the selected
+      ## row's own grey.
     chosen*: string  ## the active filter chip
     milestoneBand*: string
       ## Every other milestone of Initiative Progress at its wide width: the
@@ -162,7 +169,7 @@ type
       ## window's ground and a panel's in both modes, where the web and GPUI
       ## draw a hairline above the bar. Dark: surface/base/raised (#161616,
       ## below the window's #1b1b1b and the panel's #282828); Light: the
-      ## card (#dbd6cc, below the panel's #e6e2db and the window's #f8f6f2).
+      ## card (#f7f6f4 since D-44; the window's ground is the same stone/50).
 
 # ---------------------------------------------------------------------------
 # Colours
@@ -205,9 +212,11 @@ proc tone*(p: AhPalette): AhTone =
          filters: tokenHexOf(dtColorsUiSurfaceBaseRaised, p.mode),
          menu: p.menu,
          # Dark's tertiary is its stripe's ground: a chip on a stripe takes
-         # the next grey up.
-         chip: (if dark: p.activeTab else: p.tertiary),
-         chipOnSelected: p.panel,
+         # the next grey up. Light's tertiary is 1.25:1 off its panel, so a
+         # chip takes the tertiary's hover step (1.38:1).
+         chip: (if dark: p.activeTab
+                else: tokenHexOf(dtColorsUiSurfacePrimaryTertiaryHover, p.mode)),
+         chipOnSelected: (if dark: p.panel else: p.menu),
          chosen: p.activeTab,
          milestoneBand: (if dark: p.hover else: p.menu),
          playbackBar: (if dark: tokenHexOf(dtColorsUiSurfaceBaseRaised, p.mode)
@@ -810,8 +819,8 @@ proc errorBlock*(c: var AhCanvas; parent: AhNode; row, col, width, height: int;
   c.centred(whyLines, r, c.p.textCaption, "error", message)
   # Retry on the controls' own ground (`tone.chip`, the tab bar's Retry's):
   # the web outlines the button, and the secondary surface it fills it with
-  # is the panel's own in Light and 1.17:1 off it in Dark, so it read as
-  # text.
+  # is near the panel's own in Light and 1.17:1 off it in Dark, so it read
+  # as text.
   let label = " Retry "
   let rc = col + max(0, (width - widthOf(label)) div 2)
   discard c.put(r, rc, label, c.p.textLabel, bg = c.tone.chip)
