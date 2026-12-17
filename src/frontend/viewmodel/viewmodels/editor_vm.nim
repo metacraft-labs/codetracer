@@ -384,8 +384,13 @@ proc createEditorVM*(store: ReplayDataStore): EditorVM =
 
     let virtualFiles = createSignal(newSeq[VirtualFileTab]())
     let activeVirtualUri = createSignal("")
-    let onOpenVirtualFile = createSignal(OpenVirtualFileProc(nil))
-    let onOpenTraceFromVirtualFile = createSignal(OpenTraceFromVirtualFileProc(nil))
+    # TYPED VARS, for `test_results_vm`'s `noRunner` reason: `nim js` emits
+    # `createSignal(OpenVirtualFileProc(nil))` as `null.bind(null)`, which
+    # throws inside `createEditorVM` and leaves the whole layout empty.
+    var noOpenVirtualFile: OpenVirtualFileProc
+    var noOpenTraceFromVirtualFile: OpenTraceFromVirtualFileProc
+    let onOpenVirtualFile = createSignal(noOpenVirtualFile)
+    let onOpenTraceFromVirtualFile = createSignal(noOpenTraceFromVirtualFile)
 
     let activeVirtualFile = createMemo[Option[VirtualFileTab]] proc(): Option[VirtualFileTab] =
       let uri = activeVirtualUri.val
