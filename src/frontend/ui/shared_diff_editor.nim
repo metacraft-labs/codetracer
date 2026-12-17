@@ -660,20 +660,39 @@ proc applyDiffThemeVariables(c: JsObject; light: bool) =
       }
     })(""", c, ", ", decls, ");"].}
 
-var diffsFollowTheme = false
+var
+  diffsFollowTheme = false
+  liveDiffs: seq[tuple[diff: SharedDiffEditor; light: bool]]
+    ## The diffs a theme switch repaints, until they are disposed, each with
+    ## the theme it was last drawn in.
 
-proc followThemeSwitches() =
-  ## Every shared diff in the document takes the new theme's colours when the
-  ## desktop switches theme (`monaco.editor.setTheme`), as Monaco's own diffs
-  ## do. Registered once, with the first diff.
+proc followThemeSwitches(d: SharedDiffEditor; light: bool) =
+  ## The diff takes the new theme when the desktop switches theme
+  ## (`monaco.editor.setTheme`), as Monaco's own diffs do: its colour
+  ## variables, and its removed lines redrawn. Those lines are zones built
+  ## once from the old revision's tokens, with each token's colour written
+  ## inline (`lineContentElement`), so the editors' own repaint never reaches
+  ## them: a diff opened dark and switched to light kept the dark theme's
+  ## near-white code (#F3F3F3) on the light red. The editors have followed
+  ## the theme by the time this runs (`onSharedThemeChange`), so the redraw
+  ## takes the new colours. Only a diff whose theme CHANGED is touched: the
+  ## desktop also names its theme once while it starts, and a redraw then
+  ## left the source editor empty.
+  liveDiffs.add (d, light)
   if diffsFollowTheme: return
   diffsFollowTheme = true
   onSharedThemeChange(proc(dark: bool) =
-    var hosts: JsObject
-    {.emit: [hosts, " = typeof document === 'undefined' ? [] : ",
-             "Array.from(document.querySelectorAll('.ct-shared-diff-editor'));"].}
-    for i in 0 ..< int(jsNum(hosts["length"])):
-      applyDiffThemeVariables(hosts[i], not dark))
+    var kept: seq[tuple[diff: SharedDiffEditor; light: bool]] = @[]
+    for entry in liveDiffs:
+      let diff = entry.diff
+      if diff.modified.isNil or diff.modified.disposed: continue
+      if entry.light == not dark:
+        kept.add entry
+        continue
+      kept.add (diff, not dark)
+      applyDiffThemeVariables(diff.container, not dark)
+      diff.redrawDiff()
+    liveDiffs = kept)
 
 proc newSharedDiffEditor*(host: JsObject; options: JsObject; fontSize: int;
                           fontFamily: string; darkTheme: bool;
@@ -696,9 +715,9 @@ proc newSharedDiffEditor*(host: JsObject; options: JsObject; fontSize: int;
   let lightTheme = not isNilOrUndef(themeOpt) and
     ($jsStr(themeOpt)).toLowerAscii.contains("white")
   applyDiffThemeVariables(c, lightTheme)
-  followThemeSwitches()
   discard host.appendChild(c)
   d.container = c
+  followThemeSwitches(d, lightTheme)
   # The old revision: its gutter, as a strip beside the new revision.
   let oldHost = createEl("div")
   oldHost.setAttr("class", "editor original ct-diff-original-host")

@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 
 // Unified High-Level Chronology / Event Log & Typed Presets
 // Strictly matches CodeTracer's native Dark & Light design-system tokens
@@ -57,7 +58,7 @@
   background: colors-ui-surface-base-card
   border: 0.0625rem solid colors-ui-border-secondary
   color: colors-ui-text-primary-label
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-size: 0.625rem
   font-variant-numeric: tabular-nums
   white-space: nowrap
@@ -203,7 +204,7 @@
     color: colors-ui-text-primary-headings
 
 .ct-chron-chip-count
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-size: 0.625rem
   font-variant-numeric: tabular-nums
   color: colors-ui-text-primary-label
@@ -317,7 +318,7 @@
 .ct-chron-col-id
   flex: 0 0 2.25rem
   text-align: right
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-variant-numeric: tabular-nums
   color: colors-ui-text-primary-label
 
@@ -338,7 +339,7 @@
   border: 0.0625rem solid colors-ui-border-secondary
   background: colors-ui-surface-base-raised
   color: colors-ui-text-primary-body-subtle
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-size: 0.6875rem
   line-height: 1.25
 
@@ -395,7 +396,7 @@
   overflow: hidden
   text-overflow: ellipsis
   white-space: nowrap
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   color: colors-ui-text-primary-body
 
 .ct-chron-body-text
@@ -409,7 +410,7 @@
   gap: 0.5rem
   min-width: 7.5rem
   text-align: right
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-variant-numeric: tabular-nums
   white-space: nowrap
 
@@ -453,25 +454,25 @@
   overflow: hidden
   text-overflow: ellipsis
   white-space: nowrap
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
 
 .ct-chron-col-status
   flex: 0 0 4.75rem
   text-align: right
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-variant-numeric: tabular-nums
 
 .ct-chron-col-duration
   flex: 0 0 3.75rem
   text-align: right
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-variant-numeric: tabular-nums
   color: colors-ui-text-primary-label
 
 .ct-chron-col-size
   flex: 0 0 4rem
   text-align: right
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-variant-numeric: tabular-nums
   color: colors-ui-text-primary-label
 
@@ -481,7 +482,7 @@
   overflow: hidden
   text-overflow: ellipsis
   white-space: nowrap
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   color: colors-ui-text-primary-body-subtle
 
 .ct-chron-col-call
@@ -490,13 +491,13 @@
   overflow: hidden
   text-overflow: ellipsis
   white-space: nowrap
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   color: colors-ui-text-primary-body
 
 .ct-chron-col-gas
   flex: 0 0 4.5rem
   text-align: right
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-variant-numeric: tabular-nums
   color: colors-ui-text-primary-label
 
@@ -506,7 +507,7 @@
   overflow: hidden
   text-overflow: ellipsis
   white-space: nowrap
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   color: colors-ui-text-primary-label
 
 // ---------------------------------------------------------------------------
@@ -536,7 +537,7 @@
 .ct-chron-detail-tick,
 .ct-chron-detail-proc,
 .ct-chron-detail-loc
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
 
 .ct-chron-jump-btn
   flex: 0 0 auto !important
@@ -550,7 +551,7 @@
   display: grid
   grid-template-columns: max-content minmax(0, 1fr)
   gap: 0.1875rem 0.75rem
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-size: 0.6875rem
   line-height: 1.4
 
@@ -585,7 +586,7 @@
     display: block
 
   code
-    font-family: "SpaceMono", monospace
+    font-family: FONT_CODE
     padding: 0.0625rem 0.25rem
     border-radius: 0.1875rem
     background: colors-ui-surface-base-card
@@ -595,7 +596,7 @@
   table
     border-collapse: collapse
     width: 100%
-    font-family: "SpaceMono", monospace
+    font-family: FONT_CODE
     font-size: 0.6875rem
 
   th, td
@@ -633,7 +634,7 @@
   font-weight: 600
 
 .ct-bh-mono
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
 
 .ct-bh-muted
   color: colors-ui-text-primary-label

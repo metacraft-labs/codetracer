@@ -11,6 +11,7 @@ from viewmodel / viewmodels / c_formatter import FormattedCResult,
   formatGeneratedC, primaryFormattedRow, rawLine1OfFormattedRow
 from viewmodel / viewmodels / nim_c_producer import isGeneratedNimC
 from ui / editor_chrome import demangleNimIdentifiersOfConfig
+from ui / code_font import currentCodeFontEditorFamily
 from ui / native_dock import NativeDock, nativeDockOf, openPane, activatePane,
   findPane, findPaneByLabel
 from headless_app / desktop_panes import paneOfContent
@@ -41,8 +42,11 @@ proc codeFontFamily*(ui: Components): cstring =
   ## Every editor goes through here rather than naming a face itself, so a font
   ## chosen from the menus only has to be written to `ui.codeFontFamily` to take
   ## effect everywhere.
+  ##
+  ## The default is View > Fonts' choice in force (`ui/code_font`, D-81),
+  ## which is Space Mono until the user picks another.
   if ui.isNil or ui.codeFontFamily.isNil or ui.codeFontFamily == cstring"":
-    CODE_FONT_FAMILY
+    cstring(currentCodeFontEditorFamily())
   else:
     ui.codeFontFamily
 
