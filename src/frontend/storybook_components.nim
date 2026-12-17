@@ -1591,8 +1591,25 @@ proc renderStoryStatusBar(r: WebRenderer; container: isonim_dom.Element;
                           processText: "ready",
                           locationText: StoryStopPath & ":" & $StoryStopLine,
                           locationTitle: StoryStopPath & ":" & $StoryStopLine),
-    showNotifications: showNotifications,
   ))
+  if showNotifications:
+    # The notification history is the right sidebar's Notifications panel
+    # (`renderNotificationHistory`), not part of the bar; shown beside it.
+    let panelHost = createHost(container, "div", "notificationsComponent-0")
+    renderNotificationHistoryInto(r, panelHost, NotificationHistoryModel(
+      history: @[
+        StatusNotificationRecord(index: 2, kindClass: "error",
+                                 variantClass: "default",
+                                 text: "Build failed: 2 errors",
+                                 timeText: "10:42:07"),
+        StatusNotificationRecord(index: 1, kindClass: "warning",
+                                 variantClass: "default",
+                                 text: "Trace is from an older recorder",
+                                 timeText: "10:41:55"),
+        StatusNotificationRecord(index: 0, kindClass: "info",
+                                 variantClass: "default",
+                                 text: "Replay ready", timeText: "10:41:50"),
+      ]))
 
 proc statusBarHost(container: isonim_dom.Element; id: string): isonim_dom.Element =
   ## A host the status bar rendered (the bottom strip, the collapsed-icon zone).
@@ -3469,7 +3486,6 @@ proc renderNoirStatusBar(r: WebRenderer; container: isonim_dom.Element;
                           processText: "ready",
                           locationText: locationText,
                           locationTitle: locationText),
-    showNotifications: false,
   ))
 
 proc mountNoirWorkbench(container: isonim_dom.Element; fixture: string): DisposeProc =

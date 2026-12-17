@@ -746,33 +746,87 @@ suite "IsoNim Status Shell — structure":
     check dismissed == 3
     check actionHit == (3, 0)
 
-  test "notification history renders newest-first records from model":
-    let r = MockRenderer()
-    let model = StatusShellModel(
-      showNotifications: true,
-      notificationHistory: @[
-        StatusNotificationRecord(
-          index: 2,
-          kindClass: "error",
-          variantClass: "secondary",
-          text: "second",
-          dismissible: false),
-        StatusNotificationRecord(
-          index: 1,
-          kindClass: "info",
-          variantClass: "secondary",
-          text: "first",
-          dismissible: false)
-      ],
-      base: StatusBaseModel())
-    let panel = renderStatusShell[MockRenderer, MockNode](r, model)
-    let messages = findAllByClass(panel, "notification-message")
+  # The history is the right sidebar's Notifications panel (Nikolay,
+  # 2026-12-17), laid out as the PROBLEMS pane: the Problems header band,
+  # counts and filter buttons, one Problems row per notice with its severity
+  # edge and time, and the shared empty message. The sidebar tab gives the
+  # title and the ×, so the panel draws neither.
+  proc renderHistory(model: NotificationHistoryModel;
+                     callbacks = NotificationHistoryCallbacks()): MockNode =
+    renderNotificationHistory[MockRenderer, MockNode](MockRenderer(), model,
+                                                      callbacks)
 
-    check findByClass(panel, "status-notification-header").textContent ==
-      "Notifications"
-    check messages.len == 2
-    check messages[0].textContent == "second"
-    check messages[1].textContent == "first"
+  proc historyModel(filter = nhfAll): NotificationHistoryModel =
+    NotificationHistoryModel(
+      filter: filter,
+      history: @[
+        StatusNotificationRecord(index: 3, kindClass: "error",
+          variantClass: "secondary", text: "engine stopped", timeText: "15:34:30",
+          actions: @[StatusNotificationActionRecord(label: "Retry")]),
+        StatusNotificationRecord(index: 2, kindClass: "warning",
+          variantClass: "secondary", text: "limit reached", timeText: "15:34:22"),
+        StatusNotificationRecord(index: 1, kindClass: "success",
+          variantClass: "secondary", text: "recorded", timeText: "15:34:20"),
+        StatusNotificationRecord(index: 0, kindClass: "info",
+          variantClass: "secondary", text: "start reached", timeText: "15:34:18")])
+
+  test "notification history renders newest-first records from model":
+    let panel = renderHistory(historyModel())
+    check panel.attributes.getOrDefault("id", "") == "notifications-container"
+    let messages = findAllByClass(panel, "notification-message")
+    check messages.len == 4
+    check messages[0].textContent == "engine stopped"
+    check messages[3].textContent == "start reached"
+
+  test "the status bar no longer holds the notification history":
+    let panel = renderStatusShell[MockRenderer, MockNode](MockRenderer(),
+      StatusShellModel(base: StatusBaseModel()))
+    check findAllByClass(panel, "notification-history").len == 0
+    check findAllByClass(panel, "notification-message").len == 0
+
+  test "notification history: Problems header, counts, rows with time":
+    let panel = renderHistory(historyModel())
+    check findByClass(panel, "problems-header") != nil
+    check findByClass(panel, "problems-count-error").textContent == "1"
+    check findByClass(panel, "problems-count-warning").textContent == "1"
+    let rows = findAllByClass(panel, "notification-history-row")
+    check rows.len == 4
+    check "problems-severity-error" in rows[0].attributes.getOrDefault("class", "")
+    check "problems-severity-success" in rows[2].attributes.getOrDefault("class", "")
+    let times = findAllByClass(panel, "notification-history-time")
+    check times[0].textContent == "15:34:30"
+    check findAllByClass(panel, "problems-filter-btn").len == 5  # 4 filters + Retry
+    check findAllByClass(panel, "notification-history-close").len == 0
+
+  test "notification history: a filter shows only its kind; Info holds success":
+    let errorRows = findAllByClass(renderHistory(historyModel(nhfErrors)),
+                                   "notification-message")
+    check errorRows.len == 1
+    check errorRows[0].textContent == "engine stopped"
+    let info = renderHistory(historyModel(nhfInfo))
+    check findAllByClass(info, "notification-message").len == 2
+    var activeLabels: seq[string]
+    for button in findAllByClass(info, "problems-filter-btn"):
+      if "active" in button.attributes.getOrDefault("class", "").split(' '):
+        activeLabels.add button.textContent
+    check activeLabels == @["Info"]
+
+  test "notification history: empty shows the shared empty message":
+    let panel = renderHistory(NotificationHistoryModel())
+    check findByClass(panel, "problems-empty").textContent == NotificationHistoryEmptyText
+    check findAllByClass(panel, "notification-history-row").len == 0
+
+  test "notification history: filter and action buttons call back":
+    var picked = nhfAll
+    var actionHit = (-1, -1)
+    let panel = renderHistory(historyModel(), NotificationHistoryCallbacks(
+      onFilter: proc(filter: NotificationHistoryFilter) = picked = filter,
+      onAction: proc(index: int; actionIndex: int) = actionHit = (index, actionIndex)))
+    let buttons = findAllByClass(panel, "problems-filter-btn")
+    buttons[2].fireEvent("click")
+    check picked == nhfWarnings
+    findByClass(panel, "notification-action-button").fireEvent("click")
+    check actionHit == (3, 0)
 
 suite "IsoNim Menu Shell — structure":
 

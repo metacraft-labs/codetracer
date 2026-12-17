@@ -1888,6 +1888,10 @@ type
   ExtensionsPageComponent* = ref object of Component
     ## Extensions Marketplace virtual page tab (`ct-virtual://extensions`);
     ## see `viewmodel/viewmodels/extensions_page_vm.ExtensionsPageVM`.
+  NotificationsComponent* = ref object of Component
+    ## The notification history sidebar pane (`Content.Notifications`). It
+    ## holds no state: the notices are the status component's, which draws
+    ## them into the pane's container (`ui/status.renderNotificationPanes`).
     discard
 
   TraceLogComponent* = ref object of Component
