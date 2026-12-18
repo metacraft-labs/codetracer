@@ -970,9 +970,11 @@ proc reviewSession*(s: StageState; run: string; live: bool) =
 proc reviewDataset*(s: StageState; variant: string) =
   ## A review dataset (`deepreview/fixtures/sample-review.json`), written into
   ## the run's root as the variant asks, and the review the next
-  ## `open-review` opens. A session reference names the replay agent
-  ## (`agent-activity-deepreview/fixtures/acp-replay-agent.js`), which the
-  ## review resolves the way `ct review collect` stamps it: by reference.
+  ## `open-review` opens. A session reference names the session by id, as
+  ## `ct review collect` stamps it; the replay agent
+  ## (`agent-activity-deepreview/fixtures/acp-replay-agent.js`) that resolves
+  ## it is the reviewer's setting, `CODETRACER_AGENT_ACP_COMMAND` /
+  ## `_ARGS` in the launch's environment, never the dataset's (SEC-850).
   let sample = repo() / "src/tests/gui/tests/deepreview/fixtures/sample-review.json"
   let dir = s.root / "review"
   createDir(dir)
@@ -980,8 +982,9 @@ proc reviewDataset*(s: StageState; variant: string) =
   proc withSession(id: string; args: seq[string]): JsonNode =
     result = parseJson(readFile(sample))
     result["session"] = %*{"sessionId": id, "backend": "acp", "workspacePath": dir,
-                           "taskId": "", "agentCommand": replayAgent, "agentArgs": args,
-                           "endpoint": ""}
+                           "taskId": ""}
+    s.launch.env["CODETRACER_AGENT_ACP_COMMAND"] = replayAgent
+    s.launch.env["CODETRACER_AGENT_ACP_ARGS"] = args.join(" ")
   var dataset: JsonNode
   case variant
   of "plain":

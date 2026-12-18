@@ -197,7 +197,10 @@ proc decodeReviewDatasetJson*(fixture: string): ct_types.DeepReviewData =
   if node.hasKey("session") and node["session"].kind == JObject:
     let session = node["session"]
     var agentArgs: seq[string] = @[]
-    for arg in session{"agentArgs"}.items:
+    # `getElems`, not `items`: a session reference need not carry
+    # `agentArgs` (SEC-850: `ct review collect` no longer writes it), and
+    # `items` dereferences a missing key.
+    for arg in session{"agentArgs"}.getElems:
       agentArgs.add arg.getStr("")
     result.session = ct_types.DeepReviewSessionRef(
       sessionId: session{"sessionId"}.getStr(""),
