@@ -3582,6 +3582,251 @@ impl MaterializedReplaySession {
     /// `gdscript-coroutine` marker pair per `await`; the built-in
     /// [`ContinuationPatternSet`](crate::async_continuation::ContinuationPatternSet)
     /// recognises it. Returns the links in registration order.
+    /// Resolve an incoming async `ContinuationLink` for `current_frame`
+    /// at or before `at_step`, returning `(reg_step, reg_frame, reg_fn, cur_fn, reg_line_text)`
+    /// so value-origin chains seamlessly cross async suspend/resume and callback
+    /// boundaries.
+    fn resolve_async_continuation_origin_hop(
+        &self,
+        current_frame: CallKey,
+        at_step: StepId,
+        expr_loader: &mut ExprLoader,
+        meta_dat_sources_root: Option<&Path>,
+    ) -> Option<(StepId, CallKey, String, String, String)> {
+        let links = self.continuation_links();
+        let best = links.iter().rev().find(|l| {
+            if l.outcome == crate::async_continuation::AsyncLinkOutcome::Unresolved {
+                return false;
+            }
+            let cont = l.continuation.step_id;
+            if cont.0 < 0 || cont.0 > at_step.0 {
+                return false;
+            }
+            cont == at_step || self.reader.call_key_for_step(cont) == Some(current_frame)
+        })?;
+        let reg_step = best.registration.step_id;
+        if reg_step.0 < 0 || reg_step == at_step {
+            return None;
+        }
+        let reg_frame = self.reader.call_key_for_step(reg_step)?;
+        let reg_fn = self.function_name_for_call(reg_frame);
+        let cur_fn = self.function_name_for_call(current_frame);
+        let reg_line_text = self
+            .reader
+            .step(reg_step)
+            .and_then(|sr| {
+                let p = self.reader.path(sr.path_id)?;
+                let probe = expr_loader.source_probe_path(self.reader.workdir(), p);
+                let (txt, orig) = expr_loader.get_source_line_v2(
+                    &probe,
+                    sr.line.0.max(0) as usize,
+                    meta_dat_sources_root,
+                    self.reader.path_version_ordinal(sr.path_id),
+                );
+                if orig != SourceOrigin::Unavailable {
+                    Some(txt)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default();
+        Some((reg_step, reg_frame, reg_fn, cur_fn, reg_line_text))
+    }
+
+    /// Detect whether `expr` is a source literal (numeric, string, or
+    /// boolean literal) so clicking a literal in the editor navigates directly
+    /// to its defining/binding line, including across an async continuation hop.
+    fn is_source_literal(expr: &str) -> bool {
+        let s = expr.trim();
+        if s.is_empty() {
+            return false;
+        }
+        if matches!(s, "true" | "false" | "True" | "False" | "null" | "None" | "nil") {
+            return true;
+        }
+        if (s.starts_with('"') && s.ends_with('"') && s.len() >= 2)
+            || (s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2)
+            || (s.starts_with('`') && s.ends_with('`') && s.len() >= 2)
+        {
+            return true;
+        }
+        let body = s.strip_prefix('-').unwrap_or(s);
+        if body.is_empty() {
+            return false;
+        }
+        if let Some(hex) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
+            return !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit() || c == '_');
+        }
+        let mut saw_digit = false;
+        let mut saw_dot = false;
+        for ch in body.chars() {
+            if ch.is_ascii_digit() {
+                saw_digit = true;
+            } else if ch == '.' && !saw_dot {
+                saw_dot = true;
+            } else if ch != '_' {
+                return false;
+            }
+        }
+        saw_digit
+    }
+
+    /// Resolve a clicked source literal to the step/line where that literal
+    /// originates or is bound (checking the current step, earlier steps in the
+    /// same frame, and the initiating registration across an async link).
+    fn resolve_literal_origin_chain(
+        &self,
+        literal: &str,
+        query_step: StepId,
+        current_frame: CallKey,
+        expr_loader: &mut ExprLoader,
+        meta_dat_sources_root: Option<&Path>,
+    ) -> Option<OriginChain> {
+        let needle = literal.trim();
+        let line_contains_literal = |step_id: StepId, expr_loader: &mut ExprLoader| -> Option<(String, Location)> {
+            let sr = self.reader.step(step_id)?;
+            let p = self.reader.path(sr.path_id)?;
+            let probe = expr_loader.source_probe_path(self.reader.workdir(), p);
+            let (txt, orig) = expr_loader.get_source_line_v2(
+                &probe,
+                sr.line.0.max(0) as usize,
+                meta_dat_sources_root,
+                self.reader.path_version_ordinal(sr.path_id),
+            );
+            if orig != SourceOrigin::Unavailable && txt.contains(needle) {
+                let ck = self.reader.call_key_for_step(step_id).unwrap_or(current_frame);
+                let loc = self.reader.load_location(step_id, ck, expr_loader);
+                Some((txt, loc))
+            } else {
+                None
+            }
+        };
+
+        let mut hops = Vec::new();
+        let target_step;
+        let mut target_frame = current_frame;
+
+        // First check if an incoming async continuation's registration line holds the literal
+        // (e.g. `await compute(42)` or `setTimeout(() => use(x), 42)`), crossing async hops!
+        if let Some((reg_step, reg_frame, reg_fn, cur_fn, reg_line_text)) =
+            self.resolve_async_continuation_origin_hop(current_frame, query_step, expr_loader, meta_dat_sources_root)
+            && reg_line_text.contains(needle)
+        {
+            let loc = self.reader.load_location(reg_step, reg_frame, expr_loader);
+            hops.push(OriginHop {
+                kind: WireOriginKind::Literal,
+                target_expr: needle.to_string(),
+                source_expr: needle.to_string(),
+                source_variable: None,
+                location: loc,
+                source_text: reg_line_text.clone(),
+                step_id: reg_step.0,
+                frame_transition: Some(WireFrameTransition {
+                    kind: FrameTransitionKind::ParameterPass,
+                    from_function: reg_fn.clone(),
+                    to_function: cur_fn,
+                    call_key: reg_frame.0,
+                }),
+                operand_snapshots: Vec::new(),
+                truncated_operands: false,
+                confidence: 0.9,
+                classification_provenance: Some("built-in: async-literal-origin".to_string()),
+                correlation_transition: None,
+            });
+            let mut term = Terminator::new(TerminatorKind::Literal);
+            term.expression = needle.to_string();
+            term.function = Some(reg_fn);
+            term.source_line = Some(reg_line_text);
+            return Some(OriginChain {
+                query_variable: needle.to_string(),
+                query_step_id: query_step.0,
+                hops,
+                terminator: term,
+                truncated: false,
+                continuation_token: None,
+                metrics: OriginMetrics::default(),
+                cross_process_spans: Vec::new(),
+                confidence: 0.9,
+            });
+        }
+
+        // Otherwise locate the literal on the current step or an earlier step in the frame.
+        if let Some((txt, loc)) = line_contains_literal(query_step, expr_loader) {
+            target_step = query_step;
+            hops.push(OriginHop {
+                kind: WireOriginKind::Literal,
+                target_expr: needle.to_string(),
+                source_expr: needle.to_string(),
+                source_variable: None,
+                location: loc,
+                source_text: txt.clone(),
+                step_id: target_step.0,
+                frame_transition: None,
+                operand_snapshots: Vec::new(),
+                truncated_operands: false,
+                confidence: 1.0,
+                classification_provenance: Some("built-in: source-literal".to_string()),
+                correlation_transition: None,
+            });
+            let mut term = Terminator::new(TerminatorKind::Literal);
+            term.expression = needle.to_string();
+            term.function = Some(self.function_name_for_call(target_frame));
+            term.source_line = Some(txt);
+            return Some(OriginChain {
+                query_variable: needle.to_string(),
+                query_step_id: query_step.0,
+                hops,
+                terminator: term,
+                truncated: false,
+                continuation_token: None,
+                metrics: OriginMetrics::default(),
+                cross_process_spans: Vec::new(),
+                confidence: 1.0,
+            });
+        }
+
+        // Walk backward up to 64 steps to locate a literal definition line.
+        let low = (query_step.0 - 64).max(0);
+        for s in (low..query_step.0).rev() {
+            let sid = StepId(s);
+            if let Some((txt, loc)) = line_contains_literal(sid, expr_loader) {
+                target_step = sid;
+                target_frame = self.reader.call_key_for_step(sid).unwrap_or(current_frame);
+                hops.push(OriginHop {
+                    kind: WireOriginKind::Literal,
+                    target_expr: needle.to_string(),
+                    source_expr: needle.to_string(),
+                    source_variable: None,
+                    location: loc,
+                    source_text: txt.clone(),
+                    step_id: target_step.0,
+                    frame_transition: None,
+                    operand_snapshots: Vec::new(),
+                    truncated_operands: false,
+                    confidence: 0.85,
+                    classification_provenance: Some("built-in: source-literal-scan".to_string()),
+                    correlation_transition: None,
+                });
+                let mut term = Terminator::new(TerminatorKind::Literal);
+                term.expression = needle.to_string();
+                term.function = Some(self.function_name_for_call(target_frame));
+                term.source_line = Some(txt);
+                return Some(OriginChain {
+                    query_variable: needle.to_string(),
+                    query_step_id: query_step.0,
+                    hops,
+                    terminator: term,
+                    truncated: false,
+                    continuation_token: None,
+                    metrics: OriginMetrics::default(),
+                    cross_process_spans: Vec::new(),
+                    confidence: 0.85,
+                });
+            }
+        }
+        None
+    }
+
     pub fn continuation_links(&self) -> Vec<crate::async_continuation::ContinuationLink> {
         crate::async_continuation::ContinuationPatternSet::built_in().discover_links(self.reader.events())
     }
@@ -3723,6 +3968,17 @@ impl MaterializedReplaySession {
                 // terminator rather than scanning all the way to
                 // step 0 and falsely reporting `RecordingStart`.
                 if self.reader.variable_id_for(&args.variable_name).is_none() {
+                    if Self::is_source_literal(&args.variable_name)
+                        && let Some(lit_chain) = self.resolve_literal_origin_chain(
+                            &args.variable_name,
+                            query_step,
+                            frame,
+                            expr_loader,
+                            meta_dat_sources_root,
+                        )
+                    {
+                        return Ok(lit_chain);
+                    }
                     let mut term = Terminator::new(TerminatorKind::UnknownVariable);
                     term.expression = args.variable_name.clone();
                     return Ok(OriginChain {
@@ -3882,6 +4138,43 @@ impl MaterializedReplaySession {
                             continue;
                         }
                         None => {
+                            // Before terminating at ParameterAtRecordStart, check if
+                            // this frame is an async continuation / callback resumed across a
+                            // ContinuationLink. If so, bridge the origin chain back to the
+                            // initiating registration step/frame and keep walking!
+                            if let Some((reg_step, reg_frame, reg_fn, cur_fn, reg_line_text)) = self
+                                .resolve_async_continuation_origin_hop(
+                                    current_frame,
+                                    call_step,
+                                    expr_loader,
+                                    meta_dat_sources_root,
+                                )
+                            {
+                                let location = self.reader.load_location(reg_step, reg_frame, expr_loader);
+                                hops.push(OriginHop {
+                                    kind: WireOriginKind::CrossThreadCopy,
+                                    target_expr: current_var_name.clone(),
+                                    source_expr: current_var_name.clone(),
+                                    source_variable: Some(current_var_name.clone()),
+                                    location,
+                                    source_text: reg_line_text,
+                                    step_id: reg_step.0,
+                                    frame_transition: Some(WireFrameTransition {
+                                        kind: FrameTransitionKind::ParameterPass,
+                                        from_function: reg_fn,
+                                        to_function: cur_fn,
+                                        call_key: reg_frame.0,
+                                    }),
+                                    operand_snapshots: Vec::new(),
+                                    truncated_operands: false,
+                                    confidence: 0.85,
+                                    classification_provenance: Some("built-in: async-continuation-hop".to_string()),
+                                    correlation_transition: None,
+                                });
+                                current_frame = reg_frame;
+                                current_step = reg_step;
+                                continue;
+                            }
                             terminator = Terminator::new(TerminatorKind::ParameterAtRecordStart);
                             terminator.expression = current_var_name.clone();
                             break;
@@ -3921,6 +4214,42 @@ impl MaterializedReplaySession {
                         });
                         current_var_name = source_expr;
                         current_step = StepId(binding_step.0 - 1);
+                        continue;
+                    }
+                    // Before terminating at RecordingStart, check if we are
+                    // inside an async continuation/callback frame and bridge back to
+                    // the initiating registration call.
+                    if let Some((reg_step, reg_frame, reg_fn, cur_fn, reg_line_text)) = self
+                        .resolve_async_continuation_origin_hop(
+                            current_frame,
+                            current_step,
+                            expr_loader,
+                            meta_dat_sources_root,
+                        )
+                    {
+                        let location = self.reader.load_location(reg_step, reg_frame, expr_loader);
+                        hops.push(OriginHop {
+                            kind: WireOriginKind::CrossThreadCopy,
+                            target_expr: current_var_name.clone(),
+                            source_expr: current_var_name.clone(),
+                            source_variable: Some(current_var_name.clone()),
+                            location,
+                            source_text: reg_line_text,
+                            step_id: reg_step.0,
+                            frame_transition: Some(WireFrameTransition {
+                                kind: FrameTransitionKind::ParameterPass,
+                                from_function: reg_fn,
+                                to_function: cur_fn,
+                                call_key: reg_frame.0,
+                            }),
+                            operand_snapshots: Vec::new(),
+                            truncated_operands: false,
+                            confidence: 0.85,
+                            classification_provenance: Some("built-in: async-continuation-hop".to_string()),
+                            correlation_transition: None,
+                        });
+                        current_frame = reg_frame;
+                        current_step = reg_step;
                         continue;
                     }
                     // Spec §6.1.6: a boundary terminator has no hop to

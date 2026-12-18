@@ -19,6 +19,7 @@
 import std/[options, strutils]
 
 import ../session_vm
+import ../store/types
 import ../viewmodels/[calltrace_vm, event_log_vm, state_vm, filesystem_vm,
                       point_list_vm, terminal_output_vm, search_results_vm,
                       low_level_code_vm, request_panel_vm, constraints_vm,
@@ -41,7 +42,9 @@ type
 const
   SessionPressOperations* = [
     "calltrace.go-to-call", "calltrace.toggle-call",
-    "calltrace.jump-to-search-result", "event-log.jump",
+    "calltrace.jump-to-search-result", "calltrace.toggle-logical-mode",
+    "calltrace.follow-async-connector", "calltrace.toggle-fork-group",
+    "calltrace.toggle-fork-branch", "event-log.jump",
     "event-log.sort", "variables.toggle-expand", "file-tree.activate",
     "point-list.select", "terminal-output.jump-to-write",
     "search.open-result", "requests.select", "low-level.go-to-source-line",
@@ -63,6 +66,46 @@ proc pressCalltrace*(vm: CalltraceVM; operation: string;
     if vm.isNil or result < 0:
       return false
     vm.jumpToSearchResult(result)
+    return true
+  if operation == "calltrace.toggle-logical-mode":
+    if vm.isNil:
+      return false
+    let modeAttr = attr("data-mode")
+    if modeAttr == "physical":
+      vm.setViewMode(ctmPhysical)
+    elif modeAttr == "logical":
+      vm.setViewMode(ctmLogical)
+    else:
+      vm.toggleViewMode()
+    return true
+  if operation == "calltrace.follow-async-connector":
+    if vm.isNil:
+      return false
+    let rawId = attr("data-link-id")
+    let dirAttr = attr("data-link-direction")
+    var lid = 0'u64
+    try:
+      lid = parseBiggestUInt(rawId)
+    except ValueError:
+      return false
+    let rev = dirAttr == "backward"
+    return vm.jumpAcrossAsyncLink(lid, reverse = rev)
+  if operation == "calltrace.toggle-fork-group":
+    if vm.isNil:
+      return false
+    let gid = attr("data-fork-group-id")
+    if gid.len == 0:
+      return false
+    vm.toggleForkGroup(gid)
+    return true
+  if operation == "calltrace.toggle-fork-branch":
+    if vm.isNil:
+      return false
+    let gid = attr("data-fork-group-id")
+    let bi = intOf(attr, "data-fork-branch-index")
+    if gid.len == 0 or bi < 0:
+      return false
+    vm.toggleForkBranch(gid, bi)
     return true
   let index = intOf(attr, "data-call-index")
   if vm.isNil or index < 0:

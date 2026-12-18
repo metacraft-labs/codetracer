@@ -58,6 +58,8 @@ const DriverOnlyDebugCommands* = [
   "reverseContinue",
   "ct/reverseStepIn",
   "ct/reverseStepOut",
+  "ct/step-into-async",
+  "ct/follow-continuation",
   "ct/calltrace-jump",
   "ct/event-jump",
   "ct/source-line-jump",

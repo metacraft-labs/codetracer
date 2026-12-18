@@ -2537,6 +2537,7 @@ test_lane_files() {
 			# same spawned `replay-server` — including the DAP `source` arm,
 			# which needs a server on the other end of it.
 			_tlf_find src/tests/gui/tests/source-access '*_test.nim'
+			echo src/frontend/viewmodel/tests/integration/test_async_connectors_real_trace.nim
 		} | sort
 		;;
 

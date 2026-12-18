@@ -63,6 +63,9 @@ import ./menu_keys
 import ../viewmodel/input/[dom_pointer, dom_pane_presses]
 import ./panel_host
 from ../viewmodel/session_vm import SessionViewModel
+from ./session_viewmodels import activeSessionVM
+from ../viewmodel/viewmodels/debug_controls_vm import stepIntoAsync, reverseStepIntoAsync
+from ../viewmodel/viewmodels/calltrace_vm import toggleViewMode
 import ../viewmodel/keymap/alt_tap
 from ../viewmodel/keymap/keymap_selection import selectKeymap
 from ../viewmodel/viewmodels/omnibar_vm import paletteFieldOf
@@ -990,6 +993,21 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
     return nkHandled
   of "debugger.reverse-step-over-statement":
     if not data.services.debugger.isNil: data.services.debugger.stepBackStatement()
+    return nkHandled
+  of "debugger.step-into-async":
+    let sess = activeSessionVM(data)
+    if not sess.isNil and not sess.debugControlsVM.isNil:
+      sess.debugControlsVM.stepIntoAsync()
+    return nkHandled
+  of "debugger.reverse-step-into-async":
+    let sess = activeSessionVM(data)
+    if not sess.isNil and not sess.debugControlsVM.isNil:
+      sess.debugControlsVM.reverseStepIntoAsync()
+    return nkHandled
+  of "calltrace.toggle-logical-mode":
+    let sess = activeSessionVM(data)
+    if not sess.isNil and not sess.calltraceVM.isNil:
+      sess.calltraceVM.toggleViewMode()
     return nkHandled
   of "layout.focus-pane":
     # The three panes the desktop focuses directly (the old `Alt+E` /

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 
 // use log::info;
@@ -25,6 +25,8 @@ pub struct TraceProcessor<'a> {
     depth: usize,
     call_stack: Vec<CallKey>,
     last_compound_infos: HashMap<Place, CompoundValueInfo>,
+    active_thread_id: Option<u64>,
+    spawned_threads: HashSet<u64>,
 }
 
 impl<'a> TraceProcessor<'a> {
@@ -37,6 +39,8 @@ impl<'a> TraceProcessor<'a> {
             depth: 0,
             call_stack: vec![],
             last_compound_infos: HashMap::new(),
+            active_thread_id: None,
+            spawned_threads: HashSet::new(),
         }
     }
 
@@ -447,10 +451,42 @@ impl<'a> TraceProcessor<'a> {
             TraceLowLevelEvent::Asm(asm_record) => {
                 self.db.instructions[self.current_step_id].extend(asm_record.clone());
             }
-            TraceLowLevelEvent::ThreadStart(_)
-            | TraceLowLevelEvent::ThreadExit(_)
-            | TraceLowLevelEvent::ThreadSwitch(_) => {
-                // Thread events are recorded but not yet used in postprocessing.
+            TraceLowLevelEvent::ThreadStart(tid) => {
+                if tid.0 != 0 && (self.active_thread_id.is_some() || tid.0 > 1) {
+                    self.spawned_threads.insert(tid.0);
+                    let spawn_step = self.current_step_id;
+                    self.db.events.push(DbRecordEvent {
+                        kind: EventLogKind::TraceLogEvent,
+                        metadata: format!("{:x} {} label=thread-{}", tid.0, spawn_step.0, tid.0),
+                        content: "ct-async-spawn:os-thread".to_string(),
+                        step_id: spawn_step,
+                    });
+                }
+            }
+            TraceLowLevelEvent::ThreadSwitch(tid) => {
+                if self.spawned_threads.remove(&tid.0) {
+                    let resume_step = StepId(self.db.steps.len() as i64);
+                    self.db.events.push(DbRecordEvent {
+                        kind: EventLogKind::TraceLogEvent,
+                        metadata: format!("{:x} {} label=thread-{}", tid.0, resume_step.0, tid.0),
+                        content: "ct-async-resume:os-thread".to_string(),
+                        step_id: self.current_step_id,
+                    });
+                }
+                self.active_thread_id = Some(tid.0);
+            }
+            TraceLowLevelEvent::ThreadExit(tid) => {
+                self.spawned_threads.remove(&tid.0);
+                if self.active_thread_id == Some(tid.0) {
+                    self.active_thread_id = None;
+                }
+                let exit_step = self.current_step_id;
+                self.db.events.push(DbRecordEvent {
+                    kind: EventLogKind::TraceLogEvent,
+                    metadata: format!("{:x} {}", tid.0, exit_step.0),
+                    content: "ct-async-release:os-thread".to_string(),
+                    step_id: exit_step,
+                });
             }
         }
         Ok(())

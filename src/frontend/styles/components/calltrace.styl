@@ -1039,3 +1039,152 @@
   // the left edge of the search input above.
   .local-calltrace-view .calltrace-call-line
     padding-left: 0.5em
+
+  // Physical <-> Logical Call Trace toggle pill
+  .calltrace-mode-toggle
+    display: flex
+    align-items: center
+    gap: 0.25rem
+    padding: 0.25rem PANEL_INSET 0.125rem PANEL_INSET
+
+  .calltrace-mode-btn
+    appearance: none
+    border: 0.0625rem solid colors-ui-border-secondary
+    border-radius: CONTROL_RADIUS
+    background: colors-ui-surface-base-panel
+    color: colors-ui-text-primary-body-subtle
+    font-family: FONT_UI
+    font-size: 0.6875rem
+    font-weight: 500
+    line-height: 1.25
+    padding: 0.1875rem 0.5rem
+    cursor: pointer
+
+    &.active
+      border-color: colors-ui-border-action
+      background: colors-ui-surface-primary-secondary-hover
+      color: colors-ui-text-primary-headings
+      font-weight: 600
+
+  // Interactive async connector buttons on Call Trace rows
+  .call-async-connectors
+    display: inline-flex
+    align-items: center
+    gap: 0.25rem
+    margin-left: 0.375rem
+
+  .call-async-connector
+    appearance: none
+    display: inline-flex
+    align-items: center
+    gap: 0.1875rem
+    height: 1.1875em
+    padding: 0 0.375em
+    border-radius: unit(border-border-radius-full / 16, 'rem')
+    border: 0.0625rem solid colors-ui-border-action
+    background: colors-ui-surface-primary-secondary-hover
+    color: colors-ui-text-primary-headings
+    font-family: FONT_UI
+    font-size: 0.72em
+    line-height: 1
+    cursor: pointer
+
+    &:hover
+      filter: brightness(1.12)
+
+    &-in
+      border-color: colors-ui-border-secondary
+      background: colors-ui-surface-base-panel
+
+    &-unresolved
+      opacity: 0.55
+      border-style: dashed
+      cursor: not-allowed
+
+  // Logical Call Trace & Fork-Join Parallelism visualization
+  .logical-calltrace-lines
+    display: flex
+    flex-direction: column
+    padding: 0.25rem PANEL_INSET 0.5rem PANEL_INSET
+    gap: 0.125rem
+
+  .logical-call-row
+    display: flex
+    align-items: center
+    gap: 0.375rem
+    min-height: 1.5625em
+    padding: 0.0625rem 0.375rem
+    border-radius: CONTROL_RADIUS
+    font-family: FONT_CODE
+    cursor: pointer
+
+    &:hover
+      background: LIST_HOVER_BG
+
+  .logical-async-stitch
+    display: flex
+    align-items: center
+    gap: 0.375rem
+    padding: 0.125rem 0.5rem
+    border-left: 0.125rem dashed colors-ui-border-action
+    color: colors-ui-text-primary-body-subtle
+    font-family: FONT_UI
+    font-size: 0.75rem
+    cursor: pointer
+
+    &:hover
+      color: colors-ui-text-primary-headings
+      background: LIST_HOVER_BG
+
+  .logical-fork-header
+    display: flex
+    align-items: center
+    gap: 0.375rem
+    padding: 0.25rem 0.5rem
+    margin-top: 0.25rem
+    border: 0.0625rem solid colors-ui-border-secondary
+    border-left: 0.1875rem solid colors-ui-border-action
+    border-radius: CONTROL_RADIUS
+    background: colors-ui-surface-base-panel
+    color: colors-ui-text-primary-headings
+    font-family: FONT_UI
+    font-size: 0.75rem
+    font-weight: 600
+    cursor: pointer
+
+  .logical-fork-branch
+    display: flex
+    align-items: center
+    gap: 0.375rem
+    padding: 0.1875rem 0.5rem
+    border-left: 0.125rem solid colors-ui-border-action
+    background: colors-ui-surface-base-canvas
+    color: colors-ui-text-primary-body
+    font-family: FONT_UI
+    font-size: 0.75rem
+    cursor: pointer
+
+  .logical-join-footer
+    display: flex
+    align-items: center
+    gap: 0.375rem
+    padding: 0.1875rem 0.5rem
+    margin-bottom: 0.25rem
+    border-top: 0.0625rem dashed colors-ui-border-secondary
+    color: colors-ui-text-primary-body-subtle
+    font-family: FONT_UI
+    font-size: 0.72rem
+    cursor: pointer
+
+  .logical-concurrency-badge
+    display: inline-flex
+    align-items: center
+    padding: 0.0625rem 0.375rem
+    border-radius: unit(border-border-radius-full / 16, 'rem')
+    font-family: FONT_UI
+    font-size: 0.625rem
+    font-weight: 600
+    text-transform: uppercase
+    letter-spacing: 0.03em
+    background: colors-ui-surface-primary-secondary-hover
+    color: colors-ui-text-primary-headings

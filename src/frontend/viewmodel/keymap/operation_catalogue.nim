@@ -862,6 +862,19 @@ const
     # operations its keys run.)
     op("inspect.open", GlobalTable, "Inspect"),
     op("modal.return-to-normal", GlobalTable, "Return to NORMAL"),
+    # --- Async continuation navigation & Logical Call Trace ------------------
+    op("debugger.step-into-async", GlobalTable, "Step Into Async"),
+    op("debugger.reverse-step-into-async", GlobalTable, "Reverse Step Into Async"),
+    op("calltrace.toggle-logical-mode", PaneTablePrefix & "calltrace",
+       "Toggle Physical / Logical Call Trace"),
+    op("calltrace.follow-async-connector", PaneTablePrefix & "calltrace",
+       "Follow Async Connector", oaTarget),
+    op("calltrace.toggle-fork-group", PaneTablePrefix & "calltrace",
+       "Toggle Fork-Join Group", oaTarget),
+    op("calltrace.toggle-fork-branch", PaneTablePrefix & "calltrace",
+       "Toggle Fork-Join Branch", oaTarget),
+    op("editor.async-click-navigate", EditorTable,
+       "Async-Aware Navigate to Origin", oaTarget),
   ]
 
 func parseColumnResize*(arg: string):

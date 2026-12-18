@@ -2594,6 +2594,13 @@ pub fn handle_request(
         "ct/sequence-diagram-load" => handler.sequence_diagram_load(req.clone(), sender.clone())?,
         "ct/sequence-diagram-stats" => handler.sequence_diagram_stats(req.clone(), sender.clone())?,
         "ct/sequence-diagram-jump-match" => handler.sequence_diagram_jump_match(req.clone(), sender.clone())?,
+        // Async continuation links, Step Into Async (CoStepIn), and logical
+        // fork-join group queries.
+        "ct/async-links" => handler.async_links(req.clone(), sender.clone())?,
+        "ct/step-into-async" | "ct/follow-continuation" => {
+            let args = req.arguments.clone();
+            handler.step_into_async(req.clone(), args, sender.clone())?
+        }
         // Same guard, and this is the command the defect was filed against:
         // two of its three callers sent payloads with no field in common with
         // `Location`, and every "Jump back" and every origin-chain hop seek

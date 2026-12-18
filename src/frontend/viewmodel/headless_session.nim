@@ -55,7 +55,8 @@ import session_vm
 import app/app_vm
 import sdk/[debugger_session, trace_source, breakpoints]
 import viewmodels/[state_vm, calltrace_vm, scratchpad_vm, event_log_vm,
-                  flow_vm, origin_chain_types]
+                  flow_vm, origin_chain_types, async_click_motion]
+export async_click_motion
 
 type
   EngineStalledAfterOpenError* = object of DapStalledError
@@ -1909,6 +1910,85 @@ proc loadValueOrigin*(s: HeadlessDebugSession; expression: string;
       resp.getOrDefault("message").getStr("the engine has no origin for " &
                                           expression))
   parseOriginChain(resp.getOrDefault("body"))
+
+proc loadAsyncLinks*(s: HeadlessDebugSession): tuple[
+    links: seq[AsyncContinuationLink],
+    groups: seq[ForkJoinGroup]] =
+  ## Query `ct/async-links` from replay-server, apply the answer into the
+  ## shared store (`calltrace.asyncLinks` / `calltrace.forkJoinGroups`), and
+  ## return the parsed links and fork-join groups.
+  let resp = s.backend.sendDapRequest("ct/async-links", newJObject())
+  discard s.backend.drainEvents()
+  if resp.getOrDefault("success").getBool(false):
+    discard s.session.store.applyAsyncLinksResponse(resp.getOrDefault("body"))
+    drain()
+  (s.session.store.calltrace.asyncLinks.val,
+   s.session.store.calltrace.forkJoinGroups.val)
+
+proc stepIntoAsync*(s: HeadlessDebugSession; reverse = false;
+                    linkId: int64 = -1): JsonNode =
+  ## Execute `ct/step-into-async` (CoStepIn forward or reverse) against the
+  ## live replay-server, consuming `stopped` and `ct/complete-move` when the
+  ## debugger moved across an async continuation edge.
+  var dbg = s.session.store.debugger.val
+  dbg.status = dsStepping
+  s.session.store.debugger.val = dbg
+
+  var args = %*{
+    "direction": (if reverse: "reverse" else: "forward"),
+    "reverse": reverse,
+  }
+  if linkId >= 0:
+    args["linkId"] = %linkId
+  let resp = s.backend.sendDapRequest("ct/step-into-async", args)
+  let body = resp.getOrDefault("body")
+  if not body.isNil and body.getOrDefault("moved").getBool(false):
+    discard s.backend.waitForEvent("stopped")
+    s.consumeCompleteMoveEvent()
+  else:
+    var idleDbg = s.session.store.debugger.val
+    idleDbg.status = dsIdle
+    s.session.store.debugger.val = idleDbg
+    discard s.backend.drainEvents()
+  if body.isNil: newJObject() else: body
+
+proc asyncClickAt*(s: HeadlessDebugSession; lineText: string;
+                   filePath: string; lineNo: int; col0: int;
+                   currentCallKey = ""): AsyncClickResolution =
+  ## Execute an async-aware editor click at `(lineNo, col0)` on `lineText`:
+  ## classifies variable/literal/async-keyword, queries value origin over
+  ## `replay-server` (crossing async continuation hops), and jumps to the
+  ## resolved origin or async continuation target.
+  let tok = classifyTokenAt(lineText, lineNo, col0)
+  if s.session.store.calltrace.asyncLinks.val.len == 0:
+    discard s.loadAsyncLinks()
+  let links = s.session.store.calltrace.asyncLinks.val
+  var originOpt = none(OriginChain)
+  if tok.kind in {ctkVariable, ctkLiteral}:
+    try:
+      originOpt = some(s.loadValueOrigin(tok.text))
+    except CatchableError:
+      originOpt = none(OriginChain)
+  result = resolveAsyncClickTarget(
+    tok,
+    currentCallKey,
+    filePath,
+    lineNo,
+    links,
+    originOpt,
+  )
+  case result.kind
+  of actNone:
+    discard
+  of actStepIntoAsync:
+    discard s.stepIntoAsync(reverse = false)
+  of actOriginJump, actLiteralOriginJump:
+    if result.targetStepId >= 0:
+      let resp = s.backend.sendDapRequest("ct/timeline-seek",
+        %*{"rrTicks": result.targetStepId})
+      if resp.getOrDefault("success").getBool(false):
+        discard s.backend.waitForEvent("stopped")
+        s.consumeCompleteMoveEvent()
 
 proc addToScratchpad*(s: HeadlessDebugSession; expression, value: string) =
   ## PLAT-50: pin `expression = value` to the scratchpad — the desktop's

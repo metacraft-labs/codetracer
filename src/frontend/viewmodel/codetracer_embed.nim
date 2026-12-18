@@ -168,6 +168,9 @@ export replay_data_store
 import viewmodels/calltrace_vm
 export calltrace_vm
 
+import viewmodels/async_click_motion
+export async_click_motion
+
 import viewmodels/event_log_vm
 export event_log_vm
 

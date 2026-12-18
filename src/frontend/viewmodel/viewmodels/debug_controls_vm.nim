@@ -348,6 +348,16 @@ proc reverseStepOut*(vm: DebugControlsVM) =
   if vm.canStepBackward.val:
     vm.store.requestStep(sdReverseStepOut)
 
+proc stepIntoAsync*(vm: DebugControlsVM) =
+  ## Step across an async continuation boundary to its resumed callback/await continuation.
+  if vm.canStepForward.val:
+    vm.store.requestStep(sdStepIntoAsync)
+
+proc reverseStepIntoAsync*(vm: DebugControlsVM) =
+  ## Step backward across an async continuation boundary to its initiating registration point.
+  if vm.canStepBackward.val:
+    vm.store.requestStep(sdReverseStepIntoAsync)
+
 proc restoreAt*(vm: DebugControlsVM; rrTicks: uint64) =
   ## Restore a live MCR session into recorded history.
   vm.store.requestRestoreAt(rrTicks)
@@ -389,6 +399,8 @@ proc invokeToolbarStep*(vm: DebugControlsVM; actionId: string) =
   of "reverse-continue": vm.reverseContinue()
   of "reverse-step-in": vm.reverseStepIn()
   of "reverse-step-out": vm.reverseStepOut()
+  of "step-into-async": vm.stepIntoAsync()
+  of "reverse-step-into-async": vm.reverseStepIntoAsync()
   else: discard
 
 # ---------------------------------------------------------------------------
@@ -518,7 +530,8 @@ proc invokeToolbarAction*(vm: DebugControlsVM; actionId: string) =
   ## button, a key chord and a menu item take, on every front-end.
   case actionId
   of "next", "reverse-next", "step-in", "step-out", "continue",
-     "reverse-continue", "reverse-step-in", "reverse-step-out":
+     "reverse-continue", "reverse-step-in", "reverse-step-out",
+     "step-into-async", "reverse-step-into-async":
     vm.invokeToolbarStep(actionId)
   of "run-to-entry": vm.runToEntry()
   of "reset-operation", "full-reset-operation": vm.resetOperation()
@@ -546,6 +559,8 @@ proc defaultDebugCommands*(store: ReplayDataStore): DebugCommands =
         of "reverse-continue": sdReverseContinue
         of "reverse-step-in": sdReverseStepIn
         of "reverse-step-out": sdReverseStepOut
+        of "step-into-async": sdStepIntoAsync
+        of "reverse-step-into-async": sdReverseStepIntoAsync
         else: sdForward
       store.requestStep(direction),
     runToEntry: proc() =

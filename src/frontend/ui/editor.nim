@@ -34,6 +34,11 @@ from dom import createElement
 from mode_layouts import isEditingMode
 from ../viewmodel/viewmodels/diff_document import editorLanguageForPath
 from ../viewmodel/viewmodels/run_control_ownership import rollbackRunSpinner
+from ../viewmodel/viewmodels/async_click_motion import
+  classifyTokenAt, ClickedTokenKind, ctkAsyncKeyword, ctkVariable, ctkLiteral
+from ../viewmodel/store/replay_data_store import requestStepIntoAsync
+from ../viewmodel/store/types as vm_store_types import Location
+from ../viewmodel/viewmodels/state_vm import onShowOrigin
 
 # ---------------------------------------------------------------------------
 # ViewModel layer (Shared-DOM-Front-Ends D7.4 (a)). The editor's debugging
@@ -3841,8 +3846,12 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
       # Monaco's own: every row there is a selection (gestures 9 - 12).
       discard
     elif pressed in {poLineJump, poCallJump} and not e.target.position.isNil:
-      self.lastMouseClickLine = self.lastMouseMoveLine
-      self.lastMouseClickCol = cast[int](e.target.toJs.position.column)
+      # Click-Navigation.md §3.1: use this press's own position rather than
+      # `lastMouseMoveLine` (stale across fast clicks or keyboard-opened views).
+      let clickLine = cast[int](e.target.position.lineNumber)
+      let clickCol = cast[int](e.target.toJs.position.column)
+      self.lastMouseClickLine = clickLine
+      self.lastMouseClickCol = clickCol
       var token = ""
       if pressed == poCallJump:
         try:
@@ -3854,14 +3863,36 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
         discard
       elif token.len > 0:
         try:
-          self.sourceCallJump(self.name, self.lastMouseMoveLine, cstring(token),
+          self.sourceCallJump(self.name, clickLine, cstring(token),
                               SmartJump)
         except AmbiguousFunctionCallException:
           self.api.errorMessage getCurrentExceptionMsg()
+      elif pressed == poCallJump:
+        # Async-aware click motion on variable names, literals, or async
+        # keywords: navigate to the defining/value-origin line
+        # crossing async continuation/callback edges, or step into async.
+        let model = tabInfo.monacoEditor.getModel()
+        let lineText =
+          if not model.isNil: $cast[cstring](model.getLineContent(clickLine))
+          else: ""
+        let clickedTok = classifyTokenAt(lineText, clickLine, max(0, clickCol - 1))
+        var handledAsync = false
+        let sess = activeSessionVM(self.data)
+        if clickedTok.kind == ctkAsyncKeyword and not sess.isNil and not sess.store.isNil:
+          sess.store.requestStepIntoAsync(reverse = false)
+          handledAsync = true
+        elif clickedTok.kind in {ctkVariable, ctkLiteral} and
+             not sess.isNil and not sess.stateVM.isNil:
+          sess.stateVM.onShowOrigin(
+            clickedTok.text,
+            vm_store_types.Location(file: $self.name, line: clickLine))
+          handledAsync = true
+        if not handledAsync and pressButton == pbMiddle:
+          self.editorLineJump(clickLine, SmartJump)
       elif pressed == poLineJump or pressButton == pbMiddle:
         # A middle press with no call under it goes to the line, as the first
         # one did.
-        self.editorLineJump(self.lastMouseMoveLine, SmartJump)
+        self.editorLineJump(clickLine, SmartJump)
     elif e.target.position.isNil or e.target.element.isNil:
       # A press Monaco resolves to no text position (the margin's padding, an
       # overlay widget, a press while the editor is still laying out — the

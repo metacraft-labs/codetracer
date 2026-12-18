@@ -2994,6 +2994,78 @@ proc renderCallTrace*(r: GpuiRenderer; parent: GpuiElement;
     field
   r.appendChild(pane, field)
 
+  if vm.hasAsyncLinks.val:
+    let modeBar = r.createElement("div")
+    r.setAttribute(modeBar, "data-calltrace-mode-toggle", $vm.viewMode.val)
+    r.setStyle(modeBar, "display", "flex")
+    r.setStyle(modeBar, "gap", "6px")
+    r.setStyle(modeBar, "padding", "4px 6px 0 6px")
+    r.setStyle(modeBar, "flex-shrink", "0")
+    for (modeVal, modeLabel) in [(ctmPhysical, "Physical"), (ctmLogical, "Logical")]:
+      let btn = r.createElement("div")
+      r.setAttribute(btn, "data-ct-operation", "calltrace.toggle-logical-mode")
+      r.setAttribute(btn, "data-mode", $modeVal)
+      r.setStyle(btn, "padding", "2px 8px")
+      r.setStyle(btn, "rounded", "4px")
+      r.setStyle(btn, "font-family", WindowFontFamily)
+      r.setStyle(btn, "font-size", "12px")
+      let isActive = vm.viewMode.val == modeVal
+      r.setStyle(btn, "color",
+                 if isActive: DesignTokenHex[dtColorsUiTextPrimaryLabel][dmDark]
+                 else: CallArgsColour)
+      r.setStyle(btn, "background-color",
+                 if isActive: CallSelectedBackground
+                 else: DesignTokenHex[dtColorsUiSurfaceBasePanel][dmDark])
+      r.appendChild(btn, r.createTextNode(modeLabel))
+      r.appendChild(modeBar, btn)
+    r.appendChild(pane, modeBar)
+
+  if vm.viewMode.val == ctmLogical and vm.logicalRows.val.len > 0:
+    let logicalList = r.createElement("div")
+    r.setAttribute(logicalList, "data-calltrace", "logical-rows")
+    r.setStyle(logicalList, "display", "flex")
+    r.setStyle(logicalList, "flex-direction", "column")
+    r.setStyle(logicalList, "margin-top", "6px")
+    r.setStyle(logicalList, "font-family", MonoFontFamily)
+    for lr in vm.logicalRows.val:
+      let rowEl = r.createElement("div")
+      r.setAttribute(rowEl, "data-logical-kind", $lr.kind)
+      r.setAttribute(rowEl, "data-concurrency-model", $lr.concurrencyModel)
+      r.setAttribute(rowEl, "data-fork-group-id", lr.forkGroupId)
+      r.setStyle(rowEl, "display", "flex")
+      r.setStyle(rowEl, "items", "center")
+      r.setStyle(rowEl, "height", "24px")
+      r.setStyle(rowEl, "padding-left", $(CallToggleLeftPx + max(0, lr.depth) * CallIndentPx) & "px")
+      let modelBadge =
+        case lr.concurrencyModel
+        of cmOsThread: " [OS Thread]"
+        of cmAsyncTask: " [Async Task]"
+        of cmGoroutine: " [Goroutine]"
+      let (txt, colour) =
+        case lr.kind
+        of lcrCall:
+          ((if lr.line.displayName.len > 0: lr.line.displayName else: lr.line.name) &
+             " #" & $lr.line.index, CallTextColour)
+        of lcrAsyncStitch:
+          ("⇣ " & (if lr.stitchLabel.len > 0: lr.stitchLabel else: "async continuation"),
+           CallReturnColour)
+        of lcrForkHeader:
+          ((if lr.collapsed: "▸ ⑂ " else: "▾ ⑂ ") &
+             (if lr.branchLabel.len > 0: lr.branchLabel else: "Parallel Fork") &
+             " (" & $lr.branchCount & ")" & modelBadge, CallTextColour)
+        of lcrForkBranch:
+          ((if lr.collapsed: "▸ ├ " else: "▾ ├ ") &
+             (if lr.branchLabel.len > 0: lr.branchLabel else: "branch") & modelBadge,
+           CallArgsColour)
+        of lcrJoinFooter:
+          ("⑃ Join · rendezvous", CallArgsColour)
+      r.setStyle(rowEl, "color", colour)
+      r.appendChild(rowEl, r.createTextNode(txt))
+      r.appendChild(logicalList, rowEl)
+    r.appendChild(pane, logicalList)
+    r.appendChild(parent, pane)
+    return true
+
   let list = r.createElement("div")
   r.setAttribute(list, "data-calltrace", "rows")
   r.setStyle(list, "display", "flex")
@@ -3189,7 +3261,8 @@ proc renderCallTrace*(r: GpuiRenderer; parent: GpuiElement;
         lastColour =
           case seg.kind
           of csPunct, csArgName, csArgValue: CallArgsColour
-          of csReturnArrow, csReturnValue: CallReturnColour
+          of csReturnArrow, csReturnValue, csAsyncConnector: CallReturnColour
+          of csConcurrencyBadge: CallArgsColour
           else: CallTextColour
         r.setStyle(piece, "color", lastColour)
         let shown = seg.text.runeSubstr(0, max(0, keep - used))

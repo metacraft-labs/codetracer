@@ -155,6 +155,148 @@ proc returnTooltipForRow(vm: CalltraceVM; item: proc(): CallLine): string =
 proc returnArrowForRow(vm: CalltraceVM; item: proc(): CallLine): string =
   if returnValueForRow(vm, item).len > 0: " => " else: ""
 
+type
+  RowAsyncConnector = object
+    linkId: uint64
+    forward: bool
+    unresolved: bool
+    glyph: string
+    label: string
+    tooltip: string
+
+proc asyncConnectorsForRow(vm: CalltraceVM; item: proc(): CallLine): seq[RowAsyncConnector] =
+  let line = item()
+  if line.callKey.len == 0:
+    return @[]
+  let links = vm.store.calltrace.asyncLinks.val
+  if links.len == 0:
+    return @[]
+  for link in links:
+    if link.registrationCallKey == line.callKey:
+      let unresolved = link.outcome == aloUnresolved or link.continuationStep < 0
+      let dest =
+        if link.continuationFunction.len > 0: link.continuationFunction
+        elif link.continuationPath.len > 0: link.continuationPath & ":" & $link.continuationLine
+        else: "continuation"
+      result.add RowAsyncConnector(
+        linkId: link.id,
+        forward: true,
+        unresolved: unresolved,
+        glyph: (if unresolved: "⊘" else: "↗"),
+        label: (if unresolved: "unresolved" else: dest),
+        tooltip: (if unresolved: "Async continuation unresolved (" & link.pattern & ")"
+                  else: "Jump to async continuation: " & dest & " (" & link.pattern & ")"),
+      )
+    elif link.continuationCallKey == line.callKey and link.outcome != aloUnresolved:
+      let src =
+        if link.registrationFunction.len > 0: link.registrationFunction
+        elif link.registrationPath.len > 0: link.registrationPath & ":" & $link.registrationLine
+        else: "caller"
+      result.add RowAsyncConnector(
+        linkId: link.id,
+        forward: false,
+        unresolved: false,
+        glyph: "↙",
+        label: src,
+        tooltip: "Jump to async initiator: " & src & " (" & link.pattern & ")",
+      )
+
+proc asyncConnectorClickHandler(vm: CalltraceVM; c: RowAsyncConnector): proc() =
+  let lid = c.linkId
+  let fwd = c.forward
+  let unres = c.unresolved
+  result = proc() =
+    if not unres:
+      discard vm.jumpAcrossAsyncLink(lid, reverse = not fwd)
+
+proc concurrencyModelLabel(m: ConcurrencyModel): string =
+  case m
+  of cmOsThread: "OS Thread"
+  of cmAsyncTask: "Async Task"
+  of cmGoroutine: "Goroutine"
+
+proc modeToggleDisplay(vm: CalltraceVM): string =
+  if vm.hasAsyncLinks.val: "flex" else: "none"
+
+proc modeBtnClass(vm: CalltraceVM; target: CallTraceViewMode): string =
+  if vm.viewMode.val == target: "calltrace-mode-btn toggle-btn active"
+  else: "calltrace-mode-btn toggle-btn"
+
+proc logicalRowClickHandler(vm: CalltraceVM; item: proc(): LogicalCallRow): proc() =
+  result = proc() =
+    let row = item()
+    case row.kind
+    of lcrForkHeader:
+      vm.toggleForkGroup(row.forkGroupId)
+    of lcrForkBranch:
+      vm.toggleForkBranch(row.forkGroupId, row.branchIndex)
+    of lcrCall, lcrAsyncStitch, lcrJoinFooter:
+      discard vm.jumpToLogicalRow(row)
+
+proc logicalRowClass(item: proc(): LogicalCallRow): string =
+  case item().kind
+  of lcrCall: "logical-call-row"
+  of lcrAsyncStitch: "logical-async-stitch"
+  of lcrForkHeader: "logical-fork-header"
+  of lcrForkBranch: "logical-fork-branch"
+  of lcrJoinFooter: "logical-join-footer"
+
+proc logicalRowText(item: proc(): LogicalCallRow): string =
+  let r = item()
+  case r.kind
+  of lcrCall:
+    callDisplayName(r.line) & " #" & $r.line.index
+  of lcrAsyncStitch:
+    "⇣ " & (if r.stitchLabel.len > 0: r.stitchLabel else: "async continuation")
+  of lcrForkHeader:
+    let caret = if r.collapsed: "▸" else: "▾"
+    caret & " ⑂ " & (if r.branchLabel.len > 0: r.branchLabel else: "Parallel Fork") &
+      " (" & $r.branchCount & " branches)"
+  of lcrForkBranch:
+    let caret = if r.collapsed: "▸" else: "▾"
+    caret & " ├ " & (if r.branchLabel.len > 0: r.branchLabel else: "branch " & $(r.branchIndex + 1))
+  of lcrJoinFooter:
+    "⑃ Join · rendezvous"
+
+proc logicalRowBadgeText(item: proc(): LogicalCallRow): string =
+  let r = item()
+  case r.kind
+  of lcrForkHeader, lcrForkBranch:
+    concurrencyModelLabel(r.concurrencyModel)
+  else:
+    ""
+
+proc logicalRowBadgeDisplay(item: proc(): LogicalCallRow): string =
+  if logicalRowBadgeText(item).len > 0: "inline-flex" else: "none"
+
+proc logicalRowOperation(item: proc(): LogicalCallRow): string =
+  case item().kind
+  of lcrForkHeader: "calltrace.toggle-fork-group"
+  of lcrForkBranch: "calltrace.toggle-fork-branch"
+  of lcrAsyncStitch: "calltrace.follow-async-connector"
+  else: "calltrace.go-to-call"
+
+proc renderLogicalCallRow[R, N](r: R; vm: CalltraceVM;
+                                item: proc(): LogicalCallRow): N =
+  ui(r):
+    tdiv(class = logicalRowClass(item),
+         role = "button", tabindex = "0",
+         `data-logical-kind` = $item().kind,
+         `data-fork-group-id` = item().forkGroupId,
+         `data-fork-branch-index` = $item().branchIndex,
+         `data-concurrency-model` = $item().concurrencyModel,
+         `data-link-id` = $item().linkId,
+         `data-call-key` = item().targetCallKey,
+         `data-rr-ticks` = $item().targetStepId,
+         `data-ct-operation` = logicalRowOperation(item),
+         margin_left = $(item().depth * int(CallDepthIndentPx)) & "px",
+         onclick = logicalRowClickHandler(vm, item)):
+      span(class = "logical-row-label"):
+        text logicalRowText(item)
+      span(class = "logical-concurrency-badge",
+           display = logicalRowBadgeDisplay(item)):
+        text logicalRowBadgeText(item)
+
 # ---------------------------------------------------------------------------
 # Guide-line geometry
 # ---------------------------------------------------------------------------
@@ -755,7 +897,7 @@ proc renderCallLineRow*[R, N](r: R; vm: CalltraceVM;
   # Open, so the caller's renderer is found: with only MockRenderer's
   # `insertBefore` in scope here a native instantiation bound to it.
   mixin insertBefore
-  var argsHost, callTextEl, childBoxEl, callArgsEl: N
+  var argsHost, callTextEl, childBoxEl, callArgsEl, asyncConnectorsHost: N
   let row = ui(r):
     tdiv(class = rowClass(vm, item),
          `data-function` = item().name,
@@ -798,6 +940,8 @@ proc renderCallLineRow*[R, N](r: R; vm: CalltraceVM;
               text returnArrowForRow(vm, item)
             span(class = "return-text", title = returnTooltipForRow(vm, item)):
               text returnValueForRow(vm, item)
+          span(ref = asyncConnectorsHost, class = "call-async-connectors"):
+            discard
   r.insertBefore(childBoxEl,
                  renderCallText[R, N](r, vm, item, links, slot,
                                       callTextEl),
@@ -806,6 +950,21 @@ proc renderCallLineRow*[R, N](r: R; vm: CalltraceVM;
     proc(): seq[CallArg] = argsForRow(vm, item),
     proc(arg: proc(): CallArg, index: int): N =
       renderCallArg[R, N](r, item, arg, index))
+  indexEach[RowAsyncConnector, R, N](r, asyncConnectorsHost,
+    proc(): seq[RowAsyncConnector] = asyncConnectorsForRow(vm, item),
+    proc(conn: proc(): RowAsyncConnector, index: int): N =
+      ui(r):
+        button(class = (if conn().unresolved: "call-async-connector continuation-jump-link call-async-connector-unresolved"
+                        elif conn().forward: "call-async-connector continuation-jump-link call-async-connector-out"
+                        else: "call-async-connector continuation-jump-link call-async-connector-in"),
+               `type` = "button",
+               `aria-disabled` = (if conn().unresolved: "true" else: "false"),
+               `data-ct-operation` = "calltrace.follow-async-connector",
+               `data-link-id` = $conn().linkId,
+               `data-link-direction` = (if conn().forward: "forward" else: "backward"),
+               title = conn().tooltip,
+               onclick = asyncConnectorClickHandler(vm, conn())):
+          text conn().glyph & " " & conn().label)
   when defined(js):
     when N is isonim_dom.Element:
       if not links.isNil:
@@ -1003,7 +1162,7 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
   ## 10 s on a busy single-threaded worker.
   var
     formEl, inputEl, resultsHost, processMenuHost: N
-    scrollContainer, linesContainer: N
+    scrollContainer, linesContainer, logicalContainer: N
   let panel = ui(r):
     # No id: the host the panel is mounted into carries the pane's id
     # (`calltraceComponent-<n>`), and an id names one element.
@@ -1035,6 +1194,25 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
                `aria-label` = "Session processes",
                display = processPickerMenuDisplay(vm)):
             discard
+        tdiv(class = "calltrace-mode-toggle calltrace-async-toggle",
+             role = "group",
+             `aria-label` = "Call Trace view mode",
+             `data-view-mode` = $vm.viewMode.val,
+             display = modeToggleDisplay(vm)):
+          button(class = modeBtnClass(vm, ctmPhysical),
+                 `type` = "button",
+                 `data-ct-operation` = "calltrace.toggle-logical-mode",
+                 `data-mode` = "physical",
+                 `aria-pressed` = (if vm.viewMode.val == ctmPhysical: "true" else: "false"),
+                 onclick = proc() = vm.setViewMode(ctmPhysical)):
+            text "Physical"
+          button(class = modeBtnClass(vm, ctmLogical),
+                 `type` = "button",
+                 `data-ct-operation` = "calltrace.toggle-logical-mode",
+                 `data-mode` = "logical",
+                 `aria-pressed` = (if vm.viewMode.val == ctmLogical: "true" else: "false"),
+                 onclick = proc() = vm.setViewMode(ctmLogical)):
+            text "Logical"
         tdiv(class = "calltrace-search"):
           form(ref = formEl, class = "calltrace-search-form-0"):
             input(ref = inputEl,
@@ -1053,6 +1231,7 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
            id = "calltraceScroll-0",
            class = "local-calltrace-view"):
         tdiv(class = "local-calltrace",
+             display = displayIf(vm.viewMode.val == ctmPhysical),
              height = $(int(float(vm.store.calltrace.totalCallsCount.val.int) *
                             vm.rowHeightPx.val)) & "px"):
           tdiv(ref = linesContainer, class = "calltrace-lines",
@@ -1079,6 +1258,10 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
                height = placeholderHeight(vm, 1),
                transform = placeholderTransform(vm, 1)):
             text "Loading calls…"
+        tdiv(ref = logicalContainer,
+             class = "logical-calltrace-lines",
+             display = (if vm.viewMode.val == ctmLogical: "flex" else: "none")):
+          discard
       # The calltrace's loading state, drawn by `calltrace.styl` as a
       # hairline along the pane's top edge (the user asked for a discreet
       # indicator; the tab's busy mark is the other half).
@@ -1112,6 +1295,11 @@ proc renderCalltracePanel*[R, N](r: R; vm: CalltraceVM;
     proc(): seq[CallLine] = vm.store.calltrace.lines.val,
     proc(item: proc(): CallLine, index: int): N =
       renderCallLineRow[R, N](r, vm, item, links, index))
+
+  indexEach[LogicalCallRow, R, N](r, logicalContainer,
+    proc(): seq[LogicalCallRow] = vm.logicalRows.val,
+    proc(item: proc(): LogicalCallRow, index: int): N =
+      renderLogicalCallRow[R, N](r, vm, item))
 
   indexEach[CalltraceSearchResult, R, N](r, resultsHost,
     proc(): seq[CalltraceSearchResult] = vm.backendSearchResults.val,

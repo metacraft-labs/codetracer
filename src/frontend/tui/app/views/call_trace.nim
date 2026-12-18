@@ -31,7 +31,9 @@ from codetracer_embed import CallLine, currentCallInSectionOf,
   CallToggleGlyphs, csToggle,
   CallRowIndentCells,
   csIndent, csToggle, csCallee, csIndex, csPunct, csArgName, csArgValue,
-  csReturnArrow, csReturnValue
+  csReturnArrow, csReturnValue, csAsyncConnector, csConcurrencyBadge,
+  CallTraceViewMode, ctmPhysical, ctmLogical, LogicalCallRow, LogicalCallRowKind,
+  ConcurrencyModel, cmOsThread, cmAsyncTask, cmGoroutine
 # PLAT-51: the scrollbar scrubber's shared model.
 from codetracer_embed import ScrubberModel, scrubberModel
 # PLAT-70 Part B: the row's one composite text, cut with `…`, its full text
@@ -103,6 +105,12 @@ type
       ## PLAT-70 Part I: the rows' horizontal view (Horizontal-Overflow.md
       ## §5.5.5) — what the wheel and the bar move; settled over each
       ## frame's fit.
+    viewMode*: CallTraceViewMode
+      ## Physical vs Logical Call Trace mode.
+    hasAsyncLinks*: bool
+      ## True when the recording carries async continuations or fork-join groups.
+    logicalRows*: seq[LogicalCallRow]
+      ## Reconstructed Logical Call Trace rows when `viewMode == ctmLogical`.
 
   CallTraceLine* = object
     ## PLAT-70 Part B: one body line — a call's row, or a line of the full
@@ -247,6 +255,8 @@ func segmentStyle*(kind: CallSegmentKind; current: bool): CellStyle =
     CellStyle(role: (if current: srChromeText else: srChromeMuted))
   of csPunct, csArgName, csArgValue: CellStyle(role: srCallArgs)
   of csReturnArrow, csReturnValue: CellStyle(role: srCallReturn)
+  of csAsyncConnector: CellStyle(role: srCallReturn, bold: true)
+  of csConcurrencyBadge: CellStyle(role: srChromeMuted, bold: true)
 
 const CurrentRowFill* = CellStyle(surface: srSurfaceActiveRow)
   ## The current call's row ground (`srSurfaceActiveRow`, the design
@@ -283,7 +293,11 @@ proc rowAt*(m: CallTraceModel; index: int): (bool, CallTraceRow) =
 proc titleText*(m: CallTraceModel; width: int;
                 glyphs = DefaultGlyphs): string =
   ## `CALL TRACE 29 call(s) ────`: the whole trace's count, not the section's.
-  var line = CallTraceTitle & " " & $m.total & " call(s)"
+  let modeTag =
+    if not m.hasAsyncLinks: ""
+    elif m.viewMode == ctmLogical: " [Logical]"
+    else: " [Physical]"
+  var line = CallTraceTitle & " " & $m.total & " call(s)" & modeTag
   if cellWidthOf(line) + 1 <= width:
     line.add " "
     line.add repeatGlyph(glyphs.glyph(grDividerH), width - cellWidthOf(line))
@@ -375,7 +389,10 @@ proc paintCallTraceScreen*(g: var StyledGrid; area: CellArea;
   let title = titleText(m, area.width, g.glyphs)
   g.paint(area.row, area.col, title, CallTraceRuleStyle)
   let label = CallTraceTitle
-  let count = " " & $m.total & " call(s)"
+  let count = " " & $m.total & " call(s)" &
+    (if not m.hasAsyncLinks: ""
+     elif m.viewMode == ctmLogical: " [Logical]"
+     else: " [Physical]")
   g.paint(area.row, area.col, truncateToCells(label, area.width),
           CallTraceTitleStyle)
   if cellWidthOf(label) < area.width:
@@ -386,6 +403,42 @@ proc paintCallTraceScreen*(g: var StyledGrid; area: CellArea;
   result.fit = geo.fit
   result.hview = geo.view
   let bodyRows = geo.bodyRows
+  if m.viewMode == ctmLogical and m.logicalRows.len > 0:
+    let rowWidth = geo.rowWidth
+    let startIdx = clamp(m.scrollTop, 0, max(0, m.logicalRows.len - 1))
+    for i in 0 ..< min(bodyRows, m.logicalRows.len - startIdx):
+      let lr = m.logicalRows[startIdx + i]
+      let y = area.row + 1 + i
+      let pad = spaces(max(0, lr.depth) * CallRowIndentCells)
+      let modelTag =
+        case lr.concurrencyModel
+        of cmOsThread: " [OS Thread]"
+        of cmAsyncTask: " [Async Task]"
+        of cmGoroutine: " [Goroutine]"
+      let (text, style) =
+        case lr.kind
+        of lcrCall:
+          (pad & (if lr.line.displayName.len > 0: lr.line.displayName else: lr.line.name) &
+             " #" & $lr.line.index,
+           CellStyle(role: srChromeText))
+        of lcrAsyncStitch:
+          (pad & "⇣ " & (if lr.stitchLabel.len > 0: lr.stitchLabel else: "async continuation"),
+           CellStyle(role: srCallReturn, bold: true))
+        of lcrForkHeader:
+          let caret = if lr.collapsed: "▸" else: "▾"
+          (pad & caret & " ⑂ " & (if lr.branchLabel.len > 0: lr.branchLabel else: "Parallel Fork") &
+             " (" & $lr.branchCount & ")" & modelTag,
+           CellStyle(role: srChromeTitle, bold: true))
+        of lcrForkBranch:
+          let caret = if lr.collapsed: "▸" else: "▾"
+          (pad & caret & " ├ " & (if lr.branchLabel.len > 0: lr.branchLabel else: "branch") & modelTag,
+           CellStyle(role: srCallArgs))
+        of lcrJoinFooter:
+          (pad & "⑃ Join · rendezvous",
+           CellStyle(role: srChromeMuted))
+      g.paint(y, area.col, truncateToCells(text, rowWidth), style)
+      inc result.drawn
+    return
   let current = if m.current >= 0: m.firstIndex.int + m.current else: -1
   # PLAT-51: THE RIGHTMOST COLUMN IS THE SCROLLBAR SCRUBBER (Scrollbar-
   # Scrubbers.md §4), the rows laid out in the cells left of it.

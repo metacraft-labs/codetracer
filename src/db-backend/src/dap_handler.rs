@@ -3998,6 +3998,266 @@ impl Handler {
         Ok(())
     }
 
+    /// Discover (or load from `{trace_dir}/async_links.jsonl`) all async
+    /// continuation links and reconstructed fork-join groups for the active
+    /// recording.
+    fn resolve_async_links(&self) -> (Vec<crate::async_continuation::ContinuationLink>, bool) {
+        if let Some(dir) = self.trace_folder.as_deref()
+            && let Some(cached) = crate::async_continuation::load_cached_links(dir)
+        {
+            return (cached, true);
+        }
+        let links =
+            crate::async_continuation::ContinuationPatternSet::built_in().discover_all_links(self.reader.events());
+        if !links.is_empty()
+            && let Some(dir) = self.trace_folder.as_deref()
+        {
+            let _ = crate::async_continuation::save_cached_links(dir, &links);
+        }
+        (links, false)
+    }
+
+    /// `ct/async-links`: return all async continuation links, fork-join groups,
+    /// and links incident to the current execution position.
+    pub fn async_links(&mut self, req: dap::Request, sender: Sender<DapMessage>) -> Result<(), Box<dyn Error>> {
+        let (links, from_cache) = self.resolve_async_links();
+        let summaries = crate::async_continuation::summarize_links(&links, self.reader.as_ref());
+        let fork_join_groups =
+            crate::async_continuation::reconstruct_fork_join_groups(&links, self.reader.events(), self.reader.as_ref());
+        let cur_step = self.step_id.0;
+        let cur_call_key = self
+            .reader
+            .call_key_for_step(self.step_id)
+            .map(|k| k.0.to_string())
+            .unwrap_or_default();
+
+        let current_links_from: Vec<_> = summaries
+            .iter()
+            .filter(|l| {
+                l.registration_step == cur_step || (!cur_call_key.is_empty() && l.registration_call_key == cur_call_key)
+            })
+            .cloned()
+            .collect();
+        let current_links_to: Vec<_> = summaries
+            .iter()
+            .filter(|l| {
+                l.outcome != "unresolved"
+                    && (l.continuation_step == cur_step
+                        || (!cur_call_key.is_empty() && l.continuation_call_key == cur_call_key))
+            })
+            .cloned()
+            .collect();
+
+        let body = serde_json::json!({
+            "hasAsync": !summaries.is_empty() || !fork_join_groups.is_empty(),
+            "fromCache": from_cache,
+            "currentStepId": cur_step,
+            "currentCallKey": cur_call_key,
+            "links": summaries,
+            "forkJoinGroups": fork_join_groups,
+            "currentLinksFrom": current_links_from,
+            "currentLinksTo": current_links_to,
+        });
+        self.respond_dap(req, body, sender)?;
+        Ok(())
+    }
+
+    /// `ct/step-into-async` / `ct/follow-continuation` (`CoStepIn`):
+    /// jump directly between an async registration (`await` / callback / spawn)
+    /// and its resumed continuation/callback (forward or reverse).
+    pub fn step_into_async(
+        &mut self,
+        req: dap::Request,
+        args: serde_json::Value,
+        sender: Sender<DapMessage>,
+    ) -> Result<(), Box<dyn Error>> {
+        let direction = args.get("direction").and_then(|v| v.as_str()).unwrap_or("forward");
+        let is_reverse = direction.eq_ignore_ascii_case("reverse") || direction.eq_ignore_ascii_case("backward");
+        let requested_link_id = args.get("linkId").and_then(|v| v.as_u64());
+        let requested_call_key = args
+            .get("callKey")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let requested_step = args.get("stepId").and_then(|v| v.as_i64()).unwrap_or(self.step_id.0);
+
+        let (links, _) = self.resolve_async_links();
+        let summaries = crate::async_continuation::summarize_links(&links, self.reader.as_ref());
+
+        let cur_call_key = if !requested_call_key.is_empty() {
+            requested_call_key
+        } else {
+            self.reader
+                .call_key_for_step(StepId(requested_step))
+                .map(|k| k.0.to_string())
+                .unwrap_or_default()
+        };
+
+        let candidates: Vec<&crate::async_continuation::ContinuationLinkSummary> = if let Some(lid) = requested_link_id
+        {
+            summaries.iter().filter(|l| l.id == lid).collect()
+        } else if is_reverse {
+            let exact: Vec<_> = summaries
+                .iter()
+                .filter(|l| l.outcome != "unresolved" && l.continuation_step == requested_step)
+                .collect();
+            if !exact.is_empty() {
+                exact
+            } else {
+                summaries
+                    .iter()
+                    .filter(|l| {
+                        l.outcome != "unresolved" && !cur_call_key.is_empty() && l.continuation_call_key == cur_call_key
+                    })
+                    .collect()
+            }
+        } else {
+            let exact: Vec<_> = summaries
+                .iter()
+                .filter(|l| l.registration_step == requested_step)
+                .collect();
+            if !exact.is_empty() {
+                exact
+            } else {
+                // Prefer the next outgoing registration in the same call frame at/after current step.
+                let mut in_frame: Vec<_> = summaries
+                    .iter()
+                    .filter(|l| !cur_call_key.is_empty() && l.registration_call_key == cur_call_key)
+                    .collect();
+                in_frame.sort_by_key(|l| l.registration_step);
+                let ahead: Vec<_> = in_frame
+                    .iter()
+                    .copied()
+                    .filter(|l| l.registration_step >= requested_step)
+                    .collect();
+                if !ahead.is_empty() { ahead } else { in_frame }
+            }
+        };
+
+        if candidates.is_empty() {
+            let body = serde_json::json!({
+                "status": "none",
+                "moved": false,
+                "direction": if is_reverse { "reverse" } else { "forward" },
+                "reason": "No async continuation link at current execution point",
+            });
+            self.respond_dap(req, body, sender)?;
+            return Ok(());
+        }
+
+        // If all candidates are unresolved, report unresolved without moving.
+        if candidates.iter().all(|c| c.outcome == "unresolved") {
+            let body = serde_json::json!({
+                "status": "unresolved",
+                "moved": false,
+                "direction": if is_reverse { "reverse" } else { "forward" },
+                "reason": "Async continuation was never resumed (cancelled or timed out)",
+                "link": candidates[0],
+            });
+            self.respond_dap(req, body, sender)?;
+            return Ok(());
+        }
+
+        // Multiple ambiguous candidates when caller did not pick a specific linkId.
+        let mut actionable: Vec<_> = candidates
+            .iter()
+            .copied()
+            .filter(|c| c.outcome != "unresolved")
+            .collect();
+        // When standing on a step where nested coroutines suspended at the same
+        // step (e.g. `work()` awaiting a signal while `_initialize()` awaits `work()`),
+        // prefer links matching the active call frame first, then earliest continuation.
+        if requested_link_id.is_none() && actionable.len() > 1 && !actionable.iter().any(|c| c.outcome == "ambiguous") {
+            if !cur_call_key.is_empty() {
+                let same_frame: Vec<_> = actionable
+                    .iter()
+                    .copied()
+                    .filter(|c| {
+                        if is_reverse {
+                            c.continuation_call_key == cur_call_key
+                        } else {
+                            c.registration_call_key == cur_call_key
+                        }
+                    })
+                    .collect();
+                if !same_frame.is_empty() {
+                    actionable = same_frame;
+                }
+            }
+            if actionable.len() > 1 {
+                actionable.sort_by_key(|c| {
+                    if is_reverse {
+                        std::cmp::Reverse(c.registration_step)
+                    } else {
+                        std::cmp::Reverse(-c.continuation_step)
+                    }
+                });
+                actionable.truncate(1);
+            }
+        }
+        if requested_link_id.is_none() && (actionable.len() > 1 || actionable.iter().any(|c| c.outcome == "ambiguous"))
+        {
+            // When standing on a single step with multiple links (e.g. ambiguous callbacks
+            // or fan-out), surface candidates if they target different steps.
+            let distinct_targets: std::collections::HashSet<i64> = actionable
+                .iter()
+                .map(|c| {
+                    if is_reverse {
+                        c.registration_step
+                    } else {
+                        c.continuation_step
+                    }
+                })
+                .collect();
+            if distinct_targets.len() > 1 || actionable.iter().any(|c| c.outcome == "ambiguous") {
+                let body = serde_json::json!({
+                    "status": "ambiguous",
+                    "outcome": "ambiguous",
+                    "moved": false,
+                    "direction": if is_reverse { "reverse" } else { "forward" },
+                    "reason": "Multiple candidate async continuations match this execution point",
+                    "candidates": actionable,
+                });
+                self.respond_dap(req, body, sender)?;
+                return Ok(());
+            }
+        }
+
+        let chosen = actionable[0];
+        let target_step = if is_reverse {
+            StepId(chosen.registration_step)
+        } else {
+            StepId(chosen.continuation_step)
+        };
+        if target_step.0 < 0 {
+            let body = serde_json::json!({
+                "status": "unresolved",
+                "outcome": "unresolved",
+                "moved": false,
+                "direction": if is_reverse { "reverse" } else { "forward" },
+                "reason": "Async continuation target step is unresolved",
+                "link": chosen,
+            });
+            self.respond_dap(req, body, sender)?;
+            return Ok(());
+        }
+
+        self.replay.jump_to(target_step)?;
+        self.step_id = self.replay.current_step_id();
+        self.complete_move(false, sender.clone())?;
+
+        let body = serde_json::json!({
+            "status": "linked",
+            "outcome": "linked",
+            "moved": true,
+            "direction": if is_reverse { "reverse" } else { "forward" },
+            "targetStepId": self.step_id.0,
+            "link": chosen,
+        });
+        self.respond_dap(req, body, sender)?;
+        Ok(())
+    }
+
     pub fn calltrace_jump(
         &mut self,
         req: dap::Request,

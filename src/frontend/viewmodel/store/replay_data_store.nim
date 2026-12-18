@@ -150,6 +150,12 @@ type
       ## PREVIOUS stop's call for the new one.
     finished*: Signal[bool]
     loadingState*: Signal[LoadingState]
+    asyncLinks*: Signal[seq[AsyncContinuationLink]]
+      ## Discovered async continuation links (`ct/async-links`).
+    forkJoinGroups*: Signal[seq[ForkJoinGroup]]
+      ## Reconstructed logical fork-join parallelism groups across OS threads,
+      ## async tasks, and Go goroutines.
+    asyncLinksLoading*: Signal[LoadingState]
     requestSerial*: int
       ## The serial of the latest `ct/load-calltrace-section` request
       ## (`requestCalltraceSection`), bumped by every send and by
@@ -1125,6 +1131,9 @@ proc createReplayDataStore*(backend: BackendService): ReplayDataStore =
         answeredStop: createSignal(""),
         finished: createSignal(false),
         loadingState: createSignal(lsIdle),
+        asyncLinks: createSignal(newSeq[AsyncContinuationLink]()),
+        forkJoinGroups: createSignal(newSeq[ForkJoinGroup]()),
+        asyncLinksLoading: createSignal(lsIdle),
       ),
 
       # -- locals --
@@ -3369,6 +3378,158 @@ proc stepDirectionToDapCommand*(direction: StepDirection): string =
   of sdReverseContinue:  "reverseContinue"
   of sdReverseStepIn:    "ct/reverseStepIn"
   of sdReverseStepOut:   "ct/reverseStepOut"
+  of sdStepIntoAsync:    "ct/step-into-async"
+  of sdReverseStepIntoAsync: "ct/step-into-async"
+
+func parseAsyncLinkType*(raw: string): AsyncLinkType =
+  case raw.toLowerAscii()
+  of "await": altAwait
+  of "callback": altCallback
+  of "then": altThen
+  of "spawn": altSpawn
+  of "fork": altFork
+  else: altAwait
+
+func parseAsyncLinkOutcome*(raw: string): AsyncLinkOutcome =
+  case raw.toLowerAscii()
+  of "linked": aloLinked
+  of "ambiguous": aloAmbiguous
+  of "unresolved": aloUnresolved
+  else: aloLinked
+
+func parseConcurrencyModel*(raw: string): ConcurrencyModel =
+  case raw.toLowerAscii()
+  of "os_thread", "osthread", "thread": cmOsThread
+  of "goroutine", "go": cmGoroutine
+  else: cmAsyncTask
+
+proc asyncLinkFromJson*(j: JsonNode): AsyncContinuationLink =
+  if j.isNil or j.kind != JObject:
+    return AsyncContinuationLink()
+  AsyncContinuationLink(
+    id: j.getOrDefault("id").getBiggestInt(0).uint64,
+    registrationStep: j.getOrDefault("registrationStep").getBiggestInt(-1).int64,
+    continuationStep: j.getOrDefault("continuationStep").getBiggestInt(-1).int64,
+    registrationCallKey: j.getOrDefault("registrationCallKey").getStr(""),
+    continuationCallKey: j.getOrDefault("continuationCallKey").getStr(""),
+    registrationFunction: j.getOrDefault("registrationFunction").getStr(""),
+    continuationFunction: j.getOrDefault("continuationFunction").getStr(""),
+    registrationPath: j.getOrDefault("registrationPath").getStr(""),
+    registrationLine: j.getOrDefault("registrationLine").getInt(0),
+    continuationPath: j.getOrDefault("continuationPath").getStr(""),
+    continuationLine: j.getOrDefault("continuationLine").getInt(0),
+    contextId: j.getOrDefault("contextId").getStr(""),
+    linkType: parseAsyncLinkType(j.getOrDefault("linkType").getStr("await")),
+    outcome: parseAsyncLinkOutcome(j.getOrDefault("outcome").getStr("linked")),
+    asyncThreadId: j.getOrDefault("asyncThreadId").getBiggestInt(0).uint64,
+    pattern: j.getOrDefault("pattern").getStr(""),
+    label: j.getOrDefault("label").getStr(""),
+    concurrencyModel: parseConcurrencyModel(j.getOrDefault("concurrencyModel").getStr("async_task")),
+    forkGroupId: j.getOrDefault("forkGroupId").getStr(""),
+  )
+
+proc forkJoinGroupFromJson*(j: JsonNode): ForkJoinGroup =
+  if j.isNil or j.kind != JObject:
+    return ForkJoinGroup()
+  var branches: seq[ForkJoinBranch] = @[]
+  let rawBranches = j.getOrDefault("branches")
+  if not rawBranches.isNil and rawBranches.kind == JArray:
+    for b in rawBranches:
+      if b.kind != JObject: continue
+      var keys: seq[string] = @[]
+      let rawKeys = b.getOrDefault("callKeys")
+      if not rawKeys.isNil and rawKeys.kind == JArray:
+        for k in rawKeys:
+          if k.kind == JString: keys.add k.getStr()
+      branches.add ForkJoinBranch(
+        branchId: b.getOrDefault("branchId").getStr(""),
+        label: b.getOrDefault("label").getStr(""),
+        concurrencyModel: parseConcurrencyModel(b.getOrDefault("concurrencyModel").getStr("async_task")),
+        threadId: b.getOrDefault("threadId").getBiggestInt(0).uint64,
+        linkId: b.getOrDefault("linkId").getBiggestInt(0).uint64,
+        entryCallKey: b.getOrDefault("entryCallKey").getStr(""),
+        entryFunction: b.getOrDefault("entryFunction").getStr(""),
+        entryStepId: b.getOrDefault("entryStepId").getBiggestInt(-1).int64,
+        endStepId: b.getOrDefault("endStepId").getBiggestInt(-1).int64,
+        entryPath: b.getOrDefault("entryPath").getStr(""),
+        entryLine: b.getOrDefault("entryLine").getInt(0),
+        callKeys: keys,
+      )
+  ForkJoinGroup(
+    id: j.getOrDefault("id").getStr(""),
+    label: j.getOrDefault("label").getStr(""),
+    concurrencyModel: parseConcurrencyModel(j.getOrDefault("concurrencyModel").getStr("async_task")),
+    parentCallKey: j.getOrDefault("parentCallKey").getStr(""),
+    parentFunction: j.getOrDefault("parentFunction").getStr(""),
+    forkStepId: j.getOrDefault("forkStepId").getBiggestInt(-1).int64,
+    joinStepId: j.getOrDefault("joinStepId").getBiggestInt(-1).int64,
+    joinCallKey: j.getOrDefault("joinCallKey").getStr(""),
+    joinPath: j.getOrDefault("joinPath").getStr(""),
+    joinLine: j.getOrDefault("joinLine").getInt(0),
+    branches: branches,
+  )
+
+proc applyAsyncLinksResponse*(store: ReplayDataStore; body: JsonNode): int =
+  ## Decode a `ct/async-links` response body into the store's reactive signals.
+  if body.isNil or body.kind != JObject:
+    return -1
+  var links: seq[AsyncContinuationLink] = @[]
+  let rawLinks = body.getOrDefault("links")
+  if not rawLinks.isNil and rawLinks.kind == JArray:
+    for item in rawLinks:
+      links.add asyncLinkFromJson(item)
+  var groups: seq[ForkJoinGroup] = @[]
+  let rawGroups = body.getOrDefault("forkJoinGroups")
+  if not rawGroups.isNil and rawGroups.kind == JArray:
+    for item in rawGroups:
+      groups.add forkJoinGroupFromJson(item)
+  batch(proc() =
+    store.calltrace.asyncLinks.val = links
+    store.calltrace.forkJoinGroups.val = groups
+    store.calltrace.asyncLinksLoading.val = lsIdle)
+  links.len
+
+proc requestAsyncLinks*(store: ReplayDataStore) =
+  ## Query the backend for discovered async continuation links and fork-join
+  ## groups (`ct/async-links`).
+  if store.isNil or store.backend.isNil:
+    return
+  let key = "async-links"
+  if store.requestTracker.isDuplicate(key, ""):
+    return
+  store.requestTracker.markPending(key, "")
+  store.calltrace.asyncLinksLoading.val = lsLoading
+  let fut = store.directBackend.send("ct/async-links", %*{})
+  let s = store
+  async_compat.onComplete(fut,
+    onSuccess = proc(response: JsonNode) =
+      s.requestTracker.markComplete(key, "")
+      if responseSucceeded(response):
+        discard s.applyAsyncLinksResponse(responseBody(response))
+      else:
+        s.calltrace.asyncLinksLoading.val = lsIdle,
+    onError = proc(msg: string) =
+      s.requestTracker.markComplete(key, "")
+      s.calltrace.asyncLinksLoading.val = lsError)
+
+proc requestStepIntoAsync*(store: ReplayDataStore; reverse = false;
+                           linkId = none(uint64); callKey = "";
+                           stepId = -1'i64) =
+  ## Dispatch `ct/step-into-async` (`CoStepIn`) to jump directly
+  ## between an async initiating call and its continuation/callback.
+  if store.isNil or store.backend.isNil:
+    return
+  var args = %*{
+    "direction": (if reverse: "reverse" else: "forward"),
+    "reverse": reverse,
+  }
+  if linkId.isSome:
+    args["linkId"] = %int64(linkId.get)
+  if callKey.len > 0:
+    args["callKey"] = %callKey
+  if stepId >= 0:
+    args["stepId"] = %stepId
+  store.requestHistoricalNavigation("ct/step-into-async", args)
 
 proc requestStep*(store: ReplayDataStore; direction: StepDirection) =
   ## Send a step command to the backend.
@@ -3404,7 +3565,14 @@ proc requestStep*(store: ReplayDataStore; direction: StepDirection) =
     threadId: current.threadId,
   )
 
-  let args = %*{"direction": dirStr, "threadId": threadId}
+  let wireDirection =
+    case direction
+    of sdStepIntoAsync: "forward"
+    of sdReverseStepIntoAsync: "reverse"
+    else: dirStr
+  var args = %*{"direction": wireDirection, "threadId": threadId}
+  if direction in {sdStepIntoAsync, sdReverseStepIntoAsync}:
+    args["reverse"] = %(direction == sdReverseStepIntoAsync)
   let fut = store.backend.send(command, args)
 
   let s = store

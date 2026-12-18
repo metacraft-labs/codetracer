@@ -65,6 +65,8 @@ type
     sdReverseContinue
     sdReverseStepIn
     sdReverseStepOut
+    sdStepIntoAsync
+    sdReverseStepIntoAsync
 
   DebugSessionMode* = enum
     ## Whether the debugger controls target a finished replay or a live
@@ -258,6 +260,114 @@ type
     hasChildren*: bool      ## Whether this call has children that can be expanded
     isExpanded*: bool       ## Whether children are currently shown (collapse toggle visible)
     callKey*: string        ## The call key used by the legacy expand/collapse system
+
+  # -------------------------------------------------------------------
+  # Async Continuations, Logical Call Trace & Fork-Join Parallelism
+  # -------------------------------------------------------------------
+
+  AsyncLinkType* = enum
+    altAwait = "await"
+    altCallback = "callback"
+    altThen = "then"
+    altSpawn = "spawn"
+    altFork = "fork"
+
+  AsyncLinkOutcome* = enum
+    aloLinked = "linked"
+    aloAmbiguous = "ambiguous"
+    aloUnresolved = "unresolved"
+
+  ConcurrencyModel* = enum
+    cmOsThread = "os_thread"
+    cmAsyncTask = "async_task"
+    cmGoroutine = "goroutine"
+
+  AsyncContinuationLink* = object
+    ## Enriched async continuation link received from `ct/async-links`
+    ## (HTTP-Request-Panel.md §3.2, Async-Continuation-Algorithms.md §5.1,
+    ## async call-trace navigation).
+    id*: uint64
+    registrationStep*: int64
+    continuationStep*: int64
+    registrationCallKey*: string
+    continuationCallKey*: string
+    registrationFunction*: string
+    continuationFunction*: string
+    registrationPath*: string
+    registrationLine*: int
+    continuationPath*: string
+    continuationLine*: int
+    contextId*: string
+    linkType*: AsyncLinkType
+    outcome*: AsyncLinkOutcome
+    asyncThreadId*: uint64
+    pattern*: string
+    label*: string
+    concurrencyModel*: ConcurrencyModel
+    forkGroupId*: string
+
+  ForkJoinBranch* = object
+    ## One concurrent branch inside a `ForkJoinGroup`.
+    branchId*: string
+    label*: string
+    concurrencyModel*: ConcurrencyModel
+    threadId*: uint64
+    linkId*: uint64
+    entryCallKey*: string
+    entryFunction*: string
+    entryStepId*: int64
+    endStepId*: int64
+    entryPath*: string
+    entryLine*: int
+    callKeys*: seq[string]
+
+  ForkJoinGroup* = object
+    ## Unified logical fork-join parallelism group working across OS threads,
+    ## async tasks (futures/promises), and Go goroutines.
+    id*: string
+    label*: string
+    concurrencyModel*: ConcurrencyModel
+    parentCallKey*: string
+    parentFunction*: string
+    forkStepId*: int64
+    joinStepId*: int64
+    joinCallKey*: string
+    joinPath*: string
+    joinLine*: int
+    branches*: seq[ForkJoinBranch]
+
+  CallTraceViewMode* = enum
+    ## Physical (recorded event-loop/CPU order) vs Logical (synchronous async
+    ## reconstruction + fork-join parallelism) mode.
+    ctmPhysical = "physical"
+    ctmLogical = "logical"
+
+  LogicalCallRowKind* = enum
+    lcrCall = "call"
+    lcrAsyncStitch = "async-stitch"
+    lcrForkHeader = "fork-header"
+    lcrForkBranch = "fork-branch"
+    lcrJoinFooter = "join-footer"
+
+  LogicalCallRow* = object
+    ## One row in Logical Call Trace mode. Every call row
+    ## retains its real `CallLine` (`callKey`, `rrTicks`, `location`) so clicks
+    ## jump accurately to the recorded frame.
+    kind*: LogicalCallRowKind
+    line*: CallLine
+    depth*: int
+    stitchLabel*: string
+    linkId*: uint64
+    forkGroupId*: string
+    branchIndex*: int
+    branchLabel*: string
+    branchCount*: int
+    concurrencyModel*: ConcurrencyModel
+    collapsed*: bool
+    targetStepId*: int64
+    targetCallKey*: string
+    targetPath*: string
+    targetLine*: int
 
   CallArg* = object
     ## One argument value attached to a call. Mirrors the legacy

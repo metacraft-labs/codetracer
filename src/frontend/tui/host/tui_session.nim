@@ -718,6 +718,11 @@ proc callTraceModelOf(s: TuiSession; rt: TuiRuntime): CallTraceModel =
                               # the check on a section's unprovable answer.
                               currentIndex =
                                 int(store.calltrace.currentLineIndex.val))
+  if not s.calltrace.isNil:
+    result.viewMode = s.calltrace.viewMode.val
+    result.hasAsyncLinks = s.calltrace.hasAsyncLinks.val
+    if result.viewMode == ctmLogical:
+      result.logicalRows = s.calltrace.logicalRows.val
 
 proc pageCallTrace*(s: TuiSession; rt: TuiRuntime) =
   ## PLAT-47: **the call trace, a section at a time.** HSF-V2: the pane

@@ -156,6 +156,14 @@ type
     # jump landed wherever the process switch happened to leave the
     # cursor instead of on the correlated step.
     CtGotoTicks,
+    # Async continuation links, Step Into Async (CoStepIn), and logical
+    # fork-join group queries.
+    CtAsyncLinks,
+    CtAsyncLinksResponse,
+    CtStepIntoAsync,
+    CtStepIntoAsyncResponse,
+    CtFollowContinuation,
+    CtFollowContinuationResponse,
 
 func commandToCtResponseEventKind*(command: string): CtEventKind =
   ## The `CtEventKind` a DAP **response** bearing `command` fans out as.
@@ -278,6 +286,9 @@ func commandToCtResponseEventKind*(command: string): CtEventKind =
   of "ct/event-jump": CtEventJump
   of "ct/event-load": CtEventLoad
   of "ct/goto-ticks": CtGotoTicks
+  of "ct/async-links": CtAsyncLinksResponse
+  of "ct/step-into-async": CtStepIntoAsyncResponse
+  of "ct/follow-continuation": CtFollowContinuationResponse
   of "ct/source-call-jump": CtSourceCallJump
   of "ct/source-line-jump": CtSourceLineJump
   of "ct/timeline-seek": CtTimelineSeek

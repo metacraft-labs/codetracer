@@ -138,6 +138,11 @@ const VALID_DAP_COMMANDS_SEQ*: seq[string] = @[
   "ct/sequence-diagram-stats",
   "ct/sequence-diagram-jump-match",
   "ct/goto-ticks",
+  # Async continuation links, Step Into Async (CoStepIn), and logical
+  # fork-join group queries.
+  "ct/async-links",
+  "ct/step-into-async",
+  "ct/follow-continuation",
 
   # ---------------------------------------------------------------------
   # Commands the ENGINE dispatches that this list had never named.
