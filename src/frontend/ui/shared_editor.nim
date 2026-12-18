@@ -244,7 +244,7 @@ type
       scrollable, linesContent, overlays, zonesLayer, fullWidthZonesLayer,
       linesLayer, widgetsLayer, cursorsLayer,
       textarea*, vbar, overviewRuler, vslider, hbar, hslider, overlayWidgetsLayer,
-      measureSpan: JsObject
+      measureSpan, vbarRows: JsObject
     drawnLines: Table[(int, int), tuple[sig: string, node: JsObject]]
     drawnLineInputs: Table[int, tuple[key: string, rows: int]]
       ## Per drawn line, everything its rows are drawn from (`render`): when
@@ -1662,6 +1662,7 @@ proc render*(ed: SharedEditor) =
   ed.zonesLayer.setStyle("width", layerW)
   ed.glyphLayer.clearChildren()
   ed.overlays.clearChildren()
+  if not ed.vbarRows.isNil: ed.vbarRows.clearChildren()
   var overlayRows = initTable[(int, int), JsObject]()
     ## keyed `(line1, row)`
   var lineRowsOf = initTable[int, seq[DisplayRow]]()
@@ -1802,7 +1803,8 @@ proc render*(ed: SharedEditor) =
         cd.setStyle("width", "100%")
         cd.setStyle("height", "100%")
         ov.appendChild(cd)
-      if line0 in caretLines0 and not hasSelection and highlightCurrent:
+      let currentRow = line0 in caretLines0 and not hasSelection and highlightCurrent
+      if currentRow:
         let cl = createEl("div")
         cl.setClass("current-line")
         cl.setStyle("position", "absolute")
@@ -1810,6 +1812,34 @@ proc render*(ed: SharedEditor) =
         cl.setStyle("width", "100%")
         cl.setStyle("height", "100%")
         ov.appendChild(cl)
+      # The row's background on under the vertical bar, to the panel's edge
+      # (Nikolay, 2026-12-18): the text and the Flow values stop at the bar,
+      # but the current line, the stop's row and every whole-row mark go on
+      # through its transparent strip (`ct-vbar-rows`).
+      if not ed.vbarRows.isNil and (currentRow or deco.lineClasses.len > 0):
+        let sr = createEl("div")
+        sr.setStyle("position", "absolute")
+        sr.setStyle("left", "0px")
+        sr.setStyle("top", cstring($(top + k * ed.lineHeight - ed.scrollTop) & "px"))
+        sr.setStyle("width", "100%")
+        sr.setStyle("height", cstring($ed.lineHeight & "px"))
+        for c in deco.lineClasses:
+          let cd = createEl("div")
+          cd.setClass(cstring("cdr " & c))
+          cd.setStyle("position", "absolute")
+          cd.setStyle("left", "0px")
+          cd.setStyle("width", "100%")
+          cd.setStyle("height", "100%")
+          sr.appendChild(cd)
+        if currentRow:
+          let cl = createEl("div")
+          cl.setClass("current-line")
+          cl.setStyle("position", "absolute")
+          cl.setStyle("left", "0px")
+          cl.setStyle("width", "100%")
+          cl.setStyle("height", "100%")
+          sr.appendChild(cl)
+        ed.vbarRows.appendChild(sr)
       # Vertical indentation guides (matching Monaco's `.core-guide.core-guide-indent.vertical`
       # in `text_editor.styl`) so code lines and inserted ViewZones draw one continuous guide grid.
       if k == 0:
@@ -3766,6 +3796,16 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   vbar.styleBox([("position", "absolute"), ("right", "0"), ("top", "0"),
                  ("width", $ScrollbarPx & "px"), ("height", "100%"),
                  ("z-index", "10")])
+  # The rows' backgrounds under the bar, below its marks and its thumb; the
+  # `view-overlays` class gives them the overlay rows' colours.
+  let vrows = createEl("div")
+  vrows.setClass("view-overlays ct-vbar-rows")
+  vrows.setAttr("role", "presentation")
+  vrows.styleBox([("position", "absolute"), ("left", "0"), ("top", "0"),
+                  ("width", "100%"), ("height", "100%"), ("overflow", "hidden"),
+                  ("pointer-events", "none")])
+  vbar.appendChild(vrows)
+  ed.vbarRows = vrows
   let ovr = createEl("div")
   ovr.setClass("ct-overview-ruler")
   ovr.setAttr("role", "presentation")

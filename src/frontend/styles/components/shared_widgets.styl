@@ -16,6 +16,14 @@ PANEL_SCROLLBAR_THUMB_HOVER = by-mode(rgba(180, 180, 180, 0.18), rgba(29, 28, 26
 // lighter step for both, so grabbing the bar does not jump to a third tone.
 PANEL_SCROLLBAR_THUMB_ACTIVE = PANEL_SCROLLBAR_THUMB_HOVER
 
+// The code editor's scrollbar, which every pane's takes too (D-59;
+// text_editor.styl, list_scrubber.styl, ui/panel_scrollbars.nim): within
+// 32px of its edge, or while dragged, the 8px thumb doubles, fades to 40% and
+// takes its hover colour, over 0.15s.
+SCROLLBAR_NEAR_SCALE = 2
+SCROLLBAR_NEAR_OPACITY = 0.4
+SCROLLBAR_NEAR_DURATION = 0.15s
+
 if !IS_EXTENSION
   ::-webkit-scrollbar
     width: PANEL_SCROLLBAR_SIZE

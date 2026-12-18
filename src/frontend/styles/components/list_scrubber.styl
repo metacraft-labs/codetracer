@@ -1,4 +1,11 @@
 @import "../generated/index"
+
+// The code editor's scrollbar values (shared_widgets.styl, D-59), for a sheet
+// that imports this file without it.
+PANEL_SCROLLBAR_SIZE ?= 0.5rem
+SCROLLBAR_NEAR_SCALE ?= 2
+SCROLLBAR_NEAR_OPACITY ?= 0.4
+SCROLLBAR_NEAR_DURATION ?= 0.15s
 // PLAT-51: A LIST PANE'S SCROLLBAR IS A SCRUBBER over the pane's whole
 // population (Scrollbar-Scrubbers.md): the Event Log, the Call Trace and the
 // Terminal Output's line view. The container's own scrollbar is hidden — its
@@ -19,9 +26,10 @@
 .ct-list-scrubber
   position: absolute
   right: 0
-  // The app-wide scrollbar's thickness (PANEL_SCROLLBAR_SIZE, 8px —
-  // shared_widgets.styl): a scrubber is the pane's scrollbar and reads as one.
-  width: PANEL_SCROLLBAR_SIZE
+  // The code editor's strip (ScrollbarPx, 12px — D-59; Nikolay, 2026-12-18):
+  // a scrubber is the pane's scrollbar and reads as every other one. Its
+  // 8px thumb sits flush with the edge (`list_scrubber_dom.VTrackPx`).
+  width: 0.75rem
   // Above the pane's own overlays (the event log's DataTables footer sits
   // over the bottom of its scroll body): the track takes the press there.
   z-index: 30
@@ -32,19 +40,25 @@
   background: transparent
 
 .ct-list-scrubber-thumb
-  // Drawn as the app-wide scrollbar thumb (shared_widgets.styl):
-  // subtle translucent rest tone, stepping gently brighter on hover and drag.
+  // Drawn as the code editor's thumb (text_editor.styl, D-59): 8px, flush
+  // with the edge; within 32px of the edge (`ct-near`, ui/panel_scrollbars)
+  // or while pressed, twice as thick, at 40%, in its hover colour.
   position: absolute
-  left: 0
   right: 0
-  background: PANEL_SCROLLBAR_THUMB
+  width: PANEL_SCROLLBAR_SIZE
+  transform-origin: right center
+  background: colors-ui-surface-primary-tertiary
+  transition: transform SCROLLBAR_NEAR_DURATION ease-out, opacity SCROLLBAR_NEAR_DURATION ease-out, background-color SCROLLBAR_NEAR_DURATION ease-out
 
-  &:hover
-    background: PANEL_SCROLLBAR_THUMB_HOVER
-
-  .ct-list-scrubber:active &,
+  &:hover,
   .ct-list-scrubber.ct-scrolling &
-    background: PANEL_SCROLLBAR_THUMB_ACTIVE
+    background: colors-ui-surface-primary-tertiary-hover
+
+  .ct-list-scrubber.ct-near &,
+  .ct-list-scrubber:active &
+    transform: scaleX(SCROLLBAR_NEAR_SCALE)
+    opacity: SCROLLBAR_NEAR_OPACITY
+    background: colors-ui-surface-primary-tertiary-hover
 
 .ct-list-scrubber-mark
   position: absolute
@@ -67,9 +81,9 @@
 
 .ct-hscrubber
   position: absolute
-  // The app-wide scrollbar's thickness, as the vertical track's
-  // (`list_scrubber_dom.TrackPx` lays the two out against each other).
-  height: PANEL_SCROLLBAR_SIZE
+  // The code editor's bottom strip (HScrollbarPx, 14px — D-59), laid out
+  // against the vertical track by `list_scrubber_dom.HTrackPx` / `VTrackPx`.
+  height: 0.875rem
   z-index: 30
   // NO HAND. The track is the pane's scrollbar, and a scrollbar is drawn with
   // the default cursor, the way the app-wide (native) one is; the hand would
@@ -78,16 +92,21 @@
   background: transparent
 
 .ct-hscrubber-thumb
-  // Drawn as the vertical thumb is: the track's full height, square, the
-  // app-wide subtle translucent scrollbar tokens.
+  // Drawn as the vertical thumb is, on the other axis: 8px, flush with the
+  // bottom edge, twice as thick near it or while pressed.
   position: absolute
-  top: 0
   bottom: 0
-  background: PANEL_SCROLLBAR_THUMB
+  height: PANEL_SCROLLBAR_SIZE
+  transform-origin: center bottom
+  background: colors-ui-surface-primary-tertiary
+  transition: transform SCROLLBAR_NEAR_DURATION ease-out, opacity SCROLLBAR_NEAR_DURATION ease-out, background-color SCROLLBAR_NEAR_DURATION ease-out
 
-  &:hover
-    background: PANEL_SCROLLBAR_THUMB_HOVER
-
-  .ct-hscrubber:active &,
+  &:hover,
   .ct-hscrubber.ct-scrolling &
-    background: PANEL_SCROLLBAR_THUMB_ACTIVE
+    background: colors-ui-surface-primary-tertiary-hover
+
+  .ct-hscrubber.ct-near &,
+  .ct-hscrubber:active &
+    transform: scaleY(SCROLLBAR_NEAR_SCALE)
+    opacity: SCROLLBAR_NEAR_OPACITY
+    background: colors-ui-surface-primary-tertiary-hover

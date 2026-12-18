@@ -341,9 +341,11 @@ PANEL_SCROLLBAR_SIZE ?= 0.5rem
 // text it reaches over shows through, and in its hover colour
 // (`tertiary-hover`), as under the pointer: the pointer near the edge counts
 // as over the handle (Nikolay, 2026-12-18).
-SCROLLBAR_NEAR_SCALE = 2
-SCROLLBAR_NEAR_OPACITY = 0.4
-SCROLLBAR_NEAR_DURATION = 0.15s
+// Defined in shared_widgets.styl; here too for sheets that import this file
+// without it (editor_pane.styl).
+SCROLLBAR_NEAR_SCALE ?= 2
+SCROLLBAR_NEAR_OPACITY ?= 0.4
+SCROLLBAR_NEAR_DURATION ?= 0.15s
 
 .monaco-editor.ct-shared-editor .overflow-guard
   > .scrollbar.vertical > .slider
@@ -386,44 +388,44 @@ SCROLLBAR_NEAR_DURATION = 0.15s
   opacity: SCROLLBAR_NEAR_OPACITY
   background: colors-ui-surface-primary-tertiary-hover
 
-// The same scrollbar on a column that scrolls a stack of editors: the
-// whole-commit diff document (ui/doc_scrollbar.nim).  The column's own bar is
-// hidden and its strip kept free, as the editor keeps its own; the track
-// (12px, sized by ScrollbarPx in the script) sits over it, above the
-// sections' stuck file headers.
-.ct-doc-scrollbar-host
-  position: relative
-
-.ct-doc-scrolled
-  // The strip the track covers: the editor's ScrollbarPx, 12px.
-  padding-right: 0.75rem
-  box-sizing: border-box
+// Every pane's scrollbar, drawn as the editor's (ui/panel_scrollbars.nim):
+// the area's own bar is hidden and the track is drawn over its edge, inside
+// the pane, so a selected row runs on under it to the pane's edge.
+.ct-panel-scrolled
   &::-webkit-scrollbar
     width: 0
+    height: 0
 
-.ct-doc-scrollbar
+.ct-panel-scrollbar
   position: absolute
-  top: 0
-  right: 0
-  bottom: 0
-  z-index: 10
+  // Above the pane's content and its stuck headers, as a list scrubber.
+  z-index: 30
   background: transparent
   cursor: default
 
-.ct-doc-scrollbar-thumb
+.ct-panel-scrollbar-thumb
   position: absolute
-  right: 0
-  width: PANEL_SCROLLBAR_SIZE
-  transform-origin: right center
   background: colors-ui-surface-primary-tertiary
   transition: transform SCROLLBAR_NEAR_DURATION ease-out, opacity SCROLLBAR_NEAR_DURATION ease-out, background-color SCROLLBAR_NEAR_DURATION ease-out
-  &:hover
+  .ct-panel-scrollbar.vertical > &
+    right: 0
+    width: PANEL_SCROLLBAR_SIZE
+    transform-origin: right center
+  .ct-panel-scrollbar.horizontal > &
+    bottom: 0
+    height: PANEL_SCROLLBAR_SIZE
+    transform-origin: center bottom
+  &:hover,
+  .ct-panel-scrollbar.ct-scrolling > &
     background: colors-ui-surface-primary-tertiary-hover
-  .ct-doc-scrollbar.ct-scrolling &
-    background: colors-ui-surface-primary-tertiary-hover
-  .ct-doc-scrollbar.dragging &,
-  .ct-near-vbar > .ct-doc-scrollbar &
+  .ct-panel-scrollbar.vertical.ct-near > &,
+  .ct-panel-scrollbar.vertical.dragging > &
     transform: scaleX(SCROLLBAR_NEAR_SCALE)
+    opacity: SCROLLBAR_NEAR_OPACITY
+    background: colors-ui-surface-primary-tertiary-hover
+  .ct-panel-scrollbar.horizontal.ct-near > &,
+  .ct-panel-scrollbar.horizontal.dragging > &
+    transform: scaleY(SCROLLBAR_NEAR_SCALE)
     opacity: SCROLLBAR_NEAR_OPACITY
     background: colors-ui-surface-primary-tertiary-hover
 
@@ -432,7 +434,9 @@ SCROLLBAR_NEAR_DURATION = 0.15s
     > .scrollbar.vertical > .slider,
     > .scrollbar.horizontal > .slider
       transition: none
-  .ct-doc-scrollbar-thumb
+  .ct-panel-scrollbar-thumb,
+  .ct-list-scrubber-thumb,
+  .ct-hscrubber-thumb
     transition: none
 
 // Lit too while the wheel or trackpad scrolls it (`ct-scrolling`, set by

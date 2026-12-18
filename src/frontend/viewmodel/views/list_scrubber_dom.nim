@@ -80,12 +80,14 @@ when defined(js):
   const
     MinThumbPx = 20
     MarkPx = 3
-    TrackPx = 8
-      ## A track's thickness: the app-wide scrollbar's (`PANEL_SCROLLBAR_SIZE`,
-      ## 0.5rem — `shared_widgets.styl`), which `list_scrubber.styl` gives the
-      ## vertical track and the horizontal bar. Read here where a bar is laid
-      ## out beside the other: the vertical track's row lost to the bar, the
-      ## corner square neither takes.
+    VTrackPx = 12
+      ## The vertical track's thickness: the code editor's strip
+      ## (`ScrollbarPx`, D-59), which `list_scrubber.styl` gives it (0.75rem).
+    HTrackPx = 14
+      ## The horizontal bar's: the editor's bottom strip (`HScrollbarPx`;
+      ## 0.875rem). Both are read where a bar is laid out beside the other:
+      ## the vertical track's row lost to the bar, the corner square neither
+      ## takes.
 
   proc createDiv(cls: cstring): JsObject
     {.importjs: "(function(c){const d=document.createElement('div');d.className=c;return d;})(#)".}
@@ -190,7 +192,7 @@ when defined(js):
     let full = max(1, int(s.container.clientHeightOf()))
     # PLAT-70 (HO-7): a horizontal bar along the bottom keeps its row; the
     # corner square is neither track's.
-    let bar = if s.container.hbarShown: TrackPx else: 0
+    let bar = if s.container.hbarShown: HTrackPx else: 0
     if s.visibleHeight.isNil: max(1, full - bar)
     else: max(1, min(full - bar, s.visibleHeight()))
 
@@ -422,7 +424,7 @@ when defined(js):
 
   proc barWidth(s: HorizontalScrubberDom): int =
     max(1, int(s.container.clientWidthOf()) -
-           (if s.verticalTrack: TrackPx else: 0))
+           (if s.verticalTrack: VTrackPx else: 0))
 
   proc refresh*(s: HorizontalScrubberDom) =
     ## The bar exists only while the content is wider than the container
@@ -439,7 +441,7 @@ when defined(js):
         s.container.removeAttrJs("data-ct-hbar")
       return
     let w = s.barWidth
-    let topPx = int(s.container.offsetTopIn(s.host) + ch - float(TrackPx))
+    let topPx = int(s.container.offsetTopIn(s.host) + ch - float(HTrackPx))
     let leftPx = int(s.container.offsetLeftIn(s.host))
     let span = v.barModel.thumbSpan(w, MinThumbPx)
     if s.lastShown == 1 and s.lastLeft == leftPx and s.lastTop == topPx and

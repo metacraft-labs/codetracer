@@ -1169,12 +1169,30 @@ the bottom of the diff views. (Nikolay, 2026-12-18)
 
 **Near the edge, the thumb doubles.** When the pointer comes within 32px of
 the editor's right or bottom edge, the thumb on that edge grows from 8px to
-16px, from the edge inwards over the text, and is drawn at 40% opacity so the
-text shows through and in its hover colour, as if the pointer were on it, in 0.15s (at once with reduced motion), and shrinks back as the pointer moves away. It stays 16px while it is
-dragged. The diff views do the same, the whole-commit Unified Diff included:
-its column of file sections scrolls as one, so it hides the browser's bar and
-draws the editor's in its place (`ui/doc_scrollbar.nim`). It is a transform, so it costs no layout,
-and the width drawn is the width that can be grabbed. (Nikolay, 2026-12-18)
+16px, from the edge inwards over the text, and is drawn at 40% opacity in its
+hover colour, as if the pointer were on it, over 0.15s (at once with reduced
+motion); it shrinks back as the pointer moves away, and stays 16px while it
+is dragged. It is a transform, so it costs no layout, and the width drawn is
+the width that can be grabbed. (Nikolay, 2026-12-18)
+
+**Rows run on under the bar.** A row's background (the current line, the
+stop's row, every whole-row mark) continues under the vertical bar to the
+pane's edge, through its transparent strip (`ct-vbar-rows`, drawn with the
+rows). The text and the Flow values still stop at the bar. (Nikolay,
+2026-12-18)
+
+**Every pane's scrollbar is the editor's.** Every area that scrolls inside a
+pane (a docked pane or a drawer) has the same bar: the 12px and 14px strips,
+the 8px thumb that doubles near the edge, drag or press to jump
+(`ui/panel_scrollbars.nim`). It is drawn over the area's edge, so a selected
+row runs on under it, as in the editor; the area's own browser bar is
+hidden. The diff views, the whole-commit Unified Diff included, are panes
+like the rest. The list panes' scrubbers (Event Log, Call Trace, Terminal
+Output) keep their tracks and marks and take the same strip and thumb.
+Menus, dropdowns, popovers, text fields and areas under 48px keep the
+browser's bar. Areas are found by one observer per pane that looks only at
+what was added; it measured about 0.1% of the work while stepping.
+(Nikolay, 2026-12-18)
 
 **Row backgrounds.** A background that covers a whole row (the stop's grey
 row, the current line) reaches the editor's right edge at every sideways
