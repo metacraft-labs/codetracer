@@ -2659,6 +2659,7 @@ test_lane_files() {
 			src/ct_test/request_run_test.nim \
 			src/ct_test/recording_test.nim \
 			src/ct_test/recording_real_recorder_test.nim \
+			src/ct_test/recording_runquota_test.nim \
 			src/ct_test/run_orchestration_test.nim \
 			src/ct_test/nim_lexer_test.nim \
 			src/ct_test/nim_unittest_provider_test.nim \

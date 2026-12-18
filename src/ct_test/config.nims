@@ -32,6 +32,11 @@ const runquotaLibs = [
   "runquota_host_windows",
   "runquota_codec",
   "runquota_protocol",
+  # Recorded test runs send their rows to the observation store
+  # (recording_runquota.nim).
+  "runquota_client",
+  "runquota_ipc",
+  "runquota_ladder",
 ]
 
 let runquotaSrc = getEnv("RUNQUOTA_SRC")

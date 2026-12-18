@@ -117,6 +117,11 @@ const runquotaLibs = [
   "runquota_host_windows",
   "runquota_codec",
   "runquota_protocol",
+  # `ct test`'s recorded runs send their rows to the observation store
+  # (src/ct_test/recording_runquota.nim).
+  "runquota_client",
+  "runquota_ipc",
+  "runquota_ladder",
 ]
 
 let runquotaSrc = getEnv("RUNQUOTA_SRC")

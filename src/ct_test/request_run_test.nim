@@ -13,6 +13,8 @@ import request_run
 import ct_test
 
 let root = getTempDir() / ("ct-test-request-" & $getCurrentProcessId())
+# The stand-in recorders' rows must never reach the host's RunQuota store.
+putEnv("CT_TEST_RUNQUOTA", "off")
 
 proc script(path, body: string) =
   createDir(path.parentDir)
@@ -272,3 +274,11 @@ suite "ct test run --request with a record member":
         "results": root / "r.json", "evidence": root / "ev",
         "programs": [prog("whole_pass", "whole")],
         "record": {"recorders": [{"name": "gdb", "program": "/x"}]}})
+
+  test "with RunQuota off the rows stay local, and the results say so":
+    let req = recordedRequest(%*[prog("whole_pass", "whole")], fakeMcr("rq"))
+    let run = runRequestTests(req)
+    writeResults(req, run)
+    let doc = parseJson(readFile(req.results))
+    check doc["runquota"]["rows"].getInt == 2
+    check doc["runquota"]["sent"].getInt == 0

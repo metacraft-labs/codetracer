@@ -29,6 +29,7 @@ import std/[json, os, strutils, times]
 
 import process_exec
 import recording
+import recording_runquota
 
 const
   RequestSchema* = "ct-test-request/1"
@@ -309,6 +310,10 @@ type
   RequestRun* = object
     rows*: seq[TestRow]
     errors*: seq[string]
+    rowsSent*: int
+    rowsError*: string
+      ## Whether the rows reached RunQuota (``recording_runquota``); they are
+      ## in ``recordings.ndjson`` either way.
     recordRows*: seq[JsonNode]
       ## One ``ext_codetracer_test`` row per recorded execution
       ## (CT-Test-Recorded-Runs.md §6), also written to
@@ -383,6 +388,16 @@ proc runRequestTests*(req: TestRequest;
     var lines = ""
     for r in result.recordRows: lines.add $r & "\n"
     writeFile(req.evidence / "recordings.ndjson", lines)
+    # CT_TEST_RUNQUOTA=off keeps them local (a test suite's stand-in
+    # recorders must not reach the host's store).
+    if getEnv("CT_TEST_RUNQUOTA", "on") != "off":
+      var pairs: seq[tuple[test, ct: JsonNode]]
+      for r in result.recordRows:
+        let status = if r{"verdict"}.getStr == "pass": "pass" else: "fail"
+        pairs.add (test: testExecutionRow(r, "ct-test", status), ct: r)
+      let report = sendRecordingRows(pairs)
+      result.rowsSent = report.sent
+      result.rowsError = report.error
 
 proc resultsJson*(run: RequestRun): JsonNode =
   var tests = newJArray()
@@ -390,6 +405,9 @@ proc resultsJson*(run: RequestRun): JsonNode =
   result = %*{"schema": ResultsSchema, "tests": tests}
   if run.errors.len > 0:
     result["errors"] = %run.errors
+  if run.recordRows.len > 0:
+    result["runquota"] = %*{"rows": run.recordRows.len, "sent": run.rowsSent,
+      "error": (if run.rowsError.len > 0: %run.rowsError else: newJNull())}
 
 proc requestExitCode*(run: RequestRun): int =
   ## ``0`` every selected test passed, was skipped or failed as expected;
