@@ -331,13 +331,24 @@
 // shared_widgets.styl (editor_pane.styl).
 PANEL_SCROLLBAR_SIZE ?= 0.5rem
 
+// Near the edge, twice as thick (Nikolay, 2026-12-18): while the pointer is
+// within 32px of the editor's right or bottom edge (ScrollbarNearPx,
+// shared_editor.nim, which puts `ct-near-vbar` / `ct-near-hbar` on the root),
+// and while the handle is dragged, the handle on that edge grows from 8px to
+// 16px, from the edge inwards, over the text's edge.  A transform, so it costs
+// no layout and the drawn width and the width that can be grabbed stay one.
+SCROLLBAR_NEAR_SCALE = 2
+SCROLLBAR_NEAR_DURATION = 0.15s
+
 .monaco-editor.ct-shared-editor .overflow-guard
   > .scrollbar.vertical > .slider
     right: 0
     width: PANEL_SCROLLBAR_SIZE
+    transform-origin: right center
   > .scrollbar.horizontal > .slider
     bottom: 0
     height: PANEL_SCROLLBAR_SIZE
+    transform-origin: center bottom
   // Both orientations named: the injected theme colour,
   // `.ct-shared-editor.vs .scrollbar.vertical .slider`, is as specific as a
   // bare `.scrollbar` here and comes later, so it would win.
@@ -345,7 +356,8 @@ PANEL_SCROLLBAR_SIZE ?= 0.5rem
   > .scrollbar.horizontal > .slider
     border-radius: 0
     opacity: 1
-    transition: none
+    // Only the growth eases; the colour steps at once, as before.
+    transition: transform SCROLLBAR_NEAR_DURATION ease-out
     background: colors-ui-surface-primary-tertiary
     &:hover,
     &:active
@@ -353,6 +365,21 @@ PANEL_SCROLLBAR_SIZE ?= 0.5rem
   > .scrollbar.vertical.dragging > .slider,
   > .scrollbar.horizontal.dragging > .slider
     background: colors-ui-surface-primary-tertiary-hover
+  > .scrollbar.vertical.dragging > .slider
+    transform: scaleX(SCROLLBAR_NEAR_SCALE)
+  > .scrollbar.horizontal.dragging > .slider
+    transform: scaleY(SCROLLBAR_NEAR_SCALE)
+
+.monaco-editor.ct-shared-editor.ct-near-vbar .overflow-guard > .scrollbar.vertical > .slider
+  transform: scaleX(SCROLLBAR_NEAR_SCALE)
+.monaco-editor.ct-shared-editor.ct-near-hbar .overflow-guard > .scrollbar.horizontal > .slider
+  transform: scaleY(SCROLLBAR_NEAR_SCALE)
+
+@media (prefers-reduced-motion: reduce)
+  .monaco-editor.ct-shared-editor .overflow-guard
+    > .scrollbar.vertical > .slider,
+    > .scrollbar.horizontal > .slider
+      transition: none
 
 // Lit too while the wheel or trackpad scrolls it (`ct-scrolling`, set by
 // ui_js.nim's scroll listener), as every scrollbar is.

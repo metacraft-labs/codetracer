@@ -1167,6 +1167,13 @@ the thumb inside each is 8px, as in the panels, flush with the edge. The diff
 views use the same sizes. Before, the strips were 10px and 12px, and 10px at
 the bottom of the diff views. (Nikolay, 2026-12-18)
 
+**Near the edge, the thumb doubles.** When the pointer comes within 32px of
+the editor's right or bottom edge, the thumb on that edge grows from 8px to
+16px, from the edge inwards over the text, in 0.15s (at once with reduced
+motion), and shrinks back as the pointer moves away. It stays 16px while it is
+dragged. The diff views do the same. It is a transform, so it costs no layout,
+and the width drawn is the width that can be grabbed. (Nikolay, 2026-12-18)
+
 **Row backgrounds.** A background that covers a whole row (the stop's grey
 row, the current line) reaches the editor's right edge at every sideways
 scroll. It was as wide as the view and slid left with the text, leaving the

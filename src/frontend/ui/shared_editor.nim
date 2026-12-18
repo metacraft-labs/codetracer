@@ -188,6 +188,10 @@ const
   HScrollbarPx* = 14
     ## The horizontal scrollbar's strip, under the text (Nikolay, 2026-12-18;
     ## was 12, Monaco's `horizontalScrollbarSize` default). Handle as above.
+  ScrollbarNearPx = 32
+    ## How close to the right or bottom edge the pointer comes before the
+    ## scrollbar's handle on that edge doubles in thickness (Nikolay,
+    ## 2026-12-18): a 16px handle and 16px more of approach.
   # Exact Microsoft VS Code Codicon `chevron-right` (U+EAB6) and `chevron-down`
   # (U+EAB4) filled vector outlines extracted from Monaco's embedded codicon.ttf
   # (`viewBox="0 0 16 16"`), so SharedEditor fold/unfold chevrons match Monaco
@@ -345,6 +349,10 @@ type
     pointer*: EditorPointerState
     scrollbarDragging: bool
     hScrollbarDragging: bool
+    nearVbar, nearHbar: bool
+      ## The pointer is within `ScrollbarNearPx` of the right / bottom edge:
+      ## the root carries `ct-near-vbar` / `ct-near-hbar`, and the handle on
+      ## that edge is drawn twice as thick (text_editor.styl).
     focused*: bool
     composing*: bool
     renderQueued: bool
@@ -2701,6 +2709,30 @@ proc nearestSharedEditorRoot(ev: JsObject): JsObject {.importjs:
   ## press handler redraws its lines, which detaches the pressed span, so the
   ## target's ancestors no longer lead to it by the time the event bubbles on.
 
+proc setScrollbarNear(ed: SharedEditor; nearV, nearH: bool) =
+  ## Only a change touches the DOM: a class on the root, which the handles'
+  ## transform follows (text_editor.styl).
+  if nearV != ed.nearVbar:
+    ed.nearVbar = nearV
+    if nearV: discard ed.root.classList.add(cstring"ct-near-vbar")
+    else: discard ed.root.classList.remove(cstring"ct-near-vbar")
+  if nearH != ed.nearHbar:
+    ed.nearHbar = nearH
+    if nearH: discard ed.root.classList.add(cstring"ct-near-hbar")
+    else: discard ed.root.classList.remove(cstring"ct-near-hbar")
+
+proc trackScrollbarProximity(ed: SharedEditor; ev: JsObject) =
+  ## The pointer's distance to the right and bottom edges, on every move over
+  ## the editor. The root's box is read here as `hitAt` reads it for the same
+  ## move, so it costs no layout of its own; it is read each time, not kept,
+  ## because a unified diff's editors move under a still pointer as the
+  ## document scrolls.
+  let r = rectOf(ed.root)
+  let toRight = jsNum(r.right) - jsNum(ev.clientX)
+  let toBottom = jsNum(r.bottom) - jsNum(ev.clientY)
+  ed.setScrollbarNear(toRight >= 0.0 and toRight <= float(ScrollbarNearPx),
+                      toBottom >= 0.0 and toBottom <= float(ScrollbarNearPx))
+
 proc ownsPointer(ed: SharedEditor; ev: JsObject): bool =
   ## Whether a pointer event on this editor's root is this editor's: not one
   ## from inside another shared editor nested in a zone or widget of it.
@@ -3882,6 +3914,7 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   root.addListener("mousedown", proc(ev: JsObject) =  # ir1-gate: hit test (onMouseDown: editor_pointer)
     if ed.ownsPointer(ev): ed.onMouseDown(ev))
   root.addListener("mousemove", proc(ev: JsObject) =
+    ed.trackScrollbarProximity(ev)
     if ed.ownsPointer(ev): ed.onMouseMove(ev))
   root.addListener("mouseup", proc(ev: JsObject) =
     if ed.ownsPointer(ev): ed.onMouseUp(ev))
@@ -3889,6 +3922,7 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
     if ed.ownsPointer(ev): ed.onContextMenu(ev))
   root.addListener("wheel", proc(ev: JsObject) = ed.onWheel(ev))
   root.addListener("mouseleave", proc(ev: JsObject) =
+    ed.setScrollbarNear(false, false)
     let e = jsNew()
     e["event"] = jsNew()
     e["target"] = nil
