@@ -2236,10 +2236,10 @@ impl ExprLoader {
                 if let Some(grandparent) = parent.parent() {
                     match grandparent.kind() {
                         "property_element" => return false,
-                        "scoped_property_access_expression" => {
-                            if field_name_in_parent(&parent).as_deref() == Some("name") {
-                                return false;
-                            }
+                        "scoped_property_access_expression"
+                            if field_name_in_parent(&parent).as_deref() == Some("name") =>
+                        {
+                            return false;
                         }
                         _ => {}
                     }
