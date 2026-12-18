@@ -1161,6 +1161,12 @@ the room the editor already kept below the last line for it. Before, nothing
 was drawn there, so only a sideways wheel or Shift + wheel could scroll, and
 nothing showed that a line went on. (Nikolay, 2026-12-14)
 
+**Scrollbar sizes.** The code editor keeps a 12px strip on the right for the
+vertical scrollbar and a 14px strip along the bottom for the horizontal one;
+the thumb inside each is 8px, as in the panels, flush with the edge. The diff
+views use the same sizes. Before, the strips were 10px and 12px, and 10px at
+the bottom of the diff views. (Nikolay, 2026-12-18)
+
 **Row backgrounds.** A background that covers a whole row (the stop's grey
 row, the current line) reaches the editor's right edge at every sideways
 scroll. It was as wide as the view and slid left with the text, leaving the

@@ -27,6 +27,7 @@ import ../viewmodel/views/isonim_flow_value_view
 import ../viewmodel/viewmodels/[diff_document, review_flow_overlay, vcs_vm]
 import ./flow_value_change_tracker
 import ./review_flow_adapter
+from ./shared_editor import ScrollbarPx, HScrollbarPx
 from ../../common/flow_condition_types import isConditionMarkClass
 
 type
@@ -1349,10 +1350,19 @@ proc applyReviewDiffGutterOptions*(editor, originalEditor: MonacoEditor;
   # "cut mid-glyph, no ellipsis, no fade, no visible scroll affordance" — and a
   # persistent bar is what VS Code's diff shows in the same place, so the
   # overflow becomes discoverable without inventing an affordance of our own.
+  #
+  # Sizes: the code editor's strips (Nikolay, 2026-12-18) — 12px on the right,
+  # 14px along the bottom (`ScrollbarPx` / `HScrollbarPx`, shared_editor.nim;
+  # the bottom was 10px here) — with the panels' 8px handle inside
+  # (PANEL_SCROLLBAR_SIZE). The shared editor draws its handle from
+  # text_editor.styl and ignores the slider sizes; Monaco's editor, under the
+  # setting `sharedEditor: false`, uses them.
   let scrollbar = js{
     horizontal: cstring"visible",
-    horizontalScrollbarSize: 10,
-    horizontalSliderSize: 10,
+    horizontalScrollbarSize: HScrollbarPx,
+    horizontalSliderSize: 8,
+    verticalScrollbarSize: ScrollbarPx,
+    verticalSliderSize: 8,
     useShadows: true
   }
   editor.udUpdateOptions(js{
