@@ -153,18 +153,12 @@ proc resolveWindowLaunch*(setting: WindowSetting;
 when not defined(js):
   import std/os
 
-  proc findUserConfigFile*(startDir, userConfigDir: string;
+  proc findUserConfigFile*(userConfigDir: string;
                            fileName = ".config.yaml"): string =
-    ## The configuration file the desktop reads (`index/config.findConfig`):
-    ## the first `fileName` in `startDir` or one of its parents, else the
-    ## one in `userConfigDir`. "" when there is none — a fresh install, which
-    ## is the default setting. Like the desktop's walk it stops below the
-    ## filesystem root: `/` itself is never searched.
-    var dir = startDir
-    while dir.len > 0:
-      if fileExists(dir / fileName): return dir / fileName
-      let parent = dir.parentDir
-      if parent.len == 0 or parent == dir or parent == "/": break
-      dir = parent
+    ## The configuration file the desktop reads (`index/config.findUserConfig`):
+    ## `fileName` in the user's `userConfigDir`, "" when there is none — a
+    ## fresh install, which is the default setting. No directory is searched
+    ## from the working folder upwards (SEC-895): settings come only from the
+    ## user's own configuration.
     if fileExists(userConfigDir / fileName): userConfigDir / fileName
     else: ""

@@ -948,7 +948,7 @@ proc interactive(command: TuiCommand): int =
   wireTopBar(rt)
   # CTF-M3: the Agent Harbor sessions the top bar lists and opens as tabs,
   # when a server is found (nothing of it is drawn otherwise).
-  let agentHarbor = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
+  let agentHarbor = newAgentHarborSource(chooseConfiguredServer())
   defer: agentHarbor.close()
   # An approval request's `Open in Agent Harbor`, where this terminal can
   # open Agent Harbor (asked of the system only when there is a server).
@@ -2410,7 +2410,7 @@ proc editInteractive(command: TuiCommand): int =
   wireTopBar(rt)
   # CTF-M3: the Agent Harbor sessions the top bar lists and opens as tabs,
   # when a server is found (nothing of it is drawn otherwise).
-  let agentHarbor = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
+  let agentHarbor = newAgentHarborSource(chooseConfiguredServer())
   defer: agentHarbor.close()
   # An approval request's `Open in Agent Harbor`, where this terminal can
   # open Agent Harbor (asked of the system only when there is a server).

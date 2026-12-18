@@ -41,7 +41,7 @@ import ../../common/config
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 53
+const ExpectedAssertions = 55
 
 var countedAssertions = 0
 
@@ -76,14 +76,25 @@ let
 removeDir(scratch)
 createDir(scratch)
 
+# The suite writes the user's configuration file. It must never be the
+# developer's own: refuse to run unless the config dir lies in a scratch
+# `CODETRACER_HOME` (the lane gives every file one; `state_isolation` too).
+doAssert getEnv("CODETRACER_HOME").len > 0 and
+  userConfigDir.startsWith(getEnv("CODETRACER_HOME")),
+  "ui_dispatch_test writes a user configuration; it runs only with a scratch " &
+  "CODETRACER_HOME, but the config dir is " & userConfigDir
+
 proc writeConfig(dir, body: string) =
+  ## The user's configuration is `body`, for a case run from working folder
+  ## `dir` (created). Only the user's file is ever read (SEC-895).
   createDir(dir)
-  writeFile(dir / configPath, body)
+  createDir(userConfigDir)
+  writeFile(userConfigDir / configPath, body)
 
 proc readUiFrom(dir: string): string =
-  ## `configuredUiValue` as seen from `dir`. The working directory is the input
-  ## to the subject — `findConfig` walks up from it — so it is set rather than
-  ## passed.
+  ## `configuredUiValue` as seen from working folder `dir`. The working folder
+  ## must NOT change the answer (SEC-895); it is set so that a reader that
+  ## searched it would be caught.
   let previous = getCurrentDir()
   setCurrentDir(dir)
   try:
@@ -159,28 +170,25 @@ suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
     writeConfig(emptyFile, "")
     ck readUiFrom(emptyFile) == ""
 
-  test "the NEAREST configuration wins, and stops the walk":
-    # `common/config.findConfig` walks up from the working directory and stops
-    # at the first file it finds. A reader that kept walking would let a config
-    # three directories up answer for a project that has one of its own — the
-    # setting would then depend on where the user stood.
+  test "a `.config.yaml` in the working folder or above it is never read (SEC-895)":
+    # Settings come only from the user's own configuration. A file that
+    # arrives with a checkout — in the working folder or any folder above it —
+    # must not choose the front-end `ct` hands off to.
     let outer = scratch / "walk"
     let inner = outer / "a" / "b"
-    writeConfig(outer, "ui: webui\n")
     createDir(inner)
-    # From `outer/a/b` with no file of its own, the walk finds `outer`'s.
-    ck readUiFrom(inner) == "webui"
-    # …and a file at `outer/a` shadows it.
-    writeConfig(outer / "a", "ui: tui\n")
-    ck readUiFrom(inner) == "tui"
-    # …and one at `inner` shadows that.
-    writeConfig(inner, "ui: electron\n")
-    ck readUiFrom(inner) == "electron"
-    # A nearer file with NO key answers "" rather than deferring outward. That
-    # is the same rule stated from the other side, and it is the one a reader
-    # that "kept looking for an answer" would get wrong.
+    writeFile(outer / configPath, "ui: webui\n")
+    writeFile(outer / "a" / configPath, "ui: tui\n")
+    writeFile(inner / configPath, "ui: electron\n")
+    removeFile(userConfigDir / configPath)
+    ck readUiFrom(inner) == ""                 # no user file: no answer
+    writeConfig(inner, "ui: gui\n")
+    ck readUiFrom(inner) == "gui"              # the user's, not the folders'
     writeConfig(inner, "theme: \"x\"\n")
-    ck readUiFrom(inner) == ""
+    ck readUiFrom(inner) == ""                 # the user's file has no `ui`
+    # The folders' files are untouched.
+    ck readFile(outer / configPath) == "ui: webui\n"
+    ck readFile(inner / configPath) == "ui: electron\n"
 
   test "reading the configuration creates nothing and rewrites nothing":
     # `common/config.loadConfig` — the ordinary loader — CREATES
@@ -189,21 +197,20 @@ suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
     # that, so it must have no effect at all. Asserted on a directory holding a
     # file this reader cannot parse.
     let dir = scratch / "no-side-effects"
-    createDir(dir)
     let body = "this: is: not: yaml:\n\t- [\n"
-    writeFile(dir / configPath, body)
+    writeConfig(dir, body)
     var before: seq[string] = @[]
-    for kind, path in walkDir(dir):
+    for kind, path in walkDir(userConfigDir):
       before.add path.lastPathPart
     ck readUiFrom(dir) == ""
     var after: seq[string] = @[]
-    for kind, path in walkDir(dir):
+    for kind, path in walkDir(userConfigDir):
       after.add path.lastPathPart
     ck after == before
-    ck after.len == 1
+    ck configPath in after
     # Byte for byte: the file the reader could not use is the file that is
     # still there.
-    ck readFile(dir / configPath) == body
+    ck readFile(userConfigDir / configPath) == body
 
 suite "PLAT-1 §3: finding the component the handoff names":
 

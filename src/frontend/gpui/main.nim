@@ -3023,7 +3023,7 @@ proc ensureWordWrap() =
   ## a persistent session the toggles remembered in the native state root.
   if gWordWrapLoaded: return
   gWordWrapLoaded = true
-  let file = findUserConfigFile(getCurrentDir(), ctConfigDir())
+  let file = findUserConfigFile(ctConfigDir())
   let (setting, problems) = wordWrapSettingOfConfigFile(file)
   for p in problems:
     stderr.writeLine("codetracer-gpui: " & file & ": " & p)
@@ -9961,7 +9961,7 @@ proc installProblems(root: string) =
   gProblems = newBuildProblems()
   # §5.1: `build.autoReveal` / `build.autoDismissOnSuccess`, from the
   # configuration file the desktop reads.
-  let config = findUserConfigFile(getCurrentDir(), ctConfigDir())
+  let config = findUserConfigFile(ctConfigDir())
   if config.len > 0:
     try:
       gBuildReveal = initBuildAutoReveal(
@@ -17362,7 +17362,7 @@ proc applyWindowPolicy(cmd: var GpuiCommand) =
   if not opensWindow(cmd):
     return
   var setting = DefaultWindowSetting
-  let file = findUserConfigFile(getCurrentDir(), ctConfigDir())
+  let file = findUserConfigFile(ctConfigDir())
   if file.len > 0:
     try:
       let parsed = windowSettingOfConfigText(readFile(file))
@@ -18219,7 +18219,7 @@ proc runOpen(cmd: GpuiCommand): int =
   # only what CodeTracer's own surfaces set (OPERATOR DIRECTION 2026-11-27).
   # None found: nothing of Agent Harbor is drawn.
   if opensWindow(cmd):
-    let source = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
+    let source = newAgentHarborSource(chooseConfiguredServer())
     if not source.isNil:
       gAgentHarbor = newAgentHarborWindow(source)
   defer:

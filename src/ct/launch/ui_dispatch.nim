@@ -76,18 +76,11 @@ proc configuredUiValue*(): string =
   ## refusing to start over it would make an unrelated YAML mistake fatal to
   ## every command.
   ##
-  ## The file is located the way `common/config.findConfig` locates it — walking
-  ## up from the working directory, then the user's config directory — but
-  ## WITHOUT its create-and-copy fallback. See the module header.
+  ## The file is the user's own (`common/config.findUserConfig`), read
+  ## WITHOUT its create-and-copy fallback (see the module header). No
+  ## directory is searched from the working directory upwards (SEC-895).
   var candidates: seq[string] = @[]
   try:
-    var current = getCurrentDir()
-    while true:
-      candidates.add current / configPath
-      let parent = current.parentDir
-      if parent == current or parent.len == 0:
-        break
-      current = parent
     candidates.add userConfigDir / configPath
   except CatchableError, Defect:
     return ""
@@ -121,9 +114,7 @@ proc configuredUiValue*(): string =
         return value
       return ""
     # A configuration file that exists and declares no `ui` key is still THE
-    # configuration: `findConfig`'s walk stops at the first file it finds, and
-    # continuing past it here would let a config file three directories up
-    # answer for a project that has one of its own.
+    # configuration.
     return ""
   ""
 

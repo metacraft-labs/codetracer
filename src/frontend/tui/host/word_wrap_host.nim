@@ -20,7 +20,7 @@ proc wireWordWrap*(rt: TuiRuntime; configFile = "") =
   ## `configFile` "": the user's configuration file, found as the desktop
   ## finds it.
   let file = if configFile.len > 0: configFile
-             else: findUserConfigFile(getCurrentDir(), ctConfigDir())
+             else: findUserConfigFile(ctConfigDir())
   let (setting, problems) = wordWrapSettingOfConfigFile(file)
   let (state, message) = loadWordWrapState(setting)
   rt.wordWrap = state

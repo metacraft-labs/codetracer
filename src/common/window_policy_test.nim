@@ -94,15 +94,17 @@ suite "window policy: the launch":
 
 suite "window policy: which file":
 
-  test "the nearest file up the tree, else the user's":
+  test "only the user's file; never one up the tree from the working folder (SEC-895)":
     let root = getTempDir() / ("window-policy-" & $getCurrentProcessId())
     let user = root / "user"
     let deep = root / "a" / "b"
     createDir(deep)
     createDir(user)
     defer: removeDir(root)
-    check findUserConfigFile(deep, user) == ""
+    let prevDir = getCurrentDir()
+    setCurrentDir(deep)
+    defer: setCurrentDir(prevDir)
+    writeFile(root / "a" / ".config.yaml", "window:\n  initial: maximized\n")
+    check findUserConfigFile(user) == ""
     writeFile(user / ".config.yaml", "window:\n  initial: windowed\n")
-    check findUserConfigFile(deep, user) == user / ".config.yaml"
-    writeFile(root / "a" / ".config.yaml", "")
-    check findUserConfigFile(deep, user) == root / "a" / ".config.yaml"
+    check findUserConfigFile(user) == user / ".config.yaml"
