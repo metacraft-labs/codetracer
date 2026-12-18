@@ -162,17 +162,23 @@ elif defined(macosx):
     errSecSuccess = OSStatus(0)
     errSecItemNotFound = OSStatus(-25300)
 
+  # Framework constants: plain `importc`, so each gets an `extern`
+  # declaration in the generated C. With `nodecl` nothing declares them (this
+  # module includes no framework header) and clang refuses the build with
+  # "use of undeclared identifier 'kSecClass'". The declared type only has to
+  # give the right size for the address taken or the pointer read; the linker
+  # binds the real symbols from the frameworks above.
   var
-    kCFTypeDictionaryKeyCallBacks {.importc, nodecl.}: byte
-    kCFTypeDictionaryValueCallBacks {.importc, nodecl.}: byte
-    kSecClass {.importc, nodecl.}: CFStringRef
-    kSecClassGenericPassword {.importc, nodecl.}: CFStringRef
-    kSecAttrService {.importc, nodecl.}: CFStringRef
-    kSecAttrAccount {.importc, nodecl.}: CFStringRef
-    kSecReturnData {.importc, nodecl.}: CFStringRef
-    kSecMatchLimit {.importc, nodecl.}: CFStringRef
-    kSecMatchLimitOne {.importc, nodecl.}: CFStringRef
-    kCFBooleanTrue {.importc, nodecl.}: CFTypeRef
+    kCFTypeDictionaryKeyCallBacks {.importc.}: byte
+    kCFTypeDictionaryValueCallBacks {.importc.}: byte
+    kSecClass {.importc.}: CFStringRef
+    kSecClassGenericPassword {.importc.}: CFStringRef
+    kSecAttrService {.importc.}: CFStringRef
+    kSecAttrAccount {.importc.}: CFStringRef
+    kSecReturnData {.importc.}: CFStringRef
+    kSecMatchLimit {.importc.}: CFStringRef
+    kSecMatchLimitOne {.importc.}: CFStringRef
+    kCFBooleanTrue {.importc.}: CFTypeRef
 
   proc CFStringCreateWithBytes(alloc: CFAllocatorRef, bytes: ptr uint8,
                                numBytes: CFIndex, encoding: CFStringEncoding,
