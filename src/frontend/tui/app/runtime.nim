@@ -4760,9 +4760,10 @@ proc actOnShell*(rt: TuiRuntime; act: ShellAct;
 proc shellOwnsToken*(rt: TuiRuntime; token: string): bool =
   ## The focused, running Shell pane takes every key (§7.5) — before the
   ## keymap, so `Tab`, `Ctrl+C` and the arrows are the shell's — unless a
-  ## menu, the omnibox, a prompt or an overlay is open over it.
-  if rt.app.menu.isOpen or rt.app.omnibar.isOpen or rt.prompt.open or
-     rt.app.content.open or rt.terminalInfo.open:
+  ## menu, a right-click menu (the `+`'s profile picker), the omnibox, a
+  ## prompt or an overlay is open over it.
+  if rt.app.menu.isOpen or rt.app.contextMenu.open or rt.app.omnibar.isOpen or
+     rt.prompt.open or rt.app.content.open or rt.terminalInfo.open:
     return false
   let (had, focused) = rt.focus.focusedPane()
   had and focused == paneShell and rt.app.shellPane.loaded and
@@ -6549,12 +6550,22 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     discard rt.focus.focusPaneKind(paneShell)
     let hit = rt.app.shellPane.shellHitAt(rt.shellPaneArea(), event.row,
                                           event.col)
+    # CTFEAT-M1 (TP-AREQ1, K79): the header's terminal controls are elements
+    # that declare their operations — `+`, a tab's label, its `×`, and the
+    # `+`'s right-click profile picker — run by name through the operation
+    # tables, as a key bound to the same operation runs them.
+    let groupTarget = ContextTarget(pane: paneShell,
+                                    index: int64(rt.app.shellPane.groupId))
     if event.button == mbRight:
-      if hit.kind == shAddButton and rt.app.shellPane.profileMenu.len > 0:
-        rt.openContextMenu(
-          terminalProfileContextMenu(rt.app.shellPane.profileMenu,
-                                     rt.app.shellPane.groupId),
-          event.row, event.col, outcome)
+      if hit.kind == shAddButton:
+        # The `+`'s secondary press is its profile picker (the desktop's
+        # right-click on the group's `+`): the operation by name.
+        if rt.operations.isNil:
+          rt.buildOperationTables()
+        discard rt.operations.invoke(
+          TerminalCall(name: "terminal.open-profile-menu", target: groupTarget,
+                       pointer: true), outcome)
+        outcome.repaint = true
         return true
       return hit.kind != shNone
     case hit.kind
@@ -6562,11 +6573,16 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
       discard rt.actOnShell(ShellAct(kind: shaPress, action: hit.action),
                             outcome)
     of shAddButton:
-      discard rt.actOnShell(ShellAct(kind: shaNewTab, text: ""), outcome)
+      return rt.pressElement(event, paneShell, ekButton,
+                             "terminal.new-in-group", groupTarget, outcome)
     of shTab:
-      if hit.tabId >= 0:
-        discard rt.actOnShell(ShellAct(kind: shaActivateTab, action: hit.tabId),
-                              outcome)
+      return rt.pressElement(event, paneShell, ekTab, "terminal.activate-tab",
+                             ContextTarget(pane: paneShell,
+                                           index: int64(hit.tabId)), outcome)
+    of shTabClose:
+      return rt.pressElement(event, paneShell, ekButton, "terminal.close-tab",
+                             ContextTarget(pane: paneShell,
+                                           index: int64(hit.tabId)), outcome)
     else:
       discard
     outcome.repaint = true
@@ -10903,6 +10919,33 @@ proc buildOperationTables(rt: TuiRuntime) =
       if not c.pointer or c.menu:
         return false
       body)
+  # CTFEAT-M1: the terminal tab group's operations. From a press, the
+  # element's target (a group, a tab); from a key, the active group and tab.
+  elements.bindOp("terminal.new-in-group", act do:
+    discard rt.actOnShell(ShellAct(kind: shaNewTab, text: c.target.text), outcome))
+  elements.bindOp("terminal.activate-tab", act do:
+    if not c.pointer: return false
+    discard rt.actOnShell(ShellAct(kind: shaActivateTab,
+                                   action: int(c.target.index)), outcome))
+  elements.bindOp("terminal.close-tab", act do:
+    let tabId = if c.pointer: int(c.target.index)
+                else: rt.app.shellPane.activeTabId
+    if tabId < 0:
+      rt.note("Close Terminal Tab: no terminal tab is open")
+      return
+    discard rt.actOnShell(ShellAct(kind: shaCloseTab, action: tabId), outcome))
+  elements.bindOp("terminal.open-profile-menu", act do:
+    let menu = rt.app.shellPane.profileMenu
+    if menu.len == 0:
+      rt.note("Choose Terminal Profile: no terminal pane is shown")
+      return
+    # Under the `+` it belongs to, whichever way it was asked for.
+    let area = rt.shellPaneArea()
+    let geo = shellPaneGeometry(area)
+    let at = if geo.addCol >= 0: (geo.headerRow + 1, geo.addCol)
+             else: (area.row + 1, area.col)
+    rt.openContextMenu(terminalProfileContextMenu(menu, rt.app.shellPane.groupId),
+                       at[0], at[1], outcome))
   onTarget("calltrace.go-to-call"):
     outcome.jumpsToCall = true
     outcome.callIndex = c.target.index
@@ -12934,3 +12977,10 @@ proc followFocus*(rt: TuiRuntime; screen: ShellScreen): bool =
   if entered and spot.text.len > 0:
     rt.paneNamed = true
   true
+
+proc runOperationByName*(rt: TuiRuntime; name: string): RuntimeOutcome =
+  ## Run catalogued operation `name` as a key bound to it would (no element,
+  ## no argument): the route a user's `keybindings.json` row takes.
+  if rt.operations.isNil:
+    rt.buildOperationTables()
+  discard rt.operations.invoke(TerminalCall(name: name), result)

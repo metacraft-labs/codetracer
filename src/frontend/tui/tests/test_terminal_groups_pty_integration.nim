@@ -6,8 +6,18 @@
 ## `ct shell` command recording a child command's `SessionEvent`s, verifies the
 ## live PTY PID survives drag-reparenting across groups unchanged, and checks
 ## MockDOM rendering of `isonim_terminal_groups_view.nim`.
+##
+## THE MILESTONE'S SUITE. CTFEAT-M1's verification names
+## `test_terminal_groups_vm_profiles_reparent_and_ct_shell`; it is this suite
+## (real PTYs, reparenting, `ct shell`) together with
+## `viewmodel/tests/unit/test_terminal_groups_vm.nim` (the ViewModel, every
+## backend), `test_terminal_tabs_tui.nim` (the terminal's tabs, pressed) and
+## `src/frontend/tests/shell_terminal_tabs_dom_test.nim` (the Desktop's Shell
+## pane closed and reopened).
 
-import std/[json, os, sequtils, strutils, tables, times, unittest]
+import std/[os, sequtils, strutils, tables, times, unittest]
+when defined(posix):
+  import std/posix
 
 import isonim/core/[owner, signals]
 import isonim/testing/mock_dom
@@ -21,7 +31,25 @@ import ../../viewmodel/host/native_terminal_groups_host
 import ../../viewmodel/views/isonim_terminal_groups_view
 import ../../headless_app/pane_clicks
 
+const ExpectedAssertions = 55
+  ## Written from a run.
+
 var asserted = 0
+
+proc processAlive(pid: int): bool =
+  ## Whether `pid` still runs (a zombie has exited and counts as gone).
+  if pid <= 0: return false
+  let stat = "/proc/" & $pid & "/stat"
+  if fileExists(stat):
+    try:
+      let fields = readFile(stat).rsplit(')', maxsplit = 1)
+      return not (fields.len == 2 and fields[1].strip.startsWith("Z"))
+    except IOError:
+      return false
+  when defined(posix):
+    posix.kill(Pid(pid), 0) == 0
+  else:
+    true
 
 template ck(condition: untyped) =
   inc asserted
@@ -119,12 +147,33 @@ suite "TerminalGroupsVM real PTY reparenting, profile enumeration, and ct shell"
       ck tab2.shellVM.state.val == sssRunning
       ck tab2.shellVM.screenContains("TERM_GROUP_TAB2_MARKER")
 
-      # Explicit tab close tears down only the closed tab's PTY.
+      # Explicit tab close tears down only the closed tab's PTY: its OS
+      # process is gone (TP-AREQ4), tab1's is untouched.
       ck vm.closeTab(tab2.tabId)
+      ck tab2.shellVM.state.val == sssExited
       ck n1.pid == pidBefore
       ck vm.tabCount == 1
+      let gone = epochTime() + 10.0
+      while processAlive(pid2Before) and epochTime() < gone:
+        for n in shells: discard n.pumpShell(10)
+        sleep(15)
+      ck not processAlive(pid2Before)
+      ck processAlive(pidBefore)
 
-  test "ct shell one-off execution records child command SessionEvents and feeds ShellVM":
+      # Closing the LAST tab leaves the group a fresh, idle tab 0 (never a
+      # stopped shell for the session to show), and stops tab1's process.
+      ck vm.closeTab(tab1.tabId)
+      ck vm.tabCount == 1
+      let fresh = vm.tabById(0)
+      ck not fresh.isNil and fresh.shellVM != tab1.shellVM
+      ck fresh.shellVM.state.val == sssIdle
+      let gone1 = epochTime() + 10.0
+      while processAlive(pidBefore) and epochTime() < gone1:
+        for n in shells: discard n.pumpShell(10)
+        sleep(15)
+      ck not processAlive(pidBefore)
+
+  test "ct shell -- <cmd>: its environment, no plain-command events, a private session dir":
     createRoot proc(dispose: proc()) =
       defer: dispose()
       let tmpDir = getTempDir() / ("ct-shell-test-" & $getCurrentProcessId())
@@ -132,42 +181,60 @@ suite "TerminalGroupsVM real PTY reparenting, profile enumeration, and ct shell"
       defer:
         try: removeDir(tmpDir)
         except CatchableError: discard
-
       let reportFile = tmpDir / "events.jsonl"
+      let probe = tmpDir / "probe.txt"
+      # An inherited socket must NOT reach the shell: `ct shell` listens on
+      # none, and `ct record` would call it.
+      putEnv("CODETRACER_SHELL_SOCKET", tmpDir / "inherited.sock")
+      defer: delEnv("CODETRACER_SHELL_SOCKET")
       let rc = runCtShellCommand(@[
-        "--report-file", reportFile,
-        "--",
-        "sh", "-c", "echo CT_SHELL_CHILD_OK",
-      ])
+        "--report-file", reportFile, "--",
+        "sh", "-c",
+        "d=$(dirname \"$CODETRACER_SHELL_BASH_LOG_FILE\"); " &
+        "printf '%s|%s|%s|%s\\n' \"$CODETRACER_SHELL_ACTIVE\" " &
+        "\"${CODETRACER_SHELL_SOCKET:-none}\" \"$d\" " &
+        "\"$(stat -c %a \"$d\")\" > " & quoteShell(probe)])
       ck rc == 0
+      let fields = readFile(probe).strip.split('|')
+      ck fields.len == 4
+      ck fields[0] == "1"
+      ck fields[1] == "none"
+      # mkdtemp's private directory: mode 0700, named per session, and gone
+      # once `ct shell` returned.
+      ck fields[3] == "700"
+      ck "codetracer-ct-shell-" in fields[2]
+      ck not dirExists(fields[2])
+      # A plain command is not a recording: nothing is reported for it.
       ck fileExists(reportFile)
+      ck readFile(reportFile).strip.len == 0
 
-      let lines = readFile(reportFile).splitLines().filterIt(it.strip().len > 0)
-      # VACUITY GUARD: ct shell must record working + ok SessionEvents for the child command.
-      ck lines.len >= 2
+      # Its exit status is `ct shell`'s.
+      ck runCtShellCommand(@["--", "sh", "-c", "exit 7"]) == 7
 
-      let vm = createShellVM()
-      vm.receiveOutput("CT_SHELL_CHILD_OK\r\n")
-      for line in lines:
-        vm.receiveEvent(parseJson(line))
-
-      ck vm.actions.len == 1
-      ck vm.actions[0].kind == sakRecord
-      ck vm.actions[0].status == sasOk
-      ck "CT_SHELL_CHILD_OK" in vm.actions[0].command
-
-      # Verify non-zero exit code is propagated and recorded as ErrorStatus.
-      let errReport = tmpDir / "events-err.jsonl"
-      let errRc = runCtShellCommand(@[
-        "--report-file", errReport,
-        "--",
-        "sh", "-c", "exit 7",
-      ])
-      ck errRc == 7
-      let errLines = readFile(errReport).splitLines().filterIt(it.strip().len > 0)
-      ck errLines.len >= 2
-      let lastEv = parseJson(errLines[^1])
-      ck lastEv["status"].getStr == "ErrorStatus"
+  test "ct shell forwards SIGHUP to its child and still cleans up":
+    createRoot proc(dispose: proc()) =
+      defer: dispose()
+      let tmpDir = getTempDir() / ("ct-shell-hup-" & $getCurrentProcessId())
+      createDir(tmpDir)
+      defer:
+        try: removeDir(tmpDir)
+        except CatchableError: discard
+      let probe = tmpDir / "dir.txt"
+      # The child sends `ct shell` (its parent: this process) the hangup a
+      # closing terminal tab sends, then waits; `ct shell` must pass it on,
+      # so the child ends now — not after 30 s — and the session directory
+      # is removed on the way out.
+      let started = epochTime()
+      let rc = runCtShellCommand(@["--", "sh", "-c",
+        "dirname \"$CODETRACER_SHELL_BASH_LOG_FILE\" > " & quoteShell(probe) &
+        "; kill -HUP $PPID; sleep 30; echo NOT_REACHED"])
+      let took = epochTime() - started
+      checkpoint("rc " & $rc & " after " & $took & " s")
+      ck took < 20.0
+      ck rc != 0
+      let dir = readFile(probe).strip
+      ck dir.len > 0
+      ck not dirExists(dir)
 
   test "IsoNim shared DOM view renders terminal group tabs, '+' button, and profile menu":
     createRoot proc(dispose: proc()) =
@@ -197,5 +264,5 @@ suite "TerminalGroupsVM real PTY reparenting, profile enumeration, and ct shell"
       ck ConfigureProfilesLabel in html
 
   whenEveryTestRan "every assertion ran":
-    check asserted >= 28
     echo "CHECKS: ", asserted
+    check asserted == ExpectedAssertions

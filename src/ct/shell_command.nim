@@ -13,11 +13,12 @@
 ## session directory and event log, propagates `CODETRACER_SHELL_*` variables to
 ## all descendants, and forwards the child's exit code.
 
-import std/[json, os, osproc, strtabs, strutils, times]
+import std/[os, osproc, strtabs, strutils]
+when defined(posix):
+  import std/posix
+else:
+  import std/tempfiles
 
-import ../common/types
-import ../common/trace_index
-import ./trace/shell as trace_shell
 
 type
   CtShellOptions* = object
@@ -126,7 +127,14 @@ proc buildCtShellEnv*(opts: CtShellOptions; sessionId: int;
   ## `ct`'s directory first on `PATH`.
   result = newStringTable(modeCaseSensitive)
   for k, v in envPairs():
-    if k in ["CODETRACER_IN_UI_TEST", "CODETRACER_RECORDING"]:
+    # `CODETRACER_SHELL_SOCKET` / `_ADDRESS` name a listener that tells
+    # `ct record` to report there (CodeTracer-Shell.md §2.1 steps 2 and 5).
+    # `ct shell` does not listen on one, and an inherited value would name
+    # somebody else's: neither reaches the shell, so a recording made in it
+    # reports through the report file only and never calls a socket that
+    # does not exist.
+    if k in ["CODETRACER_IN_UI_TEST", "CODETRACER_RECORDING",
+             "CODETRACER_SHELL_SOCKET", "CODETRACER_SHELL_ADDRESS"]:
       continue
     result[k] = v
 
@@ -147,9 +155,6 @@ proc buildCtShellEnv*(opts: CtShellOptions; sessionId: int;
   if not result.hasKey("CODETRACER_SHELL_BASH_LOG_FILE") or
      result["CODETRACER_SHELL_BASH_LOG_FILE"].len == 0:
     result["CODETRACER_SHELL_BASH_LOG_FILE"] = sessionDir / "line"
-  if not result.hasKey("CODETRACER_SHELL_SOCKET") or
-     result["CODETRACER_SHELL_SOCKET"].len == 0:
-    result["CODETRACER_SHELL_SOCKET"] = sessionDir / "events.sock"
 
   if opts.outputDir.len > 0:
     result["CODETRACER_SHELL_RECORDS_OUTPUT"] = opts.outputDir
@@ -162,33 +167,44 @@ proc buildCtShellEnv*(opts: CtShellOptions; sessionId: int;
   if not result.hasKey("TERM") or result["TERM"].len == 0:
     result["TERM"] = "xterm-256color"
 
-proc emitCommandSessionEvent*(reportFile: string; sessionId, actionId: int;
-                              commandText: string; status: SessionEventStatus;
-                              errorMessage = ""; program = "") =
-  ## Append one `SessionEvent` line (and write an OSC 6973 action mark to
-  ## `/dev/tty` when available) so `ShellVM` marks the command's output lines.
-  let statusWord =
-    case status
-    of WorkingStatus: "working"
-    of OkStatus: "ok"
-    of ErrorStatus: "error"
-  trace_shell.markShellTerminal(actionId, statusWord)
-  if reportFile.len == 0:
-    return
-  let ev = SessionEvent(
-    kind: RecordingCommand,
-    status: status,
-    sessionId: sessionId,
-    actionId: actionId,
-    command: commandText,
-    firstLine: -1,
-    lastLine: -1,
-    errorMessage: errorMessage,
-    time: $getTime(),
-    recordPid: actionId,
-    trace: Trace(program: program),
-  )
-  appendReportLine(reportFile, $sessionEventJson(ev))
+var runningChild {.global.}: int = 0
+  ## The shell or command `ct shell` waits for (0: none), for the signal
+  ## handler below.
+
+when defined(posix):
+  proc forwardToChild(sig: cint) {.noconv.} =
+    ## SIGHUP / SIGTERM / SIGINT reach `ct shell` when its terminal tab closes
+    ## or it is stopped: pass the signal to the child and keep waiting for it,
+    ## so `ct shell` returns through its cleanup (the session directory)
+    ## instead of dying first. `kill` is async-signal-safe.
+    if runningChild > 0:
+      discard posix.kill(Pid(runningChild), sig)
+
+  proc installSignalForwarding() =
+    for sig in [SIGHUP, SIGTERM]:
+      discard posix.signal(sig, forwardToChild)
+
+proc privateSessionDir(sessionId: int): string =
+  ## A directory only this user can enter, created fresh: `$XDG_RUNTIME_DIR`
+  ## (per-user, 0700 by the spec) when it is usable, else the shared temp
+  ## directory — in both through `mkdtemp`, which creates a NEW directory with
+  ## mode 0700 and fails rather than reuse a path someone else made. The bash
+  ## rcfile `ct shell` sources lives here: a predictable path under a shared
+  ## /tmp would let another local user plant it.
+  let base =
+    block:
+      let xdg = getEnv("XDG_RUNTIME_DIR")
+      if xdg.len > 0 and dirExists(xdg): xdg else: getTempDir()
+  when defined(posix):
+    var tmpl = base / ("codetracer-ct-shell-" & $sessionId & "-XXXXXX")
+    let made = posix.mkdtemp(tmpl.cstring)
+    if made.isNil:
+      raise newException(OSError, "ct shell: cannot create a private session " &
+                         "directory under " & base & ": " & osErrorMsg(osLastError()))
+    # `mkdtemp` filled the X's in place: the template is the directory now.
+    tmpl
+  else:
+    createTempDir("codetracer-ct-shell-" & $sessionId & "-", "", base)
 
 proc writeBashRcFile(sessionDir: string; sessionId: int): string =
   result = sessionDir / "ct_shell_bashrc.sh"
@@ -202,35 +218,26 @@ printf 'CodeTracer Shell active (session %s) — run "ct record <prog>" or "ct s
     quoteShell($sessionId) & "\n"
   writeFile(result, content)
 
-proc runOneOffCommand(opts: CtShellOptions; sessionId: int;
-                      reportFile: string; env: StringTableRef): int =
+proc runOneOffCommand(opts: CtShellOptions; env: StringTableRef): int =
+  ## `ct shell -- <cmd>`: run `<cmd>` in the CodeTracer shell's environment.
+  ## The command itself reports NOTHING: the session events are recordings'
+  ## (`ct record` run inside it reports its own), and a plain command is not
+  ## one (CodeTracer-Shell.md §2.3 has no plain-command event), so `ct shell
+  ## -- make` adds no recording mark to the pane.
   let prog = opts.command[0]
   let childArgs = if opts.command.len > 1: opts.command[1 .. ^1] else: @[]
-  let cmdLine = opts.command.join(" ")
   let workDir = if opts.cwd.len > 0: opts.cwd else: getCurrentDir()
   var p: Process
   try:
     p = startProcess(prog, workingDir = workDir, args = childArgs, env = env,
                      options = {poUsePath, poParentStreams})
   except CatchableError as e:
-    let aid = getCurrentProcessId()
-    emitCommandSessionEvent(reportFile, sessionId, aid, cmdLine, ErrorStatus,
-                            errorMessage = e.msg, program = prog)
     stderr.writeLine("ct shell: could not run '" & prog & "': " & e.msg)
     return 127
-  let aid = p.processID
-  emitCommandSessionEvent(reportFile, sessionId, aid, cmdLine, WorkingStatus,
-                          program = prog)
-  let code = p.waitForExit()
+  runningChild = p.processID
+  result = p.waitForExit()
+  runningChild = 0
   p.close()
-  if code == 0:
-    emitCommandSessionEvent(reportFile, sessionId, aid, cmdLine, OkStatus,
-                            program = prog)
-  else:
-    emitCommandSessionEvent(reportFile, sessionId, aid, cmdLine, ErrorStatus,
-                            errorMessage = "exited with status " & $code,
-                            program = prog)
-  code
 
 proc runInteractiveShell(opts: CtShellOptions; sessionId: int;
                          sessionDir: string; env: StringTableRef): int =
@@ -256,7 +263,9 @@ proc runInteractiveShell(opts: CtShellOptions; sessionId: int;
   try:
     let p = startProcess(shellBin, workingDir = workDir, args = args, env = env,
                          options = {poUsePath, poParentStreams})
+    runningChild = p.processID
     result = p.waitForExit()
+    runningChild = 0
     p.close()
   except CatchableError as e:
     stderr.writeLine("ct shell: failed to start '" & shellBin & "': " & e.msg)
@@ -281,11 +290,19 @@ proc runCtShellCommand*(args: seq[string]): int =
     except ValueError:
       sessionId = 0
   if sessionId <= 0:
+    # CodeTracer-Shell.md §2.1 step 1 has the trace index hand out the
+    # session id; `ct shell` has no index session yet, so outside a pane
+    # (which passes its own `CODETRACER_SESSION_ID`) it derives one from its
+    # pid. Ids are only compared within one shell's report file.
     sessionId = getCurrentProcessId() * 100 + 1
 
-  let sessionDir = getTempDir() / ("codetracer-ct-shell-" & $sessionId & "-" &
-                                   $getCurrentProcessId())
-  createDir(sessionDir)
+  let sessionDir =
+    try: privateSessionDir(sessionId)
+    except OSError as e:
+      stderr.writeLine(e.msg)
+      return 1
+  when defined(posix):
+    installSignalForwarding()
   defer:
     try:
       removeDir(sessionDir)
@@ -309,6 +326,6 @@ proc runCtShellCommand*(args: seq[string]): int =
   let env = buildCtShellEnv(opts, sessionId, sessionDir, reportFile, ctBinPath)
 
   if opts.command.len > 0:
-    runOneOffCommand(opts, sessionId, reportFile, env)
+    runOneOffCommand(opts, env)
   else:
     runInteractiveShell(opts, sessionId, sessionDir, env)

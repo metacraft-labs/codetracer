@@ -73,6 +73,9 @@ type
       ## Per action: its words (`actionSummary`), what the status line says
       ## for a press or a hover.
     groupId*: int
+    activeTabId*: int
+      ## The group's active terminal tab (-1: none) — what a key bound to
+      ## `terminal.close-tab` closes.
     tabs*: seq[ShellPaneTab]
     profileMenu*: seq[TerminalProfileMenuItem]
 
@@ -93,7 +96,8 @@ type
     shTrack        ## the scrollbar
     shHeader
     shAddButton    ## the `[+]` new-terminal button on the header row
-    shTab          ## a terminal tab label in the header row
+    shTab          ## a terminal tab label in the header row: `tabId`
+    shTabClose     ## a terminal tab's close control (`×`): `tabId`
 
   ShellHit* = object
     kind*: ShellHitKind
@@ -162,6 +166,39 @@ proc shellPaneGeometry*(area: CellArea): ShellPaneGeometry =
     result.addWidth = 3
     result.addCol = area.col + area.width - 3
 
+type
+  ShellTabSpan* = object
+    ## Where one terminal tab sits on the header row: its label's cells
+    ## `labelCol ..< closeCol` and its close control at `closeCol`.
+    tabId*: int
+    labelCol*, closeCol*: int
+    text*: string
+    active*: bool
+
+proc shellTabSpans*(m: ShellPaneModel; area: CellArea;
+                    glyphs = DefaultGlyphs): seq[ShellTabSpan] =
+  ## The header's terminal tabs when the group holds more than one: each is
+  ## `title ×` (the active one `[title ×]`), left to right, cut where the
+  ## `[+]` button begins. ONE layout for the paint and the hit test, so a
+  ## press lands on the label it was drawn as.
+  if m.tabs.len <= 1:
+    return
+  let geo = shellPaneGeometry(area)
+  let limit = if geo.addCol >= 0: geo.addCol - 1 else: area.col + area.width
+  let close = glyphs.glyph(grTabClose)
+  var col = area.col
+  for t in m.tabs:
+    let open = if t.active: "[" else: ""
+    let label = open & t.title & " "
+    let tail = if t.active: "]" else: ""
+    let width = textCells(label) + textCells(close) + textCells(tail)
+    if col + width > limit:
+      break
+    result.add ShellTabSpan(tabId: t.tabId, labelCol: col,
+                            closeCol: col + textCells(label),
+                            text: label & close & tail, active: t.active)
+    col += width + 1
+
 proc shellPaneSize*(area: CellArea): tuple[cols, rows: int] =
   ## The terminal size the shell runs at in this pane: its text columns and
   ## its output rows.
@@ -179,19 +216,22 @@ proc paintShellPane*(g: var StyledGrid; area: CellArea;
   let sep = g.glyphText(grSeparator)
   let headerBudget = if geo.addCol >= 0: max(0, geo.addCol - area.col - 1)
                      else: area.width
-  var prefix = ShellPaneTitle
-  if m.tabs.len > 1:
-    var parts: seq[string] = @[]
-    for t in m.tabs:
-      parts.add(if t.active: "[" & t.title & "]" else: t.title)
-    prefix = parts.join(" ")
-  g.paint(geo.headerRow, area.col, fitCells(prefix, headerBudget),
-          TitleStyle)
+  var prefixCells = 0
+  let spans = m.shellTabSpans(area, g.glyphs)
+  if spans.len > 0:
+    for sp in spans:
+      g.paint(geo.headerRow, sp.labelCol, sp.text,
+              if sp.active: TitleStyle else: HeaderStyle)
+      prefixCells = sp.labelCol + textCells(sp.text) - area.col
+  else:
+    g.paint(geo.headerRow, area.col, fitCells(ShellPaneTitle, headerBudget),
+            TitleStyle)
+    prefixCells = textCells(ShellPaneTitle)
   let words = "  " & m.words & (if m.note.len > 0: " " & sep & " " & m.note
                                 else: "")
-  let room = headerBudget - textCells(prefix)
+  let room = headerBudget - prefixCells
   if room > 0:
-    g.paint(geo.headerRow, area.col + textCells(prefix),
+    g.paint(geo.headerRow, area.col + prefixCells,
             fitCells(words, room), HeaderStyle)
   if geo.addCol >= 0 and m.groupId > 0:
     g.paint(geo.headerRow, geo.addCol, "[+]", TitleStyle)
@@ -231,6 +271,11 @@ proc shellHitAt*(m: ShellPaneModel; area: CellArea; row, col: int): ShellHit =
     if geo.addCol >= 0 and m.groupId > 0 and
        col >= geo.addCol and col < geo.addCol + geo.addWidth:
       return ShellHit(kind: shAddButton, action: -1, tabId: -1)
+    for sp in m.shellTabSpans(area):
+      if col == sp.closeCol:
+        return ShellHit(kind: shTabClose, action: -1, tabId: sp.tabId)
+      if col >= sp.labelCol and col < sp.labelCol + textCells(sp.text):
+        return ShellHit(kind: shTab, action: -1, tabId: sp.tabId)
     return ShellHit(kind: shHeader, action: -1, tabId: -1)
   if row < geo.contentTop or row >= geo.contentTop + geo.contentRows or
      col < area.col or col >= area.col + area.width:

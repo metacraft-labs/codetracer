@@ -1426,6 +1426,10 @@ test_lane_files() {
 		# after the panel host closes and mounts it again; the ViewModel is
 		# not disposed with the first pane's root.
 		echo src/frontend/tests/pane_view_model_survives_rerender_dom_test.nim
+		# `shell_terminal_tabs_dom_test.nim` (CTFEAT-M1): the Desktop's Shell
+		# pane closed and opened again is a live terminal under a new session,
+		# and a pane a saved layout brought back has a terminal of its own.
+		echo src/frontend/tests/shell_terminal_tabs_dom_test.nim
 		# `vscode_request_panel_role_dom_test.nim`: the Request Panel is a VS
 		# Code panel role (Shared-DOM-Front-Ends Q8): the webview entry mounts the
 		# shared view over a mirror, its rows are the window the host's primary

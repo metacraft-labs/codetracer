@@ -2,9 +2,16 @@
 ## for a `TerminalGroupsVM` terminal group.
 ##
 ## One generic builder serves both `MockRenderer` (headless suites) and
-## `WebRenderer` (Desktop/Web/Storybook). Renders the terminal group's tab
-## strip, its per-group `+` launch button, optional profile picker menu, and
-## the active tab's `ShellVM` via `renderShellPanel`.
+## `WebRenderer`. Renders the terminal group's tab strip, its per-group `+`
+## launch button, optional profile picker menu, and the active tab's
+## `ShellVM` via `renderShellPanel`.
+##
+## NOT MOUNTED BY ANY FRONT-END TODAY: the Desktop draws one GoldenLayout tab
+## per terminal (its own strip, `+` and close, `ui/layout.nim`), GPUI and the
+## terminal draw the group's tabs on the Shell pane's header
+## (`gpui/shell_leaf.nim`, `tui/app/views/shell_session_pane.nim`). This view
+## is the group's shape as shared DOM, exercised by the headless suite; its
+## `+` and labels carry no press handlers until a front-end mounts it.
 
 import isonim/core/[signals, computation]
 import isonim/testing/mock_dom

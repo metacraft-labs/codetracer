@@ -18,6 +18,12 @@ import isonim/core/[owner, signals]
 import ../../viewmodels/shell_vm
 import ../../viewmodels/terminal_groups_vm
 
+const
+  ExpectedAssertions = 102
+    ## Written from a run (C backend).
+  JsOnlyAssertions = 4
+    ## The Node discovery case's checks (JavaScript backend only).
+
 var asserted = 0
 
 template ck(condition: untyped) =
@@ -197,11 +203,15 @@ suite "launching tabs, right-click profile menu, and ct shell":
       ck menu[2].kind == tpmProfile and menu[2].profileId == CtShellProfileId and menu[2].isCtShell
       ck menu[3].kind == tpmSeparator
       ck menu[4].kind == tpmConfigureProfiles and menu[4].label == ConfigureProfilesLabel
+      # Nowhere to go yet (no Settings page): disabled, and says so.
+      ck menu[4].disabled
+      ck vm.triggerConfigureProfiles() == ConfigureProfilesUnavailable
 
       var configured = false
       vm.onConfigureProfiles = proc() = configured = true
-      vm.triggerConfigureProfiles()
-      ck configured and vm.configureProfilesTriggered == 1
+      ck not vm.profileMenuItems(gid)[4].disabled
+      ck vm.triggerConfigureProfiles() == ""
+      ck configured and vm.configureProfilesTriggered == 2
 
       # Picking 'ct shell' profile launches with `ct shell` and receives session events.
       let ctTab = vm.createTerminal(groupId = gid, profileId = CtShellProfileId)
@@ -287,6 +297,89 @@ suite "drag-and-drop reparenting without PTY teardown":
       ck vm.tabById(tabA.tabId).isNil
       dispose()
 
+suite "closing tabs never leaves a dead shell (CTFEAT-M1 review finding 2)":
+  test "the closed tab's shell is exited at once; the last close leaves a fresh tab 0":
+    createRoot proc(dispose: proc()) =
+      let tracker = HostTracker()
+      let initial = createShellVM()
+      let vm = createTerminalGroupsVM(profiles = defaultProfilesForOs(tokLinux),
+                                      initialShellVM = initial)
+      vm.hostFactory = makeHostFactory(tracker)
+      var active: ShellVM = initial
+      vm.onActiveShellChanged = proc(v: ShellVM) = active = v
+      let tab0 = vm.tabById(0)
+      ck tab0.shellVM == initial
+      tab0.shellVM.host = makeHostFactory(tracker)(tab0)
+      tab0.shellVM.startShell(80, 24)
+      ck initial.state.val == sssRunning
+      ck vm.closeTab(0)
+      # The host's exit message may never come (its pane is gone): exited now.
+      ck initial.state.val == sssExited
+      ck initial.exitCode == ClosedTabExitCode
+      let fresh = vm.tabById(0)
+      ck not fresh.isNil
+      ck fresh.shellVM != initial
+      ck fresh.shellVM.state.val == sssIdle
+      ck active == fresh.shellVM
+      ck vm.tabCount == 1
+      dispose()
+
+  test "tab 0 closed while others live: a reopened Shell pane never shares a tab's shell":
+    createRoot proc(dispose: proc()) =
+      let tracker = HostTracker()
+      let initial = createShellVM()
+      let vm = createTerminalGroupsVM(profiles = defaultProfilesForOs(tokLinux),
+                                      initialShellVM = initial)
+      vm.hostFactory = makeHostFactory(tracker)
+      var active: ShellVM = initial
+      vm.onActiveShellChanged = proc(v: ShellVM) = active = v
+      let other = vm.createTerminal(profileId = "zsh")
+      ck vm.closeTab(0)
+      ck vm.tabById(0).isNil
+      ck active == other.shellVM           # the session's alias moved on
+      # The desktop reopens View › Shell (component id 0) with the session's
+      # current alias: another tab's shell must not be adopted.
+      let reopened = vm.adoptInitialTab(active)
+      ck reopened.tabId == 0
+      ck reopened.shellVM != other.shellVM
+      ck vm.tabCount == 2
+      # An exited shell is never adopted either.
+      ck vm.closeTab(0)
+      ck vm.adoptInitialTab(initial).shellVM != initial
+      dispose()
+
+  test "ids another pane holds are skipped; a restored layout pane gets its own tab":
+    createRoot proc(dispose: proc()) =
+      let vm = createTerminalGroupsVM(profiles = defaultProfilesForOs(tokLinux))
+      vm.tabIdTaken = proc(id: int): bool = id in [1, 2]
+      let t = vm.createTerminal()
+      ck t.tabId == 3
+      let restored = vm.restoreTab(7)
+      ck restored.tabId == 7
+      ck restored.shellVM != t.shellVM
+      ck vm.restoreTab(7) == restored
+      let next = vm.createTerminal()
+      ck next.tabId == 8
+      dispose()
+
+when defined(js):
+  suite "profile discovery where Node runs (the Desktop's renderer)":
+    test "the host's own shells, not a fixed Linux table":
+      let probe = nativeProfileProbe()
+      ck probe.hasLiveProbe
+      let profiles = discoverNativeTerminalProfiles()
+      ck profiles.anyIt(it.isCtShell)
+      # bash is installed on the hosts the suite runs on: found by PATH, so
+      # its command is the resolved file.
+      let bash = profiles.filterIt(it.id == "bash")
+      ck bash.len == 1 and bash[0].command.startsWith("/")
+      # A shell that is not installed is not offered.
+      ck probe.exeExists("definitely-not-a-shell-xyz") == ""
+
+suite "the suite's own count":
   whenEveryTestRan "every assertion ran":
-    check asserted >= 50
     echo "CHECKS: ", asserted
+    when defined(js):
+      check asserted == ExpectedAssertions + JsOnlyAssertions
+    else:
+      check asserted == ExpectedAssertions

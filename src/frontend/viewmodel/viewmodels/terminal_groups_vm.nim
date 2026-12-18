@@ -11,7 +11,7 @@
 ## Pure apart from its signals and the optional native executable probe: compiles
 ## cleanly on C, JavaScript, and WebAssembly backends.
 
-import std/[algorithm, strutils, tables]
+import std/[strutils, tables]
 
 when not defined(js) and not defined(wasm32) and not defined(emscripten):
   import std/os
@@ -25,6 +25,9 @@ import ./shell_vm
 export shell_vm
 
 const
+  ClosedTabExitCode* = 129
+    ## The exit a closed tab's shell is marked with: a hangup (128 + SIGHUP),
+    ## which is how its terminal ended it.
   CtShellProfileId* = "ct-shell"
   CtShellProfileLabel* = "ct shell"
   ConfigureProfilesLabel* = "Configure Profiles…"
@@ -134,6 +137,11 @@ type
       ## Notified whenever the active terminal tab changes so `session.shellVM`
       ## stays aliased to the active terminal.
     onConfigureProfiles*: proc() {.closure.}
+    tabIdTaken*: proc(id: int): bool {.closure.}
+      ## A front-end whose terminal tabs share an id space with other panes
+      ## (the Desktop's `componentMapping[Content.Shell]`, which the agents'
+      ## embedded terminals also use) answers which ids are taken; a new tab
+      ## never gets one.
       ## Invoked when the user selects "Configure Profiles…" from the profile
       ## picker menu (opens Settings page).
     configureProfilesTriggered*: int
@@ -405,13 +413,54 @@ proc defaultProfilesForOs*(osKind: TerminalOsKind;
       ctShellProfile(ctExePath),
     ]
 
+when defined(js):
+  proc jsHasNode(): bool {.importjs: """(typeof process !== 'undefined' &&
+      !!(process.versions && process.versions.node) &&
+      typeof require === 'function')@""".}
+  proc jsPlatform(): cstring {.importjs: "String(process.platform)@".}
+  proc jsEnv(name: cstring): cstring {.importjs: """((n) => {
+      const v = process.env[n]; return v == null ? '' : String(v); })(#)""".}
+  # The PATH search findExe does, with Node's fs: a path is taken as given
+  # when it is a file; Windows tries PATHEXT's suffixes.
+  proc jsFindExe(name: cstring): cstring {.importjs: """((name) => {
+      try {
+        const fs = require('fs'), path = require('path');
+        const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch (_) { return false; } };
+        if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0)
+          return isFile(name) ? name : '';
+        const win = process.platform === 'win32';
+        const exts = win ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';') : [''];
+        for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+          if (!dir) continue;
+          const hasExt = name.lastIndexOf('.') > 0;
+          for (const ext of (win && !hasExt ? exts : [''])) {
+            const p = path.join(dir, name + ext);
+            if (isFile(p)) return p;
+          }
+        }
+      } catch (_) {}
+      return '';
+    })(#)""".}
+
 proc nativeProfileProbe*(ctExePath = ""): TerminalProfileProbe =
-  ## Build a probe backed by the live host OS environment (on native C builds).
-  ## On JS/WASM builds, returns an empty probe (use `defaultProfilesForOs` or
-  ## host-pushed profiles).
+  ## Build a probe backed by the live host OS environment: on native builds
+  ## through `std/os`, and in a JavaScript runtime with Node (the Desktop's
+  ## renderer and main process) through `process` and `fs`. A runtime with
+  ## neither (the Web build in a browser, the WASM core) gets an empty probe
+  ## (`hasLiveProbe` false): its profiles come from its host.
   result.osKind = currentHostOsKind()
   result.ctExePath = ctExePath
-  when not defined(js) and not defined(wasm32) and not defined(emscripten):
+  when defined(js):
+    if jsHasNode():
+      result.osKind = case $jsPlatform()
+                      of "win32": tokWindows
+                      of "darwin": tokMacOS
+                      else: tokLinux
+      result.defaultShellEnv =
+        if result.osKind == tokWindows: $jsEnv("COMSPEC") else: $jsEnv("SHELL")
+      result.exeExists = proc(nameOrPath: string): string =
+        if nameOrPath.len == 0: "" else: $jsFindExe(cstring(nameOrPath))
+  elif not defined(wasm32) and not defined(emscripten):
     result.defaultShellEnv = getEnv("SHELL")
     result.exeExists = proc(nameOrPath: string): string =
       if nameOrPath.len == 0:
@@ -420,11 +469,18 @@ proc nativeProfileProbe*(ctExePath = ""): TerminalProfileProbe =
         return nameOrPath
       findExe(nameOrPath)
 
+proc hasLiveProbe*(probe: TerminalProfileProbe): bool =
+  ## Whether `probe` can look at the host (else profiles are a fixed table).
+  not probe.exeExists.isNil
+
 proc discoverNativeTerminalProfiles*(ctExePath = ""): seq[TerminalProfile] =
-  when not defined(js) and not defined(wasm32) and not defined(emscripten):
-    discoverTerminalProfiles(nativeProfileProbe(ctExePath))
+  ## The installed shells of the host this runs on (see `nativeProfileProbe`),
+  ## or, where nothing can be probed, the OS's usual set.
+  let probe = nativeProfileProbe(ctExePath)
+  if probe.hasLiveProbe:
+    discoverTerminalProfiles(probe)
   else:
-    defaultProfilesForOs(currentHostOsKind(), ctExePath)
+    defaultProfilesForOs(probe.osKind, ctExePath)
 
 # ---------------------------------------------------------------------------
 # Internal Helpers
@@ -647,14 +703,25 @@ proc profileMenuItems*(vm: TerminalGroupsVM; groupId = -1): seq[TerminalProfileM
     label: ConfigureProfilesLabel,
     isDefault: false,
     isCtShell: false,
-    disabled: false,
+    # Disabled until a front-end can open the profile settings (the Settings
+    # page, CFG-AREQ1, sets `onConfigureProfiles`): an entry that opens
+    # nothing must not look like one that works.
+    disabled: vm.onConfigureProfiles.isNil,
   )
 
-proc triggerConfigureProfiles*(vm: TerminalGroupsVM) =
+const ConfigureProfilesUnavailable* =
+  "terminal profile settings are not available yet"
+  ## What a front-end says when "Configure Profiles…" has nowhere to go.
+
+proc triggerConfigureProfiles*(vm: TerminalGroupsVM): string =
+  ## Open the profile settings; answers what the front-end should say: ""
+  ## when they opened, else `ConfigureProfilesUnavailable`.
   inc vm.configureProfilesTriggered
-  if not vm.onConfigureProfiles.isNil:
-    vm.onConfigureProfiles()
   vm.bump()
+  if vm.onConfigureProfiles.isNil:
+    return ConfigureProfilesUnavailable
+  vm.onConfigureProfiles()
+  ""
 
 # ---------------------------------------------------------------------------
 # Tab & Group Lifecycle
@@ -668,7 +735,20 @@ proc adoptInitialTab*(vm: TerminalGroupsVM; existingShellVM: ShellVM;
   if vm.tabs.hasKey(0):
     return vm.tabs[0]
   let prof = vm.profileById(profileId)
-  let shellVm = if existingShellVM.isNil: createShellVM(vm.store) else: existingShellVM
+  # A `ShellVM` another tab already owns (the session's active alias after
+  # tab 0 was closed) is never adopted: two tabs sharing one shell would
+  # close each other's process.
+  var owned = false
+  if not existingShellVM.isNil:
+    for _, t in vm.tabs:
+      if t.shellVM == existingShellVM:
+        owned = true
+        break
+  let shellVm =
+    if existingShellVM.isNil or owned or
+       existingShellVM.state.val == sssExited:
+      createShellVM(vm.store)
+    else: existingShellVM
   let gid = vm.nextGroupId
   inc vm.nextGroupId
   let tab = TerminalTab(
@@ -729,6 +809,9 @@ proc createTerminal*(vm: TerminalGroupsVM; groupId = -1; profileId = "";
   else:
     gid = nextGroups[targetIdx].groupId
 
+  while vm.tabs.hasKey(vm.nextTabId) or
+        (not vm.tabIdTaken.isNil and vm.tabIdTaken(vm.nextTabId)):
+    inc vm.nextTabId
   let tid = vm.nextTabId
   inc vm.nextTabId
   let tabTitle = if title.len > 0: title else: vm.makeTabTitle(prof)
@@ -759,6 +842,25 @@ proc createTerminal*(vm: TerminalGroupsVM; groupId = -1; profileId = "";
   vm.syncGroupsSignal(nextGroups)
   vm.notifyActiveShell()
   tab
+
+proc restoreTab*(vm: TerminalGroupsVM; tabId: int; profileId = "";
+                 cwd = ""): TerminalTab =
+  ## A tab for a pane a saved layout brought back under id `tabId` (the
+  ## Desktop's GoldenLayout state keeps one Shell item per terminal tab): a
+  ## new terminal of `profileId` (the default when empty) in the active
+  ## group, under that id, so each restored pane runs its own shell instead
+  ## of all of them showing one. Answers the existing tab when there is one.
+  if tabId <= 0:
+    return vm.tabById(tabId)
+  if vm.tabs.hasKey(tabId):
+    return vm.tabs[tabId]
+  let saved = vm.nextTabId
+  vm.nextTabId = tabId
+  let taken = vm.tabIdTaken
+  vm.tabIdTaken = nil
+  result = vm.createTerminal(profileId = profileId, cwd = cwd)
+  vm.tabIdTaken = taken
+  vm.nextTabId = max(saved, tabId + 1)
 
 proc createTerminalGroup*(vm: TerminalGroupsVM; profileId = "";
                           cwd = ""; title = "";
@@ -811,6 +913,12 @@ proc closeTab*(vm: TerminalGroupsVM; tabId: int; stopProcess = true): bool =
     return false
   if stopProcess and not tab.shellVM.isNil:
     tab.shellVM.stopShell()
+    # The tab is gone: its VM is exited NOW — whether or not the host's exit
+    # message ever reaches it (its pane may already be unmounted), and even
+    # if its shell never started — so nothing routes keys to a session that
+    # no longer exists, and no pane adopts it again (`adoptInitialTab`).
+    if tab.shellVM.state.val != sssExited:
+      tab.shellVM.receiveUpdate(exitMessage(ClosedTabExitCode))
   vm.tabs.del(tabId)
 
   var nextGroups: seq[TerminalGroup] = @[]
@@ -855,7 +963,13 @@ proc closeTab*(vm: TerminalGroupsVM; tabId: int; stopProcess = true): bool =
   vm.activeGroupId.val = newActiveGroup
   vm.activeTabId.val = newActiveTab
   vm.syncGroupsSignal(nextGroups)
-  vm.notifyActiveShell()
+  if stopProcess and vm.tabs.len == 0:
+    # THE LAST TAB CLOSED: the session gets a fresh, idle tab 0 (its shell
+    # starts when a pane shows it), so reopening the Shell pane is a live
+    # terminal again and the session's `shellVM` is never a stopped one.
+    discard vm.adoptInitialTab(nil)
+  else:
+    vm.notifyActiveShell()
   true
 
 # ---------------------------------------------------------------------------

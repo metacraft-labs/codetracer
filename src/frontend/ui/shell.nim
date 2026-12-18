@@ -97,17 +97,26 @@ proc wireShellHost(vm: ShellVM; launch: TerminalLaunchSpec = TerminalLaunchSpec(
 
 proc resolveShellTabForHost*(host: dom_api.Element;
                              session: SessionViewModel): TerminalTab =
-  if session.isNil:
+  ## The terminal tab a Shell pane (GoldenLayout component id = tab id) shows.
+  ## Id 0 is the session's own shell: after it was closed, the reopened pane
+  ## gets a fresh one (`adoptInitialTab` never adopts a stopped shell or one
+  ## another tab owns). Any other id a saved layout brought back gets its own
+  ## new terminal (`restoreTab`), never another tab's shell.
+  if session.isNil or session.terminalGroupsVM.isNil:
     return nil
-  if not session.terminalGroupsVM.isNil:
-    let compId = panelHostComponentId(host)
-    if compId == 0 and session.terminalGroupsVM.tabById(0).isNil and
-       not session.shellVM.isNil:
-      discard session.terminalGroupsVM.adoptInitialTab(session.shellVM)
-    let tab = session.terminalGroupsVM.tabById(compId)
-    if not tab.isNil:
-      return tab
-  nil
+  let tgvm = session.terminalGroupsVM
+  if tgvm.tabIdTaken.isNil:
+    # Terminal tabs share `Content.Shell` ids with the agents' embedded
+    # terminals (`agent_activity`): a new tab never takes one in use.
+    tgvm.tabIdTaken = proc(id: int): bool =
+      data.ui.componentMapping[Content.Shell].hasKey(id)
+  let compId = panelHostComponentId(host)
+  if compId == 0:
+    if tgvm.tabById(0).isNil:
+      discard tgvm.adoptInitialTab(session.shellVM)
+  elif tgvm.tabById(compId).isNil:
+    discard tgvm.restoreTab(compId)
+  tgvm.tabById(compId)
 
 proc closeShellTabInSession*(session: SessionViewModel; tabId: int) =
   ## Called on explicit GoldenLayout tab close (never on drag-drop reparenting).
@@ -117,6 +126,9 @@ proc closeShellTabInSession*(session: SessionViewModel; tabId: int) =
   if tab.isNil:
     return
   let vm = tab.shellVM
+  # `closeTab` stops the session and marks the VM exited at once, so its
+  # pane id can go now: nothing will route a key to it again, and a reopened
+  # Shell pane gets a fresh tab (and a new pane id) of its own.
   discard session.terminalGroupsVM.closeTab(tabId, stopProcess = true)
   var i = 0
   while i < shellPaneIds.len:

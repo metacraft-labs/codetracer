@@ -677,7 +677,7 @@ func k(id, target: string; gestures: set[ClickGesture];
                  desktop: desktop, sharedOp: sharedOp, terminal: terminal,
                  gpui: gpui, note: note)
 
-const ClickInventory*: array[78, ClickBehaviour] = [
+const ClickInventory*: array[79, ClickBehaviour] = [
   k("K1", "Top bar: menu button / item", {cgClick},
     "open the menu; run the item / enter the folder", "MenuVM",
     nsExisting, nsExisting, "PLAT-48/49"),
@@ -971,7 +971,15 @@ const ClickInventory*: array[78, ClickBehaviour] = [
     "CTF-M7 slice 4b, terminal first: the terminal's top bar draws the group " &
       "and test_ctf_m7_agent_harbor_inbox presses it; GPUI's top bar does not " &
       "draw it yet (CTF-P1d step 8 D32, the next front-end on the same " &
-      "viewmodel)")]
+      "viewmodel)"),
+  k("K79", "Shell pane header: terminal tab / its close / `+`",
+    {cgClick, cgRightClick},
+    "show the tab / close it (its PTY stops) / new terminal in the group; " &
+      "right-click `+` opens the profile picker",
+    "TerminalGroupsVM", nsDone, nsDone,
+    "CTFEAT-M1 (TP-AREQ1): Desktop draws one GoldenLayout tab per terminal " &
+      "(its own tab strip and close); the terminal and GPUI draw the group's " &
+      "tabs on the Shell pane's header row")]
 
 const
   GestureMachine* = "gesture"
@@ -1020,7 +1028,9 @@ const
     ("K73", "pixel-history.activate"), ("K74", "shader-debug.step"),
     ("K75", "editor.select-line-at"), ("K76", "context-menu.open"),
     ("K77", "agent-harbor.sessions"), ("K78", "agent-harbor.inbox"),
-    ("K78", "inbox.previous"), ("K78", "inbox.next")]
+    ("K78", "inbox.previous"), ("K78", "inbox.next"),
+    ("K79", "terminal.activate-tab"), ("K79", "terminal.close-tab"),
+    ("K79", "terminal.new-in-group"), ("K79", "terminal.open-profile-menu")]
 
 func clickOperationOf*(id: string): string =
   ## The operation inventory row `id` declares, or "".
@@ -1069,6 +1079,7 @@ proc terminalProfileContextMenu*(items: seq[TerminalProfileMenuItem];
     of tpmConfigureProfiles:
       result.entries.add ContextMenuEntry(
         label: item.label,
+        hint: (if item.disabled: "not available yet" else: ""),
         action: caTerminalConfigureProfiles,
-        enabled: true,
+        enabled: not item.disabled,
       )

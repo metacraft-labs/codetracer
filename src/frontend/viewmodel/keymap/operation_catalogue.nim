@@ -640,6 +640,8 @@ const
     op("terminal.new-in-group", GlobalTable, "New Terminal in Group", oaTarget),
     op("terminal.open-profile-menu", GlobalTable, "Choose Terminal Profile",
        oaTarget),
+    op("terminal.activate-tab", GlobalTable, "Show This Terminal Tab",
+       oaTarget),
     op("terminal.close-tab", GlobalTable, "Close Terminal Tab", oaTarget),
     op("terminal.configure-profiles", GlobalTable,
        "Configure Terminal Profiles"),

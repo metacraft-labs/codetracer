@@ -87,6 +87,7 @@ import ../app/views/agent_activity_pane   # PLAT-54
 import ../app/views/requests_pane   # PLAT-58
 import ../app/views/shell_session_pane   # PLAT-61
 import ../../viewmodel/host/native_terminal_groups_host   # PLAT-61: the Shell pane's session
+from ../../../common/shell_session import pid   # CTFEAT-M1: a tab's OS process
 import ../../viewmodel/host/native_requests_host   # PLAT-58: the Requests pane's host
 import ../../viewmodel/host/native_visual_replay_host   # PLAT-59: the Visual Replay producer
 from isonim/core/async_compat import drainPlatformCallbacks
@@ -1692,6 +1693,7 @@ proc shellModelOf*(vm: ShellVM; height: int;
   if not groups.isNil:
     let gid = groups.activeGroupId.val
     result.groupId = gid
+    result.activeTabId = groups.activeTabId.val
     result.profileMenu = groups.profileMenuItems(gid)
     let grp = groups.groupById(gid)
     if not grp.isNil:
@@ -1728,6 +1730,17 @@ proc refreshShell*(s: TuiSession; rt: TuiRuntime) =
     elif vm.state.val == sssRunning:
       vm.resizeShell(cols, rows)
   rt.app.shellPane = shellModelOf(vm, vm.screen.rows, groups = s.terminalGroupsVM)
+
+proc shellPidOf*(s: TuiSession; vm: ShellVM): int =
+  ## The OS process of the shell `vm` shows (the session's own or a terminal
+  ## tab's), -1 when none runs for it.
+  if s.isNil or vm.isNil: return -1
+  if not s.shell.isNil and s.shell.vm == vm and not s.shell.session.isNil:
+    return s.shell.session.pid
+  for extra in s.extraShells:
+    if extra.vm == vm and not extra.session.isNil:
+      return extra.session.pid
+  -1
 
 proc pumpShell*(s: TuiSession; rt: TuiRuntime): bool =
   ## The idle tick: what every shell wrote and reported since the last tick,
@@ -1787,12 +1800,23 @@ proc shellAct*(s: TuiSession; rt: TuiRuntime; act: ShellAct): ShellActResult =
   of shaCloseTab:
     let tgvm = s.terminalGroupsVM
     if not tgvm.isNil:
-      discard tgvm.closeTab(act.action)
+      let tab = tgvm.tabById(act.action)
+      let closedVm = if tab.isNil: nil else: tab.shellVM
+      let title = if tab.isNil: "" else: tab.title
+      if tgvm.closeTab(act.action):
+        # The tab's PTY is gone (`closeTab` stopped it): its process side
+        # leaves the pump too.
+        var kept: seq[NativeShell] = @[]
+        for extra in s.extraShells:
+          if extra.vm == closedVm: extra.closeNativeShell()
+          else: kept.add extra
+        s.extraShells = kept
+        result.note = "closed terminal: " & title
   of shaConfigureProfiles:
     let tgvm = s.terminalGroupsVM
     if not tgvm.isNil:
-      tgvm.triggerConfigureProfiles()
-      result.note = "Terminal profiles configuration opened"
+      let why = tgvm.triggerConfigureProfiles()
+      result.note = if why.len > 0: why else: "terminal profile settings opened"
   # The shell's echo of a key arrives a moment later; take what is there.
   discard s.shell.pumpShell(0)
   for extra in s.extraShells:

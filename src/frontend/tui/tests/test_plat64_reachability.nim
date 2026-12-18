@@ -57,10 +57,6 @@ const
     "session.open-folder", "session.open-recent", "session.record-from-launch",
     "session.save", "session.save-all", "session.save-as",
     "session.switch-to-debug", "session.switch-to-edit", "session.trace",
-    # Terminal groups: the `+` button's right-click picker is a context menu
-    # (`cmkTerminalProfiles`), not this operation, and a tab closes through the
-    # tab strip; both are reached by name until an element declares them.
-    "terminal.close-tab", "terminal.open-profile-menu",
     "table.resize-column", "tests.open-in-current-tab", "tests.open-in-new-tab",
     "tests.run-test", "tests.run-test-in-current-tab",
     "view.editor-theme-0", "view.next-point-in-time",

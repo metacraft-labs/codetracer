@@ -80,21 +80,29 @@ proc shellCommandFromEnv*(opts: var ShellSessionOptions) =
     opts.args = @["-i"]
 
 proc resolveShell(opts: ShellSessionOptions): string =
-  var name = opts.shell
-  if name.len == 0:
-    name = getEnv("SHELL")
+  ## The program to run. A shell the caller NAMED (a terminal profile's) is
+  ## that shell or nothing: a tab titled "Fish" must not quietly run `sh`.
+  ## Only the unnamed default falls back, `$SHELL`, then bash, then sh.
+  if opts.shell.len > 0:
+    if opts.shell.isAbsolute:
+      return (if fileExists(opts.shell): opts.shell else: "")
+    return findExe(opts.shell)
+  var name = getEnv("SHELL")
   if name.len == 0:
     name = "bash"
-  if name.isAbsolute:
+  if name.isAbsolute and fileExists(name):
     return name
-  result = findExe(name)
+  result = findExe(name.extractFilename)
   if result.len == 0:
     result = findExe("sh")
 
 proc startShellSession*(opts: ShellSessionOptions): ShellSession =
-  ## Spawn the shell. Raises `PtyError` / `OSError` when it cannot start.
+  ## Spawn the shell. Raises `PtyError` / `OSError` when it cannot start —
+  ## naming the shell when the caller asked for one that is not installed.
   let program = resolveShell(opts)
   if program.len == 0:
+    if opts.shell.len > 0:
+      raise newException(OSError, opts.shell & " not found")
     raise newException(OSError, "no shell to run: neither $SHELL, bash nor sh was found")
   inc sessionCounter
   let id = getCurrentProcessId() * 1000 + sessionCounter

@@ -3364,6 +3364,10 @@ proc pressElement(r: GpuiRenderer; pane: PaneKind; kind: ElementKind;
                   operation: string; target: ContextTarget;
                   gesture = "Click"; x = 0; y = 0; scope = ""): bool
   ## PLAT-64: forward-declared; defined beside `runElementGesture`.
+proc runElementOperation(r: GpuiRenderer; operation: string;
+                         target: ContextTarget; pointer = true): bool
+  ## Run an element's operation by name, as its press does (defined with
+  ## `pressElement`).
 
 proc clickCalltrace(r: GpuiRenderer; x, y: int): bool =
   ## PLAT-49 part B: a press on the call trace's body. On a row: go to that
@@ -4031,6 +4035,15 @@ proc pumpShellWindow(r: GpuiRenderer; timeoutMs = 0): bool =
       result = true
   if result:
     drawShellPane(r)
+
+proc closeShellsOf(vm: ShellVM) =
+  ## CTFEAT-M1: a closed terminal tab's process side leaves the pump (its
+  ## session was closed with the tab).
+  var kept: seq[NativeShell] = @[]
+  for n in gShells:
+    if not n.vm.isNil and n.vm == vm: n.closeNativeShell()
+    else: kept.add n
+  gShells = kept
 
 proc shellLive(): bool =
   ## A shell is running in some session: its output is pumped on the tick.
@@ -12775,8 +12788,8 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
   of caTerminalConfigureProfiles:
     let tgvm = terminalGroupsVM()
     if not tgvm.isNil:
-      tgvm.triggerConfigureProfiles()
-      sayStatus("Terminal profiles configuration opened")
+      let why = tgvm.triggerConfigureProfiles()
+      sayStatus(if why.len > 0: why else: "terminal profile settings opened")
       drawTopBar(r)
   of caAddValueToScratchpad, caAddAllValuesToScratchpad:
     for (name, value) in target.scratchpadSamplesOf(action):
@@ -12917,19 +12930,27 @@ proc pressShell(r: GpuiRenderer; x, y: int; right = false): bool =
   if vm.isNil or body.w <= 0 or not body.contains(x, y):
     return false
   let hit = vm.shellHitAt(body, x, y, groups = tgvm)
+  # CTFEAT-M1 (TP-AREQ1, K79): the header's terminal controls declare their
+  # operations and run them by name, as a key bound to them does.
+  let groupTarget = ContextTarget(pane: paneShell, index: int64(hit.groupId))
   if right:
     if hit.kind == gshAddButton and not tgvm.isNil:
-      openContextMenuAt(r, terminalProfileContextMenu(
-        tgvm.profileMenuItems(hit.groupId), hit.groupId), x, y)
+      # The `+`'s secondary press is its profile picker: the operation by name.
+      discard runElementOperation(r, "terminal.open-profile-menu", groupTarget)
       return true
     return false
   case hit.kind
   of gshAddButton:
-    if not tgvm.isNil:
-      discard tgvm.createTerminal(groupId = hit.groupId)
+    discard pressElement(r, paneShell, ekButton, "terminal.new-in-group",
+                         groupTarget, x = x, y = y)
   of gshTab:
-    if not tgvm.isNil and hit.tabId >= 0:
-      discard tgvm.activateTab(hit.tabId)
+    discard pressElement(r, paneShell, ekTab, "terminal.activate-tab",
+                         ContextTarget(pane: paneShell, index: int64(hit.tabId)),
+                         x = x, y = y)
+  of gshTabClose:
+    discard pressElement(r, paneShell, ekButton, "terminal.close-tab",
+                         ContextTarget(pane: paneShell, index: int64(hit.tabId)),
+                         x = x, y = y)
   of gshGutter:
     let note = vm.activateAction(hit.action)
     traceGesture("shell: " & note)
@@ -14283,6 +14304,42 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
       if not c.pointer or c.menu:
         return false
       body)
+  # CTFEAT-M1: the terminal tab group's operations — from a press, the
+  # element's group or tab; from a key, the active group and tab.
+  elements.bindOp("terminal.new-in-group", act do:
+    let tgvm = terminalGroupsVM()
+    if tgvm.isNil: return false
+    let gid = if c.pointer: int(c.target.index) else: -1
+    let tab = tgvm.createTerminal(groupId = gid, profileId = c.target.text)
+    if not tab.isNil:
+      traceGesture("terminal opened #" & $tab.tabId & " " & tab.title)
+    drawShellPane(r))
+  elements.bindOp("terminal.activate-tab", act do:
+    let tgvm = terminalGroupsVM()
+    if tgvm.isNil or not c.pointer: return false
+    if tgvm.activateTab(int(c.target.index)):
+      traceGesture("terminal shown #" & $c.target.index)
+    drawShellPane(r))
+  elements.bindOp("terminal.close-tab", act do:
+    let tgvm = terminalGroupsVM()
+    if tgvm.isNil: return false
+    let tabId = if c.pointer: int(c.target.index) else: tgvm.activeTabId.val
+    let tab = tgvm.tabById(tabId)
+    if tab.isNil:
+      sayStatus("Close Terminal Tab: no terminal tab is open")
+      return
+    let closedVm = tab.shellVM
+    if tgvm.closeTab(tabId):
+      closeShellsOf(closedVm)
+      traceGesture("terminal closed #" & $tabId)
+    drawShellPane(r))
+  elements.bindOp("terminal.open-profile-menu", act do:
+    let tgvm = terminalGroupsVM()
+    if tgvm.isNil: return false
+    let gid = tgvm.activeGroupId.val
+    let at = shellAddButtonRect(shellBody())
+    openContextMenuAt(r, terminalProfileContextMenu(
+      tgvm.profileMenuItems(gid), gid), at.x, at.y + at.h))
   onTarget("calltrace.go-to-call"):
     let vm = gSession.session.calltraceVM
     traceGesture("calltrace jump #" & $c.target.index)
@@ -14692,6 +14749,16 @@ proc pressElement(r: GpuiRenderer; pane: PaneKind; kind: ElementKind;
     traceGesture("`" & operation & "` (" & operationLabelOf(operation) &
                  ") is not available in this window")
   answer.kind != oiAbsent
+
+proc runElementOperation(r: GpuiRenderer; operation: string;
+                         target: ContextTarget; pointer = true): bool =
+  if gOperations.isNil:
+    buildWindowOperationTables(r)
+  var ctx = WindowDispatch()
+  let answer = gOperations.invoke(
+    WindowCall(name: operation, target: target, pointer: pointer), ctx)
+  if answer.kind == oiDisabled: traceGesture(answer.reason)
+  answer.kind == oiRan
 
 proc runWindowOperation(r: GpuiRenderer; res: EditingResolution; nowMs: int64) =
   ## **GPUI'S DISPATCH** of a resolved operation — the terminal's
@@ -16546,6 +16613,13 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
       #   shell:wait:<text>[:<ms>]   pump the shell until a line shows <text>
       #   shell:gutter:<action>      press action <action>'s gutter
       #   shell:wheel:<rows>         the wheel over the output
+      # CTFEAT-M1 (K79), the header's terminal tab group, pressed where drawn:
+      #   shell:add                  press the group's `+`
+      #   shell:profiles             right press on `+` (the profile picker;
+      #                              `ctx:<label>` chooses an entry)
+      #   shell:tab:<i>              press the i-th tab's label
+      #   shell:close:<i>            press the i-th tab's `×`
+      #   shell:close-active         `terminal.close-tab` as a key runs it
       if parts[1] == "show":
         showPaneFromMenu(r, paneShell)
         focusWindowPane(r, $paneShell)
@@ -16589,6 +16663,22 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
         windowPointer(r, gekWheel, lay.output.x + lay.output.w div 2,
                       lay.output.y + lay.output.h div 2,
                       -float(at(2) * ShellRowPx))
+      of "add", "profiles":
+        let (x, y) = centreOf(shellAddButtonRect(body))
+        if parts[1] == "add": pressAt(x, y)
+        else: windowPointer(r, gekContextMenu, x, y)
+      of "tab", "close":
+        let tabs = shellTabRects(body, terminalGroupsVM())
+        let i = at(2)
+        if i < 0 or i >= tabs.len:
+          return "no terminal tab " & $i & " on the Shell header"
+        let (x, y) = centreOf(if parts[1] == "tab": tabs[i].label
+                              else: tabs[i].close)
+        pressAt(x, y)
+      of "close-active":
+        if not runElementOperation(r, "terminal.close-tab", ContextTarget(),
+                                   pointer = false):
+          return "terminal.close-tab did not run"
       else:
         return "unknown shell event '" & parts[1] & "'"
     of "search":

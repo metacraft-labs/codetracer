@@ -16,7 +16,7 @@
 ## Every element carries what a reader of the window's render plan needs
 ## (`data-ct-shell-*`).
 
-import std/[math, strutils, unicode]
+import std/[math, unicode]
 
 import isonim_gpui/renderer
 
@@ -40,7 +40,8 @@ type
       ## The terminal size the shell runs at.
 
   GShellHitKind* = enum
-    gshNone, gshGutter, gshText, gshTrack, gshHeader, gshAddButton, gshTab
+    gshNone, gshGutter, gshText, gshTrack, gshHeader, gshAddButton, gshTab,
+    gshTabClose
 
   GShellHit* = object
     kind*: GShellHitKind
@@ -131,12 +132,49 @@ proc gutterText*(vm: ShellVM; row: ShellRow): string =
   of srmStart: vm.actions[row.action].actionGlyph
   of srmRange: actionBar()
 
+type
+  ShellTabRect* = object
+    ## One terminal tab on the header: its label and its close control, in
+    ## window pixels.
+    tabId*: int
+    title*: string
+    active*: bool
+    label*, close*: PxRect
+
+const ShellTabCloseCols = 2
+  ## The close control's width, in code columns (`×` and its margin).
+
 proc shellAddButtonRect*(body: PxRect): PxRect =
   ## The per-group `+` button at the right end of the Shell header.
   let lay = shellLayout(body)
   let w = min(ShellAddButtonPx, lay.header.w)
   PxRect(x: lay.header.x + lay.header.w - w, y: lay.header.y, w: w,
          h: lay.header.h)
+
+proc shellTabRects*(body: PxRect; groups: TerminalGroupsVM): seq[ShellTabRect] =
+  ## The active group's terminal tabs, left to right on the header row, each
+  ## `title` then its `×`, when the group holds more than one — cut where the
+  ## `+` begins. ONE layout for the drawing and the hit test (the pane's code
+  ## metric, `EditorColumnPx` per column), so a press lands on what is drawn.
+  if groups.isNil: return
+  let g = groups.groupById(groups.activeGroupId.val)
+  if g.isNil or g.tabIds.len <= 1: return
+  let lay = shellLayout(body)
+  let limit = shellAddButtonRect(body).x
+  var x = lay.header.x
+  for tid in g.tabIds:
+    let t = groups.tabById(tid)
+    if t.isNil: continue
+    let active = tid == g.activeTabId
+    let text = if active: "[" & t.title & "]" else: t.title
+    let labelW = int(ceil(float(text.runeLen + 1) * EditorColumnPx))
+    let closeW = int(ceil(float(ShellTabCloseCols) * EditorColumnPx))
+    if x + labelW + closeW > limit: break
+    result.add ShellTabRect(
+      tabId: tid, title: text, active: active,
+      label: PxRect(x: x, y: lay.header.y, w: labelW, h: lay.header.h),
+      close: PxRect(x: x + labelW, y: lay.header.y, w: closeW, h: lay.header.h))
+    x += labelW + closeW + int(ceil(EditorColumnPx))
 
 proc drawShell*(r: GpuiRenderer; pane: GpuiElement; vm: ShellVM;
                 body: PxRect; groups: TerminalGroupsVM = nil): bool =
@@ -163,15 +201,22 @@ proc drawShell*(r: GpuiRenderer; pane: GpuiElement; vm: ShellVM;
     else: nil
   var headerText = "SHELL  " & vm.statusWords &
                    (if note.len > 0: " · " & note else: "")
-  if not activeGroup.isNil and activeGroup.tabIds.len > 1:
-    var tabLabels: seq[string] = @[]
-    for tid in activeGroup.tabIds:
-      let t = groups.tabById(tid)
-      if not t.isNil:
-        let tag = if tid == activeGroup.activeTabId: "[" & t.title & "]"
-                  else: t.title
-        tabLabels.add tag
-    headerText = tabLabels.join("  ") & "  ·  " & vm.statusWords &
+  let tabRects = shellTabRects(body, groups)
+  if tabRects.len > 0:
+    # CTFEAT-M1 (K79): each terminal tab is an element — its label shows it,
+    # its `×` closes it — at the pixels `shellTabRects` gives the hit test.
+    for tr in tabRects:
+      let tabEl = span(r, tr.title & " ", TermAttrs(), widthPx = tr.label.w)
+      r.setAttribute(tabEl, "data-ct-terminal-tab", $tr.tabId)
+      r.setAttribute(tabEl, "data-ct-terminal-tab-active", $tr.active)
+      if not tr.active:
+        r.setStyle(tabEl, "color", ShellMutedColour)
+      r.appendChild(header, tabEl)
+      let closeEl = span(r, "×", TermAttrs(), widthPx = tr.close.w)
+      r.setAttribute(closeEl, "data-ct-terminal-tab-close", $tr.tabId)
+      r.setStyle(closeEl, "color", ShellMutedColour)
+      r.appendChild(header, closeEl)
+    headerText = "·  " & vm.statusWords &
                  (if note.len > 0: " · " & note else: "")
   let titleEl = span(r, headerText, TermAttrs())
   r.setStyle(titleEl, "flex", "1")
@@ -249,6 +294,13 @@ proc shellHitAt*(vm: ShellVM; body: PxRect; x, y: int;
     if not groups.isNil and shellAddButtonRect(body).contains(x, y):
       return GShellHit(kind: gshAddButton, line: -1, action: -1, tabId: -1,
                        groupId: groups.activeGroupId.val)
+    for tr in shellTabRects(body, groups):
+      if tr.close.contains(x, y):
+        return GShellHit(kind: gshTabClose, line: -1, action: -1,
+                         tabId: tr.tabId, groupId: groups.activeGroupId.val)
+      if tr.label.contains(x, y):
+        return GShellHit(kind: gshTab, line: -1, action: -1,
+                         tabId: tr.tabId, groupId: groups.activeGroupId.val)
     return GShellHit(kind: gshHeader, line: -1, action: -1, tabId: -1,
                      groupId: (if groups.isNil: -1 else: groups.activeGroupId.val))
   let track = listTrackRect(body, "shell")

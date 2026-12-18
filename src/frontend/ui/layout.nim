@@ -2777,8 +2777,13 @@ proc buildTerminalProfileMenu(layout: GoldenLayout; stack: GoldenContentItem;
       let capturedTgvm = tgvm
       result.add ContextMenuItem(
         name: cstring(entry.label),
+        # Applicable, unavailable until the Settings page exists: disabled,
+        # saying why on the row (CTFEAT-M6 provides `onConfigureProfiles`).
+        disabled: entry.disabled,
+        disabledReason: (if entry.disabled: cstring(ConfigureProfilesUnavailable)
+                         else: cstring""),
         handler: proc(ev: kdom.Event) =
-          capturedTgvm.triggerConfigureProfiles(),
+          discard capturedTgvm.triggerConfigureProfiles(),
       )
 
 proc ensureTerminalAddButton(layout: GoldenLayout; stack: JsObject;
