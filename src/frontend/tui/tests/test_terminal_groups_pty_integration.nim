@@ -31,7 +31,7 @@ import ../../viewmodel/host/native_terminal_groups_host
 import ../../viewmodel/views/isonim_terminal_groups_view
 import ../../headless_app/pane_clicks
 
-const ExpectedAssertions = 55
+const ExpectedAssertions = 70
   ## Written from a run.
 
 var asserted = 0
@@ -235,6 +235,67 @@ suite "TerminalGroupsVM real PTY reparenting, profile enumeration, and ct shell"
       let dir = readFile(probe).strip
       ck dir.len > 0
       ck not dirExists(dir)
+
+  test "ct shell trusts $XDG_RUNTIME_DIR only when it is private (SEC-895)":
+    let tmpDir = getTempDir() / ("ct-shell-xdg-" & $getCurrentProcessId())
+    createDir(tmpDir)
+    defer:
+      try: removeDir(tmpDir)
+      except CatchableError: discard
+    # Relative and empty: never used.
+    ck not runtimeDirUsable("")
+    ck not runtimeDirUsable("run/user/1000")
+    # Wrong modes: group or other bits.
+    let open755 = tmpDir / "open755"
+    createDir(open755)
+    setFilePermissions(open755, {fpUserRead, fpUserWrite, fpUserExec,
+                                 fpGroupRead, fpGroupExec, fpOthersRead,
+                                 fpOthersExec})
+    ck not runtimeDirUsable(open755)
+    let group710 = tmpDir / "group710"
+    createDir(group710)
+    setFilePermissions(group710, {fpUserRead, fpUserWrite, fpUserExec,
+                                  fpGroupExec})
+    ck not runtimeDirUsable(group710)
+    # Private, owned, a real directory: used.
+    let private700 = tmpDir / "private700"
+    createDir(private700)
+    setFilePermissions(private700, {fpUserRead, fpUserWrite, fpUserExec})
+    ck runtimeDirUsable(private700)
+    # A symlink to that private directory is not a directory under lstat.
+    let link = tmpDir / "link"
+    createSymlink(private700, link)
+    ck not runtimeDirUsable(link)
+    # A file is not a directory.
+    writeFile(tmpDir / "file", "")
+    setFilePermissions(tmpDir / "file", {fpUserRead, fpUserWrite})
+    ck not runtimeDirUsable(tmpDir / "file")
+
+    # End to end: with a rejected value the session directory is made under
+    # the temp directory, never under the variable's directory.
+    let saved = getEnv("XDG_RUNTIME_DIR")
+    defer:
+      if saved.len > 0: putEnv("XDG_RUNTIME_DIR", saved)
+      else: delEnv("XDG_RUNTIME_DIR")
+    for bad in ["run/user/relative", "", open755, link]:
+      putEnv("XDG_RUNTIME_DIR", bad)
+      ck sessionDirBase() == getTempDir()
+    putEnv("XDG_RUNTIME_DIR", open755)
+    # The session directory, as `ct shell` hands it to its command (the bash
+    # line log lives in it unless the caller named one).
+    let savedLog = getEnv("CODETRACER_SHELL_BASH_LOG_FILE")
+    delEnv("CODETRACER_SHELL_BASH_LOG_FILE")
+    defer:
+      if savedLog.len > 0: putEnv("CODETRACER_SHELL_BASH_LOG_FILE", savedLog)
+    let probe = tmpDir / "dir.txt"
+    ck runCtShellCommand(@["--", "sh", "-c",
+      "dirname \"$CODETRACER_SHELL_BASH_LOG_FILE\" > " & quoteShell(probe)]) == 0
+    let made = readFile(probe).strip
+    checkpoint("session directory: " & made)
+    ck made.parentDir == getTempDir().normalizedPath
+    ck not made.startsWith(open755)
+    putEnv("XDG_RUNTIME_DIR", private700)
+    ck sessionDirBase() == private700
 
   test "IsoNim shared DOM view renders terminal group tabs, '+' button, and profile menu":
     createRoot proc(dispose: proc()) =

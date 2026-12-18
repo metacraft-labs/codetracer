@@ -140,6 +140,10 @@ type
     title*: string
     active*: bool
     label*, close*: PxRect
+    gapAfter*: int
+      ## Pixels between this tab's close control and the next tab's label
+      ## (0 after the last): drawn as a spacer of exactly this width, so the
+      ## next tab is drawn where its hit rectangles are.
 
 const ShellTabCloseCols = 2
   ## The close control's width, in code columns (`×` and its margin).
@@ -170,11 +174,14 @@ proc shellTabRects*(body: PxRect; groups: TerminalGroupsVM): seq[ShellTabRect] =
     let labelW = int(ceil(float(text.runeLen + 1) * EditorColumnPx))
     let closeW = int(ceil(float(ShellTabCloseCols) * EditorColumnPx))
     if x + labelW + closeW > limit: break
+    let gap = int(ceil(EditorColumnPx))
+    if result.len > 0:
+      result[^1].gapAfter = gap
     result.add ShellTabRect(
       tabId: tid, title: text, active: active,
       label: PxRect(x: x, y: lay.header.y, w: labelW, h: lay.header.h),
       close: PxRect(x: x + labelW, y: lay.header.y, w: closeW, h: lay.header.h))
-    x += labelW + closeW + int(ceil(EditorColumnPx))
+    x += labelW + closeW + gap
 
 proc drawShell*(r: GpuiRenderer; pane: GpuiElement; vm: ShellVM;
                 body: PxRect; groups: TerminalGroupsVM = nil): bool =
@@ -216,6 +223,11 @@ proc drawShell*(r: GpuiRenderer; pane: GpuiElement; vm: ShellVM;
       r.setAttribute(closeEl, "data-ct-terminal-tab-close", $tr.tabId)
       r.setStyle(closeEl, "color", ShellMutedColour)
       r.appendChild(header, closeEl)
+      if tr.gapAfter > 0:
+        # The gap the hit rectangles leave before the next tab, drawn.
+        let gapEl = span(r, "", TermAttrs(), widthPx = tr.gapAfter)
+        r.setAttribute(gapEl, "data-ct-terminal-tab-gap", $tr.tabId)
+        r.appendChild(header, gapEl)
     headerText = "·  " & vm.statusWords &
                  (if note.len > 0: " · " & note else: "")
   let titleEl = span(r, headerText, TermAttrs())

@@ -173,28 +173,52 @@ var runningChild {.global.}: int = 0
 
 when defined(posix):
   proc forwardToChild(sig: cint) {.noconv.} =
-    ## SIGHUP / SIGTERM / SIGINT reach `ct shell` when its terminal tab closes
-    ## or it is stopped: pass the signal to the child and keep waiting for it,
-    ## so `ct shell` returns through its cleanup (the session directory)
-    ## instead of dying first. `kill` is async-signal-safe.
+    ## SIGHUP (its terminal tab closed), SIGTERM (stopped) and SIGINT (Ctrl+C
+    ## with `ct shell` in the terminal's foreground group) reach `ct shell`:
+    ## pass the signal to the child and keep waiting for it, so `ct shell`
+    ## returns through its cleanup (the session directory) instead of dying
+    ## first. A child in the same foreground group already got the Ctrl+C
+    ## from the terminal; a second SIGINT changes nothing for it. `kill` is
+    ## async-signal-safe.
     if runningChild > 0:
       discard posix.kill(Pid(runningChild), sig)
 
   proc installSignalForwarding() =
-    for sig in [SIGHUP, SIGTERM]:
+    for sig in [SIGHUP, SIGTERM, SIGINT]:
       discard posix.signal(sig, forwardToChild)
 
+proc runtimeDirUsable*(path: string): bool =
+  ## Whether `path` may hold `ct shell`'s private session directory: an
+  ## ABSOLUTE path to a real directory (not a symlink, checked with `lstat`)
+  ## owned by this user with no group or other permission bits — what the
+  ## XDG Base Directory spec promises of `$XDG_RUNTIME_DIR`
+  ## (https://specifications.freedesktop.org/basedir-spec/latest/), checked
+  ## rather than trusted, since any environment can set the variable.
+  when defined(posix):
+    if path.len == 0 or not path.isAbsolute:
+      return false
+    var st: Stat
+    if lstat(path.cstring, st) != 0:
+      return false
+    S_ISDIR(st.st_mode) and st.st_uid == getuid() and
+      (int(st.st_mode) and 0o077) == 0
+  else:
+    false
+
+proc sessionDirBase*(): string =
+  ## Where the session directory is made: `$XDG_RUNTIME_DIR` when it passes
+  ## `runtimeDirUsable`, else the temp directory (where `mkdtemp` still makes
+  ## a fresh 0700 directory).
+  let xdg = getEnv("XDG_RUNTIME_DIR")
+  if runtimeDirUsable(xdg): xdg else: getTempDir()
+
 proc privateSessionDir(sessionId: int): string =
-  ## A directory only this user can enter, created fresh: `$XDG_RUNTIME_DIR`
-  ## (per-user, 0700 by the spec) when it is usable, else the shared temp
-  ## directory — in both through `mkdtemp`, which creates a NEW directory with
+  ## A directory only this user can enter, created fresh under
+  ## `sessionDirBase` through `mkdtemp`, which creates a NEW directory with
   ## mode 0700 and fails rather than reuse a path someone else made. The bash
   ## rcfile `ct shell` sources lives here: a predictable path under a shared
   ## /tmp would let another local user plant it.
-  let base =
-    block:
-      let xdg = getEnv("XDG_RUNTIME_DIR")
-      if xdg.len > 0 and dirExists(xdg): xdg else: getTempDir()
+  let base = sessionDirBase()
   when defined(posix):
     var tmpl = base / ("codetracer-ct-shell-" & $sessionId & "-XXXXXX")
     let made = posix.mkdtemp(tmpl.cstring)
