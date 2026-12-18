@@ -392,13 +392,12 @@ proc desktopSettings(profile: PlatformProfile): SettingsFacade =
   proc userConfigDir(): string =
     if ctHome().len > 0: ctHome() / "config"
     else:
-      # `getConfigDir` is `$XDG_CONFIG_HOME`, which the XDG spec says to
-      # ignore when it is relative.
-      let xdg = getEnv("XDG_CONFIG_HOME")
-      if xdg.len > 0 and not xdg.isAbsolute:
-        getHomeDir() / ".config" / "codetracer"
-      else:
-        getConfigDir() / "codetracer"
+      # An ABSOLUTE `$XDG_CONFIG_HOME`, else `~/.config`: an empty or
+      # relative value is ignored (the XDG spec; `common/ct_home`'s rule),
+      # so the user scope never resolves against the cwd.
+      let xdg = getEnv("XDG_CONFIG_HOME").strip()
+      if xdg.len > 0 and xdg.isAbsolute: xdg / "codetracer"
+      else: getHomeDir() / ".config" / "codetracer"
 
   proc scopeDir(scope: SettingsScope): string =
     case scope

@@ -375,6 +375,35 @@ suite "the desktop instantiation serves settings against the real host":
     for _, p in walkDir(planted.parentDir): entries.add p.lastPathPart
     check entries == @["ns1-sec895-key.txt"]
 
+  test "an EMPTY or RELATIVE XDG_CONFIG_HOME never puts settings under the cwd (SEC-895)":
+    let base = getTempDir() / ("ns1-sec895-xdg-" & $getCurrentProcessId())
+    let fakeHome = base / "home"
+    let work = base / "work"
+    createDir(work)
+    var saved: seq[(string, bool, string)]
+    for v in ["CODETRACER_HOME", "XDG_CONFIG_HOME", "HOME"]:
+      saved.add((v, existsEnv(v), getEnv(v)))
+    let prev = getCurrentDir()
+    delEnv("CODETRACER_HOME")
+    putEnv("HOME", fakeHome)
+    setCurrentDir(work)
+    defer:
+      setCurrentDir(prev)
+      for (v, had, val) in saved:
+        if had: putEnv(v, val) else: delEnv(v)
+      removeDir(base)
+    let expected = fakeHome / ".config" / "codetracer" / "ns1-sec895-xdg.txt"
+    for xdg in ["", "rel", "codetracer"]:
+      putEnv("XDG_CONFIG_HOME", xdg)
+      let h = newDesktopNativePlatform()
+      check awaitOutcome(h.settings.set(ssUser, "ns1-sec895-xdg", xdg & "!")).ok
+      check fileExists(expected)
+      if fileExists(expected): check readFile(expected) == xdg & "!"
+      var inWork: seq[string]
+      for p in walkDirRec(work): inWork.add p
+      check inWork.len == 0                          # nothing under the cwd
+      discard awaitOutcome(h.settings.delete(ssUser, "ns1-sec895-xdg"))
+
   test "a key cannot escape its scope directory":
     ## `keyPath` sanitises, and this is the assertion that it does. A settings
     ## store that can write anywhere is not a settings store.
