@@ -58,7 +58,17 @@ when not defined(server):
              keyword: function() { return id; } };
   })()""".}
   var chalkRaw: js = try: require(cstring"chalk") except: undefined
-  var chalk*: Chalk = cast[Chalk](if not isUndefined(chalkRaw): chalkRaw else: passthroughChalk())
+  # chalk 5.x is ESM-only.  On Node.js < 22, require() throws ERR_REQUIRE_ESM
+  # and chalkRaw is undefined (caught above).  On Node.js >= 22 (Electron 35+),
+  # require() of an ESM module succeeds but returns a namespace object whose
+  # exports are on `.default`, not at the top level — so `.blue` is not a
+  # function on the namespace itself.  Either way, fall back to passthroughChalk
+  # unless the loaded object directly exposes a callable `.blue`.
+  proc hasCallableBlue(x: js): bool {.importjs:
+    "(function(c){return !!(c && typeof c.blue === 'function')})(#)".}
+  var chalk*: Chalk = cast[Chalk](
+    if not isUndefined(chalkRaw) and hasCallableBlue(chalkRaw): chalkRaw
+    else: passthroughChalk())
   type DebugMainIPC = ref object
     electron*: js
 

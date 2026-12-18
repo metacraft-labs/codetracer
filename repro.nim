@@ -354,6 +354,20 @@ else:
     "-lzip"
   ]
 
+# The nix-wrapped GCC injects `/usr/include` via `NIX_CFLAGS_COMPILE` as
+# `-idirafter /usr/include`.  The reprobuild daemon inherits env from its
+# start-up shell: when it was started before the nix dev shell entered,
+# NIX_CFLAGS_COMPILE is absent and headers like `<bpf/libbpf.h>` — which
+# live at `/usr/include/bpf/libbpf.h` on NixOS via the compat layer — are
+# not found by the C compile step.  Add the path unconditionally for Linux
+# native edges so the build is independent of the daemon's start-up env.
+# `-idirafter` has lower priority than any `-I` path, so it cannot shadow
+# a header that reprobuild supplies through a tool-identity realisation.
+when defined(linux):
+  const NativePassC = @["-idirafter /usr/include"]
+else:
+  const NativePassC = @[]
+
 proc codeTracerWorkspaceRoot(projectRoot: string): string =
   for candidate in [projectRoot.parentDir, projectRoot.parentDir.parentDir]:
     if candidate.len == 0:
@@ -1157,6 +1171,7 @@ package codeTracer:
               warningsOn = true,
               hintsOn = true,
               dynlibOverrides = NativeDynlibOverrides,
+              passC = NativePassC,
               passL = NativePassL,
               nimcache = nimcachePath,
               paths = CodeTracerNimPaths,

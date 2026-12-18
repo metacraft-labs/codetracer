@@ -135,20 +135,31 @@ export function isCtBinaryAvailable(): boolean {
  * same environments.
  */
 export function pythonRecorderUnavailableReason(): string | null {
-  // The Rust-backed recorder is what `ct record` uses for Python on
-  // the M3 path; it lives as a Python module installable into the
-  // active interpreter. We probe by trying `python3 -c "import
-  // codetracer_python_recorder"` — same heuristic as `find_python_recorder`.
-  const r = childProcess.spawnSync("python3", ["-c", "import codetracer_python_recorder"], {
-    encoding: "utf-8",
-    timeout: 5_000,
-    windowsHide: true,
-  });
-  if (r.status === 0) {
+  // Check CODETRACER_PYTHON_RECORDER_PATH first — set by playwright.config.ts
+  // to the venv's codetracer-python-recorder entry-point script.
+  const recorderPath = process.env.CODETRACER_PYTHON_RECORDER_PATH;
+  if (recorderPath && fs.existsSync(recorderPath)) {
     return null;
   }
-  return "codetracer_python_recorder module not importable from python3 " +
-    "(install codetracer-python-recorder or activate the .python-recorder-venv shell)";
+  // Fall back: try to import the module from the ambient or pinned interpreter.
+  const candidates = [
+    process.env.CODETRACER_PYTHON_INTERPRETER,
+    "python3",
+  ].filter((x): x is string => typeof x === "string" && x.length > 0);
+
+  for (const interpreter of candidates) {
+    const r = childProcess.spawnSync(interpreter, ["-c", "import codetracer_python_recorder"], {
+      encoding: "utf-8",
+      timeout: 5_000,
+      windowsHide: true,
+    });
+    if (r.status === 0) {
+      return null;
+    }
+  }
+  return "codetracer_python_recorder not found: CODETRACER_PYTHON_RECORDER_PATH is unset/invalid and " +
+    "the module is not importable from python3 (install codetracer-python-recorder or set " +
+    "CODETRACER_PYTHON_RECORDER_PATH to the recorder's venv entry-point)";
 }
 
 /**
@@ -269,11 +280,17 @@ export function javascriptSpecSkipReason(): string | null {
  * sentinel that the spec emits via `test.skip(!!reason, reason)`.
  */
 export function rrToolchainUnavailableReason(): string | null {
-  if (findOnPath("rr") === null) {
-    return "rr binary not on PATH (install rr to run RR-backed origin tests)";
+  // Check CT_RR_EXE env var first (set by playwright.config.ts from the sibling
+  // codetracer-native-backend/target/debug/rr when rr is not on PATH).
+  const rrExe = process.env.CT_RR_EXE;
+  if ((!rrExe || !fs.existsSync(rrExe)) && findOnPath("rr") === null) {
+    return "rr binary not on PATH and CT_RR_EXE is not set/invalid (install rr to run RR-backed origin tests)";
   }
-  if (findOnPath("ct-native-replay") === null) {
-    return "ct-native-replay not on PATH (M11 RR specs need the native-backend replay worker)";
+  // Check CODETRACER_CT_NATIVE_REPLAY_CMD env var first (set by playwright.config.ts
+  // from the sibling codetracer-native-backend/target/debug/ct-native-replay).
+  const ctNativeReplayCmd = process.env.CODETRACER_CT_NATIVE_REPLAY_CMD;
+  if ((!ctNativeReplayCmd || !fs.existsSync(ctNativeReplayCmd)) && findOnPath("ct-native-replay") === null) {
+    return "ct-native-replay not on PATH and CODETRACER_CT_NATIVE_REPLAY_CMD is not set/invalid (M11 RR specs need the native-backend replay worker)";
   }
   return null;
 }

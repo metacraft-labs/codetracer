@@ -7,6 +7,107 @@ import { installSyncChildTimeouts } from "./lib/sync-child-timeout";
 // child process a test starts ends before the test does.
 installSyncChildTimeouts();
 
+// ---------------------------------------------------------------------------
+// Resolve tool binaries from sibling repos when env vars are absent or invalid.
+// This lets tests that need rr, ct-native-replay, or a recorder binary run
+// without manual PATH setup: the workspace layout is authoritative.
+// ---------------------------------------------------------------------------
+
+// Default Electron flags for headless/CI runs. These are needed outside the
+// nix dev shell and outside `just test-gui-prebuilt` (which sets them itself).
+// Match the flags exported by `test-gui-prebuilt` in the justfile.
+if (!process.env.CODETRACER_ELECTRON_ARGS) {
+  process.env.CODETRACER_ELECTRON_ARGS =
+    "--no-sandbox --no-zygote --disable-gpu --disable-gpu-compositing --disable-dev-shm-usage";
+}
+
+(function resolveToolPathsFromSiblings() {
+  const workspaceRoot = path.resolve(__dirname, "../../../..");
+
+  function setIfMissing(envVar: string, siblingRelPath: string): void {
+    const current = process.env[envVar];
+    if (current && fs.existsSync(current)) return;
+    const candidate = path.join(workspaceRoot, siblingRelPath);
+    if (fs.existsSync(candidate)) {
+      process.env[envVar] = candidate;
+    }
+  }
+
+  setIfMissing(
+    "CODETRACER_CT_NATIVE_REPLAY_CMD",
+    "codetracer-native-backend/target/debug/ct-native-replay",
+  );
+  setIfMissing(
+    "CT_RR_EXE",
+    "codetracer-native-backend/target/debug/rr",
+  );
+  setIfMissing(
+    "CODETRACER_JS_RECORDER_PATH",
+    "codetracer-js-recorder/node_modules/.bin/codetracer-js-recorder",
+  );
+  setIfMissing(
+    "CODETRACER_RUBY_RECORDER_PATH",
+    "codetracer-ruby-recorder/gems/codetracer-ruby-recorder/bin/codetracer-ruby-recorder",
+  );
+  // The Python recorder is built against a pinned CPython (3.12) in the
+  // recorder's own venv. The venv exposes a codetracer-python-recorder entry-
+  // point script that is what CODETRACER_PYTHON_RECORDER_PATH must point at.
+  setIfMissing(
+    "CODETRACER_PYTHON_RECORDER_PATH",
+    "codetracer-python-recorder/.venv/bin/codetracer-python-recorder",
+  );
+  // ct checks whether codetracer_python_recorder is importable from the
+  // selected interpreter. Point it to the venv's Python 3.12 so both the
+  // recorder-path check and the module-importability check use the same
+  // CPython minor version the recorder was compiled against.
+  setIfMissing(
+    "CODETRACER_PYTHON_INTERPRETER",
+    "codetracer-python-recorder/.venv/bin/python3",
+  );
+  // The Noir recorder entry point is nargo from the metacraft-labs/noir fork.
+  setIfMissing(
+    "CODETRACER_NOIR_EXE_PATH",
+    "noir/target/release/nargo",
+  );
+
+  // Electron is provided by the nix dev shell. When running outside the shell
+  // (e.g. via `npx playwright test` directly) it is not on PATH. Discover it
+  // from the nix store: scan store paths matching "electron-<semver>" and pick
+  // the highest version that exposes a bin/electron executable.
+  if (!process.env.PATH?.split(":").some((p) => fs.existsSync(path.join(p, "electron")))) {
+    const nixStore = "/nix/store";
+    if (fs.existsSync(nixStore)) {
+      try {
+        function compareVersions(a: string, b: string): number {
+          const pa = a.split(".").map(Number);
+          const pb = b.split(".").map(Number);
+          for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+            const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+            if (diff !== 0) return diff;
+          }
+          return 0;
+        }
+        const electronDirs = fs
+          .readdirSync(nixStore)
+          .filter((d) => /^[a-z0-9]+-electron-\d/.test(d) && !d.includes("unwrapped") && !d.includes("asar"))
+          .filter((d) => fs.existsSync(path.join(nixStore, d, "bin", "electron")));
+        // Sort by semver extracted from "hash-electron-X.Y.Z" → pick highest
+        electronDirs.sort((a, b) => {
+          const va = (a.match(/electron-(\d[\d.]+)$/) ?? [])[1] ?? "0";
+          const vb = (b.match(/electron-(\d[\d.]+)$/) ?? [])[1] ?? "0";
+          return compareVersions(va, vb);
+        });
+        const electronDir = electronDirs[electronDirs.length - 1];
+        if (electronDir) {
+          process.env.PATH = `${path.join(nixStore, electronDir, "bin")}:${process.env.PATH ?? ""}`;
+        }
+      } catch {
+        // nix store not accessible or not a nix system — ignore
+      }
+    }
+  }
+})();
+
 /**
  * Resolve the Chromium executable for Playwright's browser fixtures.
  *
@@ -106,9 +207,13 @@ export default defineConfig({
     {
       name: "chromium",
       use: {
-        ...(chromiumExecutable && {
-          launchOptions: { executablePath: chromiumExecutable },
-        }),
+        // The global `video: "on"` requires ffmpeg; disable it here so the
+        // browser-based contrast tests work without the versioned ffmpeg binary.
+        video: "off",
+        launchOptions: {
+          args: ["--no-sandbox", "--disable-dev-shm-usage"],
+          ...(chromiumExecutable && { executablePath: chromiumExecutable }),
+        },
       },
     },
   ],

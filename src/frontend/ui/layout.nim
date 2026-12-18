@@ -72,9 +72,15 @@ proc enforceMinStackWidth*(layout: GoldenLayout) =
   ## (not divided by n) to ensure the stack stays at least MIN_STACK_PX wide
   ## regardless of which tab is currently active.
   ## SizeUnitEnum.Pixel is the string "px" in GL 2.x.
+  ##
+  ## 50px is chosen deliberately: small enough that zooming in never causes
+  ## the sum of minimums to exceed window.innerWidth and push panels
+  ## off-screen (even at 4× zoom on a 1440p display, 6 panels × 50px = 300px
+  ## << 360px available), while still large enough to prevent accidental
+  ## drag-to-zero.
   {.emit: """
-    const MIN_STACK_PX = 200;
-    const MIN_STACK_PX_H = 50;
+    const MIN_STACK_PX = 50;
+    const MIN_STACK_PX_H = 30;
     function visit(item) {
       if (!item || !item.contentItems) return;
       if (item.isStack) {
@@ -2696,7 +2702,12 @@ proc wireGoldenLayoutEvents(layout: GoldenLayout) =
 
   layout.on(cstring"stateChanged") do (event: js):
     cdebug "layout event: stateChanged"
-    enforceMinStackWidth(layout)
+    # enforceMinStackWidth is intentionally NOT called here: calling it on
+    # every stateChanged (including window resize from browser zoom) causes GL
+    # to fire another stateChanged when item.minSize is mutated, which then
+    # saves the layout with wrong proportions (75% of original instead of
+    # 100%). Min sizes are set once after loadLayout and re-applied only after
+    # panels are explicitly added (see below).
 
     # check if only one tab is left and prevent user from close/drag it
     # groundItem.contentItems can be empty during loadLayout/swapLayout
@@ -2716,6 +2727,18 @@ proc wireGoldenLayoutEvents(layout: GoldenLayout) =
           element.style.pointerEvents = cstring"auto"
     if not data.ui.layout.isNil and data.ui.saveLayout:
       data.ui.resolvedConfig = data.ui.layout.saveLayout()
+      # Strip minSize/minSizeUnit from every component before persisting:
+      # enforceMinStackWidth writes these onto live items and GL serializes
+      # them back; if they reach the saved JSON, GL enforces them on the next
+      # load which causes panels to overflow (and disappear) when zoomed in.
+      {.emit: """
+        (function stripMinSizes(node) {
+          if (!node) return;
+          if (typeof node.minSize !== 'undefined') delete node.minSize;
+          if (typeof node.minSizeUnit !== 'undefined') delete node.minSizeUnit;
+          if (Array.isArray(node.content)) node.content.forEach(stripMinSizes);
+        })(`data`.ui.resolvedConfig);
+      """.}
       data.saveConfig(data.ui.layoutConfig.fromResolved(data.ui.resolvedConfig))
       # AND INTO THE CURRENT MODE'S OWN CELL AND STORE.
       #

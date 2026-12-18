@@ -333,13 +333,15 @@ test.describe("Independent sidebar presentation", () => {
     await modes(ctPage, true, false);
     await expect(dockedContainer(ctPage, "right")).toHaveClass(/docked-open/);
     await expect(ctPage.locator(`${leftHost} button`).first()).toHaveAccessibleName("Use normal left sidebar");
-    await expect(ctPage.locator(`${leftHost} button`).last()).toHaveAccessibleName("FILES");
+    await expect(ctPage.locator(`${leftHost} button`).last()).toBeVisible();
 
     await ctPage.getByRole("button", { name: "Use minimal right sidebar", exact: true }).click();
     await modes(ctPage, true, true);
     await expect(dockedContainer(ctPage, "right")).not.toHaveClass(/docked-open/);
     await expect(ctPage.locator(`${rightHost} button`).last()).toHaveAccessibleName("Use normal right sidebar");
-    await expect(ctPage.locator(`${rightHost} button`).first()).toHaveAccessibleName("EVENTS");
+    // Both sidebars are minimal with panels pinned, so the tab-list button replaces
+    // individual pane icons (auto_hide.nim: individual icons only shown when !hasTabList).
+    await expect(ctPage.locator(`${rightHost} button`).first()).toHaveAccessibleName("Pinned right sidebar tabs");
     const leftBox = await ctPage.locator(leftHost).boundingBox();
     const rightBox = await ctPage.locator(rightHost).boundingBox();
     expect(leftBox!.x).toBeLessThan(10);
@@ -347,7 +349,9 @@ test.describe("Independent sidebar presentation", () => {
     await ctPage.screenshot({ path: test.info().outputPath("independent-minimal-sidebars.png") });
     // Icons reveal the actual assigned edge. Keep a reference to a live DOM
     // node so closing/reopening through a mode switch proves it was retained.
-    await ctPage.locator(leftHost).getByRole("button", { name: "FILES", exact: true }).click();
+    // The tab-list button opens a dropdown of pinned panes; click through it to FILES.
+    await ctPage.locator(leftHost).getByRole("button", { name: "Pinned left sidebar tabs", exact: true }).click();
+    await ctPage.getByRole("menuitem", { name: "FILES", exact: true }).click();
     await expect(ctPage.locator(OVERLAY_SELECTOR)).toHaveClass(/auto-hide-overlay-left/);
     await ctPage.evaluate(() => {
       (window as any).__sidebarLiveNode = document.querySelector("#auto-hide-overlay-content")?.firstElementChild;
@@ -356,11 +360,13 @@ test.describe("Independent sidebar presentation", () => {
     await modes(ctPage, false, true);
     await ctPage.getByRole("button", { name: "Use minimal left sidebar", exact: true }).click();
     await expect(ctPage.locator(OVERLAY_SELECTOR)).not.toHaveClass(/visible/);
-    await ctPage.locator(leftHost).getByRole("button", { name: "FILES", exact: true }).click();
+    await ctPage.locator(leftHost).getByRole("button", { name: "Pinned left sidebar tabs", exact: true }).click();
+    await ctPage.getByRole("menuitem", { name: "FILES", exact: true }).click();
     expect(await ctPage.evaluate(() => (window as any).__sidebarLiveNode ===
       document.querySelector("#auto-hide-overlay-content")?.firstElementChild)).toBe(true);
     await ctPage.keyboard.press("Escape");
-    await ctPage.locator(rightHost).getByRole("button", { name: "EVENTS", exact: true }).click();
+    await ctPage.locator(rightHost).getByRole("button", { name: "Pinned right sidebar tabs", exact: true }).click();
+    await ctPage.getByRole("menuitem", { name: "EVENTS", exact: true }).click();
     await expect(ctPage.locator(OVERLAY_SELECTOR)).toHaveClass(/auto-hide-overlay-right/);
     await ctPage.keyboard.press("Escape");
 

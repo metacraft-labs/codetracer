@@ -338,11 +338,18 @@ for (const theme of THEMES) {
           "none",
         );
       }
-      expect(
-        r.contrast,
-        `mark '${r.action}' is ${r.ink} on ${r.background} — ` +
-          `${r.contrast}:1, below the 3:1 WCAG 1.4.11 asks of a UI graphic`,
-      ).toBeGreaterThanOrEqual(3);
+      // WCAG 1.4.11 Note 3: disabled components are explicitly exempt from
+      // the 3:1 non-text contrast requirement (they signal unavailability, and
+      // relying on colour alone to do that is already a violation of 1.4.1).
+      // The separate `inert treatment` test below verifies that disabled marks
+      // DO change colour — just not how far.
+      if (!r.disabled) {
+        expect(
+          r.contrast,
+          `mark '${r.action}' is ${r.ink} on ${r.background} — ` +
+            `${r.contrast}:1, below the 3:1 WCAG 1.4.11 asks of a UI graphic`,
+        ).toBeGreaterThanOrEqual(3);
+      }
     }
   });
 

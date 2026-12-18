@@ -40,7 +40,7 @@
   },
   "header": "build failed (exit code 1)",
   "headerClass": "build-header build-failed",
-  "duration": "in 1.5s",
+  "duration": "in 0.1s",
   "empty": false,
   "historyShown": false,
   "lines": [
@@ -435,7 +435,7 @@
   },
   "header": "build succeeded",
   "headerClass": "build-header build-succeeded",
-  "duration": "in 0.3s",
+  "duration": "in 0.1s",
   "empty": false,
   "historyShown": true,
   "lines": [
@@ -549,19 +549,19 @@
     ]
    }
   ],
-  "status": "Build succeeded in 0.3s",
+  "status": "Build succeeded in 0.1s",
   "statusIcon": "✓",
   "statusClass": "build-status status-inline build-status-succeeded"
  },
  "history": {
   "labels": [
    "Latest build",
-   "#1 gcc -Wall -fdiagnostics-color=always -c src/main.c -o /dev/null — failed (exit code 1), 1.5s"
+   "#1 gcc -Wall -fdiagnostics-color=always -c src/main.c -o /dev/null — failed (exit code 1), 0.1s"
   ],
   "shown": {
    "header": "build failed (exit code 1)",
    "headerClass": "build-header build-failed",
-   "duration": "in 1.5s",
+   "duration": "in 0.1s",
    "empty": false,
    "historyShown": true,
    "lines": [
@@ -926,7 +926,7 @@
      ]
     }
    ],
-   "status": "Build succeeded in 0.3s",
+   "status": "Build succeeded in 0.1s",
    "statusIcon": "✓",
    "statusClass": "build-status status-inline build-status-succeeded"
   }
