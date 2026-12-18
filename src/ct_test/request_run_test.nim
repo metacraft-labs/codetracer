@@ -177,3 +177,98 @@ suite "ct test run --request":
     check errors.len == 0
     check names == @["calc::calc::arith::add", "calc::calc::arith::mul",
       "calc::calc::gpu::gpu", "whole_pass"]
+
+# ---------------------------------------------------------------------------
+# Recorded runs (CT-Test-Recorded-Runs.md): the request's ``record`` member.
+# The recorder is a stand-in that answers as ``ct-mcr`` does.
+# ---------------------------------------------------------------------------
+
+proc fakeMcr(name: string; replayStop = "rsrExit"): string =
+  result = root / "rec" / name / "ct-mcr"
+  script(result, """
+case "$1" in
+record)
+  trace="$3"; shift 4
+  "$@" > /dev/null; rc=$?
+  head -c 4096 /dev/zero > "$trace"
+  echo "recording complete: $trace"
+  echo "exit_code: $rc"
+  exit 0 ;;
+replay-worker)
+  echo "M-RTI-3: stop=""" & replayStop & """ steps=12"
+  echo "replay completed (""" & replayStop & """, exit=0)"
+  exit 0 ;;
+esac
+exit 2
+""")
+
+proc recordedRequest(programs: JsonNode; recorder: string;
+                     gate = "none"): TestRequest =
+  parseRequest(%*{"schema": "ct-test-request/1", "outRoot": root / "out",
+    "results": root / "out/test-runs/r/results.json",
+    "evidence": root / "out/test-runs/r/evidence",
+    "programs": programs, "selection": {"names": []},
+    "record": {"recorders": [{"name": "mcr", "program": recorder,
+                              "build": "fake1"},
+                             {"name": "lang"}],
+               "keep": "failed", "gate": gate}})
+
+suite "ct test run --request with a record member":
+  setup:
+    createDir(root)
+    setupPrograms()
+  teardown:
+    removeDir(root)
+
+  test "each test is recorded per recorder, with its outcome and size":
+    let req = recordedRequest(%*[prog("whole_pass", "whole"),
+      prog("calc", "test/2")], fakeMcr("ok"))
+    let run = runRequestTests(req)
+    let whole = byName(run, "whole_pass")
+    let recs = whole.extra["recordings"]
+    check recs.len == 2
+    check recs[0]["recorder"].getStr == "mcr"
+    check recs[0]["verdict"].getStr == "pass"
+    check recs[0]["traceBytes"].getInt == 4096
+    check recs[0]["recorderBuild"].getStr == "fake1"
+    check recs[1]["recorder"].getStr == "lang"
+    check recs[1]["verdict"].getStr == "not_run"
+    # a test/2 test is recorded with an answer file of its own
+    let add = byName(run, "calc::arith::add")
+    check add.extra["recordings"][0]["verdict"].getStr == "pass"
+    check fileExists(req.results.parentDir / add.answer)
+    check requestExitCode(run) == 1   # mul fails natively
+
+  test "a test that fails natively is excluded, not blamed on the recorder":
+    let run = runRequestTests(recordedRequest(%*[prog("calc", "test/2")],
+      fakeMcr("ok2")))
+    let mul = byName(run, "calc::arith::mul")
+    check mul.extra["recordings"][0]["verdict"].getStr == "excluded"
+
+  test "the rows are written for RunQuota beside the evidence":
+    let req = recordedRequest(%*[prog("whole_pass", "whole")], fakeMcr("rows"))
+    let run = runRequestTests(req)
+    check run.recordRows.len == 2
+    check run.recordRows[0]["backend"].getStr == "mcr"
+    check run.recordRows[0]["trace_bytes"].getInt == 4096
+    check run.recordRows[0]["test_id"].getStr == "whole_pass::whole_pass"
+    let lines = readFile(req.evidence / "recordings.ndjson").strip.splitLines
+    check lines.len == 2
+
+  test "ungated, a recorder failure changes no result; gated, it fails the test":
+    let free = runRequestTests(recordedRequest(%*[prog("whole_pass", "whole")],
+      fakeMcr("div1", replayStop = "rsrDivergence")))
+    check free.rows[0].status == "pass"
+    check free.rows[0].extra["recordings"][0]["verdict"].getStr == "replay_fail"
+    check requestExitCode(free) == 0
+    let gated = runRequestTests(recordedRequest(%*[prog("whole_pass", "whole")],
+      fakeMcr("div2", replayStop = "rsrDivergence"), gate = "pass"))
+    check gated.rows[0].status == "fail"
+    check requestExitCode(gated) == 1
+
+  test "a bad record member is refused before anything runs":
+    expect ValueError:
+      discard parseRequest(%*{"schema": "ct-test-request/1",
+        "results": root / "r.json", "evidence": root / "ev",
+        "programs": [prog("whole_pass", "whole")],
+        "record": {"recorders": [{"name": "gdb", "program": "/x"}]}})

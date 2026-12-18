@@ -28,6 +28,7 @@
 import std/[json, os, strutils, times]
 
 import process_exec
+import recording
 
 const
   RequestSchema* = "ct-test-request/1"
@@ -115,6 +116,7 @@ proc parseRequest*(node: JsonNode): TestRequest =
     result.selection.add n.getStr
   let rec = node{"record"}
   if not rec.isNil and rec.kind != JNull:
+    discard parseRecordSet(rec)  # refuse a bad record member before any run
     result.record = rec
 
 proc readRequest*(path: string): TestRequest =
@@ -307,11 +309,57 @@ type
   RequestRun* = object
     rows*: seq[TestRow]
     errors*: seq[string]
+    recordRows*: seq[JsonNode]
+      ## One ``ext_codetracer_test`` row per recorded execution
+      ## (CT-Test-Recorded-Runs.md §6), also written to
+      ## ``<evidence>/recordings.ndjson``.
+
+proc recordedArgv(argv: seq[string]; workDir: string): seq[string] =
+  ## The test's own argument list, with a test/2 answer file of the
+  ## recording's own, so a recorded run never overwrites the native run's
+  ## evidence.
+  for a in argv:
+    if a.startsWith("--out="):
+      result.add "--out=" & absolutePath(workDir / "answer.json")
+    else:
+      result.add a
+
+proc recordRow*(req: TestRequest; recordSet: RecordSet; row: var TestRow;
+                timeoutMs: int; rows: var seq[JsonNode]) =
+  ## CT-Test-Recorded-Runs.md §1 steps 2-5 for one test that ran natively:
+  ## one recording per recorder, each replayed to its end and judged; the
+  ## outcomes go in the row's ``recordings`` member. Under a gate a non-pass
+  ## outcome fails the test (§2).
+  let base = req.evidence / row.program.safeName /
+    (row.qualified.safeName & ".record")
+  var outcomes: seq[RecordingOutcome]
+  var entries = newJArray()
+  for spec in recordSet.recorders:
+    let workDir = base / $spec.name
+    createDir(workDir)
+    let exec = TestExecution(argv: recordedArgv(row.argv, workDir), cwd: "",
+      timeoutMs: timeoutMs, nativeExit: row.exitCode,
+      nativeTimedOut: row.timedOut)
+    let o = recordExecution(exec, spec, recordSet.keep, workDir)
+    outcomes.add o
+    entries.add o.toJson(relativeTo = req.results.parentDir)
+    rows.add extCodetracerTestRow(o, exec, RowContext(
+      runId: req.results.parentDir.lastPathPart, repo: getCurrentDir().lastPathPart,
+      testId: row.program & "::" & row.qualified,
+      nativeWallMs: row.processMs))
+  if row.extra.isNil: row.extra = newJObject()
+  row.extra["recordings"] = entries
+  if gateFails(recordSet.gate, outcomes) and rowPasses(row):
+    row.status = "fail"
+    row.message = "a recording did not pass and the record set is gated" &
+      (if row.message.len > 0: "; " & row.message else: "")
 
 proc runRequestTests*(req: TestRequest;
                       timeoutMs = DefaultTestTimeoutMs): RequestRun =
-  ## Every selected test of every program, each in its own process.
+  ## Every selected test of every program, each in its own process; with a
+  ## ``record`` member, each one recorded too (CT-Test-Recorded-Runs.md).
   createDir(req.evidence)
+  let recordSet = parseRecordSet(req.record)
   for p in req.programs:
     if not req.programSelected(p.name): continue
     if not fileExists(p.binary):
@@ -329,6 +377,12 @@ proc runRequestTests*(req: TestRequest;
       for t in listing:
         if req.testSelected(p.name, t):
           result.rows.add runTest2(req, p, listing, t, timeoutMs)
+  if recordSet.recorders.len > 0:
+    for row in result.rows.mitems:
+      recordRow(req, recordSet, row, timeoutMs, result.recordRows)
+    var lines = ""
+    for r in result.recordRows: lines.add $r & "\n"
+    writeFile(req.evidence / "recordings.ndjson", lines)
 
 proc resultsJson*(run: RequestRun): JsonNode =
   var tests = newJArray()
