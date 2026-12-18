@@ -180,18 +180,27 @@ def tail(text: str, n: int = 25) -> str:
 
 
 def main(argv: list) -> int:
+    only = set()
+    list_only = False
+    for a in argv:
+        if a == "--list":
+            list_only = True
+        elif a.startswith("--only="):
+            only |= {s for s in a[len("--only="):].split(",") if s}
+        elif a.startswith("-"):
+            print(f"error: unknown argument: {a} (expected --list, --only=ID[,ID], or arm IDs)",
+                  file=sys.stderr)
+            return 2
+        else:
+            only.add(a)
     refused = refuse_undeclared_arms(argv, globals())
     if refused:
         return refused
-    if "--list" in argv:
+    if list_only:
         for arm in ARMS:
             print(f"{arm.id:<16} -d:{arm.define:<38} {Path(arm.suite).name} :: "
                   f"{arm.killer}\n{'':16} {arm.why}")
         return 0
-    only = set()
-    for a in argv:
-        if a.startswith("--only="):
-            only |= {s for s in a[len("--only="):].split(",") if s}
     wanted = [a for a in ARMS if not only or a.id in only]
 
     print("== baseline (no define): every suite GREEN, every killer case [OK] ==")
