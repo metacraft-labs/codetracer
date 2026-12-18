@@ -383,19 +383,33 @@ proc pumpDesktopProcesses*() =
 proc desktopSettings(profile: PlatformProfile): SettingsFacade =
   result = unavailableSettings(profile)
 
+  proc ctHome(): string =
+    # An ABSOLUTE `$CODETRACER_HOME`, else "": a relative value is ignored
+    # (`common/ct_home`'s rule, SEC-895).
+    let v = getEnv("CODETRACER_HOME").strip()
+    if v.len > 0 and v.isAbsolute: v else: ""
+
+  proc userConfigDir(): string =
+    if ctHome().len > 0: ctHome() / "config"
+    else:
+      # An ABSOLUTE `$XDG_CONFIG_HOME`, else `~/.config`: an empty or
+      # relative value is ignored (the XDG spec; `common/ct_home`'s rule),
+      # so the user scope never resolves against the cwd.
+      let xdg = getEnv("XDG_CONFIG_HOME").strip()
+      if xdg.len > 0 and xdg.isAbsolute: xdg / "codetracer"
+      else: getHomeDir() / ".config" / "codetracer"
+
   proc scopeDir(scope: SettingsScope): string =
     case scope
     # `$CODETRACER_HOME/{config,tmp}` relocate the user and session scopes
     # with every other per-user location (`common/ct_home`'s rule, spelt
     # here because nothing under `viewmodel/host` imports `common/`).
-    of ssUser:
-      let ctHome = getEnv("CODETRACER_HOME").strip()
-      if ctHome.len > 0: absolutePath(ctHome) / "config"
-      else: getConfigDir() / "codetracer"
-    of ssWorkspace: getCurrentDir() / ".codetracer"
+    of ssUser: userConfigDir()
+    # Settings come only from the user's own configuration (SEC-895): the
+    # workspace scope is kept under it, never in the working directory.
+    of ssWorkspace: userConfigDir() / "workspace"
     of ssSession:
-      let ctHome = getEnv("CODETRACER_HOME").strip()
-      if ctHome.len > 0: absolutePath(ctHome) / "tmp" / "codetracer-session"
+      if ctHome().len > 0: ctHome() / "tmp" / "codetracer-session"
       else: getTempDir() / "codetracer-session"
 
   proc keyPath(scope: SettingsScope; key: string): string =

@@ -62,7 +62,7 @@ proc readOrInitTomlText*(path = userTomlPath()): tuple[
   let legacy = readConfigFile(userLegacyYamlPath())
   if legacy.ok and legacy.exists and legacy.text.len > 0:
     let migratedText = yamlConfigToToml(legacy.text)
-    let wr = writeConfigFile(path, migratedText, newFileMode = UserConfigFileMode)
+    let wr = writeConfigFile(path, migratedText)
     if wr.ok:
       return (true, migratedText, true, "")
     return (true, migratedText, true, wr.failureText)
@@ -137,7 +137,7 @@ proc onConfigTomlUpdate*(sender: js, response: js) {.async.} =
     let baseText = if cur.exists and cur.text.len > 0: cur.text
                    else: readOrInitTomlText(path).text
     let next = updateTomlKey(baseText, dottedKey, val)
-    let wr = writeConfigFile(path, next, cur.stamp, newFileMode = UserConfigFileMode)
+    let wr = writeConfigFile(path, next, cur.stamp)
     if wr.ok:
       selfWriteUntilMs = nowMs() + SelfWriteSuppressionMs
       sendUpdateResult(dottedKey, true, "")

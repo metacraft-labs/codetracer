@@ -59,9 +59,9 @@ proc loadOrInitConfigFile*(path = defaultTomlConfigPath();
     result.lastText = ShippedDefaultConfigToml
     return
   if r.exists:
-    let tightened = tightenUserConfigMode(path, r.text)
-    if tightened.len > 0:
-      result.readError = tightened
+    # The user's settings are private (SEC-895): a file other users can read
+    # is made 0600, whatever it holds.
+    discard tightenConfigFileMode(path)
     result.exists = true
     result.stamp = r.stamp
     result.mtime = mtimeOf(path)
@@ -76,7 +76,7 @@ proc loadOrInitConfigFile*(path = defaultTomlConfigPath();
   let legacyRead = readConfigFile(yamlCandidate)
   if legacyRead.ok and legacyRead.exists and legacyRead.text.len > 0:
     let migrated = yamlConfigToToml(legacyRead.text)
-    let wr = writeConfigFile(path, migrated, newFileMode = UserConfigFileMode)
+    let wr = writeConfigFile(path, migrated)
     if wr.ok:
       let after = readConfigFile(path)
       result.exists = after.exists
@@ -138,7 +138,7 @@ proc writeTomlConfigKey*(w: var ConfigFileWatch; dottedKey: string;
     let baseText = if cur.exists and cur.text.len > 0: cur.text
                    else: ShippedDefaultConfigToml
     let updated = updateTomlKey(baseText, dottedKey, val)
-    let wr = writeConfigFile(w.path, updated, cur.stamp, newFileMode = UserConfigFileMode)
+    let wr = writeConfigFile(w.path, updated, cur.stamp)
     if wr.ok:
       let fresh = readConfigFile(w.path)
       w.exists = fresh.exists
@@ -154,7 +154,7 @@ proc writeTomlConfigKey*(w: var ConfigFileWatch; dottedKey: string;
 proc writeTomlConfigText*(w: var ConfigFileWatch;
                           newText: string): tuple[ok: bool; error: string] =
   ## Persist full TOML text through `config_file_write` and refresh watch stamp.
-  let wr = writeConfigFile(w.path, newText, w.stamp, newFileMode = UserConfigFileMode)
+  let wr = writeConfigFile(w.path, newText, w.stamp)
   if not wr.ok:
     return (false, wr.failureText)
   let fresh = readConfigFile(w.path)

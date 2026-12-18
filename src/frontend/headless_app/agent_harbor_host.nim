@@ -38,7 +38,7 @@ import isonim/core/[owner, signals]
 import nim_agent_harbor
 import ./[agent_harbor_strip_views, agent_harbor_timelines, agent_harbor_words,
          agent_session_model, pane_clicks, welcome_tabs]
-import ../../common/config
+import ../../common/[config, config_file_write]
 import nim_agents_isonim_viewmodels
 import nim_agents_isonim_viewmodels/agent_harbor/live_source
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
@@ -101,6 +101,8 @@ proc configuredAgentHarbor*(): tuple[baseUrl, apiKey: string] =
   ## working folder can therefore never name the server the key is sent to.
   let file = findConfigAny()
   if file.len == 0 or not fileExists(file): return
+  # It holds the API key: a file other users can read is made 0600.
+  discard tightenConfigFileMode(file)
   try:
     let config = parseConfig(readFile(file))
     if not config.isNil:

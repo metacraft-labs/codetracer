@@ -210,7 +210,7 @@ suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
     for kind, path in walkDir(userConfigDirOf(dir)):
       after.add path.lastPathPart
     ck after == before
-    ck after.len == 1
+    ck configPath in after
     # Byte for byte: the file the reader could not use is the file that is
     # still there.
     ck readFile(userConfigDirOf(dir) / configPath) == body

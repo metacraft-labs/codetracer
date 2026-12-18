@@ -328,6 +328,13 @@ mod tests {
             Some(PathBuf::from("/h").join(".config").join("codetracer"))
         );
         env::remove_var("XDG_CONFIG_HOME");
+        // A relative or empty HOME never yields a path below the working
+        // directory (SEC-895): there is then no config dir at all.
+        env::set_var("HOME", "relative-home");
+        assert_eq!(config_dir(), None);
+        env::set_var("HOME", "");
+        assert_eq!(config_dir(), None);
+        env::set_var("HOME", "/h");
         assert_eq!(
             area_or(Area::Cache, || Some(PathBuf::from("/legacy"))),
             Some(PathBuf::from("/legacy"))
@@ -339,6 +346,34 @@ mod tests {
         env::set_var(CODETRACER_HOME_ENV, "relative/home");
         assert_eq!(codetracer_home(), None);
         env::remove_var(CODETRACER_HOME_ENV);
+    }
+
+    #[test]
+    fn a_relative_codetracer_home_or_xdg_config_home_is_ignored() {
+        // SEC-895: a relative value would be resolved against the current
+        // directory, taking settings from wherever the process started.
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _r = saving(&[CODETRACER_HOME_ENV, "XDG_CONFIG_HOME", "HOME"]);
+        env::set_var("HOME", "/h");
+        for rel in ["ct-home", "./ct-home", "../x"] {
+            env::set_var(CODETRACER_HOME_ENV, rel);
+            assert_eq!(codetracer_home(), None, "{rel}");
+            assert_eq!(area(Area::Config), None, "{rel}");
+            env::remove_var(CODETRACER_HOME_ENV);
+            env::set_var("XDG_CONFIG_HOME", rel);
+            assert_eq!(
+                config_dir(),
+                Some(PathBuf::from("/h").join(".config").join("codetracer")),
+                "{rel}"
+            );
+            env::remove_var("XDG_CONFIG_HOME");
+        }
+        // Control: absolute values are honoured.
+        env::set_var(CODETRACER_HOME_ENV, "/abs/ct-home");
+        assert_eq!(codetracer_home(), Some(PathBuf::from("/abs/ct-home")));
+        env::remove_var(CODETRACER_HOME_ENV);
+        env::set_var("XDG_CONFIG_HOME", "/abs/xdg");
+        assert_eq!(config_dir(), Some(PathBuf::from("/abs/xdg/codetracer")));
     }
 
     #[test]

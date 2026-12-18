@@ -22,7 +22,7 @@
 ##
 ## Compiles for the C backend and for Node (the desktop's main process).
 
-import std/[os, strutils]
+import std/os
 import ./ct_home
 import ./env as ct_env
 
@@ -31,10 +31,6 @@ const
     ## An explicit path to the user's `config.toml`, for a configuration
     ## kept somewhere other than the config dir. Set by the user, never
     ## derived from a folder.
-  UserConfigFileMode* = 0o600
-    ## The mode a NEW user configuration file is created with: it can hold
-    ## the Agent Harbor API key, so it is the user's alone. (An existing
-    ## file keeps its own mode: `config_file_write`.)
   UserConfigTomlName* = "config.toml"
   LegacyUserConfigYamlName* = ".config.yaml"
 
@@ -77,41 +73,3 @@ when not defined(js):
         p == normalizedPath(absolutePath(userLegacyConfigYamlFile()))
     except CatchableError:
       false
-
-  proc holdsSecret(text: string): bool =
-    ## Whether the configuration text gives a secret a value (today: the
-    ## Agent Harbor API key, `apiKey = "..."` in TOML or `apiKey: ...` in
-    ## the legacy YAML).
-    for raw in text.splitLines():
-      let line = raw.strip()
-      if line.startsWith("#"): continue
-      for sep in ["=", ":"]:
-        let i = line.find(sep)
-        if i > 0 and line[0 ..< i].strip() in ["apiKey", "agentHarbor.apiKey"]:
-          let v = line[i + 1 .. ^1].strip().strip(chars = {'"', '\''})
-          if v.len > 0: return true
-    false
-
-  proc tightenUserConfigMode*(path, text: string): string =
-    ## SEC-895: a user configuration file that holds a secret must be the
-    ## user's alone. When `path` (whose content is `text`) is readable by
-    ## group or others AND holds one, its group/other bits are removed; the
-    ## returned note says so (or why it could not be done). "" when nothing
-    ## was needed. A file without a secret keeps the mode the user chose.
-    when defined(posix):
-      if path.len == 0 or not fileExists(path) or not holdsSecret(text):
-        return ""
-      try:
-        let perms = getFilePermissions(path)
-        let wide = perms * {fpGroupRead, fpGroupWrite, fpGroupExec,
-                            fpOthersRead, fpOthersWrite, fpOthersExec}
-        if wide.len == 0:
-          return ""
-        setFilePermissions(path, perms - wide)
-        return path & " holds the Agent Harbor API key and was readable by " &
-          "other users; its mode is now user-only"
-      except CatchableError as e:
-        return path & " holds the Agent Harbor API key and is readable by " &
-          "other users; could not restrict it: " & e.msg
-    else:
-      ""

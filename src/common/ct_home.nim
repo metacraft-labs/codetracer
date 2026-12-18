@@ -123,7 +123,19 @@ proc userHomeDir*(): string =
     when defined(ctRenderer):
       ""
     else:
-      $ctHomeNodeOs.homedir().to(cstring)
+      # node's `os.homedir()` returns `$HOME` verbatim whenever it is set, so
+      # an empty or relative `HOME` is checked here exactly as on the C
+      # backend (SEC-895): the password database's home
+      # (`os.userInfo().homedir`) is used instead, never the working
+      # directory.
+      let h = $ctHomeNodeOs.homedir().to(cstring)
+      if h.len > 0 and isAbsolute(h):
+        return h
+      var pw: cstring = ""
+      {.emit: ["try { ", pw, " = ", ctHomeNodeOs, ".userInfo().homedir || ''; } catch (e) { ", pw, " = ''; }"].}
+      if pw.len > 0 and isAbsolute($pw):
+        return $pw
+      "/nonexistent"
   else:
     # An empty or relative `HOME` must not turn every fallback location into
     # a path below the working directory (SEC-895): the password database's
@@ -140,6 +152,9 @@ proc userHomeDir*(): string =
     "/nonexistent"
 
 proc xdgOrHome(xdgVar: string; homeRelative: openArray[string]): string =
+  ## `$<xdgVar>` when it is set to an ABSOLUTE path, else the home-relative
+  ## default. A relative value is ignored, as the XDG Base Directory
+  ## specification requires (SEC-895).
   let xdg = env.get(xdgVar, "")
   # The XDG Base Directory spec: "If an implementation encounters a relative
   # path in any of these variables it should consider the path invalid and

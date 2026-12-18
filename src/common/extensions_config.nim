@@ -3,11 +3,15 @@
 ##
 ## Serves EXT-AREQ3: allows configuring a custom or enterprise Extensions
 ## Marketplace URL, auth token, cache TTL, signature policy, and offline mode
-## directly in the user's `config.toml` (SEC-895: never a project's).
+## in the USER's `config.toml` (`ctConfigDir()/config.toml`),
+## `$CODETRACER_CONFIG_TOML`, or an explicit `--config` path. A `config.toml`
+## in or above a project directory is never read (SEC-895).
 
 import std/[os, strutils]
 import ./ct_home
 import ./user_config_location
+export ConfigTomlEnvVar
+import ./config_file_write
 
 const
   DefaultMarketplaceUrl* = "https://marketplace.codetracer.com"
@@ -161,24 +165,36 @@ proc parseExtensionsConfigToml*(tomlText: string; base = defaultExtensionsConfig
 proc userConfigTomlPath*(): string =
   userConfigTomlFile()
 
-proc findConfigToml*(startDir = getCurrentDir()): string =
-  ## The active `config.toml` (SEC-895, `common/user_config_location`): the
-  ## user's own — `$CODETRACER_CONFIG_TOML`, else the config dir's — or ""
-  ## when it does not exist. `startDir` is NOT searched: a `config.toml` in
-  ## or above it is someone else's file (it never names the marketplace or
-  ## its token). Kept as a parameter for the callers' signature only.
+proc findConfigToml*(startDir = ""): string =
+  ## Resolves the `config.toml` that `[extensions]` is read from: the user's
+  ## own (SEC-895, `common/user_config_location`) — `$CODETRACER_CONFIG_TOML`
+  ## (absolute), else the config dir's — or "" when it does not exist.
+  ##
+  ## It never walks up from the current directory: `[extensions]` decides
+  ## where executable code is downloaded from, so a `config.toml` inside a
+  ## cloned repository must not be able to set it. `startDir` is accepted for
+  ## source compatibility and ignored.
   discard startDir
   let path = userConfigTomlFile()
   if fileExists(path): path else: ""
 
-proc loadExtensionsConfig*(startDir = getCurrentDir(); explicitPath = ""; urlOverride = ""): ExtensionsConfig =
-  ## Loads `[extensions]` from `config.toml` and applies environment & CLI
-  ## overrides in order: defaults < config.toml < env vars < explicit urlOverride.
+proc loadExtensionsConfig*(startDir = ""; explicitPath = ""; urlOverride = ""): ExtensionsConfig =
+  ## Loads `[extensions]` from the user's `config.toml` (see `findConfigToml`)
+  ## or from `explicitPath`, then applies environment & CLI overrides in
+  ## order: defaults < config.toml < env vars < explicit urlOverride.
+  ##
+  ## `startDir` is accepted for source compatibility and deliberately
+  ## IGNORED: project directories are never consulted (SEC-895).
+  discard startDir
   result = defaultExtensionsConfig()
   let path =
     if explicitPath.len > 0: explicitPath
-    else: findConfigToml(startDir)
+    else: findConfigToml()
   if path.len > 0 and fileExists(path):
+    # The user's file can hold the marketplace token: a file other users can
+    # read is made 0600 (SEC-895). A path given explicitly is left alone.
+    if explicitPath.len == 0:
+      discard tightenConfigFileMode(path)
     try:
       result = parseExtensionsConfigToml(readFile(path), result)
       result.sourcePath = path

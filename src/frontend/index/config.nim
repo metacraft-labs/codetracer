@@ -481,7 +481,7 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
         $configDir / defaultTomlConfigPath
       else:
         $configDir / defaultConfigPath
-    let installed = copyIntoConfigFile(defaultSrc, $file, newFileMode = UserConfigFileMode)
+    let installed = copyIntoConfigFile(defaultSrc, $file)
 
     if not installed.ok:
       errorPrint "can't copy default config to user config dir: ", installed.message
@@ -489,6 +489,9 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
       errorPrint "  to: ", file
       quit(1)
 
+  # The user's settings are private (SEC-895): a file other users can read is
+  # made 0600.
+  discard tightenConfigFileMode($file)
   infoPrint "index: load config ", file
   let (s, err) = await fsreadFileWithErr(file)
   if not err.isNil:

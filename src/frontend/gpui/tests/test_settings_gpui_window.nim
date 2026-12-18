@@ -55,6 +55,10 @@ proc windowPlan(run: Run; ops: string; trace: var string): JsonNode =
                        " (just build-gpui)")
   let env = gpuiChildEnv(shimDir, run.state)
   env["CODETRACER_GPUI_GESTURE_TRACE"] = "1"
+  # The child's CodeTracer state is this run's (gpuiChildEnv sets the same
+  # CODETRACER_HOME; named here too so the home-redirect sweep sees it), and
+  # XDG_CONFIG_HOME is pointed away from the developer's as well.
+  env["CODETRACER_HOME"] = run.state / "ct-home"
   env["XDG_CONFIG_HOME"] = run.state / "xdg-config"
   var args = @["--edit", "--report-window-plan", "--width=" & $W,
                "--height=" & $H]

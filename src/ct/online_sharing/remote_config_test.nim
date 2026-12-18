@@ -105,4 +105,62 @@ suite "online sharing — links issued on the web address use the API base":
       "http://127.0.0.1:5000/collab/join/token-2")
     check apiBaseUrlForWebOrigin(invite.baseUrl) == "http://127.0.0.1:5000"
 
+when not defined(windows):
+  suite "remote.config lives only in the user's configuration (SEC-895)":
+
+    const Vars = ["CODETRACER_REMOTE_CONFIG_DIR", "CODETRACER_HOME",
+                  "XDG_CONFIG_HOME", "HOME"]
+    var saved: seq[(string, bool, string)]
+    let home = scratch / "home"
+    let work = scratch / "work"
+    let prevDir = getCurrentDir()
+
+    setup:
+      saved = @[]
+      for v in Vars: saved.add((v, existsEnv(v), getEnv(v)))
+      delEnv("CODETRACER_REMOTE_CONFIG_DIR")
+      delEnv("CODETRACER_HOME")
+      putEnv("HOME", home)
+      createDir(work)
+      setCurrentDir(work)
+    teardown:
+      setCurrentDir(prevDir)
+      for (v, had, val) in saved:
+        if had: putEnv(v, val) else: delEnv(v)
+
+    test "an EMPTY or RELATIVE XDG_CONFIG_HOME never resolves under the cwd":
+      let expected = home / ".config" / "codetracer" / "remote.config"
+      for xdg in ["", "rel", "./rel", "codetracer"]:
+        putEnv("XDG_CONFIG_HOME", xdg)
+        let path = initRemoteConfig().configFilePath
+        check path == expected
+        check path.isAbsolute
+        check not path.startsWith(work)
+
+    test "an absolute XDG_CONFIG_HOME is honoured":
+      putEnv("XDG_CONFIG_HOME", scratch / "xdg")
+      check initRemoteConfig().configFilePath ==
+        scratch / "xdg" / "codetracer" / "remote.config"
+
+    test "a new remote.config is created 0600":
+      putEnv("XDG_CONFIG_HOME", "")
+      let conf = initRemoteConfig()
+      check conf.configFilePath == home / ".config" / "codetracer" / "remote.config"
+      removeFile(conf.configFilePath)
+      conf.saveConfigValue(BearerTokenKey, "tok")
+      check getFilePermissions(conf.configFilePath) == {fpUserRead, fpUserWrite}
+      check not fileExists(work / "codetracer" / "remote.config")
+      removeFile(conf.configFilePath)
+
+    test "a stored value is still read with an empty XDG_CONFIG_HOME":
+      putEnv("XDG_CONFIG_HOME", "")
+      let path = home / ".config" / "codetracer" / "remote.config"
+      createDir(path.parentDir)
+      writeFile(path, BearerTokenKey & "=tok\n")
+      setFilePermissions(path, {fpUserRead, fpUserWrite, fpGroupRead, fpOthersRead})
+      check initRemoteConfig().getBearerToken() == "tok"
+      # The token file is tightened to owner-only on read.
+      check getFilePermissions(path) == {fpUserRead, fpUserWrite}
+      removeFile(path)
+
 removeDir(scratch)

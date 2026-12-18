@@ -42,14 +42,17 @@ proc defaultConfigDir(): string =
   let envDir = getEnv("CODETRACER_REMOTE_CONFIG_DIR", "")
   if envDir.len > 0:
     return envDir
-  # `$CODETRACER_HOME/config` relocates it with every other per-user location.
-  let ctHomeConfig = ctHomeArea(chaConfig)
-  if ctHomeConfig.len > 0:
-    return ctHomeConfig
   when defined(windows):
+    # `$CODETRACER_HOME/config` relocates it with every other per-user location.
+    let ctHomeConfig = ctHomeArea(chaConfig)
+    if ctHomeConfig.len > 0:
+      return ctHomeConfig
     result = getEnv("APPDATA", getHomeDir() / "AppData" / "Roaming") / "codetracer"
   else:
-    result = getEnv("XDG_CONFIG_HOME", getHomeDir() / ".config") / "codetracer"
+    # `ct_home`'s rule (SEC-895): `$CODETRACER_HOME/config`, else an ABSOLUTE
+    # `$XDG_CONFIG_HOME`, else `~/.config`. An empty or relative value never
+    # resolves the file (it holds a bearer token) against the cwd.
+    result = ctConfigDir()
 
 proc initRemoteConfig*(configFilePath = ""): RemoteConfig =
   ## Create a RemoteConfig. If ``configFilePath`` is empty, uses the
@@ -71,6 +74,8 @@ proc readConfigValue*(config: RemoteConfig, key: string): string =
   result = ""
   if not fileExists(config.configFilePath):
     return
+  # The file holds a bearer token: owner-only, as `config_file_write` keeps it.
+  discard tightenConfigFileMode(config.configFilePath)
   try:
     for line in lines(config.configFilePath):
       let trimmed = line.strip()

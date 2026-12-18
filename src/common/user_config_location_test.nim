@@ -129,10 +129,11 @@ suite "SEC-895: settings come only from the user's own configuration":
     check w.writeTomlConfigKey("theme", tomlStr("default_white")).ok
     check fileExists(fresh)
     check getFilePermissions(fresh) == {fpUserRead, fpUserWrite}
-    # An existing file keeps the mode the user gave it.
+    # An existing file another user can read is made private by the next
+    # write (0640 -> 0600), whatever it holds.
     setFilePermissions(fresh, {fpUserRead, fpUserWrite, fpGroupRead})
     check w.writeTomlConfigKey("theme", tomlStr("default_dark")).ok
-    check getFilePermissions(fresh) == {fpUserRead, fpUserWrite, fpGroupRead}
+    check getFilePermissions(fresh) == {fpUserRead, fpUserWrite}
     for s in foreign: check unchanged(s)
 
   test "relative CODETRACER_CONFIG_TOML and XDG_CONFIG_HOME are ignored":
@@ -157,17 +158,19 @@ suite "SEC-895: settings come only from the user's own configuration":
     putEnv("CODETRACER_HOME", home)
     check userConfigTomlFile() == userDir / "config.toml"
 
-  test "a group-readable user config holding the API key is made user-only":
+  test "loading the user's config makes a group-readable one private":
+    # `loadConfig` calls `tightenConfigFileMode` on the file it reads
+    # (dropping that call turns this red): 0644 -> 0600, whatever it holds.
     let f = userDir / "config.toml"
-    writeFile(f, "[agentHarbor]\napiKey = \"sk-x\"\n")
-    setFilePermissions(f, {fpUserRead, fpUserWrite, fpGroupRead, fpOthersRead})
-    check tightenUserConfigMode(f, readFile(f)).len > 0
-    check getFilePermissions(f) == {fpUserRead, fpUserWrite}
-    # Negative control: no secret, the user's mode is kept.
     writeFile(f, "theme = \"default_dark\"\n")
+    setFilePermissions(f, {fpUserRead, fpUserWrite, fpGroupRead, fpOthersRead})
+    discard loadConfig(folder = inner, inTest = false)
+    check getFilePermissions(f) == {fpUserRead, fpUserWrite}
+    # The native Settings host does the same when it loads the file.
     setFilePermissions(f, {fpUserRead, fpUserWrite, fpGroupRead})
-    check tightenUserConfigMode(f, readFile(f)) == ""
-    check getFilePermissions(f) == {fpUserRead, fpUserWrite, fpGroupRead}
+    discard loadOrInitConfigFile()
+    check getFilePermissions(f) == {fpUserRead, fpUserWrite}
+    for s in foreign: check unchanged(s)
 
   test "nothing reads <cwd>/.codetracer/ as settings":
     createDir(inner / ".codetracer")

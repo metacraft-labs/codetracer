@@ -482,6 +482,11 @@ proc findConfigAny*(): string =
   ## above a folder. "" when the user has none yet.
   existingUserConfigFile()
 
+proc findUserConfig*(): string =
+  ## The user's own configuration file (SEC-895); one name for
+  ## `user_config_location.existingUserConfigFile`.
+  existingUserConfigFile()
+
 var configLoadWarnings*: seq[string]
   ## What the last `parseConfigToml` ignored (unknown keys), for callers that
   ## want to show it; `loadConfig` prints it on stderr.
@@ -633,19 +638,19 @@ proc loadConfig*(folder: string, inTest: bool): Config =
     # `config_file_write`: a `config.toml` the user links from dotfiles but
     # has not created yet (a dangling link into an existing directory) gets
     # the default THERE, and the link is kept.
-    let installed = copyIntoConfigFile(defaultSrc, file, newFileMode = UserConfigFileMode)
+    let installed = copyIntoConfigFile(defaultSrc, file)
     if not installed.ok:
       echo "error: ", installed.message
       quit(1)
+  # The user's settings are private (SEC-895): a file other users can read is
+  # made 0600.
+  discard tightenConfigFileMode(file)
   var raw = ""
   try:
     raw = readFile(file)
   except CatchableError as e:
     echo "error: ", e.msg
     quit(1)
-  let tightened = tightenUserConfigMode(file, raw)
-  if tightened.len > 0:
-    stderr.writeLine "warning: ", tightened
   try:
     var c = parseConfig(raw)
     for w in configLoadWarnings:
@@ -675,7 +680,7 @@ proc loadConfig*(folder: string, inTest: bool): Config =
     let backupFilePath = userConfigDir / (
       if isToml: "backup_config-" & stampPart & ".toml"
       else: "backup_config-" & stampPart & ".yaml")
-    let backup = copyIntoConfigFile(file, backupFilePath, newFileMode = UserConfigFileMode)
+    let backup = copyIntoConfigFile(file, backupFilePath)
     if backup.ok:
       echo fmt"   for now we now have directly copied your existing config file to {backupFilePath}"
     else:
@@ -687,7 +692,7 @@ proc loadConfig*(folder: string, inTest: bool): Config =
         configDir / defaultConfigPath
     # In place, through any symlink: a stowed config file gets the default
     # content in its dotfiles copy and stays linked.
-    let replaced = copyIntoConfigFile(defaultSrc, file, newFileMode = UserConfigFileMode)
+    let replaced = copyIntoConfigFile(defaultSrc, file)
     if replaced.ok:
       echo "  REPLACED with new up to date default config file"
     else:
