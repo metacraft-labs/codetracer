@@ -11,6 +11,7 @@ pub mod boundary_log;
 pub mod boundary_tools;
 pub mod browser_stream_host;
 pub mod browser_stream_receiver;
+pub mod call_refs;
 mod config;
 mod dap_init;
 mod dap_parser;

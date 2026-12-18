@@ -222,6 +222,11 @@ mod sibling_provisioning;
 #[path = "../../db-backend/tests/test_harness/rr_cpu_binding.rs"]
 mod rr_cpu_binding;
 
+// `answer_body`: an MCP tool answer's text after its call reference
+// (CodeTracer-MCP-Server.md §5.6).
+#[path = "support/call_ref.rs"]
+mod call_ref;
+
 // ---------------------------------------------------------------------------
 // Shared helpers (previously in daemon_integration.rs; now consolidated here since integration
 // test files cannot share code without a helper crate or `mod` file)
@@ -11596,7 +11601,7 @@ async fn test_real_rr_mcp_read_source_file() {
         // The list is typically newline-separated.  We prefer the test
         // program's own source file (`rust_flow_test`) over Rust stdlib
         // files which are not stored in the trace's `files/` directory.
-        let non_empty_lines: Vec<String> = list_text
+        let non_empty_lines: Vec<String> = call_ref::answer_body(list_text)
             .lines()
             .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
             .map(|l| l.trim().to_string())
@@ -13576,7 +13581,7 @@ async fn test_real_rr_mcp_resource_read_source() {
         // The list is typically newline-separated.  We prefer the test
         // program's own source file (`rust_flow_test`) over Rust stdlib
         // files which may not be stored in the trace's `files/` directory.
-        let non_empty_lines: Vec<String> = list_text
+        let non_empty_lines: Vec<String> = call_ref::answer_body(list_text)
             .lines()
             .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
             .map(|l| l.trim().to_string())
