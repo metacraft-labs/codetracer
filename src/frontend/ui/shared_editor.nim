@@ -181,7 +181,13 @@ const
   FoldingPx = 19
   GutterPointerPadPx = 10
   GutterTextGapPx* = 10
-  ScrollbarPx* = 10
+  ScrollbarPx* = 12
+    ## The vertical scrollbar's strip, right of the text (Nikolay, 2026-12-18;
+    ## was 10). The handle inside stays PANEL_SCROLLBAR_SIZE (8px,
+    ## text_editor.styl), flush with the edge.
+  HScrollbarPx* = 14
+    ## The horizontal scrollbar's strip, under the text (Nikolay, 2026-12-18;
+    ## was 12, Monaco's `horizontalScrollbarSize` default). Handle as above.
   # Exact Microsoft VS Code Codicon `chevron-right` (U+EAB6) and `chevron-down`
   # (U+EAB4) filled vector outlines extracted from Monaco's embedded codicon.ttf
   # (`viewBox="0 0 16 16"`), so SharedEditor fold/unfold chevrons match Monaco
@@ -890,7 +896,7 @@ proc horizontalScrollbarPx(ed: SharedEditor): int =
   if $jsStr(ed.optionOr("scrollbar", "horizontal", toJs(cstring"auto"))) == "hidden":
     return 0
   if float(max(0, ed.width - ed.contentLeftPx)) >= ed.scrollWidthPx: return 0
-  int(jsNum(ed.optionOr("scrollbar", "horizontalScrollbarSize", toJs(12))))
+  int(jsNum(ed.optionOr("scrollbar", "horizontalScrollbarSize", toJs(HScrollbarPx))))
 
 proc contentHeight*(ed: SharedEditor): int =
   ## Monaco's `getContentHeight` (`ViewLayout._getContentHeight`): the lines
