@@ -253,7 +253,7 @@ cliConfiguration(CtCli, "ct", exported = true):
     subcmd "download":
       pos ciDownloadRunId is string, help = "Run ID containing the trace", env = ["CIDOWNLOADRUNID"]
       pos ciDownloadTraceId is string, help = "Trace ID to download", env = ["CIDOWNLOADTRACEID"]
-      flag ciDownloadOutput is Option[string], perSource = [cli = "output"], short = 'o', alias = "--o", help = "Destination file path", env = ["OUTPUT"]
+      flag ciDownloadOutput is Option[string], perSource = [cli = "output"], short = 'o', alias = "--o", help = "Destination file path (explicit flag only; no environment variable)"
       boolFlag ciDownloadUrlOnly is bool, perSource = [cli = "url-only"], default = false, help = "Print presigned download URL without downloading", env = ["URL_ONLY"]
       boolFlag ciDownloadForce is bool, perSource = [cli = "force"], default = false, help = "Replace the destination file if it already exists (explicit flag only; no environment variable)"
     subcmd "retry":

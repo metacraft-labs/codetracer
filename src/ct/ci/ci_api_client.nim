@@ -14,14 +14,15 @@
 ##     `GET .../processes/{pid}`, `GET .../processes/{pid}/metrics`,
 ##     `GET .../processes/{pid}/environment`
 ##   - Traces: `POST/GET /api/v1/ci/runs/{runId}/traces`,
+##     `POST .../traces/{traceId}/confirm`,
 ##     `GET .../traces/{traceId}/download-url`
 ##   - CI tokens: `GET/POST/DELETE /api/v1/tenants/{tenantId}/ci/tokens`
 ##
 ## Authentication sends `Authorization: Bearer <token>` using `mcl login`
 ## credentials (or a `ct_ci_*` runner token for pipeline producer steps).
 
-import std/[httpclient, json, net, options, os, streams, strformat, strutils,
-            tables, times, uri]
+import std/[base64, httpclient, json, net, options, os, streams, strformat,
+            strutils, tables, times, uri]
 import nimcrypto/[sha2, hash]
 import ../online_sharing/api_client
 import ci_safe_file
@@ -167,6 +168,9 @@ type
     traceId*: string
     uploadUrl*: string
     uploadUrlExpiresAt*: string
+    uploadHeaders*: seq[(string, string)]
+      ## The headers the presigned PUT is signed with, names as the server
+      ## gave them (`Content-Length`, `x-amz-checksum-sha256`).
 
   CITraceDownloadInfo* = object
     traceId*: string
@@ -933,20 +937,62 @@ proc validateUploadUrlExpiry*(uploadUrlExpiresAt: string, now = getTime()) =
     raise newClientSideError("The presigned upload URL has expired (" &
                            uploadUrlExpiresAt & ").", "upload_url_expired")
 
-proc putPresignedUpload*(uploadUrl, uploadUrlExpiresAt, bytes: string,
-                         now = getTime(),
-                         contentType = "application/octet-stream") =
+const
+  UploadHeaderContentLength* = "Content-Length"
+  UploadHeaderChecksumSha256* = "x-amz-checksum-sha256"
+
+proc headerValue(headers: openArray[(string, string)], name: string): Option[string] =
+  for (k, v) in headers:
+    if cmpIgnoreCase(k, name) == 0:
+      return some(v)
+  none(string)
+
+proc validateUploadHeaders*(headers: openArray[(string, string)], bytes: string) =
+  ## The presigned PUT is signed for exactly `Content-Length` and
+  ## `x-amz-checksum-sha256` (the base64 of the body's SHA-256). Both must be
+  ## present, each once, and match `bytes`; no other header is accepted.
+  ## Names are compared case-insensitively.
+  var seenLength, seenChecksum = 0
+  for (k, _) in headers:
+    if cmpIgnoreCase(k, UploadHeaderContentLength) == 0: inc seenLength
+    elif cmpIgnoreCase(k, UploadHeaderChecksumSha256) == 0: inc seenChecksum
+    else:
+      raise newClientSideError("The server named an unexpected upload header '" & k &
+                               "'; refusing to upload.", "upload_headers_invalid")
+  if seenLength != 1 or seenChecksum != 1:
+    raise newClientSideError("The server did not provide the signed upload headers (" &
+                             UploadHeaderContentLength & ", " & UploadHeaderChecksumSha256 &
+                             "); refusing to upload.", "upload_headers_missing")
+  let wantLength = $bytes.len
+  let wantChecksum = base64.encode(sha256.digest(bytes).data)
+  if headerValue(headers, UploadHeaderContentLength).get().strip() != wantLength:
+    raise newClientSideError("The signed upload length does not match the trace (" &
+                             wantLength & " bytes); refusing to upload.",
+                             "upload_headers_mismatch")
+  if headerValue(headers, UploadHeaderChecksumSha256).get().strip() != wantChecksum:
+    raise newClientSideError("The signed upload checksum does not match the trace's SHA-256; " &
+                             "refusing to upload.", "upload_headers_mismatch")
+
+proc putPresignedUpload*(uploadUrl, uploadUrlExpiresAt: string,
+                         uploadHeaders: openArray[(string, string)], bytes: string,
+                         now = getTime()) =
   ## Uploads `bytes` with a single HTTP PUT to a presigned storage URL, after
-  ## `validatePresignedUploadUrl` and `validateUploadUrlExpiry` pass. The URL
-  ## itself carries the authorization, so the request uses a fresh HTTP
-  ## client: no Authorization header, cookie or other CI credential is sent,
-  ## and redirects are not followed. A non-2xx response raises `CIApiError`.
+  ## `validatePresignedUploadUrl`, `validateUploadUrlExpiry` and
+  ## `validateUploadHeaders` pass; otherwise nothing is sent. The request
+  ## carries exactly the signed `uploadHeaders`. The URL itself carries the
+  ## authorization, so the request uses a fresh HTTP client: no Authorization
+  ## header, cookie or other CI credential is sent, and redirects are not
+  ## followed. A non-2xx response raises `CIApiError`.
   validatePresignedUploadUrl(uploadUrl)
   validateUploadUrlExpiry(uploadUrlExpiresAt, now)
+  validateUploadHeaders(uploadHeaders, bytes)
+  var hdrs = newHttpHeaders()
+  for (k, v) in uploadHeaders:
+    hdrs[k] = v.strip()
   var http = newHttpClient(
     maxRedirects = 0,
     sslContext = newContext(verifyMode = CVerifyPeer),
-    headers = newHttpHeaders({"Content-Type": contentType}))
+    headers = hdrs)
   defer: http.close()
   let resp = http.request(uploadUrl, httpMethod = HttpPut, body = bytes)
   let code = resp.code.int
@@ -957,6 +1003,16 @@ proc putPresignedUpload*(uploadUrl, uploadUrlExpiresAt, bytes: string,
     err.errorCode = "upload_failed"
     raise err
 
+proc parseUploadHeaders(j: JsonNode): seq[(string, string)] =
+  let h = j{"uploadHeaders"}
+  if h.isNil or h.kind != JObject:
+    return @[]
+  for k, v in h:
+    if v.kind != JString:
+      raise newClientSideError("Upload header '" & k & "' is not a string; refusing to upload.",
+                               "upload_headers_invalid")
+    result.add((k, v.getStr()))
+
 proc uploadTraceMetadata*(client: ApiClient, token: string, runId: string,
                           recordingId: string,
                           fileName: string, sizeBytes: int64,
@@ -965,8 +1021,9 @@ proc uploadTraceMetadata*(client: ApiClient, token: string, runId: string,
   ## POST /api/v1/ci/runs/{runId}/traces
   ##
   ## Registers a trace. The server assigns the storage key, so none is sent;
-  ## the response carries a presigned `uploadUrl` (and its
-  ## `uploadUrlExpiresAt`) to which the bytes are then PUT.
+  ## the response carries a presigned `uploadUrl` (with its
+  ## `uploadUrlExpiresAt` and the `uploadHeaders` it is signed with) to which
+  ## the bytes are then PUT.
   withRetry("uploadTraceMetadata"):
     let url = client.baseApiUrl & fmt"ci/runs/{runId}/traces"
     var payload = %*{
@@ -985,16 +1042,34 @@ proc uploadTraceMetadata*(client: ApiClient, token: string, runId: string,
       traceId: strField(j, ["id", "recordingId"]),
       uploadUrl: strField(j, ["uploadUrl"]),
       uploadUrlExpiresAt: strField(j, ["uploadUrlExpiresAt"]),
+      uploadHeaders: parseUploadHeaders(j),
     )
+
+proc confirmTraceUpload*(client: ApiClient, token, runId, traceId: string) =
+  ## POST /api/v1/ci/runs/{runId}/traces/{traceId}/confirm
+  ##
+  ## Asks the server to check the stored object's size and SHA-256 against
+  ## the registration; only a confirmed trace is downloadable. Idempotent.
+  withRetry("confirmTraceUpload"):
+    let url = client.baseApiUrl & fmt"ci/runs/{runId}/traces/{traceId}/confirm"
+    let response = client.httpClient.request(
+      url, httpMethod = HttpPost, headers = ciHeaders(token), body = "")
+    ensureCISuccess(response, "confirmTraceUpload")
 
 proc uploadTrace*(client: ApiClient, token, runId, recordingId, fileName,
                   bytes: string, pid: int = 0): CITraceUploadRegistration =
-  ## Registers a trace (with its SHA-256 content hash and size) and then
-  ## uploads its bytes to the presigned URL the server returns.
+  ## Registers a trace (with its SHA-256 content hash and size), uploads its
+  ## bytes to the presigned URL the server returns with exactly the signed
+  ## headers it names, and then confirms the upload.
   let contentHash = "sha256:" & toLowerAscii($sha256.digest(bytes))
   result = uploadTraceMetadata(client, token, runId, recordingId, fileName,
                                bytes.len.int64, contentHash, pid)
-  putPresignedUpload(result.uploadUrl, result.uploadUrlExpiresAt, bytes)
+  if result.traceId != result.traceId.strip() or not isUuidLike(result.traceId):
+    raise newClientSideError("The server returned an invalid trace id '" &
+                             result.traceId & "'; refusing to upload.", "invalid_trace_id")
+  putPresignedUpload(result.uploadUrl, result.uploadUrlExpiresAt,
+                     result.uploadHeaders, bytes)
+  confirmTraceUpload(client, token, runId, result.traceId)
 
 proc listTraces*(client: ApiClient, token, runId: string): seq[CIRunTraceInfo] =
   ## GET /api/v1/ci/runs/{runId}/traces
@@ -1037,14 +1112,23 @@ proc getTraceDownloadUrl*(client: ApiClient, token, runId, traceId: string): CIT
       expiresAt: strField(j, ["expiresAt"]),
     )
 
+proc validateDownloadUrl*(downloadUrl: string) =
+  ## The same rule as `validatePresignedUploadUrl`: `https://`, and `http://`
+  ## only for loopback hosts (127.0.0.1, ::1, localhost).
+  let uri = parseUri(downloadUrl)
+  let scheme = uri.scheme.toLowerAscii()
+  if uri.hostname.len > 0 and
+     (scheme == "https" or (scheme == "http" and isLoopbackHost(uri.hostname))):
+    return
+  raise newClientSideError(
+    "Refusing to download from '" & scheme & "://" & uri.hostname &
+    "': download URLs must use https (http only for loopback).",
+    "unsupported_download_scheme")
+
 proc fetchDownloadBytes*(client: ApiClient, downloadUrl: string): string =
-  ## Fetches the bytes behind a trace download URL. Only `http://` and
-  ## `https://` URLs are fetched; any other scheme is refused.
-  let scheme = parseUri(downloadUrl).scheme.toLowerAscii()
-  if scheme != "http" and scheme != "https":
-    raise newClientSideError(
-      "Refusing to download from a non-HTTP(S) URL (scheme '" & scheme & "').",
-      "unsupported_download_scheme")
+  ## Fetches the bytes behind a trace download URL, after
+  ## `validateDownloadUrl` passes.
+  validateDownloadUrl(downloadUrl)
   let resp = client.httpClient.request(downloadUrl, httpMethod = HttpGet)
   ensureCISuccess(resp, "downloadFromUrl")
   resp.body
@@ -1073,7 +1157,7 @@ proc verifyContentHash*(bytes, expectedHash: string) =
 
 proc downloadFromUrl*(client: ApiClient, downloadUrl, outputPath,
                       expectedHash: string, force = false) =
-  ## Downloads `downloadUrl` (http/https only), verifies it against
+  ## Downloads `downloadUrl` (see `validateDownloadUrl`), verifies it against
   ## `expectedHash` and only then writes it to `outputPath`. The output is
   ## never overwritten unless `force` is set, and a symlink at `outputPath` is
   ## never followed (see `ci_safe_file.writeFileSafely`). The parent directory

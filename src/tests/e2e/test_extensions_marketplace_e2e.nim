@@ -32,6 +32,13 @@ import ../../frontend/viewmodel/store/replay_data_store
 import ../../frontend/viewmodel/session_vm
 import ../../frontend/viewmodel/viewmodels/[editor_vm, extensions_page_vm]
 
+var checksRun = 0
+  ## Checks actually executed, reported as `CHECKS: <n>`.
+
+template countedCheck(cond: untyped) =
+  inc checksRun
+  check cond
+
 proc base64UrlEncodeStr(s: string): string =
   result = base64.encode(s, safe = true)
   while result.len > 0 and result[^1] == '=':
@@ -217,13 +224,13 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
       let c = newHttpClient(timeout = 5000)
       defer: c.close()
       let h = c.get(opsUrl & "/healthz")
-      check h.code == Http200
+      countedCheck h.code == Http200
       let r = c.get(opsUrl & "/readyz")
-      check r.code == Http200
+      countedCheck r.code == Http200
       let rj = parseJson(r.body)
-      check rj["catalog_count"].getInt() >= 5
+      countedCheck rj["catalog_count"].getInt() >= 5
       for route in ["/healthz", "/readyz", "/metrics"]:
-        check c.get(baseUrl & route).code == Http404
+        countedCheck c.get(baseUrl & route).code == Http404
 
     # 2. Configure custom marketplace URL + the pinned marketplace signing key.
     let configTomlPath = tmp / "config.toml"
@@ -232,8 +239,8 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
     cfg.trustedSigningKeys = @[pinnedKey]
     saveExtensionsConfigToml(configTomlPath, cfg)
     let loadedCfg = loadExtensionsConfig(explicitPath = configTomlPath)
-    check loadedCfg.marketplaceUrl == baseUrl
-    check loadedCfg.trustedSigningKeys == @[pinnedKey]
+    countedCheck loadedCfg.marketplaceUrl == baseUrl
+    countedCheck loadedCfg.trustedSigningKeys == @[pinnedKey]
 
     # 2b. Negative controls: with NO pinned key, or with an UNRELATED pinned
     #     key, a genuine marketplace package is refused before extraction.
@@ -242,21 +249,21 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
       noPin.trustedSigningKeys = @[]
       let r1 = installExtensionFromMarketplace(noPin, "metacraft.hex-inspector",
                                                userRoot = userRoot, componentsRoot = compRoot)
-      check not r1.ok
-      check r1.integrityFailure
-      check "no trusted marketplace signing key" in r1.error
+      countedCheck not r1.ok
+      countedCheck r1.integrityFailure
+      countedCheck "no trusted marketplace signing key" in r1.error
       var wrongPin = loadedCfg
       wrongPin.trustedSigningKeys = @[unrelatedKey]
       let r2 = installExtensionFromMarketplace(wrongPin, "metacraft.hex-inspector",
                                                userRoot = userRoot, componentsRoot = compRoot)
-      check not r2.ok
-      check r2.integrityFailure
-      check "signature verification failed" in r2.error
+      countedCheck not r2.ok
+      countedCheck r2.integrityFailure
+      countedCheck "signature verification failed" in r2.error
       var leftovers = 0
       for kind, child in walkDir(compRoot):
         if child.lastPathPart.startsWith("metacraft.hex-inspector@"):
           inc leftovers
-      check leftovers == 0
+      countedCheck leftovers == 0
 
     # 3. Boot SessionViewModel + SessionPlugins + ExtensionsPageVM wired to the live server.
     let backend = newMockBackendService().toBackendService()
@@ -277,21 +284,21 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
 
     let vm = session.extensionsPageVM
     vm.openExtensionsPage()
-    check vm.isOpen.val
-    check session.editorVM.hasVirtualTab(ExtensionsVirtualTabUri)
-    check session.editorVM.activeVirtualTabUri.val == "ct://extensions"
-    check vm.visibleItems.val.len >= 5
+    countedCheck vm.isOpen.val
+    countedCheck session.editorVM.hasVirtualTab(ExtensionsVirtualTabUri)
+    countedCheck session.editorVM.activeVirtualTabUri.val == "ct://extensions"
+    countedCheck vm.visibleItems.val.len >= 5
 
     # 4. Search live IsoNim Marketplace and inspect detail + README + permissions.
     vm.setSearchQuery("hex")
-    check vm.visibleItems.val.len >= 1
-    check vm.visibleItems.val[0].id == "metacraft.hex-inspector"
+    countedCheck vm.visibleItems.val.len >= 1
+    countedCheck vm.visibleItems.val[0].id == "metacraft.hex-inspector"
     vm.selectExtension("metacraft.hex-inspector")
-    check vm.selectedDetail.val.isSome
+    countedCheck vm.selectedDetail.val.isSome
     let detail = vm.selectedDetail.val.get()
-    check detail.readme.len > 20
-    check detail.sha256.len == 64
-    check detail.signed # verifies under the pinned key
+    countedCheck detail.readme.len > 20
+    countedCheck detail.sha256.len == 64
+    countedCheck detail.signed # verifies under the pinned key
 
     # 4b. The client's OpenSSL verifier accepts exactly what the server signed
     #     and refuses a one-bit flip of the digest or of the signature.
@@ -300,38 +307,38 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
       for v in detail.versions:
         if v.version == detail.latestVersion:
           sigLatest = v.signature
-      check sigLatest.startsWith("ed25519:")
+      countedCheck sigLatest.startsWith("ed25519:")
       let id = "metacraft.hex-inspector"
-      check verifyMarketplacePackageSignature(loadedCfg, id, detail.latestVersion, detail.sha256, sigLatest).ok
+      countedCheck verifyMarketplacePackageSignature(loadedCfg, id, detail.latestVersion, detail.sha256, sigLatest).ok
       proc flipHexChar(s: string; at: int): string =
         result = s
         let v = parseHexInt($s[at]) xor 1
         result[at] = "0123456789abcdef"[v]
       let flippedSha = flipHexChar(detail.sha256, 10)
-      check not verifyMarketplacePackageSignature(loadedCfg, id, detail.latestVersion, flippedSha, sigLatest).ok
+      countedCheck not verifyMarketplacePackageSignature(loadedCfg, id, detail.latestVersion, flippedSha, sigLatest).ok
       let flippedSig = flipHexChar(sigLatest, sigLatest.len - 70) # inside the signature hex
-      check flippedSig != sigLatest
-      check not verifyMarketplacePackageSignature(loadedCfg, id, detail.latestVersion, detail.sha256, flippedSig).ok
-    check detail.publisher == "metacraft" # namespace, not a principal id
+      countedCheck flippedSig != sigLatest
+      countedCheck not verifyMarketplacePackageSignature(loadedCfg, id, detail.latestVersion, detail.sha256, flippedSig).ok
+    countedCheck detail.publisher == "metacraft" # namespace, not a principal id
 
     # 5. Install from live IsoNim Marketplace (SHA-256 + pinned Ed25519 signature) and
     #    verify SessionPlugins.reloadInstalledPlugins() discovers it and holds it
     #    in `awaitingConsent` per Extensibility-Model.md §11.3!
-    check vm.installExtension("metacraft.hex-inspector")
-    check vm.installedCount.val == 1
-    check dirExists(compRoot / ("metacraft.hex-inspector@" & detail.latestVersion))
-    check fileExists(compRoot / ("metacraft.hex-inspector@" & detail.latestVersion) / "plugin.json")
+    countedCheck vm.installExtension("metacraft.hex-inspector")
+    countedCheck vm.installedCount.val == 1
+    countedCheck dirExists(compRoot / ("metacraft.hex-inspector@" & detail.latestVersion))
+    countedCheck fileExists(compRoot / ("metacraft.hex-inspector@" & detail.latestVersion) / "plugin.json")
     # A first-time install starts DISABLED; enabling is an explicit step.
-    check not listInstalledExtensions(userRoot = userRoot, componentsRoot = compRoot)[0].enabled
-    check vm.toggleExtensionEnabled("metacraft.hex-inspector")
-    check listInstalledExtensions(userRoot = userRoot, componentsRoot = compRoot)[0].enabled
-    check sp.load.problems.len == 0
-    check sp.load.packages.len == 1
-    check "metacraft.hex-inspector" in sp.awaitingConsent
+    countedCheck not listInstalledExtensions(userRoot = userRoot, componentsRoot = compRoot)[0].enabled
+    countedCheck vm.toggleExtensionEnabled("metacraft.hex-inspector")
+    countedCheck listInstalledExtensions(userRoot = userRoot, componentsRoot = compRoot)[0].enabled
+    countedCheck sp.load.problems.len == 0
+    countedCheck sp.load.packages.len == 1
+    countedCheck "metacraft.hex-inspector" in sp.awaitingConsent
 
     # 6. Explicitly grant `trace` capability -> verify SessionPlugins consent clears.
-    check vm.setCapabilityGrant("metacraft.hex-inspector", "trace", true)
-    check "metacraft.hex-inspector" notin sp.awaitingConsent
+    countedCheck vm.setCapabilityGrant("metacraft.hex-inspector", "trace", true)
+    countedCheck "metacraft.hex-inspector" notin sp.awaitingConsent
 
     # 7. Publish a brand-new v2.0.0 upgrade via authenticated `ct extensions publish`,
     #    then upgrade via ExtensionsPageVM and verify old version directory is replaced!
@@ -347,7 +354,7 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
       @["publish", v2Path, "--config=" & configTomlPath, "--json"],
       userRoot = userRoot, componentsRoot = compRoot,
     )
-    check unauthPub.code != 0
+    countedCheck unauthPub.code != 0
 
     # Security refusal: a principal that does not own the `metacraft`
     # namespace cannot publish into it.
@@ -356,7 +363,7 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
       @["publish", v2Path, "--config=" & configTomlPath, "--token=" & strangerToken, "--category=visualizers", "--json"],
       userRoot = userRoot, componentsRoot = compRoot,
     )
-    check strangerPub.code != 0
+    countedCheck strangerPub.code != 0
 
     # Authenticated publish by the principal granted the reserved namespace.
     let pubToken = mintHs256Jwt(authSecret, ReleasePrincipal)
@@ -364,9 +371,9 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
       @["publish", v2Path, "--config=" & configTomlPath, "--token=" & pubToken, "--category=visualizers", "--summary=Upgraded hex viewer", "--json"],
       userRoot = userRoot, componentsRoot = compRoot,
     )
-    check authPub.code == 0
+    countedCheck authPub.code == 0
     let authPubJson = parseJson(authPub.stdoutText)
-    check authPubJson{"signature"}.getStr().startsWith("ed25519:")
+    countedCheck authPubJson{"signature"}.getStr().startsWith("ed25519:")
 
     # Security refusal: replaying the same assertion (same jti) is rejected.
     let v201Path = tmp / "hex-inspector-2.0.1.ctext"
@@ -376,41 +383,41 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
       @["publish", v201Path, "--config=" & configTomlPath, "--token=" & pubToken, "--category=visualizers", "--json"],
       userRoot = userRoot, componentsRoot = compRoot,
     )
-    check replayPub.code != 0
+    countedCheck replayPub.code != 0
 
     vm.refreshCatalog()
-    check vm.updatesCount.val == 1
-    check vm.updateExtension("metacraft.hex-inspector")
-    check dirExists(compRoot / "metacraft.hex-inspector@2.0.0")
-    check not dirExists(compRoot / ("metacraft.hex-inspector@" & detail.latestVersion))
-    check vm.updatesCount.val == 0
+    countedCheck vm.updatesCount.val == 1
+    countedCheck vm.updateExtension("metacraft.hex-inspector")
+    countedCheck dirExists(compRoot / "metacraft.hex-inspector@2.0.0")
+    countedCheck not dirExists(compRoot / ("metacraft.hex-inspector@" & detail.latestVersion))
+    countedCheck vm.updatesCount.val == 0
     # The update kept the user's explicit enable.
-    check listInstalledExtensions(userRoot = userRoot, componentsRoot = compRoot)[0].enabled
+    countedCheck listInstalledExtensions(userRoot = userRoot, componentsRoot = compRoot)[0].enabled
 
     # 8. Disable, re-enable, and uninstall cleanly.
-    check vm.toggleExtensionEnabled("metacraft.hex-inspector")
-    check not listInstalledExtensions(userRoot = userRoot, componentsRoot = compRoot)[0].enabled
-    check vm.toggleExtensionEnabled("metacraft.hex-inspector")
-    check listInstalledExtensions(userRoot = userRoot, componentsRoot = compRoot)[0].enabled
-    check vm.uninstallExtension("metacraft.hex-inspector")
-    check vm.installedCount.val == 0
-    check not dirExists(compRoot / "metacraft.hex-inspector@2.0.0")
+    countedCheck vm.toggleExtensionEnabled("metacraft.hex-inspector")
+    countedCheck not listInstalledExtensions(userRoot = userRoot, componentsRoot = compRoot)[0].enabled
+    countedCheck vm.toggleExtensionEnabled("metacraft.hex-inspector")
+    countedCheck listInstalledExtensions(userRoot = userRoot, componentsRoot = compRoot)[0].enabled
+    countedCheck vm.uninstallExtension("metacraft.hex-inspector")
+    countedCheck vm.installedCount.val == 0
+    countedCheck not dirExists(compRoot / "metacraft.hex-inspector@2.0.0")
 
     # 9. CLI end-to-end against live IsoNim Marketplace + offline .ctext install.
     let cliSearch = extensionsRun(@["search", "flamegraph", "--config=" & configTomlPath, "--json"],
                                   userRoot = userRoot, componentsRoot = compRoot)
-    check cliSearch.code == 0
-    check "metacraft.flamegraph-studio" in cliSearch.stdoutText
+    countedCheck cliSearch.code == 0
+    countedCheck "metacraft.flamegraph-studio" in cliSearch.stdoutText
 
     let cliInstall = extensionsRun(@["install", "metacraft.flamegraph-studio", "--config=" & configTomlPath, "--json"],
                                    userRoot = userRoot, componentsRoot = compRoot)
-    check cliInstall.code == 0
+    countedCheck cliInstall.code == 0
     let cliList = extensionsRun(@["list", "--json"], userRoot = userRoot, componentsRoot = compRoot)
-    check cliList.code == 0
-    check "metacraft.flamegraph-studio" in cliList.stdoutText
+    countedCheck cliList.code == 0
+    countedCheck "metacraft.flamegraph-studio" in cliList.stdoutText
     let cliUninst = extensionsRun(@["uninstall", "metacraft.flamegraph-studio", "--json"],
                                   userRoot = userRoot, componentsRoot = compRoot)
-    check cliUninst.code == 0
+    countedCheck cliUninst.code == 0
 
     # 10. Negative control: corrupting 1 byte of downloaded archive MUST refuse BEFORE extraction.
     var corruptBytes = v2Bytes
@@ -422,18 +429,18 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
       corruptPath, expectedSha256 = goodSha,
       userRoot = userRoot, componentsRoot = compRoot,
     )
-    check not badInstall.ok
-    check badInstall.integrityFailure
-    check not dirExists(compRoot / "metacraft.hex-inspector@2.0.0")
+    countedCheck not badInstall.ok
+    countedCheck badInstall.integrityFailure
+    countedCheck not dirExists(compRoot / "metacraft.hex-inspector@2.0.0")
 
     # 11. Security refusal: path traversal in extension ID returns HTTP 400.
     block:
       let c = newHttpClient(timeout = 5000)
       defer: c.close()
       let trav1 = c.get(baseUrl & "/v1/extensions/%2e%2e%2fetc%2fpasswd")
-      check trav1.code == Http400
+      countedCheck trav1.code == Http400
       let trav2 = c.get(baseUrl & "/v1/extensions/a..b")
-      check trav2.code == Http400
+      countedCheck trav2.code == Http400
 
     # 12. Vacuity guard: verify Prometheus /metrics on the live IsoNim server recorded
     #     real requests, downloads, publish, and security refusals.
@@ -441,10 +448,10 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
       let c = newHttpClient(timeout = 5000)
       defer: c.close()
       let m = c.get(opsUrl & "/metrics")
-      check m.code == Http200
-      check "extensions_marketplace_requests_total" in m.body
-      check "extensions_marketplace_downloads_total" in m.body
-      check "extensions_marketplace_publish_total" in m.body
-      check "extensions_marketplace_security_refusals_total" in m.body
+      countedCheck m.code == Http200
+      countedCheck "extensions_marketplace_requests_total" in m.body
+      countedCheck "extensions_marketplace_downloads_total" in m.body
+      countedCheck "extensions_marketplace_publish_total" in m.body
+      countedCheck "extensions_marketplace_security_refusals_total" in m.body
 
-    echo "CHECKS: 75"
+    echo "CHECKS: ", checksRun

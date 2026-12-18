@@ -790,6 +790,12 @@ proc eligible(sup: Supervisor; s: PluginSlot): bool =
     sup.packages[s.package].loadErrors.len == 0 and
     sup.hostRecordOf(s).loadErrors.len == 0
 
+proc isEligible*(sup: Supervisor; id: string): bool =
+  ## Whether plugin `id` may be started now: enabled, wanted, not disabled
+  ## for the session, breaker closed and its package loaded cleanly.
+  let s = sup.slot(id)
+  not s.isNil and sup.eligible(s)
+
 proc hostRecordOf(sup: Supervisor; s: PluginSlot): PackageRecord =
   ## The record whose process hosts `s`: its package's, or the WASM group's.
   let pkg = sup.packages[s.package]

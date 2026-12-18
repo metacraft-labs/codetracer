@@ -49,16 +49,19 @@ const RequiredVerifySymbols* = [
 # so the process-scope lookup below resolves into that same library.
 let linkAnchor {.used.} = cast[pointer](EVP_sha256)
 
-var simulatedMissingSymbolsForTest*: seq[string] = @[]
-  ## TEST HOOK ONLY: names listed here are treated as absent, to exercise the
-  ## fail-closed path an OpenSSL older than 1.1.1 would take.
+when defined(testing):
+  var simulatedMissingSymbolsForTest*: seq[string] = @[]
+    ## TEST HOOK ONLY (`-d:testing`): names listed here are treated as
+    ## absent, to exercise the fail-closed path an OpenSSL older than 1.1.1
+    ## would take. Not compiled into production builds.
 
 proc cryptoSym*(name: string): pointer =
   ## Resolves a libcrypto symbol, or nil when it is not available.
   var processScope {.global.}: LibHandle
   var utilLib {.global.}: LibHandle
-  if name in simulatedMissingSymbolsForTest:
-    return nil
+  when defined(testing):
+    if name in simulatedMissingSymbolsForTest:
+      return nil
   if processScope.isNil:
     processScope = loadLib()
   if not processScope.isNil:

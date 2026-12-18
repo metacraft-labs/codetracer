@@ -274,7 +274,8 @@ proc extensionsRunUnchecked(args: seq[string]; userRoot = ""; componentsRoot = "
     if parsed.positionals.len < 1:
       return (2, "", "usage: ct extensions " & parsed.subcmd & " <id>")
     let enabled = parsed.subcmd == "enable"
-    let res = setExtensionEnabled(parsed.positionals[0], enabled, userRoot = userRoot)
+    let res = setExtensionEnabled(parsed.positionals[0], enabled, userRoot = userRoot,
+                                  componentsRoot = componentsRoot)
     if not res.ok:
       if parsed.asJson:
         return (1, $(%*{"ok": false, "error": res.error}), "")

@@ -11,7 +11,7 @@
 ##   directory, falling back to `<traceId>.trace` when the name is unsuitable;
 ## - an existing output path is never overwritten (or followed, if it is a
 ##   symlink) unless `--force` is given, and `--force` replaces the path itself;
-## - only `http://` and `https://` download URLs are fetched;
+## - only `https://` download URLs are fetched (`http://` only on loopback);
 ## - the downloaded bytes must match the declared SHA-256 content hash, and
 ##   nothing is left on disk when they do not;
 ## - `ci-run.json` is written atomically with mode 0600 in a 0700 directory.
@@ -58,6 +58,7 @@ proc traceMeta(traceId, root: string, port: int): JsonNode =
   of ".bad-id": fileName = "../x"
   of "t-file": fileName = "copied.txt"; url = "file://" & root / "local-secret.txt"
   of "t-ftp": fileName = "ftp.trace"; url = "ftp://127.0.0.1/x"
+  of "t-remote": fileName = "remote.trace"; url = "http://example.com/blob/t-remote"
   of "t-badhash": fileName = "badhash.trace"; hash = "sha256:" & WrongSha256
   of "t-nohash": fileName = "nohash.trace"; hash = ""
   of "t-md5": fileName = "md5.trace"; hash = "md5:0123456789abcdef0123456789abcdef"
@@ -222,6 +223,22 @@ suite "ct ci download output handling":
     check download("t-ftp") != 0
     check listTree(work).len == 0
 
+  test "a plain-http download URL to a non-loopback host is refused":
+    check download("t-remote") != 0
+    check listTree(work).len == 0
+    for bad in ["http://example.com/blob/x", "http://10.0.0.1/x",
+                "http://127.0.0.1.example.com/x", "http://127.0.0.1@example.com/x",
+                "https:///x", ""]:
+      var refused = false
+      try:
+        validateDownloadUrl(bad)
+      except CIApiError as e:
+        refused = e.errorCode == "unsupported_download_scheme"
+      check refused
+    for good in ["https://bucket.example.com/k?X-Amz-Signature=x",
+                 "http://127.0.0.1:9000/k", "http://localhost/k", "http://[::1]:9000/k"]:
+      validateDownloadUrl(good)
+
   test "a content hash mismatch is refused and leaves no file behind":
     check download("t-badhash") != 0
     check listTree(work).len == 0
@@ -292,6 +309,15 @@ suite "ci-run.json state file hygiene":
     check readFile(root / "elsewhere.json") == "UNCHANGED"
     check not isSymlink(root / "state" / "ci-run.json")
     check modeOf(root / "state" / "ci-run.json") == 0o600
+
+  test "an existing world-readable state directory becomes 0700 on save":
+    createDir(root / "state")
+    setFilePermissions(root / "state",
+                       {fpUserRead, fpUserWrite, fpUserExec, fpGroupRead,
+                        fpGroupExec, fpOthersRead, fpOthersExec})
+    check modeOf(root / "state") == 0o755
+    saveState(state)
+    check modeOf(root / "state") == 0o700
 
   test "a previously world-readable state file becomes 0600 on save":
     createDir(root / "state")
