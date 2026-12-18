@@ -275,15 +275,12 @@ proc drawTab*(c: var AhCanvas; parent: AhNode; vm: SessionTabStripVM;
 
 proc noticeGround*(p: AhPalette): string =
   ## A notice in a tab bar: tab-shaped by a ground of its own (the web
-  ## draws a dashed outline there), a visible step off the bar's — Dark
-  ## `surface/primary/secondary-hover` (1.36:1 on the bar), Light
-  ## `surface/primary/tertiary-hover` (#cfccc7, 1.48:1 on #f7f6f4; caption
-  ## 4.36:1, error 4.04:1 on it) — and never the active tab's grey, so it
-  ## cannot read as the active tab. Light's card is the bar's own stone/50
-  ## since D-44, and its next step that clears 1.30:1 (#d9d6d1) is the
-  ## active tab's (codetracer-design-system#16).
-  if p.mode == dmDark: p.hover
-  else: tokenHexOf(dtColorsUiSurfacePrimaryTertiaryHover, p.mode)
+  ## draws a dashed outline there), a visible step off the bar's, in both
+  ## modes `surface/primary/secondary-hover`: Dark 1.36:1 on the bar, Light
+  ## #d9d6d1 1.34:1 on #f7f6f4 (caption 4.82:1, error 4.46:1 on it). Never
+  ## the active tab's grey, so it cannot read as the active tab: Light's
+  ## tertiary is a step darker (#cfccc7) since codetracer-design-system#16.
+  p.hover
 
 proc noticeGround*(c: AhCanvas): string = noticeGround(c.p)
 

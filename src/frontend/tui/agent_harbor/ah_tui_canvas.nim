@@ -144,17 +144,18 @@ type
       ## near what the surface covers)
     chip*: string
       ## A control's own ground (+, +N, a badge, Retry), at least
-      ## `DropGroundMinContrast` off the panel it lies on: Dark #3c3c3c on
-      ## #282828 (1.34:1), Light surface/primary/tertiary-hover #cfccc7 on
-      ## #efeeec (1.38:1). Light's tertiary (#d9d6d1) is 1.25:1 off its
-      ## panel since D-44 (codetracer-design-system#16).
+      ## `DropGroundMinContrast` off the panel it lies on: the active tab's
+      ## grey, Dark #3c3c3c on #282828 (1.34:1), Light surface/primary/
+      ## tertiary #cfccc7 on #efeeec (1.38:1, codetracer-design-system#16).
     chipOnSelected*: string
       ## A control's ground on the selected-row ground (the `+N` chip of the
       ## selected fleet row), where the web draws the chip's outline: a step
       ## off the selection in both modes. Dark: the panel (#282828 against
       ## #3c3c3c, 1.34:1). Light: surface/base/card, lighter than the
-      ## selection (#f7f6f4 against #d9d6d1, 1.34:1); the panel (#efeeec) is
-      ## 1.25:1 off it since D-44. `chip` is not: in Dark it is the selected
+      ## selection (#f3f2f0 against #d9d6d1, 1.30:1). Not the window's ground
+      ## (#f7f6f4): the unselected fleet row below lies on it, and the chip
+      ## would merge into that row (CTF-P1b). The panel (#efeeec, 1.25:1) is
+      ## too near the selection. `chip` is not: in Dark it is the selected
       ## row's own grey.
     chosen*: string  ## the active filter chip
     milestoneBand*: string
@@ -169,7 +170,8 @@ type
       ## window's ground and a panel's in both modes, where the web and GPUI
       ## draw a hairline above the bar. Dark: surface/base/raised (#161616,
       ## below the window's #1b1b1b and the panel's #282828); Light: the
-      ## card (#f7f6f4 since D-44; the window's ground is the same stone/50).
+      ## card (#f3f2f0, stone/75, a step off the window's #f7f6f4 and the
+      ## panel's #efeeec since codetracer-design-system#16).
 
 # ---------------------------------------------------------------------------
 # Colours
@@ -212,10 +214,8 @@ proc tone*(p: AhPalette): AhTone =
          filters: tokenHexOf(dtColorsUiSurfaceBaseRaised, p.mode),
          menu: p.menu,
          # Dark's tertiary is its stripe's ground: a chip on a stripe takes
-         # the next grey up. Light's tertiary is 1.25:1 off its panel, so a
-         # chip takes the tertiary's hover step (1.38:1).
-         chip: (if dark: p.activeTab
-                else: tokenHexOf(dtColorsUiSurfacePrimaryTertiaryHover, p.mode)),
+         # the next grey up.
+         chip: (if dark: p.activeTab else: p.tertiary),
          chipOnSelected: (if dark: p.panel else: p.menu),
          chosen: p.activeTab,
          milestoneBand: (if dark: p.hover else: p.menu),
