@@ -2467,7 +2467,8 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
   of pcScratchpadAdd:
     # K23 / K36: "Add value to scratchpad" / Ctrl+click / "Add all values",
     # each value pinned at the moment it belongs to (DM-AREQ3).
-    let moment = session.scratchpadMomentOf(c.behaviour, c.index, c.tick)
+    let moment = session.scratchpadMomentOf(c.behaviour, c.index, c.tick,
+                                            c.path, c.line)
     for (name, value) in c.values:
       session.addToScratchpad(name, value, moment)
     s.pinValues(c.values)

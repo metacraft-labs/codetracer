@@ -37,6 +37,7 @@ import isonim/web/web_renderer
 import isonim/web/dom_api as isonim_dom
 
 import ../lib/[monaco_appearance, monaco_lib]
+from ./chord_display import displayedChordOf
 import ../stories/flow_display_modes_stories
 import ../view_vocabulary/editor_replay_classes
 import ../viewmodel/store/replay_data_store
@@ -1001,6 +1002,9 @@ proc attachOmniscienceContextMenu*(
     # Keep the menu open and refresh checkmarks/hints in place!
     if renderMenu != nil: renderMenu()
 
+  const OperationHintPrefix = "op:"
+    ## An action-group hint naming an OPERATION, whose chord the live keymap
+    ## router supplies (`displayedChordOf`), rather than spelling a chord.
   renderMenu = proc() =
     fdmClearElement(menuEl)
     # Existing CodeTracer Replay/Debug editor context menu actions (matching
@@ -1011,7 +1015,10 @@ proc attachOmniscienceContextMenu*(
         ("copy", "Copy", "Ctrl+C"),
         ("jump-line", "Jump to line", "Ctrl+Click"),
         ("run-to-cursor", "Run to Cursor", "Ctrl+F10"),
-        ("jump-backward", "Reverse Run to Cursor", "Ctrl+Shift+F10"),
+        # DM-AREQ5: the router's chord for the operation, never a literal
+        # (`OperationHintPrefix`, resolved by `displayedChordOf` below).
+        ("jump-backward", "Reverse Run to Cursor",
+         OperationHintPrefix & "debugger.reverse-run-to-cursor"),
         ("jump-call", "Jump to call", "Ctrl+Alt+Click"),
       ],
       @[
@@ -1027,7 +1034,11 @@ proc attachOmniscienceContextMenu*(
         sep.setAttribute(cstring"role", cstring"separator")
         menuEl.appendChild(sep)
       for entry in grp:
-        let (actId, actLabel, actHint) = entry
+        let (actId, actLabel, actHintSpec) = entry
+        let actHint =
+          if actHintSpec.startsWith(OperationHintPrefix):
+            $displayedChordOf(actHintSpec[OperationHintPrefix.len .. ^1])
+          else: actHintSpec
         let btn = fdmCreateEl("button", "ct-omni-ctx-item is-editor-action")
         btn.setAttribute(cstring"type", cstring"button")
         btn.setAttribute(cstring"role", cstring"menuitem")

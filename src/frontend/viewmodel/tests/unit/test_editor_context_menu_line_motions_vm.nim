@@ -12,25 +12,31 @@
 ##      line motions are `editor_line_motions.editorLineMotionEntries` — the
 ##      descriptor the desktop's `ui/editor.createContextMenuItems` builds its
 ##      items from too) offers every required line motion.
-##   2. At least 8 of its entries carry a NON-EMPTY hint, and EVERY hint is
+##   2. At least 8 of its entries carry a NON-EMPTY chord, and EVERY hint is
 ##      exactly what a real `KeymapRouter` answers for the entry's operation
-##      (`hintsAreTheRouters`) — under the default CUA base, under each other
-##      base for the reverse motion, and under a user `keybindings.json`.
-##      An operation no key reaches shows no hint at all.
+##      beside the pointer gesture `Editor-Pane.md` § "The in-app
+##      documentation of these gestures" lists for it (`hintsAreTheRouters`,
+##      against this file's own copy of that table, `SpecGestures`) — under
+##      the default CUA base, under each other base for the reverse motion,
+##      and under a user `keybindings.json`. An operation no key reaches
+##      shows no chord at all, and a menu with no router shows only the
+##      gestures.
 ##   3. Overriding a shortcut changes the very next menu's hint.
 ##   4. Reverse Run to Cursor through `HeadlessDebugSession`, against a REAL
-##      `replay-server`, moves only backward, and refuses a line the
-##      recording reaches only later (the session stays where it was), while
-##      Run to Cursor reaches that same line (the line is reachable — the
-##      refusal is the direction's).
+##      `replay-server` over a recorded loop, lands on the LATEST earlier
+##      visit of the line (not the first), and — from the middle of the
+##      trace, with earlier steps behind it — refuses a line the recording
+##      reaches only later (the session stays where it was), while Run to
+##      Cursor reaches that same line (the refusal is the direction's).
 ##
 ## ## Negative controls (live, same predicates)
 ##
 ## `hasEveryLineMotion` and `hintsAreTheRouters` are the ONE predicates the
 ## rule and the controls call (Verification-Harness-Traps.md: "one
 ## predicate, one function"). The controls feed them a menu with "Reverse
-## Run to Cursor" dropped, and a menu whose Run to Cursor hint is the old
-## literal `"CTRL+F10"`, and require both to answer false.
+## Run to Cursor" dropped, a menu whose Run to Cursor hint is the old
+## literal `"CTRL+F10"`, and a menu whose gestures were dropped (the chords
+## alone), and require all three to answer false.
 ##
 ## ## Mutation arms (each must turn this suite RED)
 ##
@@ -38,6 +44,10 @@
 ##     Run to Cursor's hint `"CTRL+F10"` instead of asking the router.
 ##   * `-d:dmM4FalsifyOmitReverseRunToCursor` — the descriptor leaves
 ##     "Reverse Run to Cursor" out.
+##   * `-d:dmM4FalsifyDropGestureHints` — `editorMenuHint` shows the chord
+##     alone, dropping the documented pointer gestures.
+##
+## `src/frontend/viewmodel/tests/run-dm-m3-m4-mutations.py` runs them.
 ##
 ## Compile + run:
 ##   nim c -r --path:src/frontend/viewmodel \
@@ -45,8 +55,9 @@
 ##
 ## Required environment for the real-engine case: `REPLAY_SERVER_BIN`, or a
 ## replay-server at one of the standard checkout locations
-## (`src/common/replay_server_path`). The trace is the in-repo
-## `src/db-backend/trace` fixture. A missing engine FAILS; nothing skips.
+## (`src/common/replay_server_path`), and the Python recorder
+## (`loop_recording_fixture`). A missing engine or recorder FAILS; nothing
+## skips.
 
 import std/[os, sequtils, strutils, unittest]
 
@@ -55,6 +66,7 @@ import ../../keymap/[base_keymaps, context_keys, editing_keymap, keymap_router,
                      scope_path, user_keymap]
 import ../../headless_session
 import ../../../../common/replay_server_path
+import ./loop_recording_fixture
 
 # ---------------------------------------------------------------------------
 # The router a front-end asks, where the editor of a replay holds the focus
@@ -90,6 +102,18 @@ const
     ## callable), Jump to Value Origin (on an inspectable symbol), and the
     ## line's breakpoint, inline breakpoint and tracepoint toggles.
 
+const SpecGestures: array[ContextAction, string] = block:
+  ## `Editor-Pane.md` § "The in-app documentation of these gestures", copied
+  ## here rather than read from `editorGestureOf`, so a descriptor that drops
+  ## or rewrites a gesture disagrees with the spec this test holds it to.
+  var g: array[ContextAction, string]
+  g[caAddBreakpoint] = "<click left of the line number>"
+  g[caDeleteBreakpoint] = "<click on the red dot>"
+  g[caJumpToLine] = "<Middle click on line>, CTRL+<click on line>"
+  g[caJumpToCall] = "CTRL+ALT+<click function name>"
+  g[caAddTracepoint] = "Enter<on line>"
+  g
+
 proc menuAt(chordOf: ChordOf): ContextMenuModel =
   ## The Debug-mode menu at column 19 of `total = apply(left) + 1`: on the
   ## inspectable symbol `left`.
@@ -113,12 +137,20 @@ proc hasEveryLineMotion(m: ContextMenuModel): bool =
       return false
   true
 
+proc expectedHint(action: ContextAction; chordOf: ChordOf): string =
+  ## The router's chord (none without a router) beside the spec's gesture.
+  let chord =
+    if chordOf.isNil: "" else: chordOf(editorHintOperationOf(action))
+  if chord.len == 0: SpecGestures[action]
+  elif SpecGestures[action].len == 0: chord
+  else: chord & " · " & SpecGestures[action]
+
 proc hintsAreTheRouters(m: ContextMenuModel; chordOf: ChordOf): bool =
-  ## Every entry's hint is exactly the router's chord for its operation —
-  ## so a spelled literal, a stale chord or a hint on an unbound operation
-  ## all answer false.
+  ## Every entry's hint is exactly the router's chord for its operation
+  ## beside the spec's gesture for it — so a spelled literal, a stale chord,
+  ## a chord on an unbound operation or a dropped gesture all answer false.
   for e in m.entries:
-    let expected = chordOf(editorHintOperationOf(e.action))
+    let expected = expectedHint(e.action, chordOf)
     if e.hint != expected:
       checkpoint("entry " & e.label & " hints '" & e.hint &
                  "', the router says '" & expected & "'")
@@ -126,7 +158,8 @@ proc hintsAreTheRouters(m: ContextMenuModel; chordOf: ChordOf): bool =
   true
 
 proc boundCount(m: ContextMenuModel): int =
-  m.entries.countIt(it.hint.len > 0)
+  ## The entries whose hint carries a CHORD (the gesture stripped off).
+  m.entries.countIt(it.hint.len > 0 and it.hint != SpecGestures[it.action])
 
 proc entryOf(m: ContextMenuModel; action: ContextAction): ContextMenuEntry =
   for e in m.entries:
@@ -154,6 +187,26 @@ suite "DM-M4: the editor menu's line motions and live shortcut hints":
     # No bogus hint: an operation no key reaches shows none.
     check chordOf("debugger.jump-forward-to-call") == ""
     check m.entryOf(caJumpForwardToCall).hint == ""
+    # The documented gestures stay beside the chords (Editor-Pane.md § "The
+    # in-app documentation of these gestures").
+    echo "  MEASURED gesture hints: Add breakpoint [",
+         m.entryOf(caAddBreakpoint).hint, "], Jump to line [",
+         m.entryOf(caJumpToLine).hint, "], Jump to call [",
+         m.entryOf(caJumpToCall).hint, "], Add tracepoint [",
+         m.entryOf(caAddTracepoint).hint, "]"
+    check m.entryOf(caAddBreakpoint).hint ==
+      "F9 · <click left of the line number>"
+    check m.entryOf(caJumpToCall).hint.endsWith(
+      "CTRL+ALT+<click function name>")
+    check m.entryOf(caJumpToLine).hint.endsWith(
+      "<Middle click on line>, CTRL+<click on line>")
+    check m.entryOf(caAddTracepoint).hint.endsWith("Enter<on line>")
+    let onBreakpoint = editorTextContextMenu("/rec/main.py", 31,
+                                             breakpoint = lbEnabled,
+                                             chordOf = chordOf)
+    check onBreakpoint.entryOf(caDeleteBreakpoint).hint ==
+      "F9 · <click on the red dot>"
+    check onBreakpoint.hintsAreTheRouters(chordOf)
     # The motions are in the descriptor's order, contiguous.
     let labels = m.entries.mapIt(it.label)
     let at = labels.find(JumpToLineLabel)
@@ -218,8 +271,18 @@ suite "DM-M4: the editor menu's line motions and live shortcut hints":
     var missing = good
     missing.entries = good.entries.filterIt(it.action != caReverseRunToCursor)
     check not missing.hasEveryLineMotion()
-    # A menu built with no router hints nothing — not a literal.
-    check menuAt(nil).boundCount() == 0
+    # The gestures dropped (the first DM-M4 cut): the chords alone.
+    var chordsOnly = good
+    for e in chordsOnly.entries.mitems:
+      e.hint = chordOf(editorHintOperationOf(e.action))
+    check not chordsOnly.hintsAreTheRouters(chordOf)
+    # A menu built with no router shows no chord — not a literal — but
+    # still documents the gestures.
+    let bare = menuAt(nil)
+    check bare.boundCount() == 0
+    check bare.hintsAreTheRouters(nil)
+    check bare.entryOf(caAddBreakpoint).hint ==
+      "<click left of the line number>"
 
   test "the symbol and callee rules":
     check valueSymbolAt("    total = apply(left) + 1", 19) == "left"
@@ -246,86 +309,86 @@ suite "DM-M4: the editor menu's line motions and live shortcut hints":
 # (4) Reverse Run to Cursor against a real engine
 # ---------------------------------------------------------------------------
 
-proc repoRoot(): string =
-  var dir = currentSourcePath().parentDir
-  while dir.len > 0:
-    if dirExists(dir / "src" / "db-backend") and
-       dirExists(dir / "src" / "frontend"):
-      return dir
-    let parent = dir.parentDir
-    if parent == dir:
-      break
-    dir = parent
-  raise newException(IOError,
-    "could not locate codetracer repo root from " & currentSourcePath())
-
 proc findReplayServer(): string =
   result = locateReplayServer()
   if result.len == 0:
     raise newException(IOError, missingReplayServerMessage())
 
-proc tracePath(): string =
-  let p = repoRoot() / "src" / "db-backend" / "trace"
-  if not fileExists(p / "trace.ct"):
-    raise newException(IOError, "missing trace fixture at " & p)
-  p
-
 suite "DM-M4: Reverse Run to Cursor moves only backward (real replay-server)":
 
   test "test_editor_context_menu_line_motions_and_live_shortcuts":
-    let s = newHeadlessDebugSession(tracePath(), findReplayServer())
+    # A loop line visited nine times, so "backward" has a LATEST earlier
+    # visit to land on, distinct from the first one (`recordLoopProgram`).
+    let trace = recordLoopProgram()
+    defer: removeDir(trace.parentDir)
+    let s = newHeadlessDebugSession(trace, findReplayServer())
     defer: s.close()
-    let file = s.getCurrentFile()
+    # Self-calibrating: every visit of the recorded file, read by stepping
+    # from the start — nothing hardcoded but the program's own lines.
     let startTick = s.getCurrentRRTicks()
-    let startLine = s.getCurrentLine()
-    require file.len > 0
-    # Self-calibrating: the lines the recording visits after the start, in
-    # order, read by stepping — nothing hardcoded.
     var visits: seq[tuple[line: int; tick: uint64]] = @[]
-    for _ in 0 ..< 8:
-      s.stepForward()
-      if s.getCurrentFile() == file:
+    var file = ""
+    for _ in 0 ..< 60:
+      s.stepIn()   # into `accumulate`: every line it runs, in order
+      if s.getCurrentFile().endsWith(LoopSourceName):
+        file = s.getCurrentFile()
         visits.add (s.getCurrentLine(), s.getCurrentRRTicks())
-    require visits.len >= 3
-    echo "  MEASURED start ", file, ":", startLine, " tick ", startTick,
-         "; visits ", visits
+      if s.getCurrentLine() == LoopReturnLine:
+        break
+    require file.len > 0
+    echo "  MEASURED start tick ", startTick, "; visits ", visits
 
-    # --- Backward to a line visited earlier: lands there, EARLIER ----------
+    # MID-TRACE: the 4th visit of the loop body, with earlier visits of it
+    # (three) and of everything before it.
+    var bodyVisits: seq[uint64] = @[]
+    for v in visits:
+      if v.line == LoopBodyLine: bodyVisits.add v.tick
+    require bodyVisits.len >= 5
+    s.gotoTick(bodyVisits[3])
     let here = s.getCurrentRRTicks()
-    let earlier = visits[1]
-    require earlier.tick < here
-    s.sourceLineJump(file, earlier.line, lineJumpBehaviourOf(caReverseRunToCursor))
+    require here == bodyVisits[3] and s.getCurrentLine() == LoopBodyLine
+
+    # --- Backward to the loop body: the LATEST earlier visit -------------
+    var expected = 0'u64
+    var earlierCount = 0
+    for v in visits:
+      if v.line == LoopBodyLine and v.tick < here:
+        expected = max(expected, v.tick)
+        inc earlierCount
+    require earlierCount >= 2   # the latest and the first differ
+    require expected != bodyVisits[0]
+    s.sourceLineJump(file, LoopBodyLine,
+                     lineJumpBehaviourOf(caReverseRunToCursor))
     let landed = s.getCurrentRRTicks()
-    echo "  MEASURED reverse to line ", earlier.line, ": tick ", here, " -> ",
-         landed, " line ", s.getCurrentLine()
-    check s.getCurrentLine() == earlier.line
+    echo "  MEASURED reverse to line ", LoopBodyLine, ": tick ", here, " -> ",
+         landed, " (latest earlier visit ", expected, ", first ",
+         bodyVisits[0], ")"
+    check s.getCurrentLine() == LoopBodyLine
+    check landed == expected
     check landed < here
 
-    # --- A line reached only LATER: refused, the session unmoved ----------
-    # Back to the start, before every visit; pick a line first visited after
-    # it and never at or before it.
-    s.gotoTick(startTick)
-    require s.getCurrentRRTicks() == startTick
-    var forwardOnly = -1
+    # --- MID-TRACE refusal: a line first visited strictly LATER ----------
+    s.gotoTick(here)
+    require s.getCurrentRRTicks() == here
+    var firstReturn = high(uint64)
     for v in visits:
-      if v.line != startLine and v.tick > startTick:
-        forwardOnly = v.line
-        break
-    require forwardOnly > 0
+      if v.line == LoopReturnLine: firstReturn = min(firstReturn, v.tick)
+    require firstReturn != high(uint64) and firstReturn > here
+    require visits.anyIt(it.tick < here)   # earlier steps exist
     var refused = false
     try:
-      s.sourceLineJump(file, forwardOnly,
+      s.sourceLineJump(file, LoopReturnLine,
                        lineJumpBehaviourOf(caReverseRunToCursor))
     except CatchableError as e:
       refused = true
-      echo "  MEASURED reverse to forward-only line ", forwardOnly,
-           ": refused (", e.msg, ")"
+      echo "  MEASURED reverse from tick ", here, " to line ", LoopReturnLine,
+           " (first visited at ", firstReturn, "): refused (", e.msg, ")"
     check refused
-    check s.getCurrentRRTicks() == startTick
+    check s.getCurrentRRTicks() == here
 
     # --- Control: the same line IS reachable — forward -------------------
-    s.sourceLineJump(file, forwardOnly, lineJumpBehaviourOf(caRunToCursor))
-    echo "  MEASURED run to forward-only line ", forwardOnly, ": tick ",
-         startTick, " -> ", s.getCurrentRRTicks()
-    check s.getCurrentLine() == forwardOnly
-    check s.getCurrentRRTicks() > startTick
+    s.sourceLineJump(file, LoopReturnLine, lineJumpBehaviourOf(caRunToCursor))
+    echo "  MEASURED run to line ", LoopReturnLine, ": tick ", here, " -> ",
+         s.getCurrentRRTicks()
+    check s.getCurrentLine() == LoopReturnLine
+    check s.getCurrentRRTicks() == firstReturn

@@ -37,7 +37,9 @@ import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 119
+const ExpectedAssertions = 120
+  ## 119 -> 120 (DM-M3/M4 rework): the text menu's press is checked to be on
+  ## line 31's row before it is made on `left`.
   ## Two checks cover Top in the tab and dock-label menus.
   ## K19: 108 -> 116 — a Files node opens the Files pane's menu (its four
   ## rows, the reason on three, a disabled entry inert, Edit opening the
@@ -365,9 +367,13 @@ suite "PLAT-50 on a real terminal: the editor (K10-K13)":
 
   test "a right click in the text: the desktop's menu, and Run to Cursor runs there":
     var sess = open()
-    discard sess.waitFor("return left + right")
-    let (r31, c31) = sess.snap().editorRowOfLine(31)
-    sess.press(r31, c31 + 12, RightButton)
+    let (rText, cText) = sess.waitFor("return left + right")
+    let (r31, _) = sess.snap().editorRowOfLine(31)
+    ck rText == r31
+    # On `left` itself (its second cell): the press the comment below
+    # describes. A column counted from the gutter lands on `return`, which
+    # names no value, so it offered no "Jump to Value Origin".
+    sess.press(r31, cText + "return ".len + 1, RightButton)
     let (rc, cc) = sess.waitFor("Run to Cursor")
     let s = sess.snap()
     # The desktop's entries, in its order (`plat50-desktop.electron.json`,
@@ -756,11 +762,14 @@ suite "PLAT-50 on a real terminal: the scratchpad (K23, K33, K36)":
     # The Scratchpad tab: both pinned, each with its close button.
     let (rs, cs) = sess.waitFor(" Scratchpad ")
     sess.press(rs, cs + 2)
-    let (rl, cl) = sess.waitFor("✕ left: 2")
-    ck sess.snap().findRow("✕ right: 3")[0] == rl + 1
+    # DM-AREQ3: each row's `↺` (Jump to Pinned Moment) between the close
+    # button and the name — both pins carry a moment (the argument its
+    # call's, the inline value its step's).
+    let (rl, cl) = sess.waitFor("✕ ↺ left: 2")
+    ck sess.snap().findRow("✕ ↺ right: 3")[0] == rl + 1
     sess.press(rl, cl)
-    discard sess.waitFor("✕ left: 2", present = false)
-    ck sess.snap().findRow("✕ right: 3")[0] == rl
+    discard sess.waitFor("✕ ↺ left: 2", present = false)
+    ck sess.snap().findRow("✕ ↺ right: 3")[0] == rl
     sess.quit()
 
 suite "PLAT-50 on a real terminal: the event log's order (K26)":

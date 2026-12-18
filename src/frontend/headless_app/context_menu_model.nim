@@ -317,3 +317,27 @@ const ContextActionOperations*: array[ContextAction, string] = [
   ## The operation each context menu action runs (Input-Routing §3.2): the
   ## array's index type makes it total, and `test_plat64_operation_mapping`
   ## asserts every name is catalogued and none is listed twice.
+
+const
+  JumpToPinnedMomentLabel* = "Jump to Pinned Moment"
+    ## DM-AREQ3: a Scratchpad entry's entry (Scratchpad-Pane.md).
+  RemoveScratchpadEntryLabel* = "Remove"
+  NoPinnedMomentReason* = "the entry was pinned without a moment"
+
+func scratchpadEntryContextMenu*(index: int64;
+                                 hasMoment: bool): ContextMenuModel =
+  ## A Scratchpad entry's right-click menu (`Scratchpad-Pane.md`
+  ## `DM-AREQ3`): "Jump to Pinned Moment" — disabled, with the reason, for an
+  ## entry pinned before the session had a position — and "Remove". Here,
+  ## not in `pane_clicks`, because the desktop's DOM menu
+  ## (`isonim_scratchpad_view.scratchpadRowMenuItems`, JavaScript) is built
+  ## from it too, so all three front-ends offer the same two entries.
+  ContextMenuModel(
+    kind: cmkScratchpadEntry,
+    target: ContextTarget(pane: paneScratchpad, index: index),
+    entries: @[
+      ContextMenuEntry(label: JumpToPinnedMomentLabel,
+                       action: caJumpToPinnedMoment, enabled: hasMoment,
+                       reason: (if hasMoment: "" else: NoPinnedMomentReason)),
+      ContextMenuEntry(label: RemoveScratchpadEntryLabel,
+                       action: caRemoveScratchpadEntry, enabled: true)])

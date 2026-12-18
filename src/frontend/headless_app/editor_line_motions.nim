@@ -7,7 +7,8 @@
 ## `pane_clicks.editorTextContextMenu`; both take the line-motion entries —
 ## labels, order, actions and HINTS — from `editorLineMotionEntries` here, so
 ## a motion offered on one front-end is offered on all three, and none spells
-## a chord: every hint is the live keymap router's (`ChordOf`).
+## a chord: every chord in a hint is the live keymap router's (`ChordOf`),
+## shown beside the pointer gesture the entry documents (`editorGestureOf`).
 ##
 ## Kept apart from `pane_clicks` (which re-exports it) because the desktop's
 ## renderer compiles to JavaScript and must not take `pane_clicks`' native
@@ -107,14 +108,53 @@ func editorHintOperationOf*(action: ContextAction): string =
   of caAddBreakpoint, caDeleteBreakpoint: "editor.toggle-breakpoint"
   else: ContextActionOperations[action]
 
-proc editorMenuHint*(action: ContextAction; chordOf: ChordOf): string =
-  ## DM-AREQ5: an editor-menu entry's hint — THE ROUTER'S chord for its
-  ## operation, never a spelled literal, so a rebinding shows at the next
-  ## menu and an unbound operation shows no hint at all.
+const EditorHintSeparator* = " · "
+  ## Between an entry's chord and its pointer gesture (`joinEditorHint`).
+
+func editorGestureOf*(action: ContextAction): string =
+  ## The POINTER GESTURE an editor-menu entry documents beside its chord —
+  ## the menu's hints are the only in-app description of the editor's
+  ## gestures (`Editor-Pane.md` § "The in-app documentation of these
+  ## gestures"), so they stay. A gesture is no keyboard chord: DM-AREQ5
+  ## forbids spelling a CHORD (the router's job, `editorMenuHint`), not
+  ## naming the click that does the same thing. "" for an entry with none.
+  case action
+  of caAddBreakpoint: "<click left of the line number>"
+  of caDeleteBreakpoint: "<click on the red dot>"
+  of caJumpToLine: "<Middle click on line>, CTRL+<click on line>"
+  of caJumpToCall: "CTRL+ALT+<click function name>"
+  of caAddTracepoint: "Enter<on line>"
+  else: ""
+
+func joinEditorHint*(chord, gesture: string): string =
+  ## An editor-menu hint from its two parts: `chord · gesture` when both
+  ## exist, either alone otherwise, "" when neither does.
+  if chord.len == 0: gesture
+  elif gesture.len == 0: chord
+  else: chord & EditorHintSeparator & gesture
+
+proc editorMenuChord*(action: ContextAction; chordOf: ChordOf): string =
+  ## DM-AREQ5: THE ROUTER'S chord for an editor-menu entry's operation,
+  ## never a spelled literal, so a rebinding shows at the next menu and an
+  ## unbound operation (or a menu built with no router) shows none.
   if chordOf.isNil:
     return ""
   let operation = editorHintOperationOf(action)
   if operation.len == 0: "" else: chordOf(operation)
+
+proc editorMenuHint*(action: ContextAction; chordOf: ChordOf): string =
+  ## DM-AREQ5 + `Editor-Pane.md` § "The in-app documentation of these
+  ## gestures": an editor-menu entry's hint — the router's chord
+  ## (`editorMenuChord`) beside the entry's pointer gesture
+  ## (`editorGestureOf`), joined by `joinEditorHint`.
+  var gesture = editorGestureOf(action)
+  # MUTATION ARM (H1, `run-dm-m3-m4-mutations.py`):
+  # `-d:dmM4FalsifyDropGestureHints` drops the gestures, as the first
+  # DM-M4 cut did; `test_editor_context_menu_line_motions_vm` and
+  # `test_plat50_click_models` must turn RED under it.
+  when defined(dmM4FalsifyDropGestureHints):
+    gesture = ""
+  joinEditorHint(editorMenuChord(action, chordOf), gesture)
 
 func lineJumpBehaviourOfOperation*(operation: string): string =
   ## The `ct/source-line-jump` behaviour a line-motion operation asks for, as
@@ -147,8 +187,8 @@ proc editorLineMotionEntries*(symbol = ""; chordOf: ChordOf = nil):
   ##   * "Jump to Value Origin" on the inspectable `symbol` under the
   ##     pointer (`valueSymbolAt`) — absent when there is none.
   ##
-  ## Each hint is the router's chord for the entry's operation
-  ## (`editorMenuHint`).
+  ## Each hint is the router's chord for the entry's operation, beside the
+  ## entry's pointer gesture when it has one (`editorMenuHint`).
   template motion(title: string; act: ContextAction): ContextMenuEntry =
     ContextMenuEntry(label: title, action: act, enabled: true,
                      hint: editorMenuHint(act, chordOf))

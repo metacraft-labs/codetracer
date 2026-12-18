@@ -290,7 +290,9 @@ proc annotationsOf*(values: openArray[EditorValue]):
   ## The shared producer's values, in the terminal pane's shape. A pure
   ## re-spelling — name and value unchanged — so nothing is decided here.
   for v in values:
-    result.add inline_annotations.Annotation(name: v.name, value: v.value)
+    result.add inline_annotations.Annotation(name: v.name, value: v.value,
+                                             rrTicks: v.rrTicks,
+                                             hasTick: v.hasTick)
 
 proc lineAnnotationsOf*(byLine: Table[int, seq[EditorValue]]):
                        seq[(int, seq[inline_annotations.Annotation])] =
@@ -310,7 +312,9 @@ proc lineAnnotationsOf*(byLine: Table[int, seq[EditorValue]]):
       var value = v.value.strip()
       for c in ['\n', '\r', '\t']:
         value = value.replace(c, ' ')
-      anns.add inline_annotations.Annotation(name: v.name, value: value)
+      anns.add inline_annotations.Annotation(name: v.name, value: value,
+                                             rrTicks: v.rrTicks,
+                                             hasTick: v.hasTick)
     result.add (line, anns)
 
 proc lineConditionSpansOf*(

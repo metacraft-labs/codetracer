@@ -92,6 +92,9 @@ from ../viewmodel/viewmodels/flow_layout import
   FlowLayoutEvent, FlowValueText, groupStepsByLine,
   textOf, truncatedOf, tooltipOf
 from isonim/web/dom_api import nil
+# DM-AREQ3: a flow value is pinned at its own step's moment.
+from ../viewmodel/store/types as vm_store_types import nil
+from ../viewmodel/viewmodels/moment_jumps import tickMomentOf
 
 type
   WR = WebRenderer
@@ -739,28 +742,50 @@ proc removeExpandedFlow(self: FlowComponent, line: int) =
   if self.multilineZones.hasKey(line):
     removeMonacoViewZone(self.editorUI.monacoEditor, self.multilineZones[line].zoneID)
 
+proc stepMoment*(self: FlowComponent, stepCount: int): ScratchpadMoment =
+  ## The moment flow step `stepCount` recorded its values at: its own tick,
+  ## at its line of the flow's file, in the flow's function — what a value
+  ## pinned from that step names (`Scratchpad-Pane.md` DM-AREQ3), so two
+  ## iterations of one line keep two moments and pinning moves nothing.
+  ## Uncaptured (the Scratchpad then stamps the current stop) when there is
+  ## no such step.
+  if self.flow.isNil or stepCount notin self.flow.steps.low .. self.flow.steps.high:
+    return ScratchpadMoment()
+  let step = self.flow.steps[stepCount]
+  let file =
+    if self.flow.highLevelPath.len > 0: self.flow.highLevelPath
+    else: self.flow.path
+  tickMomentOf(uint64(max(0, step.rrTicks)),
+               vm_store_types.Location(file: file, line: step.line),
+               functionName = self.flow.functionName)
+
 proc openValue*(self: FlowComponent, stepCount: int, name: cstring, before: bool) =
   ## Pin the step's values (all of them when `name` is empty) to the
   ## scratchpad, through the same route every other "add to scratchpad" of the
   ## flow and the editor takes (`openValueInScratchpad`, which the session's
-  ## Scratchpad ViewModel answers).
+  ## Scratchpad ViewModel answers) — each at THE STEP'S OWN moment
+  ## (`stepMoment`), never the stop the session stands at.
   if self.flow.isNil or stepCount notin self.flow.steps.low .. self.flow.steps.high:
     return
   let step = self.flow.steps[stepCount]
+  let moment = self.stepMoment(stepCount)
   if name == cstring"":
     if before:
       for valueName, value in step.befores:
         self.api.openValueInScratchpad(
-          ValueWithExpression(expression: valueName, value: typedValue(value)))
+          ValueWithExpression(expression: valueName, value: typedValue(value),
+                              moment: moment))
     else:
       for valueName, value in step.afters:
         self.api.openValueInScratchpad(
-          ValueWithExpression(expression: valueName, value: typedValue(value)))
+          ValueWithExpression(expression: valueName, value: typedValue(value),
+                              moment: moment))
   else:
     let value = if before: step.beforeOf(name) else: step.afterOf(name)
     if not value.isNil:
       self.api.openValueInScratchpad(
-        ValueWithExpression(expression: name, value: typedValue(value)))
+        ValueWithExpression(expression: name, value: typedValue(value),
+                            moment: moment))
   self.redraw()
 
 const FlowHoverDelayMs = 300
@@ -1710,11 +1735,15 @@ proc flowValueMenuItem(self: FlowComponent, entry: FlowValueMenuEntry,
       of fvmaJump:
         self.jumpToLocalStep(stepCount)
       of fvmaScratchpad:
-        self.api.openValueInScratchpad(ValueWithExpression(expression: name, value: typedValue(beforeValue)))
+        self.api.openValueInScratchpad(ValueWithExpression(
+          expression: name, value: typedValue(beforeValue),
+          moment: self.stepMoment(stepCount)))
         data.redraw()
       of fvmaScratchpadAll:
+        let moment = self.stepMoment(stepCount)
         for key, value in self.flow.steps[stepCount].befores:
-          self.api.openValueInScratchpad(ValueWithExpression(expression: key, value: typedValue(value)))
+          self.api.openValueInScratchpad(ValueWithExpression(
+            expression: key, value: typedValue(value), moment: moment))
         data.redraw()
   )
 
@@ -1964,7 +1993,9 @@ proc flowSimpleValue*(
     input.stop = true
     if input.button == 0:
       if input.ctrl:
-        self.api.openValueInScratchpad(ValueWithExpression(expression: cstring(displayName), value: typedValue(valueOf(side))))
+        self.api.openValueInScratchpad(ValueWithExpression(
+          expression: cstring(displayName), value: typedValue(valueOf(side)),
+          moment: self.stepMoment(stepCount)))
         data.redraw()
       else:
         self.jumpToLocalStep(stepCount)

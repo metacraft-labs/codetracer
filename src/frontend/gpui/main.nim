@@ -12810,8 +12810,10 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
     # DM-AREQ3: each value pinned at the moment it belongs to (a call
     # argument's call, a history entry's tick, else the current stop).
     let source = target.scratchpadMomentSourceOf()
+    let place = target.scratchpadMomentPlaceOf()
     let moment = gSession.scratchpadMomentOf(source.behaviour, source.index,
-                                             source.tick)
+                                             source.tick, place.path,
+                                             place.line)
     for (name, value) in target.scratchpadSamplesOf(action):
       gSession.addToScratchpad(name, value, moment)
     traceGesture("scratchpad " &
@@ -14376,7 +14378,14 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
   onTarget("calltrace.remember-moment"):
     rememberCallMomentOf(r, c.target.index)
   onTarget("scratchpad.add-value"):
-    gSession.addToScratchpad(c.target.expression, c.target.text)
+    # DM-AREQ3: pinned at the moment the target names (an inline value's
+    # own step), as the menu's "Add value to scratchpad" pins it.
+    let source = c.target.scratchpadMomentSourceOf()
+    let place = c.target.scratchpadMomentPlaceOf()
+    gSession.addToScratchpad(c.target.expression, c.target.text,
+                             gSession.scratchpadMomentOf(
+                               source.behaviour, source.index, source.tick,
+                               place.path, place.line))
     traceGesture("scratchpad " &
                  $gSession.session.scratchpadVM.entries.val.len & " value(s)")
     redrawPaneOf(r, paneScratchpad)
@@ -15179,14 +15188,21 @@ proc onPaneClick(c: GPaneClick) =
       return
     let v = row.values[i]
     if c.button == gbRight:
+      # DM-AREQ3: the value's own step moment rides with the menu, so its
+      # pins are made there and not at the stop the session stands at.
       openContextMenuAt(r, flowValueContextMenu(editorPath(), c.line, v.name,
-                                                v.value, lineValuesOf(row)),
+                                                v.value, lineValuesOf(row),
+                                                tick = v.rrTicks,
+                                                hasTick = v.hasTick),
                         c.x, c.y)
     elif c.button == gbLeft and c.ctrl:
-      # K36: Ctrl+click on a value is a pointer row (`scratchpad.add-value`).
+      # K36: Ctrl+click on a value is a pointer row (`scratchpad.add-value`),
+      # pinned at the value's own step (DM-AREQ3).
       discard pressElement(r, paneEditor, ekValue, "",
-                           ContextTarget(pane: paneEditor, expression: v.name,
-                                         text: v.value),
+                           ContextTarget(pane: paneEditor, path: editorPath(),
+                                         line: c.line, expression: v.name,
+                                         text: v.value, tick: v.rrTicks,
+                                         hasTick: v.hasTick),
                            gestureOfClick(c), c.x, c.y)
     elif c.button == gbLeft:
       traceGesture(v.name & " = " & v.value & " is the value at this step")

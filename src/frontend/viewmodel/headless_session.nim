@@ -1873,7 +1873,10 @@ proc loadValueHistory*(s: HeadlessDebugSession; expression: string;
   for r in resp{"body", "results"}.getElems:
     result.add ValueHistoryRow(
       locationTicks: r{"location", "rrTicks"}.getBiggestInt(0),
-      valueText: presentedValueText(r{"value"}, budget))
+      valueText: presentedValueText(r{"value"}, budget),
+      locationPath: r{"location", "path"}.getStr(""),
+      locationLine: r{"location", "line"}.getInt(0),
+      functionName: r{"location", "functionName"}.getStr(""))
   if not s.session.stateVM.isNil:
     s.session.stateVM.updateHistory(expression, result)
 
@@ -1950,19 +1953,42 @@ proc addToScratchpad*(s: HeadlessDebugSession; expression, value: string;
   vm.addValue(ScratchpadValueEntry(expression: expression, valueText: value,
                                    moment: moment))
 
+proc historyPlaceAt(s: HeadlessDebugSession; tick: uint64):
+    tuple[file: string; line: int; functionName: string] =
+  ## Where the value-history entry recorded at `tick` was observed, from the
+  ## rows the State ViewModel holds (`loadValueHistory` stores them); empty
+  ## when no loaded history has an entry there.
+  let vm = s.session.stateVM
+  if vm.isNil:
+    return
+  for rows in vm.valueHistory.val.values:
+    for row in rows:
+      if row.locationTicks >= 0 and uint64(row.locationTicks) == tick and
+         row.locationPath.len > 0:
+        return (row.locationPath, row.locationLine, row.functionName)
+
 proc scratchpadMomentOf*(s: HeadlessDebugSession; source: string;
-                         index: int64; tick: uint64): ScratchpadMoment =
+                         index: int64; tick: uint64; path = "";
+                         line = 0): ScratchpadMoment =
   ## The moment a scratchpad pin names by its source
   ## (`pane_clicks.scratchpadMomentSourceOf`): `"call"` — the loaded
   ## call-trace row `index`'s; `"tick"` — a stop at `tick` (a value-history
-  ## entry), located where the session is; anything else — none, so
-  ## `ScratchpadVM.addValue` stamps the current stop.
+  ## entry, an editor's flow value), placed at `path:line` when the caller
+  ## knows it (`pane_clicks.scratchpadMomentPlaceOf`: a flow value's line),
+  ## else where the loaded value history observed it, so its label names a
+  ## place and not a bare tick (DM-AREQ3 Observation 4); anything else —
+  ## none, so `ScratchpadVM.addValue` stamps the current stop.
   case source
   of "call":
     if s.session.calltraceVM.isNil: ScratchpadMoment()
     else: s.session.calltraceVM.callMomentAt(index)
   of "tick":
-    tickMomentOf(tick, Location())
+    if path.len > 0:
+      tickMomentOf(tick, Location(file: path, line: line))
+    else:
+      let place = s.historyPlaceAt(tick)
+      tickMomentOf(tick, Location(file: place.file, line: place.line),
+                   functionName = place.functionName)
   else:
     ScratchpadMoment()
 

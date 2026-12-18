@@ -30,7 +30,7 @@ steps:
   - click: { at: 'editor[file="main.py"]/line[number="8"]', anchor: caret(3), button: right }
   - wait: { until: { at: context-menu, present: true }, timeout: 10s }
   - expect: { at: 'context-menu/menu-item[label="Add Inline Breakpoint"]', hint: Shift+F9 }
-  - expect: { at: 'context-menu/menu-item[label="Add breakpoint"]', hint: "<click left of the line number>" }
+  - expect: { at: 'context-menu/menu-item[label="Add breakpoint"]', hint: { contains: "<click left of the line number>" } }
   - click: 'context-menu/menu-item[label="Add Inline Breakpoint"]'
   - expect: { at: 'editor[file="main.py"]/line[number="8"]', inline-breakpoints: { count: 1 } }
   - click: { at: 'editor[file="main.py"]/line[number="8"]', anchor: caret(3), button: right }

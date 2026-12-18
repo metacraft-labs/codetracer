@@ -112,6 +112,7 @@ ROOT = HERE.parents[3]            # .../codetracer
 
 # --- subjects ---------------------------------------------------------------
 PANECLICKS = "src/frontend/headless_app/pane_clicks.nim"
+LINEMOTIONS = "src/frontend/headless_app/editor_line_motions.nim"
 RUNTIME = "src/frontend/tui/app/runtime.nim"
 TUISESSION = "src/frontend/tui/host/tui_session.nim"
 HSESSION = "src/frontend/viewmodel/headless_session.nim"
@@ -195,7 +196,7 @@ IGT = str(ISONIM_GPUI_DIR / "tests" / "test_input_focus.nim")
 DESKTOP_GATE = "scripts/plat50-capture-electron.sh"
 SPEC = "src/tests/gui/tests/visual/plat50-desktop-capture.spec.ts"
 
-SUBJECTS = [PANECLICKS, RUNTIME, TUISESSION, HSESSION, STORE, NATIVEHOST,
+SUBJECTS = [PANECLICKS, LINEMOTIONS, RUNTIME, TUISESSION, HSESSION, STORE, NATIVEHOST,
             MOUSE, BINDING, SHELL, ROLES, TOPBAR, CTXMENU,
             FILETREE, POINTLIST, GLYPHS, CLI, TUIAPP, TUIMAIN, CHROME,
             WINTOP, WINCLICKS, GPUIMAIN, GPUILEAVES, DESKEDITOR, GRENDERER,
@@ -259,7 +260,7 @@ RESULT_LINE = re.compile(r"^\s*(?:\x1b\[[0-9;]*m)*\[(OK|FAILED)\]\s*"
 V_TAB = "a tab's menu, and a docked pane's label's"
 V_PLAIN = "the editor's menu on a plain line: every entry enabled"
 V_BPLINE = "the editor's menu on a breakpoint's line"
-V_CALL = "a call's menu: its children"
+V_CALL = "a call's menu: its children, and Remember Moment (DM-AREQ4)"
 V_VALUES = "an argument's, a variable's and an inline value's menus"
 V_ROWS = "the rows this milestone implements, by front-end"
 V_WORD = "the word a column is in, or ends; none on a separator"
@@ -415,13 +416,16 @@ ARMS = [
         '      entry(DesktopTabMenuLabels[0], caPinLeft),\n      entry(DesktopTabMenuLabels[1], caPinBottom),\n',
         '      entry(DesktopTabMenuLabels[1], caPinBottom),\n      entry(DesktopTabMenuLabels[0], caPinLeft),\n',
         V_TAB, "the tab menu's pins out of the desktop's order"),
-    Arm("PC2", PANECLICKS,
-        'entry("Run to Cursor", caRunToCursor, hint = "CTRL+F10"),',
-        'entry("Run to Cursor", caRunToCursor),',
+    # PC2, PC3 RE-AIMED 2026-12-18 (DM-M4): the line motions, and their
+    # router-resolved hints, are `editor_line_motions.editorLineMotionEntries`;
+    # the breakpoint entries go through `editorTextContextMenu`'s `addEntry`.
+    Arm("PC2", LINEMOTIONS,
+        '  var runToCursor = motion(RunToCursorLabel, caRunToCursor)\n',
+        '  var runToCursor = ContextMenuEntry(label: RunToCursorLabel, action: caRunToCursor, enabled: true)\n',
         V_PLAIN, "Run to Cursor loses the desktop's key hint"),
     Arm("PC3", PANECLICKS,
-        'result.entries.add entry("Enable breakpoint", caEnableBreakpoint)',
-        'result.entries.add entry("Disable breakpoint", caEnableBreakpoint)',
+        '    addEntry("Enable breakpoint", caEnableBreakpoint)\n',
+        '    addEntry("Disable breakpoint", caEnableBreakpoint)\n',
         V_BPLINE, "a disabled breakpoint's line offers Disable"),
     Arm("PC4", PANECLICKS,
         "            enabled = hasChildren,\n",
@@ -501,9 +505,11 @@ ARMS = [
         "  of caClosePane: rt.layout(cmdRemovePane(target.pane))\n",
         "  of caClosePane: discard\n",
         S_TABMENU, "the tab menu's Close closes nothing"),
+    # RT14, GM4 RE-AIMED 2026-12-18 (DM-M4): each front-end's menu asks the
+    # shared `lineJumpBehaviourOf`; the defect is planted at its call there.
     Arm("RT14", RUNTIME,
-        '                  of caRunToCursor: "forward"\n',
-        '                  of caRunToCursor: "backward"\n',
+        '      behaviour: lineJumpBehaviourOf(action)))\n',
+        '      behaviour: (if action == caRunToCursor: "backward" else: lineJumpBehaviourOf(action))))\n',
         K_TEXTMENU, "the terminal's Run to Cursor runs backward"),
     Arm("RT15", RUNTIME,
         "      enabled: action == caEnableBreakpoint))\n",
@@ -662,8 +668,8 @@ ARMS = [
         '    of pfLineJump:\n      if c.ctrl: return\n      try:\n        gSession.sourceLineJump(path, c.line, "smart")\n',
         G_CTRL, "GPUI's Ctrl+click goes nowhere"),
     Arm("GM4", GPUIMAIN,
-        '         of caRunToCursor: "forward"\n',
-        '         of caRunToCursor: "backward"\n',
+        '    lineMotionTo(r, target.path, target.line, lineJumpBehaviourOf(action))\n',
+        '    lineMotionTo(r, target.path, target.line, (if action == caRunToCursor: "backward" else: lineJumpBehaviourOf(action)))\n',
         G_TEXTMENU, "GPUI's Run to Cursor runs backward"),
     # RE-AIMED 2026-10-22: GPUI's menu entry calls the toggle the host
     # shares with the terminal (`session_driver.toggleCallChildren`). NOT YET
@@ -864,16 +870,22 @@ ARMS = [
         '        "sortAscending": asc,\n',
         '        "sortAscending": true,\n',
         K_ORDER, "the log's order always sent ascending"),
+    # HS9, RT34, GM18 RE-AIMED 2026-12-18 (DM-M3 rework): a history row now
+    # carries its place, and a Ctrl+click pin its value's own moment; the
+    # defects are the same.
     Arm("HS9", HSESSION,
-        '      valueText: presentedValueText(r{"value"}, budget))\n',
-        '      valueText: "")\n',
+        '      valueText: presentedValueText(r{"value"}, budget),\n',
+        '      valueText: "",\n',
         K_VALUE, "a value's history rows lose their values"),
     Arm("HS10", HSESSION,
         '  parseOriginChain(resp.getOrDefault("body"))\n',
         '  OriginChain()\n',
         K_VALUE, "the origin chain the engine answered is dropped"),
+    # HS11, RT25, SP1 RE-AIMED 2026-12-18 (DM-M3): a pin carries its moment
+    # (`addToScratchpad`), and an entry has a refocus control beside its
+    # close button (`scratchpadHitAt`, the terminal's route).
     Arm("HS11", HSESSION,
-        "  vm.addValue(ScratchpadValueEntry(expression: expression, valueText: value))\n",
+        "  vm.addValue(ScratchpadValueEntry(expression: expression, valueText: value,\n                                   moment: moment))\n",
         "  discard vm\n",
         K_SCRATCH, "nothing reaches the scratchpad"),
     # --- 1. the sweep's other rows: the terminal ------------------------------
@@ -900,8 +912,8 @@ ARMS = [
         '    rt.openTracepointEditorAt("", 0)\n',
         K_TRACEPOINT, "the tracepoint lands on the stop's line, not the chosen one"),
     Arm("RT25", RUNTIME,
-        "    if hit.row < 0 or not hit.close:\n",
-        "    if hit.row < 0 or hit.close:\n",
+        "    if hit.close:\n      return rt.pressElement(event, paneScratchpad, ekButton,\n                             \"scratchpad.remove\", target, outcome)\n",
+        "    if not hit.close and not hit.refocus:\n      return rt.pressElement(event, paneScratchpad, ekButton,\n                             \"scratchpad.remove\", target, outcome)\n",
         K_SCRATCH, "the close button does nothing, the value's text removes it"),
     # RT26 RE-AIMED 2026-11-09: `e91f95ce8` moved the code; same defect.
     Arm("RT26", RUNTIME,
@@ -941,8 +953,8 @@ ARMS = [
         "      outcome.originRetry = line\n",
         K_VALUE, "`:origin` waits for a move again (the freeze)"),
     Arm("RT34", RUNTIME,
-        "    outcome.requestClick(PaneClickRequest(kind: pcScratchpadAdd,\n                                          values: @[(c.target.expression,\n                                                     c.target.text)]))\n",
-        "    outcome.requestClick(PaneClickRequest(kind: pcScratchpadAdd,\n                                          values: @[]))\n",
+        "    outcome.requestClick(PaneClickRequest(kind: pcScratchpadAdd,\n                                          values: @[(c.target.expression,\n                                                     c.target.text)],\n",
+        "    outcome.requestClick(PaneClickRequest(kind: pcScratchpadAdd,\n                                          values: @[],\n",
         K_SCRATCH, "Ctrl+click on an inline value pins nothing"),
     Arm("RT35", RUNTIME,
         "    if hit.arg >= 0 and hit.arg < call.args.len:\n",
@@ -1005,8 +1017,8 @@ ARMS = [
         '          else: " " & glyphs.glyph(grSortAscending))',
         K_ORDER, "the header's arrow points the other way"),
     Arm("SP1", SCRATCHPANE,
-        "  result = ScratchpadHit(row: i, close: col == area.col)\n",
-        "  result = ScratchpadHit(row: i, close: col == area.col + 1)\n",
+        "  result = ScratchpadHit(row: i, close: col == area.col,\n",
+        "  result = ScratchpadHit(row: i, close: col == area.col + 1,\n",
         K_SCRATCH, "the close button's hit a cell off"),
     # --- 1. the sweep's other rows: GPUI --------------------------------------
     # GM14 RE-AIMED 2026-11-09: `ffec0f79a`: GPUI's column breakpoint is
@@ -1033,8 +1045,8 @@ ARMS = [
         "    discard\n",
         G_SCRATCH, "GPUI's close button removes nothing"),
     Arm("GM18", GPUIMAIN,
-        "  onTarget(\"scratchpad.add-value\"):\n    gSession.addToScratchpad(c.target.expression, c.target.text)\n",
-        "  onTarget(\"scratchpad.add-value\"):\n    discard\n",
+        "    gSession.addToScratchpad(c.target.expression, c.target.text,\n                             gSession.scratchpadMomentOf(\n",
+        "    discard (c.target.expression, c.target.text,\n                             gSession.scratchpadMomentOf(\n",
         G_FLOW, "GPUI's Ctrl+click on a value pins nothing"),
     Arm("GM19", GPUIMAIN,
         '    copyToClipboard(gSession.getCurrentFile(), "the path"))\n',

@@ -456,8 +456,10 @@ proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
       if not recorded.isNil:
         value = present(recorded, FlowBudget,
                         presenters = withVisualisers(visualisers)).root.text
-    result.mgetOrPut(line, @[]).add EditorValue(name: st.expression,
-                                                value: value)
+    # DM-AREQ3: the value carries its step's moment, so a pin names it.
+    result.mgetOrPut(line, @[]).add EditorValue(
+      name: st.expression, value: value,
+      rrTicks: uint64(max(0, st.rrTicks)), hasTick: st.hasTick)
 
 proc currentTickOf*(flow: FlowVM): int =
   ## The debugger's tick, as the flow's own store holds it — what

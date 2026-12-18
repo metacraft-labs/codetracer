@@ -120,6 +120,14 @@ type
       ## The loop the step ran in (the backend's `FlowStep.loop`; 0: none).
     iteration*: int
       ## Its iteration of that loop.
+    rrTicks*: int
+      ## The step's own moment (the backend's `FlowStep.rrTicks`): where its
+      ## values were recorded, so a value pinned from the flow is pinned
+      ## THERE, not at the stop the session stands at (`Scratchpad-Pane.md`
+      ## DM-AREQ3 — two iterations of one line keep two moments).
+    hasTick*: bool
+      ## `rrTicks` came from the window (tick 0 included); false on a row a
+      ## host or a test built without one.
 
   FlowStepEvent* = object
     ## An event a step recorded (`FlowStep.events`): output the program
@@ -1144,7 +1152,9 @@ proc flowStepEntriesOf*(window: FlowLayoutWindow; file: string):
         before: b,
         after: a,
         loop: st.loopIndex,
-        iteration: st.iteration)
+        iteration: st.iteration,
+        rrTicks: st.rrTicks,
+        hasTick: true)
 
 proc flowStepEntriesOf*(view: JsonNode): seq[FlowStepEntry] =
   ## `flowStepEntriesOf` over one wire view, decoded once.

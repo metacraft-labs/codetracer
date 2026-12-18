@@ -50,10 +50,15 @@ import viewmodels/event_log_vm
 # 284 -> 285 (CTF-M7): K78, the top bar's inbox group (+1, its row).
 # 285 -> 298 (DM-M3): "Remember Moment" on a call (+2), a Scratchpad entry's
 #   menu (+7), whose moment a scratchpad pin names (+4).
-const ExpectedAssertions = 306
+const ExpectedAssertions = 318
   ## 306 SINCE DM-M4: the editor menu built with no router is checked to
-  ## show no hint on any of its 11 entries (DM-AREQ5), in place of three
+  ## show no chord on any of its 11 entries (DM-AREQ5), in place of three
   ## literal-hint checks.
+  ## 306 -> 314: those 11 hints are the documented gestures exactly, and a
+  ## routed menu joins chord and gesture (+8: six entries, the red dot with
+  ## and without a router).
+  ## 314 -> 318 (DM-M3 rework): a flow value's menu names its own step's
+  ## moment and place (+4).
 
 var countedAssertions = 0
 
@@ -181,11 +186,41 @@ suite "PLAT-50: the context menus are the desktop's":
     ck m.target.text == "    return left + right"
     for e in m.entries:
       ck e.enabled
-    # DM-AREQ5: a menu built with no router shows no hint at all — every
-    # hint is the router's chord (`test_editor_context_menu_line_motions_and_
-    # live_shortcuts` holds the hints to a real router).
-    for e in m.entries:
-      ck e.hint == ""
+    # DM-AREQ5: a menu built with no router shows no CHORD — every chord is
+    # the router's (`test_editor_context_menu_line_motions_and_live_shortcuts`
+    # holds them to a real router) — but still documents the pointer
+    # gestures (Editor-Pane.md § "The in-app documentation of these
+    # gestures"), exactly and nowhere else.
+    const gestures = ["", "", "<Middle click on line>, CTRL+<click on line>",
+                      "", "", "CTRL+ALT+<click function name>", "", "",
+                      "<click left of the line number>", "", "Enter<on line>"]
+    for i, e in m.entries:
+      ck e.hint == gestures[i]
+    # With a router, its chord stands beside the gesture ("chord · gesture"),
+    # alone where the entry documents no gesture, and the gesture alone
+    # where no key reaches the operation.
+    let chordOf: ChordOf = proc(operation: string): string =
+      case operation
+      of "editor.toggle-breakpoint": "F9"
+      of "debugger.run-to-cursor": "Ctrl+F10"
+      of "editor.toggle-inline-breakpoint": "Shift+F9"
+      else: ""
+    let routed = editorTextContextMenu("/a/main.py", 31,
+                                       lineText = "    return left + right",
+                                       column = 12, token = "left",
+                                       chordOf = chordOf)
+    ck routed.entries[8].hint == "F9 · <click left of the line number>"
+    ck routed.entries[3].hint == "Ctrl+F10"
+    ck routed.entries[9].hint == "Shift+F9"
+    ck routed.entries[2].hint == "<Middle click on line>, CTRL+<click on line>"
+    ck routed.entries[5].hint == "CTRL+ALT+<click function name>"
+    ck routed.entries[10].hint == "Enter<on line>"
+    let onDot = editorTextContextMenu("p", 31, breakpoint = lbEnabled,
+                                      chordOf = chordOf)
+    ck onDot.entries[9].action == caDeleteBreakpoint and
+       onDot.entries[9].hint == "F9 · <click on the red dot>"
+    ck editorTextContextMenu("p", 31, breakpoint = lbEnabled).entries[9].hint ==
+       "<click on the red dot>"
     ck m.entries[3].action == caRunToCursor
     ck m.entries[4].action == caReverseRunToCursor
     ck m.entries[5].action == caJumpToCall
@@ -247,7 +282,8 @@ suite "PLAT-50: the context menus are the desktop's":
 
   test "whose moment a scratchpad pin names (DM-AREQ3)":
     # A call argument: the call's; a history entry: its tick (0 included);
-    # an inline value: none, so the current stop is stamped.
+    # an inline value read at the stop: none, so the current stop is
+    # stamped; a flow value: its own step's tick, at its line.
     let arg = callArgumentContextMenu(4, "left", "2")
     ck arg.target.scratchpadMomentSourceOf() ==
        (ScratchpadMomentOfCall, 4'i64, 0'u64)
@@ -258,6 +294,13 @@ suite "PLAT-50: the context menus are the desktop's":
     ck later.target.scratchpadMomentSourceOf().tick == 77
     let inline = flowValueContextMenu("a.py", 3, "x", "1", @[("x", "1")])
     ck inline.target.scratchpadMomentSourceOf().behaviour == ""
+    ck inline.target.scratchpadMomentPlaceOf() == ("", 0)
+    let stepped = flowValueContextMenu("a.py", 3, "x", "1", @[("x", "1")],
+                                       tick = 41, hasTick = true)
+    ck stepped.target.scratchpadMomentSourceOf() ==
+       (ScratchpadMomentOfTick, 0'i64, 41'u64)
+    ck stepped.target.scratchpadMomentPlaceOf() == ("a.py", 3)
+    ck hist.target.scratchpadMomentPlaceOf() == ("", 0)
 
   test "an argument's, a variable's and an inline value's menus":
     let a = callArgumentContextMenu(4, "left", "2")

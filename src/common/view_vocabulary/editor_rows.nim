@@ -179,6 +179,14 @@ type
     ## value in one pane that PLAT-2's own risk note names.
     name*: string
     value*: string
+    rrTicks*: uint64
+      ## The moment the value was recorded at — its flow step's
+      ## (`FlowStepEntry.rrTicks`) — when `hasTick`: what a pin of it names
+      ## (`Scratchpad-Pane.md` DM-AREQ3), so a value from another iteration
+      ## is pinned at that iteration rather than at the current stop.
+    hasTick*: bool
+      ## `rrTicks` is known (tick 0 included). False for a value read at the
+      ## current stop (`currentValues`), which a pin stamps with that stop.
 
   EditorRow* = object
     ## **One row of a source editor, on any medium.**

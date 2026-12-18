@@ -19,7 +19,15 @@
 ##     frame — its tick AND its depth, which is what tells it from its caller;
 ##   * the entry's menu offers "Jump to Pinned Moment", which sends the same.
 ##   * a value pinned at a stop refocuses with `ct/history-jump` at its tick,
-##     a sample of a merged row with its own tick.
+##     a sample of a merged row with its own tick;
+##   * an entry pinned with no moment offers "Jump to Pinned Moment"
+##     DISABLED, with the reason, as the terminal and GPUI do (the shared
+##     `scratchpadEntryContextMenu`), and choosing it sends nothing;
+##   * the desktop editor menu's hints (`ui/editor.createContextMenuItems`
+##     reads them through `chord_display.displayedChordOf`): the router's
+##     chord beside the documented pointer gesture (`Editor-Pane.md` § "The
+##     in-app documentation of these gestures"), drawn into the page — what
+##     `plat70g-multiclick.spec.ts` reads from the Electron app's menu.
 ##
 ## The backend is `MockBackendService`: the subject is the desktop's wiring
 ## from a click to the request it sends; whether the ENGINE serves that
@@ -50,6 +58,13 @@ import ../viewmodel/viewmodels/[calltrace_vm, scratchpad_vm]
 import ../viewmodel/views/isonim_calltrace_view
 import ../viewmodel/views/isonim_scratchpad_view
 import ../context_menu_item
+# The desktop editor menu's hints (DM-AREQ5): the shared descriptor, read
+# through the desktop's own chord surface, from a real keymap router.
+import ../headless_app/[context_menu_model, editor_line_motions]
+import ../viewmodel/keymap/[base_keymaps, context_keys, editing_keymap,
+                            keymap_router,
+                            scope_path]
+import ../ui/chord_display
 
 # ---------------------------------------------------------------------------
 # The page's side of the runner
@@ -65,6 +80,7 @@ proc removeEl(e: Element) {.importjs: "#.remove()".}
 proc qsaIn(e: Element; sel: cstring): seq[Element] {.importjs:
   "Array.from(#.querySelectorAll(#))".}
 proc textOf(e: Element): cstring {.importjs: "(#.textContent || '')".}
+proc setTextContent(e: Element; t: cstring) {.importjs: "#.textContent = #".}
 proc sleepMs(ms: int): Future[void] {.importjs:
   "(new Promise((res) => setTimeout(res, #)))".}
 
@@ -92,7 +108,9 @@ proc endCase(name: string) =
   else:
     echo "  [OK] " & name
 
-const ExpectedChecks = 23
+const ExpectedChecks = 23 + 6 + 10
+  ## 23 (DM-M3) + 6 (an entry with no moment) + 10 (the desktop editor
+  ## menu's hints, DM-M3/M4 rework).
   ## Written from a run. See the end of `main`.
 
 # ---------------------------------------------------------------------------
@@ -252,11 +270,90 @@ proc caseValueAndSampleRefocus() {.async.} =
   m.host.removeEl()
   endCase("a value refocuses to its stop, a sample to its own tick")
 
+proc caseUnpinnedEntryMenu() {.async.} =
+  beginCase()
+  let m = mount()
+  m.scratchpad.entries.val = @[ScratchpadValueEntry(expression: "x",
+    valueText: "1", moment: ScratchpadMoment(captured: false),
+    sampleMoments: @[ScratchpadMoment(captured: false)])]
+  await sleepMs(30)
+  let menu = scratchpadRowMenuItems(m.scratchpad, 0)
+  echo "    MEASURED menu: ", menu.len, " item(s)"
+  let jump = menu.itemNamed(JumpToPinnedMomentLabel)
+  ck not jump.isNil, "the entry with no moment still names the entry"
+  if not jump.isNil:
+    echo "    MEASURED Jump to Pinned Moment: disabled=", jump.disabled,
+         " reason='", jump.disabledReason, "'"
+    ck jump.disabled
+    ck ($jump.disabledReason).len > 0
+  let remove = menu.itemNamed("Remove")
+  ck not remove.isNil and not remove.disabled
+  ck m.host.qsaIn(cstring".scratchpad-refocus").len == 0,
+     "no refocus control on an entry with no moment"
+  ck m.mock.jumpsOf().len == 0
+  m.host.removeEl()
+  endCase("an entry with no moment: Jump to Pinned Moment disabled, with why")
+
+proc caseDesktopEditorMenuHints() {.async.} =
+  beginCase()
+  # The desktop's router installs `chordOfOperation` at load
+  # (`ui/key_router`); here the same shared router, CUA, the read-only
+  # replay editor focused.
+  var router = initKeymapRouter(bkCua, KeyDelivery(frontEnd: feDesktop))
+  let facts = SessionFacts(product: pmDebug, replayLoaded: true,
+                           editor: EditorFacts(readOnly: true))
+  let scope = @[element(ekWindow, "window"), pane("editor"),
+                element(ekEditor, "editor")]
+  chord_display.chordOfOperation = proc(operation: string): cstring =
+    cstring(router.chordFor(operation, facts, scope, nmNormal, ""))
+  # `ui/editor.editorChordOf`, verbatim.
+  let editorChordOf: ChordOf = proc(operation: string): string =
+    $displayedChordOf(operation)
+  var hints: seq[(string, string)] = @[]
+  for e in editorLineMotionEntries("left", editorChordOf):
+    hints.add (e.label, e.hint)
+  hints.add ("Add breakpoint", editorMenuHint(caAddBreakpoint, editorChordOf))
+  hints.add ("Delete breakpoint",
+             editorMenuHint(caDeleteBreakpoint, editorChordOf))
+  hints.add ("Add Inline Breakpoint",
+             editorMenuHint(caToggleInlineBreakpoint, editorChordOf))
+  hints.add ("Add tracepoint", editorMenuHint(caAddTracepoint, editorChordOf))
+  # Drawn into the page as the menu's label and hint columns.
+  let host = newDiv()
+  body().appendEl(host)
+  for (label, hint) in hints:
+    let row = newDiv()
+    row.setTextContent(cstring(label & "  " & hint))
+    host.appendEl(row)
+  let drawn = $host.textOf
+  echo "    MEASURED desktop menu hints: ", hints
+  proc hintOf(label: string): string =
+    for (l, h) in hints:
+      if l == label: return h
+  ck hintOf("Add breakpoint") == "F9 · <click left of the line number>"
+  ck hintOf("Delete breakpoint") == "F9 · <click on the red dot>"
+  ck hintOf("Add Inline Breakpoint") == "Shift+F9"
+  ck hintOf(RunToCursorLabel) == "Ctrl+F10"
+  ck hintOf(ReverseRunToCursorLabel) == "Ctrl+Shift+F10"
+  ck hintOf(JumpToLineLabel).endsWith(
+       "<Middle click on line>, CTRL+<click on line>")
+  ck hintOf(JumpToCallLabel).endsWith("CTRL+ALT+<click function name>")
+  ck hintOf("Add tracepoint").endsWith("Enter<on line>")
+  ck "Shift+F9" in drawn and "<click left of the line number>" in drawn
+  # No router: no chord, the gestures still documented.
+  chord_display.chordOfOperation = nil
+  ck editorMenuHint(caAddBreakpoint, editorChordOf) ==
+     "<click left of the line number>"
+  host.removeEl()
+  endCase("the desktop editor menu: the router's chord beside each gesture")
+
 proc main() {.async.} =
   echo ""
   echo "[Suite] DM-M3 on the desktop's views: Remember Moment and refocus, in Chromium"
   await caseRememberAndRefocusTheInnerFrame()
   await caseValueAndSampleRefocus()
+  await caseUnpinnedEntryMenu()
+  await caseDesktopEditorMenuHints()
   beginCase()
   inc checks
   echo "CHECKS: " & $checks

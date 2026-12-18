@@ -64,7 +64,10 @@ import ./navigation_table
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 373
+# 373 -> 376 (DM-M4): the two NORMAL bindings `Ctrl+F10` /
+# `Ctrl+Shift+F10` are each checked reachable (+2), and Ctrl+Shift+F10's
+# xterm bytes are decoded (+1).
+const ExpectedAssertions = 376
   ## PLAT-70 Part E: +6 — `g o` and `Menu` in NORMAL and INSPECT (their four
   ## reachability checks), and `CSI 29 ~` / `CSI 57363 u` decoded to `Menu`.
   ## PLAT-70 Part B: +3 — `Shift+K` (`list.show-detail`) in NORMAL and
@@ -177,6 +180,8 @@ const
     ("\x1b[15;2~", "Shift+F5"), ("\x1b[21;2~", "Shift+F10"),
     ("\x1b[23;2~", "Shift+F11"), ("\x1b[15;3~", "Alt+F5"),
     ("\x1b[21;5~", "Ctrl+F10"),
+    # DM-AREQ5's Reverse Run to Cursor: Ctrl+Shift is `1 + (1 | 4) = 6`.
+    ("\x1b[21;6~", "Ctrl+Shift+F10"),
     # PLAT-16's mode toggle. `CSI 15 ; 5 ~` is xterm's Ctrl+F5, from the same
     # ctlseqs document as every row above — the modifier parameter is
     # `1 + (Shift=1 | Alt=2 | Ctrl=4)`, so Ctrl is 5.
@@ -510,7 +515,7 @@ suite "CTUI-9: the keymap is §4.2, and it has no conflicts":
       if got notin names:
         names.add got
     ck decoded == KeyBytes.len
-    ck decoded == 93
+    ck decoded == 94   # 93 + DM-AREQ5's Ctrl+Shift+F10
 
     var unreachable: seq[string] = @[]
     var chordsChecked = 0

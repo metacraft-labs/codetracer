@@ -71,7 +71,9 @@ template ck(cond: untyped) =
   check(cond)
 
 const
-  ExpectedAssertions = 144
+  ExpectedAssertions = 145
+    ## 144 -> 145 (DM-M3/M4 rework): a call's menu offers "Remember Moment",
+    ## enabled (DM-AREQ4).
     ## 131 -> 144: M102 (#877) — a file opened from Files with the editor's
     ## tab Closed, or behind another tab, brings the editor to the front.
     ## 129 -> 131: the note keeps its words; the location is cut in its
@@ -331,8 +333,11 @@ suite "PLAT-50 GPUI: the call trace, a tab and the variables":
     let plan = windowPlan("click:call:" & applyOp & ":right")
     var labels: seq[string] = @[]
     for (l, _) in plan.menuEntries: labels.add l
-    ck labels == @["Collapse Call Children"]
+    # DM-AREQ4: the shared menu's "Remember Moment" follows the children's
+    # toggle, enabled on every call (`pane_clicks.callTraceContextMenu`).
+    ck labels == @["Collapse Call Children", "Remember Moment"]
     ck plan.menuEntries[0][1] == "true"
+    ck plan.menuEntries[1][1] == "true"
     var trace = ""
     let done = windowPlan("click:call:" & applyOp & ":right,ctx:Collapse Call Children",
                           trace = trace)

@@ -5998,15 +5998,24 @@ proc routeEditorClick(rt: TuiRuntime; under: CellArea; event: MouseEvent;
     let line = press.line
     case event.button
     of mbRight:
+      # DM-AREQ3: the value's own step moment rides with the menu, so its
+      # pins are made there and not at the stop the session stands at.
       rt.openContextMenu(flowValueContextMenu(rt.app.source.path, line, v.name,
-                                              v.value, lineValues(target)),
+                                              v.value, lineValues(target),
+                                              tick = v.rrTicks,
+                                              hasTick = v.hasTick),
                          event.row, event.col, outcome)
     of mbLeft:
       if event.ctrl:
-        # Ctrl+click on a value is a pointer row (`scratchpad.add-value`).
+        # Ctrl+click on a value is a pointer row (`scratchpad.add-value`),
+        # pinned at the value's own step (DM-AREQ3).
         discard rt.pressElement(event, paneEditor, ekValue, "",
                                 ContextTarget(pane: paneEditor,
-                                              expression: v.name, text: v.value),
+                                              path: rt.app.source.path,
+                                              line: line,
+                                              expression: v.name, text: v.value,
+                                              tick: v.rrTicks,
+                                              hasTick: v.hasTick),
                                 outcome)
       else:
         # The note GPUI's window gives for the same click (`gpui/main.nim`'s
@@ -6730,10 +6739,12 @@ proc runContextAction(rt: TuiRuntime; action: ContextAction;
       kind: pcLineJump, path: target.path, line: target.line,
       behaviour: lineJumpBehaviourOf(action)))
   of caJumpToValueOrigin:
-    # DM-AREQ5: the symbol under the pointer's origin chain, opened as the
-    # Variables pane's "Show value origin" opens a variable's.
-    outcome.requestClick(PaneClickRequest(kind: pcValueOrigin,
-                                          path: target.expression))
+    # DM-AREQ5: what the entry's chord (`editor.jump-to-value-origin`, the
+    # terminal's `o`) does, on the symbol under the pointer: `:origin
+    # <symbol>` — one hop into its origin chain, the session sought there —
+    # as GPUI's entry walks it (`walkValueOrigin`). The entry and its hint
+    # name one act; "Show value origin" is the Variables pane's other one.
+    discard rt.runCommandLine("origin " & target.expression, outcome)
   of caJumpToCall, caJumpForwardToCall, caJumpBackwardToCall:
     if target.token.len == 0:
       rt.note(if target.tokenError.len > 0:
@@ -6771,9 +6782,11 @@ proc runContextAction(rt: TuiRuntime; action: ContextAction;
     # DM-AREQ3: the moment the values belong to rides along —
     # `scratchpadMomentSourceOf` says whose it is.
     let source = target.scratchpadMomentSourceOf()
+    let place = target.scratchpadMomentPlaceOf()
     outcome.requestClick(PaneClickRequest(
       kind: pcScratchpadAdd, values: target.scratchpadSamplesOf(action),
-      behaviour: source.behaviour, index: source.index, tick: source.tick))
+      behaviour: source.behaviour, index: source.index, tick: source.tick,
+      path: place.path, line: place.line))
   of caRememberMoment:
     outcome.requestClick(PaneClickRequest(kind: pcRememberMoment,
                                           index: target.index))
@@ -10955,9 +10968,17 @@ proc buildOperationTables(rt: TuiRuntime) =
   # What the other panes' elements run (`pointer_rows`, and the operation a
   # button carries), the procedures their presses always ran.
   onTarget("scratchpad.add-value"):
+    # DM-AREQ3: pinned at the moment the target names (an inline value's
+    # own step), as the menu's "Add value to scratchpad" pins it.
+    let source = c.target.scratchpadMomentSourceOf()
+    let place = c.target.scratchpadMomentPlaceOf()
     outcome.requestClick(PaneClickRequest(kind: pcScratchpadAdd,
                                           values: @[(c.target.expression,
-                                                     c.target.text)]))
+                                                     c.target.text)],
+                                          behaviour: source.behaviour,
+                                          index: source.index,
+                                          tick: source.tick,
+                                          path: place.path, line: place.line))
   onTarget("point-list.select"):
     rt.app.points.selected = int(c.target.index)
   onTarget("scratchpad.remove"):

@@ -100,6 +100,13 @@ type
       ## value was observed at.
     valueText*: string
       ## Rendered form of ``HistoryResult.value`` (``textRepr``).
+    locationPath*: string
+    locationLine*: int
+    functionName*: string
+      ## ``HistoryResult.location``'s file, line and function — where the
+      ## value was observed. A Scratchpad pin of the entry names this place
+      ## beside its tick (``Scratchpad-Pane.md`` DM-AREQ3 Observation 4);
+      ## empty when the engine sent none.
 
   StateVM* = ref object of ViewModel
     ## Reactive state for the Variables pane (formerly the State pane).
@@ -751,7 +758,10 @@ proc historyRowsOf*(body: JsonNode): seq[ValueHistoryRow] =
     let value = r.getOrDefault("value")
     result.add ValueHistoryRow(
       locationTicks: r{"location", "rrTicks"}.getBiggestInt(0),
-      valueText: (if value.isNil: "" else: presentedValueText(value)))
+      valueText: (if value.isNil: "" else: presentedValueText(value)),
+      locationPath: r{"location", "path"}.getStr(""),
+      locationLine: r{"location", "line"}.getInt(0),
+      functionName: r{"location", "functionName"}.getStr(""))
 
 proc loadValueHistory*(vm: StateVM; expression: string) =
   ## Ask the engine for the history of `expression`'s value at the current

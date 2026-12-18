@@ -57,6 +57,7 @@ OPS = "src/frontend/viewmodel/editor/operations.nim"
 LANES = "src/frontend/viewmodel/viewmodels/editor_gutter_lanes.nim"
 PLANS = "src/frontend/viewmodel/sdk/breakpoints.nim"
 CLICKS = "src/frontend/headless_app/pane_clicks.nim"
+LINEMOTIONS = "src/frontend/headless_app/editor_line_motions.nim"
 RUNTIME = "src/frontend/tui/app/runtime.nim"
 ROLES = "src/frontend/tui/app/theme/roles.nim"
 MOUSE = "src/frontend/tui/app/input/mouse.nim"
@@ -72,8 +73,8 @@ PTY = "src/frontend/tui/tests/real_terminal/test_plat70g_multiclick_pty.nim"
 PLAN = "src/frontend/gpui/tests/test_plat70g_gpui_plan.nim"
 SPEC = "src/tests/gui/tests/editor/plat70g-multiclick.spec.ts"
 
-SUBJECTS = [COUNTER, POINTER, WORDS, OPS, LANES, PLANS, CLICKS, RUNTIME, ROLES,
-            MOUSE, WCLICKS, LEAVES, EDITOR, TRACE, APPEARANCE]
+SUBJECTS = [COUNTER, POINTER, WORDS, OPS, LANES, PLANS, CLICKS, LINEMOTIONS,
+            RUNTIME, ROLES, MOUSE, WCLICKS, LEAVES, EDITOR, TRACE, APPEARANCE]
 SUITES = [VMU, DIFF, PTY, PLAN, SPEC]
 
 PTY_SHIFT = "*::a Shift press is the terminal's: nothing happens"
@@ -164,9 +165,13 @@ ARMS = [
              "    if false:\n      for other in held:")],
      [(VMU, None)], "Shift+F9 not toggling: a second press puts it back"),
     # ---- the menu ---------------------------------------------------------------------
-    ("N1", [(RUNTIME, "  rt.chordOfOperation(\"editor.toggle-inline-breakpoint\")", "  \"Shift+F9\"")],
+    # N1, N2 RE-AIMED 2026-12-18 (DM-M4): the menu takes every chord from the
+    # router the runtime hands it (`chordOf`), and every gesture hint from
+    # the shared descriptor (`editor_line_motions.editorGestureOf`).
+    ("N1", [(RUNTIME, "                          rt.chordOfOperation(op),",
+             "                          (if op == \"editor.toggle-inline-breakpoint\": \"Shift+F9\" else: rt.chordOfOperation(op)),")],
      [(PTY, PTY_REBIND)], "the inline entry's hint a literal, not the active base's chord"),
-    ("N2", [(CLICKS, "hint = \"<click left of the line number>\")", "hint = \"<click line number gutter>\")")],
+    ("N2", [(LINEMOTIONS, "  of caAddBreakpoint: \"<click left of the line number>\"", "  of caAddBreakpoint: \"<click line number gutter>\"")],
      [(PTY, PTY_MENU)], "the old hint restored"),
     # ---- the front-ends ---------------------------------------------------------------
     ("T1", [(RUNTIME, "    if isMouse and event.shift:", "    if false and isMouse and event.shift:")],
@@ -192,11 +197,13 @@ ARMS = [
 
 DECLARED_SURVIVORS = set()
 
-IN_BINARY = {COUNTER, POINTER, WORDS, OPS, LANES, PLANS, CLICKS, RUNTIME, ROLES, MOUSE}
+IN_BINARY = {COUNTER, POINTER, WORDS, OPS, LANES, PLANS, CLICKS, LINEMOTIONS, RUNTIME,
+             ROLES, MOUSE}
   # Subjects compiled into `codetracer-tui`.
-IN_GPUI = {COUNTER, POINTER, WORDS, OPS, LANES, PLANS, CLICKS, WCLICKS, LEAVES}
+IN_GPUI = {COUNTER, POINTER, WORDS, OPS, LANES, PLANS, CLICKS, LINEMOTIONS, WCLICKS,
+           LEAVES}
   # Subjects compiled into `codetracer-gpui`.
-IN_DESKTOP = {EDITOR, TRACE, APPEARANCE}
+IN_DESKTOP = {EDITOR, TRACE, APPEARANCE, LINEMOTIONS}
   # Subjects compiled into the desktop's bundle.
 PTY_SUITES = {PTY}
 GPUI_SUITES = {PLAN}

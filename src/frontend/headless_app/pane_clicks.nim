@@ -104,9 +104,6 @@ const
   CollapseCallChildrenLabel* = "Collapse Call Children"
   RememberMomentLabel* = "Remember Moment"
     ## DM-AREQ4: a call-trace row's entry (Call-Trace-Pane.md §Context Menu).
-  JumpToPinnedMomentLabel* = "Jump to Pinned Moment"
-    ## DM-AREQ3: a Scratchpad entry's entry (Scratchpad-Pane.md).
-  RemoveScratchpadEntryLabel* = "Remove"
   AddToScratchpadLabel* = "Add to scratchpad"
     ## PLAT-51: the desktop's history-row entry (`ui/value.nim`'s spelling).
   AddValueToScratchpadLabel* = "Add value to scratchpad"
@@ -342,21 +339,6 @@ func callTraceContextMenu*(index: int64; hasChildren,
             reason = (if hasChildren: "" else: "the call made no calls")),
       entry(RememberMomentLabel, caRememberMoment)])
 
-func scratchpadEntryContextMenu*(index: int64;
-                                 hasMoment: bool): ContextMenuModel =
-  ## A Scratchpad entry's right-click menu (`Scratchpad-Pane.md`
-  ## `DM-AREQ3`): "Jump to Pinned Moment" — disabled, with the reason, for an
-  ## entry pinned before the session had a position — and "Remove".
-  ContextMenuModel(
-    kind: cmkScratchpadEntry,
-    target: ContextTarget(pane: paneScratchpad, index: index),
-    entries: @[
-      entry(JumpToPinnedMomentLabel, caJumpToPinnedMoment,
-            enabled = hasMoment,
-            reason = (if hasMoment: ""
-                      else: "the entry was pinned without a moment")),
-      entry(RemoveScratchpadEntryLabel, caRemoveScratchpadEntry)])
-
 func callArgumentContextMenu*(index: int64; name,
                               value: string): ContextMenuModel =
   ## A call-trace ARGUMENT's right-click menu — `isonim_calltrace_view.
@@ -530,14 +512,26 @@ func variablesContextMenu*(path: string): ContextMenuModel =
       entry("Show value origin", caShowValueOrigin, hint = "Ctrl+Shift+O")])
 
 func flowValueContextMenu*(path: string; line: int; name, value: string;
-                           lineValues: seq[NamedValue]): ContextMenuModel =
+                           lineValues: seq[NamedValue];
+                           tick = 0'u64; hasTick = false): ContextMenuModel =
   ## An inline value's right-click menu — `ui/flow.createContextMenuItems`:
   ## "Jump to value" (the step the line ran at), "Add value to scratchpad"
   ## and "Add all values to scratchpad" (every value the line shows).
+  ##
+  ## `tick` is the moment the line's step recorded its values at
+  ## (`EditorValue.rrTicks`) when `hasTick`: the pins are made THERE
+  ## (`scratchpadMomentSourceOf`, `Scratchpad-Pane.md` DM-AREQ3), so two
+  ## iterations of one line keep two moments and the session does not move.
+  # MUTATION ARM (DM-M3 rework, `run-dm-m3-m4-mutations.py`):
+  # `-d:dmM3FalsifyFlowPinAtCurrentStop` forgets the step's moment, as the
+  # first DM-M3 cut did, so every flow pin is stamped with the current stop;
+  # `test_scratchpad_moment_refocus_vm` must turn RED under it.
+  let hasTick = hasTick and not defined(dmM3FalsifyFlowPinAtCurrentStop)
   ContextMenuModel(
     kind: cmkFlowValue,
     target: ContextTarget(pane: paneEditor, path: path, line: line,
-                          expression: name, text: value, values: lineValues),
+                          expression: name, text: value, values: lineValues,
+                          tick: tick, hasTick: hasTick),
     entries: @[
       entry(JumpToValueLabel, caJumpToValue, hint = "<click on value>"),
       entry(AddValueToScratchpadLabel, caAddValueToScratchpad,
@@ -672,16 +666,30 @@ func scratchpadMomentSourceOf*(target: ContextTarget):
   ## Whose moment a scratchpad action's values are pinned at (DM-AREQ3,
   ## `Scratchpad-Pane.md`): a call ARGUMENT is the call's value at entry, so
   ## it is pinned at that call (`ScratchpadMomentOfCall`, the row `index`);
-  ## a value-history ENTRY is the value at its own tick
-  ## (`ScratchpadMomentOfTick`, `valueHistoryEntryContextMenu` keeps it in
-  ## `index`); anything else is the value at the stop the session stands at
-  ## ("": `ScratchpadVM.addValue` stamps it).
+  ## a value-history ENTRY or an editor's flow value is the value at its
+  ## own tick (`ScratchpadMomentOfTick`: `valueHistoryEntryContextMenu` and
+  ## `flowValueContextMenu` keep it in `tick`, `hasTick`); anything else is
+  ## the value at the stop the session stands at ("": `ScratchpadVM.addValue`
+  ## stamps it).
   if target.pane == paneCalltrace:
     (ScratchpadMomentOfCall, target.index, 0'u64)
   elif target.hasTick:
     (ScratchpadMomentOfTick, 0'i64, target.tick)
   else:
     ("", 0'i64, 0'u64)
+
+func scratchpadMomentPlaceOf*(target: ContextTarget):
+    tuple[path: string; line: int] =
+  ## Where a `ScratchpadMomentOfTick` pin's value was recorded, when the
+  ## target knows it: an editor's flow value is its line of its file
+  ## (DM-AREQ3 Observation 4: the moment's label names a place, not a bare
+  ## tick). ("", 0) otherwise — a value-history entry's target names the
+  ## variable, not a file, and the session looks its place up
+  ## (`HeadlessDebugSession.scratchpadMomentOf`).
+  if target.pane == paneEditor and target.hasTick and target.path.len > 0:
+    (target.path, target.line)
+  else:
+    ("", 0)
 
 func scratchpadSamplesOf*(target: ContextTarget;
                           action: ContextAction): seq[NamedValue] =

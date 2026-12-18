@@ -19,6 +19,14 @@ import std/[json, strutils]
 
 import ../store/types
 
+proc frameDepth(location: Location): int =
+  ## The frame's depth a call jump names.
+  # MUTATION ARM (DM-M3 rework, `run-dm-m3-m4-mutations.py`):
+  # `-d:dmM3FalsifyDropFrameDepth` sends every call jump without its depth,
+  # so of the frames sharing a tick the outermost is named;
+  # `test_scratchpad_moment_refocus_vm`'s rr case must turn RED under it.
+  when defined(dmM3FalsifyDropFrameDepth): 0 else: location.callstackDepth
+
 proc calltraceJumpArgs*(location: Location; rrTicks: uint64;
                         codeGeneration: int): JsonNode =
   ## The `ct/calltrace-jump` payload for the call at `location`, starting at
@@ -50,7 +58,7 @@ proc calltraceJumpArgs*(location: Location; rrTicks: uint64;
     "highLevelPath": location.file,
     "highLevelLine": location.line,
     "rrTicks": rrTicks,
-    "callstackDepth": location.callstackDepth,
+    "callstackDepth": frameDepth(location),
     "sourceGeneration": location.sourceGeneration,
     "sourceDigest": location.sourceDigest,
     "codeGeneration": codeGeneration,

@@ -73,6 +73,10 @@ type
     ## One `name: value` pair as it will appear on screen.
     name*: string
     value*: string
+    rrTicks*: uint64
+    hasTick*: bool
+      ## The moment the value was recorded at, when known
+      ## (`EditorValue.rrTicks`): what pinning it from the editor names.
 
 const
   AnnotationOpen* = "/* "

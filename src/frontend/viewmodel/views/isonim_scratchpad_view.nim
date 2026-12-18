@@ -92,7 +92,10 @@ const SampleClass* = "scratchpad-sample"
 const MomentEntryClass* = "scratchpad-moment-entry"
   ## The row modifier of a bare moment (Call Trace's "Remember Moment",
   ## DM-AREQ4): no value, its label and note are the row.
-const JumpToPinnedMomentLabel* = "Jump to Pinned Moment"
+from ../../headless_app/context_menu_model import JumpToPinnedMomentLabel,
+  scratchpadEntryContextMenu, ContextAction, caJumpToPinnedMoment,
+  caRemoveScratchpadEntry
+export JumpToPinnedMomentLabel
 
 const CloseButtonClass* =
   "ct-button-image-sm-secondary ct-panel-close ct-mr-2 scratchpad-value-close"
@@ -612,20 +615,31 @@ when defined(js):
   from kdom import nil
   from ../../context_menu_item import ContextMenuItem
 
+  proc scratchpadMenuItem(vm: ScratchpadVM; i: int; label, reason: string;
+                          action: ContextAction;
+                          enabled: bool): ContextMenuItem =
+    ## One entry of the shared model as a DOM item; its own proc so each
+    ## item's closure captures its own `action` on the JavaScript backend.
+    ContextMenuItem(
+      name: cstring(label), hint: cstring"",
+      disabled: not enabled, disabledReason: cstring(reason),
+      handler: proc(ev: kdom.Event) =
+        case action
+        of caJumpToPinnedMoment: discard vm.refocusMoment(i)
+        of caRemoveScratchpadEntry: vm.removeValue(i)
+        else: discard)
+
   proc scratchpadRowMenuItems*(vm: ScratchpadVM;
                                index: int): seq[ContextMenuItem] =
-    ## The menu of Scratchpad entry `index` (`dom_pane_presses`): "Jump to
-    ## Pinned Moment" when the entry has a moment, and "Remove".
+    ## The menu of Scratchpad entry `index` (`dom_pane_presses`): the shared
+    ## `context_menu_model.scratchpadEntryContextMenu` — "Jump to Pinned
+    ## Moment" (disabled, with why, on an entry with no moment) and "Remove",
+    ## as the terminal and GPUI offer them.
     let entries = vm.entries.val
     if index < 0 or index >= entries.len:
       return
-    let i = index
-    if entries[i].moment.captured:
-      result.add(ContextMenuItem(
-        name: cstring(JumpToPinnedMomentLabel),
-        hint: cstring"",
-        handler: proc(ev: kdom.Event) = discard vm.refocusMoment(i)))
-    result.add(ContextMenuItem(
-      name: cstring"Remove",
-      hint: cstring"",
-      handler: proc(ev: kdom.Event) = vm.removeValue(i)))
+    let model = scratchpadEntryContextMenu(int64(index),
+                                           entries[index].moment.captured)
+    for e in model.entries:
+      result.add scratchpadMenuItem(vm, index, e.label, e.reason, e.action,
+                                    e.enabled)
