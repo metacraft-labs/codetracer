@@ -25,7 +25,7 @@
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/editor-floor-test.XXXXXX")"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/editor-floor-test.XXXXXX")" || exit 1
 trap 'rm -rf "${scratch}"' EXIT
 
 passes=0
@@ -63,12 +63,18 @@ run() {
 	rc=$?
 }
 
-# expect NAME RC PATTERN — the last run exited RC and printed PATTERN.
+# expect NAME RC PATTERN... — the last run exited RC and printed every PATTERN.
 expect() {
-	if [ "${rc}" -eq "$2" ] && grep -qF -- "$3" <<<"${out}"; then
-		t_pass "$1"
+	local name="$1" want="$2" pattern ok=1
+	shift 2
+	[ "${rc}" -eq "${want}" ] || ok=0
+	for pattern in "$@"; do
+		grep -qF -- "${pattern}" <<<"${out}" || ok=0
+	done
+	if [ "${ok}" -eq 1 ]; then
+		t_pass "${name}"
 	else
-		t_fail "$1 (exit ${rc}, wanted $2 and '$3'):"
+		t_fail "${name} (exit ${rc}, wanted ${want} and '$*'):"
 		while IFS= read -r line; do
 			echo "         ${line}" >&2
 		done <<<"${out}"
@@ -123,7 +129,9 @@ d="$(tree duplicate)"
 section PLAT-24 "${Heading}" 41 >"${d}/${Plan}"
 section PLAT-24 "${Heading}" 40 >"${d}/milestones/CodeTracer-Platform.archive-1.org"
 run "${d}"
-expect "a section in two files fails" 1 "FAIL: 2 files hold a section beginning with:"
+expect "a section in two files fails" 1 "FAIL: 2 files hold a section beginning with:" \
+	"      ${d}/${Plan}" \
+	"      ${d}/milestones/CodeTracer-Platform.archive-1.org"
 
 # 5. The same section in two archives.
 d="$(tree duplicate-archives)"
@@ -132,7 +140,9 @@ section PLAT-24 "${Heading}" 41 >"${d}/milestones/CodeTracer-Platform.archive-1.
 section PLAT-24 "${Heading}" 41 >"${d}/milestones/CodeTracer-Platform.archive-2.org"
 run "${d}"
 expect "a section in two archives fails, even when they agree" 1 \
-	"FAIL: 2 files hold a section beginning with:"
+	"FAIL: 2 files hold a section beginning with:" \
+	"      ${d}/milestones/CodeTracer-Platform.archive-1.org" \
+	"      ${d}/milestones/CodeTracer-Platform.archive-2.org"
 
 # 6. The one-FLOOR-line rule still holds for a section read from an archive.
 d="$(tree two-floors)"
