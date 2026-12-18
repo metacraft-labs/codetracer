@@ -18,6 +18,8 @@ from ./editor_points import gutterMarkFor, breakpointsInFile, EditorMark, emNone
 import ./presented_value
 from ./plugin_hooks import pluginEditorMarks, PluginEditorMark
 import ./editor_surface
+import ./editor_chrome
+import ./editor_gutter_bridge
 import ../view_vocabulary/editor_replay_classes
 from ../view_vocabulary/markdown_text import markdownText
 import ../viewmodel/input/element_operations
@@ -1269,6 +1271,15 @@ proc updateGlyphMarks*(self: EditorViewComponent) =
   if editorInstance.isNil or editorInstance.getModel().isNil:
     return
   let firstLine = if self.isExpansion: self.tabInfo.location.expansionFirstLine else: 1
+  let fallbackStyle =
+    if not self.data.isNil: chromeSettingsOfConfig(self.data.config).settings.gutter.style
+    else: gsRail
+  let activeStyle = liveGutterStyleOf(self.id, fallbackStyle)
+  let nestedStyle = activeStyle in {gsNested, gsIdeFull, gsCompact}
+  let execRealLine =
+    if not traceInEditState(self) and self.path == self.location.path and self.location.line >= 1:
+      self.location.line
+    else: -1
   var decorations: seq[DeltaDecoration] = @[]
   var seen: seq[int] = @[]
   let held = breakpointsInFile($self.path)
@@ -1278,7 +1289,10 @@ proc updateGlyphMarks*(self: EditorViewComponent) =
     seen.add realLine
     let line = realLine - firstLine + 1
     let traced = self.traces.hasKey(realLine)
-    let class = glyphMarginClassOf(gutterMarkFor($self.path, realLine), traced)
+    var class = glyphMarginClassOf(gutterMarkFor($self.path, realLine), traced)
+    if nestedStyle and realLine == execRealLine:
+      if class.len > 0: class.add " ct-glyph-exec-active"
+      else: class = "ct-glyph-exec-active"
     if class.len > 0:
       # A breakpoint with a condition says so, in the mark and on hover
       # (Breakpoints-And-Tracepoints.md § Conditional breakpoints).
@@ -1303,6 +1317,8 @@ proc updateGlyphMarks*(self: EditorViewComponent) =
   # A `JsAssoc[int, _]`'s keys come back as JavaScript strings.
   for key, _ in self.traces:
     mark(parseJSInt(cast[cstring](key)))
+  if nestedStyle and execRealLine >= 1 and execRealLine notin seen:
+    mark(execRealLine)
   # §11.4.4: THE PLUGINS' MARKS. A marker is a glyph in the glyph margin,
   # never over a breakpoint or tracepoint (a line already marked keeps its
   # mark); a decoration is drawn after the line's code. Read from what the
@@ -1399,9 +1415,27 @@ proc editorLineNumber*(self: EditorViewComponent, path: cstring, line: int, isDe
 
   let trueLineNumber = if not isDeleteChunk: toCString(realLine) else: toCString(line + lineNumber - 1)
   let klass = if isDeleteChunk: cstring"diff-deleted-gutter" elif line in self.diffAddedLines: cstring"diff-added-gutter" else: cstring""
+  let fallbackStyle =
+    if not self.data.isNil: chromeSettingsOfConfig(self.data.config).settings.gutter.style
+    else: gsRail
+  let activeStyle = liveGutterStyleOf(self.id, fallbackStyle)
+  let dark =
+    if not self.data.isNil and not self.data.config.isNil:
+      monacoThemeName(self.data.config.theme) != cstring"codetracerWhite"
+    else: true
+  let liveDiag = if not isDeleteChunk and realLine >= 1: liveDiagKindAt(self.id, realLine) else: ""
+  let liveVcs =
+    if isDeleteChunk: "deleted"
+    elif line in self.diffAddedLines: "added"
+    elif realLine >= 1: liveVcsKindAt(self.id, realLine)
+    else: ""
 
-  result = editorGutterLineHtml(trueLineNumber, klass, runTestHtml,
-                                executionLine)
+  result = editorGutterLineHtml(
+    trueLineNumber, klass, runTestHtml, executionLine,
+    gutterStyle = cstring($activeStyle),
+    diagKind = cstring(liveDiag),
+    vcsKind = cstring(liveVcs),
+    darkTheme = dark)
 
 proc updateLineNumbersOnly*(self: EditorViewComponent) =
   let editorInstance = self.monacoEditor

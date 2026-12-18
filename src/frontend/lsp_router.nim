@@ -44,6 +44,7 @@ var
   syncedByEditorId = initTable[int, SyncedEntry]()
   clientsByKind = initTable[string, JsObject]()
   documentObservers = initTable[string, seq[proc () {.closure.}]]()
+  diagnosticsObservers: seq[proc (path, uri: string; version: uint64; diagnostics: JsObject) {.closure.}] = @[]
   readyKinds = initTable[string, bool]()
 
 proc detachLspDiagnostics*(kind: string)
@@ -380,8 +381,22 @@ proc reopenDocumentsForClient(kind: string) =
       ensureDocumentOpened(entry)
       requestDiagnostics(entry)
 
+proc registerDiagnosticsObserver*(
+    cb: proc(path, uri: string; version: uint64; diagnostics: JsObject) {.closure.}) =
+  if not cb.isNil:
+    diagnosticsObservers.add cb
+
+proc notifyDiagnosticsObservers(path, uri: string; version: uint64; diagnostics: JsObject) =
+  for cb in diagnosticsObservers:
+    if not cb.isNil:
+      try:
+        cb(path, uri, version, diagnostics)
+      except CatchableError:
+        discard
+
 proc applyDiagnosticsForUri(uri: string; diagItems: JsObject) =
   let normalized = uriToNormalizedPath(uri)
+  notifyDiagnosticsObservers(normalized, uri, 0'u64, diagItems)
   if normalized.len == 0 or not entriesByPath.hasKey(normalized):
     return
   let entry = entriesByPath[normalized]
@@ -533,7 +548,16 @@ proc handleDiagnostics(kind: string; params: JsObject) =
   let uriField = field(params, "uri")
   if uriField.isNil:
     return
-  let path = uriToNormalizedPath($toCString(uriField))
+  let uriStr = $toCString(uriField)
+  let path = uriToNormalizedPath(uriStr)
+  let verField = field(params, "version")
+  var ver = 0'u64
+  if not verField.isNil:
+    try:
+      ver = uint64(max(0, parseInt($toCString(verField))))
+    except ValueError:
+      ver = 0'u64
+  notifyDiagnosticsObservers(path, uriStr, ver, field(params, "diagnostics"))
   if path.len == 0 or not entriesByPath.hasKey(path):
     return
   let entry = entriesByPath[path]

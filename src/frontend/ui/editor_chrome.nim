@@ -6,6 +6,7 @@ import std/jsffi
 
 import ../types
 import ../lib/logging
+import ../lib/monaco_appearance
 import ../viewmodel/viewmodels/editor_chrome_settings
 
 export editor_chrome_settings
@@ -149,15 +150,15 @@ proc chromeOptionsJs*(settings: EditorChromeSettings): JsObject =
 proc applyChromeOptions(editor, opts: JsObject)
   {.importjs: "#.updateOptions(#)".}
 
-proc applyEditorChromeToEditor*(data: Data; editor: JsObject) =
-  ## Apply configured scrollbar, overview-ruler, and gutter options to a newly
-  ## created editor instance (SharedEditor facade or Monaco).
+proc applyEditorChromeSettingsToEditor*(editor: JsObject; settings: EditorChromeSettings) =
+  ## Live-apply `EditorChromeSettings` to any mounted editor instance
+  ## (`SharedEditor` facade or `Monaco`), installing Monaco nested glyph styles
+  ## and updating root `data-ct-gutter-*` attributes cleanly.
   if editor.isNil: return
-  let (settings, problems) = chromeSettingsOfConfig(if data.isNil: nil else: data.config)
-  for p in problems:
-    cwarn "configuration: " & p
-  applyChromeOptions(editor, chromeOptionsJs(settings))
-  let g = settings.normalized.gutter
+  let norm = settings.normalized
+  applyChromeOptions(editor, chromeOptionsJs(norm))
+  installMonacoNestedGlyphStyles()
+  let g = norm.gutter
   # Only plain names are substituted inside `emit` backticks, so compute the
   # values first; an expression such as `cstring($g.style)` would be emitted
   # verbatim and throw a ReferenceError in the renderer.
@@ -178,3 +179,12 @@ proc applyEditorChromeToEditor*(data: Data; editor: JsObject) =
       root.setAttribute('data-ct-gutter-active-line-number', activeNum ? 'true' : 'false');
     })(`editor`, `gStyle`, `gVcs`, `gDiag`, `gFold`, `gActiveNum`);
   """.}
+
+proc applyEditorChromeToEditor*(data: Data; editor: JsObject) =
+  ## Apply configured scrollbar, overview-ruler, and gutter options to a newly
+  ## created editor instance (SharedEditor facade or Monaco).
+  if editor.isNil: return
+  let (settings, problems) = chromeSettingsOfConfig(if data.isNil: nil else: data.config)
+  for p in problems:
+    cwarn "configuration: " & p
+  applyEditorChromeSettingsToEditor(editor, settings)

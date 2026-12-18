@@ -61,6 +61,14 @@ type
     gdkHint = "hint"
     gdkQuickFix = "quick-fix"
 
+  DebugGlyphKind* = enum
+    dgkNone = "none"
+    dgkBreakpoint = "breakpoint"
+    dgkBreakpointConditional = "breakpoint-conditional"
+    dgkBreakpointDisabled = "breakpoint-disabled"
+    dgkTracepoint = "tracepoint"
+    dgkBreakpointTracepoint = "breakpoint-tracepoint"
+
   OverviewRulerConfig* = object
     enabled*: bool
     lanes*: int

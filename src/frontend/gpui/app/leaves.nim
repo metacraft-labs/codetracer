@@ -266,6 +266,10 @@ const
     ## This asks for the same thing: one rounding for the whole row.
   GutterHintAttribute* = "data-ct-gutter-hint"
     ## On the hover hint's disc: its line (gesture 7a).
+  GutterStyleAttribute* = "data-ct-gutter-style"
+  GutterVcsAttribute* = "data-ct-gutter-vcs"
+  GutterDiagAttribute* = "data-ct-gutter-diag"
+  GutterQuickFixAttribute* = "data-ct-gutter-quickfix"
   GutterLaneAttribute* = "data-ct-gutter-lane"
     ## **WHICH LANE OF THE GUTTER A RUN IS** — `pointer`, `mark` or `number`
     ## (`GutterRunKind`). PLAT-35 / `PLAT35-F13`, `PLAT35-F14`.
@@ -1581,7 +1585,9 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
                      markersView = HorizontalView();
                      diagnostics: openArray[EditorDiagnostic] = [];
                      pluginMarks: openArray[EditorPluginMark] = [];
-                     continuation = false):
+                     continuation = false;
+                     gutterLine = GutterLineSnapshot();
+                     gutterStyle = gsRail):
                      GpuiElement =
   ## One row of the source editor. `stickyHeader`: drawn as Monaco's sticky
   ## widget draws a scope's first line — no number, a dim chevron after the
@@ -1669,6 +1675,19 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
         r.setStyle(mark, "height", $ExecutionMarkPx.h & "px")
         r.setStyle(mark, "flex-shrink", "0")
         r.appendChild(lane, mark)
+      elif gutterLine.diagnostic != gdkNone:
+        let (dgGlyph, dgCol) =
+          case gutterLine.diagnostic
+          of gdkError: ("●", "#F85149")
+          of gdkWarning: ("⚠", "#E5B567")
+          of gdkQuickFix: ("✦", "#FACC15")
+          of gdkInfo, gdkHint: ("ⓘ", "#58A6FF")
+          of gdkNone: ("", EditorLineNumberColour)
+        r.setAttribute(lane, GutterDiagAttribute, $gutterLine.diagnostic)
+        if gutterLine.hasQuickFix:
+          r.setAttribute(lane, GutterQuickFixAttribute, "true")
+        r.setStyle(lane, "color", dgCol)
+        r.appendChild(lane, r.createTextNode(dgGlyph))
       elif gutterSeverity(diagnostics, row.line) != blsNone:
         # §3.9: THE BUILD'S MOST SEVERE DIAGNOSTIC on the line, its icon in
         # the pointer band, in its severity's colour — over the caret's
@@ -1691,6 +1710,9 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
       r.setAttribute(lane, GutterLaneAttribute, $grkMark)
       r.setStyle(lane, "color", runs3[1].colour)
       r.setStyle(lane, "position", "relative")
+      if gutterStyle in {gsNested, gsIdeFull, gsCompact} and
+         row.pointer == eptExecution and not continuation:
+        r.setAttribute(lane, "data-ct-gutter-nested-exec", "true")
       if continuation:
         discard
       elif row.mark != emNone:
@@ -1735,7 +1757,8 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
         r.setStyle(disc, "flex-shrink", "0")
         r.appendChild(lane, disc)
     of gbFolding:
-      if foldable and not stickyHeader and not continuation:
+      let isFoldHead = foldable or gutterLine.foldState != gfsNone
+      if isFoldHead and not stickyHeader and not continuation:
         # Anchor the ordinary chevron to its owner band, never a parallel
         # gutter-relative x. Keep the icon within the band's reserved width.
         r.setStyle(lane, "position", "relative")
@@ -1749,13 +1772,32 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
         r.setStyle(holder, "width", $side & "px")
         r.setStyle(holder, "height", $side & "px")
         let chevron = r.createElement("img")
-        r.setAttribute(chevron, "data-ct-fold", "expanded")
+        let foldAttr = if gutterLine.foldState == gfsCollapsed: "collapsed" else: "expanded"
+        r.setAttribute(chevron, "data-ct-fold", foldAttr)
         r.setAttribute(chevron, "src", foldChevronPath())
         r.setStyle(chevron, "width", $side & "px")
         r.setStyle(chevron, "height", $side & "px")
         r.appendChild(holder, chevron)
         r.appendChild(lane, holder)
-    of gbVcs, gbVcsSplit:
+    of gbVcs:
+      if gutterLine.vcsChange != vlcNone and not continuation:
+        r.setAttribute(lane, GutterVcsAttribute, gutterLine.vcsChange.toVcsKindStr)
+        let bar = r.createElement("div")
+        let barW = if gutterStyle == gsCompact: 2 else: 3
+        let barCol =
+          case gutterLine.vcsChange
+          of vlcAdded: "#4ADE80"
+          of vlcModified: "#60A5FA"
+          of vlcDeletedAbove, vlcDeletedBelow: "#F85149"
+          of vlcNone: ""
+        r.setStyle(bar, "width", $barW & "px")
+        r.setStyle(bar, "height",
+                   if gutterLine.vcsChange in {vlcDeletedAbove, vlcDeletedBelow}: "5px"
+                   else: $EditorLinePx & "px")
+        r.setStyle(bar, "background-color", barCol)
+        r.setStyle(bar, "flex-shrink", "0")
+        r.appendChild(lane, bar)
+    of gbVcsSplit:
       discard # Reserved even when this row has no indicator to paint.
     r.appendChild(gutter, lane)
   if stickyHeader:
@@ -2331,7 +2373,8 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
                    viewportPx = 0; scrollLeftCols = 0; contentCols = -1;
                    caretMark = -1; overflowMarkers = false;
                    sticky: seq[tuple[line: int; text: string; top: int]] = @[];
-                   firstRowInsetPx = 0): bool =
+                   firstRowInsetPx = 0;
+                   gutterSnapshot = GutterSnapshot()): bool =
   ## Draw the source editor into `parent`. Answers whether it drew ROWS.
   ##
   ## A row, a loop control or an overlay drawn last time from the same
@@ -2375,6 +2418,11 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
   r.setAttribute(parent, EditorMediumAttribute, surface.medium)
   r.setAttribute(parent, EditorProvenanceAttribute, $surface.provenance)
   r.setAttribute(parent, EditorExecutionAttribute, $surface.executionLine)
+  var gutterByLine = initTable[int, GutterLineSnapshot]()
+  if gutterSnapshot.lineCount > 0:
+    r.setAttribute(parent, GutterStyleAttribute, $gutterSnapshot.style)
+    for gl in gutterSnapshot.lines:
+      gutterByLine[gl.line1] = gl
   if surface.report.len > 0:
     # `report` REPLACES the rows: there is nothing to draw. `notice` below
     # ACCOMPANIES them. The two were one field for the length of one test run;
@@ -2532,10 +2580,13 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
     # Every input of the row's draw: `renderEditorRow` reads nothing else
     # that can change while the window is open (its colours and sizes are
     # constants of the build).
+    let gl = gutterByLine.getOrDefault(row.line)
+    let gStyle = if gutterSnapshot.lineCount > 0: gutterSnapshot.style else: gsRail
     let digest = hash((row, rowRuns, widest, skip, caretColumn,
                        extras, selected, found, folds[i], depths[i],
                        guides, markersView, ownDiagnostics, crossRef,
-                       inset, ownPluginMarks, w.rowInLine, w.rowsInLine))
+                       inset, ownPluginMarks, w.rowInLine, w.rowsInLine,
+                       gl, gStyle))
     let key = if w.rowsInLine == 1: "row:" & $row.line
               else: "row:" & $row.line & ":" & $w.rowInLine
     let rowEl = pool.keyed(key, digest):
@@ -2546,7 +2597,9 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
                                   markersView = markersView,
                                   diagnostics = ownDiagnostics,
                                   pluginMarks = ownPluginMarks,
-                                  continuation = not first)
+                                  continuation = not first,
+                                  gutterLine = gl,
+                                  gutterStyle = gStyle)
       if w.rowsInLine > 1:
         r.setAttribute(rowEl, EditorWrapRowAttribute,
                        $w.rowInLine & "/" & $w.rowsInLine)

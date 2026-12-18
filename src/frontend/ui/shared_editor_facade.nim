@@ -24,6 +24,7 @@ import std/[jsffi, tables, strutils]
 
 import ../viewmodel/editing_core
 import ../viewmodel/editor/[selection, document_version]
+import ../viewmodel/viewmodels/editor_chrome_settings
 import ../view_vocabulary/editor_dom_frame
 import ./shared_editor
 import ./monaco_operations
@@ -720,6 +721,40 @@ proc facadeOf*(ed: SharedEditor): JsObject =
       arr.jsPush(r)
     arr
   f["onDidPaste"] = proc(h: JsObject): JsObject = ed.on("paste", h)
+  f["setGitDiffLines"] = proc(marks: JsObject) =
+    var tbl = initTable[int, OverviewMarkerKind]()
+    if not isNilOrUndef(marks):
+      var keys: JsObject
+      {.emit: [keys, " = Object.keys(", marks, ");"].}
+      for i in 0 ..< jsLen(keys):
+        let ks = $jsStr(keys[i])
+        let ln = try: parseInt(ks) except ValueError: 0
+        if ln >= 1:
+          let vs = ($jsStr(marks[cstring(ks)])).toLowerAscii
+          case vs
+          of "added", "git-added": tbl[ln] = omGitAdded
+          of "modified", "git-modified": tbl[ln] = omGitModified
+          of "deleted", "git-deleted", "deleted-above", "deleted-below": tbl[ln] = omGitDeleted
+          else: discard
+    ed.setGitDiffLines(tbl)
+  f["setGutterDiagnostics"] = proc(diags: JsObject) =
+    var tbl = initTable[int, GutterDiagnosticKind]()
+    if not isNilOrUndef(diags):
+      var keys: JsObject
+      {.emit: [keys, " = Object.keys(", diags, ");"].}
+      for i in 0 ..< jsLen(keys):
+        let ks = $jsStr(keys[i])
+        let ln = try: parseInt(ks) except ValueError: 0
+        if ln >= 1:
+          let vs = ($jsStr(diags[cstring(ks)])).toLowerAscii
+          case vs
+          of "error": tbl[ln] = gdkError
+          of "warning": tbl[ln] = gdkWarning
+          of "info", "information": tbl[ln] = gdkInfo
+          of "hint": tbl[ln] = gdkHint
+          of "quick-fix", "quickfix": tbl[ln] = gdkQuickFix
+          else: discard
+    ed.setGutterDiagnostics(tbl)
   f["getTargetAtClientPoint"] = proc(x, y: float): JsObject = nil
   f["render"] = proc(force: bool) = ed.render()
   f["getSupportedActions"] = proc(): JsObject = jsArray()

@@ -54,6 +54,7 @@ from ../../common/flow_condition_types import isConditionMarkClass
 from ../view_vocabulary/diff_regions import mergeSpans
 import ../viewmodel/viewmodels/find_vm
 import ../viewmodel/viewmodels/editor_chrome_settings
+import ../viewmodel/viewmodels/gutter_services_vm
 import ../viewmodel/viewmodels/editor_settings
 import ../viewmodel/editor/find_match
 from ../viewmodel/viewmodels/word_wrap_setting import parseWordWrapMode,
@@ -254,6 +255,9 @@ type
       ## Optional explicit 1-based line -> diagnostic/quick-fix icon kind for
       ## the IDE-Full gutter lane (also auto-populated from `markers` when not
       ## explicitly overridden).
+    gutterDiagnosticTooltips*: Table[int, string]
+      ## Optional 1-based line -> hover tooltip for gutter diagnostic/quick-fix
+      ## icons (populated from `GutterServicesVM` snapshots).
     lineHeight*: int
     charWidth*: float
     monospace*: bool
@@ -1227,6 +1231,9 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
       diagEl.setStyle("width", cstring($diagW & "px"))
       diagEl.setStyle("height", cstring($ed.lineHeight & "px"))
       diagEl.setAttr("data-ct-target", "diagnostic")
+      let tip = ed.gutterDiagnosticTooltips.getOrDefault(line1, "")
+      if tip.len > 0:
+        diagEl.setAttr("title", cstring(tip))
       diagEl.setHtml(cstring(diagnosticIconSvg(diagKind, ed.darkTheme, 13)))
       row.appendChild(diagEl)
   if deco.lineDecoClasses.len > 0:
@@ -1417,6 +1424,25 @@ proc setGitDiffLines*(ed: SharedEditor; lines: Table[int, OverviewMarkerKind]) =
 
 proc setGutterDiagnostics*(ed: SharedEditor; diags: Table[int, GutterDiagnosticKind]) =
   ed.gutterDiagnostics = diags
+  ed.requestRender()
+
+proc applyGutterSnapshot*(ed: SharedEditor; snap: GutterSnapshot) =
+  ## Apply a live `GutterServicesVM` snapshot into `SharedEditor` (VCS marks,
+  ## LSP diagnostics/quick-fix icons + tooltips, gutter style & visibility flags).
+  if ed.isNil or ed.disposed: return
+  ed.chromeSettings.gutter.style = snap.style
+  ed.chromeSettings.gutter.showGitChanges = snap.showGitChanges
+  ed.chromeSettings.gutter.showDiagnostics = snap.showDiagnostics
+  ed.chromeSettings.gutter.showFoldControls = snap.showFoldControls
+  ed.chromeSettings.gutter.highlightActiveLineNumber = snap.highlightActiveLineNumber
+  ed.chromeSettings.scrollbar.overviewRuler.showGitChanges = snap.showGitChanges
+  ed.chromeSettings.scrollbar.overviewRuler.showDiagnostics = snap.showDiagnostics
+  ed.gitDiffLines = snap.vcsLines
+  ed.gutterDiagnostics = snap.diagnosticLines
+  ed.gutterDiagnosticTooltips.clear()
+  for row in snap.lines:
+    if row.diagnosticTooltip.len > 0:
+      ed.gutterDiagnosticTooltips[row.line1] = row.diagnosticTooltip
   ed.requestRender()
 
 proc collectOverviewMarkers*(ed: SharedEditor): seq[OverviewMarker] =
@@ -3564,7 +3590,9 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
     readOnly: readOnly, options: options, darkTheme: darkTheme,
     fontSize: max(6, fontSize), charWidth: float(max(6, fontSize)) * 0.6,
     chromeSettings: DefaultEditorChromeSettings,
-    gitDiffLines: initTable[int, OverviewMarkerKind]())
+    gitDiffLines: initTable[int, OverviewMarkerKind](),
+    gutterDiagnostics: initTable[int, GutterDiagnosticKind](),
+    gutterDiagnosticTooltips: initTable[int, string]())
   inc nextEditorId
   ed.applyChromeFromOptions(options)
   ed.doc = initEditingDocument(path, text, model, delivery = DesktopDelivery)

@@ -49,6 +49,13 @@
 ## twitching between 9 and 10 lines of a freshly opened file.
 
 import std/strutils
+import codetracer_ui_components
+export codetracer_ui_components.GutterSnapshot,
+       codetracer_ui_components.GutterLineSnapshot,
+       codetracer_ui_components.GutterStyle,
+       codetracer_ui_components.VcsLineChangeKind,
+       codetracer_ui_components.GutterDiagnosticKind,
+       codetracer_ui_components.GutterFoldState
 
 import ./styled_row
 
@@ -117,6 +124,15 @@ type
     numberWidth*: int
       ## Cells reserved for the number field. `gutterWidth` is derived from
       ## this, so the two cannot disagree.
+    vcsChange*: VcsLineChangeKind
+      ## Live VCS line change from `GutterServicesVM` (`added`, `modified`, `deleted`).
+    diagnostic*: GutterDiagnosticKind
+      ## Live LSP / build diagnostic or quick-fix lightbulb from `GutterServicesVM`.
+    hasQuickFix*: bool
+    foldState*: GutterFoldState
+      ## Live folding state (`gfsNone`, `gfsExpanded`, `gfsCollapsed`).
+    gutterStyle*: GutterStyle
+      ## Active configurable gutter style (`rail`, `nested`, `ide-full`, `compact`).
 
 const
   GutterMarkCells* = 1
@@ -251,15 +267,33 @@ proc initGutterLineSpec*(line: int; numberWidth: int;
                  isInspectionLine: isInspectionLine,
                  provenance: provenance, numberWidth: numberWidth)
 
+proc applyGutterLineSnapshot*(spec: var GutterLineSpec;
+                              snap: GutterLineSnapshot;
+                              style: GutterStyle) =
+  ## Populate live VCS, LSP diagnostic/quick-fix, folding, style, and debug
+  ## marks onto a TUI `GutterLineSpec` from a `GutterServicesVM` snapshot.
+  spec.vcsChange = snap.vcsChange
+  spec.diagnostic = snap.diagnostic
+  spec.hasQuickFix = snap.hasQuickFix
+  spec.foldState = snap.foldState
+  spec.gutterStyle = style
+  if spec.mark == gmNone:
+    spec.mark =
+      case snap.debugGlyph
+      of dgkNone: gmNone
+      of dgkBreakpoint, dgkBreakpointConditional: gmBreakpoint
+      of dgkBreakpointDisabled: gmBreakpointDisabled
+      of dgkTracepoint: gmTracepoint
+      of dgkBreakpointTracepoint: gmBreakpointTracepoint
+
 proc gutterRow*(spec: GutterLineSpec; glyphs = DefaultGlyphs): StyledRow =
   ## One line's gutter, as styled spans, exactly `gutterWidth(spec.numberWidth)`
   ## cells wide.
   ##
   ## Four spans, always the same four, whatever the line: the mark, the number,
-  ## the gap, the pointer, the gap. Always-the-same-shape matters for the
-  ## emission budget — the compositor's strip cache is keyed per entry, and a
-  ## gutter whose SPAN COUNT changed when a breakpoint appeared would
-  ## invalidate every entry on the row rather than one.
+  ## the gap (or live VCS stripe), the pointer (or live diagnostic/quick-fix),
+  ## and the trailing gap. Always-the-same-shape preserves the exact cell width
+  ## (`gutterWidth`) and compositor strip-cache invariants.
   result = @[]
   if spec.hinted and spec.mark == gmNone:
     result.add StyledSpan(text: glyphs.glyph(grBreakpoint),
@@ -280,20 +314,43 @@ proc gutterRow*(spec: GutterLineSpec; glyphs = DefaultGlyphs): StyledRow =
     else: lineNumberStyle(spec.provenance)
   result.add StyledSpan(text: padLeft(number, spec.numberWidth),
                         style: numStyle)
-  result.add StyledSpan(text: repeat(' ', GutterGapCells),
-                        style: DefaultCellStyle)
+  # The 1-cell gap right of the line number carries the live VCS stripe when
+  # present (preserving exact cell width across all lines).
+  case spec.vcsChange
+  of vlcAdded:
+    result.add StyledSpan(text: "▎", style: CellStyle(role: srGutterTracepoint))
+  of vlcModified:
+    result.add StyledSpan(text: "▎", style: ExecutionPointerStyle)
+  of vlcDeletedAbove, vlcDeletedBelow:
+    result.add StyledSpan(text: "▾", style: BreakpointStyle)
+  of vlcNone:
+    result.add StyledSpan(text: repeat(' ', GutterGapCells),
+                          style: DefaultCellStyle)
 
   # THE POINTER FIELD CARRIES AT MOST ONE CURSOR, and the execution pointer
-  # wins. The two coincide exactly when the inspected frame is the frame the
-  # debugger is stopped in, and on that line "the debugger is here" is the
-  # stronger claim; the call stack pane still shows both markers on that frame's
-  # row, so nothing is lost.
+  # wins. When no execution/inspection cursor is on the line, live LSP
+  # diagnostics / quick-fix indicators (or collapsed fold markers) render cleanly
+  # in the 3-cell field without shifting code columns.
   if spec.isExecutionLine:
     result.add StyledSpan(text: glyphs.pointerField(grExecPointer),
                           style: ExecutionPointerStyle)
   elif spec.isInspectionLine:
     result.add StyledSpan(text: glyphs.pointerField(grInspectPointer),
                           style: InspectionPointerStyle)
+  elif spec.diagnostic != gdkNone:
+    case spec.diagnostic
+    of gdkError:
+      result.add StyledSpan(text: " ● ", style: BreakpointStyle)
+    of gdkWarning:
+      result.add StyledSpan(text: " ▲ ", style: ExecutionPointerStyle)
+    of gdkQuickFix:
+      result.add StyledSpan(text: " ✦ ", style: ExecutionPointerStyle)
+    of gdkInfo, gdkHint:
+      result.add StyledSpan(text: " i ", style: InspectionPointerStyle)
+    of gdkNone:
+      result.add StyledSpan(text: NoPointerGlyph, style: DefaultCellStyle)
+  elif spec.foldState == gfsCollapsed:
+    result.add StyledSpan(text: " ▸ ", style: VerifiedLineNumberStyle)
   else:
     result.add StyledSpan(text: NoPointerGlyph, style: DefaultCellStyle)
   result.add StyledSpan(text: repeat(' ', GutterGapCells),

@@ -11,14 +11,7 @@
 import std/strutils
 import ../viewmodel/viewmodels/editor_chrome_settings
 
-type
-  DebugGlyphKind* = enum
-    dgkNone = "none"
-    dgkBreakpoint = "breakpoint"
-    dgkBreakpointConditional = "breakpoint-conditional"
-    dgkBreakpointDisabled = "breakpoint-disabled"
-    dgkTracepoint = "tracepoint"
-    dgkBreakpointTracepoint = "breakpoint-tracepoint"
+export editor_chrome_settings.DebugGlyphKind
 
 func classifyDebugGlyph*(classes: openArray[string]): DebugGlyphKind =
   ## Derive the single highest-priority debug glyph kind from Monaco /

@@ -69,3 +69,9 @@ export pane_viewport
 # through the UI surface so the replay core remains free of pixel policy.
 import viewmodels/editor_gutter_lanes
 export editor_gutter_lanes
+
+# Headless ViewModel services powering live editor gutters (VCS diff hunks,
+# LSP diagnostics & quick-fixes, folding, debug marks, and overview ruler)
+# across Desktop/Web, GPUI, and TUI.
+import viewmodels/gutter_services_vm
+export gutter_services_vm

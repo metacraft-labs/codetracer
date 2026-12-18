@@ -23,7 +23,7 @@ import isonim/web/dom_api as isonim_dom
 import ../lib/[gutter_icons, monaco_appearance]
 from ../view_vocabulary/editor_dom_frame import DecoRequest
 import ../view_vocabulary/editor_replay_classes
-import ../viewmodel/viewmodels/[editor_chrome_settings, editor_gutter_lanes]
+import ../viewmodel/viewmodels/[editor_chrome_settings, gutter_services_vm]
 import ./[shared_editor, shared_editor_facade]
 
 type
@@ -83,10 +83,44 @@ pub fn verify(v: &mut Vault, amt: u64) {
     emit_ok(v.nonce);
 }"""
 
+  # Real git HEAD baselines compared live by `VcsGutterService` (Myers diff).
+  GutterDemoHeadBaseline = """// Settlement invariant verifier & replay guard
+pub struct VaultState {
+}
+
+pub fn verify_transfer(vault: &mut VaultState, amount: u64) -> bool {
+    let fee = compute_protocol_fee(amount);
+    if amount == 0 {
+        return false;
+        // removed legacy zero-transfer audit hook
+    }
+    let total = amount;
+    assert(vault.balance as u64 >= total as u64);
+    true
+}
+
+fn compute_protocol_fee(amount: Field) -> Field {
+    let bps: u64 = 25;
+    ((amount as u64) * bps / 10_000) as Field
+}"""
+
+  GalleryDemoHeadBaseline = """pub struct Vault {
+}
+pub fn verify(v: &mut Vault, amt: Field) {
+    let fee = protocol_fee(amt);
+    if amt == 0 {
+        return;
+        // removed legacy guard
+    }
+    let total = amt;
+    assert(v.balance >= total);
+    emit_ok(v.nonce);
+}"""
+
   DefaultExecLine = 12
   GalleryDefaultExecLine = 10
 
-  # Exploration (22-line) marks
+  # Exploration (22-line) debug marks seeded into `GutterServicesVM`
   DemoBreakpoints = [
     (7,  "gutter-glyph-tracepoint"),
     (9,  "gutter-glyph-breakpoint gutter-glyph-conditional"),
@@ -95,50 +129,13 @@ pub fn verify(v: &mut Vault, amt: u64) {
     (16, "gutter-glyph-breakpoint-disabled"),
   ]
 
-  DemoDiagnostics = [
-    (8,  gdkInfo),
-    (9,  gdkWarning),
-    (12, gdkQuickFix),
-    (13, gdkError),
-    (20, gdkHint),
-  ]
-
-  DemoVcs = [
-    (3,  omGitAdded),
-    (4,  omGitAdded),
-    (7,  omGitModified),
-    (10, omGitDeleted),
-    (12, omGitModified),
-    (13, omGitModified),
-    (14, omGitAdded),
-    (15, omGitAdded),
-  ]
-
-  # Gallery (15-line) marks — exact same rich state coverage, zero vertical clip
+  # Gallery (15-line) debug marks seeded into `GutterServicesVM`
   GalleryBreakpoints = [
     (5,  "gutter-glyph-tracepoint"),
     (7,  "gutter-glyph-breakpoint gutter-glyph-conditional"),
     (10, "gutter-glyph-breakpoint"),
     (12, "gutter-glyph-breakpoint-tracepoint"),
     (14, "gutter-glyph-breakpoint-disabled"),
-  ]
-
-  GalleryDiagnostics = [
-    (6,  gdkInfo),
-    (7,  gdkWarning),
-    (10, gdkQuickFix),
-    (11, gdkError),
-  ]
-
-  GalleryVcs = [
-    (2,  omGitAdded),
-    (3,  omGitAdded),
-    (5,  omGitModified),
-    (8,  omGitDeleted),
-    (10, omGitModified),
-    (11, omGitModified),
-    (12, omGitAdded),
-    (13, omGitAdded),
   ]
 
   ExecPresets = [
@@ -208,35 +205,72 @@ proc observeStoryAttrs(cb: proc()): JsObject {.importjs: """
 
 proc disposeHandle(h: JsObject) {.importjs: "(function(h){ if (h && h.dispose) h.dispose(); })(#)".}
 
-proc demoVcsTable(forGallery = false): Table[int, OverviewMarkerKind] =
-  result = initTable[int, OverviewMarkerKind]()
+proc createStoryGutterVM(forGallery = false): GutterServicesVM =
+  ## Build a real, live `GutterServicesVM` backed by `VcsGutterService`
+  ## (comparing against the real HEAD baseline), `LspGutterService`
+  ## (diagnostics + quick-fix code actions), and `FoldingGutterService`.
+  let vm = createGutterServicesVM()
+  let src = if forGallery: GalleryDemoSource else: GutterDemoSource
+  let head = if forGallery: GalleryDemoHeadBaseline else: GutterDemoHeadBaseline
+  vm.openDocument(GutterDemoPath, "file:///" & GutterDemoPath, src, 0'i64,
+                  baselineText = head, hasBaseline = true)
   if forGallery:
-    for (ln, kind) in GalleryVcs: result[ln] = kind
+    vm.setExecutionLine(GalleryDefaultExecLine)
+    vm.setTracepoint(5)
+    vm.setBreakpoint(7, enabled = true, conditional = true, condition = "amt > 0")
+    vm.setBreakpoint(10, enabled = true)
+    vm.setBreakpoint(12, enabled = true)
+    vm.setTracepoint(12)
+    vm.setBreakpoint(14, enabled = false)
+    discard vm.lsp.applyPublishedDiagnostics(vm.uri, vm.documentVersion, [
+      LspDiagnosticItem(line1: 6, col1: 5, endLine1: 6, endCol1: 30,
+                        severity: ldsInformation, source: "noir-lsp",
+                        message: "Inferred fee rate: 25 bps"),
+      LspDiagnosticItem(line1: 7, col1: 8, endLine1: 7, endCol1: 16,
+                        severity: ldsWarning, source: "noir-lsp",
+                        message: "Zero-amount transfer short-circuits fee accounting"),
+      LspDiagnosticItem(line1: 11, col1: 12, endLine1: 11, endCol1: 21,
+                        severity: ldsError, source: "noir-lsp",
+                        message: "Unchecked arithmetic overflow on vault balance")
+    ])
+    discard vm.lsp.applyCodeActions(vm.uri, vm.documentVersion, 10, [
+      LspCodeActionItem(title: "Use checked_add(amt, fee)", kind: "quickfix",
+                        line1: 10, isPreferred: true)
+    ])
   else:
-    for (ln, kind) in DemoVcs: result[ln] = kind
+    vm.setExecutionLine(DefaultExecLine)
+    vm.setTracepoint(7)
+    vm.setBreakpoint(9, enabled = true, conditional = true, condition = "amount > 0")
+    vm.setBreakpoint(12, enabled = true)
+    vm.setBreakpoint(14, enabled = true)
+    vm.setTracepoint(14)
+    vm.setBreakpoint(16, enabled = false)
+    discard vm.lsp.applyPublishedDiagnostics(vm.uri, vm.documentVersion, [
+      LspDiagnosticItem(line1: 8, col1: 5, endLine1: 8, endCol1: 42,
+                        severity: ldsInformation, source: "noir-lsp",
+                        message: "Protocol fee helper inlined into circuit"),
+      LspDiagnosticItem(line1: 9, col1: 8, endLine1: 9, endCol1: 19,
+                        severity: ldsWarning, source: "noir-lsp",
+                        message: "Comparing Field directly against literal 0"),
+      LspDiagnosticItem(line1: 13, col1: 12, endLine1: 13, endCol1: 32,
+                        severity: ldsError, source: "noir-lsp",
+                        message: "Unchecked Field-to-u64 cast may truncate high bits"),
+      LspDiagnosticItem(line1: 20, col1: 9, endLine1: 20, endCol1: 22,
+                        severity: ldsHint, source: "noir-lsp",
+                        message: "Consider extracting BPS constant")
+    ])
+    discard vm.lsp.applyCodeActions(vm.uri, vm.documentVersion, 12, [
+      LspCodeActionItem(title: "Add checked overflow guard for total = amount + fee",
+                        kind: "quickfix", line1: 12, isPreferred: true)
+    ])
+  vm
 
-proc demoDiagTable(forGallery = false): Table[int, GutterDiagnosticKind] =
-  result = initTable[int, GutterDiagnosticKind]()
-  if forGallery:
-    for (ln, kind) in GalleryDiagnostics: result[ln] = kind
-  else:
-    for (ln, kind) in DemoDiagnostics: result[ln] = kind
+proc storyVcsKindStr(vm: GutterServicesVM; line1: int): string =
+  vm.vcs.changeKindAt(line1).toVcsKindStr
 
-proc demoVcsKindStr(line1: int): string =
-  for (ln, kind) in DemoVcs:
-    if ln == line1:
-      case kind
-      of omGitAdded: return "added"
-      of omGitModified: return "modified"
-      of omGitDeleted: return "deleted"
-      else: return ""
-  ""
-
-proc demoDiagKindStr(line1: int): string =
-  for (ln, kind) in DemoDiagnostics:
-    if ln == line1:
-      return $kind
-  ""
+proc storyDiagKindStr(vm: GutterServicesVM; line1: int): string =
+  let k = vm.lsp.diagnosticKindAt(line1)
+  if k == gdkNone: "" else: $k
 
 proc buildSharedDecoRequests(ed: SharedEditor; execLine: int;
                              forGallery = false): seq[DecoRequest] =
@@ -326,7 +360,8 @@ proc buildMonacoDecoArray(execLine: int; nested: bool): JsObject {.importjs: """
     return decs;
   })(#, #)""".}
 
-proc configureSharedEditorGutter(ed: SharedEditor; s: GutterStorySettings;
+proc configureSharedEditorGutter(ed: SharedEditor; vm: GutterServicesVM;
+                                 s: GutterStorySettings;
                                  forGallery = false) =
   var chrome = DefaultEditorChromeSettings
   chrome.gutter.style = s.style
@@ -338,12 +373,12 @@ proc configureSharedEditorGutter(ed: SharedEditor; s: GutterStorySettings;
   chrome.scrollbar.overviewRuler.enabled = not forGallery
   chrome.scrollbar.overviewRuler.showDiagnostics = s.showDiagnostics
   chrome.scrollbar.overviewRuler.showGitChanges = s.showVcs
+  vm.setChromeSettings(chrome)
   ed.chromeSettings = chrome.normalized
   ed.options["folding"] = s.folding
   ed.options["glyphMargin"] = true
   ed.options["showFoldingControls"] = cstring($s.foldControls)
-  ed.setGitDiffLines(demoVcsTable(forGallery))
-  ed.setGutterDiagnostics(demoDiagTable(forGallery))
+  ed.applyGutterSnapshot(vm.viewportSnapshot(1, vm.lineCount))
   ed.flushRender()
 
 proc styleLabel(s: GutterStyle): string =
@@ -409,6 +444,7 @@ proc mountGutterExplorationShared*(container: isonim_dom.Element;
 
   var disposed = false
   var execLine = DefaultExecLine
+  let storyVm = createStoryGutterVM(forGallery = false)
   var editor: SharedEditor = nil
   var decoIds: seq[string] = @[]
   var attrObs: JsObject = nil
@@ -425,7 +461,8 @@ proc mountGutterExplorationShared*(container: isonim_dom.Element;
     else:
       editor.root.classList.remove("vs-dark")
       editor.root.classList.add("vs")
-    configureSharedEditorGutter(editor, s)
+    storyVm.setExecutionLine(execLine)
+    configureSharedEditorGutter(editor, storyVm, s)
     decoIds = editor.deltaDecorationOffsets(decoIds, buildSharedDecoRequests(editor, execLine))
     let caret = editor.offsetAt(execLine, 5)
     editor.setSelectionOffsets(caret, caret)
@@ -454,8 +491,9 @@ proc mountGutterExplorationShared*(container: isonim_dom.Element;
     let theme = if dark: CodeTracerDarkTheme else: CodeTracerWhiteTheme
     hooks.setMonacoTheme(cstring(theme))
     let s = readGutterStorySettings(gsNested)
+    let editable = readRootAttr(cstring"data-gutter-editable", cstring"false") == "true"
     let opts = gJsNew()
-    opts["readOnly"] = true
+    opts["readOnly"] = not editable
     opts["folding"] = s.folding
     opts["glyphMargin"] = true
     opts["showFoldingControls"] = cstring($s.foldControls)
@@ -466,18 +504,66 @@ proc mountGutterExplorationShared*(container: isonim_dom.Element;
     opts["fontFamily"] = cstring(CodeFontFamily)
     opts["tabSize"] = 4
     editor = newSharedEditor(cast[JsObject](host), GutterDemoSource, GutterDemoPath,
-      "rust", true, DefaultEditorFontSize, CodeFontFamily, dark, opts)
+      "rust", not editable, DefaultEditorFontSize, CodeFontFamily, dark, opts)
     editor.observeSize()
     refreshShared()
     let fac = facadeOf(editor)
+    if editable:
+      let syncLiveBuffer = proc() =
+        if disposed or editor.isNil: return
+        let txt = editor.text
+        let lines = splitDocumentLines(txt)
+        storyVm.currentText = txt
+        storyVm.lineCount = max(1, lines.len)
+        storyVm.vcs.currentText = txt
+        storyVm.vcs.currentLines = lines
+        storyVm.vcs.setBaselineText(GutterDemoHeadBaseline)
+        var diags: seq[LspDiagnosticItem] = @[]
+        var qfLine = 0
+        for idx, lineText in lines:
+          let ln = idx + 1
+          if "as u64" in lineText:
+            diags.add LspDiagnosticItem(
+              line1: ln, col1: 1, endLine1: ln, endCol1: max(2, lineText.len),
+              severity: ldsError, source: "noir-lsp",
+              message: "Unchecked Field-to-u64 cast may truncate high bits")
+          elif "== 0" in lineText:
+            diags.add LspDiagnosticItem(
+              line1: ln, col1: 1, endLine1: ln, endCol1: max(2, lineText.len),
+              severity: ldsWarning, source: "noir-lsp",
+              message: "Comparing Field directly against literal 0")
+          elif "amount + fee" in lineText and "checked_add" notin lineText:
+            qfLine = ln
+          elif "protocol_fee(" in lineText:
+            diags.add LspDiagnosticItem(
+              line1: ln, col1: 1, endLine1: ln, endCol1: max(2, lineText.len),
+              severity: ldsInformation, source: "noir-lsp",
+              message: "Protocol fee helper inlined into circuit")
+        discard storyVm.lsp.applyPublishedDiagnostics(storyVm.uri, 0'u64, diags)
+        storyVm.lsp.codeActionsByLine.clear()
+        if qfLine >= 1:
+          discard storyVm.lsp.applyCodeActions(storyVm.uri, 0'u64, qfLine, [
+            LspCodeActionItem(title: "Replace with amount.checked_add(fee)",
+                              kind: "quickfix", line1: qfLine, isPreferred: true)
+          ])
+        else:
+          discard storyVm.lsp.applyCodeActions(storyVm.uri, 0'u64, 12, @[])
+        storyVm.folding.openDocument(storyVm.uri, txt, 0)
+        editor.applyGutterSnapshot(storyVm.viewportSnapshot(1, storyVm.lineCount))
+        editor.flushRender()
+      let onContent = proc(ev: JsObject) =
+        discard ev
+        syncLiveBuffer()
+      discard fac.onDidChangeModelContent(onContent)
     let onDown = proc(ev: JsObject) =
-      {.emit: """
-        var pos = `ev` && `ev`.target && `ev`.target.position;
-        if (pos && pos.lineNumber >= 1 && pos.lineNumber <= 22) {
-          `execLine` = pos.lineNumber;
-        }
-      """.}
-      refreshShared()
+      if not editable:
+        {.emit: """
+          var pos = `ev` && `ev`.target && `ev`.target.position;
+          if (pos && pos.lineNumber >= 1 && pos.lineNumber <= 22) {
+            `execLine` = pos.lineNumber;
+          }
+        """.}
+        refreshShared()
     discard fac.onMouseDown(onDown)
     attrObs = observeStoryAttrs(proc() =
       let isDark = not gIsLightTheme()
@@ -507,6 +593,7 @@ proc mountGutterExplorationMonaco*(container: isonim_dom.Element;
 
   var disposed = false
   var execLine = DefaultExecLine
+  let storyVm = createStoryGutterVM(forGallery = false)
   var editor: JsObject = nil
   var decoIds: JsObject = nil
   var attrObs: JsObject = nil
@@ -536,13 +623,14 @@ proc mountGutterExplorationMonaco*(container: isonim_dom.Element;
     hooks.setMonacoTheme(cstring(theme))
     let styleStr = $s.style
     let nested = s.style in {gsNested, gsIdeFull, gsCompact}
+    storyVm.setExecutionLine(execLine)
     let lineNumbersCb = proc(ln: int): cstring =
       editorGutterLineHtml(
         cstring($ln),
         executionLine = (ln == execLine),
         gutterStyle = cstring(styleStr),
-        diagKind = cstring(if s.showDiagnostics: demoDiagKindStr(ln) else: ""),
-        vcsKind = cstring(if s.showVcs: demoVcsKindStr(ln) else: ""),
+        diagKind = cstring(if s.showDiagnostics: storyDiagKindStr(storyVm, ln) else: ""),
+        vcsKind = cstring(if s.showVcs: storyVcsKindStr(storyVm, ln) else: ""),
         darkTheme = dark)
     let upd = gJsNew()
     upd["folding"] = s.folding
@@ -614,8 +702,8 @@ proc mountGutterExplorationMonaco*(container: isonim_dom.Element;
         cstring($ln),
         executionLine = (ln == execLine),
         gutterStyle = cstring(styleStr),
-        diagKind = cstring(if s.showDiagnostics: demoDiagKindStr(ln) else: ""),
-        vcsKind = cstring(if s.showVcs: demoVcsKindStr(ln) else: ""),
+        diagKind = cstring(if s.showDiagnostics: storyDiagKindStr(storyVm, ln) else: ""),
+        vcsKind = cstring(if s.showVcs: storyVcsKindStr(storyVm, ln) else: ""),
         darkTheme = dark)
     editor = gCreateMonaco(cast[JsObject](host), opts)
     installMonacoGutterSeparator(editor)
@@ -655,6 +743,7 @@ proc mountGutterAllStatesGallery*(container: isonim_dom.Element;
 
   var disposed = false
   var sharedExecLine = GalleryDefaultExecLine
+  let galleryVm = createStoryGutterVM(forGallery = true)
   var attrObs: JsObject = nil
 
   # Header with title + shared live execution-state switcher controlling all 4 cards
@@ -771,7 +860,8 @@ proc mountGutterAllStatesGallery*(container: isonim_dom.Element;
       foldControls: foldMode,
       showVcs: showVcs,
       showDiagnostics: c.spec.showDiag and showDiag)
-    configureSharedEditorGutter(c.editor, cfg, forGallery = true)
+    galleryVm.setExecutionLine(sharedExecLine)
+    configureSharedEditorGutter(c.editor, galleryVm, cfg, forGallery = true)
     c.decoIds = c.editor.deltaDecorationOffsets(
       c.decoIds, buildSharedDecoRequests(c.editor, sharedExecLine, forGallery = true))
     let caret = c.editor.offsetAt(sharedExecLine, 5)

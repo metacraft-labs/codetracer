@@ -169,6 +169,9 @@ type
     wrapPolicy*: ColumnPolicy
       ## The editing document's column policy, so the pane breaks rows where
       ## the core's display motions do.
+    gutterSnapshot*: GutterSnapshot
+      ## Optional live `GutterServicesVM` snapshot feeding VCS diff stripes,
+      ## LSP diagnostics/quick-fix icons, fold states, and gutter style.
 
   EditPaneScreen* = object
     ## One painted pane, plus the counts a test asserts on. Same shape as
@@ -562,6 +565,11 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
       # and the three cells stay reserved. §3: "the gutter reused from Debug mode
       # minus the execution pointer (there is no execution)."
       spec.isInspectionLine = false
+      if model.gutterSnapshot.lineCount > 0:
+        for gl in model.gutterSnapshot.lines:
+          if gl.line1 == line:
+            spec.applyGutterLineSnapshot(gl, model.gutterSnapshot.style)
+            break
       let gutterSpans = gutterRow(spec, g.glyphs)
       var gx = area.col
       for span in gutterSpans:

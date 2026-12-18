@@ -292,6 +292,12 @@ _tlf_tui_tier1_candidates() {
 	# Unified syntax highlighting core suites (headless, linking the vendored
 	# Tree-sitter grammar archive that this lane provisions).
 	_tlf_glob src/frontend/viewmodel/syntax/tests 'test_*.nim'
+	# CTFEAT-M5's gutter-services integration suite. It lives with the other
+	# ViewModel integration suites, but it renders live snapshots through the
+	# TUI gutter (and the GPUI leaves), so it links the Tree-sitter grammar
+	# archive only this lane provisions. Real git and a real stdio LSP server,
+	# no pty: Tier-1 is where it belongs.
+	echo src/frontend/viewmodel/tests/integration/test_gutter_services_vm_nonblocking_and_real_git_lsp.nim
 }
 
 # _tlf_reject PATTERN... — filter stdin, dropping any line matching any of the

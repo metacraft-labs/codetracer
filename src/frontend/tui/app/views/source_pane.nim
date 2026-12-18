@@ -183,6 +183,9 @@ type
       ## ViewModel planner (`flowConditionHighlights`). Rendered inline over
       ## the exact condition expression cells with green/red/dim ANSI styles.
     gutterMode*: GutterMode
+    gutterSnapshot*: GutterSnapshot
+      ## Optional live `GutterServicesVM` snapshot feeding VCS diff stripes,
+      ## LSP diagnostics/quick-fix icons, fold states, and gutter style.
     degradedMessage*: string
       ## Page-Descriptions.md §14's row, when there is one. Rendered in the
       ## body rather than invented here: the string comes from the binding,
@@ -717,6 +720,11 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
       provenance = model.provenance,
       isInspectionLine = line == model.inspectionLine and line > 0)
     spec.hinted = line == model.hintLine
+    if model.gutterSnapshot.lineCount > 0:
+      for gl in model.gutterSnapshot.lines:
+        if gl.line1 == line:
+          spec.applyGutterLineSnapshot(gl, model.gutterSnapshot.style)
+          break
     if model.gutterMode == gutExecutionCounts:
       spec.numberText = model.heat.heatCountText(line, g.glyphs)
       spec.numberStyle = model.heat.heatStyle(line)
