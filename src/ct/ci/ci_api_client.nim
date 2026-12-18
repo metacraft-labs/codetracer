@@ -161,6 +161,13 @@ type
     contentHash*: string
     uploadedAt*: string
 
+  CITraceUploadRegistration* = object
+    ## Result of registering a trace: the server-assigned trace id and the
+    ## presigned URL (with its ISO-8601 expiry) to PUT the bytes to.
+    traceId*: string
+    uploadUrl*: string
+    uploadUrlExpiresAt*: string
+
   CITraceDownloadInfo* = object
     traceId*: string
     runId*: string
@@ -840,19 +847,132 @@ proc getProcessEnvironment*(client: ApiClient, token, runId: string, pid: int): 
 # Traces & Downloads
 # ---------------------------------------------------------------------------
 
+proc newClientSideError(msg, code: string): ref CIApiError =
+  result = newException(CIApiError, msg)
+  result.statusCode = 0
+  result.errorCode = code
+
+proc parseIsoTimestamp*(value: string): Option[Time] =
+  ## Parses an ISO-8601 timestamp with an explicit UTC offset, as the server
+  ## emits for `DateTimeOffset` values: `YYYY-MM-DDTHH:MM:SS`, optional
+  ## fractional seconds (any number of digits), then `Z` or `+HH:MM`/`-HH:MM`.
+  ## Returns `none` for anything else, including timestamps without an offset.
+  let v = value.strip()
+  if v.len < 20 or v[10] notin {'T', 't'}:
+    return none(Time)
+  var i = 19
+  var nanos = 0
+  if i < v.len and v[i] == '.':
+    inc i
+    var digits = 0
+    while i < v.len and v[i] in Digits:
+      if digits < 9:
+        nanos = nanos * 10 + (ord(v[i]) - ord('0'))
+      inc digits
+      inc i
+    if digits == 0:
+      return none(Time)
+    for _ in digits ..< 9:
+      nanos = nanos * 10
+  var offsetSeconds = 0
+  let zone = v[i .. ^1]
+  if zone == "Z" or zone == "z":
+    discard
+  elif zone.len == 6 and zone[0] in {'+', '-'} and zone[3] == ':' and
+       zone[1 .. 2].allCharsInSet(Digits) and zone[4 .. 5].allCharsInSet(Digits):
+    let mins = parseInt(zone[1 .. 2]) * 60 + parseInt(zone[4 .. 5])
+    offsetSeconds = (if zone[0] == '+': mins else: -mins) * 60
+  else:
+    return none(Time)
+  try:
+    let base = parse(v[0 ..< 19], "yyyy-MM-dd'T'HH:mm:ss", utc())
+    result = some(base.toTime() - initDuration(seconds = offsetSeconds) +
+                  initDuration(nanoseconds = nanos))
+  except CatchableError:
+    result = none(Time)
+
+const
+  UploadUrlMinRemainingSeconds* = 5
+    ## A presigned upload URL must still be valid for at least this long
+    ## according to the local clock. This margin only ever refuses URLs that
+    ## are about to expire; the client never extends a URL's validity to
+    ## compensate for clock skew.
+
+proc isLoopbackHost(host: string): bool =
+  let h = host.strip(chars = {'[', ']'}).toLowerAscii()
+  h == "127.0.0.1" or h == "::1" or h == "localhost"
+
+proc validatePresignedUploadUrl*(uploadUrl: string) =
+  ## Accepts `https://` URLs, and `http://` only for loopback hosts
+  ## (127.0.0.1, ::1, localhost). Every other scheme is refused.
+  let uri = parseUri(uploadUrl)
+  let scheme = uri.scheme.toLowerAscii()
+  if uri.hostname.len == 0:
+    raise newClientSideError("Upload URL has no host; refusing to upload.",
+                           "unsupported_upload_url")
+  if scheme == "https":
+    return
+  if scheme == "http" and isLoopbackHost(uri.hostname):
+    return
+  raise newClientSideError(
+    "Refusing to upload to '" & scheme & "://" & uri.hostname &
+    "': presigned upload URLs must use https (http only for loopback).",
+    "unsupported_upload_url")
+
+proc validateUploadUrlExpiry*(uploadUrlExpiresAt: string, now = getTime()) =
+  ## Refuses a missing or unparseable expiry, and one that is in the past or
+  ## less than `UploadUrlMinRemainingSeconds` away.
+  if uploadUrlExpiresAt.strip().len == 0:
+    raise newClientSideError("The server did not provide an upload URL expiry; refusing to upload.",
+                           "upload_url_expiry_missing")
+  let parsed = parseIsoTimestamp(uploadUrlExpiresAt)
+  if parsed.isNone:
+    raise newClientSideError("Unparseable upload URL expiry '" & uploadUrlExpiresAt & "'.",
+                           "upload_url_expiry_invalid")
+  if parsed.get() <= now + initDuration(seconds = UploadUrlMinRemainingSeconds):
+    raise newClientSideError("The presigned upload URL has expired (" &
+                           uploadUrlExpiresAt & ").", "upload_url_expired")
+
+proc putPresignedUpload*(uploadUrl, uploadUrlExpiresAt, bytes: string,
+                         now = getTime(),
+                         contentType = "application/octet-stream") =
+  ## Uploads `bytes` with a single HTTP PUT to a presigned storage URL, after
+  ## `validatePresignedUploadUrl` and `validateUploadUrlExpiry` pass. The URL
+  ## itself carries the authorization, so the request uses a fresh HTTP
+  ## client: no Authorization header, cookie or other CI credential is sent,
+  ## and redirects are not followed. A non-2xx response raises `CIApiError`.
+  validatePresignedUploadUrl(uploadUrl)
+  validateUploadUrlExpiry(uploadUrlExpiresAt, now)
+  var http = newHttpClient(
+    maxRedirects = 0,
+    sslContext = newContext(verifyMode = CVerifyPeer),
+    headers = newHttpHeaders({"Content-Type": contentType}))
+  defer: http.close()
+  let resp = http.request(uploadUrl, httpMethod = HttpPut, body = bytes)
+  let code = resp.code.int
+  if code < 200 or code >= 300:
+    let err = newException(CIApiError,
+      "Presigned trace upload failed: " & resp.status)
+    err.statusCode = code
+    err.errorCode = "upload_failed"
+    raise err
+
 proc uploadTraceMetadata*(client: ApiClient, token: string, runId: string,
                           recordingId: string,
-                          fileName: string, sizeBytes: int64, s3Key: string,
+                          fileName: string, sizeBytes: int64,
                           contentHash: string,
-                          pid: int = 0): string =
+                          pid: int = 0): CITraceUploadRegistration =
   ## POST /api/v1/ci/runs/{runId}/traces
+  ##
+  ## Registers a trace. The server assigns the storage key, so none is sent;
+  ## the response carries a presigned `uploadUrl` (and its
+  ## `uploadUrlExpiresAt`) to which the bytes are then PUT.
   withRetry("uploadTraceMetadata"):
     let url = client.baseApiUrl & fmt"ci/runs/{runId}/traces"
     var payload = %*{
       "recordingId": recordingId,
       "fileName": fileName,
       "sizeBytes": sizeBytes,
-      "s3Key": s3Key,
       "contentHash": contentHash,
     }
     if pid > 0:
@@ -861,7 +981,20 @@ proc uploadTraceMetadata*(client: ApiClient, token: string, runId: string,
       url, httpMethod = HttpPost, headers = ciHeaders(token), body = $payload)
     ensureCISuccess(response, "uploadTraceMetadata")
     let j = parseJson(response.body)
-    result = strField(j, ["id", "recordingId"])
+    result = CITraceUploadRegistration(
+      traceId: strField(j, ["id", "recordingId"]),
+      uploadUrl: strField(j, ["uploadUrl"]),
+      uploadUrlExpiresAt: strField(j, ["uploadUrlExpiresAt"]),
+    )
+
+proc uploadTrace*(client: ApiClient, token, runId, recordingId, fileName,
+                  bytes: string, pid: int = 0): CITraceUploadRegistration =
+  ## Registers a trace (with its SHA-256 content hash and size) and then
+  ## uploads its bytes to the presigned URL the server returns.
+  let contentHash = "sha256:" & toLowerAscii($sha256.digest(bytes))
+  result = uploadTraceMetadata(client, token, runId, recordingId, fileName,
+                               bytes.len.int64, contentHash, pid)
+  putPresignedUpload(result.uploadUrl, result.uploadUrlExpiresAt, bytes)
 
 proc listTraces*(client: ApiClient, token, runId: string): seq[CIRunTraceInfo] =
   ## GET /api/v1/ci/runs/{runId}/traces
@@ -904,17 +1037,12 @@ proc getTraceDownloadUrl*(client: ApiClient, token, runId, traceId: string): CIT
       expiresAt: strField(j, ["expiresAt"]),
     )
 
-proc newDownloadError(msg, code: string): ref CIApiError =
-  result = newException(CIApiError, msg)
-  result.statusCode = 0
-  result.errorCode = code
-
 proc fetchDownloadBytes*(client: ApiClient, downloadUrl: string): string =
   ## Fetches the bytes behind a trace download URL. Only `http://` and
   ## `https://` URLs are fetched; any other scheme is refused.
   let scheme = parseUri(downloadUrl).scheme.toLowerAscii()
   if scheme != "http" and scheme != "https":
-    raise newDownloadError(
+    raise newClientSideError(
       "Refusing to download from a non-HTTP(S) URL (scheme '" & scheme & "').",
       "unsupported_download_scheme")
   let resp = client.httpClient.request(downloadUrl, httpMethod = HttpGet)
@@ -927,18 +1055,18 @@ proc verifyContentHash*(bytes, expectedHash: string) =
   ## A missing hash or one in any other format is refused, as is a mismatch.
   var expected = expectedHash.strip().toLowerAscii()
   if expected.len == 0:
-    raise newDownloadError(
+    raise newClientSideError(
       "The server did not provide a content hash for this trace; refusing to save it unverified.",
       "content_hash_missing")
   if expected.startsWith("sha256:"):
     expected = expected["sha256:".len .. ^1]
   if expected.len != 64 or not expected.allCharsInSet(HexDigits):
-    raise newDownloadError(
+    raise newClientSideError(
       "Unsupported content hash format '" & expectedHash & "'; expected a SHA-256 hex digest.",
       "content_hash_unsupported")
   let actual = toLowerAscii($sha256.digest(bytes))
   if actual != expected:
-    raise newDownloadError(
+    raise newClientSideError(
       "Downloaded trace does not match its content hash (expected sha256:" &
       expected & ", got sha256:" & actual & "); nothing was saved.",
       "content_hash_mismatch")
@@ -956,10 +1084,10 @@ proc downloadFromUrl*(client: ApiClient, downloadUrl, outputPath,
     writeFileSafely(outputPath, bytes, replace = force)
   except SafeFileError as e:
     if e.alreadyExists:
-      raise newDownloadError(
+      raise newClientSideError(
         outputPath & " already exists; pass --force to replace it.",
         "output_exists")
-    raise newDownloadError(e.msg, "output_write_failed")
+    raise newClientSideError(e.msg, "output_write_failed")
 
 # ---------------------------------------------------------------------------
 # CI API Tokens
