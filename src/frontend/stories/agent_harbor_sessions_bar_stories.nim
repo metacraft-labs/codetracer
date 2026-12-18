@@ -16,16 +16,23 @@
 ##   window's left.
 ##
 ## Each fixture names one setting, one set of sessions and the inbox state
-## the bar's inbox group shows. Plain data and the viewmodel's constructor:
+## the bar's inbox group shows. Plain data and the viewmodels' constructor:
 ## no renderer.
+##
+## The inbox group (the bell with the inbox's count, Previous, Next and the
+## auto-switch mark) is drawn on the bar's line, after the tabs and the `+N`
+## chip, right-aligned; when the tabs wrap it stays on the line and the rows
+## hold only tabs; under `panel` it is in the docked list's head. Its width
+## is taken off the line's room before any tab is fitted.
 
 import nim_agents_isonim_viewmodels/agent_harbor/[data_source, fixture_source,
-                                                   synthetic_fleet, session_tabs_vm]
+                                                   synthetic_fleet, session_tabs_vm,
+                                                   inbox_vm, synthetic_inbox]
 import ../viewmodel/viewmodels/sessions_bar_setting
 import ../../common/key_names
 import ./agent_harbor_stories
 
-export session_tabs_vm, sessions_bar_setting, key_names
+export session_tabs_vm, inbox_vm, sessions_bar_setting, key_names
 
 const
   SessionsBarSurface* = "agent-harbor-sessions-bar"
@@ -85,6 +92,10 @@ type
     sessions*: SessionTabStripVM
       ## The bar's tabs (single line or rows, by the fit), or the docked
       ## list under `panel`.
+    inbox*: InboxVM
+      ## The inbox the bar's group reads (`story.inbox`), with Next pressed
+      ## `story.nexts` times and auto-switch as the story has it. One per
+      ## frame, as one per window.
 
 proc sessionsBarStoryOf*(fixture: string): SessionsBarStory =
   ## The story `fixture` names. An unknown fixture raises rather than
@@ -108,8 +119,10 @@ proc sessionsBarStoryOf*(fixture: string): SessionsBarStory =
     result.many = true
   of "empty-inbox": result.inbox = "empty"
   of "inbox-after-next":
-    # Previous is enabled once there is an item to go back to: the first
-    # Next shows the top item, the second leaves one behind.
+    # Two Nexts: the reader is on the second item (`2 of N`), one visited
+    # item behind it. Previous is enabled whenever items wait (with nothing
+    # visited it wraps to the last), so what this story shows is where the
+    # reader is in the walk, in the bell's tooltip.
     result.nexts = 2
   of "inbox-popover-bottom": result.popoverOpen = true
   of "inbox-popover-top":
@@ -136,6 +149,18 @@ proc sessionsBarStorySource*(story: SessionsBarStory): AgentHarborDataSource =
                           " sessions over " & $SessionsBarFewInitiatives & " initiatives",
                         plans)
 
+proc sessionsBarInboxOf*(inbox = "populated"; nexts = 0;
+                         autoSwitch = false): InboxVM =
+  ## A window's inbox, for its sessions bar's group: the synthetic inbox
+  ## `inbox` (`populated` or `empty`, `synthetic_inbox.inboxFixture`), read,
+  ## with Next pressed `nexts` times and auto-switch on when `autoSwitch`.
+  ## Call inside a reactive root.
+  result = newInboxVM(inboxFixture(inbox), cursorName = "default",
+                      showPages = false)
+  result.load()
+  for _ in 0 ..< nexts: discard result.next()
+  if autoSwitch: result.setAutoSwitch(true)
+
 proc createSessionsBarStoryVMs*(fixture: string): SessionsBarStoryVMs =
   ## The viewmodels of the frame `fixture` names. Call inside a reactive
   ## root.
@@ -157,4 +182,5 @@ proc createSessionsBarStoryVMs*(fixture: string): SessionsBarStoryVMs =
     # what fits: the bar must still draw it.
     if tabs.len > 0:
       discard vm.activate(if story.many: tabs[^2].id else: tabs[0].id)
-  SessionsBarStoryVMs(sessions: vm)
+  SessionsBarStoryVMs(sessions: vm,
+                      inbox: sessionsBarInboxOf(story.inbox, story.nexts, story.autoSwitch))

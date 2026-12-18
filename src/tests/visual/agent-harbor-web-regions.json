@@ -48900,6 +48900,12 @@
           "w": 1117.46875,
           "h": 26,
           "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1342,
+          "y": 871,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -48920,7 +48926,7 @@
           "y": 871,
           "w": 224,
           "h": 26,
-          "fill": "#d9d6d1"
+          "fill": "#cfccc7"
         },
         "inactive-tab-first": {
           "x": 542.53125,
@@ -48942,6 +48948,12 @@
           "w": 1117.46875,
           "h": 26,
           "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1342,
+          "y": 871,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -48958,14 +48970,14 @@
           "h": 900
         },
         "active-tab": {
-          "x": 1142.53125,
+          "x": 1064,
           "y": 871,
           "w": 224,
           "h": 26,
           "fill": "#3c3c3c"
         },
         "overflow": {
-          "x": 1372.53125,
+          "x": 1294,
           "y": 871,
           "w": 48,
           "h": 26
@@ -48973,19 +48985,19 @@
         "inactive-tab-first": {
           "x": 312.53125,
           "y": 871,
-          "w": 160,
+          "w": 173.15625,
           "h": 26,
           "index": 0
         },
         "inactive-tab-last": {
-          "x": 976.53125,
+          "x": 869.59375,
           "y": 871,
-          "w": 160,
+          "w": 188.40625,
           "h": 26,
-          "index": 4
+          "index": 3
         },
         "strip-overflow": {
-          "x": 1372.53125,
+          "x": 1294,
           "y": 871,
           "w": 48,
           "h": 26
@@ -48995,7 +49007,13 @@
           "y": 871,
           "w": 1117.46875,
           "h": 26,
-          "value": "inline inline=0,1,2,3,4,38 rows= popup=34 chip=line active=224"
+          "value": "inline inline=0,1,2,3,38 rows= popup=35 chip=line active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1342,
+          "y": 871,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -49012,14 +49030,14 @@
           "h": 900
         },
         "active-tab": {
-          "x": 1142.53125,
+          "x": 1064,
           "y": 871,
           "w": 224,
           "h": 26,
-          "fill": "#d9d6d1"
+          "fill": "#cfccc7"
         },
         "overflow": {
-          "x": 1372.53125,
+          "x": 1294,
           "y": 871,
           "w": 48,
           "h": 26
@@ -49027,19 +49045,19 @@
         "inactive-tab-first": {
           "x": 312.53125,
           "y": 871,
-          "w": 160,
+          "w": 173.15625,
           "h": 26,
           "index": 0
         },
         "inactive-tab-last": {
-          "x": 976.53125,
+          "x": 869.59375,
           "y": 871,
-          "w": 160,
+          "w": 188.40625,
           "h": 26,
-          "index": 4
+          "index": 3
         },
         "strip-overflow": {
-          "x": 1372.53125,
+          "x": 1294,
           "y": 871,
           "w": 48,
           "h": 26
@@ -49049,7 +49067,13 @@
           "y": 871,
           "w": 1117.46875,
           "h": 26,
-          "value": "inline inline=0,1,2,3,4,38 rows= popup=34 chip=line active=224"
+          "value": "inline inline=0,1,2,3,38 rows= popup=35 chip=line active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1342,
+          "y": 871,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -49066,14 +49090,14 @@
           "h": 1080
         },
         "active-tab": {
-          "x": 1620,
+          "x": 1544.015625,
           "y": 1051,
           "w": 224,
           "h": 26,
           "fill": "#3c3c3c"
         },
         "overflow": {
-          "x": 1850,
+          "x": 1774.015625,
           "y": 1051,
           "w": 48,
           "h": 26
@@ -49081,19 +49105,19 @@
         "inactive-tab-first": {
           "x": 312.53125,
           "y": 1051,
-          "w": 162.6875,
+          "w": 160,
           "h": 26,
           "index": 0
         },
         "inactive-tab-last": {
-          "x": 1422,
+          "x": 1361.625,
           "y": 1051,
-          "w": 192,
+          "w": 176.390625,
           "h": 26,
           "index": 6
         },
         "strip-overflow": {
-          "x": 1850,
+          "x": 1774.015625,
           "y": 1051,
           "w": 48,
           "h": 26
@@ -49104,6 +49128,12 @@
           "w": 1597.46875,
           "h": 26,
           "value": "inline inline=0,1,2,3,4,5,6,38 rows= popup=32 chip=line active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1822.015625,
+          "y": 1051,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -49120,14 +49150,14 @@
           "h": 1080
         },
         "active-tab": {
-          "x": 1620,
+          "x": 1544.015625,
           "y": 1051,
           "w": 224,
           "h": 26,
-          "fill": "#d9d6d1"
+          "fill": "#cfccc7"
         },
         "overflow": {
-          "x": 1850,
+          "x": 1774.015625,
           "y": 1051,
           "w": 48,
           "h": 26
@@ -49135,19 +49165,19 @@
         "inactive-tab-first": {
           "x": 312.53125,
           "y": 1051,
-          "w": 162.6875,
+          "w": 160,
           "h": 26,
           "index": 0
         },
         "inactive-tab-last": {
-          "x": 1422,
+          "x": 1361.625,
           "y": 1051,
-          "w": 192,
+          "w": 176.390625,
           "h": 26,
           "index": 6
         },
         "strip-overflow": {
-          "x": 1850,
+          "x": 1774.015625,
           "y": 1051,
           "w": 48,
           "h": 26
@@ -49158,6 +49188,12 @@
           "w": 1597.46875,
           "h": 26,
           "value": "inline inline=0,1,2,3,4,5,6,38 rows= popup=32 chip=line active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1822.015625,
+          "y": 1051,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -49226,6 +49262,12 @@
           "w": 1440,
           "h": 92,
           "value": "rows inline= rows=0,1,2,3,4,5,6|7,8,9,10,11,12,13|14,15,16,17,18,38 popup=20 chip=row active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1342,
+          "y": 779,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -49246,7 +49288,7 @@
           "y": 869,
           "w": 224,
           "h": 26,
-          "fill": "#d9d6d1"
+          "fill": "#cfccc7"
         },
         "overflow": {
           "x": 1224,
@@ -49294,6 +49336,12 @@
           "w": 1440,
           "h": 92,
           "value": "rows inline= rows=0,1,2,3,4,5,6|7,8,9,10,11,12,13|14,15,16,17,18,38 popup=20 chip=row active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1342,
+          "y": 779,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -49362,6 +49410,12 @@
           "w": 1920,
           "h": 92,
           "value": "rows inline= rows=0,1,2,3,4,5,6,7,8|9,10,11,12,13,14,15,16,17|18,19,20,21,22,23,24,25,38 popup=13 chip=row active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1822,
+          "y": 959,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -49382,7 +49436,7 @@
           "y": 1049,
           "w": 224,
           "h": 26,
-          "fill": "#d9d6d1"
+          "fill": "#cfccc7"
         },
         "overflow": {
           "x": 1818,
@@ -49430,6 +49484,12 @@
           "w": 1920,
           "h": 92,
           "value": "rows inline= rows=0,1,2,3,4,5,6,7,8|9,10,11,12,13,14,15,16,17|18,19,20,21,22,23,24,25,38 popup=13 chip=row active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1822,
+          "y": 959,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -49472,6 +49532,12 @@
           "w": 1597.46875,
           "h": 26,
           "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1822,
+          "y": 1051,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -49492,7 +49558,7 @@
           "y": 1051,
           "w": 224,
           "h": 26,
-          "fill": "#d9d6d1"
+          "fill": "#cfccc7"
         },
         "inactive-tab-first": {
           "x": 542.53125,
@@ -49514,6 +49580,396 @@
           "w": 1597.46875,
           "h": 26,
           "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1822,
+          "y": 1051,
+          "w": 88,
+          "h": 26
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-inbox-after-next-laptop-dark": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 312.53125,
+          "y": 871,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "inactive-tab-first": {
+          "x": 542.53125,
+          "y": 871,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 542.53125,
+          "y": 871,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "sessions-bar-line-bottom": {
+          "x": 312.53125,
+          "y": 871,
+          "w": 1117.46875,
+          "h": 26,
+          "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1342,
+          "y": 871,
+          "w": 88,
+          "h": 26
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-inbox-after-next-laptop-light": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 312.53125,
+          "y": 871,
+          "w": 224,
+          "h": 26,
+          "fill": "#cfccc7"
+        },
+        "inactive-tab-first": {
+          "x": 542.53125,
+          "y": 871,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 542.53125,
+          "y": 871,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "sessions-bar-line-bottom": {
+          "x": 312.53125,
+          "y": 871,
+          "w": 1117.46875,
+          "h": 26,
+          "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1342,
+          "y": 871,
+          "w": 88,
+          "h": 26
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-inbox-after-next-wide-dark": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 312.53125,
+          "y": 1051,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "inactive-tab-first": {
+          "x": 542.53125,
+          "y": 1051,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 542.53125,
+          "y": 1051,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "sessions-bar-line-bottom": {
+          "x": 312.53125,
+          "y": 1051,
+          "w": 1597.46875,
+          "h": 26,
+          "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1822,
+          "y": 1051,
+          "w": 88,
+          "h": 26
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-inbox-after-next-wide-light": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 312.53125,
+          "y": 1051,
+          "w": 224,
+          "h": 26,
+          "fill": "#cfccc7"
+        },
+        "inactive-tab-first": {
+          "x": 542.53125,
+          "y": 1051,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 542.53125,
+          "y": 1051,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "sessions-bar-line-bottom": {
+          "x": 312.53125,
+          "y": 1051,
+          "w": 1597.46875,
+          "h": 26,
+          "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1822,
+          "y": 1051,
+          "w": 88,
+          "h": 26
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-inbox-empty-laptop-dark": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 312.53125,
+          "y": 871,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "inactive-tab-first": {
+          "x": 542.53125,
+          "y": 871,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 542.53125,
+          "y": 871,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "sessions-bar-line-bottom": {
+          "x": 312.53125,
+          "y": 871,
+          "w": 1117.46875,
+          "h": 26,
+          "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1342,
+          "y": 871,
+          "w": 88,
+          "h": 26
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-inbox-empty-laptop-light": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1440,
+          "h": 900
+        },
+        "active-tab": {
+          "x": 312.53125,
+          "y": 871,
+          "w": 224,
+          "h": 26,
+          "fill": "#cfccc7"
+        },
+        "inactive-tab-first": {
+          "x": 542.53125,
+          "y": 871,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 542.53125,
+          "y": 871,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "sessions-bar-line-bottom": {
+          "x": 312.53125,
+          "y": 871,
+          "w": 1117.46875,
+          "h": 26,
+          "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1342,
+          "y": 871,
+          "w": 88,
+          "h": 26
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-inbox-empty-wide-dark": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 312.53125,
+          "y": 1051,
+          "w": 224,
+          "h": 26,
+          "fill": "#3c3c3c"
+        },
+        "inactive-tab-first": {
+          "x": 542.53125,
+          "y": 1051,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 542.53125,
+          "y": 1051,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "sessions-bar-line-bottom": {
+          "x": 312.53125,
+          "y": 1051,
+          "w": 1597.46875,
+          "h": 26,
+          "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1822,
+          "y": 1051,
+          "w": 88,
+          "h": 26
+        }
+      }
+    },
+    "agent-harbor-sessions-bar-inbox-empty-wide-light": {
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "regions": {
+        "surface": {
+          "x": 0,
+          "y": 0,
+          "w": 1920,
+          "h": 1080
+        },
+        "active-tab": {
+          "x": 312.53125,
+          "y": 1051,
+          "w": 224,
+          "h": 26,
+          "fill": "#cfccc7"
+        },
+        "inactive-tab-first": {
+          "x": 542.53125,
+          "y": 1051,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "inactive-tab-last": {
+          "x": 542.53125,
+          "y": 1051,
+          "w": 192,
+          "h": 26,
+          "index": 0
+        },
+        "sessions-bar-line-bottom": {
+          "x": 312.53125,
+          "y": 1051,
+          "w": 1597.46875,
+          "h": 26,
+          "value": "inline inline=0,1 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1822,
+          "y": 1051,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -49533,31 +49989,31 @@
           "x": 0,
           "y": 34,
           "w": 288,
-          "h": 89
+          "h": 91
         },
         "rows": {
           "x": 0,
-          "y": 156,
+          "y": 158,
           "w": 288,
-          "h": 712
+          "h": 710
         },
         "active-row": {
           "x": 0,
-          "y": 191,
+          "y": 193,
           "w": 288,
           "h": 60,
           "fill": "#3c3c3c"
         },
         "session-row-first": {
           "x": 0,
-          "y": 191,
+          "y": 193,
           "w": 288,
           "h": 60,
           "index": 0
         },
         "session-row-last": {
           "x": 0,
-          "y": 801,
+          "y": 803,
           "w": 288,
           "h": 60,
           "index": 9
@@ -49566,17 +50022,17 @@
           "x": 0,
           "y": 34,
           "w": 288,
-          "h": 89
+          "h": 91
         },
         "list-summary": {
           "x": 8,
-          "y": 70,
+          "y": 72,
           "w": 272,
           "h": 48
         },
         "list-node-pie": {
           "x": 28,
-          "y": 168,
+          "y": 170,
           "w": 12,
           "h": 12,
           "index": 0
@@ -49599,31 +50055,31 @@
           "x": 0,
           "y": 34,
           "w": 288,
-          "h": 89
+          "h": 91
         },
         "rows": {
           "x": 0,
-          "y": 156,
+          "y": 158,
           "w": 288,
-          "h": 712
+          "h": 710
         },
         "active-row": {
           "x": 0,
-          "y": 191,
+          "y": 193,
           "w": 288,
           "h": 60,
           "fill": "#d9d6d1"
         },
         "session-row-first": {
           "x": 0,
-          "y": 191,
+          "y": 193,
           "w": 288,
           "h": 60,
           "index": 0
         },
         "session-row-last": {
           "x": 0,
-          "y": 801,
+          "y": 803,
           "w": 288,
           "h": 60,
           "index": 9
@@ -49632,17 +50088,17 @@
           "x": 0,
           "y": 34,
           "w": 288,
-          "h": 89
+          "h": 91
         },
         "list-summary": {
           "x": 8,
-          "y": 70,
+          "y": 72,
           "w": 272,
           "h": 48
         },
         "list-node-pie": {
           "x": 28,
-          "y": 168,
+          "y": 170,
           "w": 12,
           "h": 12,
           "index": 0
@@ -49665,31 +50121,31 @@
           "x": 0,
           "y": 34,
           "w": 288,
-          "h": 89
+          "h": 91
         },
         "rows": {
           "x": 0,
-          "y": 156,
+          "y": 158,
           "w": 288,
-          "h": 892
+          "h": 890
         },
         "active-row": {
           "x": 0,
-          "y": 191,
+          "y": 193,
           "w": 288,
           "h": 60,
           "fill": "#3c3c3c"
         },
         "session-row-first": {
           "x": 0,
-          "y": 191,
+          "y": 193,
           "w": 288,
           "h": 60,
           "index": 0
         },
         "session-row-last": {
           "x": 0,
-          "y": 956,
+          "y": 958,
           "w": 288,
           "h": 60,
           "index": 11
@@ -49698,17 +50154,17 @@
           "x": 0,
           "y": 34,
           "w": 288,
-          "h": 89
+          "h": 91
         },
         "list-summary": {
           "x": 8,
-          "y": 70,
+          "y": 72,
           "w": 272,
           "h": 48
         },
         "list-node-pie": {
           "x": 28,
-          "y": 168,
+          "y": 170,
           "w": 12,
           "h": 12,
           "index": 0
@@ -49731,31 +50187,31 @@
           "x": 0,
           "y": 34,
           "w": 288,
-          "h": 89
+          "h": 91
         },
         "rows": {
           "x": 0,
-          "y": 156,
+          "y": 158,
           "w": 288,
-          "h": 892
+          "h": 890
         },
         "active-row": {
           "x": 0,
-          "y": 191,
+          "y": 193,
           "w": 288,
           "h": 60,
           "fill": "#d9d6d1"
         },
         "session-row-first": {
           "x": 0,
-          "y": 191,
+          "y": 193,
           "w": 288,
           "h": 60,
           "index": 0
         },
         "session-row-last": {
           "x": 0,
-          "y": 956,
+          "y": 958,
           "w": 288,
           "h": 60,
           "index": 11
@@ -49764,17 +50220,17 @@
           "x": 0,
           "y": 34,
           "w": 288,
-          "h": 89
+          "h": 91
         },
         "list-summary": {
           "x": 8,
-          "y": 70,
+          "y": 72,
           "w": 272,
           "h": 48
         },
         "list-node-pie": {
           "x": 28,
-          "y": 168,
+          "y": 170,
           "w": 12,
           "h": 12,
           "index": 0
@@ -49803,9 +50259,15 @@
         "sessions-bar-line-top": {
           "x": 969,
           "y": 6,
-          "w": 375,
+          "w": 364.203125,
           "h": 26,
           "value": "inline inline=0 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1245.203125,
+          "y": 6,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -49826,14 +50288,20 @@
           "y": 6,
           "w": 224,
           "h": 26,
-          "fill": "#d9d6d1"
+          "fill": "#cfccc7"
         },
         "sessions-bar-line-top": {
           "x": 969,
           "y": 6,
-          "w": 375,
+          "w": 364.203125,
           "h": 26,
           "value": "inline inline=0 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1245.203125,
+          "y": 6,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -49852,18 +50320,18 @@
         "active-tab": {
           "x": 969,
           "y": 6,
-          "w": 224,
+          "w": 216,
           "h": 26,
           "fill": "#3c3c3c"
         },
         "overflow": {
-          "x": 1199,
+          "x": 1191,
           "y": 6,
           "w": 48,
           "h": 26
         },
         "strip-overflow": {
-          "x": 1199,
+          "x": 1191,
           "y": 6,
           "w": 48,
           "h": 26
@@ -49871,9 +50339,15 @@
         "sessions-bar-line-top": {
           "x": 969,
           "y": 6,
-          "w": 375,
+          "w": 364.203125,
           "h": 26,
-          "value": "inline inline=38 rows= popup=39 chip=line active=224"
+          "value": "inline inline=38 rows= popup=39 chip=line active=216"
+        },
+        "sessions-bar-group": {
+          "x": 1245.203125,
+          "y": 6,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -49892,18 +50366,18 @@
         "active-tab": {
           "x": 969,
           "y": 6,
-          "w": 224,
+          "w": 216,
           "h": 26,
-          "fill": "#d9d6d1"
+          "fill": "#cfccc7"
         },
         "overflow": {
-          "x": 1199,
+          "x": 1191,
           "y": 6,
           "w": 48,
           "h": 26
         },
         "strip-overflow": {
-          "x": 1199,
+          "x": 1191,
           "y": 6,
           "w": 48,
           "h": 26
@@ -49911,9 +50385,15 @@
         "sessions-bar-line-top": {
           "x": 969,
           "y": 6,
-          "w": 375,
+          "w": 364.203125,
           "h": 26,
-          "value": "inline inline=38 rows= popup=39 chip=line active=224"
+          "value": "inline inline=38 rows= popup=39 chip=line active=216"
+        },
+        "sessions-bar-group": {
+          "x": 1245.203125,
+          "y": 6,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -49930,44 +50410,50 @@
           "h": 1080
         },
         "active-tab": {
-          "x": 1534,
+          "x": 1357.609375,
           "y": 6,
           "w": 224,
           "h": 26,
           "fill": "#3c3c3c"
         },
         "overflow": {
-          "x": 1764,
+          "x": 1587.609375,
           "y": 6,
           "w": 48,
           "h": 26
         },
         "inactive-tab-first": {
-          "x": 1165,
+          "x": 1159.609375,
           "y": 6,
-          "w": 178.125,
+          "w": 192,
           "h": 26,
           "index": 0
         },
         "inactive-tab-last": {
-          "x": 1349.125,
+          "x": 1159.609375,
           "y": 6,
-          "w": 178.875,
+          "w": 192,
           "h": 26,
-          "index": 1
+          "index": 0
         },
         "strip-overflow": {
-          "x": 1764,
+          "x": 1587.609375,
           "y": 6,
           "w": 48,
           "h": 26
         },
         "sessions-bar-line-top": {
-          "x": 1165,
+          "x": 1159.609375,
           "y": 6,
-          "w": 659,
+          "w": 653.609375,
           "h": 26,
-          "value": "inline inline=0,1,38 rows= popup=37 chip=line active=224"
+          "value": "inline inline=0,38 rows= popup=38 chip=line active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1725.21875,
+          "y": 6,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -49984,44 +50470,50 @@
           "h": 1080
         },
         "active-tab": {
-          "x": 1534,
+          "x": 1357.609375,
           "y": 6,
           "w": 224,
           "h": 26,
-          "fill": "#d9d6d1"
+          "fill": "#cfccc7"
         },
         "overflow": {
-          "x": 1764,
+          "x": 1587.609375,
           "y": 6,
           "w": 48,
           "h": 26
         },
         "inactive-tab-first": {
-          "x": 1165,
+          "x": 1159.609375,
           "y": 6,
-          "w": 178.125,
+          "w": 192,
           "h": 26,
           "index": 0
         },
         "inactive-tab-last": {
-          "x": 1349.125,
+          "x": 1159.609375,
           "y": 6,
-          "w": 178.875,
+          "w": 192,
           "h": 26,
-          "index": 1
+          "index": 0
         },
         "strip-overflow": {
-          "x": 1764,
+          "x": 1587.609375,
           "y": 6,
           "w": 48,
           "h": 26
         },
         "sessions-bar-line-top": {
-          "x": 1165,
+          "x": 1159.609375,
           "y": 6,
-          "w": 659,
+          "w": 653.609375,
           "h": 26,
-          "value": "inline inline=0,1,38 rows= popup=37 chip=line active=224"
+          "value": "inline inline=0,38 rows= popup=38 chip=line active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1725.21875,
+          "y": 6,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -50090,6 +50582,12 @@
           "w": 1440,
           "h": 92,
           "value": "rows inline= rows=0,1,2,3,4,5,6|7,8,9,10,11,12,13|14,15,16,17,18,38 popup=20 chip=row active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1245.203125,
+          "y": 98,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -50110,7 +50608,7 @@
           "y": 61,
           "w": 224,
           "h": 26,
-          "fill": "#d9d6d1"
+          "fill": "#cfccc7"
         },
         "overflow": {
           "x": 1224,
@@ -50158,6 +50656,12 @@
           "w": 1440,
           "h": 92,
           "value": "rows inline= rows=0,1,2,3,4,5,6|7,8,9,10,11,12,13|14,15,16,17,18,38 popup=20 chip=row active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1245.203125,
+          "y": 98,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -50226,6 +50730,12 @@
           "w": 1920,
           "h": 92,
           "value": "rows inline= rows=0,1,2,3,4,5,6,7,8|9,10,11,12,13,14,15,16,17|18,19,20,21,22,23,24,25,38 popup=13 chip=row active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1725.21875,
+          "y": 98,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -50246,7 +50756,7 @@
           "y": 61,
           "w": 224,
           "h": 26,
-          "fill": "#d9d6d1"
+          "fill": "#cfccc7"
         },
         "overflow": {
           "x": 1818,
@@ -50294,6 +50804,12 @@
           "w": 1920,
           "h": 92,
           "value": "rows inline= rows=0,1,2,3,4,5,6,7,8|9,10,11,12,13,14,15,16,17|18,19,20,21,22,23,24,25,38 popup=13 chip=row active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1725.21875,
+          "y": 98,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -50310,18 +50826,24 @@
           "h": 1080
         },
         "active-tab": {
-          "x": 1165,
+          "x": 1159.609375,
           "y": 6,
           "w": 224,
           "h": 26,
           "fill": "#3c3c3c"
         },
         "sessions-bar-line-top": {
-          "x": 1165,
+          "x": 1159.609375,
           "y": 6,
-          "w": 659,
+          "w": 653.609375,
           "h": 26,
           "value": "inline inline=0 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1725.21875,
+          "y": 6,
+          "w": 88,
+          "h": 26
         }
       }
     },
@@ -50338,18 +50860,24 @@
           "h": 1080
         },
         "active-tab": {
-          "x": 1165,
+          "x": 1159.609375,
           "y": 6,
           "w": 224,
           "h": 26,
-          "fill": "#d9d6d1"
+          "fill": "#cfccc7"
         },
         "sessions-bar-line-top": {
-          "x": 1165,
+          "x": 1159.609375,
           "y": 6,
-          "w": 659,
+          "w": 653.609375,
           "h": 26,
           "value": "inline inline=0 rows= popup=0 chip=none active=224"
+        },
+        "sessions-bar-group": {
+          "x": 1725.21875,
+          "y": 6,
+          "w": 88,
+          "h": 26
         }
       }
     },

@@ -44,6 +44,16 @@
 ## as one piece, at the width it needs to draw every tab: on the bar's line
 ## when it fits there whole; otherwise, under `rows`, on an extra row of its
 ## own (one row: the bar does not wrap), and under `popup` on the line.
+##
+## The bar's inbox group (the bell with the inbox's count, Previous, Next and
+## the auto-switch mark) is the host's node, drawn by the caption bar's own
+## component (`isonim_session_tabs_view.renderInboxGroup`), and the view
+## places it: last on the line, after the tabs and the `+N` chip,
+## right-aligned. Its width, which the host measures where it is drawn, is
+## taken off the line's room before any tab is fitted (the fit's
+## `groupWidth`), so no tab or chip covers it and it is never cut. When the
+## tabs wrap the group stays on the line, which then holds nothing else: the
+## rows hold only tabs.
 
 import isonim/core/[signals, computation]
 import isonim/dsl/ui
@@ -165,14 +175,51 @@ proc renderChip[R](r: R; vm: SessionTabStripVM; tabs: seq[SessionItem];
   r.setAttribute(chip, "data-ah-sb-chip", $popup.len)
   chip
 
+proc groupRoomOf(groupWidth, gap: int): int =
+  ## What the inbox group takes off the line's room: its width and the gap
+  ## before it; nothing without a group.
+  if groupWidth > 0: groupWidth + gap else: 0
+
+proc lineGroupWidthOf*(groupWidth, lineWidth, gap, tabFloor: int): int =
+  ## The width of the inbox group a line of `lineWidth` draws: the group's
+  ## own, whole, when the line holds it, the gap before it and `tabFloor`
+  ## (what the tabs must keep on the line: a tab at its narrowest where they
+  ## cannot wrap, nothing where they can, `tabFloorOf`); 0 (the group gives
+  ## way, and the tabs have the line) when the line is narrower than that.
+  ## The group is never cut, and never leaves tabs that must stay on the
+  ## line too narrow a line to draw one.
+  if groupWidth > 0 and lineWidth >= groupWidth + gap + tabFloor: groupWidth else: 0
+
+proc tabFloorOf*(overflow: SessionsBarOverflow; tabMin: int): int =
+  ## What the tabs must keep of the line beside the inbox group: under
+  ## `popup` they stay on the line, so a tab at its narrowest (`tabMin`);
+  ## under `rows` they wrap onto the rows when the line is short, so nothing.
+  if overflow == sboPopup: tabMin else: 0
+
+proc placeGroup[R, N](r: R; line, group: N; measured, drawn: int) =
+  ## The inbox group last on `line`; hidden while the line, measured, is too
+  ## narrow to hold it whole (`drawn` 0 with a `measured` width).
+  mixin setAttribute
+  r.appendRendered(line, group)
+  r.setAttribute(group, "data-ah-sb-group-shown",
+                 if measured > 0 and drawn == 0: "false" else: "true")
+
 proc renderAgentHarborSessionsBar*[R, N](r: R; vm: SessionTabStripVM;
     setting: SessionsBarSetting; area, rowWidth: Signal[int];
-    cb: AgentHarborTabCallbacks = AgentHarborTabCallbacks()): SessionsBarNodes[N] =
+    cb: AgentHarborTabCallbacks = AgentHarborTabCallbacks();
+    group: N = default(N); groupWidth: Signal[int] = nil): SessionsBarNodes[N] =
   ## The bar's line and its rows band over `vm`, laid out for the room the
   ## host measured (`area`, the line's; `rowWidth`, an extra row's). Rebuilt
   ## when the viewmodel or the room moves. Until the host has measured the
   ## line (`area` is 0), nothing is drawn: a fit for no room would put every
   ## tab behind the chip for one frame.
+  ##
+  ## `group`, when given, is the inbox group's node, put last on the line;
+  ## `groupWidth` its drawn width as the host measured it, taken off the
+  ## line's room before the tabs are fitted. Until it is measured (0) the
+  ## bar is not laid out either. A line too narrow to hold the group whole,
+  ## the gap before it and a tab at its narrowest does not draw it, and
+  ## gives the tabs all its room (`lineGroupWidthOf`).
   ##
   ## The line and the band carry what the fit decided (`data-ah-sb-*`, the
   ## whole decision as `sessionsBarFitText` in `data-ah-sb-fit`), so a check
@@ -191,8 +238,12 @@ proc renderAgentHarborSessionsBar*[R, N](r: R; vm: SessionTabStripVM;
     r.clearChildren(rows)
     let tabs = vm.tabs
     let room = area.val
-    let ready = vm.state.val == asReady and room > 0
-    let fit = if ready: sessionsBarFitOf(vm, setting.overflow, room, rowWidth.val)
+    let hasGroup = not group.isNil
+    let measured = if hasGroup and not groupWidth.isNil: groupWidth.val else: 0
+    let gw = lineGroupWidthOf(measured, room, vm.tabGap,
+                              tabFloorOf(setting.overflow, vm.tabMinWidth))
+    let ready = vm.state.val == asReady and room > 0 and (not hasGroup or measured > 0)
+    let fit = if ready: sessionsBarFitOf(vm, setting.overflow, room, rowWidth.val, gw)
               else: SessionsBarFit(chipRow: -1)
     let open = vm.overflowOpen.val
     let closable = tabs.len > 1
@@ -246,6 +297,9 @@ proc renderAgentHarborSessionsBar*[R, N](r: R; vm: SessionTabStripVM;
       if chipHere: addChip(rowNode)
       elif menuHere: addMenu(rowNode)
       r.appendRendered(rows, rowNode)
+    # The inbox group, last on the line and right-aligned, whatever the
+    # tabs do: it never goes to the rows.
+    if hasGroup: r.placeGroup(line, group, measured, gw)
     r.setAttribute(line, "class", stripClass(SessionsBarLineClass, menuOnLine))
     for node in [line, rows]:
       r.setAttribute(node, "data-ah-sb-mode", if ready: $fit.mode else: "pending")
@@ -265,6 +319,11 @@ proc renderAgentHarborSessionsBar*[R, N](r: R; vm: SessionTabStripVM;
       r.setAttribute(node, "data-ah-sb-active-regime", $fit.activeRegime)
       r.setAttribute(node, "data-ah-sb-active-floor", $vm.tabMinWidth)
       r.setAttribute(node, "data-ah-sb-chip-room", $(SessionsBarChipPx + vm.tabGap))
+      # What the inbox group took off the line's room before the tabs were
+      # fitted: its width as measured, and that with the gap before it.
+      r.setAttribute(node, "data-ah-sb-group-width", $gw)
+      r.setAttribute(node, "data-ah-sb-group-room", $groupRoomOf(gw, vm.tabGap))
+      r.setAttribute(node, "data-ah-sb-gap", $vm.tabGap)
     # Open, the menu is drawn, so it is hung from its chip (or the active
     # tab the chip gave way to) now.
     when defined(js):
@@ -283,7 +342,7 @@ proc initiativeBarNeedOf*(vm: InitiativeTabStripVM): int =
     vm.activeTabExtra
 
 proc initiativeBarFitOf*(vm: InitiativeTabStripVM; overflow: SessionsBarOverflow;
-                         area, rowWidth: int): SessionsBarFit =
+                         area, rowWidth: int; groupWidth = 0): SessionsBarFit =
   ## Tracked: where the initiative tab bar goes, by the sessions bar's fit
   ## with the bar as one piece at the width it needs
   ## (`initiativeBarNeedOf`): on the bar's line when it fits there whole;
@@ -292,12 +351,13 @@ proc initiativeBarFitOf*(vm: InitiativeTabStripVM; overflow: SessionsBarOverflow
   ## either has.
   let need = initiativeBarNeedOf(vm)
   fitSessionsBar(SessionsBarFitInput(
-    area: area, rowWidth: rowWidth, gap: vm.tabGap,
+    area: area, rowWidth: rowWidth, groupWidth: groupWidth, gap: vm.tabGap,
     tabMins: @[need], tabWraps: @[need], activeIndex: 0, overflow: overflow,
     rowCap: 1, rowsAllowed: rowsAllowedOf(terminal = false, screenRows = 0)))
 
 proc renderAgentHarborInitiativeSessionsBar*[R, N](r: R; vm: InitiativeTabStripVM;
-    setting: SessionsBarSetting; area, rowWidth: Signal[int]; bar: N): SessionsBarNodes[N] =
+    setting: SessionsBarSetting; area, rowWidth: Signal[int]; bar: N;
+    group: N = default(N); groupWidth: Signal[int] = nil): SessionsBarNodes[N] =
   ## The sessions bar's line and rows band for a window that shows its
   ## sessions by initiative, with `bar` (the initiative tab bar
   ## `renderAgentHarborInitiativeTabBar` rendered over `vm`) where
@@ -311,6 +371,10 @@ proc renderAgentHarborInitiativeSessionsBar*[R, N](r: R; vm: InitiativeTabStripV
   ## with the width the bar needs (`data-ah-sb-need`). At the bottom the
   ## strip that holds the bar opens its menus upward
   ## (`SessionsBarMenuUpClass`).
+  ##
+  ## `group` and `groupWidth` are the inbox group's node and measured width,
+  ## as for the session tabs' bar: the group last on the line, its width
+  ## taken off the line's room before the bar is placed.
   mixin clearChildren, setAttribute
   var line, rows, row: N
   discard ui(r):
@@ -328,19 +392,27 @@ proc renderAgentHarborInitiativeSessionsBar*[R, N](r: R; vm: InitiativeTabStripV
     r.clearChildren(rows)
     r.clearChildren(row)
     let room = area.val
-    let ready = vm.state.val == asReady and room > 0
-    let fit = if ready: initiativeBarFitOf(vm, setting.overflow, room, rowWidth.val)
+    let hasGroup = not group.isNil
+    let measuredGroup = if hasGroup and not groupWidth.isNil: groupWidth.val else: 0
+    let gw = lineGroupWidthOf(measuredGroup, room, vm.tabGap,
+                              tabFloorOf(setting.overflow, vm.tabMinWidth))
+    let measured = room > 0 and (not hasGroup or measuredGroup > 0)
+    let ready = vm.state.val == asReady and measured
+    let fit = if ready: initiativeBarFitOf(vm, setting.overflow, room, rowWidth.val, gw)
               else: SessionsBarFit(chipRow: -1)
     if ready and fit.mode == sfRows:
       r.appendRendered(row, bar)
       r.appendRendered(rows, row)
-    elif room > 0:
+    elif measured:
       # Inline, or a notice (loading, an error) the bar shows in place of
       # its tabs.
       r.appendRendered(line, bar)
+    if hasGroup: r.placeGroup(line, group, measuredGroup, gw)
     for node in [line, rows]:
       r.setAttribute(node, "data-ah-sb-bar", "initiatives")
       r.setAttribute(node, "data-ah-sb-mode", if ready: $fit.mode else: "pending")
       r.setAttribute(node, "data-ah-sb-rows", $fit.rows.len)
       r.setAttribute(node, "data-ah-sb-need", $initiativeBarNeedOf(vm))
+      r.setAttribute(node, "data-ah-sb-group-width", $gw)
+      r.setAttribute(node, "data-ah-sb-group-room", $groupRoomOf(gw, vm.tabGap))
   SessionsBarNodes[N](line: line, rows: rows)

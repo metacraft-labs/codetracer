@@ -1948,6 +1948,86 @@ const centerChecks = {
 // holds the browser's drawing to it.
 const SESSIONS_BAR_ROW_CAP = 3;
 
+// The bar's inbox group (the caption bar's own `.session-tab-inbox-group`
+// in the holder the window places, `.ah-sb-group`): one in the window, last
+// on the bar's line and right-aligned to its end, never on a row; or, for a
+// window whose sessions are a pane, in that pane's head (`head`: the
+// selector of the heads it may be in). Its width is what the fit took off
+// the line's room (`data-ah-sb-group-width`, `-room`), so every tab and the
+// chip on the line end before it. The window has one Previous / Next pair,
+// the group's: the initiative tab bar it draws as its sessions bar has no
+// inbox toolbar of its own (`.ah-inbox`). Answers each problem as text.
+function inboxGroupProblems(win, line, near, head = null) {
+  const box = (el) => el.getBoundingClientRect();
+  const out = [];
+  const groups = [...win.querySelectorAll(".ah-sb-group")];
+  if (groups.length !== 1) return [`${groups.length} inbox groups drawn in the window`];
+  const group = groups[0];
+  const nexts = win.querySelectorAll(".session-tab-inbox-next").length;
+  const prevs = win.querySelectorAll(".session-tab-inbox-prev").length;
+  const toolbars = win.querySelectorAll(".ah-inbox").length;
+  if (nexts !== 1 || prevs !== 1 || toolbars !== 0) {
+    out.push(`the window has ${nexts} Next and ${prevs} Previous controls of the inbox group ` +
+             `and ${toolbars} inbox toolbars of its own: one Previous / Next pair is wanted`);
+  }
+  if (group.querySelectorAll(".session-tab-inbox-bell").length !== 1) out.push("the inbox group draws no bell");
+  if (head) {
+    if (!group.closest(head)) out.push(`the inbox group is not in the pane's head (${head})`);
+    return out;
+  }
+  if (!line) return [...out, "no bar line for the inbox group"];
+  if (group.parentElement !== line) {
+    out.push(`the inbox group is not on the bar's line (it is in .${group.parentElement?.className.split(" ").join(".")})`);
+    return out;
+  }
+  const g = box(group);
+  const l = box(line);
+  if (Math.abs(g.right - l.right) > near + 0.5) {
+    out.push(`the inbox group ends at ${g.right.toFixed(2)}, not at its line's end ${l.right.toFixed(2)}`);
+  }
+  const counted = Number(line.getAttribute("data-ah-sb-group-width"));
+  if (counted !== Math.ceil(g.width - 0.001)) {
+    out.push(`the fit took ${counted} px off the line for the inbox group, which is drawn ${g.width.toFixed(2)} px wide`);
+  }
+  for (const el of line.querySelectorAll(":scope > .ah-tab, :scope > .ah-sb-chip, :scope > .ah-tab-strip-host")) {
+    const b = box(el);
+    if (b.width > 0 && b.right > g.left + near) {
+      out.push(`${el.className.split(" ")[0]} ends at ${b.right.toFixed(2)}, over the inbox group starting at ${g.left.toFixed(2)}`);
+    }
+  }
+  const after = group.nextElementSibling;
+  if (after && !after.classList.contains("session-tab-overflow-menu")) {
+    out.push(`${after.className} is drawn after the inbox group on the line`);
+  }
+  return out;
+}
+
+// What the inbox-state frames show of the group, by fixture.
+function inboxStateProblems(fixture, group) {
+  const out = [];
+  if (!group) return out;
+  const bell = group.querySelector(".session-tab-inbox-bell");
+  const prev = group.querySelector(".session-tab-inbox-prev");
+  const next = group.querySelector(".session-tab-inbox-next");
+  if (!bell || !prev || !next) return ["the inbox group lacks its bell, Previous or Next"];
+  const badge = bell.querySelector(".session-tab-inbox-badge");
+  if (fixture === "empty-inbox") {
+    if (!bell.classList.contains("muted")) out.push("the bell is not muted with nothing in the inbox");
+    if (badge) out.push(`the bell shows a count (${badge.textContent}) with nothing in the inbox`);
+    if (!next.disabled) out.push("Next is enabled with nothing in the inbox");
+    if (!prev.disabled) out.push("Previous is enabled with nothing in the inbox");
+  } else {
+    if (bell.classList.contains("muted")) out.push("the bell is muted while items wait");
+    if (!badge || !(Number(badge.textContent) > 0)) out.push("the bell shows no count while items wait");
+    if (next.disabled) out.push("Next is disabled while items wait");
+    if (prev.disabled) out.push("Previous is disabled while items wait");
+  }
+  if (fixture === "inbox-after-next" && !/\b2 of \d+/.test(bell.getAttribute("title") ?? "")) {
+    out.push(`after two Nexts the bell's tooltip does not say where the reader is: "${bell.getAttribute("title")}"`);
+  }
+  return out;
+}
+
 // The frames whose line is tight, swept over the window's width: the chip
 // fixtures, whose `+N` chip ends the line, and `top`, whose one tab is all
 // the line beside the omnibox holds. At each width the frame is laid out
@@ -2015,7 +2095,8 @@ function sessionsBarEdgeProblems(doc, near, scope = ".ah-sb-frame") {
   const regime = line.getAttribute("data-ah-sb-active-regime");
   if (active.length === 1 && active[0].parentElement === line &&
       line.querySelectorAll(":scope > .ah-tab").length === 1) {
-    const room = Math.floor(box(line).width);
+    // The line's room less what the inbox group took off it.
+    const room = Math.floor(box(line).width) - Number(line.getAttribute("data-ah-sb-group-room") ?? 0);
     const own = Number(line.getAttribute("data-ah-sb-active-min"));
     const chipRoom = popup > 0 ? Number(line.getAttribute("data-ah-sb-chip-room")) : 0;
     const floor = Number(line.getAttribute("data-ah-sb-active-floor"));
@@ -2171,6 +2252,9 @@ async function sessionsBarFrame({ canvasElement }) {
     expect(box(list).right).toBeLessThan(box(body).left + box(body).width / 2);
     expect(box(list).top).toBeGreaterThanOrEqual(box(menu).bottom - near);
     expect(box(list).bottom).toBeLessThanOrEqual(box(base).top + near);
+    // The inbox group in the docked list's head.
+    const inPane = inboxGroupProblems(frame, null, near, ".ah-sb-dock .ah-session-list-head");
+    expect(inPane.length, `${fixture}: ${inPane.join("; ")}`).toBe(0);
     return;
   }
   const line = await waitFor(frame, ".ah-sb-line");
@@ -2264,19 +2348,30 @@ async function sessionsBarFrame({ canvasElement }) {
   }
   expect(box(body).top).toBeGreaterThanOrEqual(box(menu).bottom - near);
   expect(box(body).bottom).toBeLessThanOrEqual(box(base).top + near);
-  // What each frame is for.
+  // What each frame is for. A few sessions are all on the line when they
+  // fit what the inbox group leaves it (the active tab at its drawn width,
+  // the others at their narrowest); otherwise, under `rows`, on one row, the
+  // line keeping the group.
+  const few = !fixture.endsWith("-rows") && !fixture.endsWith("-popup");
+  const left = Math.floor(box(line).width) - Number(line.getAttribute("data-ah-sb-group-room"));
+  const need = Number(line.getAttribute("data-ah-sb-active-min")) +
+    (total - 1) * (Number(line.getAttribute("data-ah-sb-active-floor")) +
+                   Number(line.getAttribute("data-ah-sb-gap")));
   if (fixture.endsWith("-rows")) {
     expect(mode).toBe("rows");
     expect(rowNodes.length).toBe(SESSIONS_BAR_ROW_CAP);
     expect(popup).toBeGreaterThan(0);
+  } else if (few && overflow === "rows" && need > left) {
+    expect(mode, `${fixture}: ${total} tabs need ${need} px, the line leaves them ${left}`).toBe("rows");
+    expect(rowNodes.length).toBe(1);
   } else {
     expect(mode).toBe("inline");
     expect(rowNodes.length).toBe(0);
   }
   if (fixture.endsWith("-popup")) expect(popup).toBeGreaterThan(0);
-  if (!fixture.endsWith("-rows") && !fixture.endsWith("-popup")) {
+  if (few) {
     expect(popup).toBe(0);
-    expect(lineTabs.length).toBe(total);
+    expect(lineTabs.length + rowTabs.length).toBe(total);
   }
   // For the tight frames at every width of the sweep, and for every frame at
   // this window's size: the chip and the active tab end inside their strip,
@@ -2292,6 +2387,14 @@ async function sessionsBarFrame({ canvasElement }) {
   // what was drawn.
   expect(line.getAttribute("data-ah-sb-fit")).toBe(sessionsBarDrawnFit(line, rows));
   expect(rows.getAttribute("data-ah-sb-fit")).toBe(line.getAttribute("data-ah-sb-fit"));
+  // The inbox group: last on the line, right-aligned, its width kept clear
+  // of the tabs, never on a row; the window's one Previous / Next pair; and
+  // what the inbox shows.
+  const groupProblems = [...inboxGroupProblems(frame, line, near),
+                         ...inboxStateProblems(fixture, frame.querySelector(".ah-sb-group"))];
+  if (rows.querySelector(".ah-sb-group")) groupProblems.push("the inbox group is on a row");
+  expect(groupProblems.length, `${fixture} at ${window.innerWidth}x${window.innerHeight}: ` +
+         groupProblems.join("; ")).toBe(0);
 }
 
 // What a laid-out bar drew, in the form its fit's decision is carried in
@@ -2439,6 +2542,15 @@ async function layoutSessionsBar(context) {
     expect(menu.querySelector(".ah-tab, .ah-initiative-tab-bar")).toBeNull();
     expect(base.querySelector(".session-tab")).toBeNull();
     if (want.kind === "plain") expect(menu.querySelectorAll("#session-tab-bar .session-tab").length).toBe(2);
+    // The inbox group in the head of the pane the sessions are: L4's and
+    // L7's Initiatives panel, L9's session list.
+    let paneProblems = [];
+    try {
+      await waitUntil(() => (paneProblems = inboxGroupProblems(
+        win, null, near, ".ah-fleet-section-header, .ah-session-list-head")).length === 0,
+        `${id}: the inbox group in the pane's head`, 5000);
+    } catch { /* reported below */ }
+    expect(paneProblems.length, `${id}: ${paneProblems.join("; ")}`).toBe(0);
     return;
   }
   const line = await waitFor(win, ".ah-sb-line", 15000);
@@ -2534,6 +2646,16 @@ async function layoutSessionsBar(context) {
     menuProblems.push(...openMenuProblems("sessions-started-elsewhere menu", win.querySelector(".ah-elsewhere-menu"), bar, want.placement, caption));
   }
   expect(menuProblems.length, `${id} at ${window.innerWidth}x${window.innerHeight}: ${menuProblems.join("; ")}`).toBe(0);
+  // The inbox group last on the bar's line, the window's one Previous /
+  // Next pair; L13's with the auto-switch mark.
+  const groupProblems = inboxGroupProblems(win, line, near);
+  if (rows.querySelector(".ah-sb-group")) groupProblems.push("the inbox group is on a row");
+  const auto = win.querySelectorAll(".ah-sb-group .session-tab-inbox-auto").length;
+  if (auto !== (want.number === 13 ? 1 : 0)) {
+    groupProblems.push(`the inbox group shows ${auto} auto-switch marks`);
+  }
+  expect(groupProblems.length, `${id} at ${window.innerWidth}x${window.innerHeight}: ` +
+         groupProblems.join("; ")).toBe(0);
 }
 
 // One line for a failed sweep, the worst first: how many widths each kind

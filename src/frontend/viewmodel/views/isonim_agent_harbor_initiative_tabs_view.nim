@@ -260,7 +260,12 @@ proc renderElsewhere[R, N](r: R; vm: InitiativeTabStripVM; anchor: N) =
       r.appendRendered(menu, renderElsewhereItem(r, vm, entry))
     r.appendRendered(anchor, menuNode)
 
-proc renderAgentHarborInitiativeTabBar*[R, N](r: R; vm: InitiativeTabStripVM): N =
+proc renderAgentHarborInitiativeTabBar*[R, N](r: R; vm: InitiativeTabStripVM;
+                                              inboxToolbar = true): N =
+  ## The initiative tab bar. `inboxToolbar` draws its own Previous / Next and
+  ## auto-switch controls at its right end; a window whose sessions bar
+  ## carries the inbox group passes false, so the window has one Previous /
+  ## Next pair, the group's.
   mixin clearChildren, setAttribute
   var bar, controls: N
   let host = ui(r):
@@ -353,7 +358,7 @@ proc renderAgentHarborInitiativeTabBar*[R, N](r: R; vm: InitiativeTabStripVM): N
     # Previous / Next and auto-switch at the right, beside the sessions
     # started elsewhere, so the initiative tabs start at the left edge as
     # CodeTracer's tabs do.
-    if vm.state.val in {asReady, asError}:
+    if inboxToolbar and vm.state.val in {asReady, asError}:
       r.appendRendered(controls, renderInbox(r, vm))
     r.appendRendered(bar, controlsNode)
     let overflowing = vm.state.val == asReady and vm.singleLine.overflow.len > 0

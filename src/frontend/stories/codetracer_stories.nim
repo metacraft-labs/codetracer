@@ -290,7 +290,10 @@ func sessionsBarStories(): seq[CodeTracerStory] =
   ## (`stories/agent_harbor_sessions_bar_stories.nim`). Every story runs the
   ## play check that holds the bar's tabs to the shared fit: the rows beyond
   ## their bar, never split from the line, no more than the cap (three in a
-  ## window, two in a terminal), and the active tab always drawn.
+  ## window, two in a terminal), and the active tab always drawn; and the
+  ## inbox group last on the line (in the docked list's head under `panel`),
+  ## its width kept clear of every tab, with one Previous / Next pair in the
+  ## window.
   const surface = "agent-harbor-sessions-bar"
   func frame(exportName, name, fixture, description: string): CodeTracerStory =
     story(exportName, name, "view", surface, fixture, "sessions-bar-frame", description)
@@ -313,6 +316,12 @@ func sessionsBarStories(): seq[CodeTracerStory] =
     frame("SessionsBarTopPopup", "Sessions Bar: Top Popup", "top-popup",
           "Forty sessions on one line in the top bar: the tabs that fit, the active one " &
             "among them, then +N"),
+    frame("SessionsBarInboxEmpty", "Sessions Bar: Inbox Empty", "empty-inbox",
+          "Nothing waits in the inbox: the bell muted with no count, Previous and Next " &
+            "disabled, the group still at the line's end"),
+    frame("SessionsBarInboxAfterNext", "Sessions Bar: Inbox After Next", "inbox-after-next",
+          "Next pressed twice: the bell's tooltip says where the reader is in the inbox " &
+            "(2 of N), Previous and Next enabled"),
   ]
 
 func testsStories(): seq[CodeTracerStory] =

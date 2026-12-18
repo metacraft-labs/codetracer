@@ -24,6 +24,15 @@
 ## - **the bottom rows band**: under `bottom`, when the tabs wrap, the extra
 ##   rows, below the status line (the status line moves up by the band).
 ##
+## The bar's inbox group (the bell with the inbox's count, Previous, Next
+## and the auto-switch mark) is the caption bar's own component
+## (`ah_inbox_group.drawInboxGroup`, laid out by `window_top_bar.inboxGroupSegs`),
+## placed by the frame: last on the bar's line, right-aligned, its width
+## (`inboxGroupWidthPx`) taken off the line's room before any tab is fitted,
+## so no tab or chip covers it. When the tabs wrap it stays on the line; the
+## rows hold only tabs. Under `panel` it is in the docked list's head. Its
+## Previous and Next step the story's inbox.
+##
 ## Which tab goes where is the shared fit's (`sessions_bar_fit.fitSessionsBar`),
 ## so the web, GPUI and the terminal agree tab for tab: every tab on the
 ## bar's line, or all of them on at most three rows and never split between
@@ -48,7 +57,9 @@
 ## `sb-row` on each extra row, `sb-index` on each tab, `sb-chip` (the
 ## number of tabs it holds) on the chip, `sb-dock` on the docked list,
 ## `sb-word` on each part of the status line's words (`item`, `separator`,
-## `cursor-position`, `operation-status`).
+## `cursor-position`, `operation-status`); `sb-group` on the inbox group's
+## holder (`line` or `head`), and on the root the width the fit took off the
+## line for it (`sb-group-width`, `sb-group-room`).
 
 import std/[math, strutils]
 
@@ -66,6 +77,8 @@ import ../window_geometry
 import ../window_top_bar
 import ./ah_theme
 import ./ah_session_views
+import ./ah_inbox_group
+import ../../viewmodel/viewmodels/agent_harbor_sessions_bar_words
 from ./ah_gaze_mark import StatusBarPx, StatusTextPx, ItemSeparator, SeparatorPx,
   statusItemInk
 
@@ -158,16 +171,50 @@ type
     story*: SessionsBarStory
     root*: GpuiElement
     sessions*: SessionTabStripVM
+    inbox*: InboxVM
+      ## The inbox the bar's group reads.
     dispose*: proc()
 
+proc frameInboxGroupOf*(inbox: InboxVM): GInboxGroup =
+  ## Tracked: the group the frame draws, read from its inbox with every
+  ## front-end's state of it (`inboxGroupStateOf`); not shown while the inbox
+  ## is not read yet.
+  if inbox.isNil or inbox.state.val != asReady: return
+  let s = inboxGroupStateOf(inbox)
+  GInboxGroup(shown: s.bellShown, badge: s.badge, prevEnabled: s.prevEnabled,
+              nextEnabled: s.nextEnabled, autoOn: s.autoSwitchOn)
+
+proc groupRoomOf*(groupWidth, gap: int): int =
+  ## What the inbox group takes off the line's room: its width and the gap
+  ## before it; nothing without a group.
+  if groupWidth > 0: groupWidth + gap else: 0
+
+proc lineGroupWidthOf*(groupWidth, lineWidth, gap, tabFloor: int): int =
+  ## The width of the inbox group a line of `lineWidth` draws: the group's
+  ## own, whole, when the line holds it, the gap before it and `tabFloor`
+  ## (what the tabs must keep on the line: a tab at its narrowest where they
+  ## cannot wrap, nothing where they can, `tabFloorOf`); 0 (the group gives
+  ## way, and the tabs have the line) when the line is narrower than that.
+  ## The group is never cut, and never leaves tabs that must stay on the
+  ## line too narrow a line to draw one.
+  if groupWidth > 0 and lineWidth >= groupWidth + gap + tabFloor: groupWidth else: 0
+
+proc tabFloorOf*(overflow: SessionsBarOverflow; tabMin: int): int =
+  ## What the tabs must keep of the line beside the inbox group: under
+  ## `popup` they stay on the line, so a tab at its narrowest (`tabMin`);
+  ## under `rows` they wrap onto the rows when the line is short, so nothing.
+  if overflow == sboPopup: tabMin else: 0
+
 proc frameFitOf*(vm: SessionTabStripVM; overflow: SessionsBarOverflow;
-                 area, rowWidth: int): SessionsBarFit =
+                 area, rowWidth: int; groupWidth = 0): SessionsBarFit =
   ## Tracked: where the frame's tabs go, for `area` on the bar's line and
   ## `rowWidth` on a row. Each tab is given the width it is drawn at: its
   ## narrowest on the line (`tabMinWidth`) and its widest on a row
   ## (`SessionsBarTabWrapPx`); the active tab, which never shrinks, its own
   ## width on both (`tabMinWidth` and `activeTabExtra`), so a line or a row
   ## that holds it is never fitted narrower than it is drawn.
+  ## `groupWidth` is the inbox group's (`inboxGroupWidthPx`), taken off the
+  ## line's room first.
   let tabs = vm.tabs
   let active = vm.activeIndex
   let activePx = vm.tabMinWidth + vm.activeTabExtra
@@ -176,7 +223,7 @@ proc frameFitOf*(vm: SessionTabStripVM; overflow: SessionsBarOverflow;
     mins.add(if i == active: activePx else: vm.tabMinWidth)
     wraps.add(if i == active: max(activePx, SessionsBarTabWrapPx) else: SessionsBarTabWrapPx)
   fitSessionsBar(SessionsBarFitInput(
-    area: area, rowWidth: rowWidth, groupWidth: 0,
+    area: area, rowWidth: rowWidth, groupWidth: groupWidth,
     chipWidth: SessionsBarChipPx, gap: vm.tabGap, tabMins: mins, tabWraps: wraps,
     activeIndex: active, overflow: overflow,
     rowCap: rowCapOf(terminal = false),
@@ -495,17 +542,48 @@ proc drawMenuFor(r: GpuiRenderer; frame: GpuiElement; p: AhPalette;
                                        proc() = discard target.activate(id)))
   r.appendChild(frame, menu)
 
+proc drawGroupHolder(r: GpuiRenderer; p: AhPalette; g: GInboxGroup;
+                     where: string; x = -1; y = 0): GpuiElement =
+  ## The inbox group (`drawInboxGroup`, each part where `inboxGroupSegs`
+  ## puts it) in a holder of the group's width (`inboxGroupWidthPx`) and a
+  ## control's height: at (`x`, `y`) in its parent when `x` is given, else
+  ## in its parent's flow. `where` names the holder's place (`line`, `head`).
+  ## The frame draws the group; a press on it is not handled here (a view
+  ## holds no press handler of its own: the window's pointer routing
+  ## performs presses).
+  let w = inboxGroupWidthPx(g)
+  # A control of the group is `window_top_bar.InboxControlHPx` high, the
+  # web's `1.625em`.
+  const h = window_top_bar.InboxControlHPx
+  result = r.box()
+  r.styles(result, [("position", "relative"), ("width", $w & "px"),
+                    ("height", $h & "px"), ("flex-shrink", "0")])
+  if x >= 0: r.place(result, x, y, w, h)
+  r.tag(result, "sb-group", where)
+  r.tag(result, "sb-group-width", $w)
+  let inks = InboxGroupInks(control: DesignTokenHex[dtColorsUiTextPrimaryBodySubtle][p.mode],
+                            muted: p.textDisabled, badgeGround: p.tertiary)
+  let icon = proc(name, svg: string): string = contentFile(IconArea, "sb-" & name & ".svg", svg)
+  for el in drawInboxGroup(r, inboxGroupSegs(g, 0, 0), g, inks, icon):
+    r.appendChild(result, el)
+
 proc drawFrame(r: GpuiRenderer; frame: GpuiElement; story: SessionsBarStory;
-               vm: SessionTabStripVM; p: AhPalette; widthPx, heightPx: int) =
+               vm: SessionTabStripVM; inbox: InboxVM; p: AhPalette;
+               widthPx, heightPx: int) =
   ## The whole frame into `frame` (its children replaced), over the fit for
-  ## the room its bars leave the line and the rows.
+  ## the room its bars leave the line and the rows, the inbox group's width
+  ## taken off the line's first.
   r.clearChildren(frame)
   let setting = story.setting
   let tabs = vm.tabs
   let span = lineSpan(setting, widthPx)
   let ready = vm.state.val == asReady and setting.placement != sbpPanel
   let rowWidth = max(0, widthPx - 2 * SessionsBarRowInsetPx)
-  let fit = if ready: frameFitOf(vm, setting.overflow, span.w, rowWidth)
+  let group = frameInboxGroupOf(inbox)
+  let gw = if setting.placement == sbpPanel: inboxGroupWidthPx(group)
+           else: lineGroupWidthOf(inboxGroupWidthPx(group), span.w, vm.tabGap,
+                                  tabFloorOf(setting.overflow, vm.tabMinWidth))
+  let fit = if ready: frameFitOf(vm, setting.overflow, span.w, rowWidth, gw)
             else: SessionsBarFit(chipRow: -1)
   let g = sessionsBarFrameGeometry(setting, fit.rows.len, widthPx, heightPx)
   for (k, v) in [("sb-fixture", story.fixture), ("sb-placement", $setting.placement),
@@ -514,7 +592,10 @@ proc drawFrame(r: GpuiRenderer; frame: GpuiElement; story: SessionsBarStory;
                  ("sb-tabs", $tabs.len), ("sb-rows", $fit.rows.len),
                  ("sb-popup", $fit.popup.len), ("sb-active", $vm.activeIndex),
                  ("sb-active-width", $fit.activeWidth),
-                 ("sb-active-regime", $fit.activeRegime)]:
+                 ("sb-active-regime", $fit.activeRegime),
+                 ("sb-group-width", $gw),
+                 ("sb-group-room", $(if setting.placement == sbpPanel: 0
+                                     else: groupRoomOf(gw, vm.tabGap)))]:
     r.tag(frame, k, v)
   let canvas = DesignTokenHex[dtColorsUiSurfaceBaseCanvas][p.mode]
   let body = r.bandAt(g.body, canvas)
@@ -533,7 +614,9 @@ proc drawFrame(r: GpuiRenderer; frame: GpuiElement; story: SessionsBarStory;
     r.setStyle(list, "min-height", "0px")
     r.appendChild(dock, list)
     r.appendChild(body, dock)
-    r.mountSessionList(list, vm, p, SessionsBarDockPx)
+    let target = inbox
+    r.mountSessionList(list, vm, p, SessionsBarDockPx, headerSlot = proc(): GpuiElement =
+      r.drawGroupHolder(p, frameInboxGroupOf(target), "head"))
     return
   let up = setting.placement == sbpBottom
   # The line, in its bar.
@@ -548,8 +631,14 @@ proc drawFrame(r: GpuiRenderer; frame: GpuiElement; story: SessionsBarStory;
     r.tag(line, "sb-line-drawn", "true")
   let chipOnLine = fit.chip and fit.chipRow < 0
   let menuFromActive = fit.popupFromActive and fit.popup.len > 0
+  # The tabs and the chip in what the group leaves; the group last on the
+  # line, right-aligned, whatever the tabs do.
   let lineChip = r.drawStrip(line, p, vm, tabs, fit.inline, chipOnLine, fit.popup, 0,
-                             g.line.w, g.line.h, fit.activeWidth, menuFromActive)
+                             g.line.w - groupRoomOf(gw, vm.tabGap), g.line.h,
+                             fit.activeWidth, menuFromActive)
+  if gw > 0:
+    r.appendChild(line, r.drawGroupHolder(p, group, "line", x = g.line.w - gw,
+                                          y = (g.line.h - window_top_bar.InboxControlHPx) div 2))
   r.appendChild(if setting.placement == sbpTop: topBar else: status, line)
   # The rows band, beyond its bar.
   let rowsRect = if setting.placement == sbpTop: g.topRows else: g.bottomRows
@@ -592,15 +681,16 @@ proc mountSessionsBarFrame*(r: GpuiRenderer; host: GpuiElement; fixture: string;
                        " is drawn only in a terminal")
   let vms = createSessionsBarStoryVMs(fixture)
   let vm = vms.sessions
+  let inbox = vms.inbox
   r.styles(host, [("position", "relative"), ("display", "flex"),
                   ("width", $widthPx & "px"), ("height", $heightPx & "px"),
                   ("background", p.ground), ("overflow", "hidden")])
   r.tag(host, "surface", SessionsBarFrameSurface)
   if story.setting.placement == sbpPanel:
     # The docked list draws itself again when it moves (`mountSessionList`).
-    r.drawFrame(host, story, vm, p, widthPx, heightPx)
+    r.drawFrame(host, story, vm, inbox, p, widthPx, heightPx)
   else:
     createRenderEffect proc() =
-      r.drawFrame(host, story, vm, p, widthPx, heightPx)
-  SessionsBarFrame(story: story, root: host, sessions: vm,
+      r.drawFrame(host, story, vm, inbox, p, widthPx, heightPx)
+  SessionsBarFrame(story: story, root: host, sessions: vm, inbox: inbox,
                    dispose: proc() = vm.dispose())

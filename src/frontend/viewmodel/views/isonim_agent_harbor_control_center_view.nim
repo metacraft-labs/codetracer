@@ -125,9 +125,12 @@ proc renderWaitingRow[R, N](r: R; row: WaitingRow; focused: bool): N =
   r.tagFacts(result, row.waitingFacts(focused))
 
 proc renderAgentHarborControlCenter*[R, N](r: R; vm: ControlCenterVM;
-                                           widthOf: proc(): int = nil): N =
+                                           widthOf: proc(): int = nil;
+                                           initiativesHeaderSlot: N = default(N)): N =
   ## The control center for every renderer. `widthOf` answers the width it
   ## is laid out at (its two-column rule); nil: two columns.
+  ## `initiativesHeaderSlot`, when given, goes in its Initiatives panel's
+  ## header (`renderAgentHarborInitiativesPanel`'s `headerSlot`).
   mixin clearChildren, setAttribute
   var launch, modes, forRow, field, form, send, notice, recent, overview,
       initiativesHost, emptyHost, waiting: N
@@ -172,7 +175,8 @@ proc renderAgentHarborControlCenter*[R, N](r: R; vm: ControlCenterVM;
   # The Initiatives panel, drawn once: it redraws itself as its viewmodel
   # moves.
   r.appendRendered(initiativesHost,
-    renderAgentHarborInitiativesPanel[R, N](r, vm.initiatives))
+    renderAgentHarborInitiativesPanel[R, N](r, vm.initiatives,
+                                            headerSlot = initiativesHeaderSlot))
   when defined(js):
     when N is isonim_dom.Element:
       let target = vm
@@ -353,8 +357,10 @@ proc renderAgentHarborControlCenter*[R, N](r: R; vm: ControlCenterVM;
   root
 
 when defined(js):
-  proc mountAgentHarborControlCenter*(container: isonim_dom.Element; vm: ControlCenterVM) =
+  proc mountAgentHarborControlCenter*(container: isonim_dom.Element; vm: ControlCenterVM;
+                                      initiativesHeaderSlot: isonim_dom.Element = nil) =
     var node: isonim_dom.Element
     node = renderAgentHarborControlCenter[WebRenderer, isonim_dom.Element](WebRenderer(), vm,
-      proc(): int = (if node.isNil: 1440 else: widthOfNode(isonim_dom.Node(node))))
+      proc(): int = (if node.isNil: 1440 else: widthOfNode(isonim_dom.Node(node))),
+      initiativesHeaderSlot)
     discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(node))

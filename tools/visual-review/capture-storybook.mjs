@@ -452,7 +452,8 @@ for (const name of gazeExports) {
 // window is not drawn at a panel's or a sidebar's).
 const sessionsBarExports = ["SessionsBarBottom", "SessionsBarTop", "SessionsBarPanel",
                             "SessionsBarBottomRows", "SessionsBarTopRows",
-                            "SessionsBarBottomPopup", "SessionsBarTopPopup"];
+                            "SessionsBarBottomPopup", "SessionsBarTopPopup",
+                            "SessionsBarInboxEmpty", "SessionsBarInboxAfterNext"];
 for (const name of sessionsBarExports) {
   const view = `agent-harbor-${kebab(name)}`;
   agentHarborViews[view] = `codetracer-agent-harbor--${kebab(name)}`;

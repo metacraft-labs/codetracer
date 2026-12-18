@@ -203,3 +203,53 @@
     right: 0
     z-index: 100
     background-color: colors-ui-surface-primary-default
+
+// The bar's inbox group (`storybook_components.mountBarInboxGroup`: the
+// caption bar's own group, `.session-tab-inbox-group`, in a holder): last on
+// the bar's line and right-aligned, after the tabs and the `+N` chip; its
+// width is taken off the line's room before the tabs are fitted, so it never
+// shrinks. When the tabs wrap it stays on the line, alone.
+.ah-sb-group
+  display: flex
+  flex: 0 0 auto
+  align-items: center
+  margin-left: auto
+
+  > .session-tab-inbox-group
+    margin-left: 0
+    padding-right: 0
+
+.ah-sb-line > .ah-sb-group
+  order: 10
+
+// The chip's own clearance after it (12px, for the "+" a strip draws after
+// it) is not the bar's: the fit keeps the bar's gap, not the strip's, between
+// the chip and the group.
+.ah-tab-strip.ah-sb-line > .ah-tab-overflow-count.ah-sb-chip
+  margin-right: 0
+
+.ah-sb-line.ah-sb-initiatives
+  display: flex
+  align-items: center
+
+  > .ah-tab-strip-host
+    flex: 1 1 auto
+    min-width: 0
+
+// In a pane's head, where a window whose sessions are a pane draws its
+// group: on the head's first line, right-aligned; the sidebar's collapse
+// control after it.
+.ah-session-list-head > .ah-sb-group
+  order: 2
+
+.ah-session-list-head > .ah-sb-group ~ .ah-session-list-collapse
+  margin-left: 0
+
+.ah-fleet-section-header > .ah-sb-group
+  order: 9
+  align-self: center
+
+// A line too narrow to hold the group whole does not draw it (the view's
+// `lineGroupWidthOf`): the tabs have the line.
+.ah-sb-group[data-ah-sb-group-shown="false"]
+  display: none

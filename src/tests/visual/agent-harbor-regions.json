@@ -196,6 +196,10 @@
     "GPUI's and the terminal's fits to. The tabs and the chip are the session",
     "strip's regions above (`active-tab`, `inactive-tab-first` / `-last`,",
     "`overflow`, `strip-overflow`): the line and each row are session strips.",
+    "`sessions-bar-group` is the inbox group last on the bar's line, whose",
+    "width the fit takes off the line's room before the tabs;",
+    "`test_sessions_bar_fit_agrees_across_hosts.nim` gives each host's fit the",
+    "group's width that host drew, and compares the two.",
     "",
     "The Tests panel and the trace links (CTF-P4): the Tests panel's `surface`",
     "is its panel (`.agent-harbor-tests`); the trace links' is the timeline's",
@@ -1294,6 +1298,13 @@
         "data-ah-sb-band": "bottom-rows"
       },
       "webValue": "data-ah-sb-fit"
+    },
+    {
+      "name": "sessions-bar-group",
+      "web": ".ah-sb-frame .ah-sb-line > .ah-sb-group",
+      "gpui": {
+        "data-ah-sb-group": "line"
+      }
     },
     {
       "name": "tests-run-band",

@@ -46,6 +46,7 @@
 import std/[json, math, options, os, sequtils, sets, strutils, tables, unittest]
 import ../../../common/assertion_tally
 
+import isonim/core/owner
 import isonim_gpui/renderer
 from isonim_gpui/bindings import gpui_reset_tree
 
@@ -63,6 +64,8 @@ import ../agent_harbor/ah_session_activity
 import ./ctf_p3_gpui_cover
 from ../agent_harbor/ah_theme import textWidth, CaptionPx, InsetPx
 from ../chrome import contrastRatio
+from ../window_top_bar import GInboxGroup, inboxGroupWidthPx
+from ../../viewmodel/viewmodels/agent_harbor_sessions_bar_words import inboxGroupStateOf
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
 from ../../viewmodel/viewmodels/agent_harbor_activity_words import runningLineId,
   runningStripText, showsUnseenChip
@@ -1311,7 +1314,10 @@ proc checkSessionsBar(view: GpuiElement; frame: SessionsBarFrame;
   ## active one, exactly the fit's; the `+N` chip where the fit puts it,
   ## after the tabs and inside its strip, holding the rest; and under
   ## `panel`, no tab in either bar and the docked list against the same
-  ## viewmodel.
+  ## viewmodel. The inbox group's width (the component's, for the story's
+  ## inbox) is taken off the line's room before the fit; the group is drawn
+  ## once, last on the line (in the docked list's head under `panel`), and
+  ## no tab or chip reaches it.
   let story = frame.story
   let setting = story.setting
   let vm = frame.sessions
@@ -1328,7 +1334,28 @@ proc checkSessionsBar(view: GpuiElement; frame: SessionsBarFrame;
     if name.len > 0:
       bands.add name
       bandAt[name] = i
+  var wantGroup: GInboxGroup
+  createRoot proc(dispose: proc()) =
+    let s = inboxGroupStateOf(sessionsBarInboxOf(story.inbox, story.nexts, story.autoSwitch))
+    wantGroup = GInboxGroup(shown: s.bellShown, badge: s.badge, prevEnabled: s.prevEnabled,
+                            nextEnabled: s.nextEnabled, autoOn: s.autoSwitchOn)
+    dispose()
+  # The group whole on the line when the line holds it, the gap before it
+  # and, where the tabs cannot wrap, a tab at its narrowest; otherwise none
+  # (it gives way to the tabs; it is never cut).
+  let full = inboxGroupWidthPx(wantGroup)
+  let lineW = sessionsBarFrameGeometry(setting, 0, w, h).line.w
+  let floor = if setting.overflow == sboPopup: vm.tabMinWidth else: 0
+  let gw = if setting.placement == sbpPanel or lineW >= full + vm.tabGap + floor: full
+           else: 0
+  let groupRoom = if gw > 0 and setting.placement != sbpPanel: gw + vm.tabGap else: 0
+  var groups: seq[int]
+  for i, b in boxes:
+    if b.fact("sb-group").len > 0: groups.add i
+  result.expect("inbox groups", groups.len, if gw > 0: 1 else: 0)
   if setting.placement == sbpPanel:
+    if groups.len == 1:
+      result.expect("the inbox group's place", boxes[groups[0]].fact("sb-group"), "head")
     result.expect("bands", bands, @["body", "top-bar", "status-line"])
     result.expect("bar lines", view.all("sb-line").len, 0)
     result.expect("tabs", view.all("tab").len, 0)
@@ -1342,7 +1369,7 @@ proc checkSessionsBar(view: GpuiElement; frame: SessionsBarFrame;
     return
   # The line's room does not depend on the rows; the bands do.
   let line0 = sessionsBarFrameGeometry(setting, 0, w, h)
-  let fit = frameFitOf(vm, setting.overflow, line0.line.w, line0.rowWidth)
+  let fit = frameFitOf(vm, setting.overflow, line0.line.w - groupRoom, line0.rowWidth)
   let g = sessionsBarFrameGeometry(setting, fit.rows.len, w, h)
   result.expect("mode", view.attr("sb-mode"), $fit.mode)
   result.expect("rows", view.attr("sb-rows"), $fit.rows.len)
@@ -1379,6 +1406,12 @@ proc checkSessionsBar(view: GpuiElement; frame: SessionsBarFrame;
     return
   let line = boxes[lines[0]]
   result.expect("line", (line.x, line.y, line.w), (g.line.x, g.line.y, g.line.w))
+  if groups.len == 1:
+    let gb = boxes[groups[0]]
+    result.expect("the inbox group's place", gb.fact("sb-group"), "line")
+    result.expect("the inbox group's strip", gb.parent, lines[0])
+    result.expect("the inbox group's end", gb.x + gb.w, line.x + line.w)
+    result.expect("the inbox group's width", gb.w, gw)
   # What each strip draws: its tabs, in order, with their words.
   let tabs = vm.tabs
   proc stripProblems(strip: int; wanted: seq[int]; at: string): seq[string] =
@@ -1432,7 +1465,8 @@ proc checkSessionsBar(view: GpuiElement; frame: SessionsBarFrame;
         if b.parent == strip and b.fact("sb-index").len > 0: tabsEnd = max(tabsEnd, b.x + b.w)
       if c.x < tabsEnd:
         result.add "the +N chip starts at " & $c.x & ", inside the tabs ending at " & $tabsEnd
-      let stripEnd = if fit.chipRow < 0: line.x + line.w else: w - SessionsBarRowInsetPx
+      let stripEnd = if fit.chipRow < 0: line.x + line.w - groupRoom
+                     else: w - SessionsBarRowInsetPx
       if c.x + c.w > stripEnd:
         result.add "the +N chip ends at " & $(c.x + c.w) & ", past its strip's end " &
                    $stripEnd

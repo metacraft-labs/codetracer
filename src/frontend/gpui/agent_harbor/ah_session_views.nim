@@ -765,9 +765,18 @@ proc drawGroupHeader(r: GpuiRenderer; p: AhPalette; vm: SessionTabStripVM;
   let target = vm
   r.addEventListener(result, "click", proc() = target.toggleGroup(planId))
 
+type
+  SessionListSlot* = proc(): GpuiElement
+    ## Draws a node the host puts in the session list's head (a window whose
+    ## sessions are this list draws its inbox group there); called on each
+    ## redraw of the list.
+
 proc drawSessionList*(r: GpuiRenderer; host: GpuiElement; vm: SessionTabStripVM;
-                      p: AhPalette; widthPx: int) =
+                      p: AhPalette; widthPx: int; headerSlot: SessionListSlot = nil) =
   ## The sidebar (`tsmSidebar`) or docked (`tsmDocked`) layout into `host`.
+  ## `headerSlot`, when given, draws what goes on the head's title line,
+  ## right-aligned (before the sidebar's collapse control); not while the
+  ## list is collapsed to marks.
   r.clearChildren(host)
   let sidebar = vm.mode.val == tsmSidebar
   let collapsed = sidebar and vm.collapsed.val
@@ -794,6 +803,12 @@ proc drawSessionList*(r: GpuiRenderer; host: GpuiElement; vm: SessionTabStripVM;
   if not collapsed:
     r.appendChild(titleLine, r.tracked(r.text("SESSIONS", CaptionPx, p.textBody,
                                               bold = true, shrink = false)))
+  if not collapsed and headerSlot != nil:
+    # After the title, at the line's end: the line spreads its parts
+    # (`space-between`), so on a docked head it is right-aligned.
+    let slot = headerSlot()
+    r.tag(slot, "head-slot", "true")
+    r.appendChild(titleLine, slot)
   if sidebar:
     let target = vm
     let toggle = r.box(pairs = [("width", $ControlPx & "px"), ("height", $ControlPx & "px"),
@@ -873,6 +888,6 @@ proc drawSessionList*(r: GpuiRenderer; host: GpuiElement; vm: SessionTabStripVM;
       r.appendChild(host, list)
 
 proc mountSessionList*(r: GpuiRenderer; host: GpuiElement; vm: SessionTabStripVM;
-                       p: AhPalette; widthPx: int) =
+                       p: AhPalette; widthPx: int; headerSlot: SessionListSlot = nil) =
   createRenderEffect proc() =
-    drawSessionList(r, host, vm, p, widthPx)
+    drawSessionList(r, host, vm, p, widthPx, headerSlot)
