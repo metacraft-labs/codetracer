@@ -2188,8 +2188,13 @@ proc drawNode(r: GpuiRenderer; i: int): GpuiElement =
             shown = desktopTabTitle(k)
         r.appendChild(title, r.createTextNode(shown))
         r.appendChild(row, title)
+        # A tab too narrow for its icons draws none (`TabIconsMinWidthPx`):
+        # the geometry gives it no pin or close rectangle to press either.
+        let iconsShown = t < n.pins.len and not n.pins[t].isEmpty
         for (icon, side, gapAfter) in [(TabPinIcon, TabPinPx, 4),
                                        (TabCloseIcon, TabClosePx, 0)]:
+          if not iconsShown:
+            break
           let img = r.createElement("img")
           r.setAttribute(img, "src", tabIconSvgPath(icon))
           r.setStyle(img, "width", $side & "px")
@@ -2560,6 +2565,11 @@ proc writeGeometry(afterFrame = false) =
       var tabs = newJArray()
       for t in n.tabs: tabs.add rect(t)
       j["tabs"] = tabs
+      # Each tab's press area, clear of its icons: a driver aims a press on
+      # the tab here, not at the tab's centre, which a narrow tab's pin covers.
+      var titles = newJArray()
+      for t in n.titles: titles.add rect(t)
+      j["titles"] = titles
       # Capture drivers aim at the same controls as the window's hit test.
       # A pane can share its strip, so its pin is not the strip's right edge.
       var pins = newJArray()
@@ -15717,6 +15727,16 @@ proc writeFrameReport(path: string; loadStart, loadEnd: string;
 
 proc centreOf(r: PxRect): (int, int) = (r.x + r.w div 2, r.y + r.h div 2)
 
+proc tabPressPoint(n: GeomNode; pane: string): (int, int) =
+  ## Where a driver presses the tab of `pane` in the stack `n`: the middle of
+  ## the tab's title (`GeomNode.titles`), which no pin or close icon covers.
+  ## The tab's own centre is not safe: on a tab under ~72 px (four panes in
+  ## the left sidebar) it is the pin's, and a press there docks the pane.
+  let i = n.panes.find(pane)
+  if i >= 0 and i < n.titles.len: centreOf(n.titles[i])
+  elif i >= 0 and i < n.tabs.len: centreOf(n.tabs[i])
+  else: (n.body.x + 40, n.body.y + 12)
+
 proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
   ## One `--window-ops` event, through the window's own handlers
   ## (`windowPointer`, `windowKey`). A named target is aimed from the
@@ -16935,7 +16955,7 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
       if part == gcpTab and button == "left":
         for n in gGeom.nodes:
           if n.kind == gnTabs and key in n.panes and n.tabs.len > 0:
-            let (tx, ty) = centreOf(n.tabs[n.panes.find(key)])
+            let (tx, ty) = n.tabPressPoint(key)
             pressAt(tx, ty)
             return ""
         return "no tab '" & key & "' in the window"
@@ -17164,7 +17184,10 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
     of "pin":
       for n in gGeom.nodes:
         if n.kind == gnTabs and parts[1] in n.panes:
-          let (x, y) = centreOf(n.pins[n.panes.find(parts[1])])
+          let pin = n.pins[n.panes.find(parts[1])]
+          if pin.isEmpty:
+            return "the tab of '" & parts[1] & "' is too narrow to draw its pin"
+          let (x, y) = centreOf(pin)
           pressAt(x, y)
           return ""
       return "no pane box holds '" & parts[1] & "'"
@@ -17181,9 +17204,7 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
       if src < 0 or dst < 0:
         return "no pane box holds '" & parts[1] & "' or '" & parts[2] & "'"
       let n = gGeom.nodes[src]
-      let (sx, sy) =
-        if n.tabs.len > 0: centreOf(n.tabs[n.panes.find(parts[1])])
-        else: (n.body.x + 40, n.body.y + 12)
+      let (sx, sy) = n.tabPressPoint(parts[1])
       # `hold:<pane>:<target>[:left|:strip|:outer-right]` — the target's
       # middle (a join, PLAT-51: the smaller middle), its left quarter (a
       # split), the start of its first tab (a header drop), or the layout's
@@ -17207,9 +17228,7 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
     of "drag":
       for n in gGeom.nodes:
         if n.kind == gnTabs and parts[1] in n.panes:
-          let (sx, sy) =
-            if n.tabs.len > 0: centreOf(n.tabs[n.panes.find(parts[1])])
-            else: (n.body.x + 40, n.body.y + 12)
+          let (sx, sy) = n.tabPressPoint(parts[1])
           let (tx, ty) = (gGeom.area.x + gGeom.area.w div 2, gGeom.area.y - 3)
           windowPointer(r, gekPointerDown, sx, sy)
           for k in 1 .. 6:

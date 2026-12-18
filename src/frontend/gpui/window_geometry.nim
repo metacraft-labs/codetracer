@@ -74,6 +74,16 @@ const
     ## A tab's pin icon (`.lm_pin_tab`, 0.85em: 13.6 px drawn as 14).
   TabClosePx* = 10
     ## A tab's close icon (`.lm_close_tab`, 0.6em).
+  TabIconsPx* = 36
+    ## A tab's right end that its icons take: the pin, a 4 px gap, the close
+    ## icon and the tab's right padding (`TabTitleInsetPx`), as `main`'s tab
+    ## row lays them out.
+  TabMinTitlePx* = 16
+    ## The least title a tab keeps beside its icons.
+  TabIconsMinWidthPx* = TabTitleInsetPx + TabMinTitlePx + TabIconsPx
+    ## Below this width a tab draws no pin or close icon: they would cover
+    ## the whole title (and, under 36 px, reach into the tab before it), so a
+    ## press anywhere on the tab would pin or close its pane.
   TabRadiusPx* = 6
     ## A tab's and a pane body's corner radius (0.36em, 5.76 px).
   TabPadPx* = 10
@@ -144,10 +154,18 @@ type
         ## no heading of its own (the user, 2026-10-01: the tab strip
         ## identifies the pane, as the desktop's GoldenLayout header does).
       tabs*: seq[PxRect]
+      titles*: seq[PxRect]
+        ## Each tab's own press area: the tab up to its icons, never under
+        ## the pin or the close icon. A press on a tab is aimed here, not at
+        ## the tab's centre, which a narrow tab's pin covers (the left stack
+        ## of Files, VCS, Tests and CI draws ~70 px tabs, whose centre is
+        ## the pin). The whole tab when it is too narrow to show its icons.
       pins*: seq[PxRect]
-        ## Each tab's pin icon (`.lm_pin_tab`): docks the tab's pane.
+        ## Each tab's pin icon (`.lm_pin_tab`): docks the tab's pane. Empty
+        ## (w = 0, neither drawn nor pressable) on a tab narrower than
+        ## `TabIconsMinWidthPx`.
       closes*: seq[PxRect]
-        ## Each tab's close icon (`.lm_close_tab`).
+        ## Each tab's close icon (`.lm_close_tab`). Empty with the pin.
       body*: PxRect
         ## The pane's own content box: inside the border, below the strip.
 
@@ -331,10 +349,17 @@ proc addNode(g: var WindowGeometry; layout: Layout; n: JsonNode;
         let tw = if i == n - 1: max(1, inner.x + inner.w - tx) else: share
         let tab = PxRect(x: tx, y: inner.y + TabTopPx, w: tw, h: TabHeightPx)
         node.tabs.add tab
-        node.pins.add PxRect(x: tab.x + tab.w - 36, y: tab.y + 5,
-                             w: TabPinPx, h: TabPinPx)
-        node.closes.add PxRect(x: tab.x + tab.w - 18, y: tab.y + 7,
-                               w: TabClosePx, h: TabClosePx)
+        if tw >= TabIconsMinWidthPx:
+          node.titles.add PxRect(x: tab.x, y: tab.y, w: tw - TabIconsPx,
+                                 h: tab.h)
+          node.pins.add PxRect(x: tab.x + tab.w - TabIconsPx, y: tab.y + 5,
+                               w: TabPinPx, h: TabPinPx)
+          node.closes.add PxRect(x: tab.x + tab.w - 18, y: tab.y + 7,
+                                 w: TabClosePx, h: TabClosePx)
+        else:
+          node.titles.add tab
+          node.pins.add PxRect(x: tab.x, y: tab.y, w: 0, h: 0)
+          node.closes.add PxRect(x: tab.x, y: tab.y, w: 0, h: 0)
         tx += tw + TabGapPx
       node.body = PxRect(x: inner.x, y: inner.y + TabStripPx, w: inner.w,
                          h: max(1, inner.h - TabStripPx))

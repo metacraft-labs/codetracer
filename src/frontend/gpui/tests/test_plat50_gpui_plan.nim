@@ -71,7 +71,9 @@ template ck(cond: untyped) =
   check(cond)
 
 const
-  ExpectedAssertions = 144
+  ExpectedAssertions = 149
+    ## 144 -> 149: a press on each of the left sidebar's four tabs (Files,
+    ## VCS, Tests, CI) selects it and never runs the tab's pin (dea1d89be942).
     ## 131 -> 144: M102 (#877) — a file opened from Files with the editor's
     ## tab Closed, or behind another tab, brings the editor to the front.
     ## 129 -> 131: the note keeps its words; the location is cut in its
@@ -214,6 +216,28 @@ proc codeTextOf(plan: JsonNode; line: int): string =
       for c in n.nodesWith("data-ct-text-role"):
         if c.attr("data-ct-text-role") == "editor-code":
           return c.textOf
+
+proc stripPanesOf(plan: JsonNode; pane: string): seq[string] =
+  ## The panes whose tabs share a strip with `pane`'s tab, in strip order.
+  proc walk(n: JsonNode): seq[string] =
+    if n.kind != JObject: return
+    var mine = false
+    var panes: seq[string] = @[]
+    for c in n{"children"}.getElems:
+      if c.kind == JObject and c.has("data-ct-tab-pane"):
+        panes.add c.attr("data-ct-tab-pane")
+        if c.attr("data-ct-tab-pane") == pane: mine = true
+    if mine: return panes
+    for c in n{"children"}.getElems:
+      let r = walk(c)
+      if r.len > 0: return r
+  walk(plan)
+
+proc tabActive(plan: JsonNode; pane: string): bool =
+  ## Whether `pane`'s tab is its strip's selected one.
+  for t in plan.nodesWith("data-ct-tab-pane"):
+    if t.attr("data-ct-tab-pane") == pane:
+      return t.attr("data-ct-tab-active") == "true"
 
 proc dark(t: DesignToken): string = DesignTokenHex[t][dmDark]
 
@@ -652,6 +676,23 @@ suite "PLAT-50 GPUI: the sweep's other rows":
                             workDir = repo)
     let list = opened.viewText("vcs.commits.list")
     ck list.contains("A notes.txt") and list.contains("A unchanged.txt")
+
+  test "a press on each left-sidebar tab selects it and never pins its pane":
+    # Issue 2026-12-17 (dea1d89be942): with CI the left stack holds four
+    # tabs of ~70 px, whose centre is the pin icon's; a press aimed at the
+    # tab's centre docked the pane to the bottom. A tab's press area
+    # (`GeomNode.titles`) now stops at its icons.
+    let before = windowPlan("")
+    let strip = before.stripPanesOf($paneVcs)
+    ck strip.len == 4 and $paneCi in strip and $paneFileTree in strip
+    for pane in strip:
+      checkpoint("tab " & pane)
+      var trace: string
+      let plan = windowPlan("click:tab:" & pane & ":left", trace = trace)
+      # Still in the left stack, selected, and no pin or close ran.
+      ck plan.stripPanesOf(pane) == strip and plan.tabActive(pane) and
+         not trace.contains("layout.pin-pane") and
+         not trace.contains("layout.close-pane")
 
 suite "PLAT-50 GPUI: the chrome":
   test "the status bar's note keeps its words; the location and the certificate give way":

@@ -49,7 +49,10 @@ template ck(cond: untyped) =
   check(cond)
 
 const
-  ExpectedAssertions = 249
+  ExpectedAssertions = 251
+    ## 249 -> 251 (2026-12-17, issue e6faf40fd1dd): the default left sidebar
+    ## gained the CI pane, whose tab draws a tenth pin that the drop-tint
+    ## case's per-pin loop checks. Measured.
     ## 247 -> 248: the top strip's label too. Measured.
     ## 243 -> 247 (2026-11-10, issue gpui-shell-measures-panel-tab-labels-with-
     ## letter-spacing-but-draws-them-without): each of the footer strip's four

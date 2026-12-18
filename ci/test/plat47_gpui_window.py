@@ -589,7 +589,9 @@ def capture():
         # --- deliverable 4: a click on the VCS tab.
         g = win.geom()
         files = node_of(g, "vcs")
-        vx, vy = centre(files["tabs"][files["panes"].index("vcs")])
+        # The tab's press area (`titles`), clear of its pin: with four tabs
+        # in the stack the tab's centre is its pin icon's.
+        vx, vy = centre(files.get("titles", files["tabs"])[files["panes"].index("vcs")])
         # Each click is waited for as HANDLED (counted at its point), not for
         # a fixed time: at load 106-120 the editor's click had not been
         # handled when the frame was read, and the focus ring was still on
