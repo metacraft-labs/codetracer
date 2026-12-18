@@ -2739,6 +2739,7 @@
           ];
           buildInputs = [
             pkgs.tree-sitter # the runtime: the link line ends in -ltree-sitter
+            pkgs.zstd # the trace codecs: `codetracer_ctfs/zstd_bindings.nim` includes `zstd.h`
           ];
 
           buildPhase = nativeFrontEndPrelude + ''
@@ -2910,6 +2911,11 @@
               nim-codetracer
               pkgs.makeWrapper
             ];
+            # The trace codecs the front-end links compress with zstd
+            # (`codetracer_ctfs/zstd_bindings.nim` includes `zstd.h` and links
+            # `-lzstd`); the development shell provides it, a Nix build only
+            # what is listed here.
+            buildInputs = [ pkgs.zstd ];
 
             buildPhase = nativeFrontEndPrelude + ''
               # `agent_harbor/ah_theme.nim` embeds golden-layout's close icon
@@ -2985,6 +2991,11 @@
               nim-codetracer
               pkgs.makeWrapper
             ];
+            # The trace codecs the front-end links compress with zstd
+            # (`codetracer_ctfs/zstd_bindings.nim` includes `zstd.h` and links
+            # `-lzstd`); the development shell provides it, a Nix build only
+            # what is listed here.
+            buildInputs = [ pkgs.zstd ];
 
             buildPhase = nativeFrontEndPrelude + ''
               # src/frontend/zgui/config.nims adds isonim-zgui's sources from
