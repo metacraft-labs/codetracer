@@ -746,12 +746,21 @@ when defined(js):
 
     # This is the generic table's ordinary scroll body. Use the shared
     # rounded row count and physical-end handling, including partial rows.
+    # `onSeek` drives the debug cursor when the user drags or clicks the
+    # scrubber track (PLAT-51 §4.1: seek, not just scroll).
     discard attachListScrubber(
       cast[JsObject](scrollBody), cast[JsObject](dataTable),
       total = proc(): int = vm.listTotal,
       current = proc(): int = vm.store.eventLog.currentIndex.val,
       rowHeight = rowPx,
-      paneId = "eventLog")
+      paneId = "eventLog",
+      onSeek = proc(absoluteRow: int) =
+        let loadedStart = vm.store.eventLog.loadedStart.val
+        let at = absoluteRow - loadedStart
+        let rows = vm.eventRows.val
+        if at >= 0 and at < rows.len:
+          vm.selectRow(some(at))
+          vm.doubleClickRow(at))
 
 # ---------------------------------------------------------------------------
 # The panel
