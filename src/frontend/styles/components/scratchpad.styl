@@ -108,6 +108,43 @@
   .value-expanded-compound:before
     left: 0.25rem !important
 
+  // DM-AREQ3 (Scratchpad-Pane.md): "Jump to Pinned Moment".  The panel ×'s
+  // look (`ct-panel-close`, D-54) with the time-rewind mark, placed after the
+  // value and before the ×.
+  .scratchpad-refocus
+    order: 1
+    flex: 0 0 auto
+    margin: 0 0 0 PANEL_INSET
+    button-icon(ICON_TIME_REWIND)
+    border: 0 !important
+    background-color: transparent !important
+    color: colors-ui-icon-primary-default
+
+    &:hover:not(:disabled)
+      background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-primary-default-hover) !important
+
+  // A multi-iteration row's samples: each one returns to its own moment.
+  .scratchpad-sample
+    cursor: pointer
+
+    &:hover
+      text-decoration: underline
+
+  // The pinned moment (`function @ file:line · tick N`), under the value.
+  .scratchpad-moment
+    font-family: FONT_UI
+    font-size: 0.75rem
+    line-height: 1rem
+    color: colors-ui-text-primary-caption
+    overflow: hidden
+    white-space: nowrap
+    text-overflow: ellipsis
+
+  // A bare moment (Call Trace's "Remember Moment", DM-AREQ4): its label is
+  // the row, so it reads as a caption rather than as a value's name.
+  &.scratchpad-moment-entry .value-name
+    color: colors-ui-text-primary-label
+
 // ---------------------------------------------------------------------------
 // Pinned origin chains ("Pin to scratchpad" in the Value origin panel) and the
 // comparison block drawn under every two of them.  They had no styles at all:

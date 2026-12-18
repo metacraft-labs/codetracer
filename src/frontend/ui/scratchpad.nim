@@ -33,7 +33,8 @@ import ../viewmodel/store/replay_data_store
 from ../viewmodel/store/types as vmtypes import ScratchpadValueEntry
 from ../viewmodel/viewmodels/scratchpad_vm import
   ScratchpadVM, createScratchpadVM,
-  addValue, removeValue, clearValues, setLocals, addFromExpression
+  addValue, removeValue, clearValues, setLocals, addFromExpression,
+  currentMoment
 
 # ---------------------------------------------------------------------------
 # The session's ViewModel and the registered component, so the legacy
@@ -157,6 +158,8 @@ proc removeValue*(self: ScratchpadComponent, i: int) =
   ## callers (and is exported so existing entry-points still resolve).
   if i >= 0 and i < self.programValues.len:
     self.programValues.delete(i, i)
+  if i >= 0 and i < self.programMoments.len:
+    self.programMoments.delete(i, i)
   if i >= 0 and i < self.values.len:
     self.values.delete(i, i)
   let vm = self.paneVM()
@@ -183,7 +186,14 @@ proc registerValue*(self: ScratchpadComponent,
   ## VM.
   let value = variable.value
   let expression = variable.expression
+  let vm = self.paneVM()
+  # DM-AREQ3: the moment is fixed NOW — the sender's, else the stop the
+  # session stands at — and kept beside the value for a later replay.
+  let moment =
+    if variable.moment.captured or vm.isNil: variable.moment
+    else: vm.currentMoment()
   self.programValues.add((expression, value))
+  self.programMoments.add(moment)
   self.values.add(
     ValueComponent(
       expanded: JsAssoc[cstring, bool]{},
@@ -196,9 +206,10 @@ proc registerValue*(self: ScratchpadComponent,
       stateID: -1
     )
   )
-  let vm = self.paneVM()
   if not vm.isNil and self.isLiveScratchpadComponent:
-    vm.addValue(legacyValueToVm(expression, value))
+    var entry = legacyValueToVm(expression, value)
+    entry.moment = moment
+    vm.addValue(entry)
 
 # ---------------------------------------------------------------------------
 # IsoNim VM bridge
@@ -219,8 +230,11 @@ proc syncLegacyScratchpadIntoVM*(self: ScratchpadComponent) =
     return
   var entries: seq[ScratchpadValueEntry] =
     newSeqOfCap[ScratchpadValueEntry](self.programValues.len)
-  for (expression, value) in self.programValues:
-    entries.add(legacyValueToVm(expression, value))
+  for i, (expression, value) in self.programValues:
+    var entry = legacyValueToVm(expression, value)
+    if i < self.programMoments.len:
+      entry.moment = self.programMoments[i]
+    entries.add(entry)
   # Re-seed the entry list in one shot; using ``addValue`` would
   # trigger one signal write per row.
   vm.clearValues()

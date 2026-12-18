@@ -1218,6 +1218,47 @@ type
   # the original ``Value`` tree.
   # -------------------------------------------------------------------
 
+  ScratchpadMomentKind* = enum
+    ## How a pinned moment is returned to (`GUI/Core-Panes/Scratchpad-Pane.md`
+    ## `DM-AREQ3`). The two kinds name different things, and so travel by
+    ## different commands:
+    smkStop = "stop"
+      ## A debugger STOP — where the session stood when a value was pinned.
+      ## Returned to with `ct/history-jump`, whose `rrTicks` is the stop's
+      ## step id on a materialized recording (`db.rs` `location_jump`).
+    smkCall = "call"
+      ## A CALL — a call-trace row ("Remember Moment", `DM-AREQ4`, or a call
+      ## argument). Returned to with `ct/calltrace-jump`, which lands in that
+      ## FRAME even when nested calls share a tick
+      ## (`Layout-And-Navigation/Click-Navigation.md` §2.2).
+
+  ScratchpadMoment* = object
+    ## The moment in the recording a Scratchpad entry (or one sample of a
+    ## multi-iteration entry) was pinned at (`DM-AREQ3` Observation 1).
+    ##
+    ## ``captured``  — false for an entry pinned before the session had a
+    ##                 position (or by a host that knows none): such an entry
+    ##                 offers no refocus, rather than one that would jump to
+    ##                 tick 0.
+    ## ``rrTicks``   — the moment: the step id on a materialized recording,
+    ##                 rr ticks / the MCR geid on a native one. It is the field
+    ##                 both jump commands navigate by.
+    ## ``callKey``   — the frame identity: the call the moment is in (the
+    ##                 stop's `key`, or the call-trace row's `callKey`).
+    ## ``functionName`` — that call's function, for the entry's label.
+    ## ``location``  — the source position, and for a native call row the
+    ##                 frame's `callstackDepth` and exact `replayPosition`,
+    ##                 which `ct/calltrace-jump` needs back
+    ##                 (`calltrace_vm.calltraceJumpArgs`).
+    ## ``codeGeneration`` — the call's executable-code generation (HCR).
+    captured*: bool
+    kind*: ScratchpadMomentKind
+    rrTicks*: uint64
+    callKey*: string
+    functionName*: string
+    location*: Location
+    codeGeneration*: int
+
   ScratchpadValueEntry* = object
     ## One pinned value displayed in the Scratchpad panel.
     ##
@@ -1240,6 +1281,18 @@ type
     ##                  string (the legacy view rendered such values as
     ##                  bare text without the ``name=`` prefix); reserved
     ##                  for the rich-rendering follow-up.
+    ## ``moment``   — the moment the entry was pinned at (`DM-AREQ3`):
+    ##                 stamped by `ScratchpadVM.addValue` from the session's
+    ##                 current stop unless the capture site names its own
+    ##                 (a call argument's call, a value-history entry's tick).
+    ## ``sampleMoments`` — one moment per sample of a multi-iteration row, in
+    ##                 sample order, so each sample can be refocused on its
+    ##                 own (`DM-AREQ3` Observation 3).
+    ## ``isMoment``  — a BARE moment: a pinned point in time with no value
+    ##                 (Call Trace's "Remember Moment", `DM-AREQ4`).
+    ##                 ``expression`` is then its label and ``valueText`` is
+    ##                 empty.
+    ## ``note``      — an optional user title for the entry.
     expression*: string
     valueText*: string
     isError*: bool
@@ -1247,6 +1300,10 @@ type
     typeName*: string
     hasChildren*: bool
     children*: seq[Variable]
+    moment*: ScratchpadMoment
+    sampleMoments*: seq[ScratchpadMoment]
+    isMoment*: bool
+    note*: string
 
   LaunchConfigState* = object
     ## Reactive launch-config state.

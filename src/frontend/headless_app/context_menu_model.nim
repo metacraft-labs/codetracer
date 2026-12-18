@@ -29,10 +29,14 @@ type
     caFind = "find"
     caJumpToLine = "jump-to-line"
     caRunToCursor = "run-to-cursor"
-    caJumpBackwardToLine = "jump-backward-to-line"
+    caReverseRunToCursor = "reverse-run-to-cursor"
+      ## DM-AREQ5: the menu's line reached BACKWARD only (`BackwardJump`).
     caJumpToCall = "jump-to-call"
     caJumpForwardToCall = "jump-forward-to-call"
     caJumpBackwardToCall = "jump-backward-to-call"
+    caJumpToValueOrigin = "jump-to-value-origin"
+      ## DM-AREQ5: the editor menu's "Jump to Value Origin" on the symbol
+      ## under the pointer (`ContextTarget.expression`).
     caAddBreakpoint = "add-breakpoint"
     caToggleInlineBreakpoint = "toggle-inline-breakpoint"
     caDeleteBreakpoint = "delete-breakpoint"
@@ -123,6 +127,17 @@ type
     caTestOpenInCurrentTab = "test-open-in-current-tab"
     caTestGoToSource = "test-go-to-source"
     caTestDeleteRecording = "test-delete-recording"
+    caRememberMoment = "remember-moment"
+      ## DM-AREQ4: a call-trace row's "Remember Moment" — the call's moment
+      ## (its frame, tick, function and location) pinned into the
+      ## Scratchpad; the row is `ContextTarget.index`.
+    caJumpToPinnedMoment = "jump-to-pinned-moment"
+      ## DM-AREQ3: a Scratchpad entry's "Jump to Pinned Moment" — the session
+      ## returned to the moment the entry was pinned at; the entry is
+      ## `ContextTarget.index`.
+    caRemoveScratchpadEntry = "remove-scratchpad-entry"
+      ## A Scratchpad entry's "Remove": the entry dropped, as its close
+      ## button drops it.
 
   ContextMenuKind* = enum
     cmkTab = "tab"
@@ -154,6 +169,8 @@ type
       ## PLAT-62: a row of the Constraints pane (K68).
     cmkPixelHistoryEntry = "pixel-history-entry"
       ## A Pixel History entry, one draw call that wrote the pixel (K76).
+    cmkScratchpadEntry = "scratchpad-entry"
+      ## DM-AREQ3: an entry of the Scratchpad (a pinned value or moment).
     cmkAgentHarborSessions = "agent-harbor-sessions"
       ## CTF-M3: the Agent Harbor session list, opened from the top bar's
       ## item: every listed session without a tab.
@@ -189,6 +206,10 @@ type
       ## A call-trace row's call index.
     tick*: uint64
       ## An event's or a history entry's moment.
+    hasTick*: bool
+      ## `tick` names the moment the target's value belongs to (a
+      ## value-history entry), so a scratchpad pin of it is pinned there
+      ## (DM-AREQ3) — tick 0 included, which is why this is not `tick > 0`.
     token*: string
       ## The word under the pointer in the editor — what the call jumps send
       ## (`callTokenAt`); empty when the press was not on a word.
@@ -232,10 +253,11 @@ const ContextActionOperations*: array[ContextAction, string] = [
     caFind: "find.open",
     caJumpToLine: "debugger.smart-jump",
     caRunToCursor: "debugger.run-to-cursor",
-    caJumpBackwardToLine: "debugger.jump-backward-to-line",
+    caReverseRunToCursor: "debugger.reverse-run-to-cursor",
     caJumpToCall: "debugger.source-call-jump",
     caJumpForwardToCall: "debugger.jump-forward-to-call",
     caJumpBackwardToCall: "debugger.jump-backward-to-call",
+    caJumpToValueOrigin: "editor.jump-to-value-origin",
     caAddBreakpoint: "editor.add-breakpoint",
     caToggleInlineBreakpoint: "editor.toggle-inline-breakpoint",
     caDeleteBreakpoint: "editor.delete-breakpoint",
@@ -288,7 +310,10 @@ const ContextActionOperations*: array[ContextAction, string] = [
     caTestRunWithoutRecording: "tests.run-without-recording",
     caTestOpenInCurrentTab: "tests.open-test-in-current-tab",
     caTestGoToSource: "tests.go-to-source",
-    caTestDeleteRecording: "tests.delete-recording"]
+    caTestDeleteRecording: "tests.delete-recording",
+    caRememberMoment: "calltrace.remember-moment",
+    caJumpToPinnedMoment: "scratchpad.jump-to-moment",
+    caRemoveScratchpadEntry: "scratchpad.remove"]
   ## The operation each context menu action runs (Input-Routing §3.2): the
   ## array's index type makes it total, and `test_plat64_operation_mapping`
   ## asserts every name is catalogued and none is listed twice.

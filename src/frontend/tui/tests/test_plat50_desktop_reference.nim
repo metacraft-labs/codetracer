@@ -38,7 +38,7 @@ import ../app/views/top_bar
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 55
+const ExpectedAssertions = 57
   ## Native Top is the one explicit addition to each desktop dock menu.
 
 var countedAssertions = 0
@@ -58,7 +58,11 @@ let answers = parseFile(repoRoot() / "src" / "tests" / "visual" / "answers" /
 
 proc labelsOf(key: string): seq[string] =
   for l in answers["menus"][key]:
-    result.add l.getStr
+    # DM-AREQ5 renamed the editor's backward line jump to "Reverse Run to
+    # Cursor"; the capture predates it and is read under the new name until
+    # it is measured again (`plat50-desktop-capture.spec.ts`).
+    result.add(if l.getStr == "Jump backward to line": ReverseRunToCursorLabel
+               else: l.getStr)
 
 proc dark(token: DesignToken): string = tokenHex(token, dmDark)
 
@@ -74,10 +78,21 @@ suite "PLAT-50: the desktop's right-click menus are the shared models'":
     ck dockLabels.count(TopPinLabel) == 1
     ck labelsOf("tab") == tabLabels.filterIt(it != TopPinLabel)
     ck labelsOf("dockLabelBottom") == dockLabels.filterIt(it != TopPinLabel)
+    # DM-AREQ4 adds "Remember Moment" to every call's menu, on the desktop
+    # too (`isonim_calltrace_view.calltraceRowContextItems`). The recorded
+    # oracle predates it, so — as for Top above — the one addition is
+    # asserted on its own and the rest is compared with the desktop entry
+    # for entry, until `plat50-desktop-capture.spec.ts` records it again.
+    let withChildren =
+      callTraceContextMenu(3, hasChildren = true, expanded = true).labels
+    let leafCall =
+      callTraceContextMenu(4, hasChildren = false, expanded = false).labels
+    ck withChildren.count(RememberMomentLabel) == 1
+    ck leafCall.count(RememberMomentLabel) == 1
     ck labelsOf("callTraceWithChildren") ==
-       callTraceContextMenu(3, hasChildren = true, expanded = true).labels
+       withChildren.filterIt(it != RememberMomentLabel)
     ck labelsOf("callTraceLeaf") ==
-       callTraceContextMenu(4, hasChildren = false, expanded = false).labels
+       leafCall.filterIt(it != RememberMomentLabel)
     ck labelsOf("callArgument") ==
        callArgumentContextMenu(4, "left", "2").labels
     # The desktop's Files node opens the Files pane's own menu, all four

@@ -23,13 +23,14 @@ import ./pane_presses
 import ../session_vm
 import ../viewmodels/[calltrace_vm, low_level_code_vm, request_panel_vm,
                       state_vm, filesystem_vm]
-from ../store/types import CallLine
+from ../store/types import CallLine, ScratchpadMoment
 import isonim/core/signals
 from ../views/context_menu_bridge import showContextMenu
 from ../../context_menu_item import ContextMenuItem
 import ../views/isonim_calltrace_view
 from ../views/isonim_state_view import variableRowMenuItems
 from ../views/isonim_filesystem_view import fileTreeMenuItems
+from ../views/isonim_scratchpad_view import scratchpadRowMenuItems
 from ../views/isonim_low_level_code_view import nil
 from ../views/isonim_request_panel_view import nil
 import ../keymap/[keymap_router, base_keymaps, context_keys, scope_path,
@@ -65,7 +66,8 @@ when defined(ctWasmPanes):
           if j.hasKey("scratchpad") and
               not isonim_calltrace_view.addToScratchpadHook.isNil:
             isonim_calltrace_view.addToScratchpadHook(
-              j["scratchpad"]{"name"}.getStr, j["scratchpad"]{"text"}.getStr))
+              j["scratchpad"]{"name"}.getStr, j["scratchpad"]{"text"}.getStr,
+              ScratchpadMoment()))
 
   proc wasmMenuItems(pane: string; element: JsObject): seq[ContextMenuItem] =
     ## The right-click menu of an element of a pane the WebAssembly core
@@ -113,7 +115,9 @@ proc paneMenuItems(vms: PaneVMs; pane: string;
     if vm.isNil: return
     let argName = attr("data-arg-name")
     if argName.len > 0:
-      return callArgContextItems(argName, attr("data-arg-text"))
+      # DM-AREQ3: the argument is pinned at its call's moment.
+      return callArgContextItems(argName, attr("data-arg-text"),
+        vm.callMomentAt(int64(numberOf(attr, "data-call-index"))))
     let line = vm.callLineAt(numberOf(attr, "data-call-index"))
     if line.index >= 0:
       return calltraceRowContextItems(vm, proc(): CallLine = line)
@@ -135,10 +139,15 @@ proc paneMenuItems(vms: PaneVMs; pane: string;
     if not vms.requests.isNil and index >= 0:
       vms.requests.selectRequest(index)
       return isonim_request_panel_view.rowMenuItems(vms.requests, index)
+  of "scratchpad":
+    # DM-AREQ3: an entry's "Jump to Pinned Moment" and "Remove".
+    let index = numberOf(attr, "data-scratchpad-index")
+    if not vms.scratchpad.isNil and index >= 0:
+      return scratchpadRowMenuItems(vms.scratchpad, index)
   else: discard
 
 const MenuPanes* = ["calltrace", "state", "fileTree", "lowLevelCode",
-                    "requests"]
+                    "requests", "scratchpad"]
   ## The panes whose element menus this module opens (`context-menu.open`).
 
 proc installPanePresses*(vms: proc(): PaneVMs) =

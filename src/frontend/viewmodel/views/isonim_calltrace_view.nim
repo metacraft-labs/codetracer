@@ -421,7 +421,7 @@ when defined(js):
     isonim_dom.setAttribute(line, cstring"stroke-width", cstring"0.5")
     isonim_dom.appendChild(isonim_dom.Node(svg), isonim_dom.Node(line))
 
-  var addToScratchpadHook*: proc(name, text: string)
+  var addToScratchpadHook*: proc(name, text: string; moment: ScratchpadMoment)
     ## Where "Add value to scratchpad" on a call argument goes. The host that
     ## mounts the view installs it: the desktop sends the value over its event
     ## bus (`ui/panel_host`), a VS Code webview to its mirror's
@@ -429,10 +429,20 @@ when defined(js):
     ## scratchpad leaves it unset and the entry does nothing. The view itself
     ## knows no host, so it can be rendered outside the desktop
     ## (`codetracer_ui_components`).
+    ##
+    ## `moment` is the call's (`CalltraceVM.callMomentAt`): an argument is the
+    ## call's value at entry, so it is pinned there (`Scratchpad-Pane.md`
+    ## DM-AREQ3), not at the stop the session is on.
 
-  proc addCallArgToScratchpad(name, text: string) =
+  var rememberMomentHook*: proc(moment: ScratchpadMoment): bool
+    ## Where Call Trace's "Remember Moment" goes (`Call-Trace-Pane.md`
+    ## DM-AREQ4): the host's Scratchpad (`ScratchpadVM.rememberMoment`). A
+    ## page with no scratchpad leaves it unset, and the row's menu then
+    ## offers no such entry.
+
+  proc addCallArgToScratchpad(name, text: string; moment: ScratchpadMoment) =
     if not addToScratchpadHook.isNil:
-      addToScratchpadHook(name, text)
+      addToScratchpadHook(name, text, moment)
 
   proc calltraceRowContextItems*(vm: CalltraceVM; item: proc(): CallLine):
       seq[ContextMenuItem] =
@@ -448,19 +458,29 @@ when defined(js):
       hint: cstring"",
       handler: proc(ev: kdom.Event) =
         vm.toggleExpandCallChildren(lineIndex)))
+    # DM-AREQ4: "Remember Moment" pins this call's moment (its frame, tick,
+    # function and location) into the Scratchpad.
+    if not rememberMomentHook.isNil:
+      result.add(ContextMenuItem(
+        name: cstring"Remember Moment",
+        hint: cstring"",
+        handler: proc(ev: kdom.Event) =
+          discard rememberMomentHook(vm.callMomentAt(lineIndex))))
     # PLAT-50: no "Expand Full Callstack". Its handler was empty here; what
     # the original sent (`ct/expand-calls` with `CallstackInternal`) unfolds
     # the calls the engine AUTO-collapses, and no view asks the engine to
     # auto-collapse (`autoCollapsing` is false on every load), so the entry
     # could change nothing — measured on this desktop, deep in a recording.
 
-  proc callArgContextItems*(argName, argText: string):
+  proc callArgContextItems*(argName, argText: string;
+                            moment = ScratchpadMoment()):
       seq[ContextMenuItem] =
+    ## A call argument's menu; `moment` is its call's (`callMomentAt`).
     result.add(ContextMenuItem(
       name: cstring"Add value to scratchpad",
       hint: cstring"",
       handler: proc(ev: kdom.Event) =
-        addCallArgToScratchpad(argName, argText)))
+        addCallArgToScratchpad(argName, argText, moment)))
 
   proc eventKeyName(ev: isonim_dom.Event): cstring {.importjs: "(#.key || '')".}
   proc eventRepeats(ev: isonim_dom.Event): bool {.importjs: "(#.repeat === true)".}

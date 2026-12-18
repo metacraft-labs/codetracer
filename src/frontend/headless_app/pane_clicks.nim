@@ -38,6 +38,10 @@ import ./codetracer_panes
 # of this module keeps reading them from here.
 import ./context_menu_model
 export context_menu_model
+# DM-AREQ5: the editor's line motions, the descriptor the desktop's menu
+# shares (`editorLineMotionEntries`), and the word helpers.
+import ./editor_line_motions
+export editor_line_motions
 # The Agent Activity prompt's "add context" items, through the SDK facade
 # (`viewmodels/agent_prompt_context`, re-exported by `codetracer_embed`).
 from codetracer_embed import AgentAddContextItem, label,
@@ -98,6 +102,11 @@ const
   MinimiseLabel* = "Minimise container"
   ExpandCallChildrenLabel* = "Expand Call Children"
   CollapseCallChildrenLabel* = "Collapse Call Children"
+  RememberMomentLabel* = "Remember Moment"
+    ## DM-AREQ4: a call-trace row's entry (Call-Trace-Pane.md §Context Menu).
+  JumpToPinnedMomentLabel* = "Jump to Pinned Moment"
+    ## DM-AREQ3: a Scratchpad entry's entry (Scratchpad-Pane.md).
+  RemoveScratchpadEntryLabel* = "Remove"
   AddToScratchpadLabel* = "Add to scratchpad"
     ## PLAT-51: the desktop's history-row entry (`ui/value.nim`'s spelling).
   AddValueToScratchpadLabel* = "Add value to scratchpad"
@@ -113,18 +122,6 @@ const
 # ---------------------------------------------------------------------------
 # The word under the pointer
 # ---------------------------------------------------------------------------
-
-func isWordRune(r: Rune): bool =
-  ## Monaco's default word definition, for source text: a run of anything
-  ## that is not white space or one of its separators
-  ## (`` `~!@#$%^&*()-=+[{]}\|;:'",.<>/? ``,
-  ## https://github.com/microsoft/vscode/blob/main/src/vs/editor/common/core/wordHelper.ts
-  ## `USUAL_WORD_SEPARATORS`).
-  if r.isWhiteSpace:
-    return false
-  if r.int32 < 128:
-    return char(r.int32) notin "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?"
-  true
 
 func callTokenAt*(lineText: string; column: int;
                   rust = false): tuple[token, error: string] =
@@ -247,12 +244,13 @@ type
     ## The breakpoint on the line a menu is opened on.
     lbNone, lbEnabled, lbDisabled
 
-func editorTextContextMenu*(path: string; line: int; lineText = "";
+proc editorTextContextMenu*(path: string; line: int; lineText = "";
                             column = 0; token = ""; tokenError = "";
+                            symbol = "";
                             breakpoint = lbNone; fileHasBreakpoints = false;
                             anyBreakpoints = false;
                             inlineBreakpoint = false;
-                            inlineChord = "Shift+F9";
+                            chordOf: ChordOf = nil;
                             nimTrace: openArray[NimTraceEntry] = [];
                             macroExpansion = false):
     ContextMenuModel =
@@ -261,62 +259,53 @@ func editorTextContextMenu*(path: string; line: int; lineText = "";
   ## (`plat50-desktop-capture.spec.ts`, `menus.editorText` and
   ## `menus.editorTextOnBreakpoint`): Copy (Monaco copies the caret's whole
   ## line when nothing is selected, and the right-click put the caret on
-  ## `line`) and Find; "Jump to line" (`SmartJump`), "Run to Cursor"
-  ## (`ForwardJump`) and "Jump backward to line" (`BackwardJump`); the three
-  ## call jumps on the word under the pointer (`token`); the line's breakpoint
-  ## entries ("Add breakpoint", or "Disable / Enable breakpoint" and "Delete
-  ## breakpoint"), the file's and every breakpoint's deletion while there are
-  ## some; "Add tracepoint". Labels and hints are the desktop's; every entry
-  ## is enabled there, and here.
+  ## `line`) and Find; the line motions (`editorLineMotionEntries`, DM-AREQ5:
+  ## jump, Run to Cursor, Reverse Run to Cursor, the three call jumps on the
+  ## word under the pointer `token`, and "Jump to Value Origin" on the
+  ## `symbol` under it); the line's breakpoint entries ("Add breakpoint", or
+  ## "Disable / Enable breakpoint" and "Delete breakpoint"), the line's
+  ## inline breakpoint, the file's and every breakpoint's deletion while
+  ## there are some; "Add tracepoint".
+  ##
+  ## EVERY HINT IS THE ROUTER'S (`chordOf`, DM-AREQ5): the chord that runs
+  ## the entry's operation in the active base, the user's rows included, or
+  ## none when no key reaches it — never a spelled literal.
   result = ContextMenuModel(
     kind: cmkEditorText,
     target: ContextTarget(pane: paneEditor, path: path, line: line,
                           column: column, token: token,
-                          tokenError: tokenError, text: lineText))
-  result.entries = @[
-    entry("Copy", caCopy),
-    entry("Find", caFind),
-    entry("Jump to line", caJumpToLine,
-          hint = "<Middle click on line>, CTRL+<click on line>"),
-    entry("Run to Cursor", caRunToCursor, hint = "CTRL+F10"),
-    entry("Jump backward to line", caJumpBackwardToLine),
-    entry("Jump to call", caJumpToCall,
-          hint = "CTRL+ALT+<click function name>"),
-    entry("Jump forward to call", caJumpForwardToCall),
-    entry("Jump backward to call", caJumpBackwardToCall)]
+                          tokenError: tokenError, expression: symbol,
+                          text: lineText))
+  template addEntry(title: string; act: ContextAction) =
+    result.entries.add entry(title, act, hint = editorMenuHint(act, chordOf))
+  addEntry("Copy", caCopy)
+  addEntry("Find", caFind)
+  result.entries.add editorLineMotionEntries(symbol, chordOf)
   case breakpoint
   of lbNone:
-    result.entries.add entry("Add breakpoint", caAddBreakpoint,
-                             hint = "<click left of the line number>")
+    addEntry("Add breakpoint", caAddBreakpoint)
   of lbEnabled:
-    result.entries.add entry("Disable breakpoint", caDisableBreakpoint)
-    result.entries.add entry("Delete breakpoint", caDeleteBreakpoint,
-                             hint = "<click on the red dot>")
+    addEntry("Disable breakpoint", caDisableBreakpoint)
+    addEntry("Delete breakpoint", caDeleteBreakpoint)
   of lbDisabled:
-    result.entries.add entry("Enable breakpoint", caEnableBreakpoint)
-    result.entries.add entry("Delete breakpoint", caDeleteBreakpoint,
-                             hint = "<click on the red dot>")
+    addEntry("Enable breakpoint", caEnableBreakpoint)
+    addEntry("Delete breakpoint", caDeleteBreakpoint)
   # Editor-Pane.md § Inline breakpoints: directly after the line breakpoint's
-  # entries, at the press (a right press places the caret first). Its hint is
-  # the active base's chord, read from the keymap by the caller.
-  result.entries.add entry(
-    (if inlineBreakpoint: "Remove Inline Breakpoint"
-     else: "Add Inline Breakpoint"),
-    caToggleInlineBreakpoint, hint = inlineChord)
+  # entries, at the press (a right press places the caret first).
+  addEntry((if inlineBreakpoint: "Remove Inline Breakpoint"
+       else: "Add Inline Breakpoint"), caToggleInlineBreakpoint)
   if fileHasBreakpoints:
-    result.entries.add entry("Delete breakpoints in file",
-                             caDeleteBreakpointsInFile)
+    addEntry("Delete breakpoints in file", caDeleteBreakpointsInFile)
   if anyBreakpoints:
-    result.entries.add entry("Delete ALL breakpoints", caDeleteAllBreakpoints)
-  result.entries.add entry("Add tracepoint", caAddTracepoint,
-                           hint = "Enter<on line>")
+    addEntry("Delete ALL breakpoints", caDeleteAllBreakpoints)
+  addEntry("Add tracepoint", caAddTracepoint)
   # The Nim trace entries close the menu, as on the desktop.
   result.addNimTraceEntries(nimTrace)
   # Editor-Hosted-Front-Ends §E15, after them: the caller offers it on a Nim
   # source line of a replay, when it draws the Macro Expansion pane (the
   # desktop opens its expansions with the palette operation, inline).
   if macroExpansion:
-    result.entries.add entry(ToggleMacroExpansionLabel, caToggleMacroExpansion)
+    addEntry(ToggleMacroExpansionLabel, caToggleMacroExpansion)
 
 func editorEditContextMenu*(path: string; line: int; lineText = "";
                             column = 0;
@@ -336,7 +325,9 @@ func editorEditContextMenu*(path: string; line: int; lineText = "";
 func callTraceContextMenu*(index: int64; hasChildren,
                            expanded: bool): ContextMenuModel =
   ## A call-trace row's right-click menu — `isonim_calltrace_view.
-  ## calltraceRowContextItems`: expand or collapse the call's children.
+  ## calltraceRowContextItems`: expand or collapse the call's children, and
+  ## "Remember Moment" (`Call-Trace-Pane.md` `DM-AREQ4`): the call's moment
+  ## pinned into the Scratchpad.
   ## (The desktop's "Expand Full Callstack" was removed: it unfolds the
   ## engine's auto-collapsed calls, `ct/expand-calls` with
   ## `CallstackInternal`, and no front-end asks the engine to auto-collapse,
@@ -348,7 +339,23 @@ func callTraceContextMenu*(index: int64; hasChildren,
       entry((if hasChildren and expanded: CollapseCallChildrenLabel
              else: ExpandCallChildrenLabel), caToggleCallChildren,
             enabled = hasChildren,
-            reason = (if hasChildren: "" else: "the call made no calls"))])
+            reason = (if hasChildren: "" else: "the call made no calls")),
+      entry(RememberMomentLabel, caRememberMoment)])
+
+func scratchpadEntryContextMenu*(index: int64;
+                                 hasMoment: bool): ContextMenuModel =
+  ## A Scratchpad entry's right-click menu (`Scratchpad-Pane.md`
+  ## `DM-AREQ3`): "Jump to Pinned Moment" — disabled, with the reason, for an
+  ## entry pinned before the session had a position — and "Remove".
+  ContextMenuModel(
+    kind: cmkScratchpadEntry,
+    target: ContextTarget(pane: paneScratchpad, index: index),
+    entries: @[
+      entry(JumpToPinnedMomentLabel, caJumpToPinnedMoment,
+            enabled = hasMoment,
+            reason = (if hasMoment: ""
+                      else: "the entry was pinned without a moment")),
+      entry(RemoveScratchpadEntryLabel, caRemoveScratchpadEntry)])
 
 func callArgumentContextMenu*(index: int64; name,
                               value: string): ContextMenuModel =
@@ -548,7 +555,7 @@ func valueHistoryEntryContextMenu*(expression, value: string;
     target: ContextTarget(pane: paneState,
                           path: (if path.len > 0: path else: expression),
                           expression: expression, text: value,
-                          index: int64(ticks)),
+                          index: int64(ticks), tick: ticks, hasTick: true),
     entries: @[
       entry(AddToScratchpadLabel, caAddValueToScratchpad),
       entry("Show value origin", caShowValueOrigin)])
@@ -655,6 +662,26 @@ proc choose*(s: var ContextMenuState; index: int):
     target.text = e.value
   s.close()
   (true, e.action, target)
+
+const
+  ScratchpadMomentOfCall* = "call"
+  ScratchpadMomentOfTick* = "tick"
+
+func scratchpadMomentSourceOf*(target: ContextTarget):
+    tuple[behaviour: string; index: int64; tick: uint64] =
+  ## Whose moment a scratchpad action's values are pinned at (DM-AREQ3,
+  ## `Scratchpad-Pane.md`): a call ARGUMENT is the call's value at entry, so
+  ## it is pinned at that call (`ScratchpadMomentOfCall`, the row `index`);
+  ## a value-history ENTRY is the value at its own tick
+  ## (`ScratchpadMomentOfTick`, `valueHistoryEntryContextMenu` keeps it in
+  ## `index`); anything else is the value at the stop the session stands at
+  ## ("": `ScratchpadVM.addValue` stamps it).
+  if target.pane == paneCalltrace:
+    (ScratchpadMomentOfCall, target.index, 0'u64)
+  elif target.hasTick:
+    (ScratchpadMomentOfTick, 0'i64, target.tick)
+  else:
+    ("", 0'i64, 0'u64)
 
 func scratchpadSamplesOf*(target: ContextTarget;
                           action: ContextAction): seq[NamedValue] =

@@ -47,6 +47,8 @@ export row_address
 from ../store/stop_timeline import stopIdentityOf
 import ../viewport
 export viewport
+import ./moment_jumps
+export moment_jumps
 
 const
   ## The depth (columns) asked for while the pane's width is unknown
@@ -682,42 +684,18 @@ proc toggleExpandCallChildren*(vm: CalltraceVM; lineIndex: int64) =
     vm.store.requestTracker.forget("load-calltrace")
     vm.requestWindow(force = true)
 
-proc calltraceJumpArgs*(location: Location; rrTicks: uint64;
-                        codeGeneration: int): JsonNode =
-  ## The `ct/calltrace-jump` payload for the call at `location`, starting at
-  ## `rrTicks`.
-  ##
-  ## THE ONE PLACE this payload is written. A calltrace row's jump
-  ## (`doubleClickEntry`) and a search result's (`jumpToSearchResult`) both
-  ## go through it, so they cannot drift apart again: the search result's
-  ## used to be `{rrTicks}` alone, which names a moment rather than a frame
-  ## (`Click-Navigation.md` §2.2 — the frame's `callstackDepth` is what tells
-  ## the frames that share a tick apart).
-  ##
-  ## The backend deserialises it as its `Location` struct
-  ## (`src/db-backend/src/task.rs`), so the keys are that struct's camelCase
-  ## field names — `path`, not `file` — with the high-level pair mirroring
-  ## the primary path and line. `replayPosition` is a native row's exact
-  ## stop, which the replay worker stamped on the row and needs back: on a
-  ## native recording `rrTicks` and `callstackDepth` are shared by every stop
-  ## between two recorded events (MCR) or in branch-free code (rr), so
-  ## without it two sibling calls of one function cannot be told apart
-  ## (Click-Navigation.md §3.3). It is empty for every other row.
-  ## `codeGeneration` is not a `Location` field; the backend's `Location` is
-  ## deliberately not `deny_unknown_fields`, so the extra key reaches the
-  ## handler without being refused.
-  %*{
-    "path": location.file,
-    "line": location.line,
-    "highLevelPath": location.file,
-    "highLevelLine": location.line,
-    "rrTicks": rrTicks,
-    "callstackDepth": location.callstackDepth,
-    "sourceGeneration": location.sourceGeneration,
-    "sourceDigest": location.sourceDigest,
-    "codeGeneration": codeGeneration,
-    "replayPosition": location.replayPosition,
-  }
+proc callMomentAt*(vm: CalltraceVM; lineIndex: int64): ScratchpadMoment =
+  ## The moment the loaded call-trace row at `lineIndex` names — what Call
+  ## Trace's "Remember Moment" pins into the Scratchpad (`Call-Trace-Pane.md`
+  ## `DM-AREQ4` Observation 2: the row's `callKey`, tick, function and
+  ## location). Not `captured` when the row is outside the loaded window:
+  ## a menu opened on a row the store no longer holds must not pin another
+  ## row's moment.
+  let lines = vm.store.calltrace.lines.val
+  let offset = lineIndex - vm.store.calltrace.startLineIndex.val
+  if offset < 0 or offset >= lines.len.int64:
+    return ScratchpadMoment(captured: false)
+  callMomentOf(lines[offset.int])
 
 proc doubleClickEntry*(vm: CalltraceVM; lineIndex: int64) =
   ## Navigate to the source location of the calltrace entry at `lineIndex`.

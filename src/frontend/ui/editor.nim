@@ -49,7 +49,15 @@ import std/[json, tables]
 import ../viewmodel/page_lifetime
 from ../viewmodel/input/editor_pointer import PointerElement, PointerButton,
   PointerOperation, pointerOperation, pointerModsOf
-from ./chord_display import displayedChord
+from ./chord_display import displayedChord, displayedChordOf
+# DM-AREQ5: the editor menu's line motions, the descriptor the terminal's and
+# GPUI's menus are built from too.
+import ../headless_app/editor_line_motions
+from ../headless_app/context_menu_model import ContextAction,
+  ContextMenuEntry, caJumpToLine, caRunToCursor, caReverseRunToCursor,
+  caJumpToCall, caJumpForwardToCall, caJumpBackwardToCall,
+  caJumpToValueOrigin, caAddBreakpoint, caDeleteBreakpoint,
+  caToggleInlineBreakpoint, caAddTracepoint
 from ../viewmodel/editor/word_classifier import UsualWordSeparators
 from ../viewmodel/backend/backend_service import BackendService, BackendFuture
 import ../viewmodel/store/replay_data_store
@@ -331,7 +339,8 @@ proc runEditorJump*(self: EditorViewComponent; operation: string): bool =
   ## PLAT-68: the three debugger jumps aimed at the caret, as the router
   ## resolves them (they used to be entries of Monaco's `commands` table):
   ## `debugger.smart-jump` (`Ctrl+F8`), `debugger.run-to-cursor` (`Ctrl+F10`,
-  ## Visual Studio's) and `debugger.source-call-jump` (`Ctrl+F11`, into the
+  ## Visual Studio's), `debugger.reverse-run-to-cursor` (`Ctrl+Shift+F10`,
+  ## DM-AREQ5) and `debugger.source-call-jump` (`Ctrl+F11`, into the
   ## call named at the caret). Answers whether `operation` was one of them.
   let editor = self.monacoEditor
   if editor.isNil or not editor.hasTextFocus():
@@ -341,6 +350,9 @@ proc runEditorJump*(self: EditorViewComponent; operation: string): bool =
     self.editorLineJump(editor.getLine(), SmartJump)
   of "debugger.run-to-cursor":
     self.editorLineJump(editor.getLine(), ForwardJump)
+  of "debugger.reverse-run-to-cursor":
+    # DM-AREQ5: the caret's line reached backward only (`Ctrl+Shift+F10`).
+    self.editorLineJump(editor.getLine(), BackwardJump)
   of "debugger.source-call-jump":
     let position = editor.getPosition()
     let targetToken = editor.toJs.getModel().getWordAtPosition(position)
@@ -1834,11 +1846,50 @@ proc applyLocalOmniscienceAttrs(self: EditorViewComponent;
   let a = if opts.labelAlignment == olaAlignedColumn: "aligned-column" else: "after-code"
   jsSetEditorOmniAttrs(self.toJs, cstring(m), cstring(f), cstring(a))
 
+proc editorChordOf(operation: string): string =
+  ## DM-AREQ5: the router's chord for `operation` where the focus is now —
+  ## every editor-menu hint's source (`editor_line_motions.ChordOf`).
+  $displayedChordOf(operation)
+
+proc lineMotionItem(self: EditorViewComponent; motion: ContextMenuEntry;
+                    line: int; token: cstring; tokenError: string;
+                    symbol: string): ContextMenuItem =
+  ## One of the shared line motions (`editorLineMotionEntries`, DM-AREQ5)
+  ## as a desktop menu item: its label and router hint as the descriptor
+  ## gives them, its handler this editor's move. A proc of its own so each
+  ## item's closure captures its own `motion` on the JavaScript backend.
+  let behaviour =
+    case motion.action
+    of caRunToCursor, caJumpForwardToCall: ForwardJump
+    of caReverseRunToCursor, caJumpBackwardToCall: BackwardJump
+    else: SmartJump
+  let handler: proc(e: Event) =
+    case motion.action
+    of caJumpToLine, caRunToCursor, caReverseRunToCursor:
+      proc(e: Event) = self.editorLineJump(line, behaviour)
+    of caJumpToCall, caJumpForwardToCall, caJumpBackwardToCall:
+      if token.len > 0:
+        proc(e: Event) = self.sourceCallJump(self.name, line, token, behaviour)
+      else:
+        let why = if tokenError.len > 0: cstring(tokenError)
+                  else: cstring"No word selected."
+        proc(e: Event) = self.api.errorMessage(why)
+    of caJumpToValueOrigin:
+      # The origin chain of the symbol under the pointer, as the history
+      # row's "Show value origin" asks it (`ui/value.nim`, `CtOriginChain`).
+      let expression = cstring(symbol)
+      proc(e: Event) =
+        self.api.emit(CtOriginChain,
+                      ValueWithExpression(expression: expression))
+    else:
+      proc(e: Event) = discard
+  ContextMenuItem(name: cstring(motion.label), hint: cstring(motion.hint),
+                  handler: handler)
+
 proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuItem] =
   # Editor context menu items
-  var callLine:                   ContextMenuItem
-  var callLineForward:            ContextMenuItem
-  var callLineBackward:           ContextMenuItem
+  var callToken:                  cstring = cstring""
+  var callTokenError:             string
   var toggleBreakpoint:           ContextMenuItem
   var toggleBreakpointState:      ContextMenuItem
   var deleteBreakpoints:          ContextMenuItem
@@ -1873,6 +1924,18 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
   var line = cast[int](ev.target.position.lineNumber)
   let path = tabInfo.name
 
+  # DM-AREQ5: the inspectable symbol under the pointer (what "Jump to Value
+  # Origin" asks about) and the shared line motions, hinted by the router.
+  var symbol = ""
+  try:
+    let lineText = $cast[cstring](
+      self.monacoEditor.toJs.getModel().getLineContent(line))
+    symbol = valueSymbolAt(lineText,
+                           cast[int](ev.target.position.column))
+  except CatchableError:
+    symbol = ""
+  let motions = editorLineMotionEntries(symbol, editorChordOf)
+
   var isDetailNil = ev.target.detail.isNil or ev.target.detail.isUndefined
   var isAfterLineNil = true
   if not isDetailNil:
@@ -1903,37 +1966,24 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
         if not item.isNil:
           contextMenu &= item
 
-      # Source Line Jump Menu Item
-      let sourceLine = ContextMenuItem(
-        name: "Jump to line",
-        hint: "<Middle click on line>, CTRL+<click on line>",
-        handler: proc(e: Event) =
-          self.editorLineJump(line, SmartJump)
-      )
-      # RUN TO CURSOR IS THIS ENTRY, and it is why it is named after the command
-      # rather than after the mechanism. `codetracer-specs`
+      # THE LINE MOTIONS (DM-AREQ5): "Jump to line" (`SmartJump`), "Run to
+      # Cursor" (`ForwardJump`) and "Reverse Run to Cursor" (`BackwardJump`),
+      # as the shared descriptor gives them — labels, order and the ROUTER'S
+      # chords as hints (`editorLineMotionEntries`), the same entries the
+      # terminal's and GPUI's menus show. The call jumps and "Jump to Value
+      # Origin" follow below, where the word under the pointer is read.
+      #
+      # RUN TO CURSOR IS ONE OF THESE, and it is why it is named after the
+      # command rather than after the mechanism. `codetracer-specs`
       # `GUI/Debugging-Features/Debugger-Controls.md` § "Running to a line"
       # settles that Run to Cursor is a *behaviour of the line jump*, not a
-      # second command beside it — "naming the same capability twice, once per
-      # surface, is how a reader ends up searching for a command that was never
-      # built". `ForwardJump` is that behaviour, and until it was honoured by
-      # `Handler::find_step_for_jump` this entry did exactly what "Jump to line"
-      # did, which is how the capability came to look present and be absent.
-      let sourceLineForward = ContextMenuItem(
-        name: "Run to Cursor",
-        hint: "CTRL+F10",
-        handler: proc(e: Event) =
-          self.editorLineJump(line, ForwardJump)
-      )
-      let sourceLineBackward = ContextMenuItem(
-        name: "Jump backward to line",
-        hint: "",
-        handler: proc(e: Event) =
-          self.editorLineJump(line, BackwardJump)
-      )
-      contextMenu &= sourceLine
-      contextMenu &= sourceLineForward
-      contextMenu &= sourceLineBackward
+      # second command beside it. `ForwardJump` is that behaviour, honoured by
+      # `Handler::find_step_for_jump`; Reverse Run to Cursor is its mirror,
+      # `BackwardJump`, which takes only a visit strictly before the current
+      # step and refuses a line the recording reaches only later.
+      for motion in motions:
+        if motion.action in {caJumpToLine, caRunToCursor, caReverseRunToCursor}:
+          contextMenu &= self.lineMotionItem(motion, line, cstring"", "", "")
 
     # SHOW GENERATED CODE. `Generated-Code-Listing.md` §10 (GCL-D19): the
     # surface is in NO mode's default layout, and "an on-demand open path must
@@ -1983,72 +2033,21 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
             self.startEditorTestAt(line)
         )
         contextMenu &= runTest
-      # Call Line Jump Menu Item
-      if targetToken != "":
-        callLine = ContextMenuItem(
-          name: "Jump to call",
-          hint: "CTRL+ALT+<click function name>",
-          handler: proc(e: Event) =
-            self.sourceCallJump(self.name, line, targetToken, SmartJump)
-        )
-        callLineForward = ContextMenuItem(
-          name: "Jump forward to call",
-          hint: "",
-          handler: proc(e: Event) =
-            self.sourceCallJump(self.name, line, targetToken, ForwardJump)
-        )
-        callLineBackward = ContextMenuItem(
-          name: "Jump backward to call",
-          hint: "",
-          handler: proc(e: Event) =
-            self.sourceCallJump(self.name, line, targetToken, BackwardJump)
-        )
-      else:
-        let handler = proc(e: Event) = self.api.errorMessage("No word selected.")
-
-        callLine = ContextMenuItem(
-          name: "Jump to call",
-          hint: "CTRL+ALT+<click function name>",
-          handler: handler
-        )
-        callLineForward = ContextMenuItem(
-          name: "Jump forward to call",
-          hint: "", handler: handler)
-        callLineBackward = ContextMenuItem(
-          name: "Jump backward to call",
-          hint: "",
-          handler: handler
-        )
+      # The word the call jumps send (`targetToken`, "" when none).
+      callToken = targetToken
     except AmbiguousFunctionCallException:
-      let msg = getCurrentExceptionMsg()
-      let handler = proc(e: Event) = self.api.errorMessage msg
-
-      callLine = ContextMenuItem(
-        name: "Jump to call",
-        hint: "CTRL+ALT+<click function name>",
-        handler: handler
-      )
-      callLineForward = ContextMenuItem(
-        name: "Jump forward to call",
-        hint: "",
-        handler: handler
-      )
-      callLineBackward = ContextMenuItem(
-        name: "Jump backward to call",
-        hint: "",
-        handler: handler
-      )
+      callTokenError = getCurrentExceptionMsg()
 
     # DEBUG-ONLY, for the same reason the line jumps are: `sourceCallJump`
-    # moves the replay position.  The items above are still CONSTRUCTED in Edit
-    # mode — the `try` that builds them also builds the both-mode
-    # "Re-record and replay this test" row, and splitting it would give the
-    # token resolution and its `AmbiguousFunctionCallException` two spellings.
-    # They are simply not appended.
+    # moves the replay position. The call jumps and "Jump to Value Origin"
+    # are the shared descriptor's (`editorLineMotionEntries`, DM-AREQ5); a
+    # call jump with no word under the pointer says why when chosen.
     if not editing:
-      contextMenu &= callLine
-      contextMenu &= callLineForward
-      contextMenu &= callLineBackward
+      for motion in motions:
+        if motion.action in {caJumpToCall, caJumpForwardToCall,
+                             caJumpBackwardToCall, caJumpToValueOrigin}:
+          contextMenu &= self.lineMotionItem(motion, line, callToken,
+                                             callTokenError, symbol)
 
     # BREAKPOINTS ARE IN BOTH MENUS, and that is a decision rather than an
     # omission.  `Mode-Transitions.md` §5 lists them among the things a
@@ -2063,7 +2062,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
     if held.isSome:
       toggleBreakpoint = ContextMenuItem(
         name: "Delete breakpoint",
-        hint: "<click on the red dot>",
+        hint: cstring(editorMenuHint(caDeleteBreakpoint, editorChordOf)),
         handler: proc(e: Event) =
           discard deleteBreakpoint(editorPointStore(), $path, line)
       )
@@ -2089,7 +2088,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
     else:
       toggleBreakpoint = ContextMenuItem(
         name: "Add breakpoint",
-        hint: "<click left of the line number>",
+        hint: cstring(editorMenuHint(caAddBreakpoint, editorChordOf)),
         handler: proc(e: Event) =
           toggleBreakpoint(editorPointStore(), $path, line)
       )
@@ -2105,7 +2104,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
       name: (if columnBreakpointAt(breakpointsInFile($path), line, inlineColumn):
                "Remove Inline Breakpoint"
              else: "Add Inline Breakpoint"),
-      hint: displayedChord(aInlineBreakpoint),
+      hint: cstring(editorMenuHint(caToggleInlineBreakpoint, editorChordOf)),
       handler: proc(e: Event) =
         self.toggleInlineBreakpointAt(path, line, inlineColumn))
 
@@ -2194,7 +2193,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
       else:
         addDeleteTracepoint = ContextMenuItem(
           name: "Add tracepoint",
-          hint: "Enter<on line>",
+          hint: cstring(editorMenuHint(caAddTracepoint, editorChordOf)),
           handler: proc(e: Event) =
             self.toggleTrace(self.name, line)
         )

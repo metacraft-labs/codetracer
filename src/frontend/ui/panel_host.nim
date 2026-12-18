@@ -40,6 +40,7 @@ from ../../common/ct_event import InternalAddToScratchpad
 import ../viewmodel/session_vm
 from ../viewmodel/viewmodels/calltrace_vm import followDebuggerCall
 from ../viewmodel/viewmodels/state_vm import StateVM
+from ../viewmodel/viewmodels/scratchpad_vm import rememberMoment
 from ../viewmodel/viewmodels/low_level_code_vm import setShown
 from ../viewmodel/store/replay_data_store import nil
 from ../viewmodel/store/types as vm_types import nil
@@ -560,13 +561,22 @@ proc setPanelSessionResolver*(
 proc rawScratchpadValue(text: string): Value =
   Value(kind: TypeKind.Raw, typ: RAW_TYPE, r: cstring(text), isLiteral: false)
 
-addToScratchpadHook = proc(name, text: string) =
+addToScratchpadHook = proc(name, text: string;
+                           moment: vm_types.ScratchpadMoment) =
   if data.sessions.len == 0:
     return
   data.sessions[data.activeSessionIndex].viewsApi.emit(
     InternalAddToScratchpad,
     ValueWithExpression(expression: cstring(name),
-                        value: rawScratchpadValue(text)))
+                        value: rawScratchpadValue(text), moment: moment))
+
+# Call Trace's "Remember Moment" (Call-Trace-Pane.md DM-AREQ4): the shown
+# tab's Scratchpad pins the call's moment.
+rememberMomentHook = proc(moment: vm_types.ScratchpadMoment): bool =
+  let session = shownSession
+  if session.isNil or session.scratchpadVM.isNil:
+    return false
+  rememberMoment(session.scratchpadVM, moment)
 
 when defined(ctWasmPanes):
   proc shellAction(json: cstring; sessionObj: JsObject) =
@@ -597,7 +607,8 @@ when defined(ctWasmPanes):
       session.onSwitchProcess(j["switchProcess"].getStr, runToEntry = runToEntry)
     if j.hasKey("scratchpad"):
       let v = j["scratchpad"]
-      addToScratchpadHook(v{"name"}.getStr, v{"text"}.getStr)
+      addToScratchpadHook(v{"name"}.getStr, v{"text"}.getStr,
+                          vm_types.ScratchpadMoment())
     if j.hasKey("eventLogColumns") and not session.isNil and
         not session.eventLogVM.isNil:
       # The core's pane changed its columns (a column shown or hidden from

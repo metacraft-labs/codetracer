@@ -27,7 +27,7 @@ steps:
   - expect: { at: context-menu, assert: 'offers("Find")' }
   - expect: { at: context-menu, assert: 'lacks("Jump to line")' }
   - expect: { at: context-menu, assert: 'lacks("Run to Cursor")' }
-  - expect: { at: context-menu, assert: 'lacks("Jump backward to line")' }
+  - expect: { at: context-menu, assert: 'lacks("Reverse Run to Cursor")' }
   - expect: { at: context-menu, assert: 'lacks("Jump to call")' }
   - expect: { at: context-menu, assert: 'lacks("Jump forward to call")' }
   - expect: { at: context-menu, assert: 'lacks("Jump backward to call")' }
@@ -50,7 +50,7 @@ steps:
   - expect: { at: context-menu, assert: no-raw-entities }
   - expect: { at: context-menu, assert: 'offers("Jump to line")' }
   - expect: { at: context-menu, assert: 'offers("Run to Cursor")' }
-  - expect: { at: context-menu, assert: 'offers("Jump backward to line")' }
+  - expect: { at: context-menu, assert: 'offers("Reverse Run to Cursor")' }
   - expect: { at: context-menu, assert: 'offers("Copy")' }
   - expect: { at: context-menu, assert: 'offers("Find")' }
   - expect: { at: context-menu, assert: 'lacks("Cut")' }
@@ -75,7 +75,7 @@ steps:
   - expect: { at: context-menu, assert: 'offers("Find")' }
   - expect: { at: context-menu, assert: 'lacks("Jump to line")' }
   - expect: { at: context-menu, assert: 'lacks("Run to Cursor")' }
-  - expect: { at: context-menu, assert: 'lacks("Jump backward to line")' }
+  - expect: { at: context-menu, assert: 'lacks("Reverse Run to Cursor")' }
   - expect: { at: context-menu, assert: 'lacks("Jump to call")' }
   - expect: { at: context-menu, assert: 'lacks("Jump forward to call")' }
   - expect: { at: context-menu, assert: 'lacks("Jump backward to call")' }

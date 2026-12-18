@@ -9,6 +9,8 @@ import
   rr_gdb
 
 from viewmodel/viewmodels/menu_vm import MenuVM
+from viewmodel/store/types import ScratchpadMoment
+export ScratchpadMoment
 from viewmodel/viewmodels/flow_layout import FlowLayoutStep, FlowLayoutLoop,
   FlowLayoutWindow, FlowValueText, FlowLayoutEvent
 export FlowLayoutStep, FlowLayoutLoop, FlowLayoutWindow, FlowValueText,
@@ -151,6 +153,11 @@ type
   ValueWithExpression* = ref object
     expression*: cstring
     value*: Value
+    moment*: ScratchpadMoment
+      ## The moment the value belongs to, when the sender knows one other
+      ## than the current stop (a call argument's call, a history entry's
+      ## tick, a trace-log row's stop): the Scratchpad pins it there
+      ## (`Scratchpad-Pane.md` DM-AREQ3). Left uncaptured, the current stop.
 
   SourceLine* = object
     path*:                  cstring
@@ -662,6 +669,11 @@ type
   ScratchpadComponent* = ref object of Component
     i*:             int
     programValues*:   seq[(cstring, Value)]
+    programMoments*:  seq[ScratchpadMoment]
+      ## DM-AREQ3: the moment each of `programValues` was pinned at, kept
+      ## beside it so a replay into a new ViewModel
+      ## (`syncLegacyScratchpadIntoVM`) keeps the moments rather than
+      ## stamping the stop the session has moved to since.
     values*:        seq[ValueComponent]
     service*:       DebuggerService
     locals*:        seq[Variable]

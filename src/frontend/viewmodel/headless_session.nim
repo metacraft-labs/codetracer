@@ -1238,6 +1238,9 @@ proc awaitJump(s: HeadlessDebugSession; command: string; args: JsonNode;
   if refused.len > 0:
     raise newException(CatchableError, refused)
 
+proc gotoTick*(s: HeadlessDebugSession; tick: uint64)
+  ## Forward-declared for `sourceLineJump`'s backward guard.
+
 func jumpWire(behaviour: string): int =
   ## The engine's `JumpBehaviour` is `Serialize_repr` (`task.rs`): Smart 0,
   ## Forward 1, Backward 2.
@@ -1250,14 +1253,31 @@ proc sourceLineJump*(s: HeadlessDebugSession; path: string; line: int;
                      behaviour = "smart") =
   ## PLAT-50: go to `path:line` — the desktop's editor "Jump to line" (Ctrl+
   ## click / middle click; `behaviour` "smart"), "Run to Cursor" ("forward")
-  ## and "Jump backward to line" ("backward") — `ct/source-line-jump` with a
+  ## and "Reverse Run to Cursor" ("backward", DM-AREQ5) — `ct/source-line-jump` with a
   ## `SourceLocation` (`DebuggerService.sourceLineJump`), waiting for the
   ## move as the other jumps do (`awaitJump`: a jump that finds nothing does
   ## not move, and must not hang).
+  ##
+  ## DM-AREQ5: a `backward` motion NEVER moves forward. The engine picks the
+  ## last visit strictly before the current step (`find_step_for_jump`), and
+  ## a line reached only later is refused before anything moves; should an
+  ## engine ever answer with a LATER position, the session is returned to the
+  ## tick it left and the motion raises, so no front-end shows it as done.
+  let before = s.getCurrentRRTicks()
   s.awaitJump("ct/source-line-jump",
               %*{"path": path, "line": line, "behaviour": jumpWire(behaviour)},
               "no " & (if behaviour == "smart": "" else: behaviour & " ") &
                 "step reaches " & path & ":" & $line)
+  let after = s.getCurrentRRTicks()
+  if behaviour == "backward" and after > before:
+    try:
+      s.gotoTick(before)
+    except CatchableError:
+      discard   # the raise below says what happened either way
+    raise newException(CatchableError,
+      "Reverse Run to Cursor to " & path & ":" & $line &
+      " moved FORWARD (tick " & $before & " -> " & $after &
+      "); returned to tick " & $before)
 
 proc sourceCallJump*(s: HeadlessDebugSession; path: string; line: int;
                      token: string; behaviour = "smart") =
@@ -1910,7 +1930,8 @@ proc loadValueOrigin*(s: HeadlessDebugSession; expression: string;
                                           expression))
   parseOriginChain(resp.getOrDefault("body"))
 
-proc addToScratchpad*(s: HeadlessDebugSession; expression, value: string) =
+proc addToScratchpad*(s: HeadlessDebugSession; expression, value: string;
+                      moment = ScratchpadMoment()) =
   ## PLAT-50: pin `expression = value` to the scratchpad — the desktop's
   ## "Add value to scratchpad" on a call-trace argument
   ## (`isonim_calltrace_view.addCallArgToScratchpad`) and on a flow value
@@ -1918,10 +1939,72 @@ proc addToScratchpad*(s: HeadlessDebugSession; expression, value: string) =
   ## Scratchpad ViewModel the value's TEXT (`rawScratchpadValue`). One row
   ## per expression: a second capture of the same expression appends its
   ## sample (`ScratchpadVM.addValue`).
+  ##
+  ## `moment` is the moment the value belongs to (`DM-AREQ3`): a call
+  ## argument's call (`CalltraceVM.callMomentAt`), a history entry's tick
+  ## (`tickMomentOf`). Left uncaptured, the session's current stop is
+  ## stamped (`ScratchpadVM.addValue`).
   let vm = s.session.scratchpadVM
   if vm.isNil or expression.len == 0:
     return
-  vm.addValue(ScratchpadValueEntry(expression: expression, valueText: value))
+  vm.addValue(ScratchpadValueEntry(expression: expression, valueText: value,
+                                   moment: moment))
+
+proc scratchpadMomentOf*(s: HeadlessDebugSession; source: string;
+                         index: int64; tick: uint64): ScratchpadMoment =
+  ## The moment a scratchpad pin names by its source
+  ## (`pane_clicks.scratchpadMomentSourceOf`): `"call"` — the loaded
+  ## call-trace row `index`'s; `"tick"` — a stop at `tick` (a value-history
+  ## entry), located where the session is; anything else — none, so
+  ## `ScratchpadVM.addValue` stamps the current stop.
+  case source
+  of "call":
+    if s.session.calltraceVM.isNil: ScratchpadMoment()
+    else: s.session.calltraceVM.callMomentAt(index)
+  of "tick":
+    tickMomentOf(tick, Location())
+  else:
+    ScratchpadMoment()
+
+proc rememberCallMoment*(s: HeadlessDebugSession; lineIndex: int64): string =
+  ## DM-AREQ4: Call Trace's "Remember Moment" on the row at `lineIndex` — the
+  ## call's moment (`CalltraceVM.callMomentAt`: frame, tick, function,
+  ## location) pinned into the Scratchpad as a bare moment entry
+  ## (`ScratchpadVM.rememberMoment`). Returns "" when it was pinned, else why
+  ## not (no such loaded row, no Scratchpad).
+  let calltrace = s.session.calltraceVM
+  let scratchpad = s.session.scratchpadVM
+  if calltrace.isNil or scratchpad.isNil:
+    return "the session has no call trace or no scratchpad"
+  let moment = calltrace.callMomentAt(lineIndex)
+  if not moment.captured:
+    return "call-trace row " & $lineIndex & " is not loaded"
+  if not scratchpad.rememberMoment(moment):
+    return "the call's moment could not be pinned"
+  ""
+
+proc refocusScratchpad*(s: HeadlessDebugSession; index: int;
+                        sampleIndex = -1) =
+  ## DM-AREQ3: "Jump to Pinned Moment" on Scratchpad entry `index` (or its
+  ## `sampleIndex`-th sample): the session returned to the moment it was
+  ## pinned at, by the request the ViewModel's own refocus sends
+  ## (`momentJumpRequest`: `ct/calltrace-jump` for a remembered call,
+  ## `ct/history-jump` for a value's stop), waiting for the move. Raises —
+  ## the session where it was — when the entry has no moment or the engine
+  ## does not move.
+  let vm = s.session.scratchpadVM
+  if vm.isNil:
+    raise newException(CatchableError, "the session has no scratchpad")
+  let entries = vm.entries.val
+  if index < 0 or index >= entries.len:
+    raise newException(CatchableError, "no scratchpad entry " & $index)
+  let request = momentJumpRequest(entries[index].momentOf(sampleIndex))
+  if request.command.len == 0:
+    raise newException(CatchableError,
+      "scratchpad entry " & $index & " was pinned without a moment")
+  s.awaitJump(request.command, request.args,
+              "could not return to the moment scratchpad entry " & $index &
+                " was pinned at")
 
 # ---------------------------------------------------------------------------
 # Watch expressions

@@ -107,7 +107,7 @@ const
     ## that a parser which silently stopped at the first odd row — or a table
     ## that lost a row — is red here rather than quietly checking less.
 
-  ExpectedBindingCount = 129
+  ExpectedBindingCount = 131
     ## Every binding in `defaultKeymap()`, across all four modes. The
     ## NON-VACUITY FLOOR: every "for every binding …" sweep below is satisfied
     ## for free by an empty table, and this is the one assertion that is not.
@@ -138,6 +138,11 @@ const
     ## 106 SINCE PLAT-70 Part E: `g o` (`variables.show-value-origin`) and
     ## `Menu` (`context-menu.open`) in NORMAL and INSPECT — shared-base
     ## operations with no terminal `KeyAction`, like `Shift+K`.
+    ##
+    ## 131 SINCE DM-M4 (DM-AREQ5): `Ctrl+F10` / `Ctrl+Shift+F10`
+    ## (`debugger.run-to-cursor` / `debugger.reverse-run-to-cursor`) in
+    ## NORMAL — shared-base operations with no terminal `KeyAction`, like
+    ## `g o`.
 
   # Real xterm byte sequences, and the canonical name each must decode to.
   # This list is the "reachability" oracle of check 4, and it is written from

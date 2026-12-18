@@ -71,6 +71,11 @@ type
       ## A call-trace argument (`data-call-arg`).
     gcpScratchClose = "scratch"
       ## A pinned value's close button (the scratchpad's first cell).
+    gcpScratchRefocus = "scratch-refocus"
+      ## DM-AREQ3: an entry's "Jump to Pinned Moment" control (the
+      ## scratchpad's second cell).
+    gcpScratchRow = "scratch-row"
+      ## DM-AREQ3: any other cell of a scratchpad entry (its menu).
     gcpValue = "value"
       ## An editor row's inline value annotation.
     gcpPosition = "position"
@@ -243,11 +248,18 @@ template classifyClick(at: int; ctx: string; attrAt, up: untyped): GPaneClick =
                        index: parseInt(attrAt(at, "data-column-index")))
       except ValueError: discard
     elif ctx == "scratchpad" and
-         attrAt(at, "data-column-index") == "0" and
+         attrAt(at, "data-column-index").len > 0 and
          attrAt(up(at), "data-row-index").len > 0:
-      # The FIRST cell of a row is its close button.
+      # The FIRST cell of a row is its close button, the SECOND its "Jump to
+      # Pinned Moment" control (`pane_views.scratchpadPaneView`); any other
+      # cell is the entry itself, whose right press opens its menu.
       try:
-        c = GPaneClick(part: gcpScratchClose,
+        let part =
+          case attrAt(at, "data-column-index")
+          of "0": gcpScratchClose
+          of "1": gcpScratchRefocus
+          else: gcpScratchRow
+        c = GPaneClick(part: part,
                        index: parseInt(attrAt(up(at), "data-row-index")))
       except ValueError: discard
     elif ctx in ["pointList", "vcsFiles", "vcsCommits"] and
@@ -467,7 +479,7 @@ proc findClickTarget*(r: GpuiRenderer; root: GpuiElement; part: GClickPart;
         (childCount(el) > 0 and textContent(nthChild(el, 0)).endsWith(key))
     of gcpEventHeader:
       childCount(el) > 0 and textContent(nthChild(el, 0)).startsWith(key)
-    of gcpScratchClose:
+    of gcpScratchClose, gcpScratchRefocus, gcpScratchRow:
       let tr = r.parentNode(el)
       not tr.isNil and getAttribute(tr, "data-row-index") == key
     of gcpCallArg:

@@ -772,8 +772,14 @@ proc scratchpadModelOf*(vm: ScratchpadVM): ScratchpadPaneModel =
   if vm.isNil:
     return
   for e in vm.entries.val:
-    result.rows.add ScratchpadPaneRow(expression: e.expression,
-                                      value: e.valueText)
+    # DM-AREQ3: the moment the entry was pinned at — the row's `↺` returns
+    # to it; a user's note titles a bare moment.
+    result.rows.add ScratchpadPaneRow(
+      expression: (if e.isMoment and e.note.len > 0:
+                     e.note & " — " & e.expression
+                   else: e.expression),
+      value: e.valueText, moment: momentLabel(e.moment),
+      isMoment: e.isMoment)
 
 proc onScreenValues(s: TuiSession): seq[PValue] =
   ## The values a surface is about to show: the stop's locals and their first
@@ -2459,14 +2465,34 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
       else: "event log ordered by " & eventLogColumnTitle(c.order.column) &
             (if c.order.ascending: ", ascending" else: ", descending")
   of pcScratchpadAdd:
-    # K23 / K36: "Add value to scratchpad" / Ctrl+click / "Add all values".
+    # K23 / K36: "Add value to scratchpad" / Ctrl+click / "Add all values",
+    # each value pinned at the moment it belongs to (DM-AREQ3).
+    let moment = session.scratchpadMomentOf(c.behaviour, c.index, c.tick)
     for (name, value) in c.values:
-      session.addToScratchpad(name, value)
+      session.addToScratchpad(name, value, moment)
     s.pinValues(c.values)
     s.refreshScratchpad(rt)
     rt.app.notification =
       if c.values.len == 1: "added " & c.values[0].name & " to the scratchpad"
       else: "added " & $c.values.len & " values to the scratchpad"
+  of pcRememberMoment:
+    # DM-AREQ4: Call Trace's "Remember Moment" — the call's moment pinned
+    # into the Scratchpad.
+    let why = session.rememberCallMoment(c.index)
+    s.refreshScratchpad(rt)
+    rt.app.notification =
+      if why.len == 0: "remembered the moment of call #" & $c.index
+      else: "could not remember the call's moment: " & why
+  of pcScratchpadRefocus:
+    # DM-AREQ3: "Jump to Pinned Moment" — the session back where the entry
+    # was pinned; the panes follow the move.
+    try:
+      session.refocusScratchpad(int(c.index), int(c.line) - 1)
+    except CatchableError as e:
+      s.refresh(rt)
+      rt.app.notification = "could not jump to the pinned moment: " & e.msg
+      return
+    s.moved(rt)
   of pcScratchpadRemove:
     # K33: the scratchpad's close button.
     let vm = session.session.scratchpadVM
@@ -2564,7 +2590,9 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
                             " the breakpoint at line " & $c.line
     s.refresh(rt)
   of pcLineJump:
-    # K12 / K13: "Jump to line" / "Run to Cursor" / "Jump backward to line".
+    # K12 / K13: "Jump to line" / "Run to Cursor" / "Reverse Run to Cursor"
+    # (DM-AREQ5: backward only — the engine refuses a line it reaches only
+    # later, and the session stays where it was).
     try:
       session.sourceLineJump(c.path, c.line, c.behaviour)
     except CatchableError as e:

@@ -48,7 +48,12 @@ import viewmodels/event_log_vm
 # 273 -> 283: K76, a Pixel History entry's menu (+10).
 # 283 -> 284 (CTF-M3): K77, the top bar's Agent Harbor item (+1, its row).
 # 284 -> 285 (CTF-M7): K78, the top bar's inbox group (+1, its row).
-const ExpectedAssertions = 285
+# 285 -> 298 (DM-M3): "Remember Moment" on a call (+2), a Scratchpad entry's
+#   menu (+7), whose moment a scratchpad pin names (+4).
+const ExpectedAssertions = 306
+  ## 306 SINCE DM-M4: the editor menu built with no router is checked to
+  ## show no hint on any of its 11 entries (DM-AREQ5), in place of three
+  ## literal-hint checks.
 
 var countedAssertions = 0
 
@@ -61,6 +66,12 @@ func rowsWith(state: NativeState; gpui = false): seq[string] =
   for b in ClickInventory:
     if (if gpui: b.gpui else: b.terminal) == state:
       result.add b.id
+
+let NothingEnabledMenu = ContextMenuModel(entries: @[
+  ContextMenuEntry(label: "a", action: caCopy, enabled: false),
+  ContextMenuEntry(label: "b", action: caFind, enabled: false)])
+  ## A menu none of whose entries can be chosen. A leaf call's menu used to
+  ## be one; DM-AREQ4's "Remember Moment" is enabled on every call.
 
 suite "PLAT-50: the click inventory":
 
@@ -162,7 +173,7 @@ suite "PLAT-50: the context menus are the desktop's":
                                   lineText = "    return left + right",
                                   column = 12, token = "left")
     ck m.labels == @["Copy", "Find", "Jump to line", "Run to Cursor",
-                     "Jump backward to line", "Jump to call",
+                     ReverseRunToCursorLabel, "Jump to call",
                      "Jump forward to call", "Jump backward to call",
                      "Add breakpoint", "Add Inline Breakpoint", "Add tracepoint"]
     ck m.target.line == 31 and m.target.path == "/a/main.py"
@@ -170,14 +181,16 @@ suite "PLAT-50: the context menus are the desktop's":
     ck m.target.text == "    return left + right"
     for e in m.entries:
       ck e.enabled
-    ck m.entries[3].hint == "CTRL+F10"
+    # DM-AREQ5: a menu built with no router shows no hint at all — every
+    # hint is the router's chord (`test_editor_context_menu_line_motions_and_
+    # live_shortcuts` holds the hints to a real router).
+    for e in m.entries:
+      ck e.hint == ""
     ck m.entries[3].action == caRunToCursor
-    ck m.entries[4].action == caJumpBackwardToLine
+    ck m.entries[4].action == caReverseRunToCursor
     ck m.entries[5].action == caJumpToCall
     ck m.entries[8].action == caAddBreakpoint
     ck m.entries[9].action == caToggleInlineBreakpoint
-    ck m.entries[9].hint == "Shift+F9"
-    ck m.entries[8].hint == "<click left of the line number>"
     ck m.entries[10].action == caAddTracepoint
 
   test "the editor's menu on a breakpoint's line":
@@ -203,17 +216,48 @@ suite "PLAT-50: the context menus are the desktop's":
                                       "Delete ALL breakpoints",
                                       "Add tracepoint"]
 
-  test "a call's menu: its children":
+  test "a call's menu: its children, and Remember Moment (DM-AREQ4)":
     let expanded = callTraceContextMenu(3, hasChildren = true,
                                         expanded = true)
-    ck expanded.labels == @[CollapseCallChildrenLabel]
+    ck expanded.labels == @[CollapseCallChildrenLabel, RememberMomentLabel]
     ck expanded.entries[0].enabled
     ck expanded.entries[0].action == caToggleCallChildren
     ck expanded.target.index == 3
-    ck callTraceContextMenu(3, true, false).labels == @[ExpandCallChildrenLabel]
+    ck callTraceContextMenu(3, true, false).labels ==
+       @[ExpandCallChildrenLabel, RememberMomentLabel]
     let leaf = callTraceContextMenu(4, false, false)
     ck not leaf.entries[0].enabled and leaf.entries[0].reason.len > 0
-    ck leaf.labels == @[ExpandCallChildrenLabel]
+    ck leaf.labels == @[ExpandCallChildrenLabel, RememberMomentLabel]
+    # Remembering a call's moment is offered on every call, leaf or not.
+    ck leaf.entries[1].enabled and leaf.entries[1].action == caRememberMoment
+    ck ContextActionOperations[caRememberMoment] == "calltrace.remember-moment"
+
+  test "a Scratchpad entry's menu (DM-AREQ3)":
+    let pinned = scratchpadEntryContextMenu(2, hasMoment = true)
+    ck pinned.kind == cmkScratchpadEntry
+    ck pinned.target.index == 2 and pinned.target.pane == paneScratchpad
+    ck pinned.labels == @[JumpToPinnedMomentLabel, RemoveScratchpadEntryLabel]
+    ck pinned.entries[0].enabled and
+       pinned.entries[0].action == caJumpToPinnedMoment
+    let bare = scratchpadEntryContextMenu(0, hasMoment = false)
+    ck not bare.entries[0].enabled and bare.entries[0].reason.len > 0
+    ck bare.entries[1].enabled
+    ck ContextActionOperations[caJumpToPinnedMoment] ==
+       "scratchpad.jump-to-moment"
+
+  test "whose moment a scratchpad pin names (DM-AREQ3)":
+    # A call argument: the call's; a history entry: its tick (0 included);
+    # an inline value: none, so the current stop is stamped.
+    let arg = callArgumentContextMenu(4, "left", "2")
+    ck arg.target.scratchpadMomentSourceOf() ==
+       (ScratchpadMomentOfCall, 4'i64, 0'u64)
+    let hist = valueHistoryEntryContextMenu("x", "1", 0)
+    ck hist.target.scratchpadMomentSourceOf() ==
+       (ScratchpadMomentOfTick, 0'i64, 0'u64)
+    let later = valueHistoryEntryContextMenu("x", "1", 77)
+    ck later.target.scratchpadMomentSourceOf().tick == 77
+    let inline = flowValueContextMenu("a.py", 3, "x", "1", @[("x", "1")])
+    ck inline.target.scratchpadMomentSourceOf().behaviour == ""
 
   test "an argument's, a variable's and an inline value's menus":
     let a = callArgumentContextMenu(4, "left", "2")
@@ -277,7 +321,7 @@ suite "PLAT-50: an open menu":
     mixed.move(1)
     ck mixed.selected == 1                    # wraps, skipping "a"
     var leaf: ContextMenuState
-    leaf.openAt(callTraceContextMenu(4, false, false), 0, 0)
+    leaf.openAt(NothingEnabledMenu, 0, 0)
     ck leaf.selected == -1                    # nothing enabled
 
   test "Home and End: the first and the last ENABLED entry, at every size":
@@ -310,7 +354,7 @@ suite "PLAT-50: an open menu":
     mixed.moveToEnd(last = false)
     ck mixed.selected == 1
     var leaf: ContextMenuState
-    leaf.openAt(callTraceContextMenu(4, false, false), 0, 0)
+    leaf.openAt(NothingEnabledMenu, 0, 0)
     leaf.moveToEnd(last = true)
     ck leaf.selected == -1
     var closed: ContextMenuState

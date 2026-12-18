@@ -21,13 +21,17 @@
 ##
 ##   div#scratchpadComponent-0.component-container.active-state
 ##     div.value-components-container
-##       div.scratchpad-value-view (one per entry)
+##       div.scratchpad-value-view[data-scratchpad-index] (one per entry)
 ##         button#close-element.ct-button-image-sm-secondary.ct-panel-close.ct-mr-2
+##         button.scratchpad-refocus      (DM-AREQ3: "Jump to Pinned Moment")
 ##         div.value-expanded.border-value-0.value-expanded-name
 ##           div.value-expanded-atom-parent
 ##             div.value-name-container
 ##               span.value-name
 ##             div > span.value-view > div/span.value-expanded-text
+##               (a multi-iteration row: one span.scratchpad-sample per
+##                sample, each refocusing its own moment)
+##           div.scratchpad-moment        (the pinned moment's label)
 ##       div.empty-overlay
 ##         text "You can add values from other components by ..."
 ##
@@ -75,6 +79,21 @@ const ScratchpadEmptyStateText* =
   ## Verbatim from the legacy ``method render`` so the wording the
   ## user sees stays unchanged.
 
+const RefocusButtonClass* =
+  "ct-button-image-sm-secondary ct-mr-2 scratchpad-refocus"
+  ## DM-AREQ3 (`Scratchpad-Pane.md`): an entry's "Jump to Pinned Moment"
+  ## control — the session returned to the moment the entry was pinned at
+  ## (`ScratchpadVM.refocusMoment`). Drawn only for an entry with a moment.
+const MomentLabelClass* = "scratchpad-moment"
+  ## The pinned moment's `function @ file:line · tick N`, under the value.
+const SampleClass* = "scratchpad-sample"
+  ## One sample of a multi-iteration row: a click returns to ITS moment
+  ## (DM-AREQ3 Observation 3).
+const MomentEntryClass* = "scratchpad-moment-entry"
+  ## The row modifier of a bare moment (Call Trace's "Remember Moment",
+  ## DM-AREQ4): no value, its label and note are the row.
+const JumpToPinnedMomentLabel* = "Jump to Pinned Moment"
+
 const CloseButtonClass* =
   "ct-button-image-sm-secondary ct-panel-close ct-mr-2 scratchpad-value-close"
   ## Class string the legacy panel attached to the per-row close
@@ -97,6 +116,15 @@ type
     isError*: bool
     isLiteral*: bool
     entryIndex*: int
+    momentText*: string
+      ## The entry's pinned moment (`momentLabel`), "" for none or for a
+      ## child row.
+    isMoment*: bool
+      ## A bare moment entry (DM-AREQ4).
+    note*: string
+    samples*: seq[string]
+      ## A multi-iteration row's samples, each refocusable on its own; empty
+      ## when the row is one capture or its samples carry no moments.
 
 proc flattenScratchpadEntry(
     name: string;
@@ -148,6 +176,7 @@ proc getScratchpadRowViews*(vm: ScratchpadVM): seq[ScratchpadRowView] =
   let entries = vm.entries.val
   let expandedPaths = vm.expandedPaths.val
   for i, entry in entries:
+    let first = result.len
     flattenScratchpadEntry(
       entry.expression,
       entry.valueText,
@@ -162,6 +191,14 @@ proc getScratchpadRowViews*(vm: ScratchpadVM): seq[ScratchpadRowView] =
       entryIndex = i,
       result
     )
+    # DM-AREQ3: the entry's own row carries its moment and, for a
+    # multi-iteration row whose samples each kept one, the samples.
+    result[first].momentText = momentLabel(entry.moment)
+    result[first].isMoment = entry.isMoment
+    result[first].note = entry.note
+    let samples = scratchpadSamples(entry.valueText)
+    if samples.len > 1 and samples.len == entry.sampleMoments.len:
+      result[first].samples = samples
 
 proc rowClass*(isError: bool): string =
   if isError:
@@ -170,7 +207,24 @@ proc rowClass*(isError: bool): string =
     "scratchpad-value-view"
 
 proc rowClass*(row: ScratchpadRowView): string =
-  rowClass(row.isError)
+  if row.isMoment: rowClass(row.isError) & " " & MomentEntryClass
+  else: rowClass(row.isError)
+
+proc canRefocus*(row: ScratchpadRowView): bool =
+  ## Whether the row draws "Jump to Pinned Moment": an entry's own row whose
+  ## moment was captured.
+  row.depth == 0 and row.momentText.len > 0
+
+proc refocusTitle*(row: ScratchpadRowView): string =
+  JumpToPinnedMomentLabel & " — " & row.momentText
+
+proc rowName*(row: ScratchpadRowView): string =
+  ## The row's name as it reads: a bare moment's note (if any) then its
+  ## label; a value's expression followed by ": ".
+  if row.isMoment:
+    (if row.note.len > 0: row.note & " — " else: "") & row.expression
+  elif row.depth == 0: row.expression & ": "
+  else: row.expression
 
 # PLAT-2: THE `<error: …>` WRAPPER IS GONE FROM HERE.
 #
@@ -232,6 +286,12 @@ proc rowTooltip*(row: ScratchpadRowView): string =
 proc onCloseClick(vm: ScratchpadVM; index: int): proc() =
   let captured = index
   result = proc() = vm.removeValue(captured)
+
+proc onRefocus(vm: ScratchpadVM; index: int; sampleIndex = -1): proc() =
+  ## "Jump to Pinned Moment" on entry `index` (or its `sampleIndex`-th
+  ## sample).
+  let (i, si) = (index, sampleIndex)
+  result = proc() = discard vm.refocusMoment(i, si)
 
 proc onToggleExpand(vm: ScratchpadVM; path: string): proc() =
   let captured = path
@@ -367,13 +427,22 @@ proc renderRow[R, N](r: R; vm: ScratchpadVM; row: ScratchpadRowView;
   ## ``ValueComponent`` class surface around the flattened preview.
   let onClick = onCloseClick(vm, row.entryIndex)
   let onToggle = onToggleExpand(vm, row.path)
+  let onJump = onRefocus(vm, row.entryIndex)
   let cell = cellText(row)
+  let entryIndex = $row.entryIndex
+  var sampleJumps: seq[proc()] = @[]
+  for si in 0 ..< row.samples.len:
+    sampleJumps.add onRefocus(vm, row.entryIndex, si)
   let itemRow = ui(r):
-    tdiv(class = rowClass(row)):
+    tdiv(class = rowClass(row), `data-scratchpad-index` = entryIndex):
       if row.depth == 0:
         button(class = CloseButtonClass, id = "close-element",
                title = "Remove from the scratchpad",
                onclick = onClick):
+          discard
+      if row.canRefocus:
+        button(class = RefocusButtonClass, title = refocusTitle(row),
+               onclick = onJump):
           discard
       # The whole value on hover: the row is cut to the panel's width and
       # ends in "…" (scratchpad.styl), so this is where the rest of it is.
@@ -388,19 +457,34 @@ proc renderRow[R, N](r: R; vm: ScratchpadVM; row: ScratchpadRowView;
                 tdiv(class = caretClass(row)):
                   discard
             span(class = "value-name"):
-              text row.expression & (if row.depth == 0: ": " else: "")
-          tdiv:
-            span(class = "value-view"):
-              if row.isError:
-                tdiv(class = valueAtomClass(row, index)):
-                  text cell
-              else:
-                tdiv(class = valueAtomClass(row, index)):
-                  span(class = "value-expanded-text"):
+              text rowName(row)
+          if not row.isMoment:
+            tdiv:
+              span(class = "value-view"):
+                if row.isError:
+                  tdiv(class = valueAtomClass(row, index)):
                     text cell
-                  if row.typeName.len > 0:
-                    span(class = "value-type"):
-                      text row.typeName
+                else:
+                  tdiv(class = valueAtomClass(row, index)):
+                    span(class = "value-expanded-text"):
+                      if row.samples.len > 1:
+                        # DM-AREQ3 Observation 3: each sample returns to
+                        # the moment IT was captured at.
+                        for si in 0 ..< row.samples.len:
+                          if si > 0:
+                            text scratchpadSampleSeparator
+                          span(class = SampleClass,
+                               title = JumpToPinnedMomentLabel,
+                               onclick = sampleJumps[si]):
+                            text row.samples[si]
+                      else:
+                        text cell
+                    if row.typeName.len > 0:
+                      span(class = "value-type"):
+                        text row.typeName
+          if row.depth == 0 and row.momentText.len > 0 and not row.isMoment:
+            tdiv(class = MomentLabelClass):
+              text row.momentText
   itemRow
 
 proc renderChainDiff[R, N](r: R; left, right: ScratchpadChainEntry;
@@ -519,3 +603,29 @@ proc renderScratchpadPanel*[R, N](r: R; vm: ScratchpadVM): N =
       r.setAttribute(emptyContainer, "class", "empty-overlay hidden")
 
   panel
+
+# ---------------------------------------------------------------------------
+# An entry's right-click menu (DM-AREQ3), on a DOM front-end
+# ---------------------------------------------------------------------------
+
+when defined(js):
+  from kdom import nil
+  from ../../context_menu_item import ContextMenuItem
+
+  proc scratchpadRowMenuItems*(vm: ScratchpadVM;
+                               index: int): seq[ContextMenuItem] =
+    ## The menu of Scratchpad entry `index` (`dom_pane_presses`): "Jump to
+    ## Pinned Moment" when the entry has a moment, and "Remove".
+    let entries = vm.entries.val
+    if index < 0 or index >= entries.len:
+      return
+    let i = index
+    if entries[i].moment.captured:
+      result.add(ContextMenuItem(
+        name: cstring(JumpToPinnedMomentLabel),
+        hint: cstring"",
+        handler: proc(ev: kdom.Event) = discard vm.refocusMoment(i)))
+    result.add(ContextMenuItem(
+      name: cstring"Remove",
+      hint: cstring"",
+      handler: proc(ev: kdom.Event) = vm.removeValue(i)))

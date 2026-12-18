@@ -543,13 +543,24 @@ proc applyBuild*(vm: BuildVM; fixture: string) =
 proc applyErrors*(vm: ErrorsVM) =
   vm.setProblems(storyProblems())
 
+proc storyStop(line: int; ticks: uint64; fn: string): ScratchpadMoment =
+  ## A pinned moment of the Noir space-ship story (DM-AREQ3).
+  ScratchpadMoment(captured: true, kind: smkStop, rrTicks: ticks,
+                   callKey: fn & "-" & $ticks, functionName: fn,
+                   location: Location(file: "src/shield.nr", line: line))
+
 proc applyScratchpad*(vm: ScratchpadVM) =
   vm.clearValues()
+  # A multi-iteration row: each sample keeps the moment it was pinned at.
+  let shieldMoments = @[storyStop(32, 1204, "iterate_asteroids"),
+                        storyStop(32, 1388, "iterate_asteroids"),
+                        storyStop(32, 1561, "iterate_asteroids")]
   vm.addValue(ScratchpadValueEntry(
     expression: "remaining_shield",
-    valueText: "9000",
+    valueText: "9000, 8150, 7300",
     isError: false,
-    isLiteral: false))
+    isLiteral: false,
+    moment: shieldMoments[0], sampleMoments: shieldMoments))
   vm.addValue(ScratchpadValueEntry(
     expression: "calculate_remaining_shield_pct(initial_shield, remaining_shield)",
     valueText: "90",
@@ -560,6 +571,12 @@ proc applyScratchpad*(vm: ScratchpadVM) =
     valueText: "index out of bounds: the length is 8 but the index is 8",
     isError: true,
     isLiteral: false))
+  # Call Trace's "Remember Moment" (DM-AREQ4): a bare moment with a note.
+  discard vm.rememberMoment(ScratchpadMoment(
+    captured: true, kind: smkCall, rrTicks: 1561, callKey: "call-42",
+    functionName: "calculate_damage",
+    location: Location(file: "src/shield.nr", line: 61)),
+    note = "first hull breach")
 
 proc applySearchResults*(vm: SearchResultsVM) =
   vm.setQuery("shield")

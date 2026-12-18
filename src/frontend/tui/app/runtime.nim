@@ -263,9 +263,16 @@ type
     pcEventOrder
       ## The event log's header: order the log by `order`.
     pcScratchpadAdd
-      ## Pin `values` to the scratchpad.
+      ## Pin `values` to the scratchpad, at the moment `behaviour` names
+      ## (`pane_clicks.scratchpadMomentSourceOf`): `call` — call `index`'s;
+      ## `tick` — `tick`; "" — the current stop (DM-AREQ3).
     pcScratchpadRemove
       ## The scratchpad's close button: remove the value at `index`.
+    pcScratchpadRefocus
+      ## DM-AREQ3: "Jump to Pinned Moment" on the scratchpad entry at
+      ## `index` (`line`: its sample, 1-based; 0 for the entry's own moment).
+    pcRememberMoment
+      ## DM-AREQ4: Call Trace's "Remember Moment" on the call at `index`.
     pcValueHistory
       ## The Variables menu's "Toggle value history" on the variable at
       ## `path`.
@@ -5264,10 +5271,6 @@ proc toggleInlineAt(rt: TuiRuntime; path: string; line, column: int;
                                           column: max(1, column),
                                           lastColumn: cellWidthOf(text) + 1))
 
-proc inlineChord(rt: TuiRuntime): string =
-  ## The active base's chord for the inline entry, the user's rows included.
-  rt.chordOfOperation("editor.toggle-inline-breakpoint")
-
 proc nimTraceDocument(rt: TuiRuntime): tuple[path: string;
                                               lines: seq[string]] =
   ## The editor's document for Nim tracing: its file, absolute, and its
@@ -5335,7 +5338,9 @@ proc editorTextMenu(rt: TuiRuntime; target: SourceClickTarget):
                         tokenError = tokenError, breakpoint = onLine,
                         fileHasBreakpoints = inFile, anyBreakpoints = any,
                         inlineBreakpoint = (target.line, target.column) in src.columnMarks,
-                        inlineChord = rt.inlineChord(),
+                        symbol = valueSymbolAt(target.lineText, target.column),
+                        chordOf = proc(op: string): string =
+                          rt.chordOfOperation(op),
                         nimTrace = rt.nimTraceEntriesAt(
                           src.path, rt.nimTraceDocument().lines,
                           target.line, target.column),
@@ -6276,15 +6281,28 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
                            ContextTarget(pane: panePointList, index: int64(i)),
                            outcome)
   of paneScratchpad:
-    # K33: the close button removes the value.
-    if event.button != mbLeft or not rt.app.scratchpad.loaded:
+    # K33: the close button removes the value; DM-AREQ3: the `↺` returns to
+    # the entry's pinned moment, and a right press on an entry opens its
+    # menu ("Jump to Pinned Moment", "Remove").
+    if not rt.app.scratchpad.loaded:
       return false
     let hit = rt.app.scratchpad.scratchpadHitAt(under, event.row, event.col)
-    if hit.row < 0 or not hit.close:
+    if hit.row < 0:
       return false
-    return rt.pressElement(event, paneScratchpad, ekButton, "scratchpad.remove",
-                           ContextTarget(pane: paneScratchpad,
-                                         index: int64(hit.row)), outcome)
+    let target = ContextTarget(pane: paneScratchpad, index: int64(hit.row))
+    if event.button == mbRight:
+      return rt.runPointer(event, paneScratchpad, ekRow, target, outcome,
+        menu = scratchpadEntryContextMenu(int64(hit.row),
+          rt.app.scratchpad.rows[hit.row].moment.len > 0))
+    if event.button != mbLeft:
+      return false
+    if hit.close:
+      return rt.pressElement(event, paneScratchpad, ekButton,
+                             "scratchpad.remove", target, outcome)
+    if hit.refocus:
+      return rt.pressElement(event, paneScratchpad, ekButton,
+                             "scratchpad.jump-to-moment", target, outcome)
+    return false
   of paneAgentActivity:
     # PLAT-54: a row runs its action (a turn, a run, a test, a tool group
     # opened or closed), a `[button]` its button's (a recording opened, in
@@ -6707,13 +6725,15 @@ proc runContextAction(rt: TuiRuntime; action: ContextAction;
                                           path: target.path))
   of caDeleteAllBreakpoints:
     outcome.requestClick(PaneClickRequest(kind: pcDeleteBreakpoints))
-  of caJumpToLine, caRunToCursor, caJumpBackwardToLine:
+  of caJumpToLine, caRunToCursor, caReverseRunToCursor:
     outcome.requestClick(PaneClickRequest(
       kind: pcLineJump, path: target.path, line: target.line,
-      behaviour: (case action
-                  of caRunToCursor: "forward"
-                  of caJumpBackwardToLine: "backward"
-                  else: "smart")))
+      behaviour: lineJumpBehaviourOf(action)))
+  of caJumpToValueOrigin:
+    # DM-AREQ5: the symbol under the pointer's origin chain, opened as the
+    # Variables pane's "Show value origin" opens a variable's.
+    outcome.requestClick(PaneClickRequest(kind: pcValueOrigin,
+                                          path: target.expression))
   of caJumpToCall, caJumpForwardToCall, caJumpBackwardToCall:
     if target.token.len == 0:
       rt.note(if target.tokenError.len > 0:
@@ -6748,8 +6768,21 @@ proc runContextAction(rt: TuiRuntime; action: ContextAction;
     outcome.requestClick(PaneClickRequest(kind: pcValueOrigin,
                                           path: target.path))
   of caAddValueToScratchpad, caAddAllValuesToScratchpad:
+    # DM-AREQ3: the moment the values belong to rides along —
+    # `scratchpadMomentSourceOf` says whose it is.
+    let source = target.scratchpadMomentSourceOf()
     outcome.requestClick(PaneClickRequest(
-      kind: pcScratchpadAdd, values: target.scratchpadSamplesOf(action)))
+      kind: pcScratchpadAdd, values: target.scratchpadSamplesOf(action),
+      behaviour: source.behaviour, index: source.index, tick: source.tick))
+  of caRememberMoment:
+    outcome.requestClick(PaneClickRequest(kind: pcRememberMoment,
+                                          index: target.index))
+  of caJumpToPinnedMoment:
+    outcome.requestClick(PaneClickRequest(kind: pcScratchpadRefocus,
+                                          index: target.index))
+  of caRemoveScratchpadEntry:
+    outcome.requestClick(PaneClickRequest(kind: pcScratchpadRemove,
+                                          index: target.index))
   of caJumpToValue:
     rt.note(target.expression & " = " & target.text &
             " is the value at this step")
@@ -10930,6 +10963,12 @@ proc buildOperationTables(rt: TuiRuntime) =
   onTarget("scratchpad.remove"):
     outcome.requestClick(PaneClickRequest(kind: pcScratchpadRemove,
                                           index: int(c.target.index)))
+  onTarget("scratchpad.jump-to-moment"):
+    outcome.requestClick(PaneClickRequest(kind: pcScratchpadRefocus,
+                                          index: int(c.target.index)))
+  onTarget("calltrace.remember-moment"):
+    outcome.requestClick(PaneClickRequest(kind: pcRememberMoment,
+                                          index: c.target.index))
   onTarget("vcs.open-file-diff"):
     outcome.requestClick(PaneClickRequest(kind: pcVcsDiff, path: c.target.path,
                                           text: c.target.text,
@@ -11093,6 +11132,18 @@ proc buildOperationTables(rt: TuiRuntime) =
       else: AlwaysEnabled)
   session.bindOp("editor.toggle-tracepoint",
              act(rt.openTracepointEditorAt(rt.app.source.path, rt.editorCaretLine())))
+  # DM-AREQ5: the line motions at the editor's caret — CUA's `Ctrl+F8`,
+  # `Ctrl+F10` and `Ctrl+Shift+F10` — the moves the editor menu's entries
+  # make at the menu's line.
+  session.onEach(["debugger.smart-jump", "debugger.run-to-cursor",
+                  "debugger.reverse-run-to-cursor"], act do:
+    if rt.app.source.path.len == 0:
+      rt.note("there is no file in the editor to run to")
+    else:
+      outcome.requestClick(PaneClickRequest(
+        kind: pcLineJump, path: rt.app.source.path,
+        line: rt.editorCaretLine(),
+        behaviour: lineJumpBehaviourOfOperation(c.name))))
   # Nim's compile-time tracing at the caret (`nim_tracing_vm`).
   session.onEach([TraceMacroOperation, TraceStaticBlockOperation,
                   TraceConstantOperation, TraceEvalOperation], act do:
@@ -12683,9 +12734,11 @@ proc paneBodyTargetAt(rt: TuiRuntime; pane: PaneKind; under: CellArea;
       paneTarget(hkRow)
     else: HitTarget()
   of paneScratchpad:
-    if rt.app.scratchpad.loaded and
-       rt.app.scratchpad.scratchpadHitAt(under, r, c).close:
-      paneTarget(hkControl)
+    let hit =
+      if rt.app.scratchpad.loaded: rt.app.scratchpad.scratchpadHitAt(under, r, c)
+      else: ScratchpadHit(row: -1)
+    if hit.close or hit.refocus: paneTarget(hkControl)
+    elif hit.row >= 0: paneTarget(hkRow)
     else: HitTarget()
   of paneAgentActivity:
     if not rt.app.agent.loaded: return
