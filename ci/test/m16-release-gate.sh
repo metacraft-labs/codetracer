@@ -52,6 +52,12 @@ run_nim_test src/ct_test/run_store_test.nim
 # `ct test run --request` / `list --request` (NPTF 2.4): declared programs,
 # whole and test/2, one test per process.
 run_nim_test src/ct_test/request_run_test.nim
+# Recorded test runs (CT-Test-Recorded-Runs.md): the executor's parsing,
+# verdicts and retention, against a stand-in recorder.
+run_nim_test src/ct_test/recording_test.nim
+# The same against real recorders; each recorder is skipped unless
+# CT_TEST_RECORD_MCR / CT_TEST_RECORD_RR names it.
+run_nim_test src/ct_test/recording_real_recorder_test.nim
 # Guards `ct-test test run` against the worker-heap hand-off regression that
 # made it dump core at high thread counts *after* printing a valid summary.
 #
