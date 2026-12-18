@@ -7485,18 +7485,18 @@ data.actions[ClientAction.aGotoPreviousError] = proc(actionData: JsObject) =
 # `false`. These two lines and the menu entries above are the whole of the
 # wiring they were missing.
 #
-# A toggle, not a one-way open, because both surfaces are status-bar popovers
-# with no dismiss control of their own — the same menu item has to close what
-# it opened. `sendBugReport` still sets `showBugReport = false` on submit, so a
+# A toggle, not a one-way open: the same menu item closes what it opened. The
+# bug report is a status-bar popover; the notification history is the right
+# sidebar's Notifications panel (`status.toggleNotificationsPane`). `sendBugReport` still sets `showBugReport = false` on submit, so a
 # sent report closes its own form.
 #
 # `isNil` guarded like every other `data.ui.status` reader in this file: the
 # status component is constructed with the UI and a menu action can arrive
 # before it on a slow start.
 data.actions[ClientAction.aNotifications] = proc(actionData: JsObject) =
-  if not data.ui.status.isNil:
-    data.ui.status.showNotifications = not data.ui.status.showNotifications
-    data.ui.status.redraw()
+  # The history is a right-sidebar panel now (`Content.Notifications`), so
+  # the menu item opens and closes that panel like a click on its strip tab.
+  toggleNotificationsPane(data)
 data.actions[ClientAction.aReportProblem] = proc(actionData: JsObject) =
   if not data.ui.status.isNil:
     data.ui.status.showBugReport = not data.ui.status.showBugReport

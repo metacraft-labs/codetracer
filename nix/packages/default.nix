@@ -2512,7 +2512,6 @@
           installPhase = ''
 
             mkdir -p $out/bin
-            mkdir -p $out/lib
             mkdir -p $out/src
             mkdir -p $out/share/codetracer
             mkdir -p $out/tools
@@ -2575,12 +2574,24 @@
             cp ./db-backend-record $out/bin
             # Beside `ct`, which is where `ct test run` looks for it first.
             cp ./ct-test $out/bin
-            # The io-mon monitor `ct-test` captures its read set with (CTC-3g):
-            # the CLI beside `ct-test` (`findSnoopCli` looks beside the running
-            # executable) and the shim in `lib/`, where io-mon's discovery
-            # looks (`<bin>/../lib`).
-            cp ${ct-io-mon}/bin/io-mon $out/bin/
-            cp ${ct-io-mon}/lib/librepro_monitor_shim.* $out/lib/
+            # The io-mon monitor `ct-test` captures its read set with: a private
+            # helper, so it is installed under `libexec/codetracer/`, not in
+            # the package's `bin/` and `lib/`. A profile links those two
+            # directories, and other tools ship io-mon's shim at the same
+            # `lib/librepro_monitor_shim.*` path, so a profile holding both
+            # would refuse to build. The CLI and the shim stay a pair, in
+            # `bin/` and `lib/` of that prefix, which is where io-mon's own
+            # discovery looks for its shim (`<bin>/../lib`). `ct-test`'s
+            # wrapper names both, through the pins `findSnoopCli` (`IO_MON`)
+            # and io-mon's `findShimLibrary` (`REPRO_MONITOR_SHIM_LIB`) honour
+            # first, so the pair that shipped together is the one used.
+            # `--set-default`: a pin the caller sets still wins.
+            mkdir -p $out/libexec/codetracer/bin $out/libexec/codetracer/lib
+            cp ${ct-io-mon}/bin/io-mon $out/libexec/codetracer/bin/
+            cp ${ct-io-mon}/lib/librepro_monitor_shim.* $out/libexec/codetracer/lib/
+            wrapProgram $out/bin/ct-test \
+              --set-default IO_MON $out/libexec/codetracer/bin/io-mon \
+              --set-default REPRO_MONITOR_SHIM_LIB $out/libexec/codetracer/lib/librepro_monitor_shim${stdenv.hostPlatform.extensions.sharedLibrary}
             ${pkgs.lib.optionalString (pkgs.lib.meta.availableOn stdenv.hostPlatform ctRemote) "cp -L ${ctRemote}/bin/ct-remote $out/bin/"}
 
             cp -r src/frontend/index.html $out/

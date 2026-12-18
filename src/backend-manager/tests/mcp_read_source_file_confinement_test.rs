@@ -136,9 +136,11 @@ async fn t_mcp_read_source_file_confined_to_recording() {
             json!({"name": "list_source_files", "arguments": {"trace_path": trace_dir}}),
         )
         .await;
-    let listed_text = listed["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or_default();
+    let listed_text = mcp_harness::answer_body(
+        listed["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default(),
+    );
     assert!(
         listed_text.lines().any(|l| Path::new(l) == app),
         "list_source_files should list {}, got: {listed}",
@@ -272,10 +274,12 @@ async fn t_mcp_read_source_file_host_read_needs_opt_in() {
             json!({"name": "list_source_files", "arguments": {"trace_path": trace_dir}}),
         )
         .await;
-    let listed_text = listed["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
+    let listed_text = mcp_harness::answer_body(
+        listed["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default(),
+    )
+    .to_owned();
     for path in [&credentials, &app, &helper] {
         assert!(
             listed_text.lines().any(|l| Path::new(l) == path.as_path()),

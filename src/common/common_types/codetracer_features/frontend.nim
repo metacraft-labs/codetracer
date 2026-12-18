@@ -607,11 +607,20 @@ type
     ExtensionsPage = 54
       ## Extensions Marketplace virtual page tab (`ct-virtual://extensions`)
       ## opened inside the main editor area (`ExtensionsPageVM`, EXT-AREQ1).
-    Settings = 55
+    Notifications = 55
+      ## View › Notifications: every notice this window was given, newest
+      ## first, laid out as the PROBLEMS pane. A sidebar pane: `ui/layout`
+      ## pins it to the RIGHT auto-hide edge on startup (the way BUILD and
+      ## PROBLEMS go to the bottom one), so it reveals, pins, docks and
+      ## unpins like every other sidebar pane. Drawn by `ui/status`, which
+      ## owns the notifications, into the pane's `notificationsComponent-0`
+      ## container wherever that container is.
+    Settings = 56
       ## Settings virtual file tab (`ct://settings`): opens in the main editor
       ## area alongside source tabs, backed by `SettingsPageVM` with live
       ## bidirectional `config.toml` sync and interactive Keyboard Shortcuts /
-      ## modal keymap switching.
+      ## modal keymap switching. Appended after `Notifications`, so no
+      ## existing value moves.
 
   ConnectionLossReason* = enum
     ConnectionLossNone,

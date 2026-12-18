@@ -585,10 +585,12 @@ impl Mcp {
         let result = resp
             .get("result")
             .unwrap_or_else(|| panic!("{name} gave no result: {resp}"));
-        let text = result["content"][0]["text"]
-            .as_str()
-            .unwrap_or_else(|| panic!("{name} result has no text: {resp}"))
-            .to_owned();
+        let text = answer_body(
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{name} result has no text: {resp}")),
+        )
+        .to_owned();
         if result.get("isError") == Some(&Value::Bool(true)) {
             Err(text)
         } else {
@@ -615,9 +617,10 @@ impl Mcp {
         let result = resp
             .get("result")
             .unwrap_or_else(|| panic!("read_source_file({file_path}) gave no result: {resp}"));
-        let text = result["content"][0]["text"]
-            .as_str()
-            .unwrap_or_else(|| panic!("read_source_file({file_path}) result has no text: {resp}"))
+        let text =
+            answer_body(result["content"][0]["text"].as_str().unwrap_or_else(|| {
+                panic!("read_source_file({file_path}) result has no text: {resp}")
+            }))
             .to_owned();
         if result.get("isError") == Some(&Value::Bool(true)) {
             Err(text)
@@ -626,6 +629,9 @@ impl Mcp {
         }
     }
 }
+
+// `answer_body`: the text after an answer's call reference (CodeTracer-MCP-Server.md §5.6).
+include!("call_ref.rs");
 
 /// A fresh test directory with a short canonical path, so the daemon's
 /// socket path fits in `sun_path`.

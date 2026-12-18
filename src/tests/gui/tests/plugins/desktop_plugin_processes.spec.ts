@@ -138,7 +138,7 @@ test.describe("desktop: a plugin layer and the recovery chord", () => {
     // the recovery dialog names the plugin that held the keyboard.
     await pressRecoveryChord(ctPage);
     const dialog = ctPage.locator("[data-ct-plugin-dialog]");
-    await expect(dialog).toContainText("RECOVER INPUT", { timeout: 30_000 });
+    await expect(dialog).toContainText("Keyboard taken back from a plugin", { timeout: 30_000 });
     await expect(dialog).toContainText(FLAME);
     await dialog.locator("button", { hasText: "Close" }).click();
     await expect.poll(async () => (await pluginState(ctPage))?.layerLabel ?? "x",
@@ -148,6 +148,14 @@ test.describe("desktop: a plugin layer and the recovery chord", () => {
     await ctPage.evaluate(() => (document.activeElement as any)?.blur?.());
     await ctPage.keyboard.press("KeyX");
     await expect.poll(async () => await bodyKeys(ctPage)).toContain("x");
+
+    // D-80: the chord again, with no plugin holding the keyboard, opens no
+    // dialog; the status bar says so. (Closing the dialog above told the
+    // supervisor, so this chord is answered at all.)
+    await pressRecoveryChord(ctPage);
+    await expect.poll(async () => await pluginStatusItem(ctPage), { timeout: 30_000 })
+      .toContain("No plugin was holding the keyboard.");
+    await expect(dialog).not.toBeVisible();
   });
 });
 

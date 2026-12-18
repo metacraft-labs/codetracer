@@ -23,7 +23,7 @@ type
   JsEv {.importc: "Event".} = ref object
 
 const
-  PointerBindings: array[300, PointerBinding] = [
+  PointerBindings: array[301, PointerBinding] = [
     (cstring".ct-origin-inline-chain-hop", hkRow, false),
     (cstring".ct-origin-inline-chain-terminator", hkNone, false),
     (cstring".ct-origin-hop", hkRow, false),
@@ -148,6 +148,7 @@ const
     (cstring".eventLog-columns-menu .eventLog-column-option .eventLog-column-title", hkControl, false),
     (cstring".eventLog-columns-menu .eventLog-column-option .eventLog-column-handle", hkDragHandle, false),
     (cstring".file-conflict-dialog-actions button", hkControl, false),
+    (cstring".plugin-dialog button", hkControl, false),
     (cstring".filesystem-entry", hkNone, false),
     (cstring".diff-file-path", hkControl, false),
     (cstring".flow-component .flow-mode-selector button", hkControl, false),

@@ -31,6 +31,12 @@ CONTROL_HEIGHT_XS = 1.25rem
 CONTROL_BORDER_WIDTH = 0.0625rem
 CONTROL_BORDER_COLOR = colors-ui-border-secondary
 CONTROL_RADIUS = 0.25rem
+// Every dialog window's corners: 16px (Nikolay, 2026-12-17, D-80). The
+// design system has no 16px radius token (its scale goes 14, 18), so the
+// value lives here once and every dialog's stylesheet names it. The two
+// dialogs styled inline in Nim (`ui/shortcuts.nim`, `ui/about_dialog.nim`)
+// write the same 16px.
+DIALOG_RADIUS = 1rem
 
 // Control gap — ONE space between neighbouring controls: button and button,
 // field and button, in a row or stacked (Nikolay, 2026-11-03).  It is the
@@ -424,6 +430,14 @@ button
   // `button:hover` text colour (above) won, which in light is the dark body
   // ink: "Done" turned near-black on brand/700.  Dark keeps the colour that
   // rule always gave it (text/primary/body).
+  // The same for keyboard focus: the generic `button:focus-visible` colour
+  // (above) is the body ink, which in light is dark — a primary button that
+  // took the focus ("Close" in a dialog, focused on opening) read 2.44:1 on
+  // brand/600, under AA's 4.5:1. It keeps its on-action ink, 5.82:1 (D-80).
+  // Before the hover rule, so a focused button under the pointer takes hover.
+  &:focus-visible:not(:disabled)
+    color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-action-primary)
+
   &:hover:not(:disabled)
     background-color: colors-ui-surface-action-primary-hover !important
     color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-action-primary-hover)
@@ -656,6 +670,28 @@ panel-close-button()
 .ct-panel-close
   panel-close-button()
 
+// D-80: the × of a DIALOG WINDOW (Report a problem) is the panel tab's ×
+// (`.lm_close_tab`, golden_layout.styl): the bare icon in the tab icon colour,
+// and on hover the icon gains contrast (`icon/primary/subtle-hover`, D-65), with no
+// fill.  The panel × above fills on hover, but a dialog's surface can be the
+// very colour of that fill: on Report a problem's canvas the light hover
+// (`surface/primary/default-hover`) was its own background, so the × showed no
+// hover at all (Nikolay, 2026-12-17).  Give the button `ct-dialog-close`
+// beside `ct-panel-close`.  Stated after it, and as two classes, so it wins.
+// The tokens are TAB_ICON_COLOR / TAB_ICON_COLOR_HOVER's own (shared_widgets.styl,
+// imported after this file, so named here directly).
+dialog-close-button()
+  --ct-icon-color: colors-ui-icon-primary-subtle
+  background-color: transparent !important
+
+  &:hover:not(:disabled),
+  &:focus-visible:not(:disabled)
+    --ct-icon-color: colors-ui-icon-primary-subtle-hover
+    background-color: transparent !important
+
+.ct-panel-close.ct-dialog-close
+  dialog-close-button()
+
 #backward-loop,
 .flow-loop-button.backward
   button-icon(ICON_CHEVRON_LEFT)
@@ -713,6 +749,28 @@ panel-close-button()
 
 #hamburger-dropdown
   --trace-button-icon: url('../../public/resources/shared/build_chevron_down.svg')
+
+  // The chevron turns to point up while the menu is open (below), as the
+  // session tabs' and the agent panel's chevrons do: a transform only, 0.15s.
+  &::before
+    transition: transform 0.15s ease
+
+    @media (prefers-reduced-motion: reduce)
+      transition: none
+
+// While the tracepoint options menu shows, its ⌄ button has the active line of
+// every open button (D-66; Nikolay, 2026-12-17).  `aria-expanded` (ui/trace.nim)
+// already reaches the shared `[aria-expanded="true"]` rule above; this follows
+// the menu itself — the selector `DROPDOWNS` (keyboard_focus.nim) treats as
+// "open" — so the line cannot outlast or miss the menu.
+// `button-active-line(true)` as on every icon button: their outline is set
+// `!important` (the icon-button rule below), which the plain line loses to.
+.hamburger-dropdown-container:has(> .dropdown-list:not(.hidden)) > #hamburger-dropdown
+  control-button-active()
+  button-active-line(true)
+
+  &::before
+    transform: rotate(180deg)
 
 // The value-history toggle on each State row.  Its mark is the design system's
 // `time-rewind` (extended-icon-set, theme=dark; Nikolay, 2026-12-11 — it was

@@ -11,33 +11,50 @@
   font-size: 0.8125rem
   line-height: 1.25rem
 
-.point-list-header
-  flex: 0 0 1.75rem
-  display: flex
-  align-items: center
-  padding: 0 0.75em
-  border-bottom: 0.0625rem solid colors-ui-surface-input-default
-  background: colors-ui-surface-primary-tertiary
-  color: colors-ui-text-primary-body
+// D-82: no "POINTS" header inside the panel: its tab already says so.
 
-.point-list-title
-  text-transform: uppercase
-  font-family: FONT_UI
-  font-size: 0.75rem
-  font-weight: 600
+// D-82: a point's kind is the editor gutter's own mark (Figma "Gutter",
+// `gutter/debug-mark`, resting), not a word: red disc = breakpoint, hollow red
+// ring = conditional, dashed grey ring = disabled, indigo diamond = tracepoint.
+// Same shapes and colours as lib/gutter_icons.debugGlyphSvg, 16px.
+POINT_MARK_BREAKPOINT_DARK = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5.1' fill='%23E5484D'/%3E%3C/svg%3E")
+POINT_MARK_CONDITIONAL_DARK = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='4.7' fill='%23E5484D' fill-opacity='0.14' stroke='%23E5484D' stroke-width='2'/%3E%3C/svg%3E")
+POINT_MARK_DISABLED_DARK = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='4.7' fill='%2394A3B8' fill-opacity='0.16'/%3E%3Cpath d='M12.3434 6.20088C12.5732 6.75505 12.7 7.36271 12.7 7.99999C12.7 8.63727 12.5732 9.24492 12.3434 9.79909M9.79915 3.65663C9.24499 3.42682 8.63733 3.29999 8.00005 3.29999C7.36277 3.29999 6.75511 3.42682 6.20095 3.65663M3.65669 6.20088C3.42688 6.75505 3.30005 7.36271 3.30005 7.99999C3.30005 8.63727 3.42688 9.24492 3.65669 9.79909M6.20095 12.3433C6.75511 12.5732 7.36277 12.7 8.00005 12.7C8.63733 12.7 9.24499 12.5732 9.79915 12.3433' fill='none' stroke='%23A0A0A7' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E")
+POINT_MARK_TRACEPOINT_DARK = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M8 2.1 L13.9 8 L8 13.9 L2.1 8 Z' fill='%236366F1' stroke='%236366F1' stroke-width='0.4' stroke-linejoin='round'/%3E%3C/svg%3E")
+POINT_MARK_BREAKPOINT_LIGHT = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5.1' fill='%23DC2626'/%3E%3C/svg%3E")
+POINT_MARK_CONDITIONAL_LIGHT = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='4.7' fill='%23DC2626' fill-opacity='0.08' stroke='%23DC2626' stroke-width='2'/%3E%3C/svg%3E")
+POINT_MARK_DISABLED_LIGHT = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='4.7' fill='%2378716C' fill-opacity='0.12'/%3E%3Cpath d='M12.3434 6.20088C12.5732 6.75505 12.7 7.36271 12.7 7.99999C12.7 8.63727 12.5732 9.24492 12.3434 9.79909M9.79915 3.65663C9.24499 3.42682 8.63733 3.29999 8.00005 3.29999C7.36277 3.29999 6.75511 3.42682 6.20095 3.65663M3.65669 6.20088C3.42688 6.75505 3.30005 7.36271 3.30005 7.99999C3.30005 8.63727 3.42688 9.24492 3.65669 9.79909M6.20095 12.3433C6.75511 12.5732 7.36277 12.7 8.00005 12.7C8.63733 12.7 9.24499 12.5732 9.79915 12.3433' fill='none' stroke='%2378716C' stroke-width='1.7' stroke-linecap='round'/%3E%3C/svg%3E")
+POINT_MARK_TRACEPOINT_LIGHT = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='M8 2.1 L13.9 8 L8 13.9 L2.1 8 Z' fill='%234F46E5' stroke='%234F46E5' stroke-width='0.4' stroke-linejoin='round'/%3E%3C/svg%3E")
 
+// D-82: the rows share one set of columns (subgrid): 6px inset, mark, 8px,
+// label, 8px, location, 6px inset. No column-gap: the edges (6px) are
+// narrower than the space between cells (8px), so each space is its own
+// column. The label column is as wide as its longest label, up to
+// 16em (at least 6em); the location column takes the rest (at least 8em). Text longer than
+// its column ends in "…" (the full text is the cell's tooltip) and keeps the
+// 6px inset from the right edge, so nothing runs into the panel's edge. A location is cut at its START ("…/dir/file.rb:12"),
+// so the file and line stay in view. Only when the panel is narrower than the
+// columns' minimum does the list scroll sideways. (Row padding would not
+// widen the fixed mark column, hence the inset columns.)
 .point-list-items
   flex: 1 1 auto
   min-height: 0
   overflow: auto
+  display: grid
+  grid-template-columns: 0.375rem 1rem 0.5rem minmax(6em, max-content) 0.5rem minmax(8em, 1fr) 0.375rem
+  grid-auto-rows: max-content
+  align-content: start
+  column-gap: 0
 
 .point-list-row
+  grid-column: 1 / -1
   display: grid
-  grid-template-columns: 5em minmax(12em, 1fr) minmax(14em, 32em)
+  grid-template-columns: subgrid
+  // A subgrid's own gap would shift its cells off the shared columns.
+  column-gap: inherit
   align-items: center
-  column-gap: 1em
   min-height: 1.625rem
-  padding: 0 0.75em
+  padding: 0
   border-bottom: 0.0625rem solid colors-ui-border-secondary
 
   &:hover
@@ -49,12 +66,30 @@
   &.disabled
     opacity: 0.48
 
+// The word stays inside (accessible name, tests, find), drawn as the mark only.
 .point-list-kind
-  // A kind label in VS Code dark's gold (1.7:1 on the light ground); the
-  // editor's string colour, its gold, in the light theme (`by-mode`, defaults.styl).
-  color: by-mode(#d7ba7d, colors-editor-syntax-string)
-  text-transform: uppercase
-  font-size: 0.6875rem
+  grid-column: 2
+  display: block
+  width: 1rem
+  height: 1rem
+  overflow: hidden
+  font-size: 0
+  color: transparent
+  background-repeat: no-repeat
+  background-position: center
+  background-size: 1rem 1rem
+
+  &.point-list-kind-breakpoint
+    background-image: by-mode(POINT_MARK_BREAKPOINT_DARK, POINT_MARK_BREAKPOINT_LIGHT)
+
+  &.point-list-kind-breakpoint-conditional
+    background-image: by-mode(POINT_MARK_CONDITIONAL_DARK, POINT_MARK_CONDITIONAL_LIGHT)
+
+  &.point-list-kind-breakpoint-disabled
+    background-image: by-mode(POINT_MARK_DISABLED_DARK, POINT_MARK_DISABLED_LIGHT)
+
+  &.point-list-kind-tracepoint
+    background-image: by-mode(POINT_MARK_TRACEPOINT_DARK, POINT_MARK_TRACEPOINT_LIGHT)
 
 .point-list-label,
 .point-list-location
@@ -62,6 +97,22 @@
   overflow: hidden
   text-overflow: ellipsis
   white-space: nowrap
+
+.point-list-label
+  grid-column: 4
+  max-width: 16em
+
+// Cut at the start: right-to-left box, with a left-to-right mark at each end
+// so the path's leading "/" and trailing ":12" stay in place.
+.point-list-location
+  grid-column: 6
+  padding-left: 0.5rem
+  direction: rtl
+  text-align: left
+
+  &:before,
+  &:after
+    content: "\200E"
 
 .point-list-location
   color: colors-ui-text-primary-body

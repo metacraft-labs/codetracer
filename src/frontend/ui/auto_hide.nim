@@ -1872,6 +1872,8 @@ proc contentIcon*(content: Content): cstring =
     cstring"🖥" # desktop computer
   of Content.Shell:
     cstring"💻" # laptop
+  of Content.Notifications:
+    cstring"🔔" # bell
   else:
     cstring"▣" # square with dot
 

@@ -1021,6 +1021,10 @@ pub async fn run_mcp_server(config: McpServerConfig) -> Result<(), Box<dyn std::
     // Populated by handle_exec_script and handle_trace_info on success.
     let mut loaded_traces: HashMap<String, LoadedTrace> = HashMap::new();
 
+    // This process's call references (CodeTracer-MCP-Server.md §5.6): a
+    // prefix drawn now, a count of the `tools/call` requests from 1.
+    let mut call_refs = crate::call_refs::CallRefs::new();
+
     // Process each line from stdin as a JSON-RPC message.
     for line_result in reader.lines() {
         let line = match line_result {
@@ -1069,8 +1073,16 @@ pub async fn run_mcp_server(config: McpServerConfig) -> Result<(), Box<dyn std::
                 write_jsonrpc_message(&response);
             }
             "tools/call" => {
+                // The one place a tool's answer is written: every answer,
+                // an error answer included, begins with the call's reference
+                // (CodeTracer-MCP-Server.md §5.6). The number is taken when
+                // the request is read, so a refused call takes one too.
+                let call_ref = call_refs.next_ref();
                 let params = msg.get("params");
-                let response = handle_tools_call(&id, params, &config, &mut loaded_traces).await;
+                let response = crate::call_refs::stamp(
+                    handle_tools_call(&id, params, &config, &mut loaded_traces).await,
+                    &call_ref,
+                );
                 write_jsonrpc_message(&response);
             }
             "prompts/list" => {

@@ -157,7 +157,7 @@ test.describe("desktop: three quick Escapes behind a busy event loop", () => {
     // The dialog element outlives a closed dialog (the grants used it), so
     // its being open is asserted, not only its title.
     const dialog = ctPage.locator("[data-ct-plugin-dialog]");
-    await expect(dialog.locator(".plugin-dialog-title")).toHaveText("RECOVER INPUT", { timeout: 30_000 });
+    await expect(dialog.locator(".plugin-dialog-title")).toHaveText("Keyboard taken back from a plugin", { timeout: 30_000 });
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText(FLAME);
     await expect.poll(async () => (await pluginState(ctPage))?.layerLabel ?? "x",
