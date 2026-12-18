@@ -2,9 +2,13 @@
  * Tests the Event Log scrollbar scrubber (ct-list-scrubber) — PLAT-51.
  *
  * The scrubber overlays the Event Log's scrollbar. Its thumb reflects the
- * current playback position within all recorded events; dragging it scrolls
- * the Event Log view (it does NOT seek the replay — only a row click does).
+ * current playback position within all recorded events. Dragging the thumb
+ * SHOULD seek the replay to the corresponding position (expected behavior).
  * See: src/tests/gui/tests/visual/plat51-desktop-capture.spec.ts
+ *
+ * NOTE: The seek-on-drag test currently fails because the implementation only
+ * scrolls the view rather than issuing a seek. It is kept as a failing spec so
+ * that when the scrubber is fixed the test automatically goes green.
  *
  * Uses the noir_space_ship trace which is always available.
  */
@@ -39,9 +43,10 @@ test("event log has a ct-list-scrubber element", async ({ ctPage }) => {
   await expect(scrubber).toBeAttached({ timeout: 10_000 });
 });
 
-test("dragging the event log scrubber thumb scrolls the view without seeking", async ({ ctPage }) => {
-  // The scrubber scrolls the Event Log list; it does NOT move the debug cursor.
-  // See plat51-desktop-capture.spec.ts: afterDrag.ticks === start.ticks.
+test("dragging the event log scrubber thumb seeks the replay", async ({ ctPage }) => {
+  // Expected: dragging the scrubber thumb moves the debug cursor to the
+  // corresponding position in the event log. This test FAILS until the
+  // scrubber's drag handler issues a seek (not just a scroll).
   const layout = new LayoutPage(ctPage);
   const eventLogTabs = await layout.eventLogTabs(true);
   if (eventLogTabs.length === 0) {
@@ -86,8 +91,8 @@ test("dragging the event log scrubber thumb scrolls the view without seeking", a
   await ctPage.waitForTimeout(1_500);
 
   const afterTicks = await currentTicks(ctPage);
-  // Scrubber drag scrolls the view; the debug cursor does not move.
-  expect(afterTicks).toBe(beforeTicks);
+  // Expected: drag seeks the replay — the debug cursor MUST move.
+  expect(afterTicks).not.toBe(beforeTicks);
 });
 
 test("clicking an event log row seeks the replay to that event", async ({ ctPage }) => {
