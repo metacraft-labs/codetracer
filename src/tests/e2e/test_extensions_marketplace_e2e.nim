@@ -23,8 +23,8 @@ import std/[base64, httpclient, json, options, os, osproc, streams, strutils, ti
 import isonim/core/[signals, computation]
 import isonim/viewmodel
 
-import ../../common/[ed25519, extension_archive, extensions_config, plugin_model]
-import ../../ct/[extensions_cli, extensions_client]
+import ../../common/[extension_archive, extension_signature_wire, extensions_config, plugin_model]
+import ../../ct/[extensions_cli, extensions_client, extensions_openssl, extensions_openssl_testing]
 import ../../ct/launch/[component_roots, grant_store, plugin_components]
 import ../../frontend/host/[extensions_port_native, plugin_processes]
 import ../../frontend/viewmodel/backend/mock_backend
@@ -78,9 +78,6 @@ proc mintHs256Jwt(secret, principalId: string; scopes = @["extensions:publish"];
   }))
   let signingInput = hdr & "." & payload
   signingInput & "." & base64UrlEncodeStr(hmacSha256Raw(secret, signingInput))
-
-proc seedFromHex(hex: string): Ed25519Seed =
-  doAssert parseSeedHex(hex, result)
 
 proc writePrivateFile(path, content: string) =
   writeFile(path, content)
@@ -196,8 +193,8 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
     createDir(compRoot)
 
     let authSecret = "e2e-test-auth-secret-key-32bytes!!"
-    let pinnedKey = formatPublicKey(publicKeyFromSeed(seedFromHex(E2eSigningSeedHex)))
-    let unrelatedKey = formatPublicKey(publicKeyFromSeed(seedFromHex(E2eUnrelatedSeedHex)))
+    let pinnedKey = formatPublicKey(opensslPublicKeyFromSeed(seedFromHex(E2eSigningSeedHex)))
+    let unrelatedKey = formatPublicKey(opensslPublicKeyFromSeed(seedFromHex(E2eUnrelatedSeedHex)))
 
     let (srv, baseUrl, opsUrl) = spawnLiveMarketplace(
       serverBin, marketData, secretsDir, authSecret, E2eSigningSeedHex)
@@ -295,6 +292,26 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
     check detail.readme.len > 20
     check detail.sha256.len == 64
     check detail.signed # verifies under the pinned key
+
+    # 4b. The client's OpenSSL verifier accepts exactly what the server signed
+    #     and refuses a one-bit flip of the digest or of the signature.
+    block:
+      var sigLatest = ""
+      for v in detail.versions:
+        if v.version == detail.latestVersion:
+          sigLatest = v.signature
+      check sigLatest.startsWith("ed25519:")
+      let id = "metacraft.hex-inspector"
+      check verifyMarketplacePackageSignature(loadedCfg, id, detail.latestVersion, detail.sha256, sigLatest).ok
+      proc flipHexChar(s: string; at: int): string =
+        result = s
+        let v = parseHexInt($s[at]) xor 1
+        result[at] = "0123456789abcdef"[v]
+      let flippedSha = flipHexChar(detail.sha256, 10)
+      check not verifyMarketplacePackageSignature(loadedCfg, id, detail.latestVersion, flippedSha, sigLatest).ok
+      let flippedSig = flipHexChar(sigLatest, sigLatest.len - 70) # inside the signature hex
+      check flippedSig != sigLatest
+      check not verifyMarketplacePackageSignature(loadedCfg, id, detail.latestVersion, detail.sha256, flippedSig).ok
     check detail.publisher == "metacraft" # namespace, not a principal id
 
     # 5. Install from live IsoNim Marketplace (SHA-256 + pinned Ed25519 signature) and
@@ -430,4 +447,4 @@ suite "CTFEAT-M7 E2E: Live IsoNim Extensions Marketplace + ExtensionsPageVM + Se
       check "extensions_marketplace_publish_total" in m.body
       check "extensions_marketplace_security_refusals_total" in m.body
 
-    echo "CHECKS: 70"
+    echo "CHECKS: 75"

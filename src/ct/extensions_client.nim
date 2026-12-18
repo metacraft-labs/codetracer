@@ -18,7 +18,8 @@
 
 import std/[algorithm, base64, httpclient, json, os, strutils, tables, times, uri]
 
-import ../common/[ed25519, extension_archive, extensions_config, plugin_model]
+import ../common/[extension_archive, extension_signature_wire, extensions_config, plugin_model]
+import ./extensions_openssl
 import ./launch/[component_roots, grant_store, plugin_components]
 
 type
@@ -846,10 +847,15 @@ proc verifyMarketplacePackageSignature*(
   if signature.strip().len == 0:
     return (false, "unsigned extension refused: " & id & "@" & version &
                    " carries no marketplace signature")
-  if not verifyPackageEd25519(parsed.keys, id, version, actualSha256.toLowerAscii(), signature):
-    return (false, "package signature verification failed for " & id & "@" & version &
-                   " (tampered package, or signed by a key that is not pinned)")
-  (true, "")
+  case verifyPackageSignatureOpenssl(parsed.keys, id, version, actualSha256.toLowerAscii(), signature)
+  of evrValid:
+    (true, "")
+  of evrUnavailable:
+    (false, "cannot verify " & id & "@" & version & ": " & unavailableMessage() &
+            "; refusing to install an unverified package")
+  of evrInvalid:
+    (false, "package signature verification failed for " & id & "@" & version &
+            " (tampered package, or signed by a key that is not pinned)")
 
 proc installExtensionFromMarketplace*(
     cfg: ExtensionsConfig;
@@ -955,7 +961,16 @@ proc installExtensionFromMarketplace*(
   # Ed25519 signature over (id, version, sha256 of the bytes we actually
   # downloaded), checked against locally pinned keys BEFORE extraction.
   let effectiveSig = if headerSig.len > 0: headerSig else: verInfo.signature
-  let sigCheck = verifyMarketplacePackageSignature(cfg, id, targetVersion, actualSha, effectiveSig)
+  # The digest the signature check covers is computed by OpenSSL, and must
+  # agree with the archive module's digest used for the checks above.
+  let osslSha = opensslSha256Hex(bytes)
+  if not osslSha.ok:
+    return ExtensionInstallResult(ok: false, integrityFailure: true,
+      error: "cannot verify " & id & "@" & targetVersion & ": " & unavailableMessage())
+  if not ctEquals(osslSha.hex, actualSha):
+    return ExtensionInstallResult(ok: false, integrityFailure: true,
+      error: "SHA-256 implementations disagree on the downloaded package; refused")
+  let sigCheck = verifyMarketplacePackageSignature(cfg, id, targetVersion, osslSha.hex, effectiveSig)
   if not sigCheck.ok:
     return ExtensionInstallResult(ok: false, integrityFailure: true, error: sigCheck.error)
 
