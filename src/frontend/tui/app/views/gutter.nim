@@ -52,6 +52,7 @@ import std/strutils
 import codetracer_ui_components
 export codetracer_ui_components.GutterSnapshot,
        codetracer_ui_components.GutterLineSnapshot,
+       codetracer_ui_components.lineAt,
        codetracer_ui_components.GutterStyle,
        codetracer_ui_components.VcsLineChangeKind,
        codetracer_ui_components.GutterDiagnosticKind,
@@ -318,11 +319,13 @@ proc gutterRow*(spec: GutterLineSpec; glyphs = DefaultGlyphs): StyledRow =
   # present (preserving exact cell width across all lines).
   case spec.vcsChange
   of vlcAdded:
-    result.add StyledSpan(text: "▎", style: CellStyle(role: srGutterTracepoint))
+    result.add StyledSpan(text: glyphs.glyph(grVcsChanged),
+                          style: CellStyle(role: srGutterTracepoint))
   of vlcModified:
-    result.add StyledSpan(text: "▎", style: ExecutionPointerStyle)
+    result.add StyledSpan(text: glyphs.glyph(grVcsChanged),
+                          style: ExecutionPointerStyle)
   of vlcDeletedAbove, vlcDeletedBelow:
-    result.add StyledSpan(text: "▾", style: BreakpointStyle)
+    result.add StyledSpan(text: glyphs.glyph(grVcsDeleted), style: BreakpointStyle)
   of vlcNone:
     result.add StyledSpan(text: repeat(' ', GutterGapCells),
                           style: DefaultCellStyle)
@@ -340,17 +343,21 @@ proc gutterRow*(spec: GutterLineSpec; glyphs = DefaultGlyphs): StyledRow =
   elif spec.diagnostic != gdkNone:
     case spec.diagnostic
     of gdkError:
-      result.add StyledSpan(text: " ● ", style: BreakpointStyle)
+      result.add StyledSpan(text: glyphs.pointerField(grDiagError), style: BreakpointStyle)
     of gdkWarning:
-      result.add StyledSpan(text: " ▲ ", style: ExecutionPointerStyle)
+      result.add StyledSpan(text: glyphs.pointerField(grDiagWarning),
+                            style: ExecutionPointerStyle)
     of gdkQuickFix:
-      result.add StyledSpan(text: " ✦ ", style: ExecutionPointerStyle)
+      result.add StyledSpan(text: glyphs.pointerField(grDiagQuickFix),
+                            style: ExecutionPointerStyle)
     of gdkInfo, gdkHint:
-      result.add StyledSpan(text: " i ", style: InspectionPointerStyle)
+      result.add StyledSpan(text: glyphs.pointerField(grDiagInfo),
+                            style: InspectionPointerStyle)
     of gdkNone:
       result.add StyledSpan(text: NoPointerGlyph, style: DefaultCellStyle)
   elif spec.foldState == gfsCollapsed:
-    result.add StyledSpan(text: " ▸ ", style: VerifiedLineNumberStyle)
+    result.add StyledSpan(text: glyphs.pointerField(grFoldCollapsed),
+                          style: VerifiedLineNumberStyle)
   else:
     result.add StyledSpan(text: NoPointerGlyph, style: DefaultCellStyle)
   result.add StyledSpan(text: repeat(' ', GutterGapCells),

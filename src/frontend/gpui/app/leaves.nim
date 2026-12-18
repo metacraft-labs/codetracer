@@ -2368,6 +2368,16 @@ template openPanePool(name: string; parent: GpuiElement) =
   defer: panePools[poolKey].finish()
   template pool: untyped {.inject.} = panePools[poolKey]
 
+var editorGutterSource*: proc(surface: EditorSurface): GutterSnapshot {.closure.}
+  ## CTFEAT-M5 (GS-AREQ3): the window's live gutter — git changes, the
+  ## language server's and the build's diagnostics, quick fixes, folds — for
+  ## the surface being drawn, set by the window (`gpui/main.nim`, from its
+  ## `NativeGutterHost`). One hook rather than a parameter at every caller,
+  ## because the editor is drawn from several paths (the window's leaves, the
+  ## edit arm's redraw, a scroll's) and each must show the same gutter. nil
+  ## (a suite drawing an editor with no window): no live gutter, unless the
+  ## caller passes a snapshot.
+
 proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
                    escape: ViewNode; surface: EditorSurface;
                    viewportPx = 0; scrollLeftCols = 0; contentCols = -1;
@@ -2418,6 +2428,11 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
   r.setAttribute(parent, EditorMediumAttribute, surface.medium)
   r.setAttribute(parent, EditorProvenanceAttribute, $surface.provenance)
   r.setAttribute(parent, EditorExecutionAttribute, $surface.executionLine)
+  let gutterSnapshot =
+    if gutterSnapshot.lineCount == 0 and not editorGutterSource.isNil and
+       surface.report.len == 0:
+      editorGutterSource(surface)
+    else: gutterSnapshot
   var gutterByLine = initTable[int, GutterLineSnapshot]()
   if gutterSnapshot.lineCount > 0:
     r.setAttribute(parent, GutterStyleAttribute, $gutterSnapshot.style)

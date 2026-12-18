@@ -565,11 +565,9 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
       # and the three cells stay reserved. §3: "the gutter reused from Debug mode
       # minus the execution pointer (there is no execution)."
       spec.isInspectionLine = false
-      if model.gutterSnapshot.lineCount > 0:
-        for gl in model.gutterSnapshot.lines:
-          if gl.line1 == line:
-            spec.applyGutterLineSnapshot(gl, model.gutterSnapshot.style)
-            break
+      let gutterLine = model.gutterSnapshot.lineAt(line)
+      if gutterLine.line1 == line:
+        spec.applyGutterLineSnapshot(gutterLine, model.gutterSnapshot.style)
       let gutterSpans = gutterRow(spec, g.glyphs)
       var gx = area.col
       for span in gutterSpans:

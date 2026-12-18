@@ -1426,24 +1426,31 @@ proc setGutterDiagnostics*(ed: SharedEditor; diags: Table[int, GutterDiagnosticK
   ed.gutterDiagnostics = diags
   ed.requestRender()
 
-proc applyGutterSnapshot*(ed: SharedEditor; snap: GutterSnapshot) =
-  ## Apply a live `GutterServicesVM` snapshot into `SharedEditor` (VCS marks,
-  ## LSP diagnostics/quick-fix icons + tooltips, gutter style & visibility flags).
+proc applyGutterLive*(ed: SharedEditor;
+                      vcsLines: Table[int, OverviewMarkerKind];
+                      diagnostics: Table[int, GutterDiagnosticKind];
+                      tooltips: Table[int, string]) =
+  ## The live gutter's marks (`GutterServicesVM`, through
+  ## `editor_gutter_bridge`): git changes and diagnostics for the lines that
+  ## have them (the overview ruler reads them too), tooltips for the visible
+  ## lines. DATA ONLY: the editor's `chromeSettings` — the style and the
+  ## toggles — are the configuration's and are not written here.
   if ed.isNil or ed.disposed: return
-  ed.chromeSettings.gutter.style = snap.style
-  ed.chromeSettings.gutter.showGitChanges = snap.showGitChanges
-  ed.chromeSettings.gutter.showDiagnostics = snap.showDiagnostics
-  ed.chromeSettings.gutter.showFoldControls = snap.showFoldControls
-  ed.chromeSettings.gutter.highlightActiveLineNumber = snap.highlightActiveLineNumber
-  ed.chromeSettings.scrollbar.overviewRuler.showGitChanges = snap.showGitChanges
-  ed.chromeSettings.scrollbar.overviewRuler.showDiagnostics = snap.showDiagnostics
-  ed.gitDiffLines = snap.vcsLines
-  ed.gutterDiagnostics = snap.diagnosticLines
-  ed.gutterDiagnosticTooltips.clear()
+  ed.gitDiffLines = vcsLines
+  ed.gutterDiagnostics = diagnostics
+  ed.gutterDiagnosticTooltips = tooltips
+  ed.requestRender()
+
+proc applyGutterSnapshot*(ed: SharedEditor; snap: GutterSnapshot) =
+  ## A `GutterServicesVM` snapshot's marks and tooltips, for the lines it
+  ## covers (the gutter stories, which build the snapshot themselves). Data
+  ## only, as `applyGutterLive`: the chrome is the caller's to set.
+  if ed.isNil or ed.disposed: return
+  var tips = initTable[int, string]()
   for row in snap.lines:
     if row.diagnosticTooltip.len > 0:
-      ed.gutterDiagnosticTooltips[row.line1] = row.diagnosticTooltip
-  ed.requestRender()
+      tips[row.line1] = row.diagnosticTooltip
+  ed.applyGutterLive(snap.vcsLines, snap.diagnosticLines, tips)
 
 proc collectOverviewMarkers*(ed: SharedEditor): seq[OverviewMarker] =
   ## Gather live diagnostic, git-diff, execution-line, breakpoint/tracepoint,

@@ -373,6 +373,12 @@ type
     buildDiagnosticsDir*: string
       ## The working directory of the build those rows came from, which a
       ## relative path resolves against (EMT-A36).
+    gutterSnapshotFor*: proc(path: string;
+                             firstLine1, lastLine1: int): GutterSnapshot {.closure.}
+      ## CTFEAT-M5: the live gutter (git changes, LSP and build diagnostics,
+      ## quick fixes, folds) of a file for the lines a pane shows — the host's
+      ## `GutterServicesVM` snapshot (`host/gutter_source.nim`). nil without a
+      ## host: the panes draw no live gutter.
     buildPaneTouched*: bool
       ## §3.8 "pin on interaction": the user pressed or scrolled in the Build
       ## Output pane since the host last looked (the host clears it).
@@ -688,13 +694,32 @@ proc statusLine*(app: TuiApp): string =
     else: $app.shell.activeSessionId()
   app.title & "  sessions:" & $app.shell.slotCount() & "  active:" & active
 
+proc gutterRows(first, shown: int): tuple[first, last: int] =
+  ## The lines a pane's gutter snapshot covers: those it shows, and at least a
+  ## screen's worth when it holds fewer (a pane taller than its window).
+  let lo = max(1, first)
+  (lo, lo + max(shown, 120) - 1)
+
+proc attachGutter*(app: TuiApp; model: var EditPaneModel) =
+  ## The live gutter of the Edit pane's file over the lines it shows.
+  if app.gutterSnapshotFor.isNil or model.path.len == 0: return
+  let (lo, hi) = gutterRows(model.linesFrom, model.lines.len)
+  model.gutterSnapshot = app.gutterSnapshotFor(model.path, lo, hi)
+
+proc attachGutter*(app: TuiApp; model: var SourcePaneModel) =
+  ## The live gutter of the source pane's file over the lines it holds.
+  if app.gutterSnapshotFor.isNil or model.path.len == 0: return
+  let (lo, hi) = gutterRows(model.firstHeldLine, model.heldLines.len)
+  model.gutterSnapshot = app.gutterSnapshotFor(model.path, lo, hi)
+
 proc sourceWithCaret*(app: TuiApp): SourcePaneModel =
   ## The source pane's model with the caret on it, when the caret is in the
-  ## file the pane shows.
+  ## file the pane shows, and its live gutter.
   result = app.source
   if app.caret.line > 0 and app.caret.path == result.path:
     result.caretLine = app.caret.line
     result.caretColumn = app.caret.column
+  app.attachGutter(result)
 
 proc shownWelcome*(app: TuiApp): NativeWelcome =
   ## PLAT-51: the Welcome Screen being shown — the shown tab is a welcome
@@ -753,6 +778,7 @@ proc editPaneModel*(app: TuiApp): EditPaneModel =
   result.attachDiagnostics(app.buildDiagnostics, app.buildDiagnosticsDir,
                            (if app.projectRoot.len > 0: app.projectRoot
                             else: app.buildDiagnosticsDir))
+  app.attachGutter(result)
 
 proc currentBuildPane*(app: TuiApp): BuildPaneModel =
   ## PLAT-56: the Build Output pane's value — the host's, from the window's

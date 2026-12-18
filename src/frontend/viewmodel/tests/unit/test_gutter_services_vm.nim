@@ -19,7 +19,7 @@
 
 import std/[algorithm, strutils, unittest]
 when not defined(js):
-  import std/times
+  import std/[monotimes, os, times]
 
 import ../../store/types
 import ../../viewmodels/editor_diagnostics
@@ -60,16 +60,21 @@ pub fn verify(v: &mut Vault, amt: Field) -> bool {
 }
 """
 
+# WALL-CLOCK time, not CPU time: a provider that blocks the UI thread on a
+# subprocess (`waitForExit`, `execFileSync`) burns almost no CPU, so a CPU-time
+# gate would stay green while the editor froze. The negative control below
+# blocks in a SLEEP for exactly that reason.
 when defined(js):
-  proc nowMsHighRes(): float {.importjs: """(function() {
-    if (typeof process !== 'undefined' && typeof process.threadCpuUsage === 'function') {
-      const u = process.threadCpuUsage();
-      return (u.user + u.system) / 1000.0;
-    }
-    return performance.now();
-  })()""".}
+  proc nowMsHighRes(): float {.importjs: "performance.now(@)".}
+  proc blockingSleepMs(ms: int) {.importjs: """((ms) => {
+    // A real blocking wait of the thread (no CPU spent): what a synchronous
+    // subprocess call does to the renderer.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  })(#)""".}
 else:
-  proc nowMsHighRes(): float = cpuTime() * 1000.0
+  proc nowMsHighRes(): float =
+    float(getMonoTime().ticks) / 1_000_000.0
+  proc blockingSleepMs(ms: int) = sleep(ms)
 
 func p99Ms(samples: seq[float]): float =
   if samples.len == 0: return 0.0
@@ -352,12 +357,21 @@ suite "Unified GutterServicesVM: 4 gutter styles, debug marks, overview ruler & 
     # Simulate 200 rapid keystrokes, cursor moves, and snapshot reads while the
     # 2000ms git & LSP providers are in flight (200 samples gives a statistically
     # stable p99 even on heavily loaded shared CI runners).
+    # Each front-end's own edit path: the native ones hand the VM their
+    # (native) text per edit; the Desktop hands it the change's line range
+    # only and the text is read at the debounce (`textSource`), which this
+    # loop's 15 ms keystrokes never reach.
+    vm.textSource = proc(): string = buf
     var latenciesMs: seq[float] = @[]
     for i in 1 .. 200:
       buf.add "// live keystroke " & $i & "\n"
       let t0 = nowMsHighRes()
-      vm.applyEdit(buf, editStartLine = 63 + i, oldEndLine = 63 + i,
-                   newEndLine = 64 + i, nowMs = simNow)
+      when defined(js):
+        vm.applyEditRange(editStartLine = 63 + i, oldEndLine = 63 + i,
+                          newEndLine = 64 + i, nowMs = simNow)
+      else:
+        vm.applyEdit(buf, editStartLine = 63 + i, oldEndLine = 63 + i,
+                     newEndLine = 64 + i, nowMs = simNow)
       vm.setCursorLine(min(vm.lineCount, 1 + (i mod 14)), nowMs = simNow)
       vm.tick(nowMs = simNow)
       let snap = vm.viewportSnapshot(1, min(40, vm.lineCount))
@@ -375,21 +389,27 @@ suite "Unified GutterServicesVM: 4 gutter styles, debug marks, overview ruler & 
                formatFloat(mx, ffDecimal, 4) & "ms"
     check p99 < 2.0
 
-    # Deliver all earlier stale replies first, then final version reply ->
-    # stale responses dropped cleanly and final hunks match exact Myers diff!
+    # ONE REQUEST IN FLIGHT: 250 edits while the first 2000 ms request is
+    # out queued the newest version behind it instead of piling up requests.
     vm.tick(nowMs = simNow + 200)
-    check delayedVcs.len >= 2
+    check delayedVcs.len == 1
+    check vm.vcs.queuedAfterInFlight
     let expectedFinal = computeLineDiffHunks(splitDocumentLines(HeadSource),
                                              splitDocumentLines(buf))
-    for i in 0 ..< delayedVcs.len - 1:
-      let item = delayedVcs[i]
-      item.cb(VcsDiffResponse(
-        filePath: item.req.filePath,
-        documentVersion: item.req.documentVersion,
-        kind: vdrHunks,
-        hunks: @[]
-      ))
-    check vm.vcs.staleResponsesDropped == delayedVcs.len - 1
+    # Its (stale) answer is dropped, and the newest version goes out at once.
+    let first = delayedVcs[0]
+    first.cb(VcsDiffResponse(
+      filePath: first.req.filePath,
+      documentVersion: first.req.documentVersion,
+      kind: vdrHunks,
+      hunks: @[]
+    ))
+    check vm.vcs.staleResponsesDropped == 1
+    check vm.nextDeadlineMs() == 0
+    vm.tick(nowMs = simNow + 210)
+    check delayedVcs.len == 2
+    check delayedVcs[^1].req.documentVersion == vm.vcs.documentVersion
+    check delayedVcs[^1].req.currentText == buf
     let lastItem = delayedVcs[^1]
     lastItem.cb(VcsDiffResponse(
       filePath: lastItem.req.filePath,
@@ -402,14 +422,11 @@ suite "Unified GutterServicesVM: 4 gutter styles, debug marks, overview ruler & 
 
   test "NEGATIVE CONTROL: a synchronous blocking provider breaches the 2ms latency gate":
     ## Proves the < 2ms latency assertion is falsifiable: a provider that blocks
-    ## synchronously on the UI thread immediately fails the 2ms gate.
-    proc busyWaitMs(ms: float) =
-      let start = nowMsHighRes()
-      while (nowMsHighRes() - start) < ms:
-        discard
-
+    ## synchronously on the UI thread immediately fails the 2ms gate. It
+    ## BLOCKS (sleeps, as a synchronous subprocess wait does) rather than
+    ## spinning, so the gate is shown to see waits that burn no CPU.
     let blockingVcsProvider: VcsDiffProvider = proc(req: VcsDiffRequest; onDone: VcsDiffCallback) =
-      busyWaitMs(6.0)
+      blockingSleepMs(6)
       onDone(VcsDiffResponse(
         filePath: req.filePath,
         documentVersion: req.documentVersion,

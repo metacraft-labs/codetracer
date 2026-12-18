@@ -16,11 +16,25 @@
 ## O(visibleLines) (< 0.1 ms) even when external git or LSP providers stall for
 ## seconds.
 ##
+## SCHEDULING. The VM never sleeps and owns no timer: a front-end calls `tick`
+## and then arms ONE timer for `nextDeadlineMs` (the earliest debounce, LSP or
+## folding deadline across the three services), re-arming after every tick and
+## after every provider answer. A fixed-delay timer that a later, shorter one
+## replaces is how a debounce gets lost; asking the VM when it is next due is
+## how it cannot be.
+##
+## TEXT. An edit costs O(hunks + diagnostics + folds) and copies no text when
+## the front-end gives the VM a `textSource` and reports edits with
+## `applyEditRange` / `applyEdits`: the whole buffer is read once per due
+## debounce (`tick`), never per keystroke.
+##
 ## Pure Nim (C and JS backends).
 
-import std/[sets, tables]
+import std/[algorithm, sets, tables]
 import isonim/core/signals
 import isonim/viewmodel
+
+import ./editor_diagnostics
 
 import ./editor_chrome_settings
 import ./vcs_gutter_service
@@ -79,6 +93,18 @@ type
     lspDegradedReason*: string
     lspServerStatus*: LspServerStatus
 
+  GutterEditRange* = object
+    ## One contiguous change, in the coordinates of the document BEFORE it:
+    ## lines `startLine1 .. oldEndLine1` were replaced by lines
+    ## `startLine1 .. newEndLine1` (`newEndLine1 < startLine1` deletes whole
+    ## lines).
+    startLine1*: int
+    oldEndLine1*: int
+    newEndLine1*: int
+
+  GutterTextSource* = proc(): string {.closure.}
+    ## Reads the editor's whole buffer. Called at most once per due tick.
+
   GutterServicesVM* = ref object of ViewModel
     vcs*: VcsGutterService
     lsp*: LspGutterService
@@ -102,6 +128,44 @@ type
     currentSearchLine1*: int
     suppressNotifyDepth: int
     onSnapshotChanged*: proc(version: uint64) {.closure.}
+    textSource*: GutterTextSource
+      ## When set, edits reported without text mark the text stale and `tick`
+      ## reads it from here once a service is due.
+    textStale*: bool
+    textReads*: int
+      ## How many times `textSource` was read (headless verification that the
+      ## buffer is read per debounce, not per keystroke).
+    foldingFromText*: bool
+      ## Whether `tick` recomputes fold ranges from the text. A front-end that
+      ## folds with its own engine (Monaco) and never hands the VM its text
+      ## turns it off, so no rescan runs over text the VM does not have.
+
+func editRangeBetween*(oldText, newText: string): GutterEditRange =
+  ## The one line range a change from `oldText` to `newText` touched: the
+  ## lines between their common prefix and common suffix, in the old text's
+  ## coordinates (`startLine1..oldEndLine1` became `startLine1..newEndLine1`).
+  ## O(changed region + prefix) — for a front-end that knows only "the text
+  ## changed" (the native editors' document version), not the change itself.
+  var p = 0
+  let minLen = min(oldText.len, newText.len)
+  while p < minLen and oldText[p] == newText[p]:
+    inc p
+  var q = 0
+  while q < minLen - p and
+        oldText[oldText.len - 1 - q] == newText[newText.len - 1 - q]:
+    inc q
+  var startLine = 1
+  for i in 0 ..< p:
+    if oldText[i] == '\n': inc startLine
+  var oldNl = 0
+  for i in p ..< oldText.len - q:
+    if oldText[i] == '\n': inc oldNl
+  var newNl = 0
+  for i in p ..< newText.len - q:
+    if newText[i] == '\n': inc newNl
+  GutterEditRange(startLine1: startLine,
+                  oldEndLine1: startLine + oldNl,
+                  newEndLine1: startLine + newNl)
 
 proc bumpSnapshot(vm: GutterServicesVM) =
   if vm.isNil or vm.suppressNotifyDepth > 0: return
@@ -124,6 +188,7 @@ proc createGutterServicesVM*(
     gutterStyle: createSignal(norm.gutter.style),
     snapshotVersion: createSignal(0'u64),
     cursorLine1: 1,
+    foldingFromText: true,
     viewportFirstLine: 1,
     viewportLastLine: 60,
     breakpoints: initTable[int, GutterBreakpointEntry](),
@@ -195,12 +260,17 @@ proc setFoldControlsMode*(vm: GutterServicesVM; mode: FoldControlsMode) =
 # ---------------------------------------------------------------------------
 
 proc openDocument*(vm: GutterServicesVM; filePath, uri, text: string;
-                   nowMs: int64; baselineText = ""; hasBaseline = false) =
+                   nowMs: int64; baselineText = ""; hasBaseline = false;
+                   lineCount = -1) =
+  ## Attach to a document. `lineCount >= 0` gives the line count when the
+  ## front-end keeps the text itself and passes `text = ""` (Desktop).
   if vm.isNil: return
   vm.filePath = filePath
   vm.uri = if uri.len > 0: uri else: "file://" & filePath
   vm.currentText = text
-  vm.lineCount = max(1, splitDocumentLines(text).len)
+  vm.textStale = lineCount >= 0 and text.len == 0
+  vm.lineCount = if lineCount >= 0: max(1, lineCount)
+                 else: max(1, splitDocumentLines(text).len)
   inc vm.documentVersion
   inc vm.suppressNotifyDepth
   vm.vcs.openDocument(filePath, text, nowMs, baselineText, hasBaseline)
@@ -209,51 +279,91 @@ proc openDocument*(vm: GutterServicesVM; filePath, uri, text: string;
   dec vm.suppressNotifyDepth
   vm.bumpSnapshot()
 
+proc shiftDebugMarks(vm: GutterServicesVM; startL, oldEnd, newEndLine: int) =
+  ## Keep breakpoints and tracepoints aligned across line insertions/deletions.
+  let delta = newEndLine - oldEnd
+  if delta == 0: return
+  if vm.breakpoints.len > 0:
+    var movedBp = initTable[int, GutterBreakpointEntry]()
+    for ln, bp in vm.breakpoints:
+      if ln < startL:
+        movedBp[ln] = bp
+      elif ln > oldEnd:
+        let nl = max(1, ln + delta)
+        var nbp = bp
+        nbp.line1 = nl
+        movedBp[nl] = nbp
+      elif newEndLine >= startL:
+        var nbp = bp
+        nbp.line1 = startL
+        movedBp[startL] = nbp
+    vm.breakpoints = movedBp
+  if vm.tracepoints.len > 0:
+    var movedTp = initHashSet[int]()
+    for ln in vm.tracepoints:
+      if ln < startL:
+        movedTp.incl(ln)
+      elif ln > oldEnd:
+        movedTp.incl(max(1, ln + delta))
+      elif newEndLine >= startL:
+        movedTp.incl(startL)
+    vm.tracepoints = movedTp
+
+proc applyOneRange(vm: GutterServicesVM; r: GutterEditRange; nowMs: int64) =
+  inc vm.documentVersion
+  let startL = max(1, r.startLine1)
+  let oldEnd = max(startL, r.oldEndLine1)
+  let delta = r.newEndLine1 - oldEnd
+  vm.lineCount = max(1, vm.lineCount + delta)
+  vm.shiftDebugMarks(startL, oldEnd, r.newEndLine1)
+  vm.vcs.applyLiveEditRange(r.startLine1, r.oldEndLine1, r.newEndLine1, nowMs)
+  vm.lsp.applyLiveEditRange(r.startLine1, r.oldEndLine1, r.newEndLine1, nowMs)
+  vm.folding.applyLiveEditRange(r.startLine1, r.oldEndLine1, r.newEndLine1, nowMs)
+
+proc applyEdits*(vm: GutterServicesVM; ranges: openArray[GutterEditRange];
+                 nowMs: int64) =
+  ## Apply every change of ONE editor transaction (multi-cursor typing,
+  ## replace-all, format), each given in the coordinates of the document
+  ## before the transaction (Monaco's `IModelContentChangedEvent.changes`).
+  ## They are applied bottom-up, so shifting one never moves the lines another
+  ## names. The text is NOT read here: it is marked stale and read from
+  ## `textSource` when a service falls due. One snapshot bump for the lot.
+  if vm.isNil or ranges.len == 0: return
+  var ordered = @ranges
+  ordered.sort proc(a, b: GutterEditRange): int =
+    result = cmp(b.startLine1, a.startLine1)
+    if result == 0: result = cmp(b.oldEndLine1, a.oldEndLine1)
+  inc vm.suppressNotifyDepth
+  for r in ordered:
+    vm.applyOneRange(r, nowMs)
+  dec vm.suppressNotifyDepth
+  vm.textStale = true
+  vm.bumpSnapshot()
+
+proc applyEditRange*(vm: GutterServicesVM;
+                     editStartLine, oldEndLine, newEndLine: int;
+                     nowMs: int64) =
+  ## One change, text read later from `textSource` (see `applyEdits`).
+  vm.applyEdits([GutterEditRange(startLine1: editStartLine,
+                                 oldEndLine1: oldEndLine,
+                                 newEndLine1: newEndLine)], nowMs)
+
 proc applyEdit*(vm: GutterServicesVM; newText: string;
                 editStartLine, oldEndLine, newEndLine: int;
                 nowMs: int64) =
-  ## Non-blocking live edit update across VCS, LSP, Folding, and debug marks.
+  ## Non-blocking live edit update across VCS, LSP, Folding, and debug marks,
+  ## with the buffer's new text handed over at once (native front-ends whose
+  ## text is a cheap native string; Desktop uses `applyEdits`).
   if vm.isNil: return
-  inc vm.documentVersion
-  vm.currentText = newText
-  let startL = max(1, editStartLine)
-  let oldEnd = max(startL, oldEndLine)
-  let delta = newEndLine - oldEnd
-  vm.lineCount = max(1, vm.lineCount + delta)
-
-  # Keep breakpoints and tracepoints aligned across line insertions/deletions.
-  if delta != 0:
-    if vm.breakpoints.len > 0:
-      var movedBp = initTable[int, GutterBreakpointEntry]()
-      for ln, bp in vm.breakpoints:
-        if ln < startL:
-          movedBp[ln] = bp
-        elif ln > oldEnd:
-          let nl = max(1, ln + delta)
-          var nbp = bp
-          nbp.line1 = nl
-          movedBp[nl] = nbp
-        elif newEndLine >= startL:
-          var nbp = bp
-          nbp.line1 = startL
-          movedBp[startL] = nbp
-      vm.breakpoints = movedBp
-    if vm.tracepoints.len > 0:
-      var movedTp = initHashSet[int]()
-      for ln in vm.tracepoints:
-        if ln < startL:
-          movedTp.incl(ln)
-        elif ln > oldEnd:
-          movedTp.incl(max(1, ln + delta))
-        elif newEndLine >= startL:
-          movedTp.incl(startL)
-      vm.tracepoints = movedTp
-
   inc vm.suppressNotifyDepth
-  vm.vcs.applyLiveEdit(newText, editStartLine, oldEndLine, newEndLine, nowMs)
-  vm.lsp.applyLiveEdit(newText, editStartLine, oldEndLine, newEndLine, nowMs)
-  vm.folding.applyLiveEdit(newText, editStartLine, oldEndLine, newEndLine, nowMs)
+  vm.applyOneRange(GutterEditRange(startLine1: editStartLine,
+                                   oldEndLine1: oldEndLine,
+                                   newEndLine1: newEndLine), nowMs)
   dec vm.suppressNotifyDepth
+  vm.currentText = newText
+  vm.vcs.setCurrentText(newText)
+  vm.lsp.currentText = newText
+  vm.textStale = false
   vm.bumpSnapshot()
 
 proc setViewport*(vm: GutterServicesVM; firstLine1, lastLine1: int) =
@@ -322,12 +432,53 @@ proc setSearchMatches*(vm: GutterServicesVM; matchLines: openArray[int];
   vm.currentSearchLine1 = currentLine1
   vm.bumpSnapshot()
 
+proc setBuildDiagnostics*(vm: GutterServicesVM;
+                          diags: openArray[EditorDiagnostic]) =
+  ## The last build's diagnostics for this file (the Problems pane's /
+  ## `ErrorsVM`'s), merged with the live LSP ones (GS-AREQ2).
+  if vm.isNil: return
+  vm.lsp.applyBuildDiagnostics(diags)
+
+proc invalidateVcsBaseline*(vm: GutterServicesVM; nowMs: int64) =
+  ## HEAD may have moved (save, focus regained, VCS refresh): re-read it.
+  if vm.isNil: return
+  vm.vcs.invalidateBaseline(nowMs)
+
+proc nextDeadlineMs*(vm: GutterServicesVM): int64 =
+  ## The earliest moment `tick` has work to do across VCS, LSP and folding,
+  ## or -1 when nothing is pending. Arm the next timer for exactly this.
+  if vm.isNil: return -1
+  result = -1
+  for t in [vm.vcs.nextDeadlineMs(), vm.lsp.nextDeadlineMs(),
+            vm.folding.nextDeadlineMs()]:
+    if t >= 0 and (result < 0 or t < result):
+      result = t
+
+proc syncTextIfDue(vm: GutterServicesVM; nowMs: int64) =
+  ## Read the buffer from `textSource` once, only when a service that needs it
+  ## is due now (a VCS dispatch, an LSP pull, a folding rescan).
+  if not vm.textStale or vm.textSource.isNil: return
+  let due = vm.nextDeadlineMs()
+  if due < 0 or due > nowMs: return
+  let text = vm.textSource()
+  inc vm.textReads
+  vm.textStale = false
+  vm.currentText = text
+  vm.vcs.setCurrentText(text)
+  if not vm.lsp.provider.requestDiagnostics.isNil:
+    vm.lsp.currentText = text
+
 proc tick*(vm: GutterServicesVM; nowMs: int64) =
   ## Non-blocking pump invoked by the UI frame loop / timer.
   if vm.isNil: return
+  vm.syncTextIfDue(nowMs)
   vm.vcs.poll(nowMs)
   vm.lsp.poll(nowMs)
-  vm.folding.poll(vm.currentText, nowMs)
+  if vm.folding.isDue(nowMs):
+    if vm.foldingFromText:
+      vm.folding.poll(vm.currentText, nowMs)
+    else:
+      vm.folding.pendingDebounce = false
 
 # ---------------------------------------------------------------------------
 # Snapshot Projection (Viewport-bounded, O(visibleLines), < 0.1 ms)
@@ -513,6 +664,16 @@ proc viewportSnapshot*(vm: GutterServicesVM;
       foldState: foldState,
       foldEndLine1: if foldState != gfsNone: vm.folding.foldEndLineAt(ln) else: 0
     )
+
+func lineAt*(snap: GutterSnapshot; line1: int): GutterLineSnapshot =
+  ## The snapshot's row for `line1` in O(1), or a default row (`line1 == 0`)
+  ## when the line is outside the snapshot's range.
+  let i = line1 - snap.firstLine1
+  if snap.lineCount > 0 and i >= 0 and i < snap.lines.len and
+     snap.lines[i].line1 == line1:
+    snap.lines[i]
+  else:
+    GutterLineSnapshot()
 
 proc overviewTicks*(vm: GutterServicesVM; viewportHeightPx: int;
                     trackWidthPx = DefaultOverviewTrackPx): seq[ProjectedOverviewTick] =

@@ -44,6 +44,7 @@ from ../viewmodel/viewmodels/build_tasks import BuildTaskConfig,
   runBuildVerb, runBuildChoice, buildTaskEntries, pickerNote, defaultTask,
   BuildAlreadyRunningText
 from ../viewmodel/viewmodels/omnibar_vm import OmnibarEntry
+from ./editor_gutter_bridge import notifyEditorGutterBuildDiagnostics
 from ../viewmodel/viewmodels/editor_diagnostics import EditorDiagnostic,
   diagnosticsForFile, gutterSeverity, severityWord, BuildDiagnosticsOwner
 from ../viewmodel/viewmodels/build_diagnostics import resolvedPath
@@ -502,6 +503,8 @@ proc refreshBuildEditorMarks*() =
                              "build-diagnostic-margin build-diagnostic-margin-" &
                              sev)}}
     setBuildModelMarkers(monacoEditor, cstring(BuildDiagnosticsOwner), markers)
+    # CTFEAT-M5: and into the live gutter, merged with the language server's.
+    notifyEditorGutterBuildDiagnostics(editor.id, diags)
     let old = if buildMarkDecorations.hasKey(name): buildMarkDecorations[name]
               else: emptyJsArray()
     buildMarkDecorations[name] = buildDeltaDecorations(monacoEditor, old, glyphs)

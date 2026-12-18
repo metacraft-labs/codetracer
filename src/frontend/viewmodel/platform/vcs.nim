@@ -307,7 +307,8 @@ const
     ## facade's sense.
 
   NoIndexLockGitOptions* = ["--no-optional-locks",
-                            "-c", "diff.autoRefreshIndex=false"]
+                            "-c", "diff.autoRefreshIndex=false",
+                            "-c", "core.fsmonitor=false"]
     ## The global options every git invocation CodeTracer's front-ends and
     ## the container facade make starts with — before the subcommand, where
     ## git reads global options. Build argv with `noIndexLockGitArgs` rather
@@ -337,7 +338,16 @@ const
     ## `--name-only` and `--name-status` do NOT, and list it as modified, so
     ## a caller that wants the names of changed files reads `--numstat`.
     ##
-    ## SAFE ON EVERY COMMAND, WRITES INCLUDED. Both options drop only writes
+    ## `core.fsmonitor=false`: a command that reads the index (`status`,
+    ## `ls-files`, `diff`) runs the hook named by a repository's
+    ## `core.fsmonitor` (https://git-scm.com/docs/git-config#Documentation/git-config.txt-corefsmonitor).
+    ## CodeTracer reads repositories it did not create — a checkout opened
+    ## to replay a recording, a project folder from anywhere — on a timer and
+    ## on every edit (the editor gutter), so one whose `.git/config` names a
+    ## program would have it run without the user doing anything. Turning
+    ## the monitor off only makes git stat the files itself.
+    ##
+    ## SAFE ON EVERY COMMAND, WRITES INCLUDED. The lock options drop only writes
     ## git makes opportunistically while reading. `git add`, `restore`,
     ## `apply`, `commit` and `checkout` still take the locks they need, which
     ## is why the prefix goes on every invocation rather than on a list of

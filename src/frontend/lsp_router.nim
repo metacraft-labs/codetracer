@@ -49,7 +49,8 @@ var
 
 proc detachLspDiagnostics*(kind: string)
 proc requestDiagnostics(entry: SyncedEntry)
-proc processDiagnosticResult(entry: SyncedEntry; response: JsObject)
+proc processDiagnosticResult(entry: SyncedEntry; response: JsObject;
+                             requestedVersion = 0'u64)
 proc buildMarker(diag: JsObject): JsObject
 proc buildMarkers(params: JsObject): JsObject
 proc notifyDocumentObservers(kind: string)
@@ -361,8 +362,14 @@ proc requestDiagnostics(entry: SyncedEntry) =
   setField(textDoc, "uri", toJs(entry.uri.cstring))
   setField(params, "textDocument", textDoc)
   setField(params, "identifier", toJs(diagnosticIdentifier))
+  # The buffer version the server answers for: a pull result describes the
+  # text as it was when this request went out, so observers can drop it when
+  # the user typed after it (CTFEAT-M5 GS-AREQ2 stale-diagnostic rule).
+  let requestedVersion =
+    if entry.model.isNil: 0'u64
+    else: uint64(max(0, entry.model.getVersionId()))
   sendDiagnosticsRequest(client, params, proc(response: JsObject) =
-    processDiagnosticResult(entry, response)
+    processDiagnosticResult(entry, response, requestedVersion)
   , proc(error: JsObject) =
     cerror "[LSP diagnostics] " & $error
   )
@@ -394,9 +401,12 @@ proc notifyDiagnosticsObservers(path, uri: string; version: uint64; diagnostics:
       except CatchableError:
         discard
 
-proc applyDiagnosticsForUri(uri: string; diagItems: JsObject) =
+proc applyDiagnosticsForUri(uri: string; diagItems: JsObject;
+                            version = 0'u64) =
+  ## `version`: the buffer version the diagnostics describe, 0 when unknown
+  ## (a related document's report, or a server that sent none).
   let normalized = uriToNormalizedPath(uri)
-  notifyDiagnosticsObservers(normalized, uri, 0'u64, diagItems)
+  notifyDiagnosticsObservers(normalized, uri, version, diagItems)
   if normalized.len == 0 or not entriesByPath.hasKey(normalized):
     return
   let entry = entriesByPath[normalized]
@@ -415,11 +425,12 @@ proc applyDiagnosticsForUri(uri: string; diagItems: JsObject) =
       inc idx
   monacoSetModelMarkers(model, entry.owner, markers)
 
-proc processDiagnosticResult(entry: SyncedEntry; response: JsObject) =
+proc processDiagnosticResult(entry: SyncedEntry; response: JsObject;
+                             requestedVersion = 0'u64) =
   if response.isNil:
     return
   let diagItems = field(response, "items")
-  applyDiagnosticsForUri(entry.uri, diagItems)
+  applyDiagnosticsForUri(entry.uri, diagItems, requestedVersion)
   let relatedDocs = field(response, "relatedDocuments")
   if relatedDocs.isNil:
     return

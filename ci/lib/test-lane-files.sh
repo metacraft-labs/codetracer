@@ -1531,6 +1531,10 @@ test_lane_files() {
 		# tree a screen reader reads, a forced-colours theme — what only a
 		# browser decides about the editor's DOM.
 		echo src/frontend/tests/shared_editor_chromium_test.nim
+		# CTFEAT-M5: the editor's live gutter on it — the diff in a real Web
+		# Worker, the one timer on the page's setTimeout fed by real key
+		# events, the marks read back from the DOM.
+		echo src/frontend/tests/editor_gutter_bridge_chromium_test.nim
 		# …and its language features against the dev shell's real
 		# `nimlangserver`, spoken to over stdio by the runner.
 		echo src/frontend/tests/shared_editor_lsp_chromium_test.nim

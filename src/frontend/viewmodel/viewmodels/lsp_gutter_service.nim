@@ -7,7 +7,14 @@
 ##    cancellation tokens (`cancelRequest`).
 ## 2. **Stale-version drop.** Any `publishDiagnostics` or `codeAction` reply
 ##    carrying a document version older than the current buffer version is
-##    dropped cleanly (`staleResponsesDropped`).
+##    dropped cleanly (`staleResponsesDropped`). The version a server reports
+##    is compared with the clock the server was sent: the service's own
+##    `documentVersion`, or, when a front-end syncs the server itself
+##    (Monaco's `model.getVersionId()`), the `externalVersion` that front-end
+##    stamps on every edit. A result with NO version is held until the buffer
+##    has been quiet for `debounceMs` (`deferredUnversioned`) and discarded
+##    if the user types again first, so a late answer for an older buffer
+##    cannot overwrite the line-shifted marks.
 ## 3. **Crash / slow-server resilience.** Server crashes, hangs, or restarts
 ##    transition `serverStatus` cleanly (`lssCrashed` -> `lssRestarting` ->
 ##    `lssReady`) without deadlocking or stalling keystrokes or snapshots.
@@ -113,6 +120,8 @@ type
     buildDiagnostics*: seq[EditorDiagnostic]
     codeActionsByLine*: Table[int, seq[LspCodeActionItem]]
     lineMarks*: Table[int, GutterDiagnosticKind]
+    marksVersion*: int
+      ## Bumped whenever the marks are recomputed (see the VCS service's).
     quickFixLines*: HashSet[int]
     errorCount*: int
     warningCount*: int
@@ -130,6 +139,15 @@ type
     activeActionRequestId*: uint64
     provider*: LspGutterProvider
     onChange*: LspGutterObserver
+    useExternalVersions*: bool
+      ## The server is synced by the front-end with its own version clock;
+      ## `externalVersion` is that clock's value for the current buffer.
+    externalVersion*: uint64
+    lastEditMs*: int64
+      ## When the buffer last changed (-1: never since open).
+    hasDeferredUnversioned*: bool
+    deferredUnversioned*: seq[LspDiagnosticItem]
+    deferredUnversionedEditMs: int64
     requestsDispatched*: int
     requestsCancelled*: int
     staleResponsesDropped*: int
@@ -179,6 +197,7 @@ proc newLspGutterService*(provider = LspGutterProvider();
   LspGutterService(
     serverStatus: lssIdle,
     cursorLine1: 1,
+    lastEditMs: -1,
     codeActionsByLine: initTable[int, seq[LspCodeActionItem]](),
     lineMarks: initTable[int, GutterDiagnosticKind](),
     quickFixLines: initHashSet[int](),
@@ -199,6 +218,7 @@ proc cancelActive(svc: LspGutterService; reqId: var uint64) =
     reqId = 0
 
 proc recomputeProjection(svc: LspGutterService) =
+  inc svc.marksVersion
   svc.lineMarks.clear()
   svc.quickFixLines.clear()
   svc.errorCount = 0
@@ -254,6 +274,9 @@ proc openDocument*(svc: LspGutterService; uri, text: string; nowMs: int64) =
   svc.uri = uri
   inc svc.documentVersion
   svc.currentText = text
+  svc.lastEditMs = -1
+  svc.hasDeferredUnversioned = false
+  svc.deferredUnversioned.setLen(0)
   svc.diagnostics.setLen(0)
   svc.codeActionsByLine.clear()
   svc.recomputeProjection()
@@ -264,15 +287,21 @@ proc openDocument*(svc: LspGutterService; uri, text: string; nowMs: int64) =
     svc.actionDebounceDeadlineMs = nowMs
   svc.notifyChange()
 
-proc applyLiveEdit*(svc: LspGutterService; newText: string;
-                    editStartLine, oldEndLine, newEndLine: int;
-                    nowMs: int64) =
+proc applyLiveEditRange*(svc: LspGutterService;
+                         editStartLine, oldEndLine, newEndLine: int;
+                         nowMs: int64) =
   ## Non-blocking live edit handler: bumps generation, cancels superseded
   ## requests, shifts existing diagnostic/code-action line anchors immediately,
-  ## and schedules debounced LSP pull/code-action refresh.
+  ## and schedules debounced LSP pull/code-action refresh. The text, when a
+  ## pull provider needs it, is handed over later (`currentText`).
   if svc.isNil: return
   inc svc.documentVersion
-  svc.currentText = newText
+  svc.lastEditMs = nowMs
+  if svc.hasDeferredUnversioned:
+    # Held for a quiet buffer that did not stay quiet: describes older text.
+    svc.hasDeferredUnversioned = false
+    svc.deferredUnversioned.setLen(0)
+    inc svc.staleResponsesDropped
   svc.cancelActive(svc.activeDiagRequestId)
   svc.cancelActive(svc.activeActionRequestId)
 
@@ -321,6 +350,14 @@ proc applyLiveEdit*(svc: LspGutterService; newText: string;
     svc.actionDebounceDeadlineMs = nowMs + svc.debounceMs
   svc.notifyChange()
 
+proc applyLiveEdit*(svc: LspGutterService; newText: string;
+                    editStartLine, oldEndLine, newEndLine: int;
+                    nowMs: int64) =
+  ## `applyLiveEditRange` with the buffer's new text handed over at once.
+  if svc.isNil: return
+  svc.currentText = newText
+  svc.applyLiveEditRange(editStartLine, oldEndLine, newEndLine, nowMs)
+
 proc setCursorLine*(svc: LspGutterService; line1: int; nowMs: int64) =
   if svc.isNil: return
   let clamped = max(1, line1)
@@ -331,26 +368,49 @@ proc setCursorLine*(svc: LspGutterService; line1: int; nowMs: int64) =
     svc.pendingActionDebounce = true
     svc.actionDebounceDeadlineMs = nowMs + min(svc.debounceMs, 80'i64)
 
-proc applyPublishedDiagnostics*(svc: LspGutterService; uri: string;
-                                version: uint64;
-                                items: openArray[LspDiagnosticItem]): bool =
-  ## Accept push (`textDocument/publishDiagnostics`) or pull diagnostics.
-  ## If `version > 0` and `version < svc.documentVersion`, drops the stale reply.
-  if svc.isNil: return false
-  if uri.len > 0 and svc.uri.len > 0 and uri != svc.uri:
-    inc svc.staleResponsesDropped
-    return false
-  if version > 0 and version < svc.documentVersion:
-    inc svc.staleResponsesDropped
-    return false
+proc currentVersionClock(svc: LspGutterService): uint64 {.inline.} =
+  if svc.useExternalVersions: svc.externalVersion else: svc.documentVersion
+
+proc acceptDiagnostics(svc: LspGutterService; version: uint64;
+                       items: openArray[LspDiagnosticItem]) =
+  svc.hasDeferredUnversioned = false
+  svc.deferredUnversioned.setLen(0)
   svc.diagnostics = @items
-  svc.publishedVersion = if version > 0: version else: svc.documentVersion
+  svc.publishedVersion = if version > 0: version else: svc.currentVersionClock
   if svc.serverStatus in {lssIdle, lssStarting, lssBusy, lssRestarting}:
     svc.serverStatus = lssReady
   svc.degradedReason = ""
   inc svc.completedDiagReplies
   svc.recomputeProjection()
   svc.notifyChange()
+
+proc applyPublishedDiagnostics*(svc: LspGutterService; uri: string;
+                                version: uint64;
+                                items: openArray[LspDiagnosticItem];
+                                nowMs: int64 = -1): bool =
+  ## Accept push (`textDocument/publishDiagnostics`) or pull diagnostics.
+  ##
+  ## - `version > 0` older than the version clock (`documentVersion`, or
+  ##   `externalVersion` when `useExternalVersions`): dropped as stale.
+  ## - `version == 0` (the server did not say): applied at once only when the
+  ##   buffer has been quiet for `debounceMs` at `nowMs`; otherwise held
+  ##   (`deferredUnversioned`) and applied by `poll` once it is, or discarded
+  ##   by the next edit. `nowMs < 0` means "no clock": applied at once.
+  ## Returns whether the diagnostics were applied now.
+  if svc.isNil: return false
+  if uri.len > 0 and svc.uri.len > 0 and uri != svc.uri:
+    inc svc.staleResponsesDropped
+    return false
+  if version > 0 and version < svc.currentVersionClock:
+    inc svc.staleResponsesDropped
+    return false
+  if version == 0 and nowMs >= 0 and svc.lastEditMs >= 0 and
+     nowMs - svc.lastEditMs < svc.debounceMs:
+    svc.hasDeferredUnversioned = true
+    svc.deferredUnversioned = @items
+    svc.deferredUnversionedEditMs = svc.lastEditMs
+    return false
+  svc.acceptDiagnostics(version, items)
   true
 
 proc handleDiagnosticsReply*(svc: LspGutterService; reply: LspDiagnosticsReply): bool =
@@ -366,7 +426,9 @@ proc handleDiagnosticsReply*(svc: LspGutterService; reply: LspDiagnosticsReply):
       svc.serverStatus = lssReady
     svc.notifyChange()
     return false
-  svc.applyPublishedDiagnostics(reply.uri, reply.documentVersion, reply.items)
+  # A pull reply is stamped with the service's own version at request time.
+  svc.acceptDiagnostics(reply.documentVersion, reply.items)
+  true
 
 proc applyCodeActions*(svc: LspGutterService; uri: string; version: uint64;
                        line1: int; actions: openArray[LspCodeActionItem]): bool =
@@ -423,6 +485,17 @@ proc onServerCrashed*(svc: LspGutterService; reason: string;
     svc.recomputeProjection()
   svc.notifyChange()
 
+proc onServerReady*(svc: LspGutterService; nowMs: int64) =
+  ## The language server answered `initialize`: sync the document now.
+  if svc.isNil: return
+  svc.serverStatus = lssReady
+  svc.degradedReason = ""
+  svc.pendingDiagDebounce = true
+  svc.diagDebounceDeadlineMs = nowMs
+  svc.pendingActionDebounce = true
+  svc.actionDebounceDeadlineMs = nowMs
+  svc.notifyChange()
+
 proc onServerRestarted*(svc: LspGutterService; nowMs: int64) =
   ## Mark the language server restarted and schedule a non-blocking re-sync.
   if svc.isNil: return
@@ -435,10 +508,30 @@ proc onServerRestarted*(svc: LspGutterService; nowMs: int64) =
   svc.actionDebounceDeadlineMs = nowMs
   svc.notifyChange()
 
+proc nextDeadlineMs*(svc: LspGutterService): int64 =
+  ## The earliest moment `poll` has work to do, or -1 when it has none.
+  if svc.isNil or svc.uri.len == 0: return -1
+  result = -1
+  template consider(t: int64) =
+    let tt = max(0'i64, t)
+    if result < 0 or tt < result: result = tt
+  if svc.hasDeferredUnversioned:
+    consider(svc.deferredUnversionedEditMs + svc.debounceMs)
+  if svc.serverStatus in {lssCrashed, lssUnavailable}: return
+  if svc.pendingDiagDebounce and not svc.provider.requestDiagnostics.isNil:
+    consider(svc.diagDebounceDeadlineMs)
+  if svc.pendingActionDebounce and not svc.provider.requestCodeActions.isNil:
+    consider(svc.actionDebounceDeadlineMs)
+
 proc poll*(svc: LspGutterService; nowMs: int64) =
   ## Non-blocking pump that dispatches due debounced diagnostic and code-action
   ## queries. Never blocks waiting on the server.
   if svc.isNil or svc.uri.len == 0: return
+  if svc.hasDeferredUnversioned and
+     svc.lastEditMs == svc.deferredUnversionedEditMs and
+     nowMs - svc.lastEditMs >= svc.debounceMs:
+    let held = svc.deferredUnversioned
+    svc.acceptDiagnostics(0, held)
   if svc.serverStatus in {lssCrashed, lssUnavailable}: return
 
   if svc.pendingDiagDebounce and nowMs >= svc.diagDebounceDeadlineMs:

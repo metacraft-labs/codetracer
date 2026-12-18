@@ -720,11 +720,9 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
       provenance = model.provenance,
       isInspectionLine = line == model.inspectionLine and line > 0)
     spec.hinted = line == model.hintLine
-    if model.gutterSnapshot.lineCount > 0:
-      for gl in model.gutterSnapshot.lines:
-        if gl.line1 == line:
-          spec.applyGutterLineSnapshot(gl, model.gutterSnapshot.style)
-          break
+    let gutterLine = model.gutterSnapshot.lineAt(line)
+    if gutterLine.line1 == line:
+      spec.applyGutterLineSnapshot(gutterLine, model.gutterSnapshot.style)
     if model.gutterMode == gutExecutionCounts:
       spec.numberText = model.heat.heatCountText(line, g.glyphs)
       spec.numberStyle = model.heat.heatStyle(line)

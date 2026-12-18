@@ -3141,6 +3141,7 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
       else:
         model.editorWritable = true
         model.edit = editPaneModelFor(rt.app.editSession, buf)
+        rt.app.attachGutter(model.edit)
         model.edit.hintLine = rt.app.editorPointer.hintLine
         model.edit.extraCarets = buf.doc.secondaryCarets
   let buf = rt.editorBuffer()

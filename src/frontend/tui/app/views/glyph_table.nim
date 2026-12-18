@@ -103,6 +103,16 @@ type
       ## A plugin's source marker that names no glyph of its own (the
       ## extension's `markers` contribution), drawn in the gutter.
       ## An action's later lines.
+    grVcsChanged = "gutter git change"
+      ## CTFEAT-M5: the live gutter's stripe on a line added or modified
+      ## against HEAD (its colour says which).
+    grVcsDeleted = "gutter git deletion"
+      ## Lines deleted against HEAD, at the seam they left.
+    grDiagError = "gutter error"
+    grDiagWarning = "gutter warning"
+    grDiagQuickFix = "gutter quick fix"
+    grDiagInfo = "gutter information"
+    grFoldCollapsed = "gutter collapsed fold"
 
   GlyphColumn* = enum
     gcolExtended = "extended"
@@ -185,7 +195,14 @@ const
     grShellOk:             ["●",      "●",    "*",   "*"],
     grShellError:          ["✕",      "x",    "x",   "✕"],
     grShellRange:          ["│",      "│",    "|",   "|"],
-    grPluginMarker:        ["▶",      "►",    ">",   "▸"]]
+    grPluginMarker:        ["▶",      "►",    ">",   "▸"],
+    grVcsChanged:          ["▎",      "▌",    "|",   "|"],
+    grVcsDeleted:          ["▾",      "▼",    "v",   "v"],
+    grDiagError:           ["●",      "●",    "E",   "E"],
+    grDiagWarning:         ["▲",      "▲",    "W",   "W"],
+    grDiagQuickFix:        ["✦",      "♦",    "*",   "*"],
+    grDiagInfo:            ["i",      "i",    "i",   "i"],
+    grFoldCollapsed:       ["▸",      "►",    ">",   "▸"]]
 
   DefaultGlyphs* = GlyphProfile()
     ## Extended, narrow, classic: the screen before profiles.

@@ -100,6 +100,7 @@ import ./app/theme/colour_math
 import ./host/tui_session
 import ./host/tui_hcr
 import ./host/vcs_source
+import ./host/gutter_source   # CTFEAT-M5: the editor's live gutter
 import ./host/test_results_source   # PLAT-53
 import ./host/problems_source       # PLAT-55
 import ./host/verification_source   # PLAT-63
@@ -1460,6 +1461,11 @@ proc interactive(command: TuiCommand): int =
   var vcs = newVcsSource(projectRoot)
   defer: vcs.close()
   vcs.refresh(rt)
+  # CTFEAT-M5: the editor's live gutter — git changes, the language server's
+  # and the build's diagnostics, folds — for the source pane and the Edit
+  # buffers, served off this loop (`host/gutter_source`).
+  let gutter = newGutterSource(rt)
+  defer: gutter.close(rt)
   # PLAT-53: the Test Results pane — the window's project (`app.projectRoot`,
   # which a welcome tab's folder re-roots) and the desktop's host over the
   # native producers; a test's recording opens where Test-Results-Pane.md §9
@@ -1911,7 +1917,7 @@ proc interactive(command: TuiCommand): int =
       replayedEsc = held.escCounted
       heldArrivedMs = held.arrivedMs
     else:
-      ev = driver.nextEvent(idleWaitMs(rt))
+      ev = driver.nextEvent(gutter.capWait(idleWaitMs(rt)))
     case ev.kind
     of dekEof:
       # The terminal closed its end. Not an error and not a quit key: the user
@@ -1939,6 +1945,10 @@ proc interactive(command: TuiCommand): int =
       # verdict, no output and no `:cancel`.
       let built = advanceBuild(rt, edit, report = true)
       let vcsChanged = vcs.tick(rt)
+      # A VCS re-read that changed the pane may be a commit or a checkout:
+      # the gutter's HEAD is read again.
+      if vcsChanged: gutter.invalidateBaselines()
+      let gutterChanged = gutter.tick(rt)
       # PLAT-53: a test run that ended, and a re-rooted project; §9: the
       # tab facts the `⏵` titles read.
       let tabsMoved = syncTestsTabs()
@@ -2038,7 +2048,8 @@ proc interactive(command: TuiCommand): int =
          hoverChanged or frameOwed or recorded or keysChanged or searched or
          barsChanged or testsChanged or agentChanged or problemsChanged or
          requestsChanged or verified or constraintsChanged or shellChanged or visualChanged or
-         definitionsChanged or pluginsChanged or harborChanged or hcrReloaded or collabChanged:
+         definitionsChanged or pluginsChanged or harborChanged or hcrReloaded or collabChanged or
+         gutterChanged:
         paint(driver, rt)
         frameOwed = false
     of dekResize:
@@ -2073,6 +2084,7 @@ proc interactive(command: TuiCommand): int =
       # is painted only when the pane's value moved. Never a key and never
       # journalled — `terminal_driver.tokenEvent` already took it out of the
       # token stream, so a replay of `--record-keys` is unchanged by it.
+      if ev.focused: gutter.invalidateBaselines()
       if vcs.refreshOnFocus(rt, ev.focused):
         paint(driver, rt)
     of dekToken:
@@ -2483,6 +2495,9 @@ proc editInteractive(command: TuiCommand): int =
   let vcs = newVcsSource(root)
   defer: vcs.close()
   vcs.refresh(rt)
+  # CTFEAT-M5: the editor's live gutter over the Edit buffers.
+  let gutter = newGutterSource(rt)
+  defer: gutter.close(rt)
   # PLAT-53: the Test Results pane over the project. This loop has no session
   # tabs, so a test's recording is not opened here: the pane says where it is
   # instead (Test-Results-Pane.md §8.3).
@@ -2572,7 +2587,7 @@ proc editInteractive(command: TuiCommand): int =
   let hcrHost = startTuiHcr()
   defer: hcrHost.stopTuiHcr()
   while loop:
-    let ev = driver.nextEvent(idleWaitMs(rt))
+    let ev = driver.nextEvent(gutter.capWait(idleWaitMs(rt)))
     case ev.kind
     of dekEof:
       loop = false
@@ -2591,6 +2606,8 @@ proc editInteractive(command: TuiCommand): int =
                   advanceNimTrace(rt, edit, nil) or
                   advanceGeneratedC(rt, edit)
       let vcsChanged = vcs.tick(rt)
+      if vcsChanged: gutter.invalidateBaselines()
+      let gutterChanged = gutter.tick(rt)
       let testsChanged = tests.tick(rt)
       let problemsTicked = problems.tick(rt, nowMonoMs())
       let problemsChanged = buildOut.tick(rt) or problemsTicked
@@ -2608,7 +2625,7 @@ proc editInteractive(command: TuiCommand): int =
       if drainHighlights(rt, highlights, files) or built or vcsChanged or
          hoverChanged or keysChanged or barsChanged or testsChanged or
          problemsChanged or searched or verified or constraintsChanged or
-         harborChanged or hcrReloaded:
+         harborChanged or hcrReloaded or gutterChanged:
         paint(driver, rt)
     of dekResize:
       size = ev.size
@@ -2623,6 +2640,7 @@ proc editInteractive(command: TuiCommand): int =
     of dekFocus:
       # The terminal window regained focus: the project's VCS pane re-reads
       # now, exactly as in the replay loop above (`VcsSource.refreshOnFocus`).
+      if ev.focused: gutter.invalidateBaselines()
       if vcs.refreshOnFocus(rt, ev.focused):
         paint(driver, rt)
     of dekToken:

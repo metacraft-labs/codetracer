@@ -1271,15 +1271,16 @@ proc updateGlyphMarks*(self: EditorViewComponent) =
   if editorInstance.isNil or editorInstance.getModel().isNil:
     return
   let firstLine = if self.isExpansion: self.tabInfo.location.expansionFirstLine else: 1
-  let fallbackStyle =
-    if not self.data.isNil: chromeSettingsOfConfig(self.data.config).settings.gutter.style
-    else: gsRail
-  let activeStyle = liveGutterStyleOf(self.id, fallbackStyle)
+  let activeStyle = editorGutterStyle(self.id,
+                                     if self.data.isNil: nil else: self.data.config)
   let nestedStyle = activeStyle in {gsNested, gsIdeFull, gsCompact}
   let execRealLine =
     if not traceInEditState(self) and self.path == self.location.path and self.location.line >= 1:
       self.location.line
     else: -1
+  # CTFEAT-M5: the live gutter's execution pointer (its snapshot and overview
+  # ruler) follows the replay's.
+  notifyEditorGutterExecutionLine(self.id, execRealLine)
   var decorations: seq[DeltaDecoration] = @[]
   var seen: seq[int] = @[]
   let held = breakpointsInFile($self.path)
@@ -1415,10 +1416,8 @@ proc editorLineNumber*(self: EditorViewComponent, path: cstring, line: int, isDe
 
   let trueLineNumber = if not isDeleteChunk: toCString(realLine) else: toCString(line + lineNumber - 1)
   let klass = if isDeleteChunk: cstring"diff-deleted-gutter" elif line in self.diffAddedLines: cstring"diff-added-gutter" else: cstring""
-  let fallbackStyle =
-    if not self.data.isNil: chromeSettingsOfConfig(self.data.config).settings.gutter.style
-    else: gsRail
-  let activeStyle = liveGutterStyleOf(self.id, fallbackStyle)
+  let activeStyle = editorGutterStyle(self.id,
+                                     if self.data.isNil: nil else: self.data.config)
   let dark =
     if not self.data.isNil and not self.data.config.isNil:
       monacoThemeName(self.data.config.theme) != cstring"codetracerWhite"
@@ -1437,14 +1436,20 @@ proc editorLineNumber*(self: EditorViewComponent, path: cstring, line: int, isDe
     vcsKind = cstring(liveVcs),
     darkTheme = dark)
 
-proc updateLineNumbersOnly*(self: EditorViewComponent) =
+proc refreshGutterLineNumbers*(self: EditorViewComponent) =
+  ## Redraw the line-number cells only (they carry the live gutter's git and
+  ## diagnostic marks): no glyph decorations are rebuilt. The live gutter
+  ## calls this at most once per animation frame, and only when the marks on
+  ## the visible lines changed (`editor_gutter_bridge`).
   let editorInstance = self.monacoEditor
   if not editorInstance.isNil:
     var currentOptions = editorInstance.getOptions()
-
     currentOptions["lineNumbers"] = proc(line: int): cstring = self.editorLineNumber(self.path, line)
     editorInstance.updateOptions(cast[MonacoEditorOptions](currentOptions))
-    self.updateGlyphMarks()
+
+proc updateLineNumbersOnly*(self: EditorViewComponent) =
+  self.refreshGutterLineNumbers()
+  self.updateGlyphMarks()
 
 proc toggleTraceState*(self: TraceComponent) =
   self.api.emit(CtTracepointToggle, TracepointId(id: self.id))

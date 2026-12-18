@@ -172,6 +172,7 @@ import ../viewmodel/host/word_wrap_preference   # soft word wrap: the setting, t
 import ../viewmodel/host/table_column_widths
 import ../viewmodel/host/native_state
 import ./host/gpui_host
+import ../viewmodel/host/native_gutter_host   # CTFEAT-M5: the editor's live gutter
 import ./host/gpui_plugins             # Extensibility-Model §11: the session's plugin processes
 import ./host/pixel_capture             # PLAT-35: `--pixels-out`'s capture
 # CTF-M3: the Agent Harbor sessions the caption bar lists and opens as tabs
@@ -3065,6 +3066,98 @@ proc applyWordWrapToDocuments(cols: int) =
     gDebugDocs[path].settings = wrapSettingsFor(cols,
                                                 gDebugDocs[path].settings.policy)
 
+# ---------------------------------------------------------------------------
+# CTFEAT-M5 (GS-AREQ3): the editor's live gutter — git changes against HEAD,
+# the language server's and the build's diagnostics, quick fixes and folds —
+# from one `NativeGutterHost` (`viewmodel/host/native_gutter_host`), which
+# runs git and the language servers on threads of their own. The editor asks
+# for the gutter of the surface it draws (`leaves.editorGutterSource`), which
+# hands the host the shown document's text by its version; `gutterTick` (and
+# every other tick, `pumpGutterWindow`) collects what finished and draws the
+# editor again when its gutter changed.
+# ---------------------------------------------------------------------------
+
+var
+  gGutter: NativeGutterHost
+  gGutterDiskTexts = initTable[string, tuple[text: string; mtime: times.Time]]()
+    ## A shown file with no editing document (a replay's source), read from
+    ## the disk once per change.
+  gGutterChromeCheckMs = -1_000_000'i64
+  gGutterPumping = false
+
+const GutterChromeRefreshMs = 1000'i64
+  ## How often the config file is stat'ed for a gutter settings change.
+
+proc hoverNowMs(): int64
+  ## The window's clock (defined with the auto-hide hover).
+
+proc closeGutterHost() =
+  ## Stop the gutter's git worker and language servers (never waits on them):
+  ## their threads must not outlive the window, or the process cannot exit.
+  if not gGutter.isNil:
+    let h = gGutter
+    gGutter = nil
+    h.close()
+
+proc gutterHost(): NativeGutterHost =
+  if gGutter.isNil:
+    gGutter = newNativeGutterHost()
+    addExitProc(closeGutterHost)
+  gGutter
+
+proc gutterDiskText(path: string): tuple[ok: bool; text: string; version: int64] =
+  if path.len == 0 or not fileExists(path): return (false, "", 0'i64)
+  let mtime = try: getLastModificationTime(path) except OSError: times.Time()
+  let stamp = mtime.toUnix * 1000 + int64(mtime.nanosecond div 1_000_000)
+  let held = gGutterDiskTexts.getOrDefault(path, ("", times.Time()))
+  if held.mtime == mtime and held.text.len > 0:
+    return (true, held.text, stamp)
+  let text = try: readFile(path) except IOError, OSError: return (false, "", 0'i64)
+  gGutterDiskTexts.clear()   # only the shown file is kept
+  gGutterDiskTexts[path] = (text, mtime)
+  (true, text, stamp)
+
+proc gutterTextOf(surface: EditorSurface; absPath: string):
+    tuple[ok: bool; text: string; version: int64] =
+  ## The shown document's text and version: the Edit window's buffer, the
+  ## Debug-mode document of the file, else the file on disk.
+  if not openArm.isNil and
+     (surface.path == openArm.path or surface.path == editArmPath(openArm)):
+    return (true, openArm.doc.text, int64(int(openArm.doc.version)))
+  if gDebugDocs.hasKey(surface.path):
+    let d = gDebugDocs[surface.path]
+    return (true, d.text, int64(int(d.version)))
+  gutterDiskText(absPath)
+
+proc liveGutterOf(surface: EditorSurface): GutterSnapshot =
+  ## `leaves.editorGutterSource`: the shown document handed to the host (an
+  ## edit since the last draw becomes one shifted range), then its gutter over
+  ## the rows the editor draws.
+  let key = wordWrapPathOf(surface)
+  if key.len == 0 or surface.rows.len == 0: return
+  var lo = high(int)
+  var hi = 0
+  for row in surface.rows:
+    if row.line > 0:
+      lo = min(lo, row.line)
+      hi = max(hi, row.line)
+  if hi == 0: return
+  let (ok, text, version) = gutterTextOf(surface, key)
+  if not ok: return
+  let h = gutterHost()
+  let now = hoverNowMs()
+  if now - gGutterChromeCheckMs >= GutterChromeRefreshMs:
+    gGutterChromeCheckMs = now
+    discard h.refreshChromeFromConfig(findUserConfigFile(getCurrentDir(),
+                                                         ctConfigDir()))
+  h.syncDocument(key, text, version, now, visible = true, lo, hi)
+  h.retainOnly([key])
+  h.setBuildDiagnostics(key, surface.diagnostics)
+  h.setExecutionLine(key, surface.executionLine, surface.inspectionLine)
+  h.snapshot(key, lo, hi)
+
+editorGutterSource = liveGutterOf
+
 proc drawEditorBody(r: GpuiRenderer; pane: GpuiElement;
                     sticky: seq[tuple[line: int; text: string; top: int]] = @[];
                     firstRowInsetPx = 0) =
@@ -3130,6 +3223,57 @@ proc redrawEditorRows(r: GpuiRenderer) =
     r.removeChild(pane, nthChild(pane, childCount(pane) - 1))
   drawEditorBody(r, pane)
   applyTextFaces(r, pane)
+
+proc pumpGutterWindow(): bool =
+  ## Collect what git and the language servers finished and dispatch what is
+  ## due (`NativeGutterHost.tick`, never blocking); draw the editor again when
+  ## its gutter changed. Rides every tick of the window's loop, as the shell's
+  ## pump does, so no other activity's tick can starve it.
+  if gGutter.isNil or gGutterPumping: return false
+  gGutterPumping = true
+  defer: gGutterPumping = false
+  let now = hoverNowMs()
+  if now - gGutterChromeCheckMs >= GutterChromeRefreshMs:
+    gGutterChromeCheckMs = now
+    discard gGutter.refreshChromeFromConfig(findUserConfigFile(getCurrentDir(),
+                                                               ctConfigDir()))
+  if not gGutter.tick(now):
+    return false
+  if not openArm.isNil and not editPane.isNil:
+    redrawEditor()
+  else:
+    var r: GpuiRenderer
+    redrawEditorRows(r)
+  true
+
+proc settleGutterForPlan(limitMs = 3000) =
+  ## `--report-plan`: pump the gutter until its git diff and language-server
+  ## work is done (at most `limitMs`), drawing the editor again as it lands,
+  ## and say on stderr what the shown document's gutter holds.
+  if gGutter.isNil: return
+  let t0 = epochTime()
+  while (epochTime() - t0) * 1000.0 < float(limitMs):
+    discard pumpGutterWindow()
+    let now = hoverNowMs()
+    if not gGutter.gitBusy and gGutter.nextDeadlineMs() < 0 and
+       not gGutter.needsPolling(now):
+      break
+    sleep(10)
+  discard pumpGutterWindow()
+  for path in gGutter.documentPaths():
+    let vm = gGutter.vmOf(path)
+    if vm.isNil: continue
+    var counts: array[VcsLineChangeKind, int]
+    for h in vm.vcs.hunks: inc counts[h.kind]
+    stderr.writeLine("codetracer-gpui: gutter " & path & ": style=" &
+                     $vm.chromeSettings.val.gutter.style &
+                     " vcs-hunks=" & $vm.vcs.hunks.len &
+                     " added=" & $counts[vlcAdded] &
+                     " modified=" & $counts[vlcModified] &
+                     " deleted=" & $(counts[vlcDeletedAbove] + counts[vlcDeletedBelow]) &
+                     " synced=" & $(vm.vcs.syncedVersion == vm.vcs.documentVersion) &
+                     " diagnostics=" & $vm.lsp.lineMarks.len &
+                     " lsp=" & $vm.lsp.serverStatus)
 
 proc toggleWordWrap(r: GpuiRenderer) =
   ## `editor.toggle-word-wrap` — `Alt+Z` under CUA, View > Word Wrap, the
@@ -8980,6 +9124,8 @@ proc applyHoverReply(r: GpuiRenderer; reply: AutoHideReply) =
 
 proc hoverTick() {.cdecl.}
 proc vcsTick() {.cdecl.}
+proc gutterTick() {.cdecl.}
+  ## CTFEAT-M5: the editor gutter's own tick (`armHoverTick`).
 proc pluginTick() {.cdecl.}
   ## Extensibility-Model §11: the plugins' own tick (`armHoverTick`).
 proc agentHarborTick() {.cdecl.}
@@ -9106,6 +9252,19 @@ proc armHoverTick() =
       gArmedTick = want
       gpui_set_tick(uint32(FindScanTickMs), findScanTick)
     return
+  # CTFEAT-M5: the editor gutter's debounce falling due, or a git diff out
+  # on its worker — short, bounded work, served at its own deadline rather
+  # than at the next activity's pace.
+  if due < 0 and not gGutter.isNil:
+    let gNow = hoverNowMs()
+    let gDue = gGutter.nextDeadlineMs()
+    if (gDue >= 0 and gDue - gNow <= 1000) or gGutter.gitBusy:
+      let wait = clamp(int(gGutter.nextWakeMs(gNow) - gNow) + 2, 5, 1000)
+      let want = (due: -1000'i64 - int64(wait), vcs: false)
+      if gArmedTick != want:
+        gArmedTick = want
+        gpui_set_tick(uint32(wait), gutterTick)
+      return
   if due < 0 and nativeFindInFiles.running:
     let want = (due: -4'i64, vcs: false)
     if gArmedTick != want:
@@ -9202,6 +9361,16 @@ proc armHoverTick() =
     if gArmedTick != want:
       gArmedTick = want
       gpui_set_tick(uint32(AgentHarborPollMs), agentHarborTick)
+    return
+  # CTFEAT-M5: a git diff or a language server's answer still out, with
+  # nothing else waking the window: polled at the gutter's own pace.
+  if due < 0 and not gGutter.isNil and gGutter.nextWakeMs(hoverNowMs()) >= 0:
+    let gNow = hoverNowMs()
+    let wait = clamp(int(gGutter.nextWakeMs(gNow) - gNow) + 2, 5, 1000)
+    let want = (due: -1000'i64 - int64(wait), vcs: false)
+    if gArmedTick != want:
+      gArmedTick = want
+      gpui_set_tick(uint32(wait), gutterTick)
     return
   let want = (due: due, vcs: due < 0 and gVcsDirectory.len > 0)
   if want == gArmedTick:
@@ -10878,6 +11047,7 @@ proc pumpVisualWindow(r: GpuiRenderer): bool =
     drawVisualPanes(r)
 
 proc visualTick() {.cdecl.} =
+  discard pumpGutterWindow()   # CTFEAT-M5: the gutter rides every tick
   var r: GpuiRenderer
   gArmedTick = (due: -2'i64, vcs: false)
   discard pumpVisualWindow(r)
@@ -11204,6 +11374,7 @@ proc pollCertificateIndicator(r: GpuiRenderer) =
     drawTopBar(r)
 
 proc certificateTick() {.cdecl.} =
+  discard pumpGutterWindow()   # CTFEAT-M5: the gutter rides every tick
   var r: GpuiRenderer
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
@@ -11509,6 +11680,7 @@ proc stopConstraintsHost() =
 
 proc requestsTick() {.cdecl.} =
   ## A live session's tail, every `RequestSpanPollIntervalMs`.
+  discard pumpGutterWindow()   # CTFEAT-M5: the gutter rides every tick
   var r: GpuiRenderer
   gArmedTick = (due: -2'i64, vcs: false)
   discard pumpRequestsWindow(r)
@@ -11516,6 +11688,7 @@ proc requestsTick() {.cdecl.} =
 
 proc shellTick() {.cdecl.} =
   ## PLAT-61: a running shell's output and reports, every `ShellPollMs`.
+  discard pumpGutterWindow()   # CTFEAT-M5: the gutter rides every tick
   var r: GpuiRenderer
   gArmedTick = (due: -2'i64, vcs: false)
   discard pumpShellWindow(r)
@@ -11526,6 +11699,7 @@ proc shellTick() {.cdecl.} =
 proc recordTick() {.cdecl.} =
   ## PLAT-51: the welcome tab's recording, polled; when it finishes its
   ## recording opens in the tab that asked (`pollWelcomeRecording`).
+  discard pumpGutterWindow()   # CTFEAT-M5: the gutter rides every tick
   var r: GpuiRenderer
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
@@ -11546,6 +11720,7 @@ proc agentTick() {.cdecl.} =
   ## PLAT-54: what a live agent sent since the last tick, applied, and the
   ## pane (and the session tabs' indicator) drawn again; re-armed while it
   ## works.
+  discard pumpGutterWindow()   # CTFEAT-M5: the gutter rides every tick
   var r: GpuiRenderer
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
@@ -11564,6 +11739,7 @@ proc agentTick() {.cdecl.} =
 proc searchTick() {.cdecl.} =
   ## PLAT-57: the search in flight advanced a bounded step, and the pane
   ## drawn again when what it shows moved; re-armed while it runs.
+  discard pumpGutterWindow()   # CTFEAT-M5: the gutter rides every tick
   var r: GpuiRenderer
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
@@ -11582,6 +11758,7 @@ proc hoverTick() {.cdecl.} =
   ## The hover machine's due moment arrived (`armHoverTick`): run it, then
   ## re-arm for what is due next — and the VCS refresh it shares the tick
   ## with keeps its own pace.
+  discard pumpGutterWindow()   # CTFEAT-M5: the gutter rides every tick
   var r: GpuiRenderer
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
@@ -11654,6 +11831,7 @@ proc vcsPollTick() {.cdecl.} =
   ## Every `VcsPollMs` while a VCS read is out: apply it when it is back,
   ## then let the scheduler pick the next tick (this one again while the
   ## worker is still busy).
+  discard pumpGutterWindow()   # CTFEAT-M5: the gutter rides every tick
   pollVcsPane()
   gArmedTick = (due: -2'i64, vcs: false)
   armHoverTick()
@@ -11719,9 +11897,26 @@ proc pollDefinitions() =
     var r: GpuiRenderer
     redrawPaneOf(r, paneState)
 
+proc gutterTick() {.cdecl.} =
+  ## CTFEAT-M5: the gutter pumped, the running shell, plugins and Agent Harbor
+  ## sessions too (this tick may stand in for theirs for a moment), the VCS
+  ## pane at its own pace, then whatever is due next armed.
+  var r: GpuiRenderer
+  discard pumpGutterWindow()
+  discard pumpShellWindow(r)
+  discard pumpPluginsWindow(r)
+  discard pumpAgentHarborWindow(r)
+  let now = hoverNowMs()
+  if gVcsDirectory.len > 0 and now - gPluginVcsAtMs >= int64(VCSRefreshIntervalMs):
+    gPluginVcsAtMs = now
+    refreshVcsPane()
+  gArmedTick = (due: -2'i64, vcs: false)
+  armHoverTick()
+
 proc vcsTick() {.cdecl.} =
   ## The first trigger: every `VCSRefreshIntervalMs` the loop calls this
   ## (`gpui_set_tick`, on the loop's own thread).
+  discard pumpGutterWindow()   # CTFEAT-M5: the gutter rides every tick
   refreshVcsPane()
   pollDefinitions()
   var r: GpuiRenderer
@@ -11733,6 +11928,7 @@ proc pluginTick() {.cdecl.} =
   ## Extensibility-Model §11: the plugins pumped, then whatever is due next
   ## armed — and, while this tick stands in for the VCS refresh's, the VCS
   ## pane refreshed at that refresh's own pace.
+  discard pumpGutterWindow()   # CTFEAT-M5: the gutter rides every tick
   var r: GpuiRenderer
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)
@@ -11752,6 +11948,7 @@ proc agentHarborTick() {.cdecl.} =
   ## CTF-M3: the Agent Harbor source delivered, then whatever is due next
   ## armed; while this tick stands in for the VCS refresh's, the VCS pane is
   ## refreshed at that refresh's own pace (as `pluginTick` does).
+  discard pumpGutterWindow()   # CTFEAT-M5: the gutter rides every tick
   var r: GpuiRenderer
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
@@ -11777,6 +11974,10 @@ proc vcsWindowActivated() =
   ## re-arming would postpone whichever of them is pending.
   refreshVcsPane()
   pollDefinitions()
+  # CTFEAT-M5: HEAD may have moved while the user was elsewhere (a commit, a
+  # checkout): the gutter reads it again.
+  if not gGutter.isNil:
+    gGutter.invalidateBaselines(hoverNowMs())
 
 # ---------------------------------------------------------------------------
 # PLAT-50: the desktop's click behaviours on the window's panes
@@ -13794,6 +13995,7 @@ proc stepFindScan(r: GpuiRenderer): bool =
 
 proc findScanTick() {.cdecl.} =
   ## The window's tick while the scan runs; re-armed until it is done.
+  discard pumpGutterWindow()   # CTFEAT-M5: the gutter rides every tick
   var r: GpuiRenderer
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
@@ -17751,6 +17953,10 @@ proc runEdit(cmd: GpuiCommand): int =
       stderr.writeLine("codetracer-gpui: --dock-out: " & e.msg)
       return 1
   if cmd.reportPlan:
+    # CTFEAT-M5: the plan reports the editor's gutter as it SETTLES — the
+    # git diff and any language server answer arrive on other threads after
+    # the first draw — bounded, so a plan never waits on a stuck tool.
+    settleGutterForPlan()
     if not leafPlanIsValid(r, drawn):
       stderr.writeLine("codetracer-gpui: the render plan did not verify")
       return 1

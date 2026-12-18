@@ -31,6 +31,7 @@ from unified_diff import requestDocumentScroll
 from ../viewmodel/viewmodels/diff_target import isWholeCommitTarget
 import ../viewmodel/viewmodels/vcs_vm
 import vcs_reload
+from editor_gutter_bridge import invalidateEditorGutterBaselines
 import ../viewmodel/viewmodels/review_entry
 from ../viewmodel/viewmodels/review_session import
   ReviewSession, reviewSessionFrom
@@ -319,6 +320,9 @@ proc refreshVCSData*(self: VCSComponent) =
     proc(): bool = self.hasNoProjectFolder(),
     proc(reads: VcsReloadReads) =
       self.applyPanelState(panelStateOf(reads))
+      # CTFEAT-M5: the repository changed (a commit, a checkout, a reset —
+      # from this panel or elsewhere): the editors' gutters read HEAD again.
+      invalidateEditorGutterBaselines()
       if self.watchAfterReload:
         # The first load has landed: watch the repository it found, as the
         # synchronous first load did right after it returned.

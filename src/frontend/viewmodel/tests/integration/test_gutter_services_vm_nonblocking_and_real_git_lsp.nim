@@ -35,7 +35,10 @@ import isonim_tui
 import ../../host/native_vcs
 import ../../host/vcs_gutter_worker
 import ../../host/native_lsp_gutter_client
+import ../../host/native_gutter_host
 import ../../viewmodels/gutter_services_vm
+import ../../viewmodels/editor_diagnostics
+import ../../store/types
 import ../../../gpui/app/leaves
 import ../../../gpui/chrome
 import ../../../view_vocabulary/pane_views
@@ -505,3 +508,242 @@ suite "CTFEAT-M5 cross-frontend live snapshot consumption (GPUI & TUI)":
         check "●" in joined # live LSP error
       if gl.line1 == 13:
         check "✦" in joined # live LSP quick-fix lightbulb
+
+# ---------------------------------------------------------------------------
+# CTFEAT-M5 review rework: the production wiring of the native front-ends
+# (`NativeGutterHost`, which GPUI's window and the terminal's
+# `host/gutter_source` drive), the hardened LSP client and the git worker.
+# ---------------------------------------------------------------------------
+
+proc newRepo(tag: string): string =
+  result = getTempDir() / ("ct_gutter_" & tag & "_" & $getCurrentProcessId())
+  removeDir(result)
+  createDir(result)
+  discard runGitChecked(result, @["init", "-b", "main"])
+  discard runGitChecked(result, @["config", "user.email", "test@codetracer.dev"])
+  discard runGitChecked(result, @["config", "user.name", "CodeTracer Test"])
+
+proc nowMsWall(): int64 = int64(epochTime() * 1000.0)
+
+proc pumpUntil(h: NativeGutterHost; cond: proc(): bool; seconds = 10.0): bool =
+  let t0 = epochTime()
+  while epochTime() - t0 < seconds:
+    discard h.tick(nowMsWall())
+    if cond(): return true
+    sleep(10)
+  cond()
+
+suite "CTFEAT-M5 NativeGutterHost: the GPUI/TUI production wiring":
+  test "converges with git diff, shifts on edits, and re-reads HEAD after a commit":
+    let repo = newRepo("host")
+    defer: removeDir(repo)
+    let path = repo / "vault.nr"
+    writeFile(path, InitialRepoFile)
+    discard runGitChecked(repo, @["add", "vault.nr"])
+    discard runGitChecked(repo, @["commit", "-m", "baseline"])
+    let h = newNativeGutterHost(lspEnabled = false)
+    defer: h.close()
+    h.syncDocument(path, InitialRepoFile, 1, nowMsWall())
+    let vm = h.vmOf(path)
+    check not vm.isNil
+    check h.pumpUntil(proc(): bool = vm.vcs.syncedVersion == vm.vcs.documentVersion and
+                                    not h.gitBusy)
+    check vm.vcs.hunks.len == 0
+    # The editor's text moves (a new version): one edit range, marks at once.
+    h.syncDocument(path, FinalRepoFile, 2, nowMsWall())
+    check vm.vcs.changeKindAt(4) != vlcNone or vm.vcs.hunks.len > 0
+    check h.pumpUntil(proc(): bool = vm.vcs.syncedVersion == vm.vcs.documentVersion and
+                                    not h.gitBusy and h.nextDeadlineMs() < 0)
+    writeFile(path, FinalRepoFile)
+    let gitHunks = parseUnifiedDiffHunks(runGitChecked(repo, @["diff", "--unified=0", "HEAD"]))
+    check vm.vcs.hunks.len == gitHunks.len
+    for i in 0 ..< min(vm.vcs.hunks.len, gitHunks.len):
+      check vm.vcs.hunks[i].kind == gitHunks[i].kind
+      check vm.vcs.hunks[i].startLine == gitHunks[i].startLine
+    let snap = h.snapshot(path, 1, 20)
+    check snap.lineAt(4).vcsChange == vlcAdded
+    # A commit moves HEAD: after invalidation the gutter is clean again.
+    discard runGitChecked(repo, @["commit", "-am", "edit"])
+    h.invalidateBaselines(nowMsWall())
+    check h.pumpUntil(proc(): bool = vm.vcs.hunks.len == 0 and not h.gitBusy)
+    check h.nextWakeMs(nowMsWall()) < 0 or h.needsPolling(nowMsWall()) == false
+    check not fileExists(repo / ".git" / "index.lock")
+
+  test "a repository's core.fsmonitor hook is never run by the gutter's git":
+    let repo = newRepo("fsmon")
+    defer: removeDir(repo)
+    let marker = repo / "fsmonitor-ran"
+    let hook = repo / "hook.sh"
+    writeFile(hook, "#!/bin/sh\ntouch '" & marker & "'\nexit 1\n")
+    setFilePermissions(hook, {fpUserRead, fpUserWrite, fpUserExec})
+    discard runGitChecked(repo, @["config", "core.fsmonitor", hook])
+    let path = repo / "new.nr"
+    writeFile(path, "staged\n")
+    # Staged in the index, no HEAD: `show` fails and `ls-files` reads the index.
+    discard execCmdEx("git -C " & quoteShell(repo) & " -c core.fsmonitor=false add new.nr")
+    # Negative control (vacuity guard): a plain index read DOES run the hook
+    # (measured with git 2.54.0), so its absence below means something.
+    removeFile(marker)
+    discard execCmdEx("git -C " & quoteShell(repo) & " ls-files --error-unmatch -- new.nr")
+    check fileExists(marker)
+    removeFile(marker)
+    let resp = computeGitDiffForBuffer(path, "staged\nmore\n")
+    check resp.kind == vdrHunks
+    check not fileExists(marker)
+
+  test "build diagnostics and the execution line reach the snapshot":
+    let h = newNativeGutterHost(lspEnabled = false)
+    defer: h.close()
+    let path = getTempDir() / "ct_gutter_notrepo" / "a.nr"
+    createDir(path.parentDir)
+    defer: removeDir(path.parentDir)
+    h.syncDocument(path, "a\nb\nc\n", 1, nowMsWall())
+    h.setBuildDiagnostics(path, [EditorDiagnostic(line: 2, fromColumn: 0, toColumn: 1,
+                                                  severity: blsError, message: "x")])
+    h.setExecutionLine(path, 3)
+    let snap = h.snapshot(path, 1, 3)
+    check snap.lineAt(2).diagnostic == gdkError
+    check snap.lineAt(3).isExecutionLine
+    h.retainOnly([])
+    check not h.hasDocument(path)
+
+  test "a real language server's diagnostics reach the right document; a crash restarts it":
+    let tmpDir = getTempDir() / ("ct_gutter_hostlsp_" & $getCurrentProcessId())
+    removeDir(tmpDir)
+    createDir(tmpDir)
+    defer: removeDir(tmpDir)
+    let serverPy = tmpDir / "srv.py"
+    writeFile(serverPy, RealStdioLspServerPy)
+    let h = newNativeGutterHost(lspEnabled = true,
+      specFor = proc(path: string): NativeLspServerSpec =
+        NativeLspServerSpec(kind: "py", languageId: "noir", command: "python3",
+                            args: @[serverPy]))
+    defer: h.close()
+    let a = tmpDir / "a.nr"
+    let b = tmpDir / "b.nr"
+    h.syncDocument(a, "fn a() {\n    ERROR_HERE();\n}\n", 1, nowMsWall())
+    h.syncDocument(b, "fn b() {\n    WARN_HERE();\n}\n", 1, nowMsWall())
+    let va = h.vmOf(a)
+    let vb = h.vmOf(b)
+    check h.pumpUntil(proc(): bool = va.lsp.diagnosticKindAt(2) == gdkError and
+                                    vb.lsp.diagnosticKindAt(2) == gdkWarning)
+    check va.lsp.diagnosticKindAt(2) == gdkError
+    check vb.lsp.diagnosticKindAt(2) == gdkWarning
+    # An edit goes to the server as a debounced didChange.
+    h.syncDocument(a, "fn a() {\n    fine();\n    ERROR_HERE();\n}\n", 2, nowMsWall())
+    check h.pumpUntil(proc(): bool = va.lsp.diagnosticKindAt(3) == gdkError and
+                                    va.lsp.diagnosticKindAt(2) == gdkNone)
+    # The server crashes; both documents learn it; it is restarted and synced.
+    h.syncDocument(b, "CRASH_SERVER_NOW\n", 2, nowMsWall())
+    check h.pumpUntil(proc(): bool = vb.lsp.serverStatus in {lssCrashed, lssRestarting})
+    h.syncDocument(b, "fn b() {\n    WARN_HERE();\n}\n", 3, nowMsWall())
+    check h.pumpUntil(proc(): bool = vb.lsp.diagnosticKindAt(2) == gdkWarning and
+                                    va.lsp.diagnosticKindAt(3) == gdkError, 15.0)
+    check vb.lsp.restartCount >= 1
+
+suite "CTFEAT-M5 NativeLspGutterClient hardening":
+  test "a server that never reads: sends never block, the queue stays bounded, stop never waits":
+    let tmpDir = getTempDir() / ("ct_gutter_deaf_" & $getCurrentProcessId())
+    removeDir(tmpDir)
+    createDir(tmpDir)
+    defer: removeDir(tmpDir)
+    let deaf = tmpDir / "deaf.py"
+    # Never reads stdin; chatters on stderr (which must be drained).
+    writeFile(deaf, "import sys, time\nfor i in range(100000):\n    sys.stderr.write('x' * 200 + '\\n')\nwhile True:\n    time.sleep(1)\n")
+    let c = startNativeLspGutterClient("python3", @[deaf], workingDir = tmpDir)
+    let big = repeat("y", 100_000)
+    var worstMs = 0.0
+    for i in 1 .. 60:
+      let t0 = epochTime()
+      c.sendDidChange("file:///a.nr", uint64(i), big & $i)
+      for j in 1 .. 5:
+        c.sendDidChange("file:///other" & $j & ".nr", uint64(i), "z")
+      discard c.drainInto(nil)
+      worstMs = max(worstMs, (epochTime() - t0) * 1000.0)
+    checkpoint "worst send burst while the server reads nothing: " &
+               formatFloat(worstMs, ffDecimal, 3) & " ms"
+    check worstMs < 20.0
+    check c.replacedDidChanges > 0
+    check c.queuedFrameCount <= MaxQueuedFrames
+    check c.queuedFrameCount <= 7
+    let t0 = epochTime()
+    c.stop()
+    let stopMs = (epochTime() - t0) * 1000.0
+    checkpoint "stop: " & formatFloat(stopMs, ffDecimal, 1) & " ms"
+    check stopMs < 200.0
+    sleep(300)
+    discard reapDetachedLspClients()
+    check detachedLspClientCount() == 0
+
+  test "request bookkeeping is removed on reply and on cancel":
+    let tmpDir = getTempDir() / ("ct_gutter_maps_" & $getCurrentProcessId())
+    removeDir(tmpDir)
+    createDir(tmpDir)
+    defer: removeDir(tmpDir)
+    let serverPy = tmpDir / "srv.py"
+    writeFile(serverPy, RealStdioLspServerPy)
+    let c = startNativeLspGutterClient("python3", @[serverPy], workingDir = tmpDir)
+    defer: c.stop()
+    let t0 = epochTime()
+    while not c.initialized and epochTime() - t0 < 5.0:
+      discard c.drainInto(nil)
+      sleep(10)
+    check c.initialized
+    var answered = 0
+    for i in 1 .. 20:
+      check c.sendCodeActionRequest(uint64(i), "file:///a.nr", 1, i, [],
+        proc(r: LspCodeActionReply) =
+          if r.ok: inc answered)
+    check c.pendingRequestCount == 20
+    let t1 = epochTime()
+    while answered < 20 and epochTime() - t1 < 5.0:
+      discard c.drainInto(nil)
+      sleep(10)
+    check answered == 20
+    check c.pendingRequestCount == 0
+    for i in 100 .. 109:
+      check c.sendCodeActionRequest(uint64(i), "file:///a.nr", 1, 1, [])
+      c.sendCancelRequest(uint64(i))
+    check c.pendingRequestCount == 0
+
+suite "CTFEAT-M5 VcsGutterWorker: priority, single delivery, reclaimed threads":
+  test "a visible document is diffed before a hidden one, each answer delivered once":
+    let worker = startVcsGutterWorker(artificialDelayMs = 150)
+    defer: worker.stop()
+    let dir = getTempDir() / ("ct_gutter_prio_" & $getCurrentProcessId())
+    createDir(dir)
+    defer: removeDir(dir)
+    var order: seq[string] = @[]
+    let provider = worker.makeVcsGutterProvider()
+    proc ask(name: string; visible: bool; svc: VcsGutterService) =
+      provider(VcsDiffRequest(filePath: dir / name, documentVersion: 1,
+                              currentText: "x\n", visible: visible),
+               proc(r: VcsDiffResponse) =
+                 order.add name
+                 discard svc.handleResponse(r))
+    let svcs = @[newVcsGutterService(), newVcsGutterService(), newVcsGutterService()]
+    for i, n in ["first", "hidden", "shown"]:
+      svcs[i].filePath = dir / n
+      svcs[i].documentVersion = 1
+    ask("first", true, svcs[0])
+    ask("hidden", false, svcs[1])
+    ask("shown", true, svcs[2])
+    let t0 = epochTime()
+    while order.len < 3 and epochTime() - t0 < 5.0:
+      discard worker.drainInto(svcs[0])
+      sleep(10)
+    check order == @["first", "shown", "hidden"]
+    for s in svcs:
+      check s.completedDiffs == 1
+
+  test "a worker stopped mid-call is reclaimed once its thread finishes":
+    let worker = startVcsGutterWorker(artificialDelayMs = 200)
+    worker.request(getTempDir() / "nowhere.nr", 1, "x\n")
+    check worker.busy
+    let t0 = epochTime()
+    worker.stop()
+    check (epochTime() - t0) < 0.1
+    check detachedGutterWorkerCount() >= 1
+    sleep(400)
+    discard reapDetachedGutterWorkers()
+    check detachedGutterWorkerCount() == 0

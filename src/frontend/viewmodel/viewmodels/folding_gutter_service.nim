@@ -160,14 +160,14 @@ proc openDocument*(svc: FoldingGutterService; uri, text: string; nowMs: int64) =
     svc.pendingDebounce = false
   svc.notifyChange()
 
-proc applyLiveEdit*(svc: FoldingGutterService; newText: string;
-                    editStartLine, oldEndLine, newEndLine: int;
-                    nowMs: int64) =
+proc applyLiveEditRange*(svc: FoldingGutterService;
+                         editStartLine, oldEndLine, newEndLine: int;
+                         nowMs: int64) =
   ## Shift fold ranges & collapsed heads immediately in O(folds) without
   ## splitting or rescanning the full document on every keystroke; defer full
-  ## indentation/LSP recomputation to debounced `poll()`.
+  ## indentation/LSP recomputation to debounced `poll()`, which is handed the
+  ## text then.
   if svc.isNil: return
-  discard newText
   inc svc.documentVersion
   let startL = max(1, editStartLine)
   let oldEnd = max(startL, oldEndLine)
@@ -212,6 +212,13 @@ proc applyLiveEdit*(svc: FoldingGutterService; newText: string;
   svc.debounceDeadlineMs = nowMs + svc.debounceMs
   svc.notifyChange()
 
+proc applyLiveEdit*(svc: FoldingGutterService; newText: string;
+                    editStartLine, oldEndLine, newEndLine: int;
+                    nowMs: int64) =
+  ## `applyLiveEditRange`; the text is read at the debounced `poll`.
+  discard newText
+  svc.applyLiveEditRange(editStartLine, oldEndLine, newEndLine, nowMs)
+
 proc applyLspFoldRanges*(svc: FoldingGutterService; reply: LspFoldRangeReply): bool =
   if svc.isNil: return false
   if reply.uri != svc.uri or reply.documentVersion < svc.documentVersion:
@@ -224,6 +231,14 @@ proc applyLspFoldRanges*(svc: FoldingGutterService; reply: LspFoldRangeReply): b
   svc.setRanges(reply.ranges)
   svc.notifyChange()
   true
+
+proc nextDeadlineMs*(svc: FoldingGutterService): int64 =
+  ## The earliest moment `poll` has work to do, or -1 when it has none.
+  if svc.isNil or not svc.pendingDebounce: -1
+  else: max(0'i64, svc.debounceDeadlineMs)
+
+proc isDue*(svc: FoldingGutterService; nowMs: int64): bool =
+  not svc.isNil and svc.pendingDebounce and nowMs >= svc.debounceDeadlineMs
 
 proc poll*(svc: FoldingGutterService; currentText: string; nowMs: int64) =
   if svc.isNil or not svc.pendingDebounce: return

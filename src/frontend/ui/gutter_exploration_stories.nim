@@ -515,8 +515,9 @@ proc mountGutterExplorationShared*(container: isonim_dom.Element;
         let lines = splitDocumentLines(txt)
         storyVm.currentText = txt
         storyVm.lineCount = max(1, lines.len)
-        storyVm.vcs.currentText = txt
-        storyVm.vcs.currentLines = lines
+        # The service diffs HEAD against the text it is handed now
+        # (`refreshCurrentLines`), so the edited buffer is all it needs.
+        storyVm.vcs.setCurrentText(txt)
         storyVm.vcs.setBaselineText(GutterDemoHeadBaseline)
         var diags: seq[LspDiagnosticItem] = @[]
         var qfLine = 0

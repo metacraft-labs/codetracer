@@ -3754,44 +3754,7 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
     tabInfo.monacoEditor.config = getConfiguration(tabInfo.monacoEditor)
     tabInfo.monacoEditor.onDidChangeModelContent(proc(event: JsObject) =
       updateMonacoGutterWidth(tabInfo.monacoEditor, self.data.ui.fontSize)
-      if self.editorView == ViewSource and not self.isExpansion:
-        var startL = 1
-        var oldEnd = 1
-        var newEnd = 1
-        var newVal = cstring""
-        let monEd = tabInfo.monacoEditor
-        {.emit: """
-          (function(ed, ev) {
-            try {
-              var m = ed && ed.getModel && ed.getModel();
-              `newVal` = m ? m.getValue() : '';
-              var changes = ev && ev.changes;
-              if (changes && changes.length > 0) {
-                var c = changes[0];
-                var r = c.range || {};
-                `startL` = r.startLineNumber || 1;
-                `oldEnd` = r.endLineNumber || `startL`;
-                var nl = String(c.text || '').split('\n').length - 1;
-                `newEnd` = `startL` + nl;
-              }
-            } catch (_) {}
-          })(`monEd`, `event`);
-        """.}
-        notifyEditorGutterEdit(self.id, $newVal, startL, oldEnd, newEnd)
     )
-    if self.editorView == ViewSource and not self.isExpansion:
-      let monEd = tabInfo.monacoEditor
-      let onCursorCb = proc(ln: int) = notifyEditorGutterCursor(self.id, ln)
-      {.emit: """
-        (function(ed, cb) {
-          if (ed && typeof ed.onDidChangeCursorPosition === 'function') {
-            ed.onDidChangeCursorPosition(function(ev) {
-              var ln = ev && ev.position && ev.position.lineNumber;
-              if (ln >= 1) cb(ln);
-            });
-          }
-        })(`monEd`, `onCursorCb`);
-      """.}
     editorReady = true
   except:
     cerror "editor: " & getCurrentExceptionMsg()
@@ -3804,14 +3767,18 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
         self.data.ui.monacoEditors.add(self.monacoEditor)
       registerLspEditor(self)
       if self.editorView == ViewSource and not self.isExpansion:
-        let initialChrome = chromeSettingsOfConfig(self.data.config).settings
+        # CTFEAT-M5: the live gutter. The bridge listens to the editor's own
+        # content, cursor and scroll events; the gutter's marks live in the
+        # line-number cells, so a change of them redraws the line numbers.
         let edComp = self
         discard attachEditorGutterBridge(
-          self.id, $self.path, $tabInfo.source, initialChrome,
+          self.id, $self.path,
+          proc(): Config =
+            if edComp.isNil or edComp.data.isNil: nil else: edComp.data.config,
           tabInfo.monacoEditor.toJs,
           proc() =
             if not edComp.isNil and not edComp.monacoEditor.isNil:
-              edComp.updateLineNumbersOnly())
+              edComp.refreshGutterLineNumbers())
       self.markEditorScope(self.monacoEditor)
       # Build-Output-Pane.md §3.9: the last build's diagnostics in it.
       if not onMonacoEditorReady.isNil:
