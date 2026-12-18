@@ -15,6 +15,12 @@ import ../types
 var chordOfAction*: proc(action: ClientAction): cstring = nil
   ## Installed by `ui/key_router` at load.
 
+var chordOfOperation*: proc(operation: string): cstring = nil
+  ## The chord for an OPERATION NAME (`debugger.run-to-cursor`), for the
+  ## surfaces that name operations rather than `ClientAction`s — the editor
+  ## menu's line motions (`headless_app/editor_line_motions`, DM-AREQ5).
+  ## Installed by `ui/key_router` at load.
+
 var heldChords: JsAssoc[cstring, cstring]
   ## The chords already looked up while `holdingChords` runs, by action.
   ## Nil outside it.
@@ -29,6 +35,19 @@ proc displayedChord*(action: ClientAction): cstring =
   if heldChords.hasKey(key):
     return heldChords[key]
   result = chordOfAction(action)
+  heldChords[key] = result
+
+proc displayedChordOf*(operation: string): cstring =
+  ## The chord shown beside `operation`, or "" when no key reaches it here
+  ## (`displayedChord` for an operation name; held like it).
+  if chordOfOperation.isNil or operation.len == 0:
+    return cstring""
+  if heldChords.isNil:
+    return chordOfOperation(operation)
+  let key = cstring("op:" & operation)
+  if heldChords.hasKey(key):
+    return heldChords[key]
+  result = chordOfOperation(operation)
   heldChords[key] = result
 
 template holdingChords*(body: untyped) =

@@ -977,7 +977,7 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
       showInertNote("no pane " & side & " of the focused one")
     return nkHandled
   of "debugger.smart-jump", "debugger.run-to-cursor",
-     "debugger.source-call-jump":
+     "debugger.reverse-run-to-cursor", "debugger.source-call-jump":
     let editor = focusedEditorView()
     if not editor.isNil and not editorJumpHook.isNil and
        editorJumpHook(editor, res.operation):
@@ -1322,10 +1322,10 @@ proc selectDesktopKeymap*(model: BaseKeymap) =
   if not onKeymapChanged.isNil:
     onKeymapChanged()
 
-proc chordForAction*(action: ClientAction): cstring =
-  ## THE CHORD TO SHOW for `action` — the one that runs it where the focus
-  ## is now (KL-8). "" when no key reaches it.
-  let op = operationOfClientAction($action)
+proc chordForOperation*(op: string): cstring =
+  ## THE CHORD TO SHOW for operation `op` (`name` or `name(argument)`) — the
+  ## one that runs it where the focus is now (KL-8), the user's
+  ## `keybindings.json` rows included. "" when no key reaches it.
   if op.len == 0:
     return cstring""
   let facts = desktopFacts()
@@ -1346,7 +1346,13 @@ proc chordForAction*(action: ClientAction): cstring =
     chordMemo.chords[op] = chordMemo.lookup.chordFor(deskRouter, name, arg)
   cstring(chordMemo.chords[op])
 
+proc chordForAction*(action: ClientAction): cstring =
+  ## THE CHORD TO SHOW for `action` — the one that runs it where the focus
+  ## is now (KL-8). "" when no key reaches it.
+  chordForOperation(operationOfClientAction($action))
+
 chord_display.chordOfAction = chordForAction
+chord_display.chordOfOperation = chordForOperation
 
 proc shortcutReferenceHere*(): tuple[lines: seq[ReferenceLine], scope: string] =
   ## The shortcut reference for where the focus is NOW (the shortcuts dialog

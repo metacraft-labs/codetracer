@@ -513,6 +513,10 @@ const
     BaseRow(chords: "Ctrl+F8", operation: "debugger.smart-jump", whenText: "editorFocus && " & Debug),
     BaseRow(chords: "Ctrl+F10", operation: "debugger.run-to-cursor",
             whenText: "editorFocus && " & Debug),
+    # DM-AREQ5: Run to Cursor's backward mirror, on the same key with Shift
+    # (the CUA base's reverse convention: `F10` / `Shift+F10`).
+    BaseRow(chords: "Ctrl+Shift+F10", operation: "debugger.reverse-run-to-cursor",
+            whenText: "editorFocus && " & Debug),
     BaseRow(chords: "Ctrl+F11", operation: "debugger.source-call-jump",
             whenText: "editorFocus && " & Debug),
     BaseRow(chords: "Alt+Shift+M", operation: "flow.set-multiline", whenText: Debug, table: G),

@@ -26,6 +26,7 @@ import ../viewmodel/store/replay_data_store
 from ../viewmodel/store/types as store_types import TracepointSweepSpec,
   TracepointSweepHit
 import ../viewmodel/sdk/tracepoints
+from ../viewmodel/viewmodels/moment_jumps import tickMomentOf
 from ../viewmodel/viewmodels/timeline_vm import
   TimelineVM, createTimelineVM
 from ./mode_layouts import isEditingMode
@@ -807,14 +808,32 @@ proc createContextMenuItems(self: TraceComponent, ev: js): seq[ContextMenuItem] 
   # var expandTraceValue:    ContextMenuItem
   var contextMenu:         seq[ContextMenuItem]
 
-  let localValues = self.locals[max(cast[int](ev.currentTarget.rowIndex) - 1, 0)]
+  let rowIndex = max(cast[int](ev.currentTarget.rowIndex) - 1, 0)
+  let localValues = self.locals[rowIndex]
   let name = if localValues.len() > 1: "values" else: "value"
+  # DM-AREQ3: a trace-log row is the tracepoint's values at ITS stop, so they
+  # are pinned there. The row's stop is known only when the rows and the
+  # tracepoint's results correspond one to one; otherwise the moment is left
+  # to the Scratchpad, which pins the session's current stop.
+  var results = default(typeof(self.tracepoint.results))
+  if not self.tracepoint.isNil:
+    results = self.tracepoint.results
+  let moment =
+    if results.len == self.locals.len and rowIndex < results.len and
+        not results[rowIndex].isNil:
+      let stop = results[rowIndex]
+      tickMomentOf(uint64(max(0, stop.rrTicks)),
+                   store_types.Location(file: $stop.path, line: stop.line),
+                   functionName = $stop.functionName, callKey = $stop.key)
+    else: ScratchpadMoment()
   addToScratchpad = ContextMenuItem(
     name: cstring(fmt"Add {name} to scratchpad"),
     hint: "",
     handler: proc(e: Event) =
       for local in localValues:
-        self.api.emit(InternalAddToScratchpad, ValueWithExpression(expression: local[0], value: local[1]))
+        self.api.emit(InternalAddToScratchpad,
+          ValueWithExpression(expression: local[0], value: local[1],
+                              moment: moment))
   )
 
   contextMenu &= addToScratchpad

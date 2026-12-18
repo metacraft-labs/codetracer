@@ -192,6 +192,9 @@ const
             table: G),
     BaseRow(chords: "Ctrl+X Ctrl+A Ctrl+R", operation: "debugger.continue", whenText: Debug,
             table: G),
+    # GUD's `gud-until` (`C-x C-a C-u`): continue to the caret's line.
+    BaseRow(chords: "Ctrl+X Ctrl+A Ctrl+U", operation: "debugger.run-to-cursor",
+            whenText: "editorFocus && " & Debug, table: G),
     BaseRow(chords: "Ctrl+X Ctrl+A Ctrl+B", operation: "editor.toggle-breakpoint",
             whenText: "editorFocus", table: G),
     # Editor-Pane.md § Inline breakpoints: GUD names no column breakpoint, so
@@ -212,6 +215,12 @@ const
     BaseRow(chords: "F12", operation: "debugger.step-out", whenText: Debug, table: G),
     BaseRow(chords: "Shift+F12", operation: "debugger.reverse-step-out", whenText: Debug,
             table: G),
+    # DM-AREQ5: GUD names no reverse `until`, so the desktop's F-keys
+    # (§3.8's rule) for Run to Cursor and its backward mirror.
+    BaseRow(chords: "Ctrl+F10", operation: "debugger.run-to-cursor",
+            whenText: "editorFocus && " & Debug, table: G),
+    BaseRow(chords: "Ctrl+Shift+F10", operation: "debugger.reverse-run-to-cursor",
+            whenText: "editorFocus && " & Debug, table: G),
     BaseRow(chords: "Alt+F10", operation: "debugger.step-over-statement", whenText: Debug,
             table: G),
     BaseRow(chords: "Alt+Shift+F10", operation: "debugger.reverse-step-over-statement",

@@ -164,6 +164,11 @@ const
     op("debugger.reset-operation", GlobalTable, "Reset Operation"),
     op("debugger.smart-jump", GlobalTable, "Smart Jump"),
     op("debugger.run-to-cursor", GlobalTable, "Run to Cursor"),
+    # DM-AREQ5 (Editor-Pane.md § Line motions): Run to Cursor's mirror — the
+    # line at the caret (or the menu's line) reached BACKWARD only
+    # (`ct/source-line-jump` with `BackwardJump`); a line the recording
+    # reaches only later is refused, never run forward to.
+    op("debugger.reverse-run-to-cursor", GlobalTable, "Reverse Run to Cursor"),
     op("debugger.source-call-jump", GlobalTable, "Jump to Call"),
     op("debugger.previous-call", GlobalTable, "Jump to Previous Call"),
     op("debugger.next-call", GlobalTable, "Jump to Next Call"),
@@ -569,8 +574,6 @@ const
     op("flow.zoom-loop-out", GlobalTable, "Flow: Zoom Loop Out"),
     op("flow.loop-level-at-position", GlobalTable,
        "Flow: Loop Level at Position"),
-    op("debugger.jump-backward-to-line", GlobalTable, "Jump Backward to Line",
-       oaTarget),
     op("debugger.jump-forward-to-call", GlobalTable, "Jump Forward to Call",
        oaTarget),
     op("debugger.jump-backward-to-call", GlobalTable, "Jump Backward to Call",
@@ -605,6 +608,9 @@ const
        "Go to this call", oaTarget),
     op("calltrace.toggle-call", PaneTablePrefix & "calltrace",
        "Expand or collapse this call", oaTarget),
+    # DM-AREQ4 (Call-Trace-Pane.md): pin this call's moment in the Scratchpad.
+    op("calltrace.remember-moment", PaneTablePrefix & "calltrace",
+       "Remember Moment", oaTarget),
     op("event-log.jump", PaneTablePrefix & "eventLog", "Go to this event",
        oaTarget),
     op("event-log.show-content", PaneTablePrefix & "eventLog",
@@ -639,6 +645,9 @@ const
        "Go to this output", oaTarget),
     op("scratchpad.remove", PaneTablePrefix & "scratchpad", "Remove this value",
        oaTarget),
+    # DM-AREQ3 (Scratchpad-Pane.md): back to the moment the entry was pinned.
+    op("scratchpad.jump-to-moment", PaneTablePrefix & "scratchpad",
+       "Jump to Pinned Moment", oaTarget),
     op("vcs.open-file-diff", PaneTablePrefix & "vcs", "Open this file's diff",
        oaTarget),
     op("vcs.toggle-commit", PaneTablePrefix & "vcs",

@@ -111,6 +111,10 @@ const
     ("fileTree", "li.jstree-node", "value"),
     # Points (K31).
     ("pointList", "[data-point-index]", "row"),
+    # The Scratchpad (DM-AREQ3): an entry's own controls press themselves; a
+    # right press on the rest of it opens its menu ("Jump to Pinned Moment").
+    ("scratchpad", "button", ""),
+    ("scratchpad", "[data-scratchpad-index]", "value"),
     # Terminal Output (K32): a fragment, and a line past its text.
     ("terminalOutput", "[data-event-index]", "row"),
     ("terminalOutput", ".terminal-line", "row"),

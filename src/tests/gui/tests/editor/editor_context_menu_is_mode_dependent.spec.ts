@@ -55,7 +55,7 @@ const EDIT_ONLY = ["Cut", "Paste", "Replace"];
 const DEBUG_ONLY = [
   "Jump to line",
   "Run to Cursor",
-  "Jump backward to line",
+  "Reverse Run to Cursor",
   "Jump to call",
   "Jump forward to call",
   "Jump backward to call",

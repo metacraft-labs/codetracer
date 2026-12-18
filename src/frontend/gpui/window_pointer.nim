@@ -69,12 +69,13 @@ func kindOfPart(part: string): HitKind =
   case part
   of $gcpFileNode, $gcpEventRow, $gcpVariable, $gcpCallRow, $gcpPoint,
      $gcpCallArg, $gcpVcsFile, $gcpVcsCommit, $gcpHistoryEntry, $gcpOriginHop,
-     $gcpPluginNode:
+     $gcpPluginNode, $gcpScratchRow:
     hkRow
   of $gcpGutter: hkGutterGlyph
   of $gcpCode: hkEditorText
   of $gcpTab: hkTab
-  of $gcpEventHeader, $gcpScratchClose, $gcpValue, $gcpPosition,
+  of $gcpEventHeader, $gcpScratchClose, $gcpScratchRefocus, $gcpValue,
+     $gcpPosition,
      $gcpStateControl, $gcpAddWatch:
     hkControl
   of $gcpCallSearch: hkTextInput

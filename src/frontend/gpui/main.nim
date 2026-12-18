@@ -10443,6 +10443,44 @@ proc problemsKey(r: GpuiRenderer; operation: string): bool =
 proc afterMove(r: GpuiRenderer)
   ## Forward-declared for the Low Level Code host's moves.
 
+# ---------------------------------------------------------------------------
+# DM-AREQ3 / DM-AREQ4: pinned moments (Scratchpad-Pane.md, Call-Trace-Pane.md)
+# ---------------------------------------------------------------------------
+
+proc refocusScratchpadEntry(r: GpuiRenderer; index: int) =
+  ## "Jump to Pinned Moment": the session back where Scratchpad entry
+  ## `index` was pinned (`HeadlessDebugSession.refocusScratchpad`), the
+  ## panes following the move; a refusal is traced, the session unmoved.
+  try:
+    gSession.refocusScratchpad(index)
+  except CatchableError as e:
+    traceGesture("scratchpad: could not jump to the pinned moment: " & e.msg)
+    return
+  traceGesture("scratchpad: jumped to the moment of entry #" & $index)
+  afterMove(r)
+
+proc rememberCallMomentOf(r: GpuiRenderer; callIndex: int64) =
+  ## Call Trace's "Remember Moment": the call's moment pinned into the
+  ## Scratchpad (`HeadlessDebugSession.rememberCallMoment`).
+  let why = gSession.rememberCallMoment(callIndex)
+  traceGesture(if why.len == 0: "remembered the moment of call #" & $callIndex
+               else: "could not remember the call's moment: " & why)
+  redrawPaneOf(r, paneScratchpad)
+
+proc lineMotionTo(r: GpuiRenderer; path: string; line: int;
+                  behaviour: string) =
+  ## DM-AREQ5: a line motion — "Jump to line" (`smart`), "Run to Cursor"
+  ## (`forward`), "Reverse Run to Cursor" (`backward`) — to `path:line`,
+  ## from the editor menu or the caret's chord. A motion the engine refuses
+  ## (no visit in that direction) leaves the session where it was and says
+  ## why.
+  try:
+    gSession.sourceLineJump(path, line, behaviour)
+  except CatchableError as e:
+    traceGesture("line jump failed: " & e.msg)
+    return
+  afterMove(r)
+
 proc lowLevelGoTo(r: GpuiRenderer; target: SourceLineRef) =
   ## Move the debugger to an instruction's source line — the engine's move
   ## the desktop's click asks for (`ct/source-line-jump`) — and follow it.
@@ -12152,14 +12190,18 @@ proc nimTraceLinesOf(path: string): seq[string] =
     return gDebugDocs[path].lines
   @[]
 
+proc windowChordOf(op: string): string =
+  ## The chord this window's router runs `op` with where the focus is now,
+  ## the user's rows included ("" none) — every menu hint's source
+  ## (DM-AREQ5, `pane_clicks.ChordOf`).
+  gRouter.chordFor(op, windowSessionFacts(), windowScopePath(), nmNormal, "")
+
 proc nimTraceEntriesAt(path: string; line, column: int): seq[NimTraceEntry] =
   ## The editor menu's Nim trace entries at `line:column`, hinted with the
   ## active base's chords.
   nimTraceEntriesOf(
     availableNimTraceActions(path, nimTraceLinesOf(path), line, column),
-    proc(op: string): string =
-      gRouter.chordFor(op, windowSessionFacts(), windowScopePath(),
-                       nmNormal, ""))
+    windowChordOf)
 
 proc editorMenuAt(path: string; line, column: int): ContextMenuModel =
   ## The editor menu for a press on `column` of `path:line`.
@@ -12184,13 +12226,12 @@ proc editorMenuAt(path: string; line, column: int): ContextMenuModel =
                                         rust = path.endsWith(".rs"))
   editorTextContextMenu(path, line, lineText = text, column = column,
                         token = token, tokenError = tokenError,
+                        symbol = valueSymbolAt(text, column),
                         breakpoint = onLine, fileHasBreakpoints = inFile,
                         anyBreakpoints = any,
                         inlineBreakpoint = columnBreakpointAt(
                           gSession.heldBreakpoints(path), line, column),
-                        inlineChord = gRouter.chordFor(
-                          "editor.toggle-inline-breakpoint",
-                          windowSessionFacts(), windowScopePath(), nmNormal, ""),
+                        chordOf = windowChordOf,
                         nimTrace = nimTraceEntriesAt(path, line, column))
 
 # ---- the window's maximised container --------------------------------------
@@ -12500,11 +12541,13 @@ proc originVariable(): string =
   if gSession.isNil or gSession.session.stateVM.isNil: ""
   else: gSession.session.stateVM.selectedPath.val
 
-proc walkValueOrigin(r: GpuiRenderer; reverse: bool) =
+proc walkValueOrigin(r: GpuiRenderer; reverse: bool; variable = "") =
   ## `editor.jump-to-value-origin` (`o`) and `debugger.reverse-origin`
   ## (`Shift+O`), by the terminal's rule (`origin_walk`): `o` walks one hop
   ## deeper into the selected variable's chain and seeks there, `O` returns
-  ## the way `o` came.
+  ## the way `o` came. `variable` names the value to walk instead of the
+  ## selected one — the editor menu's "Jump to Value Origin" on the symbol
+  ## under the pointer (DM-AREQ5).
   if gSession.isNil:
     return
   if reverse:
@@ -12519,7 +12562,7 @@ proc walkValueOrigin(r: GpuiRenderer; reverse: bool) =
     traceGesture(originNotification(gOriginNav, oqReady))
     afterMove(r)
     return
-  let variable = originVariable()
+  let variable = if variable.len > 0: variable else: originVariable()
   if variable.len == 0:
     traceGesture("no variable selected — `o` acts on the variable selected " &
                  "in the Variables pane")
@@ -12695,17 +12738,13 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
       lowLevelGoTo(r, outcome.jumpTo)
     else:
       lowLevelSelected(r)
-  of caJumpToLine, caRunToCursor, caJumpBackwardToLine:
-    try:
-      gSession.sourceLineJump(target.path, target.line,
-        (case action
-         of caRunToCursor: "forward"
-         of caJumpBackwardToLine: "backward"
-         else: "smart"))
-    except CatchableError as e:
-      traceGesture("line jump failed: " & e.msg)
-      return
-    afterMove(r)
+  of caJumpToLine, caRunToCursor, caReverseRunToCursor:
+    lineMotionTo(r, target.path, target.line, lineJumpBehaviourOf(action))
+  of caJumpToValueOrigin:
+    # DM-AREQ5: what the entry's chord (`o`, CUA's `Ctrl+Shift+O`) does, on
+    # the symbol under the pointer: one hop into its origin chain, and the
+    # session sought there.
+    walkValueOrigin(r, reverse = false, variable = target.expression)
   of caJumpToCall, caJumpForwardToCall, caJumpBackwardToCall:
     if target.token.len == 0:
       traceGesture(if target.tokenError.len > 0:
@@ -12758,9 +12797,23 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
     # CTF-M3: an entry of the Agent Harbor session list; the session's id is
     # the entry's value, carried in `target.text`.
     openAgentHarborSession(r, target.text)
+  of caRememberMoment:
+    rememberCallMomentOf(r, target.index)
+  of caJumpToPinnedMoment:
+    refocusScratchpadEntry(r, int(target.index))
+  of caRemoveScratchpadEntry:
+    let vm = gSession.session.scratchpadVM
+    if not vm.isNil:
+      vm.removeValue(int(target.index))
+    redrawPaneOf(r, paneScratchpad)
   of caAddValueToScratchpad, caAddAllValuesToScratchpad:
+    # DM-AREQ3: each value pinned at the moment it belongs to (a call
+    # argument's call, a history entry's tick, else the current stop).
+    let source = target.scratchpadMomentSourceOf()
+    let moment = gSession.scratchpadMomentOf(source.behaviour, source.index,
+                                             source.tick)
     for (name, value) in target.scratchpadSamplesOf(action):
-      gSession.addToScratchpad(name, value)
+      gSession.addToScratchpad(name, value, moment)
     traceGesture("scratchpad " &
                  $gSession.session.scratchpadVM.entries.val.len & " value(s)")
     redrawPaneOf(r, paneScratchpad)
@@ -14317,6 +14370,11 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
     vm.removeValue(int(c.target.index))
     traceGesture("scratchpad " & $vm.entries.val.len & " value(s)")
     redrawPaneOf(r, paneScratchpad)
+  onTarget("scratchpad.jump-to-moment"):
+    # DM-AREQ3: "Jump to Pinned Moment" — back where the entry was pinned.
+    refocusScratchpadEntry(r, int(c.target.index))
+  onTarget("calltrace.remember-moment"):
+    rememberCallMomentOf(r, c.target.index)
   onTarget("scratchpad.add-value"):
     gSession.addToScratchpad(c.target.expression, c.target.text)
     traceGesture("scratchpad " &
@@ -14431,6 +14489,18 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
     if gSession.isNil:
       return false
     copyToClipboard(gSession.getCurrentFile(), "the path"))
+  # DM-AREQ5: the line motions at the editor's caret — CUA's `Ctrl+F8`,
+  # `Ctrl+F10` and `Ctrl+Shift+F10` — the moves the editor menu's entries
+  # make at the menu's line (`lineMotionTo`).
+  window.onEach(["debugger.smart-jump", "debugger.run-to-cursor",
+                 "debugger.reverse-run-to-cursor"], act do:
+    let path = editorPath()
+    if gSession.isNil or path.len == 0:
+      traceGesture("there is no file in the editor to run to")
+      return
+    let line = if gDebugDocs.hasKey(path): gDebugDocs[path].caretLine
+               else: max(1, gEditorSurface.executionLine)
+    lineMotionTo(r, path, line, lineJumpBehaviourOfOperation(c.name)))
   window.onEach(["editor.jump-to-value-origin", "debugger.reverse-origin"], act do:
     walkValueOrigin(r, reverse = c.name == "debugger.reverse-origin"))
   window.bindOp(ShowValueOriginOperation, act do:
@@ -15243,6 +15313,24 @@ proc onPaneClick(c: GPaneClick) =
     discard pressElement(r, paneScratchpad, ekButton, "scratchpad.remove",
                          ContextTarget(pane: paneScratchpad, index: c.index),
                          gestureOfClick(c), c.x, c.y)
+  of gcpScratchRefocus:
+    # DM-AREQ3: an entry's "Jump to Pinned Moment" control.
+    if c.button != gbLeft or session.scratchpadVM.isNil:
+      return
+    discard pressElement(r, paneScratchpad, ekButton,
+                         "scratchpad.jump-to-moment",
+                         ContextTarget(pane: paneScratchpad, index: c.index),
+                         gestureOfClick(c), c.x, c.y)
+  of gcpScratchRow:
+    # DM-AREQ3: a right press on an entry opens its menu.
+    let vm = session.scratchpadVM
+    if c.button != gbRight or vm.isNil:
+      return
+    let entries = vm.entries.val
+    if c.index < 0 or c.index >= entries.len.int64:
+      return
+    openContextMenuAt(r, scratchpadEntryContextMenu(c.index,
+                        entries[c.index.int].moment.captured), c.x, c.y)
   of gcpPosition:
     # K37: the footer's location — the current file's path copied, as the
     # desktop's copy control copies it (measured: the path, no line).

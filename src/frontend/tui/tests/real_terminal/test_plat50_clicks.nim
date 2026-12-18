@@ -374,14 +374,18 @@ suite "PLAT-50 on a real terminal: the editor (K10-K13)":
     # `menus.editorText`).
     let (rcopy, ccopy) = s.findRow("Copy", fromCol = cc - 4)
     var order: seq[int] = @[]
+    # DM-AREQ5: the press is on `left`, an inspectable symbol, so "Jump to
+    # Value Origin" follows the call jumps.
     for label in ["Find", "Jump to line", "Run to Cursor",
-                  "Jump backward to line", "Jump to call",
+                  "Reverse Run to Cursor", "Jump to call",
                   "Jump forward to call", "Jump backward to call",
+                  "Jump to Value Origin",
                   "Add breakpoint", "Add Inline Breakpoint", "Add tracepoint"]:
       order.add s.findRow(label, fromCol = cc - 4)[0]
     ck rcopy >= 0
     ck order == @[rcopy + 1, rcopy + 2, rcopy + 3, rcopy + 4, rcopy + 5,
-                  rcopy + 6, rcopy + 7, rcopy + 8, rcopy + 9, rcopy + 10]
+                  rcopy + 6, rcopy + 7, rcopy + 8, rcopy + 9, rcopy + 10,
+                  rcopy + 11]
     ck rc == rcopy + 3
     # Every entry is enabled, as on the desktop: none drawn in the
     # disabled (italic) tier.

@@ -1011,7 +1011,7 @@ proc attachOmniscienceContextMenu*(
         ("copy", "Copy", "Ctrl+C"),
         ("jump-line", "Jump to line", "Ctrl+Click"),
         ("run-to-cursor", "Run to Cursor", "Ctrl+F10"),
-        ("jump-backward", "Jump backward to line", ""),
+        ("jump-backward", "Reverse Run to Cursor", "Ctrl+Shift+F10"),
         ("jump-call", "Jump to call", "Ctrl+Alt+Click"),
       ],
       @[

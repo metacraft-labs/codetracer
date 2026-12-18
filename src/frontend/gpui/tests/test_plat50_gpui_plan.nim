@@ -296,7 +296,7 @@ suite "PLAT-50 GPUI: the event log, the editor and the timeline":
     var labels: seq[string] = @[]
     for (l, _) in entries: labels.add l
     ck labels == @["Copy", "Find", "Jump to line", "Run to Cursor",
-                   "Jump backward to line", "Jump to call",
+                   "Reverse Run to Cursor", "Jump to call",
                    "Jump forward to call", "Jump backward to call",
                    "Add breakpoint", "Add Inline Breakpoint", "Add tracepoint"]
     # Every entry enabled, as on the desktop.
@@ -314,11 +314,11 @@ suite "PLAT-50 GPUI: the event log, the editor and the timeline":
     let copied = windowPlan("click:code:31:right,ctx:Copy", trace = copyTrace)
     ck copied.nodesWith("data-ct-context-menu").len == 0
     ck copyTrace.contains("copied line 31: return left + right")
-    # Nothing BEFORE the first stop: "Jump backward to line" finds no step,
+    # Nothing BEFORE the first stop: "Reverse Run to Cursor" finds no step,
     # the window answers (it does not hang on a move that never comes) and
     # the debugger stays where it was.
     var missTrace = ""
-    let miss = windowPlan("click:code:31:right,ctx:Jump backward to line",
+    let miss = windowPlan("click:code:31:right,ctx:Reverse Run to Cursor",
                           trace = missTrace)
     ck miss.executionLine == 1
     ck missTrace.contains("line jump failed: no backward step reaches")

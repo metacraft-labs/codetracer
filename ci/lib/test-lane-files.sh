@@ -1518,6 +1518,10 @@ test_lane_files() {
 		# Measuring a pane stays out of the browser's ResizeObserver delivery.
 		# Only a browser has that delivery loop; jsdom observes nothing.
 		echo src/frontend/tests/pane_measure_resize_loop_chromium_test.nim
+		# DM-M3: the desktop's Call Trace "Remember Moment" and the
+		# Scratchpad's refocus control, clicked through Chromium's pointer
+		# input, send the jump that names the remembered frame.
+		echo src/frontend/tests/dm_m3_moments_chromium_test.nim
 		# A review's loop slider is built when its control is laid out, however
 		# late that is: a ResizeObserver and a real layout, which only a
 		# browser has.

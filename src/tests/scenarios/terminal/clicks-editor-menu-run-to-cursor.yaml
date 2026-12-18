@@ -20,11 +20,12 @@ steps:
   - expect: { at: 'context-menu/menu-item[label="Find"]', geometry: { below: 'context-menu/menu-item[label="Copy"]' } }
   - expect: { at: 'context-menu/menu-item[label="Jump to line"]', geometry: { below: 'context-menu/menu-item[label="Find"]' } }
   - expect: { at: 'context-menu/menu-item[label="Run to Cursor"]', enabled: true, geometry: { below: 'context-menu/menu-item[label="Jump to line"]' } }
-  - expect: { at: 'context-menu/menu-item[label="Jump backward to line"]', geometry: { below: 'context-menu/menu-item[label="Run to Cursor"]' } }
-  - expect: { at: 'context-menu/menu-item[label="Jump to call"]', enabled: true, geometry: { below: 'context-menu/menu-item[label="Jump backward to line"]' } }
+  - expect: { at: 'context-menu/menu-item[label="Reverse Run to Cursor"]', geometry: { below: 'context-menu/menu-item[label="Run to Cursor"]' } }
+  - expect: { at: 'context-menu/menu-item[label="Jump to call"]', enabled: true, geometry: { below: 'context-menu/menu-item[label="Reverse Run to Cursor"]' } }
   - expect: { at: 'context-menu/menu-item[label="Jump forward to call"]', geometry: { below: 'context-menu/menu-item[label="Jump to call"]' } }
   - expect: { at: 'context-menu/menu-item[label="Jump backward to call"]', geometry: { below: 'context-menu/menu-item[label="Jump forward to call"]' } }
-  - expect: { at: 'context-menu/menu-item[label="Add breakpoint"]', geometry: { below: 'context-menu/menu-item[label="Jump backward to call"]' } }
+  - expect: { at: 'context-menu/menu-item[label="Jump to Value Origin"]', geometry: { below: 'context-menu/menu-item[label="Jump backward to call"]' } }
+  - expect: { at: 'context-menu/menu-item[label="Add breakpoint"]', geometry: { below: 'context-menu/menu-item[label="Jump to Value Origin"]' } }
   - expect: { at: 'context-menu/menu-item[label="Add Inline Breakpoint"]', geometry: { below: 'context-menu/menu-item[label="Add breakpoint"]' } }
   - expect: { at: 'context-menu/menu-item[label="Add tracepoint"]', enabled: true, geometry: { below: 'context-menu/menu-item[label="Add Inline Breakpoint"]' } }
   - click: { at: 'context-menu/menu-item[label="Run to Cursor"]' }

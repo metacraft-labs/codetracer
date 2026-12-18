@@ -6,6 +6,8 @@ import
   origin_chain_runtime
 
 import ./presented_value
+from ../viewmodel/store/types as vm_store_types import nil
+from ../viewmodel/viewmodels/moment_jumps import tickMomentOf
 # A press on a value's controls is routed (Input-Routing-And-Keymaps.md §5.1):
 # each control carries its operation and the procedure that performs it on
 # that control; the window's pointer listener runs it when a press resolves to
@@ -397,7 +399,17 @@ proc update*(self: ChartComponent, values: seq[Value], replace: bool) =
   else:
     self.results = lineData
 
-proc createHistoryContextMenu(self: ValueComponent, expression: cstring, value: Value, ev: Event): seq[ContextMenuItem] =
+proc createHistoryContextMenu(self: ValueComponent, expression: cstring, value: Value, ev: Event;
+                              at: types.Location): seq[ContextMenuItem] =
+  ## A value-history row's menu. `at` is the row's location: the value is
+  ## the variable's value THERE, so it is pinned at that moment
+  ## (`Scratchpad-Pane.md` DM-AREQ3), not at the stop the session is on. A
+  ## row with no location (no path) is pinned at the current stop.
+  let moment =
+    if at.path.len == 0: ScratchpadMoment()
+    else: tickMomentOf(uint64(max(0, at.rrTicks)),
+                       vm_store_types.Location(file: $at.path, line: at.line),
+                       functionName = $at.functionName)
   var addToScratchpad:  ContextMenuItem
   var showValueOrigin: ContextMenuItem
   var contextMenu: seq[ContextMenuItem]
@@ -406,7 +418,9 @@ proc createHistoryContextMenu(self: ValueComponent, expression: cstring, value: 
     name: "Add to scratchpad",
     hint: "",
     handler: proc(e: Event) =
-      self.state.api.emit(InternalAddToScratchpad, ValueWithExpression(expression: expression, value: value))
+      self.state.api.emit(InternalAddToScratchpad,
+        ValueWithExpression(expression: expression, value: value,
+                            moment: moment))
   )
 
   contextMenu &= addToScratchpad
@@ -438,7 +452,8 @@ proc historyClick(self: ValueComponent, location: types.Location) =
 
 proc historyContextAction(self: ValueComponent, event: HistoryResult, ev: Event) =
   ev.stopPropagation()
-  let contextMenu = self.createHistoryContextMenu(self.baseExpression, event.value, ev)
+  let contextMenu = self.createHistoryContextMenu(self.baseExpression, event.value, ev,
+                                                  at = event.location)
   let e = ev.toJs
 
   if contextMenu != []:

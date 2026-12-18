@@ -92,6 +92,13 @@ const
     BaseRow(chords: "F5", operation: "debugger.continue", table: G, navModes: N),
     BaseRow(chords: "r c", operation: "debugger.reverse-continue", table: G, navModes: N),
     BaseRow(chords: "Alt+F5", operation: "debugger.reverse-continue", table: G, navModes: N),
+    # DM-AREQ5: the line at the editor's caret, run to forward or (the
+    # mirror) reached backward only — the desktop's F-keys, as `F10` /
+    # `Shift+F10` above are. Shared-base operations with no terminal
+    # `KeyAction`, so not §4.2 rows.
+    BaseRow(chords: "Ctrl+F10", operation: "debugger.run-to-cursor", table: G, navModes: N),
+    BaseRow(chords: "Ctrl+Shift+F10", operation: "debugger.reverse-run-to-cursor", table: G,
+            navModes: N),
     # Time-Travel Seeking
     BaseRow(chords: "[", operation: "debugger.previous-call", table: G, navModes: N),
     BaseRow(chords: "]", operation: "debugger.next-call", table: G, navModes: N),

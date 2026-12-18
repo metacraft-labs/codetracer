@@ -71,6 +71,8 @@ import isonim/viewmodel
 
 import ../store/[replay_data_store, types]
 import origin_chain_types
+import ./moment_jumps
+export moment_jumps
 
 type
   ScratchpadVM* = ref object of ViewModel
@@ -119,7 +121,10 @@ proc canMergeSamples(existing, incoming: ScratchpadValueEntry): bool =
   ## concatenating their text would produce a row the view cannot expand;
   ## errors stay on their own row for the same reason (the view paints the
   ## whole row with the error modifier).
+  ##
+  ## A bare moment (`isMoment`) never merges: it has no sample to append.
   existing.expression == incoming.expression and
+    not existing.isMoment and not incoming.isMoment and
     not existing.hasChildren and not incoming.hasChildren and
     not existing.isError and not incoming.isError
 
@@ -136,6 +141,26 @@ proc repeatsLastSample(existingText, incomingText: string): bool =
     (incomingText.len > 0 and
      existingText.endsWith(scratchpadSampleSeparator & incomingText))
 
+proc currentMoment*(vm: ScratchpadVM): ScratchpadMoment =
+  ## The moment the session stands at now: what a value pinned from the
+  ## current stop (Variable State, the editor, a watch) is pinned at.
+  if vm.store.isNil:
+    return ScratchpadMoment(captured: false)
+  stopMomentOf(vm.store.debugger.val, vm.store.stop.val)
+
+proc withMoments(vm: ScratchpadVM;
+                 entry: ScratchpadValueEntry): ScratchpadValueEntry =
+  ## `entry` with its moment and its per-sample moments filled in: the
+  ## session's current stop when the capture site named no moment, and one
+  ## sample moment per sample when the site gave none.
+  result = entry
+  if not result.moment.captured:
+    result.moment = vm.currentMoment()
+  if result.sampleMoments.len == 0:
+    let samples = max(1, scratchpadSamples(result.valueText).len)
+    for _ in 0 ..< samples:
+      result.sampleMoments.add result.moment
+
 proc addValue*(vm: ScratchpadVM; entry: ScratchpadValueEntry) =
   ## Record a captured value entry in the scratchpad list.  Mirrors the
   ## legacy ``ScratchpadComponent.registerValue`` flow triggered by
@@ -149,12 +174,23 @@ proc addValue*(vm: ScratchpadVM; entry: ScratchpadValueEntry) =
   ## loop iterations.  A value identical to the row's most recent sample is
   ## dropped, so the operation is idempotent.
   ##
+  ## Each sample keeps the moment it was captured at (`DM-AREQ3`
+  ## Observation 3): the appended sample's moment is appended to the row's
+  ## ``sampleMoments``. The moment is stamped HERE, before a mirror forwards
+  ## the entry, so the primary records the moment the user pinned at.
+  ##
   ## Rows that cannot be merged (a different expression, a composite value,
-  ## an error) are appended, preserving insertion order.
+  ## an error, a bare moment) are appended, preserving insertion order.
+  let entry = vm.withMoments(entry)
   if vm.actionSink.forwards("scratchpad", "addValue",
       %*{"entry": sinkArg(entry)}):
     return
   var existing = vm.entries.val
+  if entry.isMoment:
+    # A bare moment already pinned is not pinned twice.
+    for e in existing:
+      if e.isMoment and sameMoment(e.moment, entry.moment):
+        return
   for i in 0 ..< existing.len:
     if not canMergeSamples(existing[i], entry):
       continue
@@ -166,11 +202,63 @@ proc addValue*(vm: ScratchpadVM; entry: ScratchpadValueEntry) =
         entry.valueText
       else:
         merged.valueText & scratchpadSampleSeparator & entry.valueText
+    merged.sampleMoments.add entry.sampleMoments
     existing[i] = merged
     vm.entries.val = existing
     return
   existing.add(entry)
   vm.entries.val = existing
+
+proc rememberMoment*(vm: ScratchpadVM; moment: ScratchpadMoment;
+                     note = ""): bool =
+  ## Pin a BARE moment — a point in time with no value — as its own entry
+  ## (`DM-AREQ3`, the entry Call Trace's "Remember Moment" makes,
+  ## `DM-AREQ4` Observation 2). Labelled with its function, location and
+  ## tick (`momentLabel`). Returns false, and pins nothing, for a moment that
+  ## was never captured; remembering a moment already pinned is a no-op that
+  ## returns true.
+  if not moment.captured:
+    return false
+  vm.addValue(ScratchpadValueEntry(
+    expression: momentLabel(moment), isMoment: true, note: note,
+    moment: moment, sampleMoments: @[moment]))
+  true
+
+proc momentOf*(entry: ScratchpadValueEntry;
+               sampleIndex = -1): ScratchpadMoment =
+  ## The moment of `entry`, or of its `sampleIndex`-th sample (`-1`: the
+  ## entry's own). An out-of-range sample names no moment.
+  if sampleIndex < 0:
+    return entry.moment
+  if sampleIndex >= entry.sampleMoments.len:
+    return ScratchpadMoment(captured: false)
+  entry.sampleMoments[sampleIndex]
+
+proc refocusMoment*(vm: ScratchpadVM; index: int; sampleIndex = -1): string =
+  ## "Jump to Pinned Moment" (`DM-AREQ3` Observation 2): return the session
+  ## to the moment the entry at `index` — or its `sampleIndex`-th sample —
+  ## was pinned at. A remembered CALL goes back to that frame with
+  ## `ct/calltrace-jump`; a value's STOP with `ct/history-jump`
+  ## (`momentJumpRequest`). The Editor, Call Trace and Variable State panes
+  ## follow the `ct/complete-move` that answers it.
+  ##
+  ## Returns "" when the request was sent, else why it was not — an index
+  ## out of range, or an entry with no moment — so a front-end can say so
+  ## rather than leave the user wondering why nothing moved.
+  if vm.actionSink.forwards("scratchpad", "refocusMoment",
+      %*{"index": index, "sampleIndex": sampleIndex}):
+    return ""
+  let existing = vm.entries.val
+  if index < 0 or index >= existing.len:
+    return "no scratchpad entry " & $index
+  let moment = existing[index].momentOf(sampleIndex)
+  let request = momentJumpRequest(moment)
+  if request.command.len == 0:
+    return "the entry was pinned without a moment to return to"
+  if vm.store.isNil:
+    return "the scratchpad has no session to move"
+  vm.store.requestHistoricalNavigation(request.command, request.args)
+  ""
 
 proc removeValue*(vm: ScratchpadVM; index: int) =
   ## Drop the row at ``index``.  Out-of-range indices are silent

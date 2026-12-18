@@ -13,8 +13,14 @@
 ## Until PLAT-50 the pane was a report leaf here ("the terminal has no
 ## scratchpad view yet"), and nothing in the terminal could add to it.
 ##
-##     ✕ left: 2
-##     ✕ expression: "2 + 3", "10 - 4 + 1"
+##     ✕ ↺ left: 2  · fib @ fib.py:5 · tick 7
+##     ✕ ↺ expression: "2 + 3", "10 - 4 + 1"
+##
+## DM-AREQ3 (`Scratchpad-Pane.md`): the `↺` after the close button is the
+## entry's "Jump to Pinned Moment" — the session returned to the moment the
+## entry was pinned at — and the row ends with that moment (function,
+## location, tick). An entry pinned with no moment draws no `↺`. A bare
+## moment (Call Trace's "Remember Moment", DM-AREQ4) is a row with no value.
 ##
 ## A pure function of `ScratchpadPaneModel` (the host converts the
 ## ViewModel's rows); `scratchpadHitAt` reads a press back against the same
@@ -31,6 +37,11 @@ type
   ScratchpadPaneRow* = object
     expression*: string
     value*: string
+    moment*: string
+      ## The moment the entry was pinned at, as `moment_jumps.momentLabel`
+      ## spells it; "" for an entry pinned with none.
+    isMoment*: bool
+      ## A bare moment: no value, the label is the row.
 
   ScratchpadPaneModel* = object
     rows*: seq[ScratchpadPaneRow]
@@ -43,12 +54,19 @@ type
       ## The pinned value's index, -1 for none.
     close*: bool
       ## On its close button.
+    refocus*: bool
+      ## On its "Jump to Pinned Moment" control (DM-AREQ3).
 
 const
   ScratchpadCloseGlyph* = canonical(grClose)
     ## The desktop's `close-element` button (`ScratchpadVM.removeValue`).
   ScratchpadCloseCells* = 2
     ## The button and the space after it.
+  ScratchpadRefocusGlyph* = canonical(grHistory)
+    ## DM-AREQ3's "Jump to Pinned Moment" (`ScratchpadVM.refocusMoment`).
+  ScratchpadRefocusCells* = 2
+    ## The control and the space after it, drawn on every row so the names
+    ## line up whether or not an entry has a moment.
   ScratchpadEmptyText* =
     "You can add values from other components by right clicking on them " &
     "and then click on 'Add value to scratchpad'."
@@ -59,8 +77,12 @@ const
   ScratchpadCloseStyle = CellStyle(role: srChromeMuted)
 
 proc rowText*(r: ScratchpadPaneRow): string =
-  ## A row after its close button, as the pane draws it.
-  r.expression & ": " & r.value
+  ## A row after its close and refocus controls, as the pane draws it.
+  result =
+    if r.isMoment: r.expression
+    else: r.expression & ": " & r.value
+  if r.moment.len > 0 and not r.isMoment:
+    result.add "  · " & r.moment
 
 proc paintScratchpad*(g: var StyledGrid; area: CellArea;
                       model: ScratchpadPaneModel): seq[string] =
@@ -81,15 +103,24 @@ proc paintScratchpad*(g: var StyledGrid; area: CellArea;
     let y = body + i
     if y >= area.row + area.height: break
     g.paint(y, area.col, g.glyphText(grClose) & " ", ScratchpadCloseStyle)
-    let room = area.width - ScratchpadCloseCells
+    let lead = ScratchpadCloseCells + ScratchpadRefocusCells
+    if area.width > ScratchpadCloseCells:
+      g.paint(y, area.col + ScratchpadCloseCells,
+              (if r.moment.len > 0: g.glyphText(grHistory) else: " ") & " ",
+              ScratchpadCloseStyle)
+    let room = area.width - lead
     if room <= 0: continue
-    let name = truncateToCells(r.expression & ": ", room)
-    g.paint(y, area.col + ScratchpadCloseCells, name, ScratchpadNameStyle)
+    let text = r.rowText()
+    let name = truncateToCells(
+      (if r.isMoment: r.expression else: r.expression & ": "), room)
+    g.paint(y, area.col + lead, name, ScratchpadNameStyle)
     let used = cellWidthOf(name)
     if used < room:
-      g.paint(y, area.col + ScratchpadCloseCells + used,
-              fitCells(r.value, room - used))
-    result.add fitCells(r.rowText(), room)
+      g.paint(y, area.col + lead + used,
+              fitCells(text[min(text.len, (if r.isMoment: r.expression.len
+                                           else: r.expression.len + 2)) .. ^1],
+                       room - used))
+    result.add fitCells(text, room)
 
 proc scratchpadHitAt*(model: ScratchpadPaneModel; area: CellArea;
                       row, col: int): ScratchpadHit =
@@ -101,4 +132,6 @@ proc scratchpadHitAt*(model: ScratchpadPaneModel; area: CellArea;
   let i = row - area.row - 1
   if i < 0 or i >= model.rows.len:
     return
-  result = ScratchpadHit(row: i, close: col == area.col)
+  result = ScratchpadHit(row: i, close: col == area.col,
+                         refocus: col == area.col + ScratchpadCloseCells and
+                                  model.rows[i].moment.len > 0)

@@ -385,7 +385,7 @@ debug_in_edit=""
 for entry in \
 	"Jump to line" \
 	"Run to Cursor" \
-	"Jump backward to line" \
+	"Reverse Run to Cursor" \
 	"Jump to call" \
 	"Jump forward to call" \
 	"Jump backward to call" \
@@ -666,7 +666,7 @@ if [ "${debug_opened}" = "yes" ]; then
 		ck fail "[debug/reach] the right-click never reached the editor —" \
 			"something is lying over the pane: ${debug_cover}"
 	fi
-	for entry in "Jump to line" "Run to Cursor" "Jump backward to line" "Copy"; do
+	for entry in "Jump to line" "Run to Cursor" "Reverse Run to Cursor" "Copy"; do
 		if has_entry debug "${entry}"; then
 			ck ok "[debug/present] '${entry}'"
 		else
@@ -720,7 +720,7 @@ else
 	note ""
 	note "The nine per-entry Debug checks that had no subject:"
 	note "  subject, reach"
-	note "  present: Jump to line, Run to Cursor, Jump backward to line, Copy"
+	note "  present: Jump to line, Run to Cursor, Reverse Run to Cursor, Copy"
 	note "  absent:  Cut, Paste, Replace"
 	note ""
 	note "NOTHING ELSE COVERS THIS HALF, and the claim that something did was"

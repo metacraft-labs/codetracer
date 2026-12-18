@@ -673,6 +673,9 @@ proc searchPaneView*(vm: SearchResultsVM): PaneView =
 
 const ScratchpadCloseGlyph* = "✕"
   ## PLAT-50: a pinned value's close button, as the terminal draws it.
+const ScratchpadRefocusGlyph* = "↺"
+  ## DM-AREQ3: an entry's "Jump to Pinned Moment" control, as the terminal
+  ## draws it (`grHistory`).
 
 proc scratchpadPaneView*(vm: ScratchpadVM): PaneView =
   ## The scratchpad: a `Table` of pinned expressions and their values.
@@ -696,10 +699,20 @@ proc scratchpadPaneView*(vm: ScratchpadVM): PaneView =
     return
   # PLAT-50 (K33): each row leads with the desktop's close button
   # (`isonim_scratchpad_view`'s `close-element`), which removes it.
+  # DM-AREQ3: then its "Jump to Pinned Moment" control (empty for an entry
+  # pinned with no moment), and the row ends with that moment. A bare moment
+  # (Call Trace's "Remember Moment") has no value; a note titles it.
   var cells: seq[seq[string]] = @[]
   for e in entries:
-    cells.add @[ScratchpadCloseGlyph, e.expression, e.valueText]
-  result.root = viewTable("scratchpad", @["", "expression", "value"], cells)
+    let label =
+      if e.isMoment and e.note.len > 0: e.note & " — " & e.expression
+      else: e.expression
+    cells.add @[ScratchpadCloseGlyph,
+                (if e.moment.captured: ScratchpadRefocusGlyph else: ""),
+                label, e.valueText,
+                (if e.isMoment: "" else: momentLabel(e.moment))]
+  result.root = viewTable("scratchpad",
+                          @["", "", "expression", "value", "moment"], cells)
   result.entries = entriesOf(result.root)
 
 proc terminalOutputPaneView*(vm: TerminalOutputVM): PaneView =

@@ -30,8 +30,8 @@ import isonim/web/web_renderer
 from isonim/web/dom_api import nil
 
 import ../viewmodel/session_vm
-from ../viewmodel/store/types import ScratchpadValueEntry
-from ../viewmodel/viewmodels/scratchpad_vm import addValue
+from ../viewmodel/store/types import ScratchpadValueEntry, ScratchpadMoment
+from ../viewmodel/viewmodels/scratchpad_vm import addValue, rememberMoment
 from ../viewmodel/viewmodels/low_level_code_vm import LowLevelCodeVM
 import ../viewmodel/viewport
 import ../viewmodel/sync/[mirror_session, webview_transport]
@@ -175,9 +175,13 @@ proc mountVsCodePanel*(kind: string; root: dom_api.Element): MirrorSession =
   # "Add value to scratchpad" from a call-trace argument: the mirror's
   # scratchpad forwards the value to the primary's.
   let scratchpad = mirror.session.scratchpadVM
-  addToScratchpadHook = proc(name, text: string) =
+  addToScratchpadHook = proc(name, text: string; moment: ScratchpadMoment) =
     scratchpad.addValue(ScratchpadValueEntry(expression: name,
-                                             valueText: text))
+                                             valueText: text, moment: moment))
+  # Call Trace's "Remember Moment" (DM-AREQ4): the mirror's scratchpad
+  # forwards the moment to the primary's.
+  rememberMomentHook = proc(moment: ScratchpadMoment): bool =
+    scratchpad.rememberMoment(moment)
   # A press on the panel's elements: the base keymap's pointer rows
   # (`pointer_rows`), performed on the mirror's ViewModels as the desktop
   # performs them (`dom_pane_presses`); the action relays to the primary.
