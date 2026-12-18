@@ -6590,7 +6590,9 @@ ctf-p1b-tui-story story="--list" theme="dark": tui-prereqs
 # --regions`) into `build/ctf-p1b/web/`, and the browser's regions into the
 # committed `src/tests/visual/agent-harbor-web-regions.json`. Re-take and
 # commit it after changing a web view, a story or the region declaration.
-# `--no-build` reuses a fresh StoryBook.
+# `--no-build` reuses a fresh StoryBook. `--known-refusals` lets the re-take
+# past the stories `src/tests/visual/agent-harbor-web-known-refusals.txt`
+# lists as refused today, and no others (see the script's header).
 ctf-p1b-web-captures *args:
   bash ci/test/ctf-p1b-web-capture.sh {{args}}
 

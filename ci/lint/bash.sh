@@ -249,6 +249,14 @@ lint_step "shellcheck: DeepReview design-review harness" \
 lint_step "contract suite: DeepReview design-review harness" \
 	bash tools/visual-review/deepreview-harness-test.sh
 
+# The web re-take's known-refusals list (`just ctf-p1b-web-captures
+# --known-refusals`): an unlisted refusal still stops the re-take, a listed
+# one does not, and a stale entry fails it. `tools/` is not under ci/, so the
+# decision module is named here; the suite runs in seconds and needs only
+# node.
+lint_step "contract suite: the web re-take's known refusals" \
+	bash ci/test/web-capture-known-refusals-test.sh
+
 # THE STALE-CAPTURE SWEEP (GOAL #100). Scripts that decide whether an artefact
 # may be reused, published or trusted by asking only whether a path EXISTS, when
 # what they need is that it is CURRENT. `scripts/docs/` and `browser-replay/` are

@@ -14,6 +14,9 @@ import { requireFreshStorybookStatic } from "./storybook-freshness.mjs";
 // story its judge passes; a story it fails is REFUSED, its image not written.
 import { JUDGE_RULES, loadStoryDeclarations, renderAndJudge, storyUrl } from "../../storybook/scripts/story-render-judge.mjs";
 import { readVerdicts, writeVerdicts } from "./capture-verdicts.mjs";
+// `--known-refusals <list>`: refusals the list names, failing as it says,
+// do not fail the run (known-refusals.mjs holds the rules).
+import { classifyRefusals, loadKnownRefusals } from "./known-refusals.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(__dirname, "../..");
@@ -771,6 +774,11 @@ async function main() {
   // (`capture-verdicts.json`, VERDICTS_FILE; check-storybook-captures.mjs reads it).
   const verdicts = readVerdicts(outDir);
   const refused = [];
+  // Every capture this run judged, for `--known-refusals`: a listed capture
+  // the judge passed is a stale entry.
+  const attempted = [];
+  const knownRefusalsArg = argValue("--known-refusals");
+  const knownRefusals = knownRefusalsArg ? loadKnownRefusals(resolve(knownRefusalsArg)) : null;
 
   const server = startStaticServer(port);
   try {
@@ -824,6 +832,7 @@ async function main() {
         // panels and windows that the render check, waiting for the story,
         // passed.
         const { observed, failures } = await renderAndJudge(page, `http://127.0.0.1:${port}`, story, theme, { moment });
+        attempted.push(captureId);
         if (failures.length > 0) {
           await page.close();
           // No image of a story the judge fails, and none left behind from an
@@ -1351,6 +1360,19 @@ async function main() {
     if (refused.length > 0) {
       console.error(`\n${refused.length} capture(s) REFUSED: the render check's judge fails their story:`);
       for (const r of refused) console.error(`  ${r.captureId}: ${r.failures.map((f) => f.category).join(", ")}`);
+    }
+    if (knownRefusals) {
+      // A refusal the list names, failing only as the list says, is reported
+      // and does not fail the run; any other refusal, and a listed capture
+      // the judge passed (a stale entry), still does.
+      const outcome = classifyRefusals({ refused, attempted, known: knownRefusals });
+      for (const id of outcome.known) console.error(`KNOWN REFUSAL ${id} (listed in ${knownRefusalsArg})`);
+      for (const u of outcome.unexpected) console.error(`UNEXPECTED REFUSAL ${u.captureId}: ${u.why}`);
+      for (const id of outcome.stale) {
+        console.error(`STALE KNOWN REFUSAL ${id}: the judge passes it; remove it from ${knownRefusalsArg}`);
+      }
+      if (outcome.exitCode !== 0) process.exitCode = outcome.exitCode;
+    } else if (refused.length > 0) {
       process.exitCode = 1;
     }
   } finally {

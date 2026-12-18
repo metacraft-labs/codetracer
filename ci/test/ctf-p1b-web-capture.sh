@@ -4,7 +4,7 @@
 # and the gate is the layout test that reads it
 # (`test_ctf_p1b_gpui_capture_matches_web_layout.nim`). Running this in CI
 # would only re-take the record the test compares against.
-# ctf-p1b-web-capture.sh [--no-build] [--moments] — CTF-P1b's WEB arm of the GPUI/web
+# ctf-p1b-web-capture.sh [--no-build] [--moments] [--known-refusals] — CTF-P1b's WEB arm of the GPUI/web
 # layout comparison: every Agent Harbor story in StoryBook, both themes, at
 # the laptop and sidebar sizes (and the session activity timeline's at the
 # panel size too; the sessions bar's frames at the laptop and wide sizes), shot by `tools/visual-review/capture-storybook.mjs
@@ -34,6 +34,18 @@
 # The images stay in the git-ignored build tree; the side-by-side pairs are
 # `tools/visual-review/parity-pairs.sh --agent-harbor`.
 #
+# `--known-refusals`: the re-take otherwise stops at the first story the
+# judge refuses, so one story broken for a reason unrelated to the change
+# being recorded keeps every story after it from being re-taken. With this
+# option each capture run is given the committed list
+# `src/tests/visual/agent-harbor-web-known-refusals.txt`
+# (`capture-storybook.mjs --known-refusals`): a refusal it names, failing
+# with the text it gives, is still refused (no image, verdict "refused") but
+# does not stop the re-take. Any other refusal still stops it, and so does a
+# listed story the judge now passes, until its line is removed. The rules
+# are in `tools/visual-review/known-refusals.mjs`; its self-test is run by
+# `ci/test/web-capture-known-refusals-test.sh`.
+#
 # `--moments` (CTF-P1c, `just ctf-p1c-web-captures`): the playback stories
 # instead, each at every named moment of its scenario (`capture-storybook.mjs
 # --moments`, capture ids `<view>-at-<moment>-<size>-<theme>`), into
@@ -47,10 +59,12 @@ cd "${root}"
 DECL="${root}/src/tests/visual/agent-harbor-regions.json"
 build=1
 moments=0
+known=0
 for arg in "$@"; do
 	case "${arg}" in
 	--no-build) build=0 ;;
 	--moments) moments=1 ;;
+	--known-refusals) known=1 ;;
 	*)
 		echo "ctf-p1b-web-capture: unknown argument ${arg}" >&2
 		exit 2
@@ -90,6 +104,10 @@ grep -q '"fixtureSet\\": \\"synthetic\\"' storybook/dist/components.js || {
 	exit 1
 }
 mkdir -p "${OUT}"
+knownArgs=()
+if [ "${known}" = 1 ]; then
+	knownArgs=(--known-refusals "${root}/src/tests/visual/agent-harbor-web-known-refusals.txt")
+fi
 # A re-take starts from no regions and no frames: the record below is merged
 # from every regions file in OUT, so one left from an earlier run of a story
 # or moment that no longer exists would otherwise be recorded as if it had
@@ -100,7 +118,7 @@ for size in laptop sidebar; do
 	node tools/visual-review/capture-storybook.mjs --no-build --font-render-hinting none \
 		"${views[@]}" \
 		--size "${size}" --theme dark --theme light \
-		--out "${OUT}" --regions "${DECL}"
+		--out "${OUT}" --regions "${DECL}" "${knownArgs[@]}"
 done
 # The sessions bar's frames draw a whole window, so they are taken at a
 # laptop's and a wide window's size (the family's own sizes in
@@ -108,7 +126,7 @@ done
 if [ "${moments}" = 0 ]; then
 	node tools/visual-review/capture-storybook.mjs --no-build --font-render-hinting none \
 		--view agent-harbor-sessions-bar --theme dark --theme light \
-		--out "${OUT}" --regions "${DECL}"
+		--out "${OUT}" --regions "${DECL}" "${knownArgs[@]}"
 fi
 # The session activity timeline is a panel, so its stories are also taken
 # at the brief's `panel` size (760x640), which the other families are not;
@@ -117,7 +135,7 @@ fi
 node tools/visual-review/capture-storybook.mjs --no-build --font-render-hinting none \
 	"${panelViews[@]}" \
 	--size panel --theme dark --theme light \
-	--out "${OUT}" --regions "${DECL}"
+	--out "${OUT}" --regions "${DECL}" "${knownArgs[@]}"
 node - "${OUT}" "${RECORD}" "${milestone}" "${reader}" "${what}" <<'EOF'
 // Merge every `<capture id>.regions.json` into the committed record, sorted
 // by id so a re-take that changes nothing changes no byte.
