@@ -201,7 +201,7 @@ proc createNativeExtensionsPort*(
         sha256: r.record.sha256,
       ),
     toggleEnabledProc: proc(id: string; enabled: bool): ExtensionActionReply =
-      let res = setExtensionEnabled(id, enabled, userRoot = uRoot)
+      let res = setExtensionEnabled(id, enabled, userRoot = uRoot, componentsRoot = cRoot)
       ExtensionActionReply(ok: res.ok, error: res.error, message: res.message),
     uninstallProc: proc(id: string): ExtensionActionReply =
       let res = uninstallExtension(id, userRoot = uRoot, componentsRoot = cRoot)

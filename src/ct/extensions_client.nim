@@ -16,7 +16,7 @@
 ##   `Supervisor` see installed extensions immediately.
 ## - Caches search and metadata responses gracefully for offline browsing.
 
-import std/[algorithm, base64, httpclient, json, os, strutils, tables, times, uri]
+import std/[algorithm, base64, httpclient, json, options, os, strutils, tables, times, uri]
 
 import ../common/[extension_archive, extension_signature_wire, extensions_config, plugin_model]
 import ./extensions_openssl
@@ -84,6 +84,10 @@ type
     source*: string ## marketplace URL or "local:<path>"
     installDir*: string
     enabled*: bool
+    pluginIds*: seq[string]
+      ## The ids of the package's plugins (`<package>.<local>` for a
+      ## multi-plugin package; the package id itself for a single plugin).
+      ## Each has its own `plugins.<pluginId>.enabled` setting.
     capabilities*: seq[string]
     contributions*: seq[string]
     installedAt*: string
@@ -250,6 +254,7 @@ proc toJson*(r: InstalledExtensionRecord): JsonNode =
     "source": r.source,
     "install_dir": r.installDir,
     "enabled": r.enabled,
+    "plugin_ids": r.pluginIds,
     "capabilities": r.capabilities,
     "contributions": r.contributions,
     "installed_at": r.installedAt,
@@ -269,6 +274,7 @@ proc parseInstalledRecord(node: JsonNode): InstalledExtensionRecord =
     source: node{"source"}.getStr("local"),
     installDir: node{"install_dir"}.getStr(""),
     enabled: node{"enabled"}.getBool(true),
+    pluginIds: jsonStrSeq(node, "plugin_ids"),
     capabilities: jsonStrSeq(node, "capabilities"),
     contributions: jsonStrSeq(node, "contributions"),
     installedAt: node{"installed_at"}.getStr(""),
@@ -310,45 +316,58 @@ proc saveExtensionsRegistry(reg: Table[string, InstalledExtensionRecord]; userRo
   }
   atomicWriteFile(extensionsRegistryPath(userRoot), doc.pretty())
 
-proc writePluginEnabledSetting(id: string; enabled: bool; userRoot = "") =
+proc readPluginSettings(userRoot: string): JsonNode =
   let path = pluginSettingsPath(resolveUserRoot(userRoot))
-  var root = newJObject()
+  result = newJObject()
   if fileExists(path):
     try:
       let parsed = parseJson(readFile(path))
       if parsed.kind == JObject:
-        root = parsed
+        result = parsed
     except CatchableError:
       discard
-  if not root.hasKey("plugins") or root["plugins"].kind != JObject:
-    root["plugins"] = newJObject()
+  if not result.hasKey("plugins") or result["plugins"].kind != JObject:
+    result["plugins"] = newJObject()
+
+proc writePluginSettings(root: JsonNode; userRoot: string) =
+  atomicWriteFile(pluginSettingsPath(resolveUserRoot(userRoot)), root.pretty())
+
+proc settingEnabled(root: JsonNode; id: string): Option[bool] =
+  let entry = root{"plugins"}{id}
+  if not entry.isNil and entry.kind == JObject and entry.hasKey("enabled") and
+     entry["enabled"].kind == JBool:
+    return some(entry["enabled"].getBool())
+  none(bool)
+
+proc setEnabledIn(root: JsonNode; id: string; enabled: bool) =
   if not root["plugins"].hasKey(id) or root["plugins"][id].kind != JObject:
     root["plugins"][id] = newJObject()
   root["plugins"][id]["enabled"] = %enabled
-  atomicWriteFile(path, root.pretty())
 
-proc readPluginEnabledSetting(id: string; fallback: bool; userRoot = ""): bool =
-  ## The user's current enabled choice for `id` from plugin-settings.json.
-  result = fallback
-  let path = pluginSettingsPath(resolveUserRoot(userRoot))
-  if not fileExists(path):
-    return
-  try:
-    let entry = parseJson(readFile(path)){"plugins"}{id}
-    if not entry.isNil and entry.kind == JObject and entry.hasKey("enabled"):
-      result = entry["enabled"].getBool(fallback)
-  except CatchableError:
-    discard
+proc writePackageEnabledSetting(packageId: string; pluginIds: openArray[string];
+                                enabled: bool; userRoot = "") =
+  ## `plugins.<id>.enabled` for the package id and EVERY plugin id of the
+  ## package: the session host reads the plugin ids, the extensions list the
+  ## package id.
+  let root = readPluginSettings(userRoot)
+  root.setEnabledIn(packageId, enabled)
+  for pid in pluginIds:
+    root.setEnabledIn(pid, enabled)
+  writePluginSettings(root, userRoot)
 
-proc removePluginSetting(id: string; userRoot = "") =
+proc removePluginSettings(ids: openArray[string]; userRoot = "") =
   let path = pluginSettingsPath(resolveUserRoot(userRoot))
   if not fileExists(path):
     return
   try:
     var root = parseJson(readFile(path))
     if root.kind == JObject and root.hasKey("plugins") and root["plugins"].kind == JObject:
-      if root["plugins"].hasKey(id):
-        root["plugins"].delete(id)
+      var changed = false
+      for id in ids:
+        if root["plugins"].hasKey(id):
+          root["plugins"].delete(id)
+          changed = true
+      if changed:
         atomicWriteFile(path, root.pretty())
   except CatchableError:
     discard
@@ -569,6 +588,7 @@ type
     id: string
     version: string
     displayName: string
+    pluginIds: seq[string]
     capabilities: seq[string]
     contributions: seq[string]
 
@@ -592,8 +612,11 @@ proc validateManifestFromArchive(manifestText: string): ParsedArchiveMeta =
     let primary = pkg.plugins[0].parsed.manifest
     var caps: seq[string] = @[]
     var contribs: seq[string] = @[]
+    var pluginIds: seq[string] = @[]
     for pp in pkg.plugins:
       let m = pp.parsed.manifest
+      if m.id notin pluginIds:
+        pluginIds.add(m.id)
       for cap in m.capabilities:
         if $cap notin caps:
           caps.add($cap)
@@ -604,6 +627,7 @@ proc validateManifestFromArchive(manifestText: string): ParsedArchiveMeta =
       id: pkgName,
       version: $primary.version,
       displayName: (if primary.displayName.len > 0: primary.displayName else: pkgName),
+      pluginIds: pluginIds,
       capabilities: caps,
       contributions: contribs,
     )
@@ -628,6 +652,7 @@ proc validateManifestFromArchive(manifestText: string): ParsedArchiveMeta =
       id: m.id,
       version: $m.version,
       displayName: (if m.displayName.len > 0: m.displayName else: m.id),
+      pluginIds: @[m.id],
       capabilities: caps,
       contributions: contribs,
     )
@@ -693,11 +718,15 @@ proc installExtensionFromBytes*(
   let stagingDir = compRoot / (".tmp-" & meta.id & "@" & meta.version & "." & $getCurrentProcessId())
 
   var prevReg = loadExtensionsRegistry(userRoot)
-  let prevVersion = if prevReg.hasKey(meta.id): prevReg[meta.id].version else: ""
-  # A first-time install starts DISABLED (`ct extensions enable <id>` turns
-  # it on). An update keeps whatever enabled state the user already chose.
+  let isUpdate = prevReg.hasKey(meta.id)
+  let prevVersion = if isUpdate: prevReg[meta.id].version else: ""
+  # A first-time install starts DISABLED: every plugin of the package gets an
+  # explicit `plugins.<pluginId>.enabled = false` (`ct extensions enable <id>`
+  # turns them on). An update keeps whatever enabled state the user already
+  # chose, per plugin; a plugin new in this version follows the package.
+  let settingsBefore = readPluginSettings(userRoot)
   let enabledAfter =
-    if prevReg.hasKey(meta.id): readPluginEnabledSetting(meta.id, prevReg[meta.id].enabled, userRoot)
+    if isUpdate: settingsBefore.settingEnabled(meta.id).get(prevReg[meta.id].enabled)
     else: false
 
   try:
@@ -762,6 +791,7 @@ proc installExtensionFromBytes*(
     source: sourceUrl,
     installDir: targetDir,
     enabled: enabledAfter,
+    pluginIds: meta.pluginIds,
     capabilities: meta.capabilities,
     contributions: meta.contributions,
     installedAt: nowIsoUtc(),
@@ -769,7 +799,12 @@ proc installExtensionFromBytes*(
 
   prevReg[meta.id] = record
   saveExtensionsRegistry(prevReg, userRoot)
-  writePluginEnabledSetting(meta.id, enabledAfter, userRoot)
+  let settingsAfter = readPluginSettings(userRoot)
+  settingsAfter.setEnabledIn(meta.id, enabledAfter)
+  for pid in meta.pluginIds:
+    let keep = if isUpdate: settingsBefore.settingEnabled(pid) else: none(bool)
+    settingsAfter.setEnabledIn(pid, keep.get(enabledAfter))
+  writePluginSettings(settingsAfter, userRoot)
 
   ExtensionInstallResult(
     ok: true,
@@ -1030,7 +1065,10 @@ proc listInstalledExtensions*(
         let primary = lp.package.plugins[0].parsed.manifest
         var caps: seq[string] = @[]
         var contribs: seq[string] = @[]
+        var pluginIds: seq[string] = @[]
         for pp in lp.package.plugins:
+          if pp.parsed.manifest.id notin pluginIds:
+            pluginIds.add(pp.parsed.manifest.id)
           for cap in pp.parsed.manifest.capabilities:
             if $cap notin caps: caps.add($cap)
           for c in pp.parsed.manifest.contributions:
@@ -1054,6 +1092,7 @@ proc listInstalledExtensions*(
           source: "disk",
           installDir: lp.installed.dir,
           enabled: enabled,
+          pluginIds: pluginIds,
           capabilities: caps,
           contributions: contribs,
           installedAt: "",
@@ -1104,14 +1143,45 @@ proc updateExtensions*(
     else:
       result.add(ExtensionInstallResult(ok: true, upgradedFrom: "", record: r))
 
-proc setExtensionEnabled*(id: string; enabled: bool; userRoot = ""): ExtensionOpResult =
+proc installedPluginIds(id: string; reg: Table[string, InstalledExtensionRecord];
+                        userRoot, componentsRoot: string): seq[string] =
+  ## The plugin ids of installed package `id`: from its registry record, or
+  ## else from the installed `plugin.json` (a record written before plugin
+  ## ids were recorded, or a package installed directly on disk).
+  if reg.hasKey(id) and reg[id].pluginIds.len > 0:
+    return reg[id].pluginIds
+  var dirs: seq[string] = @[]
+  if reg.hasKey(id) and reg[id].installDir.len > 0:
+    dirs.add(reg[id].installDir)
+  try:
+    dirs.add(resolveComponentsRoot(userRoot, componentsRoot) / activeDirName / id)
+  except CatchableError:
+    discard
+  for dir in dirs:
+    let manifest = dir / "plugin.json"
+    if fileExists(manifest):
+      try:
+        let meta = validateManifestFromArchive(readFile(manifest))
+        if meta.ok and meta.id == id:
+          return meta.pluginIds
+      except CatchableError:
+        discard
+  @[]
+
+proc setExtensionEnabled*(id: string; enabled: bool; userRoot = "";
+                          componentsRoot = ""): ExtensionOpResult =
+  ## Enables or disables installed package `id`: the package's own setting and
+  ## `plugins.<pluginId>.enabled` for every plugin of the package.
   if not isValidExtensionId(id):
     return ExtensionOpResult(ok: false, error: "invalid extension id '" & id & "'")
   var reg = loadExtensionsRegistry(userRoot)
+  let pluginIds = installedPluginIds(id, reg, userRoot, componentsRoot)
   if reg.hasKey(id):
     reg[id].enabled = enabled
+    if reg[id].pluginIds.len == 0:
+      reg[id].pluginIds = pluginIds
     saveExtensionsRegistry(reg, userRoot)
-  writePluginEnabledSetting(id, enabled, userRoot)
+  writePackageEnabledSetting(id, pluginIds, enabled, userRoot)
   ExtensionOpResult(
     ok: true,
     message: id & (if enabled: " enabled" else: " disabled"),
@@ -1127,6 +1197,8 @@ proc uninstallExtension*(
 
   let compRoot = resolveComponentsRoot(userRoot, componentsRoot)
   var removedAny = false
+  let pluginIds = installedPluginIds(id, loadExtensionsRegistry(userRoot),
+                                     userRoot, componentsRoot)
 
   let activeLink = compRoot / activeDirName / id
   if symlinkExists(activeLink) or fileExists(activeLink):
@@ -1151,7 +1223,7 @@ proc uninstallExtension*(
     reg.del(id)
     saveExtensionsRegistry(reg, userRoot)
     removedAny = true
-  removePluginSetting(id, userRoot)
+  removePluginSettings(@[id] & pluginIds, userRoot)
 
   if not removedAny:
     return ExtensionOpResult(ok: false, error: "extension '" & id & "' is not installed")

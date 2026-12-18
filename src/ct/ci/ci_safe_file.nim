@@ -146,11 +146,18 @@ proc writeFileSafely*(path, data: string, replace: bool, mode = 0o644) =
 
 proc ensurePrivateDir*(dir: string) =
   ## Creates `dir` with mode 0700 if it does not exist (parents are created
-  ## with default permissions). An existing directory is left as is.
-  if dir.len == 0 or dirExists(dir):
+  ## with default permissions). An existing directory is made 0700.
+  if dir.len == 0:
     return
-  let parent = parentDir(dir)
-  if parent.len > 0 and not dirExists(parent):
-    createDir(parent)
-  if posix.mkdir(dir.cstring, Mode(0o700)) != 0 and errno != EEXIST:
-    raiseSafeFileError("cannot create directory " & dir & ": " & errnoMsg())
+  if not dirExists(dir):
+    let parent = parentDir(dir)
+    if parent.len > 0 and not dirExists(parent):
+      createDir(parent)
+    if posix.mkdir(dir.cstring, Mode(0o700)) != 0 and errno != EEXIST:
+      raiseSafeFileError("cannot create directory " & dir & ": " & errnoMsg())
+  var st: Stat
+  if posix.stat(dir.cstring, st) != 0:
+    raiseSafeFileError("cannot stat directory " & dir & ": " & errnoMsg())
+  if (int(st.st_mode) and 0o777) != 0o700 and
+     posix.chmod(dir.cstring, Mode(0o700)) != 0:
+    raiseSafeFileError("cannot make directory " & dir & " private: " & errnoMsg())

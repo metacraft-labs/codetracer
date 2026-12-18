@@ -9,16 +9,24 @@
 ##   every marketplace install.
 ## - `trusted_publishers` is enforced against the namespace (id prefix).
 ## - A first-time install starts disabled; an update keeps the user's choice.
+##   In a multi-plugin package every plugin id gets its own explicit
+##   `plugins.<pluginId>.enabled = false`, so a session starts none of them
+##   until `ct extensions enable <package>`.
 ## - The marketplace bearer token reaches only the marketplace origin: a
 ##   catalog-named download on another origin (a second real local server)
 ##   receives no `Authorization`, redirects are not followed, and an off-
 ##   loopback http:// download URL is refused before any request.
 ## - No user root (HOME unset) is refused instead of falling back to /tmp.
 
-import std/[asyncdispatch, asynchttpserver, json, os, strutils, unittest]
+import std/[asyncdispatch, asynchttpserver, json, os, strutils, tables, unittest]
 
 import ../common/[extension_archive, extensions_config]
 import ./[extensions_cli, extensions_client]
+import ./launch/[component_roots, grant_store]
+import ../frontend/host/plugin_processes
+import ../frontend/viewmodel/plugin_host/supervisor
+import ../frontend/viewmodel/backend/mock_backend
+import ../frontend/viewmodel/session_vm
 
 const ProjectPin = "ed25519:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
 
@@ -162,6 +170,117 @@ suite "install enable state":
                             userRoot = userRoot, componentsRoot = compRoot)
     check cli.code == 0
     check "State: disabled" in cli.stdoutText
+
+suite "multi-plugin package enable state":
+  test "every plugin of a two-plugin package starts disabled until `ct extensions enable <package>`":
+    let root = freshDir("multi")
+    defer: removeDir(root)
+    let userRoot = root / "user"
+    let compRoot = userRoot / "components" / "v1"
+    createDir(compRoot)
+    const Pkg = "acme.pkg"
+    const PluginIds = ["acme.pkg.a", "acme.pkg.b"]
+    # Two WASM plugins, no capabilities: nothing waits for consent, so only
+    # the enabled setting can keep them from starting.
+    var plugins = newJArray()
+    for id in PluginIds:
+      plugins.add %*{"id": id, "version": "1.0.0", "displayName": id,
+                     "requires": {"core": ">=0.1.0"},
+                     "activation": [{"event": "trace-opened"}], "contributes": {}}
+    let manifest = $(%*{"package": Pkg, "host": {"kind": "wasm", "module": "plugin.wasm"},
+                        "plugins": plugins})
+    let archive = root / "acme-pkg-1.0.0.ctext"
+    writeFile(archive, bytesToString(buildCtextArchive([
+      ("plugin.json", manifest), ("plugin.wasm", "\x00asm\x01\x00\x00\x00")])))
+
+    let r = installExtensionFromArchive(archive, userRoot = userRoot, componentsRoot = compRoot)
+    check r.ok
+    check not r.record.enabled
+    check r.record.pluginIds == @PluginIds
+    let settingsFile = pluginSettingsPath(userRoot)
+    proc settingOf(id: string): string =
+      let n = parseJson(readFile(settingsFile)){"plugins"}{id}{"enabled"}
+      if n.isNil: "absent" else: $n
+    for id in PluginIds:
+      check settingOf(id) == "false"       # explicit, not merely absent
+
+    withEnv(componentsRootEnvVar, compRoot, proc() =
+      withEnv(userRootEnvVar, userRoot, proc() =
+        proc session(attach: bool): tuple[sp: SessionPlugins, s: SessionViewModel] =
+          ## A session over the installed package. Attached, the trace is
+          ## open, so `trace-opened` activation reaches both plugins. The
+          ## WASM host is left unset: a start is attempted, never run, and an
+          ## attempt leaves its mark on the WASM group's load errors.
+          let s = createSessionVM(newMockBackendService().toBackendService())
+          s.initializePanelViewModels()
+          let sp = openSessionPlugins(s, "multi-session", extensionsEnabled = true,
+                                      startDir = root, launcherRoot = userRoot)
+          sp.sup.wasmHost = ""
+          if attach:
+            sp.attach(s, "multi-session")
+          (sp, s)
+
+        proc startAttempts(sp: SessionPlugins): int =
+          let g = sp.sup.wasmGroup
+          if g.isNil: 0 else: g.loadErrors.len
+
+        proc checkNotStarted(label: string) =
+          checkpoint label
+          let (sp, s) = session(attach = true)
+          defer:
+            sp.close()
+            s.dispose()
+          check sp.load.packages.len == 1
+          check sp.awaitingConsent.len == 0
+          for id in PluginIds:
+            let slot = sp.sup.slot(id)
+            check not slot.isNil
+            if slot.isNil: continue
+            check slot.wanted                 # activation did reach it
+            check not slot.enabled
+            check not sp.sup.isEligible(id)
+            check slot.hostInstance.isNil
+          check sp.startAttempts == 0         # nothing was started
+
+        checkNotStarted("fresh install")
+
+        let en = extensionsRun(@["enable", Pkg], userRoot = userRoot, componentsRoot = compRoot)
+        check en.code == 0
+        for id in PluginIds:
+          check settingOf(id) == "true"
+        block:
+          let (sp, s) = session(attach = false)
+          defer:
+            sp.close()
+            s.dispose()
+          check sp.awaitingConsent.len == 0
+          for id in PluginIds:
+            let slot = sp.sup.slot(id)
+            check not slot.isNil
+            if slot.isNil: continue
+            check slot.enabled
+            check not slot.sessionDisabled
+            slot.wanted = true                # as `trace-opened` activation does
+            check sp.sup.isEligible(id)
+            slot.wanted = false
+          # Attached, activation starts the package's host (refused here only
+          # for want of a WASM host binary).
+          check sp.startAttempts == 0
+          sp.attach(s, "multi-session")
+          check sp.startAttempts > 0
+
+        let dis = extensionsRun(@["disable", Pkg], userRoot = userRoot, componentsRoot = compRoot)
+        check dis.code == 0
+        for id in PluginIds:
+          check settingOf(id) == "false"
+        checkNotStarted("after disable")
+
+        # Uninstall drops every plugin's setting with the package's.
+        check uninstallExtension(Pkg, userRoot = userRoot, componentsRoot = compRoot).ok
+        for id in @PluginIds & @[Pkg]:
+          check settingOf(id) == "absent"
+      )
+    )
 
 suite "user root":
   test "no user root is refused instead of falling back to a shared /tmp path":

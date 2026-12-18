@@ -88,6 +88,18 @@ proc entryFor(p: SessionPlugins; id: string): JsonNode =
     p.settings["plugins"][id] = newJObject()
   p.settings["plugins"][id]
 
+proc enabledSetting(p: SessionPlugins; id, package: string): bool =
+  ## `plugins.<id>.enabled`; when the plugin has no setting of its own, the
+  ## package's `plugins.<package>.enabled` (what `ct extensions enable|disable
+  ## <package>` also writes); with neither, enabled.
+  for key in [id, package]:
+    if key.len == 0: continue
+    let entry = p.settings{"plugins"}{key}
+    if not entry.isNil and entry.kind == JObject and entry.hasKey("enabled") and
+       entry["enabled"].kind == JBool:
+      return entry["enabled"].getBool()
+  true
+
 proc needsConsent(p: SessionPlugins; id: string): bool =
   let s = p.sup.slot(id)
   if s.isNil: return false
@@ -168,11 +180,13 @@ proc openSessionPlugins*(session: SessionViewModel; sessionId: string;
   for e in p.load.problems:
     p.problems.add render(e)
   var installed: seq[string]
+  var packageOf: Table[string, string]
   for lp in p.load.packages:
     p.sup.addPackage(lp.installed.dir, lp.package)
     for pp in lp.package.plugins:
       let id = pp.parsed.manifest.id
       installed.add id
+      packageOf[id] = lp.installed.component.name
       p.host.register(pp.text, lp.installed.manifestPath,
                       activationFor(p, id))
   for e in p.sup.bindingConflicts():
@@ -195,7 +209,7 @@ proc openSessionPlugins*(session: SessionViewModel; sessionId: string;
     p.problems.add render(e)
   for id in installed:
     let entry = p.settings{"plugins"}{id}
-    let enabled = entry.isNil or entry{"enabled"}.getBool(true)
+    let enabled = p.enabledSetting(id, packageOf.getOrDefault(id))
     p.sup.configure(id, enabled and not p.refused(id),
                     if entry.isNil: nil else: entry{"settings"})
     if p.needsConsent(id):
@@ -257,11 +271,13 @@ proc reloadInstalledPlugins*(p: SessionPlugins; startDir = "") =
   for e in p.load.problems:
     p.problems.add render(e)
   var installed: seq[string]
+  var packageOf: Table[string, string]
   for lp in p.load.packages:
     p.sup.addPackage(lp.installed.dir, lp.package)
     for pp in lp.package.plugins:
       let id = pp.parsed.manifest.id
       installed.add id
+      packageOf[id] = lp.installed.component.name
       p.host.register(pp.text, lp.installed.manifestPath,
                       activationFor(p, id))
   for e in p.sup.bindingConflicts():
@@ -284,7 +300,7 @@ proc reloadInstalledPlugins*(p: SessionPlugins; startDir = "") =
     p.problems.add render(e)
   for id in installed:
     let entry = p.settings{"plugins"}{id}
-    let enabled = entry.isNil or entry{"enabled"}.getBool(true)
+    let enabled = p.enabledSetting(id, packageOf.getOrDefault(id))
     p.sup.configure(id, enabled and not p.refused(id),
                     if entry.isNil: nil else: entry{"settings"})
     if p.needsConsent(id):
