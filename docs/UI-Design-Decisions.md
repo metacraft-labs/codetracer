@@ -487,9 +487,11 @@ src/frontend/styles/components/agent_activity.styl :: margin-top: 0.875rem
 When the session tabs don't fit, the button that lists them all shows the chevron-down
 from the Design System icons page (`icons-lg=chevron-down`), shown at 18px, not a typed "⌄"
 character. It is painted through a mask in the button's text colour. The button looks
-and behaves like the "+" beside it: a 26px circle filled with
-`colors/ui/surface/primary/tertiary`, its mark at 70% at rest, and the "+"'s hover and
-press. While its list is open, the chevron turns to point up and the circle is the hover
+and behaves like the "+" beside it: a 26px square with the controls' 4px corners
+(`CONTROL_RADIUS`, as the search field beside them; both were circles until
+2026-12-17), filled with `colors/ui/surface/primary/tertiary`, its mark at 70% at rest,
+and the "+"'s hover and press. While its list is open, the chevron turns to point up and
+the button is the hover
 colour (`colors/ui/surface/primary/tertiary-hover`) at 35% opacity. Inactive session tabs
 are filled with that hover colour at 25% on screen. The session tabs, the overflow
 button and the "+" are all 6px apart. (2026-11-03)
@@ -585,6 +587,11 @@ mark, and every notification's status icon and ×. They are now `icons-lg=stop`,
 (size=lg, in the `colors/ui/icon/{information,warning,error,success}/primary`
 tokens). The check fails if a component uses a `ct-images-*` variable that either
 theme file does not define. (2026-11-18) The Event Log's "⋯" is the Filter button's narrow face since 2026-12-14, an icon element of its own (`mask-icon()`, event_log.styl).
+The Problems pane's severity icons (each row's, and the error and warning
+counts in its header) are the same `alert-icons` at 14px since 2026-12-17, in
+place of the typed ● ⚠ ⓘ (`.problems-icon`, problems.styl). The terminal and
+GPUI panes keep the typed symbols, which are all they can draw. (Nikolay,
+2026-12-17)
 
 ```guard
 src/frontend/styles/components/button.styl :: button-icon(img, w = 1rem, h = null)
@@ -594,6 +601,7 @@ src/frontend/styles/components/event_log.styl :: mask-icon(ICON_TAB_MENU, 1rem)
 src/frontend/styles/components/button.styl :: button-icon(ICON_CLOSE_SM)
 src/frontend/styles/components/button.styl :: button-icon(ICON_CHEVRON_LEFT)
 src/frontend/styles/components/notifications.styl :: mask-icon(ICON_ALERT_INFO, 1.25rem)
+src/frontend/styles/components/problems.styl :: mask-icon(ICON_ALERT_INFO, 0.875rem)
 src/frontend/styles/components/notifications.styl :: mask: ICON_CLOSE_SM center / 1rem no-repeat
 src/frontend/styles/components/status_bar.styl :: mask-image: ICON_COPY
 ci/test/ui-design-decisions.py :: def undefined_theme_images(used, theme_sources):
@@ -733,11 +741,13 @@ in light (its selected tab stays `card`), and hover panels and menus use a soft
 ink shadow instead of the dark theme's heavy black one. Dark is unchanged.
 (Nikolay, 2026-11-18; both orders compared in the app, darker canvas kept,
 Nikolay, 2026-11-19)
+Since D-80 (2026-12-17) Dark uses `brand/600` for the primary action too, so the
+generated light file no longer repeats it: Light takes it from `mapped.styl`.
 
 ```guard
 src/frontend/styles/generated/mapped-light.styl :: colors-ui-surface-base-canvas = colors-neutral-stone-150
 src/frontend/styles/generated/mapped-light.styl :: colors-ui-surface-base-panel = colors-neutral-stone-100
-src/frontend/styles/generated/mapped-light.styl :: colors-ui-surface-action-primary = colors-brand-600
+src/frontend/styles/generated/mapped.styl :: colors-ui-surface-action-primary = colors-brand-600
 src/frontend/styles/generated/mapped-light.styl :: colors-editor-surface-primary = colors-neutral-stone-50
 src/frontend/styles/default_white_theme.styl :: BACKGROUND_COLOR=colors-ui-surface-primary-default
 src/frontend/styles/components/button.styl :: color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-color-body)
@@ -1428,6 +1438,8 @@ the floor, and a target smaller than that is allowed only when the whole row it
 sits in is the target. Icons keep their Design System artwork (16px; the
 chevron inside it is drawn 4 x 8, D-38). Status symbols (error, warning, info)
 are drawn about 10 px, and a status dot that is not clicked is at least 6 px.
+The Problems list's are the Design System's alert icons in a 14px box (about
+12px of drawing, D-38, 2026-12-17), the size the notifications' counts use.
 (Nikolay, 2026-12-16, from WCAG 2.2 SC 2.5.8, Apple's macOS minimum of 20 px
 and the sizes VS Code and JetBrains use.)
 
@@ -1806,7 +1818,8 @@ Raw view's toolbar wrote its colours inline. All of it now lives in
 
 Not changed: a program's own terminal colours are one fixed palette shared by
 every front-end and the BUILD pane (`AnsiPalette16`), drawn for a dark ground.
-On the light theme, bright yellow and cyan are faint.
+On the light theme, bright yellow and cyan are faint (fixed for the light
+theme by D-79).
 
 ```guard
 src/frontend/styles/components/terminal.styl :: background: colors-ui-surface-base-panel
@@ -1920,6 +1933,100 @@ src/frontend/styles/components/terminal.styl :: .future [class*="ansi-fg-"]
 src/frontend/styles/components/terminal.styl :: opacity: by-mode(0.6, 0.7)
 ```
 
+### D-80: Dialogs: 16px corners; the plugin dialog is a design-system dialog, in plain words
+
+The plugins' dialog (the recovery chord's box, a plugin's grant screen, the
+plugin log, the plugins' status) is one `<dialog class="plugin-dialog">`. It
+had no stylesheet, so it drew the browser's own dialog: a white box with a
+thick black border in both themes, the browser's grey buttons (against D-41),
+and the terminal's text. Now (Nikolay, 2026-12-17):
+
+- **Look.** `plugin_dialog.styl`, after the app's other dialog
+  (`file_conflict_dialog.styl`): panel surface, `border/secondary`, 4px
+  corners, 20px padding, 35rem wide, a dimmed backdrop (black at 42%).
+  Title 16px (weight 300 dark, 500 light), text 14px at the body weight. The
+  design system has no dialog component yet; this is the one to copy.
+- **Buttons.** The shared `ct-button-md-*`, right-aligned at the foot, at least
+  24px below the content, 6px apart. The dialog's main action is primary
+  (Allow on a grant screen), every other secondary; with no main action,
+  Close is primary. The primary button takes the focus on opening, so Enter
+  never runs a destructive action by accident.
+- **Recovery words.** On the desktop the recovery dialog writes its own text:
+  title "Keyboard taken back from a plugin" (or "from plugins"), a sentence
+  saying what happened and what to do, one row per plugin with
+  "Disable for this session" and "Disable", the note "Pressing Esc three times
+  in a row always takes the keyboard back.", then "Disable all plugins for this
+  session" and Close. The terminal keeps its text with the `:plugins` verbs to
+  type (`plugin_processes.nim`); the desktop's buttons are those verbs, so its
+  text does not repeat them.
+- **Nothing to recover, no dialog.** When three Escapes find no plugin holding
+  the keyboard, no dialog opens; the status bar says "No plugin was holding
+  the keyboard." for a few seconds.
+- **Closing tells the supervisor.** However the recovery dialog closes (a
+  button or Escape), the supervisor is told, so the next three Escapes open it
+  again. Closing it with Escape used to leave it marked open, and the next
+  chord then opened nothing.
+- **One-line answers stay.** `control`'s one-line answers ("disabled
+  ct-lens.jump for this session") are kept by the window for a few seconds.
+  They were written into the session's state, which the main process replaced
+  at once, so they never showed.
+
+- **Every dialog window has 16px corners** (Nikolay, 2026-12-17): the plugin
+  dialog, "File changed on disk", the breakpoint condition, Live edit (HCR),
+  Report a problem, Keyboard shortcuts and About. One value, `DIALOG_RADIUS`
+  in `button.styl` (the design system has no 16px radius token; its scale
+  goes 14, 18); the two dialogs styled inline in Nim write 16px. Not dialog
+  windows, so not changed: the editor's Find box, the Agent Harbor composer
+  sheet (a dropdown surface) and the small separate windows.
+- **A dialog window's × is the panel tab's ×** (Nikolay, 2026-12-17): the
+  bare icon in the tab icon colour (`icon/primary/subtle`), and on hover or
+  keyboard focus the icon gains contrast (`icon/primary/subtle-hover`, as
+  D-65), with no fill. Report a problem's × had the panel × hover fill
+  (D-54), which in light is the very colour of its background, so it showed
+  no hover. Class `ct-dialog-close` beside `ct-panel-close`. The × inside a
+  panel's content keeps D-54.
+- **A primary button keeps its light label under keyboard focus.** The
+  generic `button:focus-visible` rule gave every focused button the body ink,
+  which in light is dark: a focused primary button ("Close", focused when the
+  dialog opens) read 2.44:1 on brand/600, under AA's 4.5:1. Its own focus rule
+  keeps the on-action ink, 5.82:1, as its hover rule already did.
+- **The primary fill is brand/600 in both themes** (Nikolay, 2026-12-17).
+  Dark used brand/500 (#6366f1), on which the near-white label read 4.03:1,
+  under AA's 4.5:1; on brand/600 (#4f46e5) it reads 5.67:1, and hover
+  (brand/700) 7.12:1. The change is in the design system's
+  `surface/action/primary` token (Figma and `mapped.json`), so everything that
+  uses the primary fill in Dark moves with it: primary buttons, switch tracks,
+  the selected session tab, the selected VCS commit, the Requests panel and
+  Agent Harbor's primary items. Light already used brand/600.
+
+Not changed yet: the grant screen's, the log's and the status's own words and
+their upper-case titles ("GRANT ct-lens.jump?"), which come from the host.
+
+```guard
+src/frontend/styles/codetracer.styl :: @import "components/plugin_dialog"
+src/frontend/styles/components/plugin_dialog.styl :: background: colors-ui-surface-base-panel
+src/frontend/styles/components/plugin_dialog.styl :: background: alpha(colors-base-black, 0.42)
+src/frontend/styles/components/plugin_dialog.styl :: margin-top: 1.5rem
+src/frontend/ui/plugin_panes.nim :: if primary: "ct-button-md-primary" else: "ct-button-md-secondary")
+src/frontend/ui/plugin_panes.nim :: if primary: b.setAttr("autofocus", "")
+src/frontend/ui/plugin_panes.nim :: sayOnStatusLine("No plugin was holding the keyboard.")
+src/frontend/ui/plugin_panes.nim :: if $d.dialogKind == RecoveryDialogKind: send("close-recovery"))
+src/frontend/ui/plugin_panes.nim :: "Pressing Esc three times in a row always takes the keyboard back."
+src/frontend/styles/components/button.styl :: DIALOG_RADIUS = 1rem
+src/frontend/styles/components/button.styl :: .ct-panel-close.ct-dialog-close
+src/frontend/styles/components/button.styl :: --ct-icon-color: colors-ui-icon-primary-subtle-hover
+src/frontend/viewmodel/views/isonim_status_view.nim :: ct-panel-close ct-report-close ct-dialog-close
+src/frontend/styles/components/plugin_dialog.styl :: border-radius: DIALOG_RADIUS
+src/frontend/styles/components/file_conflict_dialog.styl :: border-radius DIALOG_RADIUS
+src/frontend/styles/components/text_editor.styl :: border-radius: DIALOG_RADIUS
+src/frontend/styles/components/hcr_live_edit_panel.styl :: border-radius DIALOG_RADIUS
+src/frontend/styles/components/status_bar.styl :: border-radius: DIALOG_RADIUS
+src/frontend/ui/shortcuts.nim :: border-radius: 16px;
+src/frontend/ui/about_dialog.nim :: border-radius: 16px;
+src/frontend/styles/components/button.styl :: color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-action-primary)
+src/frontend/styles/generated/mapped.styl :: colors-ui-surface-action-primary = colors-brand-600
+```
+
 ### D-81: The user picks the code font from View > Fonts
 
 View > Fonts offers eight faces for code and program data: Space Mono (the
@@ -1961,6 +2068,74 @@ src/frontend/styles/components/font_stacks.styl :: FONT_CODE = FONT_CODE_FACE, F
 src/frontend/ui/code_font.nim :: document.documentElement.style.setProperty('--ct-code-font', s);
 src/frontend/utils.nim :: cstring(currentCodeFontEditorFamily())
 src/frontend/ui_js.nim :: ed.setFont(ed.fontSize, face)
+```
+
+### D-79: A program's terminal colours read on the light theme
+
+A recorded program's coloured output (Terminal Output, Shell, BUILD) is drawn in
+the desktop's sixteen terminal colours, `AnsiPalette16`: one fixed palette made
+for a dark background, written inline on each run and shared with the terminal
+and GPUI front-ends, whose tests pin its values. On the light theme's pale
+panel, yellow (1.8:1), cyan (2.1:1), bright yellow (1.1:1) and white (1.2:1)
+all but vanished, and coloured backgrounds were full-strength blocks that hid
+the text on them.
+
+- **The dark themes do not change.** Their stylesheets compile byte for byte
+  as before, and the inline colours, the shared palette and every recorded
+  answer stay as they are.
+- **The light theme has its own sixteen.** Each run in one of the sixteen
+  named colours also carries `ansi-fg-N` / `ansi-bg-N` (`ansiClassOf`), and
+  `ansi_palette.styl` repaints those classes in the light theme only. The
+  colours are the editor's light code colours (Alucard), already tuned for a
+  light background: red = error, green = function, yellow = string, blue =
+  number (Alucard's purple, as Dracula's terminal blue), magenta = keyword,
+  cyan = type, black = the primary code colour, white = the darker code grey,
+  bright black = comment. The bright eight repeat the normal eight. Every text
+  colour is 5:1 or better on the light panel.
+- **Backgrounds are tints.** A coloured background is its colour at 16 %, so
+  text of any colour on it stays readable. Reverse video becomes dark text on
+  a light grey band.
+- **256-colour and 24-bit colours** are the program's exact choice and are left
+  as written.
+
+Found, not changed: in the dark themes, ANSI black (0,0,0) and blue (0,0,187)
+are hard to read on the dark panel.
+
+```guard
+src/frontend/styles/codetracer.styl :: @import "components/ansi_palette"
+src/frontend/styles/components/ansi_palette.styl :: if COLOR_MODE is defined and COLOR_MODE == "Light"
+src/frontend/styles/components/ansi_palette.styl :: color: c !important
+src/frontend/styles/components/ansi_palette.styl :: background-color: alpha(c, 0.16) !important
+src/frontend/viewmodel/views/isonim_build_view.nim :: let ansi = ansiClassOf(run.style)
+src/frontend/viewmodel/views/isonim_shell_view.nim :: let ansi = ansiClassOf(style)
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: let ansi = ansiClassOf(style)
+```
+
+### D-82: The Point List shows a point's kind as its gutter mark, and its text never touches the edge
+
+A row of the Point List starts with the same mark the editor's gutter draws
+for that point, in place of the words BREAKPOINT and TRACEPOINT: red dot =
+breakpoint, hollow red ring = conditional breakpoint, dashed grey ring =
+disabled breakpoint, indigo diamond = tracepoint (Figma "Gutter",
+`gutter/debug-mark`, resting; the dark and light colours of
+`lib/gutter_icons.debugGlyphSvg`), 16px. The word stays as the mark's
+accessible name and tooltip ("Disabled breakpoint").
+
+The panel has no "POINTS" header: its tab already names it. The rows share
+one set of columns: mark, label, location. The mark sits 6px from the
+panel's left edge and text stops 6px from its right edge. The label
+column is as wide as its longest label, up to 16em; the location takes the
+rest. Text longer than its column ends in "…" and shows in full as the cell's
+tooltip; a location is cut at its start ("…/kitchen-sink/main.rb:66"), so the
+file and line stay in view. When the panel is narrower than the columns'
+minimum (6em label, 8em location), the list scrolls sideways and still ends
+6px from the edge. (Nikolay, 2026-12-17)
+
+```guard
+src/frontend/viewmodel/views/isonim_point_list_view.nim :: "point-list-kind point-list-kind-" & mark
+src/frontend/styles/components/point_list.styl :: grid-template-columns: 0.375rem 1rem 0.5rem minmax(6em, max-content) 0.5rem minmax(8em, 1fr) 0.375rem
+src/frontend/styles/components/point_list.styl :: grid-template-columns: subgrid
+src/frontend/styles/components/point_list.styl :: background-image: by-mode(POINT_MARK_TRACEPOINT_DARK, POINT_MARK_TRACEPOINT_LIGHT)
 ```
 
 ## Focus rules

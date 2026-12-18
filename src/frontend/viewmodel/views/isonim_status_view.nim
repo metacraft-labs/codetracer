@@ -76,6 +76,18 @@ type
     text*: string
     dismissible*: bool
     actions*: seq[StatusNotificationActionRecord]
+    timeText*: string
+      ## When it arrived, "14:05:31" (local time). Shown on the history's
+      ## rows only; empty: no time column text.
+
+  NotificationHistoryFilter* = enum
+    ## The history's filter buttons, laid out as the Problems panel's
+    ## (All · Errors · Warnings), plus Info, which also holds the success
+    ## notices (they carry no problem to act on).
+    nhfAll = "all"
+    nhfErrors = "error"
+    nhfWarnings = "warning"
+    nhfInfo = "info"
 
   StatusBaseModel* = object
     language*: string
@@ -181,8 +193,6 @@ type
     hasOperationNotification*: bool
     operationNotification*: StatusNotificationRecord
     base*: StatusBaseModel
-    showNotifications*: bool
-    notificationHistory*: seq[StatusNotificationRecord]
     showBugReport*: bool
     report*: StatusReportModel
 
@@ -257,6 +267,87 @@ proc actionHandler(callbacks: StatusShellCallbacks;
   ## the reason `dismissHandler` gives.
   result = proc() = callbacks.invokeAction(notificationIndex, actionIndex)
 
+# ---------------------------------------------------------------------------
+# Notification history: the Notifications panel. It lives in the right
+# sidebar like the other side panels (auto-hide strip, pin, dock), so the
+# panel's tab carries the title and the ×. Its content is laid out as the
+# Problems panel (`isonim_errors_view`): a header band with the counts at the
+# left and the filter buttons at the right, then one row per notice: a
+# severity edge, the icon, the message, the time. It reuses the Problems
+# panel's classes (`problems.styl`) so the two read as one family;
+# `notifications.styl` adds only what Problems has no counterpart for (the
+# time and the icon).
+# ---------------------------------------------------------------------------
+
+type
+  NotificationHistoryModel* = object
+    history*: seq[StatusNotificationRecord]
+      ## Every notice of the session, newest first.
+    filter*: NotificationHistoryFilter
+      ## The active filter button; `nhfAll` by default.
+
+  NotificationHistoryCallbacks* = object
+    onFilter*: proc(filter: NotificationHistoryFilter)
+      ## One of the filter buttons pressed.
+    onAction*: proc(notificationIndex: int; actionIndex: int)
+      ## One of a notice's action buttons pressed.
+
+const
+  NotificationHistoryTitle* = "Notifications"
+  NotificationHistoryEmptyText* = "No notifications."
+    ## The list's empty state; `.problems-empty` centres it (D-78).
+  NotificationHistoryFilterLabels*: array[NotificationHistoryFilter, string] =
+    ["All", "Errors", "Warnings", "Info"]
+
+proc historySeverity*(kindClass: string): string =
+  ## A notice's kind as one of the history's three severities: "error",
+  ## "warning", or "info" (info and success).
+  case kindClass
+  of "error": "error"
+  of "warning": "warning"
+  else: "info"
+
+proc historyMatches*(record: StatusNotificationRecord;
+                     filter: NotificationHistoryFilter): bool =
+  ## Whether `record` shows under `filter`.
+  filter == nhfAll or historySeverity(record.kindClass) == $filter
+
+proc historyCount*(history: seq[StatusNotificationRecord];
+                   filter: NotificationHistoryFilter): int =
+  ## How many notices `filter` shows.
+  for record in history:
+    if record.historyMatches(filter):
+      inc result
+
+proc historyFilterClass(model: NotificationHistoryModel;
+                        filter: NotificationHistoryFilter): string =
+  if model.filter == filter:
+    "problems-filter-btn active"
+  else:
+    "problems-filter-btn"
+
+proc historyRowClass(record: StatusNotificationRecord): string =
+  ## The Problems row and its severity edge; success keeps its own edge
+  ## colour (`notifications.styl`).
+  let edge =
+    if record.kindClass == "success": "success"
+    else: historySeverity(record.kindClass)
+  "problems-row notification-history-row problems-severity-" & edge
+
+proc historyFilterHandler(callbacks: NotificationHistoryCallbacks;
+                          filter: NotificationHistoryFilter): proc() =
+  ## Per button, for the loop-capture reason `dismissHandler` gives.
+  result = proc() =
+    if not callbacks.onFilter.isNil:
+      callbacks.onFilter(filter)
+
+proc historyActionHandler(callbacks: NotificationHistoryCallbacks;
+                          notificationIndex, actionIndex: int): proc() =
+  ## Per button, for the loop-capture reason `dismissHandler` gives.
+  result = proc() =
+    if not callbacks.onAction.isNil:
+      callbacks.onAction(notificationIndex, actionIndex)
+
 proc invokeCopyLocation(callbacks: StatusShellCallbacks) =
   if not callbacks.onCopyLocation.isNil:
     callbacks.onCopyLocation()
@@ -328,7 +419,7 @@ proc notificationSignature(notification: StatusNotificationRecord): string =
   ## in-place update path for it and no benefit in distinguishing the cases.
   result = $notification.index & "\x1f" & notification.kindClass & "\x1f" &
     notification.variantClass & "\x1f" & notification.text & "\x1f" &
-    (if notification.dismissible: "1" else: "0")
+    (if notification.dismissible: "1" else: "0") & "\x1f" & notification.timeText
   for action in notification.actions:
     result.add("\x1f" & action.label)
 
@@ -401,7 +492,6 @@ proc statusStructureSignature*(model: StatusShellModel): string =
     result.add("|cn:" & $model.base.certificate.detail.len)
     for row in model.base.certificate.detail:
       result.add("\x1e" & row.label)
-  result.add("|nh:" & (if model.showNotifications: "1" else: "0"))
   result.add("|br:" & (if model.showBugReport: "1" else: "0"))
   if model.showBugReport:
     result.add("|rs:" & $model.report.state & "|rt:" &
@@ -413,10 +503,6 @@ proc statusStructureSignature*(model: StatusShellModel): string =
   result.add("|an:" & $model.activeNotifications.len)
   for notification in model.activeNotifications:
     result.add("\x1e" & notificationSignature(notification))
-  if model.showNotifications:
-    result.add("|hi:" & $model.notificationHistory.len)
-    for notification in model.notificationHistory:
-      result.add("\x1e" & notificationSignature(notification))
 
 proc renderStatusShell*[R, N](
     r: R;
@@ -642,35 +728,6 @@ proc renderStatusShell*[R, N](
         tdiv(id = CollapsedIconZoneRightHostId, class = CollapsedIconZoneClass):
           discard
 
-      if model.showNotifications:
-        tdiv(id = "notifications-container"):
-          tdiv(class = "status-notification-header"):
-            text "Notifications"
-          for modelIndex in 0 ..< model.notificationHistory.len:
-            var notification = model.notificationHistory[modelIndex]
-            let notificationIndex = notification.index
-            tdiv(class = notificationClass(notification)):
-              tdiv(class = "notification-wrapper"):
-                tdiv(class = "notification-icon " & notification.kindClass):
-                  discard
-                tdiv(class = "notification-message"):
-                  text notification.text
-                if notification.dismissible:
-                  tdiv(
-                      class = "notification-button dismiss-notification-button " &
-                        notification.kindClass, title = "Dismiss",
-                      onclick = dismissHandler(callbacks, notificationIndex)):
-                    discard
-              for actionIndex, action in notification.actions:
-                let currentActionIndex = actionIndex
-                tdiv(class = "notification-action-wrapper"):
-                  tdiv(
-                      class = "notification-action-button action-notification-button " &
-                        notification.kindClass,
-                      onclick = actionHandler(callbacks, notificationIndex,
-                                             currentActionIndex)):
-                    text action.label
-
       if model.showBugReport:
         let report = model.report
         let locked = report.state == rpSending
@@ -681,7 +738,7 @@ proc renderStatusShell*[R, N](
             span(class = "ct-report-header-icon", `aria-hidden` = "true")
             tdiv(class = "ct-report-heading"):
               text "Report a problem"
-            button(class = "ct-button-image-sm-secondary ct-panel-close ct-report-close",
+            button(class = "ct-button-image-sm-secondary ct-panel-close ct-report-close ct-dialog-close",
                    title = "Close"):
               discard
           if report.state == rpSent:
@@ -785,6 +842,59 @@ proc renderStatusShell*[R, N](
               else:
                 button(class = "ct-button-lg-primary ct-report-send"):
                   text (if report.state == rpFailed: "Try again" else: "Send report")
+
+proc notificationHistorySignature*(model: NotificationHistoryModel): string =
+  ## Everything that decides the Notifications panel's DOM; the host
+  ## re-renders only when it changes.
+  result = "hf:" & $model.filter & "|hi:" & $model.history.len
+  for notification in model.history:
+    result.add("\x1e" & notificationSignature(notification))
+
+proc renderNotificationHistory*[R, N](
+    r: R; model: NotificationHistoryModel;
+    callbacks: NotificationHistoryCallbacks): N =
+  ## The Notifications panel's content (see the section comment above
+  ## `historySeverity`). The panel's tab gives the title and the ×.
+  let history = model.history
+  ui(r):
+    tdiv(id = "notifications-container", class = "notification-history"):
+      tdiv(class = "problems-header notification-history-header"):
+        tdiv(class = "problems-counts"):
+          tdiv(class = "problems-count-badge problems-count-error notification-history-count"):
+            span(class = "notification-history-icon error", `aria-hidden` = "true")
+            text $history.historyCount(nhfErrors)
+          tdiv(class = "problems-count-badge problems-count-warning notification-history-count"):
+            span(class = "notification-history-icon warning", `aria-hidden` = "true")
+            text $history.historyCount(nhfWarnings)
+          tdiv(class = "problems-count-badge"):
+            text "Total: " & $history.len
+        tdiv(class = "problems-controls"):
+          for filter in NotificationHistoryFilter:
+            tdiv(class = historyFilterClass(model, filter),
+                 onclick = historyFilterHandler(callbacks, filter)):
+              text NotificationHistoryFilterLabels[filter]
+      tdiv(class = "problems-list notification-history-list"):
+        if history.historyCount(model.filter) == 0:
+          tdiv(class = "problems-empty"):
+            text NotificationHistoryEmptyText
+        for modelIndex in 0 ..< history.len:
+          let notification = history[modelIndex]
+          if notification.historyMatches(model.filter):
+            let notificationIndex = notification.index
+            tdiv(class = historyRowClass(notification)):
+              span(class = "notification-history-icon " & notification.kindClass,
+                   `aria-hidden` = "true")
+              tdiv(class = "problems-message notification-message"):
+                text notification.text
+              for actionIndex, action in notification.actions:
+                let currentActionIndex = actionIndex
+                tdiv(
+                    class = "problems-filter-btn notification-action-button action-notification-button",
+                    onclick = historyActionHandler(callbacks, notificationIndex,
+                                                   currentActionIndex)):
+                  text action.label
+              tdiv(class = "problems-location notification-history-time"):
+                text notification.timeText
 
 when defined(js):
   proc inputValue(node: isonim_dom.Element): cstring {.importjs: "(#.value || '')".}
@@ -1087,3 +1197,26 @@ when defined(js):
       wireReportPanel(model, callbacks)
 
     true
+
+  const NotificationHistoryAttr = cstring"data-notification-history"
+
+  proc renderNotificationHistoryInto*(
+      r: WebRenderer;
+      container: isonim_dom.Element;
+      model: NotificationHistoryModel;
+      callbacks: NotificationHistoryCallbacks = NotificationHistoryCallbacks()) =
+    ## Render the Notifications panel's content into its sidebar host,
+    ## rebuilding only when `notificationHistorySignature` changed: the status
+    ## bar redraws many times a second while a trace opens.
+    let containerNode = isonim_dom.Node(container)
+    let signature = cstring(notificationHistorySignature(model))
+    let previous = isonim_dom.getAttribute(container, NotificationHistoryAttr)
+    if not isonim_dom.isNodeNil(containerNode.firstChild) and
+       not previous.isNil and previous == signature:
+      return
+    while not isonim_dom.isNodeNil(containerNode.firstChild):
+      discard isonim_dom.removeChild(containerNode, containerNode.firstChild)
+    let panel = renderNotificationHistory[WebRenderer, isonim_dom.Element](
+      r, model, callbacks)
+    discard isonim_dom.appendChild(containerNode, isonim_dom.Node(panel))
+    isonim_dom.setAttribute(container, NotificationHistoryAttr, signature)

@@ -98,6 +98,15 @@ proc iconClass(p: BuildProblemLine): string =
   ## Class for the per-row severity icon span.
   "problems-icon problems-icon-" & severityClassSuffix(p.severity)
 
+proc iconLabel(p: BuildProblemLine): string =
+  ## What the row's icon says to a screen reader. The icon is a picture (the
+  ## Design System's alert icon, `problems.styl`), not a typed symbol, so the
+  ## severity is given in words.
+  case p.severity
+  of blsError: "Error"
+  of blsWarning: "Warning"
+  of blsInfo, blsNone: "Info"
+
 proc onProblemClick(vm: ErrorsVM; problem: BuildProblemLine;
                     masterIndex: int): proc() =
   ## Closure factory so each row captures its own ``BuildProblemLine``.
@@ -124,8 +133,11 @@ proc renderProblemRow[R, N](r: R; vm: ErrorsVM; p: BuildProblemLine; masterIndex
   ui(r):
     tdiv(role = "button", tabindex = "0", class = problemRowClass(vm, p, masterIndex),
          onclick = onProblemClick(vm, p, masterIndex)):
-      tdiv(class = iconClass(p)):
-        text severityIcon(p.severity)
+      # The Design System's alert icon, drawn by the stylesheet (the
+      # notifications' icons, D-38). The terminal and GPUI panes keep the
+      # typed symbol (`severityIcon`): they cannot draw a picture.
+      tdiv(class = iconClass(p), role = "img", `aria-label` = iconLabel(p)):
+        discard
       tdiv(class = "problems-path"):
         text p.path
       tdiv(class = "problems-location"):
@@ -154,10 +166,16 @@ proc renderErrorsShell[R, N](r: R; vm: ErrorsVM; rootClass: string; listContaine
     tdiv(class = rootClass):
       tdiv(class = "problems-header"):
         tdiv(class = "problems-counts"):
+          # A count is the kind's alert icon and its number; the terminal and
+          # GPUI panes write the typed symbol instead (`errorBadgeText`).
           tdiv(class = "problems-count-badge problems-count-error"):
-            text errorBadgeText(vm)
+            span(class = "problems-icon problems-icon-error", role = "img",
+                 `aria-label` = "Errors")
+            text $vm.errorCount.val
           tdiv(class = "problems-count-badge problems-count-warning"):
-            text warningBadgeText(vm)
+            span(class = "problems-icon problems-icon-warning", role = "img",
+                 `aria-label` = "Warnings")
+            text $vm.warningCount.val
           tdiv(class = "problems-count-badge"):
             text totalBadgeText(vm)
         # THE NAVIGATION ANNOUNCEMENT (EMT-D22.2 / D22.3).
