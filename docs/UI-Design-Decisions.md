@@ -1170,7 +1170,7 @@ the bottom of the diff views. (Nikolay, 2026-12-18)
 **Near the edge, the thumb doubles.** When the pointer comes within 32px of
 the editor's right or bottom edge, the thumb on that edge grows from 8px to
 16px, from the edge inwards over the text, and is drawn at 40% opacity so the
-text shows through, in 0.15s (at once with reduced motion), and shrinks back as the pointer moves away. It stays 16px while it is
+text shows through and in its hover colour, as if the pointer were on it, in 0.15s (at once with reduced motion), and shrinks back as the pointer moves away. It stays 16px while it is
 dragged. The diff views do the same. It is a transform, so it costs no layout,
 and the width drawn is the width that can be grabbed. (Nikolay, 2026-12-18)
 

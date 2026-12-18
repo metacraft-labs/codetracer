@@ -338,7 +338,9 @@ PANEL_SCROLLBAR_SIZE ?= 0.5rem
 // 16px, from the edge inwards, over the text's edge.  A transform, so it costs
 // no layout and the drawn width and the width that can be grabbed stay one.
 // While enlarged it is drawn at 40% opacity (Nikolay, 2026-12-18), so the
-// text it reaches over shows through.
+// text it reaches over shows through, and in its hover colour
+// (`tertiary-hover`), as under the pointer: the pointer near the edge counts
+// as over the handle (Nikolay, 2026-12-18).
 SCROLLBAR_NEAR_SCALE = 2
 SCROLLBAR_NEAR_OPACITY = 0.4
 SCROLLBAR_NEAR_DURATION = 0.15s
@@ -359,8 +361,8 @@ SCROLLBAR_NEAR_DURATION = 0.15s
   > .scrollbar.horizontal > .slider
     border-radius: 0
     opacity: 1
-    // Only the growth and its fade ease; the colour steps at once, as before.
-    transition: transform SCROLLBAR_NEAR_DURATION ease-out, opacity SCROLLBAR_NEAR_DURATION ease-out
+    // The growth, its fade and its colour ease together.
+    transition: transform SCROLLBAR_NEAR_DURATION ease-out, opacity SCROLLBAR_NEAR_DURATION ease-out, background-color SCROLLBAR_NEAR_DURATION ease-out
     background: colors-ui-surface-primary-tertiary
     &:hover,
     &:active
@@ -378,9 +380,11 @@ SCROLLBAR_NEAR_DURATION = 0.15s
 .monaco-editor.ct-shared-editor.ct-near-vbar .overflow-guard > .scrollbar.vertical > .slider
   transform: scaleX(SCROLLBAR_NEAR_SCALE)
   opacity: SCROLLBAR_NEAR_OPACITY
+  background: colors-ui-surface-primary-tertiary-hover
 .monaco-editor.ct-shared-editor.ct-near-hbar .overflow-guard > .scrollbar.horizontal > .slider
   transform: scaleY(SCROLLBAR_NEAR_SCALE)
   opacity: SCROLLBAR_NEAR_OPACITY
+  background: colors-ui-surface-primary-tertiary-hover
 
 @media (prefers-reduced-motion: reduce)
   .monaco-editor.ct-shared-editor .overflow-guard
