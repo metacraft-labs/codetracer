@@ -49,6 +49,9 @@ echo "Running representative ct-test fixture providers"
 run_nim_test src/ct_test/contracts_test.nim
 run_nim_test src/ct_test/discovery_test.nim
 run_nim_test src/ct_test/run_store_test.nim
+# `ct test run --request` / `list --request` (NPTF 2.4): declared programs,
+# whole and test/2, one test per process.
+run_nim_test src/ct_test/request_run_test.nim
 # Guards `ct-test test run` against the worker-heap hand-off regression that
 # made it dump core at high thread counts *after* printing a valid summary.
 #

@@ -8,6 +8,7 @@ import certificate_issuance
 import certificate_local_store
 import certificate_verify_cli
 import ct_test_delegate
+import request_run
 import frameworks/ada_fallback
 import frameworks/assembly_fallback
 import frameworks/crystal_spec
@@ -81,7 +82,8 @@ proc ctTestUsageMessage*(): string =
   ## whole reason it has its own code, so a script branching on ``$?`` can act
   ## on the difference instead of inferring it from the summary.
   "usage: ct-test test (" &
-  "discover (--workspace <path> | --file <path>) [--json] " &
+  "run --request=<file> | list --request=<file> " &
+  "| discover (--workspace <path> | --file <path>) [--json] " &
   "[--scope auto|vcs|walk|unscoped] [--unscoped] " &
   "| run --workspace <path> [--file <f>] [--partition file:<path>] " &
   "[--threads N] [--json] [--summary <path>] [--events <path>] " &
@@ -598,6 +600,51 @@ proc refcRunRefusal*(lookup: CtTestLookup): string =
   "the run to (" & describeCtTestLookup(lookup) & "). Reinstall CodeTracer, " &
   "or put `ct-test` on PATH; `test discover` and `test verify` work here."
 
+proc requestArg(args: seq[string]): string =
+  ## The value of ``--request=<file>`` (or ``--request <file>``), "" if none.
+  for i, a in args:
+    if a.startsWith("--request="): return a["--request=".len .. ^1]
+    if a == "--request" and i + 1 < args.len: return args[i + 1]
+  ""
+
+proc runRequestCli(verb: string; args: seq[string]): int =
+  ## ``ct test run --request=<file>`` / ``ct test list --request=<file>``
+  ## (NPTF §2.4): the programs a build system declared and built, from its
+  ## request. ``run`` writes the results document the request names and
+  ## prints a one-line summary; ``list`` prints one name per line.
+  let path = requestArg(args)
+  for a in args:
+    if a.startsWith("--") and not a.startsWith("--request"):
+      stderr.writeLine "ct test: " & verb & " --request takes no other " &
+        "option; got " & a
+      return 64
+  var req: TestRequest
+  try:
+    req = readRequest(path)
+  except CatchableError as err:
+    stderr.writeLine "ct test: cannot read the request " & path & ": " & err.msg
+    return 64
+  if verb == "list":
+    var errors: seq[string]
+    for name in listRequestTests(req, errors):
+      echo name
+    for e in errors: stderr.writeLine "ct test: " & e
+    return (if errors.len > 0: 1 else: 0)
+  let run = runRequestTests(req)
+  writeResults(req, run)
+  var passed, failed: int
+  for r in run.rows:
+    if rowPasses(r): inc passed
+    else:
+      inc failed
+      stderr.writeLine "ct test: FAIL " & r.program & "::" & r.qualified &
+        (if r.message.len > 0: " — " & r.message else: "") &
+        " (output: " & r.stdout & ", " & r.stderr & ")"
+  for e in run.errors: stderr.writeLine "ct test: " & e
+  echo "ct test: " & $run.rows.len & " tests, " & $passed & " passed, " &
+    $failed & " failed; results: " & req.results
+  requestExitCode(run)
+
 proc runCtTest*(args: seq[string]; registry: ProviderRegistry;
     cache: DiscoveryCache): int =
   ## CLI entry point. Dispatches the ``test <verb>`` surface; ``discover``,
@@ -609,6 +656,10 @@ proc runCtTest*(args: seq[string]; registry: ProviderRegistry;
     # Single-threaded (discovery at most), so unlike `run` it is safe on the
     # `ct` binary's refc build.
     return runVerify(if args.len > 2: args[2 .. ^1] else: @[], registry, cache)
+  if args.len >= 2 and args[0] == "test" and args[1] in ["run", "list"] and
+      requestArg(args[2 .. ^1]).len > 0:
+    # The request path starts no worker thread, so it is safe on any build.
+    return runRequestCli(args[1], args[2 .. ^1])
   if args.len >= 2 and args[0] == "test" and args[1] == "run":
     # `run` executes the discovered tests on a worker pool
     # (``run_orchestration.runUnits``), and the workers share the

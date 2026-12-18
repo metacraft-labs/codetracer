@@ -198,7 +198,14 @@ try:
           let delegate = locateCtTest()
           if delegate.found.len > 0:
             execHandoff(delegate.found, args)
-      if testArgs.len > 0 and testArgs[0] in ["discover", "run", "verify"]:
+      # `ct test list --request=<file>` (NPTF §2.4) lists a build system's
+      # declared programs; a bare `ct test list` stays the e2e surface's.
+      var listsRequest = false
+      if testArgs.len > 0 and testArgs[0] == "list":
+        for a in testArgs:
+          if a.len >= 9 and a[0 .. 8] == "--request": listsRequest = true
+      if testArgs.len > 0 and testArgs[0] in ["discover", "run", "verify"] or
+          listsRequest:
         quit(runCtTestCli(args))
       quit(runE2eTestCli(testArgs))
 

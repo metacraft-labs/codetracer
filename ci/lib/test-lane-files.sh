@@ -2656,6 +2656,7 @@ test_lane_files() {
 			src/ct_test/contracts_test.nim \
 			src/ct_test/discovery_test.nim \
 			src/ct_test/run_store_test.nim \
+			src/ct_test/request_run_test.nim \
 			src/ct_test/run_orchestration_test.nim \
 			src/ct_test/nim_lexer_test.nim \
 			src/ct_test/nim_unittest_provider_test.nim \
