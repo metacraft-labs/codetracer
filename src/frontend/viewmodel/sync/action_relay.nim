@@ -189,6 +189,10 @@ proc applyAction*(session: SessionViewModel; msg: JsonNode): bool =
     of "setRawIgnorePatterns": v.setRawIgnorePatterns(a.arg("patterns", ""))
     of "selectCall": v.selectCall(a.arg("callKey", ""))
     of "jumpToSearchResult": v.jumpToSearchResult(a.arg("index", 0))
+    # The Physical/Logical toggle (`CalltraceVM.setViewMode` forwards it): a
+    # mirror's toggle switches the primary's pane, which the mirror follows.
+    of "setViewMode":
+      v.setViewMode(parseCallTraceViewMode(a.arg("mode", ""), v.viewMode.val))
     # Kept for mirrors that predate the `viewport` action.
     of "setViewportHeight":
       v.setViewport(v.viewport.val.withRows(a.arg("height", 0)))

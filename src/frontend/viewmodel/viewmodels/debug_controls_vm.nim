@@ -110,6 +110,11 @@ type
     canReverseContinue*: Memo[bool]
     isRunning*: Memo[bool]
     statusText*: Memo[string]
+      ## "Idle", "Stepping...", … — or, while idle after a Step Into Async
+      ## that did not move, why it did not (`asyncStepNoticeText`).
+    asyncStepNotice*: Memo[AsyncStepNotice]
+      ## The store's notice for the last Step Into Async that did not move
+      ## (`ReplayDataStore.applyAsyncStepAnswer`); `asnNone` otherwise.
     toolbarModeText*: Memo[string]
     recordingHeadText*: Memo[string]
     showRecordingHead*: Memo[bool]
@@ -298,8 +303,9 @@ proc transportAvailable*(vm: DebugControlsVM; actionId: string): bool =
   ## `canStepForward`, backward ones on `canStepBackward`, the two continues on
   ## their own, and run-to-entry always.
   case actionId
-  of "next", "step-in", "step-out": vm.canStepForward.val
-  of "reverse-next", "reverse-step-in", "reverse-step-out": vm.canStepBackward.val
+  of "next", "step-in", "step-out", "step-into-async": vm.canStepForward.val
+  of "reverse-next", "reverse-step-in", "reverse-step-out",
+     "reverse-step-into-async": vm.canStepBackward.val
   of "continue": vm.canContinue.val
   of "reverse-continue": vm.canReverseContinue.val
   else: true
@@ -357,6 +363,14 @@ proc reverseStepIntoAsync*(vm: DebugControlsVM) =
   ## Step backward across an async continuation boundary to its initiating registration point.
   if vm.canStepBackward.val:
     vm.store.requestStep(sdReverseStepIntoAsync)
+
+proc chooseAsyncCandidate*(vm: DebugControlsVM; linkId: uint64) =
+  ## Follow one of the candidates an ambiguous Step Into Async offered
+  ## (`asyncStepNotice.candidates`), in the direction that step went.
+  if vm.isNil:
+    return
+  let notice = vm.store.calltrace.asyncStepNotice.val
+  vm.store.requestStepIntoAsync(reverse = notice.reverse, linkId = some(linkId))
 
 proc restoreAt*(vm: DebugControlsVM; rrTicks: uint64) =
   ## Restore a live MCR session into recorded history.
@@ -672,11 +686,17 @@ proc createDebugControlsVM*(store: ReplayDataStore;
       let dbg = store.debugger.val
       dbg.status in {dsStepping, dsRunning}
 
+    let asyncStepNotice = createMemo[AsyncStepNotice] proc(): AsyncStepNotice =
+      store.calltrace.asyncStepNotice.val
+
     # Derived: human-readable status text.
     let statusText = createMemo[string] proc(): string =
       let dbg = store.debugger.val
+      let notice = asyncStepNotice.val
       case dbg.status
-      of dsIdle:     "Idle"
+      of dsIdle:
+        if notice.kind != asnNone: asyncStepNoticeText(notice)
+        else: "Idle"
       of dsStepping: "Stepping..."
       of dsRunning:  "Running..."
       of dsFinished: "Finished"
@@ -756,6 +776,7 @@ proc createDebugControlsVM*(store: ReplayDataStore;
       canReverseContinue: canReverseContinue,
       isRunning: isRunning,
       statusText: statusText,
+      asyncStepNotice: asyncStepNotice,
       toolbarModeText: toolbarModeText,
       recordingHeadText: recordingHeadText,
       showRecordingHead: showRecordingHead,

@@ -87,6 +87,9 @@ proc argsJson(a: PaneOpArgs; operation: string): JsonNode =
   case operation
   of "calltrace.go-to-call", "calltrace.toggle-call":
     result["index"] = %a.index
+  of "calltrace.go-to-logical-row", "calltrace.follow-async-connector":
+    result["index"] = %a.index
+    result["text"] = %a.text
   of "event-log.jump":
     result["index"] = %a.index
     result["tick"] = %a.tick

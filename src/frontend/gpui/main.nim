@@ -254,6 +254,7 @@ import ../viewmodel/viewmodels/search_results_vm
 from ../viewmodel/host/find_in_files import FindInFilesScope, running, pump,
   findInFilesScope
 import ../viewmodel/host/terminal_output_source
+import ../viewmodel/host/calltrace_view_mode
 
 const DefaultPixelsView* = "window"
   ## What `--pixels-out` records as the view when `--pixels-view` is not
@@ -321,7 +322,10 @@ OPTIONS:
                       scratch, position, vcsfile, commit, and PLAT-51's
                       statecontrol (key `history|origin|unwatch:<path>|
                       hide-other-process-watches:on|off`),
-                      history (key `<ticks>`), addwatch, separator — a code
+                      history (key `<ticks>`), addwatch, separator,
+                      asynclink (key `<linkId>-forward|reverse`), logical
+                      (key `<row>` or `<row>-caret`), ctmode (key
+                      `physical|logical`) — a code
                       or value key `<line>@<column>`, an arg's
                       `<call>/<arg>`) and
                       ctx:<label> (an entry of the open right-click menu)
@@ -2875,6 +2879,9 @@ proc syncInHandRows(g: WindowGeometry) =
   let v = g.tabsNodeOfPane($paneVcs)
   if v >= 0: vcsScroll.rows = inHandRowsOf(paneVcs, g.nodes[v].body)
 
+proc callTraceRowsIn(body: PxRect): int
+  ## FORWARD-DECLARED for `syncLeafContext`; defined beside `scrollCalltrace`.
+
 proc syncLeafContext() =
   ## What the leaves read from the window rather than from a ViewModel: the
   ## debugger's tick and the event log's width (`leaves.eventLogNowTicks`,
@@ -2900,6 +2907,7 @@ proc syncLeafContext() =
   let ct = gGeom.tabsNodeOfPane($paneCalltrace)
   if ct >= 0:
     callTracePaneWidthPx = gGeom.nodes[ct].body.w
+    callTraceVisibleRows = callTraceRowsIn(gGeom.nodes[ct].body)
     callTracePaneHeightPx = gGeom.nodes[ct].body.h
 
 proc redrawWindowLeaf(r: GpuiRenderer; pane: GpuiElement; leaf: GpuiLeaf;
@@ -2943,11 +2951,13 @@ proc redrawCalltrace(r: GpuiRenderer) =
       break
   drawListScrubbers(r)
 
-func callTraceRowsIn(body: PxRect): int =
-  ## The call rows a call-trace body shows: under its search field, at the
-  ## desktop's row pitch (`leaves.CallRowPitch`).
+proc callTraceRowsIn(body: PxRect): int =
+  ## The call rows a call-trace body shows: under its search field (and the
+  ## mode bar, when drawn — `leaves.callRowsTopFor`), at the desktop's row
+  ## pitch (`leaves.CallRowPitch`).
+  let vm = if gSession.isNil: nil else: gSession.session.calltraceVM
   max(1, callRowAtPx(body.h - paneInsetOf($paneCalltrace).top -
-                     CallRowsTopPx))
+                     callRowsTopFor(vm)))
 
 proc scrollCalltrace(r: GpuiRenderer; rows: int) =
   ## PLAT-47 B3: the wheel over the call-trace pane scrolls it a row per
@@ -3355,6 +3365,9 @@ proc scrubEditorVBar(r: GpuiRenderer; y: int; click: bool)
 
 var gPressGesture = "Click"
   ## The gesture a press on a call row was made with, modifiers and all.
+var gAsyncLinkPressed = false
+  ## The press `clickCalltrace` is about to see was an async connector's,
+  ## already followed by its own listener (`gcpAsyncLink`).
 
 proc runElementGesture(r: GpuiRenderer; gesture: string; pane: PaneKind;
                        kind: ElementKind; target: ContextTarget;
@@ -3381,9 +3394,37 @@ proc clickCalltrace(r: GpuiRenderer; x, y: int): bool =
   let vm = gSession.session.calltraceVM
   if vm.isNil:
     return false
-  let rows = vm.callRows()
+  # A press an async connector's own listener took (`gcpAsyncLink`, which
+  # runs before this root hit test): the row under it is not also jumped to.
+  if gAsyncLinkPressed:
+    gAsyncLinkPressed = false
+    return true
   let body = gGeom.nodes[i].body
-  let rowsTop = body.y + paneInsetOf($paneCalltrace).top + CallRowsTopPx
+  let rowsTop = body.y + paneInsetOf($paneCalltrace).top + callRowsTopFor(vm)
+  if vm.showsLogical.val:
+    # LOGICAL MODE: the row `leaves.renderCallTrace` drew there — the same
+    # pitch, the same first row (`logicalWindowStart`) — and its action
+    # (`session_driver.activateLogicalRow`); a press on a fork header's or
+    # branch's caret collapses / expands it.
+    let logical = vm.logicalRows.val
+    let at = callRowAtPx(y - rowsTop)
+    let li = logicalStartOf(vm) + at
+    if y < rowsTop or at < 0 or li >= logical.len:
+      return false
+    let lr = logical[li]
+    let caretX = body.x + CallToggleLeftPx + max(0, lr.depth) * CallIndentPx
+    let onCaret = logicalRowCaret(lr).len > 0 and x >= caretX and x < caretX + 14
+    traceGesture("calltrace logical #" & $li & (if onCaret: " caret" else: ""))
+    let why = gSession.activateLogicalRow(li, caret = onCaret)
+    if why.len > 0:
+      sayStatus(why)
+      redrawCalltrace(r)
+    elif onCaret or lr.kind == lcrForkHeader:
+      redrawCalltrace(r)
+    else:
+      refreshReplayWindow(r)
+    return true
+  let rows = vm.callRows()
   let at = callRowAtPx(y - rowsTop)
   if y < rowsTop or at < 0 or at >= rows.len:
     return false
@@ -6995,6 +7036,7 @@ proc openRecordingInTab(r: GpuiRenderer; path: string) =
   # PLAT-52 / Q3: the Terminal Output's lines are asked for as the pane is
   # drawn (`drawTerminalPane`), the window it shows.
   opened.openTerminalOutput()
+  opened.openCalltraceViewMode()   # the remembered Physical / Logical choice
   # Opened, and from here on it answers the user in this window: the open's
   # clock comes off, as it does for the first session before `launchWindow`.
   liftOpenBound(opened)
@@ -14559,6 +14601,26 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
                  "search.toggle-regex"], act do:
     toggleSearchOption(r, searchOptionOf(c.name).option)
     drawTopBar(r))
+  # Step Into Async (CoStepIn) and its reverse, through the transport
+  # ViewModel like every control (`session_driver.runDebugControl`); one that
+  # did not move says why on the status line.
+  for (opName, controlId) in [("debugger.step-into-async", "step-into-async"),
+                              ("debugger.reverse-step-into-async",
+                               "reverse-step-into-async")]:
+    closureScope:
+      let id = controlId
+      window.bindOp(opName, act do:
+        performControl(r, id)
+        let why = if gSession.isNil: "" else: gSession.asyncNotice()
+        if why.len > 0:
+          traceGesture("async notice: " & why)
+          sayStatus(why))
+  # The Call Trace's Physical / Logical toggle.
+  window.bindOp("calltrace.toggle-logical-mode", act do:
+    if not gSession.isNil and not gSession.session.calltraceVM.isNil:
+      gSession.session.calltraceVM.toggleViewMode()
+      redrawCalltrace(r)
+      wireClicks(r))
   # A toolbar control's operation runs what its press has always run.
   for control in TransportControls:
     closureScope:
@@ -15222,6 +15284,63 @@ proc onPaneClick(c: GPaneClick) =
     # PLAT-51: the watch field — the omnibar opens with `:watch `.
     if c.button == gbLeft:
       openOmnibar(r, WatchCommand)
+  of gcpAsyncLink:
+    # A call row's async connector: follow its link (the root's row hit test
+    # that hears this press next is told to leave it, `gAsyncLinkPressed`).
+    if c.button != gbLeft:
+      return
+    gAsyncLinkPressed = true
+    let dash = c.key.rfind('-')
+    var linkId = 0'u64
+    try: linkId = parseBiggestUInt(if dash < 0: c.key else: c.key[0 ..< dash])
+    except ValueError: return
+    let reverse = dash >= 0 and c.key[dash + 1 .. ^1] == "reverse"
+    traceGesture("async link " & $linkId & (if reverse: " reverse" else: " forward"))
+    let why = gSession.followAsyncConnector(linkId, reverse)
+    traceGesture("async link " & $linkId & " tick=" & $gSession.getCurrentRRTicks() &
+                 (if why.len > 0: " refused: " & why else: ""))
+    if why.len > 0:
+      sayStatus(why)
+      redrawCalltrace(r)
+      wireClicks(r)   # the redrawn rows' own press targets
+    else:
+      refreshReplayWindow(r)
+  of gcpLogicalRow:
+    # A Logical-mode row (or its caret): the row drawn there, its action
+    # (`session_driver.activateLogicalRow`). The root's pixel hit test that
+    # hears this press next leaves it (`gAsyncLinkPressed`).
+    if c.button != gbLeft:
+      return
+    gAsyncLinkPressed = true
+    let caret = c.key.endsWith("-caret")
+    var li = -1
+    try: li = parseInt(if caret: c.key[0 ..< c.key.len - "-caret".len] else: c.key)
+    except ValueError: return
+    let rows = session.calltraceVM.logicalRows.val
+    let moves = not caret and li >= 0 and li < rows.len and
+                rows[li].kind != lcrForkHeader
+    traceGesture("calltrace logical #" & $li & (if caret: " caret" else: ""))
+    let why = gSession.activateLogicalRow(li, caret)
+    traceGesture("calltrace logical #" & $li & " tick=" & $gSession.getCurrentRRTicks() &
+                 (if why.len > 0: " refused: " & why else: ""))
+    if why.len > 0:
+      sayStatus(why)
+      redrawCalltrace(r)
+      wireClicks(r)   # the redrawn rows' own press targets
+    elif moves:
+      refreshReplayWindow(r)
+    else:
+      redrawCalltrace(r)
+      wireClicks(r)   # the redrawn rows' own press targets
+  of gcpCallTraceMode:
+    # The Physical / Logical toggle's buttons.
+    if c.button != gbLeft or session.calltraceVM.isNil:
+      return
+    session.calltraceVM.setViewMode(parseCallTraceViewMode(
+      c.key, session.calltraceVM.viewMode.val))
+    traceGesture("calltrace mode " & $session.calltraceVM.viewMode.val)
+    redrawCalltrace(r)
+    wireClicks(r)   # the redrawn rows' own press targets
   of gcpCallSearch:
     # The call trace's search field — the omnibar opens with `:calls `, its
     # query the field's (`CalltraceVM.setSearchQuery`).
@@ -18006,6 +18125,7 @@ proc runOpen(cmd: GpuiCommand): int =
   # PLAT-52 / Q3: the Terminal Output pane asks for the lines it shows as it
   # is drawn (`drawTerminalPane`), as the terminal's does.
   session.openTerminalOutput()
+  session.openCalltraceViewMode()   # the remembered Physical / Logical choice
   # THE WINDOW OPENS BEFORE THE FIRST STOP'S FLOW. The flow walks the call
   # the debugger stopped in, and a native one (rr, a step at a time) took
   # more than a minute on a loaded host, with no window on screen meanwhile.
@@ -18173,6 +18293,7 @@ proc runOpen(cmd: GpuiCommand): int =
     let ct = g.tabsNodeOfPane($paneCalltrace)
     if ct >= 0:
       callTracePaneWidthPx = g.nodes[ct].body.w
+      callTraceVisibleRows = callTraceRowsIn(g.nodes[ct].body)
       callTracePaneHeightPx = g.nodes[ct].body.h
     let e = g.tabsNodeOfPane($paneEditor)
     if e >= 0: editorPaneHeightPx = g.nodes[e].body.h

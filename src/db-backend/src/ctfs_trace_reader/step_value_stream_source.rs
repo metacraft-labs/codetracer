@@ -41,6 +41,7 @@ use once_cell::sync::OnceCell;
 
 use codetracer_trace_types::{CallKey, FullValueRecord, Line, PathId, StepId, ValueRecord, VariableId};
 
+use crate::async_continuation::{ThreadEvent, ThreadEventKind};
 use crate::db::DbStep;
 
 use codetracer_trace_reader::global_position_decoder::GlobalPositionDecoder;
@@ -114,6 +115,10 @@ pub struct SeekableStepStream {
     /// whole stream. The db-backend test reads a step from a multi-chunk stream
     /// and asserts this counter stays bounded.
     chunk_decompressions: AtomicU64,
+    /// Memo of [`thread_events`](Self::thread_events), keyed by the record
+    /// count it was computed for (a follow-mode refresh grows the stream, and a
+    /// grown stream is scanned again).
+    thread_events_memo: Mutex<Option<(u64, Arc<Vec<ThreadEvent>>)>>,
 }
 
 impl std::fmt::Debug for SeekableStepStream {
@@ -157,6 +162,7 @@ impl SeekableStepStream {
                     position_decoder: None,
                     line_space,
                     chunk_decompressions: AtomicU64::new(0),
+                    thread_events_memo: Mutex::new(None),
                 }))
             }
             None => Ok(None),
@@ -213,6 +219,7 @@ impl SeekableStepStream {
                     position_decoder: None,
                     line_space,
                     chunk_decompressions: AtomicU64::new(0),
+                    thread_events_memo: Mutex::new(None),
                 }))
             }
             None => Ok(None),
@@ -335,6 +342,80 @@ impl SeekableStepStream {
     /// [`with_line_space`]: Self::with_line_space
     pub fn step_position(&self, step_id: StepId) -> Option<(PathId, Line, Option<Line>)> {
         self.position_for_record(self.read_record(step_id)?)
+    }
+
+    /// The stream's real thread records (`ThreadStart` tag 5, `ThreadSwitch`
+    /// tag 4, `ThreadExit` tag 6) as [`ThreadEvent`]s, scanned once over the
+    /// whole execution stream and memoized per record count.
+    ///
+    /// Exec-record ids ARE step ids here, and a thread record occupies one
+    /// without a source position, so each event is pinned to a positioned
+    /// record: a start or exit to the last positioned record before it (the
+    /// spawning / last-run step), a switch to the first positioned record
+    /// after it (the first step the thread runs). A switch with no positioned
+    /// record after it is dropped. The scan reads chunks sequentially through
+    /// the reader's one-chunk cache; it does not count towards
+    /// [`chunk_decompressions`](Self::chunk_decompressions), which measures
+    /// the bounded single-step read path.
+    pub fn thread_events(&self) -> Arc<Vec<ThreadEvent>> {
+        let count = self.record_count.load(Ordering::Relaxed);
+        if let Ok(memo) = self.thread_events_memo.lock()
+            && let Some((memo_count, events)) = memo.as_ref()
+            && *memo_count == count
+        {
+            return events.clone();
+        }
+        let mut out: Vec<ThreadEvent> = Vec::new();
+        if let Ok(mut reader) = self.reader.lock() {
+            let mut last_step: i64 = -1;
+            // Indices into `out` of switches still waiting for their first step.
+            let mut pending_switches: Vec<usize> = Vec::new();
+            for i in 0..count {
+                let Ok(record) = reader.read(i) else {
+                    break;
+                };
+                match record {
+                    StepStreamRecord::Step { .. } | StepStreamRecord::DeltaColumn { .. } => {
+                        last_step = i as i64;
+                        for idx in pending_switches.drain(..) {
+                            out[idx].step_id = StepId(last_step);
+                        }
+                    }
+                    StepStreamRecord::ThreadStart { thread_id } => out.push(ThreadEvent {
+                        kind: ThreadEventKind::Start,
+                        thread_id,
+                        step_id: StepId(last_step),
+                    }),
+                    StepStreamRecord::ThreadExit { thread_id } => out.push(ThreadEvent {
+                        kind: ThreadEventKind::Exit,
+                        thread_id,
+                        step_id: StepId(last_step),
+                    }),
+                    StepStreamRecord::ThreadSwitch { thread_id } => {
+                        pending_switches.push(out.len());
+                        out.push(ThreadEvent {
+                            kind: ThreadEventKind::Switch,
+                            thread_id,
+                            step_id: StepId(-1),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            // Switches the trace ended on never ran a step.
+            let unresolved: std::collections::HashSet<usize> = pending_switches.into_iter().collect();
+            let mut idx = 0usize;
+            out.retain(|_| {
+                let keep = !unresolved.contains(&idx);
+                idx += 1;
+                keep
+            });
+        }
+        let events = Arc::new(out);
+        if let Ok(mut memo) = self.thread_events_memo.lock() {
+            *memo = Some((count, events.clone()));
+        }
+        events
     }
 
     /// Source reloads occupy an execution ID but never define a source step.

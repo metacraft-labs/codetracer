@@ -30,6 +30,7 @@
 ##   echo vm.visibleLines.val       # lines around index 100
 
 import std/[json, sets, options, strutils, tables]
+from std/unicode import runeLen
 import ./action_sink
 # Diagnostics go through `vm_log`, not the renderer's `lib/logging`: that
 # module reaches `dom`/`kdom` and would put a DOM shim in the Embed SDK's
@@ -250,11 +251,21 @@ type
     hasAsyncLinks*: Memo[bool]
       ## True when the recording has discovered async continuation links or
       ## fork-join parallelism groups (controls toggle visibility).
+    showsLogical*: Memo[bool]
+      ## What the pane draws: Logical rows when the mode is Logical AND the
+      ## recording has async structure; Physical rows otherwise (a remembered
+      ## Logical choice waits for the links, and a recording without any is
+      ## never filtered).
     isInAsyncContext*: Memo[bool]
-      ## True when the current execution frame or trace participates in async
-      ## continuations or fork-join parallelism.
+      ## True when the selected call takes part in an async continuation or a
+      ## fork-join group.
     logicalRows*: Memo[seq[LogicalCallRow]]
       ## Reconstructed Logical Call Trace rows.
+    onViewModeChosen*: proc(mode: CallTraceViewMode)
+      ## Host hook: persist a Physical/Logical choice the user made
+      ## (`setViewMode`). The native hosts write it to their state root
+      ## (`host/calltrace_view_mode`), the desktop to its local storage; nil
+      ## where nothing is remembered.
 
     # -- Derived state --
     visibleLines*: Memo[seq[CallLine]]
@@ -326,15 +337,30 @@ type
     file*: string
     line*: int
     callKey*: string
+    asyncConnectors*: seq[AsyncConnector]
+      ## One button per async link the call takes part in, outgoing (`↗`,
+      ## `⊘`) first, then incoming (`↙`), each in the engine's link order.
+      ## A call that awaits three times has three outgoing buttons.
     asyncOutLabel*: string
-      ## Outgoing async connector button label (`↗ <target>` or `⊘ unresolved`), empty when none.
+      ## The FIRST outgoing connector's label (kept for hosts that draw one
+      ## summary button); `asyncConnectors` holds them all.
     asyncOutLinkId*: uint64
     asyncOutUnresolved*: bool
     hasAsyncOut*: bool
     asyncInLabel*: string
-      ## Incoming async connector button label (`↙ <origin>`), empty when none.
+      ## The FIRST incoming connector's label; `asyncConnectors` holds them all.
     asyncInLinkId*: uint64
     hasAsyncIn*: bool
+
+  AsyncConnector* = object
+    ## One async connector button on a Call Trace row (DM-AREQ7.1).
+    linkId*: uint64
+    reverse*: bool
+      ## `true` for an incoming connector: it jumps BACK to the registration
+      ## (`↙`); `false` jumps forward to the continuation (`↗`).
+    outcome*: AsyncLinkOutcome
+    label*: string
+      ## The button's text, without the brackets a text medium adds.
 
   CallSegmentKind* = enum
     ## The parts of a row, each styled by kind (the desktop's classes).
@@ -357,6 +383,10 @@ type
       ## PLAT-50: which argument a part belongs to — 1-based into the row's
       ## `args` (its name, its `=`, its value: the desktop's `.call-arg`),
       ## 0 for a part of no argument.
+    connector*: int
+      ## Which async connector a `csAsyncConnector` part draws — 1-based into
+      ## the row's `asyncConnectors` — so a text or pixel medium that hit-tests
+      ## the part can activate it (`activateAsyncConnector`); 0 otherwise.
 
 const
   ReturnArgName* = "__return"
@@ -380,28 +410,52 @@ func concurrencyModelBadge*(model: ConcurrencyModel): string =
   of cmGoroutine: "Goroutine"
 
 func asyncConnectorOutText*(link: AsyncContinuationLink): string =
+  ## An outgoing connector's label: `↗ <continuation>`, `⊘ unresolved` for a
+  ## continuation that never ran, `↗? <continuation>` for an ambiguous one
+  ## (the engine could not tell which registration it resumed).
   if link.outcome == aloUnresolved:
     return "⊘ unresolved"
   let target =
     if link.continuationFunction.len > 0: link.continuationFunction
     elif link.label.len > 0: link.label
     else: "continuation"
-  "↗ " & target
+  (if link.outcome == aloAmbiguous: "↗? " else: "↗ ") & target
 
 func asyncConnectorInText*(link: AsyncContinuationLink): string =
+  ## An incoming connector's label: `↙ <registration>` (`↙? …` when ambiguous).
   let origin =
     if link.registrationFunction.len > 0: link.registrationFunction
     elif link.label.len > 0: link.label
     else: "initiator"
-  "↙ " & origin
+  (if link.outcome == aloAmbiguous: "↙? " else: "↙ ") & origin
+
+func asyncConnectorsOf*(callKey: string;
+                        asyncLinks: openArray[AsyncContinuationLink]): seq[AsyncConnector] =
+  ## Every connector of the call `callKey`: each link it registered (forward),
+  ## then each link that resumed into it (reverse). A link whose registration
+  ## and continuation are the same call (an `await` that resumed in the same
+  ## frame) gives that call both buttons. An unresolved link has no
+  ## continuation, so it only ever gives an outgoing `⊘`.
+  if callKey.len == 0:
+    return
+  for link in asyncLinks:
+    if link.registrationCallKey == callKey:
+      result.add AsyncConnector(linkId: link.id, reverse: false,
+                                outcome: link.outcome,
+                                label: asyncConnectorOutText(link))
+  for link in asyncLinks:
+    if link.outcome != aloUnresolved and link.continuationCallKey == callKey:
+      result.add AsyncConnector(linkId: link.id, reverse: true,
+                                outcome: link.outcome,
+                                label: asyncConnectorInText(link))
 
 func callRowOf*(line: CallLine; args: seq[CallArg];
                 selected: Option[int64] = none(int64);
                 current = false;
                 asyncLinks: openArray[AsyncContinuationLink] = []): CallRow =
   ## THE ROW, from a `CallLine` and its call's `CallArg`s (the store's
-  ## `calltrace.args[line.callKey]`), plus optional async connector badges
-  ## when the call initiates or resumes an async continuation.
+  ## `calltrace.args[line.callKey]`), plus one async connector button per
+  ## async link the call registered or resumed (`asyncConnectorsOf`).
   result = CallRow(
     index: line.index, depth: max(0, line.depth),
     callee: (if line.displayName.len > 0: line.displayName else: line.name),
@@ -420,24 +474,24 @@ func callRowOf*(line: CallLine; args: seq[CallArg];
     result.flags.incl crfSelected
   if current:
     result.flags.incl crfCurrent
-  if line.callKey.len > 0 and asyncLinks.len > 0:
-    for link in asyncLinks:
-      if not result.hasAsyncOut and link.registrationCallKey == line.callKey:
-        result.hasAsyncOut = true
-        result.asyncOutLinkId = link.id
-        result.asyncOutUnresolved = (link.outcome == aloUnresolved)
-        result.asyncOutLabel = asyncConnectorOutText(link)
-      if not result.hasAsyncIn and link.outcome != aloUnresolved and
-         link.continuationCallKey == line.callKey:
-        result.hasAsyncIn = true
-        result.asyncInLinkId = link.id
-        result.asyncInLabel = asyncConnectorInText(link)
+  result.asyncConnectors = asyncConnectorsOf(line.callKey, asyncLinks)
+  for c in result.asyncConnectors:
+    if not c.reverse and not result.hasAsyncOut:
+      result.hasAsyncOut = true
+      result.asyncOutLinkId = c.linkId
+      result.asyncOutUnresolved = c.outcome == aloUnresolved
+      result.asyncOutLabel = c.label
+    elif c.reverse and not result.hasAsyncIn:
+      result.hasAsyncIn = true
+      result.asyncInLinkId = c.linkId
+      result.asyncInLabel = c.label
 
 func callRowSegments*(r: CallRow; indent = true): seq[CallSegment] =
   ## The row's parts in order: indent, toggle, callee, index, the argument
   ## list (always, `()` for none — the desktop's `.call-args` draws the
-  ## parentheses for every row), and ` => value` when the call returned one,
-  ## followed by optional `↗` / `↙` async connector segments.
+  ## parentheses for every row), one `[↗ …]` / `[↙ …]` part per async
+  ## connector (each names its connector, so a medium that hit-tests it can
+  ## activate it), and ` => value` when the call returned one.
   if indent and r.depth > 0:
     result.add CallSegment(kind: csIndent,
                            text: repeat(" ", r.depth * CallRowIndentCells))
@@ -453,15 +507,28 @@ func callRowSegments*(r: CallRow; indent = true): seq[CallSegment] =
     result.add CallSegment(kind: csPunct, text: "=", arg: i + 1)
     result.add CallSegment(kind: csArgValue, text: a.value, arg: i + 1)
   result.add CallSegment(kind: csPunct, text: ")")
+  # The connectors BEFORE the return value: they are controls, and a row cut
+  # to its pane's width (a long return value) must keep them.
+  for i, c in r.asyncConnectors:
+    result.add CallSegment(kind: csPunct, text: " ")
+    result.add CallSegment(kind: csAsyncConnector, text: "[" & c.label & "]",
+                           connector: i + 1)
   if r.hasReturn:
     result.add CallSegment(kind: csReturnArrow, text: " => ")
     result.add CallSegment(kind: csReturnValue, text: r.returnValue)
-  if r.hasAsyncOut and r.asyncOutLabel.len > 0:
-    result.add CallSegment(kind: csPunct, text: " ")
-    result.add CallSegment(kind: csAsyncConnector, text: "[" & r.asyncOutLabel & "]")
-  if r.hasAsyncIn and r.asyncInLabel.len > 0:
-    result.add CallSegment(kind: csPunct, text: " ")
-    result.add CallSegment(kind: csAsyncConnector, text: "[" & r.asyncInLabel & "]")
+
+func connectorAtColumn*(r: CallRow; column: int; indent = true): int =
+  ## The 1-based connector (`r.asyncConnectors`) a text medium's `column`
+  ## (0-based, from the row's first cell, with `indent` as drawn) falls on, 0
+  ## when it falls on no connector. Counts runes, as a terminal cell holds
+  ## one rune of these labels.
+  var col = 0
+  for seg in r.callRowSegments(indent):
+    let width = seg.text.runeLen
+    if seg.kind == csAsyncConnector and column >= col and column < col + width:
+      return seg.connector
+    col += width
+  0
 
 func callRowText*(r: CallRow; indent = false): string =
   ## The row as one string — what the desktop's row reads as text
@@ -1096,113 +1163,6 @@ func currentCallInSectionOf*(lines: openArray[CallLine]; tick: uint64;
 # Logical Call Trace & Fork-Join Parallelism Reconstruction
 # ---------------------------------------------------------------------------
 
-func isEventLoopOrSchedulerFrame(name: string): bool =
-  ## Recognise common event-loop / scheduler / trampoline frames that interleave
-  ## physically between an async suspend and its resumed continuation so Logical
-  ## mode can hide them when stitching synchronous-looking async call trees.
-  let lower = name.toLowerAscii()
-  lower in [
-    "event_loop", "eventloop", "run_forever", "run_until_complete",
-    "_run_once", "_run", "poll", "drain", "microtask_queue",
-    "processTicksAndRejections", "processticksandrejections",
-    "nextTick", "nexttick", "schedule", "scheduler", "dispatcher",
-    "runtime.schedule", "runtime.mcall", "runtime.goexit", "asyncdispatch.poll",
-    "epoll_wait", "kevent", "uv__io_poll", "__microtask_drain",
-  ] or lower.startsWith("asyncio.") or lower.startsWith("_asyncio.") or
-    lower.startsWith("node:internal/")
-
-func deriveEffectiveForkJoinGroups*(
-    lines: openArray[CallLine];
-    links: openArray[AsyncContinuationLink];
-    explicitGroups: openArray[ForkJoinGroup]): seq[ForkJoinGroup] =
-  ## Combine backend-supplied `ForkJoinGroup`s with any `altSpawn` / `altFork`
-  ## continuation links not yet represented in an explicit group, producing one
-  ## unified fork-join model across OS threads, async tasks, and goroutines.
-  result = @explicitGroups
-  var coveredLinkIds = initHashSet[uint64]()
-  for g in explicitGroups:
-    for b in g.branches:
-      coveredLinkIds.incl b.linkId
-
-  var lineByKey = initTable[string, CallLine]()
-  for l in lines:
-    if l.callKey.len > 0:
-      lineByKey[l.callKey] = l
-
-  var grouped = initTable[string, seq[AsyncContinuationLink]]()
-  var groupOrder: seq[string] = @[]
-  for link in links:
-    if link.outcome == aloUnresolved or link.id in coveredLinkIds:
-      continue
-    if link.linkType notin {altSpawn, altFork} and link.forkGroupId.len == 0:
-      continue
-    let gid =
-      if link.forkGroupId.len > 0: link.forkGroupId
-      else: "fj:" & link.registrationCallKey & ":" & $link.concurrencyModel
-    if gid notin grouped:
-      groupOrder.add gid
-      grouped[gid] = @[]
-    grouped[gid].add link
-
-  for gid in groupOrder:
-    let members = grouped[gid]
-    if members.len == 0:
-      continue
-    let first = members[0]
-    var branches: seq[ForkJoinBranch] = @[]
-    var forkStep = first.registrationStep
-    var maxStep = forkStep
-    for i, m in members:
-      if m.registrationStep >= 0 and m.registrationStep < forkStep:
-        forkStep = m.registrationStep
-      if m.continuationStep > maxStep:
-        maxStep = m.continuationStep
-      let entryFn =
-        if m.continuationFunction.len > 0: m.continuationFunction
-        elif m.continuationCallKey in lineByKey: lineByKey[m.continuationCallKey].name
-        else: "branch"
-      let prefix = concurrencyModelBadge(m.concurrencyModel)
-      let bLabel =
-        if m.label.len > 0: m.label
-        else: prefix & " #" & $(i + 1) & ": " & entryFn
-      var keys: seq[string] = @[]
-      if m.continuationCallKey.len > 0:
-        keys.add m.continuationCallKey
-      branches.add ForkJoinBranch(
-        branchId: gid & ":b" & $i,
-        label: bLabel,
-        concurrencyModel: m.concurrencyModel,
-        threadId: m.asyncThreadId,
-        linkId: m.id,
-        entryCallKey: m.continuationCallKey,
-        entryFunction: entryFn,
-        entryStepId: m.continuationStep,
-        endStepId: m.continuationStep,
-        entryPath: m.continuationPath,
-        entryLine: m.continuationLine,
-        callKeys: keys,
-      )
-    let groupLabel =
-      if first.label.len > 0: first.label
-      else:
-        case first.concurrencyModel
-        of cmOsThread: "OS Thread Fork-Join"
-        of cmAsyncTask: "Async Parallel Join"
-        of cmGoroutine: "Goroutine Fan-Out / Join"
-    result.add ForkJoinGroup(
-      id: gid,
-      label: groupLabel,
-      concurrencyModel: first.concurrencyModel,
-      parentCallKey: first.registrationCallKey,
-      parentFunction: first.registrationFunction,
-      forkStepId: forkStep,
-      joinStepId: maxStep,
-      joinCallKey: first.registrationCallKey,
-      joinPath: first.registrationPath,
-      joinLine: first.registrationLine,
-      branches: branches,
-    )
-
 func collectSubtreeIndices(lines: openArray[CallLine]; rootPos: int): seq[int] =
   ## Return `rootPos` and all contiguous descendants (strictly deeper depth).
   if rootPos < 0 or rootPos >= lines.len:
@@ -1214,25 +1174,141 @@ func collectSubtreeIndices(lines: openArray[CallLine]; rootPos: int): seq[int] =
     result.add i
     inc i
 
+func isStitchable*(link: AsyncContinuationLink): bool =
+  ## Whether Logical mode stitches `link`'s continuation under its
+  ## registration. Only a LINKED link: an ambiguous one names several
+  ## registrations for one continuation, and parenting it under the first
+  ## would show a parent the recording does not establish (it keeps its
+  ## `↗?` / `↙?` connectors instead); an unresolved one has no continuation.
+  link.outcome == aloLinked and link.registrationCallKey.len > 0 and
+    link.continuationCallKey.len > 0 and
+    link.registrationCallKey != link.continuationCallKey
+
+func subtreeEnds(lines: openArray[CallLine]): seq[int] =
+  ## `result[i]`: one past the last line of line i's subtree (the section is
+  ## a preorder list), in one pass.
+  result = newSeq[int](lines.len)
+  var open: seq[int] = @[]
+  for i, l in lines:
+    while open.len > 0 and lines[open[^1]].depth >= l.depth:
+      result[open.pop()] = i
+    open.add i
+  for p in open:
+    result[p] = lines.len
+
+func stitchableIn*(lines: openArray[CallLine];
+                   links: openArray[AsyncContinuationLink]): seq[AsyncContinuationLink] =
+  ## The links Logical mode stitches over this section: `isStitchable`, and
+  ## neither call inside the other. A continuation that runs in an ANCESTOR
+  ## of its registration (a JavaScript context resumed in `<toplevel>`) would
+  ## pull the registration's own ancestors under it; one already inside its
+  ## registration is shown there by the recorded tree.
+  let ends = subtreeEnds(lines)
+  var posByKey = initTable[string, int]()
+  for i, l in lines:
+    if l.callKey.len > 0 and l.callKey notin posByKey:
+      posByKey[l.callKey] = i
+  for l in links:
+    if not l.isStitchable:
+      continue
+    let r = posByKey.getOrDefault(l.registrationCallKey, -1)
+    let c = posByKey.getOrDefault(l.continuationCallKey, -1)
+    if r >= 0 and c >= 0 and
+       ((c < r and ends[c] > r) or (r < c and ends[r] > c)):
+      continue
+    result.add l
+
+func interleavedFrameKeys*(lines: openArray[CallLine];
+                           links: openArray[AsyncContinuationLink];
+                           groups: openArray[ForkJoinGroup]): sets.HashSet[string] =
+  ## The calls Logical mode hides: the frames that ran physically BETWEEN a
+  ## stitched registration and its continuation without belonging to either
+  ## (DM-AREQ8: "unrelated interleaved event-loop frames"). Structural, never
+  ## by name — a user function called `poll` or `schedule` is hidden only
+  ## when it is such a frame, like any other.
+  ##
+  ## A line is hidden, with its whole subtree (so no child is left with an
+  ## orphaned indent), when for some stitchable link (`isStitchable`):
+  ## * its entry step (`rrTicks`, the call's first step on a materialized
+  ##   trace) lies strictly between the registration and continuation steps;
+  ## * it is not the registration or continuation call, nor inside either
+  ##   (a descendant), nor an ancestor of the continuation;
+  ## * no call in its subtree takes part in async structure itself (a
+  ##   registration, a continuation, a fork-join parent or branch entry) —
+  ##   those are shown where Logical mode places them, so the frame that
+  ##   holds them stays.
+  var stitch: seq[AsyncContinuationLink] = @[]
+  for l in stitchableIn(lines, links):
+    if l.registrationStep >= 0 and l.continuationStep > l.registrationStep:
+      stitch.add l
+  if stitch.len == 0 or lines.len == 0:
+    return
+  var structural = initHashSet[string]()
+  for l in links:
+    if l.registrationCallKey.len > 0: structural.incl l.registrationCallKey
+    if l.continuationCallKey.len > 0: structural.incl l.continuationCallKey
+  for g in groups:
+    if g.parentCallKey.len > 0: structural.incl g.parentCallKey
+    for b in g.branches:
+      if b.entryCallKey.len > 0: structural.incl b.entryCallKey
+  let ends = subtreeEnds(lines)
+  var posByKey = initTable[string, int]()
+  for i, l in lines:
+    if l.callKey.len > 0 and l.callKey notin posByKey:
+      posByKey[l.callKey] = i
+  # `holdsStructural(i)`: line i's subtree holds a structural call (prefix
+  # counts over the preorder list).
+  var structuralBefore = newSeq[int](lines.len + 1)
+  for i, l in lines:
+    structuralBefore[i + 1] = structuralBefore[i] +
+      (if l.callKey.len > 0 and l.callKey in structural: 1 else: 0)
+  var i = 0
+  while i < lines.len:
+    let line = lines[i]
+    let entry = int64(line.rrTicks)
+    let holdsStructural = structuralBefore[ends[i]] - structuralBefore[i] > 0
+    var hide = false
+    if line.callKey.len > 0 and not holdsStructural:
+      for l in stitch:
+        if entry <= l.registrationStep or entry >= l.continuationStep:
+          continue
+        let rs = posByKey.getOrDefault(l.registrationCallKey, -1)
+        if rs >= 0 and i >= rs and i < ends[rs]:
+          continue          # inside the registration call
+        let cs = posByKey.getOrDefault(l.continuationCallKey, -1)
+        if cs >= 0 and i <= cs and ends[i] > cs:
+          continue          # the continuation's ancestor (or itself)
+        if cs >= 0 and i >= cs and i < ends[cs]:
+          continue          # inside the continuation call
+        hide = true
+        break
+    if hide:
+      for j in i ..< ends[i]:
+        if lines[j].callKey.len > 0:
+          result.incl lines[j].callKey
+      i = ends[i]
+    else:
+      inc i
+
 proc reconstructLogicalCallTrace*(
     lines: seq[CallLine];
     links: seq[AsyncContinuationLink];
-    explicitGroups: seq[ForkJoinGroup];
+    groups: seq[ForkJoinGroup];
     collapsedGroups: sets.HashSet[string] = sets.initHashSet[string]();
     collapsedBranches: sets.HashSet[string] = sets.initHashSet[string]()): seq[LogicalCallRow] =
-  ## Reconstruct the Logical Call Trace:
-  ## - Stitches async continuations (`await` / `.then` / `callback`) directly
-  ##   under their initiating call so async execution reads like synchronous
-  ##   code while preserving real `(callKey, rrTicks, location)` on every row.
-  ## - Hides unrelated interleaved event-loop / scheduler frames between
-  ##   suspend and resume.
-  ## - Renders structured `ForkJoinGroup`s uniformly across OS threads, async
-  ##   tasks, and Go goroutines with collapsible fork headers, per-branch lanes,
-  ##   and join rendezvous footers.
+  ## Reconstruct the Logical Call Trace from the loaded section:
+  ## - Stitches each LINKED continuation (`isStitchable`) directly under its
+  ##   registering call, so async execution reads like synchronous code, while
+  ##   every row keeps its real `(callKey, rrTicks, location)`.
+  ## - Hides the frames that interleaved physically between a stitched
+  ##   registration and its continuation (`interleavedFrameKeys`).
+  ## - Renders the engine's `ForkJoinGroup`s (`ct/async-links`; the engine is
+  ##   their one source) with collapsible fork headers, per-branch lanes and
+  ##   join footers, the same way for OS threads, async tasks and goroutines.
   if lines.len == 0:
     return @[]
 
-  let groups = deriveEffectiveForkJoinGroups(lines, links, explicitGroups)
+  let hidden = interleavedFrameKeys(lines, links, groups)
 
   var posByKey = initTable[string, int]()
   for i, l in lines:
@@ -1260,15 +1336,12 @@ proc reconstructLogicalCallTrace*(
         if ck.len > 0:
           branchCallKeys.incl ck
 
-  # Map registrationCallKey -> sequential outgoing continuation links (not in a fork group).
+  # Map registrationCallKey -> the linked continuations it registered (not in
+  # a fork group), in the engine's order.
   var outLinksByKey = initTable[string, seq[AsyncContinuationLink]]()
   var stitchedTargets = initHashSet[string]()
-  for link in links:
-    if link.outcome == aloUnresolved or link.id in groupLinkIds:
-      continue
-    if link.registrationCallKey.len == 0 or link.continuationCallKey.len == 0:
-      continue
-    if link.registrationCallKey == link.continuationCallKey:
+  for link in stitchableIn(lines, links):
+    if link.id in groupLinkIds:
       continue
     if link.registrationCallKey notin outLinksByKey:
       outLinksByKey[link.registrationCallKey] = @[]
@@ -1317,7 +1390,7 @@ proc reconstructLogicalCallTrace*(
             forkGroupId: g.id,
             branchIndex: bi,
             branchLabel: b.label,
-            branchCount: b.callKeys.len,
+            branchCount: max(b.callKeyCount, b.callKeys.len),
             concurrencyModel: b.concurrencyModel,
             collapsed: bCollapsed,
             linkId: b.linkId,
@@ -1356,7 +1429,7 @@ proc reconstructLogicalCallTrace*(
       let line = lines[idx]
       if line.callKey.len > 0 and line.callKey in emittedCalls:
         continue
-      if isEventLoopOrSchedulerFrame(line.name):
+      if line.callKey.len > 0 and line.callKey in hidden:
         continue
       if line.callKey.len > 0:
         emittedCalls.incl line.callKey
@@ -1373,7 +1446,7 @@ proc reconstructLogicalCallTrace*(
       # Emit any Fork-Join groups spawned by this call.
       if line.callKey.len > 0:
         emitForkGroupsFor(line.callKey, logicalDepth, outRows)
-      # Stitch any sequential async continuations registered by this call.
+      # Stitch the linked continuations this call registered.
       if line.callKey.len > 0 and line.callKey in outLinksByKey:
         for link in outLinksByKey[line.callKey]:
           let stitchText =
@@ -1398,13 +1471,13 @@ proc reconstructLogicalCallTrace*(
             let contDelta = (logicalDepth + 1) - lines[cp].depth
             emitSubtree(cp, contDelta, outRows)
 
-  # Top-level walk: emit non-stitched, non-branch, non-scheduler calls in order.
+  # Top-level walk: emit the calls that are neither stitched, nor a branch,
+  # nor hidden, in recorded order.
   for i, line in lines:
     if line.callKey.len > 0 and line.callKey in emittedCalls:
       continue
-    if line.callKey.len > 0 and (line.callKey in stitchedTargets or line.callKey in branchCallKeys):
-      continue
-    if isEventLoopOrSchedulerFrame(line.name):
+    if line.callKey.len > 0 and (line.callKey in stitchedTargets or
+        line.callKey in branchCallKeys or line.callKey in hidden):
       continue
     emitSubtree(i, 0, result)
 
@@ -1432,16 +1505,40 @@ proc incomingLinksFor*(vm: CalltraceVM; callKey: string): seq[AsyncContinuationL
 
 proc setViewMode*(vm: CalltraceVM; mode: CallTraceViewMode) =
   ## Switch Call Trace between Physical (recorded) and Logical (async-stitched
-  ## + fork-join) mode.
+  ## + fork-join) mode, and remember the choice (`onViewModeChosen`: each
+  ## host persists it, so the next session and pane open in it).
   if vm.isNil or vm.viewMode.isNil:
     return
   if vm.actionSink.forwards("calltrace", "setViewMode", %*{"mode": $mode}):
     return
+  if vm.viewMode.val == mode:
+    return
+  vm.viewMode.val = mode
+  if not vm.onViewModeChosen.isNil:
+    vm.onViewModeChosen(mode)
+
+proc restoreViewMode*(vm: CalltraceVM; mode: CallTraceViewMode) =
+  ## Adopt a REMEMBERED mode at open, without reporting it as a new choice.
+  if vm.isNil or vm.viewMode.isNil:
+    return
   vm.viewMode.val = mode
 
+func parseCallTraceViewMode*(raw: string;
+                             fallback = ctmPhysical): CallTraceViewMode =
+  ## A remembered or relayed mode (`$CallTraceViewMode`), `fallback` for
+  ## anything else.
+  case raw.strip().toLowerAscii()
+  of "logical": ctmLogical
+  of "physical": ctmPhysical
+  else: fallback
+
 proc toggleViewMode*(vm: CalltraceVM) =
-  ## Toggle between Physical and Logical Call Trace modes.
+  ## Toggle between Physical and Logical Call Trace modes. A recording with
+  ## no async links has no Logical mode to show (the toggle is hidden), so
+  ## the keyboard toggle does nothing there either.
   if vm.isNil or vm.viewMode.isNil:
+    return
+  if not vm.hasAsyncLinks.val:
     return
   let nextMode =
     if vm.viewMode.val == ctmPhysical: ctmLogical else: ctmPhysical
@@ -1467,14 +1564,18 @@ proc toggleForkBranch*(vm: CalltraceVM; groupId: string; branchIndex: int) =
   vm.collapsedForkBranches.val = s
 
 proc jumpAcrossAsyncLink*(vm: CalltraceVM; linkId: uint64; reverse = false): bool =
-  ## Activate a Call Trace async connector button (`↗` forward to continuation,
-  ## `↙` reverse to initiator). Returns `false` if the link is
-  ## unresolved or unknown.
+  ## Activate a Call Trace async connector button (`↗` forward to the
+  ## continuation, `↙` back to the registration). An unresolved link has no
+  ## continuation: the button explains that (`asyncStepNotice`) instead of
+  ## moving, and returns `false`, as it does for an unknown link.
   if vm.isNil:
     return false
   for link in vm.store.calltrace.asyncLinks.val:
     if link.id == linkId:
-      if link.outcome == aloUnresolved:
+      if link.outcome == aloUnresolved and not reverse:
+        vm.store.calltrace.asyncStepNotice.val = AsyncStepNotice(
+          kind: asnUnresolved, reverse: false, candidates: @[link],
+          reason: "The async continuation was never resumed (cancelled or timed out)")
         return false
       let targetKey =
         if reverse: link.registrationCallKey else: link.continuationCallKey
@@ -1484,8 +1585,35 @@ proc jumpAcrossAsyncLink*(vm: CalltraceVM; linkId: uint64; reverse = false): boo
       return true
   false
 
+proc activateAsyncConnector*(vm: CalltraceVM; row: CallRow; connector: int): bool =
+  ## Activate the `connector`-th (1-based) async connector of `row` — what a
+  ## click on a `csAsyncConnector` part does in every medium.
+  if vm.isNil or connector < 1 or connector > row.asyncConnectors.len:
+    return false
+  let c = row.asyncConnectors[connector - 1]
+  vm.jumpAcrossAsyncLink(c.linkId, reverse = c.reverse)
+
+proc toggleLogicalRow*(vm: CalltraceVM; row: LogicalCallRow): bool =
+  ## Collapse / expand what a Logical row's caret controls: a fork header its
+  ## group, a branch its lane. `false` for a row with no caret.
+  if vm.isNil:
+    return false
+  case row.kind
+  of lcrForkHeader:
+    vm.toggleForkGroup(row.forkGroupId)
+    true
+  of lcrForkBranch:
+    vm.toggleForkBranch(row.forkGroupId, row.branchIndex)
+    true
+  else:
+    false
+
 proc jumpToLogicalRow*(vm: CalltraceVM; row: LogicalCallRow): bool =
-  ## Navigate accurately from a Logical Call Trace row.
+  ## Activate a Logical Call Trace row — what a click on it does in every
+  ## front-end: a call row jumps to that recorded call, a stitch row follows
+  ## its link to the continuation, a branch row goes to the branch's first
+  ## step and a join footer to the join; a fork header collapses / expands
+  ## its group (its caret is the whole row).
   if vm.isNil:
     return false
   case row.kind
@@ -1509,6 +1637,77 @@ proc jumpToLogicalRow*(vm: CalltraceVM; row: LogicalCallRow): bool =
         calltraceJumpArgs(loc, uint64(row.targetStepId), 0))
       return true
     false
+
+func logicalRowCaret*(row: LogicalCallRow): string =
+  ## The caret a fork header or branch row starts with (`▾` open, `▸`
+  ## collapsed), "" for other rows.
+  case row.kind
+  of lcrForkHeader, lcrForkBranch: (if row.collapsed: "▸" else: "▾")
+  else: ""
+
+func logicalRowText*(row: LogicalCallRow): string =
+  ## A Logical row as text, after its indent — what the terminal draws and
+  ## the GPUI and DOM views label the row with. Starts with the caret
+  ## (`logicalRowCaret`) when the row has one.
+  case row.kind
+  of lcrCall:
+    (if row.line.displayName.len > 0: row.line.displayName else: row.line.name) &
+      " #" & $row.line.index
+  of lcrAsyncStitch:
+    "⇣ " & (if row.stitchLabel.len > 0: row.stitchLabel else: "async continuation")
+  of lcrForkHeader:
+    logicalRowCaret(row) & " ⑂ " &
+      (if row.branchLabel.len > 0: row.branchLabel else: "Parallel Fork") &
+      " (" & $row.branchCount & " branches) [" &
+      concurrencyModelBadge(row.concurrencyModel) & "]"
+  of lcrForkBranch:
+    logicalRowCaret(row) & " ├ " &
+      (if row.branchLabel.len > 0: row.branchLabel
+       else: "branch " & $(row.branchIndex + 1)) &
+      " [" & concurrencyModelBadge(row.concurrencyModel) & "]"
+  of lcrJoinFooter:
+    "⑃ Join · rendezvous"
+
+func logicalRowOfCall*(rows: openArray[LogicalCallRow]; callKey: string): int =
+  ## The Logical row that shows call `callKey`, -1 when none does.
+  if callKey.len == 0:
+    return -1
+  for i, r in rows:
+    if r.kind == lcrCall and r.line.callKey == callKey:
+      return i
+  -1
+
+func logicalWindowStart*(rowCount, current, visibleRows: int): int =
+  ## The first Logical row a pane of `visibleRows` draws: 0, or — when the
+  ## debugger's call (`current`, -1 for none) is below the first screen —
+  ## the row that puts it mid-pane. The terminal's and GPUI's paint and hit
+  ## test both read it, so a click lands on the row drawn under it.
+  if rowCount <= 0 or visibleRows <= 0:
+    return 0
+  var top = 0
+  if current >= visibleRows:
+    top = current - visibleRows div 2
+  clamp(top, 0, max(0, rowCount - visibleRows))
+
+proc currentLogicalRow*(vm: CalltraceVM): int =
+  ## The Logical row of the call the debugger is in (the engine's
+  ## `currentLineIndex`), -1 when it is not shown.
+  if vm.isNil:
+    return -1
+  let at = vm.store.calltrace.currentLineIndex.val -
+           vm.store.calltrace.startLineIndex.val
+  let lines = vm.store.calltrace.lines.val
+  if at < 0 or at >= lines.len.int64:
+    return -1
+  logicalRowOfCall(vm.logicalRows.val, lines[at.int].callKey)
+
+proc asyncNoticeText*(vm: CalltraceVM): string =
+  ## The one-line explanation of the last Step Into Async / connector that
+  ## did not move (`asyncStepNoticeText`), "" when there is none — the pane
+  ## header shows it in every front-end.
+  if vm.isNil:
+    return ""
+  asyncStepNoticeText(vm.store.calltrace.asyncStepNotice.val)
 
 proc callRows*(vm: CalltraceVM): seq[CallRow] =
   ## The visible rows as `CallRow`s, with their arguments, return values,
@@ -1680,24 +1879,23 @@ proc createCalltraceVM*(store: ReplayDataStore;
       store.calltrace.asyncLinks.val.len > 0 or
         store.calltrace.forkJoinGroups.val.len > 0
 
+    let showsLogical = createMemo[bool] proc(): bool =
+      viewMode.val == ctmLogical and hasAsyncLinks.val
+
     let isInAsyncContext = createMemo[bool] proc(): bool =
-      let links = store.calltrace.asyncLinks.val
-      let groups = store.calltrace.forkJoinGroups.val
-      if links.len == 0 and groups.len == 0:
-        return false
       let key = selectedCallKey.val
       if key.len == 0:
-        return true
-      for l in links:
+        return false
+      for l in store.calltrace.asyncLinks.val:
         if l.registrationCallKey == key or l.continuationCallKey == key:
           return true
-      for g in groups:
+      for g in store.calltrace.forkJoinGroups.val:
         if g.parentCallKey == key or g.joinCallKey == key:
           return true
         for b in g.branches:
           if b.entryCallKey == key or key in b.callKeys:
             return true
-      true
+      false
 
     let logicalRows = createMemo[seq[LogicalCallRow]] proc(): seq[LogicalCallRow] =
       reconstructLogicalCallTrace(
@@ -1738,6 +1936,7 @@ proc createCalltraceVM*(store: ReplayDataStore;
       collapsedForkGroups: collapsedForkGroups,
       collapsedForkBranches: collapsedForkBranches,
       hasAsyncLinks: hasAsyncLinks,
+      showsLogical: showsLogical,
       isInAsyncContext: isInAsyncContext,
       logicalRows: logicalRows,
       visibleLines: visibleLines,
@@ -1780,6 +1979,22 @@ proc createCalltraceVM*(store: ReplayDataStore;
       if not mayIssueBackendCommands(runtimeRole):
         return
       untrack(proc() = vm.requestWindow())
+
+    # Async links (`ct/async-links`): asked once the engine has reported a
+    # position — the moment a recording is open and answering — and again
+    # for a new session or a live recording's moved head
+    # (`ReplayDataStore.ensureAsyncLinks` decides). This is the one place
+    # every front-end gets them: the Desktop/Web view, GPUI and the terminal
+    # all build this ViewModel through `initializePanelViewModels`, so the
+    # connectors, the Physical/Logical toggle and the fork-join view appear
+    # without any host-specific call.
+    createEffect proc() =
+      let reported = store.positionReported.val
+      discard store.sessionGeneration.val
+      discard store.session.val
+      if not reported or not mayIssueBackendCommands(runtimeRole):
+        return
+      untrack(proc() = store.ensureAsyncLinks())
 
     # Following the debugger's call (`followsDebuggerCall`): after each move,
     # once a section answered for the new stop names the line of the call

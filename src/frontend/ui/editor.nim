@@ -35,8 +35,8 @@ from mode_layouts import isEditingMode
 from ../viewmodel/viewmodels/diff_document import editorLanguageForPath
 from ../viewmodel/viewmodels/run_control_ownership import rollbackRunSpinner
 from ../viewmodel/viewmodels/async_click_motion import
-  classifyTokenAt, ClickedTokenKind, ctkAsyncKeyword, ctkVariable, ctkLiteral
-from ../viewmodel/store/replay_data_store import requestStepIntoAsync
+  classifyTokenAt, ClickedTokenKind, ctkAsyncKeyword, ctkVariable, ctkLiteral,
+  performAsyncClick
 from ../viewmodel/store/types as vm_store_types import Location
 from ../viewmodel/viewmodels/state_vm import onShowOrigin
 
@@ -3879,7 +3879,14 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
         var handledAsync = false
         let sess = activeSessionVM(self.data)
         if clickedTok.kind == ctkAsyncKeyword and not sess.isNil and not sess.store.isNil:
-          sess.store.requestStepIntoAsync(reverse = false)
+          # The link registered on the CLICKED line, sent by its id
+          # (`performAsyncClick`): the engine must follow the `await` the
+          # user pointed at, not one it guesses from the debugger's step.
+          let callKey =
+            if sess.calltraceVM.isNil: ""
+            else: sess.calltraceVM.selectedCallKey.val
+          discard performAsyncClick(sess.store, clickedTok, callKey,
+                                    $self.name, clickLine)
           handledAsync = true
         elif clickedTok.kind in {ctkVariable, ctkLiteral} and
              not sess.isNil and not sess.stateVM.isNil:

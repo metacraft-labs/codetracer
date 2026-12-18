@@ -259,6 +259,16 @@ pub trait TraceReader: std::fmt::Debug + Send {
     /// [`seekable_event_page`](Self::seekable_event_page) when only a window is.
     fn events(&self) -> &[DbRecordEvent];
 
+    /// The recording's real thread primitives (`ThreadStart` /
+    /// `ThreadSwitch` / `ThreadExit`), in recording order, each carrying the
+    /// step it refers to (see [`ThreadEvent`](crate::async_continuation::ThreadEvent)).
+    ///
+    /// Empty for a reader whose recording has no thread records. The async
+    /// continuation layer derives spawn/fork links from these.
+    fn thread_events(&self) -> Vec<crate::async_continuation::ThreadEvent> {
+        Vec::new()
+    }
+
     /// Total number of recorded events.
     ///
     /// Readers backed by a seekable `events.dat` answer this from the stream's

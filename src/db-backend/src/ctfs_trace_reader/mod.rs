@@ -1188,6 +1188,12 @@ impl CTFSTraceReader {
             .iter()
             .any(|p| p.ends_with(".js") || p.ends_with(".ts") || p.ends_with(".jsx") || p.ends_with(".tsx"));
         if is_js {
+            // The step stream is dropped for JavaScript below; its thread
+            // records (one per Node async context) are kept first, because
+            // they are the only record of which async context ran which steps.
+            if let Some(stream) = reader.step_stream.as_ref() {
+                reader.db.thread_events = stream.thread_events().as_ref().clone();
+            }
             reader.value_stream = None;
             reader.step_stream = None;
         }
@@ -3383,6 +3389,19 @@ impl TraceReader for CTFSTraceReader {
     }
 
     // ── Events ──────────────────────────────────────────────────────
+
+    fn thread_events(&self) -> Vec<crate::async_continuation::ThreadEvent> {
+        // A container with a seekable `steps.dat` keeps its thread records in
+        // the execution stream; every other path materialized them into the
+        // `Db` (`TraceProcessor`).
+        if let Some(stream) = self.step_stream.as_ref() {
+            let from_stream = stream.thread_events();
+            if !from_stream.is_empty() {
+                return from_stream.as_ref().clone();
+            }
+        }
+        self.db.thread_events.clone()
+    }
 
     fn events(&self) -> &[DbRecordEvent] {
         // M0/4 — on a split bundle whose events live in the seekable

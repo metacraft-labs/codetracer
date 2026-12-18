@@ -59,6 +59,11 @@ pub struct Db {
     pub instructions: DistinctVec<StepId, Vec<String>>,
     pub types: DistinctVec<TypeId, TypeRecord>,
     pub events: Vec<DbRecordEvent>,
+    /// Real thread primitives (`ThreadStart` / `ThreadSwitch` / `ThreadExit`)
+    /// in recording order, with the step each refers to
+    /// (`async_continuation::ThreadEvent`). Kept apart from `events`, which
+    /// feeds the Event Log.
+    pub thread_events: Vec<crate::async_continuation::ThreadEvent>,
     pub paths: DistinctVec<PathId, String>,
     pub variable_names: DistinctVec<VariableId, String>,
 
@@ -117,6 +122,7 @@ impl Db {
             instructions: DistinctVec::new(),
             types: DistinctVec::new(),
             events: vec![],
+            thread_events: vec![],
             paths: DistinctVec::new(),
             variable_names: DistinctVec::new(),
 
@@ -1014,6 +1020,7 @@ impl Db {
             instructions: DistinctVec::new(),
             types: DistinctVec::new(),
             events: vec![],
+            thread_events: vec![],
             paths,
             variable_names: DistinctVec::new(),
 
@@ -1668,6 +1675,9 @@ pub struct MaterializedReplaySession {
     /// makes for itself (`load_callstack`, `location_jump`, `jump_to_call`).
     /// See [`crate::source_access`].
     source_access: crate::source_access::SourceAccessHandle,
+    /// The handler's shared async link index (`set_async_link_index`), read
+    /// by `continuation_links`.
+    async_link_index: Option<Arc<crate::async_continuation::AsyncLinkIndex>>,
 }
 
 /// The event-log row of a recorded event: its position (`rrEventId`), its tick
@@ -1747,6 +1757,7 @@ impl MaterializedReplaySession {
             pending_tracepoint_hits: Vec::new(),
             breakpoint_suppression: None,
             source_access: crate::source_access::SourceAccessHandle::default(),
+            async_link_index: None,
         }
     }
 
@@ -3575,27 +3586,26 @@ enum BackwardScanOutcome {
 impl MaterializedReplaySession {
     /// GF10 — the async continuation links recorded in this trace.
     ///
-    /// Scans the container's events stream for the recorder's suspend/resume
-    /// markers and pairs them, by async `context_id`, into
-    /// [`ContinuationLink`](crate::async_continuation::ContinuationLink)s
-    /// (HTTP-Request-Panel.md §3.2). The GDScript recorder writes a
-    /// `gdscript-coroutine` marker pair per `await`; the built-in
-    /// [`ContinuationPatternSet`](crate::async_continuation::ContinuationPatternSet)
-    /// recognises it. Returns the links in registration order.
-    /// Resolve an incoming async `ContinuationLink` for `current_frame`
-    /// at or before `at_step`, returning `(reg_step, reg_frame, reg_fn, cur_fn, reg_line_text)`
-    /// so value-origin chains seamlessly cross async suspend/resume and callback
-    /// boundaries.
-    fn resolve_async_continuation_origin_hop(
+    /// The `await` resume that brought `current_frame` to life at or before
+    /// `at_step`, as `(reg_step, reg_frame, reg_fn, cur_fn, reg_line_text)`.
+    ///
+    /// Only a `Linked` `await` link whose registration and continuation frames
+    /// run the SAME function is followed: that is one coroutine suspended and
+    /// resumed, so a local keeps its name and value across the suspension.
+    /// A spawn, a thread start, or a continuation in another function has
+    /// unrelated locals that merely share a name, and an `Ambiguous` link may
+    /// be the wrong registration; none of them is a hop.
+    pub(crate) fn resolve_async_continuation_origin_hop(
         &self,
         current_frame: CallKey,
         at_step: StepId,
         expr_loader: &mut ExprLoader,
         meta_dat_sources_root: Option<&Path>,
     ) -> Option<(StepId, CallKey, String, String, String)> {
+        use crate::async_continuation::{AsyncLinkOutcome, LinkType};
         let links = self.continuation_links();
         let best = links.iter().rev().find(|l| {
-            if l.outcome == crate::async_continuation::AsyncLinkOutcome::Unresolved {
+            if l.outcome != AsyncLinkOutcome::Linked || l.link_type != LinkType::Await {
                 return false;
             }
             let cont = l.continuation.step_id;
@@ -3609,6 +3619,10 @@ impl MaterializedReplaySession {
             return None;
         }
         let reg_frame = self.reader.call_key_for_step(reg_step)?;
+        let function_of = |key: CallKey| self.reader.call(key).map(|c| c.function_id);
+        if function_of(reg_frame).is_none() || function_of(reg_frame) != function_of(current_frame) {
+            return None;
+        }
         let reg_fn = self.function_name_for_call(reg_frame);
         let cur_fn = self.function_name_for_call(current_frame);
         let reg_line_text = self
@@ -3631,6 +3645,28 @@ impl MaterializedReplaySession {
             })
             .unwrap_or_default();
         Some((reg_step, reg_frame, reg_fn, cur_fn, reg_line_text))
+    }
+
+    /// The hop that carries a local across an `await` of its own coroutine:
+    /// the same variable, unchanged, from the suspend step to the resumed
+    /// frame. It is a copy of the value, not a parameter pass, so it has no
+    /// frame transition; the next scan continues in the suspended frame.
+    fn await_resume_hop(var_name: &str, location: Location, source_text: String, reg_step: StepId) -> OriginHop {
+        OriginHop {
+            kind: WireOriginKind::TrivialCopy,
+            target_expr: var_name.to_string(),
+            source_expr: var_name.to_string(),
+            source_variable: Some(var_name.to_string()),
+            location,
+            source_text,
+            step_id: reg_step.0,
+            frame_transition: None,
+            operand_snapshots: Vec::new(),
+            truncated_operands: false,
+            confidence: 0.85,
+            classification_provenance: Some("built-in: async-await-resume".to_string()),
+            correlation_transition: None,
+        }
     }
 
     /// Detect whether `expr` is a source literal (numeric, string, or
@@ -3827,8 +3863,27 @@ impl MaterializedReplaySession {
         None
     }
 
+    /// The recording's paired (`Linked` and `Ambiguous`) async continuation
+    /// links (HTTP-Request-Panel.md §3.2): the GDScript recorder's
+    /// `gdscript-coroutine` suspend/resume markers, paired by `context_id`, and
+    /// the links derived from the trace's real thread records
+    /// (`async_continuation` module doc). Returns the links in discovery order.
+    ///
+    /// When the DAP handler has built the shared
+    /// [`AsyncLinkIndex`](crate::async_continuation::AsyncLinkIndex) it handed
+    /// this session the same index, so the origin chain follows exactly the
+    /// validated links `ct/async-links` reports; otherwise the links are formed
+    /// here by the same function.
     pub fn continuation_links(&self) -> Vec<crate::async_continuation::ContinuationLink> {
-        crate::async_continuation::ContinuationPatternSet::built_in().discover_links(self.reader.events())
+        match self.async_link_index.as_ref() {
+            Some(index) => index.paired_links(),
+            None => crate::async_continuation::AsyncLinkIndex::build(self.reader.as_ref(), None).paired_links(),
+        }
+    }
+
+    /// Hand this session the handler's shared async link index.
+    pub fn set_async_link_index(&mut self, index: Arc<crate::async_continuation::AsyncLinkIndex>) {
+        self.async_link_index = Some(index);
     }
 
     /// Spec §6.1 Path B — value-origin chain on a materialized trace.
@@ -4142,7 +4197,7 @@ impl MaterializedReplaySession {
                             // this frame is an async continuation / callback resumed across a
                             // ContinuationLink. If so, bridge the origin chain back to the
                             // initiating registration step/frame and keep walking!
-                            if let Some((reg_step, reg_frame, reg_fn, cur_fn, reg_line_text)) = self
+                            if let Some((reg_step, reg_frame, _, _, reg_line_text)) = self
                                 .resolve_async_continuation_origin_hop(
                                     current_frame,
                                     call_step,
@@ -4151,26 +4206,12 @@ impl MaterializedReplaySession {
                                 )
                             {
                                 let location = self.reader.load_location(reg_step, reg_frame, expr_loader);
-                                hops.push(OriginHop {
-                                    kind: WireOriginKind::CrossThreadCopy,
-                                    target_expr: current_var_name.clone(),
-                                    source_expr: current_var_name.clone(),
-                                    source_variable: Some(current_var_name.clone()),
+                                hops.push(Self::await_resume_hop(
+                                    &current_var_name,
                                     location,
-                                    source_text: reg_line_text,
-                                    step_id: reg_step.0,
-                                    frame_transition: Some(WireFrameTransition {
-                                        kind: FrameTransitionKind::ParameterPass,
-                                        from_function: reg_fn,
-                                        to_function: cur_fn,
-                                        call_key: reg_frame.0,
-                                    }),
-                                    operand_snapshots: Vec::new(),
-                                    truncated_operands: false,
-                                    confidence: 0.85,
-                                    classification_provenance: Some("built-in: async-continuation-hop".to_string()),
-                                    correlation_transition: None,
-                                });
+                                    reg_line_text,
+                                    reg_step,
+                                ));
                                 current_frame = reg_frame;
                                 current_step = reg_step;
                                 continue;
@@ -4219,7 +4260,7 @@ impl MaterializedReplaySession {
                     // Before terminating at RecordingStart, check if we are
                     // inside an async continuation/callback frame and bridge back to
                     // the initiating registration call.
-                    if let Some((reg_step, reg_frame, reg_fn, cur_fn, reg_line_text)) = self
+                    if let Some((reg_step, reg_frame, _, _, reg_line_text)) = self
                         .resolve_async_continuation_origin_hop(
                             current_frame,
                             current_step,
@@ -4228,26 +4269,12 @@ impl MaterializedReplaySession {
                         )
                     {
                         let location = self.reader.load_location(reg_step, reg_frame, expr_loader);
-                        hops.push(OriginHop {
-                            kind: WireOriginKind::CrossThreadCopy,
-                            target_expr: current_var_name.clone(),
-                            source_expr: current_var_name.clone(),
-                            source_variable: Some(current_var_name.clone()),
+                        hops.push(Self::await_resume_hop(
+                            &current_var_name,
                             location,
-                            source_text: reg_line_text,
-                            step_id: reg_step.0,
-                            frame_transition: Some(WireFrameTransition {
-                                kind: FrameTransitionKind::ParameterPass,
-                                from_function: reg_fn,
-                                to_function: cur_fn,
-                                call_key: reg_frame.0,
-                            }),
-                            operand_snapshots: Vec::new(),
-                            truncated_operands: false,
-                            confidence: 0.85,
-                            classification_provenance: Some("built-in: async-continuation-hop".to_string()),
-                            correlation_transition: None,
-                        });
+                            reg_line_text,
+                            reg_step,
+                        ));
                         current_frame = reg_frame;
                         current_step = reg_step;
                         continue;

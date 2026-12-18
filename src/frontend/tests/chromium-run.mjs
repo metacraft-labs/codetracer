@@ -94,6 +94,7 @@ try {
 
 let verdict = 0;
 let lsp = null;  // a language server a suite started (`ctLspStart`)
+let dap = null;  // a replay-server a suite started (`ctDapStart`)
 let sawFailedLine = false;
 try {
   const page = await browser.newPage();
@@ -285,6 +286,67 @@ try {
     lsp.root = root;
     return JSON.stringify({ root, init });
   });
+  // A real `replay-server` over stdio (DAP, the same Content-Length framing),
+  // for the suites that drive a renderer view against the real engine:
+  // `ctDapStart(bin, env)` spawns it; `ctDapSend(command, argsJson)` sends a
+  // request and answers `{response, events}` — its response and every event
+  // the engine sent since the last call (a move's `stopped` and
+  // `ct/complete-move` come before its response).
+  await page.exposeFunction('ctDapStart', async (bin, envJson) => {
+    const { spawn } = await import('node:child_process');
+    const env = Object.assign({}, process.env, JSON.parse(envJson || '{}'));
+    const proc = spawn(bin, ['dap-server', '--stdio'], { stdio: ['pipe', 'pipe', 'pipe'], env });
+    const errLog = process.env.CT_DAP_STDERR ? fs.createWriteStream(process.env.CT_DAP_STDERR) : null;
+    proc.stderr.on('data', (d) => { if (errLog) errLog.write(d); });
+    let buffer = Buffer.alloc(0);
+    const pending = new Map();
+    const events = [];
+    let seq = 0;
+    proc.stdout.on('data', (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      for (;;) {
+        const sep = buffer.indexOf('\r\n\r\n');
+        if (sep < 0) break;
+        const m = /Content-Length: (\d+)/i.exec(buffer.slice(0, sep).toString('ascii'));
+        if (!m) { buffer = buffer.slice(sep + 4); continue; }
+        const len = Number(m[1]);
+        if (buffer.length < sep + 4 + len) break;
+        const body = JSON.parse(buffer.slice(sep + 4, sep + 4 + len).toString('utf8'));
+        buffer = buffer.slice(sep + 4 + len);
+        if (body.type === 'response' && pending.has(body.request_seq)) {
+          const resolve = pending.get(body.request_seq);
+          pending.delete(body.request_seq);
+          resolve(body);
+        } else if (body.type === 'event') {
+          events.push(body);
+        }
+      }
+    });
+    dap = {
+      proc,
+      send(command, args) {
+        const id = ++seq;
+        const json = Buffer.from(JSON.stringify(
+          { seq: id, type: 'request', command, arguments: args }), 'utf8');
+        return new Promise((resolve) => {
+          pending.set(id, resolve);
+          proc.stdin.write(`Content-Length: ${json.length}\r\n\r\n`);
+          proc.stdin.write(json);
+        });
+      },
+      take() { return events.splice(0, events.length); },
+    };
+    return true;
+  });
+  await page.exposeFunction('ctDapSend', async (command, argsJson) => {
+    if (!dap) return JSON.stringify({ response: null, events: [] });
+    const response = await dap.send(command, JSON.parse(argsJson || '{}'));
+    // Events that trail the response by a moment (a move's) are collected too.
+    await new Promise((r) => setTimeout(r, 50));
+    return JSON.stringify({ response, events: dap.take() });
+  });
+  await page.exposeFunction('ctDapEvents', async () =>
+    JSON.stringify(dap ? dap.take() : []));
   await page.exposeFunction('ctLspRequest', async (method, paramsJson) => {
     if (!lsp) return JSON.stringify({ __error: 'no language server' });
     const r = await lsp.request(method, JSON.parse(paramsJson));
@@ -307,6 +369,27 @@ try {
     '<body></body></html>');
   await page.evaluate((only) => { window.ctOnly = only; },
     process.env.CT_CHROMIUM_ONLY || '');
+  // The few environment values a suite that spawns the engine needs
+  // (`ctDapStart`): the engine binary, the recording, a scratch home.
+  // Defaults: the checkout's own debug engine, and a scratch copy of the
+  // committed GDScript coroutine recording (the engine writes its link cache
+  // beside a trace, and a committed fixture is never written to).
+  const engineDefault = path.join(REPO, 'src/db-backend/target/debug/replay-server');
+  let m2Trace = process.env.CT_M2_TRACE || '';
+  if (!m2Trace) {
+    const src = path.join(REPO, 'src/db-backend/tests/fixtures/gdscript/gf_coroutine/gdscript_trace.ct');
+    if (fs.existsSync(src)) {
+      m2Trace = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-m2-trace-'));
+      fs.copyFileSync(src, path.join(m2Trace, 'gdscript_trace.ct'));
+    }
+  }
+  await page.evaluate((env) => { window.ctEnv = env; }, {
+    REPLAY_SERVER_BIN: process.env.REPLAY_SERVER_BIN ||
+      (fs.existsSync(engineDefault) ? engineDefault : ''),
+    CT_M2_TRACE: m2Trace,
+    CT_M2_HOME: process.env.CT_M2_HOME || process.env.CODETRACER_HOME ||
+      fs.mkdtempSync(path.join(os.tmpdir(), 'ct-m2-home-')),
+  });
   await page.addScriptTag({ path: path.resolve(suite) });
 
   const timedOut = new Promise((resolve) =>
@@ -321,6 +404,7 @@ try {
 } finally {
   await browser.close();
   if (lsp && lsp.proc) lsp.proc.kill();
+  if (dap && dap.proc) dap.proc.kill();
   if (lsp && lsp.root) fs.rmSync(lsp.root, { recursive: true, force: true });
 }
 if (sawFailedLine && verdict === 0) verdict = 1;

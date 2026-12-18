@@ -12,6 +12,7 @@
 
 import std/[json, options, strutils]
 
+import isonim/core/signals
 import ../store/[types, replay_data_store]
 import ./origin_chain_types
 
@@ -153,28 +154,47 @@ func findOutgoingAsyncLink*(
     currentCallKey: string;
     currentPath: string;
     currentLine: int): Option[AsyncContinuationLink] =
+  ## The link REGISTERED on the clicked line (`currentPath:currentLine`) —
+  ## the `await` / spawn the user pointed at, not wherever the debugger
+  ## stands. Among several on that line (a loop that awaited each time), the
+  ## one in `currentCallKey` wins, else the first. An unresolved link counts:
+  ## clicking an `await` that never resumed must say so, not do nothing.
+  var anyOnLine = none(AsyncContinuationLink)
   for link in links:
-    if link.outcome == aloUnresolved or link.continuationStep < 0:
+    if not matchesPath(link.registrationPath, currentPath) or
+       link.registrationLine != currentLine:
       continue
     if currentCallKey.len > 0 and link.registrationCallKey == currentCallKey:
       return some(link)
-    if matchesPath(link.registrationPath, currentPath) and link.registrationLine == currentLine:
-      return some(link)
-  none(AsyncContinuationLink)
+    if anyOnLine.isNone:
+      anyOnLine = some(link)
+  anyOnLine
 
 func findIncomingAsyncLink*(
     links: seq[AsyncContinuationLink];
     currentCallKey: string;
     currentPath: string;
     currentLine: int): Option[AsyncContinuationLink] =
+  ## The link that RESUMED on the clicked line (its continuation line), the
+  ## one into `currentCallKey` first; else the link that resumed into
+  ## `currentCallKey` at all (a value read later in a resumed frame came
+  ## across that edge). Unresolved links never resumed, so never count.
+  var anyOnLine = none(AsyncContinuationLink)
+  var intoCall = none(AsyncContinuationLink)
   for link in links:
     if link.outcome == aloUnresolved or link.registrationStep < 0:
       continue
-    if currentCallKey.len > 0 and link.continuationCallKey == currentCallKey:
+    let onLine = matchesPath(link.continuationPath, currentPath) and
+                 link.continuationLine == currentLine
+    let inCall = currentCallKey.len > 0 and
+                 link.continuationCallKey == currentCallKey
+    if onLine and inCall:
       return some(link)
-    if matchesPath(link.continuationPath, currentPath) and link.continuationLine == currentLine:
-      return some(link)
-  none(AsyncContinuationLink)
+    if onLine and anyOnLine.isNone:
+      anyOnLine = some(link)
+    if inCall and intoCall.isNone:
+      intoCall = some(link)
+  if anyOnLine.isSome: anyOnLine else: intoCall
 
 func resolveAsyncClickTarget*(
     token: ClickedToken;
@@ -297,7 +317,10 @@ proc executeAsyncClickResolution*(
   of actNone:
     return false
   of actStepIntoAsync:
-    store.requestStepIntoAsync(reverse = false)
+    # The resolved link's id, so the engine follows the link the click
+    # named — not one it picks from the debugger's current step.
+    store.requestStepIntoAsync(reverse = false,
+                               linkId = some(res.asyncLinkId))
     return true
   of actOriginJump, actLiteralOriginJump:
     if res.targetStepId >= 0:
@@ -310,3 +333,25 @@ proc executeAsyncClickResolution*(
            "callKey": res.targetCallKey})
       return true
     return false
+
+proc performAsyncClick*(store: ReplayDataStore; token: ClickedToken;
+                        currentCallKey, path: string; line: int;
+                        originChain = none(OriginChain)): AsyncClickResolution =
+  ## The whole async-aware click, as the editor runs it: resolve `token` on
+  ## `path:line` against the store's links (`resolveAsyncClickTarget`) and
+  ## dispatch the result (`executeAsyncClickResolution`). A click on an async
+  ## keyword that names no link says so (`asyncStepNotice`) rather than
+  ## doing nothing. Every front-end's click and the headless harness's
+  ## `asyncClickAt` come through here.
+  if store.isNil:
+    return AsyncClickResolution(kind: actNone, token: token, targetStepId: -1)
+  result = resolveAsyncClickTarget(token, currentCallKey, path, line,
+                                   store.calltrace.asyncLinks.val, originChain)
+  if result.kind == actNone:
+    if token.kind == ctkAsyncKeyword:
+      store.calltrace.asyncStepNotice.val = AsyncStepNotice(
+        kind: asnNoLink,
+        reason: "no async continuation was registered at `" & token.text &
+          "` on line " & $line)
+    return
+  discard executeAsyncClickResolution(store, result)

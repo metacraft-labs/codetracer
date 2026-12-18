@@ -1503,6 +1503,9 @@ test_lane_files() {
 		# off a real layout before and after a zoom (#849). Geometry needs a
 		# browser that lays out; jsdom answers 0 for every rect.
 		echo src/frontend/tests/calltrace_guides_chromium_test.nim
+		# The M2 async Call Trace in the desktop view, its DOM press routing,
+		# against a spawned replay-server (`chromium-run.mjs` `ctDapStart`).
+		echo src/frontend/tests/m2_async_calltrace_chromium_test.nim
 		# A programmatic editor focus (`ui/editor_focus`, `utils.focusLine`)
 		# leaves the keyboard in a text field being typed in. Where the
 		# keyboard goes is decided only by a browser.
@@ -2537,7 +2540,7 @@ test_lane_files() {
 			# same spawned `replay-server` — including the DAP `source` arm,
 			# which needs a server on the other end of it.
 			_tlf_find src/tests/gui/tests/source-access '*_test.nim'
-			echo src/frontend/viewmodel/tests/integration/test_async_connectors_real_trace.nim
+			echo src/frontend/viewmodel/tests/integration/test_async_connectors_logical_calltrace_and_fork_join_vm.nim
 		} | sort
 		;;
 

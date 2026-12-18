@@ -54,7 +54,7 @@ from ../../common/value_visualisers import inProgramVisualiser,
 import session_vm
 import app/app_vm
 import sdk/[debugger_session, trace_source, breakpoints]
-import viewmodels/[state_vm, calltrace_vm, scratchpad_vm, event_log_vm,
+import viewmodels/[state_vm, calltrace_vm, debug_controls_vm, scratchpad_vm, event_log_vm,
                   flow_vm, origin_chain_types, async_click_motion]
 export async_click_motion
 
@@ -1911,84 +1911,74 @@ proc loadValueOrigin*(s: HeadlessDebugSession; expression: string;
                                           expression))
   parseOriginChain(resp.getOrDefault("body"))
 
-proc loadAsyncLinks*(s: HeadlessDebugSession): tuple[
+proc asyncLinksOf*(s: HeadlessDebugSession): tuple[
     links: seq[AsyncContinuationLink],
     groups: seq[ForkJoinGroup]] =
-  ## Query `ct/async-links` from replay-server, apply the answer into the
-  ## shared store (`calltrace.asyncLinks` / `calltrace.forkJoinGroups`), and
-  ## return the parsed links and fork-join groups.
-  let resp = s.backend.sendDapRequest("ct/async-links", newJObject())
-  discard s.backend.drainEvents()
-  if resp.getOrDefault("success").getBool(false):
-    discard s.session.store.applyAsyncLinksResponse(resp.getOrDefault("body"))
-    drain()
+  ## What the session's store holds from `ct/async-links` — which the
+  ## CalltraceVM asks for by itself once the engine reports a position
+  ## (`ReplayDataStore.ensureAsyncLinks`); this only reads it, after letting
+  ## any answer in flight apply.
+  pumpCallbacks()
   (s.session.store.calltrace.asyncLinks.val,
    s.session.store.calltrace.forkJoinGroups.val)
 
-proc stepIntoAsync*(s: HeadlessDebugSession; reverse = false;
-                    linkId: int64 = -1): JsonNode =
-  ## Execute `ct/step-into-async` (CoStepIn forward or reverse) against the
-  ## live replay-server, consuming `stopped` and `ct/complete-move` when the
-  ## debugger moved across an async continuation edge.
-  var dbg = s.session.store.debugger.val
-  dbg.status = dsStepping
-  s.session.store.debugger.val = dbg
+proc refreshAsyncLinks*(s: HeadlessDebugSession): tuple[
+    links: seq[AsyncContinuationLink],
+    groups: seq[ForkJoinGroup]] =
+  ## Ask `ct/async-links` again through the store (`requestAsyncLinks`, the
+  ## production request) and return what it applied.
+  s.session.store.requestAsyncLinks()
+  s.asyncLinksOf()
 
-  var args = %*{
-    "direction": (if reverse: "reverse" else: "forward"),
-    "reverse": reverse,
-  }
-  if linkId >= 0:
-    args["linkId"] = %linkId
-  let resp = s.backend.sendDapRequest("ct/step-into-async", args)
-  let body = resp.getOrDefault("body")
-  if not body.isNil and body.getOrDefault("moved").getBool(false):
-    discard s.backend.waitForEvent("stopped")
+proc settleAsyncMove(s: HeadlessDebugSession) =
+  ## After a Step Into Async sent through a ViewModel: apply its answer, and
+  ## when the engine moved, the `stopped` / `ct/complete-move` it sent — the
+  ## stdio transport answers synchronously, so both are already read. A step
+  ## that did not move sends neither; the store's own answer handling
+  ## (`applyAsyncStepAnswer`) is what returns the debugger to idle then, and
+  ## nothing here does it in its place.
+  pumpCallbacks()
+  if s.backend.hasQueuedEvent("ct/complete-move"):
+    if s.backend.hasQueuedEvent("stopped"):
+      discard s.backend.waitForEvent("stopped")
     s.consumeCompleteMoveEvent()
-  else:
-    var idleDbg = s.session.store.debugger.val
-    idleDbg.status = dsIdle
-    s.session.store.debugger.val = idleDbg
-    discard s.backend.drainEvents()
-  if body.isNil: newJObject() else: body
+
+proc stepIntoAsync*(s: HeadlessDebugSession; reverse = false): AsyncStepNotice =
+  ## Step Into Async (`CoStepIn`) exactly as the toolbar and the key do it:
+  ## through the session's `DebugControlsVM`, which sends
+  ## `ct/step-into-async` from the store. Returns the store's notice —
+  ## `asnNone` when the debugger moved.
+  let controls = s.session.debugControlsVM
+  if reverse: controls.reverseStepIntoAsync()
+  else: controls.stepIntoAsync()
+  s.settleAsyncMove()
+  s.session.store.calltrace.asyncStepNotice.val
+
+proc followAsyncLink*(s: HeadlessDebugSession; linkId: uint64;
+                      reverse = false): bool =
+  ## Activate a Call Trace async connector (`CalltraceVM.jumpAcrossAsyncLink`),
+  ## the path a click on `↗` / `↙` takes in every front-end.
+  result = s.session.calltraceVM.jumpAcrossAsyncLink(linkId, reverse)
+  s.settleAsyncMove()
 
 proc asyncClickAt*(s: HeadlessDebugSession; lineText: string;
                    filePath: string; lineNo: int; col0: int;
                    currentCallKey = ""): AsyncClickResolution =
-  ## Execute an async-aware editor click at `(lineNo, col0)` on `lineText`:
-  ## classifies variable/literal/async-keyword, queries value origin over
-  ## `replay-server` (crossing async continuation hops), and jumps to the
-  ## resolved origin or async continuation target.
+  ## An async-aware editor click at `(lineNo, col0)` on `lineText`, through
+  ## the editor's own path (`async_click_motion.performAsyncClick`): classify
+  ## the token, resolve it against the store's links (and, for a variable or
+  ## literal, its value origin), and dispatch the result with
+  ## `executeAsyncClickResolution` — which sends the resolved link's id.
   let tok = classifyTokenAt(lineText, lineNo, col0)
-  if s.session.store.calltrace.asyncLinks.val.len == 0:
-    discard s.loadAsyncLinks()
-  let links = s.session.store.calltrace.asyncLinks.val
   var originOpt = none(OriginChain)
   if tok.kind in {ctkVariable, ctkLiteral}:
     try:
       originOpt = some(s.loadValueOrigin(tok.text))
     except CatchableError:
       originOpt = none(OriginChain)
-  result = resolveAsyncClickTarget(
-    tok,
-    currentCallKey,
-    filePath,
-    lineNo,
-    links,
-    originOpt,
-  )
-  case result.kind
-  of actNone:
-    discard
-  of actStepIntoAsync:
-    discard s.stepIntoAsync(reverse = false)
-  of actOriginJump, actLiteralOriginJump:
-    if result.targetStepId >= 0:
-      let resp = s.backend.sendDapRequest("ct/timeline-seek",
-        %*{"rrTicks": result.targetStepId})
-      if resp.getOrDefault("success").getBool(false):
-        discard s.backend.waitForEvent("stopped")
-        s.consumeCompleteMoveEvent()
+  result = performAsyncClick(s.session.store, tok, currentCallKey, filePath,
+                             lineNo, originOpt)
+  s.settleAsyncMove()
 
 proc addToScratchpad*(s: HeadlessDebugSession; expression, value: string) =
   ## PLAT-50: pin `expression = value` to the scratchpad — the desktop's

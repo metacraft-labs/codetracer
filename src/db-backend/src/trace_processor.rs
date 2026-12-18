@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::error::Error;
 
 // use log::info;
@@ -6,6 +6,7 @@ use codetracer_trace_types::{
     CallKey, EventLogKind, FunctionId, FunctionRecord, PathId, Place, StepId, TraceLowLevelEvent, TypeId, ValueRecord,
 };
 
+use crate::async_continuation::{ThreadEvent, ThreadEventKind};
 use crate::db::{CellChange, Db, DbCall, DbRecordEvent, DbStep, EndOfProgram};
 use crate::task::NO_INDEX;
 // use crate::task::{Comp}
@@ -25,8 +26,6 @@ pub struct TraceProcessor<'a> {
     depth: usize,
     call_stack: Vec<CallKey>,
     last_compound_infos: HashMap<Place, CompoundValueInfo>,
-    active_thread_id: Option<u64>,
-    spawned_threads: HashSet<u64>,
 }
 
 impl<'a> TraceProcessor<'a> {
@@ -39,8 +38,6 @@ impl<'a> TraceProcessor<'a> {
             depth: 0,
             call_stack: vec![],
             last_compound_infos: HashMap::new(),
-            active_thread_id: None,
-            spawned_threads: HashSet::new(),
         }
     }
 
@@ -55,6 +52,12 @@ impl<'a> TraceProcessor<'a> {
         for event in events {
             self.process_event(event)?;
         }
+
+        // A switch recorded after the last step has no step to point at.
+        let step_count = self.db.steps.len() as i64;
+        self.db
+            .thread_events
+            .retain(|ev| ev.kind != ThreadEventKind::Switch || ev.step_id.0 < step_count);
 
         while self.db.variables.len() > self.db.steps.len() {
             self.db.variables.pop();
@@ -451,45 +454,51 @@ impl<'a> TraceProcessor<'a> {
             TraceLowLevelEvent::Asm(asm_record) => {
                 self.db.instructions[self.current_step_id].extend(asm_record.clone());
             }
+            // Thread primitives are kept as REAL thread events in their own
+            // list (`Db::thread_events`), never as synthesized program events:
+            // `db.events` feeds the Event Log, and a made-up "trace log" row per
+            // thread would be noise there. The async-continuation layer turns
+            // these into spawn/fork links (`async_continuation::thread_links`).
             TraceLowLevelEvent::ThreadStart(tid) => {
-                if tid.0 != 0 && (self.active_thread_id.is_some() || tid.0 > 1) {
-                    self.spawned_threads.insert(tid.0);
-                    let spawn_step = self.current_step_id;
-                    self.db.events.push(DbRecordEvent {
-                        kind: EventLogKind::TraceLogEvent,
-                        metadata: format!("{:x} {} label=thread-{}", tid.0, spawn_step.0, tid.0),
-                        content: "ct-async-spawn:os-thread".to_string(),
-                        step_id: spawn_step,
-                    });
-                }
+                // The spawning step: the last step executed before the start
+                // record, on the thread that was active then.
+                let step_id = self.last_step_or_none();
+                self.db.thread_events.push(ThreadEvent {
+                    kind: ThreadEventKind::Start,
+                    thread_id: tid.0,
+                    step_id,
+                });
             }
             TraceLowLevelEvent::ThreadSwitch(tid) => {
-                if self.spawned_threads.remove(&tid.0) {
-                    let resume_step = StepId(self.db.steps.len() as i64);
-                    self.db.events.push(DbRecordEvent {
-                        kind: EventLogKind::TraceLogEvent,
-                        metadata: format!("{:x} {} label=thread-{}", tid.0, resume_step.0, tid.0),
-                        content: "ct-async-resume:os-thread".to_string(),
-                        step_id: self.current_step_id,
-                    });
-                }
-                self.active_thread_id = Some(tid.0);
+                // The first step executed after the switch is the next step
+                // pushed; a switch at the very end of the trace (no step
+                // follows) is dropped in `postprocess`.
+                self.db.thread_events.push(ThreadEvent {
+                    kind: ThreadEventKind::Switch,
+                    thread_id: tid.0,
+                    step_id: StepId(self.db.steps.len() as i64),
+                });
             }
             TraceLowLevelEvent::ThreadExit(tid) => {
-                self.spawned_threads.remove(&tid.0);
-                if self.active_thread_id == Some(tid.0) {
-                    self.active_thread_id = None;
-                }
-                let exit_step = self.current_step_id;
-                self.db.events.push(DbRecordEvent {
-                    kind: EventLogKind::TraceLogEvent,
-                    metadata: format!("{:x} {}", tid.0, exit_step.0),
-                    content: "ct-async-release:os-thread".to_string(),
-                    step_id: exit_step,
+                let step_id = self.last_step_or_none();
+                self.db.thread_events.push(ThreadEvent {
+                    kind: ThreadEventKind::Exit,
+                    thread_id: tid.0,
+                    step_id,
                 });
             }
         }
         Ok(())
+    }
+
+    /// The id of the last step pushed so far, or `StepId(-1)` before the
+    /// first step (`current_step_id` defaults to 0 even with no steps).
+    fn last_step_or_none(&self) -> StepId {
+        if self.db.steps.is_empty() {
+            StepId(-1)
+        } else {
+            StepId(self.db.steps.len() as i64 - 1)
+        }
     }
 
     fn register_simple_cell_change(&mut self, place: Place) {

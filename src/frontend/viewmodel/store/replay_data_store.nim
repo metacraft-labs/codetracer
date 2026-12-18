@@ -156,6 +156,14 @@ type
       ## Reconstructed logical fork-join parallelism groups across OS threads,
       ## async tasks, and Go goroutines.
     asyncLinksLoading*: Signal[LoadingState]
+    asyncLinksAskedFor*: string
+      ## The key (`asyncLinksQueryKey`) of the last `ct/async-links` request:
+      ## the session generation, plus the recording head on a live session.
+      ## `ensureAsyncLinks` asks again only when it changes. Not a signal:
+      ## nothing renders it.
+    asyncStepNotice*: Signal[AsyncStepNotice]
+      ## Why the last Step Into Async did not move (`asnNone` when it moved,
+      ## or after the next move). Set from the `ct/step-into-async` answer.
     requestSerial*: int
       ## The serial of the latest `ct/load-calltrace-section` request
       ## (`requestCalltraceSection`), bumped by every send and by
@@ -1134,6 +1142,7 @@ proc createReplayDataStore*(backend: BackendService): ReplayDataStore =
         asyncLinks: createSignal(newSeq[AsyncContinuationLink]()),
         forkJoinGroups: createSignal(newSeq[ForkJoinGroup]()),
         asyncLinksLoading: createSignal(lsIdle),
+        asyncStepNotice: createSignal(AsyncStepNotice()),
       ),
 
       # -- locals --
@@ -1533,6 +1542,10 @@ proc updateDebuggerPosition*(store: ReplayDataStore;
   ## Update the store's debugger signal with a new rrTicks position.
   ## Used by legacy UI code to mirror move events into the ViewModel layer.
   let current = store.debugger.val
+  # A reported stop retires the notice of an earlier Step Into Async that did
+  # not move: it explained THAT stop, not this one.
+  if store.calltrace.asyncStepNotice.val.kind != asnNone:
+    store.calltrace.asyncStepNotice.val = AsyncStepNotice()
   # The engine has spoken, whatever it said — tick 0 included.
   if not store.positionReported.val:
     store.positionReported.val = true
@@ -3454,6 +3467,8 @@ proc forkJoinGroupFromJson*(j: JsonNode): ForkJoinGroup =
         entryPath: b.getOrDefault("entryPath").getStr(""),
         entryLine: b.getOrDefault("entryLine").getInt(0),
         callKeys: keys,
+        callKeyCount: b.getOrDefault("callKeyCount").getInt(keys.len),
+        callKeysTruncated: b.getOrDefault("callKeysTruncated").getBool(false),
       )
   ForkJoinGroup(
     id: j.getOrDefault("id").getStr(""),
@@ -3489,9 +3504,22 @@ proc applyAsyncLinksResponse*(store: ReplayDataStore; body: JsonNode): int =
     store.calltrace.asyncLinksLoading.val = lsIdle)
   links.len
 
+func asyncLinksQueryKey*(sessionGeneration: int; mode: DebugSessionMode;
+                         recordingHead: uint64): string =
+  ## The key `ensureAsyncLinks` asks `ct/async-links` again for. The links of
+  ## a finished recording never change, so one answer serves the whole
+  ## session; a live recording grows, so its links are asked for again each
+  ## time the recording head moves.
+  result = $sessionGeneration
+  if mode in {liveMcr, liveMaterialized}:
+    result.add "|" & $recordingHead
+
 proc requestAsyncLinks*(store: ReplayDataStore) =
   ## Query the backend for discovered async continuation links and fork-join
-  ## groups (`ct/async-links`).
+  ## groups (`ct/async-links`) and write the answer into
+  ## `calltrace.asyncLinks` / `calltrace.forkJoinGroups`. Hosts normally reach
+  ## this through `ensureAsyncLinks`, which every front-end's CalltraceVM runs
+  ## once the engine has reported a position.
   if store.isNil or store.backend.isNil:
     return
   let key = "async-links"
@@ -3507,10 +3535,106 @@ proc requestAsyncLinks*(store: ReplayDataStore) =
       if responseSucceeded(response):
         discard s.applyAsyncLinksResponse(responseBody(response))
       else:
-        s.calltrace.asyncLinksLoading.val = lsIdle,
+        s.calltrace.asyncLinksLoading.val = lsError,
     onError = proc(msg: string) =
       s.requestTracker.markComplete(key, "")
       s.calltrace.asyncLinksLoading.val = lsError)
+
+proc ensureAsyncLinks*(store: ReplayDataStore) =
+  ## Ask `ct/async-links` once per session (and again each time a live
+  ## recording's head moves): the call that loads the Call Trace's async
+  ## connectors, its Physical/Logical toggle and its fork-join groups in
+  ## every front-end. Safe to call on every move; it sends only when
+  ## `asyncLinksQueryKey` changed since the last request.
+  if store.isNil or store.backend.isNil:
+    return
+  let session = store.session.val
+  let queryKey = asyncLinksQueryKey(store.sessionGeneration.val,
+    session.debugSessionMode, session.recordingHeadRRTicks)
+  if store.calltrace.asyncLinksAskedFor == queryKey:
+    return
+  store.calltrace.asyncLinksAskedFor = queryKey
+  store.requestAsyncLinks()
+
+proc asyncStepNoticeOf*(body: JsonNode; reverse: bool): AsyncStepNotice =
+  ## The notice a `ct/step-into-async` answer that did NOT move carries
+  ## (`moved: false`); `asnNone` for one that moved. The engine answers
+  ## `status` `none` / `unresolved` / `ambiguous` with a `reason`, plus the
+  ## `link` (unresolved) or the `candidates` (ambiguous) it means.
+  result = AsyncStepNotice(kind: asnNone, reverse: reverse)
+  if body.isNil or body.kind != JObject:
+    return AsyncStepNotice(kind: asnFailed, reverse: reverse,
+                           reason: "Step Into Async: no answer from the engine")
+  if body.getOrDefault("moved").getBool(false):
+    return
+  let status = body.getOrDefault("status").getStr("none")
+  result.kind =
+    case status
+    of "unresolved": asnUnresolved
+    of "ambiguous": asnAmbiguous
+    of "linked": asnFailed   # "linked" yet not moved: the jump itself failed
+    else: asnNoLink
+  result.reason = body.getOrDefault("reason").getStr("")
+  if result.reason.len == 0:
+    result.reason =
+      case result.kind
+      of asnUnresolved: "The async continuation was never resumed"
+      of asnAmbiguous: "Several async continuations match this point"
+      of asnFailed: "Step Into Async did not move"
+      else: "No async continuation link at this point"
+  let candidates = body.getOrDefault("candidates")
+  if not candidates.isNil and candidates.kind == JArray:
+    for c in candidates:
+      result.candidates.add asyncLinkFromJson(c)
+  let link = body.getOrDefault("link")
+  if result.candidates.len == 0 and not link.isNil and link.kind == JObject:
+    result.candidates.add asyncLinkFromJson(link)
+
+func asyncStepNoticeText*(notice: AsyncStepNotice): string =
+  ## One line for a notice, as a status bar or a pane header shows it:
+  ## the reason, then — for an ambiguous step — the candidates to choose
+  ## from (`function:line` of each target).
+  if notice.kind == asnNone:
+    return ""
+  result = "Step Into Async: " & notice.reason
+  if notice.kind == asnAmbiguous and notice.candidates.len > 0:
+    var parts: seq[string] = @[]
+    for c in notice.candidates:
+      let fn =
+        if notice.reverse: c.registrationFunction else: c.continuationFunction
+      let line = if notice.reverse: c.registrationLine else: c.continuationLine
+      parts.add (if fn.len > 0: fn else: "link " & $c.id) & ":" & $line
+    result.add " — candidates: " & parts.join(", ")
+
+proc applyAsyncStepAnswer*(store: ReplayDataStore; response: JsonNode;
+                           reverse: bool) =
+  ## Settle a Step Into Async request. An answer that moved is followed by
+  ## the engine's `ct/complete-move`, which returns the debugger to idle. An
+  ## answer that did NOT move (`none` / `unresolved` / `ambiguous`) is never
+  ## followed by one, so the debugger is returned to `dsIdle` here — else
+  ## every step control stays disabled at "Stepping..." — and the reason, or
+  ## the candidates to choose from, is published as `asyncStepNotice`.
+  let ok = responseSucceeded(response)
+  let notice =
+    if ok: asyncStepNoticeOf(responseBody(response), reverse)
+    else: AsyncStepNotice(kind: asnFailed, reverse: reverse,
+      reason: "Step Into Async failed: " &
+        responseBody(response).getOrDefault("error").getStr(
+          if response.isNil: "no answer" else: response{"message"}.getStr("engine error")))
+  if notice.kind == asnNone:
+    return
+  let current = store.debugger.val
+  batch(proc() =
+    if current.status == dsStepping:
+      # A FRESH object (see `applyCompleteMove`): mutating the signal's own
+      # reference on the JS backend would never fire the status change.
+      store.debugger.val = DebuggerState(
+        rrTicks: current.rrTicks,
+        location: current.location,
+        status: dsIdle,
+        threadId: current.threadId,
+      )
+    store.calltrace.asyncStepNotice.val = notice)
 
 proc requestStepIntoAsync*(store: ReplayDataStore; reverse = false;
                            linkId = none(uint64); callKey = "";
@@ -3529,7 +3653,19 @@ proc requestStepIntoAsync*(store: ReplayDataStore; reverse = false;
     args["callKey"] = %callKey
   if stepId >= 0:
     args["stepId"] = %stepId
-  store.requestHistoricalNavigation("ct/step-into-async", args)
+  # A navigation to a recorded moment (`requestHistoricalNavigation`), whose
+  # answer is read: one that did not move (an unresolved link, a click that
+  # names no link) gets no complete-move event, so its reason is published
+  # as `asyncStepNotice` instead of vanishing.
+  store.enterHistoricalModeForNavigation()
+  let fut = store.directBackend.send("ct/step-into-async", args)
+  let s = store
+  async_compat.onComplete(fut,
+    onSuccess = proc(response: JsonNode) =
+      s.applyAsyncStepAnswer(response, reverse),
+    onError = proc(msg: string) =
+      s.applyAsyncStepAnswer(%*{"success": false,
+        "message": (if msg.len > 0: msg else: "transport error")}, reverse))
 
 proc requestStep*(store: ReplayDataStore; direction: StepDirection) =
   ## Send a step command to the backend.
@@ -3571,11 +3707,25 @@ proc requestStep*(store: ReplayDataStore; direction: StepDirection) =
     of sdReverseStepIntoAsync: "reverse"
     else: dirStr
   var args = %*{"direction": wireDirection, "threadId": threadId}
+  let s = store
   if direction in {sdStepIntoAsync, sdReverseStepIntoAsync}:
-    args["reverse"] = %(direction == sdReverseStepIntoAsync)
+    # Step Into Async answers with a body that says whether it moved: read
+    # it, because a non-moving answer gets no complete-move event to return
+    # the debugger to idle (`applyAsyncStepAnswer`).
+    let reverse = direction == sdReverseStepIntoAsync
+    args["reverse"] = %reverse
+    let asyncFut = store.backend.send(command, args)
+    async_compat.onComplete(asyncFut,
+      onSuccess = proc(response: JsonNode) =
+        s.requestTracker.markComplete(key, stepKey)
+        s.applyAsyncStepAnswer(response, reverse),
+      onError = proc(msg: string) =
+        s.requestTracker.markComplete(key, stepKey)
+        s.applyAsyncStepAnswer(%*{"success": false,
+          "message": (if msg.len > 0: msg else: "transport error")}, reverse))
+    return
   let fut = store.backend.send(command, args)
 
-  let s = store
   fut.onComplete(
     onSuccess = proc() =
       s.requestTracker.markComplete(key, stepKey),

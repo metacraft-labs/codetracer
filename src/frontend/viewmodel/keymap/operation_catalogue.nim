@@ -873,8 +873,8 @@ const
        "Toggle Fork-Join Group", oaTarget),
     op("calltrace.toggle-fork-branch", PaneTablePrefix & "calltrace",
        "Toggle Fork-Join Branch", oaTarget),
-    op("editor.async-click-navigate", EditorTable,
-       "Async-Aware Navigate to Origin", oaTarget),
+    op("calltrace.go-to-logical-row", PaneTablePrefix & "calltrace",
+       "Go To Logical Call Trace Row", oaTarget),
   ]
 
 func parseColumnResize*(arg: string):

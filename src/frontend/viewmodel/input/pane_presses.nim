@@ -28,7 +28,7 @@ from ../views/isonim_request_panel_view import pressAndActivateRow
 from ../views/isonim_vcs_view import VCSCallbacks, invokeOpenFileDiff,
   invokeToggleCommitExpand
 from ../viewmodels/vcs_vm import VCSVM
-import isonim/core/signals
+import isonim/core/[signals, computation]
 
 const
   CalltraceSearchResultAttribute* = "data-calltrace-search-result"
@@ -44,7 +44,8 @@ const
     "calltrace.go-to-call", "calltrace.toggle-call",
     "calltrace.jump-to-search-result", "calltrace.toggle-logical-mode",
     "calltrace.follow-async-connector", "calltrace.toggle-fork-group",
-    "calltrace.toggle-fork-branch", "event-log.jump",
+    "calltrace.toggle-fork-branch", "calltrace.go-to-logical-row",
+    "event-log.jump",
     "event-log.sort", "variables.toggle-expand", "file-tree.activate",
     "point-list.select", "terminal-output.jump-to-write",
     "search.open-result", "requests.select", "low-level.go-to-source-line",
@@ -90,6 +91,19 @@ proc pressCalltrace*(vm: CalltraceVM; operation: string;
       return false
     let rev = dirAttr == "backward"
     return vm.jumpAcrossAsyncLink(lid, reverse = rev)
+  if operation == "calltrace.go-to-logical-row":
+    # A Logical-mode row (`data-logical-row`: its index in `logicalRows`).
+    # `data-logical-caret` marks a press on a fork header's or branch's
+    # caret, which collapses / expands instead of jumping.
+    if vm.isNil:
+      return false
+    let at = intOf(attr, "data-logical-row")
+    let rows = vm.logicalRows.val
+    if at < 0 or at >= rows.len:
+      return false
+    if attr("data-logical-caret") == "1":
+      return vm.toggleLogicalRow(rows[at])
+    return vm.jumpToLogicalRow(rows[at])
   if operation == "calltrace.toggle-fork-group":
     if vm.isNil:
       return false

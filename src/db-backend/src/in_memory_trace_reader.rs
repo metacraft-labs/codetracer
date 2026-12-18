@@ -157,6 +157,10 @@ impl TraceReader for InMemoryTraceReader {
 
     // ── Events ──────────────────────────────────────────────────────
 
+    fn thread_events(&self) -> Vec<crate::async_continuation::ThreadEvent> {
+        self.db.thread_events.clone()
+    }
+
     fn events(&self) -> &[DbRecordEvent] {
         &self.db.events
     }

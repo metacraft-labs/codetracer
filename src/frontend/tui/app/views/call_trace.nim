@@ -33,7 +33,8 @@ from codetracer_embed import CallLine, currentCallInSectionOf,
   csIndent, csToggle, csCallee, csIndex, csPunct, csArgName, csArgValue,
   csReturnArrow, csReturnValue, csAsyncConnector, csConcurrencyBadge,
   CallTraceViewMode, ctmPhysical, ctmLogical, LogicalCallRow, LogicalCallRowKind,
-  ConcurrencyModel, cmOsThread, cmAsyncTask, cmGoroutine
+  ConcurrencyModel, cmOsThread, cmAsyncTask, cmGoroutine,
+  logicalRowText, logicalRowCaret, logicalWindowStart
 # PLAT-51: the scrollbar scrubber's shared model.
 from codetracer_embed import ScrubberModel, scrubberModel
 # PLAT-70 Part B: the row's one composite text, cut with `…`, its full text
@@ -109,8 +110,14 @@ type
       ## Physical vs Logical Call Trace mode.
     hasAsyncLinks*: bool
       ## True when the recording carries async continuations or fork-join groups.
+    showsLogical*: bool
+      ## The pane draws `logicalRows` (`CalltraceVM.showsLogical`): Logical
+      ## mode on a recording with async structure.
     logicalRows*: seq[LogicalCallRow]
-      ## Reconstructed Logical Call Trace rows when `viewMode == ctmLogical`.
+      ## Reconstructed Logical Call Trace rows when `showsLogical`.
+    logicalCurrent*: int
+      ## The logical row of the debugger's call, or -1: Logical mode keeps it
+      ## on screen as Physical mode keeps the current call (`logicalStart`).
 
   CallTraceLine* = object
     ## PLAT-70 Part B: one body line — a call's row, or a line of the full
@@ -290,12 +297,18 @@ proc rowAt*(m: CallTraceModel; index: int): (bool, CallTraceRow) =
   if local >= 0 and local < m.rows.len: (true, m.rows[local])
   else: (false, CallTraceRow())
 
+proc logicalStart*(m: CallTraceModel; bodyRows: int): int =
+  ## The first logical row drawn (`calltrace_vm.logicalWindowStart`, which
+  ## GPUI reads too). The paint and the hit test both read it, so a click
+  ## lands on the row drawn there.
+  logicalWindowStart(m.logicalRows.len, m.logicalCurrent, bodyRows)
+
 proc titleText*(m: CallTraceModel; width: int;
                 glyphs = DefaultGlyphs): string =
   ## `CALL TRACE 29 call(s) ────`: the whole trace's count, not the section's.
   let modeTag =
     if not m.hasAsyncLinks: ""
-    elif m.viewMode == ctmLogical: " [Logical]"
+    elif m.showsLogical: " [Logical]"
     else: " [Physical]"
   var line = CallTraceTitle & " " & $m.total & " call(s)" & modeTag
   if cellWidthOf(line) + 1 <= width:
@@ -391,7 +404,7 @@ proc paintCallTraceScreen*(g: var StyledGrid; area: CellArea;
   let label = CallTraceTitle
   let count = " " & $m.total & " call(s)" &
     (if not m.hasAsyncLinks: ""
-     elif m.viewMode == ctmLogical: " [Logical]"
+     elif m.showsLogical: " [Logical]"
      else: " [Physical]")
   g.paint(area.row, area.col, truncateToCells(label, area.width),
           CallTraceTitleStyle)
@@ -403,39 +416,23 @@ proc paintCallTraceScreen*(g: var StyledGrid; area: CellArea;
   result.fit = geo.fit
   result.hview = geo.view
   let bodyRows = geo.bodyRows
-  if m.viewMode == ctmLogical and m.logicalRows.len > 0:
+  if m.showsLogical and m.logicalRows.len > 0:
     let rowWidth = geo.rowWidth
-    let startIdx = clamp(m.scrollTop, 0, max(0, m.logicalRows.len - 1))
+    let startIdx = m.logicalStart(bodyRows)
     for i in 0 ..< min(bodyRows, m.logicalRows.len - startIdx):
       let lr = m.logicalRows[startIdx + i]
       let y = area.row + 1 + i
-      let pad = spaces(max(0, lr.depth) * CallRowIndentCells)
-      let modelTag =
-        case lr.concurrencyModel
-        of cmOsThread: " [OS Thread]"
-        of cmAsyncTask: " [Async Task]"
-        of cmGoroutine: " [Goroutine]"
-      let (text, style) =
+      let text = spaces(max(0, lr.depth) * CallRowIndentCells) & logicalRowText(lr)
+      let style =
         case lr.kind
         of lcrCall:
-          (pad & (if lr.line.displayName.len > 0: lr.line.displayName else: lr.line.name) &
-             " #" & $lr.line.index,
-           CellStyle(role: srChromeText))
-        of lcrAsyncStitch:
-          (pad & "⇣ " & (if lr.stitchLabel.len > 0: lr.stitchLabel else: "async continuation"),
-           CellStyle(role: srCallReturn, bold: true))
-        of lcrForkHeader:
-          let caret = if lr.collapsed: "▸" else: "▾"
-          (pad & caret & " ⑂ " & (if lr.branchLabel.len > 0: lr.branchLabel else: "Parallel Fork") &
-             " (" & $lr.branchCount & ")" & modelTag,
-           CellStyle(role: srChromeTitle, bold: true))
-        of lcrForkBranch:
-          let caret = if lr.collapsed: "▸" else: "▾"
-          (pad & caret & " ├ " & (if lr.branchLabel.len > 0: lr.branchLabel else: "branch") & modelTag,
-           CellStyle(role: srCallArgs))
-        of lcrJoinFooter:
-          (pad & "⑃ Join · rendezvous",
-           CellStyle(role: srChromeMuted))
+          if startIdx + i == m.logicalCurrent:
+            CellStyle(role: srChromeText, surface: srSurfaceActiveRow)
+          else: CellStyle(role: srChromeText)
+        of lcrAsyncStitch: CellStyle(role: srCallReturn, bold: true)
+        of lcrForkHeader: CellStyle(role: srChromeTitle, bold: true)
+        of lcrForkBranch: CellStyle(role: srCallArgs)
+        of lcrJoinFooter: CellStyle(role: srChromeMuted)
       g.paint(y, area.col, truncateToCells(text, rowWidth), style)
       inc result.drawn
     return
@@ -546,6 +543,9 @@ type
     cthToggle    ## on the row's toggle: expand or collapse its children
     cthTrack     ## PLAT-51: on the scrollbar scrubber's track (a jump)
     cthThumb     ## PLAT-51: on the scrubber's thumb (a drag starts)
+    cthConnector ## on a row's async connector `[↗ …]` / `[↙ …]` (`connector`)
+    cthLogicalRow    ## Logical mode: on logical row `index` (go where it points)
+    cthLogicalCaret  ## Logical mode: on the caret of fork header / branch `index`
 
   CallTraceHit* = object
     kind*: CallTraceHitKind
@@ -557,6 +557,8 @@ type
     fraction*: float
       ## PLAT-51: on the scrubber, where along its track (the model's
       ## fraction).
+    connector*: int
+      ## `cthConnector`: which of the row's `asyncConnectors` (1-based).
 
 proc callTraceHitAt*(m: CallTraceModel; area: CellArea;
                      geo: CallTraceGeometry; lines: seq[CallTraceLine];
@@ -582,6 +584,17 @@ proc callTraceHitAt*(m: CallTraceModel; area: CellArea;
                                else: cthTrack),
                         index: -1, arg: -1, fraction: hit.fraction)
   let at = row - area.row - 1
+  if m.showsLogical and m.logicalRows.len > 0:
+    # LOGICAL MODE HIT-TESTS THE LOGICAL ROWS IT DRAWS (`paintCallTraceScreen`,
+    # same `logicalStart`), never the physical row at the same screen line.
+    let li = m.logicalStart(bodyRows) + at
+    if at < 0 or li >= m.logicalRows.len:
+      return CallTraceHit(kind: cthNone, arg: -1)
+    let lr = m.logicalRows[li]
+    let caretCol = area.col + max(0, lr.depth) * CallRowIndentCells
+    if logicalRowCaret(lr).len > 0 and col == caretCol:
+      return CallTraceHit(kind: cthLogicalCaret, index: li.int64, arg: -1)
+    return CallTraceHit(kind: cthLogicalRow, index: li.int64, arg: -1)
   if at < 0 or at >= lines.len or lines[at].detail >= 0:
     return CallTraceHit(kind: cthNone, arg: -1)
   let index = lines[at].index
@@ -598,15 +611,20 @@ proc callTraceHitAt*(m: CallTraceModel; area: CellArea;
   # PLAT-50: which argument the pointer is on — walked over the same
   # segments `paintCallTrace` draws, each argument being its name, its `=`
   # and its value (the desktop's `.call-arg`).
+  # An async connector part is a button: a press on it follows its link
+  # (`CalltraceVM.activateAsyncConnector`), whatever `wantArg` says.
   var x = origin
   var arg = -1
-  if wantArg:
-    for seg in callRowSegments(call):
-      let w = cellWidthOf(seg.text)
-      if col >= x and col < x + w:
+  for seg in callRowSegments(call):
+    let w = cellWidthOf(seg.text)
+    if col >= x and col < x + w:
+      if seg.kind == csAsyncConnector:
+        return CallTraceHit(kind: cthConnector, index: index.int64, arg: -1,
+                            connector: seg.connector)
+      if wantArg:
         arg = seg.arg - 1
-        break
-      x += w
+      break
+    x += w
   CallTraceHit(kind: cthRow, index: index.int64, arg: arg)
 
 proc callTraceHitAt*(m: CallTraceModel; area: CellArea;

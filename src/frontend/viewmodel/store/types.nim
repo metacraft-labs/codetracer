@@ -320,6 +320,13 @@ type
     entryPath*: string
     entryLine*: int
     callKeys*: seq[string]
+      ## The branch subtree's call keys, capped by the engine (see
+      ## `callKeysTruncated`).
+    callKeyCount*: int
+      ## How many calls the branch's subtree holds in total.
+    callKeysTruncated*: bool
+      ## The engine sent only the first `callKeys.len` of `callKeyCount`
+      ## keys, so a key missing from `callKeys` may still be in the branch.
 
   ForkJoinGroup* = object
     ## Unified logical fork-join parallelism group working across OS threads,
@@ -335,6 +342,26 @@ type
     joinPath*: string
     joinLine*: int
     branches*: seq[ForkJoinBranch]
+
+  AsyncStepNoticeKind* = enum
+    ## Why the last Step Into Async (`ct/step-into-async`) did not move.
+    asnNone = "none"              ## no notice (the last async step moved, or none was asked)
+    asnNoLink = "no-link"         ## no async link at the requested execution point
+    asnUnresolved = "unresolved"  ## the continuation was never resumed (cancelled / timed out)
+    asnAmbiguous = "ambiguous"    ## several continuations match; `candidates` lists them
+    asnFailed = "failed"          ## the request failed (transport / engine error)
+
+  AsyncStepNotice* = object
+    ## The answer to a Step Into Async that left the debugger where it was.
+    ## The engine answers such a request without a `stopped` /
+    ## `ct/complete-move` event, so this notice is the only thing that tells
+    ## the user why nothing happened. Cleared by the next move.
+    kind*: AsyncStepNoticeKind
+    reason*: string
+    reverse*: bool
+    candidates*: seq[AsyncContinuationLink]
+      ## The links the engine could not choose between (`asnAmbiguous`), or
+      ## the unresolved link (`asnUnresolved`), in the engine's order.
 
   CallTraceViewMode* = enum
     ## Physical (recorded event-loop/CPU order) vs Logical (synchronous async

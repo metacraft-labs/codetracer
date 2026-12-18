@@ -1,38 +1,65 @@
-//! Async continuation links & logical fork-join parallelism reconstruction.
+//! Async continuation links and fork-join reconstruction for materialized traces.
 //!
 //! Conforms to:
 //! * `HTTP-Request-Panel.md §3.2` (`ContinuationLink`, `ExecutionPoint`, `link_type`)
 //! * `Async-Continuation-Algorithms.md §4.2, §4.4, §5.1, §5.2`
-//!   (`AsyncLinkOutcome`, context-release retirement, `async_links.jsonl` cache,
+//!   (`AsyncLinkOutcome`, release retirement, the `async_links.jsonl` cache,
 //!   `AsyncLinkRecord`, `async_links_from`, `async_links_to`)
-//!   connectors, Physical↔Logical Call Trace reconstruction, and unified
-//!   `ForkJoinGroup` reconstruction across OS threads, async tasks, and Go
-//!   goroutines).
 //!
-//! ## Recorder Marker Contract
+//! Every link is derived from a primitive a real recorder writes. Nothing here
+//! defines a marker vocabulary for recorders to adopt later.
 //!
-//! Recorders emit `events.dat` special events whose content identifies the
-//! event kind and pattern:
+//! ## Input 1: GDScript coroutine markers (events stream)
 //!
-//! * Suspend / registration: `ct-async-suspend:<pattern>`
-//! * Resume / continuation:  `ct-async-resume:<pattern>`
-//! * Callback registration:  `ct-async-callback:<pattern>`
-//! * Callback invocation:    `ct-async-callback-run:<pattern>`
-//! * Spawn / fork branch:    `ct-async-spawn:<pattern>`
-//! * Spawn branch entry:     `ct-async-spawn-resume:<pattern>`
-//! * Fork-join rendezvous:   `ct-async-join:<pattern>`
-//! * Context release/cancel: `ct-async-release:<pattern>`
+//! The patched Godot GDScript VM (metacraft-labs/codetracer-engine-godot,
+//! `modules/gdscript/gdscript_ct_trace.cpp`) writes, per `await`, a special
+//! event with content `ct-async-suspend:gdscript-coroutine` at the `await`
+//! step and `ct-async-resume:gdscript-coroutine` at the first resumed line.
+//! Both carry, in the event METADATA, `"<context_id_hex> <step_id>"`:
+//! `context_id` is the coroutine's `CallState` pointer (the same at suspend and
+//! resume) and `step_id` is the exec-stream step the marker refers to. The step
+//! is read from the metadata because the writer FFI buffers one pending step,
+//! so the event's own `step_id` lags by one. Further tokens are ignored.
 //!
-//! Metadata format:
-//! * Standard suspend/resume/release:
-//!   `"<context_id_hex> <step_id> [fork_group=<id>] [label=<text>]"`
-//! * Join marker:
-//!   `"<group_id> <step_id> [label=<text>]"`
+//! Pairing is FIFO per context. The recorder writes no release marker, so an
+//! abandoned coroutine (never resumed) stays pending. When its `CallState`
+//! address is reused, a resume finds two pending suspends for one context and
+//! cannot tell which one it resumes: every pending candidate then gets an
+//! `Ambiguous` link and all are retired. A suspend still pending at the end of
+//! the trace is `Unresolved` (§4.2 step 6).
 //!
-//! The step id is read from METADATA rather than the event's implicit `step_id`
-//! because buffered trace writers may lag the just-registered step by one.
+//! ## Input 2: thread primitives (execution stream)
+//!
+//! `ThreadStart` / `ThreadSwitch` / `ThreadExit` are exec records in the trace
+//! format, surfaced by [`TraceReader::thread_events`] as [`ThreadEvent`]s. The
+//! native recorders write them for OS threads; the JavaScript recorder maps
+//! every Node async context (`async_hooks.executionAsyncId()`) onto a thread,
+//! emitting `ThreadStart(x)` + `ThreadSwitch(x)` when a new context first runs.
+//! [`thread_links`] turns them into spawn/fork links: the first thread seen is
+//! the main thread; a later thread's start is its registration (the last step
+//! executed before the start record, on the spawning thread) and its first
+//! switch-in is its continuation. A thread that exits before it ever runs is
+//! retired as `Unresolved` (release retirement from a real event), and so is one
+//! still waiting when the trace ends. A recording without any switch record
+//! (the BEAM recorder announces processes but not which one runs) yields no
+//! thread links.
+//!
+//! For JavaScript the registration is the step that ran just before the new
+//! async context first ran: the recorder does not record `triggerAsyncId`, so
+//! the code that created the promise is not known.
+//!
+//! The concurrency model comes from the trace's sources ([`model_for_reader`]):
+//! JavaScript/TypeScript async contexts are async tasks (`spawn`), Go threads
+//! are goroutines (`fork`), anything else is an OS thread (`fork`).
+//!
+//! ## One validated index
+//!
+//! [`AsyncLinkIndex::build`] is the only place links are formed. The DAP
+//! handler caches one per trace, and the origin-chain walk in `db.rs` reads the
+//! same index, so `ct/async-links`, `ct/step-into-async` and the origin chain
+//! always agree.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -45,6 +72,17 @@ use codetracer_trace_types::{CallKey, StepId};
 
 /// Cache filename stored beside a trace container (`Async-Continuation-Algorithms.md §4.4`).
 pub const ASYNC_LINKS_CACHE_FILE: &str = "async_links.jsonl";
+
+/// `format` value of the cache header line.
+pub const ASYNC_LINKS_CACHE_FORMAT: &str = "ct-async-links";
+
+/// Schema version of the cache. Bump whenever link discovery or the record
+/// shape changes, so a cache written by an older build is recomputed.
+pub const ASYNC_LINKS_CACHE_VERSION: u32 = 2;
+
+/// At most this many call keys are listed per fork-join branch; the total is
+/// in [`ForkJoinBranch::call_key_count`].
+pub const MAX_BRANCH_CALL_KEYS: usize = 256;
 
 /// Kind of async link (`HTTP-Request-Panel.md §3.2`, `Async-Continuation-Algorithms.md §5.1`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -126,6 +164,62 @@ impl ConcurrencyModel {
             ConcurrencyModel::Goroutine => "goroutine",
         }
     }
+
+    /// The link kind a thread start produces under this model.
+    fn thread_link_type(self) -> LinkType {
+        match self {
+            ConcurrencyModel::AsyncTask => LinkType::Spawn,
+            ConcurrencyModel::OsThread | ConcurrencyModel::Goroutine => LinkType::Fork,
+        }
+    }
+
+    fn thread_pattern(self) -> &'static str {
+        match self {
+            ConcurrencyModel::OsThread => "os-thread",
+            ConcurrencyModel::AsyncTask => "async-context",
+            ConcurrencyModel::Goroutine => "goroutine",
+        }
+    }
+
+    fn branch_prefix(self) -> &'static str {
+        match self {
+            ConcurrencyModel::OsThread => "Thread",
+            ConcurrencyModel::AsyncTask => "Task",
+            ConcurrencyModel::Goroutine => "Goroutine",
+        }
+    }
+
+    fn group_label(self) -> &'static str {
+        match self {
+            ConcurrencyModel::OsThread => "OS Thread Fork-Join",
+            ConcurrencyModel::AsyncTask => "Async Parallel Join",
+            ConcurrencyModel::Goroutine => "Goroutine Fan-Out / Join",
+        }
+    }
+}
+
+/// Which thread primitive a [`ThreadEvent`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThreadEventKind {
+    Start,
+    Switch,
+    Exit,
+}
+
+/// A real `ThreadStart` / `ThreadSwitch` / `ThreadExit` record, pinned to the
+/// step it refers to:
+///
+/// * `Start`: the last positioned step executed before the record (the
+///   spawning step), `StepId(-1)` when none ran yet;
+/// * `Switch`: the first positioned step executed after the record (readers
+///   drop a switch no step follows);
+/// * `Exit`: the last positioned step executed before the record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadEvent {
+    pub kind: ThreadEventKind,
+    pub thread_id: u64,
+    pub step_id: StepId,
 }
 
 /// A point in execution a link refers to. For a materialized trace this is a
@@ -136,8 +230,8 @@ pub struct ExecutionPoint {
 }
 
 /// A connection between where an async operation was registered (`await`
-/// suspend / callback register / spawn / fork) and where its continuation
-/// executed (resume / callback entry / branch entry), keyed by `context_id`.
+/// suspend / thread start) and where its continuation executed (resume /
+/// first step of the thread), keyed by `context_id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContinuationLink {
     pub id: u64,
@@ -154,8 +248,6 @@ pub struct ContinuationLink {
     pub label: String,
     #[serde(default)]
     pub concurrency_model: ConcurrencyModel,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fork_group_id: Option<String>,
 }
 
 /// Omniscient-path record shape (`Async-Continuation-Algorithms.md §5.1`).
@@ -205,6 +297,7 @@ pub struct ContinuationLinkSummary {
     pub pattern: String,
     pub label: String,
     pub concurrency_model: String,
+    /// Id of the reconstructed [`ForkJoinGroup`] this link is a branch of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork_group_id: Option<String>,
 }
@@ -224,11 +317,17 @@ pub struct ForkJoinBranch {
     pub end_step_id: i64,
     pub entry_path: String,
     pub entry_line: i64,
+    /// The branch's entry call and its descendants, at most
+    /// [`MAX_BRANCH_CALL_KEYS`] of them.
     pub call_keys: Vec<String>,
+    /// How many calls the branch's entry subtree really holds.
+    pub call_key_count: usize,
+    /// `call_keys` lists fewer than `call_key_count` keys.
+    pub call_keys_truncated: bool,
 }
 
-/// A structured fork-join group representing parallel work fanned out from a
-/// parent call and joined back together.
+/// A structured fork-join group: parallel work fanned out from a parent call
+/// and joined back together.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForkJoinGroup {
@@ -245,15 +344,13 @@ pub struct ForkJoinGroup {
     pub branches: Vec<ForkJoinBranch>,
 }
 
-/// One extensible async pattern (`HTTP-Request-Panel.md §3.4`).
+/// One marker-based async pattern (`HTTP-Request-Panel.md §3.4`).
 #[derive(Debug, Clone)]
 pub struct ContinuationPattern {
     pub name: &'static str,
     suspend_tag: &'static str,
     resume_tag: &'static str,
-    release_tag: &'static str,
     link_type: LinkType,
-    repeating: bool,
     concurrency_model: ConcurrencyModel,
 }
 
@@ -261,170 +358,31 @@ pub struct ContinuationPattern {
 enum MarkerKind {
     Suspend,
     Resume,
-    Release,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 struct ParsedMarker {
     pattern_index: usize,
     kind: MarkerKind,
     context_id: u64,
     step_id: StepId,
-    fork_group_id: Option<String>,
-    label: String,
-}
-
-#[derive(Debug, Clone)]
-struct ParsedJoinMarker {
-    group_id: String,
-    step_id: StepId,
-    label: String,
-    concurrency_model: ConcurrencyModel,
-}
-
-#[derive(Debug, Clone)]
-struct PendingRegistration {
-    step_id: StepId,
-    fork_group_id: Option<String>,
-    label: String,
-    matched_once: bool,
 }
 
 impl ContinuationPattern {
+    /// The GDScript coroutine / `await` pattern: the only marker pattern a
+    /// recorder emits today.
     pub fn gdscript_coroutine() -> ContinuationPattern {
         ContinuationPattern {
             name: "gdscript-coroutine",
             suspend_tag: "ct-async-suspend:gdscript-coroutine",
             resume_tag: "ct-async-resume:gdscript-coroutine",
-            release_tag: "ct-async-release:gdscript-coroutine",
             link_type: LinkType::Await,
-            repeating: false,
             concurrency_model: ConcurrencyModel::AsyncTask,
         }
     }
 
-    pub fn js_promise() -> ContinuationPattern {
-        ContinuationPattern {
-            name: "js-promise",
-            suspend_tag: "ct-async-suspend:js-promise",
-            resume_tag: "ct-async-resume:js-promise",
-            release_tag: "ct-async-release:js-promise",
-            link_type: LinkType::Await,
-            repeating: false,
-            concurrency_model: ConcurrencyModel::AsyncTask,
-        }
-    }
-
-    pub fn js_then() -> ContinuationPattern {
-        ContinuationPattern {
-            name: "js-then",
-            suspend_tag: "ct-async-then:js-promise",
-            resume_tag: "ct-async-then-resume:js-promise",
-            release_tag: "ct-async-release:js-promise",
-            link_type: LinkType::Then,
-            repeating: false,
-            concurrency_model: ConcurrencyModel::AsyncTask,
-        }
-    }
-
-    pub fn js_callback() -> ContinuationPattern {
-        ContinuationPattern {
-            name: "js-callback",
-            suspend_tag: "ct-async-callback:js-promise",
-            resume_tag: "ct-async-callback-run:js-promise",
-            release_tag: "ct-async-release:js-promise",
-            link_type: LinkType::Callback,
-            repeating: true,
-            concurrency_model: ConcurrencyModel::AsyncTask,
-        }
-    }
-
-    pub fn js_spawn() -> ContinuationPattern {
-        ContinuationPattern {
-            name: "js-spawn",
-            suspend_tag: "ct-async-spawn:js-promise",
-            resume_tag: "ct-async-spawn-resume:js-promise",
-            release_tag: "ct-async-release:js-promise",
-            link_type: LinkType::Spawn,
-            repeating: false,
-            concurrency_model: ConcurrencyModel::AsyncTask,
-        }
-    }
-
-    pub fn python_asyncio() -> ContinuationPattern {
-        ContinuationPattern {
-            name: "python-asyncio",
-            suspend_tag: "ct-async-suspend:python-asyncio",
-            resume_tag: "ct-async-resume:python-asyncio",
-            release_tag: "ct-async-release:python-asyncio",
-            link_type: LinkType::Await,
-            repeating: false,
-            concurrency_model: ConcurrencyModel::AsyncTask,
-        }
-    }
-
-    pub fn python_asyncio_spawn() -> ContinuationPattern {
-        ContinuationPattern {
-            name: "python-asyncio-spawn",
-            suspend_tag: "ct-async-spawn:python-asyncio",
-            resume_tag: "ct-async-spawn-resume:python-asyncio",
-            release_tag: "ct-async-release:python-asyncio",
-            link_type: LinkType::Spawn,
-            repeating: false,
-            concurrency_model: ConcurrencyModel::AsyncTask,
-        }
-    }
-
-    pub fn nim_async() -> ContinuationPattern {
-        ContinuationPattern {
-            name: "nim-async",
-            suspend_tag: "ct-async-suspend:nim-async",
-            resume_tag: "ct-async-resume:nim-async",
-            release_tag: "ct-async-release:nim-async",
-            link_type: LinkType::Await,
-            repeating: false,
-            concurrency_model: ConcurrencyModel::AsyncTask,
-        }
-    }
-
-    pub fn nim_async_spawn() -> ContinuationPattern {
-        ContinuationPattern {
-            name: "nim-async-spawn",
-            suspend_tag: "ct-async-spawn:nim-async",
-            resume_tag: "ct-async-spawn-resume:nim-async",
-            release_tag: "ct-async-release:nim-async",
-            link_type: LinkType::Spawn,
-            repeating: false,
-            concurrency_model: ConcurrencyModel::AsyncTask,
-        }
-    }
-
-    pub fn go_goroutine() -> ContinuationPattern {
-        ContinuationPattern {
-            name: "go-goroutine",
-            suspend_tag: "ct-async-spawn:go-goroutine",
-            resume_tag: "ct-async-resume:go-goroutine",
-            release_tag: "ct-async-release:go-goroutine",
-            link_type: LinkType::Fork,
-            repeating: false,
-            concurrency_model: ConcurrencyModel::Goroutine,
-        }
-    }
-
-    pub fn os_thread() -> ContinuationPattern {
-        ContinuationPattern {
-            name: "os-thread",
-            suspend_tag: "ct-async-spawn:os-thread",
-            resume_tag: "ct-async-resume:os-thread",
-            release_tag: "ct-async-release:os-thread",
-            link_type: LinkType::Fork,
-            repeating: false,
-            concurrency_model: ConcurrencyModel::OsThread,
-        }
-    }
-
-    /// Parse metadata `"<context_id_hex> <step_id> [fork_group=<id>] [label=<text>]"`.
-    fn extract_context(metadata: &str) -> Option<(u64, StepId, Option<String>, String)> {
+    /// Parse metadata `"<context_id_hex> <step_id>"`; further tokens are ignored.
+    fn extract_context(metadata: &str) -> Option<(u64, StepId)> {
         let mut it = metadata.split_whitespace();
         let ctx_tok = it.next()?;
         let step_tok = it.next()?;
@@ -434,28 +392,11 @@ impl ContinuationPattern {
             .unwrap_or(ctx_tok);
         let context_id = u64::from_str_radix(ctx_hex, 16).ok()?;
         let step = step_tok.parse::<i64>().ok()?;
-
-        let mut fork_group_id: Option<String> = None;
-        let mut label_parts: Vec<&str> = Vec::new();
-        for tok in it {
-            if let Some(gid) = tok.strip_prefix("fork_group=").or_else(|| tok.strip_prefix("group=")) {
-                if !gid.is_empty() {
-                    fork_group_id = Some(gid.to_string());
-                }
-            } else if let Some(lbl) = tok.strip_prefix("label=") {
-                if !lbl.is_empty() {
-                    label_parts.push(lbl);
-                }
-            } else if !label_parts.is_empty() {
-                label_parts.push(tok);
-            }
-        }
-        let label = label_parts.join(" ");
-        Some((context_id, StepId(step), fork_group_id, label))
+        Some((context_id, StepId(step)))
     }
 }
 
-/// Registered set of continuation patterns.
+/// Registered set of marker patterns.
 #[derive(Debug, Clone)]
 pub struct ContinuationPatternSet {
     patterns: Vec<ContinuationPattern>,
@@ -470,19 +411,7 @@ impl Default for ContinuationPatternSet {
 impl ContinuationPatternSet {
     pub fn built_in() -> ContinuationPatternSet {
         ContinuationPatternSet {
-            patterns: vec![
-                ContinuationPattern::gdscript_coroutine(),
-                ContinuationPattern::js_promise(),
-                ContinuationPattern::js_then(),
-                ContinuationPattern::js_callback(),
-                ContinuationPattern::js_spawn(),
-                ContinuationPattern::python_asyncio(),
-                ContinuationPattern::python_asyncio_spawn(),
-                ContinuationPattern::nim_async(),
-                ContinuationPattern::nim_async_spawn(),
-                ContinuationPattern::go_goroutine(),
-                ContinuationPattern::os_thread(),
-            ],
+            patterns: vec![ContinuationPattern::gdscript_coroutine()],
         }
     }
 
@@ -496,75 +425,23 @@ impl ContinuationPatternSet {
                 MarkerKind::Suspend
             } else if event.content.starts_with(pat.resume_tag) {
                 MarkerKind::Resume
-            } else if event.content.starts_with(pat.release_tag) {
-                MarkerKind::Release
             } else {
                 continue;
             };
-            let (context_id, step_id, fork_group_id, label) = ContinuationPattern::extract_context(&event.metadata)?;
+            let (context_id, step_id) = ContinuationPattern::extract_context(&event.metadata)?;
             return Some(ParsedMarker {
                 pattern_index: idx,
                 kind,
                 context_id,
                 step_id,
-                fork_group_id,
-                label,
             });
         }
         None
     }
 
-    fn parse_join_event(event: &DbRecordEvent) -> Option<ParsedJoinMarker> {
-        let rest = event.content.strip_prefix("ct-async-join:")?;
-        let model = if rest.starts_with("go-goroutine") {
-            ConcurrencyModel::Goroutine
-        } else if rest.starts_with("os-thread") {
-            ConcurrencyModel::OsThread
-        } else {
-            ConcurrencyModel::AsyncTask
-        };
-        let mut it = event.metadata.split_whitespace();
-        let group_id = it.next()?.to_string();
-        let step_id = StepId(it.next()?.parse::<i64>().ok()?);
-        let mut label_parts: Vec<&str> = Vec::new();
-        for tok in it {
-            if let Some(lbl) = tok.strip_prefix("label=") {
-                label_parts.push(lbl);
-            } else {
-                label_parts.push(tok);
-            }
-        }
-        Some(ParsedJoinMarker {
-            group_id,
-            step_id,
-            label: label_parts.join(" "),
-            concurrency_model: model,
-        })
-    }
-
-    /// Form [`ContinuationLink`]s from recorded events (`Async-Continuation-Algorithms.md §4.2, §5.3`).
-    ///
-    /// Rules enforced:
-    /// 1. Pending registrations are keyed by `(pattern_index, context_id)`.
-    /// 2. On Resume:
-    ///    - If exactly 1 pending registration matches: emit `Linked`. If the pattern
-    ///      is one-shot, retire that registration; if repeating, keep it pending and
-    ///      mark `matched_once = true`.
-    ///    - If >1 pending registrations share the same `(pattern_index, context_id)`:
-    ///      - For one-shot sequential re-awaits that occur back-to-back (FIFO, e.g.
-    ///        nested coroutine suspends on the same context), check if the pattern is
-    ///        callback/repeating or if two registrations have the same registration step:
-    ///        multiple simultaneous callback registrations on the same context produce
-    ///        `Ambiguous` links for each matching registration (`§4.2`).
-    /// 3. On Release: retire all pending registrations for `context_id` (across patterns
-    ///    sharing that release tag). Any retired registration that was never matched
-    ///    emits an `Unresolved` link (`continuation.step_id = StepId(-1)`). Subsequent
-    ///    registrations reusing the same `context_id` start fresh and NEVER link back
-    ///    to retired registrations.
-    ///
-    /// Discover paired (`Linked` and `Ambiguous`) continuation links across the
-    /// event stream. Unmatched/retired registrations are excluded; call
-    /// `discover_all_links` when UI diagnostics also need `Unresolved` links.
+    /// Paired (`Linked` and `Ambiguous`) links, ids renumbered from 0.
+    /// Call [`discover_all_links`](Self::discover_all_links) when `Unresolved`
+    /// registrations are wanted too.
     pub fn discover_links(&self, events: &[DbRecordEvent]) -> Vec<ContinuationLink> {
         let mut links: Vec<ContinuationLink> = self
             .discover_all_links(events)
@@ -577,12 +454,20 @@ impl ContinuationPatternSet {
         links
     }
 
-    /// Discover all continuation links including retired/unmatched `Unresolved`
-    /// registrations (with `continuation.step_id == StepId(-1)`).
+    /// Form links from marker events (`Async-Continuation-Algorithms.md §4.2`):
+    ///
+    /// 1. Pending suspends are queued per `(pattern, context_id)`.
+    /// 2. A resume with exactly one pending suspend links to it (`Linked`) and
+    ///    retires it.
+    /// 3. A resume with several pending suspends for its context (the context's
+    ///    address was reused after an abandoned coroutine) cannot be attributed:
+    ///    every pending suspend gets an `Ambiguous` link to that resume, and all
+    ///    of them are retired.
+    /// 4. A resume with nothing pending is dropped.
+    /// 5. Suspends still pending at the end of the trace are `Unresolved`
+    ///    (`continuation.step_id == StepId(-1)`), in registration order.
     pub fn discover_all_links(&self, events: &[DbRecordEvent]) -> Vec<ContinuationLink> {
-        let mut pending: HashMap<(usize, u64), VecDeque<PendingRegistration>> = HashMap::new();
-        let mut thread_ids: HashMap<u64, u64> = HashMap::new();
-        let mut next_thread_id: u64 = 0;
+        let mut pending: HashMap<(usize, u64), Vec<StepId>> = HashMap::new();
         let mut links: Vec<ContinuationLink> = Vec::new();
 
         for event in events {
@@ -590,174 +475,207 @@ impl ContinuationPatternSet {
                 continue;
             };
             let pat = &self.patterns[marker.pattern_index];
-            let async_thread_id = *thread_ids.entry(marker.context_id).or_insert_with(|| {
-                let id = next_thread_id;
-                next_thread_id += 1;
-                id
-            });
-
+            let key = (marker.pattern_index, marker.context_id);
             match marker.kind {
-                MarkerKind::Suspend => {
-                    pending
-                        .entry((marker.pattern_index, marker.context_id))
-                        .or_default()
-                        .push_back(PendingRegistration {
-                            step_id: marker.step_id,
-                            fork_group_id: marker.fork_group_id,
-                            label: marker.label,
-                            matched_once: false,
-                        });
-                }
+                MarkerKind::Suspend => pending.entry(key).or_default().push(marker.step_id),
                 MarkerKind::Resume => {
-                    let key = (marker.pattern_index, marker.context_id);
-                    if let Some(queue) = pending.get_mut(&key) {
-                        if queue.is_empty() {
-                            continue;
-                        }
-                        if queue.len() > 1 && pat.repeating {
-                            // Multiple pending registrations of the same repeating callback
-                            // pattern sharing one context_id -> Ambiguous (§4.2).
-                            for reg in queue.iter_mut() {
-                                reg.matched_once = true;
-                                let label = if !reg.label.is_empty() {
-                                    reg.label.clone()
-                                } else {
-                                    marker.label.clone()
-                                };
-                                links.push(ContinuationLink {
-                                    id: links.len() as u64,
-                                    registration: ExecutionPoint { step_id: reg.step_id },
-                                    continuation: ExecutionPoint {
-                                        step_id: marker.step_id,
-                                    },
-                                    context_id: marker.context_id,
-                                    link_type: pat.link_type,
-                                    async_thread_id,
-                                    outcome: AsyncLinkOutcome::Ambiguous,
-                                    pattern: pat.name.to_string(),
-                                    label,
-                                    concurrency_model: pat.concurrency_model,
-                                    fork_group_id: reg.fork_group_id.clone().or_else(|| marker.fork_group_id.clone()),
-                                });
-                            }
-                        } else if pat.repeating {
-                            if let Some(reg) = queue.front_mut() {
-                                reg.matched_once = true;
-                                let label = if !reg.label.is_empty() {
-                                    reg.label.clone()
-                                } else {
-                                    marker.label.clone()
-                                };
-                                links.push(ContinuationLink {
-                                    id: links.len() as u64,
-                                    registration: ExecutionPoint { step_id: reg.step_id },
-                                    continuation: ExecutionPoint {
-                                        step_id: marker.step_id,
-                                    },
-                                    context_id: marker.context_id,
-                                    link_type: pat.link_type,
-                                    async_thread_id,
-                                    outcome: AsyncLinkOutcome::Linked,
-                                    pattern: pat.name.to_string(),
-                                    label,
-                                    concurrency_model: pat.concurrency_model,
-                                    fork_group_id: reg.fork_group_id.clone().or_else(|| marker.fork_group_id.clone()),
-                                });
-                            }
-                        } else if let Some(reg) = queue.pop_front() {
-                            // One-shot pattern: retire matched registration immediately.
-                            let label = if !reg.label.is_empty() { reg.label } else { marker.label };
-                            links.push(ContinuationLink {
-                                id: links.len() as u64,
-                                registration: ExecutionPoint { step_id: reg.step_id },
-                                continuation: ExecutionPoint {
-                                    step_id: marker.step_id,
-                                },
-                                context_id: marker.context_id,
-                                link_type: pat.link_type,
-                                async_thread_id,
-                                outcome: AsyncLinkOutcome::Linked,
-                                pattern: pat.name.to_string(),
-                                label,
-                                concurrency_model: pat.concurrency_model,
-                                fork_group_id: reg.fork_group_id.or(marker.fork_group_id),
-                            });
-                        }
+                    let Some(queue) = pending.remove(&key) else {
+                        continue;
+                    };
+                    let outcome = if queue.len() > 1 {
+                        AsyncLinkOutcome::Ambiguous
+                    } else {
+                        AsyncLinkOutcome::Linked
+                    };
+                    for reg in queue {
+                        links.push(ContinuationLink {
+                            id: links.len() as u64,
+                            registration: ExecutionPoint { step_id: reg },
+                            continuation: ExecutionPoint {
+                                step_id: marker.step_id,
+                            },
+                            context_id: marker.context_id,
+                            link_type: pat.link_type,
+                            async_thread_id: marker.context_id,
+                            outcome,
+                            pattern: pat.name.to_string(),
+                            label: String::new(),
+                            concurrency_model: pat.concurrency_model,
+                        });
                     }
-                }
-                MarkerKind::Release => {
-                    // Retire all pending registrations for this context across any
-                    // pattern that shares this release tag (§4.2).
-                    let release_tag = pat.release_tag;
-                    let matching_indices: Vec<usize> = self
-                        .patterns
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, p)| p.release_tag == release_tag)
-                        .map(|(i, _)| i)
-                        .collect();
-                    for pidx in matching_indices {
-                        if let Some(mut queue) = pending.remove(&(pidx, marker.context_id)) {
-                            let p = &self.patterns[pidx];
-                            while let Some(reg) = queue.pop_front() {
-                                if !reg.matched_once {
-                                    links.push(ContinuationLink {
-                                        id: links.len() as u64,
-                                        registration: ExecutionPoint { step_id: reg.step_id },
-                                        continuation: ExecutionPoint { step_id: StepId(-1) },
-                                        context_id: marker.context_id,
-                                        link_type: p.link_type,
-                                        async_thread_id,
-                                        outcome: AsyncLinkOutcome::Unresolved,
-                                        pattern: p.name.to_string(),
-                                        label: reg.label,
-                                        concurrency_model: p.concurrency_model,
-                                        fork_group_id: reg.fork_group_id,
-                                    });
-                                }
-                            }
-                        }
-                    }
-                    // Retire thread_id binding so a reused address gets a fresh async_thread_id.
-                    thread_ids.remove(&marker.context_id);
                 }
             }
         }
 
-        // End of trace: retire any remaining unmatched pending registrations as Unresolved (§4.2 step 6).
-        let mut remaining: Vec<((usize, u64), PendingRegistration)> = Vec::new();
-        for (key, queue) in pending {
-            for reg in queue {
-                if !reg.matched_once {
-                    remaining.push((key, reg));
-                }
-            }
-        }
-        remaining.sort_by_key(|(_, reg)| reg.step_id.0);
+        let mut remaining: Vec<((usize, u64), StepId)> = pending
+            .into_iter()
+            .flat_map(|(key, queue)| queue.into_iter().map(move |s| (key, s)))
+            .collect();
+        remaining.sort_by_key(|(_, s)| s.0);
         for ((pidx, ctx_id), reg) in remaining {
             let p = &self.patterns[pidx];
-            let async_thread_id = *thread_ids.entry(ctx_id).or_insert_with(|| {
-                let id = next_thread_id;
-                next_thread_id += 1;
-                id
-            });
             links.push(ContinuationLink {
                 id: links.len() as u64,
-                registration: ExecutionPoint { step_id: reg.step_id },
+                registration: ExecutionPoint { step_id: reg },
                 continuation: ExecutionPoint { step_id: StepId(-1) },
                 context_id: ctx_id,
                 link_type: p.link_type,
-                async_thread_id,
+                async_thread_id: ctx_id,
                 outcome: AsyncLinkOutcome::Unresolved,
                 pattern: p.name.to_string(),
-                label: reg.label,
+                label: String::new(),
                 concurrency_model: p.concurrency_model,
-                fork_group_id: reg.fork_group_id,
             });
         }
-
         links
     }
+}
+
+/// The thread events with every switch that ran no step removed.
+///
+/// A switch is pinned to the first step after it, so when the recording
+/// switches twice with no step in between (the JavaScript recorder announces
+/// one async context and immediately moves to the next), both point at the
+/// step the SECOND thread runs. Only the last switch of such a run did run
+/// that step; the earlier ones are dropped, so their thread is not credited
+/// with another thread's step.
+pub fn effective_thread_events(events: &[ThreadEvent]) -> Vec<ThreadEvent> {
+    let mut out: Vec<ThreadEvent> = Vec::with_capacity(events.len());
+    let mut last_switch_at: Option<usize> = None;
+    for ev in events {
+        if ev.kind == ThreadEventKind::Switch {
+            if let Some(idx) = last_switch_at
+                && out[idx].step_id == ev.step_id
+            {
+                out.remove(idx);
+            }
+            last_switch_at = Some(out.len());
+        }
+        out.push(*ev);
+    }
+    out
+}
+
+/// Spawn/fork links from real thread primitives (module doc, "Input 2").
+/// A recording with no switch records yields none.
+///
+/// Ids are numbered from 0; [`discover_reader_links`] renumbers them after
+/// merging with marker links.
+pub fn thread_links(events: &[ThreadEvent], model: ConcurrencyModel) -> Vec<ContinuationLink> {
+    let events = effective_thread_events(events);
+    // A recorder that announces threads but never says which one runs (no
+    // switch record survives) gives nothing to link: every start would read
+    // as "never ran".
+    if !events.iter().any(|e| e.kind == ThreadEventKind::Switch) {
+        return Vec::new();
+    }
+    let mut main: Option<u64> = None;
+    let mut seen: HashSet<u64> = HashSet::new();
+    // thread id -> registration (spawning) step
+    let mut pending: HashMap<u64, StepId> = HashMap::new();
+    let mut links: Vec<ContinuationLink> = Vec::new();
+
+    let make = |id: usize, thread: u64, reg: StepId, cont: StepId, outcome: AsyncLinkOutcome| ContinuationLink {
+        id: id as u64,
+        registration: ExecutionPoint { step_id: reg },
+        continuation: ExecutionPoint { step_id: cont },
+        context_id: thread,
+        link_type: model.thread_link_type(),
+        async_thread_id: thread,
+        outcome,
+        pattern: model.thread_pattern().to_string(),
+        label: format!("{} {thread}", model.branch_prefix()),
+        concurrency_model: model,
+    };
+
+    for ev in &events {
+        let t = ev.thread_id;
+        match ev.kind {
+            ThreadEventKind::Start => {
+                if main.is_none() {
+                    main = Some(t);
+                    seen.insert(t);
+                    continue;
+                }
+                if !seen.insert(t) {
+                    continue; // a repeated start of a known thread adds nothing
+                }
+                if ev.step_id.0 >= 0 {
+                    pending.insert(t, ev.step_id);
+                }
+            }
+            ThreadEventKind::Switch => {
+                if main.is_none() {
+                    main = Some(t);
+                }
+                seen.insert(t);
+                if let Some(reg) = pending.remove(&t)
+                    && ev.step_id.0 >= reg.0
+                {
+                    links.push(make(links.len(), t, reg, ev.step_id, AsyncLinkOutcome::Linked));
+                }
+            }
+            ThreadEventKind::Exit => {
+                if let Some(reg) = pending.remove(&t) {
+                    links.push(make(links.len(), t, reg, StepId(-1), AsyncLinkOutcome::Unresolved));
+                }
+            }
+        }
+    }
+
+    let mut remaining: Vec<(u64, StepId)> = pending.into_iter().collect();
+    remaining.sort_by_key(|(t, s)| (s.0, *t));
+    for (t, reg) in remaining {
+        links.push(make(links.len(), t, reg, StepId(-1), AsyncLinkOutcome::Unresolved));
+    }
+    links
+}
+
+/// The concurrency model a recording's threads stand for, from its source
+/// paths: JavaScript/TypeScript async contexts are tasks, Go threads are
+/// goroutines, any other thread is an OS thread.
+pub fn model_for_reader(reader: &dyn TraceReader) -> ConcurrencyModel {
+    let mut go = false;
+    for idx in 0..reader.path_count().min(4096) {
+        let Some(path) = reader.path(codetracer_trace_types::PathId(idx)) else {
+            continue;
+        };
+        let ext = Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        match ext.as_str() {
+            "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" | "mts" | "cts" => return ConcurrencyModel::AsyncTask,
+            "go" => go = true,
+            _ => {}
+        }
+    }
+    if go {
+        ConcurrencyModel::Goroutine
+    } else {
+        ConcurrencyModel::OsThread
+    }
+}
+
+/// Every link of a recording: marker links, then thread links, with ids
+/// renumbered `0..n` in that order.
+pub fn discover_links_from(
+    events: &[DbRecordEvent],
+    thread_events: &[ThreadEvent],
+    model: ConcurrencyModel,
+) -> Vec<ContinuationLink> {
+    let mut links = ContinuationPatternSet::built_in().discover_all_links(events);
+    links.extend(thread_links(thread_events, model));
+    for (idx, link) in links.iter_mut().enumerate() {
+        link.id = idx as u64;
+    }
+    links
+}
+
+/// [`discover_links_from`] over a reader.
+pub fn discover_reader_links(reader: &dyn TraceReader) -> Vec<ContinuationLink> {
+    discover_links_from(reader.events(), &reader.thread_events(), model_for_reader(reader))
 }
 
 /// All continuations registered at `step` (`registration.step_id == step`).
@@ -780,50 +698,166 @@ pub fn async_links_to(links: &[ContinuationLink], step: StepId) -> Vec<AsyncLink
         .collect()
 }
 
+/// Every step id of every link lies inside the trace: a registration in
+/// `[0, step_count)`, a continuation in `[0, step_count)`, or `-1` for an
+/// `Unresolved` link only.
+pub fn links_within_bounds(links: &[ContinuationLink], step_count: usize) -> bool {
+    let n = step_count as i64;
+    links.iter().all(|l| {
+        let reg = l.registration.step_id.0;
+        let cont = l.continuation.step_id.0;
+        let reg_ok = (0..n).contains(&reg);
+        let cont_ok = if l.outcome == AsyncLinkOutcome::Unresolved {
+            cont == -1
+        } else {
+            (0..n).contains(&cont)
+        };
+        reg_ok && cont_ok
+    })
+}
+
+// ---------------------------------------------------------------------------
+// The async_links.jsonl cache (§4.4)
+// ---------------------------------------------------------------------------
+
+/// One trace-container file the cache is bound to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FingerprintFile {
+    pub name: String,
+    pub size: u64,
+    pub mtime_ns: u128,
+}
+
+/// The identity a cache is valid for: the recording's own counts plus the
+/// size and modification time of every file of the trace folder (except the
+/// cache itself).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TraceFingerprint {
+    pub step_count: usize,
+    pub event_count: usize,
+    pub thread_event_count: usize,
+    pub files: Vec<FingerprintFile>,
+}
+
+impl TraceFingerprint {
+    pub fn compute(step_count: usize, event_count: usize, thread_event_count: usize, trace_dir: &Path) -> Self {
+        let mut files = Vec::new();
+        if let Ok(entries) = fs::read_dir(trace_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name == ASYNC_LINKS_CACHE_FILE || name.starts_with(ASYNC_LINKS_CACHE_FILE) {
+                    continue;
+                }
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if !meta.is_file() {
+                    continue;
+                }
+                let mtime_ns = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                files.push(FingerprintFile {
+                    name,
+                    size: meta.len(),
+                    mtime_ns,
+                });
+            }
+        }
+        files.sort_by(|a, b| a.name.cmp(&b.name));
+        TraceFingerprint {
+            step_count,
+            event_count,
+            thread_event_count,
+            files,
+        }
+    }
+}
+
+/// First line of `async_links.jsonl`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheHeader {
+    pub format: String,
+    pub version: u32,
+    pub fingerprint: TraceFingerprint,
+}
+
 /// Path to `{trace_dir}/async_links.jsonl` (`Async-Continuation-Algorithms.md §4.4`).
 pub fn cache_path_for(trace_dir: &Path) -> PathBuf {
     trace_dir.join(ASYNC_LINKS_CACHE_FILE)
 }
 
-/// Load persisted continuation links from `{trace_dir}/async_links.jsonl`, if present.
-pub fn load_cached_links(trace_dir: &Path) -> Option<Vec<ContinuationLink>> {
-    let path = cache_path_for(trace_dir);
-    let file = File::open(&path).ok()?;
-    let reader = BufReader::new(file);
+/// Load the cached links of `{trace_dir}/async_links.jsonl` when — and only
+/// when — the file has this build's header (`format`, `version`), was written
+/// for exactly `fingerprint`, parses completely, and every step id is inside
+/// the trace ([`links_within_bounds`]). Anything else is `None`, and the
+/// caller recomputes.
+pub fn load_cached_links(trace_dir: &Path, fingerprint: &TraceFingerprint) -> Option<Vec<ContinuationLink>> {
+    let file = File::open(cache_path_for(trace_dir)).ok()?;
+    let mut lines = BufReader::new(file).lines();
+    let header: CacheHeader = serde_json::from_str(lines.next()?.ok()?.trim()).ok()?;
+    if header.format != ASYNC_LINKS_CACHE_FORMAT
+        || header.version != ASYNC_LINKS_CACHE_VERSION
+        || &header.fingerprint != fingerprint
+    {
+        return None;
+    }
     let mut links = Vec::new();
-    for line in reader.lines() {
-        let Ok(line) = line else {
-            return None;
-        };
+    for line in lines {
+        let line = line.ok()?;
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let Ok(link) = serde_json::from_str::<ContinuationLink>(trimmed) else {
-            return None;
-        };
-        links.push(link);
+        links.push(serde_json::from_str::<ContinuationLink>(trimmed).ok()?);
+    }
+    if !links_within_bounds(&links, fingerprint.step_count) {
+        return None;
     }
     Some(links)
 }
 
-/// Persist discovered continuation links to `{trace_dir}/async_links.jsonl`.
-pub fn save_cached_links(trace_dir: &Path, links: &[ContinuationLink]) -> std::io::Result<()> {
-    if !trace_dir.is_dir() {
-        fs::create_dir_all(trace_dir)?;
-    }
+/// Persist `links` to `{trace_dir}/async_links.jsonl` under a header bound to
+/// `fingerprint`. Written to a temporary file first and renamed, so a reader
+/// never sees a half-written cache.
+pub fn save_cached_links(
+    trace_dir: &Path,
+    fingerprint: &TraceFingerprint,
+    links: &[ContinuationLink],
+) -> std::io::Result<()> {
+    let to_io = |e: serde_json::Error| std::io::Error::new(std::io::ErrorKind::InvalidData, e);
     let path = cache_path_for(trace_dir);
-    let mut file = File::create(&path)?;
-    for link in links {
-        let json = serde_json::to_string(link).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        writeln!(file, "{json}")?;
+    let tmp = trace_dir.join(format!("{ASYNC_LINKS_CACHE_FILE}.{}.tmp", std::process::id()));
+    {
+        let mut file = File::create(&tmp)?;
+        let header = CacheHeader {
+            format: ASYNC_LINKS_CACHE_FORMAT.to_string(),
+            version: ASYNC_LINKS_CACHE_VERSION,
+            fingerprint: fingerprint.clone(),
+        };
+        writeln!(file, "{}", serde_json::to_string(&header).map_err(to_io)?)?;
+        for link in links {
+            writeln!(file, "{}", serde_json::to_string(link).map_err(to_io)?)?;
+        }
+        file.flush()?;
     }
-    file.flush()
+    fs::rename(&tmp, &path).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
 }
+
+// ---------------------------------------------------------------------------
+// Enrichment and fork-join reconstruction
+// ---------------------------------------------------------------------------
 
 /// Resolve a step to `(call_key_str, function_name, path_str, line_num)` from `reader`.
 fn resolve_step_meta(reader: &dyn TraceReader, step_id: StepId) -> (String, String, String, i64) {
-    if step_id.0 < 0 {
+    if step_id.0 < 0 || step_id.0 as usize >= reader.step_count() {
         return (String::new(), String::new(), String::new(), 0);
     }
     let call_key = reader.call_key_for_step(step_id);
@@ -843,9 +877,14 @@ fn resolve_step_meta(reader: &dyn TraceReader, step_id: StepId) -> (String, Stri
     (call_key_str, func_name, path, line)
 }
 
-/// Enrich raw [`ContinuationLink`]s with call keys, function names, and source
-/// coordinates from `reader` for DAP `ct/async-links` and front-end UI rendering.
-pub fn summarize_links(links: &[ContinuationLink], reader: &dyn TraceReader) -> Vec<ContinuationLinkSummary> {
+/// Enrich raw [`ContinuationLink`]s with call keys, function names and source
+/// coordinates for DAP `ct/async-links` and the front-ends. `group_of` maps a
+/// link id to the fork-join group it is a branch of.
+pub fn summarize_links(
+    links: &[ContinuationLink],
+    reader: &dyn TraceReader,
+    group_of: &HashMap<u64, String>,
+) -> Vec<ContinuationLinkSummary> {
     links
         .iter()
         .map(|link| {
@@ -874,199 +913,319 @@ pub fn summarize_links(links: &[ContinuationLink], reader: &dyn TraceReader) -> 
                 pattern: link.pattern.clone(),
                 label: link.label.clone(),
                 concurrency_model: link.concurrency_model.as_str().to_string(),
-                fork_group_id: link.fork_group_id.clone(),
+                fork_group_id: group_of.get(&link.id).cloned(),
             }
         })
         .collect()
 }
 
-/// Collect a call's subtree keys (including itself) from `reader`.
-fn collect_subtree_call_keys(reader: &dyn TraceReader, root: CallKey) -> Vec<String> {
+/// Up to [`MAX_BRANCH_CALL_KEYS`] keys of a call's subtree (itself first), and
+/// the subtree's real size.
+fn collect_subtree_call_keys(reader: &dyn TraceReader, root: CallKey) -> (Vec<String>, usize) {
     let mut keys = Vec::new();
+    let mut count = 0usize;
     let mut stack = vec![root];
     let mut visited: HashSet<i64> = HashSet::new();
     while let Some(ck) = stack.pop() {
         if !visited.insert(ck.0) {
             continue;
         }
-        keys.push(ck.0.to_string());
+        count += 1;
+        if keys.len() < MAX_BRANCH_CALL_KEYS {
+            keys.push(ck.0.to_string());
+        }
         if let Some(call) = reader.call(ck) {
             for &child in call.children_keys.iter().rev() {
                 stack.push(child);
             }
         }
     }
-    keys
+    (keys, count)
 }
 
-/// Find the end step of a branch starting at `entry_step_id` / `entry_call_key`.
-fn branch_end_step(reader: &dyn TraceReader, entry_step: StepId, entry_call: Option<CallKey>) -> i64 {
-    if let Some(ck) = entry_call
-        && let Some(end) = reader.call_run_end(entry_step, ck)
-    {
-        return end.0;
+/// Which thread ran which steps, from the thread events: contiguous segments
+/// `[start, end]` per run of one thread, plus each thread's last step.
+#[derive(Debug, Default, Clone)]
+pub struct ThreadTimeline {
+    /// `(start_step, end_step, thread)` in step order, non-overlapping.
+    segments: Vec<(i64, i64, u64)>,
+    /// thread -> its last executed step (exit, or end of its last segment).
+    last_step: HashMap<u64, i64>,
+}
+
+impl ThreadTimeline {
+    /// Build from thread events over a trace of `step_count` steps. The steps
+    /// before the first switch belong to the first thread seen.
+    pub fn build(events: &[ThreadEvent], step_count: usize) -> Self {
+        let events = &effective_thread_events(events)[..];
+        let mut timeline = ThreadTimeline::default();
+        if events.is_empty() || step_count == 0 {
+            return timeline;
+        }
+        let last = step_count as i64 - 1;
+        let first_thread = events[0].thread_id;
+        let mut switches: Vec<(i64, u64)> = vec![(0, first_thread)];
+        for ev in events {
+            if ev.kind == ThreadEventKind::Switch && ev.step_id.0 >= 0 && ev.step_id.0 <= last {
+                switches.push((ev.step_id.0, ev.thread_id));
+            }
+        }
+        switches.sort_by_key(|(s, _)| *s);
+        for (i, &(start, thread)) in switches.iter().enumerate() {
+            let end = switches.get(i + 1).map(|(next, _)| next - 1).unwrap_or(last);
+            if end < start {
+                continue;
+            }
+            // merge a switch back into the thread that is already running
+            if let Some(prev) = timeline.segments.last_mut()
+                && prev.2 == thread
+                && prev.1 + 1 == start
+            {
+                prev.1 = end;
+            } else {
+                timeline.segments.push((start, end, thread));
+            }
+        }
+        for &(_, end, thread) in &timeline.segments {
+            let e = timeline.last_step.entry(thread).or_insert(end);
+            *e = (*e).max(end);
+        }
+        // A thread's exit marks its real end when it exits mid-segment.
+        for ev in events {
+            if ev.kind == ThreadEventKind::Exit && ev.step_id.0 >= 0 {
+                timeline.last_step.insert(ev.thread_id, ev.step_id.0);
+            }
+        }
+        timeline
     }
-    entry_step.0
+
+    pub fn is_empty(&self) -> bool {
+        self.segments.is_empty()
+    }
+
+    /// The thread that ran `step`.
+    pub fn thread_at(&self, step: i64) -> Option<u64> {
+        let idx = self.segments.partition_point(|(start, _, _)| *start <= step);
+        let (start, end, thread) = *self.segments.get(idx.checked_sub(1)?)?;
+        (start <= step && step <= end).then_some(thread)
+    }
+
+    /// The last step `thread` executed.
+    pub fn last_step_of(&self, thread: u64) -> Option<i64> {
+        self.last_step.get(&thread).copied()
+    }
+
+    /// The first step `thread` runs strictly after `after`.
+    pub fn first_step_of_thread_after(&self, thread: u64, after: i64) -> Option<i64> {
+        let from = self.segments.partition_point(|(_, end, _)| *end <= after);
+        self.segments[from..]
+            .iter()
+            .find(|(_, _, t)| *t == thread)
+            .map(|(start, _, _)| (*start).max(after + 1))
+    }
 }
 
-/// Reconstruct unified [`ForkJoinGroup`]s from continuation links
-/// and explicit join markers, supporting OS threads, async tasks, and Go
-/// goroutines uniformly.
+/// Reconstruct [`ForkJoinGroup`]s from `Linked` spawn/fork links.
+///
+/// Links are keyed by (registering call, registering thread, model) and
+/// sorted by registration step. Inside one key, a link registered after every
+/// branch so far has ended starts a NEW group, so two sequential fan-outs in
+/// one function stay two groups. A group needs at least two branches; a lone
+/// spawn stays a plain link. Branch end: the branch thread's last step, else
+/// the end of the entry call's run, else the entry step. Join: the first step
+/// the registering thread runs after the last branch ended.
+///
+/// Returns the groups and a map from branch link id to group id.
 pub fn reconstruct_fork_join_groups(
     links: &[ContinuationLink],
-    events: &[DbRecordEvent],
     reader: &dyn TraceReader,
-) -> Vec<ForkJoinGroup> {
-    let mut joins_by_group: HashMap<String, ParsedJoinMarker> = HashMap::new();
-    for ev in events {
-        if let Some(jm) = ContinuationPatternSet::parse_join_event(ev) {
-            joins_by_group.insert(jm.group_id.clone(), jm);
-        }
+    timeline: &ThreadTimeline,
+) -> (Vec<ForkJoinGroup>, HashMap<u64, String>) {
+    struct Candidate<'a> {
+        link: &'a ContinuationLink,
+        end: i64,
     }
-
-    // Group Spawn/Fork links by explicit `fork_group_id` or by `(parent_call_key, concurrency_model)`.
-    let mut grouped: HashMap<String, Vec<&ContinuationLink>> = HashMap::new();
-    let mut group_order: Vec<String> = Vec::new();
-
+    let mut keyed: HashMap<(String, u64, ConcurrencyModel), Vec<Candidate>> = HashMap::new();
+    let mut key_order: Vec<(String, u64, ConcurrencyModel)> = Vec::new();
     for link in links {
-        if link.outcome == AsyncLinkOutcome::Unresolved {
+        if link.outcome != AsyncLinkOutcome::Linked || !matches!(link.link_type, LinkType::Spawn | LinkType::Fork) {
             continue;
         }
-        if !matches!(link.link_type, LinkType::Spawn | LinkType::Fork) && link.fork_group_id.is_none() {
-            continue;
-        }
+        let reg = link.registration.step_id;
+        let cont = link.continuation.step_id;
         let parent_ck = reader
-            .call_key_for_step(link.registration.step_id)
+            .call_key_for_step(reg)
             .map(|k| k.0.to_string())
             .unwrap_or_else(|| "root".to_string());
-        let gid = link
-            .fork_group_id
-            .clone()
-            .unwrap_or_else(|| format!("fj:{}:{}", parent_ck, link.concurrency_model.as_str()));
-        if !grouped.contains_key(&gid) {
-            group_order.push(gid.clone());
+        let parent_thread = timeline.thread_at(reg.0).unwrap_or(0);
+        let end = timeline
+            .last_step_of(link.async_thread_id)
+            .filter(|e| *e >= cont.0)
+            .or_else(|| {
+                let ck = reader.call_key_for_step(cont)?;
+                reader.call_run_end(cont, ck).map(|e| (e.0 - 1).max(cont.0))
+            })
+            .unwrap_or(cont.0);
+        let key = (parent_ck, parent_thread, link.concurrency_model);
+        if !keyed.contains_key(&key) {
+            key_order.push(key.clone());
         }
-        grouped.entry(gid).or_default().push(link);
+        keyed.entry(key).or_default().push(Candidate { link, end });
     }
 
     let mut groups = Vec::new();
-    for gid in group_order {
-        let Some(member_links) = grouped.get(&gid) else {
+    let mut group_of = HashMap::new();
+    for key in key_order {
+        let Some(mut members) = keyed.remove(&key) else {
             continue;
         };
-        if member_links.is_empty() {
-            continue;
-        }
-        let first = member_links[0];
-        let (parent_ck, parent_fn, _, _) = resolve_step_meta(reader, first.registration.step_id);
-        let fork_step_id = member_links
-            .iter()
-            .map(|l| l.registration.step_id.0)
-            .min()
-            .unwrap_or(first.registration.step_id.0);
-
-        let mut branches = Vec::new();
-        let mut max_branch_end = fork_step_id;
-
-        for (idx, link) in member_links.iter().enumerate() {
-            let entry_call = reader.call_key_for_step(link.continuation.step_id);
-            let (entry_ck, entry_fn, entry_path, entry_line) = resolve_step_meta(reader, link.continuation.step_id);
-            let end_step = branch_end_step(reader, link.continuation.step_id, entry_call);
-            if end_step > max_branch_end {
-                max_branch_end = end_step;
+        members.sort_by_key(|c| c.link.registration.step_id.0);
+        // split into concurrent runs
+        let mut runs: Vec<Vec<Candidate>> = Vec::new();
+        let mut run_end = i64::MIN;
+        for c in members {
+            if runs.is_empty() || c.link.registration.step_id.0 > run_end {
+                runs.push(Vec::new());
+                run_end = i64::MIN;
             }
-            let call_keys = entry_call
-                .map(|ck| collect_subtree_call_keys(reader, ck))
-                .unwrap_or_default();
-
-            let default_prefix = match link.concurrency_model {
-                ConcurrencyModel::OsThread => "Thread",
-                ConcurrencyModel::AsyncTask => "Task",
-                ConcurrencyModel::Goroutine => "Goroutine",
-            };
-            let branch_label = if !link.label.is_empty() {
-                link.label.clone()
-            } else if !entry_fn.is_empty() {
-                format!("{default_prefix} #{}: {entry_fn}", idx + 1)
-            } else {
-                format!("{default_prefix} #{}", idx + 1)
-            };
-
-            branches.push(ForkJoinBranch {
-                branch_id: format!("{gid}:b{idx}"),
-                label: branch_label,
-                concurrency_model: link.concurrency_model.as_str().to_string(),
-                thread_id: link.async_thread_id,
-                link_id: link.id,
-                entry_call_key: entry_ck,
-                entry_function: entry_fn,
-                entry_step_id: link.continuation.step_id.0,
-                end_step_id: end_step,
-                entry_path,
-                entry_line,
-                call_keys,
+            run_end = run_end.max(c.end);
+            if let Some(run) = runs.last_mut() {
+                run.push(c);
+            }
+        }
+        let (parent_ck, parent_thread, model) = key;
+        for (ordinal, run) in runs.into_iter().filter(|r| r.len() >= 2).enumerate() {
+            let gid = format!("fj:{parent_ck}:{}:{ordinal}", model.as_str());
+            let first = run[0].link;
+            let (_, parent_fn, _, _) = resolve_step_meta(reader, first.registration.step_id);
+            let fork_step_id = first.registration.step_id.0;
+            let max_end = run.iter().map(|c| c.end).max().unwrap_or(fork_step_id);
+            let mut branches = Vec::new();
+            for (idx, c) in run.iter().enumerate() {
+                let link = c.link;
+                let entry_call = reader.call_key_for_step(link.continuation.step_id);
+                let (entry_ck, entry_fn, entry_path, entry_line) = resolve_step_meta(reader, link.continuation.step_id);
+                let (call_keys, call_key_count) = entry_call
+                    .map(|ck| collect_subtree_call_keys(reader, ck))
+                    .unwrap_or_default();
+                let prefix = model.branch_prefix();
+                let label = if !entry_fn.is_empty() {
+                    format!("{prefix} #{}: {entry_fn}", idx + 1)
+                } else {
+                    format!("{prefix} #{}", idx + 1)
+                };
+                group_of.insert(link.id, gid.clone());
+                branches.push(ForkJoinBranch {
+                    branch_id: format!("{gid}:b{idx}"),
+                    label,
+                    concurrency_model: model.as_str().to_string(),
+                    thread_id: link.async_thread_id,
+                    link_id: link.id,
+                    entry_call_key: entry_ck,
+                    entry_function: entry_fn,
+                    entry_step_id: link.continuation.step_id.0,
+                    end_step_id: c.end,
+                    entry_path,
+                    entry_line,
+                    call_keys_truncated: call_keys.len() < call_key_count,
+                    call_keys,
+                    call_key_count,
+                });
+            }
+            let join_step = timeline
+                .first_step_of_thread_after(parent_thread, max_end)
+                .unwrap_or(max_end);
+            let (join_ck, _, join_path, join_line) = resolve_step_meta(reader, StepId(join_step));
+            groups.push(ForkJoinGroup {
+                id: gid,
+                label: model.group_label().to_string(),
+                concurrency_model: model.as_str().to_string(),
+                parent_call_key: parent_ck.clone(),
+                parent_function: parent_fn,
+                fork_step_id,
+                join_step_id: join_step,
+                join_call_key: join_ck,
+                join_path,
+                join_line,
+                branches,
             });
         }
+    }
+    (groups, group_of)
+}
 
-        let (join_step_id, join_call_key, join_path, join_line, join_label) = if let Some(jm) = joins_by_group.get(&gid)
-        {
-            let (jck, _, jpath, jline) = resolve_step_meta(reader, jm.step_id);
-            (jm.step_id.0, jck, jpath, jline, jm.label.clone())
-        } else {
-            // Infer join point as the next step in parent_call after all branches complete,
-            // or max_branch_end if no explicit join marker was emitted.
-            let inferred_step =
-                find_parent_step_after(reader, &parent_ck, max_branch_end).unwrap_or(StepId(max_branch_end));
-            let (jck, _, jpath, jline) = resolve_step_meta(reader, inferred_step);
-            (inferred_step.0, jck, jpath, jline, String::new())
-        };
+// ---------------------------------------------------------------------------
+// The shared index
+// ---------------------------------------------------------------------------
 
-        let model = joins_by_group
-            .get(&gid)
-            .map(|jm| jm.concurrency_model)
-            .unwrap_or(first.concurrency_model);
+/// Every async link of one recording, enriched, with its fork-join groups:
+/// computed once per trace and shared by `ct/async-links`,
+/// `ct/step-into-async` and the origin chain.
+#[derive(Debug, Clone, Default)]
+pub struct AsyncLinkIndex {
+    /// All links, `Unresolved` included, ids `0..n`.
+    pub links: Vec<ContinuationLink>,
+    pub summaries: Vec<ContinuationLinkSummary>,
+    pub groups: Vec<ForkJoinGroup>,
+    /// The links were read from a valid `async_links.jsonl`.
+    pub from_cache: bool,
+    /// The trace's step count when the index was built.
+    pub step_count: usize,
+}
 
-        let group_label = if !join_label.is_empty() {
-            join_label
-        } else if !first.label.is_empty() {
-            first.label.clone()
-        } else {
-            match model {
-                ConcurrencyModel::OsThread => "OS Thread Fork-Join".to_string(),
-                ConcurrencyModel::AsyncTask => "Async Parallel Join".to_string(),
-                ConcurrencyModel::Goroutine => "Goroutine Fan-Out / Join".to_string(),
+impl AsyncLinkIndex {
+    /// Build the index of `reader`'s recording. With a `trace_dir`, a valid
+    /// cache there is used and a missing or stale one is (best effort)
+    /// rewritten; the links are bounds-checked either way.
+    pub fn build(reader: &dyn TraceReader, trace_dir: Option<&Path>) -> Self {
+        let step_count = reader.step_count();
+        let thread_events = reader.thread_events();
+        let fingerprint =
+            trace_dir.map(|dir| TraceFingerprint::compute(step_count, reader.event_count(), thread_events.len(), dir));
+
+        let cached = trace_dir
+            .zip(fingerprint.as_ref())
+            .and_then(|(dir, fp)| load_cached_links(dir, fp));
+        let from_cache = cached.is_some();
+        let links = match cached {
+            Some(links) => links,
+            None => {
+                let mut links = discover_links_from(reader.events(), &thread_events, model_for_reader(reader));
+                // A marker naming a step the trace does not have is dropped
+                // rather than handed to a jump.
+                links.retain(|l| links_within_bounds(std::slice::from_ref(l), step_count));
+                for (idx, link) in links.iter_mut().enumerate() {
+                    link.id = idx as u64;
+                }
+                if let (Some(dir), Some(fp)) = (trace_dir, fingerprint.as_ref())
+                    && dir.is_dir()
+                {
+                    let _ = save_cached_links(dir, fp, &links);
+                }
+                links
             }
         };
 
-        groups.push(ForkJoinGroup {
-            id: gid,
-            label: group_label,
-            concurrency_model: model.as_str().to_string(),
-            parent_call_key: parent_ck,
-            parent_function: parent_fn,
-            fork_step_id,
-            join_step_id,
-            join_call_key,
-            join_path,
-            join_line,
-            branches,
-        });
-    }
-
-    groups
-}
-
-fn find_parent_step_after(reader: &dyn TraceReader, parent_ck_str: &str, after_step: i64) -> Option<StepId> {
-    let parent_ck = CallKey(parent_ck_str.parse::<i64>().ok()?);
-    let total = reader.step_count() as i64;
-    let start = (after_step + 1).max(0);
-    for s in start..total {
-        let sid = StepId(s);
-        if reader.call_key_for_step(sid) == Some(parent_ck) {
-            return Some(sid);
+        let timeline = ThreadTimeline::build(&thread_events, step_count);
+        let (groups, group_of) = reconstruct_fork_join_groups(&links, reader, &timeline);
+        let summaries = summarize_links(&links, reader, &group_of);
+        AsyncLinkIndex {
+            links,
+            summaries,
+            groups,
+            from_cache,
+            step_count,
         }
     }
-    None
+
+    /// The paired (`Linked` + `Ambiguous`) links.
+    pub fn paired_links(&self) -> Vec<ContinuationLink> {
+        self.links
+            .iter()
+            .filter(|l| l.outcome != AsyncLinkOutcome::Unresolved)
+            .cloned()
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -1079,19 +1238,27 @@ mod tests {
         DbRecordEvent {
             kind: EventLogKind::WriteOther,
             content: content.to_string(),
-            // Intentionally wrong implicit step_id: discover_links must read metadata step.
+            // Intentionally wrong implicit step_id: discovery must read the metadata step.
             step_id: StepId(-1),
             metadata: metadata.to_string(),
         }
     }
 
+    fn th(kind: ThreadEventKind, thread_id: u64, step: i64) -> ThreadEvent {
+        ThreadEvent {
+            kind,
+            thread_id,
+            step_id: StepId(step),
+        }
+    }
+
+    const SUSPEND: &str = "ct-async-suspend:gdscript-coroutine";
+    const RESUME: &str = "ct-async-resume:gdscript-coroutine";
+
     #[test]
     fn pairs_suspend_and_resume_by_context() {
         let patterns = ContinuationPatternSet::built_in();
-        let events = vec![
-            ev("ct-async-suspend:gdscript-coroutine", "0x7f00 4"),
-            ev("ct-async-resume:gdscript-coroutine", "0x7f00 12"),
-        ];
+        let events = vec![ev(SUSPEND, "0x7f00 4"), ev(RESUME, "0x7f00 12 trailing tokens")];
         let links = patterns.discover_links(&events);
         assert_eq!(links.len(), 1);
         let l = &links[0];
@@ -1109,10 +1276,10 @@ mod tests {
     fn two_contexts_form_two_independent_links() {
         let patterns = ContinuationPatternSet::built_in();
         let events = vec![
-            ev("ct-async-suspend:gdscript-coroutine", "0xaa 4"),
-            ev("ct-async-suspend:gdscript-coroutine", "0xbb 4"),
-            ev("ct-async-resume:gdscript-coroutine", "0xaa 12"),
-            ev("ct-async-resume:gdscript-coroutine", "0xbb 15"),
+            ev(SUSPEND, "0xaa 4"),
+            ev(SUSPEND, "0xbb 4"),
+            ev(RESUME, "0xaa 12"),
+            ev(RESUME, "0xbb 15"),
         ];
         let links = patterns.discover_links(&events);
         assert_eq!(links.len(), 2);
@@ -1126,96 +1293,234 @@ mod tests {
     #[test]
     fn resume_without_suspend_is_dropped() {
         let patterns = ContinuationPatternSet::built_in();
-        let events = vec![ev("ct-async-resume:gdscript-coroutine", "0x1 9")];
-        assert!(patterns.discover_links(&events).is_empty());
+        let events = vec![ev(RESUME, "0x1 9")];
+        assert!(patterns.discover_all_links(&events).is_empty());
     }
 
     #[test]
-    fn context_release_retires_unresolved_and_prevents_reuse_mislink() {
-        // Negative control from Async-Continuation-Algorithms.md §4.2 / §5.3:
-        // R1 on 0xdead is cancelled (released) without resuming; later R2 reuses
-        // address 0xdead and resumes at step 30. R1 MUST be Unresolved and R2
-        // MUST link to step 30 — never R1 -> step 30.
-        let patterns = ContinuationPatternSet::built_in();
-        let events = vec![
-            ev("ct-async-suspend:python-asyncio", "0xdead 5 label=cancelled_task"),
-            ev("ct-async-release:python-asyncio", "0xdead 10"),
-            ev("ct-async-suspend:python-asyncio", "0xdead 20 label=new_task"),
-            ev("ct-async-resume:python-asyncio", "0xdead 30"),
-            ev("ct-async-release:python-asyncio", "0xdead 35"),
-        ];
-        let all_links = patterns.discover_all_links(&events);
-        assert_eq!(all_links.len(), 2);
-        assert_eq!(all_links[0].registration.step_id, StepId(5));
-        assert_eq!(all_links[0].outcome, AsyncLinkOutcome::Unresolved);
-        assert_eq!(all_links[0].continuation.step_id, StepId(-1));
-
-        assert_eq!(all_links[1].registration.step_id, StepId(20));
-        assert_eq!(all_links[1].outcome, AsyncLinkOutcome::Linked);
-        assert_eq!(all_links[1].continuation.step_id, StepId(30));
-        assert_ne!(all_links[0].async_thread_id, all_links[1].async_thread_id);
-
-        // `discover_links` filters out Unresolved entries so paired-link callers only see resolved links.
-        let paired_only = patterns.discover_links(&events);
-        assert_eq!(paired_only.len(), 1);
-        assert_eq!(paired_only[0].registration.step_id, StepId(20));
-        assert_eq!(paired_only[0].continuation.step_id, StepId(30));
-    }
-
-    #[test]
-    fn overlapping_repeating_callbacks_mark_ambiguous() {
-        let patterns = ContinuationPatternSet::built_in();
-        let events = vec![
-            ev("ct-async-callback:js-promise", "0x55 10 label=cb1"),
-            ev("ct-async-callback:js-promise", "0x55 12 label=cb2"),
-            ev("ct-async-callback-run:js-promise", "0x55 40"),
-            ev("ct-async-release:js-promise", "0x55 50"),
-        ];
-        let links = patterns.discover_links(&events);
-        assert_eq!(links.len(), 2);
-        assert!(links.iter().all(|l| l.outcome == AsyncLinkOutcome::Ambiguous));
-        assert!(links.iter().all(|l| l.continuation.step_id == StepId(40)));
-    }
-
-    #[test]
-    fn supports_js_python_nim_go_and_os_thread_patterns() {
+    fn invented_marker_vocabulary_is_not_recognised() {
+        // No recorder emits these; they must form no link.
         let patterns = ContinuationPatternSet::built_in();
         let events = vec![
             ev("ct-async-suspend:js-promise", "0x101 1"),
             ev("ct-async-resume:js-promise", "0x101 5"),
-            ev("ct-async-suspend:python-asyncio", "0x102 2"),
-            ev("ct-async-resume:python-asyncio", "0x102 6"),
-            ev("ct-async-suspend:nim-async", "0x103 3"),
-            ev("ct-async-resume:nim-async", "0x103 7"),
-            ev("ct-async-spawn:go-goroutine", "0x201 10 fork_group=g1 label=workerA"),
-            ev("ct-async-resume:go-goroutine", "0x201 20"),
-            ev("ct-async-spawn:os-thread", "0x301 30 fork_group=t1 label=pthread1"),
+            ev("ct-async-spawn:os-thread", "0x301 30 fork_group=t1"),
             ev("ct-async-resume:os-thread", "0x301 40"),
+            ev("ct-async-join:os-thread", "t1 50"),
         ];
-        let links = patterns.discover_links(&events);
-        assert_eq!(links.len(), 5);
-        assert_eq!(links[0].pattern, "js-promise");
-        assert_eq!(links[1].pattern, "python-asyncio");
-        assert_eq!(links[2].pattern, "nim-async");
-        assert_eq!(links[3].concurrency_model, ConcurrencyModel::Goroutine);
-        assert_eq!(links[3].fork_group_id.as_deref(), Some("g1"));
-        assert_eq!(links[4].concurrency_model, ConcurrencyModel::OsThread);
-        assert_eq!(links[4].fork_group_id.as_deref(), Some("t1"));
+        assert!(patterns.discover_all_links(&events).is_empty());
     }
 
     #[test]
-    fn cache_roundtrip_via_async_links_jsonl() {
-        let dir = std::env::temp_dir().join(format!("ct_async_cache_test_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+    fn reused_context_resume_is_ambiguous_and_retires_both() {
+        // An abandoned coroutine (suspend at 5, never resumed) leaves its
+        // CallState address pending; a new coroutine reuses the address
+        // (suspend at 20) and resumes at 30. The resume cannot be attributed.
         let patterns = ContinuationPatternSet::built_in();
         let events = vec![
-            ev("ct-async-suspend:js-promise", "0xabc 3 fork_group=p1 label=fetchUser"),
-            ev("ct-async-resume:js-promise", "0xabc 19"),
+            ev(SUSPEND, "0xdead 5"),
+            ev(SUSPEND, "0xdead 20"),
+            ev(RESUME, "0xdead 30"),
+            // retired: a later resume on the same context pairs with nothing
+            ev(RESUME, "0xdead 40"),
         ];
-        let links = patterns.discover_links(&events);
-        save_cached_links(&dir, &links).unwrap();
-        let loaded = load_cached_links(&dir).expect("cache should reload");
-        assert_eq!(loaded, links);
+        let all = patterns.discover_all_links(&events);
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert!(all.iter().all(|l| l.outcome == AsyncLinkOutcome::Ambiguous));
+        assert!(all.iter().all(|l| l.continuation.step_id == StepId(30)));
+        let regs: Vec<i64> = all.iter().map(|l| l.registration.step_id.0).collect();
+        assert_eq!(regs, vec![5, 20]);
+    }
+
+    #[test]
+    fn end_of_trace_pending_suspend_is_unresolved() {
+        let patterns = ContinuationPatternSet::built_in();
+        let events = vec![ev(SUSPEND, "0x1 3"), ev(SUSPEND, "0x2 7"), ev(RESUME, "0x2 9")];
+        let all = patterns.discover_all_links(&events);
+        assert_eq!(all.len(), 2);
+        let unresolved = all.iter().find(|l| l.context_id == 1).unwrap();
+        assert_eq!(unresolved.outcome, AsyncLinkOutcome::Unresolved);
+        assert_eq!(unresolved.continuation.step_id, StepId(-1));
+        assert_eq!(patterns.discover_links(&events).len(), 1);
+    }
+
+    #[test]
+    fn thread_links_spawn_switch_exit_and_unresolved() {
+        use ThreadEventKind::*;
+        let events = vec![
+            th(Start, 1, -1),  // main thread announced before any step: no link
+            th(Switch, 1, 0),  // main runs 0..
+            th(Start, 2, 4),   // main spawns 2 at step 4
+            th(Start, 3, 6),   // main spawns 3 at step 6
+            th(Switch, 2, 8),  // 2 first runs at 8 -> linked 4 -> 8
+            th(Switch, 1, 10), // back to main (known thread, no link)
+            th(Exit, 3, 11),   // 3 exits without ever running -> unresolved
+            th(Start, 4, 12),  // 4 spawned, trace ends before it runs -> unresolved
+            th(Switch, 3, 13), // a switch after the exit forms nothing
+        ];
+        let links = thread_links(&events, ConcurrencyModel::OsThread);
+        assert_eq!(links.len(), 3, "{links:?}");
+        let l2 = links.iter().find(|l| l.async_thread_id == 2).unwrap();
+        assert_eq!(l2.outcome, AsyncLinkOutcome::Linked);
+        assert_eq!((l2.registration.step_id.0, l2.continuation.step_id.0), (4, 8));
+        assert_eq!(l2.link_type, LinkType::Fork);
+        assert_eq!(l2.concurrency_model, ConcurrencyModel::OsThread);
+        let l3 = links.iter().find(|l| l.async_thread_id == 3).unwrap();
+        assert_eq!(l3.outcome, AsyncLinkOutcome::Unresolved);
+        assert_eq!(l3.continuation.step_id, StepId(-1));
+        let l4 = links.iter().find(|l| l.async_thread_id == 4).unwrap();
+        assert_eq!(l4.outcome, AsyncLinkOutcome::Unresolved);
+        assert!(links.iter().all(|l| l.async_thread_id != 1), "main thread has no link");
+    }
+
+    #[test]
+    fn back_to_back_switches_credit_the_step_to_the_last_thread_only() {
+        // JavaScript: context 58 is announced and switched to, then context 60
+        // immediately; no step runs in 58. Both switches pin to step 33.
+        use ThreadEventKind::*;
+        let events = vec![
+            th(Start, 1, -1),
+            th(Switch, 1, 0),
+            th(Start, 58, 28),
+            th(Switch, 58, 33),
+            th(Start, 60, 28),
+            th(Switch, 60, 33),
+        ];
+        let links = thread_links(&events, ConcurrencyModel::AsyncTask);
+        let l60 = links.iter().find(|l| l.async_thread_id == 60).unwrap();
+        assert_eq!(l60.outcome, AsyncLinkOutcome::Linked);
+        assert_eq!(l60.continuation.step_id, StepId(33));
+        let l58 = links.iter().find(|l| l.async_thread_id == 58).unwrap();
+        assert_eq!(
+            l58.outcome,
+            AsyncLinkOutcome::Unresolved,
+            "58 never ran a step of its own: {links:?}"
+        );
+        assert_eq!(ThreadTimeline::build(&events, 40).thread_at(33), Some(60));
+    }
+
+    #[test]
+    fn no_switch_records_yield_no_thread_links() {
+        use ThreadEventKind::*;
+        let events = vec![th(Start, 1, 0), th(Start, 2, 0), th(Exit, 2, 0)];
+        assert!(thread_links(&events, ConcurrencyModel::OsThread).is_empty());
+    }
+
+    #[test]
+    fn thread_links_model_sets_link_type() {
+        use ThreadEventKind::*;
+        let events = vec![th(Switch, 1, 0), th(Start, 7, 2), th(Switch, 7, 3)];
+        let js = thread_links(&events, ConcurrencyModel::AsyncTask);
+        assert_eq!(js.len(), 1);
+        assert_eq!(js[0].link_type, LinkType::Spawn);
+        assert_eq!(js[0].pattern, "async-context");
+        let go = thread_links(&events, ConcurrencyModel::Goroutine);
+        assert_eq!(go[0].link_type, LinkType::Fork);
+    }
+
+    #[test]
+    fn timeline_segments_and_queries() {
+        use ThreadEventKind::*;
+        let events = vec![
+            th(Start, 1, -1),
+            th(Start, 2, 3),
+            th(Switch, 2, 5),
+            th(Switch, 1, 9),
+            th(Switch, 2, 12),
+            th(Exit, 2, 13),
+            th(Switch, 1, 15),
+        ];
+        let t = ThreadTimeline::build(&events, 20);
+        assert_eq!(t.thread_at(0), Some(1));
+        assert_eq!(t.thread_at(5), Some(2));
+        assert_eq!(t.thread_at(8), Some(2));
+        assert_eq!(t.thread_at(9), Some(1));
+        assert_eq!(t.thread_at(19), Some(1));
+        assert_eq!(t.last_step_of(2), Some(13));
+        assert_eq!(t.first_step_of_thread_after(1, 13), Some(15));
+        assert_eq!(t.first_step_of_thread_after(1, 9), Some(10));
+        assert_eq!(t.first_step_of_thread_after(2, 14), None);
+    }
+
+    #[test]
+    fn links_within_bounds_rejects_out_of_range_steps() {
+        let mk = |reg: i64, cont: i64, outcome| ContinuationLink {
+            id: 0,
+            registration: ExecutionPoint { step_id: StepId(reg) },
+            continuation: ExecutionPoint { step_id: StepId(cont) },
+            context_id: 1,
+            link_type: LinkType::Await,
+            async_thread_id: 1,
+            outcome,
+            pattern: String::new(),
+            label: String::new(),
+            concurrency_model: ConcurrencyModel::AsyncTask,
+        };
+        assert!(links_within_bounds(&[mk(1, 5, AsyncLinkOutcome::Linked)], 10));
+        assert!(links_within_bounds(&[mk(1, -1, AsyncLinkOutcome::Unresolved)], 10));
+        assert!(!links_within_bounds(&[mk(1, 10, AsyncLinkOutcome::Linked)], 10));
+        assert!(!links_within_bounds(&[mk(-1, 5, AsyncLinkOutcome::Linked)], 10));
+        assert!(!links_within_bounds(&[mk(1, -1, AsyncLinkOutcome::Linked)], 10));
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ct_async_cache_{tag}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("trace.ct"), b"container bytes").unwrap();
+        dir
+    }
+
+    fn sample_links() -> Vec<ContinuationLink> {
+        ContinuationPatternSet::built_in().discover_all_links(&[ev(SUSPEND, "0xabc 3"), ev(RESUME, "0xabc 19")])
+    }
+
+    #[test]
+    fn cache_roundtrip_with_header() {
+        let dir = temp_dir("roundtrip");
+        let fp = TraceFingerprint::compute(40, 2, 0, &dir);
+        let links = sample_links();
+        save_cached_links(&dir, &fp, &links).unwrap();
+        let first_line = fs::read_to_string(cache_path_for(&dir)).unwrap();
+        let header: CacheHeader = serde_json::from_str(first_line.lines().next().unwrap()).unwrap();
+        assert_eq!(header.format, ASYNC_LINKS_CACHE_FORMAT);
+        assert_eq!(header.version, ASYNC_LINKS_CACHE_VERSION);
+        assert_eq!(load_cached_links(&dir, &fp), Some(links));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cache_rejects_version_fingerprint_legacy_and_out_of_bounds() {
+        let dir = temp_dir("reject");
+        let fp = TraceFingerprint::compute(40, 2, 0, &dir);
+        let links = sample_links();
+
+        // A different trace identity (step count) does not load.
+        save_cached_links(&dir, &fp, &links).unwrap();
+        let other = TraceFingerprint::compute(41, 2, 0, &dir);
+        assert_eq!(load_cached_links(&dir, &other), None);
+
+        // A changed container file (size) does not load.
+        fs::write(dir.join("trace.ct"), b"container bytes, rewritten").unwrap();
+        let changed = TraceFingerprint::compute(40, 2, 0, &dir);
+        assert_ne!(changed, fp);
+        assert_eq!(load_cached_links(&dir, &changed), None);
+
+        // Another version does not load.
+        let mut text = fs::read_to_string(cache_path_for(&dir)).unwrap();
+        text = text.replacen(&format!("\"version\":{ASYNC_LINKS_CACHE_VERSION}"), "\"version\":1", 1);
+        fs::write(cache_path_for(&dir), text).unwrap();
+        assert_eq!(load_cached_links(&dir, &fp), None);
+
+        // A legacy, header-less cache (one link per line) does not load.
+        let legacy: String = links.iter().map(|l| serde_json::to_string(l).unwrap() + "\n").collect();
+        fs::write(cache_path_for(&dir), legacy).unwrap();
+        assert_eq!(load_cached_links(&dir, &changed), None);
+
+        // A valid header over a step id past the trace does not load.
+        let small = TraceFingerprint::compute(10, 2, 0, &dir);
+        save_cached_links(&dir, &small, &links).unwrap();
+        assert_eq!(load_cached_links(&dir, &small), None, "continuation 19 >= 10 steps");
         let _ = fs::remove_dir_all(&dir);
     }
 }

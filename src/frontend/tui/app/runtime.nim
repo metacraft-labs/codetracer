@@ -320,6 +320,20 @@ type
       ## PLAT-51: the frame viewer's own scrubber — show frame `index`
       ## (`behaviour` "drag" while held, "release" where it is let go:
       ## Visual-Replay.md's Scrub Slider, whose release settles there).
+    pcAsyncConnector
+      ## A Call Trace row's async connector (`[↗ …]` / `[↙ …]` / `[⊘ …]`):
+      ## follow link `index` — back to its registration when `behaviour` is
+      ## "reverse", to its continuation otherwise
+      ## (`session_driver.followAsyncConnector`).
+    pcAsyncStep
+      ## Step Into Async — `behaviour` "reverse" for its reverse
+      ## (`session_driver.runDebugControl`).
+    pcCallTraceViewMode
+      ## The Call Trace's Physical / Logical toggle.
+    pcLogicalRow
+      ## Logical Call Trace mode: row `index` of `CalltraceVM.logicalRows` —
+      ## go where it points, or, when `behaviour` is "caret", collapse /
+      ## expand its fork group or branch (`session_driver.activateLogicalRow`).
     pcPointMenu
       ## M76: the program menu's breakpoint or tracepoint item whose
       ## `ClientAction` is `text` (`point_menu_ops`), at `path:line` — the
@@ -7164,6 +7178,21 @@ proc routeMouseReport(rt: TuiRuntime; event: MouseEvent;
                               ContextTarget(pane: paneCalltrace, index: hit.index),
                               outcome)
         return
+      of cthConnector:
+        # The connector the click is on, by the row the model drew.
+        let (loaded, crow) = rt.app.callTrace.rowAt(hit.index.int)
+        if loaded and hit.connector >= 1 and
+           hit.connector <= crow.callOf.asyncConnectors.len:
+          let conn = crow.callOf.asyncConnectors[hit.connector - 1]
+          outcome.requestClick(PaneClickRequest(kind: pcAsyncConnector,
+            index: int64(conn.linkId),
+            behaviour: (if conn.reverse: "reverse" else: "forward")))
+        return
+      of cthLogicalRow, cthLogicalCaret:
+        outcome.requestClick(PaneClickRequest(kind: pcLogicalRow,
+          index: hit.index,
+          behaviour: (if hit.kind == cthLogicalCaret: "caret" else: "")))
+        return
       of cthTrack, cthThumb:
         # PLAT-70 Part H: the scrollbar's (`routeScrollbars`).
         return
@@ -10889,6 +10918,12 @@ proc buildOperationTables(rt: TuiRuntime) =
   onTarget("calltrace.toggle-call"):
     outcome.togglesCall = true
     outcome.callIndex = c.target.index
+  onTarget("calltrace.go-to-logical-row"):
+    outcome.requestClick(PaneClickRequest(kind: pcLogicalRow,
+      index: c.target.index, behaviour: c.target.text))
+  onTarget("calltrace.follow-async-connector"):
+    outcome.requestClick(PaneClickRequest(kind: pcAsyncConnector,
+      index: c.target.index, behaviour: c.target.text))
   onTarget("event-log.jump"):
     outcome.requestClick(PaneClickRequest(kind: pcEventJump, index: c.target.index,
                                           tick: c.target.tick, path: c.target.path,
@@ -11105,6 +11140,16 @@ proc buildOperationTables(rt: TuiRuntime) =
                    else: operationDisabled("Stop: " & NoDebugSessionReason))
   # The toolbar's run-to-entry: this terminal's jump to the recording's start.
   session.bindOp("debugger.run-to-entry", act(rt.performAction(kaJumpToStart, outcome)))
+  # Step Into Async (CoStepIn) and its reverse: the host runs the session's
+  # `DebugControlsVM` (`session_driver.runDebugControl`), which also says why
+  # a step that could not move did not.
+  session.onEach(["debugger.step-into-async", "debugger.reverse-step-into-async"],
+    act(outcome.requestClick(PaneClickRequest(kind: pcAsyncStep,
+      behaviour: (if c.name == "debugger.reverse-step-into-async": "reverse"
+                  else: "forward")))))
+  # The Call Trace's Physical / Logical toggle (`CalltraceVM.toggleViewMode`).
+  session.bindOp("calltrace.toggle-logical-mode",
+    act(outcome.requestClick(PaneClickRequest(kind: pcCallTraceViewMode))))
   # Soft word wrap: `Alt+Z` under CUA, View > Word Wrap, the palette.
   session.bindOp(ToggleWordWrapOperation, act(rt.toggleWordWrap(outcome)))
   # CTF-M7: the Agent Harbor inbox from anywhere in the window (the keymap's
@@ -12266,6 +12311,8 @@ const
   PaneOperations* = [
     ("calltrace.go-to-call", "Go to this call"),
     ("calltrace.toggle-call", "Expand or collapse this call"),
+    ("calltrace.go-to-logical-row", "Go to this logical row"),
+    ("calltrace.follow-async-connector", "Follow this async link"),
     ("event-log.jump", "Go to this event"),
     ("variables.toggle-expand", "Expand or collapse this value"),
     ("variables.value-history", "Show this value's history"),
@@ -12379,6 +12426,20 @@ proc hostedHotspots*(rt: TuiRuntime; pane: PaneKind;
           result[r].addRun(c, "calltrace.go-to-call", PaneOpArgs(index: hit.index))
         of cthToggle:
           result[r].addRun(c, "calltrace.toggle-call", PaneOpArgs(index: hit.index))
+        of cthLogicalRow:
+          result[r].addRun(c, "calltrace.go-to-logical-row",
+                           PaneOpArgs(index: hit.index))
+        of cthLogicalCaret:
+          result[r].addRun(c, "calltrace.go-to-logical-row",
+                           PaneOpArgs(index: hit.index, text: "caret"))
+        of cthConnector:
+          let (loaded, crow) = trace.rowAt(hit.index.int)
+          if loaded and hit.connector >= 1 and
+             hit.connector <= crow.callOf.asyncConnectors.len:
+            let conn = crow.callOf.asyncConnectors[hit.connector - 1]
+            result[r].addRun(c, "calltrace.follow-async-connector",
+              PaneOpArgs(index: int64(conn.linkId),
+                         text: (if conn.reverse: "reverse" else: "forward")))
         else: discard
   of paneEventLog:
     if not rt.app.eventLog.hasContent:
@@ -12666,8 +12727,9 @@ proc paneBodyTargetAt(rt: TuiRuntime; pane: PaneKind; under: CellArea;
   of paneCalltrace:
     if rt.app.callTrace.isEmpty: return
     case rt.app.callTrace.callTraceHitAt(under, r, c).kind
-    of cthRow: paneTarget(hkRow)
-    of cthToggle: paneTarget(hkExpander)
+    of cthRow, cthLogicalRow: paneTarget(hkRow)
+    of cthToggle, cthLogicalCaret: paneTarget(hkExpander)
+    of cthConnector: paneTarget(hkControl)
     of cthTrack, cthThumb: paneTarget(hkScrubber)
     of cthNone: HitTarget()
   of paneEventLog:

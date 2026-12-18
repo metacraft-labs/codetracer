@@ -2762,6 +2762,19 @@ const
     ## either side of the pane.
   CallRowsTopPx* = CallSearchPx + 8
     ## The first row below the pane's content top: the field and its 8 px.
+  CallModeBarPx* = 24
+    ## The Physical / Logical toggle's bar, under the search field, drawn
+    ## only for a recording with async links (`callRowsTopFor`).
+  CallModeAttribute* = "data-calltrace-mode"
+    ## A mode button: the mode (`physical` / `logical`) its press selects.
+  AsyncLinkAttribute* = "data-async-link"
+    ## An async connector part of a call row: `<linkId>-forward` or
+    ## `<linkId>-reverse` — what its press follows. (No `:`: the key is one
+    ## field of `--window-ops`' `click:<part>:<key>`.)
+  LogicalRowAttribute* = "data-logical-row"
+    ## A Logical-mode row: its index in `CalltraceVM.logicalRows`.
+  LogicalCaretAttribute* = "data-logical-caret"
+    ## On a fork header's / branch's caret: a press collapses / expands.
   CallToggleLeftPx* = 6
     ## The toggle icon's left at depth 0 (`.collapse-call-img`, 14 px), and the
     ## text 20 px after it.
@@ -2898,12 +2911,31 @@ func callRowAtPx*(dy: int): int =
   ## The row a point `dy` px below the first row's top is on.
   int(floor(float(dy) / CallRowPitch))
 
+proc callRowsTopFor*(vm: CalltraceVM): int =
+  ## The first row below the pane's content top, for the pane as `vm` draws
+  ## it: under the search field, and under the mode bar when the recording
+  ## has async links. The window's hit test (`main.clickCalltrace`) reads the
+  ## same, so a press lands on the row drawn under it.
+  CallRowsTopPx + (if not vm.isNil and vm.hasAsyncLinks.val: CallModeBarPx else: 0)
+
 const CallTraceDetailPane* = CallTraceTablePane
   ## The call trace's name in a `DetailToggle` (the terminal's).
 
 var callTracePaneWidthPx* = 0
   ## The call trace pane body's width, set by the window: a row's text is
   ## fitted to what is left of it.
+var callTraceVisibleRows* = 0
+  ## How many rows the call trace pane's body shows, set by the window with
+  ## the width; 0 before it has measured (every Logical row is then drawn
+  ## from the first).
+
+proc logicalStartOf*(vm: CalltraceVM): int =
+  ## The first Logical row the pane draws (`logicalWindowStart` over the
+  ## pane's measured rows) — the drawing and the window's hit test both read
+  ## it, so a press lands on the row drawn under it.
+  logicalWindowStart(vm.logicalRows.val.len, vm.currentLogicalRow(),
+                     (if callTraceVisibleRows > 0: callTraceVisibleRows
+                      else: high(int) div 2))
 
 func callTextLeftPx*(depth: int): int =
   ## Where a call row's text starts: the toggle's left at its depth, the
@@ -2995,17 +3027,21 @@ proc renderCallTrace*(r: GpuiRenderer; parent: GpuiElement;
   r.appendChild(pane, field)
 
   if vm.hasAsyncLinks.val:
+    # The Physical / Logical toggle (DM-AREQ8), exactly `CallModeBarPx` tall
+    # so the rows below sit where the window's hit test expects them.
     let modeBar = r.createElement("div")
     r.setAttribute(modeBar, "data-calltrace-mode-toggle", $vm.viewMode.val)
     r.setStyle(modeBar, "display", "flex")
+    r.setStyle(modeBar, "items", "center")
     r.setStyle(modeBar, "gap", "6px")
-    r.setStyle(modeBar, "padding", "4px 6px 0 6px")
+    r.setStyle(modeBar, "height", $CallModeBarPx & "px")
+    r.setStyle(modeBar, "padding-left", "6px")
     r.setStyle(modeBar, "flex-shrink", "0")
     for (modeVal, modeLabel) in [(ctmPhysical, "Physical"), (ctmLogical, "Logical")]:
       let btn = r.createElement("div")
-      r.setAttribute(btn, "data-ct-operation", "calltrace.toggle-logical-mode")
-      r.setAttribute(btn, "data-mode", $modeVal)
-      r.setStyle(btn, "padding", "2px 8px")
+      r.setAttribute(btn, CallModeAttribute, $modeVal)
+      r.setStyle(btn, "padding-left", "8px")
+      r.setStyle(btn, "padding-right", "8px")
       r.setStyle(btn, "rounded", "4px")
       r.setStyle(btn, "font-family", WindowFontFamily)
       r.setStyle(btn, "font-size", "12px")
@@ -3018,49 +3054,72 @@ proc renderCallTrace*(r: GpuiRenderer; parent: GpuiElement;
                  else: DesignTokenHex[dtColorsUiSurfaceBasePanel][dmDark])
       r.appendChild(btn, r.createTextNode(modeLabel))
       r.appendChild(modeBar, btn)
+    # Why the last Step Into Async / connector press did not move.
+    let notice = vm.asyncNoticeText()
+    if notice.len > 0:
+      let note = r.createElement("div")
+      r.setAttribute(note, "data-calltrace-async-notice", "1")
+      r.setStyle(note, "font-family", WindowFontFamily)
+      r.setStyle(note, "font-size", "12px")
+      r.setStyle(note, "color", CallArgsColour)
+      r.setStyle(note, "white-space", "nowrap")
+      r.setStyle(note, "overflow", "hidden")
+      r.appendChild(note, r.createTextNode(notice))
+      r.appendChild(modeBar, note)
     r.appendChild(pane, modeBar)
 
-  if vm.viewMode.val == ctmLogical and vm.logicalRows.val.len > 0:
+  if vm.showsLogical.val and vm.logicalRows.val.len > 0:
+    # LOGICAL MODE, at the physical rows' pitch and top: the window's hit
+    # test (`main.clickCalltrace`) maps a press to `logicalRows` with the same
+    # `callRowAtPx` and `logicalWindowStart`, and runs the row's action
+    # (`session_driver.activateLogicalRow`) — the row drawn there, never the
+    # physical one at the same height.
+    let logical = vm.logicalRows.val
+    let start = logicalStartOf(vm)
+    let current = vm.currentLogicalRow()
     let logicalList = r.createElement("div")
     r.setAttribute(logicalList, "data-calltrace", "logical-rows")
     r.setStyle(logicalList, "display", "flex")
     r.setStyle(logicalList, "flex-direction", "column")
-    r.setStyle(logicalList, "margin-top", "6px")
+    r.setStyle(logicalList, "margin-top", "8px")
     r.setStyle(logicalList, "font-family", MonoFontFamily)
-    for lr in vm.logicalRows.val:
+    for i in start ..< logical.len:
+      let lr = logical[i]
+      let slot = i - start
       let rowEl = r.createElement("div")
+      r.setAttribute(rowEl, LogicalRowAttribute, $i)
       r.setAttribute(rowEl, "data-logical-kind", $lr.kind)
       r.setAttribute(rowEl, "data-concurrency-model", $lr.concurrencyModel)
       r.setAttribute(rowEl, "data-fork-group-id", lr.forkGroupId)
       r.setStyle(rowEl, "display", "flex")
       r.setStyle(rowEl, "items", "center")
-      r.setStyle(rowEl, "height", "24px")
-      r.setStyle(rowEl, "padding-left", $(CallToggleLeftPx + max(0, lr.depth) * CallIndentPx) & "px")
-      let modelBadge =
-        case lr.concurrencyModel
-        of cmOsThread: " [OS Thread]"
-        of cmAsyncTask: " [Async Task]"
-        of cmGoroutine: " [Goroutine]"
-      let (txt, colour) =
+      r.setStyle(rowEl, "white-space", "nowrap")
+      r.setStyle(rowEl, "flex-shrink", "0")
+      r.setStyle(rowEl, "height",
+                 $(callRowTopPx(slot + 1) - callRowTopPx(slot)) & "px")
+      r.setStyle(rowEl, "padding-left",
+                 $(CallToggleLeftPx + max(0, lr.depth) * CallIndentPx) & "px")
+      if i == current:
+        r.setStyle(rowEl, "background", CallSelectedBackground)
+      let colour =
         case lr.kind
-        of lcrCall:
-          ((if lr.line.displayName.len > 0: lr.line.displayName else: lr.line.name) &
-             " #" & $lr.line.index, CallTextColour)
-        of lcrAsyncStitch:
-          ("⇣ " & (if lr.stitchLabel.len > 0: lr.stitchLabel else: "async continuation"),
-           CallReturnColour)
-        of lcrForkHeader:
-          ((if lr.collapsed: "▸ ⑂ " else: "▾ ⑂ ") &
-             (if lr.branchLabel.len > 0: lr.branchLabel else: "Parallel Fork") &
-             " (" & $lr.branchCount & ")" & modelBadge, CallTextColour)
-        of lcrForkBranch:
-          ((if lr.collapsed: "▸ ├ " else: "▾ ├ ") &
-             (if lr.branchLabel.len > 0: lr.branchLabel else: "branch") & modelBadge,
-           CallArgsColour)
-        of lcrJoinFooter:
-          ("⑃ Join · rendezvous", CallArgsColour)
+        of lcrCall, lcrForkHeader: CallTextColour
+        of lcrAsyncStitch: CallReturnColour
+        of lcrForkBranch, lcrJoinFooter: CallArgsColour
       r.setStyle(rowEl, "color", colour)
-      r.appendChild(rowEl, r.createTextNode(txt))
+      let caret = logicalRowCaret(lr)
+      if caret.len > 0:
+        # The caret is its own press target: it collapses / expands.
+        let caretEl = r.createElement("span")
+        r.setAttribute(caretEl, LogicalRowAttribute, $i)
+        r.setAttribute(caretEl, LogicalCaretAttribute, "1")
+        r.setStyle(caretEl, "width", "14px")
+        r.setStyle(caretEl, "flex-shrink", "0")
+        r.appendChild(caretEl, r.createTextNode(caret))
+        r.appendChild(rowEl, caretEl)
+      let label = logicalRowText(lr)
+      r.appendChild(rowEl, r.createTextNode(
+        if caret.len > 0: label.substr(caret.len) else: label))
       r.appendChild(logicalList, rowEl)
     r.appendChild(pane, logicalList)
     r.appendChild(parent, pane)
@@ -3154,7 +3213,7 @@ proc renderCallTrace*(r: GpuiRenderer; parent: GpuiElement;
                  else: fitCell(full, cellsInPx(layoutW - textX))
     let keep = if fitted.truncated: fitted.text.runeLen - 1 else: high(int)
     if fitted.truncated:
-      let rowTop = 8 + CallRowsTopPx + callRowTopPx(slotOf[k])
+      let rowTop = 8 + callRowsTopFor(vm) + callRowTopPx(slotOf[k])
       callCuts.add CutCell(row: rowTop,
                            height: callRowTopPx(slotOf[k] + 1) -
                                    callRowTopPx(slotOf[k]),
@@ -3237,6 +3296,13 @@ proc renderCallTrace*(r: GpuiRenderer; parent: GpuiElement;
           continue
         let piece = r.createElement("span")
         r.setAttribute(piece, CallPartAttribute, $seg.kind)
+        # An async connector is a button: its link and direction, for the
+        # window's press (`window_clicks`' `gcpAsyncLink`).
+        if seg.kind == csAsyncConnector and seg.connector >= 1 and
+           seg.connector <= row.asyncConnectors.len:
+          let conn = row.asyncConnectors[seg.connector - 1]
+          r.setAttribute(piece, AsyncLinkAttribute, $conn.linkId & "-" &
+                         (if conn.reverse: "reverse" else: "forward"))
         # PLAT-50 (K23): an argument's parts name it, for its right-click menu.
         if seg.arg > 0:
           r.setAttribute(piece, CallArgAttribute, $(seg.arg - 1))

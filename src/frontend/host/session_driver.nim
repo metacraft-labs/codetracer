@@ -21,13 +21,15 @@ when defined(js):
 
 import std/json
 
-import isonim/core/signals   # `Signal.val`, the store's reads
+import isonim/core/[signals, computation]   # `Signal.val` / `Memo.val`
 
 import native_host
 from backend/stdio_backend import sendDapRequestNoResponse, drainEvents,
   waitForEvent
 import store/types as store_types   # `CallLine`
-from viewmodels/calltrace_vm import reloadWindow
+from viewmodels/calltrace_vm import reloadWindow, jumpToLogicalRow,
+  toggleLogicalRow
+from store/replay_data_store import asyncStepNoticeText
 from viewmodels/origin_chain_types import OriginEventName
   # From the ViewModel, NOT from `../app/origin_binding`: that terminal module
   # re-exports `views/styled_row` and through it all of `isonim_tui`, and the
@@ -206,8 +208,60 @@ proc runDebugControl*(s: HeadlessDebugSession; id: string): bool =
   of "reverse-step-out": vm.reverseStepOut()
   of "continue": vm.continueExecution()
   of "reverse-continue": vm.reverseContinue()
+  of "step-into-async", "reverse-step-into-async":
+    # Through the same ViewModel (`DebugControlsVM.stepIntoAsync`); a step
+    # that does not move gets no `stopped` to settle on, and says why in the
+    # store's notice (`asyncStepNotice`) instead.
+    return s.stepIntoAsync(reverse = id == "reverse-step-into-async").kind ==
+      asnNone
   else: return false
   s.settleMove()
+
+proc asyncNotice*(s: HeadlessDebugSession): string =
+  ## The line a host shows after a Step Into Async, a connector or a Logical
+  ## row that did not move: why (`asyncStepNoticeText`), "" when it moved.
+  asyncStepNoticeText(s.session.store.calltrace.asyncStepNotice.val)
+
+proc followAsyncConnector*(s: HeadlessDebugSession; linkId: uint64;
+                           reverse: bool): string =
+  ## A Call Trace connector (`↗` / `↙` / `⊘`) pressed — the terminal's and
+  ## GPUI's click, through `CalltraceVM.jumpAcrossAsyncLink`. Returns "" when
+  ## the debugger moved, else why not.
+  try:
+    discard s.followAsyncLink(linkId, reverse)
+  except CatchableError as e:
+    return "could not follow the async link: " & e.msg
+  s.asyncNotice()
+
+proc activateLogicalRow*(s: HeadlessDebugSession; index: int;
+                         caret = false): string =
+  ## Logical mode's row `index` (`CalltraceVM.logicalRows`) pressed: its
+  ## caret collapses / expands (`toggleLogicalRow`), anywhere else goes where
+  ## the row points (`jumpToLogicalRow`) and the move is settled. Returns ""
+  ## on success, else why not — the clicked row, never a physical row at the
+  ## same screen line.
+  let vm = s.session.calltraceVM
+  if vm.isNil:
+    return "the call trace is not open"
+  let rows = vm.logicalRows.val
+  if index < 0 or index >= rows.len:
+    return "the logical row is not shown"
+  let row = rows[index]
+  if caret or row.kind == lcrForkHeader:
+    discard vm.toggleLogicalRow(row)
+    return ""
+  try:
+    if row.kind == lcrAsyncStitch:
+      discard s.followAsyncLink(row.linkId, reverse = false)
+      return s.asyncNotice()
+    if not vm.jumpToLogicalRow(row):
+      return "the row has no recorded position to go to"
+    pumpCallbacks()
+    if not s.settleMove():
+      return "the engine did not move"
+    ""
+  except CatchableError as e:
+    "could not go to the row: " & e.msg
 
 proc historyMove*(s: HeadlessDebugSession; direction: HistoryDirection): bool =
   ## History back or forward through the session's one jump history

@@ -378,6 +378,15 @@ pub struct Handler {
     /// opened without a filesystem path (WASM / VFS replay), in which case
     /// `ct/load-request-spans` reports the absence rather than guessing.
     pub trace_folder: Option<std::path::PathBuf>,
+    /// The recording's async continuation links and fork-join groups
+    /// (`async_continuation::AsyncLinkIndex`), built on the first async query
+    /// and reused until the step count or the trace folder changes. Keyed by
+    /// `(step_count, trace_folder)` it was built for.
+    async_link_index: Option<(
+        usize,
+        Option<std::path::PathBuf>,
+        Arc<crate::async_continuation::AsyncLinkIndex>,
+    )>,
 
     /// Explicit replay request-follow policy. Kept separate from debugger
     /// live mode: following a container grants no live process controls.
@@ -806,6 +815,7 @@ impl Handler {
             cached_marker_rows: None,
             active_source_view_path: None,
             trace_folder: None,
+            async_link_index: None,
             follow_request_spans: std::env::var("CT_FOLLOW_REQUEST_SPANS").as_deref() == Ok("1"),
             request_span_tail: None,
             bundled_sources_root: None,
@@ -3998,32 +4008,33 @@ impl Handler {
         Ok(())
     }
 
-    /// Discover (or load from `{trace_dir}/async_links.jsonl`) all async
-    /// continuation links and reconstructed fork-join groups for the active
-    /// recording.
-    fn resolve_async_links(&self) -> (Vec<crate::async_continuation::ContinuationLink>, bool) {
-        if let Some(dir) = self.trace_folder.as_deref()
-            && let Some(cached) = crate::async_continuation::load_cached_links(dir)
+    /// The recording's [`AsyncLinkIndex`](crate::async_continuation::AsyncLinkIndex),
+    /// built once and reused while the trace (its step count and folder) stays
+    /// the same. A materialized session is handed the same index, so the
+    /// origin chain follows exactly the links `ct/async-links` reports.
+    pub fn async_link_index(&mut self) -> Arc<crate::async_continuation::AsyncLinkIndex> {
+        let step_count = self.reader.step_count();
+        if let Some((count, folder, index)) = self.async_link_index.as_ref()
+            && *count == step_count
+            && folder.as_deref() == self.trace_folder.as_deref()
         {
-            return (cached, true);
+            return index.clone();
         }
-        let links =
-            crate::async_continuation::ContinuationPatternSet::built_in().discover_all_links(self.reader.events());
-        if !links.is_empty()
-            && let Some(dir) = self.trace_folder.as_deref()
-        {
-            let _ = crate::async_continuation::save_cached_links(dir, &links);
+        let index = Arc::new(crate::async_continuation::AsyncLinkIndex::build(
+            self.reader.as_ref(),
+            self.trace_folder.as_deref(),
+        ));
+        if let Some(session) = self.replay.as_any_mut().downcast_mut::<MaterializedReplaySession>() {
+            session.set_async_link_index(index.clone());
         }
-        (links, false)
+        self.async_link_index = Some((step_count, self.trace_folder.clone(), index.clone()));
+        index
     }
 
-    /// `ct/async-links`: return all async continuation links, fork-join groups,
-    /// and links incident to the current execution position.
+    /// `ct/async-links`: every async continuation link, the fork-join groups,
+    /// and the links incident to the current execution position.
     pub fn async_links(&mut self, req: dap::Request, sender: Sender<DapMessage>) -> Result<(), Box<dyn Error>> {
-        let (links, from_cache) = self.resolve_async_links();
-        let summaries = crate::async_continuation::summarize_links(&links, self.reader.as_ref());
-        let fork_join_groups =
-            crate::async_continuation::reconstruct_fork_join_groups(&links, self.reader.events(), self.reader.as_ref());
+        let index = self.async_link_index();
         let cur_step = self.step_id.0;
         let cur_call_key = self
             .reader
@@ -4031,30 +4042,30 @@ impl Handler {
             .map(|k| k.0.to_string())
             .unwrap_or_default();
 
-        let current_links_from: Vec<_> = summaries
+        let current_links_from: Vec<_> = index
+            .summaries
             .iter()
             .filter(|l| {
                 l.registration_step == cur_step || (!cur_call_key.is_empty() && l.registration_call_key == cur_call_key)
             })
-            .cloned()
             .collect();
-        let current_links_to: Vec<_> = summaries
+        let current_links_to: Vec<_> = index
+            .summaries
             .iter()
             .filter(|l| {
                 l.outcome != "unresolved"
                     && (l.continuation_step == cur_step
                         || (!cur_call_key.is_empty() && l.continuation_call_key == cur_call_key))
             })
-            .cloned()
             .collect();
 
         let body = serde_json::json!({
-            "hasAsync": !summaries.is_empty() || !fork_join_groups.is_empty(),
-            "fromCache": from_cache,
+            "hasAsync": !index.summaries.is_empty() || !index.groups.is_empty(),
+            "fromCache": index.from_cache,
             "currentStepId": cur_step,
             "currentCallKey": cur_call_key,
-            "links": summaries,
-            "forkJoinGroups": fork_join_groups,
+            "links": index.summaries,
+            "forkJoinGroups": index.groups,
             "currentLinksFrom": current_links_from,
             "currentLinksTo": current_links_to,
         });
@@ -4062,17 +4073,28 @@ impl Handler {
         Ok(())
     }
 
-    /// `ct/step-into-async` / `ct/follow-continuation` (`CoStepIn`):
-    /// jump directly between an async registration (`await` / callback / spawn)
-    /// and its resumed continuation/callback (forward or reverse).
+    /// `ct/step-into-async` / `ct/follow-continuation` (`CoStepIn`): jump
+    /// between an async registration (`await` / thread start) and its
+    /// continuation, forward or reverse.
+    ///
+    /// Answers without moving (`moved: false`) when there is no link
+    /// (`status: "none"`), when the only candidates were never resumed or point
+    /// outside the trace (`"unresolved"`), and when several candidates fit
+    /// (`"ambiguous"`, with `candidates`). A forward step never lands before
+    /// the step it starts from, a reverse step never after it.
     pub fn step_into_async(
         &mut self,
         req: dap::Request,
         args: serde_json::Value,
         sender: Sender<DapMessage>,
     ) -> Result<(), Box<dyn Error>> {
+        use crate::async_continuation::ContinuationLinkSummary;
+
         let direction = args.get("direction").and_then(|v| v.as_str()).unwrap_or("forward");
-        let is_reverse = direction.eq_ignore_ascii_case("reverse") || direction.eq_ignore_ascii_case("backward");
+        let is_reverse = direction.eq_ignore_ascii_case("reverse")
+            || direction.eq_ignore_ascii_case("backward")
+            || args.get("reverse").and_then(|v| v.as_bool()).unwrap_or(false);
+        let direction_str = if is_reverse { "reverse" } else { "forward" };
         let requested_link_id = args.get("linkId").and_then(|v| v.as_u64());
         let requested_call_key = args
             .get("callKey")
@@ -4081,8 +4103,9 @@ impl Handler {
             .unwrap_or_default();
         let requested_step = args.get("stepId").and_then(|v| v.as_i64()).unwrap_or(self.step_id.0);
 
-        let (links, _) = self.resolve_async_links();
-        let summaries = crate::async_continuation::summarize_links(&links, self.reader.as_ref());
+        let index = self.async_link_index();
+        let summaries = &index.summaries;
+        let step_count = index.step_count as i64;
 
         let cur_call_key = if !requested_call_key.is_empty() {
             requested_call_key
@@ -4093,8 +4116,17 @@ impl Handler {
                 .unwrap_or_default()
         };
 
-        let candidates: Vec<&crate::async_continuation::ContinuationLinkSummary> = if let Some(lid) = requested_link_id
-        {
+        let not_moved = |status: &str, reason: &str| {
+            serde_json::json!({
+                "status": status,
+                "outcome": status,
+                "moved": false,
+                "direction": direction_str,
+                "reason": reason,
+            })
+        };
+
+        let candidates: Vec<&ContinuationLinkSummary> = if let Some(lid) = requested_link_id {
             summaries.iter().filter(|l| l.id == lid).collect()
         } else if is_reverse {
             let exact: Vec<_> = summaries
@@ -4104,10 +4136,16 @@ impl Handler {
             if !exact.is_empty() {
                 exact
             } else {
+                // The latest continuation into this frame at or before the
+                // current step, whose registration lies strictly before it.
                 summaries
                     .iter()
                     .filter(|l| {
-                        l.outcome != "unresolved" && !cur_call_key.is_empty() && l.continuation_call_key == cur_call_key
+                        l.outcome != "unresolved"
+                            && !cur_call_key.is_empty()
+                            && l.continuation_call_key == cur_call_key
+                            && l.continuation_step <= requested_step
+                            && l.registration_step < requested_step
                     })
                     .collect()
             }
@@ -4119,138 +4157,108 @@ impl Handler {
             if !exact.is_empty() {
                 exact
             } else {
-                // Prefer the next outgoing registration in the same call frame at/after current step.
-                let mut in_frame: Vec<_> = summaries
+                // The next registration in this frame at or after the current
+                // step whose continuation lies strictly after it — never an
+                // earlier one, which would move backward in time.
+                summaries
                     .iter()
-                    .filter(|l| !cur_call_key.is_empty() && l.registration_call_key == cur_call_key)
-                    .collect();
-                in_frame.sort_by_key(|l| l.registration_step);
-                let ahead: Vec<_> = in_frame
-                    .iter()
-                    .copied()
-                    .filter(|l| l.registration_step >= requested_step)
-                    .collect();
-                if !ahead.is_empty() { ahead } else { in_frame }
+                    .filter(|l| {
+                        !cur_call_key.is_empty()
+                            && l.registration_call_key == cur_call_key
+                            && l.registration_step >= requested_step
+                            && (l.outcome == "unresolved" || l.continuation_step > requested_step)
+                    })
+                    .collect()
             }
         };
 
         if candidates.is_empty() {
-            let body = serde_json::json!({
-                "status": "none",
-                "moved": false,
-                "direction": if is_reverse { "reverse" } else { "forward" },
-                "reason": "No async continuation link at current execution point",
-            });
+            let body = not_moved("none", "No async continuation link at the current execution point");
             self.respond_dap(req, body, sender)?;
             return Ok(());
         }
 
-        // If all candidates are unresolved, report unresolved without moving.
         if candidates.iter().all(|c| c.outcome == "unresolved") {
-            let body = serde_json::json!({
-                "status": "unresolved",
-                "moved": false,
-                "direction": if is_reverse { "reverse" } else { "forward" },
-                "reason": "Async continuation was never resumed (cancelled or timed out)",
-                "link": candidates[0],
-            });
+            let mut body = not_moved(
+                "unresolved",
+                "The async continuation was never resumed (cancelled, abandoned or still pending when the recording ended)",
+            );
+            body["link"] = serde_json::to_value(candidates[0])?;
             self.respond_dap(req, body, sender)?;
             return Ok(());
         }
 
-        // Multiple ambiguous candidates when caller did not pick a specific linkId.
-        let mut actionable: Vec<_> = candidates
-            .iter()
-            .copied()
-            .filter(|c| c.outcome != "unresolved")
-            .collect();
-        // When standing on a step where nested coroutines suspended at the same
-        // step (e.g. `work()` awaiting a signal while `_initialize()` awaits `work()`),
-        // prefer links matching the active call frame first, then earliest continuation.
-        if requested_link_id.is_none() && actionable.len() > 1 && !actionable.iter().any(|c| c.outcome == "ambiguous") {
-            if !cur_call_key.is_empty() {
-                let same_frame: Vec<_> = actionable
-                    .iter()
-                    .copied()
-                    .filter(|c| {
-                        if is_reverse {
-                            c.continuation_call_key == cur_call_key
-                        } else {
-                            c.registration_call_key == cur_call_key
-                        }
-                    })
-                    .collect();
-                if !same_frame.is_empty() {
-                    actionable = same_frame;
-                }
+        let mut actionable: Vec<&ContinuationLinkSummary> =
+            candidates.into_iter().filter(|c| c.outcome != "unresolved").collect();
+        let target_of = |c: &ContinuationLinkSummary| {
+            if is_reverse {
+                c.registration_step
+            } else {
+                c.continuation_step
             }
-            if actionable.len() > 1 {
-                actionable.sort_by_key(|c| {
-                    if is_reverse {
-                        std::cmp::Reverse(c.registration_step)
-                    } else {
-                        std::cmp::Reverse(-c.continuation_step)
+        };
+
+        if requested_link_id.is_none() {
+            let any_ambiguous = actionable.iter().any(|c| c.outcome == "ambiguous");
+            if !any_ambiguous && actionable.len() > 1 {
+                // Prefer links of the active frame, then the nearest target in
+                // the requested direction.
+                if !cur_call_key.is_empty() {
+                    let same_frame: Vec<_> = actionable
+                        .iter()
+                        .copied()
+                        .filter(|c| {
+                            if is_reverse {
+                                c.continuation_call_key == cur_call_key
+                            } else {
+                                c.registration_call_key == cur_call_key
+                            }
+                        })
+                        .collect();
+                    if !same_frame.is_empty() {
+                        actionable = same_frame;
                     }
-                });
+                }
+                if is_reverse {
+                    actionable.sort_by_key(|c| std::cmp::Reverse(c.registration_step));
+                } else {
+                    actionable.sort_by_key(|c| (c.registration_step, c.continuation_step));
+                }
                 actionable.truncate(1);
             }
-        }
-        if requested_link_id.is_none() && (actionable.len() > 1 || actionable.iter().any(|c| c.outcome == "ambiguous"))
-        {
-            // When standing on a single step with multiple links (e.g. ambiguous callbacks
-            // or fan-out), surface candidates if they target different steps.
-            let distinct_targets: std::collections::HashSet<i64> = actionable
-                .iter()
-                .map(|c| {
-                    if is_reverse {
-                        c.registration_step
-                    } else {
-                        c.continuation_step
-                    }
-                })
-                .collect();
-            if distinct_targets.len() > 1 || actionable.iter().any(|c| c.outcome == "ambiguous") {
-                let body = serde_json::json!({
-                    "status": "ambiguous",
-                    "outcome": "ambiguous",
-                    "moved": false,
-                    "direction": if is_reverse { "reverse" } else { "forward" },
-                    "reason": "Multiple candidate async continuations match this execution point",
-                    "candidates": actionable,
-                });
+            let distinct_targets: std::collections::HashSet<i64> = actionable.iter().map(|c| target_of(c)).collect();
+            if any_ambiguous || distinct_targets.len() > 1 {
+                let mut body = not_moved(
+                    "ambiguous",
+                    "Several async continuations match this execution point; pick one",
+                );
+                body["candidates"] = serde_json::to_value(&actionable)?;
                 self.respond_dap(req, body, sender)?;
                 return Ok(());
             }
         }
 
         let chosen = actionable[0];
-        let target_step = if is_reverse {
-            StepId(chosen.registration_step)
-        } else {
-            StepId(chosen.continuation_step)
-        };
-        if target_step.0 < 0 {
-            let body = serde_json::json!({
-                "status": "unresolved",
-                "outcome": "unresolved",
-                "moved": false,
-                "direction": if is_reverse { "reverse" } else { "forward" },
-                "reason": "Async continuation target step is unresolved",
-                "link": chosen,
-            });
+        let target_step = target_of(chosen);
+        if target_step < 0 || target_step >= step_count {
+            let mut body = not_moved(
+                "unresolved",
+                "The async continuation's target step is outside the recording",
+            );
+            body["link"] = serde_json::to_value(chosen)?;
             self.respond_dap(req, body, sender)?;
             return Ok(());
         }
 
-        self.replay.jump_to(target_step)?;
+        self.replay.jump_to(StepId(target_step))?;
         self.step_id = self.replay.current_step_id();
         self.complete_move(false, sender.clone())?;
 
         let body = serde_json::json!({
             "status": "linked",
-            "outcome": "linked",
+            "outcome": chosen.outcome,
             "moved": true,
-            "direction": if is_reverse { "reverse" } else { "forward" },
+            "direction": direction_str,
             "targetStepId": self.step_id.0,
             "link": chosen,
         });
@@ -12793,3 +12801,487 @@ mod event_load_search_tests {
 //   * queries: e.g. if variable > 5 and in calltree x
 //   * exceptions/signal/return values more special
 //   * async?
+
+/// `ct/async-links` / `ct/step-into-async` over recordings built from real
+/// thread primitives (`ThreadStart` / `ThreadSwitch` / `ThreadExit`) and real
+/// GDScript coroutine markers, through the production `TraceProcessor`,
+/// `Handler` and `AsyncLinkIndex`. No mocks.
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod async_link_tests {
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+
+    use super::*;
+    use crate::async_continuation::{
+        AsyncLinkOutcome, TraceFingerprint, cache_path_for, load_cached_links, save_cached_links,
+    };
+    use crate::trace_processor::TraceProcessor;
+    use codetracer_trace_types::{
+        CallRecord, EventLogKind, FunctionId, FunctionRecord, RecordEvent, ReturnRecord, StepRecord, ThreadId,
+        TraceLowLevelEvent, TypeId, TypeKind, TypeRecord, TypeSpecificInfo, ValueRecord,
+    };
+
+    fn none_type() -> TraceLowLevelEvent {
+        TraceLowLevelEvent::Type(TypeRecord {
+            kind: TypeKind::None,
+            lang_type: "None".to_string(),
+            specific_info: TypeSpecificInfo::None,
+        })
+    }
+
+    fn step(line: i64) -> TraceLowLevelEvent {
+        TraceLowLevelEvent::Step(StepRecord {
+            path_id: PathId(0),
+            line: Line(line),
+        })
+    }
+
+    fn call(function: usize) -> TraceLowLevelEvent {
+        TraceLowLevelEvent::Call(CallRecord {
+            function_id: FunctionId(function),
+            args: vec![],
+        })
+    }
+
+    fn ret() -> TraceLowLevelEvent {
+        TraceLowLevelEvent::Return(ReturnRecord {
+            return_value: ValueRecord::None { type_id: TypeId(0) },
+        })
+    }
+
+    fn function(name: &str, line: i64) -> TraceLowLevelEvent {
+        TraceLowLevelEvent::Function(FunctionRecord {
+            path_id: PathId(0),
+            line: Line(line),
+            name: name.to_string(),
+        })
+    }
+
+    /// `main` spawns two threads that run concurrently (2, 3), joins them,
+    /// then spawns two more (4, 5) — a second, SEQUENTIAL fan-out in the same
+    /// call — and finally a thread 6 that exits before it ever runs.
+    ///
+    /// Each thread runs one positioned entry step (L20) before its `worker`
+    /// call, because `TraceProcessor` assigns the step preceding a `Call` to the
+    /// callee.
+    ///
+    /// ```text
+    /// step     thread  what
+    ///  0,1      1      main L2, L3            start(2) @1
+    ///  2        1      main L4                start(3) @2
+    ///  3,4,5    2      worker L20, L21, L22   exit(2) @5
+    ///  6,7,8    3      worker L20, L21, L22   exit(3) @8
+    ///  9        1      main L5  (join 1)      start(4) @9
+    ///  10       1      main L6                start(5) @10
+    ///  11,12    4      worker L20, L21        exit(4) @12
+    ///  13,14    5      worker L20, L21        exit(5) @14
+    ///  15       1      main L7  (join 2)      start(6) @15, exit(6)
+    ///  16       1      main L8
+    /// ```
+    fn threaded_db() -> Db {
+        use TraceLowLevelEvent::{ThreadExit, ThreadStart, ThreadSwitch};
+        let t = ThreadId;
+        let mut trace = vec![
+            TraceLowLevelEvent::Path(PathBuf::from("/w/prog.rs")),
+            function("main", 1),
+            function("worker", 20),
+            none_type(),
+            call(0),
+            ThreadStart(t(1)),
+            step(2),
+            step(3),
+            ThreadStart(t(2)),
+            step(4),
+            ThreadStart(t(3)),
+        ];
+        for (tid, lines) in [(2u64, vec![21, 22]), (3, vec![21, 22])] {
+            trace.push(ThreadSwitch(t(tid)));
+            trace.push(step(20));
+            trace.push(call(1));
+            trace.extend(lines.into_iter().map(step));
+            trace.push(ret());
+            trace.push(ThreadExit(t(tid)));
+        }
+        trace.extend([
+            ThreadSwitch(t(1)),
+            step(5),
+            ThreadStart(t(4)),
+            step(6),
+            ThreadStart(t(5)),
+        ]);
+        for tid in [4u64, 5] {
+            trace.extend([
+                ThreadSwitch(t(tid)),
+                step(20),
+                call(1),
+                step(21),
+                ret(),
+                ThreadExit(t(tid)),
+            ]);
+        }
+        trace.extend([
+            ThreadSwitch(t(1)),
+            step(7),
+            ThreadStart(t(6)),
+            ThreadExit(t(6)),
+            step(8),
+        ]);
+        let mut db = Db::new(&PathBuf::from("/w"));
+        TraceProcessor::new(&mut db).postprocess(&trace).unwrap();
+        db
+    }
+
+    fn handler(db: Db) -> Handler {
+        Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db))
+    }
+
+    fn seek(handler: &mut Handler, step: i64) {
+        handler.replay.jump_to(StepId(step)).unwrap();
+        handler.step_id = handler.replay.current_step_id();
+    }
+
+    fn request(command: &str) -> dap::Request {
+        dap::Request {
+            base: dap::ProtocolMessage {
+                seq: 1,
+                type_: "request".to_string(),
+            },
+            command: command.to_string(),
+            arguments: serde_json::Value::Null,
+        }
+    }
+
+    fn response_body(receiver: &mpsc::Receiver<DapMessage>, command: &str) -> serde_json::Value {
+        while let Ok(message) = receiver.try_recv() {
+            if let DapMessage::Response(response) = message
+                && response.command == command
+            {
+                return response.body;
+            }
+        }
+        panic!("no `{command}` response");
+    }
+
+    fn step_into_async(handler: &mut Handler, args: serde_json::Value) -> serde_json::Value {
+        let (sender, receiver) = mpsc::channel();
+        handler
+            .step_into_async(request("ct/step-into-async"), args, sender)
+            .unwrap();
+        response_body(&receiver, "ct/step-into-async")
+    }
+
+    #[test]
+    fn thread_events_are_not_program_events() {
+        let db = threaded_db();
+        assert!(
+            db.events.iter().all(|e| !e.content.starts_with("ct-async-")),
+            "thread primitives leaked into the Event Log list: {:?}",
+            db.events
+        );
+        // 6 starts, 6 switches, 5 exits (the main thread never exits).
+        assert_eq!(db.thread_events.len(), 17, "{:?}", db.thread_events);
+    }
+
+    #[test]
+    fn os_thread_links_and_two_sequential_fan_outs_form_two_groups() {
+        let mut handler = handler(threaded_db());
+        let index = handler.async_link_index();
+        let linked: Vec<(i64, i64, u64)> = index
+            .links
+            .iter()
+            .filter(|l| l.outcome == AsyncLinkOutcome::Linked)
+            .map(|l| (l.registration.step_id.0, l.continuation.step_id.0, l.async_thread_id))
+            .collect();
+        assert_eq!(linked, vec![(1, 3, 2), (2, 6, 3), (9, 11, 4), (10, 13, 5)]);
+        let unresolved: Vec<_> = index
+            .links
+            .iter()
+            .filter(|l| l.outcome == AsyncLinkOutcome::Unresolved)
+            .map(|l| (l.registration.step_id.0, l.async_thread_id))
+            .collect();
+        assert_eq!(unresolved, vec![(15, 6)], "thread 6 exited without running");
+        assert!(index.summaries.iter().all(|s| s.concurrency_model == "os_thread"));
+        assert!(index.summaries.iter().all(|s| s.link_type == "fork"));
+
+        // Two groups — the fan-outs are sequential and must not merge.
+        assert_eq!(index.groups.len(), 2, "{:#?}", index.groups);
+        let g0 = &index.groups[0];
+        let g1 = &index.groups[1];
+        assert_eq!(g0.branches.iter().map(|b| b.thread_id).collect::<Vec<_>>(), vec![2, 3]);
+        assert_eq!(g1.branches.iter().map(|b| b.thread_id).collect::<Vec<_>>(), vec![4, 5]);
+        assert_ne!(g0.id, g1.id);
+        assert_eq!(g0.parent_function, "main");
+        assert_eq!((g0.fork_step_id, g0.join_step_id), (1, 9));
+        assert_eq!((g1.fork_step_id, g1.join_step_id), (9, 15));
+        assert_eq!(g0.join_line, 5);
+        // Branch ends from the threads' exits (the in-memory reader has no
+        // call-run index).
+        assert_eq!(
+            g0.branches.iter().map(|b| b.end_step_id).collect::<Vec<_>>(),
+            vec![5, 8]
+        );
+        assert_eq!(g0.branches[0].entry_function, "worker");
+        assert_eq!(g0.branches[0].call_key_count, 1);
+        assert!(!g0.branches[0].call_keys_truncated);
+        // Every branch link names its group; nothing else does.
+        for g in &index.groups {
+            for b in &g.branches {
+                let s = index.summaries.iter().find(|s| s.id == b.link_id).unwrap();
+                assert_eq!(s.fork_group_id.as_deref(), Some(g.id.as_str()));
+            }
+        }
+        assert_eq!(index.summaries.iter().filter(|s| s.fork_group_id.is_some()).count(), 4);
+    }
+
+    #[test]
+    fn async_links_response_carries_links_and_groups() {
+        let mut handler = handler(threaded_db());
+        seek(&mut handler, 1);
+        let (sender, receiver) = mpsc::channel();
+        handler.async_links(request("ct/async-links"), sender).unwrap();
+        let body = response_body(&receiver, "ct/async-links");
+        assert_eq!(body["hasAsync"], true);
+        assert_eq!(body["links"].as_array().unwrap().len(), 5);
+        assert_eq!(body["forkJoinGroups"].as_array().unwrap().len(), 2);
+        let branch = &body["forkJoinGroups"][0]["branches"][0];
+        assert!(branch["callKeyCount"].is_u64() && branch["callKeysTruncated"].is_boolean());
+        assert!(body["links"][0]["forkGroupId"].is_string());
+        assert_eq!(body["currentLinksFrom"][0]["registrationStep"], 1);
+    }
+
+    #[test]
+    fn the_session_reads_the_same_index() {
+        let mut handler = handler(threaded_db());
+        let index = handler.async_link_index();
+        let session = handler
+            .replay
+            .as_any_mut()
+            .downcast_mut::<MaterializedReplaySession>()
+            .unwrap();
+        assert_eq!(session.continuation_links(), index.paired_links());
+        assert!(Arc::ptr_eq(&index, &handler.async_link_index()), "the index is reused");
+    }
+
+    #[test]
+    fn forward_step_into_async_follows_the_registration_here() {
+        let mut handler = handler(threaded_db());
+        seek(&mut handler, 1);
+        let body = step_into_async(&mut handler, serde_json::json!({"direction": "forward"}));
+        assert_eq!(body["status"], "linked", "{body}");
+        assert_eq!(body["moved"], true);
+        assert_eq!(handler.step_id, StepId(3));
+    }
+
+    #[test]
+    fn forward_step_into_async_never_moves_backward() {
+        // At step 16 every registration of `main` lies behind; the old frame
+        // fallback jumped back to an earlier continuation.
+        let mut handler = handler(threaded_db());
+        seek(&mut handler, 16);
+        let body = step_into_async(&mut handler, serde_json::json!({"direction": "forward"}));
+        assert_eq!(body["status"], "none", "{body}");
+        assert_eq!(body["moved"], false);
+        assert_eq!(handler.step_id, StepId(16));
+    }
+
+    #[test]
+    fn forward_step_into_async_from_a_frame_takes_the_next_registration() {
+        // Step 0 registers nothing; the next registration in `main` is the
+        // spawn at step 1, whose thread runs at 3.
+        let mut handler = handler(threaded_db());
+        seek(&mut handler, 0);
+        let body = step_into_async(&mut handler, serde_json::json!({"direction": "forward"}));
+        assert_eq!(body["moved"], true, "{body}");
+        assert_eq!(handler.step_id, StepId(3));
+    }
+
+    #[test]
+    fn unresolved_step_into_async_stays_put_with_a_reason() {
+        let mut handler = handler(threaded_db());
+        seek(&mut handler, 15);
+        let body = step_into_async(&mut handler, serde_json::json!({"direction": "forward"}));
+        assert_eq!(body["status"], "unresolved", "{body}");
+        assert_eq!(body["moved"], false);
+        assert!(body["reason"].as_str().unwrap().contains("never resumed"));
+        assert_eq!(handler.step_id, StepId(15));
+    }
+
+    #[test]
+    fn reverse_step_into_async_exact_and_frame_fallback() {
+        let mut handler = handler(threaded_db());
+        seek(&mut handler, 3);
+        let body = step_into_async(&mut handler, serde_json::json!({"direction": "reverse"}));
+        assert_eq!(body["moved"], true, "{body}");
+        assert_eq!(handler.step_id, StepId(1));
+
+        // Inside thread 2's worker, after its first step: back to the spawn.
+        seek(&mut handler, 4);
+        let body = step_into_async(&mut handler, serde_json::json!({"reverse": true}));
+        assert_eq!(body["moved"], true, "{body}");
+        assert_eq!(handler.step_id, StepId(1));
+
+        // Reverse never moves forward: at step 0 nothing resumed into `main`.
+        seek(&mut handler, 0);
+        let body = step_into_async(&mut handler, serde_json::json!({"direction": "reverse"}));
+        assert_eq!(body["status"], "none", "{body}");
+        assert_eq!(handler.step_id, StepId(0));
+    }
+
+    /// A GDScript-style recording whose coroutine context is reused: two
+    /// pending suspends (steps 1, 2) share context 0x1 when it resumes at 4.
+    fn ambiguous_db() -> Db {
+        let marker = |content: &str, metadata: &str| {
+            TraceLowLevelEvent::Event(RecordEvent {
+                kind: EventLogKind::TraceLogEvent,
+                metadata: metadata.to_string(),
+                content: content.to_string(),
+            })
+        };
+        let mut trace = vec![
+            TraceLowLevelEvent::Path(PathBuf::from("/w/co.gd")),
+            function("f", 1),
+            none_type(),
+            call(0),
+        ];
+        trace.extend((2..8).map(step));
+        trace.extend([
+            marker("ct-async-suspend:gdscript-coroutine", "0x1 1"),
+            marker("ct-async-suspend:gdscript-coroutine", "0x1 2"),
+            marker("ct-async-resume:gdscript-coroutine", "0x1 4"),
+        ]);
+        let mut db = Db::new(&PathBuf::from("/w"));
+        TraceProcessor::new(&mut db).postprocess(&trace).unwrap();
+        db
+    }
+
+    #[test]
+    fn ambiguous_step_into_async_offers_candidates_and_a_chosen_link_moves() {
+        let mut handler = handler(ambiguous_db());
+        seek(&mut handler, 1);
+        let body = step_into_async(&mut handler, serde_json::json!({"direction": "forward"}));
+        assert_eq!(body["status"], "ambiguous", "{body}");
+        assert_eq!(body["moved"], false);
+        let candidates = body["candidates"].as_array().unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(handler.step_id, StepId(1));
+
+        let link_id = candidates[0]["id"].as_u64().unwrap();
+        let body = step_into_async(&mut handler, serde_json::json!({"linkId": link_id}));
+        assert_eq!(body["moved"], true, "{body}");
+        assert_eq!(handler.step_id, StepId(4));
+
+        // Ambiguous links are never fork-join branches.
+        assert!(handler.async_link_index().groups.is_empty());
+    }
+
+    #[test]
+    fn origin_hop_follows_only_a_same_function_await() {
+        use crate::expr_loader::ExprLoader;
+        // `f` suspends at step 2 and its resumed portion (a second frame of
+        // `f`, as GDScript records it) resumes at step 5; `g`'s frame resumes
+        // (step 7) a context registered in `f`.
+        let marker = |content: &str, metadata: &str| {
+            TraceLowLevelEvent::Event(RecordEvent {
+                kind: EventLogKind::TraceLogEvent,
+                metadata: metadata.to_string(),
+                content: content.to_string(),
+            })
+        };
+        // A positioned step precedes every call: TraceProcessor assigns it to
+        // the callee as the call's entry step.
+        let trace = vec![
+            TraceLowLevelEvent::Path(PathBuf::from("/w/co.gd")),
+            function("<toplevel>", 1),
+            function("f", 2),
+            function("g", 10),
+            none_type(),
+            call(0),
+            step(1), // 0  f#1 entry
+            call(1),
+            step(3), // 1
+            step(4), // 2  suspend in f
+            ret(),
+            step(1), // 3  f#2 entry
+            call(1),
+            step(5), // 4
+            step(6), // 5  resume in f (second frame)
+            ret(),
+            step(1), // 6  g entry
+            call(2),
+            step(11), // 7 resume of a context registered in f, inside g
+            ret(),
+            marker("ct-async-suspend:gdscript-coroutine", "0xa 2"),
+            marker("ct-async-resume:gdscript-coroutine", "0xa 5"),
+            marker("ct-async-suspend:gdscript-coroutine", "0xb 2"),
+            marker("ct-async-resume:gdscript-coroutine", "0xb 7"),
+        ];
+        let mut db = Db::new(&PathBuf::from("/w"));
+        TraceProcessor::new(&mut db).postprocess(&trace).unwrap();
+        let mut handler = handler(db);
+        let _ = handler.async_link_index();
+        let session = handler
+            .replay
+            .as_any_mut()
+            .downcast_mut::<MaterializedReplaySession>()
+            .unwrap();
+        let mut loader = ExprLoader::new(CoreTrace::default());
+        let frame_of = |s: i64| session.reader.call_key_for_step(StepId(s)).unwrap();
+        let f_resumed = frame_of(5);
+        let g = frame_of(7);
+        assert_ne!(frame_of(2), f_resumed, "suspend and resume are two frames");
+        assert_ne!(f_resumed, g);
+        let hop = session.resolve_async_continuation_origin_hop(f_resumed, StepId(5), &mut loader, None);
+        assert_eq!(hop.map(|h| h.0), Some(StepId(2)), "the same coroutine's await is a hop");
+        let hop = session.resolve_async_continuation_origin_hop(g, StepId(7), &mut loader, None);
+        assert!(
+            hop.is_none(),
+            "a continuation in another function is not a hop: {hop:?}"
+        );
+    }
+
+    fn scratch_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ct-async-index-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("trace.ct"), b"stand-in container").unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_index_uses_a_valid_cache_and_rejects_a_stale_one() {
+        let dir = scratch_dir("cache");
+        let mut first = handler(threaded_db());
+        first.set_trace_folder(&dir);
+        let built = first.async_link_index();
+        assert!(!built.from_cache);
+        assert!(cache_path_for(&dir).is_file(), "the cache is written beside the trace");
+
+        let mut second = handler(threaded_db());
+        second.set_trace_folder(&dir);
+        let cached = second.async_link_index();
+        assert!(cached.from_cache, "a cache for this very trace is used");
+        assert_eq!(cached.links, built.links);
+        assert_eq!(cached.groups, built.groups);
+
+        // A cache with this trace's header but a step past its end is refused
+        // and recomputed — its ids never reach a jump.
+        let reader = second.reader.clone();
+        let fp = TraceFingerprint::compute(
+            reader.step_count(),
+            reader.event_count(),
+            reader.thread_events().len(),
+            &dir,
+        );
+        let mut bad = built.links.clone();
+        bad[0].continuation.step_id = StepId(10_000);
+        save_cached_links(&dir, &fp, &bad).unwrap();
+        assert!(load_cached_links(&dir, &fp).is_none());
+        let mut third = handler(threaded_db());
+        third.set_trace_folder(&dir);
+        let rebuilt = third.async_link_index();
+        assert!(!rebuilt.from_cache);
+        assert_eq!(rebuilt.links, built.links);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -91,6 +91,15 @@ type
     gcpOriginHop = "hop"
       ## A hop of an open origin chain; the key is its index, its variable's
       ## path after `#` (`StateOriginHopAttribute`).
+    gcpAsyncLink = "asynclink"
+      ## A call row's async connector (`AsyncLinkAttribute`): the key is
+      ## `<linkId>-forward` or `<linkId>-reverse`.
+    gcpLogicalRow = "logical"
+      ## A Logical-mode row (`LogicalRowAttribute`): the key is its index,
+      ## `<index>-caret` on a fork header's / branch's caret.
+    gcpCallTraceMode = "ctmode"
+      ## A Physical / Logical button (`CallModeAttribute`): the key is the
+      ## mode it selects.
     gcpPluginNode = "pluginnode"
       ## A row or control of a plugin's contributed pane: the key is the
       ## pane's qualified id, `node` the view node, `index` its option or row
@@ -263,6 +272,13 @@ template classifyClick(at: int; ctx: string; attrAt, up: untyped): GPaneClick =
                 GPaneClick(part: gcpVcsFile, key: option)
               else: GPaneClick(part: gcpVcsCommit, index: i, key: option)
       except ValueError: discard
+    elif attrAt(at, AsyncLinkAttribute).len > 0:
+      c = GPaneClick(part: gcpAsyncLink, key: attrAt(at, AsyncLinkAttribute))
+    elif attrAt(at, LogicalRowAttribute).len > 0:
+      c = GPaneClick(part: gcpLogicalRow, key: attrAt(at, LogicalRowAttribute) &
+        (if attrAt(at, LogicalCaretAttribute).len > 0: "-caret" else: ""))
+    elif attrAt(at, CallModeAttribute).len > 0:
+      c = GPaneClick(part: gcpCallTraceMode, key: attrAt(at, CallModeAttribute))
     elif attrAt(at, CallArgAttribute).len > 0:
       let row = up(at)
       if row >= 0 and attrAt(row, CallRowAttribute).len > 0:
@@ -428,6 +444,11 @@ proc findClickTarget*(r: GpuiRenderer; root: GpuiElement; part: GClickPart;
     of gcpCallRow: getAttribute(el, CallRowAttribute) == key
     of gcpTab: getAttribute(el, TabPaneAttribute) == key
     of gcpPosition, gcpAddWatch, gcpCallSearch: true
+    of gcpAsyncLink: getAttribute(el, AsyncLinkAttribute) == key
+    of gcpLogicalRow:
+      getAttribute(el, LogicalRowAttribute) &
+        (if getAttribute(el, LogicalCaretAttribute).len > 0: "-caret" else: "") == key
+    of gcpCallTraceMode: getAttribute(el, CallModeAttribute) == key
     of gcpOriginHop:
       getAttribute(el, StateOriginHopAttribute) & "#" &
         getAttribute(el, StateOriginPathAttribute) == key

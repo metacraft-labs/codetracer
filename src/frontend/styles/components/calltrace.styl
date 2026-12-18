@@ -1055,7 +1055,6 @@
     color: colors-ui-text-primary-body-subtle
     font-family: FONT_UI
     font-size: 0.6875rem
-    font-weight: 500
     line-height: 1.25
     padding: 0.1875rem 0.5rem
     cursor: pointer
@@ -1064,7 +1063,6 @@
       border-color: colors-ui-border-action
       background: colors-ui-surface-primary-secondary-hover
       color: colors-ui-text-primary-headings
-      font-weight: 600
 
   // Interactive async connector buttons on Call Trace rows
   .call-async-connectors
@@ -1096,10 +1094,11 @@
       border-color: colors-ui-border-secondary
       background: colors-ui-surface-base-panel
 
+    // Still pressable: its press says the continuation never resumed.
     &-unresolved
       opacity: 0.55
       border-style: dashed
-      cursor: not-allowed
+      cursor: help
 
   // Logical Call Trace & Fork-Join Parallelism visualization
   .logical-calltrace-lines
@@ -1149,7 +1148,6 @@
     color: colors-ui-text-primary-headings
     font-family: FONT_UI
     font-size: 0.75rem
-    font-weight: 600
     cursor: pointer
 
   .logical-fork-branch
@@ -1176,15 +1174,22 @@
     font-size: 0.72rem
     cursor: pointer
 
-  .logical-concurrency-badge
+  // A fork header's / branch's caret: its own press target, which collapses
+  // or expands the group or lane (`data-logical-caret`).
+  .logical-row-caret
     display: inline-flex
     align-items: center
-    padding: 0.0625rem 0.375rem
-    border-radius: unit(border-border-radius-full / 16, 'rem')
+    justify-content: center
+    width: 1em
+    cursor: pointer
+
+  // Why the last Step Into Async / connector press did not move.
+  .calltrace-async-notice
+    align-items: center
+    padding: 0 PANEL_INSET
+    color: colors-ui-text-primary-body-subtle
     font-family: FONT_UI
-    font-size: 0.625rem
-    font-weight: 600
-    text-transform: uppercase
-    letter-spacing: 0.03em
-    background: colors-ui-surface-primary-secondary-hover
-    color: colors-ui-text-primary-headings
+    font-size: 0.6875rem
+    white-space: nowrap
+    overflow: hidden
+    text-overflow: ellipsis

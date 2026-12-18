@@ -78,6 +78,7 @@ import viewmodels/search_results_vm   # PLAT-57: Find in Files
 from ../../viewmodel/host/find_in_files import FindInFilesScope, pump
 from std/unicode import runeLen
 import ../../viewmodel/host/terminal_output_source   # PLAT-52
+import ../../viewmodel/host/calltrace_view_mode   # the Physical / Logical choice
 import ../app/call_stack_binding
 import ../app/frame_viewer_binding
 import ../app/syntax/condition_ast
@@ -652,6 +653,8 @@ proc learnExtent*(s: TuiSession) =
   # Its lines are asked for when the pane first reports what it shows
   # (`refreshTerminalOutput`): the window, not every write (Q3).
   s.session.openTerminalOutput()
+  # The Call Trace's remembered Physical / Logical choice.
+  s.session.openCalltraceViewMode()
   s.files = fileTreeModelOf(s.session.session.fileTreeVM)
   s.callTraceAsked = true
   var rows: seq[EventRow] = @[]
@@ -706,7 +709,9 @@ proc callTraceModelOf(s: TuiSession; rt: TuiRuntime): CallTraceModel =
       index: line.index,
       name: (if line.displayName.len > 0: line.displayName else: line.name),
       depth: line.depth, rrTicks: line.rrTicks,
-      call: callRowOf(line, a))
+      # The row's async connectors too (`asyncConnectorsOf`): each is a
+      # pressable part (`callTraceHitAt`'s `cthConnector`).
+      call: callRowOf(line, a, asyncLinks = store.calltrace.asyncLinks.val))
   result = initCallTraceModel(rows, s.session.getCurrentRRTicks(),
                               s.callTraceStack,
                               firstIndex = store.calltrace.startLineIndex.val,
@@ -718,11 +723,15 @@ proc callTraceModelOf(s: TuiSession; rt: TuiRuntime): CallTraceModel =
                               # the check on a section's unprovable answer.
                               currentIndex =
                                 int(store.calltrace.currentLineIndex.val))
+  result.logicalCurrent = -1
   if not s.calltrace.isNil:
     result.viewMode = s.calltrace.viewMode.val
     result.hasAsyncLinks = s.calltrace.hasAsyncLinks.val
-    if result.viewMode == ctmLogical:
+    result.showsLogical = s.calltrace.showsLogical.val
+    if result.showsLogical:
       result.logicalRows = s.calltrace.logicalRows.val
+      # The debugger's call among them, kept on screen (`logicalStart`).
+      result.logicalCurrent = s.calltrace.currentLogicalRow()
 
 proc pageCallTrace*(s: TuiSession; rt: TuiRuntime) =
   ## PLAT-47: **the call trace, a section at a time.** HSF-V2: the pane
@@ -2608,6 +2617,56 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
         " hit(s)")
     s.refresh(rt)
     rt.app.notification = done.message
+  of pcAsyncStep:
+    # Step Into Async through the session's `DebugControlsVM`; one that did
+    # not move says why (the store's notice) instead of leaving the status
+    # line on the previous step's note.
+    let reverse = c.behaviour == "reverse"
+    if session.runDebugControl(
+        if reverse: "reverse-step-into-async" else: "step-into-async"):
+      session.afterMove()
+      s.moved(rt)
+    else:
+      s.refresh(rt)
+      let why = session.asyncNotice()
+      rt.app.notification =
+        if why.len > 0: why else: "Step Into Async is not available here"
+  of pcCallTraceViewMode:
+    if not s.calltrace.isNil:
+      s.calltrace.toggleViewMode()
+      rt.app.notification =
+        if not s.calltrace.hasAsyncLinks.val:
+          "this recording has no async links: the Call Trace has no Logical mode"
+        elif s.calltrace.showsLogical.val: "Call Trace: Logical"
+        else: "Call Trace: Physical"
+    s.refresh(rt)
+  of pcAsyncConnector:
+    # A connector `[↗ …]` / `[↙ …]` / `[⊘ …]` on a Call Trace row.
+    let why = session.followAsyncConnector(uint64(c.index),
+                                           reverse = c.behaviour == "reverse")
+    if why.len > 0:
+      s.refresh(rt)
+      rt.app.notification = why
+    else:
+      session.afterMove()
+      s.moved(rt)
+  of pcLogicalRow:
+    # Logical mode's row: the row drawn there (`logicalRows`), never the
+    # physical row at the same screen line.
+    let caret = c.behaviour == "caret"
+    let rows = if s.calltrace.isNil: @[] else: s.calltrace.logicalRows.val
+    let at = int(c.index)
+    let moves = not caret and at >= 0 and at < rows.len and
+                rows[at].kind != lcrForkHeader
+    let why = session.activateLogicalRow(at, caret)
+    if why.len > 0:
+      s.refresh(rt)
+      rt.app.notification = why
+    elif moves:
+      session.afterMove()
+      s.moved(rt)
+    else:
+      s.refresh(rt)
   of pcSeek:
     # K30: the timeline's click (`TimelineVM.seek` → `ct/timeline-seek`,
     # the handler `ct/goto-ticks` reaches).
