@@ -952,6 +952,14 @@ lint_step "contract suite: a test lane's file pool reports as the serial run doe
 lint_step "contract suite: the CUA keymap extractor caches under CODETRACER_HOME" \
 	bash ci/test/cua-keymap-extractor-cache-test.sh
 
+# ci/test/editor-model-case-floor.sh reads each milestone's FLOOR line from
+# CodeTracer-Platform.milestones.org or from the CodeTracer-Platform.archive-*.org
+# files its completed milestones move into, and fails on a milestone found in
+# none of them or in two. Runs the real script over fixture trees with
+# EDITOR_FLOOR_READ_ONLY=1, which stops before any suite is built. Pure bash.
+lint_step "contract suite: the editor case floors are read from the milestone file or its archives" \
+	bash ci/test/editor-model-case-floor-test.sh
+
 # The same lists name two crates' tests, and nextest refuses a filterset that
 # names a binary its crate does not have; the lane that runs an entry selects
 # it from the same line. not-provided-filter.sh is the one place a list becomes

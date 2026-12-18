@@ -688,16 +688,49 @@ if [ ! -f "${SPEC_REL}" ]; then
 	exit 1
 fi
 
-# The milestone's section: from its heading to the next top-level heading.
-section="$(awk -v start="${MILESTONE}" '
-	index($0, start) == 1 { inside = 1; print; next }
-	inside && /^\*\* / { exit }
-	inside { print }
-' "${SPEC_REL}")"
+# THE SECTION MAY LIVE IN AN ARCHIVE. When the milestone file outgrows the
+# repository's file-size limit, completed milestones move, byte for byte, into
+# `CodeTracer-Platform.archive-<n>.org` files beside it, leaving a pointer line
+# behind. So a milestone's section is read from the milestone file OR any
+# archive, whichever holds it, before the split and after it. A section found
+# in NO file fails by name, as before; a section found in TWO files fails too,
+# because picking one silently would let a stale copy decide the floor.
+SPEC_FILES=("${SPEC_REL}")
+for archive in "${SPEC_REL%.milestones.org}".archive-*.org; do
+	if [ -f "${archive}" ]; then
+		SPEC_FILES+=("${archive}")
+	fi
+done
 
-if [ -z "${section}" ]; then
-	echo "FAIL: no section in ${SPEC_REL} begins with:"
+# The milestone's section: from its heading to the next top-level heading.
+section=""
+SECTION_REL=""
+found_in=()
+for spec_file in "${SPEC_FILES[@]}"; do
+	candidate="$(awk -v start="${MILESTONE}" '
+		index($0, start) == 1 { inside = 1; print; next }
+		inside && /^\*\* / { exit }
+		inside { print }
+	' "${spec_file}")"
+	if [ -n "${candidate}" ]; then
+		found_in+=("${spec_file}")
+		section="${candidate}"
+		SECTION_REL="${spec_file}"
+	fi
+done
+
+if [ "${#found_in[@]}" -eq 0 ]; then
+	echo "FAIL: no section in ${SPEC_REL} or its archives begins with:"
 	echo "      ${MILESTONE}"
+	echo "      Searched: ${SPEC_FILES[*]}"
+	exit 1
+fi
+if [ "${#found_in[@]}" -gt 1 ]; then
+	echo "FAIL: ${#found_in[@]} files hold a section beginning with:"
+	echo "      ${MILESTONE}"
+	printf '      %s\n' "${found_in[@]}"
+	echo "      A milestone is moved to an archive, never copied; one of these"
+	echo "      is stale, and which one decides the floor is not this gate's call."
 	exit 1
 fi
 
@@ -710,7 +743,15 @@ if [ "${#floor_lines[@]}" -ne 1 ]; then
 	exit 1
 fi
 floor="$(grep -oE '[0-9]+' <<<"${floor_lines[0]}" | head -1)"
-echo "FLOOR, read from ${SPEC_REL}: ${floor} cases"
+echo "FLOOR, read from ${SECTION_REL}: ${floor} cases"
+
+# `EDITOR_FLOOR_READ_ONLY=1` stops here, after the floor is read and before any
+# suite is built or run, for ci/test/editor-model-case-floor-test.sh. It exits
+# 3, never 0: a run that gated nothing must not be countable as a pass.
+if [ "${EDITOR_FLOOR_READ_ONLY:-}" = "1" ]; then
+	echo "READ ONLY: the floor was read; no suite was run, so nothing was gated."
+	exit 3
+fi
 
 # ---------------------------------------------------------------------------
 # THE LAW-TABLE ORACLE — §7.1's two-way count, for the milestones that have one
