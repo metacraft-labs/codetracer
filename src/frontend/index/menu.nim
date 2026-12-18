@@ -13,7 +13,7 @@ when defined(ctmacos):
   # router (`ui/key_router`). Rebuilt whenever the file changes on disk.
   import ../viewmodel/keymap/[keymap_router, user_keymap, context_keys,
                               editing_keymap, menu_accelerators]
-  import ./keybindings
+  import ./[keybindings, config_sync]
 
   var
     menuRouter = initKeymapRouter(bkCua, KeyDelivery(
@@ -58,6 +58,18 @@ when defined(ctmacos):
     menuRouter.applyUserKeymap(parseUserKeymap(text))
     if not lastMenu.isNil:
       applyMenu(lastMenu)
+
+  config_sync.onBaseKeymapChanged = proc(base: string) =
+    let mode =
+      case base.toLowerAscii()
+      of "vim": bkVim
+      of "kakoune": bkKakoune
+      of "emacs": bkEmacs
+      else: bkCua
+    if menuRouter.base != mode:
+      menuRouter.switchBase(mode, ksStored)
+      if not lastMenu.isNil:
+        applyMenu(lastMenu)
 
   proc onRegisterMenu*(sender: js, response: jsobject(menu=MenuNode)) =
     lastMenu = response.menu

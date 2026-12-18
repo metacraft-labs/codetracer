@@ -9,8 +9,10 @@ export shortcut_presets
 
 let
   configPath* = ".config.yaml"
+  tomlConfigPath* = "config.toml"
   testConfigPath* = ".config.yaml"
   defaultConfigPath* = "default_config.yaml"
+  defaultTomlConfigPath* = "default_config.toml"
   defaultLayoutPath* = "default_layout.json"
 
 when not defined(ctRenderer):
@@ -125,6 +127,9 @@ proc initShortcutMap*(map: InputShortcutMap): ShortcutMap =
 
 const defaultConfigYaml* = staticRead("../config/default_config.yaml")
   ## `src/config/default_config.yaml`, verbatim, at compile time.
+
+const defaultConfigToml* = staticRead("../config/default_config.toml")
+  ## `src/config/default_config.toml`, verbatim, at compile time (`CFG-AREQ2`).
 
 type
   ConfigYamlEntry* = object

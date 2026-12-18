@@ -20,7 +20,8 @@
 ## front-end accepts and the other refuses cannot happen. Compiles for the C
 ## and the JS backends.
 
-import std/[strutils]
+import std/[strutils, tables]
+import ./config_toml
 
 type
   InitialWindowState* = enum
@@ -91,15 +92,39 @@ proc parseWindowSetting*(initial: string; width, height: int): tuple[
 
 proc windowSettingOfConfigText*(text: string): tuple[
     setting: WindowSetting, problems: seq[string]] =
-  ## The `window:` entry of a configuration file's TEXT, for a front-end
-  ## without a YAML library (GPUI). Reads exactly the shape the entry is
-  ## documented in: a column-0 `window:` line and indented `key: value`
-  ## lines under it, `#` comments, optional quotes. Every other line of the
-  ## file is ignored, so the rest of the configuration's YAML never matters
-  ## here. A file with no `window:` entry is the default, with no problem.
+  ## The `window` entry of a configuration file's TEXT (`config.toml` `[window]`
+  ## or legacy `.config.yaml` `window:`). Pure C + JS.
   var initial = ""
   var width, height = 0
   var problems: seq[string]
+  if isLikelyToml(text):
+    let parsedToml = parseTomlConfig(text)
+    if parsedToml.ok:
+      for k, v in parsedToml.values:
+        if not k.startsWith("window."):
+          continue
+        let sub = k["window.".len .. ^1]
+        case sub
+        of "initial":
+          initial = v.asString()
+        of "width", "height":
+          var n = 0
+          if v.kind == tvInt:
+            n = int(v.intVal)
+          else:
+            let s = v.asString()
+            try: n = parseInt(s)
+            except ValueError:
+              problems.add "window." & sub & ": '" & s & "' is not a number"
+              continue
+          if n == 0:
+            problems.add "window." & sub & ": 0 is not a window size"
+            continue
+          if sub == "width": width = n else: height = n
+        else:
+          problems.add "window: unknown key '" & sub & "'"
+      let parsed = parseWindowSetting(initial, width, height)
+      return (parsed.setting, problems & parsed.problems)
   var inside = false
   for raw in text.splitLines():
     var line = raw
@@ -154,17 +179,20 @@ when not defined(js):
   import std/os
 
   proc findUserConfigFile*(startDir, userConfigDir: string;
-                           fileName = ".config.yaml"): string =
-    ## The configuration file the desktop reads (`index/config.findConfig`):
-    ## the first `fileName` in `startDir` or one of its parents, else the
-    ## one in `userConfigDir`. "" when there is none — a fresh install, which
-    ## is the default setting. Like the desktop's walk it stops below the
-    ## filesystem root: `/` itself is never searched.
+                           fileName = ""): string =
+    ## The configuration file the desktop reads: when `fileName` is empty
+    ## (default), prefers `config.toml` (`CFG-AREQ2`) with `.config.yaml`
+    ## fallback at each directory level walking up from `startDir`, then in
+    ## `userConfigDir`. Stops below `/`.
+    let names = if fileName.len > 0: @[fileName]
+                else: @["config.toml", ".config.yaml"]
     var dir = startDir
     while dir.len > 0:
-      if fileExists(dir / fileName): return dir / fileName
+      for name in names:
+        if fileExists(dir / name): return dir / name
       let parent = dir.parentDir
       if parent.len == 0 or parent == dir or parent == "/": break
       dir = parent
-    if fileExists(userConfigDir / fileName): userConfigDir / fileName
-    else: ""
+    for name in names:
+      if fileExists(userConfigDir / name): return userConfigDir / name
+    ""

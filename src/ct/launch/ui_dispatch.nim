@@ -32,10 +32,10 @@
 ## `ui_dispatch_test.nim` asserts exactly that case against the shipped default
 ## config rather than against an invented fixture.
 
-import std/[os, oserrors, strutils]
+import std/[os, oserrors, strutils, tables]
 
 import ../ui_selection
-import ../../common/config
+import ../../common/[config, config_toml]
 import component_roots
 
 when defined(posix):
@@ -83,11 +83,13 @@ proc configuredUiValue*(): string =
   try:
     var current = getCurrentDir()
     while true:
+      candidates.add current / tomlConfigPath
       candidates.add current / configPath
       let parent = current.parentDir
       if parent == current or parent.len == 0:
         break
       current = parent
+    candidates.add userConfigDir / tomlConfigPath
     candidates.add userConfigDir / configPath
   except CatchableError, Defect:
     return ""
@@ -99,6 +101,13 @@ proc configuredUiValue*(): string =
         continue
       raw = readFile(candidate)
     except CatchableError:
+      continue
+    if candidate.endsWith(".toml") or isLikelyToml(raw):
+      let parsed = parseTomlConfig(raw)
+      if parsed.ok and parsed.values.hasKey(UiConfigKey):
+        let value = parsed.values[UiConfigKey].asString().strip()
+        if value.len > 0:
+          return value
       continue
     for line in raw.splitLines():
       # COLUMN ZERO ONLY — see the module header. `line[0]` is safe because an

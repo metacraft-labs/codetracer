@@ -52,7 +52,8 @@ import ../viewmodel/views/[isonim_calltrace_view, isonim_state_view,
                             isonim_command_palette_view]
 import ../viewmodel/views/[isonim_search_results_view, isonim_trace_log_view,
                             isonim_terminal_output_view, isonim_event_log_view,
-                            isonim_sequence_diagram_view, isonim_extensions_page_view]
+                            isonim_sequence_diagram_view, isonim_extensions_page_view,
+                            isonim_settings_view]
 from ../viewmodel/viewmodels/sequence_diagram_vm import followDebuggerMoves,
   fetchWindow, SequenceDefaultWindowCount
 from ../viewmodel/viewmodels/event_log_vm import followStop, EventLogVM,
@@ -74,7 +75,8 @@ const
                      Content.CI, Content.CiLog,
                      Content.CommandPalette, Content.Verification,
                      Content.UnifiedDiff, Content.VCS, Content.EventLog,
-                     Content.SequenceDiagram, Content.ExtensionsPage, Content.Shell}
+                     Content.SequenceDiagram, Content.ExtensionsPage,
+                     Content.Settings, Content.Shell}
     ## The panes `mountPanel` renders.
 
 type
@@ -386,6 +388,11 @@ proc render(m: PanelMount; session: SessionViewModel) =
                          anchorToCurrentStep = vm.followPlayhead.val)
           let panel = renderSequenceDiagramPanel[WebRenderer, dom_api.Element](
             r, vm)
+          dom_api.appendChild(node, dom_api.Node(panel))
+      of Content.Settings:
+        if not session.settingsVM.isNil:
+          let panel = renderSettingsPage[WebRenderer, dom_api.Element](
+            r, session.settingsVM)
           dom_api.appendChild(node, dom_api.Node(panel))
       of Content.Scratchpad:
         let panel = renderScratchpadPanel[WebRenderer, dom_api.Element](

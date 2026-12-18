@@ -173,6 +173,8 @@ export event_log_vm
 
 import viewmodels/sequence_diagram_vm
 export sequence_diagram_vm
+import viewmodels/settings_page_vm
+export settings_page_vm
 
 # The Timeline panel's ViewModel (CTUI-8).
 #

@@ -1593,6 +1593,13 @@ package codeTracer:
       ctStartupAssets.add(target("config-default-config-yaml", defaultConfig))
       codetracerActions.add(defaultConfig)
 
+    if fileExists("src/config/default_config.toml"):
+      let defaultConfigToml = fs.copyFile(
+        source = "src/config/default_config.toml",
+        output = buildDebugPath("config/default_config.toml"))
+      ctStartupAssets.add(target("config-default-config-toml", defaultConfigToml))
+      codetracerActions.add(defaultConfigToml)
+
     let hasFrontendInputs =
       fileExists("src/frontend/ui_js.nim") and
       fileExists("src/frontend/index.nim") and

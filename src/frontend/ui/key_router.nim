@@ -1227,6 +1227,11 @@ var paneKeyOwner*: proc(ev: JsObject): bool
   ## pane's own listener. The pane answers false after its prefix, so the next
   ## key is CodeTracer's, routed here as anywhere else. Set by `ui/shell`.
 
+var chordRecorderHook*: proc(canonicalKey: string): bool
+  ## CFG-AREQ3: while Settings > Keyboard Shortcuts is actively recording a
+  ## shortcut chord, feed decoded canonical keys directly into `SettingsPageVM`
+  ## and suppress normal command dispatch until recording finishes or cancels.
+
 proc onKeyDown(ev: JsObject) =
   ## The ONE key listener (capture phase, on the window).
   if ev[cstring"isComposing"].to(bool):
@@ -1241,6 +1246,9 @@ proc onKeyDown(ev: JsObject) =
   deskAltTap.interrupted()
   let name = canonicalKeyOfEvent(ev)
   if name.len == 0:
+    return
+  if not chordRecorderHook.isNil and chordRecorderHook(name):
+    stop(ev)
     return
   # `Enter` on a focused button is that button's: the browser clicks a native
   # one, and `isonim_activation` a `role="button"`.  Routed, it ran the pane's

@@ -47,6 +47,7 @@ func macStandardFolder(): MenuItem =
   # dialog every front end shows (`about_vm`).
   folder("CodeTracer", @[
     sep(item(AboutMenuLabel, AboutAction, os = OsMac)),
+    sep(item("Settings...", "preferences", os = OsMac)),
     sep(macRole("services")),
     macRole("hide"), macRole("hideOthers"), sep(macRole("unhide")),
     macRole("quit")], os = OsMac, role = "")
@@ -105,6 +106,7 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
       item("Next File", "switchTabRight"),
       item("Previous File", "switchTabLeft"),
       sep(item("Switch File", "switchTabHistory")),
+      sep(item("Settings...", "preferences")),
       item("Exit CodeTracer", "aExit", os = OsNonHost or OsNonMac)]),
     folder("Edit", mnemonic = 'i', children = @[
       # macOS requires application-menu items with the standard roles for

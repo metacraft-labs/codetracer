@@ -36,5 +36,9 @@ src/frontend/viewmodel/host/desktop_native.nim	else: copyFile(source, destinatio
 src/frontend/viewmodel/host/desktop_native.nim	else: moveFile(source, destination)	the platform facade's generic file-system verbs: the user's own project files, written as asked
 src/frontend/viewmodel/host/native_nim_tracer.nim	moveFile(produced, target)	moves a freshly produced recording into its trace folder: a recording, not configuration
 src/frontend/viewmodel/host/native_test_host.nim	try: removeFile(path)	removes a test run's scratch output file: CodeTracer-owned runtime state
+src/frontend/tui/app/runtime.nim	writeFile*: proc(relative, text: string): EditWriteResult {.closure.}	Edit-mode host callback for saving the user's project source buffers, not configuration
+src/frontend/tui/app/runtime.nim	if rt.editServices.writeFile.isNil and rt.editServices.submitFileJob.isNil:	Edit-mode host callback check for saving the user's project source buffers, not configuration
+src/frontend/tui/app/runtime.nim	if rt.editServices.writeFile.isNil:	Edit-mode host callback check for saving the user's project source buffers, not configuration
+src/frontend/tui/app/runtime.nim	let w = rt.editServices.writeFile(job.path, job.text)	Edit-mode host callback invocation for saving the user's project source buffers, not configuration
 src/frontend/zgui/main.nim	writeFile(path, doc.pretty & "\n")	a probe report at a path the caller passes on the command line (test and capture tooling), not configuration
 src/frontend/zgui/main.nim	writeFile(path, pretty(doc) & "\n")	a probe report at a path the caller passes on the command line (test and capture tooling), not configuration

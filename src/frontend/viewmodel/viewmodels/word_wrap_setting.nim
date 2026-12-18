@@ -42,6 +42,7 @@
 
 import std/[strutils, tables, algorithm]
 
+import ../../../common/config_toml
 import ../editor/wrap
 
 export wrap.WrapSettings, wrap.DisplayRow
@@ -154,10 +155,20 @@ proc applyEntry*(s: var WordWrapSetting; key, value: string;
 
 proc wordWrapSettingOfConfigText*(text: string): tuple[
     setting: WordWrapSetting; problems: seq[string]] =
-  ## The `editor:` block of a configuration file's text (the native front
-  ## ends read the file the desktop reads; the desktop reads the loaded
-  ## configuration through `applyEntry`). A missing entry is the default.
+  ## The `editor:` / `[editor]` block of a configuration file's text (supports
+  ## both TOML `config.toml` and legacy YAML `.config.yaml`). A missing entry
+  ## resolves to the default.
   result.setting = DefaultWordWrapSetting
+  if isLikelyToml(text):
+    let parsed = parseTomlConfig(text)
+    if not parsed.ok:
+      result.problems.add "config.toml line " & $parsed.errorLine & ": " & parsed.errorMessage
+      return
+    for key in [WordWrapKey, WordWrapColumnKey, WordWrapPersistenceKey]:
+      let fullKey = EditorConfigBlock & "." & key
+      if parsed.values.hasKey(fullKey):
+        applyEntry(result.setting, key, parsed.values[fullKey].asString(), result.problems)
+    return
   var inBlock = false
   for raw in text.splitLines:
     var line = raw

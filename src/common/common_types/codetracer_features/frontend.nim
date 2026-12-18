@@ -607,6 +607,11 @@ type
     ExtensionsPage = 54
       ## Extensions Marketplace virtual page tab (`ct-virtual://extensions`)
       ## opened inside the main editor area (`ExtensionsPageVM`, EXT-AREQ1).
+    Settings = 55
+      ## Settings virtual file tab (`ct://settings`): opens in the main editor
+      ## area alongside source tabs, backed by `SettingsPageVM` with live
+      ## bidirectional `config.toml` sync and interactive Keyboard Shortcuts /
+      ## modal keymap switching.
 
   ConnectionLossReason* = enum
     ConnectionLossNone,

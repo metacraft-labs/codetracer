@@ -2,7 +2,7 @@ import
   std/[ async, jsffi, jsconsole, json, os, strformat ],
   results,
   window, traces, files, config, install, electron_vars, debugger, launch_config,
-  recent_items, keybindings, load_admission, tab_answers,
+  recent_items, keybindings, config_sync, load_admission, tab_answers,
   ipc_subsystems/socket,
   ../[ config, types, trace_metadata ],
   ../lib/[ jslib, electron_lib ],
@@ -40,6 +40,7 @@ proc onStarted*(sender: js, response: js) {.async.} =
   # `keybindings.json` (imported once from the old files first), and again
   # whenever the file changes.
   startKeybindings()
+  startConfigSync()
   # A window opened after startup answers its own handshake, and is sent its
   # session then (`window.windowAnswersStarted`); the startup's window goes on
   # below.

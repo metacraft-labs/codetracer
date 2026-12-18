@@ -95,12 +95,12 @@ proc chooseServer*(configBaseUrl, configApiKey: string;
   AgentHarborServerChoice(found: false, origin: soNone, reason: local.reason)
 
 proc configuredAgentHarbor*(folder: string): tuple[baseUrl, apiKey: string] =
-  ## The `agentHarbor:` block of the CodeTracer configuration that applies to
-  ## `folder` (its nearest `.config.yaml`, else the user's), read without
-  ## writing anything; empty when there is none or it cannot be read.
-  var file = findConfig(folder, configPath)
+  ## The `agentHarbor` block of the CodeTracer configuration that applies to
+  ## `folder` (preferring `config.toml` with `.config.yaml` fallback, else the
+  ## user's config), read without writing anything; empty when absent/unreadable.
+  var file = findConfigAny(folder)
   if file.len == 0:
-    file = userConfigDir / configPath
+    file = userTomlConfigFilePath()
   if not fileExists(file): return
   try:
     let config = parseConfig(readFile(file))

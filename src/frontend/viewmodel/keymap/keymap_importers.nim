@@ -88,7 +88,7 @@ const
     "next-session-tab": "session-tabs.next",
     "previous-session-tab": "session-tabs.previous"}.toTable
 
-  StepPresets* = ["codetracer", "vscode", "chorded", "none"]
+  StepPresets* = ["codetracer", "vscode", "intellij", "chorded", "none"]
     ## The desktop dialog's preset ids (`ui/shortcut_presets.ShortcutPresetId`
     ## wire spellings). `codetracer` is CUA's own rows: importing it writes
     ## nothing.

@@ -1890,6 +1890,12 @@ type
     ## see `viewmodel/viewmodels/extensions_page_vm.ExtensionsPageVM`.
     discard
 
+  SettingsComponent* = ref object of Component
+    ## Settings virtual file tab (`Content.Settings`, `CFG-AREQ1`..`CFG-AREQ4`).
+    ## Opens in the main editor area alongside source tabs; see
+    ## `viewmodel/viewmodels/settings_page_vm.SettingsPageVM`.
+    virtualUri*: cstring
+
   TraceLogComponent* = ref object of Component
     table*: DataTableComponent
     renderedLength*: int
@@ -3101,6 +3107,13 @@ method independentTabPath*(self: CiLogTabComponent): cstring =
   ## run or process log focuses the already-open editor-area tab.
   if self.logUri.isNil: cstring"" else: self.logUri
 
+method independentTabPath*(self: SettingsComponent): cstring =
+  ## The Settings virtual file tab is a singleton in the main editor area,
+  ## keyed by its virtual URI.
+  if not self.virtualUri.isNil and self.virtualUri.len > 0:
+    self.virtualUri
+  else:
+    cstring"ct://settings"
 method restart*(self: Component) {.base.} =
   discard
 

@@ -24,7 +24,8 @@
 ## exactly one problem naming the entry and the value, so a typo is reported
 ## instead of silently moving the bar.
 
-import std/strutils
+import std/[strutils, tables]
+import ../../../common/config_toml
 
 type
   SessionsBarPlacement* = enum
@@ -79,12 +80,30 @@ proc valueOf(line: string; colon: int): string =
 
 proc sessionsBarSettingOfConfigText*(text: string): tuple[
     setting: SessionsBarSetting; problems: seq[string]] =
-  ## The sessions bar's setting from a configuration file's text: the
-  ## top-level `sessionsBar:` and `sessionsBarOverflow:` entries. Entries
-  ## nested under another key (indented) are not these. Values are read in
-  ## any letter case, with or without quotes, and a `#` starts a comment.
-  ## An entry given twice takes its last value.
+  ## The sessions bar's setting from a configuration file's text (`config.toml`
+  ## or legacy `.config.yaml`): top-level `sessionsBar` and
+  ## `sessionsBarOverflow` entries.
   result.setting = DefaultSessionsBarSetting
+  if isLikelyToml(text):
+    let parsed = parseTomlConfig(text)
+    if parsed.ok:
+      if parsed.values.hasKey(SessionsBarKey):
+        let value = parsed.values[SessionsBarKey].asString().strip()
+        var found: bool
+        let placement = wordOf[SessionsBarPlacement](value, found)
+        if found: result.setting.placement = placement
+        else:
+          result.problems.add SessionsBarKey & " is bottom, top or panel, not '" &
+                              value & "'"
+      if parsed.values.hasKey(SessionsBarOverflowKey):
+        let value = parsed.values[SessionsBarOverflowKey].asString().strip()
+        var found: bool
+        let overflow = wordOf[SessionsBarOverflow](value, found)
+        if found: result.setting.overflow = overflow
+        else:
+          result.problems.add SessionsBarOverflowKey & " is rows or popup, not '" &
+                              value & "'"
+      return
   for raw in text.splitLines:
     if raw.len == 0 or raw[0] in {' ', '\t', '#'}:
       continue

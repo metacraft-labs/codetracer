@@ -462,6 +462,11 @@ proc makeExtensionsPageComponent*(data: Data, id: int): ExtensionsPageComponent 
   when defined(ctRenderer):
     data.registerComponent(result, Content.ExtensionsPage)
 
+proc makeSettingsComponent*(data: Data, id: int): SettingsComponent =
+  result = SettingsComponent(id: id, virtualUri: cstring"ct://settings")
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.Settings)
+
 proc makeTraceLogComponent*(data: Data, id: int): TraceLogComponent =
   result = TraceLogComponent(
     id: id,
@@ -1228,6 +1233,7 @@ proc makeComponent*(data: Data, content: Content, id: int, path: cstring = "", n
   of Content.Constraints:     data.makeConstraintsComponent(id)
   of Content.SequenceDiagram: data.makeSequenceDiagramComponent(id)
   of Content.ExtensionsPage:  data.makeExtensionsPageComponent(id)
+  of Content.Settings:        data.makeSettingsComponent(id)
   of Content.TerminalOutput:  data.makeTerminalOutputComponent(id)
   of Content.Shell:           data.makeShellComponent(id)
   of Content.StepList:        data.makeStepListComponent(id)

@@ -1,9 +1,9 @@
 ## keep this in sync with types.nim Config def
 ## a file with config code for the c backend, used mostly by ui_data for repl/tests
 
-import std / [ strutils, sequtils, streams, strformat, os ]
-import json_serialization/std/tables, yaml
-import .. / common / [paths, types, config_file_write]
+import std / [ strutils, sequtils, streams, strformat, os, tables ]
+import json_serialization/std/tables as jsontables, yaml
+import .. / common / [paths, types, config_file_write, config_toml]
 
 type
   RRBackendConfig* = object
@@ -73,7 +73,10 @@ type
 
   EditorGutterConfigObj* = object
     ## Editor gutter indicators and controls.
+    style* {.defaultVal: "rail".}: string
+      ## rail | nested | ide-full | compact
     showGitChanges* {.defaultVal: true.}: bool
+    showDiagnostics* {.defaultVal: true.}: bool
     showFoldControls* {.defaultVal: "mouseover".}: string
       ## mouseover | always | never
     highlightActiveLineNumber* {.defaultVal: true.}: bool
@@ -100,15 +103,27 @@ type
       ## of generated `.nim.c` listings without altering raw source mappings.
 
   EditorConfigObj* = object
-    ## The `editor:` block: soft word wrap, scrollbar overview ruler, gutter,
-    ## and status bar preferences. Every field carries a default so older config
-    ## files still load strictly under NimYAML.
+    ## The `editor:` block: soft word wrap, indentation, line numbers,
+    ## whitespace, scrollbar overview ruler, gutter, and status bar preferences.
+    ## Every field carries a default so older config files still load cleanly.
     wordWrap* {.defaultVal: "off".}: string
       ## off | on | wordWrapColumn | bounded
     wordWrapColumn* {.defaultVal: 80.}: int
     wordWrapPersistence* {.defaultVal: "ephemeral".}: string
       ## ephemeral | persistent: whether View > Word Wrap is remembered
       ## across restarts.
+    tabSize* {.defaultVal: 4.}: int
+    insertSpaces* {.defaultVal: true.}: bool
+    detectIndentation* {.defaultVal: true.}: bool
+    cursorSurroundingLines* {.defaultVal: 0.}: int
+    lineNumbers* {.defaultVal: "on".}: string
+      ## on | off | relative
+    renderWhitespace* {.defaultVal: "selection".}: string
+      ## none | boundary | selection | trailing | all
+    matchBrackets* {.defaultVal: "always".}: string
+      ## always | near | never
+    occurrencesHighlight* {.defaultVal: "singleFile".}: string
+      ## off | singleFile
     scrollbar* {.defaultVal: EditorScrollbarConfigObj(
       visibility: "auto",
       overviewRuler: EditorOverviewRulerConfigObj(
@@ -123,7 +138,9 @@ type
       )
     ).}: EditorScrollbarConfigObj
     gutter* {.defaultVal: EditorGutterConfigObj(
+      style: "rail",
       showGitChanges: true,
+      showDiagnostics: true,
       showFoldControls: "mouseover",
       highlightActiveLineNumber: true
     ).}: EditorGutterConfigObj
@@ -222,6 +239,10 @@ type
 
     editor* {.defaultVal: EditorConfigObj(
       wordWrap: "off", wordWrapColumn: 80, wordWrapPersistence: "ephemeral",
+      tabSize: 4, insertSpaces: true, detectIndentation: true,
+      cursorSurroundingLines: 0, lineNumbers: "on",
+      renderWhitespace: "selection", matchBrackets: "always",
+      occurrencesHighlight: "singleFile",
       scrollbar: EditorScrollbarConfigObj(
         visibility: "auto",
         overviewRuler: EditorOverviewRulerConfigObj(
@@ -232,7 +253,8 @@ type
         )
       ),
       gutter: EditorGutterConfigObj(
-        showGitChanges: true, showFoldControls: "mouseover",
+        style: "rail", showGitChanges: true, showDiagnostics: true,
+        showFoldControls: "mouseover",
         highlightActiveLineNumber: true
       ),
       statusBar: EditorStatusBarConfigObj(
@@ -289,6 +311,10 @@ type
     ## Not `layout.renderer`: `layout` is already the layout's name, a string.
     layoutRenderer* {.defaultVal: "goldenlayout".}:      string
 
+    ## Active base keymap / modal editing mode (`cua` | `vim` | `kakoune` | `emacs`),
+    ## persisted in `config.toml` and synced live across front-ends (`CFG-AREQ3`).
+    keymap* {.defaultVal: "cua".}:                       string
+
     ## The Agent Harbor server worktree agent sessions start on
     ## (Agentic-Coding-Integration.md §6.8).
     agentHarbor* {.defaultVal: AgentHarborConfigObj().}:  AgentHarborConfigObj
@@ -309,9 +335,13 @@ type
 
 let configPath* = ".config.yaml"
 
+let tomlConfigPath* = "config.toml"
+
 let testConfigPath* = ".config.yaml"
 
 let defaultConfigPath* = "default_config.yaml"
+
+let defaultTomlConfigPath* = "default_config.toml"
 
 let defaultLayoutPath* = "default_layout.json"
 
@@ -322,9 +352,87 @@ let configDir* = codetracerPrefix / "config"
 let userConfigDir* = ctConfigDir()
 let userLayoutDir* = ctConfigDir()
 
+proc userTomlConfigFilePath*: string =
+  ## Absolute path to the user's primary TOML configuration file (`CFG-AREQ2`).
+  userConfigDir / tomlConfigPath
+
 proc userConfigFilePath*: string =
-  ## Absolute path to the user's active configuration file.
-  userConfigDir / configPath
+  ## Absolute path to the user's active configuration file: `config.toml` when
+  ## present (or when neither exists yet), falling back to legacy `.config.yaml`.
+  let tomlPath = userTomlConfigFilePath()
+  if fileExists(tomlPath) or not fileExists(userConfigDir / configPath):
+    tomlPath
+  else:
+    userConfigDir / configPath
+
+proc defaultConfigObject*(): ConfigObject =
+  ## Shipped defaults matching `src/config/default_config.toml`.
+  ConfigObject(
+    theme: "default_dark",
+    version: "0.1alpha",
+    flow: FlowConfigObjWrapper(
+      enabled: true,
+      ui: "parallel",
+      FlowUI: FlowParallel
+    ),
+    callArgs: true,
+    history: true,
+    repl: true,
+    trace: true,
+    default: "",
+    calltrace: true,
+    layout: "default_layout",
+    telemetry: false,
+    test: false,
+    debug: true,
+    events: true,
+    bindings: initTable[string, string](),
+    shortcutMap: ShortcutMap(),
+    defaultBuild: "",
+    showMinimap: true,
+    traceSharing: TraceSharingConfigObj(enabled: true),
+    rrBackend: RRBackendConfig(enabled: false, path: ""),
+    skipInstall: true,
+    vcs: VcsConfigObj(fileClickOpensFullFile: false),
+    build: BuildPaneConfigObj(autoReveal: true, autoDismissOnSuccess: true),
+    editor: EditorConfigObj(
+      wordWrap: "off", wordWrapColumn: 80, wordWrapPersistence: "ephemeral",
+      tabSize: 4, insertSpaces: true, detectIndentation: true,
+      cursorSurroundingLines: 0, lineNumbers: "on",
+      renderWhitespace: "selection", matchBrackets: "always",
+      occurrencesHighlight: "singleFile",
+      scrollbar: EditorScrollbarConfigObj(
+        visibility: "auto",
+        overviewRuler: EditorOverviewRulerConfigObj(
+          enabled: true, lanes: 3,
+          showDiagnostics: true, showGitChanges: true,
+          showExecutionLine: true, showBreakpoints: true,
+          showSearchMatches: true, showCursor: true
+        )
+      ),
+      gutter: EditorGutterConfigObj(
+        style: "rail", showGitChanges: true, showDiagnostics: true,
+        showFoldControls: "mouseover", highlightActiveLineNumber: true
+      ),
+      statusBar: EditorStatusBarConfigObj(
+        visible: true, compact: false,
+        showDiagnostics: true, showCursorPosition: true,
+        showDebugPosition: true, showGitBranch: true,
+        showLanguage: true, showEncoding: true,
+        showIndentation: true, showLineEndings: true,
+        showWordWrap: true, showKeymapMode: true
+      ),
+      lowLevel: EditorLowLevelConfigObj(demangleNimIdentifiers: true)
+    ),
+    window: WindowConfigObj(initial: "maximized", width: 1900, height: 1400),
+    newTracePolicy: "tab",
+    ui: "",
+    sharedEditor: true,
+    layoutRenderer: "goldenlayout",
+    keymap: "cua",
+    agentHarbor: AgentHarborConfigObj(),
+    autoHide: AutoHideConfigObj(leftMinimal: false, rightMinimal: false)
+  )
 
 proc rrBackendMissingGuidanceLines*: seq[string] =
   ## Standard guidance for missing rr backend installations, including the user config path.
@@ -332,9 +440,9 @@ proc rrBackendMissingGuidanceLines*: seq[string] =
   @[
     "This functionality requires a ct-native-replay installation.",
     fmt"To fix this issue either add ct-native-replay to your PATH or open {configFile} and set:",
-    "rrBackend:",
-    "  enabled: true",
-    "  path:<ct-native-replay binary or AppImage location>",
+    "[rrBackend]",
+    "enabled = true",
+    "path = \"<ct-native-replay binary or AppImage location>\"",
   ]
 
 func normalize(shortcut: string): string =
@@ -382,9 +490,127 @@ proc findConfig*(folder: string, configPath: string): string =
         current = userConfigDir
         config = true
 
+proc findConfigAny*(folder: string): string =
+  ## Prefer `config.toml` (`CFG-AREQ2`), falling back to legacy `.config.yaml`.
+  let tomlFound = findConfig(folder, tomlConfigPath)
+  if tomlFound.len > 0:
+    return tomlFound
+  findConfig(folder, configPath)
+
+proc applyTomlKey(cfg: var ConfigObject; key: string; v: TomlValue) =
+  case key
+  of "theme": cfg.theme = v.asString(cfg.theme)
+  of "version": cfg.version = v.asString(cfg.version)
+  of "callArgs": cfg.callArgs = v.asBool(cfg.callArgs)
+  of "history": cfg.history = v.asBool(cfg.history)
+  of "repl": cfg.repl = v.asBool(cfg.repl)
+  of "trace": cfg.trace = v.asBool(cfg.trace)
+  of "default": cfg.default = v.asString(cfg.default)
+  of "calltrace": cfg.calltrace = v.asBool(cfg.calltrace)
+  of "layout": cfg.layout = v.asString(cfg.layout)
+  of "telemetry": cfg.telemetry = v.asBool(cfg.telemetry)
+  of "test": cfg.test = v.asBool(cfg.test)
+  of "debug": cfg.debug = v.asBool(cfg.debug)
+  of "events": cfg.events = v.asBool(cfg.events)
+  of "defaultBuild": cfg.defaultBuild = v.asString(cfg.defaultBuild)
+  of "showMinimap": cfg.showMinimap = v.asBool(cfg.showMinimap)
+  of "skipInstall": cfg.skipInstall = v.asBool(cfg.skipInstall)
+  of "newTracePolicy": cfg.newTracePolicy = v.asString(cfg.newTracePolicy)
+  of "ui": cfg.ui = v.asString(cfg.ui)
+  of "sharedEditor": cfg.sharedEditor = v.asBool(cfg.sharedEditor)
+  of "layoutRenderer": cfg.layoutRenderer = v.asString(cfg.layoutRenderer)
+  of "keymap": cfg.keymap = v.asString(cfg.keymap)
+  of "flow.enabled": cfg.flow.enabled = v.asBool(cfg.flow.enabled)
+  of "flow.ui":
+    cfg.flow.ui = v.asString(cfg.flow.ui)
+    case cfg.flow.ui
+    of "inline": cfg.flow.FlowUI = FlowInline
+    of "multiline": cfg.flow.FlowUI = FlowMultiline
+    else: cfg.flow.FlowUI = FlowParallel
+  of "window.initial": cfg.window.initial = v.asString(cfg.window.initial)
+  of "window.width": cfg.window.width = v.asInt(cfg.window.width)
+  of "window.height": cfg.window.height = v.asInt(cfg.window.height)
+  of "autoHide.leftMinimal": cfg.autoHide.leftMinimal = v.asBool(cfg.autoHide.leftMinimal)
+  of "autoHide.rightMinimal": cfg.autoHide.rightMinimal = v.asBool(cfg.autoHide.rightMinimal)
+  of "vcs.fileClickOpensFullFile": cfg.vcs.fileClickOpensFullFile = v.asBool(cfg.vcs.fileClickOpensFullFile)
+  of "build.autoReveal": cfg.build.autoReveal = v.asBool(cfg.build.autoReveal)
+  of "build.autoDismissOnSuccess": cfg.build.autoDismissOnSuccess = v.asBool(cfg.build.autoDismissOnSuccess)
+  of "traceSharing.enabled": cfg.traceSharing.enabled = v.asBool(cfg.traceSharing.enabled)
+  of "traceSharing.baseUrl": cfg.traceSharing.baseUrl = v.asString(cfg.traceSharing.baseUrl)
+  of "traceSharing.getUploadUrlApi": cfg.traceSharing.getUploadUrlApi = v.asString(cfg.traceSharing.getUploadUrlApi)
+  of "traceSharing.downloadApi": cfg.traceSharing.downloadApi = v.asString(cfg.traceSharing.downloadApi)
+  of "traceSharing.deleteApi": cfg.traceSharing.deleteApi = v.asString(cfg.traceSharing.deleteApi)
+  of "rrBackend.enabled": cfg.rrBackend.enabled = v.asBool(cfg.rrBackend.enabled)
+  of "rrBackend.path": cfg.rrBackend.path = v.asString(cfg.rrBackend.path)
+  of "agentHarbor.baseUrl": cfg.agentHarbor.baseUrl = v.asString(cfg.agentHarbor.baseUrl)
+  of "agentHarbor.apiKey": cfg.agentHarbor.apiKey = v.asString(cfg.agentHarbor.apiKey)
+  of "agentHarbor.agent": cfg.agentHarbor.agent = v.asString(cfg.agentHarbor.agent)
+  of "agentHarbor.agentArgs": cfg.agentHarbor.agentArgs = v.asStringSeq()
+  of "agentHarbor.model": cfg.agentHarbor.model = v.asString(cfg.agentHarbor.model)
+  of "editor.wordWrap": cfg.editor.wordWrap = v.asString(cfg.editor.wordWrap)
+  of "editor.wordWrapColumn": cfg.editor.wordWrapColumn = v.asInt(cfg.editor.wordWrapColumn)
+  of "editor.wordWrapPersistence": cfg.editor.wordWrapPersistence = v.asString(cfg.editor.wordWrapPersistence)
+  of "editor.tabSize": cfg.editor.tabSize = v.asInt(cfg.editor.tabSize)
+  of "editor.insertSpaces": cfg.editor.insertSpaces = v.asBool(cfg.editor.insertSpaces)
+  of "editor.detectIndentation": cfg.editor.detectIndentation = v.asBool(cfg.editor.detectIndentation)
+  of "editor.cursorSurroundingLines": cfg.editor.cursorSurroundingLines = v.asInt(cfg.editor.cursorSurroundingLines)
+  of "editor.lineNumbers": cfg.editor.lineNumbers = v.asString(cfg.editor.lineNumbers)
+  of "editor.renderWhitespace": cfg.editor.renderWhitespace = v.asString(cfg.editor.renderWhitespace)
+  of "editor.matchBrackets": cfg.editor.matchBrackets = v.asString(cfg.editor.matchBrackets)
+  of "editor.occurrencesHighlight": cfg.editor.occurrencesHighlight = v.asString(cfg.editor.occurrencesHighlight)
+  of "editor.scrollbar.visibility": cfg.editor.scrollbar.visibility = v.asString(cfg.editor.scrollbar.visibility)
+  of "editor.scrollbar.overviewRuler.enabled": cfg.editor.scrollbar.overviewRuler.enabled = v.asBool(cfg.editor.scrollbar.overviewRuler.enabled)
+  of "editor.scrollbar.overviewRuler.lanes": cfg.editor.scrollbar.overviewRuler.lanes = v.asInt(cfg.editor.scrollbar.overviewRuler.lanes)
+  of "editor.scrollbar.overviewRuler.showDiagnostics": cfg.editor.scrollbar.overviewRuler.showDiagnostics = v.asBool(cfg.editor.scrollbar.overviewRuler.showDiagnostics)
+  of "editor.scrollbar.overviewRuler.showGitChanges": cfg.editor.scrollbar.overviewRuler.showGitChanges = v.asBool(cfg.editor.scrollbar.overviewRuler.showGitChanges)
+  of "editor.scrollbar.overviewRuler.showExecutionLine": cfg.editor.scrollbar.overviewRuler.showExecutionLine = v.asBool(cfg.editor.scrollbar.overviewRuler.showExecutionLine)
+  of "editor.scrollbar.overviewRuler.showBreakpoints": cfg.editor.scrollbar.overviewRuler.showBreakpoints = v.asBool(cfg.editor.scrollbar.overviewRuler.showBreakpoints)
+  of "editor.scrollbar.overviewRuler.showSearchMatches": cfg.editor.scrollbar.overviewRuler.showSearchMatches = v.asBool(cfg.editor.scrollbar.overviewRuler.showSearchMatches)
+  of "editor.scrollbar.overviewRuler.showCursor": cfg.editor.scrollbar.overviewRuler.showCursor = v.asBool(cfg.editor.scrollbar.overviewRuler.showCursor)
+  of "editor.gutter.style": cfg.editor.gutter.style = v.asString(cfg.editor.gutter.style)
+  of "editor.gutter.showGitChanges": cfg.editor.gutter.showGitChanges = v.asBool(cfg.editor.gutter.showGitChanges)
+  of "editor.gutter.showDiagnostics": cfg.editor.gutter.showDiagnostics = v.asBool(cfg.editor.gutter.showDiagnostics)
+  of "editor.gutter.showFoldControls": cfg.editor.gutter.showFoldControls = v.asString(cfg.editor.gutter.showFoldControls)
+  of "editor.gutter.highlightActiveLineNumber": cfg.editor.gutter.highlightActiveLineNumber = v.asBool(cfg.editor.gutter.highlightActiveLineNumber)
+  of "editor.statusBar.visible": cfg.editor.statusBar.visible = v.asBool(cfg.editor.statusBar.visible)
+  of "editor.statusBar.compact": cfg.editor.statusBar.compact = v.asBool(cfg.editor.statusBar.compact)
+  of "editor.statusBar.showDiagnostics": cfg.editor.statusBar.showDiagnostics = v.asBool(cfg.editor.statusBar.showDiagnostics)
+  of "editor.statusBar.showCursorPosition": cfg.editor.statusBar.showCursorPosition = v.asBool(cfg.editor.statusBar.showCursorPosition)
+  of "editor.statusBar.showDebugPosition": cfg.editor.statusBar.showDebugPosition = v.asBool(cfg.editor.statusBar.showDebugPosition)
+  of "editor.statusBar.showGitBranch": cfg.editor.statusBar.showGitBranch = v.asBool(cfg.editor.statusBar.showGitBranch)
+  of "editor.statusBar.showLanguage": cfg.editor.statusBar.showLanguage = v.asBool(cfg.editor.statusBar.showLanguage)
+  of "editor.statusBar.showEncoding": cfg.editor.statusBar.showEncoding = v.asBool(cfg.editor.statusBar.showEncoding)
+  of "editor.statusBar.showIndentation": cfg.editor.statusBar.showIndentation = v.asBool(cfg.editor.statusBar.showIndentation)
+  of "editor.statusBar.showLineEndings": cfg.editor.statusBar.showLineEndings = v.asBool(cfg.editor.statusBar.showLineEndings)
+  of "editor.statusBar.showWordWrap": cfg.editor.statusBar.showWordWrap = v.asBool(cfg.editor.statusBar.showWordWrap)
+  of "editor.statusBar.showKeymapMode": cfg.editor.statusBar.showKeymapMode = v.asBool(cfg.editor.statusBar.showKeymapMode)
+  of "editor.lowLevel.demangleNimIdentifiers": cfg.editor.lowLevel.demangleNimIdentifiers = v.asBool(cfg.editor.lowLevel.demangleNimIdentifiers)
+  else:
+    if key.startsWith("bindings."):
+      cfg.bindings[key["bindings.".len .. ^1]] = v.asString()
+    else:
+      raise newException(ValueError, "unknown configuration key: " & key)
+
+proc parseConfigToml*(raw: string): Config =
+  ## Parse a TOML configuration document (`config.toml`) against `ConfigObject`.
+  ## Raises `ValueError` on syntax errors or unknown keys.
+  let parsed = parseTomlConfig(raw)
+  if not parsed.ok:
+    raise newException(ValueError,
+      fmt"config.toml line {parsed.errorLine}: {parsed.errorMessage}")
+  var cfg = defaultConfigObject()
+  for k, v in parsed.values:
+    applyTomlKey(cfg, k, v)
+  result = Config()
+  result[] = cfg
+  result.shortcutMap = initShortcutMap(cfg.bindings)
+
 proc parseConfig*(raw: string): Config =
-  ## Parse the text of a config file against the schema.  Raises on a file
-  ## the schema rejects; `loadConfig` owns what happens then.
+  ## Parse the text of a config file against the schema (supports both TOML and
+  ## legacy YAML). Raises on a file the schema rejects; `loadConfig` owns what
+  ## happens then.
+  if isLikelyToml(raw):
+    return parseConfigToml(raw)
   var config: ConfigObject
   var stream = newStringStream(raw)
   try:
@@ -397,18 +623,21 @@ proc parseConfig*(raw: string): Config =
 
 proc loadConfig*(folder: string, inTest: bool): Config =
   # ignore inTest from now: TODO eventually remove?
-  var file = findConfig(folder, configPath)
+  var file = findConfigAny(folder)
   if file.len == 0:
-    file = userConfigDir / configPath
-    # `config_file_write`: a `.config.yaml` the user links from dotfiles but
+    file = userTomlConfigFilePath()
+    let defaultSrc =
+      if fileExists(configDir / defaultTomlConfigPath):
+        configDir / defaultTomlConfigPath
+      else:
+        configDir / defaultConfigPath
+    # `config_file_write`: a `config.toml` the user links from dotfiles but
     # has not created yet (a dangling link into an existing directory) gets
     # the default THERE, and the link is kept.
-    let installed = copyIntoConfigFile(configDir / defaultConfigPath, file)
+    let installed = copyIntoConfigFile(defaultSrc, file)
     if not installed.ok:
       echo "error: ", installed.message
       quit(1)
-  # if inTest:
-  #   file = codetracerTestDir / testConfigPath
   var raw = ""
   try:
     raw = readFile(file)
@@ -429,17 +658,21 @@ proc loadConfig*(folder: string, inTest: bool): Config =
   except Exception as e:
     echo "ERROR: loading config: ", e.msg
     echo "  if the schema has changed, and you have an existing config file, you might get an error here"
-    # echo "  you can manually adapt your config file or"
-    # echo "  you can reset it by deleting $HOME/.config/codetracer/.config.yaml"
-    let backupFilePath = userConfigDir / "backup_config.yaml"
+    let isToml = file.endsWith(".toml") or isLikelyToml(raw)
+    let backupFilePath = userConfigDir / (if isToml: "backup_config.toml" else: "backup_config.yaml")
     let backup = copyIntoConfigFile(file, backupFilePath)
     if backup.ok:
       echo fmt"   for now we now have directly copied your existing config file to {backupFilePath}"
     else:
       echo "ERROR: couldn't backup your existing config file; error: ", backup.message
-    # In place, through any symlink: a stowed `.config.yaml` gets the default
+    let defaultSrc =
+      if isToml and fileExists(configDir / defaultTomlConfigPath):
+        configDir / defaultTomlConfigPath
+      else:
+        configDir / defaultConfigPath
+    # In place, through any symlink: a stowed config file gets the default
     # content in its dotfiles copy and stays linked.
-    let replaced = copyIntoConfigFile(configDir / defaultConfigPath, file)
+    let replaced = copyIntoConfigFile(defaultSrc, file)
     if replaced.ok:
       echo "  REPLACED with new up to date default config file"
     else:

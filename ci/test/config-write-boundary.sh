@@ -66,7 +66,7 @@ MARKER_WINDOW=3
 LOCATION_FLOOR="${CONFIG_WRITE_LOCATION_FLOOR:-30}"
 MODULE="src/common/config_file_write.nim"
 
-LOCATION_TOKENS='ctConfigDir|userConfigDir|userLayoutDir|nativeStateRoot|ctStateDir|layoutStateRoot|keybindingsPath|configFilePath|\.config\.yaml|chaConfig|electronUserConfigDir|scopeDir|scopeDirectory'
+LOCATION_TOKENS='ctConfigDir|userConfigDir|userLayoutDir|nativeStateRoot|ctStateDir|layoutStateRoot|keybindingsPath|configFilePath|\.config\.yaml|([^/]|^)config\.toml|chaConfig|electronUserConfigDir|scopeDir|scopeDirectory'
 # POSIX ERE without `\b` (awk has none): a name delimited by non-identifier
 # characters, or one of Node's async `fs.x(` spellings.
 RAW_WRITES='(^|[^A-Za-z0-9_])(writeFile|moveFile|copyFile|copyFileWithPermissions|removeFile|writeFileSync|renameSync|copyFileSync|unlinkSync|rmSync|appendFileSync|createWriteStream|fsWriteFileWithErr|fsCopyFileWithErr|fsUnlinkWithErr|writeFileBytes|appendFileBytes|fmWrite|fmReadWrite)([^A-Za-z0-9_]|$)|fs[.](writeFile|rename|unlink|copyFile|rm|appendFile)[(]'
@@ -79,6 +79,7 @@ ROUTED_WRITERS=(
 	src/frontend/gpui/layout_memory.nim
 	src/frontend/host/plugin_processes.nim
 	src/frontend/index/config.nim
+	src/frontend/index/config_sync.nim
 	src/frontend/index/facade_endpoint.nim
 	src/frontend/index/install.nim
 	src/frontend/index/keybindings.nim
@@ -88,6 +89,7 @@ ROUTED_WRITERS=(
 	src/frontend/index/word_wrap_state.nim
 	src/frontend/tui/host/layout_store.nim
 	src/frontend/tui/host/terminal_cache.nim
+	src/frontend/viewmodel/host/config_file.nim
 	src/frontend/viewmodel/host/desktop_electron.nim
 	src/frontend/viewmodel/host/desktop_native.nim
 	src/frontend/viewmodel/host/icons_preference.nim

@@ -82,6 +82,9 @@ import ./views/verification_pane     # PLAT-63
 import ./views/constraints_pane   # PLAT-62
 import ./views/shell_session_pane   # PLAT-61
 import ./frame_viewer_binding   # PLAT-59: the Visual Replay panes
+import ../settings_view
+import ../../viewmodel/host/config_file
+import ../../viewmodel/host/keybindings_file
 
 export interpreter, keymap, motions, command_line, tui_app, degradation
 export focus_locator
@@ -861,6 +864,11 @@ type
       ## §E15: an expansion opened in a HOSTED session, whose layout is the
       ## pane server's: the server places the Macro Expansion pane beside the
       ## source on its next publish and clears this.
+    settingsVM*: SettingsPageVM
+      ## CTFEAT-M6: shared headless Settings ViewModel (`CFG-AREQ1`..`CFG-AREQ4`).
+    settingsState*: TuiSettingsViewState
+    settingsOpen*: bool
+    configWatch*: ConfigFileWatch
 
 const
   QuitDetail* = "quit"
@@ -924,6 +932,10 @@ proc shownAgentSession(rt: TuiRuntime): string
 proc navMode(rt: TuiRuntime): NavigationMode
 proc unmountGoneOwners(rt: TuiRuntime)
 proc showShortcutReference(rt: TuiRuntime; outcome: var RuntimeOutcome)
+proc ensureSettingsVM*(rt: TuiRuntime)
+proc pollSettingsConfig*(rt: TuiRuntime): bool
+proc openSettingsTab*(rt: TuiRuntime; category: SettingsCategoryId = scAppearance)
+proc closeSettingsTab*(rt: TuiRuntime)
   ## FORWARD-DECLARED (PLAT-68) for `:keys reference`; defined beside
   ## `syncOverlayLayers`, whose stack it reads.
   ## FORWARD-DECLARED (PLAT-68) for the chord displays and the focus ring;
@@ -2454,6 +2466,20 @@ proc runCommandLine(rt: TuiRuntime; line: string; outcome: var RuntimeOutcome;
     case verb
     of "keymap":
       rt.chooseKeymap(rest)
+      outcome.detail = rt.app.notification
+      return
+    of "settings":
+      let sub = rest.strip().toLowerAscii()
+      if sub == "close":
+        rt.closeSettingsTab()
+        rt.note("Settings closed")
+      elif sub in ["shortcuts", "keybindings", "keys"]:
+        rt.openSettingsTab(scKeyboardShortcuts)
+        rt.note("Settings: Keyboard Shortcuts")
+      else:
+        rt.openSettingsTab(scAppearance)
+        rt.note("Settings (" & rt.settingsVM.configFilePath.val & ")")
+      outcome.repaint = true
       outcome.detail = rt.app.notification
       return
     of "break", "b":
@@ -7765,6 +7791,7 @@ proc menuPromptLine*(action: string): string =
   of "aResetLayout": ":reset-layout"
   of "aTheme3": ":theme dark"
   of "aTheme1": ":theme light"
+  of "preferences", "aOptions": ":settings"
   else: ""
 
 proc menuOmnibarQuery*(action: string): (bool, string) =
@@ -9498,6 +9525,74 @@ proc showShortcutReference(rt: TuiRuntime; outcome: var RuntimeOutcome) =
   rt.showContent("Keyboard shortcuts — " & ($rt.router.base).toUpperAscii &
                  " at " & $path, lines.join("\n"), outcome = outcome)
 
+proc ensureSettingsVM*(rt: TuiRuntime) =
+  ## Initialize `rt.settingsVM` backed by `config.toml` (with legacy
+  ## `.config.yaml` fallback) and live bidirectional keymap/config sync.
+  if not rt.settingsVM.isNil:
+    return
+  rt.configWatch = loadOrInitConfigFile()
+  let kbPath = keybindingsPath()
+  let kbText = if kbPath.len > 0 and fileExists(kbPath): readConfigFile(kbPath).text
+               else: ""
+  rt.settingsVM = newSettingsPageVM(
+    rt.configWatch.lastText,
+    baseKeymap = rt.router.base,
+    userKeybindingsJson = kbText)
+  rt.settingsVM.configFilePath.val = rt.configWatch.path
+  let curTheme = rt.settingsVM.getSettingValue("theme").asString().toLowerAscii()
+  rt.settingsState = initTuiSettingsViewState(
+    viewportRows = max(6, rt.height - 8),
+    isLight = ("white" in curTheme or "light" in curTheme))
+
+  rt.settingsVM.onConfigWrite = proc(dottedKey: string; val: TomlValue; fullToml: string) =
+    if dottedKey.len > 0:
+      discard writeTomlConfigKey(rt.configWatch, dottedKey, val)
+    else:
+      discard writeTomlConfigText(rt.configWatch, fullToml)
+
+  rt.settingsVM.onRuntimeSettingChanged = proc(dottedKey: string; val: TomlValue) =
+    if dottedKey == "theme":
+      let t = val.asString().toLowerAscii()
+      rt.settingsState.isLightTheme = ("white" in t or "light" in t)
+
+  rt.settingsVM.onRuntimeReload = proc(vals: Table[string, TomlValue]) =
+    if vals.hasKey("theme"):
+      let t = vals["theme"].asString().toLowerAscii()
+      rt.settingsState.isLightTheme = ("white" in t or "light" in t)
+
+  rt.settingsVM.onKeymapModeChanged = proc(mode: BaseKeymap) =
+    rt.chooseKeymap($mode)
+
+  rt.settingsVM.onKeybindingsChanged = proc(jsonText, presetId: string) =
+    let targetPath = keybindingsPath()
+    if targetPath.len > 0:
+      let wr = writeConfigFile(targetPath, jsonText)
+      if wr.ok:
+        let fresh = readKeybindings(targetPath)
+        if fresh.readError.len == 0:
+          discard rt.applyUserKeymap(fresh.keymap)
+          rt.refreshMenuForKeymap()
+
+proc pollSettingsConfig*(rt: TuiRuntime): bool =
+  if rt.settingsVM.isNil or rt.configWatch.path.len == 0:
+    return false
+  if not hasExternalChange(rt.configWatch):
+    return false
+  let res = reloadConfigFile(rt.configWatch)
+  if res.changed:
+    discard rt.settingsVM.reloadFromExternalToml(res.text)
+    return true
+  false
+
+proc openSettingsTab*(rt: TuiRuntime; category: SettingsCategoryId = scAppearance) =
+  rt.ensureSettingsVM()
+  rt.settingsOpen = true
+  rt.settingsVM.selectCategory(category)
+  discard rt.focus.focusPaneKind(paneEditor)
+
+proc closeSettingsTab*(rt: TuiRuntime) =
+  rt.settingsOpen = false
+
 proc unmountGoneOwners(rt: TuiRuntime) =
   ## §5.4: a layer's lifetime is bounded by its owner. After the panes are
   ## re-derived, a layer whose owner is no longer on screen is popped, and
@@ -11162,6 +11257,14 @@ proc buildOperationTables(rt: TuiRuntime) =
                  act do:
                    discard rt.runViewOperation(c.name, outcome))
   session.bindOp("help.keyboard-shortcuts", act(rt.showShortcutReference(outcome)))
+  session.bindOp("preferences.open", act do:
+    rt.openSettingsTab(scAppearance)
+    rt.note("Settings (" & rt.settingsVM.configFilePath.val & ")")
+    outcome.repaint = true)
+  session.bindOp("preferences.options", act do:
+    rt.openSettingsTab(scAppearance)
+    rt.note("Settings (" & rt.settingsVM.configFilePath.val & ")")
+    outcome.repaint = true)
   # K37: the status line's location, copied (its press carries this name).
   session.bindOp("status.copy-path", act do:
     let colon = rt.app.location.rfind(':')
@@ -11550,6 +11653,13 @@ proc handleTokenUnwatched(rt: TuiRuntime; token: string;
   if rt.terminalInfo.open:
     rt.handleTerminalInfoToken(token, nowMs, result)
     return
+
+  # CTFEAT-M6: Live shortcut chord capture inside the Settings virtual tab.
+  if rt.settingsOpen and not rt.settingsVM.isNil and
+     rt.settingsVM.recordingOperation.val.len > 0 and rt.lastKey.len > 0:
+    if rt.settingsVM.feedRecordedKey(rt.lastKey):
+      result.repaint = true
+      return
 
   # PLAT-6's MOUSE HALF, ROUTED HERE AND ONLY WHEN A BINDING IS ENABLED. The
   # decoder is not even CALLED without one, so with the flag off this is one
@@ -12119,6 +12229,20 @@ proc shellScreenOf*(rt: TuiRuntime): ShellScreen =
     for r in area.row ..< area.row + area.height:
       result.styledRows[r] = g.rowSpans(r)
       result.rows[r] = g.rowText(r)
+  if rt.settingsOpen and not rt.settingsVM.isNil and result.rows.len == rt.height:
+    # CTFEAT-M6: Settings virtual file tab painted inside the main editor pane.
+    let edArea = rt.paintedAreaOf(paneEditor)
+    let area = if edArea.width > 12 and edArea.height > 4: edArea
+               else: bodyArea(rt.width, rt.height)
+    let frame = renderTuiSettings(rt.settingsVM, rt.settingsState,
+                                  area.width, area.height)
+    for idx, line in frame.lines:
+      let rr = area.row + idx
+      if rr >= 0 and rr < result.rows.len:
+        result.rows[rr] = line
+        if rr < result.styledRows.len:
+          result.styledRows[rr] = @[StyledSpan(text: line,
+                                               style: CellStyle(role: srChromeText))]
   if rt.prompt.open and result.rows.len > 0:
     # §3.3.6's prompt replaces the status row while it is open. Painted over the
     # finished screen rather than folded into `ShellModel`, because

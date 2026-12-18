@@ -62,6 +62,19 @@ const
       SetRow(key: "Shift+F11", command: "debugger.step-out", whenText: D),
       SetRow(key: "Alt+Shift+F11", command: "debugger.reverse-step-out", whenText: D),
     ]),
+    BindingSet(name: "stepping:intellij", rows: SteppingRemovals & @[
+      # IntelliJ IDEA stepping: F9 continue, F8 step over, F7 step into,
+      # Shift+F8 step out, Ctrl+F2 stop, plus reverse counterparts.
+      SetRow(key: "F9", command: "debugger.continue", whenText: D),
+      SetRow(key: "Shift+F9", command: "debugger.reverse-continue", whenText: D),
+      SetRow(key: "F8", command: "debugger.step-over", whenText: D),
+      SetRow(key: "Alt+F8", command: "debugger.reverse-step-over", whenText: D),
+      SetRow(key: "F7", command: "debugger.step-into", whenText: D),
+      SetRow(key: "Alt+F7", command: "debugger.reverse-step-into", whenText: D),
+      SetRow(key: "Shift+F8", command: "debugger.step-out", whenText: D),
+      SetRow(key: "Alt+Shift+F8", command: "debugger.reverse-step-out", whenText: D),
+      SetRow(key: "Ctrl+F2", command: "debugger.stop", whenText: D),
+    ]),
     BindingSet(name: "stepping:chorded", rows: SteppingRemovals & @[
       SetRow(key: "Ctrl+Alt+G", command: "debugger.continue", whenText: D),
       SetRow(key: "Ctrl+Alt+Shift+G", command: "debugger.reverse-continue", whenText: D),

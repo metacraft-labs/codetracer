@@ -1,5 +1,5 @@
 import
-  std / [ async, jsffi, os, strformat, strutils, sequtils, jsconsole ],
+  std / [ async, jsffi, os, strformat, strutils, sequtils, tables, jsconsole ],
   electron_vars, served_client, tab_answers,
   ../[ config, types, lang ],
   ../lib/[ jslib, electron_lib, misc_lib ],
@@ -7,7 +7,7 @@ import
   ./mode_default_layout,
   ../ui/layout_renderer_flag,
   ../../common/[ paths, ct_logging, trace_source_paths, review_source_paths,
-                 config_file_write ]
+                 config_file_write, config_toml ]
 
 type
   ServerData* = object
@@ -435,23 +435,66 @@ proc findConfig(folder: cstring, configPath: cstring): cstring =
       else:
         current = parent
 
+proc setNestedJsValue(root: JsObject; dottedKey: string; val: TomlValue) =
+  let parts = dottedKey.split('.')
+  var cur = root
+  for i in 0 ..< parts.len - 1:
+    let seg = cstring(parts[i])
+    let next = cur[seg]
+    if next.isNil or next.isUndefined:
+      cur[seg] = newJsObject()
+    cur = cur[seg]
+  let leaf = cstring(parts[^1])
+  case val.kind
+  of tvString: cur[leaf] = toJs(cstring(val.strVal))
+  of tvInt: cur[leaf] = toJs(int(val.intVal))
+  of tvFloat: cur[leaf] = toJs(val.floatVal)
+  of tvBool: cur[leaf] = toJs(val.boolVal)
+  of tvArray:
+    var arr: seq[cstring] = @[]
+    for item in val.arrayVal:
+      arr.add cstring(item.asString())
+    cur[leaf] = toJs(arr)
+
+proc parseTomlToJsConfig(raw: string): Config =
+  ## Build a desktop JS `Config` object from TOML text, starting from shipped
+  ## defaults so omitted keys always take their documented default values.
+  let root = newJsObject()
+  let baseParsed = parseTomlConfig(defaultConfigToml)
+  if baseParsed.ok:
+    for k, v in baseParsed.values:
+      setNestedJsValue(root, k, v)
+  let parsed = parseTomlConfig(raw)
+  if not parsed.ok:
+    raise newException(ValueError,
+      "config.toml line " & $parsed.errorLine & ": " & parsed.errorMessage)
+  for k, v in parsed.values:
+    setNestedJsValue(root, k, v)
+  cast[Config](root)
+
 proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring"", send: bool = false): Future[Config] {.async.} =
-  var file = findConfig(startOptions.folder, configPath)
+  var file = findConfig(startOptions.folder, cstring(tomlConfigPath))
   if file.len == 0:
-    file = userConfigDir / configPath
+    file = findConfig(startOptions.folder, configPath)
+  if file.len == 0:
+    file = cstring($userConfigDir / tomlConfigPath)
 
     let errMkdir = await fsMkdirWithErr(cstring(userConfigDir), js{recursive: true})
     if not errMkdir.isNil:
       errorPrint "mkdir for config folder error: exiting: ", errMkdir
       quit(1)
 
-    let installed = copyIntoConfigFile($configDir / defaultConfigPath,
-                                       $userConfigDir / configPath)
+    let defaultSrc =
+      if fs.existsSync(cstring($configDir / defaultTomlConfigPath)):
+        $configDir / defaultTomlConfigPath
+      else:
+        $configDir / defaultConfigPath
+    let installed = copyIntoConfigFile(defaultSrc, $file)
 
     if not installed.ok:
-      errorPrint "can't copy .config.yaml to user config dir: ", installed.message
-      errorPrint "  tried to copy from: ", cstring(fmt"{configDir / defaultConfigPath}")
-      errorPrint "  to: ", fmt"{userConfigDir / configPath}"
+      errorPrint "can't copy default config to user config dir: ", installed.message
+      errorPrint "  tried to copy from: ", cstring(defaultSrc)
+      errorPrint "  to: ", file
       quit(1)
 
   infoPrint "index: load config ", file
@@ -460,7 +503,12 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
     errorPrint "read config file error: ", err
     quit(1)
   try:
-    let config = cast[Config](yaml.load(s))
+    let rawStr = $s
+    let config =
+      if ($file).endsWith(".toml") or isLikelyToml(rawStr):
+        parseTomlToJsConfig(rawStr)
+      else:
+        cast[Config](yaml.load(s))
     config.shortcutMap = initShortcutMap(config.bindings)
     # The developer setting's per-launch override (`common/config.nim`,
     # `sharedEditor`): `1` turns the shared editor on, `0` off.

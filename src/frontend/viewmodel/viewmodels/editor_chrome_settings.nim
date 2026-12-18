@@ -34,6 +34,7 @@
 ## Pure: no DOM, no clock, no filesystem. C and JavaScript backends.
 
 import std/[math, strutils, tables, algorithm]
+import ../../../common/config_toml
 
 type
   ScrollbarVisibility* = enum
@@ -405,10 +406,20 @@ proc applyChromeEntry*(s: var EditorChromeSettings; pathKey, value: string;
 
 proc editorChromeSettingsOfConfigText*(text: string): tuple[
     settings: EditorChromeSettings; problems: seq[string]] =
-  ## Parse the `editor:` block's `scrollbar:`, `gutter:`, and `statusBar:`
-  ## sub-trees (and optional dotted keys under `editor:`) from YAML config text.
-  ## Missing entries resolve to `DefaultEditorChromeSettings`.
+  ## Parse the `editor` block's `scrollbar`, `gutter`, `statusBar`, and
+  ## `lowLevel` sub-trees from either TOML (`config.toml`) or legacy YAML
+  ## (`.config.yaml`). Missing entries resolve to `DefaultEditorChromeSettings`.
   result.settings = DefaultEditorChromeSettings
+  if isLikelyToml(text):
+    let parsed = parseTomlConfig(text)
+    if not parsed.ok:
+      result.problems.add "config.toml line " & $parsed.errorLine & ": " & parsed.errorMessage
+      return
+    for fullKey, val in parsed.values:
+      if fullKey.startsWith("editor."):
+        applyChromeEntry(result.settings, fullKey["editor.".len .. ^1],
+                         val.asString(), result.problems)
+    return
   var inEditor = false
   var stack: seq[tuple[indent: int; name: string]] = @[]
   for raw in text.splitLines:

@@ -1,7 +1,7 @@
 import
   std / [ async, jsffi, strutils, sequtils, jsconsole, sugar, json, os, strformat ],
   electron_vars, traces, files, startup, install, menu, online_sharing, window, logging, config, debugger, server_config, host_clients, base_handlers, bootstrap_cache, lsp_bridge,
-  review_dataset, keybindings, table_columns, replay_open_in, word_wrap_state,
+  review_dataset, keybindings, config_sync, table_columns, replay_open_in, word_wrap_state,
   content_id_service, renderer_fs_watch, agent_harbor_follower,
   ns9_panes,
   shell_sessions,
@@ -482,6 +482,10 @@ proc configureIpcMain* =
     # into `keybindings.json` (`index/keybindings.onKeybindingsImport`).
     "keybindings-import"
     "keybindings-request"
+    "keybindings-save"
+    # CFG-AREQ2: live bidirectional TOML config sync with Settings virtual tab.
+    "config-toml-request"
+    "config-toml-update"
     # Installed plugins beside each replay session (Extensibility-Model.md
     # §11.2.1; `index/plugin_sessions`): the desktop's sync primary for a
     # tab's plugins, and the renderer's keys, Escapes, view events and

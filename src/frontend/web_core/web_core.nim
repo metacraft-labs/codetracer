@@ -51,8 +51,9 @@ import ../viewmodel/backend/worker_backend
 import ../viewmodel/sdk/stop_loader
 import ../viewmodel/viewport
 import ../viewmodel/input/pane_presses
-import ../viewmodel/viewmodels/[calltrace_vm, state_vm, event_log_vm, terminal_output_vm, origin_chain_vm, origin_chain_bridges, scratchpad_vm, sequence_diagram_vm]
+import ../viewmodel/viewmodels/[calltrace_vm, state_vm, event_log_vm, terminal_output_vm, origin_chain_vm, origin_chain_bridges, scratchpad_vm, sequence_diagram_vm, settings_page_vm]
 import ../viewmodel/views/isonim_sequence_diagram_view
+import ../viewmodel/views/isonim_settings_view
 from ../viewmodel/store/types import Location
 from ../viewmodel/store/types import CallLine
 from ../viewmodel/views/state_view import fullValueOf
@@ -289,6 +290,8 @@ proc renderExtraPane(name: string): bool =
       s.sequenceDiagramVM.followDebuggerMoves(s.activeProcessRecordingId)
       s.sequenceDiagramVM.fetchWindow(0, SequenceDefaultWindowCount,
                                       anchorToCurrentStep = s.sequenceDiagramVM.followPlayhead.val)
+  of "settings":
+    panel = renderSettingsPage[FrameRenderer, FrameNode](r, s.settingsVM)
   of "step-list": panel = renderStepListPanel[FrameRenderer, FrameNode](r, s.stepListVM)
   of "terminal-output":
     panel = renderTerminalOutputPanel[FrameRenderer, FrameNode](r, s.terminalOutputVM)

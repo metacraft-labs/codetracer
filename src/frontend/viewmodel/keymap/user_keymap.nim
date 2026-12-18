@@ -142,8 +142,8 @@ proc parseRow(entry: JsonNode; index: int; origin: string;
     let name = entry["include"]
     if name.kind != JString or bindingSetIndex(name.getStr) < 0:
       fail(ueUnknownInclude, "'" & $name & "' is not a binding set (" &
-           "stepping:codetracer, stepping:vscode, stepping:chorded, " &
-           "stepping:none)")
+           "stepping:codetracer, stepping:vscode, stepping:intellij, " &
+           "stepping:chorded, stepping:none)")
     for r in BindingSets[bindingSetIndex(name.getStr)].rows:
       parseRow(%*{"key": r.key, "command": r.command, "when": r.whenText},
                index, name.getStr, result)

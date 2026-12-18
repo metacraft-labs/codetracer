@@ -73,6 +73,7 @@ import viewmodels/[
   trace_log_vm,
   command_palette_vm,
   sequence_diagram_vm,
+  settings_page_vm,
 ]
 
 type
@@ -121,6 +122,7 @@ type
     transactionsChronologyVM*: EventLogVM
       ## Lean `Transactions` preset (`cpTransactions`) over the shared Chronology VM.
     sequenceDiagramVM*: SequenceDiagramVM
+    settingsVM*: SettingsPageVM
       ## Strictly backend-windowed multi-process Sequence Diagram VM.
     flowVM*: FlowVM
     editorVM*: EditorVM
@@ -399,6 +401,8 @@ proc initializePanelViewModels*(session: SessionViewModel) =
     session.transactionsChronologyVM = createTransactionsChronologyVM(session.store)
   if session.sequenceDiagramVM.isNil:
     session.sequenceDiagramVM = createSequenceDiagramVM(session.store)
+  if session.settingsVM.isNil:
+    session.settingsVM = createSettingsPageVM()
   if session.flowVM.isNil:
     session.flowVM = createFlowVM(session.store)
   if session.editorVM.isNil:
@@ -726,6 +730,8 @@ proc dispose*(session: SessionViewModel; disconnectBackend: bool = true) =
     session.transactionsChronologyVM.dispose()
   if not session.sequenceDiagramVM.isNil:
     session.sequenceDiagramVM.dispose()
+  if not session.settingsVM.isNil:
+    session.settingsVM.dispose()
   if not session.flowVM.isNil:
     session.flowVM.dispose()
   if not session.editorVM.isNil:

@@ -30,7 +30,7 @@ import
   asyncjs, strformat, strutils, sequtils, jsffi, algorithm, jsconsole, macros,
   options, json, tables,
   ui/[agent_activity, agent_workspace, layout, editor, trace, event_log,
-      sequence_diagram, extensions_page, state, calltrace, menu, status,
+      sequence_diagram, extensions_page, settings_page, state, calltrace, menu, status,
       debug_toolbar, flow, filesystem, vcs, value, repl,
       build, errors, search_results, welcome_screen, scratchpad,
       trace_log, terminal_output, shell,
@@ -79,7 +79,7 @@ import
   platform_host,
   ../ct_test/contracts,
   ../common/noir_constraints,
-  viewmodel/viewmodels/[test_results_vm, constraints_vm, ci_panel_vm, point_list_vm],
+  viewmodel/viewmodels/[test_results_vm, constraints_vm, ci_panel_vm, point_list_vm, settings_page_vm],
   # THE DESKTOP TEST-RUNNER HOST (`GUI/Core-Panes/Test-Results-Pane.md` §4).
   # Imported unconditionally: it is backend-agnostic by construction — its two
   # effects are injected — and compiling it on both arms is what keeps the
@@ -2985,6 +2985,8 @@ proc bindWindowToSession(session: ReplaySession) =
     filesystem.initFilesystemVMFromSession(vm.fileTreeVM)
   initPanelVM("initCommandPaletteVMFromSession"):
     command.initCommandPaletteVMFromSession(vm.commandPaletteVM)
+  initPanelVM("bindSettingsPageHost"):
+    settings_page.bindSettingsPageHost(data, vm)
   initPanelVM("initFrameViewerVMWithStore"):
     frame_viewer.initFrameViewerVMWithStore(vm.store)
   initPanelVM("initPixelHistoryVMWithStore"):
@@ -7117,7 +7119,7 @@ var actions*: array[ClientAction, ClientActionHandler] = [
   example: (proc(actionData: JsObject) = echo "example"),
   aExit: proc(actionData: JsObject) = discard data.exit(), newFile: # aExit
   proc(actionData: JsObject) = data.openNewTab(), preferences: # NewFile
-  proc(actionData: JsObject) = data.openPreferences(), openFolder: # TODO: fix bottom panels Preferences
+  proc(actionData: JsObject) = openSettingsVirtualTab(data, scAppearance), openFolder: # CFG-AREQ1 Settings virtual tab
   nil,openRecent: # TODO proc = data.openNewTab(folder=true), # NewFold
   nil,aSave: # TODO OpenRecent
   # aSave
@@ -7210,7 +7212,7 @@ var actions*: array[ClientAction, ClientActionHandler] = [
   aAgentActivity: proc(actionData: JsObject) = data.openLayoutTab(Content.AgentActivity),
   aFilesystem: proc(actionData: JsObject) = data.openLayoutTab(Content.Filesystem),
   aShell: proc(actionData: JsObject) = data.openShellTab(),
-  aOptions: nil,
+  aOptions: proc(actionData: JsObject) = openSettingsVirtualTab(data, scAppearance),
   aDebug: nil,
   aBreakpoint: proc(actionData: JsObject) = data.addBreakpointAtPosition(),
   aDeleteBreakpoint: proc(actionData: JsObject) = data.removeBreakpointAtPosition(),
@@ -7334,7 +7336,7 @@ var actions*: array[ClientAction, ClientActionHandler] = [
   aRunTests: proc(actionData: JsObject) = # aRunTests
     debug_toolbar.invokeDebugToolbarAction("run-tests"),
   aKeyboardShortcuts: proc(actionData: JsObject) = # aKeyboardShortcuts
-    openShortcutsDialog(),
+    openSettingsVirtualTab(data, scKeyboardShortcuts),
   aToggleReadOnly: proc(actionData: JsObject) = # aToggleReadOnly
     ## `Ctrl+E` (`editor.toggle-read-only`). The one action the key router
     ## runs for it with the caret anywhere — it used to be two, by focus.

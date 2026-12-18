@@ -1,0 +1,204 @@
+# CodeTracer Configuration (TOML)
+# Edit this file directly or use the Settings page (Ctrl+,) — changes stay
+# synchronized in real time while preserving your comments and formatting.
+
+# === Mode & General ===
+version = "0.1alpha"
+test = false
+debug = true
+telemetry = false
+skipInstall = true
+
+# Front-end launched by `ct` when `--ui` is omitted: "" | "electron" | "gui" | "tui" | "webui"
+ui = ""
+
+# Policy for opening traces when a CodeTracer window already exists: "tab" | "window"
+newTracePolicy = "tab"
+
+# Default project folder & fallback build command
+default = ""
+defaultBuild = ""
+
+# === Appearance & Layout ===
+theme = "default_dark"
+layout = "default_layout"
+# "goldenlayout" (default) | "native"
+layoutRenderer = "goldenlayout"
+
+# Active base keymap / modal editing mode: "cua" | "vim" | "kakoune" | "emacs"
+keymap = "cua"
+
+# === Features ===
+calltrace = true
+callArgs = true
+trace = true
+events = true
+history = true
+repl = true
+
+# === Editor ===
+sharedEditor = true
+showMinimap = true
+
+[flow]
+enabled = true
+# "parallel" | "inline" | "multiline"
+ui = "parallel"
+
+[window]
+# "maximized" | "windowed"
+initial = "maximized"
+width = 1900
+height = 1400
+
+[autoHide]
+leftMinimal = false
+rightMinimal = false
+
+[editor]
+# "off" | "on" | "wordWrapColumn" | "bounded"
+wordWrap = "off"
+wordWrapColumn = 80
+# "ephemeral" | "persistent"
+wordWrapPersistence = "ephemeral"
+tabSize = 4
+insertSpaces = true
+detectIndentation = true
+cursorSurroundingLines = 0
+# "on" | "off" | "relative"
+lineNumbers = "on"
+# "none" | "boundary" | "selection" | "trailing" | "all"
+renderWhitespace = "selection"
+# "always" | "near" | "never"
+matchBrackets = "always"
+# "off" | "singleFile"
+occurrencesHighlight = "singleFile"
+
+[editor.scrollbar]
+# "auto" | "always" | "hover" | "never"
+visibility = "auto"
+
+[editor.scrollbar.overviewRuler]
+enabled = true
+lanes = 3
+showDiagnostics = true
+showGitChanges = true
+showExecutionLine = true
+showBreakpoints = true
+showSearchMatches = true
+showCursor = true
+
+[editor.gutter]
+# "rail" | "nested" | "ide-full" | "compact"
+style = "rail"
+showGitChanges = true
+showDiagnostics = true
+# "mouseover" | "always" | "never"
+showFoldControls = "mouseover"
+highlightActiveLineNumber = true
+
+[editor.statusBar]
+visible = true
+compact = false
+showDiagnostics = true
+showCursorPosition = true
+showDebugPosition = true
+showGitBranch = true
+showLanguage = true
+showEncoding = true
+showIndentation = true
+showLineEndings = true
+showWordWrap = true
+showKeymapMode = true
+
+[editor.lowLevel]
+demangleNimIdentifiers = true
+
+[build]
+autoReveal = true
+autoDismissOnSuccess = true
+
+[vcs]
+fileClickOpensFullFile = false
+
+[traceSharing]
+enabled = true
+
+[rrBackend]
+enabled = false
+path = ""
+
+[agentHarbor]
+baseUrl = ""
+apiKey = ""
+agent = ""
+agentArgs = []
+model = ""
+
+# Legacy shortcut bindings table (imported once into keybindings.json;
+# interactive customization lives in Settings > Keyboard Shortcuts).
+[bindings]
+forwardContinue = "F8 F2"
+reverseContinue = "SHIFT+F8"
+forwardNext = "F10"
+reverseNext = "SHIFT+F10"
+forwardStep = "F11"
+reverseStep = "SHIFT+F11"
+forwardStepOut = "F12"
+reverseStepOut = "SHIFT+F12"
+stop = "SHIFT+F5"
+build = "CTRL+B"
+switchTabLeft = "CTRL+PageUp"
+switchTabRight = "CTRL+PageDown"
+switchTabHistory = "CTRL+Tab"
+openFile = "CTRL+O"
+newTab = "CTRL+N"
+reopenTab = "CTRL+SHIFT+T"
+closeTab = "CTRL+W"
+goUp = "Up"
+goDown = "Down"
+pageUp = "PageUp"
+pageDown = "PageDown"
+aToggleReadOnly = "CTRL+E"
+fileSearch = "CTRL+P"
+commandSearch = "ALT+P"
+fixedSearch = "CTRL+SHIFT+P"
+goRight = "Right"
+goLeft = "Left"
+gotoStart = "Home"
+gotoEnd = "End"
+aEnter = "Enter"
+aEscape = "Esc"
+findOrFilter = "CTRL+F"
+zoomIn = "CTRL+="
+zoomOut = "CTRL+-"
+example = "CTRL+L"
+aMenu = "CTRL+M"
+aLowLevel1 = "ALT+1"
+switchFocusedLoopLevelUp = "CTRL+SHIFT+Q"
+switchFocusedLoopLevelDown = "CTRL+SHIFT+A"
+setFlowTypeToMultiline = "ALT+SHIFT+M"
+setFlowTypeToParallel = "ALT+SHIFT+P"
+setFlowTypeToInline = "ALT+SHIFT+I"
+findInFiles = "CTRL+SHIFT+F"
+findSymbol = "CTRL+T"
+aRestart = "CTRL+F4"
+aGotoNextError = "CTRL+ALT+N"
+aGotoPreviousError = "CTRL+ALT+P"
+videoPlayerTogglePlay = "Space K"
+videoPlayerRewind = "J"
+videoPlayerFastForward = "L"
+videoPlayerStepFrameBack = "Left"
+videoPlayerStepFrameForward = "Right"
+videoPlayerStepDrawBack = "SHIFT+Left"
+videoPlayerStepDrawForward = "SHIFT+Right"
+videoPlayerJumpStart = "Home"
+videoPlayerJumpEnd = "End"
+videoPlayerTogglePicker = "P"
+videoPlayerCancelPicker = "Esc"
+aHistoryBack = "CTRL+ALT+B"
+aHistoryForward = "CTRL+ALT+F"
+aRunToEntry = "CTRL+ALT+E"
+aResetOperation = "CTRL+ALT+R"
+aKeyboardShortcuts = "CTRL+ALT+K"
+aRunTests = "ALT+L"

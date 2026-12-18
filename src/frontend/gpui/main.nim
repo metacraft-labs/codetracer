@@ -163,6 +163,8 @@ import ./app/pane_names
 import ./app/edit_arm
 import ../view_vocabulary/pane_views   # `sourcePaneView`, for the redraw
 import ../viewmodel/host/keymap_preference
+import ../viewmodel/host/config_file
+import ./settings_leaf
 import ../viewmodel/viewmodels/find_dispatch   # the in-document find's operations, shared with zgui
 import ../view_vocabulary/find_widget_view   # the in-document find's widget, shared with zgui
 import ../viewmodel/keymap/alt_tap
@@ -1302,6 +1304,9 @@ proc drawVerificationPane(r: GpuiRenderer)
   ## PLAT-63: forward-declared; defined beside Problems' drawing.
   ## PLAT-55: forward-declared; defined beside Test Results' drawing.
 proc drawBuildPane(r: GpuiRenderer)
+proc drawSettingsPane(r: GpuiRenderer)
+proc openSettingsTab(r: GpuiRenderer; category: SettingsCategoryId = scAppearance)
+proc pressSettings(r: GpuiRenderer; x, y: int): bool
   ## PLAT-56: forward-declared; defined beside Problems' drawing.
   ## PLAT-57: forward-declared; defined beside the Terminal Output pane's.
   ## PLAT-52: the Terminal Output pane, drawn natively (defined with its
@@ -1685,6 +1690,13 @@ var
   gKeybindings: KeybindingsLoad
     ## The user's `keybindings.json` as it last loaded, for the re-read when
     ## it changes on disk.
+  gSettingsVM: SettingsPageVM = nil
+    ## CTFEAT-M6: headless Settings ViewModel shared across Desktop/Web, GPUI,
+    ## and TUI (`CFG-AREQ1`..`CFG-AREQ4`).
+  gSettingsPane: GSettingsPaneState = initGSettingsPane()
+  gSettingsLayout: GSettingsLayout
+  gSettingsOpen = false
+  gConfigWatch: ConfigFileWatch
   gListDrag: ListScrubDrag
     ## PLAT-51: a press held on the Event Log's or the Call Trace's
     ## scrollbar scrubber thumb.
@@ -2753,7 +2765,7 @@ proc drawArrangement(r: GpuiRenderer): bool =
     return false
   gGeom = windowGeometryOf(layout, projection.state, pendingViewportWidth,
                            pendingViewportHeight, GpuiTopBandPx,
-                           @[($paneEditor, gEditorTab)],
+                           @[($paneEditor, if gSettingsOpen: "Settings" else: gEditorTab)],
                            footerLeadPx(footerInfo()))
   if gGeom.root < 0:
     return false
@@ -2808,6 +2820,8 @@ proc drawArrangement(r: GpuiRenderer): bool =
   drawVerificationPane(r)
   # PLAT-56: and Build Output from its own.
   drawBuildPane(r)
+  # CTFEAT-M6: Settings virtual file tab hosted inside the main editor pane.
+  drawSettingsPane(r)
   # PLAT-51: and the list panes' scrubbers from theirs.
   drawListScrubbers(r)
   # V6: the VCS history follows the body it was laid out with — once the
@@ -4737,6 +4751,8 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
     # PLAT-59: the Visual Replay panes' presses (the transport, the
     # scrubbers, the picker; a history row; a shader step); the pane takes
     # the focus.
+    if pressSettings(r, x, y):
+      return
     if pressVisual(r, x, y):
       return
     # PLAT-60: the Low Level Code pane's presses (an instruction goes to its
@@ -5467,6 +5483,8 @@ type
     gmrExtensions
       ## View › Extensions: opens the Extensions Marketplace virtual page tab
       ## inside the main editor leaf (`ExtensionsPageVM`, EXT-AREQ1).
+    gmrSettings
+      ## Settings virtual file tab (`preferences`, `aOptions`).
     gmrExit
       ## File › Exit CodeTracer: the event loop stopped (`gpui_quit`), which
       ## ends the window as its own close does.
@@ -5559,6 +5577,7 @@ proc gpuiMenuRouteOf(action: string): GpuiMenuRoute =
   of "aExit": GpuiMenuRoute(kind: gmrExit)
   of AboutAction: GpuiMenuRoute(kind: gmrAbout)
   of "aExtensions": GpuiMenuRoute(kind: gmrExtensions)
+  of "preferences", "aOptions": GpuiMenuRoute(kind: gmrSettings)
   # File: the Welcome Screen's own flows (Multi-Window-Tab-Management.md rule
   # 3, Welcome-Screen.md § The native front-ends), as in the terminal.
   of "aNewTraceTab": GpuiMenuRoute(kind: gmrNewTab)
@@ -8257,6 +8276,7 @@ proc runGpuiMenuAction(r: GpuiRenderer; action: string) =
       gExtensionsVM = createExtensionsPageVM(edVm, createNativeExtensionsPort())
     gExtensionsVM.openExtensionsPage()
     showPaneFromMenu(r, paneEditor)
+  of gmrSettings: openSettingsTab(r)
   of gmrPane: showPaneFromMenu(r, route.pane)
   of gmrGeneratedC: showGeneratedC(r)
   of gmrExit:
@@ -13640,6 +13660,112 @@ proc pollKeybindings() =
   else:
     applyKeybindings(fresh)
 
+proc initGpuiSettings() =
+  ## Initialize the shared `SettingsPageVM` backed by `config.toml` (with
+  ## legacy `.config.yaml` import fallback) and live keymap/shortcut sync.
+  if not gSettingsVM.isNil:
+    return
+  gConfigWatch = loadOrInitConfigFile()
+  gSettingsVM = newSettingsPageVM(
+    gConfigWatch.lastText,
+    baseKeymap = gRouter.base,
+    userKeybindingsJson = (if gKeybindings.path.len > 0 and fileExists(gKeybindings.path):
+                             readConfigFile(gKeybindings.path).text
+                           else: ""))
+  gSettingsVM.configFilePath.val = gConfigWatch.path
+  let curTheme = gSettingsVM.getSettingValue("theme").asString().toLowerAscii()
+  gSettingsPane.isLightTheme = ("white" in curTheme or "light" in curTheme)
+
+  gSettingsVM.onConfigWrite = proc(dottedKey: string; val: TomlValue; fullToml: string) =
+    if dottedKey.len > 0:
+      discard writeTomlConfigKey(gConfigWatch, dottedKey, val)
+    else:
+      discard writeTomlConfigText(gConfigWatch, fullToml)
+
+  gSettingsVM.onRuntimeSettingChanged = proc(dottedKey: string; val: TomlValue) =
+    if dottedKey == "theme":
+      let t = val.asString().toLowerAscii()
+      gSettingsPane.isLightTheme = ("white" in t or "light" in t)
+
+  gSettingsVM.onRuntimeReload = proc(vals: Table[string, TomlValue]) =
+    if vals.hasKey("theme"):
+      let t = vals["theme"].asString().toLowerAscii()
+      gSettingsPane.isLightTheme = ("white" in t or "light" in t)
+
+  gSettingsVM.onKeymapModeChanged = proc(mode: BaseKeymap) =
+    if not openArm.isNil:
+      openArm.doc.switchModel(mode)
+    for arm in gFolderArms.values:
+      arm.doc.switchModel(mode)
+    for arm in gEditArms.values:
+      if arm != openArm:
+        arm.doc.switchModel(mode)
+    for d in gDebugDocs.mvalues:
+      d.switchModel(mode)
+    gRouter.switchBase(mode, ksCommand)
+    refreshMenuShortcuts()
+    discard saveKeymapPreference(mode)
+
+  gSettingsVM.onKeybindingsChanged = proc(jsonText, presetId: string) =
+    let targetPath = if gKeybindings.path.len > 0: gKeybindings.path
+                     else: keybindingsPath()
+    if targetPath.len > 0:
+      let wr = writeConfigFile(targetPath, jsonText)
+      if wr.ok:
+        applyKeybindings(readKeybindings(targetPath))
+
+proc pollConfigFile(r: GpuiRenderer) =
+  if gSettingsVM.isNil or gConfigWatch.path.len == 0:
+    return
+  if not hasExternalChange(gConfigWatch):
+    return
+  let res = reloadConfigFile(gConfigWatch)
+  if res.changed:
+    discard gSettingsVM.reloadFromExternalToml(res.text)
+    if gSettingsOpen:
+      drawSettingsPane(r)
+
+proc editorSettingsBody(): PxRect =
+  let i = gGeom.tabsNodeOfPane($paneEditor)
+  if i < 0:
+    return PxRect()
+  let n = gGeom.nodes[i]
+  if n.panes.len > 0 and n.active >= 0 and n.active < n.panes.len and
+     n.panes[n.active] != $paneEditor:
+    return PxRect()
+  n.body
+
+proc drawSettingsPane(r: GpuiRenderer) =
+  if not gSettingsOpen or gSettingsVM.isNil:
+    return
+  let pane = gPanes.getOrDefault($paneEditor)
+  if pane.isNil:
+    return
+  let body = editorSettingsBody()
+  if body.w <= 0 or body.h <= 0:
+    return
+  gSettingsLayout = drawSettingsLeaf(r, pane, gSettingsVM, gSettingsPane, body)
+  applyTextFaces(r, pane)
+
+proc openSettingsTab(r: GpuiRenderer; category: SettingsCategoryId = scAppearance) =
+  initGpuiSettings()
+  gSettingsOpen = true
+  gSettingsVM.selectCategory(category)
+  gFocusPane = $paneEditor
+  gFocusShown = true
+  discard drawArrangement(r)
+
+proc pressSettings(r: GpuiRenderer; x, y: int): bool =
+  if not gSettingsOpen or gSettingsVM.isNil:
+    return false
+  let hit = hitTestSettingsLeaf(gSettingsLayout, x, y)
+  if hit.kind == gshNone:
+    return false
+  if applySettingsHit(gSettingsPane, gSettingsVM, hit):
+    drawSettingsPane(r)
+    drawTopBar(r)
+  true
+
 proc runDebugEditorOperation(r: GpuiRenderer; res: EditingResolution;
                              nowMs: int64) =
   ## A vocabulary operation (or a character) on the shown file's document:
@@ -14529,6 +14655,8 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
                  "view.scroll-right-half", "view.scroll-to-line-start"],
                 act(runGpuiViewOperation(r, c.name)))
   window.bindOp("help.keyboard-shortcuts", act(showShortcutReference(r)))
+  window.bindOp("preferences.open", act(openSettingsTab(r)))
+  window.bindOp("preferences.options", act(openSettingsTab(r)))
   # The desktop's `Ctrl+N` (CUA `session-tabs.new`): a new tab on the
   # Welcome screen, as the strip's "+" opens one — the element table answers
   # only the "+"'s press, so the key reaches it here.
@@ -14851,6 +14979,13 @@ proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string]) =
   # The user's file changed since it loaded: the key resolves under the new
   # rows (the window's loop has no frame hook of its own to poll from).
   pollKeybindings()
+  pollConfigFile(r)
+  if gSettingsOpen and not gSettingsVM.isNil and
+     gSettingsVM.recordingOperation.val.len > 0:
+    if gSettingsVM.feedRecordedKey(name):
+      drawSettingsPane(r)
+      drawTopBar(r)
+      return
   if editorFocused():
     discard debugDocumentFor(editorPath(), gEditorSurface.executionLine)
   syncOverlayLayers()
@@ -18234,6 +18369,7 @@ proc runOpen(cmd: GpuiCommand): int =
                   of "flag": ksFlag
                   of "stored": ksStored
                   else: ksDefault)
+  initGpuiSettings()
   gOmnibar = newOmnibarVM()
   gOmnibar.setIndex(omnibarIndexOf(session.session.fileTreeVM,
                                    session.session.store, gMenu,

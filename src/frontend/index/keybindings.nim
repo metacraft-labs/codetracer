@@ -150,3 +150,20 @@ proc onKeybindingsRequest*(sender: js, response: js) {.async.} =
   ## The renderer's router asks for the file when it is installed (it may
   ## have missed the start-up send).
   sendKeybindings()
+
+proc onKeybindingsSave*(sender: js, response: js) {.async.} =
+  ## Settings > Keyboard Shortcuts (`CFG-AREQ3`): persist updated
+  ## `keybindings.json` text strictly through `common/config_file_write` and
+  ## broadcast to every client immediately.
+  if response[cstring"text"].isUndefined or response[cstring"text"].isNil:
+    return
+  let next = $cast[cstring](response[cstring"text"])
+  let path = keybindingsPath()
+  let current = readConfigFile(path)
+  let wr =
+    if current.ok: writeConfigFile(path, next, current.stamp)
+    else: writeConfigFile(path, next)
+  if not wr.ok:
+    warnPrint "keybindings: could not save ", path, ": ", wr.failureText
+  else:
+    forEveryClient(proc() = sendKeybindings())
