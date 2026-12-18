@@ -13,14 +13,22 @@
 // there; keep the two definitions identical.
 CONTROL_GAP = unit(gap-control / 16, 'rem')
 
-// List hover — ONE hover for every row of a list, menu, table or tree: the row's
-// background becomes `surface/primary/secondary-hover` (#333333), across the
-// whole row, with square corners, and nothing else changes — not the text
-// colour, not a border.  It is the VCS panel's row hover (`.vcs-commit-header`,
-// vcs.styl), made the default everywhere.
+// List hover — ONE hover for every row of a list, table or tree in a panel: the
+// row's background becomes LIST_HOVER_BG (below), across the whole row, with
+// square corners, and nothing else changes — not the text colour, not a border.
+// It is the VCS panel's row hover (`.vcs-commit-header`, vcs.styl), made the
+// default everywhere.
 //
 // Not for the code editor, its gutters or code lines: those keep their own.
-LIST_HOVER_BG = colors-ui-surface-primary-secondary-hover
+//
+// A step quieter than the selected row (Nikolay, 2026-12-14, D-64): the panel's
+// own ground taken part of the way to `secondary-hover` — 60 % in dark (#2F2F2F
+// on the #282828 panel), 40 % in light (#E6E4E1 on #EFEEEC) — so the hover shows
+// equally in both themes (about 1.10:1 on the panel) and stays under the
+// selected row's fill (`secondary-hover` 1.17 / 1.25:1, `editor/surface/select`
+// 1.37 / 1.12:1).  A selected row keeps its own fill, not this.  Menus and
+// dropdowns don't use it (D-30).
+LIST_HOVER_BG = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-primary-secondary-hover, by-mode(60, 40))
 
 // The hover on a dropdown's rows: a step quieter, so it reads apart from the
 // chosen row's fill (Nikolay, 2026-11-02; docs/UI-Design-Decisions.md, D-30).

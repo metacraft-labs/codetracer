@@ -42,7 +42,8 @@ when defined(js):
   import isonim/web/web_renderer
   import isonim/web/dom_api as isonim_dom
 
-  proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  when not declared(isonim_dom.stopPropagation):
+    proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
 
 import nim_agents_isonim_viewmodels/agent_harbor/fleet_vm
 

@@ -26,7 +26,9 @@ when defined(js):
   from ../viewmodel/views/isonim_status_view import
     StatusBaseModel, StatusNotificationActionRecord,
     StatusNotificationRecord, StatusShellCallbacks, StatusShellModel,
-    StatusBuildModel, renderStatusInto, StatusReportModel, ReportPanelState
+    StatusBuildModel, renderStatusInto, StatusReportModel, ReportPanelState,
+    NotificationHistoryFilter, NotificationHistoryModel,
+    NotificationHistoryCallbacks, renderNotificationHistoryInto
   # PLAT-56: the build indicator reads the shown tab's Build Output ViewModel.
   from build import buildVMInstance, onBuildStatusChange, revealBuildPane
   from ../viewmodel/viewmodels/build_vm import BuildVM, BuildStatus,
@@ -138,6 +140,25 @@ when defined(js):
   # `StatusComponent` type because only this module and its view read it.
   # App logs are on by default, the trace and the screenshot opt-in (Figma).
   var report = StatusReportModel(state: rpEditing, attachLogs: true)
+
+  # The Notifications panel's filter button (right sidebar), kept across
+  # openings of the panel, like the Problems panel's.
+  var notificationFilter = NotificationHistoryFilter.nhfAll
+
+  proc localClockText(epochMs: float): cstring {.importjs:
+    "new Date(#).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false})".}
+    ## The browser's own clock format. Not `std/times`: on the JS backend its
+    ## int64 arithmetic is BigInt, and `Notification.time` arrives as a plain
+    ## JS number, so `fromUnix(..).local` throws "Cannot mix BigInt and other
+    ## types" and takes the whole status-bar render down with it.
+
+  proc notificationTimeText(unixSeconds: int64): string =
+    ## "14:05:31", the arrival time in local time; empty for a notice made
+    ## without one.
+    let seconds = float(unixSeconds)
+    if seconds <= 0.0:
+      return ""
+    $localClockText(seconds * 1000.0)
 
   proc resetReport() =
     report = StatusReportModel(state: rpEditing, attachLogs: true)
@@ -336,7 +357,8 @@ when defined(js):
       variantClass: notificationVariantClass(notification, dismiss),
       text: $notification.text,
       dismissible: dismiss,
-      actions: actions)
+      actions: actions,
+      timeText: notificationTimeText(notification.time))
 
   proc statusBuildModel(): StatusBuildModel =
     ## PLAT-56 (Build-Output-Pane.md §3.10): the current build of the shown
@@ -517,26 +539,69 @@ when defined(js):
         self.notifications.high,
         dismiss = false)
 
-    var history: seq[StatusNotificationRecord] = @[]
-    if self.showNotifications:
-      for notificationId in countdown(self.notifications.high, 0):
-        history.add(self.statusNotificationRecord(
-          self.notifications[notificationId],
-          notificationId,
-          dismiss = false))
-
     StatusShellModel(
       activeNotifications: activeNotifications,
       hasOperationNotification: hasOperationNotification,
       operationNotification: operationNotification,
       base: self.statusBaseModel(),
-      showNotifications: self.showNotifications,
-      notificationHistory: history,
       showBugReport: self.showBugReport,
       report: (block:
         var r = report
         r.traceLabel = self.reportTraceLabel()
         r))
+
+  proc notificationHistoryModel(self: StatusComponent): NotificationHistoryModel =
+    ## The Notifications panel (right sidebar): every notice, newest first.
+    result.filter = notificationFilter
+    for notificationId in countdown(self.notifications.high, 0):
+      result.history.add(self.statusNotificationRecord(
+        self.notifications[notificationId],
+        notificationId,
+        dismiss = false))
+
+  proc notificationHistoryCallbacks(
+      self: StatusComponent): NotificationHistoryCallbacks =
+    NotificationHistoryCallbacks(
+      onFilter: proc(filter: NotificationHistoryFilter) =
+        notificationFilter = filter
+        self.redraw(),
+      onAction: proc(notificationIndex: int; actionIndex: int) =
+        if notificationIndex >= 0 and notificationIndex < self.notifications.len:
+          let notification = self.notifications[notificationIndex]
+          if actionIndex >= 0 and actionIndex < notification.actions.len:
+            notification.actions[actionIndex].handler()
+            self.deactivateNotification(notification))
+
+  proc renderNotificationPanel(self: StatusComponent) =
+    ## Fill the Notifications panel, wherever it sits (the right sidebar's
+    ## slide-out, pinned, or docked as a tab). It has no session of its own
+    ## to render it: the notices live on this component, so each status
+    ## render pass draws it too, and `renderNotificationHistoryInto` skips
+    ## the work while nothing in it changed.
+    let host = dom_api.getElementById(dom_api.document,
+                                      cstring"notificationsComponent-0")
+    if dom_api.isNodeNil(dom_api.Node(host)):
+      return
+    renderNotificationHistoryInto(WebRenderer(), host,
+      self.notificationHistoryModel(), self.notificationHistoryCallbacks())
+
+  proc toggleNotificationsPane*(data: Data) =
+    ## View › Notifications: the Notifications side panel opened or closed,
+    ## the same as a click on its tab in the right sidebar strip. A panel
+    ## docked into the sidebar is already on screen and stays; one the user
+    ## moved into the layout as a tab is brought forward.
+    if data.isNil:
+      return
+    if not autoHideState.isNil:
+      let panel = autoHideState.findPanelByContent(Content.Notifications)
+      if not panel.isNil:
+        if not (autoHideState.dockedVisible and
+                autoHideState.dockedPanel == panel):
+          showOverlay(panel)
+        return
+    if not data.ui.layout.isNil and
+        data.ui.componentMapping[Content.Notifications].len > 0:
+      data.openLayoutTab(Content.Notifications)
 
   proc statusShellCallbacks(self: StatusComponent): StatusShellCallbacks =
     StatusShellCallbacks(
@@ -656,6 +721,7 @@ when defined(js):
       let r = WebRenderer()
       let rebuilt = renderStatusInto(
         r, container, model, self.statusShellCallbacks())
+      self.renderNotificationPanel()
       if rebuilt:
         inc statusShellRebuilds
         # The collapsed icon zone and the bottom strip are hosts *inside*

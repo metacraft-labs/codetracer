@@ -341,5 +341,7 @@ body.ct-origin-panel-open #root-container
   font-size: 0.75rem
   line-height: 1rem
   white-space: nowrap
-  background-color: colors-ui-surface-alert-information
-  color: on-status-text('information')
+  // Light theme: the information blue at 15 % behind blue-900 ink, a tint
+  // not a slab (Nikolay, 2026-12-14); the dark sheets keep the solid tag.
+  background-color: by-mode(colors-ui-surface-alert-information, rgba(colors-blue-900, 0.15))
+  color: by-mode(on-status-text('information'), colors-blue-900)

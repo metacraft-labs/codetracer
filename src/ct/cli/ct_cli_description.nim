@@ -169,6 +169,8 @@ cliConfiguration(CtCli, "ct", exported = true):
   subcmd "ci":
     flag ciToken is Option[string], perSource = [cli = "token"], help = "CI API token " & "(uses CODETRACER_TOKEN " & "env var if omitted)", env = ["TOKEN"]
     flag ciBaseUrl is Option[string], perSource = [cli = "base-url"], help = "Override the " & "remote server URL", env = ["BASE_URL"]
+    flag ciOrg is Option[string], perSource = [cli = "org"], help = "Organization slug or tenant UUID", env = ["ORG"]
+    boolFlag ciJson is bool, perSource = [cli = "json"], default = false, help = "Emit machine-readable JSON output", env = ["JSON"]
     call:
       discard
     subcmd "noCommand", visibility = hidden:
@@ -202,9 +204,67 @@ cliConfiguration(CtCli, "ct", exported = true):
     subcmd "log":
       pos ciLogMessage is string, help = "Log message to append", env = ["CILOGMESSAGE"]
     subcmd "status":
-      discard
+      pos ciStatusRunId is Option[string], required = false, help = "Run ID (uses active local run if omitted)", env = ["CISTATUSRUNID"]
     subcmd "cancel":
+      pos ciCancelRunId is Option[string], required = false, help = "Run ID to cancel (uses active local run if omitted)", env = ["CICANCELRUNID"]
+    subcmd "whoami":
       discard
+    subcmd "orgs":
+      discard
+    subcmd "projects":
+      pos ciProjectsAction is string, default = "list", required = false, help = "Action: list, show, create, update, insights", env = ["CIPROJECTSACTION"]
+      pos ciProjectsTarget is Option[string], required = false, help = "Project slug or UUID (for show, update, insights)", env = ["CIPROJECTSTARGET"]
+      flag ciProjectsRepo is Option[string], perSource = [cli = "repo"], help = "Repository URL (for create)", env = ["REPO"]
+      flag ciProjectsName is Option[string], perSource = [cli = "name"], help = "Project display name (for create/update)", env = ["NAME"]
+      flag ciProjectsDefaultBranch is Option[string], perSource = [cli = "default-branch"], help = "Default git branch (for create/update)", env = ["DEFAULT_BRANCH"]
+      boolFlag ciProjectsCreateToken is bool, perSource = [cli = "create-token"], default = false, help = "Mint an initial project-scoped CI token on create", env = ["CREATE_TOKEN"]
+    subcmd "runs":
+      flag ciRunsStatus is Option[string], perSource = [cli = "status"], help = "Filter by status (Queued/Running/Succeeded/Failed/Canceled)", env = ["STATUS"]
+      flag ciRunsBranch is Option[string], perSource = [cli = "branch"], help = "Filter by branch name", env = ["BRANCH"]
+      flag ciRunsRepo is Option[string], perSource = [cli = "repo"], help = "Filter by repository URL", env = ["REPO"]
+      flag ciRunsProject is Option[string], perSource = [cli = "project"], help = "Filter by project slug or UUID", env = ["PROJECT"]
+      flag ciRunsSearch is Option[string], perSource = [cli = "search"], help = "Substring search on branch, commit, label, or #seq", env = ["SEARCH"]
+      flag ciRunsPage is int, perSource = [cli = "page"], default = 1, help = "Page number (1-based)", env = ["PAGE"]
+      flag ciRunsPageSize is int, perSource = [cli = "page-size"], default = 50, help = "Items per page (1..200)", env = ["PAGE_SIZE"]
+    subcmd "list":
+      flag ciListStatus is Option[string], perSource = [cli = "status"], help = "Filter by status (Queued/Running/Succeeded/Failed/Canceled)", env = ["STATUS"]
+      flag ciListBranch is Option[string], perSource = [cli = "branch"], help = "Filter by branch name", env = ["BRANCH"]
+      flag ciListRepo is Option[string], perSource = [cli = "repo"], help = "Filter by repository URL", env = ["REPO"]
+      flag ciListProject is Option[string], perSource = [cli = "project"], help = "Filter by project slug or UUID", env = ["PROJECT"]
+      flag ciListSearch is Option[string], perSource = [cli = "search"], help = "Substring search on branch, commit, label, or #seq", env = ["SEARCH"]
+      flag ciListPage is int, perSource = [cli = "page"], default = 1, help = "Page number (1-based)", env = ["PAGE"]
+      flag ciListPageSize is int, perSource = [cli = "page-size"], default = 50, help = "Items per page (1..200)", env = ["PAGE_SIZE"]
+    subcmd "logs":
+      pos ciLogsRunId is Option[string], required = false, help = "Run ID (uses active local run if omitted)", env = ["CILOGSRUNID"]
+      flag ciLogsPid is Option[int], perSource = [cli = "pid"], help = "Filter logs to a specific process PID", env = ["PID"]
+      flag ciLogsStream is Option[string], perSource = [cli = "stream"], help = "Filter by stream (stdout or stderr)", env = ["STREAM"]
+      flag ciLogsAfterSequence is int, perSource = [cli = "after-sequence"], default = 0, help = "Return chunks after this sequence number", env = ["AFTER_SEQUENCE"]
+      flag ciLogsLimit is int, perSource = [cli = "limit"], default = 100, help = "Maximum number of log chunks (1..1000)", env = ["LIMIT"]
+      boolFlag ciLogsFollow is bool, perSource = [cli = "follow"], short = 'f', alias = "--f", default = false, help = "Stream live logs via SSE", env = ["FOLLOW"]
+      boolFlag ciLogsRaw is bool, perSource = [cli = "raw"], default = false, help = "Fetch raw plain-text log output", env = ["RAW"]
+      boolFlag ciLogsStripAnsi is bool, perSource = [cli = "strip-ansi"], default = false, help = "Strip ANSI escape sequences in raw mode", env = ["STRIP_ANSI"]
+    subcmd "processes":
+      pos ciProcessesRunId is Option[string], required = false, help = "Run ID (uses active local run if omitted)", env = ["CIPROCESSESRUNID"]
+      flag ciProcessesPid is Option[int], perSource = [cli = "pid"], help = "Inspect a single process PID", env = ["PID"]
+      boolFlag ciProcessesMetrics is bool, perSource = [cli = "metrics"], default = false, help = "Show resource metrics for --pid", env = ["METRICS"]
+      boolFlag ciProcessesEnv is bool, perSource = [cli = "env"], default = false, help = "Show environment variables for --pid", env = ["ENV"]
+    subcmd "traces":
+      pos ciTracesRunId is Option[string], required = false, help = "Run ID (uses active local run if omitted)", env = ["CITRACESRUNID"]
+    subcmd "download":
+      pos ciDownloadRunId is string, help = "Run ID containing the trace", env = ["CIDOWNLOADRUNID"]
+      pos ciDownloadTraceId is string, help = "Trace ID to download", env = ["CIDOWNLOADTRACEID"]
+      flag ciDownloadOutput is Option[string], perSource = [cli = "output"], short = 'o', alias = "--o", help = "Destination file path", env = ["OUTPUT"]
+      boolFlag ciDownloadUrlOnly is bool, perSource = [cli = "url-only"], default = false, help = "Print presigned download URL without downloading", env = ["URL_ONLY"]
+    subcmd "retry":
+      pos ciRetryRunId is string, help = "Run ID to retry", env = ["CIRETRYRUNID"]
+    subcmd "insights":
+      flag ciInsightsProject is Option[string], perSource = [cli = "project"], help = "Project slug or UUID (organization-wide if omitted)", env = ["PROJECT"]
+    subcmd "token":
+      pos ciTokenAction is string, default = "list", required = false, help = "Action: list, create, revoke", env = ["CITOKENACTION"]
+      pos ciTokenId is Option[string], required = false, help = "Token ID (for revoke)", env = ["CITOKENID"]
+      flag ciTokenName is Option[string], perSource = [cli = "name"], help = "Human-readable token label (for create)", env = ["NAME"]
+      flag ciTokenScopes is Option[string], perSource = [cli = "scopes"], help = "Comma-separated scopes (default: ci:write,traces:upload)", env = ["SCOPES"]
+      flag ciTokenProject is Option[string], perSource = [cli = "project"], help = "Scope token to project slug or UUID", env = ["PROJECT"]
   subcmd "index-diff":
     pos indexDiffTracePath is string, complete = cliCompleteFiles, help = "Path to a trace with " & "diffs: for now indexing " & "only a single trace", env = ["INDEXDIFFTRACEPATH"]
   subcmd "edit":
@@ -266,6 +326,8 @@ cliConfiguration(CtCli, "ct", exported = true):
     pos doctorLanguage is string, required = false, help = "Recorder to probe " & "(python, ruby, javascript, ...), or `terminal` for this " & "terminal's capability report and glyph test card. " & "Omit to probe every known recorder.", env = ["DOCTORLANGUAGE"]
   subcmd "plugins":
     pos pluginsAction is string, required = false, help = "status (the default): every installed plugin, whether it is enabled, its grants, why a package did not load, and the last session's plugin faults.", env = ["PLUGINSACTION"]
+  subcmd "extensions", help = "Search, install, update, uninstall, list, or publish CodeTracer extensions":
+    pos extensionsAction is string, required = false, values = ["search", "info", "install", "update", "uninstall", "list", "enable", "disable", "publish", "help"], help = "Extensions subcommand (search, info, install, update, uninstall, list, enable, disable, publish).", env = ["EXTENSIONSACTION"]
   subcmd "ct-describe-commands":
     discard
   subcmd "ct-help":

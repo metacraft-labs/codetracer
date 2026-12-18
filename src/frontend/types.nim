@@ -1854,6 +1854,17 @@ type
     ## a div someone mounted into a GoldenLayout container.
     discard
 
+  CIComponent* = ref object of Component
+    ## CodeTracer CI narrow-sidebar pane (`Content.CI`). Stateless: all state
+    ## lives in `viewmodel/viewmodels/ci_panel_vm.CiPanelVM`.
+    discard
+
+  CiLogTabComponent* = ref object of Component
+    ## Read-only virtual-file CI log tab (`Content.CiLog`) opened in the main
+    ## editor area (`ct-ci://run/<id>/log`, `ct-ci://run/<id>/process/<pid>/log`).
+    logUri*: cstring
+    logTitle*: cstring
+
   PointListComponent* = ref object of Component
     ## PLAT-40's Point List pane. Stateless: it draws
     ## `viewmodel/viewmodels/point_list_vm.PointListVM`, the ViewModel
@@ -1863,6 +1874,20 @@ type
   ConstraintsComponent* = ref object of Component
     ## NS9's Constraints pane. Stateless for the same reason; see
     ## `viewmodel/viewmodels/constraints_vm.ConstraintsVM`.
+    discard
+
+  SequenceDiagramComponent* = ref object of Component
+    ## Strictly backend-windowed multi-process Sequence Diagram pane; see
+    ## `viewmodel/viewmodels/sequence_diagram_vm.SequenceDiagramVM`.
+    discard
+
+  ExtensionsPageComponent* = ref object of Component
+    ## Extensions Marketplace virtual page tab (`ct-virtual://extensions`);
+    ## see `viewmodel/viewmodels/extensions_page_vm.ExtensionsPageVM`.
+  NotificationsComponent* = ref object of Component
+    ## The notification history sidebar pane (`Content.Notifications`). It
+    ## holds no state: the notices are the status component's, which draws
+    ## them into the pane's container (`ui/status.renderNotificationPanes`).
     discard
 
   TraceLogComponent* = ref object of Component
@@ -3070,6 +3095,11 @@ method independentTabPath*(self: UnifiedDiffComponent): cstring =
   ## A diff tab is identified by the target it shows, so a second `View Diff`
   ## on the same file focuses the tab that already shows it (#611).
   if self.diffTarget.isNil: cstring"" else: self.diffTarget
+
+method independentTabPath*(self: CiLogTabComponent): cstring =
+  ## A virtual CI log tab is keyed by its `ct-ci://` URI so clicking the same
+  ## run or process log focuses the already-open editor-area tab.
+  if self.logUri.isNil: cstring"" else: self.logUri
 
 method restart*(self: Component) {.base.} =
   discard

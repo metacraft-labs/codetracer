@@ -82,6 +82,11 @@
   overflow-x: hidden
   min-height: 0
 
+// The message while the list shows no row: the look is every empty panel's
+// (empty_states.styl, D-78); here only when it shows.
+.request-panel-empty.hidden
+  display: none
+
 // ---------------------------------------------------------------------------
 // Rows
 // ---------------------------------------------------------------------------
@@ -94,7 +99,7 @@
   color: colors-ui-text-primary-body-subtle
 
   &:hover
-    background: colors-ui-surface-primary-secondary-hover
+    background: LIST_HOVER_BG
 
   &.selected
     background: colors-ui-surface-action-primary

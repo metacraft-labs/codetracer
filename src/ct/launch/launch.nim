@@ -8,7 +8,7 @@ import
                       activate_command, check_license_command, remote_config ],
   ../trace/[ replay, record, run, metadata, host, import_command, trace_forward,
              replay_backend_env ],
-  ../ci/[ ci_commands ],
+  ../ci/[ ci_commands, mcl_credentials ],
   ../codetracerconf,
   ../cli/ct_completion,
   ../review_cli,
@@ -17,6 +17,7 @@ import
   ../stylus/[deploy, record, arb_node_utils],
   ../doctor,
   ../plugins_cli,
+  ../extensions_cli,
   ui_dispatch,
   ../gfx_replay,
   backends,
@@ -485,46 +486,121 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
         let res = Json.encode(transactions)
         echo res
     of StartupCommand.ci:
-      let token = resolveToken(conf.ciToken)
-      let baseUrl = resolveBaseUrl(conf.ciBaseUrl)
+      let mclAuth = resolveMclAuth(
+        cliToken = conf.ciToken,
+        cliBaseUrl = conf.ciBaseUrl,
+        cliOrg = conf.ciOrg,
+        allowRunnerToken = conf.ciCommand in {
+          CICommand.start, CICommand.attach, CICommand.exec,
+          CICommand.finish, CICommand.run, CICommand.log,
+          CICommand.status, CICommand.cancel,
+        },
+      )
       case conf.ciCommand:
       of CICommand.noCommand:
         echo "No CI subcommand specified. Use 'ct ci --help' for usage."
         quit(1)
       of CICommand.start:
+        let token = resolveToken(conf.ciToken, allowRunnerToken = true)
         ciStartCommand(
-          token, baseUrl,
+          token, mclAuth.baseUrl,
           conf.ciStartRepo, conf.ciStartCommit,
           conf.ciStartBranch, conf.ciStartBaseCommit,
           conf.ciStartLabel,
-          conf.ciStartMonitorProcesses)
+          conf.ciStartMonitorProcesses,
+          tenantId = mclAuth.org)
       of CICommand.attach:
-        ciAttachCommand(token, baseUrl, conf.ciAttachRunId)
+        let token = resolveToken(conf.ciToken, allowRunnerToken = true)
+        ciAttachCommand(token, mclAuth.baseUrl, conf.ciAttachRunId)
       of CICommand.exec:
+        let token = resolveToken(conf.ciToken, allowRunnerToken = true)
         let exitCode = ciExecCommand(
-          token, baseUrl,
+          token, mclAuth.baseUrl,
           conf.ciExecProgram,
           conf.ciExecArgs, conf.ciExecRecord,
           conf.ciExecMonitorProcesses)
         if exitCode != 0:
           quit(exitCode)
       of CICommand.finish:
-        ciFinishCommand(token, baseUrl, conf.ciFinishStatus)
+        let token = resolveToken(conf.ciToken, allowRunnerToken = true)
+        ciFinishCommand(token, mclAuth.baseUrl, conf.ciFinishStatus)
       of CICommand.run:
+        let token = resolveToken(conf.ciToken, allowRunnerToken = true)
         ciRunCommand(
-          token, baseUrl,
+          token, mclAuth.baseUrl,
           conf.ciRunRepo, conf.ciRunCommit,
           conf.ciRunBranch, conf.ciRunBaseCommit,
           conf.ciRunLabel,
           conf.ciRunMonitorProcesses,
           conf.ciRunRecord,
-          conf.ciRunProgram, conf.ciRunArgs)
+          conf.ciRunProgram, conf.ciRunArgs,
+          tenantId = mclAuth.org)
       of CICommand.log:
-        ciLogCommand(token, baseUrl, conf.ciLogMessage)
+        let token = resolveToken(conf.ciToken, allowRunnerToken = true)
+        ciLogCommand(token, mclAuth.baseUrl, conf.ciLogMessage)
       of CICommand.status:
-        ciStatusCommand(token, baseUrl)
+        let code = ciStatusCommand(mclAuth, conf.ciStatusRunId, conf.ciJson)
+        if code != 0: quit(code)
       of CICommand.cancel:
-        ciCancelCommand(token, baseUrl)
+        let code = ciCancelCommand(mclAuth, conf.ciCancelRunId, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.whoami:
+        let code = ciWhoamiCommand(mclAuth, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.orgs:
+        let code = ciOrgsCommand(mclAuth, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.projects:
+        let code = ciProjectsCommand(
+          mclAuth, conf.ciProjectsAction, conf.ciProjectsTarget,
+          conf.ciProjectsRepo, conf.ciProjectsName,
+          conf.ciProjectsDefaultBranch, conf.ciProjectsCreateToken,
+          conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.runs:
+        let code = ciListRunsCommand(
+          mclAuth, conf.ciRunsStatus, conf.ciRunsBranch, conf.ciRunsRepo,
+          conf.ciRunsProject, conf.ciRunsSearch,
+          conf.ciRunsPage, conf.ciRunsPageSize, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.list:
+        let code = ciListRunsCommand(
+          mclAuth, conf.ciListStatus, conf.ciListBranch, conf.ciListRepo,
+          conf.ciListProject, conf.ciListSearch,
+          conf.ciListPage, conf.ciListPageSize, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.logs:
+        let code = ciLogsCommand(
+          mclAuth, conf.ciLogsRunId, conf.ciLogsPid, conf.ciLogsStream,
+          conf.ciLogsAfterSequence, conf.ciLogsLimit,
+          conf.ciLogsFollow, conf.ciLogsRaw, conf.ciLogsStripAnsi,
+          conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.processes:
+        let code = ciProcessesCommand(
+          mclAuth, conf.ciProcessesRunId, conf.ciProcessesPid,
+          conf.ciProcessesMetrics, conf.ciProcessesEnv, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.traces:
+        let code = ciTracesCommand(mclAuth, conf.ciTracesRunId, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.download:
+        let code = ciDownloadCommand(
+          mclAuth, conf.ciDownloadRunId, conf.ciDownloadTraceId,
+          conf.ciDownloadOutput, conf.ciDownloadUrlOnly, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.retry:
+        let code = ciRetryCommand(mclAuth, conf.ciRetryRunId, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.insights:
+        let code = ciInsightsCommand(mclAuth, conf.ciInsightsProject, conf.ciJson)
+        if code != 0: quit(code)
+      of CICommand.token:
+        let code = ciTokenCommand(
+          mclAuth, conf.ciTokenAction, conf.ciTokenName,
+          conf.ciTokenScopes, conf.ciTokenProject, conf.ciTokenId,
+          conf.ciJson)
+        if code != 0: quit(code)
     of StartupCommand.`index-diff`:
       indexDiff(conf.indexDiffTracePath)
     of StartupCommand.edit:
@@ -697,6 +773,10 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
     of StartupCommand.plugins:
       # Extensibility-Model.md §11.6.5: the Plugins pane's report from disk.
       quit(pluginsCommand(conf.pluginsAction))
+    of StartupCommand.extensions:
+      # Dispatched directly in codetracer.nim with full argv; fallback here for confutils callers.
+      let sub = if conf.extensionsAction.len > 0: @[conf.extensionsAction] else: @[]
+      quit(extensionsCommand(sub))
     of StartupCommand.`ct-describe-commands`:
       # M7: emit the line-oriented description used by the launcher's
       # help-delegate algorithm. See spec §2.6.

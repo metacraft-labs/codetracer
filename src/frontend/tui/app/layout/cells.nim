@@ -122,6 +122,7 @@ proc terminalPaneName*(kind: PaneKind): string =
   of panePixelHistory: "Pixel History"
   of paneShaderDebug: "Shader Debug"
   of paneMacroExpansion: "Macro Expansion"
+  of paneCi: "CI"
 
 proc minPaneWidth*(kind: PaneKind): int =
   ## The narrowest column a pane can be given: its content's minimum, and

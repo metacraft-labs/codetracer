@@ -41,6 +41,12 @@
 .video-player-empty,
 .agent-workspace-empty,
 .vcs-no-repo-message,
+.repl-msg-wrapper,
+.test-results-empty,
+.constraints-absence,
+.low-level-code-empty,
+.build-empty,
+.request-panel-empty,
 .ct-counterexample-closed,
 .ct-counterexample:has(> .ct-counterexample-closed) > .ct-counterexample-provenance
   font-family: FONT_UI
@@ -49,7 +55,19 @@
   // italic, the only one of these that was; stating it here keeps any one
   // panel from drifting off the shared treatment the same way.
   font-style: normal
-  opacity: 0.6
+  // Running interface text: 300 in the dark theme, 400 in the light one
+  // (typography.md, "Dark theme: no weight above 300").  Most of these
+  // messages inherited 400 in both, so they read heavier than Shader Debug's
+  // and Pixel History's, which already followed the rule.
+  font-weight: by-mode(300, 400)
+  // The body text colour, dimmed.  Stated here because several panels gave
+  // their message a greyer colour of their own, which the 60% then made
+  // darker still than every other panel's.
+  color: colors-ui-text-primary-body
+  // 60% in dark (5.8:1 on the panel), 70% in light: at 60% the light theme's
+  // dark text came to 3.95:1, under WCAG AA's 4.5:1; 70% is 5.3:1, about as
+  // quiet as the dark theme's (Nikolay, 2026-12-17).
+  opacity: by-mode(0.6, 0.7)
   line-height: 1.25rem
   text-align: center
   // Required: these boxes take their width from the panel, so without it the
@@ -67,6 +85,26 @@
   // third-party table plugins, where it cannot be caught at the call site.
   br
     display: none
+
+// Some panels style their message under the panel's own class
+// (`.traceLog .trace-log-empty`), which outranks a single class whatever the
+// import order.  The same two-class selectors here, loaded last, put the shared
+// size and colour back on top, so a panel cannot drift off them (D-78).
+.traceLog .trace-log-empty,
+.flow-component .flow-steps-empty,
+.frame-viewer-component .frame-viewer-empty,
+.frame-viewer-component .frame-viewer-draw-calls-empty,
+.pixel-history-component .pixel-history-empty,
+.shader-debug-component .shader-debug-empty,
+.shader-debug-component .shader-debug-values-empty,
+.video-player-component .video-player-empty,
+.repl-msg-wrapper .repl-disabled-msg,
+.build-panel .build-empty
+  font-family: FONT_UI
+  font-size: 0.875rem
+  font-style: normal
+  font-weight: by-mode(300, 400)
+  color: colors-ui-text-primary-body
 
 // Centre every message in its panel, not just across it.  Most of these were
 // plain blocks sitting at the top of an otherwise empty panel; this gives them
@@ -96,6 +134,73 @@
   height: 100%
   justify-content: center
   align-items: center
+
+// Test Results and Constraints keep their headline row at the top, so their
+// message takes the rest of the pane (both panes are flex columns) and centres
+// in it.  `:not(.hidden)`: these nodes stay in the page while hidden, and this
+// file loads after ns9_panes.styl's `.hidden`, so a bare `display: flex` here
+// would show them.  The Constraints line is centred only while the pane has
+// no rows; beside rows it stays a note under them.
+.test-results-empty:not(.hidden),
+.constraints:has(> .constraints-body:empty) > .constraints-absence:not(.hidden)
+  display: flex
+  flex: 1 1 auto
+  justify-content: center
+  align-items: center
+
+// Messages the centring above cannot reach on its own (D-78):
+//
+// - Shader Debug and Pixel History put the message in an unnamed slot under
+//   their title bar, as tall as the text, so the slot takes the rest of the
+//   pane and the message fills it.
+// - Pixel History and Breakpoints keep their (empty) list beside the message,
+//   and the list's `flex: 1` took the spare height; while the message shows,
+//   the list gives it up.
+// - Breakpoints and BUILD write `display: block` on the message inline, which
+//   no stylesheet outranks, so it is centred the block way (`align-content`).
+// - Disassembly's slot is hidden while its editor is shown (`--editor-active`,
+//   low_level_editor.styl); that mode is left alone.
+.shader-debug-component > div:has(> .shader-debug-empty),
+.pixel-history-component > div:has(> .pixel-history-empty),
+.low-level-code:not(.low-level-code--editor-active) > .low-level-code-empty-slot:has(> .low-level-code-empty)
+  flex: 1 1 0
+  min-height: 0
+  display: flex
+  flex-direction: column
+
+.shader-debug-component > div > .shader-debug-empty,
+.pixel-history-component > div > .pixel-history-empty,
+.low-level-code-empty-slot > .low-level-code-empty
+  display: flex
+  flex: 1 1 auto
+  height: auto
+  justify-content: center
+  align-items: center
+
+.pixel-history-component:has(.pixel-history-empty) > .pixel-history-list,
+.point-list-component:has(> .point-list-empty:not([style*="none"])) > .point-list-items,
+.build-panel:has(> .build-empty:not([style*="none"])) > .build-output-container
+  flex: 0 0 0
+  // BUILD's output area is also `height: 100%` (#build), and empty here.
+  height: 0
+  min-height: 0
+
+// Requests: while the message shows, the (empty) list gives up its height.
+.request-panel:has(> .request-panel-empty:not(.hidden)) > .request-table-body
+  display: none
+
+.request-panel > .request-panel-empty:not(.hidden)
+  display: flex
+  justify-content: center
+  align-items: center
+
+.point-list-component > .point-list-empty,
+.build-panel > .build-empty,
+.request-panel > .request-panel-empty
+  flex: 1 1 0
+  min-height: 0
+  height: auto
+  align-content: center
 
 // The Verification panel's counterexample view always opens with its provenance
 // note — "the panel says what it is before it says anything it contains"

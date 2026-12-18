@@ -418,6 +418,15 @@ var currentThemeName = ""
   ## The name `monaco.editor.setTheme` was last called with.
 proc currentThemeNameJs(): cstring = cstring(currentThemeName)
 
+var themeListeners: seq[proc(dark: bool)]
+  ## Called on every `monaco.editor.setTheme`, after the shared editors have
+  ## followed it: what a shared editor's host draws from the theme outside
+  ## the editors themselves (the diff's change colours, `shared_diff_editor`).
+
+proc onSharedThemeChange*(f: proc(dark: bool)) =
+  ## Run `f` with the new theme's darkness whenever the desktop switches theme.
+  themeListeners.add f
+
 proc facadeOf*(ed: SharedEditor): JsObject =
   ## The editor's Monaco-shaped face. Built once; `ed.facade` keeps it.
   if not ed.facade.isNil: return ed.facade
@@ -701,6 +710,15 @@ proc facadeOf*(ed: SharedEditor): JsObject =
   f["onDidChangeModel"] = proc(h: JsObject): JsObject = ed.on("model", h)
   f["onDidDispose"] = proc(h: JsObject): JsObject = ed.on("dispose", h)
   f["onDidChangeConfiguration"] = proc(h: JsObject): JsObject = ed.on("configuration", h)
+  f["onDidChangeHiddenAreas"] = proc(h: JsObject): JsObject = ed.on("hiddenAreas", h)
+  f["getHiddenAreas"] = proc(): JsObject =
+    let arr = jsArray()
+    for span in ed.allHidden():
+      let r = jsNew()
+      r["startLineNumber"] = span.first + 1
+      r["endLineNumber"] = span.last + 1
+      arr.jsPush(r)
+    arr
   f["onDidPaste"] = proc(h: JsObject): JsObject = ed.on("paste", h)
   f["getTargetAtClientPoint"] = proc(x, y: float): JsObject = nil
   f["render"] = proc(force: bool) = ed.render()
@@ -731,6 +749,7 @@ proc installMonacoGlobals*() =
     let dark = not ($name).toLowerAscii.contains("white") and
                not ($name).toLowerAscii.contains("light") and $name != "vs"
     for ed in sharedEditors: ed.setDarkTheme(dark)
+    for f in themeListeners: f(dark)
   let listModels = proc(): JsObject =
     result = jsArray()
     for ed in sharedEditors:

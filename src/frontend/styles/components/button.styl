@@ -31,6 +31,12 @@ CONTROL_HEIGHT_XS = 1.25rem
 CONTROL_BORDER_WIDTH = 0.0625rem
 CONTROL_BORDER_COLOR = colors-ui-border-secondary
 CONTROL_RADIUS = 0.25rem
+// Every dialog window's corners: 16px (Nikolay, 2026-12-17, D-80). The
+// design system has no 16px radius token (its scale goes 14, 18), so the
+// value lives here once and every dialog's stylesheet names it. The two
+// dialogs styled inline in Nim (`ui/shortcuts.nim`, `ui/about_dialog.nim`)
+// write the same 16px.
+DIALOG_RADIUS = 1rem
 
 // Control gap — ONE space between neighbouring controls: button and button,
 // field and button, in a row or stacked (Nikolay, 2026-11-03).  It is the
@@ -105,6 +111,7 @@ ICON_STOP = embedurl('../../../public/resources/shared/build_stop.svg') // icons
 ICON_REC_AND_REPLAY = embedurl('../../../public/resources/shared/run_test_img.svg') // nav-icons=rec-and-replay
 ICON_COPY = embedurl('../../../public/resources/shared/copy.svg') // icons-lg=copy
 ICON_CLOSE_SM = embedurl('../../../public/resources/shared/close_sm.svg') // icons-lg=close-sm
+ICON_CODE_HIDDEN = embedurl('../../../public/resources/shared/code_icons_hidden.svg') // code-icons=hidden
 ICON_CHEVRON_LEFT = embedurl('../../../public/resources/shared/chevron_left.svg') // icons-lg=chevron-left
 ICON_CHEVRON_RIGHT = embedurl('../../../public/resources/shared/chevron_right.svg') // icons-lg=chevron-right
 ICON_TAB_MENU = embedurl('../../../public/resources/shared/tab_menu.svg') // icons-lg=tab-menu
@@ -121,6 +128,27 @@ ICON_ORIGIN = embedurl('../../../public/resources/shared/setting_menu_parallel_h
 // (Nikolay, 2026-12-14), extended-icon-set, theme=dark.
 ICON_SEND = embedurl('../../../public/resources/shared/arrows_bend_up_right1.svg') // type=arrows-bend-up-right1 (extended-icon-set)
 ICON_RECEIVE = embedurl('../../../public/resources/shared/arrows_bend_down_left2.svg') // type=arrows-bend-down-left2 (extended-icon-set)
+ICON_SEND_AND_RECEIVE = embedurl('../../../public/resources/shared/arrows_reload1.svg') // type=arrows-reload1 (extended-icon-set)
+// The diff's folded-lines band: "expand" the whole hidden run (Nikolay,
+// 2026-12-15), extended-icon-set, theme=dark (Figma node 4393:28246).
+ICON_ARROWS_VERTICAL_EXPAND = embedurl('../../../public/resources/shared/arrows_vertical_expand1.svg') // type=arrows-vertical-expand1 (extended-icon-set)
+// The Video Player's buttons (D-73, part 21): media transport, view tools and
+// zoom. ui-icons where the set has one, else extended-icon-set, theme=dark.
+ICON_PLAY = embedurl('../../../public/resources/shared/build_play.svg') // icons-lg=play
+ICON_PAUSE = embedurl('../../../public/resources/shared/pause.svg') // icons-lg=pause
+ICON_MINUS_SM = embedurl('../../../public/resources/shared/minus_sm.svg') // icons-lg=minus-sm
+ICON_TO_START = embedurl('../../../public/resources/shared/arrows_button_to_left.svg') // type=arrows-button-to-left (extended-icon-set)
+ICON_REWIND = embedurl('../../../public/resources/shared/arrows_button_left_double.svg') // type=arrows-button-left-double (extended-icon-set)
+ICON_FAST_FORWARD = embedurl('../../../public/resources/shared/arrows_button_right_double.svg') // type=arrows-button-right-double (extended-icon-set)
+ICON_TO_END = embedurl('../../../public/resources/shared/arrows_button_to_right.svg') // type=arrows-button-to-right (extended-icon-set)
+ICON_PICKER = embedurl('../../../public/resources/shared/edit_picker.svg') // type=edit-picker (extended-icon-set)
+ICON_CURSOR = embedurl('../../../public/resources/shared/cursor_arrow1.svg') // type=cursor-arrow1 (extended-icon-set)
+ICON_HAND = embedurl('../../../public/resources/shared/cursor_hand.svg') // type=cursor-hand (extended-icon-set)
+ICON_FIT_SCREEN = embedurl('../../../public/resources/shared/page_controller_fit_screen.svg') // type=page-controller-fit-screen (extended-icon-set)
+ICON_ZOOM_AREA = embedurl('../../../public/resources/shared/setting_zoom_area.svg') // type=setting-zoom-area (extended-icon-set)
+ICON_WINDOW = embedurl('../../../public/resources/shared/layout1.svg') // type=layout1 (extended-icon-set)
+ICON_LINES = embedurl('../../../public/resources/shared/text_formatting_left_align.svg') // type=text-formatting-left-align (extended-icon-set)
+ICON_DATA_TRANSFER = embedurl('../../../public/resources/shared/arrows_data_transfer_horizontal.svg') // type=arrows-data-transfer-horizontal (extended-icon-set)
 // alert-icons, size=lg (20px).  Painted in the status icon tokens, which the
 // light theme re-maps, so one file serves both themes.
 ICON_ALERT_INFO = embedurl('../../../public/resources/notifications/alert_info_lg.svg')
@@ -188,29 +216,62 @@ mask-icon(img, size = 1rem)
 // truth is the Requests panel's Method / Status pickers (`.ct-picker-trigger`,
 // shared_widgets.styl), which now take their look from here too:
 //
-//   rest    0.5px `border/primary`, `surface/primary/default`, subtle text
-//   hover   the fill lightens to `…/default-hover`, the text to `body`
+//   rest    0.5px `border/primary`, subtle text.  Dark theme: no fill, the
+//           panel shows through.  Light theme: `surface/primary/default`.
+//   hover   the text turns `body`.  Dark theme: the dark button fill,
+//           `surface/primary/default` (#1b1b1b, below the panel's #282828).
+//           Light theme: the fill lightens to `…/default-hover`.
 //   active  the border turns `border/action`, the text `body` — an open
-//           menu's trigger, a toggle that is on, the selected filter
+//           menu's trigger, a toggle that is on, the selected filter.  Dark
+//           theme: the hover's dark fill as well.
+//
+// The dark theme's "no fill at rest, dark fill under the pointer and while
+// open" was the Event Log toolbar's (Messages, Filter, Columns); it is every
+// button's now (Nikolay, 2026-12-14: "no fills in any buttons in the panels,
+// dark fill on hover… follow the example of the Event Log buttons").
 //
 // Size is NOT part of it: each button keeps its height, padding and corners.
 // Primary buttons keep their action fill; segmented tabs keep the tab look.
 BUTTON_BORDER_WIDTH = 0.03125rem
 BUTTON_BORDER_COLOR = colors-ui-border-primary
+BUTTON_IS_LIGHT = COLOR_MODE is defined and COLOR_MODE == "Light"
 
 control-button()
   border: BUTTON_BORDER_WIDTH solid BUTTON_BORDER_COLOR
-  background-color: colors-ui-surface-primary-default
+  background-color: by-mode(transparent, colors-ui-surface-primary-default)
   color: colors-ui-text-primary-body-subtle
   transition: BUTTON_TRANSITION
 
 control-button-hover()
-  background-color: colors-ui-surface-primary-default-hover
+  background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-primary-default-hover)
   color: colors-ui-text-primary-body
 
+// The ACTIVE LINE of a button — on, open, pressed — in every button, icon
+// buttons included.  Dark: the 0.5px border in `border/action` (brand/500).
+// Light: 1px of brand/600 (indigo-600, #4f46e5), because brand/500 at 0.5px
+// reads faint on the light ground — the Event Log toolbar's look, now every
+// button's (Nikolay, 2026-12-14).  The second 0.5px is drawn just inside the
+// border, so the box and everything in it stay where they are when the button
+// turns on.  `!important` on it: a button clicked open keeps the focus, and the
+// mouse-focus rule (`*:focus:not(:focus-visible)`, shared_widgets.styl) takes
+// every box-shadow away.  The keyboard focus ring is an outline, not this.
+// `important` also marks the border colour, for the buttons whose resting
+// border is itself `!important`.
+BUTTON_ACTIVE_COLOR = by-mode(colors-ui-border-action, colors-brand-600)
+
+button-active-line(important = false)
+  if important
+    border-color: BUTTON_ACTIVE_COLOR !important
+  else
+    border-color: BUTTON_ACTIVE_COLOR
+  if BUTTON_IS_LIGHT
+    box-shadow: inset 0 0 0 BUTTON_BORDER_WIDTH BUTTON_ACTIVE_COLOR !important
+
 control-button-active()
-  border-color: colors-ui-border-action
+  button-active-line()
   color: colors-ui-text-primary-body
+  if not BUTTON_IS_LIGHT
+    background-color: colors-ui-surface-primary-default
 
 // D-55: every icon button INSIDE THE CODE EDITOR — the Flow chip's "Show the
 // full value" eye and "Find where this value came from" badge, the find bar's
@@ -255,9 +316,11 @@ editor-icon-button(mark = null)
     else
       color: colors-ui-icon-primary-default
 
+  // No border here, so the whole active line is drawn inside the edge: the
+  // dark hairline, or the light theme's 1px (`button-active-line`).
   &[aria-pressed="true"],
   &[aria-expanded="true"]
-    box-shadow: inset 0 0 0 BUTTON_BORDER_WIDTH colors-ui-border-action
+    box-shadow: inset 0 0 0 by-mode(BUTTON_BORDER_WIDTH, 2 * BUTTON_BORDER_WIDTH) BUTTON_ACTIVE_COLOR !important
 
   &:focus-visible
     key-focus()
@@ -367,6 +430,14 @@ button
   // `button:hover` text colour (above) won, which in light is the dark body
   // ink: "Done" turned near-black on brand/700.  Dark keeps the colour that
   // rule always gave it (text/primary/body).
+  // The same for keyboard focus: the generic `button:focus-visible` colour
+  // (above) is the body ink, which in light is dark — a primary button that
+  // took the focus ("Close" in a dialog, focused on opening) read 2.44:1 on
+  // brand/600, under AA's 4.5:1. It keeps its on-action ink, 5.82:1 (D-80).
+  // Before the hover rule, so a focused button under the pointer takes hover.
+  &:focus-visible:not(:disabled)
+    color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-action-primary)
+
   &:hover:not(:disabled)
     background-color: colors-ui-surface-action-primary-hover !important
     color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-action-primary-hover)
@@ -450,7 +521,7 @@ button
 // The twelve marks on this bar are inline SVG (`views/debug_control_marks`),
 // not `background-image`. They used to be twelve `.svg` files with a
 // near-white fill baked in, named by `ct-images-*` variables that ONLY
-// `default_dark_theme.styl` defined. On the white theme those identifiers
+// `default_dark_theme.styl` defined. On the light theme those identifiers
 // resolved to nothing, and Stylus emits an unknown identifier as a bare
 // literal instead of failing — so the built white CSS carried
 // `background-image: ct-images-continue`, which every browser drops, and the
@@ -458,7 +529,8 @@ button
 // have either failure: there is no asset to leave undefined and no colour to
 // bake in.
 //
-// This rule sizes them and nothing else. No `fill` or `stroke` here: those
+// This rule sizes them and nothing else. No `fill` or `stroke` here (only
+// the D-69 highlights below get one, on hover and press): those
 // are `currentColor` on the paths themselves, and a CSS `fill` would override
 // the `fill="none"` that the stroked marks need on their arrow.
 .ct-control-mark
@@ -466,8 +538,8 @@ button
   // fixed the HEIGHT at 1em and let the width follow the artwork's aspect
   // ratio. So does this. `height` alone is deliberate — an SVG with a
   // `viewBox` has an intrinsic ratio, so `width: auto` resolves from it, and
-  // the strip's marks are not all square: two are `0 0 18 17` and would be
-  // scaled to fit an 18-unit width inside a 1em box, drawing them ~6% smaller
+  // the strip's marks are not all square: four are `0 0 15 17` and would be
+  // squeezed into a square 1em box, drawing them smaller
   // than the same file used to draw. Sizing by height reproduces the old
   // rendering exactly, and leaves the square marks unchanged.
   width: auto
@@ -505,6 +577,24 @@ button
   path, line, polyline, polygon, circle, rect, ellipse
     vector-effect: non-scaling-stroke
 
+// D-69: the part of a mark that shows where the command stops is its
+// highlight: the step marks' target line, next/reverse next's line and
+// continue/reverse continue's dot. At rest it is `currentColor` like the rest
+// of the mark; it turns yellow (the editor's current-row arrow colour) only
+// while the button is hovered, pressed, or has key focus (hover's keyboard
+// twin), and never on a disabled button. The
+// CSS `stroke`/`fill` properties outrank the markup's presentation
+// attributes. Lines (`fill="none"`) take the stroke and dots take the fill,
+// so neither grows a second outline or loses its `fill="none"`.
+button:hover:not(:disabled) > .ct-control-mark .ct-control-mark-highlight[fill="none"]
+button:active:not(:disabled) > .ct-control-mark .ct-control-mark-highlight[fill="none"]
+button:focus-visible:not(:disabled) > .ct-control-mark .ct-control-mark-highlight[fill="none"]
+  stroke: colors-ui-icon-highlight-primary
+button:hover:not(:disabled) > .ct-control-mark .ct-control-mark-highlight[fill="currentColor"]
+button:active:not(:disabled) > .ct-control-mark .ct-control-mark-highlight[fill="currentColor"]
+button:focus-visible:not(:disabled) > .ct-control-mark .ct-control-mark-highlight[fill="currentColor"]
+  fill: colors-ui-icon-highlight-primary
+
 // D-38: every icon below is a Design System icon painted in the button's
 // text colour (`button-icon`), not a picture named by a `ct-images-*`
 // variable that only the dark theme defined.  The rules for
@@ -538,25 +628,72 @@ button
 #copy-path-image
   button-icon(ICON_COPY)
 
+// The Event Log's Filter button.  Since 2026-12-14 it is a text button,
+// "Filter", that turns into the "…" icon alone when the toolbar is narrow
+// (event_log.styl, `.eventLog-filter-button`); the icon is its own span there,
+// not this rule's `button-icon()`.
 #category-image
-  button-icon(ICON_TAB_MENU)
-
   // The button look (top of this file), like every other button — it used to
   // copy the search field it sits beside (Nikolay, 2026-10-20: the Event Log's
-  // "…" should behave as the Requests pickers do).  `ct-button-no-border` sets
-  // `border: none !important`, so the border comes back with `!important`.
+  // "…" should behave as the Requests pickers do).  Kept with `!important`
+  // from when the button also carried `ct-button-no-border`.
   // `box-sizing: border-box` is set on `button`, so the control keeps its size
   // in every state and the centred icon does not move.
   border: BUTTON_BORDER_WIDTH solid BUTTON_BORDER_COLOR !important
 
   &.open
-    border-color: colors-ui-border-action !important
+    button-active-line(true)
 
 #close-element
   // The same × as the strip tabs and the tab list (D-01).
   button-icon(ICON_CLOSE_SM)
 
-#backward-loop
+// D-54: a close button INSIDE a panel — the × that removes a Scratchpad value
+// or pinned chain, closes the report panel or a tracepoint's results — is the
+// bare × icon: no outline, no fill until hover (Nikolay, 2026-12-11).  Give
+// the button the `ct-panel-close` class beside its size class
+// (`ct-button-image-sm-secondary`); that class is left out of the icon-button
+// outline further down.  The × on a panel's tab is tab chrome, not panel
+// content, and keeps its own look.  Its hover is every button's hover fill
+// (`control-button-hover`: the dark fill in the dark theme, Nikolay,
+// 2026-12-14).  This rule went missing when part 11 was merged, and the ×
+// took the outlined, filled secondary look; it is back as it was written.
+panel-close-button()
+  button-icon(ICON_CLOSE_SM)
+  border: 0 !important
+  background-color: transparent !important
+  color: colors-ui-icon-primary-default
+
+  &:hover:not(:disabled)
+    background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-primary-default-hover) !important
+
+.ct-panel-close
+  panel-close-button()
+
+// D-80: the × of a DIALOG WINDOW (Report a problem) is the panel tab's ×
+// (`.lm_close_tab`, golden_layout.styl): the bare icon in the tab icon colour,
+// and on hover the icon gains contrast (`icon/primary/subtle-hover`, D-65), with no
+// fill.  The panel × above fills on hover, but a dialog's surface can be the
+// very colour of that fill: on Report a problem's canvas the light hover
+// (`surface/primary/default-hover`) was its own background, so the × showed no
+// hover at all (Nikolay, 2026-12-17).  Give the button `ct-dialog-close`
+// beside `ct-panel-close`.  Stated after it, and as two classes, so it wins.
+// The tokens are TAB_ICON_COLOR / TAB_ICON_COLOR_HOVER's own (shared_widgets.styl,
+// imported after this file, so named here directly).
+dialog-close-button()
+  --ct-icon-color: colors-ui-icon-primary-subtle
+  background-color: transparent !important
+
+  &:hover:not(:disabled),
+  &:focus-visible:not(:disabled)
+    --ct-icon-color: colors-ui-icon-primary-subtle-hover
+    background-color: transparent !important
+
+.ct-panel-close.ct-dialog-close
+  dialog-close-button()
+
+#backward-loop,
+.flow-loop-button.backward
   button-icon(ICON_CHEVRON_LEFT)
   z-index: 10
   height: 1.3em !important
@@ -564,7 +701,8 @@ button
   max-width: 1.3em !important
   max-height: 1.3em !important
 
-#forward-loop
+#forward-loop,
+.flow-loop-button.forward
   button-icon(ICON_CHEVRON_RIGHT)
   z-index: 10
   height: 1.3em !important
@@ -611,6 +749,28 @@ button
 
 #hamburger-dropdown
   --trace-button-icon: url('../../public/resources/shared/build_chevron_down.svg')
+
+  // The chevron turns to point up while the menu is open (below), as the
+  // session tabs' and the agent panel's chevrons do: a transform only, 0.15s.
+  &::before
+    transition: transform 0.15s ease
+
+    @media (prefers-reduced-motion: reduce)
+      transition: none
+
+// While the tracepoint options menu shows, its ⌄ button has the active line of
+// every open button (D-66; Nikolay, 2026-12-17).  `aria-expanded` (ui/trace.nim)
+// already reaches the shared `[aria-expanded="true"]` rule above; this follows
+// the menu itself — the selector `DROPDOWNS` (keyboard_focus.nim) treats as
+// "open" — so the line cannot outlast or miss the menu.
+// `button-active-line(true)` as on every icon button: their outline is set
+// `!important` (the icon-button rule below), which the plain line loses to.
+.hamburger-dropdown-container:has(> .dropdown-list:not(.hidden)) > #hamburger-dropdown
+  control-button-active()
+  button-active-line(true)
+
+  &::before
+    transform: rotate(180deg)
 
 // The value-history toggle on each State row.  Its mark is the design system's
 // `time-rewind` (extended-icon-set, theme=dark; Nikolay, 2026-12-11 — it was
@@ -677,29 +837,30 @@ button
 // The design system's Tooltip (Figma: ❖ Tooltip), Size=sm.  In the light theme it
 // is an inverse chip: `surface/on-color/secondary` is dark there (stone 900) and
 // `text/on-color/body` is its light ink (stone 100, 10.7:1).
-// Every raised box that appears on hover — this Tooltip, the cut-cell
-// tooltip, the commit and recent-trace tooltips, the Call Trace's code hover —
-// has a 0.5px `border/secondary` border just inside its edge (Nikolay,
-// 2026-12-14, D-61; the Tooltip's was 1px `border/tertiary`, which in the dark
-// theme is the panel's own colour and could not be seen).  In the light theme the Tooltip is an inverse chip with no
-// border (D-31).
+// Every raised box that appears on hover — this Tooltip, the debug toolbar's
+// tooltips, the cut-cell tooltip, the commit and recent-trace tooltips, the
+// Call Trace's code and value hovers, the editor's "Values" popup, the flow
+// slider's value — has a 0.5px `border/primary` border just inside its edge
+// and 6px corners, in both themes (Nikolay, 2026-12-14, D-61).
 RAISED_BORDER_WIDTH = 0.03125rem
-TOOLTIP_BORDER_WIDTH = by-mode(RAISED_BORDER_WIDTH, 0)
+RAISED_RADIUS = 0.375rem
 
-// The same border for a hover box with its own look: an outline drawn inside
+// The border and corners of every raised hover box: an outline drawn inside
 // the edge, so it adds nothing to the size and leaves the box's own shadow
 // alone.  Such a box is never focused, so the outline is not a focus ring.
+// The outline follows the corners.
 hover-raised-border()
-  outline: RAISED_BORDER_WIDTH solid colors-ui-border-secondary
+  outline: RAISED_BORDER_WIDTH solid colors-ui-border-primary
   outline-offset: (RAISED_BORDER_WIDTH * -1)
+  border-radius: RAISED_RADIUS
 
 tooltip-look()
   background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-on-color-secondary)
   color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-color-body)
   padding: by-mode(0.375rem 0.75rem, 0.25rem 0.5rem)
-  border-radius: 0.125rem
-  // Drawn inside, as Figma's border is, so it adds nothing to the size.
-  box-shadow: inset 0 0 0 TOOLTIP_BORDER_WIDTH colors-ui-border-secondary, 0 0.5rem 1rem -0.125rem rgba(27, 33, 44, 0.12)
+  // Drawn inside, as Figma's border is, so it adds nothing to the size (D-61).
+  hover-raised-border()
+  box-shadow: 0 0.5rem 1rem -0.125rem rgba(27, 33, 44, 0.12)
   font-family: FONT_UI
   font-size: 0.75rem
   font-weight: by-mode(300, 400)
@@ -856,21 +1017,32 @@ tooltip-look()
     &:hover
       background-color: colors-ui-surface-primary-default-hover
 
-// Icon masks mapping to terminator types (painted by `.ct-origin-badge-icon`)
-.ct-origin-icon-sigma .ct-origin-badge-icon
-  mask-image: url("../../public/resources/origin-icons/sigma.svg")
-.ct-origin-icon-quotation .ct-origin-badge-icon
-  mask-image: url("../../public/resources/origin-icons/quotation.svg")
-.ct-origin-icon-door .ct-origin-badge-icon
-  mask-image: url("../../public/resources/origin-icons/door.svg")
-.ct-origin-icon-globe .ct-origin-badge-icon
-  mask-image: url("../../public/resources/origin-icons/globe.svg")
-.ct-origin-icon-clock-rewind .ct-origin-badge-icon
-  mask-image: url("../../public/resources/origin-icons/clock-rewind.svg")
-.ct-origin-icon-question .ct-origin-badge-icon
-  mask-image: url("../../public/resources/origin-icons/question.svg")
-.ct-origin-icon-hourglass .ct-origin-badge-icon
-  mask-image: url("../../public/resources/origin-icons/hourglass.svg")
+// Inside a Flow value chip the button is part of the chip, not a control
+// beside it.  The chip is one editor line tall (18px by default, and it grows
+// with the editor's font), which a 20px bordered button overflowed by a pixel
+// above and below — and, not looked up yet, it was an EMPTY dashed box.
+//
+// So here it has no border and no fill of its own (the chip is its surface),
+// it is exactly as tall as the chip, and its icon is the quiet colour of the
+// chip's name until the pointer or the keyboard reaches it: a Flow line can
+// hold dozens of these.
+//
+// `1lh` is the element's own line height, and the chip sets its line height to
+// its height (`ui/flow.nim`), so inheriting the line height makes `1lh` the
+// chip's height at any editor font size.  Quoted, or Stylus rejects the unit.
+.ct-omni-value > .ct-origin-badge
+  line-height: inherit
+  flex: 0 0 unquote("1lh") !important
+  width: unquote("1lh")
+  height: unquote("1lh")
+  // The editor's icon button (D-55): no border or fill at rest, the quiet
+  // icon colour, the hover fill and the bright icon on hover and focus.
+  editor-icon-button('.ct-origin-badge-icon')
+
+  // 2px smaller than the chip: 16px, the icon's own size, in the default chip.
+  .ct-origin-badge-icon
+    width: unquote("calc(1lh - 0.125rem)")
+    height: unquote("calc(1lh - 0.125rem)")
 
 // Every icon button carries the button look's border (BUTTON_BORDER_*, top of
 // this file) and 6px corners, and answers hover and active as every other
@@ -899,4 +1071,4 @@ tooltip-look()
   &.open
   &.active
   &[aria-expanded="true"]
-    border-color: colors-ui-border-action !important
+    button-active-line(true)

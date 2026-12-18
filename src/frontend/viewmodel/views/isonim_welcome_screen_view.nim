@@ -653,6 +653,36 @@ proc renderWelcomeScreenPanel*[R, N](r: R; vm: WelcomeScreenVM;
   panel
 
 when defined(js):
+  proc placeRecentTraceTooltips(panel: isonim_dom.Element) {.importjs: """
+    (function(cont) {
+      // Each trace's tooltip beside its row when the window has room there,
+      // otherwise under it (over it near the bottom), always inside the
+      // window (D-63). Listening on the panel itself, not on a lookup by id:
+      // the panel is not in the document yet when it is mounted.
+      var EDGE = 8, GAP = 4;
+      cont.addEventListener('mouseover', function(e) {
+        var trace = e.target.closest && e.target.closest('.recent-trace');
+        if (!trace) return;
+        var tip = trace.querySelector('.recent-trace-tooltip');
+        if (!tip) return;
+        var r = trace.getBoundingClientRect();
+        tip.style.transform = 'none';
+        tip.style.left = '0px';
+        tip.style.top = '0px';
+        var w = tip.offsetWidth, h = tip.offsetHeight, left, top;
+        if (r.right + 8 + w <= innerWidth - EDGE) {
+          left = r.right + 8;
+          top = r.top + r.height / 2 - h / 2;
+        } else {
+          left = Math.min(r.left, innerWidth - w - EDGE);
+          top = r.bottom + GAP + h <= innerHeight - EDGE || r.top - GAP - h < EDGE
+            ? r.bottom + GAP : r.top - GAP - h;
+        }
+        tip.style.left = Math.max(EDGE, left) + 'px';
+        tip.style.top = Math.max(EDGE, Math.min(top, innerHeight - h - EDGE)) + 'px';
+      });
+    })(#)""".}
+
   proc mountIsoNimWelcomeScreen*(container: isonim_dom.Element;
                                  vm: WelcomeScreenVM;
                                  callbacks: WelcomeScreenCallbacks =
@@ -662,26 +692,6 @@ when defined(js):
       r, vm, callbacks)
     isonim_dom.appendChild(isonim_dom.Node(container),
                            isonim_dom.Node(panel))
-    # Position each trace tooltip to the right of its row instead of the
-    # viewport center.  Event delegation on #welcomeScreen handles all
-    # traces without re-attaching listeners after reactive updates.
-    # ``mouseover`` bubbles, so ``closest('.recent-trace')`` reliably
-    # identifies the trace row even when the event originates from an inner
-    # span.  We query the container by id to avoid Nim variable-name
-    # mangling inside {.emit:}.
-    {.emit: """
-(function() {
-  var cont = document.getElementById('welcomeScreen');
-  if (!cont) return;
-  cont.addEventListener('mouseover', function(e) {
-    var trace = e.target.closest('.recent-trace');
-    if (!trace) return;
-    var tooltip = trace.querySelector('.recent-trace-tooltip');
-    if (!tooltip) return;
-    var rect = trace.getBoundingClientRect();
-    tooltip.style.left = (rect.right + 8) + 'px';
-    tooltip.style.top = (rect.top + rect.height / 2) + 'px';
-    tooltip.style.transform = 'translateY(-50%)';
-  });
-})();
-""".}
+    # One delegated listener on the panel places every trace's tooltip, so
+    # rows rebuilt by reactive updates need nothing re-attached.
+    placeRecentTraceTooltips(panel)

@@ -423,10 +423,10 @@ src/frontend/styles/components/menu_item.styl :: background: DROPDOWN_HOVER_BG
 ### D-31: One tooltip, from the design system
 
 Every tooltip looks like the Tooltip component in Figma, with no arrow. One line is `sm`:
-2px corners, 12/16 text, padding 6px and 12px in the dark theme, 4px and 8px in the light
-one. Wrapped text is `lg`: 320px wide, 6px corners, padding 6px and 8px. The dark theme
-is `colors/ui/surface/base/raised` with a 0.5px `colors/ui/border/secondary` border inside
-its edge (1px `border/tertiary` until 2026-12-14, D-61). The light theme is `colors/ui/surface/on-color/secondary` with no border and
+6px corners (D-61; 2px until 2026-12-14), 12/16 text, padding 6px and 12px in the dark theme, 4px and 8px in the light
+one. Wrapped text is `lg`: 320px wide, 6px corners, padding 6px and 8px. Both themes
+have a 0.5px `colors/ui/border/primary` border inside the edge (D-61). The dark theme
+is `colors/ui/surface/base/raised`. The light theme is `colors/ui/surface/on-color/secondary` with
 `colors/ui/text/primary/body` text, because Figma's `text/on-color/body` is unreadable
 on that fill in the light mode. Controls
 state their tooltip as a `title`, and `views/tooltips.nim` shows it in place of the
@@ -438,9 +438,17 @@ which its tests read, painted the same way. The code editor shows its own hovers
 tracepoint's box inside it uses this tooltip, including its run button. (2026-11-02,
 tracepoint box 2026-11-03)
 
+A title's own line breaks stay. The stories show the same Tooltip, in StoryBook and in
+IsoNim's preview, which showed the browser's own until then. The VCS commit card and
+the welcome screen's recent-trace card open beside their row when the window has room
+there, otherwise under it (over it near the bottom), always inside the window: in a
+wide panel both opened off-screen. (2026-12-14)
+
 ```guard
 src/frontend/viewmodel/views/tooltips.nim :: globalThis.__ctTooltips = true
 src/frontend/ui_js.nim :: import viewmodel/views/tooltips
+src/frontend/storybook_components.nim :: import viewmodel/views/tooltips
+src/frontend/styles/components/tooltip.styl :: white-space: pre-line
 src/frontend/styles/codetracer.styl :: @import "components/tooltip"
 src/frontend/styles/components/tooltip.styl :: .ct-tooltip--lg
 src/frontend/styles/components/button.styl :: background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-on-color-secondary)
@@ -479,9 +487,11 @@ src/frontend/styles/components/agent_activity.styl :: margin-top: 0.875rem
 When the session tabs don't fit, the button that lists them all shows the chevron-down
 from the Design System icons page (`icons-lg=chevron-down`), shown at 18px, not a typed "⌄"
 character. It is painted through a mask in the button's text colour. The button looks
-and behaves like the "+" beside it: a 26px circle filled with
-`colors/ui/surface/primary/tertiary`, its mark at 70% at rest, and the "+"'s hover and
-press. While its list is open, the chevron turns to point up and the circle is the hover
+and behaves like the "+" beside it: a 26px square with the controls' 4px corners
+(`CONTROL_RADIUS`, as the search field beside them; both were circles until
+2026-12-17), filled with `colors/ui/surface/primary/tertiary`, its mark at 70% at rest,
+and the "+"'s hover and press. While its list is open, the chevron turns to point up and
+the button is the hover
 colour (`colors/ui/surface/primary/tertiary-hover`) at 35% opacity. Inactive session tabs
 are filled with that hover colour at 25% on screen. The session tabs, the overflow
 button and the "+" are all 6px apart. (2026-11-03)
@@ -576,16 +586,22 @@ mark, and every notification's status icon and ×. They are now `icons-lg=stop`,
 `icons-lg=chevron-left` / `chevron-right`, `icons-lg=copy` and `alert-icons`
 (size=lg, in the `colors/ui/icon/{information,warning,error,success}/primary`
 tokens). The check fails if a component uses a `ct-images-*` variable that either
-theme file does not define. (2026-11-18)
+theme file does not define. (2026-11-18) The Event Log's "⋯" is the Filter button's narrow face since 2026-12-14, an icon element of its own (`mask-icon()`, event_log.styl).
+The Problems pane's severity icons (each row's, and the error and warning
+counts in its header) are the same `alert-icons` at 14px since 2026-12-17, in
+place of the typed ● ⚠ ⓘ (`.problems-icon`, problems.styl). The terminal and
+GPUI panes keep the typed symbols, which are all they can draw. (Nikolay,
+2026-12-17)
 
 ```guard
 src/frontend/styles/components/button.styl :: button-icon(img, w = 1rem, h = null)
 src/frontend/styles/components/button.styl :: button-icon(ICON_STOP, 1em)
 src/frontend/styles/components/button.styl :: button-icon(ICON_REC_AND_REPLAY, 1.3125em, 1em)
-src/frontend/styles/components/button.styl :: button-icon(ICON_TAB_MENU)
+src/frontend/styles/components/event_log.styl :: mask-icon(ICON_TAB_MENU, 1rem)
 src/frontend/styles/components/button.styl :: button-icon(ICON_CLOSE_SM)
 src/frontend/styles/components/button.styl :: button-icon(ICON_CHEVRON_LEFT)
 src/frontend/styles/components/notifications.styl :: mask-icon(ICON_ALERT_INFO, 1.25rem)
+src/frontend/styles/components/problems.styl :: mask-icon(ICON_ALERT_INFO, 0.875rem)
 src/frontend/styles/components/notifications.styl :: mask: ICON_CLOSE_SM center / 1rem no-repeat
 src/frontend/styles/components/status_bar.styl :: mask-image: ICON_COPY
 ci/test/ui-design-decisions.py :: def undefined_theme_images(used, theme_sources):
@@ -725,11 +741,13 @@ in light (its selected tab stays `card`), and hover panels and menus use a soft
 ink shadow instead of the dark theme's heavy black one. Dark is unchanged.
 (Nikolay, 2026-11-18; both orders compared in the app, darker canvas kept,
 Nikolay, 2026-11-19)
+Since D-80 (2026-12-17) Dark uses `brand/600` for the primary action too, so the
+generated light file no longer repeats it: Light takes it from `mapped.styl`.
 
 ```guard
 src/frontend/styles/generated/mapped-light.styl :: colors-ui-surface-base-canvas = colors-neutral-stone-150
 src/frontend/styles/generated/mapped-light.styl :: colors-ui-surface-base-panel = colors-neutral-stone-100
-src/frontend/styles/generated/mapped-light.styl :: colors-ui-surface-action-primary = colors-brand-600
+src/frontend/styles/generated/mapped.styl :: colors-ui-surface-action-primary = colors-brand-600
 src/frontend/styles/generated/mapped-light.styl :: colors-editor-surface-primary = colors-neutral-stone-50
 src/frontend/styles/default_white_theme.styl :: BACKGROUND_COLOR=colors-ui-surface-primary-default
 src/frontend/styles/components/button.styl :: color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-color-body)
@@ -918,6 +936,9 @@ in the browser's serif (Times). The two lists are written once, in
 writes `font-family: FONT_UI` or `font-family: FONT_CODE`, never the font's
 name. Geist is not shipped with the app; it is used where the machine has it.
 The code editor's own font setting (`CodeFontFamily`) is not on the list yet.
+Since D-81 the first entry of `FONT_CODE` is the code face the user picked
+(`FONT_CODE_FACE`, Space Mono unless another is chosen); the fallbacks after
+it are unchanged.
 
 The brand fonts must also be inside every package. The Linux package carried
 no font file and its stylesheets pointed at a developer's folder, so the whole
@@ -931,7 +952,7 @@ macOS and Windows apps). (Nikolay, 2026-12-10)
 src/frontend/styles/components/font_stacks.styl :: FONT_UI_FALLBACK = "Geist", system-ui, Arial, sans-serif
 src/frontend/styles/components/font_stacks.styl :: FONT_UI = "SpaceGrotesk", FONT_UI_FALLBACK
 src/frontend/styles/components/font_stacks.styl :: FONT_CODE_FALLBACK = "Geist Mono", ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace
-src/frontend/styles/components/font_stacks.styl :: FONT_CODE = "SpaceMono", FONT_CODE_FALLBACK
+src/frontend/styles/components/font_stacks.styl :: FONT_CODE = FONT_CODE_FACE, FONT_CODE_FALLBACK
 src/frontend/styles/components/menu_item.styl :: font-family: FONT_UI
 src/frontend/ui/flow.nim :: FlowUiFontFamily = "SpaceGrotesk, Geist, system-ui, Arial, sans-serif"
 nix/packages/default.nix :: python3 scripts/package-design-system-fonts.py src/frontend/styles
@@ -971,15 +992,20 @@ previous, next, close) — all behave like the origin badge:
 - **Hover and keyboard focus:** a `surface/primary/default-hover` fill with
   `CONTROL_RADIUS` (4px) corners, the icon in `icon/primary/default`; keyboard
   focus adds `key-focus`.
-- **On** (a toggle that is pressed or open): the hover look, plus the action
-  colour as a hairline inside the edge.
+- **On** (a toggle that is pressed or open): the hover look, plus the active
+  line inside the edge: a hairline in dark, 1px of brand/600 in light (D-66).
 
 They all take this from one mixin, `editor-icon-button()` in `button.styl`, so
 they can't drift apart. A new icon button in the editor calls it too; each
 button keeps its own size and gaps. Word buttons in the editor ("Replace",
 "All") are not icon buttons and are not covered. (Nikolay, 2026-12-11)
 
+One exception: the Flow chip's eye takes no fill on hover or keyboard focus,
+in either theme; only its icon brightens, and keyboard focus keeps its ring.
+(Nikolay, 2026-12-14)
+
 ```guard
+src/frontend/styles/components/flow.styl :: // No fill on hover, in either theme
 src/frontend/styles/components/button.styl :: editor-icon-button(mark = null)
 src/frontend/styles/components/button.styl :: editor-icon-button('.ct-origin-badge-icon')
 src/frontend/styles/components/flow.styl :: editor-icon-button('&::before')
@@ -998,11 +1024,16 @@ feature's own and is unchanged. (Nikolay, 2026-12-13)
 
 The mark has the shape of a value chip, the dark box under a value on the same
 row (`.ct-omni-value`): the same height (the row less 4px, so 2px clear above
-and below), the same rounded corners, and the same room at the sides (half the
-chip's text size, 7px at the usual 16px editor text) before the first character
-and after the last. It was a square block the full height of the row, cut off
-right at the text. The three values are worked out from the chip's own, so the
-two stay alike at any editor text size. (Nikolay, 2026-12-14)
+and below), the same rounded corners, and the same room at the sides before the
+first character and after the last. It was a square block the full height of
+the row, cut off right at the text. The height and corners are worked out from
+the chip's own, so the two stay alike at any editor text size. (Nikolay,
+2026-12-14)
+
+The room at the sides is 4px for both, at any editor text size: the chip's was
+half its text size (7px at the usual 16px editor text) until Nikolay asked for
+4px on the chip, and the mark follows it so the two stay alike.
+(Nikolay, 2026-12-14)
 
 ```guard
 src/frontend/view_vocabulary/editor_replay_classes.nim :: are NOT whole-line
@@ -1013,7 +1044,9 @@ src/frontend/styles/components/flow.styl :: FLOW_CHIP_TEXT = "(1em - 0.125rem)"
 src/frontend/styles/components/flow.styl :: height: calc(100% - 0.25rem) !important
 src/frontend/styles/components/flow.styl :: border-radius: unquote("calc(max(0rem, %s * 0.25 - 0.125rem))" % unquote(FLOW_CHIP_TEXT))
 src/frontend/styles/components/omniscience.styl :: border-radius: calc(max(0rem, 0.25em - 0.125rem))
-src/frontend/styles/components/omniscience.styl :: padding: 0.25em 0.5em
+src/frontend/styles/components/omniscience.styl :: padding: 0.25em 0.25rem
+src/frontend/styles/components/flow.styl :: FLOW_CHIP_SIDE = 0.25rem
+src/frontend/styles/components/flow.styl :: padding: 0 FLOW_CHIP_SIDE
 src/frontend/ui/flow.nim :: self.lineHeight = option.lineHeight - 4
 src/frontend/ui/flow.nim :: self.fontSize = option.fontSize - 2
 ```
@@ -1159,28 +1192,950 @@ src/frontend/styles/components/event_log.styl :: mask-icon(ICON_SEND)
 src/frontend/styles/components/event_log.styl :: mask-icon(ICON_RECEIVE)
 ```
 
-### D-61: Every box that appears on hover has a 0.5px border
+### D-61: Every raised box and every menu has a 0.5px border and 6px corners
 
 A raised box that pops up when the pointer rests on something has a 0.5px
-`colors/ui/border/secondary` border just inside its edge, so it reads as lifted
-off the panel under it: the Tooltip (D-31, was 1px), the debug toolbar's
-tooltips, the full text of a cut table cell, the VCS commit tooltip (was 1px
-`border/secondary`), the welcome screen's recent-trace tooltip, the Call
-Trace's code hover and the subwindow's tooltip. It is drawn inside the edge,
-so no box grows. In the light theme the Tooltip stays an inverse chip with no
-border (D-31). Secondary, not the Tooltip's old `border/tertiary`: in the dark
-theme tertiary is the panel's own colour, so the edge could not be seen. Figma's
-Tooltip component should take the same border. (Nikolay, 2026-12-14)
+`colors/ui/border/primary` border just inside its edge and 6px corners, in both
+themes, so it reads as lifted off the panel under it: the Tooltip (D-31), the
+debug toolbar's tooltips, the full text of a cut table cell, the VCS commit
+tooltip, the welcome screen's recent-trace tooltip, the Call Trace's code hover
+and value hover, the editor's "Values" popup (its "Values:" header now sits
+inside the box, so the border wraps both) and the subwindow's tooltip. Any new
+box of this kind takes `hover-raised-border()` (button.styl). It is drawn inside
+the edge, so no box grows.
+
+Every dropdown menu has the same frame: 0.5px `border/primary` and 6px corners
+(`DROPDOWN_RADIUS`, was 4px). Menus on `dropdown-surface()` already had the
+border; the editor's right-click menu (`.context-menu`), the tracepoint's menu
+and the Event Log's filter menu (1px `border/tertiary` before) draw their own
+surface and now take the same border and `DROPDOWN_RADIUS`. Figma's Tooltip component should take the same border
+and corners. (Nikolay, 2026-12-14; first set as `border/secondary` with each box's
+own corners, changed the same day to `border/primary` and 6px for all.)
 
 ```guard
 src/frontend/styles/components/button.styl :: RAISED_BORDER_WIDTH = 0.03125rem
-src/frontend/styles/components/button.styl :: outline: RAISED_BORDER_WIDTH solid colors-ui-border-secondary
-src/frontend/styles/components/button.styl :: TOOLTIP_BORDER_WIDTH = by-mode(RAISED_BORDER_WIDTH, 0)
+src/frontend/styles/components/button.styl :: outline: RAISED_BORDER_WIDTH solid colors-ui-border-primary
+src/frontend/styles/components/button.styl :: RAISED_RADIUS = 0.375rem
+src/frontend/styles/components/flow.styl :: hover-raised-border()
+src/frontend/styles/components/calltrace.styl :: hover-raised-border()
+src/frontend/styles/components/shared_widgets.styl :: DROPDOWN_RADIUS = 0.375rem
+src/frontend/styles/components/text_editor.styl :: border: 0.03125rem solid colors-ui-border-primary
+src/frontend/styles/components/tracepoint.styl :: border: 0.03125rem solid colors-ui-border-primary
+src/frontend/styles/components/event_log.styl :: border: 0.03125rem solid colors-ui-border-primary
 src/frontend/styles/components/table_overflow.styl :: hover-raised-border()
 src/frontend/styles/components/vcs.styl :: hover-raised-border()
 src/frontend/styles/components/welcome_screen.styl :: hover-raised-border()
 src/frontend/styles/components/shared_widgets.styl :: hover-raised-border()
-src/frontend/styles/subwindow.styl :: outline: 0.03125rem solid colors-ui-border-secondary
+src/frontend/styles/subwindow.styl :: outline: 0.03125rem solid colors-ui-border-primary
+```
+
+### D-62: The code editor's scrollbars look like every panel's
+
+The code editor draws its own scrollbars, so the app-wide scrollbar rule never
+reached it: its handle was a 4px rounded pill in the text colour at 20%
+opacity, 3px in from the edge, growing to 6px on hover. It now matches the
+panels: 8px (`PANEL_SCROLLBAR_SIZE`), square, flush with the edge, solid
+`colors/ui/surface/primary/tertiary`, stepping to `tertiary-hover` under the
+pointer and while dragged; vertical and horizontal alike, in both themes. The
+bar keeps the room the editor reserves for it; only the handle inside changes.
+Because the handle is now solid, the overview marks in the vertical bar
+(current line, cursor, breakpoints, search hits) are drawn above it. The
+"show on hover" setting still hides it until the pointer is over the editor.
+(Nikolay, 2026-12-14.)
+
+```guard
+src/frontend/styles/components/text_editor.styl :: width: PANEL_SCROLLBAR_SIZE
+src/frontend/styles/components/text_editor.styl :: height: PANEL_SCROLLBAR_SIZE
+src/frontend/styles/components/text_editor.styl :: background: colors-ui-surface-primary-tertiary-hover
+src/frontend/styles/components/shared_widgets.styl :: PANEL_SCROLLBAR_SIZE = 0.5rem
+```
+
+### D-63: Every drop-down opens inside the window
+
+No drop-down, menu or pop-up list may run past the edge of the app's window.
+The Event Log's Filter list, hung from a button near the window's right edge,
+ran off it. One rule covers every menu: when a menu with the shared menu look
+(`dropdown-surface()`) opens, it is measured and, if it crosses an edge, moved
+back inside, 8px from the window's edge. A menu that runs off the bottom opens
+above the control that opened it when it fits there; otherwise it moves up just
+enough, and one taller than the window scrolls. The menu's own placement is not
+rewritten, only shifted, and nothing runs between openings. A menu without the
+shared look asks for the same check itself (the Filter list does). New
+drop-downs: use `dropdown-surface()`, and they follow the rule with no further
+work. (Nikolay, 2026-12-14.)
+
+```guard
+src/frontend/ui/keep_in_window.nim :: if (ev.animationName === REVEAL && ev.target instanceof Element) place(ev.target);
+src/frontend/ui/event_log.nim :: keepInWindow(container)
+src/frontend/ui_js.nim :: installKeepInWindow()
+src/frontend/styles/components/shared_widgets.styl :: animation: ct-dropdown-reveal 120ms ease-out
+```
+
+### D-64: Every panel row has the same hover, quieter than the selected row
+
+Every row of a list, table or tree in a panel takes one hover, `LIST_HOVER_BG`,
+across the whole row with square corners, and nothing else changes. It is the
+panel's own fill taken part of the way to `surface/primary/secondary-hover`: 60 %
+in dark (#2F2F2F on the #282828 panel) and 40 % in light (#E6E4E1 on #EFEEEC).
+Both come out at about 1.10:1 against the panel, so the hover is as strong in
+light as in dark. Before, rows used the full `secondary-hover` (#333333 / #D9D6D1,
+1.17 and 1.25:1: stronger in light than in dark, and in light stronger than the
+Call Trace's selected row), while the Event Log and its Messages rows used it at
+30 % (1.04:1 in dark, almost invisible). A selected row keeps its stronger fill
+(`secondary-hover` or `editor/surface/select`), so hover never looks like
+selection; rows that shared one rule for both (Points, Search, Trace Log, Pixel
+History, Frame Viewer) were split. Menus and drop-downs keep their own hover
+(D-30). Agent Harbor rows are not covered: their colours are shared with the
+terminal and native front ends (`agent_harbor_palette.nim`). Variables and
+Scratchpad rows have no hover at all, on purpose: the row itself does nothing
+when clicked, only the buttons in it do. (Nikolay, 2026-12-14.) The Event Log's
+Messages rows joined them the same day, when the Messages list was made to look
+like a Variables value box: no row hover, only the boundary button in a row has
+one. (Nikolay, 2026-12-14.)
+
+```guard
+src/frontend/styles/components/widget_constants.styl :: LIST_HOVER_BG = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-primary-secondary-hover, by-mode(60, 40))
+src/frontend/styles/components/event_log_messages.styl :: // NO ROW HOVER (Nikolay, 2026-12-14): the list is a Variables value box,
+src/frontend/styles/components/point_list.styl :: background: LIST_HOVER_BG
+```
+
+### D-65: Hovering an icon button adds contrast: darker in light, lighter in dark
+
+An icon button under the pointer moves AWAY from its background, never toward it.
+In light the icon gets darker; in dark it gets lighter. Tab icons (pin and ×), the
+side strip's buttons and the Value origin panel's × share `TAB_ICON_COLOR_HOVER`,
+which is now the design system's `icon/primary/subtle-hover`: stone/900 #353432
+in light, #C8C8C8 in dark (unchanged). Before, it was a fixed #C8C8C8 in both
+themes, so in light the pin and × faded from #6A6864 to a pale grey when hovered.
+The window buttons and the status bar's copy-path icon faded to 50 % on hover,
+which also made them paler in light. In light they now take
+`icon/primary/default-hover`; dark keeps the fade for now. Do not dim an icon on
+hover in the light theme. (Nikolay, 2026-12-14.)
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: TAB_ICON_COLOR_HOVER = colors-ui-icon-primary-subtle-hover
+src/frontend/styles/components/menu_bar.styl :: background-color: colors-ui-icon-primary-default-hover
+src/frontend/styles/components/status_bar.styl :: background-color: colors-ui-icon-primary-default-hover
+```
+
+### D-66: Every button that is on or open has the same active line
+
+A button that is switched on, open (its menu or box showing) or pressed shows
+it with one line, the same in every panel: the Event Log toolbar's look.
+
+- **Light:** 1px of `brand/600` (indigo-600, #4f46e5). Buttons with a 0.5px
+  border get a second 0.5px drawn just inside it, so nothing in the button moves
+  when it turns on. Buttons whose border is already 1px (the VCS branch button,
+  the editor's "Running…" test button) only change colour. Icon buttons in the
+  code editor have no border, so the whole 1px is drawn inside the edge (D-55).
+- **Dark:** the 0.5px border in `border/action` (brand/500, #6366f1), as before.
+
+Before, most buttons used the 0.5px `border/action` line in light too, which
+reads faint on the light ground; only the Event Log's three toolbar buttons had
+the 1px brand/600 line. The colour is `BUTTON_ACTIVE_COLOR` and the line is
+`button-active-line()`, both in `button.styl`; every button's active state calls
+them, and a new button does too. The Event Log Messages panel's send / receive
+filter chips are not covered: on and off show through the arrow, never the
+outline. Text fields' focus border, tab underlines and drag lines are not
+buttons and are not covered either. (Nikolay, 2026-12-14.)
+
+```guard
+src/frontend/styles/components/button.styl :: BUTTON_ACTIVE_COLOR = by-mode(colors-ui-border-action, colors-brand-600)
+src/frontend/styles/components/button.styl :: button-active-line(important = false)
+src/frontend/styles/components/button.styl :: box-shadow: inset 0 0 0 BUTTON_BORDER_WIDTH BUTTON_ACTIVE_COLOR !important
+src/frontend/styles/components/button.styl :: box-shadow: inset 0 0 0 by-mode(BUTTON_BORDER_WIDTH, 2 * BUTTON_BORDER_WIDTH) BUTTON_ACTIVE_COLOR !important
+src/frontend/styles/components/button.styl :: button-active-line(true)
+src/frontend/styles/components/event_log.styl :: button-active-line(true)
+src/frontend/styles/components/vcs.styl :: border-color: BUTTON_ACTIVE_COLOR
+src/frontend/styles/components/editor_test_action.styl :: border-color: BUTTON_ACTIVE_COLOR
+```
+
+### D-67: The Messages list has one direction filter, at the left
+
+The Event Log's Messages list starts with one icon button, before the "Last:"
+line, not two sent / received toggles at the right. Its icon says what the
+list shows: both (`type=arrows-reload1, theme=dark`), sent only
+(`type=arrows-bend-up-right1`) or received only (`type=arrows-bend-down-left2`),
+all from the extended-icon-set. A click moves to the next state: both, sent,
+received, both. Every state is "on", so the icon is always full colour. The
+icon sits over the rows' arrows and the "Last:" text starts where the rows'
+tags do. The counts are in the tooltip. (Nikolay, 2026-12-14)
+
+```guard
+src/frontend/styles/components/button.styl :: ICON_SEND_AND_RECEIVE = embedurl('../../../public/resources/shared/arrows_reload1.svg')
+src/frontend/styles/components/event_log_messages.styl :: mask-icon(ICON_SEND_AND_RECEIVE)
+src/frontend/viewmodel/views/isonim_event_log_messages_view.nim :: onclick = proc() = shown.val = nextShown(shown.val)
+```
+
+### D-68: The value-origin button has one icon, from the design system
+
+The button that opens where a value came from (the Variables rows, the Flow
+chips, the history entries) shows ONE icon everywhere: the design system's
+`setting-menu-parallel-hamburger-square` (extended-icon-set), `ICON_ORIGIN` in
+`button.styl`. The kind of origin (typed in the code, computed, passed in,
+already there when the recording started…) is not shown on the button; it is
+written out in the chain the button opens. (Nikolay, 2026-12-11.)
+
+Before, the icon was the kind: seven hand-drawn symbols (sigma, quote marks, a
+door, a globe, a clock with a rewind arrow, a question mark, an hourglass),
+none from the design system (D-38). The button looked different from row to
+row, and the commonest, the clock with a rewind arrow, looked like the value
+history button right beside it. Those rules came back unseen when part 11 was
+rewritten before its merge, so the check now also fails if any stylesheet
+paints a file from `resources/origin-icons/` again. The `ct-origin-icon-*`
+classes stay on the button: the tests and the native front end read them.
+(Nikolay, 2026-12-14.)
+
+```guard
+src/frontend/styles/components/button.styl :: ICON_ORIGIN = embedurl('../../../public/resources/shared/setting_menu_parallel_hamburger_square.svg')
+src/frontend/styles/components/button.styl :: mask-image: ICON_ORIGIN
+ci/test/ui-design-decisions.py :: ORIGIN_KIND_ICON = re.compile(r"origin-icons/")
+```
+
+### D-69: The step buttons draw code lines, and the line they land on turns yellow
+
+Step in, step out and their two reverses each show two short code lines and a
+bent arrow between them. The indented line is inside the called function. The
+arrow goes DOWN for a forward step (code runs down the page) and UP for a
+reverse one; it heads RIGHT, into the indented line, to step in and LEFT, to
+the outer line, to step out. At rest the whole icon is in the button's
+colour. While the button is hovered or pressed (or has key focus, hover's
+keyboard twin) the line the step lands on turns
+`colors/ui/icon/highlight/primary` (Dark yellow/400 #FACC15, Light yellow/700
+#A16207: the same yellow as the editor's current-row arrow,
+`editor-theme-execution-pointer`). A disabled button never shows it.
+(Nikolay, 2026-12-16; artwork from his `CodeTracer/Icons/main-nav-icons`;
+the colour was first #FFB957 / orange/700, then matched to the arrow the
+same day.)
+
+Next, reverse next, continue and reverse continue do the same with the part
+that shows where they stop: next's line and continue's dot turn yellow on
+hover, press and key focus (Nikolay, 2026-12-16). Lines take the yellow as a
+stroke, the dot as a fill.
+
+Before, each icon was a box with an arrow wrapped round it: a hollow box meant
+"in", a filled one "out", and each reverse icon was its forward icon turned
+upside down. So step in and reverse step out had the same arrow, and so did
+step out and reverse step in; at 16px only the box's fill told them apart.
+
+The orange is painted by the stylesheet, not written into the icon: the
+markup stays `currentColor`, so a renderer with no stylesheet and no hover
+(the terminal, GPUI) draws the resting icon.
+
+```guard
+src/frontend/viewmodel/views/debug_control_marks.nim :: StepViewBox = "0 0 15 17"
+src/frontend/viewmodel/views/debug_control_marks.nim :: highlighted(StepInTargetPath)
+src/frontend/styles/components/button.styl :: stroke: colors-ui-icon-highlight-primary
+src/frontend/viewmodel/views/debug_control_marks.nim :: highlighted(NextRulePath)
+src/frontend/viewmodel/views/debug_control_marks.nim :: highlightedFill(ContinueDotPath)
+src/frontend/styles/components/button.styl :: fill: colors-ui-icon-highlight-primary
+```
+
+### D-70: Click areas follow the dense code-editor sizes
+
+Every click target is at least 24 x 24 px. In dense rows and toolbars 20 px is
+the floor, and a target smaller than that is allowed only when the whole row it
+sits in is the target. Icons keep their Design System artwork (16px; the
+chevron inside it is drawn 4 x 8, D-38). Status symbols (error, warning, info)
+are drawn about 10 px, and a status dot that is not clicked is at least 6 px.
+The Problems list's are the Design System's alert icons in a 14px box (about
+12px of drawing, D-38, 2026-12-17), the size the notifications' counts use.
+(Nikolay, 2026-12-16, from WCAG 2.2 SC 2.5.8, Apple's macOS minimum of 20 px
+and the sizes VS Code and JetBrains use.)
+
+Where a small icon must keep its look, its click area grows without moving
+anything: either the element's box grows and a negative margin gives the space
+back (the icon is a centred mask of fixed size), or an invisible `::after`
+covers the larger area. This applies to:
+
+- the editor scrollbar's marks: drawn 2 x 3, clicked across the ruler's whole
+  14px width and 11px tall (the area is clipped to the ruler, so it never
+  covers code);
+- the Variables expand arrow: 20 x 22 (was 15 x 8);
+- the Calltrace expand box: 20 x 25 (was 14 x 25);
+- a panel tab's x and pin, and a strip tab's x: 20 x 20 (were 10, 14 and 16);
+- the VCS commit arrow: 20 x 24 (was 16 x 16).
+
+Visible changes: the editor margin's error / warning / info symbol is drawn
+the size of the Problems list's (~10px, was ~6px) and centred in its lane;
+the Calltrace dot of a call with no calls is 6px (was 4px); the Terminal's
+Alt Screen / Lines buttons are 20px tall (were 16px); the diff's Expand
+buttons are 20px tall (were 19px).
+
+Left as they are: the Flow "show the full value" button (18px, held by the code
+line height), the diff's 5px drag edges (the band under them is clickable), and
+markers that are never clicked on their own (VCS graph dots, scrollbar marks,
+the terminal clock dot).
+
+```guard
+src/frontend/ui/shared_editor.nim :: .ct-shared-editor .scrollbar.vertical .ct-overview-tick::after {
+src/frontend/styles/components/state.styl :: // D-70: the arrow is drawn 8px but clicked 20x22
+src/frontend/styles/components/calltrace.styl :: // D-70: clicked 20px wide, drawn 14px
+src/frontend/styles/components/golden_layout.styl :: // D-70: the × is drawn 10px and clicked 20x20.
+src/frontend/styles/components/golden_layout.styl :: // D-70: drawn 14px, clicked 20x20
+src/frontend/styles/components/auto_hide.styl :: // D-70: drawn 16px, clicked 20x20.
+src/frontend/styles/components/vcs.styl :: // D-70: drawn as the 16px chevron, clicked 20x24
+src/frontend/styles/components/problems.styl :: width: calc(var(--ct-gutter-pointer-lane, 0.75em) / 1.125)
+src/frontend/styles/components/problems.styl :: font-size: 0.8125rem
+src/frontend/styles/components/terminal.styl :: (D-70: 20px, the dense floor)
+src/frontend/styles/components/unified_diff.styl :: // D-70: 20px tall, the dense floor (was 19px).
+```
+
+### D-71: The BUILD pane says the result first, folds what passed, opens what broke
+
+The BUILD pane is drawn from the Figma "BUILD redesign" page (CodeTracer Design
+System, 5914:2 for a failed build, 5918:69 while building), chosen by Nikolay
+on 2026-12-16 from a study of GitHub Actions, Buildkite, Xcode, Vercel,
+JetBrains, Turborepo and Warp.
+
+- **Verdict bar, first line.** A status icon, the result in words ("Build
+  failed", "Building…", "Build succeeded", "Build cancelled"), then the counts
+  in a caption: errors (error colour), warnings (warning colour), the time and
+  the exit code ("3 errors · 21 warnings · 1.1 s · exit code 1"). On the right,
+  labelled buttons, not icons: the task picker (the `Ctrl+Shift+B` list), then
+  **Jump to first error** (only when the build failed and names an error),
+  **Rerun** and **Clear** — every one the Event Log toolbar's Filter and
+  Columns button (`ct-button-md-secondary`, 26px, 14px words; Nikolay,
+  2026-12-16), Jump included: no action fill. Their corners are the control
+  corner (4px), 6px apart (the control gap), the task picker's chevron 6px
+  from its name and 8px from its edge; the bar and the step rows keep the
+  panel inset, 8px, at both sides. While a build runs, **Stop** is
+  the only action, and a 2px line under the bar shows how far it is. History
+  stays, as a button, once there is an earlier build. Its list ("Latest
+  build", then the earlier builds) opens under the bar with no lines above or
+  below it, on the VCS working tree's darker fill (halfway from the panel to
+  the canvas).
+- **The pane is where a build's result is read, so nothing covers it.** A
+  failed build reveals the Build pane only: the first error is highlighted in
+  Problems (so `next error` starts there) but Problems is not revealed over
+  it — an auto-hide edge shows one pane at a time, and Problems on top hid
+  the failed step. A build that succeeds leaves the pane on screen with its
+  verdict instead of putting it away two seconds later; it goes when the user
+  clicks outside it. (`ui/build.nim` `onBuildCode`; the build before a
+  recording still closes when the debugger opens, or its overlay would block
+  the editor.)
+- **Steps come from the log.** A line `[n/m] Title (detail)` or a CI group
+  marker (`::group::Title`, `##[group]Title`) starts a step. Each step is one
+  32px row: chevron (D-57), status icon, name, its detail in the code font,
+  its time on the right. Lines before the first step are the "Start" step. A
+  build that prints no step header is drawn as one log, as before.
+- **Fold what passed, open what broke.** Failed steps open by themselves (and
+  the first one is scrolled into view, once); the step a running build is in
+  is open and streams; every other step is folded until clicked. Steps
+  announced by `[n/m]` and not reached are dimmed ("waiting", or "skipped"
+  once the build has ended).
+- **Warnings in one row.** All warnings are also gathered into one folded row
+  at the end ("21 warnings · across 5 files"). The step logs stay complete.
+- **Log lines.** Each line has its number in a gutter (CSS, so a copied line
+  is the compiler's text alone). An error or warning with a location is drawn
+  as its icon, the location as an underlined link to the editor, and the
+  message without its "error:" word; the line as written is its tooltip.
+  Error rows (and a failed step's row) take a faint red: `alert/error-subtle`
+  mixed into the panel at 20% (dark) / 10% (light; at 22% the row's grey
+  words fell under 4.5:1) (`mix-ink`, as D-64), as
+  the design system has no lighter error tint.
+- **Type.** Interface words in Space Grotesk at 300 (the dark theme's limit;
+  the buttons keep the shared button's type, as in the Event Log),
+  the log, details and times in Space Mono. The auto-scroll toggle is gone: a
+  running build follows its output by itself.
+
+```guard
+src/frontend/viewmodel/viewmodels/build_output_model.nim :: proc stepHeaderOf*(text: string)
+src/frontend/viewmodel/viewmodels/build_output_model.nim :: proc stepOpensByItself*(st: BuildStep): bool =
+src/frontend/viewmodel/viewmodels/build_output_model.nim :: st.state in {bssFailed, bssRunning, bssStopped}
+src/frontend/viewmodel/viewmodels/build_output_model.nim :: BuildJumpToFirstErrorLabel* = "Jump to first error"
+src/frontend/viewmodel/views/isonim_build_view.nim :: let jumpBtn = actionButton(r, "build-jump-btn ct-button-md-secondary",
+src/frontend/viewmodel/views/isonim_build_view.nim :: proc foldRowOf[R](r: R; vm: BuildVM; key, iconClass, title, detail,
+src/frontend/viewmodel/views/isonim_build_view.nim :: r.setAttribute(result, "data-line", $(index + 1))
+src/frontend/styles/components/status_bar.styl :: // D-71: the BUILD pane — "say the result first, fold what passed, open
+src/frontend/styles/components/status_bar.styl :: .build-step--failed > .build-step-row
+src/frontend/styles/components/status_bar.styl :: content: attr(data-line)
+```
+
+### D-72: The Frame Viewer uses the shared pieces
+
+The visual replay Frame Viewer had not been polished. It now takes the shared
+pieces, so it looks like the other panels in both themes:
+
+- **Type.** Interface text is Space Grotesk at 300 in dark and 400 in light. Program
+  data stays in Space Mono: the player's address, as in the Requests panel, and a
+  draw call's GL name and pipeline. "No pixel selected" and a call's place
+  ("#0 · GEID 120") are interface text, and "Draw calls" is in sentence case.
+- **Fills.** The toolbar, scrubber and side panel sit on the panel's fill, split by
+  `border/secondary` lines. Before, they used `surface/primary/tertiary`, the
+  selected-row grey, so a selected draw call hardly showed. The frame sits on the
+  window frame's colour, `surface/base/canvas` (D-46), and no hex colour is left.
+- **Controls.** Previous and next frame are Design System chevron buttons (D-38,
+  D-57) in the shared button look, 24px square (D-70). They were typed `<` and `>`.
+- **Connection.** The state is the Design System badge, subtle (D-73): green when
+  connected and amber otherwise, in sentence case. Before, it was small uppercase
+  text on a hand-mixed fill.
+- **Scrubber.** It uses the review loop slider's look: a 3px track, the played part
+  in `editor/action/primary` and a small rounded handle. It is never filled like a
+  text field (D-43 does not apply to it).
+- **Draw calls.** No lines between rows. The shared row hover (D-64) and the
+  stronger selected fill are a row's only states.
+
+The player's address stays plain text, not a text field, because it cannot be
+edited. When it is cut off, its tooltip shows the whole address. (Nikolay,
+2026-12-16.)
+
+```guard
+src/frontend/styles/components/frame_viewer.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/frame_viewer.styl :: button-icon(ICON_CHEVRON_LEFT)
+src/frontend/styles/components/frame_viewer.styl :: button-icon(ICON_CHEVRON_RIGHT)
+src/frontend/styles/components/frame_viewer.styl :: ds-badge-type('success')
+src/frontend/styles/components/frame_viewer.styl :: background: colors-ui-surface-base-canvas
+src/frontend/styles/components/frame_viewer.styl :: background: transparent !important
+src/frontend/styles/components/code_font.styl :: .frame-viewer-player-url
+```
+
+### D-73: The Video Player uses the shared pieces; one badge for every panel
+
+The visual replay Video Player had not been polished. Its look was ~760 lines of
+CSS with fixed dark colours, injected by the view at run time. Its light-theme
+overrides only switched on under a test hook, so in the real light theme its bars
+stayed dark. All of it now lives in `video_player.styl` on the `mapped` tokens, so
+both themes draw it in their own colours:
+
+- **Type.** Interface text is Space Grotesk at 300 in dark and 400 in light, in
+  sentence case ("History", "Live", "Fine", "Precision"), never under 10px.
+  Frame numbers and sizes are interface text with tabular figures. Program data
+  stays in Space Mono: the loupe's coordinates and RGBA, the selected pixel.
+- **Buttons.** Every button has the shared look (D-41) and is a 24px target
+  (D-70). Icons are Design System masks: play / pause, jump to start / end,
+  rewind / fast forward, the step chevrons (they were typed "d‹", "f›"), the
+  pixel picker, the Inspect and Pan tools, fit and zoom out / in. A tool or zoom
+  that is on shows the shared active line (D-66). The draw-call and frame
+  steppers carry the words "Draw call" and "Frame".
+- **Zoom.** One zoom level sits between − and +. It is a button: a click sets
+  100%, and it shows the active line while at 100%. There was a separate
+  "100%" button, which showed the same number twice. It is always a
+  percentage: in Fit it shows the scale the fit gives ("46%"), never the
+  word "Fit", which is the button's. (Nikolay, 2026-12-16.)
+- **Pixel picker loupe.** The magnified pixels fill the circle: 15×15 at 8×
+  (11×11 left a black band inside the ring). Coordinates and colour sit in
+  one raised box centred under the circle. The loupe sits above-right of the
+  pointer and moves left, down or up to stay inside the panel, never over the
+  pointer (as D-63 does for menus). Its canvas was drawn at the browser's
+  default 300x150 and squeezed into the circle, so the picture came out
+  narrow, tall and off-centre. (Nikolay, 2026-12-16.)
+- **Badges.** The mode (History / Live) and the speed ("Paused", "▶ 2×") are the
+  Design System badge, subtle: Live is green and playing is blue. The mode
+  badge shows only while a live program is attached; a finished recording is
+  all history, and there the badge read as a button that did nothing.
+  (Nikolay, 2026-12-16.)
+- **Sliders.** The three timeline sliders use the shared slider: a 3px
+  `border/primary` rail, the played part in `editor/action/primary` and a
+  10x16 handle, as the Frame Viewer's does.
+- **Fills.** The bars sit on the panel's fill, split by `border/secondary` lines.
+  The video sits on `surface/base/canvas` (D-46), as the Frame Viewer's picture
+  does. "Starting player…" and the error are raised boxes (D-61). The error has
+  the error outline and the Design System alert icon. The loupe's ring stays
+  white (D-40).
+- **Motion.** The buffering dot fades in and out instead of pulsing a shadow.
+  It and the start-up spinner stand still under reduced motion.
+- **Tabs.** Visual replay stacks no longer hide the pin and × of tabs at the
+  back. They rest at 40 % like every other panel's.
+
+**One badge.** The Design System badge (Figma "♦️ Badge", set 4137:55, emphasis
+subtle) is now one shared style, `ds-badge()` with `ds-badge-type()` in
+`shared_widgets.styl`. It is 20px high, with 4px corners, 2px 6px inside, a 1px
+outline in the type's border colour on `surface/primary/tertiary`, and a 6px dot
+and 10px label in the type's text colour. The Frame Viewer's connection badge
+uses it too: it had pill corners and no fill. A new badge takes `ds-badge()`.
+(Nikolay, 2026-12-16.)
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: ds-badge(dot = '&::before')
+src/frontend/styles/components/shared_widgets.styl :: background: colors-ui-surface-primary-tertiary
+src/frontend/styles/components/shared_widgets.styl :: SLIDER_FILL_COLOR = colors-editor-action-primary
+src/frontend/styles/components/video_player.styl :: ds-badge('.ct-vp-mode-dot')
+src/frontend/styles/components/video_player.styl :: vp-icon-button(ICON_PLAY)
+src/frontend/styles/components/video_player.styl :: vp-icon-button(ICON_PICKER)
+src/frontend/viewmodel/views/isonim_video_player_view.nim :: "ct-vp-spatial-btn ct-vp-spatial-100 ct-vp-spatial-readout is-active"
+src/frontend/styles/components/video_player.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/video_player.styl :: background: colors-ui-surface-base-canvas
+src/frontend/styles/components/video_player.styl :: animation: none
+src/frontend/viewmodel/views/isonim_video_player_view.nim :: if (loupe.width !== canvasSize) loupe.width = canvasSize;
+src/frontend/viewmodel/views/isonim_video_player_view.nim :: top = cy - LoupeCursorGap - LoupeBoxHeight
+src/frontend/viewmodel/views/isonim_video_player_view.nim :: display = modeBadgeDisplay(vm),
+src/frontend/styles/components/frame_viewer.styl :: ds-badge()
+```
+
+### D-74: The Shader Debugger reads as the editor
+
+The visual replay Shader Debugger had not been polished. Its look was ~330 lines
+of CSS with fixed dark colours (Dracula hex for the code, an indigo current
+line), injected by the view at run time, so the light theme kept a dark pane.
+All of it now lives in `shader_debug.styl` on the `mapped` tokens:
+
+- **Bars.** The title bar and the step bar sit on the panel's fill, 40px high,
+  8px from the sides, split by `border/secondary` lines, as the Video Player's
+  (D-73). Interface text is Space Grotesk at 300 in dark and 400 in light; the
+  pixel and step numbers have tabular figures. The stage ("fragment / main")
+  is program data, in Space Mono.
+- **Buttons.** First, Back, Step and Last are 24px icon buttons in the shared
+  look (D-41, D-70) with the Video Player's icons: to start, the chevrons, to
+  end. Each has a tooltip ("First step", "Step back", "Step forward", "Last
+  step"); the word stays in the button for screen readers. They were text
+  buttons.
+- **Source.** It reads as the editor: 24px lines, the editor's resting line
+  numbers (`line-number-type()` at LINE_NUMBER_OPACITY) and its syntax
+  tokens. The current step is the editor's execution line: the
+  `execution-line` band, the yellow arrow and a full-strength number, as the
+  Variables panel's code line draws it. A long line is never cut short; the
+  source scrolls sideways.
+- **Inspector.** Instruction, Variables and Registers are one section look,
+  16px apart, with sentence-case titles (they were 8.5–9px capitals). Rows
+  take the Variables panel's colours: the name in `syntax/plain`, the type in
+  `body-subtle`, the value in `syntax/number`, never under 12px.
+
+```guard
+src/frontend/styles/components/shader_debug.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/shader_debug.styl :: sd-icon-button(ICON_TO_START)
+src/frontend/styles/components/shader_debug.styl :: background-color: editor-theme-execution-line
+src/frontend/styles/components/shader_debug.styl :: editor-execution-pointer()
+src/frontend/styles/components/shader_debug.styl :: color: colors-editor-syntax-keyword
+```
+
+### D-75: Pixel History sits beside the Shader Debugger
+
+The visual replay Pixel History now matches its neighbours, the Shader
+Debugger (D-74) and the Video Player (D-73). Its words are unchanged; the
+terminal and native panes print the same ones.
+
+- **Title bar.** The Shader Debugger's: 40px on the panel's fill, 8px from the
+  sides, a `border/secondary` line. The title is in the label colour at the
+  body weight (it was bold on `surface/primary/tertiary`, the selected-row
+  grey); the pixel is interface text in `body-subtle` with tabular figures.
+- **Result.** A draw call's result is the Design System badge, subtle (D-73):
+  green "Passed", red "Failed: …". It was plain text.
+- **Colours.** Pre, Shader and Post wrap onto more lines when the pane is
+  narrow; a value is never cut short (the shader colour lost its alpha).
+  The words are interface text, the RGBA is Space Mono. Swatches are 12px
+  with 2px corners and a `border/primary` outline, so a colour close to the
+  panel's still shows.
+- **Tests.** Depth, Stencil, Blend and Cull are spaced 12px apart, and a
+  failed test is in the error colour. They ran together in one string.
+- **Rows.** The shared hover (D-64) and the selected fill, split by
+  `border/secondary` lines, 8px inside, square (the app-wide button corners
+  are undone). The fixed 84px minimum height is gone.
+
+```guard
+src/frontend/styles/components/pixel_history.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/pixel_history.styl :: ds-badge-type('success')
+src/frontend/styles/components/pixel_history.styl :: ds-badge-type('error')
+src/frontend/styles/components/pixel_history.styl :: flex-wrap: wrap
+src/frontend/viewmodel/views/isonim_pixel_history_view.nim :: "pixel-history-test failed"
+```
+
+### D-76: The Terminal Output's timeline uses the Video Player's pieces
+
+The Terminal Output's timeline (the two rows under the terminal) had not been
+polished. It was drawn by CSS the view put in at run time, in fixed dark
+colours, so the light theme kept a dark timeline, and in the light theme the
+line view's dark text sat on a dark background. It now takes the pieces of the
+Video Player's timeline (D-73), so the two read as one family:
+
+- **Rows and buttons.** Two 32px rows. Buttons are 24px with the shared look
+  (`dock-button`, now shared by both panels), and the active line (D-66) shows
+  when a tool is on (Raw, the cell picker).
+- **Icons.** Design System icons replace the hand-drawn ones: the same picker
+  and zoom-area icons as the Video Player, chevrons for one-write steps, and
+  `layout1` / `text-formatting-left-align` / `arrows-data-transfer-horizontal`
+  for the Alt Screen, Lines and Raw buttons.
+- **Live / Replay.** Sentence case ("Live", "Replay", was "LIVE", "REPLAY").
+  The clock and write count use tabular figures, in Space Grotesk. The button
+  stays one width, so the slider next to it never changes length. It turns
+  green while live, and its dot pulses its opacity only; the dot stands still
+  under reduced motion.
+- **Views.** Alt Screen | Lines is the shared segmented control, with 20px
+  tabs (D-70).
+- **Sliders.** All three use the shared slider (rail, fill, handle), as the
+  Video Player's do. Hot-reload marks use the warning colour; the live edge
+  uses the success colour.
+- **Type.** Interface text is 12px Space Grotesk at the body weight (it was
+  9.5–11px, partly mono).
+- **Panel.** The line view sits on the editor's paper colour: unchanged in
+  dark, light in the light theme. The full-screen terminal view keeps its own
+  terminal colours in both themes. (D-77 later put the whole pane, line view
+  included, on the panel fill.)
+
+The raw byte pills shown inside the whole-recording slider when Raw is on are
+still drawn by the view's own CSS.
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: dock-button()
+src/frontend/styles/components/terminal.styl :: dock-icon-button(ICON_PICKER)
+src/frontend/styles/components/terminal.styl :: segmented-tabs()
+src/frontend/styles/components/terminal.styl :: animation: none
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: if isLive: "Live" else: "Replay"
+```
+
+### D-77: The Terminal Output is one surface, and its timeline says what it means
+
+D-76 polished the Terminal Output's timeline. The rest of the pane still had
+~200 lines of CSS with fixed dark colours, injected by the view at run time
+(the full-screen view on #161616, the raw byte pills with indigo glows), and the
+Raw view's toolbar wrote its colours inline. All of it now lives in
+`terminal.styl` on the `mapped` tokens:
+
+- **One surface.** The output, the full-screen view and the timeline dock all
+  sit on the panel's fill, split only by the dock's line, as the Event Log
+  beside it. The output was on the editor's darker paper above a grey dock.
+  The output text is Space Mono at the editor's 14px on 24px lines, 8px from
+  the edge. Output not yet printed at the current point is the body colour at
+  60 % (dark) / 70 % (light), coloured words included; before, dark painted
+  it white at 50 %. 50 % dark and 60 % light fell under the 4.5:1 floor
+  (4.47:1, 3.95:1); 60 % / 70 % give 5.8:1 / 5.3:1, as the empty-panel
+  messages (D-78).
+- **Screen | Lines.** The views are words in the shared segmented control, and
+  both are always shown. Screen is greyed, with a tooltip, when the recording
+  never switched to the full screen. Before, the Screen tab was hidden, which
+  left a lone pressed lines icon that read as a toggle doing nothing.
+- **Live / Replay.** The button is as wide as its words ("● Replay 00:02.0
+  3/4"); it was 188px whatever it held. "Live" and "Replay" share one width,
+  and the count keeps the width of its longest form, so the slider beside it
+  does not move.
+- **The fine row.** The window's first and last write show only when they
+  differ; with one write or none they read "0 … 0". The window's width is in
+  words, "3 writes" (was "3w"). A recording with no writes (its output came
+  as plain text, as a Ruby program's) has nothing to move through: the
+  whole-recording slider gives way to a note, "No terminal timeline in this
+  recording. The output follows the program as you step.", and the second
+  row rests greyed, every part alike (no coloured fill on the Precision
+  slider, no green live-edge dot). Before, the sliders sat at 00:00.0
+  looking ready while the output followed the debugger.
+- **Raw.** The byte pills take the editor's syntax colours by kind (CSI keyword,
+  SGR number, OSC function, control string, Kitty type, Sixel parameter,
+  invalid error), outlined and faintly filled, so both themes draw them
+  legibly. The write on screen has the slider's colour around it, no glow. The
+  Raw view's All / stdout / stderr is the shared segmented control and Hex /
+  ASCII a shared button with the active line. Screen marks take the status
+  tokens: clear warning, entering the full screen information, leaving it
+  success.
+
+Not changed: a program's own terminal colours are one fixed palette shared by
+every front-end and the BUILD pane (`AnsiPalette16`), drawn for a dark ground.
+On the light theme, bright yellow and cyan are faint (fixed for the light
+theme by D-79).
+
+```guard
+src/frontend/styles/components/terminal.styl :: background: colors-ui-surface-base-panel
+src/frontend/styles/components/terminal.styl :: > pre.terminal-lines
+src/frontend/styles/components/terminal.styl :: raw-kind(colors-editor-syntax-keyword)
+src/frontend/styles/components/terminal.styl :: &[data-kind="alt-enter"]
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: r.appendChild(screenButton, r.createTextNode("Screen"))
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: $span & (if span == 1: " write" else: " writes")
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: el(r, "span", "ct-term-empty-note")
+```
+
+### D-78: Every empty panel's message looks the same, centred in the panel
+
+When a panel has nothing to show, its message is the UI font, 14px, upright,
+at the body weight (300 dark, 400 light, as typography.md sets for running
+interface text), in the body text colour at 60% opacity in the dark theme
+and 70% in the light one (at 60% the light theme's message came to 3.95:1
+against the panel, under WCAG AA's 4.5:1; 70% is 5.3:1, near the dark
+theme's 5.8:1), centred across and down the panel,
+with the empty-state side gap. There is one rule for it, in
+`empty_states.styl`; a panel adds its message's class there and does not set
+its own font, size, style or colour. Where a panel's stylesheet styles the
+message under its own class (which would outrank the shared rule), the shared
+file repeats that selector so the shared look still wins.
+(Nikolay, 2026-12-17.)
+
+Three panels had their own look and now take the shared one:
+
+- REPL: "not supported for this trace" and "disabled" were italic, full size
+  and full strength. The "disabled" message keeps its line breaks, because it
+  is numbered steps. Both were also reworded (Nikolay, 2026-12-17): "The Repl
+  Component is not supported for Db based traces 'Ruby'" is now "The REPL
+  isn't available for Ruby traces." ("for this trace." with no language
+  name), and "The Repl Component is disabled with the current configuration.
+  *If you want to enable it please:" is now "The REPL is turned off in the
+  current configuration. To turn it on:", with the same two steps.
+- Test Results: "No tests found in this project." sat at the top left, small.
+- Constraints: the line saying why there are no counts sat at the top left,
+  small.
+
+Ten of them inherited weight 400 in the dark theme too, so they read heavier
+than Shader Debug's and Pixel History's, which already used the body weight
+(Nikolay, 2026-12-17).
+
+And four had drifted in size or colour: Trace Log's "No trace results" was
+13px; Pixel History, Shader Debug and Video Player used a greyer text colour,
+and the Agent Workspace a label colour, which the 60% made darker than every
+other panel's message.
+
+A panel with a title, search or header row keeps it at the top; the message
+centres in the rest of the panel.
+
+Five messages sat at the top of their panel instead of in the middle, and are
+centred now (Nikolay, 2026-12-17): Shader Debug and Pixel History (the message
+was in a slot only as tall as its text), Breakpoints and BUILD (the empty list
+or output area took the spare height, and the message's `display` is written
+inline, so it is centred with `align-content`), and Disassembly (its slot did
+not grow). BUILD's "No build has run." was also 13px in the label colour.
+
+Requests showed only its column headings while it had no row. It now says
+"No requests recorded." or, when the filters hide every request, "No request
+matches the filters." (the words are the ViewModel's, `RequestsEmptyText` /
+`RequestsNoMatchText`).
+
+Left as they are: lines inside a list next to real rows (VCS "no files", the
+Request panel's "No data available for this tab."), the "Loading calls…"
+placeholder in Call Trace, and the No Source "Whoops!" page.
+
+Checking the light theme for other text under AA's 4.5:1 found three, now
+fixed in the light theme only (Nikolay, 2026-12-17):
+
+- Panel tabs at the back of their group were in the disabled grey, 3.08:1;
+  they take the label-subtle tier, 4.80:1. A back tab is clickable, so it
+  is not disabled text.
+- The status bar's text was label-subtle, 4.30:1; it takes the caption tier,
+  5.41:1.
+- The Problems panel's error and warning counts were at 80% strength, 3.31:1
+  and 3.39:1; they are full strength now, and the error count is one red
+  darker (error-800), 5.19:1 and 4.56:1.
+- Call Trace's argument values (green) and return values (blue) were 4.33:1
+  and 4.46:1; each is one shade darker now (green-800, blue-700), 6.15:1 and
+  5.78:1.
+- Terminal Output: a coloured word not printed yet at the current point was
+  its terminal colour dimmed, 2.55:1 (yellow) and 2.65:1 (green). It now
+  shows in the dimmed body colour, as the rest of the not-printed output
+  (5.3:1, D-77), and takes its colour once printed.
+
+The dark theme's not-printed Terminal output failed the same way, and takes
+the same fix (Nikolay, 2026-12-17): the body text dims to 60 % (was 50 %,
+4.47:1; now about 5.8:1), and coloured words (green 2.4:1, yellow 2.88:1)
+show in that dimmed body colour until printed.
+
+```guard
+src/frontend/styles/components/empty_states.styl :: .repl-msg-wrapper,
+src/frontend/styles/components/empty_states.styl :: .test-results-empty:not(.hidden),
+src/frontend/styles/components/repl.styl :: empty_states.styl (D-78).
+src/frontend/styles/components/empty_states.styl :: .traceLog .trace-log-empty,
+src/frontend/styles/components/empty_states.styl :: .pixel-history-component .pixel-history-empty,
+src/frontend/styles/components/empty_states.styl :: .shader-debug-component > div:has(> .shader-debug-empty),
+src/frontend/styles/components/empty_states.styl :: .point-list-component > .point-list-empty,
+src/frontend/styles/components/empty_states.styl :: .build-panel > .build-empty
+src/frontend/viewmodel/views/isonim_request_panel_view.nim :: tdiv(ref = emptyNode, class = "request-panel-empty hidden"):
+src/frontend/styles/components/empty_states.styl :: font-weight: by-mode(300, 400)
+src/frontend/styles/components/empty_states.styl :: opacity: by-mode(0.6, 0.7)
+src/frontend/styles/components/golden_layout.styl :: color: by-mode(colors-ui-text-primary-disabled, colors-ui-text-primary-label-subtle) !important
+src/frontend/styles/components/status_bar.styl :: color: by-mode(colors-ui-text-primary-label-subtle, colors-ui-text-primary-caption)
+src/frontend/styles/components/problems.styl :: color: by-mode(#f85149, colors-error-800)
+src/frontend/styles/default_white_theme.styl :: CALLTRACE_ARGS_COLOR = colors-green-800
+src/frontend/styles/default_white_theme.styl :: CALLTRACE_RETURN_COLOR = colors-blue-700
+src/frontend/styles/components/terminal.styl :: .future [class*="ansi-fg-"]
+src/frontend/styles/components/terminal.styl :: opacity: by-mode(0.6, 0.7)
+```
+
+### D-80: Dialogs: 16px corners; the plugin dialog is a design-system dialog, in plain words
+
+The plugins' dialog (the recovery chord's box, a plugin's grant screen, the
+plugin log, the plugins' status) is one `<dialog class="plugin-dialog">`. It
+had no stylesheet, so it drew the browser's own dialog: a white box with a
+thick black border in both themes, the browser's grey buttons (against D-41),
+and the terminal's text. Now (Nikolay, 2026-12-17):
+
+- **Look.** `plugin_dialog.styl`, after the app's other dialog
+  (`file_conflict_dialog.styl`): panel surface, `border/secondary`, 4px
+  corners, 20px padding, 35rem wide, a dimmed backdrop (black at 42%).
+  Title 16px (weight 300 dark, 500 light), text 14px at the body weight. The
+  design system has no dialog component yet; this is the one to copy.
+- **Buttons.** The shared `ct-button-md-*`, right-aligned at the foot, at least
+  24px below the content, 6px apart. The dialog's main action is primary
+  (Allow on a grant screen), every other secondary; with no main action,
+  Close is primary. The primary button takes the focus on opening, so Enter
+  never runs a destructive action by accident.
+- **Recovery words.** On the desktop the recovery dialog writes its own text:
+  title "Keyboard taken back from a plugin" (or "from plugins"), a sentence
+  saying what happened and what to do, one row per plugin with
+  "Disable for this session" and "Disable", the note "Pressing Esc three times
+  in a row always takes the keyboard back.", then "Disable all plugins for this
+  session" and Close. The terminal keeps its text with the `:plugins` verbs to
+  type (`plugin_processes.nim`); the desktop's buttons are those verbs, so its
+  text does not repeat them.
+- **Nothing to recover, no dialog.** When three Escapes find no plugin holding
+  the keyboard, no dialog opens; the status bar says "No plugin was holding
+  the keyboard." for a few seconds.
+- **Closing tells the supervisor.** However the recovery dialog closes (a
+  button or Escape), the supervisor is told, so the next three Escapes open it
+  again. Closing it with Escape used to leave it marked open, and the next
+  chord then opened nothing.
+- **One-line answers stay.** `control`'s one-line answers ("disabled
+  ct-lens.jump for this session") are kept by the window for a few seconds.
+  They were written into the session's state, which the main process replaced
+  at once, so they never showed.
+
+- **Every dialog window has 16px corners** (Nikolay, 2026-12-17): the plugin
+  dialog, "File changed on disk", the breakpoint condition, Live edit (HCR),
+  Report a problem, Keyboard shortcuts and About. One value, `DIALOG_RADIUS`
+  in `button.styl` (the design system has no 16px radius token; its scale
+  goes 14, 18); the two dialogs styled inline in Nim write 16px. Not dialog
+  windows, so not changed: the editor's Find box, the Agent Harbor composer
+  sheet (a dropdown surface) and the small separate windows.
+- **A dialog window's × is the panel tab's ×** (Nikolay, 2026-12-17): the
+  bare icon in the tab icon colour (`icon/primary/subtle`), and on hover or
+  keyboard focus the icon gains contrast (`icon/primary/subtle-hover`, as
+  D-65), with no fill. Report a problem's × had the panel × hover fill
+  (D-54), which in light is the very colour of its background, so it showed
+  no hover. Class `ct-dialog-close` beside `ct-panel-close`. The × inside a
+  panel's content keeps D-54.
+- **A primary button keeps its light label under keyboard focus.** The
+  generic `button:focus-visible` rule gave every focused button the body ink,
+  which in light is dark: a focused primary button ("Close", focused when the
+  dialog opens) read 2.44:1 on brand/600, under AA's 4.5:1. Its own focus rule
+  keeps the on-action ink, 5.82:1, as its hover rule already did.
+- **The primary fill is brand/600 in both themes** (Nikolay, 2026-12-17).
+  Dark used brand/500 (#6366f1), on which the near-white label read 4.03:1,
+  under AA's 4.5:1; on brand/600 (#4f46e5) it reads 5.67:1, and hover
+  (brand/700) 7.12:1. The change is in the design system's
+  `surface/action/primary` token (Figma and `mapped.json`), so everything that
+  uses the primary fill in Dark moves with it: primary buttons, switch tracks,
+  the selected session tab, the selected VCS commit, the Requests panel and
+  Agent Harbor's primary items. Light already used brand/600.
+
+Not changed yet: the grant screen's, the log's and the status's own words and
+their upper-case titles ("GRANT ct-lens.jump?"), which come from the host.
+
+```guard
+src/frontend/styles/codetracer.styl :: @import "components/plugin_dialog"
+src/frontend/styles/components/plugin_dialog.styl :: background: colors-ui-surface-base-panel
+src/frontend/styles/components/plugin_dialog.styl :: background: alpha(colors-base-black, 0.42)
+src/frontend/styles/components/plugin_dialog.styl :: margin-top: 1.5rem
+src/frontend/ui/plugin_panes.nim :: if primary: "ct-button-md-primary" else: "ct-button-md-secondary")
+src/frontend/ui/plugin_panes.nim :: if primary: b.setAttr("autofocus", "")
+src/frontend/ui/plugin_panes.nim :: sayOnStatusLine("No plugin was holding the keyboard.")
+src/frontend/ui/plugin_panes.nim :: if $d.dialogKind == RecoveryDialogKind: send("close-recovery"))
+src/frontend/ui/plugin_panes.nim :: "Pressing Esc three times in a row always takes the keyboard back."
+src/frontend/styles/components/button.styl :: DIALOG_RADIUS = 1rem
+src/frontend/styles/components/button.styl :: .ct-panel-close.ct-dialog-close
+src/frontend/styles/components/button.styl :: --ct-icon-color: colors-ui-icon-primary-subtle-hover
+src/frontend/viewmodel/views/isonim_status_view.nim :: ct-panel-close ct-report-close ct-dialog-close
+src/frontend/styles/components/plugin_dialog.styl :: border-radius: DIALOG_RADIUS
+src/frontend/styles/components/file_conflict_dialog.styl :: border-radius DIALOG_RADIUS
+src/frontend/styles/components/text_editor.styl :: border-radius: DIALOG_RADIUS
+src/frontend/styles/components/hcr_live_edit_panel.styl :: border-radius DIALOG_RADIUS
+src/frontend/styles/components/status_bar.styl :: border-radius: DIALOG_RADIUS
+src/frontend/ui/shortcuts.nim :: border-radius: 16px;
+src/frontend/ui/about_dialog.nim :: border-radius: 16px;
+src/frontend/styles/components/button.styl :: color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-action-primary)
+src/frontend/styles/generated/mapped.styl :: colors-ui-surface-action-primary = colors-brand-600
+```
+
+### D-81: The user picks the code font from View > Fonts
+
+View > Fonts offers eight faces for code and program data: Space Mono (the
+default, and the brand's code face), then Fira Code, Silka Mono, Commit Mono,
+Cascadia Code, Victor Mono, SF Mono and Recursive Mono, in the order Nikolay
+asked for them (2026-12-17). The face in use carries the tick. The choice
+holds for the whole window (every editor, the diffs, the Call Trace,
+Variables, Event Log, Terminal Output and every other code surface) and is
+remembered for the next start.
+
+Only the code face changes. Interface text stays Space Grotesk, and the font
+rule is unchanged: code and program data take the code face, everything else
+the interface face.
+
+- One list, `viewmodel/viewmodels/code_font_setting.nim`, names the choices;
+  the menu, the actions (`aCodeFont0`..`aCodeFont7`) and their operations
+  (`view.code-font-0`..`7`, also in the command palette) come from it.
+- Stylesheets follow one custom property: `FONT_CODE` starts with
+  `var(--ct-code-font, "SpaceMono")` (`font_stacks.styl`), and
+  `ui/code_font.nim` sets that property on the root element. A rule names the
+  code face as `FONT_CODE` or `FONT_CODE_FACE`, never "SpaceMono" itself, or
+  it will not follow the choice. Every stack ends in Space Mono, so a face the
+  machine cannot show draws as the default.
+- Editors measure the face they are given, so they are told once the new face
+  has loaded: the panes' editors and every other live shared editor (the
+  Unified Diff's included).
+- Fira Code, Commit Mono, Cascadia Code, Victor Mono and Recursive Mono (its
+  "Rec Mono Linear" code cut) ship in `src/public/resources/fonts/<name>/`
+  under the SIL Open Font License, with each licence beside them. They load
+  only when picked. SF Mono is Apple's: on a Mac the app uses the copy inside
+  Terminal.app; elsewhere it falls back to Space Mono. Silka Mono is a
+  commercial font: it shows only where it is installed.
+
+```guard
+src/frontend/viewmodel/viewmodels/product_menu.nim :: sep(codeFontFolder()),
+src/frontend/viewmodel/viewmodels/code_font_setting.nim :: CodeFontMenuLabel* = "Fonts"
+src/frontend/styles/components/font_stacks.styl :: FONT_CODE_FACE = var(--ct-code-font, "SpaceMono")
+src/frontend/styles/components/font_stacks.styl :: FONT_CODE = FONT_CODE_FACE, FONT_CODE_FALLBACK
+src/frontend/ui/code_font.nim :: document.documentElement.style.setProperty('--ct-code-font', s);
+src/frontend/utils.nim :: cstring(currentCodeFontEditorFamily())
+src/frontend/ui_js.nim :: ed.setFont(ed.fontSize, face)
+```
+
+### D-79: A program's terminal colours read on the light theme
+
+A recorded program's coloured output (Terminal Output, Shell, BUILD) is drawn in
+the desktop's sixteen terminal colours, `AnsiPalette16`: one fixed palette made
+for a dark background, written inline on each run and shared with the terminal
+and GPUI front-ends, whose tests pin its values. On the light theme's pale
+panel, yellow (1.8:1), cyan (2.1:1), bright yellow (1.1:1) and white (1.2:1)
+all but vanished, and coloured backgrounds were full-strength blocks that hid
+the text on them.
+
+- **The dark themes do not change.** Their stylesheets compile byte for byte
+  as before, and the inline colours, the shared palette and every recorded
+  answer stay as they are.
+- **The light theme has its own sixteen.** Each run in one of the sixteen
+  named colours also carries `ansi-fg-N` / `ansi-bg-N` (`ansiClassOf`), and
+  `ansi_palette.styl` repaints those classes in the light theme only. The
+  colours are the editor's light code colours (Alucard), already tuned for a
+  light background: red = error, green = function, yellow = string, blue =
+  number (Alucard's purple, as Dracula's terminal blue), magenta = keyword,
+  cyan = type, black = the primary code colour, white = the darker code grey,
+  bright black = comment. The bright eight repeat the normal eight. Every text
+  colour is 5:1 or better on the light panel.
+- **Backgrounds are tints.** A coloured background is its colour at 16 %, so
+  text of any colour on it stays readable. Reverse video becomes dark text on
+  a light grey band.
+- **256-colour and 24-bit colours** are the program's exact choice and are left
+  as written.
+
+Found, not changed: in the dark themes, ANSI black (0,0,0) and blue (0,0,187)
+are hard to read on the dark panel.
+
+```guard
+src/frontend/styles/codetracer.styl :: @import "components/ansi_palette"
+src/frontend/styles/components/ansi_palette.styl :: if COLOR_MODE is defined and COLOR_MODE == "Light"
+src/frontend/styles/components/ansi_palette.styl :: color: c !important
+src/frontend/styles/components/ansi_palette.styl :: background-color: alpha(c, 0.16) !important
+src/frontend/viewmodel/views/isonim_build_view.nim :: let ansi = ansiClassOf(run.style)
+src/frontend/viewmodel/views/isonim_shell_view.nim :: let ansi = ansiClassOf(style)
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: let ansi = ansiClassOf(style)
+```
+
+### D-82: The Point List shows a point's kind as its gutter mark, and its text never touches the edge
+
+A row of the Point List starts with the same mark the editor's gutter draws
+for that point, in place of the words BREAKPOINT and TRACEPOINT: red dot =
+breakpoint, hollow red ring = conditional breakpoint, dashed grey ring =
+disabled breakpoint, indigo diamond = tracepoint (Figma "Gutter",
+`gutter/debug-mark`, resting; the dark and light colours of
+`lib/gutter_icons.debugGlyphSvg`), 16px. The word stays as the mark's
+accessible name and tooltip ("Disabled breakpoint").
+
+The panel has no "POINTS" header: its tab already names it. The rows share
+one set of columns: mark, label, location. The mark sits 6px from the
+panel's left edge and text stops 6px from its right edge. The label
+column is as wide as its longest label, up to 16em; the location takes the
+rest. Text longer than its column ends in "…" and shows in full as the cell's
+tooltip; a location is cut at its start ("…/kitchen-sink/main.rb:66"), so the
+file and line stay in view. When the panel is narrower than the columns'
+minimum (6em label, 8em location), the list scrolls sideways and still ends
+6px from the edge. (Nikolay, 2026-12-17)
+
+```guard
+src/frontend/viewmodel/views/isonim_point_list_view.nim :: "point-list-kind point-list-kind-" & mark
+src/frontend/styles/components/point_list.styl :: grid-template-columns: 0.375rem 1rem 0.5rem minmax(6em, max-content) 0.5rem minmax(8em, 1fr) 0.375rem
+src/frontend/styles/components/point_list.styl :: grid-template-columns: subgrid
+src/frontend/styles/components/point_list.styl :: background-image: by-mode(POINT_MARK_TRACEPOINT_DARK, POINT_MARK_TRACEPOINT_LIGHT)
 ```
 
 ## Focus rules
@@ -1254,6 +2209,8 @@ no guard. Reviewers and agents apply them by hand.
   `views/tooltips.nim` shows it in the design system's Tooltip.
 - **Arrows:** a menu, dropdown or fold-out shows a Design System chevron, never
   a filled triangle or a typed "▶" / "▾" (D-57).
+- **Drop-downs:** every menu opens inside the app's window, never past its edge.
+  Give a new one the shared `dropdown-surface()` look and it does (D-63).
 
 ## Open questions
 

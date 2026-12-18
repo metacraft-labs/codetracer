@@ -51,7 +51,8 @@ import ../viewmodel/backend/worker_backend
 import ../viewmodel/sdk/stop_loader
 import ../viewmodel/viewport
 import ../viewmodel/input/pane_presses
-import ../viewmodel/viewmodels/[calltrace_vm, state_vm, event_log_vm, terminal_output_vm, origin_chain_vm, origin_chain_bridges, scratchpad_vm]
+import ../viewmodel/viewmodels/[calltrace_vm, state_vm, event_log_vm, terminal_output_vm, origin_chain_vm, origin_chain_bridges, scratchpad_vm, sequence_diagram_vm]
+import ../viewmodel/views/isonim_sequence_diagram_view
 from ../viewmodel/store/types import Location
 from ../viewmodel/store/types import CallLine
 from ../viewmodel/views/state_view import fullValueOf
@@ -142,8 +143,43 @@ proc applyEventLogMirror(vm: EventLogVM; m: JsonNode) =
 
 proc applyShellMirror(m: JsonNode) =
   let s = session.session
+  if m{"resetProcess"}.getBool(false):
+    if not s.store.isNil:
+      s.store.locals.locals.val = @[]
+      s.store.locals.watches.val = @[]
+      s.store.locals.loadingState.val = lsLoading
+      s.store.calltrace.lines.val = @[]
+      s.store.calltrace.heldQuery = ""
+      s.store.calltrace.totalCallsCount.val = 0
+      s.store.calltrace.loadingState.val = lsLoading
+      s.store.supersedeCalltraceRequests()
+    if not session.stops.isNil:
+      session.stops.resetForProcessSwitch()
+    if not s.eventLogVM.isNil:
+      s.eventLogVM.resetLog()
   if not s.eventLogVM.isNil:
     applyEventLogMirror(s.eventLogVM, m)
+  if m.hasKey("processes") and m["processes"].kind == JArray and not s.calltraceVM.isNil:
+    var entries: seq[CalltraceProcessEntry] = @[]
+    for item in m["processes"]:
+      if item.kind != JObject:
+        continue
+      let recId = item{"recordingId"}.getStr("")
+      if recId.len == 0:
+        continue
+      let role = item{"role"}.getStr("")
+      let disp = item{"displayName"}.getStr("")
+      entries.add(CalltraceProcessEntry(
+        recordingId: recId,
+        role: role,
+        displayName: disp,
+        language: inferProcessLanguage(role, disp),
+        threadCount: item{"threadCount"}.getInt(1),
+      ))
+    let activeId = m{"activeProcessRecordingId"}.getStr("")
+    s.calltraceVM.setProcessList(entries, activeId = activeId)
+  elif m.hasKey("activeProcessRecordingId") and not s.calltraceVM.isNil:
+    s.calltraceVM.setActiveProcess(m["activeProcessRecordingId"].getStr(""))
   if m.hasKey("codeStateLine") and not s.store.isNil:
     let line = m["codeStateLine"].getStr
     if s.store.locals.codeStateLine.val != line:
@@ -211,15 +247,21 @@ proc mountPanes() =
     # the page, which rotates the tab's session and its routing at once,
     # before the chip's `ct/goto-ticks` leaves (`ui/panel_host.shellAction`).
     s.eventLogVM.onSwitchProcessProc = proc(recordingId: string) =
+      hostActionRaw(cstring($(%*{"switchProcess": recordingId, "skipRunToEntry": true})))
+  if not s.calltraceVM.isNil:
+    s.calltraceVM.onSwitchProcessProc = proc(recordingId: string) =
       hostActionRaw(cstring($(%*{"switchProcess": recordingId})))
+  if not s.sequenceDiagramVM.isNil:
+    s.sequenceDiagramVM.onSwitchProcessProc = proc(recordingId: string) =
+      hostActionRaw(cstring($(%*{"switchProcess": recordingId, "skipRunToEntry": true})))
   for m in pendingMirror:
     applyShellMirror(m)
   pendingMirror = @[]
 
 const ExtraPanes* = ["build", "command-palette", "errors", "filesystem",
                      "low-level-code", "point-list", "repl", "scratchpad",
-                     "search-results", "step-list", "terminal-output",
-                     "trace-log"]
+                     "search-results", "sequence-diagram", "step-list",
+                     "terminal-output", "trace-log"]
   ## Panes a host can ask for by name beyond the three every host gets
   ## (`ctwMountPane`); the panel host's pane kinds, in the views' names.
 
@@ -241,6 +283,12 @@ proc renderExtraPane(name: string): bool =
   of "repl": panel = renderReplPanel[FrameRenderer, FrameNode](r, s.replVM)
   of "scratchpad": panel = renderScratchpadPanel[FrameRenderer, FrameNode](r, s.scratchpadVM)
   of "search-results": panel = renderSearchResultsPanel[FrameRenderer, FrameNode](r, s.searchResultsVM)
+  of "sequence-diagram":
+    panel = renderSequenceDiagramPanel[FrameRenderer, FrameNode](r, s.sequenceDiagramVM)
+    if not s.sequenceDiagramVM.isNil:
+      s.sequenceDiagramVM.followDebuggerMoves(s.activeProcessRecordingId)
+      s.sequenceDiagramVM.fetchWindow(0, SequenceDefaultWindowCount,
+                                      anchorToCurrentStep = s.sequenceDiagramVM.followPlayhead.val)
   of "step-list": panel = renderStepListPanel[FrameRenderer, FrameNode](r, s.stepListVM)
   of "terminal-output":
     panel = renderTerminalOutputPanel[FrameRenderer, FrameNode](r, s.terminalOutputVM)

@@ -26,15 +26,21 @@ suite "Noir design-iteration stories":
       for story in section.stories:
         exports.incl story.exportName
     for required in [
-      "FlowIfExpressions",
-      "FlowIfExpressionsCompound",
+      "OmniscienceIfExpressionsMonaco",
+      "OmniscienceIfExpressionsSharedEditor",
+      "OmniscienceIfExpressionsCompoundMonaco",
+      "OmniscienceIfExpressionsCompoundSharedEditor",
       "LiveDiffNoirCall1",
       "LiveDiffNoirCall2",
+      "LiveDiffNoirInline",
+      "LiveDiffNoirTimeline",
+      "LiveDiffNoirValuesBelowLines",
       "AgentActivityCardsCollapsed",
       "AgentActivityCardsExpanded",
       "AgentActivityNarrowCards",
-      "NoirFlowIfExpressions",
+      "NoirOmniscienceIfExpressions",
       "NoirLiveDiffReview",
+      "NoirLiveDiffVideoRepro",
       "NoirAgentActivityCollapsed",
       "NoirAgentActivityExpanded",
     ]:
@@ -163,3 +169,77 @@ suite "Noir design-iteration stories":
     check details[2].rawOutput.contains("#7")
     let collapsed = noirAgentConversation("collapsed")
     check collapsed.len == 4
+
+  test "Noir video LiveDiff repro dataset matches +13 -3, 7 annotated lines, and row-below layout math":
+    clearReviewFlowSelections()
+    defer: clearReviewFlowSelections()
+    let dataset = noirVideoLiveDiffDataset()
+    check dataset.row.path == NoirSettlementPath
+    check dataset.row.additions == 13
+    check dataset.row.deletions == 3
+    check dataset.row.hunks.len >= 2
+    check dataset.row.hunks[0].oldStart == 1
+    check dataset.row.hunks[0].oldCount == 7
+    check dataset.row.hunks[0].newStart == 1
+    check dataset.row.hunks[0].newCount == 17
+
+    let doc = buildDiffPair(@[dataset.row]).modified
+    let zones1 = reviewInvocationZonesOf(dataset.file, 0, doc)
+    var foundCheck = false
+    var foundSettle = false
+    var checkZone1: ReviewInvocationZone
+    for z in zones1:
+      if z.functionKey == "check_solvency":
+        foundCheck = true
+        checkZone1 = z
+        check invocationSelectorLabel(z) == "check_solvency: call 1 / 2"
+      elif z.functionKey == "settle_batch":
+        foundSettle = true
+        check invocationSelectorLabel(z) == "settle_batch: call 1 / 2"
+    check foundCheck
+    check foundSettle
+
+    let anns1 = reviewValueAnnotationsOf(dataset.file, 0, doc, high(int16).int)
+    var checkLines1: seq[int] = @[]
+    var line11ChipNames: seq[string] = @[]
+    for a in anns1:
+      if a.sourceLine in 3..15:
+        checkLines1.add a.sourceLine
+      if a.sourceLine == 11:
+        for ch in a.values:
+          line11ChipNames.add ch.name
+    check checkLines1 == @[4, 5, 6, 8, 9, 10, 11]
+    check line11ChipNames == @["vault_u64", "total_debit", "min_reserve"]
+
+    # Verify Call 1 falls back to row-below placement on typical split pane width
+    let charW = 9.6
+    let widest1 = float(reviewWidestColumnChars(anns1)) * charW
+    let maxOffset1 = 48.0 * charW
+    let contentW = 820.0
+    let bandLeft1 = reviewValueBandLeftPx(maxOffset1, contentW, widest1)
+    check not reviewValueBandFitsBeside(contentW, bandLeft1, widest1)
+
+    # Switch check_solvency to Call 2 / 2: line 11 band disappears, total_debit -> 1250
+    setReviewInvocationOrdinal(dataset.file.path, "check_solvency", checkZone1.nextOrdinal(1))
+    let anns2 = reviewValueAnnotationsOf(dataset.file, 0, doc, high(int16).int)
+    var checkLines2: seq[int] = @[]
+    var line10Debit = ""
+    for a in anns2:
+      if a.sourceLine in 3..15:
+        checkLines2.add a.sourceLine
+      if a.sourceLine == 10:
+        for ch in a.values:
+          if ch.name == "total_debit":
+            line10Debit = ch.text
+    check checkLines2 == @[4, 5, 6, 8, 9, 10]
+    check line10Debit == "1250"
+
+    let plans2 = reviewDisplayedPlansOf(dataset.file, 0, doc)
+    var decs2: seq[ReviewFlowDecoration] = @[]
+    for p in plans2:
+      let brKey = dataset.file.path & ":" & p.functionKey & ":" & $p.executionIndex
+      decs2.add planLiveDiffFlowDecorations(doc, 0, p, reviewLoopIterationsOf(p),
+        dataset.branchesByKey.getOrDefault(brKey, @[]))
+    check findCondSpan(decs2, 10, FlowConditionFalseClass, doc) == @["vault_u64 >= total_debit"]
+    check hasLineClass(decs2, 11, FlowLineSkipClass)
+    check hasLineClass(decs2, 13, FlowLineHitClass)

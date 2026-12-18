@@ -1475,7 +1475,11 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
               line: cl.location.line,
               args: argParts.join(", "),
             ))
-          for entry in collectCalleeChainFromCalltrace(callInputs, hopSrc, hopTicks):
+          # A copy of each element, not the iterator's `lent` one: on the JS
+          # backend the `js{...}` literal captures it, and a `lent` cannot be
+          # captured (without `-d:nimNoLentIterators` this is a compile error).
+          for element in collectCalleeChainFromCalltrace(callInputs, hopSrc, hopTicks):
+            let entry = element
             calleeChain.add(js{
               "name": cstring(entry.name),
               "depth": entry.depth,

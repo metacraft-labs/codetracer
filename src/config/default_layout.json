@@ -157,6 +157,16 @@
                                     "content": 48
                                 },
                                 "title": "genericUiComponent"
+                            },
+                            {
+                                "type": "component",
+                                "componentType": "genericUiComponent",
+                                "componentState": {
+                                    "id": 0,
+                                    "label": "ciComponent-0",
+                                    "content": 52
+                                },
+                                "title": "genericUiComponent"
                             }
                         ]
                     },

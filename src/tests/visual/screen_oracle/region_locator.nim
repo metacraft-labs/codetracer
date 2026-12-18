@@ -182,7 +182,9 @@ proc locateGrid*(img: GrayImage): ScreenReading[PaneGrid] =
   # `minAreaFrac` low: a pane's title strip that a shadow parted from its
   # body is a small component, and it must survive to be merged back (below);
   # what is still too small after the merge is dropped there.
-  let rects = detectWindowRects(img, threshold = threshold,
+  # `detectWindowRectsWith`: GuiAssert 08649cc kept `detectWindowRects`' pre-split
+  # signature and moved the separator tuning here.
+  let rects = detectWindowRectsWith(img, threshold = threshold,
     minAreaFrac = 0.001, minSeparator = MinSeparatorLines,
     separatorFloor = (if tone >= 0: tone - SplitterDarkerSlack else: -1))
   if rects.len == 0:

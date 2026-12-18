@@ -4,7 +4,9 @@
 .ct-omni-value
     font-family: FONT_CODE
     border-radius: calc(max(0rem, 0.25em - 0.125rem))
-    padding: 0.25em 0.5em
+    // 4px each side (Nikolay, 2026-12-14; was 0.5em = 7px at the chip's 14px).
+    // rem, so it stays 4px whatever the chip's font size.
+    padding: 0.25em 0.25rem
     background: colors-editor-surface-primary
     display: flex
     align-items: center
@@ -26,23 +28,25 @@
 [class*="ct-omni-name"]
     margin-right: 0.5em
 
-// Subtle inline-value change flash on loop iteration change / code motion.
-// Uses inset box-shadow + refined accent tint with a brief hold-then-fade
-// envelope so changed chips read clearly on the first painted frame with zero
-// layout jitter.
+// Subtle inline-value change pulse on loop iteration change / code motion.
+// Smooth fade-in to a calm, low-contrast tint followed by a gentle ease-out so
+// changed values read clearly without flashing harshly or feeling like a glitch.
 @keyframes ct-omni-value-flash
     0%
-        background-color: by-mode(rgba(129, 140, 248, 0.34), rgba(79, 70, 229, 0.22))
-        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(165, 180, 252, 0.80), rgba(79, 70, 229, 0.56))
-    30%
-        background-color: by-mode(rgba(129, 140, 248, 0.30), rgba(79, 70, 229, 0.19))
-        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(165, 180, 252, 0.72), rgba(79, 70, 229, 0.48))
+        background-color: colors-editor-surface-primary
+        box-shadow: inset 0 0 0 0.0625rem transparent
+    18%
+        background-color: by-mode(rgba(129, 140, 248, 0.17), rgba(79, 70, 229, 0.11))
+        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(165, 180, 252, 0.42), rgba(79, 70, 229, 0.28))
+    34%
+        background-color: by-mode(rgba(129, 140, 248, 0.15), rgba(79, 70, 229, 0.09))
+        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(165, 180, 252, 0.34), rgba(79, 70, 229, 0.22))
     100%
         background-color: colors-editor-surface-primary
         box-shadow: inset 0 0 0 0.0625rem transparent
 
 .ct-omni-value.ct-omni-value-changed
-    animation: ct-omni-value-flash 650ms ease-out 1
+    animation: ct-omni-value-flash 1200ms cubic-bezier(0.22, 1, 0.36, 1) 1
 
     .flow-parallel-value-name,
     .flow-parallel-value-box
@@ -51,3 +55,47 @@
 
     @media (prefers-reduced-motion: reduce)
         animation: none
+
+// Harmonious forest-tinted surface for Omniscience chips placed over green
+// added lines in LiveDiff (blends cleanly with Monaco's insertedLineBackground
+// instead of punching stark neutral-charcoal rectangles out of the green wash).
+@keyframes ct-omni-value-flash-added
+    0%
+        background-color: by-mode(rgba(16, 36, 23, 0.78), rgba(188, 232, 202, 0.88))
+        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(134, 239, 172, 0.14), rgba(22, 101, 52, 0.16))
+    18%
+        background-color: by-mode(rgba(40, 96, 59, 0.86), rgba(146, 224, 170, 0.94))
+        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(134, 239, 172, 0.52), rgba(21, 128, 61, 0.40))
+    34%
+        background-color: by-mode(rgba(34, 82, 50, 0.84), rgba(162, 228, 182, 0.92))
+        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(134, 239, 172, 0.38), rgba(21, 128, 61, 0.30))
+    100%
+        background-color: by-mode(rgba(16, 36, 23, 0.78), rgba(188, 232, 202, 0.88))
+        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(134, 239, 172, 0.14), rgba(22, 101, 52, 0.16))
+
+.ct-omni-on-added .ct-omni-value,
+.ct-omni-value.ct-omni-on-added
+    background: by-mode(rgba(16, 36, 23, 0.78), rgba(188, 232, 202, 0.88))
+    box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(134, 239, 172, 0.14), rgba(22, 101, 52, 0.16))
+
+    .ct-omni-name,
+    .flow-parallel-value-name
+        color: by-mode(rgba(187, 247, 208, 0.68), rgba(20, 83, 45, 0.74))
+
+    .flow-parallel-value-box
+        color: by-mode(#F0FDF4, #0F2918)
+
+    &.ct-omni-value-changed
+        animation: ct-omni-value-flash-added 1200ms cubic-bezier(0.22, 1, 0.36, 1) 1
+
+.ct-omni-on-removed .ct-omni-value,
+.ct-omni-value.ct-omni-on-removed
+    background: by-mode(rgba(48, 20, 24, 0.78), rgba(247, 206, 210, 0.88))
+    box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(252, 165, 165, 0.16), rgba(153, 27, 27, 0.16))
+
+    .ct-omni-name,
+    .flow-parallel-value-name
+        color: by-mode(rgba(254, 202, 202, 0.70), rgba(127, 29, 29, 0.72))
+
+    .flow-parallel-value-box
+        color: by-mode(#FEF2F2, #3B0D11)

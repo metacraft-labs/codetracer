@@ -107,8 +107,10 @@ proc invokeContextMenu(cb: AutoHideBottomStripCallbacks; i: int; x: int; y: int)
   if not cb.onContextMenu.isNil: cb.onContextMenu(i, x, y)
 
 when defined(js):
-  proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
-  proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
+  when not declared(isonim_dom.stopPropagation):
+    proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  when not declared(isonim_dom.preventDefault):
+    proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
   proc eventClientX(ev: isonim_dom.Event): int {.importcpp: "(#.clientX || 0)".}
   proc eventClientY(ev: isonim_dom.Event): int {.importcpp: "(#.clientY || 0)".}
 

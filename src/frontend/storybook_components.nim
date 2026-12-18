@@ -49,6 +49,7 @@ import viewmodel/viewmodels/[
   scratchpad_vm,
   search_results_vm,
   search_vm,
+  shader_trace_adapter,
   shell_vm,
   state_vm,
   step_list_vm,
@@ -101,15 +102,24 @@ import viewmodel/views/[
   isonim_vcs_view,
   isonim_welcome_screen_view,
 ]
+# The design system's Tooltip (D-31) in the story's own window, as the app
+# installs it from `ui_js.nim`: without it a story's `title` showed the
+# browser's tooltip in StoryBook and in IsoNim's preview.
+import viewmodel/views/tooltips
 import viewmodel/app/isonim_app_shell
 import lib/[monaco_appearance, monaco_lib]
-import ui/[shared_editor, shared_editor_facade]
+import ui/[editor_surface, flow_loop_slider, shared_editor, shared_editor_facade]
+import viewmodel/views/isonim_flow_inline_view
 from view_vocabulary/editor_dom_frame import DecoRequest
 from ../common/types as ct import nil
 import ui/[agent_diff_review, flow_value_change_tracker, review_diff_editor, review_flow_selection]
 import viewmodel/viewmodels/[diff_document, context_expansion, review_flow_overlay]
 import viewmodel/views/isonim_unified_diff_view
-import stories/[noir_design_stories, review_story_data]
+import stories/[noir_design_stories, review_story_data, flow_display_modes_stories]
+import viewmodel/viewmodels/flow_layout
+import ui/flow_display_modes_editor
+import ui/gutter_exploration_stories
+import ui/review_omniscience_overlay
 import stories/story_fixtures
 import stories/visual_replay_story_client
 from viewmodel/viewmodels/editor_gutter_lanes import lineDecorationsWidthPx
@@ -265,30 +275,15 @@ const accountBalanceMessages = """
   ## account-balance-with-wasm): into WebAssembly and back, then the balance
   ## sent to the Node server.
 
-proc hideIn(parent: isonim_dom.Element; selector: cstring;
-            before: isonim_dom.Element): bool {.importjs: """
-  (function (p, s, c) {
-    var at = p.querySelector(s);
-    if (!at) return false;
-    at.parentNode.insertBefore(c, at);
-    at.style.display = "none";
-    return true;
-  })(#, #, #)""".}
-  ## Puts `before` in `parent` just ahead of `selector`'s element and hides
-  ## that element.
-
 proc mountEventLogMessages(container: isonim_dom.Element; fixture: string): DisposeProc =
-  ## The Messages section proposal (`isonim_event_log_messages_view`) in the
-  ## Event Log panel, in place of the plain marker rows; `folded` starts it
-  ## folded.
+  ## The Event Log panel over the account-balance messages: its Messages
+  ## section (`isonim_event_log_messages_view`) open, or folded for `folded`.
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
     let vm = createEventLogVM(store)
     vm.applyEventLog()
     vm.applyMarkerRowsResponse(parseJson(accountBalanceMessages))
-    let panel = renderEventLogPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)
-    let section = renderEventLogMessagesSection[WebRenderer, isonim_dom.Element](
-      WebRenderer(), vm, startOpen = fixture != "folded")
-    discard hideIn(panel, ".event-log-marker-rows", section)
+    let panel = renderEventLogPanel[WebRenderer, isonim_dom.Element](
+      WebRenderer(), vm, messagesOpen = fixture != "folded")
     discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(panel))
     return proc() = vm.dispose())
 
@@ -558,23 +553,6 @@ proc mountPixelHistory(container: isonim_dom.Element; fixture: string): DisposeP
     if rootDisposer != nil: rootDisposer()
     container.innerHTML = ""
 
-proc mountShaderDebug(container: isonim_dom.Element; fixture: string): DisposeProc =
-  let client = createStoryFrameViewerClient()
-  var rootDisposer: proc()
-  var vm: ShaderDebugVM
-  createRoot proc(dispose: proc()) =
-    rootDisposer = dispose
-    vm = createShaderDebugVM(client)
-    discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
-      renderShaderDebugPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)))
-    if fixture != "empty":
-      vm.loadFromPixel(160, 90, 0, some(220'u64))
-      drainCallbacks()
-  return proc() =
-    if vm != nil: vm.dispose()
-    if rootDisposer != nil: rootDisposer()
-    container.innerHTML = ""
-
 proc mountTraceLog(container: isonim_dom.Element; fixture: string): DisposeProc =
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
     let vm = createTraceLogVM(store)
@@ -718,13 +696,10 @@ proc storyReviewDataset(shield: ct.DeepReviewFileData): ReviewDataset =
     ],
     functionsTraced: 6)
 
-proc storyPanelStack(parent: isonim_dom.Element; title, flex: string;
-                     active = true): isonim_dom.Element =
-  ## One GoldenLayout stack holding one tab, as the app draws a panel
-  ## (`storybook/stories/lib/surfaces.js` `createGoldenPanelHost`: the
-  ## GoldenLayout elements, the tab's pin and close, an empty control bar),
-  ## sized by `flex` in a row or column of stacks. Answers the element the
-  ## panel mounts into.
+proc storyMultiTabPanelStack(parent: isonim_dom.Element; titles: openArray[string];
+                             activeIndex: int; flex: string): isonim_dom.Element =
+  ## One GoldenLayout stack holding multiple tabs with `activeIndex` active,
+  ## sized by `flex` in a row or column of stacks.
   proc el(parent: isonim_dom.Element; tag, class: string): isonim_dom.Element =
     result = isonim_dom.createElement(isonim_dom.document, cstring(tag))
     isonim_dom.setAttribute(result, cstring"class", cstring(class))
@@ -735,17 +710,27 @@ proc storyPanelStack(parent: isonim_dom.Element; title, flex: string;
   let stack = el(layout, "div", "lm_item lm_stack")
   let header = el(stack, "div", "lm_header")
   let tabs = el(header, "section", "lm_tabs")
-  let tab = el(tabs, "div", if active: "lm_tab lm_active" else: "lm_tab")
-  isonim_dom.setAttribute(tab, cstring"title", cstring(title))
-  let tabTitle = el(tab, "span", "lm_title")
-  discard isonim_dom.appendChild(isonim_dom.Node(tabTitle),
-    isonim_dom.createTextNode(isonim_dom.document, cstring(title)))
-  isonim_dom.setAttribute(el(tab, "div", "lm_pin_tab"), cstring"title", cstring"Pin to the sidebar")
-  isonim_dom.setAttribute(el(tab, "div", "lm_close_tab"), cstring"title", cstring"Close panel")
+  for idx, title in titles:
+    let tab = el(tabs, "div", if idx == activeIndex: "lm_tab lm_active" else: "lm_tab")
+    isonim_dom.setAttribute(tab, cstring"title", cstring(title))
+    let tabTitle = el(tab, "span", "lm_title")
+    discard isonim_dom.appendChild(isonim_dom.Node(tabTitle),
+      isonim_dom.createTextNode(isonim_dom.document, cstring(title)))
+    isonim_dom.setAttribute(el(tab, "div", "lm_pin_tab"), cstring"title", cstring"Pin to the sidebar")
+    isonim_dom.setAttribute(el(tab, "div", "lm_close_tab"), cstring"title", cstring"Close panel")
   discard el(header, "div", "lm_controls")
   let items = el(stack, "div", "lm_items")
   let content = el(items, "div", "lm_item lm_content")
   result = el(content, "div", "ct-storybook-panel-content")
+
+proc storyPanelStack(parent: isonim_dom.Element; title, flex: string;
+                     active = true): isonim_dom.Element =
+  ## One GoldenLayout stack holding one tab, as the app draws a panel
+  ## (`storybook/stories/lib/surfaces.js` `createGoldenPanelHost`: the
+  ## GoldenLayout elements, the tab's pin and close, an empty control bar),
+  ## sized by `flex` in a row or column of stacks. Answers the element the
+  ## panel mounts into.
+  storyMultiTabPanelStack(parent, [title], if active: 0 else: -1, flex)
 
 proc storyStackRow(parent: isonim_dom.Element; column = false): isonim_dom.Element =
   ## A row (or a column) of panel stacks filling `parent`.
@@ -790,19 +775,53 @@ proc storyReviewDiffEditor(vm: VCSVM; file: ct.DeepReviewFileData;
     monacoDecorations(pair.original, []).toJs)
   discard editor.udCreateDecorationsCollection(monacoFlowDecorations(
     storyShieldFlowDecorations(file, doc)).toJs)
-  # The values are placed once the editor has laid itself out: where a band
-  # goes (beside the code or on its own row) is measured against the pane.
+  # The values are placed once the editor has laid itself out using the shared
+  # 3-mode Omniscience overlay + right-click context menu (`Default | Inline | Timeline`).
   var widgets: seq[js]
+  var zoneIds: seq[int]
+  var inlineColl: js = nil
+  var omniOpts = getDefaultOmniscienceOptions()
   var disposed = false
-  storySetTimeout(proc() =
-    if disposed: return
-    placeReviewValueBands(
-      editor, doc, storyShieldValueAnnotations(file, doc), 0, fontSize,
-      ReviewValueBandSink(
+  let hostEl = dom.getElementById(cstring(DeepReviewDiffHostId))
+
+  proc paintShieldOmni() =
+    if disposed or editor.isNil: return
+    for widget in widgets: editor.udRemoveContentWidget(widget)
+    widgets = @[]
+    for zid in zoneIds: editor.udRemoveViewZone(zid)
+    zoneIds = @[]
+    placeReviewOmniscience(
+      editor, doc, storyShieldValueAnnotations(file, doc), 0, fontSize, omniOpts,
+      ReviewOmniscienceSink(
         bandLeft: proc(px: int) = discard,
         widget: proc(widget: js) = widgets.add(widget),
-        # A view zone lives in the editor and goes with it.
-        zone: proc(zoneId: int) = discard)), 0)
+        zone: proc(zoneId: int) = zoneIds.add(zoneId),
+        inlineDecos: proc(decs: seq[JsObject]) =
+          if inlineColl.isNil:
+            inlineColl = editor.udCreateDecorationsCollection(decs.toJs)
+          else:
+            inlineColl.udCollectionSet(decs.toJs)),
+      diffEditor = diffEditor,
+      rootEl = hostEl)
+
+  var ctxDispose: proc() = nil
+  var scrollDisp: JsObject = nil
+  if not hostEl.isNil:
+    let cm = attachOmniscienceContextMenu(
+      surface = hostEl,
+      getOptions = proc(): OmniscienceEditorOptions = omniOpts,
+      setOptions = proc(nextOpts: OmniscienceEditorOptions) = omniOpts = nextOpts,
+      includeModeSelector = true,
+      onChanged = proc() = paintShieldOmni())
+    ctxDispose = cm.dispose
+    scrollDisp = fdmOnDidScrollChange(editor, proc() =
+      if not disposed and omniOpts.displayMode == odmTimeline:
+        fdmSyncConnectorEndpoints(hostEl, ConnectorLabelGapPx))
+
+  storySetTimeout(proc() =
+    if disposed: return
+    installReviewHunkExpansionAffordances(diffEditor, DeepReviewDiffHostId)
+    paintShieldOmni(), 0)
   # Nothing once the story is disposed: the retries outlive a quick story
   # switch, and the models are disposed with the editor.
   scheduleReviewDeletedLineTokens(
@@ -811,7 +830,11 @@ proc storyReviewDiffEditor(vm: VCSVM; file: ct.DeepReviewFileData;
     cstring(DeepReviewDiffHostId), 0)
   return proc() =
     disposed = true
+    if not ctxDispose.isNil: ctxDispose()
+    if not scrollDisp.isNil:
+      {.emit: "if (`scrollDisp` && typeof `scrollDisp`.dispose === 'function') `scrollDisp`.dispose();".}
     for widget in widgets: editor.udRemoveContentWidget(widget)
+    for zid in zoneIds: editor.udRemoveViewZone(zid)
     udDisposeDiffEditor(diffEditor)
     udDisposeModel(originalModel)
     udDisposeModel(modifiedModel)
@@ -1568,8 +1591,25 @@ proc renderStoryStatusBar(r: WebRenderer; container: isonim_dom.Element;
                           processText: "ready",
                           locationText: StoryStopPath & ":" & $StoryStopLine,
                           locationTitle: StoryStopPath & ":" & $StoryStopLine),
-    showNotifications: showNotifications,
   ))
+  if showNotifications:
+    # The notification history is the right sidebar's Notifications panel
+    # (`renderNotificationHistory`), not part of the bar; shown beside it.
+    let panelHost = createHost(container, "div", "notificationsComponent-0")
+    renderNotificationHistoryInto(r, panelHost, NotificationHistoryModel(
+      history: @[
+        StatusNotificationRecord(index: 2, kindClass: "error",
+                                 variantClass: "default",
+                                 text: "Build failed: 2 errors",
+                                 timeText: "10:42:07"),
+        StatusNotificationRecord(index: 1, kindClass: "warning",
+                                 variantClass: "default",
+                                 text: "Trace is from an older recorder",
+                                 timeText: "10:41:55"),
+        StatusNotificationRecord(index: 0, kindClass: "info",
+                                 variantClass: "default",
+                                 text: "Replay ready", timeText: "10:41:50"),
+      ]))
 
 proc statusBarHost(container: isonim_dom.Element; id: string): isonim_dom.Element =
   ## A host the status bar rendered (the bottom strip, the collapsed-icon zone).
@@ -1919,10 +1959,24 @@ type
     session: isonim_dom.Element   ## `#session-container-0`, where panels go
     menu: isonim_dom.Element
 
+var cachedStoryFixtureSource: FixtureDataSource
+var cachedLayoutNowMsVal: int64 = -1
+
+proc sharedFixtureDataSource(): FixtureDataSource =
+  ## Cached read-only fixture data source so stories do not re-parse embedded
+  ## JSON manifests on every layout mount.
+  if cachedStoryFixtureSource.isNil:
+    cachedStoryFixtureSource = newFixtureDataSource()
+  cachedStoryFixtureSource
+
 proc layoutNowMs(): int64 =
   ## The fixture set's clock, so the project ages like the other stories.
-  let fixtures = newFixtureDataSource()
-  if fixtures.capturedAtMs > 0: fixtures.capturedAtMs else: 1_762_300_000_000'i64
+  if cachedLayoutNowMsVal < 0:
+    let fixtures = sharedFixtureDataSource()
+    cachedLayoutNowMsVal =
+      if fixtures.capturedAtMs > 0: fixtures.capturedAtMs
+      else: 1_762_300_000_000'i64
+  cachedLayoutNowMsVal
 
 proc layoutSource(moment: string): AgentHarborDataSource =
   let (snapshot, plans) = projectWorkingSet(moment, layoutNowMs())
@@ -2578,42 +2632,146 @@ proc noirPlanDecorationsFor(file: ct.DeepReviewFileData; doc: DiffDocument;
     let iters = reviewLoopIterationsOf(plan)
     result.add(planLiveDiffFlowDecorations(doc, 0, plan, iters, branches))
 
-proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string): DisposeProc =
-  ## Production Flow editor view rendering per-condition inline highlights
+proc buildIfLoopControlDom(
+    afterLn, stepCount, curIt, maxIt: int;
+    scenePath, fnKey: string; lpIdx: int;
+    getCur: proc(fk: string; li: int): int;
+    onUpdate: proc(flash, fromSlider: bool)): dom.Node =
+  ## Closure-safe helper reading live `getCur` so repeated `<` / `>` clicks work
+  ## cleanly IN PLACE without rebuilding the ViewZone or destroying `noUiSlider`.
+  let p = scenePath
+  let fk = fnKey
+  let li = lpIdx
+  let ci = curIt
+  let mi = maxIt
+  let cb = onUpdate
+  let gc = getCur
+  cast[dom.Node](renderFlowLoopControl[WebRenderer, isonim_dom.Element](
+    WebRenderer(),
+    FlowLoopControl(
+      position: afterLn + 1,
+      stepCount: stepCount,
+      live: true,
+      iteration: ci,
+      allIterations: mi,
+      canBack: ci > 0,
+      canForward: ci < mi),
+    @[],
+    FlowLoopControlHandlers(
+      onBack: proc(inp: FlowInput) =
+        inp.prevent = true; inp.stop = true
+        setReviewLoopIteration(p, fk, li, max(0, gc(fk, li) - 1))
+        cb(true, false),
+      onForward: proc(inp: FlowInput) =
+        inp.prevent = true; inp.stop = true
+        setReviewLoopIteration(p, fk, li, min(mi, gc(fk, li) + 1))
+        cb(true, false),
+      onCommit: proc(it: int; viaBlur: bool) =
+        setReviewLoopIteration(p, fk, li, clamp(it, 0, mi))
+        cb(true, false))))
+
+proc attachIfLoopSlider(
+    sliderTrackNode: dom.Node; maxIt, curIt: int;
+    scenePath, fnKey: string; lpIdx: int;
+    onUpdate: proc(flash, fromSlider: bool)) =
+  let p = scenePath
+  let fk = fnKey
+  let li = lpIdx
+  let mi = maxIt
+  let cb = onUpdate
+  discard ensureFlowLoopSliderWhenLaidOut(sliderTrackNode, mi, curIt, proc(it: int) =
+    setReviewLoopIteration(p, fk, li, clamp(it, 0, mi))
+    cb(true, true))
+
+proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string;
+                                folding: bool = true): DisposeProc =
+  ## Production Omniscience editor view rendering per-condition inline highlights
   ## (`.flow-cond-true`, `.flow-cond-false`, `.flow-cond-skipped`, `.line-flow-skip`)
-  ## and inline Flow value chips over Noir code, with live invocation/loop stepping.
-  let scene = noirFlowIfScene(fixture)
+  ## and shipped inline `.ct-omni-value` chips on the SAME line beside the code
+  ## (never separate lines and never LiveDiff's invocation selector row), over
+  ## EITHER Monaco (`*-monaco`) OR `SharedEditor` (`*-shared`).
+  let isShared = fixture.endsWith("-shared")
+  let baseFixture =
+    if isShared: fixture[0 ..< fixture.len - "-shared".len]
+    elif fixture.endsWith("-monaco"): fixture[0 ..< fixture.len - "-monaco".len]
+    else: fixture
+  let scene = noirFlowIfScene(baseFixture)
   let scope = nextNoirStoryScope()
+  const IfEditorFontSize = DefaultEditorFontSize
+  const IfEditorLineHeight = 24
   mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
     let vm = createEditorVM(store)
     vm.setCursor(scene.stopLine, 5)
-    let host = mountIsoNimEditor(container, vm, scope, scene.path, false, 0)
-    isonim_dom.setAttribute(host, cstring"data-story-pending", cstring"monaco")
+    let surfaceWrap = dom.document.createElement(cstring"div")
+    surfaceWrap.setAttribute(cstring"class",
+      cstring"ct-flow-editor-surface ct-omni-if-surface")
+    surfaceWrap.setAttribute(cstring"style", cstring"width:100%;height:100%")
+    discard isonim_dom.appendChild(isonim_dom.Node(container), cast[isonim_dom.Node](surfaceWrap))
+    let host = mountIsoNimEditor(cast[isonim_dom.Element](surfaceWrap), vm, scope, scene.path, false, 0)
+    isonim_dom.setAttribute(host, cstring"data-story-pending",
+      cstring(if isShared: "shared-editor" else: "monaco"))
+    isonim_dom.setAttribute(host, cstring"data-editor-backend",
+      cstring(if isShared: "shared-editor" else: "monaco"))
     var disposed = false
     var editor: MonacoEditor = nil
+    var sharedEd: SharedEditor = nil
     var model: js = nil
     var flowCollection: js = nil
     var widgets: seq[js] = @[]
-    var valueZoneIds: seq[int] = @[]
     var selectorZoneIds: seq[int] = @[]
-    var tracker = initFlowValueChangeTracker("noir-flow-" & $scope)
+    var activeSliders: seq[dom.Node] = @[]
+    var liveIfLoops: seq[tuple[fnKey: string, lpIdx, maxIt: int, ctrlNode, sliderNode: dom.Node]] = @[]
+    var tracker = initFlowValueChangeTracker("noir-omni-" & $scope)
+    let sourceLines = scene.source.splitLines()
+    var localOpts = getDefaultOmniscienceOptions()
+    localOpts.valueFilter = fvdfBeforeAndAfter
+    localOpts.labelAlignment = olaAfterCode
+    surfaceWrap.setAttribute(cstring"data-label-alignment", cstring"after-code")
+    surfaceWrap.setAttribute(cstring"data-flow-filter", cstring"both")
 
     proc clearBands() =
       if editor.isNil: return
       for w in widgets: editor.udRemoveContentWidget(w)
       widgets = @[]
-      for z in valueZoneIds: editor.udRemoveViewZone(z)
-      valueZoneIds = @[]
 
     proc clearSelectors() =
+      for sNode in activeSliders:
+        destroyFlowLoopSlider(sNode)
+      activeSliders = @[]
+      liveIfLoops = @[]
       if editor.isNil: return
       for z in selectorZoneIds: editor.udRemoveViewZone(z)
       selectorZoneIds = @[]
 
-    proc repaintFlow(flashChanges: bool) =
+    proc currentIfLoopIter(fk: string; li: int): int =
+      for z in reviewLoopZonesOf(scene.file, 0, scene.doc):
+        if z.functionKey == fk and z.loopIndex == li:
+          return clamp(z.iteration, 0, max(0, z.total - 1))
+      0
+
+    proc repaintFlow(flashChanges: bool; fromSlider: bool = false) =
       if disposed or editor.isNil: return
+      surfaceWrap.setAttribute(cstring"data-label-alignment",
+        cstring(if localOpts.labelAlignment == olaAlignedColumn: "aligned-column" else: "after-code"))
+      surfaceWrap.setAttribute(cstring"data-flow-filter",
+        cstring(case localOpts.valueFilter
+                of fvdfBefore: "before"
+                of fvdfAfter: "after"
+                of fvdfBeforeAndAfter: "both"))
       let decs = noirPlanDecorationsFor(scene.file, scene.doc, scene.branchesByKey)
-      let jsDecs = monacoFlowDecorations(decs).toJs
+      var monacoDecs = monacoFlowDecorations(decs)
+      monacoDecs.add(js{
+        range: js{
+          startLineNumber: scene.stopLine, startColumn: 1,
+          endLineNumber: scene.stopLine, endColumn: 1,
+        },
+        options: js{
+          isWholeLine: true,
+          className: cstring(executionLineClass(scene.stopLine)),
+          marginClassName: cstring"ct-gutter-exec-row",
+        },
+      })
+      let jsDecs = monacoDecs.toJs
       if flowCollection.isNil:
         flowCollection = editor.udCreateDecorationsCollection(jsDecs)
       else:
@@ -2627,96 +2785,259 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
         else:
           discard collectLiveDiffChangedChips(tracker, scene.path, anns)
           initHashSet[tuple[sourceLine: int, name: string]]()
-      placeReviewValueBands(editor, scene.doc, anns, scope, DefaultEditorFontSize,
-        ReviewValueBandSink(
-          bandLeft: proc(px: int) = discard,
-          widget: proc(w: js) = widgets.add(w),
-          zone: proc(z: int) = valueZoneIds.add(z)),
-        changedChips = changed)
 
-      clearSelectors()
-      let zoneHeight = DefaultEditorFontSize + 10
-      for invZone in reviewInvocationZonesOf(scene.file, 0, scene.doc):
-        let afterLn = invZone.afterLineNumber
-        let domNode = noirInvocationZoneDom(scope, invZone,
-          proc(fnKey: string; delta: int) =
-            let curZones = reviewInvocationZonesOf(scene.file, 0, scene.doc)
-            for cz in curZones:
-              if cz.functionKey == fnKey:
-                setReviewInvocationOrdinal(scene.path, fnKey, cz.nextOrdinal(delta))
-                repaintFlow(flashChanges = true)
-                break)
-        selectorZoneIds.add(editor.udAddViewZone(js{
-          afterLineNumber: afterLn,
-          heightInPx: zoneHeight,
-          domNode: domNode,
-        }))
-      for lpZone in reviewLoopZonesOf(scene.file, 0, scene.doc):
-        let afterLn = lpZone.afterLineNumber
-        let domNode = noirLoopZoneDom(scope, lpZone,
-          proc(fnKey: string; lpIdx, delta: int) =
-            let curZones = reviewLoopZonesOf(scene.file, 0, scene.doc)
-            for cz in curZones:
-              if cz.functionKey == fnKey and cz.loopIndex == lpIdx:
-                setReviewLoopIteration(scene.path, fnKey, lpIdx, cz.nextIteration(delta))
-                repaintFlow(flashChanges = true)
-                break)
-        selectorZoneIds.add(editor.udAddViewZone(js{
-          afterLineNumber: afterLn,
-          heightInPx: zoneHeight,
-          domNode: domNode,
-        }))
+      let contentW = max(520, int(editor.udContentWidth()))
+      let cw = editor.reviewCharWidthPx(IfEditorFontSize)
+      # Compute a gentle soft rail from normal body lines so aligned-column mode
+      # never pushes every other line's chips off the right edge!
+      var softMaxPx = 0
+      let softLimitPx = int(float(contentW) * 0.56)
+      for a in anns:
+        if a.modelLine > 0:
+          let px = int(editor.udMaxLineOffset(@[a.modelLine]))
+          if px <= softLimitPx and px > softMaxPx:
+            softMaxPx = px
+      let softRailPx = min(max(220, softMaxPx + 14), softLimitPx)
 
-    whenStoryMonacoLoaded(proc() = whenStoryEditorFontsLoaded(
-        DefaultEditorFontSize, cstring(CodeFontFamily), proc() =
+      for ann in anns:
+        if ann.modelLine <= 0 or ann.values.len == 0: continue
+        let lineEndPx = int(editor.udMaxLineOffset(@[ann.modelLine]))
+        var estChipsW = 0
+        for ch in ann.values:
+          estChipsW += int(float(ch.name.len + ch.text.len + 2) * (cw * 0.86)) + 24
+        let availRight = contentW - 18
+        var rowLeftPx =
+          if localOpts.labelAlignment == olaAlignedColumn:
+            max(lineEndPx + 14, softRailPx)
+          else:
+            lineEndPx + 14
+        if rowLeftPx + estChipsW > availRight:
+          rowLeftPx = max(lineEndPx + 14, availRight - estChipsW)
+        # Skip chips only if even right after code they literally cannot fit
+        if rowLeftPx >= availRight - 36: continue
+
+        let hostDiv = dom.document.createElement(cstring"div")
+        hostDiv.setAttribute(cstring"class", cstring"ct-omni-default-widget-host")
+        let rowDiv = dom.document.createElement(cstring"div")
+        rowDiv.setAttribute(cstring"class", cstring"ct-omni-default-row")
+        rowDiv.setAttribute(cstring"style",
+          cstring("margin-left:" & $rowLeftPx & "px"))
+        rowDiv.setAttribute(cstring"data-label-left-px", cstring($rowLeftPx))
+
+        for cIdx, ch in ann.values:
+          let isChanged = (ann.sourceLine, ch.name) in changed
+          let arrowPos = ch.text.find(" => ")
+          let isMutation = arrowPos >= 0
+          let rawBefore = if isMutation: ch.text[0 ..< arrowPos] else: ch.text
+          let rawAfter = if isMutation: ch.text[arrowPos + 4 .. ^1] else: ch.text
+          let (chipMode, bTxt, aTxt) =
+            case localOpts.valueFilter
+            of fvdfBefore: (fvmBefore, rawBefore, "")
+            of fvdfAfter: (fvmAfter, "", rawAfter)
+            of fvdfBeforeAndAfter:
+              if isMutation: (fvmBeforeAndAfter, rawBefore, rawAfter)
+              else: (fvmBefore, rawBefore, "")
+          let boxes = planFlowValueChip(
+            flowMode = "parallel",
+            mode = chipMode,
+            index = cIdx,
+            stepCount = scope * 1000 + ann.modelLine,
+            name = ch.name,
+            beforeText = bTxt,
+            afterText = aTxt)
+          let chipNode = renderFlowVariableChip[WebRenderer, isonim_dom.Element](
+            WebRenderer(),
+            flowMode = "parallel",
+            name = ch.name,
+            boxes = boxes,
+            iteration = 0,
+            showName = true,
+            viewMore = ch.truncated,
+            style = @[],
+            handlers = FlowChipHandlers())
+          let chipEl = cast[dom.Element](chipNode)
+          var cls = "ct-omni-value ct-flow-ed-chip"
+          if isChanged: cls &= " ct-omni-value-changed"
+          chipEl.setAttribute(cstring"class", cstring(cls))
+          rowDiv.appendChild(chipEl)
+
+        hostDiv.appendChild(rowDiv)
+        let wid = udContentWidget(
+          cstring("ct-omni-if-" & $scope & "-" & $ann.modelLine),
+          hostDiv, ann.modelLine)
+        editor.udAddContentWidget(wid)
+        widgets.add(wid)
+
+      let curLoopZones = reviewLoopZonesOf(scene.file, 0, scene.doc)
+      if liveIfLoops.len == curLoopZones.len and liveIfLoops.len > 0:
+        # Update mounted loop controls & sliders IN PLACE — zero ViewZone
+        # tear-down and zero `noUiSlider` flickering while dragging!
+        for entry in liveIfLoops:
+          let curIt = currentIfLoopIter(entry.fnKey, entry.lpIdx)
+          fdmSyncLoopControlInPlace(entry.ctrlNode, entry.sliderNode, curIt,
+                                    entry.maxIt, updateSlider = not fromSlider)
+      else:
+        clearSelectors()
+        let zoneHeight = 30
+        for lpZone in curLoopZones:
+          let afterLn = lpZone.afterLineNumber
+          let fnKey = lpZone.functionKey
+          let lpIdx = lpZone.loopIndex
+          let maxIt = max(0, lpZone.total - 1)
+          let curIt = clamp(lpZone.iteration, 0, maxIt)
+          let zoneEl = dom.document.createElement(cstring"div")
+          zoneEl.setAttribute(cstring"class", cstring"flow-view-zone ct-flow-loop-hdr-zone")
+          appendIndentGuidesToZone(editor, zoneEl, afterLn, sourceLines,
+                                   tabSize = 4, fontSize = IfEditorFontSize)
+
+          # Align the loop control & slider directly with the `for` loop line's
+          # indentation, matching `Omniscience` (`flow_display_modes_editor.nim`).
+          let loopLn = min(sourceLines.len, max(1, afterLn + 1))
+          var leadingSpaces = 0
+          if loopLn >= 1 and loopLn <= sourceLines.len:
+            for ch in sourceLines[loopLn - 1]:
+              if ch == ' ': inc leadingSpaces
+              elif ch == '\t': leadingSpaces += 4
+              else: break
+          let indentPx = max(14, int(float(leadingSpaces) * cw))
+
+          let ctrlWrap = dom.document.createElement(cstring"div")
+          ctrlWrap.setAttribute(cstring"class", cstring"ct-flow-loop-hdr-controls")
+          ctrlWrap.setAttribute(cstring"style", cstring("left:" & $indentPx & "px"))
+          let ctrlNode = buildIfLoopControlDom(
+            afterLn, scope * 100 + lpIdx, curIt, maxIt, scene.path, fnKey, lpIdx,
+            currentIfLoopIter, repaintFlow)
+          ctrlWrap.appendChild(ctrlNode)
+
+          let sliderW = min(220, max(120, contentW - indentPx - 260))
+          let sliderHost = dom.document.createElement(cstring"div")
+          sliderHost.setAttribute(cstring"class", cstring"ct-flow-loop-hdr-slider-host is-inline-slider")
+          sliderHost.setAttribute(cstring"style", cstring("width:" & $sliderW & "px"))
+          let sliderContainer = flowLoopSliderContainerDom(
+            cstring("ct-omni-if-slider-" & $scope & "-" & $lpIdx), "")
+          let sliderTrackNode = sliderContainer.firstChild
+          sliderHost.appendChild(sliderContainer)
+          ctrlWrap.appendChild(sliderHost)
+          zoneEl.appendChild(ctrlWrap)
+
+          selectorZoneIds.add(editor.udAddViewZone(js{
+            afterLineNumber: afterLn,
+            heightInPx: zoneHeight,
+            domNode: zoneEl,
+          }))
+          activeSliders.add(sliderTrackNode)
+          liveIfLoops.add((fnKey, lpIdx, maxIt, ctrlNode, sliderTrackNode))
+          attachIfLoopSlider(sliderTrackNode, maxIt, curIt, scene.path, fnKey, lpIdx, repaintFlow)
+
+      if not sharedEd.isNil:
+        sharedEd.render()
+
+    let ctxMenu = attachOmniscienceContextMenu(
+      surface = surfaceWrap,
+      getOptions = proc(): OmniscienceEditorOptions = localOpts,
+      setOptions = proc(nextOpts: OmniscienceEditorOptions) =
+        localOpts = nextOpts,
+      includeModeSelector = false,
+      onChanged = proc() = repaintFlow(flashChanges = false))
+
+    proc bootIfEditor() =
       if disposed: return
-      try:
-        defineCodeTracerMonacoThemes()
-      except:
-        console.error(cstring("Noir Flow story could not define Monaco themes: " &
-                              getCurrentExceptionMsg()))
       clearReviewFlowSelections()
-      if fixture != "compound":
-        # Open `settle_batch` on pass 1 (i=1: mixed `note.is_active` true + `debit <= 250` false).
+      if baseFixture != "compound":
         setReviewLoopIteration(scene.path, "settle_batch", 1, 1)
       let theme = monacoThemeFor(storyAppTheme())
       let language = editorLanguageForPath(scene.path, "rust")
-      setStoryMonacoTheme(cstring(theme))
-      model = udCreateModel(cstring(scene.source), cstring(language))
       let stopLn = scene.stopLine
-      let options = js{
-        model: model,
-        readOnly: true,
-        domReadOnly: true,
-        theme: cstring(theme),
-        automaticLayout: true,
-        folding: false,
-        fontSize: DefaultEditorFontSize,
-        fontFamily: cstring(CodeFontFamily),
-        fontLigatures: true,
-        minimap: js{ enabled: false },
-        renderLineHighlight: cstring"none",
-        glyphMargin: false,
-        scrollBeyondLastLine: false,
-        smoothScrolling: false,
-        renderOverviewRuler: false,
-        contextmenu: false,
-        padding: js{ top: 6, bottom: 8 },
-        lineNumbersMinChars: 5,
-        lineDecorationsWidth: lineDecorationsWidthPx(DefaultEditorFontSize),
-        lineNumbers: (proc(line: int): cstring =
-          editorGutterLineHtml(cstring($line), executionLine = line == stopLn)),
-      }
-      editor = noirCreateMonacoEditor(host, options)
+      var effectiveFolding = folding
+      {.emit: ["""
+        (function () {
+          if (typeof document !== 'undefined' && document.documentElement) {
+            var f = document.documentElement.getAttribute('data-ct-folding');
+            if (f === 'off') """, effectiveFolding, """ = false;
+            else if (f === 'on') """, effectiveFolding, """ = true;
+          }
+        })();
+      """].}
+      let foldCtrl = cstring(if effectiveFolding: "always" else: "never")
+      if isShared:
+        let isDark = theme != CodeTracerWhiteTheme
+        let options = js{
+          value: cstring(scene.source),
+          language: cstring(language),
+          readOnly: true,
+          theme: cstring(theme),
+          tabSize: 4,
+          fontSize: IfEditorFontSize,
+          lineHeight: IfEditorLineHeight,
+          fontFamily: cstring(CodeFontFamily),
+          renderLineHighlight: cstring"none",
+          folding: effectiveFolding,
+          showFoldingControls: foldCtrl,
+          glyphMargin: false,
+          guides: js{ indentation: true },
+          lineNumbersMinChars: 4,
+          lineDecorationsWidth: lineDecorationsWidthPx(IfEditorFontSize),
+          lineNumbers: (proc(line: int): cstring =
+            editorGutterLineHtml(cstring($line), executionLine = line == stopLn)),
+        }
+        sharedEd = sharedSurfaceIn(
+          cast[JsObject](host), options, scene.path,
+          IfEditorFontSize, CodeFontFamily, isDark)
+        let stopOff = sharedEd.lineStartOffset(max(0, stopLn - 1))
+        sharedEd.setSelectionOffsets(stopOff, stopOff)
+        editor = cast[MonacoEditor](facadeOf(sharedEd))
+        sharedEd.render()
+      else:
+        try:
+          defineCodeTracerMonacoThemes()
+        except:
+          console.error(cstring("Noir Omniscience story could not define Monaco themes: " &
+                                getCurrentExceptionMsg()))
+        setStoryMonacoTheme(cstring(theme))
+        model = udCreateModel(cstring(scene.source), cstring(language))
+        let options = js{
+          model: model,
+          readOnly: true,
+          domReadOnly: true,
+          theme: cstring(theme),
+          automaticLayout: true,
+          folding: effectiveFolding,
+          showFoldingControls: foldCtrl,
+          fontSize: IfEditorFontSize,
+          lineHeight: IfEditorLineHeight,
+          fontFamily: cstring(CodeFontFamily),
+          fontLigatures: true,
+          minimap: js{ enabled: false },
+          renderLineHighlight: cstring"none",
+          glyphMargin: false,
+          scrollBeyondLastLine: false,
+          smoothScrolling: false,
+          renderOverviewRuler: false,
+          contextmenu: false,
+          padding: js{ top: 8, bottom: 20 },
+          lineNumbersMinChars: 4,
+          lineDecorationsWidth: lineDecorationsWidthPx(IfEditorFontSize),
+          lineNumbers: (proc(line: int): cstring =
+            editorGutterLineHtml(cstring($line), executionLine = line == stopLn)),
+        }
+        editor = noirCreateMonacoEditor(host, options)
+        installMonacoGutterSeparator(cast[JsObject](editor))
       storySetTimeout(proc() =
         if disposed: return
         repaintFlow(flashChanges = false)
         afterNextFrame(proc() =
           if not disposed:
-            isonim_dom.removeAttribute(host, cstring"data-story-pending")), 0)))
+            isonim_dom.removeAttribute(host, cstring"data-story-pending")), 0)
+
+    if isShared:
+      whenStoryEditorFontsLoaded(IfEditorFontSize, cstring(CodeFontFamily), bootIfEditor)
+    else:
+      whenStoryMonacoLoaded(proc() = whenStoryEditorFontsLoaded(
+          IfEditorFontSize, cstring(CodeFontFamily), bootIfEditor))
 
     return proc() =
       disposed = true
+      ctxMenu.dispose()
       clearBands()
       clearSelectors()
       if not editor.isNil: noirDisposeMonacoEditor(editor)
@@ -2726,13 +3047,22 @@ proc mountNoirFlowIfExpressions(container: isonim_dom.Element; fixture: string):
 
 proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeProc =
   ## Production `LiveDiff` (`renderUnifiedDiffTab` + Monaco inline diff editor)
-  ## over Noir `src/settlement.nr` with live `‹ check_solvency: call 1 / 2 ›` <->
-  ## `‹ check_solvency: call 2 / 2 ›` switching, per-condition highlights, untaken
-  ## arm dimming, and changed-chip value flash.
-  let dataset = noirLiveDiffDataset()
+  ## over Noir `src/settlement.nr` using the shared 3-mode Omniscience renderer
+  ## (`Default` | `Inline` | `Timeline`), right-click Omniscience context menu,
+  ## harmonious forest-tinted surfaces over green added lines, live
+  ## `‹ check_solvency: call 1 / 2 ›` <-> `call 2 / 2` switching, shipped loop
+  ## sliders, per-condition highlights, untaken arm dimming, and calm pulse.
+  let dataset =
+    if fixture == "video-values-below": noirVideoLiveDiffDataset()
+    else: noirLiveDiffDataset()
   let scope = nextNoirStoryScope()
   let hostId = "unifiedDiffEditor-noir-" & $scope
-  let initialOrdinal = if fixture == "call-2": 1 else: 0
+  let initialOrdinal = if fixture in ["call-2", "inline", "timeline"]: 1 else: 0
+  var omniOpts = getDefaultOmniscienceOptions()
+  if fixture == "inline":
+    omniOpts.displayMode = odmInline
+  elif fixture == "timeline":
+    omniOpts.displayMode = odmTimeline
   var rootDisposer: proc()
   var diffVm: VCSVM
   createRoot proc(dispose: proc()) =
@@ -2749,9 +3079,12 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
   var originalModel: js = nil
   var modifiedModel: js = nil
   var flowCollection: js = nil
+  var inlineFlowCollection: js = nil
   var widgets: seq[js] = @[]
   var valueZoneIds: seq[int] = @[]
   var selectorZoneIds: seq[int] = @[]
+  var ctxDispose: proc() = nil
+  var scrollDisp: JsObject = nil
   var tracker = initFlowValueChangeTracker("noir-livediff-" & $scope)
 
   isonim_dom.setAttribute(container, cstring"data-story-pending", cstring"monaco")
@@ -2787,6 +3120,10 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
     discard originalEditor.udCreateDecorationsCollection(
       monacoDecorations(pair.original, []).toJs)
 
+    let hostEl = dom.getElementById(cstring(hostId))
+    if not hostEl.isNil:
+      udSetHostOpacity(hostEl, cstring"0")
+
     proc clearBands() =
       if editor.isNil: return
       for w in widgets: editor.udRemoveContentWidget(w)
@@ -2794,13 +3131,14 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
       for z in valueZoneIds: editor.udRemoveViewZone(z)
       valueZoneIds = @[]
 
-    proc clearSelectors() =
-      if editor.isNil: return
-      for z in selectorZoneIds: editor.udRemoveViewZone(z)
-      selectorZoneIds = @[]
+    var lastHiddenKey = ""
+    var selectorEntries = initTable[string, tuple[sig: string, zoneId: int]]()
+    var initialDiffSettled = false
 
     proc repaintLiveDiff(flashChanges: bool) =
       if disposed or editor.isNil: return
+      let hiddenLines = editor.udHiddenLineSet(diffEditor)
+      lastHiddenKey = $udHiddenLineKey(hiddenLines)
       let decs = noirPlanDecorationsFor(dataset.file, doc, dataset.branchesByKey)
       let jsDecs = monacoFlowDecorations(decs).toJs
       if flowCollection.isNil:
@@ -2816,51 +3154,115 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
         else:
           discard collectLiveDiffChangedChips(tracker, dataset.file.path, anns)
           initHashSet[tuple[sourceLine: int, name: string]]()
-      placeReviewValueBands(editor, doc, anns, scope, DefaultEditorFontSize,
-        ReviewValueBandSink(
+      if not hostEl.isNil:
+        hostEl.setAttribute(cstring"data-omni-mode", cstring($omniOpts.displayMode))
+      placeReviewOmniscience(
+        editor, doc, anns, scope, DefaultEditorFontSize, omniOpts,
+        ReviewOmniscienceSink(
           bandLeft: proc(px: int) = discard,
           widget: proc(w: js) = widgets.add(w),
-          zone: proc(z: int) = valueZoneIds.add(z)),
+          zone: proc(z: int) = valueZoneIds.add(z),
+          inlineDecos: proc(inDecs: seq[JsObject]) =
+            let jsIn = inDecs.toJs
+            if inlineFlowCollection.isNil:
+              inlineFlowCollection = editor.udCreateDecorationsCollection(jsIn)
+            else:
+              inlineFlowCollection.udCollectionSet(jsIn)),
         changedChips = changed,
-        diffEditor = diffEditor)
+        diffEditor = diffEditor,
+        rootEl = hostEl,
+        onSelectLoopIter = proc(loopId, iter: int) =
+          for cz in reviewLoopZonesOf(dataset.file, 0, doc):
+            if cz.loopIndex == loopId:
+              setReviewLoopIteration(dataset.file.path, cz.functionKey, loopId, iter)
+              repaintLiveDiff(flashChanges = true)
+              break)
 
-      clearSelectors()
-      let zoneHeight = DefaultEditorFontSize + 22
-      let hiddenLines = editor.udHiddenLineSet(diffEditor)
-      for invZone in reviewInvocationZonesOf(dataset.file, 0, doc):
+      # Per-key ViewZone reconciliation: selectors whose key & signature did
+      # not change stay mounted in place (zero DOM remove/recreate flicker even
+      # when unrelated hunks expand or collapse).
+      let zoneHeight = 30
+      let invZones = reviewInvocationZonesOf(dataset.file, 0, doc)
+      let lpZones = reviewLoopZonesOf(dataset.file, 0, doc)
+      var desiredSigs = initTable[string, string]()
+      var toAddKeys: seq[string] = @[]
+      var toAddSpecs: seq[JsObject] = @[]
+      for invZone in invZones:
         if udIsLineHidden(hiddenLines, invZone.firstModelLine):
           continue
-        let afterLn = invZone.afterLineNumber
-        let domNode = noirInvocationZoneDom(scope, invZone,
-          proc(fnKey: string; delta: int) =
-            let curZones = reviewInvocationZonesOf(dataset.file, 0, doc)
-            for cz in curZones:
-              if cz.functionKey == fnKey:
-                setReviewInvocationOrdinal(dataset.file.path, fnKey, cz.nextOrdinal(delta))
-                repaintLiveDiff(flashChanges = true)
-                break)
-        selectorZoneIds.add(editor.udAddViewZone(js{
-          afterLineNumber: afterLn,
-          heightInPx: zoneHeight,
-          domNode: domNode,
-        }))
-      for lpZone in reviewLoopZonesOf(dataset.file, 0, doc):
+        let k = "I:" & invZone.functionKey
+        let sig = $invZone.ordinal & ":" & $invZone.total & ":" & $invZone.afterLineNumber
+        desiredSigs[k] = sig
+        if not selectorEntries.hasKey(k) or selectorEntries[k].sig != sig:
+          let afterLn = invZone.afterLineNumber
+          let (domNode, _) = buildReviewInvocationControlZoneDom(editor, doc, scope, invZone,
+            proc(fnKey: string; nextOrd: int) =
+              setReviewInvocationOrdinal(dataset.file.path, fnKey, nextOrd)
+              repaintLiveDiff(flashChanges = true))
+          toAddKeys.add(k)
+          toAddSpecs.add(js{
+            afterLineNumber: afterLn,
+            heightInPx: zoneHeight,
+            domNode: domNode,
+          })
+      for lpZone in lpZones:
         if udIsLineHidden(hiddenLines, lpZone.firstModelLine):
           continue
-        let afterLn = lpZone.afterLineNumber
-        let domNode = noirLoopZoneDom(scope, lpZone,
-          proc(fnKey: string; lpIdx, delta: int) =
-            let curZones = reviewLoopZonesOf(dataset.file, 0, doc)
-            for cz in curZones:
-              if cz.functionKey == fnKey and cz.loopIndex == lpIdx:
-                setReviewLoopIteration(dataset.file.path, fnKey, lpIdx, cz.nextIteration(delta))
-                repaintLiveDiff(flashChanges = true)
-                break)
-        selectorZoneIds.add(editor.udAddViewZone(js{
-          afterLineNumber: afterLn,
-          heightInPx: zoneHeight,
-          domNode: domNode,
-        }))
+        let k = "L:" & lpZone.functionKey & ":" & $lpZone.loopIndex
+        let sig = $lpZone.iteration & ":" & $lpZone.total & ":" & $lpZone.afterLineNumber
+        desiredSigs[k] = sig
+        if not selectorEntries.hasKey(k) or selectorEntries[k].sig != sig:
+          let afterLn = lpZone.afterLineNumber
+          let (domNode, _) = buildReviewLoopControlZoneDom(editor, doc, scope, lpZone,
+            proc(fnKey: string; lpIdx, nextIter: int) =
+              setReviewLoopIteration(dataset.file.path, fnKey, lpIdx, nextIter)
+              repaintLiveDiff(flashChanges = true))
+          toAddKeys.add(k)
+          toAddSpecs.add(js{
+            afterLineNumber: afterLn,
+            heightInPx: zoneHeight,
+            domNode: domNode,
+          })
+
+      var removeIds: seq[int] = @[]
+      var removeKeys: seq[string] = @[]
+      for k, entry in selectorEntries.pairs:
+        if not desiredSigs.hasKey(k) or desiredSigs[k] != entry.sig:
+          removeIds.add(entry.zoneId)
+          removeKeys.add(k)
+      if removeIds.len > 0 or toAddSpecs.len > 0:
+        for k in removeKeys:
+          selectorEntries.del(k)
+        let addedIds = editor.udReplaceViewZones(removeIds, toAddSpecs)
+        for i, k in toAddKeys:
+          if i < addedIds.len:
+            selectorEntries[k] = (sig: desiredSigs[k], zoneId: addedIds[i])
+        selectorZoneIds = @[]
+        for _, entry in selectorEntries.pairs:
+          selectorZoneIds.add(entry.zoneId)
+
+    if not hostEl.isNil:
+      let cm = attachOmniscienceContextMenu(
+        surface = hostEl,
+        getOptions = proc(): OmniscienceEditorOptions = omniOpts,
+        setOptions = proc(nextOpts: OmniscienceEditorOptions) = omniOpts = nextOpts,
+        includeModeSelector = true,
+        onChanged = proc() = repaintLiveDiff(flashChanges = false))
+      ctxDispose = cm.dispose
+      scrollDisp = fdmOnDidScrollChange(editor, proc() =
+        if not disposed and omniOpts.displayMode == odmTimeline:
+          fdmSyncConnectorEndpoints(hostEl, ConnectorLabelGapPx))
+
+    var hiddenRefreshQueued = false
+    editor.udOnDidChangeHiddenAreas(diffEditor, proc() =
+      if disposed or not initialDiffSettled or hiddenRefreshQueued: return
+      hiddenRefreshQueued = true
+      afterNextFrame(proc() =
+        hiddenRefreshQueued = false
+        if disposed or editor.isNil: return
+        let curKey = $udHiddenLineKey(editor.udHiddenLineSet(diffEditor))
+        if curKey != lastHiddenKey:
+          repaintLiveDiff(flashChanges = false)))
 
     if initialOrdinal == 1:
       # Prime tracker with Call 1 values first so Call 2 flashes ONLY changed `total_debit`.
@@ -2871,19 +3273,33 @@ proc mountNoirLiveDiff(container: isonim_dom.Element; fixture: string): DisposeP
     else:
       setReviewInvocationOrdinal(dataset.file.path, "check_solvency", 0)
 
-    storySetTimeout(proc() =
+    # Wait for Monaco's async diff worker to collapse unchanged regions & place
+    # deleted lines BEFORE mounting `call m/n` selectors and revealing the host
+    # — eliminates the initial multi-jump / flicker sequence completely.
+    udOnFirstDiffReady(diffEditor, 1200, proc() =
       if disposed: return
+      initialDiffSettled = true
+      installReviewHunkExpansionAffordances(diffEditor, hostId)
       repaintLiveDiff(flashChanges = initialOrdinal == 1)
       scheduleReviewDeletedLineTokens(
         proc(): ReviewDiffEditorRefs =
           if not disposed: result = (diffEditor, originalModel),
         cstring(hostId), 0)
       afterNextFrame(proc() =
-        if not disposed:
-          isonim_dom.removeAttribute(container, cstring"data-story-pending")), 0)))
+        if disposed: return
+        installReviewHunkExpansionAffordances(diffEditor, hostId)
+        afterNextFrame(proc() =
+          if not disposed:
+            installReviewHunkExpansionAffordances(diffEditor, hostId)
+            if not hostEl.isNil:
+              udSetHostOpacity(hostEl, cstring"1")
+            isonim_dom.removeAttribute(container, cstring"data-story-pending"))))))
 
   return proc() =
     disposed = true
+    if not ctxDispose.isNil: ctxDispose()
+    if not scrollDisp.isNil:
+      {.emit: "if (`scrollDisp` && typeof `scrollDisp`.dispose === 'function') `scrollDisp`.dispose();".}
     if not diffEditor.isNil:
       let ed = diffEditor.udDiffModifiedEditor()
       if not ed.isNil:
@@ -3058,19 +3474,18 @@ proc mountNoirFilesystem(container: isonim_dom.Element): DisposeProc =
     return proc() = vm.dispose())
 
 proc renderNoirStatusBar(r: WebRenderer; container: isonim_dom.Element;
-                         locationText: string) =
+                         locationText: string; language: string = "Noir") =
   let footerHost = isonim_dom.createElement(isonim_dom.document, cstring"footer")
   let status = createHost(footerHost, "div", "status")
   discard isonim_dom.appendChild(isonim_dom.Node(container),
                                  isonim_dom.Node(footerHost))
   renderStatusInto(r, status, StatusShellModel(
     activeNotifications: @[],
-    base: StatusBaseModel(language: "Noir", encoding: "UTF-8",
+    base: StatusBaseModel(language: language, encoding: "UTF-8",
                           processClass: "debug-status-ready",
                           processText: "ready",
                           locationText: locationText,
                           locationTitle: locationText),
-    showNotifications: false,
   ))
 
 proc mountNoirWorkbench(container: isonim_dom.Element; fixture: string): DisposeProc =
@@ -3117,6 +3532,24 @@ proc mountNoirWorkbench(container: isonim_dom.Element; fixture: string): Dispose
       stack(row, "Agent Activity", "0 0 34%"), "expanded-pending",
       openDrawers = false, accepted = false)
     renderNoirStatusBar(r, rootContainer, "src/settlement.nr:15 (call 1 / 2)")
+  of "livediff-video-repro":
+    # Exact Noir v6 video screen layout: left-center multi-tab stack (`src/main.nr` /
+    # `src/settlement.nr` / active `LiveDiff`) sized so `placeReviewValueBands` genuinely
+    # evaluates `reviewValueBandFitsBeside == false` on both Call 1 and Call 2 and renders
+    # separate-line ViewZone bands below lines 4, 5, 6, 8, 9, 10, 11 alongside the right
+    # sidebar (`CALLTRACE` / active `AGENT ACTIVITY` on top, `VARIABLES` / `SCRATCHPAD` below).
+    let liveDiffHost = storyMultiTabPanelStack(
+      row, ["src/main.nr", "src/settlement.nr", "LiveDiff"], 2, "1 1 0")
+    disposers.add mountNoirLiveDiff(liveDiffHost, "video-values-below")
+    let side = column(row, "0 0 45%")
+    let agentHost = storyMultiTabPanelStack(
+      side, ["CALLTRACE", "AGENT ACTIVITY"], 1, "1.65 1 0")
+    disposers.add mountNoirAgentActivity(
+      agentHost, "expanded-pending", openDrawers = false, accepted = false)
+    let varsHost = storyMultiTabPanelStack(
+      side, ["VARIABLES", "SCRATCHPAD"], 0, "1 1 0")
+    disposers.add mountNoirVariables(varsHost)
+    renderNoirStatusBar(r, rootContainer, "src/settlement.nr:10 (call 1 / 2)")
   of "agent-activity-collapsed":
     let left = column(row, "0 0 22%")
     disposers.add mountNoirVariables(stack(left, "VARIABLES", "1 1 0"))
@@ -3139,6 +3572,319 @@ proc mountNoirWorkbench(container: isonim_dom.Element; fixture: string): Dispose
     for i in countdown(disposers.high, 0): disposers[i]()
     container.innerHTML = ""
 
+proc storyFlowMonacoHooks(): FlowMonacoHooks =
+  FlowMonacoHooks(
+    whenMonacoLoaded: proc(onReady: proc()) = whenStoryMonacoLoaded(onReady),
+    whenFontsLoaded: proc(fontSize: int; family: cstring; onReady: proc()) =
+      whenStoryEditorFontsLoaded(fontSize, family, onReady),
+    storyAppTheme: proc(): string = storyAppTheme(),
+    setMonacoTheme: proc(name: cstring) = setStoryMonacoTheme(name),
+    afterNextFrame: proc(f: proc()) = afterNextFrame(f),
+    nextScope: proc(): int = nextNoirStoryScope())
+
+proc mountFlowDisplayModes(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## Mounts all Omniscience display modes stories and the interactive mode
+  ## switcher inside EITHER Monaco (`*-monaco`) OR `SharedEditor` (`*-shared`)
+  ## using ONLY production Omniscience components.
+  let backend =
+    if fixture.endsWith("-shared"): ebkSharedEditor
+    else: ebkMonaco
+  let base =
+    if fixture.endsWith("-shared"): fixture[0 ..< fixture.len - "-shared".len]
+    elif fixture.endsWith("-monaco"): fixture[0 ..< fixture.len - "-monaco".len]
+    else: fixture
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let hooks = storyFlowMonacoHooks()
+    case base
+    of "default":
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmDefault, backend = backend, showModeTabs = false,
+        initialAlignment = olaAfterCode)
+    of "aligned":
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmDefault, backend = backend, showModeTabs = false,
+        initialAlignment = olaAlignedColumn)
+    of "context-menu":
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmDefault, backend = backend, showModeTabs = false,
+        initialAlignment = olaAfterCode, initialContextMenuOpen = true)
+    of "inline":
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmInline, backend = backend, showModeTabs = false)
+    of "timeline-outer", "multiline":
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmTimeline, backend = backend, showModeTabs = false,
+        timelineFocusedLoopId = 1, timelineZoomScale = 1.0)
+    of "timeline-inner":
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmTimeline, backend = backend, showModeTabs = false,
+        timelineFocusedLoopId = 2, timelineZoomScale = 1.0)
+    of "interactive":
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmDefault, backend = backend, showModeTabs = true)
+    else:
+      mountOmniscienceInEditor(container, store, hooks,
+        initialMode = odmDefault, backend = backend, showModeTabs = true))
+
+proc mountFlowModesVariables(container: isonim_dom.Element): DisposeProc =
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    store.debugger.val = DebuggerState(
+      location: Location(file: FlowModesSettlementPath, line: 11, column: 5, callstackDepth: 2),
+      rrTicks: 112'u64, status: dsIdle, threadId: 1'u32)
+    store.locals.codeStateLine.val = "11 | let headroom = vault_u64 - total_debit - min_reserve;"
+    store.locals.locals.val = flowModesLocals()
+    store.locals.globals.val = @[]
+    let vm = createStateVM(store)
+    vm.selectPath("total_debit")
+    drainPlatformCallbacks()
+    mountIsoNimStatePanel(container, vm)
+    return proc() = vm.dispose())
+
+proc mountFlowModesCalltrace(container: isonim_dom.Element): DisposeProc =
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let lines = flowModesCalltraceLines()
+    store.calltrace.lines.val = lines
+    store.calltrace.args.val = flowModesCalltraceArgs()
+    store.calltrace.totalCallsCount.val = uint64(lines.len)
+    store.calltrace.finished.val = true
+    let vm = createCalltraceVM(store)
+    vm.setViewport(Viewport(rows: 24))
+    vm.selectEntry(some(2'i64))
+    discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
+      renderCalltracePanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)))
+    return proc() = vm.dispose())
+
+proc mountFlowModesFilesystem(container: isonim_dom.Element): DisposeProc =
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let vm = createFilesystemVM(store)
+    vm.setRoot(flowModesFilesystem())
+    vm.expandPath("/workspace/zk_settlement")
+    vm.expandPath("/workspace/zk_settlement/src")
+    vm.setDiffEntries(@[])
+    discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
+      renderFilesystemPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)))
+    return proc() = vm.dispose())
+
+proc mountFlowModesWorkbench(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## Full-screen 1920x1080 CodeTracer workbenches demonstrating all Flow
+  ## display modes (`modes`) and the full-screen Zoomable Loop-Iteration
+  ## Timeline (`timeline`).
+  let r = WebRenderer()
+  var disposers: seq[DisposeProc] = @[]
+  let menuHost = createHost(container, "div", "menu")
+  isonim_dom.setAttribute(menuHost, cstring"class", cstring"menu")
+  let tabs =
+    if fixture == "timeline":
+      @[
+        SessionTabRecord(label: "batch-verifier-64x48"),
+        SessionTabRecord(label: "noir-zk-settlement"),
+      ]
+    else:
+      @[
+        SessionTabRecord(label: "noir-zk-settlement"),
+        SessionTabRecord(label: "batch-verifier-64x48"),
+      ]
+  disposers.add fillDebugCaptionBar(r, menuHost, tabs)
+
+  let rootContainer = createHost(container, "div", "root-container")
+  let layoutRow = createHost(rootContainer, "div", "auto-hide-layout-row")
+  discard createHost(layoutRow, "div", "auto-hide-strip-left")
+  let root = createHost(layoutRow, "div", "ROOT")
+  let session = createHost(root, "div", "session-container-0")
+  isonim_dom.setAttribute(session, cstring"class", cstring"session-container")
+  discard createHost(session, "section", "main")
+  discard createHost(layoutRow, "div", "auto-hide-strip-right")
+  isonim_dom.setAttribute(root, cstring"style", cstring(
+    "display: flex; flex: 1 1 auto; width: 100%; height: 100%; " &
+    "min-width: 0; min-height: 0"))
+  isonim_dom.setAttribute(session, cstring"style", cstring(
+    "flex: 1 1 auto; width: 100%; height: 100%; min-width: 0; min-height: 0"))
+
+  let row = storyStackRow(session)
+  disposers.add mountFlowModesFilesystem(stack(row, "FILES", "0 0 15%"))
+  if fixture == "timeline":
+    disposers.add mountFlowDisplayModes(
+      stack(row, "src/batch_verifier.nr", "1 1 0"),
+      "timeline-outer")
+    let side = column(row, "0 0 24%")
+    disposers.add mountFlowModesVariables(stack(side, "VARIABLES", "1 1 0"))
+    disposers.add mountFlowModesCalltrace(stack(side, "CALLTRACE", "1 1 0"))
+    renderNoirStatusBar(r, rootContainer, "src/batch_verifier.nr:11 (4×16 + 48 loop table)")
+  else:
+    disposers.add mountFlowDisplayModes(
+      stack(row, "src/settlement_engine.nr", "1 1 0"),
+      "interactive")
+    let side = column(row, "0 0 24%")
+    disposers.add mountFlowModesVariables(stack(side, "VARIABLES", "1 1 0"))
+    disposers.add mountFlowModesCalltrace(stack(side, "CALLTRACE", "1 1 0"))
+    renderNoirStatusBar(r, rootContainer, "src/settlement_engine.nr:14 (pass 2 / 4)")
+
+  return proc() =
+    for i in countdown(disposers.high, 0): disposers[i]()
+    container.innerHTML = ""
+
+proc mountShaderOmniscience(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## Mounts the standard CodeTracer editor (Monaco or SharedEditor) over
+  ## `shaders/pbr_lighting.frag` with full 3-mode Omniscience (`Default`,
+  ## `Inline`, `Timeline`), loop slider over the 3-light `for` loop, dimmed
+  ## untaken `else` branch, and integrated right-click Omniscience menu.
+  let backend =
+    if fixture.endsWith("-shared"): ebkSharedEditor
+    else: ebkMonaco
+  let base =
+    if fixture.endsWith("-shared"): fixture[0 ..< fixture.len - "-shared".len]
+    elif fixture.endsWith("-monaco"): fixture[0 ..< fixture.len - "-monaco".len]
+    else: fixture
+  let mode =
+    if base == "timeline": odmTimeline
+    elif base == "inline": odmInline
+    else: odmDefault
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let hooks = storyFlowMonacoHooks()
+    mountOmniscienceInEditor(
+      container, store, hooks,
+      initialMode = mode,
+      backend = backend,
+      showModeTabs = false,
+      timelineFocusedLoopId = 1,
+      timelineZoomScale = 1.0,
+      customDispScenario = some(pbrShaderDisplayScenario()),
+      customTlScenario = some(pbrShaderTimelineScenario())))
+
+proc mountShaderVariablesPanel(container: isonim_dom.Element;
+                               stepIndex: int = 6): DisposeProc =
+  ## Standard Variables panel (`StateVM` + `mountIsoNimStatePanel`) populated
+  ## from `shader_trace_adapter.nim` with expandable `vec2`/`vec3`/`vec4` trees.
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let info = pbrFragmentShaderDebugInfo()
+    let req = pbrFragmentShaderRequest()
+    applyShaderStepToStore(store, nil, info, req, stepIndex = stepIndex)
+    let vm = createStateVM(store)
+    vm.toggleExpand("lo")
+    vm.selectPath("lo")
+    drainPlatformCallbacks()
+    mountIsoNimStatePanel(container, vm)
+    return proc() = vm.dispose())
+
+proc mountShaderCalltracePanel(container: isonim_dom.Element;
+                               stepIndex: int = 6): DisposeProc =
+  ## Standard Call Trace panel (`CalltraceVM` + `renderCalltracePanel`) showing
+  ## shader entry point & helper calls (`sample_albedo`, `eval_point_light`,
+  ## `tonemap_aces`).
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let info = pbrFragmentShaderDebugInfo()
+    let req = pbrFragmentShaderRequest()
+    applyShaderStepToStore(store, nil, info, req, stepIndex = stepIndex)
+    let vm = createCalltraceVM(store)
+    vm.setViewport(Viewport(rows: 20))
+    vm.selectEntry(some(2'i64))
+    discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
+      renderCalltracePanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)))
+    return proc() = vm.dispose())
+
+proc mountShaderSpirvLowLevelPanel(container: isonim_dom.Element;
+                                   stepIndex: int = 6): DisposeProc =
+  ## Standard Low-Level Code panel (`LowLevelCodeVM` + `mountIsoNimLowLevelCode`)
+  ## showing SPIR-V instructions & SSA register values grouped under GLSL lines.
+  mountWithStore(container, proc(store: ReplayDataStore): DisposeProc =
+    let lowVm = createLowLevelCodeVM(store)
+    let info = pbrFragmentShaderDebugInfo()
+    let req = pbrFragmentShaderRequest()
+    applyShaderStepToStore(store, lowVm, info, req, stepIndex = stepIndex)
+    mountIsoNimLowLevelCode(container, lowVm)
+    return proc() = lowVm.dispose())
+
+proc mountShaderWorkbench(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## Full-screen 1920x1080 First-Class GPU Shader Execution Context workbench:
+  ## standard caption bar + Debug Controls + CPU/GPU context switcher tabs,
+  ## Pixel History + Call Trace on left, standard Source Editor with 3-mode
+  ## Omniscience + Low-Level Code (SPIR-V) in center, and standard Variables
+  ## panel (expandable vec2/vec3/vec4) on right.
+  let r = WebRenderer()
+  var disposers: seq[DisposeProc] = @[]
+  let info = pbrFragmentShaderDebugInfo()
+  let req = pbrFragmentShaderRequest()
+  let gpuLabel = shaderContextLabel(info, req)
+
+  let menuHost = createHost(container, "div", "menu")
+  isonim_dom.setAttribute(menuHost, cstring"class", cstring"menu")
+  let tabs = @[
+    SessionTabRecord(label: gpuLabel),
+    SessionTabRecord(label: "render_demo (CPU · pid 4120)"),
+  ]
+  disposers.add fillDebugCaptionBar(r, menuHost, tabs)
+
+  let rootContainer = createHost(container, "div", "root-container")
+  let layoutRow = createHost(rootContainer, "div", "auto-hide-layout-row")
+  discard createHost(layoutRow, "div", "auto-hide-strip-left")
+  let root = createHost(layoutRow, "div", "ROOT")
+  let session = createHost(root, "div", "session-container-0")
+  isonim_dom.setAttribute(session, cstring"class", cstring"session-container")
+  discard createHost(session, "section", "main")
+  discard createHost(layoutRow, "div", "auto-hide-strip-right")
+  isonim_dom.setAttribute(root, cstring"style", cstring(
+    "display: flex; flex: 1 1 auto; width: 100%; height: 100%; " &
+    "min-width: 0; min-height: 0"))
+  isonim_dom.setAttribute(session, cstring"style", cstring(
+    "flex: 1 1 auto; width: 100%; height: 100%; min-width: 0; min-height: 0"))
+
+  let row = storyStackRow(session)
+  let leftCol = column(row, "0 0 22%")
+  disposers.add mountPixelHistory(stack(leftCol, "PIXEL HISTORY", "0 0 46%"), "populated")
+  disposers.add mountShaderCalltracePanel(stack(leftCol, "CALLTRACE", "1 1 0"), stepIndex = 6)
+
+  let centerCol = column(row, "1 1 0")
+  let editorFixture =
+    if fixture == "timeline": "timeline-monaco"
+    else: "default-monaco"
+  disposers.add mountShaderOmniscience(
+    stack(centerCol, "shaders/pbr_lighting.frag", "1 1 0"),
+    editorFixture)
+  disposers.add mountShaderSpirvLowLevelPanel(
+    stack(centerCol, "LOW-LEVEL CODE (SPIR-V)", "0 0 31%"),
+    stepIndex = 6)
+
+  let rightCol = column(row, "0 0 25%")
+  disposers.add mountShaderVariablesPanel(stack(rightCol, "VARIABLES", "1 1 0"), stepIndex = 6)
+
+  renderNoirStatusBar(r, rootContainer,
+    "shaders/pbr_lighting.frag:33 · " & gpuLabel & " · step 7 / 9",
+    language = "GLSL")
+
+  return proc() =
+    for i in countdown(disposers.high, 0): disposers[i]()
+    container.innerHTML = ""
+
+proc mountShaderDebug(container: isonim_dom.Element; fixture: string): DisposeProc =
+  ## Unified Shader Debugging view composed strictly from CodeTracer's standard
+  ## components (Standard Editor + 3-mode Omniscience, Standard Variables tree,
+  ## and Standard Call Trace) rather than a bespoke mini-debugger.
+  if fixture == "empty":
+    let client = createStoryFrameViewerClient()
+    var rootDisposer: proc()
+    var vm: ShaderDebugVM
+    createRoot proc(dispose: proc()) =
+      rootDisposer = dispose
+      vm = createShaderDebugVM(client)
+      discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
+        renderShaderDebugPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm)))
+    return proc() =
+      if vm != nil: vm.dispose()
+      if rootDisposer != nil: rootDisposer()
+      container.innerHTML = ""
+
+  var disposers: seq[DisposeProc] = @[]
+  let row = storyStackRow(container)
+  disposers.add mountShaderOmniscience(
+    stack(row, "shaders/pbr_lighting.frag", "1 1 0"),
+    "default-monaco")
+  let side = column(row, "0 0 36%")
+  disposers.add mountShaderVariablesPanel(stack(side, "VARIABLES", "1 1 0"), stepIndex = 6)
+  disposers.add mountShaderCalltracePanel(stack(side, "CALLTRACE", "0 0 38%"), stepIndex = 6)
+  return proc() =
+    for i in countdown(disposers.high, 0): disposers[i]()
+    container.innerHTML = ""
+
 proc mountLayout(container: isonim_dom.Element; name, fixture: string): DisposeProc =
   if name == "agentic-window":
     # A whole window, caption bar and status bar included.
@@ -3146,6 +3892,12 @@ proc mountLayout(container: isonim_dom.Element; name, fixture: string): DisposeP
   if name == "noir-workbench":
     # Full-screen Noir design-iteration workbenches.
     return mountNoirWorkbench(container, fixture)
+  if name == "flow-modes-workbench":
+    # Full-screen Omniscience / Flow display modes & zoomable loop timeline workbenches.
+    return mountFlowModesWorkbench(container, fixture)
+  if name == "shader-workbench":
+    # Full-screen First-Class GPU Shader Execution Context workbench.
+    return mountShaderWorkbench(container, fixture)
   if name == "deepreview":
     # The VCS panel and the diff tab side by side, as a review opens them.
     return mountDeepReview(container, fixture)
@@ -3212,6 +3964,23 @@ proc storyBackendCommands*(): cstring {.exportc.} =
     arr.add(%*{"command": rc.command, "args": rc.args})
   cstring($arr)
 
+proc gutterStoryHooks(): GutterStoryHooks =
+  GutterStoryHooks(
+    whenMonacoLoaded: proc(onReady: proc()) = whenStoryMonacoLoaded(onReady),
+    whenFontsLoaded: proc(fontSize: int; family: cstring; onReady: proc()) =
+      whenStoryEditorFontsLoaded(fontSize, family, onReady),
+    storyAppTheme: proc(): string = storyAppTheme(),
+    setMonacoTheme: proc(name: cstring) = setStoryMonacoTheme(name),
+    afterNextFrame: proc(f: proc()) = afterNextFrame(f))
+
+proc mountGutterExploration(container: isonim_dom.Element;
+                            fixture: string): DisposeProc =
+  let hooks = gutterStoryHooks()
+  case fixture
+  of "monaco": mountGutterExplorationMonaco(container, hooks)
+  of "gallery": mountGutterAllStatesGallery(container, hooks)
+  else: mountGutterExplorationShared(container, hooks)
+
 proc mountCodeTracerStory*(container: isonim_dom.Element;
                            kind: cstring;
                            name: cstring;
@@ -3264,16 +4033,19 @@ proc mountCodeTracerStory*(container: isonim_dom.Element;
     of "command-palette": mountCommandPalette(container, f)
     of "debug-controls": mountDebugControls(container, f)
     of "editor": mountEditor(container, f)
+    of "gutter-exploration": mountGutterExploration(container, f)
     of "errors": mountErrors(container, f)
     of "event-log": mountEventLog(container, f)
     of "event-log-messages": mountEventLogMessages(container, f)
     of "filesystem": mountFilesystem(container, f)
     of "flow": mountFlow(container, f)
+    of "flow-display-modes": mountFlowDisplayModes(container, f)
     of "flow-if-expressions": mountNoirFlowIfExpressions(container, f)
     of "livediff-noir": mountNoirLiveDiff(container, f)
     of "frame-viewer": mountFrameViewer(container, f)
     of "pixel-history": mountPixelHistory(container, f)
     of "shader-debug": mountShaderDebug(container, f)
+    of "shader-omniscience": mountShaderOmniscience(container, f)
     of "low-level-code": mountLowLevelCode(container, f)
     of "no-source": mountNoSource(container, f)
     of "point-list": mountPointList(container, f)

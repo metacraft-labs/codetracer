@@ -673,6 +673,18 @@
       url = "github:metacraft-labs/isonim-gpui/agents";
       flake = false;
     };
+    # The zgui front-end's renderer (`codetracer-zgui`, src/frontend/zgui/).
+    # A FLAKE input, unlike its renderer siblings, because isonim-zgui's own
+    # flake builds its Rust shim (`packages.<system>.shim`, cargo hashes and
+    # all), and `codetracer-zgui` links that package rather than a second
+    # copy of its recipe. Its nixpkgs follows ours so the shim and the Nim
+    # binary that loads it share one C library (the reason `just build-zgui`
+    # builds the shim in this repository's shell, not in isonim-zgui's). Pinned
+    # by revision: its `agents` branch moves, and the shim's ABI with it.
+    isonim-zgui = {
+      url = "github:metacraft-labs/isonim-zgui/62b2671c01c48bdd69291fdf198bfdbcbaa2bbfe";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     nim-everywhere = {
       url = "github:metacraft-labs/nim-everywhere/dev";
       flake = false;

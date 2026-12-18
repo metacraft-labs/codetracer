@@ -119,6 +119,13 @@ suite "1. Desktop-parity graphical Top Bar":
       if logo.pixels[(x * 4) + 3] > 0'u8: inc topRowOpaque
     check topRowOpaque == 0
 
+  test "the terminal logo is the desktop's brand mark, byte for byte":
+    # The TUI keeps its own copy of the logo path; it went stale once when the
+    # brand mark changed (2026-12) and only the desktop file was updated.
+    const desktopLogo = staticRead("../../../public/resources/menu/ct_logo_dark.svg")
+    check desktopLogo.contains("viewBox=\"" & CodeTracerLogoViewBox & "\"")
+    check desktopLogo.contains(" d=\"" & CodeTracerLogoPath & "\"")
+
 suite "2. Graphical 2-Row 3-Scrubber Precision Deck":
   proc makeVideoModel(proto: ImageProtocol): FrameViewerModel =
     result = initFrameViewerModel()

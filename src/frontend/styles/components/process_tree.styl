@@ -40,8 +40,13 @@
 // The view's markup is one flat list (title, then the rows) shared with the
 // terminal and native front ends, so nothing is wrapped: the list itself is
 // the body, and the title stays at its top while the rows scroll.
+// HIDDEN (Nikolay, 2026-12-14): "the process panel is not supposed to appear
+// in the sidebar".  The column is kept out of the window altogether; the
+// session still receives its processes (`ct/listProcesses`), so the tree
+// comes back by setting `display` back to `flex`.  The look below is kept for the day
+// it returns (as a layout pane or the recording switcher, P2c §2.6).
 #ct-process-tree-host
-  display: flex
+  display: none
   flex-direction: column
   flex-shrink: 0
   flex-grow: 0

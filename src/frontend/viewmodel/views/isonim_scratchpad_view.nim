@@ -222,6 +222,13 @@ proc atomOrCompoundClass*(row: ScratchpadRowView): string =
   else:
     "value-expanded-atom-parent"
 
+proc rowTooltip*(row: ScratchpadRowView): string =
+  ## The row's full text, for its hover tooltip: name, value and type, as
+  ## the row shows them before they are cut to the panel's width.
+  result = row.expression & ": " & row.valueText
+  if row.typeName.len > 0:
+    result.add " " & row.typeName
+
 proc onCloseClick(vm: ScratchpadVM; index: int): proc() =
   let captured = index
   result = proc() = vm.removeValue(captured)
@@ -368,8 +375,11 @@ proc renderRow[R, N](r: R; vm: ScratchpadVM; row: ScratchpadRowView;
                title = "Remove from the scratchpad",
                onclick = onClick):
           discard
+      # The whole value on hover: the row is cut to the panel's width and
+      # ends in "…" (scratchpad.styl), so this is where the rest of it is.
       tdiv(class = valueExpandedClass(row),
-           padding_left = rowPaddingLeft(row, 16)):
+           padding_left = rowPaddingLeft(row, 16),
+           title = rowTooltip(row)):
         tdiv(class = atomOrCompoundClass(row)):
           tdiv(class = "value-name-container"):
             if row.hasChildren:

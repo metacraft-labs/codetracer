@@ -275,13 +275,12 @@ proc drawTab*(c: var AhCanvas; parent: AhNode; vm: SessionTabStripVM;
 
 proc noticeGround*(p: AhPalette): string =
   ## A notice in a tab bar: tab-shaped by a ground of its own (the web
-  ## draws a dashed outline there), a visible step off the bar's — Dark
-  ## `surface/primary/secondary-hover` (1.36:1 on the bar), Light
-  ## `surface/base/card` (1.34:1) — and never the active tab's grey, so it
-  ## cannot read as the active tab. The steps nearer the active tab's own
-  ## (1.56:1, 2.04:1) are the active grey itself in Dark and, in Light, a
-  ## ground the notice's caption and error text read on at about 2.6:1.
-  if p.mode == dmDark: p.hover else: p.menu
+  ## draws a dashed outline there), a visible step off the bar's, in both
+  ## modes `surface/primary/secondary-hover`: Dark 1.36:1 on the bar, Light
+  ## #d9d6d1 1.34:1 on #f7f6f4 (caption 4.82:1, error 4.46:1 on it). Never
+  ## the active tab's grey, so it cannot read as the active tab: Light's
+  ## tertiary is a step darker (#cfccc7) since codetracer-design-system#16.
+  p.hover
 
 proc noticeGround*(c: AhCanvas): string = noticeGround(c.p)
 

@@ -1,6 +1,11 @@
 @import "../generated/index"
 @import "widget_constants"
 @import "font_stacks"
+
+// The panel row hover is LIST_HOVER_BG (button.styl, D-64).  The editor pane's
+// sheet compiles this file without button.styl and without the colour tokens,
+// so `?=` keeps there the token name it always printed.
+LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
 .write-file
   background-color: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
@@ -64,7 +69,9 @@
     color: colors-ui-text-primary-body
     padding: 0 0.5rem
 
-    &:hover,
+    &:hover
+      background: LIST_HOVER_BG
+
     &.selected
       background: colors-ui-surface-primary-secondary-hover
 
@@ -89,11 +96,9 @@
       height: 0.125rem
       background: colors-ui-text-primary-active
 
+  // Font, size and colour are every empty panel's (empty_states.styl, D-78).
   .trace-log-empty
     padding: 0.75rem 0.5rem
-    color: colors-ui-text-primary-body
-    font-family: FONT_UI
-    font-size: 0.8125rem
 
     &.hidden
       display: none
@@ -252,9 +257,16 @@
         background-color: colors-ui-border-primary
         border-radius: 0.25rem
 
+      // Hover and drag share one lighter colour, as every scrollbar does.
       &::-webkit-scrollbar-thumb:hover,
       &::-webkit-scrollbar-thumb:horizontal:hover,
-      &::-webkit-scrollbar-thumb:vertical:hover
+      &::-webkit-scrollbar-thumb:vertical:hover,
+      &::-webkit-scrollbar-thumb:active,
+      &::-webkit-scrollbar-thumb:horizontal:active,
+      &::-webkit-scrollbar-thumb:vertical:active,
+      &.ct-scrolling::-webkit-scrollbar-thumb,
+      &.ct-scrolling::-webkit-scrollbar-thumb:horizontal,
+      &.ct-scrolling::-webkit-scrollbar-thumb:vertical
         background-color: colors-ui-text-primary-label
 
     .trace-table
@@ -424,15 +436,22 @@
 
   .dropdown-list
     position: absolute
-    top: 100%
+    // 4px below the toolbar buttons, so its top edge does not sit on their
+    // bottom line (Nikolay, 2026-12-17).  `top`, not margin: event_log.styl's
+    // `.dropdown-list { margin: 0 !important }` zeroes the shared trigger gap.
+    top: "calc(100% + %s)" % 0.25rem
     background-color: transparent
     width: fit-content !important
 
     .trace-dropdown-list-container
       // The menus' inset (shared_widgets.styl; D-51).
       padding: DROPDOWN_INSET
-      background-color: colors-ui-surface-base-raised
-      border-radius: 0.25rem
+      // Every menu's surface (`dropdown-surface-chrome()`, shared_widgets.styl),
+      // written out: editor_pane.styl imports this file without that mixin.
+      background-color: colors-ui-surface-primary-default
+      // Every menu's frame: 0.5px `border/primary`, 6px corners (D-61).
+      border: 0.03125rem solid colors-ui-border-primary
+      border-radius: DROPDOWN_RADIUS
 
   .dropdown-list.active
     .fa
@@ -711,17 +730,33 @@ RESIZING_BORDER_SIZE = 0.25rem
 #save-trace
   font-size: 1.5rem
 
+// The tracepoint menu's rows (Disable / Hide / Delete) look like every other
+// dropdown row, the shared `ct-menu-item` (menu_item.styl; D-26, D-29, D-30):
+// the UI font, 14px, 36px tall, 0.5em sides, square, the quiet dropdown hover.
+// The font is set here because the menu opens inside the code editor, whose
+// code font the rows used to inherit.
 .trace
   .dropdown-list-item
     display: flex
+    align-items: center
     text-indent: 0 !important
-    padding-left: 0.25rem !important
-    padding-right: 0.25rem !important
+    // Every row as wide as the menu, as in every menu: event_log.styl's
+    // `.dropdown-list .dropdown-list-item` (its filter grid) made each row
+    // only as wide as its word.
+    width: 100%
+    height: 2.25rem
+    box-sizing: border-box
+    padding: 0 0.5em !important
     text-align: start
+    font-family: FONT_UI
     font-weight: 400
     font-size: 0.875rem
+    line-height: 1.25em
     justify-content: start
-    border-radius: 0.125rem
+    border-radius: 0
+    background-color: colors-ui-surface-base-raised
+    color: colors-ui-text-primary-body
+    transition: background-color 0.12s ease
 
     &:hover
       background-color: DROPDOWN_HOVER_BG
@@ -778,5 +813,5 @@ RESIZING_BORDER_SIZE = 0.25rem
 .dropdown-menu .dropdown-item:hover,
 .dropdown-menu .dropdown-item:focus
   // Light: the dropdown hover (D-30).
-  background-color: by-mode(LIST_HOVER_BG, DROPDOWN_HOVER_BG)
+  background-color: by-mode(colors-ui-surface-primary-secondary-hover, DROPDOWN_HOVER_BG)
   color: inherit

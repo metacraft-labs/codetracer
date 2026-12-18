@@ -746,33 +746,87 @@ suite "IsoNim Status Shell — structure":
     check dismissed == 3
     check actionHit == (3, 0)
 
-  test "notification history renders newest-first records from model":
-    let r = MockRenderer()
-    let model = StatusShellModel(
-      showNotifications: true,
-      notificationHistory: @[
-        StatusNotificationRecord(
-          index: 2,
-          kindClass: "error",
-          variantClass: "secondary",
-          text: "second",
-          dismissible: false),
-        StatusNotificationRecord(
-          index: 1,
-          kindClass: "info",
-          variantClass: "secondary",
-          text: "first",
-          dismissible: false)
-      ],
-      base: StatusBaseModel())
-    let panel = renderStatusShell[MockRenderer, MockNode](r, model)
-    let messages = findAllByClass(panel, "notification-message")
+  # The history is the right sidebar's Notifications panel (Nikolay,
+  # 2026-12-17), laid out as the PROBLEMS pane: the Problems header band,
+  # counts and filter buttons, one Problems row per notice with its severity
+  # edge and time, and the shared empty message. The sidebar tab gives the
+  # title and the ×, so the panel draws neither.
+  proc renderHistory(model: NotificationHistoryModel;
+                     callbacks = NotificationHistoryCallbacks()): MockNode =
+    renderNotificationHistory[MockRenderer, MockNode](MockRenderer(), model,
+                                                      callbacks)
 
-    check findByClass(panel, "status-notification-header").textContent ==
-      "Notifications"
-    check messages.len == 2
-    check messages[0].textContent == "second"
-    check messages[1].textContent == "first"
+  proc historyModel(filter = nhfAll): NotificationHistoryModel =
+    NotificationHistoryModel(
+      filter: filter,
+      history: @[
+        StatusNotificationRecord(index: 3, kindClass: "error",
+          variantClass: "secondary", text: "engine stopped", timeText: "15:34:30",
+          actions: @[StatusNotificationActionRecord(label: "Retry")]),
+        StatusNotificationRecord(index: 2, kindClass: "warning",
+          variantClass: "secondary", text: "limit reached", timeText: "15:34:22"),
+        StatusNotificationRecord(index: 1, kindClass: "success",
+          variantClass: "secondary", text: "recorded", timeText: "15:34:20"),
+        StatusNotificationRecord(index: 0, kindClass: "info",
+          variantClass: "secondary", text: "start reached", timeText: "15:34:18")])
+
+  test "notification history renders newest-first records from model":
+    let panel = renderHistory(historyModel())
+    check panel.attributes.getOrDefault("id", "") == "notifications-container"
+    let messages = findAllByClass(panel, "notification-message")
+    check messages.len == 4
+    check messages[0].textContent == "engine stopped"
+    check messages[3].textContent == "start reached"
+
+  test "the status bar no longer holds the notification history":
+    let panel = renderStatusShell[MockRenderer, MockNode](MockRenderer(),
+      StatusShellModel(base: StatusBaseModel()))
+    check findAllByClass(panel, "notification-history").len == 0
+    check findAllByClass(panel, "notification-message").len == 0
+
+  test "notification history: Problems header, counts, rows with time":
+    let panel = renderHistory(historyModel())
+    check findByClass(panel, "problems-header") != nil
+    check findByClass(panel, "problems-count-error").textContent == "1"
+    check findByClass(panel, "problems-count-warning").textContent == "1"
+    let rows = findAllByClass(panel, "notification-history-row")
+    check rows.len == 4
+    check "problems-severity-error" in rows[0].attributes.getOrDefault("class", "")
+    check "problems-severity-success" in rows[2].attributes.getOrDefault("class", "")
+    let times = findAllByClass(panel, "notification-history-time")
+    check times[0].textContent == "15:34:30"
+    check findAllByClass(panel, "problems-filter-btn").len == 5  # 4 filters + Retry
+    check findAllByClass(panel, "notification-history-close").len == 0
+
+  test "notification history: a filter shows only its kind; Info holds success":
+    let errorRows = findAllByClass(renderHistory(historyModel(nhfErrors)),
+                                   "notification-message")
+    check errorRows.len == 1
+    check errorRows[0].textContent == "engine stopped"
+    let info = renderHistory(historyModel(nhfInfo))
+    check findAllByClass(info, "notification-message").len == 2
+    var activeLabels: seq[string]
+    for button in findAllByClass(info, "problems-filter-btn"):
+      if "active" in button.attributes.getOrDefault("class", "").split(' '):
+        activeLabels.add button.textContent
+    check activeLabels == @["Info"]
+
+  test "notification history: empty shows the shared empty message":
+    let panel = renderHistory(NotificationHistoryModel())
+    check findByClass(panel, "problems-empty").textContent == NotificationHistoryEmptyText
+    check findAllByClass(panel, "notification-history-row").len == 0
+
+  test "notification history: filter and action buttons call back":
+    var picked = nhfAll
+    var actionHit = (-1, -1)
+    let panel = renderHistory(historyModel(), NotificationHistoryCallbacks(
+      onFilter: proc(filter: NotificationHistoryFilter) = picked = filter,
+      onAction: proc(index: int; actionIndex: int) = actionHit = (index, actionIndex)))
+    let buttons = findAllByClass(panel, "problems-filter-btn")
+    buttons[2].fireEvent("click")
+    check picked == nhfWarnings
+    findByClass(panel, "notification-action-button").fireEvent("click")
+    check actionHit == (3, 0)
 
 suite "IsoNim Menu Shell — structure":
 
@@ -3867,7 +3921,7 @@ suite "IsoNim Point List Panel — structure":
 
       dispose()
 
-  test "renders header with title":
+  test "has no header: the pane's tab names it (D-82)":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createPointListVM(store)
@@ -3875,9 +3929,8 @@ suite "IsoNim Point List Panel — structure":
 
       let panel = renderPointListPanel[MockRenderer, MockNode](r, vm)
 
-      let title = findByClass(panel, "point-list-title")
-      check title != nil
-      check title.textContent == "Points"
+      check findByClassOrNil(panel, "point-list-header") == nil
+      check findByClassOrNil(panel, "point-list-title") == nil
 
       dispose()
 
@@ -5054,7 +5107,11 @@ suite "IsoNim Build Panel — structure":
       check findByClassOrNil(panel, "build-header-controls") != nil
       check findByClassOrNil(panel, "build-stop-btn") != nil
       check findByClassOrNil(panel, "build-clear-btn") != nil
-      check findByClassOrNil(panel, "build-scroll-btn") != nil
+      # D-71: the verdict bar's actions are labelled; the auto-scroll toggle
+      # is gone (a running build follows its output by itself).
+      check findByClassOrNil(panel, "build-run-btn") != nil
+      check findByClassOrNil(panel, "build-jump-btn") != nil
+      check findByClassOrNil(panel, "build-scroll-btn") == nil
 
       let outputContainer = findByClass(panel, "build-output-container")
       check outputContainer != nil
@@ -5095,7 +5152,7 @@ suite "IsoNim Build Panel — structure":
 
 suite "IsoNim Build Panel — header reactivity":
 
-  test "running build shows 'running <command>' header":
+  test "running build shows the 'Building…' verdict":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createBuildVM(store)
@@ -5107,7 +5164,7 @@ suite "IsoNim Build Panel — header reactivity":
       vm.setRunning(true)
 
       let label = findByClass(panel, "build-command-label")
-      check label.textContent == "running cargo build"
+      check label.textContent == "Building…"
 
       let header = findByClass(panel, "build-header")
       # No success / failure modifier while running.
@@ -5132,7 +5189,7 @@ suite "IsoNim Build Panel — header reactivity":
       vm.setCode(0)
 
       let label = findByClass(panel, "build-command-label")
-      check label.textContent == "build succeeded"
+      check label.textContent == "Build succeeded"
       let header = findByClass(panel, "build-header")
       check "build-succeeded" in header.attributes["class"]
 
@@ -5150,7 +5207,10 @@ suite "IsoNim Build Panel — header reactivity":
       vm.setCode(7)
 
       let label = findByClass(panel, "build-command-label")
-      check label.textContent == "build failed (exit code 7)"
+      check label.textContent == "Build failed"
+      # D-71: the exit code is one of the counts beside the verdict.
+      let counts = findByClass(panel, "build-verdict-counts")
+      check "exit code 7" in counts.textContent
       let header = findByClass(panel, "build-header")
       check "build-failed" in header.attributes["class"]
 
@@ -5328,25 +5388,28 @@ suite "IsoNim Build Panel — interactions":
 
       dispose()
 
-  test "auto-scroll button toggles the active modifier":
+  test "D-71: Stop shows only while running; Rerun and Clear only after":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createBuildVM(store)
       let r = MockRenderer()
 
       let panel = renderBuildPanel[MockRenderer, MockNode](r, vm)
-      let scrollBtn = findByClass(panel, "build-scroll-btn")
+      let stopBtn = findByClass(panel, "build-stop-btn")
+      let runBtn = findByClass(panel, "build-run-btn")
+      let clearBtn = findByClass(panel, "build-clear-btn")
 
-      # autoScroll defaults to true; the active class is present.
-      check "active" in scrollBtn.attributes["class"]
+      vm.setCommand("cargo build")
+      vm.setRunning(true)
+      check stopBtn.styles.getOrDefault("display", "") == "inline-flex"
+      check runBtn.styles.getOrDefault("display", "") == "none"
+      check clearBtn.styles.getOrDefault("display", "") == "none"
 
-      scrollBtn.fireEvent("click")
-      check vm.autoScroll.val == false
-      check "active" notin scrollBtn.attributes["class"]
-
-      scrollBtn.fireEvent("click")
-      check vm.autoScroll.val == true
-      check "active" in scrollBtn.attributes["class"]
+      vm.appendLine(makeBuildLine("Compiling foo"))
+      vm.setCode(0)
+      check stopBtn.styles.getOrDefault("display", "") == "none"
+      check runBtn.styles.getOrDefault("display", "") == "inline-flex"
+      check clearBtn.styles.getOrDefault("display", "") == "inline-flex"
 
       dispose()
 
@@ -7503,7 +7566,7 @@ suite "IsoNim REPL Panel — structure":
       let msg = findByClass(panel, "repl-disabled-msg")
       check msg != nil
       check msg.children[0].text ==
-        "The Repl Component is not supported for Db based traces 'noir'"
+        "The REPL isn't available for noir traces."
       # The form / history container belong to the enabled branch and
       # must not appear here.
       check findByTagOrNil(panel, "form") == nil
@@ -7589,7 +7652,7 @@ suite "IsoNim REPL Panel — display mode reactivity":
       let msg = findByClass(panel, "repl-disabled-msg")
       check msg != nil
       check msg.children[0].text ==
-        "The Repl Component is not supported for Db based traces 'ruby'"
+        "The REPL isn't available for ruby traces."
 
       dispose()
 
@@ -7605,12 +7668,16 @@ suite "IsoNim REPL Panel — display mode reactivity":
 
       var msg = findByClass(panel, "repl-disabled-msg")
       check msg.children[0].text ==
-        "The Repl Component is not supported for Db based traces 'noir'"
+        "The REPL isn't available for noir traces."
 
       vm.setLangName("cadence")
       msg = findByClass(panel, "repl-disabled-msg")
       check msg.children[0].text ==
-        "The Repl Component is not supported for Db based traces 'cadence'"
+        "The REPL isn't available for cadence traces."
+
+      vm.setLangName("")
+      msg = findByClass(panel, "repl-disabled-msg")
+      check msg.children[0].text == "The REPL isn't available for this trace."
 
       dispose()
 
@@ -8461,6 +8528,27 @@ suite "IsoNim Request Panel — structure":
       let body = findByClass(panel, "request-table-body")
       check body != nil
       check body.children.len == 0
+
+      dispose()
+
+  test "the list's message: none served, then filtered away, then hidden (D-78)":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createRequestPanelVM(store)
+      let r = MockRenderer()
+
+      let panel = renderRequestPanel[MockRenderer, MockNode](r, vm)
+      let empty = findByClass(panel, "request-panel-empty")
+      check empty.attributes["class"] == "request-panel-empty"
+      check empty.textContent == RequestsEmptyText
+
+      vm.addRequest("GET", "/api/users", 200, 25, 512, 100)
+      check "hidden" in empty.attributes["class"]
+      check empty.textContent == ""
+
+      vm.setFilterMethod("POST")
+      check empty.attributes["class"] == "request-panel-empty"
+      check empty.textContent == RequestsNoMatchText
 
       dispose()
 

@@ -2227,13 +2227,23 @@ proc caseRefinedGutterAndDiscreetScrollbar() {.async.} =
   discard f.setScrollTop(0)
   await ctMouse("move", num(beforeBtn.left) + 2.0, num(beforeBtn.top) + 2.0, "left", 1)
   await settle()
-  # Refined gutter: 10px breathing room, tabular-nums, crisp inline SVG fold chevron.
-  ck abs(num(rectOf(scrollable).left) - num(rectOf(margin).right) - 10.0) < 0.5,
-    "10px horizontal gap between gutter and code column"
+  # Refined gutter: fold lane spans directly from the 1px vertical separator to
+  # the code column (no redundant extra gap past the fold lane), tabular-nums,
+  # and a centered Codicon inline SVG fold chevron.
+  ck abs(num(rectOf(scrollable).left) - num(rectOf(margin).right)) < 0.5,
+    "fold lane ends cleanly at code column without extra gap"
   let numCell = ed.root.querySelector(cstring".margin-view-overlays .line-numbers")
   ck "tabular-nums" in $styleOf(numCell, "font-variant-numeric"),
     "line numbers use tabular-nums (" & $styleOf(numCell, "font-variant-numeric") & ")"
   let foldToggle = ed.root.querySelector(cstring(".margin-view-overlays div[data-line=\"2\"] .ct-fold-toggle"))
+  let sepInit = margin.querySelector(cstring".ct-gutter-separator")
+  let sepRightInit = num(rectOf(sepInit).right)
+  let codeLeftInit = num(rectOf(scrollable).left)
+  let foldCenterInit = (num(rectOf(foldToggle).left) + num(rectOf(foldToggle).right)) / 2.0
+  let colMidInit = (sepRightInit + codeLeftInit) / 2.0
+  ck abs(foldCenterInit - colMidInit) <= 0.6,
+    "fold chevron is centered between gutter separator and code (" &
+      $foldCenterInit & " vs " & $colMidInit & ")"
   let svgEl = foldToggle.querySelector(cstring"svg.ct-fold-chevron")
   ck not isNull(svgEl) and $textOf(foldToggle) == "",
     "fallback fold control is an inline SVG chevron, never a text character"

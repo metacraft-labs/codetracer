@@ -30,7 +30,7 @@ steps:
       - key: Enter
         settle: false
       - wait: { until: { at: build-panel, state: failed }, timeout: 120s }
-      - expect: { at: build-panel, verdict: { contains: "build failed" } }
+      - expect: { at: build-panel, verdict: { contains: "Build failed" } }
       - expect: { at: build-panel, verdict: { contains: "exit code" } }
       - expect: { at: build-panel, text: { contains: "Expected type bool, found type Field" } }
       - expect: { at: build-panel, text: { contains: "src/main.nr" } }

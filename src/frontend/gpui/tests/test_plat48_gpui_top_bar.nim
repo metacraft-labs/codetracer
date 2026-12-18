@@ -120,12 +120,12 @@ suite "PLAT-48 GPUI: the top bar's geometry":
       ck s.part != gtTab
 
   test "at 1440 px the omnibox and the session line sit where the desktop puts them":
-    # Measured on the desktop and in the window (2026-11-29, bare-002): at
-    # 1440 px the controls are wider than the omnibox's equal share, so the
-    # omnibox follows them. The desktop keeps a 0.5em (8 px) gap after the
-    # last control (Stop), then the bar's 8 px gap, and 4 px between the
-    # omnibox's slot and the first session tab; the window ended the
-    # control row at Stop's edge and left 3 px, 8-9 px left of the desktop.
+    # Measured on the desktop's redesigned caption bar (2026-12-14, StoryBook's
+    # sessions-bar frames at 1440 px; it was 8 + 8 and 4 px on 2026-11-29,
+    # before the redesign): the controls are wider than the omnibox's equal
+    # share, so the omnibox follows them. The toolbar host ends 6 px after
+    # the last control (Stop), then the bar's 6 px gap, and 2 px between the
+    # omnibox's slot and the session line.
     let two = @[SessionTabView(title: "alpha", active: true, closable: true),
                 SessionTabView(title: "beta", closable: true)]
     let lay = gpuiTopBarLayout(menu(), newOmnibarVM(), two, 1440)
@@ -136,8 +136,8 @@ suite "PLAT-48 GPUI: the top bar's geometry":
     let omni = lay.segOf(gtOmnibar).rect
     let slotX = omni.x - (if lay.omnibarField: OmnibarFieldInsetPx else: 0)
     let slotEnd = omni.x + omni.w
-    ck slotX == lastControlEnd + 8 + 8
-    ck lay.segOf(gtTab, 0).rect.x == slotEnd + 4
+    ck slotX == lastControlEnd + 6 + 6
+    ck lay.segOf(gtTab, 0).rect.x == slotEnd + 2
 
 suite "PLAT-48 GPUI: the menu's popovers":
 

@@ -70,6 +70,7 @@ type
     dtColorsUiIconErrorOnColorHover = "colors/ui/icon/error/on-color-hover"
     dtColorsUiIconErrorPrimary = "colors/ui/icon/error/primary"
     dtColorsUiIconErrorPrimaryHover = "colors/ui/icon/error/primary-hover"
+    dtColorsUiIconHighlightPrimary = "colors/ui/icon/highlight/primary"
     dtColorsUiIconInformationOnColor = "colors/ui/icon/information/on-color"
     dtColorsUiIconInformationOnColorHover = "colors/ui/icon/information/on-color-hover"
     dtColorsUiIconInformationPrimary = "colors/ui/icon/information/primary"
@@ -212,7 +213,7 @@ type
     dtEditorThemeRuleVariableReadonly = "editor-theme/rule/variable.readOnly"
 
 const
-  DesignTokenCount* = 140
+  DesignTokenCount* = 141
     ## The design system's own `mapped` colour tokens; the editor-theme
     ## members follow them in the enum.
   DesignTokenHex*: array[DesignToken, array[DesignMode, string]] = [
@@ -269,6 +270,7 @@ const
     dtColorsUiIconErrorOnColorHover: ["#fca5a5", "#f7f6f4"],
     dtColorsUiIconErrorPrimary: ["#fca5a5", "#b91c1c"],
     dtColorsUiIconErrorPrimaryHover: ["#f87171", "#991b1b"],
+    dtColorsUiIconHighlightPrimary: ["#facc15", "#a16207"],
     dtColorsUiIconInformationOnColor: ["#bfdbfe", "#dbeafe"],
     dtColorsUiIconInformationOnColorHover: ["#93c5fd", "#f7f6f4"],
     dtColorsUiIconInformationPrimary: ["#93c5fd", "#1d4ed8"],
@@ -297,7 +299,7 @@ const
     dtColorsUiRoleReviewer: ["#4ade80", "#16a34a"],
     dtColorsUiRoleStartup: ["#60a5fa", "#2563eb"],
     dtColorsUiRoleSupervisor: ["#facc15", "#ca8a04"],
-    dtColorsUiSurfaceActionPrimary: ["#6366f1", "#4f46e5"],
+    dtColorsUiSurfaceActionPrimary: ["#4f46e5", "#4f46e5"],
     dtColorsUiSurfaceActionPrimaryHover: ["#4338ca", "#4338ca"],
     dtColorsUiSurfaceAlertError: ["#b91c1c", "#b91c1c"],
     dtColorsUiSurfaceAlertErrorSubtle: ["#dc2626", "#dc2626"],
@@ -359,7 +361,7 @@ const
     dtEditorThemeGround: ["#282828", "#efeeec"],
     dtEditorThemeLineNumber: ["#b0b0b0", "#666055"],
     dtEditorThemeActiveLineNumber: ["#c8c8c8", "#353432"],
-    dtEditorThemeExecutionLine: ["#404040", "#e2e0bc"],
+    dtEditorThemeExecutionLine: ["#404040", "#d9d6d1"],
     dtEditorThemeExecutionPointer: ["#facc15", "#a16207"],
     dtEditorThemeSelection: ["#3730a3", "#c7d2fe"],
     dtEditorThemeFindMatch: ["#1e3a8a", "#93c5fd"],

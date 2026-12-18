@@ -4,23 +4,25 @@
 ## rows (Correlation-Markers §5.1), the messages a process sent to or received
 ## from another, as a section of their own that folds away.
 ##
-##   section.event-log-messages
-##     div.event-log-messages-header
-##       button.event-log-messages-toggle   chevron, "Messages", count;
-##                                          folded: the last message
-##       div.event-log-messages-filters     Sent N / Received N (open only)
-##     div.event-log-messages-rows          a row per shown message (open only)
-##       div.event-log-message              arrow, Sent / Received, boundary
+## Two halves since 2026-12-14 (Nikolay: "the messages in the same row as the
+## search and the filters, same height"):
+##
+##   div.event-log-messages-header        FIRST IN THE TOOLBAR ROW, 26px
+##     button.event-log-messages-toggle   chevron, "Messages", count
+##   section.event-log-messages           UNDER the toolbar row (open only)
+##     div.event-log-messages-bar         one icon-only filter (both / sent /
+##                                        received, a press moves to the next),
+##                                        then the last message in words
+##     div.event-log-messages-rows        a row per shown message
+##       div.event-log-message              arrow (sent / received), boundary
 ##                                          tag (jumps to the other side),
 ##                                          value, source location
 ##
 ## It reads the same `EventLogVM.visibleMarkerRows` the panel's marker rows
-## read. Whether it is open and which directions it shows are this view's
+## read. Whether it is open and which direction it shows are this view's
 ## own signals for now; the panel would keep them per pane.
 ##
-## Not wired into `renderEventLogPanel` yet: its story
-## (`storybook_components.mountEventLogMessages`) puts it in the panel in
-## place of the plain marker rows.
+## `renderEventLogPanel` draws it where the plain marker rows were.
 
 import std/strutils
 
@@ -36,12 +38,14 @@ proc directionWord(direction: MarkerDirection): string =
   case direction
   of mdSend: "Sent"
   of mdRecv: "Received"
+  of mdMilestone: "Milestone"
   of mdUnknown: "Unknown"
 
 proc directionClass(direction: MarkerDirection): string =
   case direction
   of mdSend: "send"
   of mdRecv: "recv"
+  of mdMilestone: "milestone"
   of mdUnknown: "unknown"
 
 proc countOf(rows: seq[MarkerEventRow]; direction: MarkerDirection): int =
@@ -62,81 +66,141 @@ proc lastSummary(rows: seq[MarkerEventRow]): string =
   let verb = case last.direction
     of mdSend: "sent to "
     of mdRecv: "received from "
+    of mdMilestone: "milestone "
     of mdUnknown: ""
   "Last: " & verb & last.boundaryId & " · " & formatShowValue(last)
 
 proc shownIf(cond: bool): string =
   if cond: "" else: "none"
 
-proc renderEventLogMessagesSection*[R, N](r: R; vm: EventLogVM;
-                                          startOpen = true): N =
-  let open = createSignal(startOpen)
-  let showSent = createSignal(true)
-  let showRecv = createSignal(true)
+type
+  MessagesShown* = enum
+    ## Which messages the list shows.  One button steps through them
+    ## (Nikolay, 2026-12-14): both -> sent -> received -> both.
+    msBoth, msSent, msRecv
 
-  proc shownRows(): seq[MarkerEventRow] =
-    for row in vm.visibleMarkerRows.val:
-      case row.direction
-      of mdSend:
-        if showSent.val: result.add row
-      of mdRecv:
-        if showRecv.val: result.add row
-      of mdUnknown:
-        result.add row
+  MessagesFold* = ref object
+    ## The Messages part's own state, shared by its two halves (the header in
+    ## the toolbar row, the rows under it): open or folded, and which
+    ## direction it shows.  The panel would keep them per pane.
+    open*: Signal[bool]
+    shown*: Signal[MessagesShown]
 
+proc newMessagesFold*(startOpen = true): MessagesFold =
+  MessagesFold(open: createSignal(startOpen), shown: createSignal(msBoth))
+
+proc nextShown(shown: MessagesShown): MessagesShown =
+  case shown
+  of msBoth: msSent
+  of msSent: msRecv
+  of msRecv: msBoth
+
+proc shownClass(shown: MessagesShown): string =
+  ## Picks the button's icon (event_log_messages.styl).
+  case shown
+  of msBoth: "both"
+  of msSent: "send"
+  of msRecv: "recv"
+
+proc shownWords(shown: MessagesShown): string =
+  case shown
+  of msBoth: "sent and received messages"
+  of msSent: "sent messages only"
+  of msRecv: "received messages only"
+
+proc shownRows(vm: EventLogVM; fold: MessagesFold): seq[MarkerEventRow] =
+  let shown = fold.shown.val
+  for row in vm.visibleMarkerRows.val:
+    case row.direction
+    of mdSend:
+      if shown != msRecv: result.add row
+    of mdRecv:
+      if shown != msSent: result.add row
+    of mdMilestone, mdUnknown:
+      result.add row
+
+proc renderEventLogMessagesHeader*[R, N](r: R; vm: EventLogVM;
+                                         fold: MessagesFold): N =
+  ## The header, FIRST IN THE TOOLBAR ROW (Nikolay, 2026-12-14): chevron,
+  ## "Messages" and the count, on the row's 26px line.  No messages in this
+  ## recording (or none the filter bar keeps): no header.
+  let open = fold.open
+  result = ui(r):
+    tdiv(class = "event-log-messages-header",
+         role = "group", `aria-label` = "Messages",
+         `data-open` = $open.val,
+         style = "display: " & shownIf(vm.visibleMarkerRows.val.len > 0)):
+      button(class = "event-log-messages-toggle",
+             `aria-expanded` = $open.val,
+             title = (if open.val: "Fold the messages" else: "Show the messages"),
+             onclick = proc() = open.val = not open.val):
+        span(class = "event-log-messages-chevron", `aria-hidden` = "true"):
+          discard
+        span(class = "event-log-messages-title"):
+          text "Messages"
+        span(class = "event-log-messages-count"):
+          text $vm.visibleMarkerRows.val.len
+
+proc renderEventLogMessagesRows*[R, N](r: R; vm: EventLogVM;
+                                       fold: MessagesFold): N =
+  ## The messages themselves, a framed list UNDER the toolbar row while open.
+  ## Its first line (Nikolay, 2026-12-14: "inside the dropdown area, above
+  ## the first row") starts with the one direction filter, then the last
+  ## message in words; the rows follow.
+  let shown = fold.shown
   var rowsHost: N
   result = ui(r):
     section(class = "event-log-messages",
             `aria-label` = "Messages",
-            `data-open` = $open.val):
-      tdiv(class = "event-log-messages-header"):
-        button(class = "event-log-messages-toggle",
-               `aria-expanded` = $open.val,
-               title = (if open.val: "Fold the messages" else: "Show the messages"),
-               onclick = proc() = open.val = not open.val):
-          span(class = "event-log-messages-chevron", `aria-hidden` = "true"):
+            `data-open` = $fold.open.val,
+            style = "display: " &
+              shownIf(fold.open.val and vm.visibleMarkerRows.val.len > 0)):
+      tdiv(class = "event-log-messages-bar"):
+        # One icon-only button with three states (Nikolay, 2026-12-14): its
+        # icon says what the list shows now; a press moves to the next
+        # state.  The words and counts are in the tooltip and the name.
+        button(class = "event-log-messages-filter event-log-messages-filter-" &
+                 shownClass(shown.val),
+               `data-shown` = shownClass(shown.val),
+               `aria-label` = "Showing " & shownWords(shown.val) &
+                 " (sent " & $countOf(vm.visibleMarkerRows.val, mdSend) &
+                 ", received " & $countOf(vm.visibleMarkerRows.val, mdRecv) &
+                 "). Press to show " & shownWords(nextShown(shown.val)),
+               title = "Showing " & shownWords(shown.val) &
+                 " (sent " & $countOf(vm.visibleMarkerRows.val, mdSend) &
+                 ", received " & $countOf(vm.visibleMarkerRows.val, mdRecv) &
+                 ")\nClick to show " & shownWords(nextShown(shown.val)),
+               onclick = proc() = shown.val = nextShown(shown.val)):
+          span(class = "event-log-message-arrow", `aria-hidden` = "true"):
             discard
-          span(class = "event-log-messages-title"):
-            text "Messages"
-          span(class = "event-log-messages-count"):
-            text $vm.visibleMarkerRows.val.len
-          span(class = "event-log-messages-last",
-               style = "display: " & shownIf(not open.val)):
-            text lastSummary(vm.visibleMarkerRows.val)
-        tdiv(class = "event-log-messages-filters",
-             style = "display: " & shownIf(open.val)):
-          button(class = "event-log-messages-filter event-log-messages-filter-send",
-                 `aria-pressed` = $showSent.val,
-                 title = "Show or hide the messages this process sent",
-                 onclick = proc() = showSent.val = not showSent.val):
-            span(class = "event-log-message-arrow", `aria-hidden` = "true"):
-              discard
-            text "Sent " & $countOf(vm.visibleMarkerRows.val, mdSend)
-          button(class = "event-log-messages-filter event-log-messages-filter-recv",
-                 `aria-pressed` = $showRecv.val,
-                 title = "Show or hide the messages this process received",
-                 onclick = proc() = showRecv.val = not showRecv.val):
-            span(class = "event-log-message-arrow", `aria-hidden` = "true"):
-              discard
-            text "Received " & $countOf(vm.visibleMarkerRows.val, mdRecv)
-      tdiv(ref = rowsHost, class = "event-log-messages-rows",
-           style = "display: " & shownIf(open.val)):
+        span(class = "event-log-messages-last"):
+          text lastSummary(vm.visibleMarkerRows.val)
+      # `event-log-marker-rows`, `marker-row`, `marker-direction-icon`,
+      # `marker-boundary-chip` and the `data-*` identity are the names the
+      # marker rows always had; the GUI tests and Playwright bindings read
+      # them (event-log-correlation-markers-three-trace.spec.ts).
+      tdiv(ref = rowsHost, class = "event-log-messages-rows event-log-marker-rows"):
         discard
 
   indexEach[MarkerEventRow, R, N](r, rowsHost,
-    proc(): seq[MarkerEventRow] = shownRows(),
+    proc(): seq[MarkerEventRow] = shownRows(vm, fold),
     proc(item: proc(): MarkerEventRow, index: int): N =
       ui(r):
-        tdiv(class = "event-log-message event-log-message-" &
+        tdiv(class = "event-log-message marker-row event-log-message-" &
                directionClass(item().direction),
              `data-marker-id` = $item().markerId,
              `data-boundary-id` = item().boundaryId,
+             `data-key-value` = item().keyValue,
+             `data-source-path` = item().sourcePath,
+             `data-source-line` = $item().sourceLine,
              `data-step-id` = $item().stepId):
-          span(class = "event-log-message-arrow", role = "img",
-               `aria-label` = directionWord(item().direction)):
+          # The arrow alone says the direction (Nikolay, 2026-12-14: no
+          # "Sent" / "Received" word); its name is for screen readers and
+          # the hover tooltip.
+          span(class = "event-log-message-arrow marker-direction-icon", role = "img",
+               `aria-label` = directionWord(item().direction),
+               title = directionWord(item().direction)):
             discard
-          span(class = "event-log-message-direction"):
-            text directionWord(item().direction)
           span(class = "marker-boundary-chip event-log-message-boundary",
                role = "button", tabindex = "0",
                title = "Go to the other side of this message",

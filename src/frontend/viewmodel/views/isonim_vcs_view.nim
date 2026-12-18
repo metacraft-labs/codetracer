@@ -110,6 +110,8 @@ proc statusClass*(status: string): string =
   of "A", "added": "vcs-status-added"
   of "D", "deleted": "vcs-status-deleted"
   of "M", "modified": "vcs-status-modified"
+  of "R", "renamed": "vcs-status-renamed"
+  of "C", "copied": "vcs-status-copied"
   else: "vcs-status-other"
 
 proc statusLabel*(status: string): string = vcsStatusLabel(status)
@@ -149,6 +151,10 @@ proc abbreviateRelTime*(t: string): string =
   if sp < 0:
     return s   # "yesterday", "today", etc. — return as-is
   let numStr = s[0 ..< sp]
+  if numStr.len == 0 or not numStr.allCharsInSet({'0'..'9'}):
+    # No count in front: git's "in the future" (a commit dated after the
+    # clock) — shown as git wrote it, not glued into "inthe future".
+    return s
   let unit   = s[sp + 1 .. ^1]
   let abbr =
     if unit.startsWith("second"):   "s"
@@ -247,8 +253,10 @@ proc invokeOpenFileDiff*(callbacks: VCSCallbacks; target: string) =
 # ---------------------------------------------------------------------------
 
 when defined(js):
-  proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
-  proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  when not declared(isonim_dom.preventDefault):
+    proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
+  when not declared(isonim_dom.stopPropagation):
+    proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
   proc shiftKey(ev: isonim_dom.Event): bool {.importjs: "!!#.shiftKey".}
   proc ctrlOrMetaKey(ev: isonim_dom.Event): bool {.importjs: "(function(ev) { return !!(ev.ctrlKey || ev.metaKey); })(#)".}
 
@@ -375,9 +383,6 @@ when defined(js):
       if (!tip) return;
       if (window.__vcsTooltipTimer) { clearTimeout(window.__vcsTooltipTimer); window.__vcsTooltipTimer = null; }
       if (window.__vcsTooltipHideTimer) { clearTimeout(window.__vcsTooltipHideTimer); window.__vcsTooltipHideTimer = null; }
-      var rect = el.getBoundingClientRect();
-      tip.style.top  = rect.top + 'px';
-      tip.style.left = (rect.right + 8) + 'px';
       var dot = tip.querySelector('.vcs-tip-dot');
       if (dot) {
         var parts = a.trim().split(/\s+/);
@@ -393,6 +398,25 @@ when defined(js):
       if (cm) cm.textContent = fh;
       var au = tip.querySelector('.vcs-tip-author');
       if (au) au.textContent = a;
+      // Beside the row when the window has room there (the side panel in the
+      // app), otherwise under it, or over it near the bottom, always inside
+      // the window: a row as wide as the window put it off-screen (D-63).
+      var EDGE = 8, GAP = 4;
+      var rect = el.getBoundingClientRect();
+      tip.style.left = '0px';
+      tip.style.top = '0px';
+      var w = tip.offsetWidth, ht = tip.offsetHeight;
+      var left, top;
+      if (rect.right + 8 + w <= innerWidth - EDGE) {
+        left = rect.right + 8;
+        top = Math.min(rect.top, innerHeight - ht - EDGE);
+      } else {
+        left = Math.min(rect.left + 24, innerWidth - w - EDGE);
+        top = rect.bottom + GAP + ht <= innerHeight - EDGE || rect.top - GAP - ht < EDGE
+          ? rect.bottom + GAP : rect.top - GAP - ht;
+      }
+      tip.style.left = Math.max(EDGE, left) + 'px';
+      tip.style.top = Math.max(EDGE, top) + 'px';
       window.__vcsTooltipTimer = setTimeout(function() {
         tip.style.opacity = '1';
         tip.style.visibility = 'visible';
@@ -836,8 +860,10 @@ proc renderCommitRow[R](r: R; vm: VCSVM; callbacks: VCSCallbacks;
            class = (if isSelected: "vcs-commit-toggle vcs-commit-toggle-open"
                     else: "vcs-commit-toggle"),
            title = (if isSelected: "Collapse" else: "Expand"),
-           `aria-expanded` = (if isSelected: "true" else: "false")):
-        text (if isSelected: "▾" else: "▸")
+           `aria-expanded` = (if isSelected: "true" else: "false"))
+        # No text: the stylesheet paints the Design System chevron (D-57,
+        # vcs.styl `.vcs-commit-toggle`), right while folded, down while open.
+        # It was a typed "▸" / "▾" triangle.
       span(class = "vcs-commit-msg"):
         text commit.message
       span(class = "vcs-commit-time-col"):

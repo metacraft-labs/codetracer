@@ -111,6 +111,8 @@ from ../viewmodel/viewmodels/test_results_vm import TraceOpenPolicy,
 import ./host/build_output_source   # PLAT-56
 import ./host/word_wrap_host        # soft word wrap: the default and the remembered toggles
 import ../host/plugin_processes      # Extensibility-Model.md §11: plugins
+import ../host/extensions_port_native
+from ../viewmodel/viewmodels/extensions_page_vm import createExtensionsPageVM
 import ./host/plugin_service
 import ./host/agent_harbor_source   # CTF-M3: the Agent Harbor fleet
 import ../viewmodel/plugin_host/supervisor as plugin_supervisor
@@ -151,7 +153,7 @@ import ../viewmodel/host/table_column_widths
 from codetracer_embed import withColumnWidths, ColumnWidthEntry
 
 const
-  IdlePollMs = 200
+  IdlePollMs = 40
   PluginPollMs = 5
     ## While a plugin request is in flight (`PluginsService.busy`).
     ## How long the loop blocks when nothing is happening.
@@ -920,6 +922,7 @@ proc interactive(command: TuiCommand): int =
   let projectRoot = getCurrentDir()
   app.projectRoot = projectRoot
   let rt = newTuiRuntime(app, negotiation.caps, size.cols, size.rows)
+  rt.extensionsVM = createExtensionsPageVM(nil, createNativeExtensionsPort())
   wireWordWrap(rt)
   # A MOVE IN FLIGHT IS DRAWN AS ONE. The frame painted just before a move
   # is sent carries the desktop's busy state on the status line
@@ -947,7 +950,10 @@ proc interactive(command: TuiCommand): int =
   # when a server is found (nothing of it is drawn otherwise).
   let agentHarbor = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
   defer: agentHarbor.close()
-  rt.wireAgentHarbor(agentHarbor)
+  # An approval request's `Open in Agent Harbor`, where this terminal can
+  # open Agent Harbor (asked of the system only when there is a server).
+  rt.wireAgentHarbor(agentHarbor, openInAgentHarbor =
+    (if not agentHarbor.isNil: terminalOpenInAgentHarbor() else: nil))
   let keybindings = wireKeybindings(rt)
   # PLAT-29: the Edit pane's parse runs on this worker, never on the render
   # path; stopped when the loop that owns it returns.
@@ -1499,7 +1505,12 @@ proc interactive(command: TuiCommand): int =
     resolveFolder = proc(id: string): string = recordingFolderOf(id),
     openFolder = proc(testId, recordingId, folder: string;
                       policy: TraceOpenPolicy): string =
-      placeTestRecording(testId, recordingId, folder, policy))
+      placeTestRecording(testId, recordingId, folder, policy),
+    goToSource = proc(path: string; line: int): string =
+      if rt.app.modes.product == pmEdit:
+        rt.openWorkingFileAt(path, max(1, line), 1)
+      else:
+        session.showFileAt(rt, path, max(1, line), 1))
   defer: tests.close()
   proc syncTestsTabs(): bool =
     ## §9: the current tab, and whether a replay may replace it — a live
@@ -1752,6 +1763,19 @@ proc interactive(command: TuiCommand): int =
   # bounds, and those are what `ct/event-load`'s `maxRRTicks` just supplied.
   if command.gotoTick != NoGotoTick:
     app.notification = session.seekToStartupTick(rt, command.gotoTick)
+  let collabUrl =
+    if command.collabJoin.len > 0: command.collabJoin
+    else: getEnv("CT_COLLAB_JOIN")
+  if collabUrl.len > 0:
+    let collabName =
+      if command.collabName.len > 0: command.collabName
+      else: getEnv("CT_COLLAB_NAME")
+    let collabSurface =
+      if command.collabSurface.len > 0: command.collabSurface
+      else: "tui"
+    app.notification = session.joinCollab(rt, collabUrl,
+                                          surface = collabSurface,
+                                          displayName = collabName)
   if journal.isReplaying:
     app.notification = describe(journal)
   # A SAVED LAYOUT THAT COULD NOT BE READ OUTLIVES THE "opened" MESSAGE, and
@@ -1940,6 +1964,8 @@ proc interactive(command: TuiCommand): int =
       let shellChanged = session.pumpShell(rt)
       # PLAT-59: the player's answers, playback, a held scrubber's frame.
       let visualChanged = session.pumpVisual(rt, nowMs())
+      # Cross-surface collaborative debugging room pump (non-blocking).
+      let collabChanged = not session.moving and session.pumpCollab(rt)
       # PLAT-51: a welcome tab's recording, when it finishes; a Nim trace's
       # too.
       # HSF-E11: Edit mode's generated C, when its compile settles.
@@ -2012,7 +2038,7 @@ proc interactive(command: TuiCommand): int =
          hoverChanged or frameOwed or recorded or keysChanged or searched or
          barsChanged or testsChanged or agentChanged or problemsChanged or
          requestsChanged or verified or constraintsChanged or shellChanged or visualChanged or
-         definitionsChanged or pluginsChanged or harborChanged or hcrReloaded:
+         definitionsChanged or pluginsChanged or harborChanged or hcrReloaded or collabChanged:
         paint(driver, rt)
         frameOwed = false
     of dekResize:
@@ -2354,6 +2380,7 @@ proc editInteractive(command: TuiCommand): int =
   app.projectRoot = root
 
   let rt = newTuiRuntime(app, negotiation.caps, size.cols, size.rows)
+  rt.extensionsVM = createExtensionsPageVM(nil, createNativeExtensionsPort())
   wireWordWrap(rt)
   rt.eraseByte = driver.eraseByte()
   rt.themeService = themeSwitch(negotiation, driver, rt)
@@ -2385,7 +2412,10 @@ proc editInteractive(command: TuiCommand): int =
   # when a server is found (nothing of it is drawn otherwise).
   let agentHarbor = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
   defer: agentHarbor.close()
-  rt.wireAgentHarbor(agentHarbor)
+  # An approval request's `Open in Agent Harbor`, where this terminal can
+  # open Agent Harbor (asked of the system only when there is a server).
+  rt.wireAgentHarbor(agentHarbor, openInAgentHarbor =
+    (if not agentHarbor.isNil: terminalOpenInAgentHarbor() else: nil))
   let keybindings = wireKeybindings(rt)
   # THE LAYOUT IS THE USER'S IN EDIT MODE TOO — AND IT IS NOT REMEMBERED.
   #
@@ -2462,7 +2492,9 @@ proc editInteractive(command: TuiCommand): int =
     resolveFolder = proc(id: string): string = recordingFolderOf(id),
     openFolder = proc(testId, recordingId, folder: string;
                       policy: TraceOpenPolicy): string =
-      NoSessionTabsText & folder)
+      NoSessionTabsText & folder,
+    goToSource = proc(path: string; line: int): string =
+      rt.openWorkingFileAt(path, max(1, line), 1))
   defer: tests.close()
   # §9: no session tabs here.
   discard tests.setTabs(-1, false, false)

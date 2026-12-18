@@ -526,5 +526,137 @@ suite "M25b — empty state and one-time toast":
     check vm.toastState.val.kind == mtVisible
     check vm.toastState.val.discoveredCount == 2
 
+suite "1-to-many multicast counterpart picker":
+
+  test "clicking a 1:N sender chip opens peer picker and selecting jumps to chosen peer":
+    let (vm, _, mock) = makeEventLogVM()
+    var switchedTo = ""
+    vm.onSwitchProcessProc = proc(recordingId: string) =
+      switchedTo = recordingId
+
+    let sendRow = MarkerEventRow(
+      eventIndex: 0,
+      markerId: 7,
+      boundaryId: "block-gossip",
+      direction: mdSend,
+      keyText: "block_root",
+      keyValue: "0x9a4f3b8c",
+      showValue: "slot=42",
+      sourcePath: "nimbus/beacon_node.nim",
+      sourceLine: 42,
+      stepId: 100,
+    )
+
+    mock.expect("ct/pairIndexLookup", %*{
+      "counterparts": [
+        {
+          "recordingId": "rec-lighthouse",
+          "role": "lighthouse-cl",
+          "stepId": 210,
+          "sourcePath": "lighthouse/gossip.rs",
+          "sourceLine": 88,
+          "markerId": 1,
+          "boundaryId": "block-gossip",
+          "direction": "recv",
+          "keyText": "block_root",
+          "keyValue": "0x9a4f3b8c"
+        },
+        {
+          "recordingId": "rec-prysm",
+          "role": "prysm-cl",
+          "stepId": 225,
+          "sourcePath": "prysm/sync/sub_block.go",
+          "sourceLine": 115,
+          "markerId": 2,
+          "boundaryId": "block-gossip",
+          "direction": "recv",
+          "keyText": "block_root",
+          "keyValue": "0x9a4f3b8c"
+        },
+        {
+          "recordingId": "rec-lodestar",
+          "role": "lodestar-cl",
+          "stepId": 240,
+          "sourcePath": "lodestar/gossip.ts",
+          "sourceLine": 64,
+          "markerId": 3,
+          "boundaryId": "block-gossip",
+          "direction": "recv",
+          "keyText": "block_root",
+          "keyValue": "0x9a4f3b8c"
+        }
+      ]
+    })
+
+    # First click resolves 3 peers -> opens picker rather than blindly jumping to peer 0.
+    vm.jumpToCounterpartOf(sendRow)
+    drain()
+    check vm.isCounterpartPickerOpenFor(sendRow)
+    check vm.counterpartPicker.val.counterparts.len == 3
+    check counterpartDisplayLabel(vm.counterpartPicker.val.counterparts[1]) == "prysm-cl"
+    check counterpartDisplayMeta(vm.counterpartPicker.val.counterparts[1]) == "sub_block.go:115"
+    check switchedTo == ""
+    check mock.findCommand("ct/goto-ticks").isNone
+
+    # Clicking the same chip toggles the picker closed.
+    vm.jumpToCounterpartOf(sendRow)
+    drain()
+    check not vm.isCounterpartPickerOpenFor(sendRow)
+
+    # Re-open and pick the second peer (`prysm-cl`).
+    vm.jumpToCounterpartOf(sendRow)
+    drain()
+    check vm.isCounterpartPickerOpenFor(sendRow)
+    let chosen = vm.counterpartPicker.val.counterparts[1]
+    vm.selectCounterpart(chosen)
+    drain()
+    check not vm.counterpartPicker.val.open
+    check switchedTo == "rec-prysm"
+    let goto = mock.findCommand("ct/goto-ticks")
+    check goto.isSome
+    check goto.get.args{"ticks"}.getInt == 225
+
+  test "clicking a 1:N receiver chip jumps directly to the single originating proposer":
+    let (vm, _, mock) = makeEventLogVM()
+    var switchedTo = ""
+    vm.onSwitchProcessProc = proc(recordingId: string) =
+      switchedTo = recordingId
+
+    let recvRow = MarkerEventRow(
+      eventIndex: 4,
+      markerId: 2,
+      boundaryId: "block-gossip",
+      direction: mdRecv,
+      keyText: "block_root",
+      keyValue: "0x9a4f3b8c",
+      sourcePath: "prysm/sync/sub_block.go",
+      sourceLine: 115,
+      stepId: 225,
+    )
+    mock.expect("ct/pairIndexLookup", %*{
+      "counterparts": [
+        {
+          "recordingId": "rec-nimbus",
+          "role": "nimbus-cl",
+          "stepId": 100,
+          "sourcePath": "nimbus/beacon_node.nim",
+          "sourceLine": 42,
+          "markerId": 7,
+          "boundaryId": "block-gossip",
+          "direction": "send",
+          "keyText": "block_root",
+          "keyValue": "0x9a4f3b8c"
+        }
+      ]
+    })
+
+    vm.jumpToCounterpartOf(recvRow)
+    drain()
+    check not vm.counterpartPicker.val.open
+    check switchedTo == "rec-nimbus"
+    let goto = mock.findCommand("ct/goto-ticks")
+    check goto.isSome
+    check goto.get.args{"ticks"}.getInt == 100
+
 when isMainModule:
   discard

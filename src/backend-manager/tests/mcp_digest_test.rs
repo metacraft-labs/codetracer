@@ -33,6 +33,11 @@
 
 #[path = "support/mcp_harness.rs"]
 mod mcp_harness;
+// rr records only on Linux, and this helper binds its recordings with
+// Linux's CPU-affinity calls, so it is included there only, as in
+// `real_recording_integration.rs` and db-backend's harness; its one caller
+// below is gated the same way.
+#[cfg(target_os = "linux")]
 #[path = "../../db-backend/tests/test_harness/rr_cpu_binding.rs"]
 mod rr_cpu_binding;
 #[path = "../../db-backend/tests/test_harness/sibling_provisioning.rs"]

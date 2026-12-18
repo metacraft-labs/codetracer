@@ -767,6 +767,43 @@ const FlowHoverDelayMs = 300
   ## How long the pointer rests on a value box before its hover popup opens:
   ## Monaco's `editor.hover.delay` default.
 
+const FlowPopupGapPx = 4
+  ## The space between a value's popup and the value box it opened from
+  ## (Nikolay, 2026-12-14).
+
+var eyeClosedPopup: cstring = ""
+  ## The anchor whose popup a press on its own eye has just closed, for the
+  ## rest of that press only.  While the popup shows, the eye is the "hidden"
+  ## icon and a press on it closes the popup (Nikolay, 2026-12-14).  tippy
+  ## closes it first — the eye is outside the popup, so the press is an
+  ## outside press (`onClickOutside`, document capture phase) — and the eye's
+  ## own operation runs after, on the press's bubble; this tells that
+  ## operation not to open the popup again.
+
+proc pressedOwnEye(anchor, target: JsObject): bool {.importjs:
+  "((a, t) => { const eye = t && t.closest ? t.closest('.flow-view-more-button') : null; " &
+  "return !!eye && !!a && eye.parentElement === a.parentElement; })(#, #)".}
+  ## The press is on the eye of the chip `anchor` (a value box) belongs to.
+
+proc afterThisPress(action: proc()) {.importjs: "setTimeout(#, 0)".}
+
+proc markPopupOpen(reference: JsObject; open: bool) {.importjs:
+  "((r, o) => { const c = r && r.parentElement; " &
+  "if (c && c.classList.contains('ct-omni-value')) c.classList.toggle('flow-popup-open', o); })(#, #)".}
+  ## `flow-popup-open` on the chip whose value box `reference` is, while its
+  ## popup shows: the eye draws `code-icons=hidden` then (flow.styl).  Our own
+  ## class, set from tippy's show and hide: tippy's `aria-expanded` on the box
+  ## was left "false" when a popup was reopened right after a close.
+
+proc dropPopups(self: FlowComponent) =
+  ## Remove every popup this component owns, and its chip's open mark.
+  if self.tippyElement.isNil:
+    return
+  for instance in self.tippyElement:
+    markPopupOpen(instance.reference, false)
+    instance.destroy()
+  self.tippyElement = nil
+
 proc displayTooltip(
     self: FlowComponent,
     containerId: cstring,
@@ -800,10 +837,7 @@ proc displayTooltip(
     let tippy = require("tippy.js")
     let followCursor = tippy.followCursor
 
-    if not self.tippyElement.isNil:
-      for tippy in self.tippyElement:
-        tippy.destroy()
-        self.tippyElement = nil
+    self.dropPopups()
 
     let anchor = document.getElementById(containerId)
     if anchor.isNil:
@@ -818,7 +852,19 @@ proc displayTooltip(
         appendTo: cast[JsObject](document.body),
         interactive: cast[JsObject](true),
         theme: cast[JsObject](cstring"internal_default_light"),
+        # 4px between the popup and the value it opened from (Nikolay,
+        # 2026-12-14); tippy's default is 10px.
+        offset: cast[JsObject](@[0, FlowPopupGapPx]),
       }
+      let anchorId = containerId
+      options[cstring"onClickOutside"] = toJs(proc(instance, event: JsObject) =
+        if pressedOwnEye(anchor.toJs, event.target):
+          eyeClosedPopup = anchorId
+          afterThisPress(proc() = eyeClosedPopup = cstring""))
+      options[cstring"onShow"] = toJs(proc(instance: JsObject) =
+        markPopupOpen(instance.reference, true))
+      options[cstring"onHide"] = toJs(proc(instance: JsObject) =
+        markPopupOpen(instance.reference, false))
       if showNow:
         options[cstring"trigger"] = cast[JsObject](cstring"manual")
       else:
@@ -851,6 +897,34 @@ proc customRedraw(self: ValueComponent) =
 
 proc renderModalValueDom(self: FlowComponent, containerId: cstring): Node =
   self.modalValueComponent[containerId].renderValueDom()
+
+proc popupShownFor(self: FlowComponent, containerId: cstring): bool =
+  ## The popup anchored on `containerId` is on screen.
+  if self.tooltipId != containerId or self.tippyElement.isNil:
+    return false
+  for instance in self.tippyElement:
+    if instance.state.isVisible.to(bool):
+      return true
+  false
+
+proc closeTooltip(self: FlowComponent) =
+  ## Close the open popup; its chip's eye turns back from "hidden".
+  self.dropPopups()
+  self.tooltipId = cstring""
+
+proc eyeClosesPopup(self: FlowComponent, anchorId: cstring): bool =
+  ## A press on an eye whose popup shows closes the popup (Nikolay,
+  ## 2026-12-14): true when this press did, and the eye must not open it
+  ## again. Every eye calls it first — the value chips' and the event chips'
+  ## (`<stdout>`, `<>` messages) alike.
+  if eyeClosedPopup == anchorId:
+    # tippy already closed it on this press (see `eyeClosedPopup`).
+    eyeClosedPopup = cstring""
+    return true
+  if self.popupShownFor(anchorId):
+    self.closeTooltip()
+    return true
+  false
 
 proc refreshTooltip(self: FlowComponent, containerId: cstring) =
   ## Draw the open popup's value again, after it changed in place (its
@@ -1731,6 +1805,9 @@ proc flowEventValue*(self: FlowComponent, event: FlowLayoutEvent, stepCount: int
     else:
       ("", "", "")
 
+  if name.len == 0:
+    return nil
+
   let fullText = $event.text
   let inlineText = sanitizeInlineFlowText(fullText)
   if kind in {EventLogKind.Write, EventLogKind.WriteStderr} and
@@ -1750,6 +1827,10 @@ proc flowEventValue*(self: FlowComponent, event: FlowLayoutEvent, stepCount: int
   proc jump(input: FlowInput) =
     self.jumpToLocalStep(stepCount)
   proc viewMore(input: FlowInput) =
+    # The eye toggles here too: a press while the popup shows closes it.
+    if self.eyeClosesPopup(eventAnchorId):
+      return
+    self.tooltipId = eventAnchorId
     self.displayTooltip(eventAnchorId,
       web(renderFlowEventPopup[WR, WE](flowRenderer, fullText)), showNow = true)
 
@@ -1795,6 +1876,10 @@ proc flowSimpleValue*(
     ##
     ## This is the same renderer the chip's hover tooltip already uses, so
     ## a struct opens as an expandable tree here exactly as it does there.
+    ##
+    ## A press on the eye while its popup shows closes it instead.
+    if self.eyeClosesPopup(anchorId):
+      return
     if not self.modalValueComponent.hasKey(anchorId):
       self.ensureValueComponent(anchorId, name, value, stepCount, after)
     elif self.modalValueComponent[anchorId].heldBackLoader.isNil:
@@ -1891,6 +1976,10 @@ proc flowSimpleValue*(
     # Tooltip/modal value rendering is centralized through ValueComponent's
     # DOM entrypoint (`renderModalValueDom`).
     let id = cstring(boxId)
+    if self.popupShownFor(id):
+      # Its popup already shows — the eye's, maybe: passing over the value
+      # must not swap it for a hover popup that closes when the pointer goes.
+      return
     if not self.modalValueComponent.hasKey(id):
       self.ensureValueComponent(id, cstring(displayName), valueOf(side))
       self.openTooltip(id)
@@ -1955,7 +2044,7 @@ proc flowSimpleValue*(
                 })) return;
               } catch (e) {}
               clear();
-            }, 900);
+            }, 1450);
           } catch (e) {}
         };
         if (typeof requestAnimationFrame === 'function') {
@@ -2158,9 +2247,7 @@ method clear*(self: FlowComponent) =
     prev.handoffFlow = nil
     prev.clear()
     prev = next
-  for tip in self.tippyElement:
-    tip.destroy()
-  self.tippyElement = nil
+  self.dropPopups()
   self.resetFlow()
   self.key = cstring""
   self.flow = nil
@@ -2948,6 +3035,49 @@ proc removeOtherIterationValues(self: FlowComponent, step: FlowLayoutStep) =
       if not node.isNil:
         node.toJs.remove()
     discard jsDelete(self.multilineValuesDoms[step.line])
+
+proc removeStaleLoopIterationValues*(self: FlowComponent, loopIndex: int,
+                                     activeIteration: int) =
+  ## Remove rendered step nodes belonging to OTHER iterations of `loopIndex`.
+  ##
+  ## `removeOtherIterationValues` only runs for lines that HAVE a step on the
+  ## newly selected iteration. Any line inside a conditional branch that was
+  ## skipped on `activeIteration` never enters `add*StepValues` and would
+  ## otherwise keep the previous iteration's inline pills stuck on screen.
+  if self.flow.isNil or loopIndex <= 0 or loopIndex >= self.flow.loops.len:
+    return
+
+  var clearedLines: seq[int] = @[]
+  for stepCount in self.flow.loops[loopIndex].stepCounts:
+    if not self.validFlowStepCount(stepCount) or
+       not self.stepNodes.hasKey(stepCount):
+      continue
+    let step = self.flow.steps[stepCount]
+    if step.loopIndex == loopIndex and step.iteration != activeIteration:
+      let node = self.stepNodes[stepCount]
+      if not node.isNil:
+        node.toJs.remove()
+      discard jsDelete(self.stepNodes[stepCount])
+
+      if self.flowLines.hasKey(step.line):
+        let flowLine = self.flowLines[step.line]
+        if not flowLine.isNil and not flowLine.stepLoopCells.isUndefined and
+           flowLine.stepLoopCells.hasKey(loopIndex) and
+           flowLine.stepLoopCells[loopIndex].hasKey(step.iteration):
+          let cell = flowLine.stepLoopCells[loopIndex][step.iteration]
+          if not cell.isNil:
+            cell.toJs.remove()
+          discard jsDelete(flowLine.stepLoopCells[loopIndex][step.iteration])
+
+      if step.line notin clearedLines:
+        clearedLines.add(step.line)
+
+  for line in clearedLines:
+    if self.multilineValuesDoms.hasKey(line):
+      for _, node in self.multilineValuesDoms[line]:
+        if not node.isNil:
+          node.toJs.remove()
+      discard jsDelete(self.multilineValuesDoms[line])
 
 proc addParallelRegularStepValues(self: FlowComponent, step: FlowLayoutStep) =
   self.removeOtherIterationValues(step)
@@ -4011,6 +4141,15 @@ proc renderActiveLoopIterationValues(self: FlowComponent) =
   ## The selection is this file's (it reads the live `flowLoops` DOM registry);
   ## the deduplication, reading order, and skipped-line visibility partition are
   ## `flow_layout.activeLoopBodyLineVisibility`.
+  # First, drop any rendered step nodes from OTHER iterations of each active
+  # loop so lines skipped on the newly selected iteration do not retain stale
+  # inline pills from the previously viewed iteration.
+  for _, flowLoop in self.flowLoops:
+    let loopIndex = flowLoop.loopStep.loopIndex
+    if loopIndex > 0 and loopIndex < self.flow.loops.len:
+      let activeIter = self.activeLoopIterationFor(flowLoop.loopStep)
+      self.removeStaleLoopIterationValues(loopIndex, activeIter)
+
   var activeLoops: seq[tuple[loopIndex, iteration, registeredLine: int]] = @[]
   var seenLoopIds: seq[int] = @[]
   var stepInputs: seq[tuple[stepCount, loopIndex, iteration, line: int]] = @[]
@@ -4026,11 +4165,12 @@ proc renderActiveLoopIterationValues(self: FlowComponent) =
 
     let loopStep = self.flowLoops[registeredLine].loopStep
     if loopStep.loopIndex == step.loopIndex:
+      let activeIter = self.activeLoopIterationFor(loopStep)
       if step.loopIndex notin seenLoopIds:
         seenLoopIds.add(step.loopIndex)
         activeLoops.add((
           loopIndex: loopStep.loopIndex,
-          iteration: loopStep.iteration,
+          iteration: activeIter,
           registeredLine: registeredLine,
         ))
       stepInputs.add((
@@ -4835,6 +4975,32 @@ proc redrawFlow*(self: FlowComponent) =
     if not zone.flowZones.isNil:
       zone.flowZones.dom.style.toJs.left = self.leftPos
 
+proc resolveActiveLoopIterationForLine(
+    self: FlowComponent, line: int, flowLine: FlowLine):
+    tuple[loopIndex: int, iteration: int] =
+  ## Active `(loopIndex, iteration)` for `line`.
+  ##
+  ## Prefers `flowLine.activeLoopIteration` when populated; otherwise finds the
+  ## narrowest enclosing loop in `self.flow.loops` that has a live entry in
+  ## `self.loopStates` (which is always maintained by
+  ## `setLoopStatesActiveIteration` / `showLoopIteration`). Returns `(-1, -1)`
+  ## for lines outside every loop so non-loop values are never mistaken for
+  ## skipped loop lines.
+  if flowLine.activeLoopIteration.loopIndex >= 0:
+    return flowLine.activeLoopIteration
+  result = (loopIndex: -1, iteration: -1)
+  var bestSpan = high(int)
+  for loopIdx in 1 ..< self.flow.loops.len:
+    if not self.loopStates.hasKey(loopIdx):
+      continue
+    let loop = self.flow.loops[loopIdx]
+    if loop.first <= line and line <= loop.last:
+      let span = loop.last - loop.first
+      if span < bestSpan:
+        bestSpan = span
+        result = (loopIndex: loopIdx,
+                  iteration: self.loopStates[loopIdx].activeIteration)
+
 proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
   let debuggerLocationRRTicks = rrTicks
   let debuggerLocationLine = line
@@ -4855,8 +5021,19 @@ proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
   # whatever value it was built with (#593). This also covers the path in
   # `EditorViewComponent.onCompleteMove` that reuses the existing flow and only
   # calls `redrawFlow()`.
-  for position, _ in self.flowLoops:
+  for position, flowLoop in self.flowLoops:
+    let loopIdx = flowLoop.loopStep.loopIndex
+    if loopIdx > 0 and self.loopStates.hasKey(loopIdx):
+      let activeIter = self.loopStates[loopIdx].activeIteration
+      let updatedStep = self.loopIterationStepAt(loopIdx, activeIter, position)
+      if updatedStep.stepCount != NO_STEP_COUNT:
+        flowLoop.loopStep = updatedStep
     self.updateLoopControlDom(position)
+
+  for loopIdx in 1 ..< self.flow.loops.len:
+    if self.loopStates.hasKey(loopIdx):
+      self.removeStaleLoopIterationValues(
+        loopIdx, self.loopStates[loopIdx].activeIteration)
 
   for position, line in self.flowLines:
     self.setFlowLineActiveIteration(position)
@@ -4867,8 +5044,9 @@ proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
     element.classList.toJs.remove("active-flow-step")
 
   for line, flowLine in self.flowLines:
-    let activeLoop = flowLine.activeLoopIteration.loopIndex
-    let activeIteration = flowLine.activeLoopIteration.iteration
+    let resolvedLoop = self.resolveActiveLoopIterationForLine(line, flowLine)
+    let activeLoop = resolvedLoop.loopIndex
+    let activeIteration = resolvedLoop.iteration
 
     # add "active" class to step containers of the steps of the active loop iteration
     if self.loopStates.hasKey(activeLoop) and not flowLine.stepLoopCells.isUndefined:
@@ -4895,7 +5073,7 @@ proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
     case self.data.config.flow.realFlowUI:
     of FlowMultiline:
       # change multiline flow values
-      if self.multilineValuesDoms.hasKey(line):
+      if activeLoop >= 0 and self.multilineValuesDoms.hasKey(line):
         for expression, node in self.multilineValuesDoms[line]:
           let steps = self.flow.steps.filterIt(
             it.line == line and
@@ -4903,7 +5081,9 @@ proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
             it.iteration == activeIteration)
           if steps.len > 0:
             let step = steps[0]
-            discard jsDelete(node.findNodeInElement(".flow-multiline-value"))
+            let existing = node.findNodeInElement(".flow-multiline-value")
+            if not existing.isNil:
+              existing.remove()
             let valueNode = flowSimpleValue(
               self,
               expression,
@@ -4913,10 +5093,18 @@ proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
               false,
               style())
             node.appendChild(valueNode)
+            showDomElement(cast[Element](node))
+          else:
+            # The line was skipped on the active iteration: remove any stale
+            # value pill from the previous iteration and hide the container.
+            let existing = node.findNodeInElement(".flow-multiline-value")
+            if not existing.isNil:
+              existing.remove()
+            hideDomElement(cast[Element](node))
 
     of FlowInline:
       # change inline flow values
-      if flowLine.decorationsIds.len > 0:
+      if activeLoop >= 0 and flowLine.decorationsIds.len > 0:
         for expression, node in flowLine.decorationsDoms:
           let steps = self.flow.steps.filterIt(
             it.line == line and
@@ -4938,6 +5126,13 @@ proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
               node.appendChild(valueNode)
             else:
               replaceChild(node, valueNode, node.firstChild)
+            showDomElement(cast[Element](node))
+          else:
+            # The line was skipped on the active iteration: clear any stale
+            # inline value pill left behind by a previous iteration.
+            while not node.firstChild.isNil:
+              node.firstChild.toJs.remove()
+            hideDomElement(cast[Element](node))
 
     else:
       discard

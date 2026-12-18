@@ -105,10 +105,6 @@ const THEMES = [
  * Light (#f8f6f2) unless a row says otherwise.
  */
 const LIGHT_FILED_PAIRS: readonly FiledLightPair[] = [
-  { selector: "#status-base .file-info-status-language", ratio: 3.30, measured: "ui/text/primary/label-subtle #8e8778, 3.30:1" },
-  { selector: "#status-base .file-info-status-encoding", ratio: 3.30, measured: "ui/text/primary/label-subtle #8e8778, 3.30:1" },
-  { selector: "#status-base .location-path", ratio: 3.30, measured: "ui/text/primary/label-subtle #8e8778, 3.30:1" },
-  { selector: "#status-base .build-identity", ratio: 3.30, measured: "ui/text/primary/label-subtle #8e8778, 3.30:1" },
   { selector: "#status-base #stable-status", ratio: 3.05, measured: "ui/text/success/primary #16a34a, 3.05:1" },
   { selector: "#status-base .disconnected-status", ratio: 3.30, measured: "ui/text/warning/primary #ea580c, 3.30:1" },
   {

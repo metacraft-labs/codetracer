@@ -158,13 +158,18 @@ AH_COMPOSER_MORE_LINE = 2.0625rem
 
   > :last-child
     margin-bottom: 0.5rem
-  // A thumb that shows, so a long form says there is more below.
-  scrollbar-width: thin
-  scrollbar-color: colors-ui-border-primary transparent
-
+  // A thumb that shows, so a long form says there is more below.  No
+  // `scrollbar-width` / `scrollbar-color`: once either is set Chromium ignores
+  // the `::-webkit-scrollbar` rules, and with them the hover and drag colour.
   &::-webkit-scrollbar-thumb
     background: colors-ui-border-primary
     border-radius: 0.25rem
+
+  // Hover and drag share one lighter colour, as every scrollbar does.
+  &::-webkit-scrollbar-thumb:hover,
+  &::-webkit-scrollbar-thumb:active,
+  &.ct-scrolling::-webkit-scrollbar-thumb
+    background: colors-ui-border-primary-hover
 
   // While the body is scrolled past its start: the matching quiet line
   // pinned to its top edge, its hairline under it, so a scrolled body is

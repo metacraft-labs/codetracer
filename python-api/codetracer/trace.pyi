@@ -1,9 +1,18 @@
 """Type stubs for codetracer.trace -- Trace navigation and inspection API."""
 
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Optional, Union, overload
 
 from codetracer.connection import DaemonConnection
+from codetracer.origin import OriginChain
+from codetracer.session import (
+    BranchCoverage,
+    ChronologyEvent,
+    GeneratedCodeView,
+    MacroExpansion,
+    Page,
+    ValueChange,
+)
 from codetracer.types import (
     Call,
     Event,
@@ -13,6 +22,7 @@ from codetracer.types import (
     Loop,
     MemoryDiffResult,
     Process,
+    ValueTrace,
     Variable,
 )
 
@@ -113,6 +123,34 @@ class Trace:
         """Evaluate an expression in the current scope."""
         ...
 
+    def value_origin(
+        self,
+        expression: str,
+        *,
+        step: Optional[int] = ...,
+        frame: Optional[int] = ...,
+        max_hops: int = ...,
+        lazy: bool = ...,
+        continuation_token: Optional[str] = ...,
+        cross_process: bool = ...,
+    ) -> OriginChain:
+        """Walk the backward dataflow chain for *expression*."""
+        ...
+
+    def origin(
+        self,
+        expr: str,
+        *,
+        cross_process: bool = ...,
+        max_hops: int = ...,
+        step: Optional[int] = ...,
+        frame: Optional[int] = ...,
+        lazy: bool = ...,
+        continuation_token: Optional[str] = ...,
+    ) -> OriginChain:
+        """Trace the backward dataflow origin of *expr* (cross-process by default)."""
+        ...
+
     def stack_trace(self) -> list[Frame]:
         """Return the full call stack at the current execution point."""
         ...
@@ -125,7 +163,7 @@ class Trace:
         """Return the full call stack (alias for stack_trace)."""
         ...
 
-    # --- Breakpoints and Watchpoints ---
+    # --- Breakpoints, Watchpoints and Tracepoints ---
 
     def add_breakpoint(self, path: str, line: int) -> int:
         """Set a breakpoint at the given source location."""
@@ -136,33 +174,47 @@ class Trace:
         ...
 
     def add_watchpoint(self, expression: str) -> int:
-        """Set a value-change watchpoint on a plain variable name.
-
-        The next :meth:`continue_forward` stops at the first later step
-        at which the variable's recorded value differs from the value it
-        held before.  A returned ID means the backend accepted the
-        watchpoint, not merely that the request was sent.
-
-        Only a bare identifier can be watched: a recording indexes
-        values by variable, so ``obj.field``, ``arr[0]``, ``*ptr`` and
-        ``counter + 1`` are refused.  So are reads (a recording samples
-        what a variable held, not that it was read), conditions, names
-        the recording never captured, and traces held by a backend with
-        no per-step value table (MCR/emulator and recreator).  Each
-        refusal raises ``TraceError`` carrying ``refusal`` and
-        ``refusal_code``.  See :meth:`Trace.add_watchpoint` in
-        ``trace.py`` for the full account.
-        """
+        """Set a value-change watchpoint on a plain variable name."""
         ...
 
     def remove_watchpoint(self, wp_id: int) -> None:
         """Remove a previously set watchpoint by its ID."""
         ...
 
+    @overload
+    def add_tracepoint(self, path: str, line: int, expression: str) -> int: ...
+
+    @overload
+    def add_tracepoint(
+        self,
+        path: str,
+        expr: str,
+        *,
+        anchor: Optional[str] = ...,
+        before: Optional[list[str]] = ...,
+        after: Optional[list[str]] = ...,
+        function: Optional[str] = ...,
+        line: Optional[int] = ...,
+    ) -> int: ...
+
+    def remove_tracepoint(self, tp_id: int) -> None:
+        """Remove a previously set tracepoint by its ID."""
+        ...
+
+    def run_tracepoints(
+        self, limit: Any = ..., *, stop_after: Optional[int] = ...
+    ) -> list[dict[str, Any]]:
+        """Execute all active tracepoints across the trace."""
+        ...
+
     # --- Flow / structure ---
 
+    def value_trace(self, path: str, line: int, mode: str = ...) -> ValueTrace:
+        """Return value-trace (omniscience) data for a code location."""
+        ...
+
     def flow(self, path: str, line: int, mode: str = ...) -> Flow:
-        """Return flow/omniscience data for a code location."""
+        """Return flow/omniscience data for a code location (deprecated alias)."""
         ...
 
     def loops(self) -> list[Loop]:
@@ -223,7 +275,7 @@ class Trace:
         """Return metadata about the recorded process."""
         ...
 
-    # --- MCR memory-diff (MW47 Phase 2) ---
+    # --- MCR memory-diff ---
 
     def memory_diff(
         self,
@@ -234,16 +286,54 @@ class Trace:
         """Diff two MCR ``evMemorySnapshot`` events by GEID."""
         ...
 
-    # --- MCR record-vs-replay memory-diff (MW47 Phase 3) ---
-
     def memory_diff_record_vs_replay(
         self,
         replay_snapshot_path: Union[str, Path],
         geid: int,
         max_diffs: int = ...,
     ) -> MemoryDiffResult:
-        """Diff the recorded snapshot at ``geid`` against the replay-side
-        single-shot snapshot file at the same GEID."""
+        """Diff the recorded snapshot at ``geid`` against the replay-side snapshot."""
+        ...
+
+    # --- Unified Chronology, Value History, Macro/Sourcemap & Coverage ---
+
+    def chronology(
+        self,
+        preset: str = ...,
+        *,
+        category: Optional[Union[str, list[str]]] = ...,
+        schema_id: Optional[str] = ...,
+        search: Optional[str] = ...,
+        start: int = ...,
+        count: int = ...,
+    ) -> Page[ChronologyEvent]:
+        """Return a lazily paged slice of Unified Chronology events."""
+        ...
+
+    def value_history(
+        self,
+        var: str,
+        start: int = ...,
+        count: int = ...,
+        *,
+        frame: Optional[int] = ...,
+        include_origin: bool = ...,
+    ) -> Page[ValueChange]:
+        """Return a lazily paged history of recorded value changes for *var*."""
+        ...
+
+    def macro_expansions(self, path: str, line: int) -> list[MacroExpansion]:
+        """Inspect macro expansions originating at *path*:*line*."""
+        ...
+
+    def generated_code(self, path: str, line: int) -> GeneratedCodeView:
+        """Inspect generated code / sourcemap mappings for *path*:*line*."""
+        ...
+
+    def branch_coverage(
+        self, path: str, func: Optional[str] = ...
+    ) -> BranchCoverage:
+        """Inspect recorded branch coverage for *path*."""
         ...
 
     # --- Lifecycle ---
@@ -255,12 +345,14 @@ class Trace:
         budget_tokens: int = ...,
         fmt: str = ...,
     ) -> Any: ...
+
     def failure_path(
         self,
         symptom: Optional[dict] = ...,
         max_hops: int = ...,
         budget_tokens: int = ...,
     ) -> Any: ...
+
     def close(self) -> None:
         """Release resources associated with this trace."""
         ...

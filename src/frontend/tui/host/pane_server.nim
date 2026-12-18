@@ -161,6 +161,8 @@ type
     controlsSent: string
       ## The debugger controls last sent as `controls/state`, so the strip is
       ## sent when a control's enablement changes, not on every publish.
+    collabSent: string
+      ## The collaboration room status last sent as `collab/status`.
     testsSent: string
       ## The source window's test controls last sent as `source/tests`.
     tests: TestsSource
@@ -770,6 +772,13 @@ proc publish(srv: PaneServer; s: ServerSession; fullPanes: seq[PaneKind] = @[];
     s.product = product
     s.layoutSent = layout
     result.add notification("layout/changed", s.layoutParams())
+  if not s.tui.isNil and not s.tui.collab.isNil:
+    let st = s.tui.collab.statusJson()
+    let raw = $st
+    if raw != s.collabSent:
+      s.collabSent = raw
+      st["session"] = %s.id
+      result.add notification("collab/status", st)
   # A project session has no replay, so no debugger position to report.
   let t = if s.tui.isNil: nil else: s.tui.session
   let pos = if t.isNil: s.position
@@ -1173,6 +1182,40 @@ proc handleRequest(srv: PaneServer; meth: string; params: JsonNode;
     srv.sessions.delete(at)
     srv.active = if srv.sessions.len == 0: -1 else: min(srv.active, srv.sessions.len - 1)
     result = newJNull()
+  of "session/collab-join":
+    let s = srv.sessionById(params)
+    if s.tui.isNil:
+      fail(ErrRequestFailed, "session has no active recording")
+    let url = params{"url"}.getStr("")
+    if url.len == 0:
+      fail(ErrInvalidParams, "session/collab-join requires `url`")
+    let surface = params{"surface"}.getStr("nvim")
+    let name = params{"name"}.getStr("")
+    discard s.tui.joinCollab(s.rt, url, surface = surface, displayName = name)
+    let st = s.tui.collab.statusJson()
+    st["session"] = %s.id
+    result = st
+    extra.add srv.publish(s)
+  of "session/collab-follow":
+    let s = srv.sessionById(params)
+    if s.tui.isNil or s.tui.collab.isNil:
+      fail(ErrRequestFailed, "session is not connected to a collaboration room")
+    let want =
+      if params.hasKey("following") and params["following"].kind == JBool:
+        params["following"].getBool()
+      else:
+        not s.tui.collab.following
+    discard s.tui.setCollabFollow(s.rt, want)
+    let st = s.tui.collab.statusJson()
+    st["session"] = %s.id
+    result = st
+    extra.add srv.publish(s)
+  of "session/collab-status":
+    let s = srv.sessionById(params)
+    let st = if not s.tui.isNil: s.tui.collab.statusJson()
+             else: %*{"connected": false, "roomId": "", "participants": [], "following": true, "summary": ""}
+    st["session"] = %s.id
+    result = st
   of "layout/edited":
     # The user's resizes and closings, recorded in this mode's layout so a
     # return to the mode restores them (§E4).
@@ -1606,6 +1649,9 @@ proc tick*(srv: PaneServer): seq[JsonNode] =
     changed = s.problems.tick(s.rt, nowMonoMs()) or changed
     changed = s.buildOut.tick(s.rt) or changed
     changed = s.vcs.tick(s.rt) or changed
+    if not s.tui.isNil and not s.tui.collab.isNil:
+      if s.tui.pumpCollab(s.rt):
+        changed = true
     if changed:
       result.add srv.publish(s)
   result.add srv.outbox
@@ -1668,8 +1714,14 @@ proc runPaneServer*(): int =
         except CatchableError: discard
   while not srv.exitRequested:
     # The sources a build, a trace or a test run advance are polled between
-    # messages (`tick`), so the loop wakes at least every `TickMs`.
-    let events = selector.select(TickMs)
+    # messages (`tick`), so the loop wakes at least every `TickMs` — or 35ms
+    # when a live collaboration room socket is active for instant cross-surface sync.
+    var pollMs = TickMs
+    for s in srv.sessions:
+      if not s.tui.isNil and not s.tui.collab.isNil and s.tui.collab.connected:
+        pollMs = 35
+        break
+    let events = selector.select(pollMs)
     sendEditor(srv.tick())
     for ready in events:
       # ONE EVENT'S FAILURE IS NOT THE SERVER'S: a DAP client that breaks

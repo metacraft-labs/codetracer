@@ -1060,7 +1060,27 @@ proc ensureBundledDesignFontsImpl() {.importjs: """
     { fam: 'SpaceMono', weight: 700, style: 'italic', file: 'SpaceMono-BoldItalic.ttf', fmt: 'truetype', dsRel: 'SpaceGrotesk_Complete/Fonts/Space_Mono/SpaceMono-BoldItalic.ttf' },
     { fam: 'FiraMono', weight: 400, style: 'normal', file: 'FiraMono-Regular.ttf', fmt: 'truetype', dsRel: 'Fira_Mono/FiraMono-Regular.ttf' },
     { fam: 'FiraMono', weight: 500, style: 'normal', file: 'FiraMono-Medium.ttf', fmt: 'truetype', dsRel: 'Fira_Mono/FiraMono-Medium.ttf' },
-    { fam: 'FiraMono', weight: 700, style: 'normal', file: 'FiraMono-Bold.ttf', fmt: 'truetype', dsRel: 'Fira_Mono/FiraMono-Bold.ttf' }
+    { fam: 'FiraMono', weight: 700, style: 'normal', file: 'FiraMono-Bold.ttf', fmt: 'truetype', dsRel: 'Fira_Mono/FiraMono-Bold.ttf' },
+    // The code faces a user can pick from View > Fonts (D-81). Shipped only
+    // in public/resources/fonts (no design-system copy, so no `dsRel`).
+    { fam: 'Fira Code', weight: 400, style: 'normal', file: 'FiraCode/FiraCode-Regular.woff2', fmt: 'woff2' },
+    { fam: 'Fira Code', weight: 700, style: 'normal', file: 'FiraCode/FiraCode-Bold.woff2', fmt: 'woff2' },
+    { fam: 'Commit Mono', weight: 400, style: 'normal', file: 'CommitMono/CommitMono-400-Regular.ttf', fmt: 'truetype' },
+    { fam: 'Commit Mono', weight: 700, style: 'normal', file: 'CommitMono/CommitMono-700-Regular.ttf', fmt: 'truetype' },
+    { fam: 'Commit Mono', weight: 400, style: 'italic', file: 'CommitMono/CommitMono-400-Italic.ttf', fmt: 'truetype' },
+    { fam: 'Commit Mono', weight: 700, style: 'italic', file: 'CommitMono/CommitMono-700-Italic.ttf', fmt: 'truetype' },
+    { fam: 'Cascadia Code', weight: 400, style: 'normal', file: 'CascadiaCode/CascadiaCode-Regular.woff2', fmt: 'woff2' },
+    { fam: 'Cascadia Code', weight: 700, style: 'normal', file: 'CascadiaCode/CascadiaCode-Bold.woff2', fmt: 'woff2' },
+    { fam: 'Cascadia Code', weight: 400, style: 'italic', file: 'CascadiaCode/CascadiaCode-Italic.woff2', fmt: 'woff2' },
+    { fam: 'Cascadia Code', weight: 700, style: 'italic', file: 'CascadiaCode/CascadiaCode-BoldItalic.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 400, style: 'normal', file: 'VictorMono/VictorMono-Regular.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 700, style: 'normal', file: 'VictorMono/VictorMono-Bold.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 400, style: 'italic', file: 'VictorMono/VictorMono-Italic.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 700, style: 'italic', file: 'VictorMono/VictorMono-BoldItalic.woff2', fmt: 'woff2' },
+    { fam: 'Rec Mono Linear', weight: 400, style: 'normal', file: 'RecMonoLinear/RecMonoLinear-Regular-1.085.ttf', fmt: 'truetype' },
+    { fam: 'Rec Mono Linear', weight: 700, style: 'normal', file: 'RecMonoLinear/RecMonoLinear-Bold-1.085.ttf', fmt: 'truetype' },
+    { fam: 'Rec Mono Linear', weight: 400, style: 'italic', file: 'RecMonoLinear/RecMonoLinear-Italic-1.085.ttf', fmt: 'truetype' },
+    { fam: 'Rec Mono Linear', weight: 700, style: 'italic', file: 'RecMonoLinear/RecMonoLinear-BoldItalic-1.085.ttf', fmt: 'truetype' }
   ];
   var baseHref = (document.baseURI || (typeof location !== 'undefined' ? location.href : '')) || '';
   var cssLines = [];
@@ -1091,16 +1111,16 @@ proc ensureBundledDesignFontsImpl() {.importjs: """
       var candidates = [];
       if (appDir) {
         candidates.push(nodePath.join(appDir, 'public', 'resources', 'fonts', f.file));
-        candidates.push(nodePath.resolve(appDir, '..', '..', 'libs', 'codetracer-design-system', f.dsRel));
+        if (f.dsRel) candidates.push(nodePath.resolve(appDir, '..', '..', 'libs', 'codetracer-design-system', f.dsRel));
         candidates.push(nodePath.resolve(appDir, '..', '..', 'src', 'public', 'resources', 'fonts', f.file));
       }
       if (envInstall) {
         candidates.push(nodePath.join(envInstall, 'public', 'resources', 'fonts', f.file));
-        candidates.push(nodePath.join(envInstall, 'libs', 'codetracer-design-system', f.dsRel));
+        if (f.dsRel) candidates.push(nodePath.join(envInstall, 'libs', 'codetracer-design-system', f.dsRel));
       }
       if (cwd) {
         candidates.push(nodePath.join(cwd, 'src', 'public', 'resources', 'fonts', f.file));
-        candidates.push(nodePath.join(cwd, 'libs', 'codetracer-design-system', f.dsRel));
+        if (f.dsRel) candidates.push(nodePath.join(cwd, 'libs', 'codetracer-design-system', f.dsRel));
       }
       for (var c = 0; c < candidates.length; c++) {
         try {
@@ -1118,7 +1138,7 @@ proc ensureBundledDesignFontsImpl() {.importjs: """
       } catch (_) {
         srcs.push("url('public/resources/fonts/" + f.file + "') format('" + f.fmt + "')");
       }
-      if (!isFile) {
+      if (!isFile && f.dsRel) {
         srcs.push("url('/libs/codetracer-design-system/" + f.dsRel + "') format('" + f.fmt + "')");
       }
     }
@@ -1865,19 +1885,51 @@ proc appendContextMenuBrowserHint*(container: dom.Element) =
   hintRow.textContent = cstring text
   container.append(cast[dom.Element](hintRow))
 
+var contextMenuKeepOpen: seq[bool]
+var rendererMenuDismissInstalled = false
+
+proc rendererTargetInside(container: kdom.Element; ev: Event): bool {.importjs: """
+  (function(c, e){ return !!(c && e && e.target && c.contains(e.target)); })(#, #)
+""".}
+proc rendererStopProp(ev: Event) {.importjs: "(function(e){ if (e && e.stopPropagation) e.stopPropagation(); })(#)".}
+
 proc showContextMenu*(options: seq[ContextMenuItem], x: int, yPos: int): void =
   let container = dom.document.getElementById("context-menu-container")
   container.style.display = "flex"
   container.innerHTML = ""
   contextMenuHandlers.setLen(options.len)
+  contextMenuKeepOpen.setLen(options.len)
   for i, option in options:
     contextMenuHandlers[i] = option.handler
+    contextMenuKeepOpen[i] = option.keepOpen
+    if option.isSeparator:
+      let sep = kdom.document.createElement("div")
+      sep.classList.add("ct-menu-separator")
+      sep.setAttribute("role", "separator")
+      container.append(cast[dom.Element](sep))
+      continue
+    if option.isSectionHeader:
+      let hdr = kdom.document.createElement("div")
+      hdr.classList.add("ct-menu-section-header")
+      hdr.setAttribute("role", "presentation")
+      hdr.textContent = option.name
+      container.append(cast[dom.Element](hdr))
+      continue
     let newElement = kdom.document.createElement("div")
     let itemContainer = kdom.document.createElement("div")
     itemContainer.classList.add("context-menu-item-container")
     newElement.classList.add("context-menu-item")
     newElement.classList.add("ct-menu-item")
     newElement.id = cstring(fmt"menu-item-{i}")
+    if option.keepOpen:
+      let checkEl = kdom.document.createElement("span")
+      checkEl.classList.add("ct-menu-item-check")
+      if option.checked:
+        checkEl.classList.add("is-checked")
+        checkEl.textContent = cstring(if option.isRadio: "●" else: "✓")
+      else:
+        checkEl.textContent = cstring(if option.isRadio: "○" else: "")
+      cast[dom.Element](newElement).append(cast[dom.Element](checkEl))
     let labelEl = kdom.document.createElement("span")
     labelEl.classList.add("ct-menu-item-label")
     # `textContent`, not `innerHTML` — see the twin of this loop in
@@ -1896,17 +1948,29 @@ proc showContextMenu*(options: seq[ContextMenuItem], x: int, yPos: int): void =
     else:
       newElement.onclick = proc(ev: Event) {.nimcall.} =
         let targetId = $cast[kdom.Element](ev.toJs.currentTarget).id
+        var shouldKeep = false
         if targetId.startsWith("menu-item-"):
           let itemIndex = parseInt(targetId["menu-item-".len..^1])
-          if itemIndex >= 0 and itemIndex < contextMenuHandlers.len:
+          if itemIndex >= 0 and itemIndex < contextMenuKeepOpen.len:
+            shouldKeep = contextMenuKeepOpen[itemIndex]
+          if shouldKeep:
+            rendererStopProp(ev)
+          if itemIndex >= 0 and itemIndex < contextMenuHandlers.len and
+             not contextMenuHandlers[itemIndex].isNil:
             contextMenuHandlers[itemIndex](ev)
-        cast[kdom.Element](dom.document.getElementById("context-menu-container")).style.display = "none"
-    # THE REASON TAKES THE SUBLABEL SLOT when there is one, because a disabled
-    # row's shortcut is not what the reader needs and the reason is.  The row
-    # cannot be hovered, so a `title` would be unreachable.
+        if not shouldKeep:
+          cast[kdom.Element](dom.document.getElementById("context-menu-container")).style.display = "none"
+    # Show BOTH disabledReason and live shortcut hint when a disabled item also
+    # carries a keyboard binding (`TR-AREQ2` + `TR-AREQ3`), never overwriting
+    # the shortcut.
     let sublabel =
-      if option.disabled and option.disabledReason.len > 0: option.disabledReason
-      else: option.hint
+      if option.disabled and option.disabledReason.len > 0:
+        if option.hint.len > 0 and ($option.hint) notin ($option.disabledReason):
+          cstring(($option.disabledReason) & " · " & ($option.hint))
+        else:
+          option.disabledReason
+      else:
+        option.hint
     if sublabel != "":
       let hint = kdom.document.createElement("span")
       hint.classList.add("ct-menu-item-sublabel")
@@ -1932,12 +1996,18 @@ proc showContextMenu*(options: seq[ContextMenuItem], x: int, yPos: int): void =
   container.style.top = cstring(fmt"{topPos}px")
   container.style.left = cstring(fmt"{leftPos}px")
 
-  kdom.document.addEventListener("click", proc(e: Event) =
-    container.style.display = "none")
+  if not rendererMenuDismissInstalled:
+    rendererMenuDismissInstalled = true
+    kdom.document.addEventListener("click", proc(e: Event) =
+      let c = dom.document.getElementById("context-menu-container")
+      if not c.isNil and not rendererTargetInside(cast[kdom.Element](c), e):
+        c.style.display = "none")
 
-  kdom.document.addEventListener("keydown", proc(e: Event) =
-    if cast[int](e.toJs.keyCode) == ESC_KEY_CODE:
-      container.style.display = "none")
+    kdom.document.addEventListener("keydown", proc(e: Event) =
+      if cast[int](e.toJs.keyCode) == ESC_KEY_CODE:
+        let c = dom.document.getElementById("context-menu-container")
+        if not c.isNil:
+          c.style.display = "none")
 
   # Close context menu if clicked outside on any other element
   try:

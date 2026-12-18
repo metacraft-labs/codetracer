@@ -282,6 +282,12 @@ const EVENT_KIND_TO_DAP_MAPPING*: array[CtEventKind, cstring] = [
   # M25b §5.3 — Event Log boundary-chip counterpart lookup.
   CtPairIndexLookup: "ct/pairIndexLookup",
   CtPairIndexLookupResponse: "",
+  CtSequenceDiagramLoad: "ct/sequence-diagram-load",
+  CtSequenceDiagramLoadResponse: "",
+  CtSequenceDiagramStats: "ct/sequence-diagram-stats",
+  CtSequenceDiagramStatsResponse: "",
+  CtSequenceDiagramJumpMatch: "ct/sequence-diagram-jump-match",
+  CtSequenceDiagramJumpMatchResponse: "",
   CtGotoTicks: "ct/goto-ticks",
 ]
 
@@ -369,6 +375,9 @@ func toCtDapResponseEventKind*(kind: CtEventKind): CtEventKind =
   # Multi-process sessions (M42 §14.8)
   of CtListProcesses: CtListProcessesResponse
   of CtPairIndexLookup: CtPairIndexLookupResponse
+  of CtSequenceDiagramLoad: CtSequenceDiagramLoadResponse
+  of CtSequenceDiagramStats: CtSequenceDiagramStatsResponse
+  of CtSequenceDiagramJumpMatch: CtSequenceDiagramJumpMatchResponse
   else: raise newException(ValueError, fmt"no response ct event kind for {kind} defined")
 
 
@@ -562,7 +571,7 @@ when not defined(ctInExtension):
     if dap.pendingResponses.isNil:
       dap.pendingResponses = JsAssoc[cstring, proc(outcome: DapRequestOutcome)]{}
 
-  const DAP_RESPONSE_TIMEOUT_MS* = 30_000
+  const DAP_RESPONSE_TIMEOUT_MS* = 60_000
     ## M49 — how long a request waits for its response before its
     ## continuation is released with an empty body.
     ##

@@ -403,7 +403,7 @@ proc appendBuild(self: BuildComponent, buildLine: string, stdout: bool) =
   let vm = self.paneVM()
   let read =
     if vm.isNil: orphanReader.read(buildLine, stdout)
-    else: vm.feedOutput(buildLine, stdout)
+    else: vm.feedOutput(buildLine, stdout, dateNowMs())
   if read.line.located:
     self.build.errors.add((types.Location(path: cstring(read.line.locationPath),
                                           line: read.line.locationLine),
@@ -754,34 +754,30 @@ method onBuildCode*(self: BuildComponent, response: BuildCode) {.async.} =
   if response.runner:
     # A TASK OR A TYPED COMMAND (`index/build_runner`): the mode stays as it
     # is — this is a build of the working tree, not the record-and-debug
-    # flow below. §3.8: a failure reveals the panel and Problems and
-    # highlights the first error (EMT-D21); a clean success puts the
-    # revealed panel away.
+    # flow below.
+    #
+    # D-71: THE BUILD PANE IS WHERE A BUILD'S RESULT IS READ, so the desktop
+    # applies §3.8's steps to it alone:
+    # * a failure reveals the Build pane (its failed step open, Jump to first
+    #   error) and highlights the first error in Problems without revealing
+    #   Problems (EMT-D21: `next error` still has its origin). Revealing
+    #   Problems too put its overlay over the Build pane — an auto-hide edge
+    #   shows one pane at a time — so the redesigned pane was never seen;
+    # * a success leaves the pane on screen with its verdict ("Build
+    #   succeeded 0.4 s"), not put away two seconds on: it goes when the user
+    #   clicks outside it, like any revealed pane. `build.autoDismissOnSuccess`
+    #   is the terminal's and GPUI's (their panes are not redesigned yet).
     if step == brsRevealProblems:
       autoRevealBuildPanel()
-      if not autoHideState.isNil:
-        let errorsPanel = autoHideState.findPanelByContent(Content.BuildErrors)
-        if not errorsPanel.isNil:
-          revealOverlay(errorsPanel)
       errors.highlightFirstBuildErrorIn(errorsVMOf(self))
-    elif buildReveal.pending:
-      autoDismissBuildPanel()
     self.data.redraw()
     return
   if self.build.code != 0:
     self.focusBuild()
-    # Also focus the build errors tab via the component mapping,
-    # instead of hard-coded GL tree indices that break with layout changes.
-    if self.data.ui.componentMapping[Content.BuildErrors].len > 0:
-      self.data.openLayoutTab(Content.BuildErrors)
-
-    # BP-M6: Auto-reveal the build pane on failure so errors are visible,
-    # and also reveal the Problems (BuildErrors) panel if it is pinned.
+    # BP-M6: Auto-reveal the build pane on failure so errors are visible.
+    # D-71: the Build pane alone — Problems is neither activated nor revealed
+    # over it (its first error is highlighted below), as for a task's build.
     autoRevealBuildPanel()
-    if not autoHideState.isNil:
-      let errorsPanel = autoHideState.findPanelByContent(Content.BuildErrors)
-      if not errorsPanel.isNil:
-        revealOverlay(errorsPanel)
 
     # HIGHLIGHT THE FIRST ERROR, AND DO NOT FOCUS ANYTHING (EMT-D21).
     #

@@ -232,6 +232,8 @@
   height 0.6em
   background-image LAYOUT_TAB_CLOSE_ICON_PATH
   background-size 0.6em 0.6em
+  // Light theme: the × in the icon colour, like the panel tabs' × and pin.
+  light-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.6em 0.6em, colors-ui-icon-primary-subtle)
   background-repeat no-repeat
   background-position center
   margin-left 0.5em
@@ -278,7 +280,8 @@
   -webkit-app-region no-drag
 
 // The "+" that opens a new trace tab.  NOT an ordinary icon button: a filled
-// circle with no outline, and it behaves like the trace tabs beside it
+// square with the controls' 4px corners (CONTROL_RADIUS, the search field's
+// beside it; a circle until Nikolay, 2026-12-17) and no outline, and it behaves like the trace tabs beside it
 // (`.session-tab` above) — its mark rests dim at 70% in the tab's #b0b0b0,
 // comes up to full strength under the pointer, and goes white while pressed.
 // Timing: the shared button transition (BUTTON_TRANSITION, button.styl), like
@@ -295,7 +298,7 @@
 // secondary-button fill (button.styl) both outrank a single class.
 #menu .session-tab-add
   border none !important
-  border-radius 50% !important
+  border-radius CONTROL_RADIUS !important
   background-color colors-ui-surface-primary-tertiary
   background-image none !important
   // The "+" mark, drawn in currentColor on the tertiary disc: in the light
@@ -341,7 +344,7 @@
   align-items center
   justify-content center
   // Looks and behaves like the "+" beside it (`#menu .session-tab-add`): a
-  // 26px circle (CONTROL_HEIGHT_MD) with the same fill, mark colour and 70%
+  // 26px square with 4px corners (CONTROL_HEIGHT_MD, CONTROL_RADIUS) with the same fill, mark colour and 70%
   // mark at rest, and the same hover and press (Nikolay, 2026-11-03; D-33).
   flex 0 0 CONTROL_HEIGHT_MD
   width CONTROL_HEIGHT_MD
@@ -351,7 +354,7 @@
   background-color colors-ui-surface-primary-tertiary
   color by-mode(#b0b0b0, colors-ui-text-primary-label)
   user-select none
-  border-radius 50%
+  border-radius CONTROL_RADIUS
   -webkit-app-region no-drag
   transition BUTTON_TRANSITION
 

@@ -520,14 +520,15 @@ proc renderRequestPanel*[R, N](r: R; vm: RequestPanelVM): N =
   ## and the detail panel are rebuilt by effects when their signals change.
   ## The Method and Status pickers use the shared ``renderFilterPicker``
   ## (``ct-picker ct-picker--chevron-right``), matching the VCS branch picker.
-  mixin clearChildren, appendChild, addEventListener
+  mixin clearChildren, appendChild, addEventListener, setAttribute,
+    createTextNode
   let methodPickerOpen = createSignal(false)
   let statusPickerOpen = createSignal(false)
   # Percentage of the panel height claimed by the detail pane, updated by the
   # drag-resize handle (browser only).
   let detailHeightPct = createSignal(50.0)
   var panelRef, methodPickerHost, statusPickerHost, searchInputEl: N
-  var bodyContainer, detailContainer: N
+  var bodyContainer, emptyNode, detailContainer: N
 
   let panel = ui(r):
     tdiv(ref = panelRef, class = RequestPanelContainerClass, tabIndex = "-1"):
@@ -558,6 +559,10 @@ proc renderRequestPanel*[R, N](r: R; vm: RequestPanelVM): N =
         tdiv(class = "request-col-size"):
           text RequestsColumnTitles[5]
       tdiv(ref = bodyContainer, class = "request-table-body"):
+        discard
+      # The panel's message while the list shows no row (D-78): every empty
+      # panel's look, from empty_states.styl; hidden while there are rows.
+      tdiv(ref = emptyNode, class = "request-panel-empty hidden"):
         discard
       # Detail panel host — empty when no row is selected, populated reactively
       tdiv(ref = detailContainer, class = "request-detail-host"):
@@ -595,6 +600,16 @@ proc renderRequestPanel*[R, N](r: R; vm: RequestPanelVM): N =
         vm.setFilterStatus(v)
         statusPickerOpen.val = false)
     r.appendChild(statusPickerHost, picker)
+
+  # The empty message — follows the counts the badge reads.
+  createRenderEffect proc() =
+    let words = emptyListText(vm)
+    r.clearChildren(emptyNode)
+    if words.len > 0:
+      r.appendChild(emptyNode, r.createTextNode(words))
+      r.setAttribute(emptyNode, "class", "request-panel-empty")
+    else:
+      r.setAttribute(emptyNode, "class", "request-panel-empty hidden")
 
   # Table body — rebuilt whenever the filtered list or the selection changes.
   createRenderEffect proc() =

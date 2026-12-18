@@ -69,7 +69,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 17
+const ExpectedAssertions = 16
 
 const
   StatusViewPath = "src/frontend/viewmodel/views/isonim_status_view.nim"
@@ -81,7 +81,7 @@ const
     ## (`product_menu.productMenuTree`); `ui_js.nim` builds its `MenuNode`s
     ## from it.
 
-const ExpectedSurfaceFlags = 2
+const ExpectedSurfaceFlags = 1
   ## `showNotifications` and `showBugReport`. Pinned so an empty or halved
   ## discovery is a failure rather than a clean sweep — the scan below is the
   ## kind that reports "all 0 flags have openers" if its pattern ever stops
@@ -172,7 +172,10 @@ suite "every status surface has something that opens it":
     # Arm I: prove the instrument before judging the subject. A scan that
     # matched nothing would report every remaining claim as trivially true.
     counted flags.len == ExpectedSurfaceFlags
-    counted "showNotifications" in flags
+    # The notification history left the status shell: it is the right
+    # sidebar's Notifications panel (`Content.Notifications`), opened by its
+    # strip tab and by `aNotifications` (`status.toggleNotificationsPane`).
+    counted "showNotifications" notin flags
     counted "showBugReport" in flags
 
   test "every discovered surface flag has an opener":

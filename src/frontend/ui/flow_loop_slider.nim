@@ -147,10 +147,9 @@ proc ensureFlowLoopSlider*(element: Node; maxIteration, iteration: int;
   ## (`resizeFlowSlider`) and passes true.
   if element.isNil:
     return false
-  if maxIteration <= FlowLoopSliderFirstIteration:
-    # Lesson 2, and the reason `removeSliderWidget` exists: noUiSlider throws
-    # on a zero-width range, and an empty container next to the counter is
-    # worse than no container.
+  if maxIteration <= FlowLoopSliderFirstIteration + 1:
+    # Do not show a slider when there are 2 or fewer iterations/calls (0..0 or
+    # 0..1): the prev/next steppers already reach every state in a single click.
     destroyFlowLoopSlider(element)
     return false
   if requireMeasurable and not flowLoopSliderIsMeasurable(element):

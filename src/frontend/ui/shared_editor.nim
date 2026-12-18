@@ -50,6 +50,7 @@ import ../viewmodel/input/editor_pointer
 import ../viewmodel/keymap/[editing_keymap, context_keys, base_keymaps]
 import ../view_vocabulary/editor_dom_frame
 from ../view_vocabulary/editor_replay_classes import BranchMarkClasses
+from ../../common/flow_condition_types import isConditionMarkClass
 from ../view_vocabulary/diff_regions import mergeSpans
 import ../viewmodel/viewmodels/find_vm
 import ../viewmodel/viewmodels/editor_chrome_settings
@@ -62,6 +63,7 @@ import ../tui/app/syntax/[lexical, token_class]
 from ../tui/app/syntax/monarch import addMonarchDefinitions
 import ../tui/app/theme/editor_theme
 import ../styles/generated/design_tokens
+import ../lib/gutter_icons
 
 export editor_dom_frame.DecoOptions, editor_chrome_settings
 
@@ -176,12 +178,16 @@ const
     ## between the ring and the triangle (3.5px from a plain dot) (Nikolay, 2026-12-14).
   GlyphMarginPx = GlyphInsetPx + 12 + GlyphGapPx
   LineDecorationsPx = 6
-  FoldingPx = 16
+  FoldingPx = 19
   GutterPointerPadPx = 10
   GutterTextGapPx* = 10
   ScrollbarPx* = 10
-  FoldChevronCollapsedPath = "M6.25 4.5L9.75 8L6.25 11.5"
-  FoldChevronExpandedPath = "M4.5 6.25L8 9.75L11.5 6.25"
+  # Exact Microsoft VS Code Codicon `chevron-right` (U+EAB6) and `chevron-down`
+  # (U+EAB4) filled vector outlines extracted from Monaco's embedded codicon.ttf
+  # (`viewBox="0 0 16 16"`), so SharedEditor fold/unfold chevrons match Monaco
+  # pixel-for-pixel even on pages that do not load Monaco's codicon font.
+  FoldChevronCollapsedPath = "M10.08 8.0L5.707 3.68L6.347 3.04L10.987 7.733L10.987 8.32L6.347 13.013L5.707 12.373Z"
+  FoldChevronExpandedPath = "M8.0 10.08L12.32 5.707L12.96 6.347L8.267 10.987L7.68 10.987L2.987 6.347L3.627 5.707Z"
   SharedEditorAttribute* = "data-ct-shared-editor"
     ## On the editor's root: present on the shared editor, never on Monaco's.
   DesktopDelivery* = KeyDelivery(frontEnd: feDesktop, platform: hostPlatform(),
@@ -224,7 +230,7 @@ type
     lineNumbersFn: JsObject
     darkTheme*: bool
     # DOM
-    host*, root*, guard, margin, marginOverlays, glyphLayer, gutterSeparator,
+    host*, root*, guard, margin, marginOverlays, glyphMargin, glyphLayer, gutterSeparator,
       scrollable, linesContent, overlays, zonesLayer, fullWidthZonesLayer,
       linesLayer, widgetsLayer, cursorsLayer,
       textarea*, vbar, overviewRuler, vslider, hbar, hslider, overlayWidgetsLayer,
@@ -244,6 +250,10 @@ type
     gitDiffLines*: Table[int, OverviewMarkerKind]
       ## Optional explicit 1-based line -> git diff marker kind map, feeding
       ## both the gutter VCS stripe and the scrollbar overview ruler.
+    gutterDiagnostics*: Table[int, GutterDiagnosticKind]
+      ## Optional explicit 1-based line -> diagnostic/quick-fix icon kind for
+      ## the IDE-Full gutter lane (also auto-populated from `markers` when not
+      ## explicitly overridden).
     lineHeight*: int
     charWidth*: float
     monospace*: bool
@@ -376,6 +386,9 @@ type
     hiddenAreas*: seq[tuple[first, last: int]]
       ## Monaco's `setHiddenAreas`: 0-based lines drawn as if folded away,
       ## with no fold control (the unified diff's collapsed regions).
+    hiddenRangesSeen: seq[tuple[first, last: int]]
+      ## Last rendered hidden ranges (`allHidden`), used to emit `"hiddenAreas"`
+      ## whenever folding or hidden areas change.
     onHiddenLine*: proc(line1: int): bool
       ## Asked when the caret is revealed on a hidden area's line: the owner
       ## of the areas shows it (Monaco's diff editor reveals the region).
@@ -502,6 +515,36 @@ const FarBehindLines = 2_000
   ## frames, as Monaco's does in idle time.
   ## How long one frame tokenizes ahead of the tokenizer's cache.
 
+proc cachedTokenRuns(lexer: LexerId; lt: string; ctx: var string): seq[TokenRun] =
+  ## Memoize pure line tokenization `(lexer, startCtx, lineText) -> (runs, endCtx)`
+  ## across SharedEditor mounts in the same window (e.g. layout preview switches
+  ## displaying the same hard-coded source files).
+  let key = cstring($ord(lexer) & "\x01" & ctx & "\x01" & lt)
+  var hit = false
+  var cachedRuns: seq[TokenRun]
+  var cachedCtx: string
+  {.emit: ["""
+    (function (k) {
+      var m = window.__ctSharedTokenLineCache;
+      var entry = m && m.get(k);
+      if (entry !== undefined) {
+        """, hit, """ = true;
+        """, cachedRuns, """ = entry.runs;
+        """, cachedCtx, """ = entry.ctx;
+      }
+    })(""", key, ");"].}
+  if hit:
+    ctx = cachedCtx
+    return cachedRuns
+  result = tokenRuns(lexer, lt, ctx)
+  {.emit: ["""
+    (function (k, runs, nextCtx) {
+      var m = window.__ctSharedTokenLineCache;
+      if (!m) m = window.__ctSharedTokenLineCache = new Map();
+      if (m.size >= 4096) m.clear();
+      m.set(k, {runs: runs, ctx: nextCtx});
+    })(""", key, ", ", result, ", ", ctx, ");"].}
+
 proc contextAt(ed: SharedEditor; line0: int): tuple[ctx: string; exact: bool] =
   ## The tokenizer state at the start of `line0`, tokenizing forward from the
   ## last known state until the frame's deadline (`tokenDeadline`; Monaco
@@ -516,8 +559,8 @@ proc contextAt(ed: SharedEditor; line0: int): tuple[ctx: string; exact: bool] =
     if nowMs() > ed.tokenDeadline:
       return (ed.contexts[ed.contextsValid], false)
     var ctx = ed.contexts[ed.contextsValid]
-    let runs = tokenRuns(ed.lexer, ed.index.lineText(ed.doc.state.doc,
-                                                     ed.contextsValid), ctx)
+    let runs = cachedTokenRuns(ed.lexer, ed.index.lineText(ed.doc.state.doc,
+                                                           ed.contextsValid), ctx)
     if ed.lineRuns.len <= ed.contextsValid: ed.lineRuns.add runs
     else: ed.lineRuns[ed.contextsValid] = runs
     if ed.contexts.len <= ed.contextsValid + 1: ed.contexts.add ctx
@@ -625,7 +668,7 @@ proc lineTokenRuns*(ed: SharedEditor; line0: int; lt: string): seq[TokenRun] =
       var ctxIn = newStringOfCap(ctx.len)
       ctxIn.add ctx  # a copy: `tokenRuns` updates `ctx` in place
       inc ed.farLinesTokenized
-      result = tokenRuns(ed.lexer, lt, ctx)
+      result = cachedTokenRuns(ed.lexer, lt, ctx)
       if ed.farRuns.len > 4096: ed.farRuns.clear()
       ed.farRuns[line0] = (ed.lexer, lt, ctxIn, result)
   else:
@@ -766,14 +809,35 @@ proc fixedSeparatorLeftPx(ed: SharedEditor): int =
 proc fixedContentLeftPx(ed: SharedEditor): int =
   ed.optInt("ctFixedContentLeftPx", 0)
 
+proc gutterStyle*(ed: SharedEditor): GutterStyle =
+  ed.chromeSettings.gutter.style
+
+proc isNestedGutter(ed: SharedEditor): bool =
+  ed.gutterStyle in {gsNested, gsIdeFull, gsCompact}
+
+proc rightLanePx(ed: SharedEditor): int =
+  ## Width to the right of the vertical gutter separator, inside `.margin`:
+  ## either the folding chevron lane or, when folding is off in a standard
+  ## code editor, breathing gap so the active/execution line highlight
+  ## spans seamlessly from `.margin` straight into the code column with zero gap.
+  if ed.foldPx > 0: ed.foldPx
+  elif ed.monacoGutter or ed.embeddedField: 0
+  elif ed.gutterStyle == gsCompact: 6
+  else: GutterTextGapPx
 proc gutterSeparatorLeftPx*(ed: SharedEditor): int =
   let fixed = ed.fixedSeparatorLeftPx
   if fixed > 0: return fixed
-  if ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx)
+  let rightLane = ed.rightLanePx
+  if rightLane > 0: max(0, ed.gutterPx - rightLane)
   else: max(0, ed.gutterPx - 1)
 
 proc gutterGapPx*(ed: SharedEditor): int =
-  if ed.monacoGutter: 0 else: GutterTextGapPx
+  # Both the fold lane (`foldPx > 0`) and the non-folding breathing lane
+  # (`GutterTextGapPx`) live inside `.margin` to the right of the vertical
+  # separator so the active/execution line highlight runs uninterrupted
+  # from x=0 straight into the code column with zero vertical gap.
+  if ed.monacoGutter or ed.foldPx > 0 or not ed.embeddedField: 0
+  else: GutterTextGapPx
 
 proc contentLeftPx*(ed: SharedEditor): int =
   let fixed = ed.fixedContentLeftPx
@@ -968,15 +1032,20 @@ proc xOfByteCol*(ed: SharedEditor; line1, byteCol: int; row = -1): float =
   ## (a row's end is the next row's start: a selection ends on the row it
   ## covers).
   if ed.monospace and ed.wrapCols <= 0:
-    # A printable-ASCII line in a monospace font: its columns are cells.
-    let t = ed.lineText(line1)
-    var ascii = true
-    for ch in t:
-      if ch < ' ' or ch > '~':
-        ascii = false
-        break
-    if ascii:
-      return float(clamp(byteCol, 0, t.len)) * ed.charWidth
+    # A printable-ASCII line in a monospace font without inline injected-text
+    # inlays: its columns are uniform character cells.
+    let fastEl = ed.lineElement(line1, if row >= 0: row else: 0)
+    let hasInlay = not fastEl.isNil and
+      not fastEl.querySelector(cstring("span[data-kind=\"skInjected\"]")).isNil
+    if not hasInlay:
+      let t = ed.lineText(line1)
+      var ascii = true
+      for ch in t:
+        if ch < ' ' or ch > '~':
+          ascii = false
+          break
+      if ascii:
+        return float(clamp(byteCol, 0, t.len)) * ed.charWidth
   inc ed.domMeasures
   let el = ed.lineElement(line1,
                           if row >= 0: row else: ed.rowOfByteCol(line1, byteCol))
@@ -1030,30 +1099,46 @@ proc optInt(ed: SharedEditor; name: string; dflt: int): int =
   else: int(jsNum(v))
 
 proc glyphPx(ed: SharedEditor): int =
-  if ed.monacoGutter or ed.embeddedField: ed.optInt("glyphMargin", GlyphMarginPx)
-  else: GlyphMarginPx
+  let base =
+    case ed.gutterStyle
+    of gsRail: GlyphMarginPx
+    of gsNested: 22
+    of gsIdeFull: 22
+    of gsCompact: 16
+  ed.optInt("glyphMargin", base)
+
+proc diagLanePx(ed: SharedEditor): int =
+  if ed.gutterStyle == gsIdeFull and ed.chromeSettings.gutter.showDiagnostics and ed.glyphPx > 0:
+    18
+  else:
+    0
 proc decoPx(ed: SharedEditor): int =
   if ed.monacoGutter: ed.optInt("lineDecorationsWidth", LineDecorationsPx)
   elif ed.embeddedField: ed.optInt("lineDecorationsWidth", 0)
-  else: LineDecorationsPx
+  elif not ed.chromeSettings.gutter.showGitChanges:
+    if ed.gutterStyle == gsCompact: 2 else: 4
+  else:
+    case ed.gutterStyle
+    of gsIdeFull: 8
+    of gsCompact: 6
+    else: 7
+
 proc foldPx(ed: SharedEditor): int =
-  if ed.monacoGutter or ed.embeddedField: ed.optInt("folding", FoldingPx)
-  else: FoldingPx
+  if ed.chromeSettings.gutter.showFoldControls == fcmNever:
+    return 0
+  let base = if ed.gutterStyle == gsCompact: 15 else: FoldingPx
+  ed.optInt("folding", base)
 
 proc appendFoldChevron(parent: JsObject; folded: bool) =
   let svg = createSvgEl("svg")
   svg.setAttr("class", "ct-fold-chevron")
   svg.setAttr("viewBox", "0 0 16 16")
-  svg.setAttr("width", "12")
-  svg.setAttr("height", "12")
+  svg.setAttr("width", "13")
+  svg.setAttr("height", "13")
   svg.setAttr("aria-hidden", "true")
   let path = createSvgEl("path")
   path.setAttr("d", cstring(if folded: FoldChevronCollapsedPath else: FoldChevronExpandedPath))
-  path.setAttr("fill", "none")
-  path.setAttr("stroke", "currentColor")
-  path.setAttr("stroke-width", "1.2")
-  path.setAttr("stroke-linecap", "round")
-  path.setAttr("stroke-linejoin", "round")
+  path.setAttr("fill", "currentColor")
   svg.appendChild(path)
   parent.appendChild(svg)
 
@@ -1081,6 +1166,20 @@ func gutterVcsClassFor(ed: SharedEditor; line1: int; deco: LineDecorations): str
           return "ct-gutter-vcs-added"
   ""
 
+func gutterDiagKindFor(ed: SharedEditor; line1: int): GutterDiagnosticKind =
+  if ed.gutterDiagnostics.hasKey(line1):
+    return ed.gutterDiagnostics[line1]
+  var best = gdkNone
+  for m in ed.markers:
+    if m.line == line1:
+      let k =
+        if m.severity >= 8: gdkError
+        elif m.severity >= 4: gdkWarning
+        else: gdkInfo
+      if best == gdkNone or ord(k) < ord(best):
+        best = k
+  best
+
 proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
                       active, foldable, folded: bool;
                       highlighted = false): JsObject =
@@ -1097,17 +1196,14 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
     if hasClassToken(c, "on"):
       isExecLine = true
       break
-  if isExecLine: mcls.add "ct-gutter-exec-row "
+  if isExecLine and not hasClassToken(mcls, "ct-gutter-exec-row"):
+    mcls.add "ct-gutter-exec-row "
   if active or highlighted: mcls.add "current-line-margin"
   if mcls.len > 0: row.setClass(cstring(mcls.strip))
-  # Monaco's row: the current line's margin highlight, the line decorations
-  # that exist, the number, and the folding control where a block starts —
-  # an element only where there is something to draw, in this order, since
-  # the page paints every `div` of the margin's rows with the gutter's
-  # ground (`text_editor.styl`) and an empty cell would cover the number.
+  let rightLane = ed.rightLanePx
   let sepW =
     if ed.fixedSeparatorLeftPx > 0: ed.fixedSeparatorLeftPx
-    elif ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx)
+    elif rightLane > 0: max(0, ed.gutterPx - rightLane)
     else: ed.gutterPx
   if active or highlighted:
     let hl = createEl("div")
@@ -1115,79 +1211,142 @@ proc renderGutterLine(ed: SharedEditor; line1, top: int; deco: LineDecorations;
     hl.setStyle("position", "absolute")
     hl.setStyle("top", "0px")
     hl.setStyle("left", "0px")
-    hl.setStyle("width", cstring($sepW & "px"))
+    hl.setStyle("width", "100%")
     hl.setStyle("height", "100%")
     hl.setStyle("pointer-events", "none")
     row.appendChild(hl)
+  let diagW = ed.diagLanePx
+  if diagW > 0:
+    let diagKind = ed.gutterDiagKindFor(line1)
+    if diagKind != gdkNone:
+      let diagEl = createEl("div")
+      diagEl.setClass(cstring("ct-gutter-diag-cell ct-diag-" & $diagKind))
+      diagEl.setStyle("position", "absolute")
+      diagEl.setStyle("left", cstring($ed.glyphPx & "px"))
+      diagEl.setStyle("top", "0px")
+      diagEl.setStyle("width", cstring($diagW & "px"))
+      diagEl.setStyle("height", cstring($ed.lineHeight & "px"))
+      diagEl.setAttr("data-ct-target", "diagnostic")
+      diagEl.setHtml(cstring(diagnosticIconSvg(diagKind, ed.darkTheme, 13)))
+      row.appendChild(diagEl)
   if deco.lineDecoClasses.len > 0:
     let ldeco = createEl("div")
     var lcls = "cldr"
     for c in deco.lineDecoClasses: lcls.add " " & c
     ldeco.setClass(cstring(lcls))
     ldeco.setStyle("position", "absolute")
-    ldeco.setStyle("left", cstring($(ed.gutterPx - ed.decoPx - ed.foldPx) & "px"))
+    ldeco.setStyle("left", cstring($(ed.gutterPx - ed.decoPx - rightLane) & "px"))
     ldeco.setStyle("width", cstring($ed.decoPx & "px"))
     ldeco.setStyle("height", cstring($ed.lineHeight & "px"))
     ldeco.setAttr("data-ct-target", "decorations")
     row.appendChild(ldeco)
   let vcsCls = ed.gutterVcsClassFor(line1, deco)
-  if vcsCls.len > 0 and ed.decoPx > 0:
+  if vcsCls.len > 0 and ed.decoPx > 0 and ed.chromeSettings.gutter.showGitChanges:
     let vcsBar = createEl("div")
-    vcsBar.setClass(cstring("ct-gutter-vcs-bar " & vcsCls))
     vcsBar.setAttr("data-ct-target", "decorations")
-    vcsBar.setStyle("left", cstring($(ed.gutterPx - ed.decoPx - ed.foldPx + 1) & "px"))
+    let sepLeft = ed.gutterSeparatorLeftPx
+    if vcsCls == "ct-gutter-vcs-deleted":
+      # Place the 5x6 deleted triangle strictly INSIDE the VCS lane, to the
+      # LEFT of the 1px vertical separator, centered on the bottom line seam.
+      let triLeft = max(0, sepLeft - 6)
+      vcsBar.setStyle("left", cstring($triLeft & "px"))
+      vcsBar.setClass(cstring("ct-gutter-vcs-bar ct-gutter-vcs-deleted ct-gutter-vcs-deleted-tri"))
+      vcsBar.setHtml(cstring(vcsDeletedTriangleSvg(ed.darkTheme)))
+    else:
+      let barW = if ed.gutterStyle == gsCompact: 2 else: 3
+      let vcsLeft = max(0, sepLeft - barW - 2)
+      vcsBar.setStyle("left", cstring($vcsLeft & "px"))
+      var capCls = ""
+      let samePrev = ed.gitDiffLines.getOrDefault(line1 - 1, omCursor) ==
+                     ed.gitDiffLines.getOrDefault(line1, omSearchMatch)
+      let sameNext = ed.gitDiffLines.getOrDefault(line1 + 1, omCursor) ==
+                     ed.gitDiffLines.getOrDefault(line1, omSearchMatch)
+      if not samePrev: capCls.add " ct-vcs-cap-top"
+      if not sameNext: capCls.add " ct-vcs-cap-bot"
+      vcsBar.setClass(cstring("ct-gutter-vcs-bar " & vcsCls & capCls))
     row.appendChild(vcsBar)
   let num = createEl("div")
   num.setClass(cstring(if active: "line-numbers active-line-number" else: "line-numbers"))
   num.setStyle("position", "absolute")
-  num.setStyle("left", cstring($ed.glyphPx & "px"))
+  let numLeft = ed.glyphPx + diagW
+  num.setStyle("left", cstring($numLeft & "px"))
   let numW =
-    if ed.fixedSeparatorLeftPx > 0: max(0, sepW - ed.glyphPx - LineDecorationsPx)
-    else: max(0, ed.gutterPx - ed.glyphPx - ed.decoPx - ed.foldPx)
+    if ed.fixedSeparatorLeftPx > 0: max(0, sepW - numLeft - LineDecorationsPx)
+    else: max(0, ed.gutterPx - numLeft - ed.decoPx - rightLane)
   num.setStyle("width", cstring($numW & "px"))
   num.setStyle("height", cstring($ed.lineHeight & "px"))
   num.setStyle("line-height", cstring($ed.lineHeight & "px"))
   num.setAttr("data-ct-target", "number")
-  # Text, not markup: a `lineNumbers` function is the host's, and returns any
-  # string (the renderer HTML-sink census, htmlSinks.test.mjs).
   num.setText(ed.numberLabel(line1))
+  if isExecLine and not (ed.isNestedGutter and ed.glyphPx > 0):
+    let arrow = createEl("div")
+    arrow.setClass("gutter-highlight-active")
+    arrow.setStyle("position", "absolute")
+    arrow.setStyle("left", "0px")
+    arrow.setStyle("top", "0px")
+    arrow.setStyle("width", "100%")
+    arrow.setStyle("height", "100%")
+    arrow.setStyle("pointer-events", "none")
+    arrow.setAttr("data-ct-target", "execution-pointer")
+    num.appendChild(arrow)
   row.appendChild(num)
   if foldable and ed.foldPx > 0:
+    let foldLeft = ed.gutterSeparatorLeftPx + 1
+    let foldW = max(0, ed.gutterPx - foldLeft)
     let fold = createEl("div")
     fold.setStyle("position", "absolute")
-    fold.setStyle("left", cstring($(ed.gutterPx - ed.foldPx) & "px"))
+    fold.setStyle("left", cstring($foldLeft & "px"))
     fold.setStyle("top", "0px")
-    fold.setStyle("width", cstring($ed.foldPx & "px"))
+    fold.setStyle("width", cstring($foldW & "px"))
     fold.setStyle("height", cstring($ed.lineHeight & "px"))
+    fold.setStyle("box-sizing", "border-box")
+    fold.setStyle("padding-right", "3px")
     fold.setAttr("data-ct-target", "fold")
     fold.setClass(cstring(if folded: "cldr codicon codicon-folding-collapsed ct-fold-toggle"
                           else: "cldr codicon codicon-folding-expanded ct-fold-toggle"))
     fold.setAttr("data-folded", cstring(if folded: "true" else: "false"))
-    # The chevron is the codicon font's where the page has Monaco's styles;
-    # a page without them gets a geometric inline SVG chevron.
     if not codiconFontPresent():
       appendFoldChevron(fold, folded)
     row.appendChild(fold)
   row
 
-proc glyphCell(ed: SharedEditor; line1, top: int; deco: LineDecorations): JsObject =
+proc glyphCell(ed: SharedEditor; line1, top: int; deco: LineDecorations;
+               isExecLine = false): JsObject =
   ## A line's glyph-margin cell, in the glyph layer (`.glyph-margin-widgets`)
   ## as Monaco draws its glyph decorations: a `.cgmr` per line at the line's
   ## top, carrying the decorations' `glyphMarginClassName`s.
   result = createEl("div")
   var gcls = "cgmr codicon"
   for c in deco.glyphClasses: gcls.add " " & c
+  let nested = ed.isNestedGutter
+  let gWidth = ed.glyphPx
+  let kind = classifyDebugGlyph(deco.glyphClasses)
+  if nested:
+    let sz = if ed.gutterStyle == gsCompact: 13 else: 16
+    let svg = debugGlyphSvg(kind, isExecLine, ed.darkTheme, nested = true, sizePx = sz)
+    if isExecLine: gcls.add " ct-glyph-exec-active"
+    if svg.len > 0:
+      gcls.add " ct-svg-glyph"
+      result.setHtml(cstring(svg))
+    result.setStyle("padding-left", "0px")
+    result.setStyle("padding-right", "0px")
+  elif kind != dgkNone:
+    # Unified crisp SVG debug glyphs in Option A (`rail`) too — eliminates
+    # muddy legacy CSS dots while keeping execution arrow in its separate rail.
+    let svg = debugGlyphSvg(kind, false, ed.darkTheme, nested = false, sizePx = 15)
+    gcls.add " ct-svg-glyph"
+    result.setHtml(cstring(svg))
+    result.setStyle("padding-left", "2px")
+    result.setStyle("padding-right", "2px")
+  else:
+    result.setStyle("padding-left", cstring($GlyphInsetPx & "px"))
+    result.setStyle("padding-right", cstring($GlyphGapPx & "px"))
   result.setClass(cstring(gcls))
   result.setStyle("position", "absolute")
   result.setStyle("left", "0px")
   result.setStyle("top", cstring($top & "px"))
-  result.setStyle("width", cstring($GlyphMarginPx & "px"))
-  # The mark is centred in a 12px slot: GlyphInsetPx clear space against the
-  # editor's left edge before it, GlyphGapPx before the current-line triangle
-  # after it.
+  result.setStyle("width", cstring($gWidth & "px"))
   result.setStyle("box-sizing", "border-box")
-  result.setStyle("padding-left", cstring($GlyphInsetPx & "px"))
-  result.setStyle("padding-right", cstring($GlyphGapPx & "px"))
   result.setStyle("height", cstring($ed.lineHeight & "px"))
   result.setAttr("data-line", cstring($line1))
   result.setAttr("data-ct-target", "glyph")
@@ -1238,8 +1397,8 @@ proc applyChromeFromOptions*(ed: SharedEditor; opts: JsObject) =
                        $jsStr(sb["vertical"]), probs)
   let ctGut = opts["ctGutter"]
   if not isNilOrUndef(ctGut):
-    for key in ["showGitChanges", "showFoldControls",
-                "highlightActiveLineNumber"]:
+    for key in ["style", "showGitChanges", "showDiagnostics",
+                "showFoldControls", "highlightActiveLineNumber"]:
       let v = ctGut[cstring(key)]
       if not isNilOrUndef(v):
         applyChromeEntry(ed.chromeSettings, "gutter." & key, $jsStr(v), probs)
@@ -1254,6 +1413,10 @@ proc setChromeSettings*(ed: SharedEditor; settings: EditorChromeSettings) =
 
 proc setGitDiffLines*(ed: SharedEditor; lines: Table[int, OverviewMarkerKind]) =
   ed.gitDiffLines = lines
+  ed.requestRender()
+
+proc setGutterDiagnostics*(ed: SharedEditor; diags: Table[int, GutterDiagnosticKind]) =
+  ed.gutterDiagnostics = diags
   ed.requestRender()
 
 proc collectOverviewMarkers*(ed: SharedEditor): seq[OverviewMarker] =
@@ -1359,7 +1522,9 @@ proc render*(ed: SharedEditor) =
   # for the pointer lane and glyph/deco/folding lanes.
   let chars = max(2, len($ed.index.lineCount))
   ed.numberChars = chars
-  let lanes = ed.glyphPx + ed.decoPx + ed.foldPx
+  let rightLane = ed.rightLanePx
+  let diagLane = ed.diagLanePx
+  let lanes = ed.glyphPx + diagLane + ed.decoPx + rightLane
   let fixedG = ed.fixedGutterPx
   if fixedG > 0:
     ed.gutterPx = fixedG
@@ -1369,8 +1534,17 @@ proc render*(ed: SharedEditor) =
       digits = max(int(jsNum(ed.options["lineNumbersMinChars"])), len($ed.index.lineCount))
     ed.gutterPx = int(round(ed.charWidth * float(digits))) + lanes
   else:
-    let ptrPad = if ed.glyphPx > 0 or ed.foldPx > 0: GutterPointerPadPx else: 6
-    ed.gutterPx = int(ceil(ed.charWidth * float(chars))) + ptrPad + lanes
+    let numCharW =
+      if ed.gutterStyle == gsCompact: ed.charWidth * 0.84
+      else: ed.charWidth
+    let ptrPad =
+      if ed.embeddedField and ed.glyphPx == 0 and ed.foldPx == 0: 6
+      elif ed.gutterStyle == gsIdeFull and ed.glyphPx > 0: 8
+      elif ed.isNestedGutter and ed.glyphPx > 0:
+        if ed.gutterStyle == gsCompact: 4 else: 6
+      elif ed.glyphPx == 0: 18
+      else: 14
+    ed.gutterPx = int(ceil(numCharW * float(chars))) + ptrPad + lanes
   # Soft wrap at the text area's width, now that the gutter's is known.
   if ed.updateWrapCols():
     lay = ed.layoutNow
@@ -1382,14 +1556,20 @@ proc render*(ed: SharedEditor) =
       let sepLeft = ed.gutterSeparatorLeftPx
       let hlWidth =
         if ed.fixedSeparatorLeftPx > 0: sepLeft
-        elif ed.foldPx > 0: max(0, ed.gutterPx - ed.foldPx)
+        elif rightLane > 0: max(0, ed.gutterPx - rightLane)
         else: ed.gutterPx
       {.emit: [ed.margin, ".style.setProperty('--ct-gutter-sep-left', ", cstring($hlWidth & "px"), ");"].}
       ed.gutterSeparator.setStyle("display", "block")
       ed.gutterSeparator.setStyle("left", cstring($sepLeft & "px"))
     else:
       ed.gutterSeparator.setStyle("display", "none")
-  ed.glyphLayer.setStyle("display", if ed.glyphPx == 0: cstring"none" else: cstring"block")
+  let glyphW = cstring($ed.glyphPx & "px")
+  let glyphDisp = if ed.glyphPx == 0: cstring"none" else: cstring"block"
+  if not ed.glyphMargin.isNil:
+    ed.glyphMargin.setStyle("width", glyphW)
+    ed.glyphMargin.setStyle("display", glyphDisp)
+  ed.glyphLayer.setStyle("width", glyphW)
+  ed.glyphLayer.setStyle("display", glyphDisp)
   ed.scrollable.setStyle("left", cstring($ed.contentLeftPx & "px"))
   ed.scrollable.setStyle("width", cstring($(max(0, ed.width - ed.contentLeftPx)) & "px"))
   ed.linesContent.setStyle("top", cstring($(-ed.scrollTop) & "px"))
@@ -1403,9 +1583,25 @@ proc render*(ed: SharedEditor) =
   ed.visible = lines
   let firstL0 = if lines.len > 0: lines[0] - 1 else: 0
   let lastL0 = if lines.len > 0: lines[^1] - 1 else: 0
-  let decoByLine = ed.decos.decorationsByLine(ed.index, firstL0, lastL0,
+  var decoByLine = ed.decos.decorationsByLine(ed.index, firstL0, lastL0,
                                                ranges = ed.monacoGutter,
                                                textWide = BranchMarkClasses)
+  # The green / red behind an evaluated condition (`flow-cond-true` /
+  # `flow-cond-false`) arrives as an INLINE class, and an inline class is put
+  # on every syntax-coloured piece of the line it covers: `target`, ` !==`,
+  # ` null` each got their own rounded corners and their own underline, so
+  # the mark read as a row of boxes with seams between them (Nikolay,
+  # 2026-12-14). Drawn here as ONE box per condition in the layer behind the
+  # text instead, the way the branch marks are (D-56). `flow-cond-skipped`
+  # stays inline: it fades the text itself.
+  for line0, ld in decoByLine.mpairs:
+    var kept: seq[tuple[fromCol, toCol: int; cls: string]] = @[]
+    for s in ld.inline:
+      if isConditionMarkClass(s.cls):
+        ld.rangeClasses.add s
+      else:
+        kept.add s
+    ld.inline = kept
   let caretLine0 = ed.index.lineOfOffset(ed.primaryOffset)
   var hasSelection = false
   # Monaco highlights the line of every cursor, not only the primary's.
@@ -1551,6 +1747,11 @@ proc render*(ed: SharedEditor) =
           vl.appendChild(outer)
         nextLines[(line1, k)] = (sig, vl)
         wantLines.jsPush(vl)
+    var isExecLine = false
+    for c in deco.lineClasses:
+      if hasClassToken(c, "on"):
+        isExecLine = true
+        break
     block gutter:
       let active = line0 == caretLine0
       let highlighted = line0 in caretLines0
@@ -1558,9 +1759,11 @@ proc render*(ed: SharedEditor) =
       let gsig = $top & "|" & $ed.lineHeight & "|" & $active & $highlighted &
         $foldable & $folded & "|" & $deco.marginClasses & $deco.lineClasses &
         $deco.lineDecoClasses & "|" & ed.gutterVcsClassFor(line1, deco) & "|" &
-        $ed.numberLabel(line1) & "|" & $ed.gutterPx & "," & $ed.glyphPx & "," &
-        $ed.decoPx & "," & $ed.foldPx & "," & $ed.fixedSeparatorLeftPx & "|" &
-        $codiconFontPresent()
+        $ed.gutterDiagKindFor(line1) & "|" & $ed.gutterStyle & "|" &
+        $ed.chromeSettings.gutter.showGitChanges & $ed.chromeSettings.gutter.showDiagnostics &
+        $ed.darkTheme & "|" & $ed.numberLabel(line1) & "|" & $ed.gutterPx & "," &
+        $ed.glyphPx & "," & $ed.diagLanePx & "," & $ed.decoPx & "," & $ed.foldPx & "," &
+        $ed.fixedSeparatorLeftPx & "|" & $codiconFontPresent()
       let keptG = ed.drawnGutter.getOrDefault(line1)
       let g =
         if not keptG.node.isNil and keptG.sig == gsig: keptG.node
@@ -1568,7 +1771,7 @@ proc render*(ed: SharedEditor) =
                                   highlighted)
       nextGutter[line1] = (gsig, g)
       wantGutter.jsPush(g)
-    ed.glyphLayer.appendChild(ed.glyphCell(line1, top, deco))
+    ed.glyphLayer.appendChild(ed.glyphCell(line1, top, deco, isExecLine))
     for k in 0 ..< rows.len:
       let ov = createEl("div")
       ov.setStyle("position", "absolute")
@@ -1593,6 +1796,38 @@ proc render*(ed: SharedEditor) =
         cl.setStyle("width", "100%")
         cl.setStyle("height", "100%")
         ov.appendChild(cl)
+      # Vertical indentation guides (matching Monaco's `.core-guide.core-guide-indent.vertical`
+      # in `text_editor.styl`) so code lines and inserted ViewZones draw one continuous guide grid.
+      if k == 0:
+        var indentTab = 4
+        if not ed.options.isNil and not isNilOrUndef(ed.options["tabSize"]):
+          let ts = int(jsNum(ed.options["tabSize"]))
+          if ts > 0: indentTab = ts
+        var showGuides = true
+        if not ed.options.isNil and not isNilOrUndef(ed.options["guides"]) and
+           not isNilOrUndef(ed.options["guides"]["indentation"]):
+          showGuides = ed.options["guides"]["indentation"].to(bool)
+        if showGuides and lt.len > 0:
+          var leadCols = 0
+          var hasNonWs = false
+          for ch in lt:
+            if ch == ' ': inc leadCols
+            elif ch == '\t': leadCols += indentTab - (leadCols mod indentTab)
+            else:
+              hasNonWs = true
+              break
+          let levels = if hasNonWs: leadCols div indentTab else: 0
+          for lvl in 1 .. levels:
+            let gCol = (lvl - 1) * indentTab
+            let gEl = createEl("div")
+            gEl.setClass("core-guide core-guide-indent vertical")
+            gEl.setStyle("position", "absolute")
+            gEl.setStyle("top", "0px")
+            gEl.setStyle("left", cstring($(float(gCol) * ed.charWidth) & "px"))
+            gEl.setStyle("width", cstring($(float(indentTab) * ed.charWidth) & "px"))
+            gEl.setStyle("height", "100%")
+            gEl.setStyle("pointer-events", "none")
+            ov.appendChild(gEl)
       ed.overlays.appendChild(ov)
       overlayRows[(line1, k)] = ov
     lineRowsOf[line1] = rows
@@ -1773,6 +2008,8 @@ proc render*(ed: SharedEditor) =
     if z.domNode.isNil: continue
     if hiddenZone:
       z.domNode.setStyle("display", "none")
+      if not z.marginNode.isNil:
+        z.marginNode.setStyle("display", "none")
       continue
     let zt = lay.zoneTop(ZoneSpec(id: z.id, afterLine: z.afterLine,
                                   heightPx: z.heightPx))
@@ -1792,8 +2029,9 @@ proc render*(ed: SharedEditor) =
     z.domNode.setStyle("top", cstring($zt & "px"))
     z.domNode.setStyle("height", cstring($z.heightPx & "px"))
     if not z.marginNode.isNil:
+      z.marginNode.setStyle("display", "block")
       z.marginNode.setStyle("position", "absolute")
-      z.marginNode.setStyle("top", cstring($zt & "px"))
+      z.marginNode.setStyle("top", cstring($(zt - ed.scrollTop) & "px"))
       z.marginNode.setStyle("height", cstring($z.heightPx & "px"))
   # Scrollbars.
   let vh = ed.textViewportHeight
@@ -1877,8 +2115,12 @@ proc render*(ed: SharedEditor) =
     cstring($ed.chromeSettings.scrollbar.overviewRuler.lanes))
   ed.root.setAttr("data-ct-fold-controls",
     cstring($ed.chromeSettings.gutter.showFoldControls))
+  ed.root.setAttr("data-ct-gutter-style",
+    cstring($ed.chromeSettings.gutter.style))
   ed.root.setAttr("data-ct-gutter-git-changes",
     cstring(if ed.chromeSettings.gutter.showGitChanges: "true" else: "false"))
+  ed.root.setAttr("data-ct-gutter-diagnostics",
+    cstring(if ed.chromeSettings.gutter.showDiagnostics: "true" else: "false"))
   ed.root.setAttr("data-ct-gutter-active-line-number",
     cstring(if ed.chromeSettings.gutter.highlightActiveLineNumber: "true" else: "false"))
   ed.root.setAttr("data-ct-caret", cstring($(caretLine0 + 1)))
@@ -1898,6 +2140,10 @@ proc render*(ed: SharedEditor) =
     ev["contentWidth"] = ed.contentWidthPx
     queueRender(proc() =
       if not ed.disposed: ed.fire("contentSize", ev))
+  if lay.hidden != ed.hiddenRangesSeen:
+    ed.hiddenRangesSeen = lay.hidden
+    queueRender(proc() =
+      if not ed.disposed: ed.fire("hiddenAreas", jsNew()))
   if ed.tokensBehind: ed.tokenizeInBackground()
   ed.renderPhase = cstring""
   ed.fire("render", jsNew())
@@ -2309,10 +2555,17 @@ proc hitAt(ed: SharedEditor; clientX, clientY: float; target: JsObject;
         of "decorations": result.targetType = mtGutterLineDecorations; result.pe = peGutterLineNumber
         of "fold":
           # A line's fold chevron (Monaco's folding lane): the pointer
-          # table's `peFoldToggle`. A chevron on a line that no longer folds
-          # names no line, so its press does nothing, as it always did.
+          # table's `peFoldToggle`. Prefer the row's exact `data-line`
+          # attribute so clicking a fold chevron adjacent to a ViewZone
+          # always targets that exact line.
           result.targetType = mtGutterLineDecorations
           result.pe = peFoldToggle
+          if not isNilOrUndef(node.parentNode) and hasFn(node.parentNode, "getAttribute"):
+            let dl = node.parentNode.getAttribute(cstring"data-line")
+            if not isNilOrUndef(dl):
+              let parsed = parseInt($jsStr(dl))
+              if parsed >= 1 and parsed <= ed.index.lineCount:
+                result.line1 = parsed
           if not isFoldable(ed.index, ed.doc.state.doc, result.line1 - 1):
             result.line1 = 0
         of "zone": result.targetType = mtContentViewZone
@@ -2512,8 +2765,10 @@ proc onMouseMove(ed: SharedEditor; ev: JsObject) =
   ed.fire("mouseMove", ed.mouseEventOf(ev, h))
 
 proc onMouseUp(ed: SharedEditor; ev: JsObject) =
-  if ed.pointer.held:
-    ed.pointer.releaseEditor()
+  # Always release the pointer & ClickCounter (not just when `held`), so
+  # non-drag clicks such as fold-toggle chevrons and breakpoint glyphs clear
+  # `counter.down` and can be clicked a second time in place to unfold/untoggle.
+  ed.pointer.releaseEditor()
   let h = ed.hitAt(jsNum(ev.clientX), jsNum(ev.clientY), ev.target)
   ed.fire("mouseUp", ed.mouseEventOf(ev, h))
 
@@ -2543,18 +2798,44 @@ proc wheelPixels(lines: float): int =
   let px = WheelScrollSensitivity * lines
   -(if px < 0: int(floor(px)) else: int(ceil(px)))
 
+proc handlesMouseWheel*(ed: SharedEditor): bool =
+  ## Monaco's `scrollbar.handleMouseWheel` (default on).  Off, an up-and-down
+  ## wheel is not the editor's: it passes through to the page around it, as a
+  ## section of a whole-commit diff document asks
+  ## (`ui/unified_diff.fitSectionEditor`), so the document scrolls with the
+  ## pointer over code, not only over the gaps (Nikolay, 2026-12-15).  A
+  ## sideways one still scrolls a long line, which the page cannot.
+  ed.optionOr("scrollbar", "handleMouseWheel", toJs(true)).to(bool)
+
 proc onWheel(ed: SharedEditor; ev: JsObject) =
   # As Monaco scrolls for a wheel (`ScrollableElement._onMouseWheel`): its
   # normalised delta, the predominant axis only, Shift turning a vertical
   # wheel sideways, `SCROLL_WHEEL_SENSITIVITY` pixels a line. The raw pixel
   # delta moved this editor twice as far as Monaco a notch, so a scenario's
   # wheel steps measured on one editor overshot on the other.
+  #
+  # Monaco's `scrollbar.handleMouseWheel: false` leaves the wheel to the page,
+  # and `alwaysConsumeMouseWheel: false` lets it through whenever the editor
+  # cannot move that way. A whole-commit diff document sets both on each
+  # section's editor (unified_diff.fitSectionEditor), so the wheel scrolls the
+  # document; swallowing it here froze the Unified Diff panel under the mouse.
+  # Only the UP-AND-DOWN wheel goes to the page (`handlesMouseWheel`, below,
+  # once the axis is known): the page cannot scroll a long line, so a
+  # sideways wheel stays the editor's. An early return for every wheel used
+  # to sit here as well, and it ran first, so a diff section's long lines
+  # could not be scrolled sideways at all (2026-12-15).
+  let alwaysConsume =
+    ed.optionOr("scrollbar", "alwaysConsumeMouseWheel", toJs(true)).to(bool)
+  let top0 = ed.scrollTop
+  let left0 = ed.scrollLeft
   var ly = monacoWheelLines(ev, horizontal = false)
   var lx = monacoWheelLines(ev, horizontal = true)
   if abs(ly) >= abs(lx): lx = 0 else: ly = 0
   if ev.shiftKey.to(bool) and lx == 0:
     lx = ly
     ly = 0
+  if lx == 0 and not ed.handlesMouseWheel:
+    return
   let dy = float(wheelPixels(ly))
   let dx = float(wheelPixels(lx))
   ed.setScroll(ed.scrollTop + int(dy), ed.scrollLeft + int(dx))
@@ -2563,7 +2844,8 @@ proc onWheel(ed: SharedEditor; ev: JsObject) =
   e["deltaY"] = dy
   e["deltaX"] = dx
   ed.fire("mouseWheel", e)
-  discard ev.preventDefault()
+  if alwaysConsume or ed.scrollTop != top0 or ed.scrollLeft != left0:
+    discard ev.preventDefault()
 
 # ---------------------------------------------------------------------------
 # Find and replace
@@ -2907,14 +3189,15 @@ const DesktopMonarchDefinitions =
 var desktopLanguagesAdded = false
 
 proc lexerForLanguage*(path, language: string): LexerId =
-  # Nim, which the terminal colours with its grammar, is coloured here with
-  # the desktop's own Monarch definition (`languages/nimLanguage.js`), as
-  # Monaco colours it.
-  if language == "nim" or lowerExtension(path) in [".nim", ".nims", ".nimble"]:
+  # Nim and Web3/ZK languages (`.sol`, `.cairo`, `.move`, `.circom`, `.leo`,
+  # `.masm`, `.sw`, `.ak`, `.cdc`, `.tolk`) are coloured here with the
+  # desktop's own Monarch definitions (`monarch_desktop_languages.json`).
+  let desktop = desktopLexerForLanguage(path, language)
+  if desktop != lxNone:
     if not desktopLanguagesAdded:
       desktopLanguagesAdded = true
       addMonarchDefinitions(DesktopMonarchDefinitions)
-    return lxNim
+    return desktop
   if language in ["assembly", "asm"] or lowerExtension(path) in [".asm", ".s"]:
     return lxAsm
   result = lexerForPath(path)
@@ -3032,30 +3315,38 @@ proc themeRules(dark: bool): string =
   let infoCol = themeHex(dtColorsUiIconInformationPrimary, dark)
   let addCol = themeHex(dtColorsUiIconSuccessPrimary, dark)
   let actionCol = themeHex(dtColorsUiBorderAction, dark)
-  let gutterSep = if dark: "rgba(255,255,255,0.08)" else: "rgba(0,0,0,0.09)"
-  let activeLineTint = if dark: "rgba(255,255,255,0.045)" else: "rgba(0,0,0,0.04)"
+  let gutterSep = if dark: "rgba(255,255,255,0.08)" else: "rgba(0,0,0,0.13)"
+  let activeLineTint = if dark: "rgba(255,255,255,0.07)" else: "rgba(0,0,0,0.06)"
   let execLineTint = themeHex(dtEditorThemeExecutionLine, dark)
+  let foldFg = if dark: "#c5c5c5" else: "#424242"
   scope & " { background: var(--vscode-editor-background, " & ground & ");\n" &
   "  color: var(--vscode-editor-foreground, " & fg & "); }\n" &
   scope & " .margin { background: var(--vscode-editorGutter-background, " & ground & ");\n" &
   "  box-sizing: border-box; }\n" &
   scope & " .margin .ct-gutter-separator { background: " & gutterSep & "; }\n" &
   scope & " .margin .current-line-margin-both { background: " & activeLineTint & "; border: none; }\n" &
-  scope & " .margin .ct-gutter-exec-row { background: linear-gradient(to right, " & execLineTint & " 0, " & execLineTint & " var(--ct-gutter-sep-left, 100%), transparent var(--ct-gutter-sep-left, 100%)); }\n" &
+  scope & " .margin .ct-gutter-exec-row { background-color: " & execLineTint & "; }\n" &
   scope & " .margin .ct-gutter-exec-row .current-line-margin-both { background: transparent; }\n" &
+  scope & " .view-overlays .current-line { background: " & activeLineTint & "; }\n" &
+  # The stopped line keeps its own fill: the caret tint is not laid over it,
+  # as in the gutter above, so the editor row reads the same colour as the
+  # Variables panel's copy of that line (state.styl `.code-state-line`).
+  scope & " .view-overlays .cdr.on ~ .current-line { background: transparent; }\n" &
   scope & " .line-numbers { color: var(--vscode-editorLineNumber-foreground, " & num & "); }\n" &
   scope & " .line-numbers.active-line-number {\n" &
-  "  color: var(--vscode-editorLineNumber-activeForeground, " & activeNum & "); font-weight: 500; }\n" &
+  "  color: var(--vscode-editorLineNumber-activeForeground, " & activeNum & "); font-weight: 400; }\n" &
   scope & "[data-ct-gutter-active-line-number=\"false\"] .line-numbers.active-line-number {\n" &
   "  color: var(--vscode-editorLineNumber-foreground, " & num & "); font-weight: inherit; }\n" &
   scope & " .selected-text { background: var(--vscode-editor-inactiveSelectionBackground, " & sel & "); }\n" &
   scope & ".focused .selected-text { background: var(--vscode-editor-selectionBackground, " & sel & "); }\n" &
   scope & " .cursor { background: var(--vscode-editorCursor-foreground, " & fg & "); }\n" &
-  scope & " .ct-fold-toggle, " & scope & " .inline-folded { color: " & num & "; }\n" &
+  scope & " .ct-fold-toggle { color: var(--vscode-editorGutter-foldingControlForeground, " & foldFg & "); }\n" &
+  scope & " .inline-folded { color: " & num & "; }\n" &
   scope & " .scrollbar.vertical .slider, " & scope & " .scrollbar.horizontal .slider { background: " & fg & "; }\n" &
-  scope & " .ct-gutter-vcs-added { background: " & addCol & "; }\n" &
-  scope & " .ct-gutter-vcs-modified { background: " & warnCol & "; }\n" &
-  scope & " .ct-gutter-vcs-deleted { background: " & errCol & "; }\n" &
+  scope & " .ct-gutter-vcs-added { background: " & (if dark: "#4ADE80" else: "#16A34A") & "; }\n" &
+  scope & " .ct-gutter-vcs-modified { background: " & (if dark: "#60A5FA" else: "#2563EB") & "; }\n" &
+  scope & " .ct-gutter-vcs-deleted { background: " & (if dark: "#F85149" else: "#DC2626") & "; }\n" &
+  scope & " .ct-gutter-vcs-deleted.ct-gutter-vcs-deleted-tri { background: transparent !important; }\n" &
   scope & " .ct-overview-tick-error { background: " & errCol & "; }\n" &
   scope & " .ct-overview-tick-warning { background: " & warnCol & "; }\n" &
   scope & " .ct-overview-tick-info { background: " & infoCol & "; }\n" &
@@ -3093,6 +3384,26 @@ proc installSharedEditorStyles() =
 .ct-shared-editor .margin.margin-scrolled .ct-gutter-separator {
   background: var(--vscode-editorGroup-border, rgba(128,128,128,0.28)); }
 .ct-shared-editor .glyph-margin-widgets .cgmr { background: transparent; }
+.ct-shared-editor .glyph-margin-widgets .cgmr.ct-svg-glyph {
+  display: flex; align-items: center; justify-content: center; }
+.ct-shared-editor .glyph-margin-widgets .cgmr.ct-svg-glyph:before {
+  display: none !important; content: none !important; }
+.ct-shared-editor .glyph-margin-widgets .cgmr.ct-svg-glyph .ct-gutter-svg {
+  display: block; pointer-events: none; }
+.ct-shared-editor .ct-gutter-diag-cell {
+  display: flex; align-items: center; justify-content: center;
+  pointer-events: auto; cursor: pointer; z-index: 3; }
+.ct-shared-editor .ct-gutter-diag-cell .ct-gutter-diag-svg {
+  display: block; pointer-events: none; }
+.ct-shared-editor[data-ct-gutter-diagnostics="false"] .ct-gutter-diag-cell { display: none; }
+.ct-shared-editor[data-ct-gutter-style="compact"] .line-numbers {
+  font-size: 0.78rem !important; padding-right: 2px; }
+.ct-shared-editor[data-ct-gutter-style="compact"] .ct-fold-toggle {
+  font-size: 0.68rem !important; }
+.ct-shared-editor[data-ct-gutter-style="compact"] .ct-gutter-vcs-bar {
+  width: 2px; }
+.ct-shared-editor .ct-gutter-vcs-bar.ct-gutter-vcs-deleted-tri .ct-vcs-del-tri {
+  display: block; pointer-events: none; }
 .ct-shared-editor .line-numbers {
   text-align: right; box-sizing: border-box;
   font-variant-numeric: tabular-nums;
@@ -3100,8 +3411,7 @@ proc installSharedEditorStyles() =
   user-select: none; cursor: default; }
 .ct-shared-editor .view-line { position: absolute; width: 100%; white-space: pre; }
 .ct-shared-editor .view-overlays > div > div { pointer-events: none; }
-.ct-shared-editor .current-line { box-sizing: border-box;
-  border: 2px solid var(--vscode-editor-lineHighlightBorder, rgba(128,128,128,0.15)); }
+.ct-shared-editor .current-line { box-sizing: border-box; border: none; }
 .ct-shared-editor .bracket-match { box-sizing: border-box;
   border: 1px solid var(--vscode-editorBracketMatch-border, #888); }
 .ct-shared-editor:not(.focused) .cursor { visibility: hidden; }
@@ -3113,30 +3423,45 @@ proc installSharedEditorStyles() =
   border-bottom: 2px dotted var(--vscode-editorInfo-foreground, #3794ff); }
 .ct-shared-editor .ct-fold-toggle {
   cursor: pointer; text-align: center;
+  font-size: 0.8rem;
   display: flex; align-items: center; justify-content: center;
   transition: opacity 120ms ease; }
 .ct-shared-editor .ct-fold-toggle[data-folded="false"] { opacity: 0; }
 .ct-shared-editor .margin:hover .ct-fold-toggle[data-folded="false"],
-.ct-shared-editor .ct-fold-toggle[data-folded="false"]:focus-visible { opacity: 0.78; }
-.ct-shared-editor .ct-fold-toggle[data-folded="true"] { opacity: 0.85; }
+.ct-shared-editor .ct-fold-toggle[data-folded="false"]:focus-visible { opacity: 1; }
+.ct-shared-editor .ct-fold-toggle[data-folded="true"] { opacity: 1; }
 .ct-shared-editor .ct-fold-toggle:hover { opacity: 1; }
-.ct-shared-editor[data-ct-fold-controls="always"] .ct-fold-toggle[data-folded="false"] { opacity: 0.78; }
+.ct-shared-editor[data-ct-fold-controls="always"] .ct-fold-toggle[data-folded="false"] { opacity: 1; }
 .ct-shared-editor[data-ct-fold-controls="never"] .ct-fold-toggle { display: none; }
-.ct-shared-editor .ct-fold-chevron { pointer-events: none; display: block; }
+.ct-shared-editor .ct-fold-chevron { pointer-events: none; display: block; width: 1em; height: 1em; }
 .ct-shared-editor .ct-gutter-vcs-bar {
-  position: absolute; top: 1px; bottom: 1px; width: 3px; border-radius: 1.5px;
+  position: absolute; top: 0; bottom: 0; width: 3px; border-radius: 0;
   pointer-events: none; }
+.ct-shared-editor .ct-gutter-vcs-bar.ct-vcs-cap-top {
+  top: 1px; border-top-left-radius: 1.5px; border-top-right-radius: 1.5px; }
+.ct-shared-editor .ct-gutter-vcs-bar.ct-vcs-cap-bot {
+  bottom: 1px; border-bottom-left-radius: 1.5px; border-bottom-right-radius: 1.5px; }
+.ct-shared-editor .ct-gutter-vcs-bar.ct-gutter-vcs-deleted-tri {
+  top: auto; bottom: -3px; width: 5px; height: 6px; border-radius: 0;
+  display: flex; align-items: center; justify-content: flex-start;
+  overflow: visible; z-index: 6; }
 .ct-shared-editor[data-ct-gutter-git-changes="false"] .ct-gutter-vcs-bar { display: none; }
 .ct-shared-editor .monaco-scrollable-element { z-index: 1; }
 .ct-shared-editor .diff-hidden-lines-widget { z-index: 3; }
 .ct-shared-editor .scrollbar { z-index: 10; background: transparent; }
 .ct-shared-editor .scrollbar.vertical { cursor: default; }
 .ct-shared-editor .scrollbar.vertical .ct-overview-ruler {
-  position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+  position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  overflow: hidden; }
 .ct-shared-editor .scrollbar.vertical .ct-overview-tick {
   position: absolute; border-radius: 1px; pointer-events: auto; cursor: pointer;
   opacity: 0.88; transition: opacity 100ms ease, transform 100ms ease; }
 .ct-shared-editor .scrollbar.vertical .ct-overview-tick:hover { opacity: 1; }
+/* D-70: a 2x3 tick is drawn small but clicked big: an invisible 11px-tall
+   band the full width of the ruler (14px) is its click and tooltip area. */
+.ct-shared-editor .scrollbar.vertical .ct-overview-tick::after {
+  content: ""; position: absolute; top: -4px; bottom: -4px;
+  left: -14px; right: -14px; }
 .ct-shared-editor[data-ct-overview-ruler="false"] .ct-overview-ruler { display: none; }
 .ct-shared-editor .scrollbar.vertical .slider {
   position: absolute; right: 3px; width: 4px; border-radius: 999px; z-index: 2;
@@ -3174,7 +3499,7 @@ proc installSharedEditorStyles() =
   .ct-shared-editor .view-line span { color: CanvasText !important; }
   .ct-shared-editor .selected-text, .ct-shared-editor.focused .selected-text { background: Highlight !important; }
   .ct-shared-editor .cursor { background: CanvasText !important; }
-  .ct-shared-editor .current-line { border-color: Highlight; }
+  .ct-shared-editor .current-line { background: transparent !important; border: 2px solid Highlight; }
   .ct-shared-editor .line-numbers { color: GrayText !important; }
   .ct-shared-editor .line-numbers.active-line-number { color: CanvasText !important; }
   .ct-shared-editor .scrollbar.vertical .slider,
@@ -3294,16 +3619,18 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   ed.marginOverlays = mo
   # Monaco's glyph margin: the column (`.glyph-margin`, what a user aims at)
   # and the layer its decorations are drawn in (`.glyph-margin-widgets`).
+  let initGlyphW = $ed.glyphPx & "px"
   let gcol = createEl("div")
   gcol.setClass("glyph-margin")
   gcol.styleBox([("position", "absolute"), ("top", "0"), ("left", "0"),
-                 ("width", $GlyphMarginPx & "px"), ("height", "100%"),
+                 ("width", initGlyphW), ("height", "100%"),
                  ("pointer-events", "none")])
   margin.appendChild(gcol)
+  ed.glyphMargin = gcol
   let gl = createEl("div")
   gl.setClass("glyph-margin-widgets")
   gl.styleBox([("position", "absolute"), ("left", "0"),
-               ("width", $GlyphMarginPx & "px")])
+               ("width", initGlyphW)])
   margin.appendChild(gl)
   ed.glyphLayer = gl
   # Vertical gutter separator positioned to the LEFT of the folding lane so

@@ -6,7 +6,7 @@ import
   # the panel host (`ui/panel_host`).
   trace, event_log, terminal_output,
   repl, request_panel, trace_log, scratchpad, filesystem,
-  test_results, constraints,
+  test_results, constraints, ci_panel,
   frame_viewer, pixel_history, cell_history, shader_debug, video_player,
   vcs, unified_diff, verification,
   agent_activity, agent_workspace,
@@ -122,6 +122,10 @@ proc convertTabTitle(content: cstring): cstring =
   # caption can differ from it. `Filesystem` -> `FILES` above is the same move.
   if content == cstring"TestResults":
     return cstring"TESTS"
+  if content == cstring"CI":
+    return cstring"CI"
+  if content == cstring"CiLog":
+    return cstring"CI LOG"
   # VARIABLES, NOT "STATE" (Variable-State-Pane.md § Decisions, 2026-10-24:
   # the pane lists the variables and the watched expressions together, "the
   # Variables (formerly State panel)"). An override for the same reason as
@@ -1928,6 +1932,10 @@ proc mountPaneForState(state: GoldenItemState; host: Element = nil) =
       # shows them on the desktop and in a browser from one declaration.
       Content.TestResults,
       Content.Constraints,
+      Content.CI,
+      Content.CiLog,
+      Content.SequenceDiagram,
+      Content.ExtensionsPage,
       # PLAT-40: an IsoNim view over the session's `PointListVM`.
       Content.PointList,
       Content.Scratchpad,
@@ -1946,6 +1954,9 @@ proc mountPaneForState(state: GoldenItemState; host: Element = nil) =
       Content.CellHistory,
       Content.ShaderDebug,
       Content.VideoPlayer,
+      # The notification history: drawn by the status component, which
+      # owns the notices (`status.renderNotificationPanel`).
+      Content.Notifications,
     }
 
     var containerId: cstring
@@ -1990,6 +2001,11 @@ proc mountPaneForState(state: GoldenItemState; host: Element = nil) =
           mountCaptionBarProgress(
             cast[dom_api.Element](paneHost),
             CaptionBarProgressComponent(component))
+
+        # Notifications: the status component draws the history into every
+        # container of the pane on its next render pass.
+        if state.content == Content.Notifications:
+          if not data.ui.status.isNil: data.ui.status.redraw()
 
       # ``Content.AgentActivityDeepReview`` has no renderer of its own since
       # AA-1 deleted the roll-up.  The id survives as the review's layout
@@ -2117,6 +2133,13 @@ proc editorTabActivated(editorPath: cstring) =
 proc genericTabTitle(state: GoldenItemState): cstring =
   ## A generic pane's tab title, as both layout renderers set it: a diff's
   ## names its target, every other pane its kind's caption.
+  if state.content == Content.CiLog:
+    let component = data.ui.componentMapping[state.content][state.id]
+    if not component.isNil:
+      let logComp = CiLogTabComponent(component)
+      if not logComp.logUri.isNil and logComp.logUri.len > 0:
+        return cstring(ci_panel.ciLogTabTitle($logComp.logUri))
+    return cstring"CI LOG"
   if state.content == Content.UnifiedDiff:
     let component = data.ui.componentMapping[state.content][state.id]
     if not component.isNil:
@@ -3115,6 +3138,7 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
       content: Content
       title: cstring
       label: cstring   ## The component label used as DOM id and renderer key
+      edge: AutoHideEdge  ## The DEFAULT edge; a restored entry keeps its own
 
     # PLAT-48: THE FOOTER IS THE SHARED DEFAULT'S DOCKED PANES
     # (`codetracer_panes.sharedDefaultDocked`), translated through the one table
@@ -3129,7 +3153,14 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
       # frontend's `include`d copy of the same enum, so the ordinal carries.
       standaloneAutoHidePanels.add (content: Content(ord(row.content)),
                                     title: cstring(docked.title),
-                                    label: cstring(row.label))
+                                    label: cstring(row.label),
+                                    edge: AutoHideEdge.Bottom)
+    # The notification history starts in the RIGHT sidebar, as a side panel
+    # (slide-out, pin, dock) rather than a popover over the status bar.
+    standaloneAutoHidePanels.add (content: Content.Notifications,
+                                  title: cstring"NOTIFICATIONS",
+                                  label: cstring"notificationsComponent-0",
+                                  edge: AutoHideEdge.Right)
 
     let host = kdom.document.getElementById(cstring"auto-hide-standalone-host")
 
@@ -3193,8 +3224,9 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
         let component = data.ui.componentMapping[panelDef.content][0]
         if (not layout.isNil or not data.ui.nativeDock.isNil) and
            not component.isNil and not component.layoutItem.isNil:
-          cdebug "auto_hide: pinning GL panel '" & $panelDef.title & "' to bottom auto-hide"
-          pinPanel(layout, component.layoutItem, AutoHideEdge.Bottom)
+          cdebug "auto_hide: pinning GL panel '" & $panelDef.title & "' to " &
+            $panelDef.edge & " auto-hide"
+          pinPanel(layout, component.layoutItem, panelDef.edge)
         else:
           # GL owns the container but we cannot reach its content item yet, so
           # there is nothing to pin. Say so rather than falling through: a
@@ -3240,6 +3272,10 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
         # The panel host's pane, in the standalone host just built.
         ensurePanelMountedById(cstring"requestPanelComponent-0",
                                Content.RequestPanel, data.activeSessionIndex)
+      elif panelDef.content == Content.Notifications:
+        # Drawn by the status component on its next render pass.
+        if not data.ui.status.isNil:
+          data.ui.status.redraw()
       addStandaloneAutoHidePanel(
         panelDef.title,
         panelDef.content,
@@ -3252,7 +3288,7 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
         componentLabel = panelDef.label,
         # The DEFAULT edge only: a restored entry keeps the edge it was saved
         # with (#807).
-        edge = AutoHideEdge.Bottom)
+        edge = panelDef.edge)
   , 500)  # 500ms delay lets GL finish its internal layout cycle
 
   # Expose redrawAll on window so E2E tests can trigger Karax re-renders

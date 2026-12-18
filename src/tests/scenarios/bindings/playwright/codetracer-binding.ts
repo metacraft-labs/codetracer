@@ -1039,10 +1039,18 @@ function readSurfacePw1(root: any): void {
   const bp = (Array.from(document.querySelectorAll(".build-panel")) as HTMLElement[]).find((e) => vis(e));
   if (bp) {
     const out = bp.querySelector("#build, .build-output-container");
-    const lines = out ? (Array.from(out.children) as HTMLElement[]) : [];
+    // The log's lines as drawn (D-71: inside the open steps when the build
+    // printed step headers, the container's own children when it did not).
+    const lines = out ? (Array.from(out.querySelectorAll("[data-line]")) as HTMLElement[]) : [];
     const texts: string[] = [];
+    // D-71: the verdict bar in words, as a reader reads it — its title, then
+    // its counts ("Build failed 3 errors · 21 warnings · 0.8 s · exit code 1").
+    const verdictWords = [text(bp.querySelector(".build-command-label")),
+      (Array.from(bp.querySelectorAll(".build-verdict-part")) as HTMLElement[])
+        .filter((p) => vis(p)).map((p) => text(p)).join(" · ")]
+      .filter((w) => w.length > 0).join(" ");
     const build = node("build-panel", bp, {
-      verdict: text(bp.querySelector(".build-command-label")),
+      verdict: verdictWords,
       idle: vis(bp.querySelector(".build-empty")),
       count: lines.length, text: texts, where: whereOf(bp),
       located: lines.filter((l) => has(l, "build-clickable")).length,
@@ -1051,7 +1059,16 @@ function readSurfacePw1(root: any): void {
         : has(bp.querySelector(".build-header") ?? bp, "build-cancelled") ? "cancelled" : "none",
     });
     for (const l of lines) {
-      const t = (l.textContent ?? "").replace(/\u00a0/g, " ").replace(/\s+$/, "");
+      // D-71: a located error or warning is drawn as its icon, its location
+      // and its message; the line as the compiler printed it is the row's
+      // title. While the pointer rests on the row the tooltip holds the
+      // title, so then the drawn parts stand in, a space apart.
+      const parts = l.querySelector(".build-line-link")
+        ? (Array.from(l.querySelectorAll(".build-line-before, .build-line-link, .build-line-message")) as HTMLElement[])
+            .map((p) => (p.textContent ?? "").trim()).filter((w) => w.length > 0).join(" ")
+        : null;
+      const raw = parts === null ? (l.textContent ?? "") : (l.getAttribute("title") ?? parts);
+      const t = raw.replace(/\u00a0/g, " ").replace(/\s+$/, "");
       texts.push(t);
       const cs = getComputedStyle(l);
       const sev = has(l, "build-line-error") ? "error" : has(l, "build-line-warning") ? "warning"
@@ -1064,12 +1081,17 @@ function readSurfacePw1(root: any): void {
         styled: l.querySelector("span") !== null,
       }, [["text", t]]));
     }
-    // the header's controls, by what they are (`BuildControlTitles`, their
-    // titles; a tooltip can take a title off while the pointer rests on it)
-    for (const [cls, label] of [["build-run-btn", "Run build (no re-record)"], ["build-stop-btn", "Stop build"],
-                                ["build-clear-btn", "Clear build output"], ["build-scroll-btn", "Toggle auto-scroll"]]) {
+    // the verdict bar's actions, by what they are (`BuildControlTitles` for
+    // run, stop and clear: their titles; a tooltip can take a title off while
+    // the pointer rests on it). D-71: only the ones on screen — the bar shows
+    // the actions that apply (Stop only while a build runs, Jump to first
+    // error only after a failure).
+    for (const [cls, label] of [["build-history-btn", "History"], ["build-task-picker", "Task"],
+                                ["build-jump-btn", "Jump to first error"],
+                                ["build-run-btn", "Run build (no re-record)"], ["build-stop-btn", "Stop build"],
+                                ["build-clear-btn", "Clear build output"]]) {
       for (const b of Array.from(bp.querySelectorAll(`.build-header-controls .${cls}`)) as HTMLElement[]) {
-        build.children.push(button(b, label));
+        if (vis(b)) build.children.push(button(b, label));
       }
     }
     root.children.push(build);

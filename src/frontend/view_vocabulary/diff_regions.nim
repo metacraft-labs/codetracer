@@ -130,8 +130,11 @@ func bandAfterLine*(r: UnchangedRegion; modified: bool): int =
 const
   DragThresholdPx* = 2
     ## A press that moves no more than this is a click (Monaco's widget).
-  BandHeightPx* = 24
-    ## A collapsed region's band (Monaco's `ViewZone` of 24 px).
+  BandHeightPx* = 22
+    ## A collapsed region's band: one code row (Nikolay, 2026-12-15) — the
+    ## 2px top rule, the 18px label row and the 2px bottom rule
+    ## (`styles/components/unified_diff.styl`). Monaco's own `ViewZone` is
+    ## 24 px; this was too, and the band drew 20px of it, 1px off centre.
 
 func dragMoved*(startY, y: float): bool = abs(y - startY) > float(DragThresholdPx)
 

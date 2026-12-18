@@ -84,19 +84,25 @@ proc listenKeys(list: JsObject; onKey: proc(key, code: cstring; ctrl, shift, alt
 let ActivityScopePath = @[element(ekWindow, "window"), pane(SessionActivityScope)]
   ## Where the timeline's keys resolve.
 
+var
+  cachedActivityRouterInit = false
+  cachedActivityRouter: KeymapRouter
+
 proc routeActivityKeys*(root: JsObject; shown: proc(): SessionTimelineVM) =
   ## Route the keys pressed in the timeline under `root` (its panel; the
   ## listener sits on the panel, so it outlives the list a redraw replaces)
   ## through the base keymap's rows in the `sessionActivity` scope.
-  var router = initKeymapRouter(bkCua, KeyDelivery(frontEnd: feWeb,
-                                                   platform: hostPlatform(),
-                                                   keyProtocol: kpNative))
+  if not cachedActivityRouterInit:
+    cachedActivityRouter = initKeymapRouter(bkCua, KeyDelivery(frontEnd: feWeb,
+                                                               platform: hostPlatform(),
+                                                               keyProtocol: kpNative))
+    cachedActivityRouterInit = true
   listenKeys(root, proc(key, code: cstring; ctrl, shift, alt, meta: bool): bool =
     let vm = shown()
     if vm.isNil: return false
     # The desktop's KeyboardEvent decoder: one decoder per device.
     let name = canonicalKeyOfDom($key, $code, ctrl, shift, alt, meta)
-    let res = router.route(SessionFacts(), ActivityScopePath, nmNormal, name, 0)
+    let res = cachedActivityRouter.route(SessionFacts(), ActivityScopePath, nmNormal, name, 0)
     res.kind == erOperation and vm.runActivityOperation(res.operation))
 
 proc routeActivityPresses*(shown: proc(): SessionTimelineVM) =

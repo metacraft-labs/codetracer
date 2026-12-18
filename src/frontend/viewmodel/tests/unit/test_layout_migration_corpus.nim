@@ -26,7 +26,7 @@ import headless_app/codetracer_panes
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 15
+const ExpectedAssertions = 16
 
 var countedAssertions = 0
 
@@ -113,7 +113,13 @@ const
         {"kind": "stack", "activeIndex": 1, "children": [
           {"kind": "pane", "pane": "state"},
           {"kind": "pane", "pane": "calltrace"}]}]},
-        "docked": [], "zoom": {"mode": "region", "pane": "calltrace"}}""")]
+        "docked": [], "zoom": {"mode": "region", "pane": "calltrace"}}"""),
+    (14, """{"version": 14, "layout": {"kind": "row", "children": [
+        {"kind": "stack", "activeIndex": 0, "children": [
+          {"kind": "pane", "pane": "fileTree"},
+          {"kind": "pane", "pane": "ci"}]},
+        {"kind": "pane", "pane": "editor"}]},
+        "docked": []}""")]
   RecordedThrough = 12
     ## The last version the golden holds: it was recorded before version 13
     ## (zoom) existed. A later version's document is held to re-encoding to
@@ -159,7 +165,7 @@ suite "a saved layout of every historical version loads to the same tree":
         ck golden.hasKey(name) and $withoutVersion(golden[name]) ==
           $withoutVersion(encoded)
       else:
-        ck $encoded == $parseJson(Documents[i][1])
+        ck $withoutVersion(encoded) == $withoutVersion(parseJson(Documents[i][1]))
 
   test "the corpus covers every version this build reads":
     ck Documents.len == LayoutSchemaVersion - FirstLayoutSchemaVersion + 1

@@ -283,6 +283,9 @@ proc loadLocals(l: StopLoader; key: string) =
       answer.requestedAt = requestedAt
       if not answer.ok:
         if isCurrent:
+          if store.locals.loadedForRRTicks.val != ticks:
+            store.locals.locals.val = @[]
+            store.locals.watches.val = @[]
           store.locals.loadingState.val = lsError
         loader.settle(spLocals, key, plsFailed)
         return
@@ -297,6 +300,9 @@ proc loadLocals(l: StopLoader; key: string) =
       loader.settle(spLocals, key, plsApplied),
     onError = proc(message: string) =
       if loader.sentFor[spLocals] == key:
+        if store.locals.loadedForRRTicks.val != ticks:
+          store.locals.locals.val = @[]
+          store.locals.watches.val = @[]
         store.locals.loadingState.val = lsError
       loader.settle(spLocals, key, plsFailed))
 
@@ -433,6 +439,21 @@ proc reload*(l: StopLoader; pane: StopPane) =
     return
   l.sentFor[pane] = ""
   l.loadStop()
+
+proc resetForProcessSwitch*(l: StopLoader) =
+  ## Forget cached per-stop load keys after switching active process in a
+  ## multi-process session so the next move in the newly selected process
+  ## always loads fresh locals/flow/stack without hitting stale keys.
+  if l.isNil:
+    return
+  for p in StopPane:
+    l.sentFor[p] = ""
+    l.retriedFor[p] = ""
+    l.timedOutAt[p] = ""
+    l.status[p].val = plsNone
+  l.localsAskedFor = ""
+  l.localsAskedBudget = 0
+  l.followedStop = ""
 
 proc setPaneOpen*(l: StopLoader; pane: StopPane; open: bool) =
   ## Open or close `pane`. Opening it while following loads it for the

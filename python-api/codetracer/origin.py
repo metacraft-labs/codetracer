@@ -24,10 +24,11 @@ from __future__ import annotations
 
 import enum
 import os
-from dataclasses import dataclass, field
-from typing import Any, Iterable, Optional
+from dataclasses import dataclass, field, replace
+from typing import Any, Callable, Iterable, Optional
 
-from codetracer.types import Location
+from codetracer.exceptions import NavigationError
+from codetracer.types import DictAccessMixin, Location
 
 
 # ---------------------------------------------------------------------------
@@ -150,6 +151,78 @@ class FrameTransition:
 
 
 @dataclass(frozen=True)
+class CorrelationTransition(DictAccessMixin):
+    """Cross-process/cross-thread correlation boundary crossed by an origin hop.
+
+    Mirrors ``Correlation-Markers.md`` §6.1 / ``Value-Origin-Tracking.md`` §4.4.
+    """
+
+    direction: str
+    boundary_id: str
+    match_key_text: str = ""
+    match_key_value: str = ""
+    display_variable_text: Optional[str] = None
+    display_variable_value: Optional[str] = None
+    description: Optional[str] = None
+    matched_recording_id: Optional[str] = None
+    matched_step_id: Optional[int] = None
+
+    @classmethod
+    def from_wire(cls, data: dict) -> "CorrelationTransition":
+        matched_step = data.get("matchedStepId", data.get("matched_step_id"))
+        return cls(
+            direction=str(data.get("direction", "")),
+            boundary_id=str(
+                data.get("boundaryId", data.get("boundary_id", ""))
+            ),
+            match_key_text=str(
+                data.get("matchKeyText", data.get("match_key_text", ""))
+            ),
+            match_key_value=_render_value_record(
+                data.get("matchKeyValue", data.get("match_key_value"))
+            ),
+            display_variable_text=data.get(
+                "displayVariableText", data.get("display_variable_text")
+            ),
+            display_variable_value=(
+                _render_value_record(
+                    data.get(
+                        "displayVariableValue",
+                        data.get("display_variable_value"),
+                    )
+                )
+                if (
+                    data.get("displayVariableValue") is not None
+                    or data.get("display_variable_value") is not None
+                )
+                else None
+            ),
+            description=data.get("description"),
+            matched_recording_id=data.get(
+                "matchedRecordingId", data.get("matched_recording_id")
+            ),
+            matched_step_id=(
+                int(matched_step) if matched_step is not None else None
+            ),
+        )
+
+    def summary(self) -> str:
+        target = self.matched_recording_id or "?"
+        step = (
+            f"@{self.matched_step_id}"
+            if self.matched_step_id is not None
+            else ""
+        )
+        return (
+            f"[{self.boundary_id}] {self.direction} "
+            f"key={self.match_key_value or self.match_key_text} -> {target}{step}"
+        )
+
+    def __str__(self) -> str:
+        return self.summary()
+
+
+@dataclass(frozen=True)
 class OriginHop:
     """One hop in a value-origin chain — mirrors ``db_backend::task::OriginHop``."""
 
@@ -164,10 +237,20 @@ class OriginHop:
     operand_snapshots: tuple[OperandSnapshot, ...]
     truncated_operands: bool
     confidence: float
+    correlation_transition: Optional[CorrelationTransition] = None
+    recording_id: Optional[str] = None
+    ticks: Optional[int] = None
+    _goto_fn: Optional[Callable[[], Location]] = field(
+        default=None, repr=False, compare=False
+    )
 
     @classmethod
     def from_wire(cls, data: dict) -> "OriginHop":
         loc = data.get("location") or {}
+        corr_raw = data.get(
+            "correlationTransition", data.get("correlation_transition")
+        )
+        ticks_raw = data.get("ticks", loc.get("rrTicks"))
         return cls(
             kind=OriginKind(data.get("kind", "unknown")),
             target_expr=data.get("targetExpr", ""),
@@ -191,7 +274,39 @@ class OriginHop:
             ),
             truncated_operands=bool(data.get("truncatedOperands", False)),
             confidence=float(data.get("confidence", 0.0)),
+            correlation_transition=(
+                CorrelationTransition.from_wire(corr_raw)
+                if isinstance(corr_raw, dict)
+                else None
+            ),
+            recording_id=data.get("recordingId", data.get("recording_id")),
+            ticks=int(ticks_raw) if isinstance(ticks_raw, int) else None,
         )
+
+    def goto(self) -> Location:
+        """Navigate to this hop's execution point (switching process if needed)."""
+        if self._goto_fn is None:
+            raise NavigationError(
+                f"OriginHop at {self.location} (step={self.step_id}) is not bound "
+                f"to a live Trace or Session; obtain it via trace.origin(...)."
+            )
+        return self._goto_fn()
+
+    def summary(self) -> str:
+        role_prefix = f"{self.recording_id}:" if self.recording_id else ""
+        src = self.source_text.strip() or f"{self.target_expr} = {self.source_expr}"
+        extra = (
+            f" {self.correlation_transition.summary()}"
+            if self.correlation_transition is not None
+            else ""
+        )
+        return (
+            f"[{self.kind.value}] {role_prefix}{_format_location(self.location)} "
+            f"step={self.step_id} {src}{extra}"
+        )
+
+    def __str__(self) -> str:
+        return self.summary()
 
 
 @dataclass(frozen=True)
@@ -292,6 +407,16 @@ class OriginChain:
     def __getitem__(self, index: int) -> OriginHop:
         return self.hops[index]
 
+    def bind_navigator(
+        self, navigator: Callable[[OriginHop], Location]
+    ) -> "OriginChain":
+        """Return a copy of this chain whose hops support fluent ``.goto()``."""
+        bound_hops = tuple(
+            replace(hop, _goto_fn=lambda h=hop: navigator(h))
+            for hop in self.hops
+        )
+        return replace(self, hops=bound_hops)
+
     # ----- Renderers -----------------------------------------------
 
     def to_text(self) -> str:
@@ -306,6 +431,13 @@ class OriginChain:
     def to_markdown(self) -> str:
         """Render the chain as a GitHub-friendly markdown report."""
         return _render_markdown(self)
+
+    def summary(self) -> str:
+        """Return a compact LLM-readable summary (delegates to :meth:`to_text`)."""
+        return self.to_text()
+
+    def __str__(self) -> str:
+        return self.summary()
 
 
 # ---------------------------------------------------------------------------
@@ -386,9 +518,12 @@ def _render_text(chain: OriginChain) -> str:
                 + f" {hop.frame_transition.from_function} -> "
                 + f"{hop.frame_transition.to_function}"
             )
-        out.append(f"  {idx}. [{glyph}] {location}{frame}")
+        role_prefix = f"{hop.recording_id}:" if hop.recording_id else ""
+        out.append(f"  {idx}. [{glyph}] {role_prefix}{location}{frame}")
         source_text = hop.source_text.strip() or f"{hop.target_expr} = {hop.source_expr}"
         out.append(f"     {source_text}")
+        if hop.correlation_transition is not None:
+            out.append(f"     <~> {hop.correlation_transition.summary()}")
         if hop.kind == OriginKind.COMPUTATIONAL and hop.operand_snapshots:
             for operand in hop.operand_snapshots:
                 out.append(f"       - {operand.name} = {operand.value}")
@@ -501,6 +636,7 @@ def _render_value_record(value: Any) -> str:
 
 
 __all__ = [
+    "CorrelationTransition",
     "OriginChain",
     "OriginHop",
     "OperandSnapshot",

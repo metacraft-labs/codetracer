@@ -145,6 +145,15 @@ type
       reviewDataset*: string
         ## PLAT-54: `--deepreview=<dataset>` — the review the window opens on
         ## (the desktop's `--deepreview`), entered into the VCS pane; "".
+      collabJoin*: string
+        ## `--collab-join <url>` — connect this TUI session to a live
+        ## cross-surface collaboration room hub (`ws://.../collab/ws/<room>` or
+        ## `http://.../collab/join/<room>`).
+      collabName*: string
+        ## `--collab-name <name>` — display name shown to other room peers.
+      collabSurface*: string
+        ## `--collab-surface <tui|nvim|emacs>` — surface identifier advertised
+        ## to the room hub (default `"tui"`).
       dividers*: DividerChoice
         ## PLAT-50: `--dividers=strip|subtle` — the colour a pane divider is
         ## drawn in (`roles.DividerChoice`); `strip` when absent.
@@ -516,6 +525,9 @@ proc parseTuiCommand*(args: openArray[string]): TuiCommand =
   var replayKeys = ""
   var reviewSession = ""
   var reviewDataset = ""
+  var collabJoin = ""
+  var collabName = ""
+  var collabSurface = "tui"
   var layoutBinding = false
   var noFlowOverlay = false
   var dividers = dcStrip
@@ -583,6 +595,21 @@ proc parseTuiCommand*(args: openArray[string]): TuiCommand =
       # same one thing twice, and there is no second display mode left for it
       # to contradict.
       mode = tckHeadless
+    of "--collab-join":
+      if i > high(args):
+        return TuiCommand(kind: tckUsageError, message: "'--collab-join' needs a room URL")
+      collabJoin = args[i]
+      inc i
+    of "--collab-name":
+      if i > high(args):
+        return TuiCommand(kind: tckUsageError, message: "'--collab-name' needs a display name")
+      collabName = args[i]
+      inc i
+    of "--collab-surface":
+      if i > high(args):
+        return TuiCommand(kind: tckUsageError, message: "'--collab-surface' needs a surface name (tui|nvim|emacs)")
+      collabSurface = args[i]
+      inc i
     of "-t":
       # THE ONLY SHORT OPTION §6.2 GIVES A VALUE TO, and it is written
       # `-t, --theme=<name>` there, so the separated spelling is the one a user
@@ -727,6 +754,21 @@ proc parseTuiCommand*(args: openArray[string]): TuiCommand =
                 kind: tckUsageError,
                 message: "'--deepreview' needs a review dataset")
             reviewDataset = datasetPath
+            break options
+          let (isCollabJoin, cJoinVal) = optionValue(arg, "--collab-join")
+          if isCollabJoin:
+            if cJoinVal.len == 0:
+              return TuiCommand(kind: tckUsageError, message: "'--collab-join' needs a room URL")
+            collabJoin = cJoinVal
+            break options
+          let (isCollabName, cNameVal) = optionValue(arg, "--collab-name")
+          if isCollabName:
+            collabName = cNameVal
+            break options
+          let (isCollabSurf, cSurfVal) = optionValue(arg, "--collab-surface")
+          if isCollabSurf:
+            if cSurfVal.len > 0:
+              collabSurface = cSurfVal
             break options
           let (planned, owner) = plannedOption(arg)
           if planned:
@@ -962,7 +1004,9 @@ proc parseTuiCommand*(args: openArray[string]): TuiCommand =
                liveResize: settingOverrides[lsLiveResize],
                overflowMarkers: settingOverrides[lsOverflowMarkers],
                layoutFlags: layoutFlags, keymap: keymap,
-               reviewSession: reviewSession, reviewDataset: reviewDataset)
+               reviewSession: reviewSession, reviewDataset: reviewDataset,
+               collabJoin: collabJoin, collabName: collabName,
+               collabSurface: collabSurface)
   else:
     TuiCommand(kind: tckOpenTrace, tracePath: tracePath, flags: flags,
                gotoTick: gotoTick, recordKeys: recordKeys,
@@ -972,4 +1016,6 @@ proc parseTuiCommand*(args: openArray[string]): TuiCommand =
                liveResize: settingOverrides[lsLiveResize],
                overflowMarkers: settingOverrides[lsOverflowMarkers],
                layoutFlags: layoutFlags, keymap: keymap,
-               reviewSession: reviewSession, reviewDataset: reviewDataset)
+               reviewSession: reviewSession, reviewDataset: reviewDataset,
+               collabJoin: collabJoin, collabName: collabName,
+               collabSurface: collabSurface)

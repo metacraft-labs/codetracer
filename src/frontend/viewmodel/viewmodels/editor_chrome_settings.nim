@@ -47,6 +47,20 @@ type
     fcmAlways = "always"
     fcmNever = "never"
 
+  GutterStyle* = enum
+    gsRail = "rail"
+    gsNested = "nested"
+    gsIdeFull = "ide-full"
+    gsCompact = "compact"
+
+  GutterDiagnosticKind* = enum
+    gdkNone = "none"
+    gdkError = "error"
+    gdkWarning = "warning"
+    gdkInfo = "info"
+    gdkHint = "hint"
+    gdkQuickFix = "quick-fix"
+
   OverviewRulerConfig* = object
     enabled*: bool
     lanes*: int
@@ -63,7 +77,9 @@ type
     overviewRuler*: OverviewRulerConfig
 
   GutterConfig* = object
+    style*: GutterStyle
     showGitChanges*: bool
+    showDiagnostics*: bool
     showFoldControls*: FoldControlsMode
     highlightActiveLineNumber*: bool
 
@@ -147,7 +163,9 @@ const
   )
 
   DefaultGutterConfig* = GutterConfig(
+    style: gsRail,
     showGitChanges: true,
+    showDiagnostics: true,
     showFoldControls: fcmMouseover,
     highlightActiveLineNumber: true
   )
@@ -220,6 +238,14 @@ func parseFoldControlsMode*(word: string): tuple[ok: bool; value: FoldControlsMo
   of "never", "hidden", "off", "none": (true, fcmNever)
   else: (false, fcmMouseover)
 
+func parseGutterStyle*(word: string): tuple[ok: bool; value: GutterStyle] =
+  case normalizeWord(word)
+  of "rail", "left-rail", "left", "default": (true, gsRail)
+  of "nested", "centered", "overlay": (true, gsNested)
+  of "ide-full", "ide", "full": (true, gsIdeFull)
+  of "compact", "slim", "dense": (true, gsCompact)
+  else: (false, gsRail)
+
 func normalized*(cfg: OverviewRulerConfig): OverviewRulerConfig =
   ## Ensure `lanes` is always within `1..3`.
   result = cfg
@@ -284,10 +310,20 @@ proc applyChromeEntry*(s: var EditorChromeSettings; pathKey, value: string;
     if ok: s.scrollbar.overviewRuler.showCursor = v
     else: problems.add "editor.scrollbar.overviewRuler.showCursor is true or false, not '" &
                        value & "'"
+  of "gutter.style":
+    let (ok, v) = parseGutterStyle(value)
+    if ok: s.gutter.style = v
+    else: problems.add "editor.gutter.style is rail, nested, ide-full or compact, not '" &
+                       value & "'"
   of "gutter.showGitChanges":
     let (ok, v) = parseBoolSetting(value)
     if ok: s.gutter.showGitChanges = v
     else: problems.add "editor.gutter.showGitChanges is true or false, not '" &
+                       value & "'"
+  of "gutter.showDiagnostics":
+    let (ok, v) = parseBoolSetting(value)
+    if ok: s.gutter.showDiagnostics = v
+    else: problems.add "editor.gutter.showDiagnostics is true or false, not '" &
                        value & "'"
   of "gutter.showFoldControls":
     let (ok, v) = parseFoldControlsMode(value)

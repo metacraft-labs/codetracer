@@ -171,3 +171,77 @@
 
 .status-notification.ct-notification.ct-notification-success-tertiary
   color: colors-ui-text-success-primary
+
+
+// The Notifications panel: the notification history, a right-sidebar panel
+// (`Content.Notifications`; slide-out, pin, dock like the other side panels),
+// laid out as the PROBLEMS pane (Nikolay, 2026-12-17). It reuses the Problems
+// classes for the header band, counts, filter buttons, rows and empty message
+// (`problems.styl`, rendered by `isonim_status_view.renderNotificationHistory`),
+// so the two cannot drift apart; only what Problems has no counterpart for
+// lives here. The panel's tab gives the title and the ×.
+#notifications-container.notification-history
+  box-sizing: border-box
+  width: 100%
+  height: 100%
+  display: flex
+  flex-direction: column
+  overflow: hidden
+  background-color: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+  font-size: 0.8125rem
+  text-align: left
+
+  .notification-history-list
+    flex: 1 1 auto
+    min-height: 0
+
+  // A count: the kind's alert icon (D-38) and its number, 4px apart.
+  .notification-history-count
+    display: inline-flex
+    align-items: center
+    gap: 0.25rem
+
+  // The Design System's alert icons (the toasts' ones, above), 14px, in each
+  // kind's icon token.
+  .notification-history-icon
+    mask-icon(ICON_ALERT_INFO, 0.875rem)
+    flex: 0 0 auto
+    align-self: center
+    color: colors-ui-icon-information-primary
+
+    &.warning
+      color: colors-ui-icon-warning-primary
+      -webkit-mask-image: ICON_ALERT_WARNING
+      mask-image: ICON_ALERT_WARNING
+
+    &.error
+      color: colors-ui-icon-error-primary
+      -webkit-mask-image: ICON_ALERT_ERROR
+      mask-image: ICON_ALERT_ERROR
+
+    &.success
+      color: colors-ui-icon-success-primary
+      -webkit-mask-image: ICON_ALERT_SUCCESS
+      mask-image: ICON_ALERT_SUCCESS
+
+  // A row centres its pieces (Problems' rows align on the text baseline,
+  // which an icon has none of).
+  .notification-history-row
+    align-items: center
+
+  // Success has no Problems counterpart: its own edge colour.
+  .problems-severity-success
+    border-left: 0.1875rem solid colors-ui-icon-success-primary
+
+  // The time: Problems' location column, at the right end of the row.
+  .notification-history-time
+    margin-left: auto
+    font-variant-numeric: tabular-nums
+
+  // An action ("Open log", "Retry"…) is a small button on the row, the
+  // filter buttons' look.
+  .notification-action-button
+    flex: 0 0 auto
+    cursor: pointer

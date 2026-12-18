@@ -11,6 +11,7 @@ from viewmodel / viewmodels / c_formatter import FormattedCResult,
   formatGeneratedC, primaryFormattedRow, rawLine1OfFormattedRow
 from viewmodel / viewmodels / nim_c_producer import isGeneratedNimC
 from ui / editor_chrome import demangleNimIdentifiersOfConfig
+from ui / code_font import currentCodeFontEditorFamily
 from ui / native_dock import NativeDock, nativeDockOf, openPane, activatePane,
   findPane, findPaneByLabel
 from headless_app / desktop_panes import paneOfContent
@@ -41,8 +42,11 @@ proc codeFontFamily*(ui: Components): cstring =
   ## Every editor goes through here rather than naming a face itself, so a font
   ## chosen from the menus only has to be written to `ui.codeFontFamily` to take
   ## effect everywhere.
+  ##
+  ## The default is View > Fonts' choice in force (`ui/code_font`, D-81),
+  ## which is Space Mono until the user picks another.
   if ui.isNil or ui.codeFontFamily.isNil or ui.codeFontFamily == cstring"":
-    CODE_FONT_FAMILY
+    cstring(currentCodeFontEditorFamily())
   else:
     ui.codeFontFamily
 
@@ -161,7 +165,7 @@ proc makeEditorViewDetailed*(
   ## `openNewEditorView`, which exists to ASK a host for the source and would
   ## send a `tab-load` for a path no filesystem has.
 
-const WindowUniqueIdContents* = {Content.EditorView, Content.UnifiedDiff}
+const WindowUniqueIdContents* = {Content.EditorView, Content.UnifiedDiff, Content.CiLog}
   ## The panes whose ids must be unique across EVERY tab of the window, not
   ## only within the tab that opens them (issue #835).
   ##
@@ -428,6 +432,16 @@ proc makeTestResultsComponent*(data: Data, id: int): TestResultsComponent =
   when defined(ctRenderer):
     data.registerComponent(result, Content.TestResults)
 
+proc makeCIComponent*(data: Data, id: int): CIComponent =
+  result = CIComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.CI)
+
+proc makeCiLogTabComponent*(data: Data, id: int): CiLogTabComponent =
+  result = CiLogTabComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.CiLog)
+
 proc makePointListComponent*(data: Data, id: int): PointListComponent =
   result = PointListComponent(id: id)
   when defined(ctRenderer):
@@ -437,6 +451,20 @@ proc makeConstraintsComponent*(data: Data, id: int): ConstraintsComponent =
   result = ConstraintsComponent(id: id)
   when defined(ctRenderer):
     data.registerComponent(result, Content.Constraints)
+
+proc makeSequenceDiagramComponent*(data: Data, id: int): SequenceDiagramComponent =
+  result = SequenceDiagramComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.SequenceDiagram)
+
+proc makeExtensionsPageComponent*(data: Data, id: int): ExtensionsPageComponent =
+  result = ExtensionsPageComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.ExtensionsPage)
+proc makeNotificationsComponent*(data: Data, id: int): NotificationsComponent =
+  result = NotificationsComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.Notifications)
 
 proc makeTraceLogComponent*(data: Data, id: int): TraceLogComponent =
   result = TraceLogComponent(
@@ -1199,7 +1227,12 @@ proc makeComponent*(data: Data, content: Content, id: int, path: cstring = "", n
   of Content.Repl:            data.makeReplComponent(id)
   of Content.TraceLog:        data.makeTraceLogComponent(id)
   of Content.TestResults:     data.makeTestResultsComponent(id)
+  of Content.CI:              data.makeCIComponent(id)
+  of Content.CiLog:           data.makeCiLogTabComponent(id)
   of Content.Constraints:     data.makeConstraintsComponent(id)
+  of Content.SequenceDiagram: data.makeSequenceDiagramComponent(id)
+  of Content.ExtensionsPage:  data.makeExtensionsPageComponent(id)
+  of Content.Notifications:   data.makeNotificationsComponent(id)
   of Content.TerminalOutput:  data.makeTerminalOutputComponent(id)
   of Content.Shell:           data.makeShellComponent(id)
   of Content.StepList:        data.makeStepListComponent(id)
@@ -1509,6 +1542,8 @@ proc openNativeLayoutTab(
         if id != -1: id else: data.generateId(content), layoutPath)
       if content == Content.UnifiedDiff:
         cast[UnifiedDiffComponent](c).diffTarget = layoutPath
+      elif content == Content.CiLog:
+        cast[CiLogTabComponent](c).logUri = layoutPath
       c
   if content == Content.NoInfo:
     cast[NoSourceComponent](comp).message = noInfoMessage
@@ -1675,6 +1710,8 @@ proc openLayoutTab*(
         # The tab's identity: `independentTabPath` reads it back so a second
         # request for the same diff focuses this tab (#611).
         cast[UnifiedDiffComponent](comp).diffTarget = layoutPath
+      elif content == Content.CiLog:
+        cast[CiLogTabComponent](comp).logUri = layoutPath
       comp
     else:
       data.ui.editors[layoutPath]
