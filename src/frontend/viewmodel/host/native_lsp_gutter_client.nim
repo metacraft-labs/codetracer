@@ -20,8 +20,10 @@
 ## Every request's bookkeeping is removed when it is answered, fails, or is
 ## cancelled, so nothing grows without bound. `stop()` kills the server and
 ## never waits for it: the threads end when the pipes close and are joined
-## then (`reapDetachedLspClients`), so a stopped client is reclaimed, not kept
-## forever.
+## then (`reapDetachedLspClients`), and the server's exit is collected once it
+## has one, so a stopped client is reclaimed and a restarted server leaves no
+## zombie. A broken pipe's SIGPIPE is blocked in the writer thread alone; the
+## rest of the process and every child it spawns keep the default.
 ##
 ## Native (C) backend only.
 
@@ -307,6 +309,17 @@ proc readerLoop(args: LspReaderArgs) {.thread.} =
   args.shared.readerDone.store(true)
 
 proc writerLoop(args: LspWriterArgs) {.thread.} =
+  # A server that exits while this thread writes its stdin raises SIGPIPE at
+  # THIS thread, which would kill the whole front-end. The signal is blocked
+  # here only — not ignored process-wide, which every child the front-end
+  # spawns (git, builds, the Shell pane's shell) would inherit — so the write
+  # fails with EPIPE instead and the frames are dropped (the reader reports
+  # the crash). A pending, blocked SIGPIPE dies with the thread.
+  when defined(posix):
+    var blocked, previous: Sigset
+    discard sigemptyset(blocked)
+    discard sigaddset(blocked, SIGPIPE)
+    discard pthread_sigmask(SIG_BLOCK, blocked, previous)
   var broken = false
   while true:
     let job = args.shared.writes.recv()
@@ -386,6 +399,15 @@ proc sendJsonRpc*(c: NativeLspGutterClient; msg: JsonNode): bool =
   ## Queue a message for the server; never blocks on its pipe.
   c.enqueue(msg)
 
+proc serverPid*(c: NativeLspGutterClient): int =
+  ## The language server's process id (-1 once the client let go of it).
+  if c.isNil or c.process.isNil: -1 else: c.process.processID
+
+proc framesWritten*(c: NativeLspGutterClient): int =
+  ## Frames the writer thread has finished with (written, or dropped on a
+  ## broken pipe).
+  if c.isNil or c.shared.isNil: 0 else: c.shared.written.load()
+
 proc queuedFrameCount*(c: NativeLspGutterClient): int =
   if c.isNil: 0 else: c.queued.len
 
@@ -394,23 +416,11 @@ proc pendingRequestCount*(c: NativeLspGutterClient): int =
   ## error and cancel).
   if c.isNil: 0 else: c.pendingActions.len
 
-var sigpipeIgnored = false
-
-proc ignoreSigpipe() =
-  ## A server that exits while the writer thread writes its stdin would
-  ## otherwise kill the whole front-end with SIGPIPE; ignored, the write fails
-  ## with EPIPE and the writer drops the frames (the reader reports the crash).
-  when defined(posix):
-    if not sigpipeIgnored:
-      sigpipeIgnored = true
-      discard posix.signal(SIGPIPE, SIG_IGN)
-
 proc startNativeLspGutterClient*(command: string; args: openArray[string] = [];
                                  workingDir = "";
                                  wakeWrite: cint = -1): NativeLspGutterClient =
   ## Spawn a real stdio LSP server process and attach the reader, writer and
   ## stderr threads. Sends `initialize` without waiting for the reply.
-  ignoreSigpipe()
   let procObj = startProcess(command, workingDir = workingDir,
                              args = args, options = {poUsePath})
   let shared = cast[ptr LspShared](allocShared0(sizeof(LspShared)))
@@ -663,24 +673,50 @@ proc threadsDone(c: NativeLspGutterClient): bool =
   c.shared.readerDone.load() and c.shared.writerDone.load() and
     c.shared.stderrDone.load()
 
+var unreapedServers: seq[Process]
+  ## Killed servers whose exit has not been collected yet (`reapServers`).
+
+proc reapServers() =
+  ## Collect the exit of every killed server that has exited (`waitpid`
+  ## with WNOHANG, through `peekExitCode`), so none stays a zombie; one still
+  ## running is tried again on the next call. Never blocks.
+  var kept: seq[Process] = @[]
+  for p in unreapedServers:
+    var exited = true
+    try:
+      exited = p.peekExitCode() != -1
+    except CatchableError:
+      exited = true
+    if exited:
+      try: p.close()
+      except CatchableError: discard
+    else:
+      kept.add p
+  unreapedServers = kept
+
+proc unreapedServerCount*(): int =
+  ## Killed servers still waiting to be reaped (headless verification).
+  reapServers()
+  unreapedServers.len
+
 proc reclaim(c: NativeLspGutterClient) =
   joinThread(c.readerThread)
   joinThread(c.writerThread)
   joinThread(c.stderrThread)
   if not c.process.isNil:
-    try:
-      c.process.close()
-    except CatchableError:
-      discard
+    unreapedServers.add c.process
     c.process = nil
+    reapServers()
   c.shared.events.close()
   c.shared.writes.close()
   deallocShared(c.shared)
   c.shared = nil
 
 proc reapDetachedLspClients*(): int =
-  ## Join and free every stopped client whose threads have finished. Never
-  ## blocks; answers how many were reclaimed.
+  ## Join and free every stopped client whose threads have finished, and reap
+  ## killed servers that have exited. Never blocks; answers how many clients
+  ## were reclaimed.
+  reapServers()
   var kept: seq[NativeLspGutterClient] = @[]
   for c in detachedLspClients:
     if not c.shared.isNil and c.threadsDone():

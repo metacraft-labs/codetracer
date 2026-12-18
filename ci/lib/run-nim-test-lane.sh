@@ -381,6 +381,15 @@ fi
 ct_user_state_guard_start
 _ct_user_state_where="$(ct_user_state_guard_dirs_text)"
 backend="$(test_lane_backend "${lane}")"
+# The editor gutter's language servers (CTFEAT-M5, `native_gutter_host`)
+# start for a file whose server is installed. The GPUI and terminal suites
+# draw editors headless and compare what they draw: a language server they
+# did not ask for would make their output wait on it and differ by machine.
+# Off unless the caller asks (`CODETRACER_GUTTER_LSP=1`); suites that test the
+# gutter's servers start their own explicitly.
+case "${lane}" in
+gpui-* | tui | tui-*) export CODETRACER_GUTTER_LSP="${CODETRACER_GUTTER_LSP:-0}" ;;
+esac
 read -r -a extra_flags <<<"$(test_lane_extra_flags "${lane}")"
 lane_run_libs="$(test_lane_run_library_path "${lane}")"
 # Expanded below as ${extra_flags[@]+"${extra_flags[@]}"}, not

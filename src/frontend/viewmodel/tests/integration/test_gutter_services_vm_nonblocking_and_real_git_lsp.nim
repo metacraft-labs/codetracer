@@ -28,6 +28,8 @@
 ##   nim c -r --threads:on src/frontend/viewmodel/tests/integration/test_gutter_services_vm_nonblocking_and_real_git_lsp.nim
 
 import std/[algorithm, json, os, osproc, strutils, tables, times, unittest]
+when defined(posix):
+  import std/posix
 
 import isonim_gpui/[renderer, bindings]
 import isonim_tui
@@ -705,6 +707,129 @@ suite "CTFEAT-M5 NativeLspGutterClient hardening":
       check c.sendCodeActionRequest(uint64(i), "file:///a.nr", 1, 1, [])
       c.sendCancelRequest(uint64(i))
     check c.pendingRequestCount == 0
+
+proc sigMaskOf(statusText, field: string): uint64 =
+  ## A `/proc/<pid>/status` signal mask line (`SigIgn:`, `SigBlk:`), parsed.
+  for line in statusText.splitLines():
+    if line.startsWith(field & ":"):
+      return fromHex[uint64](line[field.len + 1 .. ^1].strip())
+
+const SigpipeBit = 1'u64 shl (13 - 1)
+  ## SIGPIPE (13) in a Linux signal mask.
+
+proc zombieOrGone(pid: int): bool =
+  ## Whether `pid` has exited: gone from /proc, or a zombie nobody reaped yet.
+  let stat = "/proc/" & $pid & "/stat"
+  if not fileExists(stat): return true
+  try:
+    let fields = readFile(stat).rsplit(')', maxsplit = 1)
+    fields.len == 2 and fields[1].strip.startsWith("Z")
+  except IOError:
+    true
+
+# This suite controls the disposition it tests: whatever ran it (a shell, a
+# harness) may have left SIGPIPE ignored, and an ignored disposition is
+# inherited across exec. With the default restored, a broken pipe kills a
+# process unless something blocks or ignores it — so the writer test below
+# FAILS BY DYING if the client's own blocking is gone.
+when defined(posix):
+  discard posix.signal(SIGPIPE, SIG_DFL)
+
+suite "CTFEAT-M5 NativeLspGutterClient: SIGPIPE stays the writer's, servers are reaped":
+  test "a child spawned while a client runs keeps the default SIGPIPE disposition":
+    let tmpDir = getTempDir() / ("ct_gutter_sigpipe_" & $getCurrentProcessId())
+    removeDir(tmpDir)
+    createDir(tmpDir)
+    defer: removeDir(tmpDir)
+    let serverPy = tmpDir / "srv.py"
+    writeFile(serverPy, RealStdioLspServerPy)
+    let c = startNativeLspGutterClient("python3", @[serverPy], workingDir = tmpDir)
+    defer: c.stop()
+    let t0 = epochTime()
+    while not c.initialized and epochTime() - t0 < 5.0:
+      discard c.drainInto(nil)
+      sleep(10)
+    check c.initialized
+    # This process: SIGPIPE neither ignored nor blocked on the main thread.
+    let own = readFile("/proc/self/status")
+    check (sigMaskOf(own, "SigIgn") and SigpipeBit) == 0
+    check (sigMaskOf(own, "SigBlk") and SigpipeBit) == 0
+    # A child the front-end spawns (git, a build, the Shell pane's shell)
+    # inherits the default disposition: it dies of a broken pipe as tools
+    # expect, rather than looping on EPIPE.
+    let (childStatus, rc) = execCmdEx("cat /proc/self/status")
+    check rc == 0
+    check (sigMaskOf(childStatus, "SigIgn") and SigpipeBit) == 0
+    check (sigMaskOf(childStatus, "SigBlk") and SigpipeBit) == 0
+    let (piped, rc2) = execCmdEx("yes | head -1")
+    check rc2 == 0 and piped.strip == "y"
+    # (The Python server's own mask says nothing: CPython ignores SIGPIPE
+    # itself at start-up. `cat` above is the inheritance check.)
+
+  test "the writer thread survives a server that closed its stdin":
+    # The server exits at once. Frames handed to the writer after that are
+    # written into a pipe with no reader: EPIPE, and SIGPIPE raised at the
+    # writer thread. With SIGPIPE at its default (above), this process dies
+    # here unless the writer thread blocks it. Nothing is drained until the
+    # frames are written, so the client still sends them.
+    let c = startNativeLspGutterClient("sh", @["-c", "exec 0<&-; exit 0"])
+    let pid0 = c.serverPid
+    let tExit = epochTime()
+    while not zombieOrGone(pid0) and epochTime() - tExit < 5.0:
+      sleep(10)
+    check zombieOrGone(pid0)
+    let big = repeat("z", 200_000)
+    for i in 1 .. 10:
+      c.sendDidChange("file:///gone" & $i & ".nr", uint64(i), big)
+    let t0 = epochTime()
+    while c.framesWritten < WriterWindow and epochTime() - t0 < 10.0:
+      c.pump()
+      sleep(10)
+    checkpoint("frames the writer finished: " & $c.framesWritten)
+    check c.framesWritten >= WriterWindow
+    # Still here: the broken pipe killed nothing. The crash is reported.
+    let t2 = epochTime()
+    while c.running and epochTime() - t2 < 5.0:
+      discard c.drainInto(nil)
+      sleep(10)
+    check not c.running
+    let pid = c.serverPid
+    c.stop()
+    let t1 = epochTime()
+    while (detachedLspClientCount() > 0 or unreapedServerCount() > 0) and
+          epochTime() - t1 < 5.0:
+      discard reapDetachedLspClients()
+      sleep(20)
+    check detachedLspClientCount() == 0
+    check unreapedServerCount() == 0
+    check pid > 0 and not fileExists("/proc/" & $pid & "/stat")
+
+  test "a stopped server is reaped: restarts leave no zombie":
+    let tmpDir = getTempDir() / ("ct_gutter_reap_" & $getCurrentProcessId())
+    removeDir(tmpDir)
+    createDir(tmpDir)
+    defer: removeDir(tmpDir)
+    let serverPy = tmpDir / "srv.py"
+    writeFile(serverPy, RealStdioLspServerPy)
+    var pids: seq[int] = @[]
+    for round in 1 .. 3:
+      let c = startNativeLspGutterClient("python3", @[serverPy], workingDir = tmpDir)
+      pids.add c.serverPid
+      let t0 = epochTime()
+      while not c.initialized and epochTime() - t0 < 5.0:
+        discard c.drainInto(nil)
+        sleep(10)
+      c.stop()
+    let t1 = epochTime()
+    while unreapedServerCount() > 0 and epochTime() - t1 < 5.0:
+      discard reapDetachedLspClients()
+      sleep(20)
+    check unreapedServerCount() == 0
+    for pid in pids:
+      checkpoint("server " & $pid)
+      check pid > 0
+      # Reaped: not even a zombie is left.
+      check not fileExists("/proc/" & $pid & "/stat")
 
 suite "CTFEAT-M5 VcsGutterWorker: priority, single delivery, reclaimed threads":
   test "a visible document is diffed before a hidden one, each answer delivered once":

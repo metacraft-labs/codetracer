@@ -1423,6 +1423,10 @@ proc editDismissalRoutes(key: string; mods: seq[string];
   ## Input-Routing-And-Keymaps §6: FORWARD-DECLARED; defined beside
   ## `editWindowRoutesKey`.
 
+proc armGutterAfterEdit()
+  ## CTFEAT-M5: arm the window's tick for the editor gutter's debounce after
+  ## an edit (defined with the gutter's tick, `gutterTick`).
+
 proc editKey(key: string; mods: seq[string]) =
   ## One key of an EDIT window's editor pane: its `keydown` listener's body,
   ## and what `--window-ops`' `key:` dispatches in an edit window (the editor
@@ -1466,6 +1470,10 @@ proc editKey(key: string; mods: seq[string]) =
     if applied.outcome != eoIgnored or applied.saved or
        openArm.status.len > 0:
       redrawEditor()
+      # The redraw handed the gutter this edit, which set its debounce: the
+      # window's one tick must be armed for it NOW, or the re-diff waits for
+      # whatever wakes the loop next (a pointer move, the VCS interval).
+      armGutterAfterEdit()
     let handledMs = (epochTime() - started) * 1000
     handlerMs.add handledMs
     if editTrace:
@@ -11896,6 +11904,10 @@ proc pollDefinitions() =
     traceGesture("project definitions re-read — " & sd.openingNotice())
     var r: GpuiRenderer
     redrawPaneOf(r, paneState)
+
+proc armGutterAfterEdit() =
+  if not gGutter.isNil:
+    armHoverTick()
 
 proc gutterTick() {.cdecl.} =
   ## CTFEAT-M5: the gutter pumped, the running shell, plugins and Agent Harbor

@@ -17,7 +17,8 @@
 ## timers are only checkable when the timer is injected: this module takes the
 ## clock and the timer functions as procs, so the C suite drives it on a
 ## simulated clock and the JS suite on the real `setTimeout`
-## (`tests/unit/test_gutter_tick_scheduler*.nim`).
+## (`tests/unit/test_gutter_services_rework.nim` on a simulated clock,
+## `tests/unit/test_gutter_desktop_js.nim` on `setTimeout`).
 ##
 ## Pure Nim (C and JS backends).
 

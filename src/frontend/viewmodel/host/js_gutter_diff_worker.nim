@@ -15,7 +15,7 @@
 ## so `GutterDiffKernelJs` spells the same algorithm — git's line split, the
 ## prefix/suffix trim, Myers with the windowed trace and the same
 ## `MaxMyersEditDistance` fallback, the same hunk grouping — and
-## `tests/unit/test_js_gutter_diff_kernel.nim` holds the two equal on
+## `tests/unit/test_gutter_desktop_js.nim` holds the two equal on
 ## thousands of random edits. A change to one is a change to both.
 ##
 ## Latest wins: requests for an editor that have not started yet are replaced
