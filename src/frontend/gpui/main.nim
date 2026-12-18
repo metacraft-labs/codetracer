@@ -1250,10 +1250,16 @@ var
     ## had held for 250 ms was already previewed.
 proc windowDrawn(): bool
 
+proc settingsSeesEditorFile(r: GpuiRenderer; label: string)
+  ## CTFEAT-M6: forward-declared; defined with the Settings tab.
+
 proc noteEditorTab(r: GpuiRenderer; label: string) =
   ## The editor's tab names `label` from now on; the arrangement is redrawn
   ## when that changes it (a step into another file, the first unsaved edit,
   ## a save), because a tab's width is part of the geometry.
+  # The editor was drawn again: the Settings tab shown over it is drawn
+  # again on top, or closed when the editor now shows another file.
+  settingsSeesEditorFile(r, label)
   if label == gEditorTab:
     return
   gEditorTab = label
@@ -1307,6 +1313,19 @@ proc drawBuildPane(r: GpuiRenderer)
 proc drawSettingsPane(r: GpuiRenderer)
 proc openSettingsTab(r: GpuiRenderer; category: SettingsCategoryId = scAppearance)
 proc pressSettings(r: GpuiRenderer; x, y: int): bool
+proc initGpuiSettings()
+proc closeSettingsTab(r: GpuiRenderer)
+proc settingsKey(r: GpuiRenderer; key: string; mods: seq[string]): bool
+proc settingsOwnsKeys(): bool
+proc settingsTabAt(x, y: int): bool
+proc pollSettingsFiles(r: GpuiRenderer; force = false)
+proc settingsTick() {.cdecl.}
+  ## CTFEAT-M6: the Settings tab's, forward-declared; defined with it.
+
+const SettingsPollMs = 500
+  ## CTFEAT-M6: how often the settings files are looked at for an edit made
+  ## outside the window (the tick's own pace when nothing else wakes it;
+  ## every other tick looks too, rate-limited to this).
   ## PLAT-56: forward-declared; defined beside Problems' drawing.
   ## PLAT-57: forward-declared; defined beside the Terminal Output pane's.
   ## PLAT-52: the Terminal Output pane, drawn natively (defined with its
@@ -1438,6 +1457,12 @@ proc editKey(key: string; mods: seq[string]) =
   defer:
     if sentinel: gpui_quit()
   if openArm.isNil: return
+  # CTFEAT-M6: the Settings tab shown over the editor takes the keys; the
+  # document under it never sees one.
+  block:
+    var r: GpuiRenderer
+    if settingsKey(r, key, mods):
+      return
   # K19: the Files pane's name field or Delete question takes the keys
   # while it is open; an open right-click menu closes on `Esc`.
   if editOverlayKey(key, mods):
@@ -1696,7 +1721,22 @@ var
   gSettingsPane: GSettingsPaneState = initGSettingsPane()
   gSettingsLayout: GSettingsLayout
   gSettingsOpen = false
+    ## The editor pane shows the Settings tab instead of its file. Cleared by
+    ## `closeSettingsTab` (the tab's close icon or middle press, `Escape`,
+    ## the close-tab operation, a file shown in the editor).
+  gSettingsOverFile = ""
+    ## The editor's file (its tab label without the unsaved mark) when the
+    ## Settings tab was opened over it: another file shown closes the tab.
   gConfigWatch: ConfigFileWatch
+  gConfigWatchLoaded = false
+    ## `gConfigWatch` read (`ensureConfigWatch`): once, before the router's
+    ## base is chosen, since `keymap` in `config.toml` IS that base.
+  gSettingsPollAtMs = 0'i64
+    ## When `pollSettingsFiles` last looked at the files (rate limit).
+  gEditorSettingsCache: tuple[text: string; settings: EditorSettings;
+                              ready: bool]
+    ## `editorSettingsOfConfigText` of `gConfigWatch.lastText`, parsed once
+    ## per text (`gEditorSettings` is read on every scroll).
   gListDrag: ListScrubDrag
     ## PLAT-51: a press held on the Event Log's or the Call Trace's
     ## scrollbar scrubber thumb.
@@ -1782,8 +1822,59 @@ proc heldCardContext(): AgentHarborInboxItemContext =
 
 proc gEditorSettings(): EditorSettings =
   ## The window's editor settings (`viewmodels/editor_settings`): the
-  ## defaults with the layout preferences' editor entries over them.
-  defaultEditorSettings().withLayoutSettings(gLayoutSettings)
+  ## defaults, with the `editor` block of `config.toml` over them (tab size,
+  ## indentation, `cursorSurroundingLines`, word wrap — what the Settings
+  ## tab writes, so a change there is read here at once), then the layout
+  ## preferences' editor entries.
+  let text = gConfigWatch.lastText
+  if not gEditorSettingsCache.ready or gEditorSettingsCache.text != text:
+    gEditorSettingsCache = (text: text,
+                            settings: editorSettingsOfConfigText(
+                              text, defaultEditorSettings()).settings,
+                            ready: true)
+  gEditorSettingsCache.settings.withLayoutSettings(gLayoutSettings)
+
+proc ensureConfigWatch() =
+  ## CTFEAT-M6: `config.toml` read once (a legacy `.config.yaml` imported
+  ## into it the first time), before anything reads a setting from it.
+  if gConfigWatchLoaded:
+    return
+  gConfigWatchLoaded = true
+  gConfigWatch = loadOrInitConfigFile()
+  if gConfigWatch.readError.len > 0:
+    stderr.writeLine("codetracer-gpui: " & gConfigWatch.path & ": " &
+                     gConfigWatch.readError)
+
+proc gpuiSessionKeymap(flag: string): KeymapPreferenceLoad =
+  ## **THE BASE THIS WINDOW STARTS UNDER** (`CFG-AREQ3`): the `--keymap`
+  ## flag for this session only, else `keymap` in `config.toml` — the ONE
+  ## place the base keymap is stored, which the Settings tab writes. A
+  ## `config.toml` without `keymap` takes the older state-root preference
+  ## (`keymap_preference`) when it holds a non-default mode, and that mode is
+  ## written into `config.toml` once, so the two can never disagree again.
+  result = sessionKeymap(flag)
+  if result.reason == "flag":
+    return
+  ensureConfigWatch()
+  let parsed = parseTomlConfig(gConfigWatch.lastText)
+  let stored = gConfigWatch.exists and parsed.ok and
+               parsed.values.hasKey("keymap")
+  if stored:
+    let fallback = if result.status in {kplLoaded, kplMigrated}: result.model
+                   else: bkCua
+    result.model = baseKeymapOfToml(gConfigWatch.lastText, fallback)
+    result.reason = "stored"
+    return
+  if result.status in {kplLoaded, kplMigrated} and result.model != bkCua:
+    let wrote = writeTomlConfigKey(gConfigWatch, "keymap",
+                                   tomlStr($result.model))
+    if wrote.ok:
+      stderr.writeLine("codetracer-gpui: keymap " & $result.model &
+                       " moved from the old preference into " &
+                       gConfigWatch.path)
+    else:
+      stderr.writeLine("codetracer-gpui: could not store keymap in " &
+                       gConfigWatch.path & ": " & wrote.error)
 
 proc mainShell(): GpuiShell =
   if gMainShell.isNil: gShell else: gMainShell
@@ -3037,7 +3128,7 @@ proc ensureWordWrap() =
   ## a persistent session the toggles remembered in the native state root.
   if gWordWrapLoaded: return
   gWordWrapLoaded = true
-  let file = findUserConfigFile(getCurrentDir(), ctConfigDir())
+  let file = findUserConfigFile()
   let (setting, problems) = wordWrapSettingOfConfigFile(file)
   for p in problems:
     stderr.writeLine("codetracer-gpui: " & file & ": " & p)
@@ -4693,6 +4784,11 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
   if gShell.isNil:
     return
   var step: GestureStep
+  # CTFEAT-M6: a middle press on the editor's tab while it shows Settings
+  # closes Settings, as a middle press closes an editor tab elsewhere.
+  if kind == gekAuxDown and settingsTabAt(x, y):
+    closeSettingsTab(r)
+    return
   # PLAT-50: an open right-click menu or event content first.
   if kind in {gekPointerDown, gekContextMenu, gekAuxDown} and
      handlePopoverPress(r, kind, x, y):
@@ -5045,6 +5141,17 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
                             (if dy < 0.0: 3 elif dy > 0.0: -3 else: 0))
       drawTopBar(r)
       return
+    # CTFEAT-M6: the wheel over the Settings tab moves its selection (the
+    # list follows it), never the editor under it.
+    if gSettingsOpen and gSettingsLayout.body.contains(x, y):
+      if dy != 0.0 and not gSettingsVM.isNil:
+        let rows = max(1, int(round(abs(dy) / float(GpuiWheelLinePx))))
+        for i in 0 ..< rows:
+          discard applySettingsNavAction(gSettingsPane, gSettingsVM,
+                                         if dy < 0.0: snaNextItem
+                                         else: snaPrevItem)
+        drawSettingsPane(r)
+      return
     # CTF-M3: the wheel over a shown Agent Harbor session's tab scrolls its
     # activity. GPUI's delta is the content's motion: a turn toward the user
     # (down) is a negative `dy`.
@@ -5333,6 +5440,10 @@ proc windowKey(key: string; mods: seq[string]; arrivedMs = -1'i64) =
     return
   if handleTopKey(r, key, mods):
     return
+  # CTFEAT-M6: the Settings tab shown in the editor pane takes the keys
+  # before the editor (a folder tab's) or anything under it does.
+  if settingsKey(r, key, mods):
+    return
   # PLAT-51: a new tab's Welcome Screen, and a folder tab's editor.
   if welcomeKey(r, key, mods):
     return
@@ -5485,6 +5596,9 @@ type
       ## inside the main editor leaf (`ExtensionsPageVM`, EXT-AREQ1).
     gmrSettings
       ## Settings virtual file tab (`preferences`, `aOptions`).
+    gmrCloseSettings
+      ## File › Close Current File while the editor shows the Settings tab:
+      ## that tab closed (CTFEAT-M6).
     gmrExit
       ## File › Exit CodeTracer: the event loop stopped (`gpui_quit`), which
       ## ends the window as its own close does.
@@ -5533,6 +5647,9 @@ proc gpuiMenuRouteOf(action: string): GpuiMenuRoute =
   for c in TransportControls:
     if c.clientAction.len > 0 and c.clientAction == action:
       return GpuiMenuRoute(kind: gmrControl, control: c.id)
+  # CTFEAT-M6: Close Current File on the Settings tab closes the tab.
+  if action == "closeTab" and gSettingsOpen:
+    return GpuiMenuRoute(kind: gmrCloseSettings)
   case action
   of "findSymbol": GpuiMenuRoute(kind: gmrFindSymbol)
   of "findInFiles": GpuiMenuRoute(kind: gmrFindInFiles)
@@ -7383,7 +7500,7 @@ proc showFolderTab(r: GpuiRenderer; index: int): string =
     let listing = listProjectFiles(tab.folder)
     if listing.files.len == 0:
       return "no source files under " & tab.folder
-    let preference = sessionKeymap(gOpenCmd.keymap)
+    let preference = gpuiSessionKeymap(gOpenCmd.keymap)
     arm = newGpuiEditArm(tab.folder, listing.files[0],
                          readProjectFile(tab.folder, listing.files[0]),
                          preference.model)
@@ -8177,25 +8294,18 @@ proc runGpuiMenuAction(r: GpuiRenderer; action: string) =
   if gpuiTestsCommand(r, action):
     return
   # PLAT-68: the palette's **Preferences: Select Base Keymap** — every open
-  # editor re-keyed (text and history kept), and the choice remembered in
-  # the preference both native hosts read.
+  # editor re-keyed (text and history kept), and the choice stored as
+  # `keymap` in `config.toml` (CTFEAT-M6: THE one store, through the
+  # Settings ViewModel, whose `onKeymapModeChanged` re-keys the window).
   let base = parseBaseKeymapCommand(action)
   if base.ok:
-    if not openArm.isNil:
-      openArm.doc.switchModel(base.model)
-    for arm in gFolderArms.values:
-      arm.doc.switchModel(base.model)
-    for arm in gEditArms.values:
-      if arm != openArm:
-        arm.doc.switchModel(base.model)
-    for d in gDebugDocs.mvalues:
-      d.switchModel(base.model)
-    gRouter.switchBase(base.model, ksCommand)
-    refreshMenuShortcuts()
-    let saved = saveKeymapPreference(base.model)
-    traceGesture("keymap " & $base.model &
+    initGpuiSettings()
+    gSettingsVM.selectBaseKeymap(base.model)
+    let saved = gSettingsVM.writeError.val
+    traceGesture("keymap " & $gRouter.base &
                  (if saved.len > 0: " (" & saved & ")" else: ""))
     discard drawArrangement(r)
+    if gSettingsOpen: drawSettingsPane(r)
     return
   # PLAT-51: the omnibox's layout-setting commands — the focus highlight and
   # live resize, for this window and remembered (`gpui-preferences`).
@@ -8277,6 +8387,7 @@ proc runGpuiMenuAction(r: GpuiRenderer; action: string) =
     gExtensionsVM.openExtensionsPage()
     showPaneFromMenu(r, paneEditor)
   of gmrSettings: openSettingsTab(r)
+  of gmrCloseSettings: closeSettingsTab(r)
   of gmrPane: showPaneFromMenu(r, route.pane)
   of gmrGeneratedC: showGeneratedC(r)
   of gmrExit:
@@ -9223,6 +9334,15 @@ proc armHoverTick() =
       gArmedTick = want
       gpui_set_tick(uint32(AgentHarborPollMs), agentHarborTick)
     return
+  # CTFEAT-M6: nothing else wakes the window and no VCS refresh is due
+  # (whose tick polls them too): the settings files are polled on their own
+  # tick, so an outside edit of `config.toml` shows without a key press.
+  if due < 0 and gVcsDirectory.len == 0 and gConfigWatchLoaded:
+    let want = (due: -16'i64, vcs: false)
+    if gArmedTick != want:
+      gArmedTick = want
+      gpui_set_tick(uint32(SettingsPollMs), settingsTick)
+    return
   let want = (due: due, vcs: due < 0 and gVcsDirectory.len > 0)
   if want == gArmedTick:
     return
@@ -9981,7 +10101,7 @@ proc installProblems(root: string) =
   gProblems = newBuildProblems()
   # §5.1: `build.autoReveal` / `build.autoDismissOnSuccess`, from the
   # configuration file the desktop reads.
-  let config = findUserConfigFile(getCurrentDir(), ctConfigDir())
+  let config = findUserConfigFile()
   if config.len > 0:
     try:
       gBuildReveal = initBuildAutoReveal(
@@ -10899,6 +11019,7 @@ proc pumpVisualWindow(r: GpuiRenderer): bool =
 
 proc visualTick() {.cdecl.} =
   var r: GpuiRenderer
+  pollSettingsFiles(r)   # CTFEAT-M6: an outside edit of the settings files
   gArmedTick = (due: -2'i64, vcs: false)
   discard pumpVisualWindow(r)
   armHoverTick()
@@ -11225,6 +11346,7 @@ proc pollCertificateIndicator(r: GpuiRenderer) =
 
 proc certificateTick() {.cdecl.} =
   var r: GpuiRenderer
+  pollSettingsFiles(r)   # CTFEAT-M6: an outside edit of the settings files
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
   discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
@@ -11530,6 +11652,7 @@ proc stopConstraintsHost() =
 proc requestsTick() {.cdecl.} =
   ## A live session's tail, every `RequestSpanPollIntervalMs`.
   var r: GpuiRenderer
+  pollSettingsFiles(r)   # CTFEAT-M6: an outside edit of the settings files
   gArmedTick = (due: -2'i64, vcs: false)
   discard pumpRequestsWindow(r)
   discard pumpShellWindow(r)
@@ -11537,6 +11660,7 @@ proc requestsTick() {.cdecl.} =
 proc shellTick() {.cdecl.} =
   ## PLAT-61: a running shell's output and reports, every `ShellPollMs`.
   var r: GpuiRenderer
+  pollSettingsFiles(r)   # CTFEAT-M6: an outside edit of the settings files
   gArmedTick = (due: -2'i64, vcs: false)
   discard pumpShellWindow(r)
   pollCertificateIndicator(r)
@@ -11547,6 +11671,7 @@ proc recordTick() {.cdecl.} =
   ## PLAT-51: the welcome tab's recording, polled; when it finishes its
   ## recording opens in the tab that asked (`pollWelcomeRecording`).
   var r: GpuiRenderer
+  pollSettingsFiles(r)   # CTFEAT-M6: an outside edit of the settings files
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
   discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
@@ -11567,6 +11692,7 @@ proc agentTick() {.cdecl.} =
   ## pane (and the session tabs' indicator) drawn again; re-armed while it
   ## works.
   var r: GpuiRenderer
+  pollSettingsFiles(r)   # CTFEAT-M6: an outside edit of the settings files
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
   discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
@@ -11585,6 +11711,7 @@ proc searchTick() {.cdecl.} =
   ## PLAT-57: the search in flight advanced a bounded step, and the pane
   ## drawn again when what it shows moved; re-armed while it runs.
   var r: GpuiRenderer
+  pollSettingsFiles(r)   # CTFEAT-M6: an outside edit of the settings files
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
   discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
@@ -11603,6 +11730,7 @@ proc hoverTick() {.cdecl.} =
   ## re-arm for what is due next — and the VCS refresh it shares the tick
   ## with keeps its own pace.
   var r: GpuiRenderer
+  pollSettingsFiles(r)   # CTFEAT-M6: an outside edit of the settings files
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
   discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
@@ -11745,6 +11873,7 @@ proc vcsTick() {.cdecl.} =
   refreshVcsPane()
   pollDefinitions()
   var r: GpuiRenderer
+  pollSettingsFiles(r)   # CTFEAT-M6: an outside edit of the settings files
   discard pumpPluginsWindow(r)
   discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
   pollCertificateIndicator(r)
@@ -11754,6 +11883,7 @@ proc pluginTick() {.cdecl.} =
   ## armed — and, while this tick stands in for the VCS refresh's, the VCS
   ## pane refreshed at that refresh's own pace.
   var r: GpuiRenderer
+  pollSettingsFiles(r)   # CTFEAT-M6: an outside edit of the settings files
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)
   discard pumpAgentHarborWindow(r)   # CTF-M3: and the Agent Harbor sessions
@@ -11773,6 +11903,7 @@ proc agentHarborTick() {.cdecl.} =
   ## armed; while this tick stands in for the VCS refresh's, the VCS pane is
   ## refreshed at that refresh's own pace (as `pluginTick` does).
   var r: GpuiRenderer
+  pollSettingsFiles(r)   # CTFEAT-M6: an outside edit of the settings files
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
   discard pumpAgentHarborWindow(r)
@@ -13528,6 +13659,12 @@ proc windowScopePath(): ScopePath =
              paletteFieldOf(gOmnibar.query)]
   if gCtxMenu.open:
     return @[window, element(ekOverlay, "context-menu")]
+  # CTFEAT-M6: the Settings tab's page holds the keys as a field over a
+  # list (`settings_leaf`): the path ends in its input, so typing is text
+  # and the input table's keys (and the layer `syncOverlayLayers` pushes for
+  # it) are the page's.
+  if settingsOwnsKeys():
+    return @[window, pane($paneEditor), element(ekInput, SettingsFocusId)]
   # CTF-M3: an Agent Harbor session's tab covers the panes, and its activity
   # takes the keys (the `sessionActivity` table), the window's after it, as
   # in the terminal.
@@ -13581,6 +13718,9 @@ proc syncOverlayLayers() =
       discard gRouter.pushLayer(table, "window", label)
     elif not open and at >= 0:
       discard gRouter.popLayer(gRouter.stack.layers[at].token)
+  # CTFEAT-M6: the Settings tab's layer comes off first, so every pop below
+  # finds its own layer on top, and goes back on last (end of this proc).
+  discard gRouter.unmountOwner(SettingsFocusId)
   let palette = not gOmnibar.isNil and gOmnibar.isOpen
   # PLAT-70 Part C: the find widget's layer, owned by the editor it searches.
   discard gRouter.syncFindLayer(gFind)
@@ -13605,6 +13745,12 @@ proc syncOverlayLayers() =
   want(ArrangeTable, "ARRANGE", gArrange.isOpen)
   want(ArrangeResizeTable, "RESIZE", gArrange.state == asResizing)
   syncVideoPlayerLayers()
+  # CTFEAT-M6: while the Settings tab holds the keys its page is a query
+  # field over a list — the palette's model — so it takes the palette's
+  # table (Up / Down / PageUp / PageDown / Enter / Escape), owned by the
+  # page's input on the scope path (`windowScopePath`).
+  if settingsOwnsKeys():
+    discard gRouter.pushLayer(PaletteTable, SettingsFocusId, "SETTINGS")
 
 proc refreshMenuShortcuts() =
   ## The menu's chords are THE ROUTER'S (KL-8): each item's operation
@@ -13647,9 +13793,15 @@ proc wireKeybindings(base: BaseKeymap; source: BaseSource) =
     traceGesture("keybindings: " & note)
   applyKeybindings(readKeybindings())
 
+proc gKeybindingsPath(): string =
+  ## The user's `keybindings.json`: the one the window loaded, else where it
+  ## would be.
+  if gKeybindings.path.len > 0: gKeybindings.path else: keybindingsPath()
+
 proc pollKeybindings() =
   ## Between frames: the file changed on disk — read it again. A file that
-  ## cannot be read keeps the rows that loaded last.
+  ## cannot be read keeps the rows that loaded last. The Settings tab is
+  ## handed the new text too, so it never edits a stale copy (CTFEAT-M6).
   if gKeybindings.path.len == 0 or not gKeybindings.changedSince:
     return
   let fresh = readKeybindings(gKeybindings.path)
@@ -13659,40 +13811,143 @@ proc pollKeybindings() =
     gKeybindings.stamp = fresh.stamp
   else:
     applyKeybindings(fresh)
+  if not gSettingsVM.isNil:
+    let cur = readKeybindingsForEdit(gKeybindings.path)
+    if cur.ok and (cur.text != gSettingsVM.keybindingsJsonText.val or
+                   cur.exists != gSettingsVM.keybindingsFileExists.val):
+      gSettingsVM.reloadKeybindingsJson(cur.text, cur.exists)
+
+# ---------------------------------------------------------------------------
+# CTFEAT-M6 — the Settings tab: the shared `SettingsPageVM` over the user's
+# `config.toml` and `keybindings.json`, drawn in the editor pane
+# (`settings_leaf`), its keys through the router, its changes applied live
+# ---------------------------------------------------------------------------
+
+const
+  GpuiLiveSettings = ["keymap",
+    "editor.wordWrap", "editor.wordWrapColumn", "editor.wordWrapPersistence",
+    "editor.tabSize", "editor.insertSpaces", "editor.detectIndentation",
+    "editor.cursorSurroundingLines",
+    "build.autoReveal", "build.autoDismissOnSuccess"]
+    ## What THIS window applies the moment it changes (`applyLiveSetting`).
+    ## `editor.tabSize` sets the indentation inserted; the GPUI editor draws
+    ## a tab at the core's fixed 4 columns (`ViewColumnPolicy`).
+
+  GpuiUnsupportedSettings = ["theme", "layout", "layoutRenderer",
+    "autoHide.leftMinimal", "autoHide.rightMinimal",
+    "sessionsBar", "sessionsBarOverflow",
+    "sharedEditor", "showMinimap",
+    "editor.lineNumbers", "editor.renderWhitespace", "editor.matchBrackets",
+    "editor.occurrencesHighlight", "editor.lowLevel.demangleNimIdentifiers",
+    "editor.scrollbar.visibility",
+    "editor.scrollbar.overviewRuler.enabled",
+    "editor.scrollbar.overviewRuler.lanes",
+    "editor.scrollbar.overviewRuler.showDiagnostics",
+    "editor.scrollbar.overviewRuler.showGitChanges",
+    "editor.scrollbar.overviewRuler.showExecutionLine",
+    "editor.scrollbar.overviewRuler.showBreakpoints",
+    "editor.scrollbar.overviewRuler.showSearchMatches",
+    "editor.scrollbar.overviewRuler.showCursor",
+    "editor.gutter.style", "editor.gutter.showGitChanges",
+    "editor.gutter.showDiagnostics", "editor.gutter.showFoldControls",
+    "editor.gutter.highlightActiveLineNumber",
+    "editor.statusBar.visible", "editor.statusBar.compact",
+    "editor.statusBar.showDiagnostics", "editor.statusBar.showCursorPosition",
+    "editor.statusBar.showDebugPosition", "editor.statusBar.showGitBranch",
+    "editor.statusBar.showLanguage", "editor.statusBar.showEncoding",
+    "editor.statusBar.showIndentation", "editor.statusBar.showLineEndings",
+    "editor.statusBar.showWordWrap", "editor.statusBar.showKeymapMode",
+    "vcs.fileClickOpensFullFile"]
+    ## What the GPUI window never reads: saved for the other front ends, and
+    ## said so on the row. `theme`: the window has one palette (the Settings
+    ## tab itself follows the setting). Every other setting is read when the
+    ## window (or the session it starts) starts: "applies after restart".
+
+proc settingsThemeIsLight(theme: string): bool =
+  let t = theme.toLowerAscii()
+  "white" in t or "light" in t
+
+proc redrawWindowEditor(r: GpuiRenderer) =
+  ## The editor drawn again with the settings now in effect.
+  if not openArm.isNil: redrawEditor()
+  else: redrawReplayEditor(r)
+
+proc applyEditorSettingsLive(r: GpuiRenderer) =
+  ## `config.toml`'s editor settings onto every open document (indent unit,
+  ## detected indentation) and the window's word wrap, then the editor drawn
+  ## again — `gEditorSettings` reads the file's text, so the caret's scroll
+  ## margin follows on its own.
+  let s = gEditorSettings()
+  if not openArm.isNil:
+    s.applyTo(openArm.doc.state, openArm.doc.state.doc)
+  for arm in gEditArms.values:
+    s.applyTo(arm.doc.state, arm.doc.state.doc)
+  for arm in gFolderArms.values:
+    s.applyTo(arm.doc.state, arm.doc.state.doc)
+  for d in gDebugDocs.mvalues:
+    s.applyTo(d.state, d.state.doc)
+  ensureWordWrap()
+  if gWordWrap.setting != s.wordWrap:
+    gWordWrap.setSetting(s.wordWrap)
+  if windowDrawn():
+    redrawWindowEditor(r)
+
+proc applyLiveSetting(r: GpuiRenderer; key: string) =
+  ## One setting the Settings tab (or an edit of the file) changed, applied
+  ## to the running window when it is one of `GpuiLiveSettings`.
+  if key == "theme":
+    gSettingsPane.isLightTheme = settingsThemeIsLight(
+      gSettingsVM.getSettingValue("theme").asString())
+  elif key.startsWith("editor."):
+    if key in GpuiLiveSettings:
+      applyEditorSettingsLive(r)
+  elif key.startsWith("build."):
+    gBuildReveal.setting =
+      buildRevealSettingOfConfigText(gConfigWatch.lastText).setting
+  # `keymap` arrives through `onKeymapModeChanged`.
 
 proc initGpuiSettings() =
-  ## Initialize the shared `SettingsPageVM` backed by `config.toml` (with
-  ## legacy `.config.yaml` import fallback) and live keymap/shortcut sync.
+  ## The shared `SettingsPageVM` over `config.toml` (a legacy `.config.yaml`
+  ## imported once) and `keybindings.json`, wired to this window: every edit
+  ## is written as ONE key (`writeTomlConfigKey`) or as a conditional
+  ## `keybindings.json` write (`writeKeybindingsEdit`), and applied live
+  ## where this window can (`GpuiLiveSettings`).
   if not gSettingsVM.isNil:
     return
-  gConfigWatch = loadOrInitConfigFile()
+  ensureConfigWatch()
+  let kb = readKeybindingsForEdit(gKeybindingsPath())
   gSettingsVM = newSettingsPageVM(
     gConfigWatch.lastText,
     baseKeymap = gRouter.base,
-    userKeybindingsJson = (if gKeybindings.path.len > 0 and fileExists(gKeybindings.path):
-                             readConfigFile(gKeybindings.path).text
-                           else: ""))
+    userKeybindingsJson = kb.text,
+    configPath = gConfigWatch.path,
+    delivery = GpuiDelivery,
+    keybindingsFileExists = kb.exists)
   gSettingsVM.configFilePath.val = gConfigWatch.path
-  let curTheme = gSettingsVM.getSettingValue("theme").asString().toLowerAscii()
-  gSettingsPane.isLightTheme = ("white" in curTheme or "light" in curTheme)
+  gSettingsVM.setApplyModes(GpuiLiveSettings, GpuiUnsupportedSettings)
+  gSettingsPane.isLightTheme = settingsThemeIsLight(
+    gSettingsVM.getSettingValue("theme").asString())
 
-  gSettingsVM.onConfigWrite = proc(dottedKey: string; val: TomlValue; fullToml: string) =
-    if dottedKey.len > 0:
-      discard writeTomlConfigKey(gConfigWatch, dottedKey, val)
-    else:
-      discard writeTomlConfigText(gConfigWatch, fullToml)
+  gSettingsVM.onConfigWrite = proc(dottedKey: string; val: TomlValue;
+                                   fullToml: string): string =
+    if dottedKey.len == 0:
+      return "no setting named"
+    writeTomlConfigKey(gConfigWatch, dottedKey, val).error
 
   gSettingsVM.onRuntimeSettingChanged = proc(dottedKey: string; val: TomlValue) =
-    if dottedKey == "theme":
-      let t = val.asString().toLowerAscii()
-      gSettingsPane.isLightTheme = ("white" in t or "light" in t)
+    var r: GpuiRenderer
+    applyLiveSetting(r, dottedKey)
 
   gSettingsVM.onRuntimeReload = proc(vals: Table[string, TomlValue]) =
-    if vals.hasKey("theme"):
-      let t = vals["theme"].asString().toLowerAscii()
-      gSettingsPane.isLightTheme = ("white" in t or "light" in t)
+    var r: GpuiRenderer
+    gSettingsPane.isLightTheme = settingsThemeIsLight(
+      vals.getOrDefault("theme", tomlStr("")).asString())
+    gBuildReveal.setting =
+      buildRevealSettingOfConfigText(gConfigWatch.lastText).setting
+    applyEditorSettingsLive(r)
 
   gSettingsVM.onKeymapModeChanged = proc(mode: BaseKeymap) =
+    # `config.toml`'s `keymap` is the store; the VM wrote it already.
     if not openArm.isNil:
       openArm.doc.switchModel(mode)
     for arm in gFolderArms.values:
@@ -13704,26 +13959,57 @@ proc initGpuiSettings() =
       d.switchModel(mode)
     gRouter.switchBase(mode, ksCommand)
     refreshMenuShortcuts()
-    discard saveKeymapPreference(mode)
 
-  gSettingsVM.onKeybindingsChanged = proc(jsonText, presetId: string) =
-    let targetPath = if gKeybindings.path.len > 0: gKeybindings.path
-                     else: keybindingsPath()
-    if targetPath.len > 0:
-      let wr = writeConfigFile(targetPath, jsonText)
-      if wr.ok:
-        applyKeybindings(readKeybindings(targetPath))
+  gSettingsVM.onKeybindingsChanged = proc(jsonText, presetId, baseText: string;
+                                          baseExists: bool): string =
+    let path = gKeybindingsPath()
+    if path.len == 0:
+      return "there is no keybindings.json location"
+    result = writeKeybindingsEdit(path, jsonText, baseText, baseExists)
+    if result.len == 0:
+      applyKeybindings(readKeybindings(path))
+
+  gSettingsVM.onKeybindingsRefresh = proc(): tuple[ok, exists: bool;
+                                                   text: string] =
+    readKeybindingsForEdit(gKeybindingsPath())
 
 proc pollConfigFile(r: GpuiRenderer) =
-  if gSettingsVM.isNil or gConfigWatch.path.len == 0:
-    return
-  if not hasExternalChange(gConfigWatch):
+  ## `config.toml` edited outside the window: the page and the running
+  ## window take the new values (a file that does not parse is said on the
+  ## page; the last good values stay).
+  if gConfigWatch.path.len == 0 or not hasExternalChange(gConfigWatch):
     return
   let res = reloadConfigFile(gConfigWatch)
-  if res.changed:
+  if not res.changed:
+    return
+  traceGesture("config.toml reloaded")
+  if gSettingsVM.isNil:
+    applyEditorSettingsLive(r)
+  else:
     discard gSettingsVM.reloadFromExternalToml(res.text)
-    if gSettingsOpen:
-      drawSettingsPane(r)
+  if gSettingsOpen:
+    drawSettingsPane(r)
+
+proc pollSettingsFiles(r: GpuiRenderer; force = false) =
+  ## Both files the Settings tab edits, looked at for an outside edit:
+  ## from every tick (at most every `SettingsPollMs`) and before every key.
+  let nowMs = int64(epochTime() * 1000)
+  if not force and nowMs - gSettingsPollAtMs < SettingsPollMs:
+    return
+  gSettingsPollAtMs = nowMs
+  let before = if gSettingsVM.isNil: -1 else: gSettingsVM.keymapRevision.val
+  pollKeybindings()
+  pollConfigFile(r)
+  if gSettingsOpen and not gSettingsVM.isNil and
+     gSettingsVM.keymapRevision.val != before:
+    drawSettingsPane(r)
+
+proc settingsTick() {.cdecl.} =
+  ## The window is otherwise idle: the settings files are polled.
+  var r: GpuiRenderer
+  gArmedTick = (due: -2'i64, vcs: false)
+  pollSettingsFiles(r)
+  armHoverTick()
 
 proc editorSettingsBody(): PxRect =
   let i = gGeom.tabsNodeOfPane($paneEditor)
@@ -13735,7 +14021,19 @@ proc editorSettingsBody(): PxRect =
     return PxRect()
   n.body
 
+proc removeSettingsDrawing(r: GpuiRenderer) =
+  ## The page's last drawing taken out of the editor pane.
+  let root = gSettingsLayout.root
+  if not root.isNil:
+    let parent = r.parentNode(root)
+    if not parent.isNil:
+      r.removeChild(parent, root)
+  gSettingsLayout = GSettingsLayout()
+
 proc drawSettingsPane(r: GpuiRenderer) =
+  ## The Settings tab drawn over the editor pane's body, replacing its last
+  ## drawing.
+  removeSettingsDrawing(r)
   if not gSettingsOpen or gSettingsVM.isNil:
     return
   let pane = gPanes.getOrDefault($paneEditor)
@@ -13747,21 +14045,142 @@ proc drawSettingsPane(r: GpuiRenderer) =
   gSettingsLayout = drawSettingsLeaf(r, pane, gSettingsVM, gSettingsPane, body)
   applyTextFaces(r, pane)
 
+func fileOfEditorTab(label: string): string =
+  ## The file an editor tab label names, without the unsaved mark
+  ## (`editorTabLabel`).
+  if label.endsWith(" ●"): label[0 ..< label.len - " ●".len] else: label
+
 proc openSettingsTab(r: GpuiRenderer; category: SettingsCategoryId = scAppearance) =
   initGpuiSettings()
+  if not gSettingsOpen:
+    gSettingsOverFile = fileOfEditorTab(gEditorTab)
+    gSettingsPane.cancelEditing()
   gSettingsOpen = true
   gSettingsVM.selectCategory(category)
+  gSettingsPane.selectedRow = 0
+  gSettingsPane.scrollTop = 0
   gFocusPane = $paneEditor
   gFocusShown = true
+  traceGesture("settings opened")
   discard drawArrangement(r)
 
+proc forgetSettingsTab(r: GpuiRenderer) =
+  ## The tab's state ended: an edit or a recording in progress dropped, its
+  ## drawing and its pushed layer gone. Draws nothing else.
+  gSettingsOpen = false
+  gSettingsOverFile = ""
+  gSettingsPane.cancelEditing()
+  if not gSettingsVM.isNil and gSettingsVM.recordingOperation.val.len > 0:
+    gSettingsVM.cancelRecordingShortcut()
+  removeSettingsDrawing(r)
+  let pane = gPanes.getOrDefault($paneEditor)
+  if not pane.isNil:
+    r.setAttribute(pane, "data-ct-settings-leaf", "false")
+  discard gRouter.unmountOwner(SettingsFocusId)
+  traceGesture("settings closed")
+
+proc closeSettingsTab(r: GpuiRenderer) =
+  ## Close the Settings tab: the editor and its own tab label are back.
+  if not gSettingsOpen:
+    return
+  forgetSettingsTab(r)
+  discard drawArrangement(r)
+  redrawWindowEditor(r)
+  drawTopBar(r)
+
+proc settingsSeesEditorFile(r: GpuiRenderer; label: string) =
+  ## The editor was drawn again (`noteEditorTab`): the Settings tab is drawn
+  ## over it again — or, when the editor now shows ANOTHER file (one opened,
+  ## a step into another file), the tab closes and that file is shown.
+  if not gSettingsOpen:
+    return
+  let file = fileOfEditorTab(label)
+  if file.len > 0 and gSettingsOverFile.len > 0 and file != gSettingsOverFile:
+    # The caller redraws the arrangement for the new label.
+    forgetSettingsTab(r)
+    return
+  if gSettingsOverFile.len == 0:
+    gSettingsOverFile = file
+  drawSettingsPane(r)
+
+proc settingsTabAt(x, y: int): bool =
+  ## Whether (x, y) is on the editor's tab while it shows Settings.
+  if not gSettingsOpen:
+    return false
+  let i = gGeom.tabsNodeOfPane($paneEditor)
+  if i < 0:
+    return false
+  let n = gGeom.nodes[i]
+  for t in 0 ..< min(n.panes.len, n.tabs.len):
+    if n.panes[t] == $paneEditor and n.tabs[t].contains(x, y):
+      return true
+  false
+
 proc pressSettings(r: GpuiRenderer; x, y: int): bool =
+  ## A press on the Settings tab's page: its controls, a row (selects it),
+  ## or anywhere else on it — taken, so the editor under it never sees it.
   if not gSettingsOpen or gSettingsVM.isNil:
     return false
   let hit = hitTestSettingsLeaf(gSettingsLayout, x, y)
   if hit.kind == gshNone:
     return false
   if applySettingsHit(gSettingsPane, gSettingsVM, hit):
+    drawSettingsPane(r)
+    drawTopBar(r)
+  true
+
+proc settingsOwnsKeys(): bool =
+  ## The Settings tab holds the window's keys: it is shown, and nothing the
+  ## window draws over it (the palette, the menus, a text) holds them.
+  gSettingsOpen and not gSettingsVM.isNil and
+    not (not gOmnibar.isNil and gOmnibar.isOpen) and not gContent.open and
+    not (not gMenu.isNil and gMenu.isOpen) and not gCtxMenu.open
+
+var gSettingsPassingKey = false
+  ## `settingsKey` is handing a window-level key on (`routeWindowKey`).
+
+proc settingsKey(r: GpuiRenderer; key: string; mods: seq[string]): bool =
+  ## ONE KEY WHILE THE SETTINGS TAB HOLDS THE KEYS: resolved by the router
+  ## for the page's scope path (`windowScopePath` ends in the page's field,
+  ## the palette's table pushed for it — `syncOverlayLayers`), and handed to
+  ## the page as the operation or character the router answered
+  ## (`settings_leaf.settingsKey`). The page takes every key — none reaches
+  ## the editor under it — except the window-level operations it hands on
+  ## (the palette, quitting, the menu). Answers whether the key was taken.
+  if gSettingsPassingKey or not settingsOwnsKeys():
+    return false
+  var r = r
+  pollSettingsFiles(r, force = true)
+  let name = canonicalKeyOfGpui(key, mods)
+  syncOverlayLayers()
+  # A copy: the page's keys are single chords, and a key handed on is
+  # resolved again by the window's own route.
+  var probe = gRouter
+  let res = if name.len > 0:
+              probe.route(windowSessionFacts(), windowScopePath(), nmNormal,
+                          name, int64(epochTime() * 1000))
+            else: EditingResolution(kind: erNothing)
+  var operation, character = ""
+  if res.kind == erOperation: operation = res.operation
+  elif res.kind == erCharacter: character = res.character
+  elif name.len == 0 and key.runeLen == 1 and "control" notin mods and
+       "alt" notin mods:
+    # Text with no key name (a character no keymap spells) is typed as is.
+    character = key
+  # A secret being typed (the Agent Harbor API key) is never traced.
+  let secretField = gSettingsPane.inputMode == simEditValue and
+                    descriptorByKey(gSettingsPane.editKey).desc.secret
+  traceGesture("settings key " &
+               (if secretField and character.len > 0: "(secret text)"
+                else: name & " -> " & describeResolution(res)))
+  case gSettingsPane.settingsKey(gSettingsVM, operation, character, name)
+  of skoPassThrough:
+    gSettingsPassingKey = true
+    defer: gSettingsPassingKey = false
+    routeWindowKey(r, key, mods)
+  of skoClose:
+    closeSettingsTab(r)
+  of skoHandled:
     drawSettingsPane(r)
     drawTopBar(r)
   true
@@ -13921,6 +14340,7 @@ proc stepFindScan(r: GpuiRenderer): bool =
 proc findScanTick() {.cdecl.} =
   ## The window's tick while the scan runs; re-armed until it is done.
   var r: GpuiRenderer
+  pollSettingsFiles(r)   # CTFEAT-M6: an outside edit of the settings files
   discard pumpShellWindow(r)   # PLAT-61: a running shell rides every tick
   discard pumpPluginsWindow(r)   # Extensibility-Model §11: and the plugins
   gArmedTick = (due: -2'i64, vcs: false)
@@ -14537,7 +14957,12 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
     # The tab's pin docks its pane to the bottom, as the box's pin did.
     applyGestureCommand(r, cmdDock(c.target.pane, leBottom))
   onTarget("layout.close-pane"):
-    applyGestureCommand(r, cmdRemovePane(c.target.pane))
+    # CTFEAT-M6: the editor's tab while it shows Settings closes Settings
+    # (the editor and its file come back), never the editor pane.
+    if c.target.pane == paneEditor and gSettingsOpen:
+      closeSettingsTab(r)
+    else:
+      applyGestureCommand(r, cmdRemovePane(c.target.pane))
   onTarget("layout.toggle-docked-pane"):
     # PLAT-49 part B: a label's click docks its pane open, or closes it
     # again; the hover preview and its timers end.
@@ -14819,7 +15244,7 @@ const EditWindowRoutedOperations = ["search.find-in-files",
   "search.next-result", "search.previous-result",
   "build.run", "problems.next", "problems.previous",
   "palette.quick-open-file", "palette.open-commands",
-  ToggleWordWrapOperation]
+  ToggleWordWrapOperation, "preferences.open", "preferences.options"]
   ## The window operations an Edit window's keys run through the router
   ## rather than typing into the document: Find in Files' (it searches the
   ## project in Edit mode, Find-And-Incremental-Search.md §5.1); the build
@@ -14978,14 +15403,12 @@ proc routeWindowKey(r: GpuiRenderer; key: string; mods: seq[string]) =
   let nowMs = int64(epochTime() * 1000)
   # The user's file changed since it loaded: the key resolves under the new
   # rows (the window's loop has no frame hook of its own to poll from).
-  pollKeybindings()
-  pollConfigFile(r)
-  if gSettingsOpen and not gSettingsVM.isNil and
-     gSettingsVM.recordingOperation.val.len > 0:
-    if gSettingsVM.feedRecordedKey(name):
-      drawSettingsPane(r)
-      drawTopBar(r)
-      return
+  pollSettingsFiles(r, force = true)
+  # CTFEAT-M6: the Settings tab, when shown, takes the key first (a key
+  # arriving here from a path other than `windowKey` / `editKey` too); the
+  # editor under it never sees one.
+  if settingsKey(r, key, mods):
+    return
   if editorFocused():
     discard debugDocumentFor(editorPath(), gEditorSurface.executionLine)
   syncOverlayLayers()
@@ -15884,7 +16307,11 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
       let mods = if parts.len > 2: parts[2].split('+') else: @[]
       # `colon` names `:`, which the op's own `:` separator cannot spell
       # (PLAT-49 part B: the omnibar's command mode).
-      let key = if parts[1] == "colon": ":" else: parts[1]
+      # CTFEAT-M6: and `comma` names `,`, which separates the events
+      # (`key:comma:control` is the Settings tab's `Ctrl+,`).
+      let key = if parts[1] == "colon": ":"
+                elif parts[1] == "comma": ","
+                else: parts[1]
       # An edit window's keys reach its editor (which holds the focus); a
       # replay window's, its top bar and gestures.
       if openArm.isNil: windowKey(key, mods)
@@ -17497,7 +17924,7 @@ proc applyWindowPolicy(cmd: var GpuiCommand) =
   if not opensWindow(cmd):
     return
   var setting = DefaultWindowSetting
-  let file = findUserConfigFile(getCurrentDir(), ctConfigDir())
+  let file = findUserConfigFile()
   if file.len > 0:
     try:
       let parsed = windowSettingOfConfigText(readFile(file))
@@ -17707,7 +18134,7 @@ proc editSurfaceFor(cmd: GpuiCommand; rows: int): EditorSurface =
   # `loadKeymapPreference` the terminal reads (PLAT-43's GPUI half: one
   # selector, two front-ends). A refused stored value is shown as the notice
   # and the product default runs, exactly as in the terminal.
-  let preference = sessionKeymap(cmd.keymap)
+  let preference = gpuiSessionKeymap(cmd.keymap)
   openArm = newGpuiEditArm(cmd.traceFolder, relative,
                            readProjectFile(cmd.traceFolder, relative),
                            preference.model)
@@ -17845,13 +18272,16 @@ proc runEdit(cmd: GpuiCommand): int =
   # `keybindings.json` (read, never written: the one-time import of older
   # configurations is the replay window's), so the edit window can ask it
   # whether a key is inert in Edit mode (`editKeyInert`).
-  let preference = sessionKeymap(cmd.keymap)
+  let preference = gpuiSessionKeymap(cmd.keymap)
   gRouter = initKeymapRouter(preference.model, GpuiDelivery,
                              case preference.reason
                              of "flag": ksFlag
                              of "stored": ksStored
                              else: ksDefault)
   applyKeybindings(readKeybindings())
+  # CTFEAT-M6: the Settings ViewModel, so the Settings tab opens and an
+  # outside edit of `config.toml` is applied live in an Edit window too.
+  initGpuiSettings()
   if cmd.editKeys.len > 0:
     # PLAT-44, HEADLESS. The keys go through the SHIM'S OWN focus dispatch to
     # the editor pane's listener — the path a window's keys take — and not
@@ -18354,7 +18784,7 @@ proc runOpen(cmd: GpuiCommand): int =
   # only what CodeTracer's own surfaces set (OPERATOR DIRECTION 2026-11-27).
   # None found: nothing of Agent Harbor is drawn.
   if opensWindow(cmd):
-    let source = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
+    let source = newAgentHarborSource(chooseConfiguredServer())
     if not source.isNil:
       gAgentHarbor = newAgentHarborWindow(source)
   defer:
@@ -18363,7 +18793,7 @@ proc runOpen(cmd: GpuiCommand): int =
   # PLAT-68: the window's keys resolve through the one router, under the
   # base this session starts with and the user's `keybindings.json`; the
   # menu shows the chords it resolves (`refreshMenuShortcuts`).
-  let preference = sessionKeymap(cmd.keymap)
+  let preference = gpuiSessionKeymap(cmd.keymap)
   wireKeybindings(preference.model,
                   case preference.reason
                   of "flag": ksFlag

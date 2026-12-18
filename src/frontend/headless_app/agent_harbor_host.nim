@@ -94,14 +94,13 @@ proc chooseServer*(configBaseUrl, configApiKey: string;
       origin: soLocalDaemon)
   AgentHarborServerChoice(found: false, origin: soNone, reason: local.reason)
 
-proc configuredAgentHarbor*(folder: string): tuple[baseUrl, apiKey: string] =
-  ## The `agentHarbor` block of the CodeTracer configuration that applies to
-  ## `folder` (preferring `config.toml` with `.config.yaml` fallback, else the
-  ## user's config), read without writing anything; empty when absent/unreadable.
-  var file = findConfigAny(folder)
-  if file.len == 0:
-    file = userTomlConfigFilePath()
-  if not fileExists(file): return
+proc configuredAgentHarbor*(): tuple[baseUrl, apiKey: string] =
+  ## The `agentHarbor` block of the user's own CodeTracer configuration
+  ## (SEC-895: `user_config_location`; no folder is searched), read without
+  ## writing anything; empty when absent/unreadable. A file in or above the
+  ## working folder can therefore never name the server the key is sent to.
+  let file = findConfigAny()
+  if file.len == 0 or not fileExists(file): return
   try:
     let config = parseConfig(readFile(file))
     if not config.isNil:
@@ -109,10 +108,9 @@ proc configuredAgentHarbor*(folder: string): tuple[baseUrl, apiKey: string] =
   except CatchableError:
     discard
 
-proc chooseConfiguredServer*(folder: string;
-                             env: EnvLookup = processEnv()): AgentHarborServerChoice =
-  ## `chooseServer` over the configuration that applies to `folder`.
-  let configured = configuredAgentHarbor(folder)
+proc chooseConfiguredServer*(env: EnvLookup = processEnv()): AgentHarborServerChoice =
+  ## `chooseServer` over the user's own configuration.
+  let configured = configuredAgentHarbor()
   chooseServer(configured.baseUrl, configured.apiKey, env)
 
 proc newAgentHarborSource*(choice: AgentHarborServerChoice): AgentHarborSource =

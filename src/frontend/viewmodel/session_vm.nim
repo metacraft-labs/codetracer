@@ -122,8 +122,9 @@ type
     transactionsChronologyVM*: EventLogVM
       ## Lean `Transactions` preset (`cpTransactions`) over the shared Chronology VM.
     sequenceDiagramVM*: SequenceDiagramVM
-    settingsVM*: SettingsPageVM
       ## Strictly backend-windowed multi-process Sequence Diagram VM.
+    settingsVM*: SettingsPageVM
+      ## The window's shared Settings VM (`sharedSettingsPageVM`).
     flowVM*: FlowVM
     editorVM*: EditorVM
     extensionsPageVM*: ExtensionsPageVM
@@ -402,7 +403,9 @@ proc initializePanelViewModels*(session: SessionViewModel) =
   if session.sequenceDiagramVM.isNil:
     session.sequenceDiagramVM = createSequenceDiagramVM(session.store)
   if session.settingsVM.isNil:
-    session.settingsVM = createSettingsPageVM()
+    # The window's one Settings VM, shared by every session (settings are
+    # the application's, not a replay's).
+    session.settingsVM = sharedSettingsPageVM()
   if session.flowVM.isNil:
     session.flowVM = createFlowVM(session.store)
   if session.editorVM.isNil:
@@ -730,7 +733,8 @@ proc dispose*(session: SessionViewModel; disconnectBackend: bool = true) =
     session.transactionsChronologyVM.dispose()
   if not session.sequenceDiagramVM.isNil:
     session.sequenceDiagramVM.dispose()
-  if not session.settingsVM.isNil:
+  if not session.settingsVM.isNil and
+     not isSharedSettingsPageVM(session.settingsVM):
     session.settingsVM.dispose()
   if not session.flowVM.isNil:
     session.flowVM.dispose()

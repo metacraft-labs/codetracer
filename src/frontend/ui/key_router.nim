@@ -1303,10 +1303,28 @@ proc onWindowBlur(ev: JsObject) =
   deskAltTap.reset()             # a release may never be reported
   deskRouter.cancelPending()     # the next key, on return, starts afresh
 
-proc applyKeybindingsText*(text: string; notes: seq[string] = @[]) =
+var
+  keybindingsLoaded*: bool
+    ## Whether the main process has sent `keybindings.json` yet.
+  lastKeybindingsText*: string
+  lastKeybindingsExists*: bool
+    ## The user's `keybindings.json` as it last arrived (and whether the file
+    ## exists): the text the Settings page edits (`ui/settings_page`).
+  onKeybindingsLoaded*: proc(text: string; exists: bool)
+    ## Called after each arrival, so the Settings page follows the file.
+
+proc deskRouterBase*(): BaseKeymap =
+  ## The base keymap the window's router runs.
+  deskRouter.base
+
+proc applyKeybindingsText*(text: string; notes: seq[string] = @[];
+                           exists = true) =
   ## The user's `keybindings.json` (as the main process read it), laid over
   ## the base. What did not load is kept for the shortcuts dialog and said
   ## on the console.
+  keybindingsLoaded = true
+  lastKeybindingsText = text
+  lastKeybindingsExists = exists
   deskRouter.applyUserKeymap(parseUserKeymap(text))
   inc keymapGeneration
   keybindingsNotes = notes
@@ -1316,6 +1334,8 @@ proc applyKeybindingsText*(text: string; notes: seq[string] = @[]) =
     cwarn "keybindings: " & note
   if not onKeymapChanged.isNil:
     onKeymapChanged()
+  if not onKeybindingsLoaded.isNil:
+    onKeybindingsLoaded(text, exists)
 
 proc selectDesktopKeymap*(model: BaseKeymap) =
   ## This window's base keymap — the terminal's `:keymap <name>` — through
@@ -1519,7 +1539,10 @@ proc installKeyRouter*() =
       if not raw.isNil and not raw.isUndefined:
         for n in raw:
           notes.add $n.to(cstring)
-      applyKeybindingsText($payload[cstring"text"].to(cstring), notes))
+      let exists = payload[cstring"exists"].isNil or
+                   payload[cstring"exists"].isUndefined or
+                   payload[cstring"exists"].to(bool)
+      applyKeybindingsText($payload[cstring"text"].to(cstring), notes, exists))
     # Ask for the file now: the main process may have sent it before this
     # listener existed (it sends at the renderer's start-up handshake).
     data.ipc.send(cstring"CODETRACER::keybindings-request", js{})

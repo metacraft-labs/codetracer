@@ -411,6 +411,9 @@ type
 var
   sharedEditors*: seq[SharedEditor] = @[]
     ## Every live shared editor, newest last.
+  desktopSharedEditorSettings* = defaultEditorSettings()
+    ## The editor settings a new shared editor starts with; the Settings page
+    ## host (`ui/settings_page`) keeps it equal to `config.toml`'s.
   nextEditorId = 1
   onSharedEditorFocus*: proc(ed: SharedEditor) = nil
 
@@ -1410,6 +1413,33 @@ proc applyChromeFromOptions*(ed: SharedEditor; opts: JsObject) =
 proc setChromeSettings*(ed: SharedEditor; settings: EditorChromeSettings) =
   ed.chromeSettings = settings.normalized
   ed.requestRender()
+
+proc applyEditorSettings*(ed: SharedEditor; settings: EditorSettings) =
+  ## Put the editor settings (`config.toml`'s `editor` block) on a live
+  ## editor: tab size (drawn and measured), the indent unit (detected from
+  ## the document when `detectIndentation` is on) and the caret's surrounding
+  ## lines. The editor's own word separators are kept.
+  var s = settings
+  s.wordSeparators = ed.doc.state.wordSeparators
+  s.applyTo(ed.doc.state, ed.text)
+  ed.doc.settings.policy = s.columnPolicyOf(ed.doc.settings.policy.ambiguous)
+  if not ed.options.isNil:
+    ed.options["tabSize"] = s.tabSize.toJs
+    ed.options["cursorSurroundingLines"] = s.scrollMargin.toJs
+  ed.requestRender()
+
+proc applyEditorSettingsToAll*(settings: EditorSettings) =
+  ## The Settings page changed the editor settings: every open shared editor
+  ## takes them at once, and editors opened later start with them.
+  desktopSharedEditorSettings = settings
+  for ed in sharedEditors:
+    ed.applyEditorSettings(settings)
+
+proc applyChromeSettingsToAll*(settings: EditorChromeSettings) =
+  ## The Settings page changed the scrollbar, gutter or status-bar settings:
+  ## every open shared editor redraws with them.
+  for ed in sharedEditors:
+    ed.setChromeSettings(settings)
 
 proc setGitDiffLines*(ed: SharedEditor; lines: Table[int, OverviewMarkerKind]) =
   ed.gitDiffLines = lines
@@ -3568,12 +3598,17 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   inc nextEditorId
   ed.applyChromeFromOptions(options)
   ed.doc = initEditingDocument(path, text, model, delivery = DesktopDelivery)
-  # The editor's settings (`viewmodels/editor_settings`), with the word
-  # separators the caller's Monaco-shaped options carry.
-  var settings = defaultEditorSettings()
+  # The editor's settings (`viewmodels/editor_settings`): the desktop's
+  # configured ones (`desktopSharedEditorSettings`, from `config.toml`), with
+  # the word separators the caller's Monaco-shaped options carry.
+  var settings = desktopSharedEditorSettings
   if not options.isNil and not isNilOrUndef(options["wordSeparators"]):
     settings.wordSeparators = $options["wordSeparators"].to(cstring)
-  settings.applyTo(ed.doc.state)
+  settings.applyTo(ed.doc.state, text)
+  ed.doc.settings.policy = settings.columnPolicyOf(ed.doc.settings.policy.ambiguous)
+  if not options.isNil:
+    options["tabSize"] = settings.tabSize.toJs
+    options["cursorSurroundingLines"] = settings.scrollMargin.toJs
   ed.doc.setReadOnly(readOnly)
   ed.lastVersionSeen = ed.doc.timeline.version
   ed.decos = initDecorationTable(ed.doc.timeline.version)

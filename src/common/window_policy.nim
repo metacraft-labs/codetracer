@@ -176,23 +176,12 @@ proc resolveWindowLaunch*(setting: WindowSetting;
   result.minHeight = min(MinWindowHeight, result.height)
 
 when not defined(js):
-  import std/os
+  import ./user_config_location
 
-  proc findUserConfigFile*(startDir, userConfigDir: string;
-                           fileName = ""): string =
-    ## The configuration file the desktop reads: when `fileName` is empty
-    ## (default), prefers `config.toml` (`CFG-AREQ2`) with `.config.yaml`
-    ## fallback at each directory level walking up from `startDir`, then in
-    ## `userConfigDir`. Stops below `/`.
-    let names = if fileName.len > 0: @[fileName]
-                else: @["config.toml", ".config.yaml"]
-    var dir = startDir
-    while dir.len > 0:
-      for name in names:
-        if fileExists(dir / name): return dir / name
-      let parent = dir.parentDir
-      if parent.len == 0 or parent == dir or parent == "/": break
-      dir = parent
-    for name in names:
-      if fileExists(userConfigDir / name): return userConfigDir / name
-    ""
+  proc findUserConfigFile*(): string =
+    ## The configuration file every front end reads (SEC-895): the user's
+    ## own — `config.toml` (`$CODETRACER_CONFIG_TOML` or the config dir's),
+    ## else the legacy `.config.yaml` beside it — and "" when there is none
+    ## (a fresh install, which is the default setting). Never a file found in
+    ## or above the working directory (`common/user_config_location`).
+    existingUserConfigFile()

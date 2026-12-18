@@ -209,7 +209,7 @@ proc revealSetting(): BuildRevealSetting =
   ## configuration file the desktop reads (found as it finds it). A value that
   ## is not true or false leaves the default, and is not fatal.
   result = DefaultBuildRevealSetting
-  let file = findUserConfigFile(getCurrentDir(), ctConfigDir())
+  let file = findUserConfigFile()
   if file.len > 0:
     try:
       result = buildRevealSettingOfConfigText(readFile(file)).setting

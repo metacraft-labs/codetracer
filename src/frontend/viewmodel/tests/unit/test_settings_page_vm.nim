@@ -36,7 +36,7 @@ const
   ShippedYamlSource = staticRead("../../../../config/default_config.yaml")
 
 proc extractConfigNimExportedKeys(src: string): seq[string] =
-  ## Mechanical parser mirroring `codetracer-pm/scripts/check-config-spec.py`:
+  ## Mechanical parser (the configuration spec's coverage rule):
   ## extracts every exported field of `ConfigObject` and nested `*Config*`
   ## objects from `src/common/config.nim`.
   var objs = initTable[string, seq[tuple[name, typ: string]]]()
@@ -93,33 +93,40 @@ suite "CTFEAT-M6: Settings virtual file tab, live TOML sync & Keyboard Shortcuts
     let ed = createEditorVM(store)
     defer: ed.dispose()
 
-    let mainIdx = ed.openSourceTab("/proj/src/main.nim", "main.nim")
-    let utilIdx = ed.openSourceTab("/proj/src/util.nim", "util.nim")
-    check mainIdx == 0
-    check utilIdx == 1
+    # Source tabs live in their own index space (`activeTabIndex`); the
+    # Settings page is a virtual page tab beside the Extensions page.
+    ed.switchTab(1)
+    check ed.activeTabIndex.val == 1
     check not ed.hasSettingsTabOpen()
 
-    let settingsIdx = ed.openSettingsTab()
-    check settingsIdx == 2
-    check ed.tabs.val.len == 3
+    ed.openSettingsTab()
     check ed.hasSettingsTabOpen()
     check ed.isSettingsTabActive()
-    check ed.activeTab().get.uri == SettingsTabUri
-    check ed.activeTab().get.kind == etkVirtualSettings
+    check ed.virtualTabs.val.len == 1
+    check ed.virtualTabs.val[0].uri == SettingsTabUri
+    # Opening it does not move the source tabs' index.
+    check ed.activeTabIndex.val == 1
 
-    # Switching to a code tab and re-invoking Settings focuses the SAME tab (singleton)
-    ed.switchTab(0)
+    # Opening the Extensions page beside it, then Settings again, focuses
+    # the SAME Settings tab (singleton).
+    ed.openVirtualTab("ct://extensions", "Extensions", "extensions")
     check not ed.isSettingsTabActive()
-    let secondOpen = ed.openSettingsTab()
-    check secondOpen == settingsIdx
-    check ed.tabs.val.len == 3
+    ed.openSettingsTab()
+    check ed.virtualTabs.val.len == 2
     check ed.isSettingsTabActive()
 
-    # Closing the Settings tab restores focus cleanly without disturbing code tabs
-    ed.closeTab(settingsIdx)
+    # switchTab / closeTab keep their source-tab meaning while Settings is
+    # open (the callers pass source-tab indices).
+    ed.switchTab(3)
+    check ed.activeTabIndex.val == 3
+    ed.closeTab(3)
+    check ed.activeTabIndex.val == 0
+    check ed.hasSettingsTabOpen()
+
+    # Closing the Settings tab leaves the Extensions page and the source tabs.
+    ed.closeSettingsTab()
     check not ed.hasSettingsTabOpen()
-    check ed.tabs.val.len == 2
-    check ed.activeTabIndex.val == 1
+    check ed.virtualTabs.val.len == 1
 
   test "CFG-AREQ2: 100% of config.nim keys are covered in SettingsPageVM (with negative control)":
     let configKeys = extractConfigNimExportedKeys(ConfigNimSource)
@@ -271,8 +278,10 @@ agentArgs = []
 
     # 3. Interactive chord recording + conflict detection
     var kbSavedCount = 0
-    vm.onKeybindingsChanged = proc(jsonText, presetId: string) =
+    vm.onKeybindingsChanged = proc(jsonText, presetId, baseText: string;
+                                   baseExists: bool): string =
       inc kbSavedCount
+      ""
 
     vm.startRecordingShortcut("debugger.step-over")
     # Bare modifier keys are ignored without committing
@@ -337,11 +346,8 @@ agentArgs = []
       let vm = createSettingsPageVM(initialToml = watch.lastText, configPath = tomlPath)
       defer: vm.dispose()
 
-      vm.onConfigWrite = proc(key: string; val: TomlValue; fullToml: string) =
-        if key.len > 0:
-          discard watch.writeTomlConfigKey(key, val)
-        else:
-          discard watch.writeTomlConfigText(fullToml)
+      vm.onConfigWrite = proc(key: string; val: TomlValue; fullToml: string): string =
+        watch.writeTomlConfigKey(key, val).error
 
       check vm.setIntSetting("editor.tabSize", 2)
       let diskText = readFile(tomlPath)
@@ -355,3 +361,206 @@ agentArgs = []
       check rel.changed
       check vm.reloadFromExternalToml(rel.text)
       check vm.getSettingValue("theme").asString() == "default_white"
+
+const ExistingUserKeybindings = """// my own bindings — keep this comment
+[
+  // build with F7
+  { "key": "F7", "command": "build.run" },
+  { "key": "Ctrl+Shift+T", "command": "debugger.step-over", "when": "editorTextFocus" },
+  /* a block comment between rows */
+  { "key": "Ctrl+Alt+P", "command": "palette.open" }, // trailing note
+]
+"""
+
+suite "CTFEAT-M6 rework: keybindings.json edits keep the user's file":
+
+  test "the first shortcut recorded edits ONE row of a non-empty file":
+    let vm = createSettingsPageVM(initialKeybindingsJson = ExistingUserKeybindings)
+    defer: vm.dispose()
+    var saved = ""
+    var savedBase = ""
+    vm.onKeybindingsChanged = proc(jsonText, presetId, baseText: string;
+                                   baseExists: bool): string =
+      saved = jsonText
+      savedBase = baseText
+      ""
+    vm.startRecordingShortcut("debugger.step-over")
+    check vm.feedRecordedKey("Ctrl+Alt+J")
+    check vm.commitRecordedShortcut()
+    # The edit started from the user's file, not from an empty one.
+    check savedBase == ExistingUserKeybindings
+    # Every comment and every other row survives, byte for byte.
+    check "// my own bindings — keep this comment" in saved
+    check "// build with F7" in saved
+    check "{ \"key\": \"F7\", \"command\": \"build.run\" }" in saved
+    check "/* a block comment between rows */" in saved
+    check "{ \"key\": \"Ctrl+Alt+P\", \"command\": \"palette.open\" }, // trailing note" in saved
+    # The `when`-scoped variant for the same operation is another scope: kept.
+    check "\"Ctrl+Shift+T\"" in saved
+    check "\"ctrl+alt+j\"" in saved.toLowerAscii()
+    check "{ \"key\": \"Ctrl+Alt+P\", \"command\": \"palette.open\" }, // trailing note\n" in saved
+    # It still parses, with one row more than the user's file and no new error.
+    let before = parseUserKeymap(ExistingUserKeybindings)
+    check parseUserKeymap(saved).errors.len == before.errors.len
+    check parseUserKeymap(saved).total == before.total + 1
+    # Negative control: the same edit from an EMPTY base has one row only, so
+    # the four above are the user's rows being kept, not a coincidence.
+    check parseUserKeymap(upsertKeybindingRow("", "debugger.step-over",
+                                              "Ctrl+Alt+J").text).rows.len == 1
+
+  test "resetting a shortcut removes only that operation's rows":
+    let edit = removeKeybindingRows(ExistingUserKeybindings, "palette.open",
+                                    anyScope = true)
+    check edit.ok
+    check "palette.open" notin edit.text
+    check "// build with F7" in edit.text
+    check "/* a block comment between rows */" in edit.text
+    check parseUserKeymap(edit.text).total ==
+      parseUserKeymap(ExistingUserKeybindings).total - 1
+    # Removing the last row of a file with no trailing comma leaves valid JSONC.
+    let lastOnly = "[\n  { \"key\": \"F7\", \"command\": \"build.run\" },\n  { \"key\": \"F8\", \"command\": \"x.y\" }\n]\n"
+    let e2 = removeKeybindingRows(lastOnly, "x.y", anyScope = true)
+    check e2.ok
+    check e2.text == "[\n  { \"key\": \"F7\", \"command\": \"build.run\" }\n]\n"
+    check parseUserKeymap(e2.text).rows.len == 1
+
+  test "an unparsable keybindings.json is refused, never wiped":
+    let broken = "[\n  { \"key\": \"F7\", \"command\": \"build.run\" \n"
+    let vm = createSettingsPageVM(initialKeybindingsJson = broken)
+    defer: vm.dispose()
+    var calls = 0
+    vm.onKeybindingsChanged = proc(jsonText, presetId, baseText: string;
+                                   baseExists: bool): string =
+      inc calls
+      ""
+    vm.startRecordingShortcut("debugger.step-over")
+    check vm.feedRecordedKey("Ctrl+Alt+J")
+    check not vm.commitRecordedShortcut()
+    check not vm.applyKeymapPreset("vscode")
+    check not vm.resetShortcut("build.run")
+    check not vm.unbindShortcut("build.run")
+    check calls == 0
+    check vm.keybindingsJsonText.val == broken
+    check "does not parse" in vm.writeError.val
+
+  when not defined(js) and not defined(emscripten):
+    test "an external edit since load is the base of the next edit, never overwritten":
+      let tmp = getTempDir() / ("ct-settings-kb-" & $getCurrentProcessId())
+      createDir(tmp)
+      defer: removeDir(tmp)
+      let path = tmp / "keybindings.json"
+      writeFile(path, ExistingUserKeybindings)
+      let vm = createSettingsPageVM(initialKeybindingsJson = readFile(path))
+      defer: vm.dispose()
+      vm.onKeybindingsRefresh = proc(): tuple[ok, exists: bool; text: string] =
+        readKeybindingsForEdit(path)
+      vm.onKeybindingsChanged = proc(jsonText, presetId, baseText: string;
+                                     baseExists: bool): string =
+        writeKeybindingsEdit(path, jsonText, baseText, baseExists)
+      # Edited by hand while the page is open.
+      writeFile(path, ExistingUserKeybindings.replace("\"F7\"", "\"F6\""))
+      vm.startRecordingShortcut("debugger.continue")
+      check vm.feedRecordedKey("Ctrl+Alt+C")
+      check vm.commitRecordedShortcut()
+      let disk = readFile(path)
+      check "\"F6\"" in disk            # the hand edit survived
+      check "\"ctrl+alt+c\"" in disk.toLowerAscii()  # and the page's edit too
+      check vm.writeError.val == ""
+      # A write racing an external edit (the host's conditional write) is
+      # refused and reported, and the disk keeps the external edit.
+      let stale = vm.keybindingsJsonText.val
+      writeFile(path, "[]\n")
+      check writeKeybindingsEdit(path, stale & " ", stale, true).len > 0
+      check readFile(path) == "[]\n"
+
+    test "a write that fails is rolled back and shown, never shown as saved":
+      let tmp = getTempDir() / ("ct-settings-ro-" & $getCurrentProcessId())
+      createDir(tmp)
+      defer:
+        setFilePermissions(tmp, {fpUserRead, fpUserWrite, fpUserExec})
+        removeDir(tmp)
+      let tomlPath = tmp / "config.toml"
+      writeFile(tomlPath, "theme = \"default_dark\"\n")
+      var watch = loadOrInitConfigFile(tomlPath)
+      let vm = createSettingsPageVM(initialToml = watch.lastText, configPath = tomlPath)
+      defer: vm.dispose()
+      var runtime: seq[string] = @[]
+      vm.onRuntimeSettingChanged = proc(k: string; v: TomlValue) = runtime.add k
+      vm.onConfigWrite = proc(key: string; val: TomlValue; fullToml: string): string =
+        watch.writeTomlConfigKey(key, val).error
+      # A real read-only file in a read-only directory: the write cannot land.
+      setFilePermissions(tomlPath, {fpUserRead})
+      setFilePermissions(tmp, {fpUserRead, fpUserExec})
+      check not vm.setStringSetting("theme", "default_white")
+      check vm.getSettingValue("theme").asString() == "default_dark"
+      check "default_white" notin vm.tomlText.val
+      check vm.writeError.val.startsWith("Not saved: theme")
+      check runtime.len == 0
+      check readFile(tomlPath) == "theme = \"default_dark\"\n"
+      # Writable again: the next save succeeds and clears the error.
+      setFilePermissions(tmp, {fpUserRead, fpUserWrite, fpUserExec})
+      setFilePermissions(tomlPath, {fpUserRead, fpUserWrite})
+      check vm.setStringSetting("theme", "default_white")
+      check vm.writeError.val == ""
+      check runtime == @["theme"]
+      check "default_white" in readFile(tomlPath)
+
+suite "CTFEAT-M6 rework: values, secrets, keymap and Reset All":
+
+  test "a secret is masked in every item a view renders":
+    let vm = createSettingsPageVM(initialToml =
+      "[agentHarbor]\napiKey = \"sk-very-secret-123\"\n")
+    defer: vm.dispose()
+    vm.selectCategory(scAgentSharing)
+    var seen = false
+    for item in vm.visibleItems.val:
+      if item.descriptor.key == "agentHarbor.apiKey":
+        seen = true
+        check item.displayValue == MaskedSecret
+        check "sk-very" notin item.displayValue
+      else:
+        check "sk-very" notin item.displayValue
+    check seen
+    # Negative control: a non-secret string is shown as written.
+    check displayValueOf(descriptorByKey("agentHarbor.baseUrl").desc,
+                         tomlStr("https://h")) == "https://h"
+
+  test "invalid values on load and reload are listed and not taken":
+    let vm = createSettingsPageVM(initialToml =
+      "theme = \"no_such_theme\"\n[editor]\ntabSize = 99\nwordWrap = true\n")
+    defer: vm.dispose()
+    check vm.configProblems.val.len == 3
+    check vm.getSettingValue("theme").asString() == "default_dark"
+    check vm.getSettingValue("editor.tabSize").asInt() == 4
+    check vm.reloadFromExternalToml("[editor]\ntabSize = 8\n")
+    check vm.configProblems.val.len == 0
+    check vm.getSettingValue("editor.tabSize").asInt() == 8
+
+  test "the stored keymap is config.toml's, from the first frame":
+    let vm = createSettingsPageVM(initialToml = "keymap = \"vim\"\n",
+                                  initialBase = bkCua)
+    defer: vm.dispose()
+    check vm.baseKeymap.val == bkVim
+    check vm.router.base == bkVim
+
+  test "Reset All is one key write per changed setting, never a whole file":
+    let vm = createSettingsPageVM(initialToml =
+      "# mine\ntheme = \"default_white\"\nunknownKey = 1\n[editor]\ntabSize = 2\n")
+    defer: vm.dispose()
+    var keys: seq[string] = @[]
+    vm.onConfigWrite = proc(key: string; val: TomlValue; fullToml: string): string =
+      keys.add key
+      ""
+    check vm.resetAllSettings() == 0
+    check keys.len == 2
+    check "theme" in keys and "editor.tabSize" in keys
+    check "" notin keys
+    check "# mine" in vm.tomlText.val and "unknownKey = 1" in vm.tomlText.val
+
+  test "apply modes come from the host":
+    let vm = createSettingsPageVM()
+    defer: vm.dispose()
+    vm.setApplyModes(["theme"], ["editor.matchBrackets"])
+    check vm.applyModeOf("theme") == samLive
+    check vm.applyModeOf("editor.matchBrackets") == samUnsupported
+    check vm.applyModeOf("window.width") == samRestart

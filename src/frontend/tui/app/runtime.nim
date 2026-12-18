@@ -869,6 +869,19 @@ type
     settingsState*: TuiSettingsViewState
     settingsOpen*: bool
     configWatch*: ConfigFileWatch
+    settingsPollDueMs*: int64
+      ## When `tickSettings` next looks at `config.toml` on disk (it is read
+      ## at most every `SettingsPollIntervalMs`, never every loop turn).
+    settingsAppliedTheme*: string
+      ## The `theme` value the terminal last switched to (or found at start,
+      ## which the terminal's own background detection keeps until the
+      ## value CHANGES): a reload with the same theme leaves the mode alone.
+    editorSettingsRevision*: int
+      ## Bumped whenever `app.editorSettings` changes; a buffer whose
+      ## `editorSettingsApplied` entry is older gets them again
+      ## (`adoptEditorSettings`).
+    editorSettingsApplied*: Table[int, int]
+      ## `EditBuffer.serial` -> the revision its document last took.
 
 const
   QuitDetail* = "quit"
@@ -932,6 +945,16 @@ proc shownAgentSession(rt: TuiRuntime): string
 proc navMode(rt: TuiRuntime): NavigationMode
 proc unmountGoneOwners(rt: TuiRuntime)
 proc showShortcutReference(rt: TuiRuntime; outcome: var RuntimeOutcome)
+proc adoptStoredKeymap(rt: TuiRuntime; base: BaseKeymap;
+                       source: BaseSource): BaseKeymap
+proc syncSettingsKeybindings(rt: TuiRuntime)
+proc tickSettings*(rt: TuiRuntime; nowMs: int64): bool
+proc adoptEditorSettings*(rt: TuiRuntime; buf: EditBuffer)
+proc handleSettingsToken(rt: TuiRuntime; token: string; nowMs: int64;
+                         outcome: var RuntimeOutcome): bool
+  ## CTFEAT-M6: FORWARD-DECLARED for `selectBase`, `applyUserKeymap`,
+  ## `tickPendingPrefix`, `editorBuffer` and `handleTokenUnwatched`; defined
+  ## with the Settings tab beside `ensureSettingsVM`.
 proc ensureSettingsVM*(rt: TuiRuntime)
 proc pollSettingsConfig*(rt: TuiRuntime): bool
 proc openSettingsTab*(rt: TuiRuntime; category: SettingsCategoryId = scAppearance)
@@ -1031,6 +1054,14 @@ proc selectBase*(rt: TuiRuntime; base: BaseKeymap; source: BaseSource) =
   ## Make `base` the active base, for the router and for every open buffer
   ## (`--keymap`, the stored preference, `:keymap`, the palette's Select
   ## Base Keymap all arrive here).
+  ##
+  ## CTFEAT-M6: the host's start-up base (`ksStored`: the old state-root
+  ## preference, `ksDefault`: none) gives way to `config.toml`'s `keymap`,
+  ## THE stored base (`adoptStoredKeymap`), which also moves a preference
+  ## the file lacks into it once. `--keymap` (`ksFlag`) still wins.
+  var base = base
+  if source in {ksStored, ksDefault}:
+    base = rt.adoptStoredKeymap(base, source)
   rt.router.switchBase(base, source)
   if not rt.app.editSession.isNil:
     rt.app.editSession.selectModel(base)
@@ -1039,6 +1070,8 @@ proc applyUserKeymap*(rt: TuiRuntime; uk: UserKeymap): string =
   ## Lay the user's `keybindings.json` over the base; answers the load
   ## summary for the status line (`keymap_router.loadSummary`).
   rt.router.applyUserKeymap(uk)
+  # CTFEAT-M6: the Settings page edits from the file the router just took.
+  rt.syncSettingsKeybindings()
   rt.router.loadSummary
 
 proc layoutBindingEnabled*(rt: TuiRuntime): bool =
@@ -1780,10 +1813,17 @@ proc chooseKeymap*(rt: TuiRuntime; name: string) =
   if rt.app.editSession.isNil:
     rt.app.editSession = newEditSession(selection.model, rt.keyDelivery)
   rt.selectBase(selection.model, ksCommand)
-  let saved =
-    if rt.editServices.saveKeymap.isNil:
-      "not remembered: this session keeps no state"
-    else: rt.editServices.saveKeymap(selection.model)
+  # CTFEAT-M6: the choice is stored as `config.toml`'s `keymap` (through the
+  # Settings page, so an open page shows it), not in the old state-root
+  # preference. A host with no persistence (`saveKeymap` nil) stores nothing.
+  var saved = ""
+  if rt.editServices.saveKeymap.isNil:
+    saved = "not remembered: this session keeps no state"
+  else:
+    rt.ensureSettingsVM()
+    rt.settingsVM.selectBaseKeymap(selection.model)
+    if rt.settingsVM.writeError.val.len > 0:
+      saved = rt.settingsVM.writeError.val
   rt.note("keymap " & $selection.model &
           (if saved.len == 0: "" else: " (" & saved & ")"))
 
@@ -3189,6 +3229,7 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
       else: wrapColumnsFor(model.source.wrapMode,
                            model.source.sourceCodeWidth(area),
                            model.source.wrapColumn)
+    rt.adoptEditorSettings(buf)
     if wrapCols != buf.doc.settings.wrapColumn:
       buf.doc.settings =
         if wrapCols > 0: wrapSettingsFor(wrapCols, buf.doc.settings.policy)
@@ -9262,10 +9303,13 @@ proc debugBuffer*(rt: TuiRuntime): EditBuffer =
 
 proc editorBuffer(rt: TuiRuntime): EditBuffer =
   ## The document behind the `editor` pane: Edit mode's active buffer, or
-  ## Debug mode's document of the shown file.
-  if rt.app.modes.product == pmEdit:
-    if rt.app.editSession.isNil: nil else: rt.app.editSession.activeBuffer()
-  else: rt.debugBuffer()
+  ## Debug mode's document of the shown file. It carries the session's
+  ## editor settings (`adoptEditorSettings`).
+  result =
+    if rt.app.modes.product == pmEdit:
+      if rt.app.editSession.isNil: nil else: rt.app.editSession.activeBuffer()
+    else: rt.debugBuffer()
+  rt.adoptEditorSettings(result)
 
 proc editorCaretLine(rt: TuiRuntime): int =
   ## The line the editor's caret is on — the line the desktop's Debug-menu
@@ -9376,6 +9420,15 @@ proc agentFieldInput(rt: TuiRuntime): string =
   ## none.
   rt.agentFieldPath.input
 
+proc settingsOwnsKeys(rt: TuiRuntime): bool =
+  ## CTFEAT-M6: the Settings tab holds the keys — it is open, and nothing
+  ## drawn over it (the command line, the palette, a menu, a content view)
+  ## holds them.
+  rt.settingsOpen and not rt.settingsVM.isNil and not rt.prompt.open and
+    not rt.app.omnibar.isOpen and not rt.app.contextMenu.open and
+    not rt.app.menu.isOpen and not rt.app.content.open and
+    not rt.terminalInfo.open
+
 proc scopePath*(rt: TuiRuntime): ScopePath =
   ## **THE TERMINAL'S SCOPE PATH**: window, session tab and focused pane
   ## from the focus tree, then what holds the focus inside — the editor and
@@ -9392,6 +9445,13 @@ proc scopePath*(rt: TuiRuntime): ScopePath =
   if rt.prompt.open and rt.prompt.kind == pkCommand:
     return rt.focus.scopePathOf([element(ekOverlay, "command-line"),
                                  element(ekInput, "prompt")],
+                                atWindow = true)
+  # CTFEAT-M6: the Settings tab's page is a field over a list: the path
+  # ends in its input, so typing is text and the input table's keys (and
+  # the palette's, pushed for it by `syncOverlayLayers`) are the page's.
+  if rt.settingsOwnsKeys:
+    return rt.focus.scopePathOf([element(ekPane, $paneEditor),
+                                 element(ekInput, SettingsFocusId)],
                                 atWindow = true)
   # CTF-M3: an Agent Harbor session's tab covers the panes, and its activity
   # takes the keys (the `sessionActivity` table), the window's after it.
@@ -9495,6 +9555,10 @@ proc syncOverlayLayers(rt: TuiRuntime) =
   rt.want(ArrangeResizeTable, "window", "RESIZE", rt.arrange.state == asResizing)
   rt.want(ContentViewTable, "window", "", rt.app.content.open)
   rt.want(TerminalInfoTable, "window", "", rt.terminalInfo.open)
+  # CTFEAT-M6: while the Settings tab holds the keys its page takes the
+  # palette's table (Up / Down / PageUp / PageDown / Enter / Escape), owned
+  # by the page's input on the scope path — as on GPUI.
+  rt.want(PaletteTable, SettingsFocusId, "SETTINGS", rt.settingsOwnsKeys)
   rt.syncVideoPlayerLayers()
 
 proc pendingPrefixDueMs*(rt: TuiRuntime): int64 =
@@ -9506,10 +9570,12 @@ proc tickPendingPrefix*(rt: TuiRuntime; nowMs: int64): bool =
   ## PLAT-68 (§3.7): a prefix whose timeout passed ENDS THEN, on the clock —
   ## its `g…` leaves the status line at the timeout, not at the next key.
   ## Answers whether the frame changed.
+  # CTFEAT-M6: the loop's tick for `config.toml`'s live reload as well
+  # (`tickSettings`), on the same clock.
+  result = rt.tickSettings(nowMs)
   if rt.router.expirePending(nowMs):
     rt.note("")
     return true
-  false
 
 proc showShortcutReference(rt: TuiRuntime; outcome: var RuntimeOutcome) =
   ## PLAT-68 (Base-Keymaps-And-Layer-Stack.md §5.4, §5.6): THE SHORTCUT
@@ -9525,73 +9591,314 @@ proc showShortcutReference(rt: TuiRuntime; outcome: var RuntimeOutcome) =
   rt.showContent("Keyboard shortcuts — " & ($rt.router.base).toUpperAscii &
                  " at " & $path, lines.join("\n"), outcome = outcome)
 
+const
+  SettingsPollIntervalMs* = 500'i64
+    ## How often `tickSettings` asks whether `config.toml` changed on disk.
+  TerminalLiveSettingKeys* = [
+    "keymap", "editor.wordWrap", "editor.wordWrapColumn",
+    "editor.wordWrapPersistence", "editor.tabSize", "editor.insertSpaces",
+    "editor.detectIndentation", "editor.cursorSurroundingLines"]
+    ## The settings this terminal applies to the running session at once
+    ## (`applySettingsLive`). `theme` joins them when the host can repaint
+    ## in another mode (`themeService`).
+  TerminalUnsupportedSettingKeys* = [
+    "showMinimap", "layout", "layoutRenderer", "window.initial",
+    "window.width", "window.height", "sharedEditor", "editor.lineNumbers",
+    "editor.renderWhitespace", "editor.matchBrackets",
+    "editor.occurrencesHighlight"]
+    ## Settings the terminal front end does not implement at all (a desktop
+    ## window, Monaco's minimap and decorations). Every Editor Chrome setting
+    ## (`scEditorChrome`) is added to these by `terminalUnsupportedKeys`: the
+    ## terminal draws its own chrome and reads none of them.
+
+proc terminalUnsupportedKeys(): seq[string] =
+  result = @TerminalUnsupportedSettingKeys
+  for d in AllSettingDescriptors:
+    if d.category == scEditorChrome and d.key notin result:
+      result.add d.key
+
+proc terminalModeOfTheme*(theme: string): string =
+  ## The terminal's design-system mode for the desktop's colour theme:
+  ## `default_white` is the one light theme CodeTracer ships
+  ## (`lib/monaco_appearance.monacoThemeFor`); every other theme is dark.
+  if theme.strip().toLowerAscii() == "default_white": "light" else: "dark"
+
+proc isLightThemeName(theme: string): bool =
+  terminalModeOfTheme(theme) == "light"
+
+proc adoptEditorSettings*(rt: TuiRuntime; buf: EditBuffer) =
+  ## Put the session's editor settings (`app.editorSettings`: tab size,
+  ## indentation, the caret's scroll margin) onto `buf`'s document once per
+  ## change: the column policy the pane measures and draws tabs by
+  ## (`columnPolicyOf`, kept on the document's wrap settings) and the indent
+  ## unit, detected from the document's text when `detectIndentation` is on.
+  if buf.isNil:
+    return
+  if rt.editorSettingsApplied.getOrDefault(buf.serial, -1) ==
+     rt.editorSettingsRevision:
+    return
+  rt.editorSettingsApplied[buf.serial] = rt.editorSettingsRevision
+  let policy = rt.app.editorSettings.columnPolicyOf(
+    buf.doc.settings.policy.ambiguous)
+  buf.doc.settings =
+    if buf.doc.settings.wrapColumn > 0:
+      wrapSettingsFor(buf.doc.settings.wrapColumn, policy)
+    else: WrapSettings(wrapColumn: 0, policy: policy)
+  rt.app.editorSettings.applyTo(buf.doc.state, buf.text)
+
+proc adoptEditorSettingsEverywhere(rt: TuiRuntime) =
+  if rt.app.editSession.isNil:
+    return
+  for buf in rt.app.editSession.buffers:
+    rt.adoptEditorSettings(buf)
+
+proc applyEditorSettingsOf(rt: TuiRuntime; configText: string) =
+  ## Lay `config.toml`'s editor block over the session's editor settings
+  ## and hand them to every open document.
+  let (settings, _) = editorSettingsOfConfigText(configText,
+                                                 rt.app.editorSettings)
+  rt.app.editorSettings = settings
+  inc rt.editorSettingsRevision
+  rt.adoptEditorSettingsEverywhere()
+
+proc applyWordWrapOf(rt: TuiRuntime; vm: SettingsPageVM) =
+  ## The configuration's word wrap under the files' own toggles.
+  let setting = vm.currentWordWrapSetting()
+  if setting != rt.wordWrap.setting:
+    rt.wordWrap.setting = setting
+    inc rt.wordWrap.revision
+    rt.syncWordWrapCheck()
+
+proc applyThemeOf(rt: TuiRuntime; theme: string) =
+  ## A CHANGED `theme` switches the terminal's mode through the host
+  ## (`:theme`'s `themeService`). The value found at start is not applied:
+  ## the terminal's mode then follows its own background (or `--theme`).
+  if theme == rt.settingsAppliedTheme:
+    return
+  rt.settingsAppliedTheme = theme
+  rt.settingsState.isLightTheme = isLightThemeName(theme)
+  if not rt.themeService.isNil:
+    discard rt.themeService(terminalModeOfTheme(theme))
+
+proc applySettingsLive(rt: TuiRuntime; vm: SettingsPageVM; key: string) =
+  ## One saved setting onto the running session (`key` "" = all of them,
+  ## after a reload of the file).
+  if key.len == 0 or key == "theme":
+    rt.applyThemeOf(vm.getSettingValue("theme").asString())
+  if key.len == 0 or key.startsWith("editor.wordWrap"):
+    rt.applyWordWrapOf(vm)
+  if key.len == 0 or key in ["editor.tabSize", "editor.insertSpaces",
+                             "editor.detectIndentation",
+                             "editor.cursorSurroundingLines"]:
+    rt.applyEditorSettingsOf(vm.tomlText.val)
+
+proc switchBaseLive(rt: TuiRuntime; mode: BaseKeymap) =
+  ## The Settings page's (or the file's) keymap onto the router and every
+  ## open buffer, WITHOUT storing it again (the page already did).
+  if rt.router.base == mode:
+    return
+  if rt.app.editSession.isNil:
+    rt.app.editSession = newEditSession(mode, rt.keyDelivery)
+  rt.selectBase(mode, ksCommand)
+  rt.refreshMenuForKeymap()
+
+proc syncSettingsKeybindings(rt: TuiRuntime) =
+  ## `keybindings.json` was (re)loaded onto the router: the page edits from
+  ## the same text.
+  if rt.settingsVM.isNil:
+    return
+  let cur = readKeybindingsForEdit(keybindingsPath())
+  if cur.ok and (cur.text != rt.settingsVM.keybindingsJsonText.val or
+                 cur.exists != rt.settingsVM.keybindingsFileExists.val):
+    rt.settingsVM.reloadKeybindingsJson(cur.text, cur.exists)
+
 proc ensureSettingsVM*(rt: TuiRuntime) =
   ## Initialize `rt.settingsVM` backed by `config.toml` (with legacy
   ## `.config.yaml` fallback) and live bidirectional keymap/config sync.
+  ##
+  ## Every save goes through the host's conditional writers: one key of
+  ## `config.toml` at a time (`writeTomlConfigKey`, comments kept), and
+  ## `keybindings.json` only if it still holds what the edit started from
+  ## (`writeKeybindingsEdit`). A failed save is the VM's `writeError`.
   if not rt.settingsVM.isNil:
     return
   rt.configWatch = loadOrInitConfigFile()
   let kbPath = keybindingsPath()
-  let kbText = if kbPath.len > 0 and fileExists(kbPath): readConfigFile(kbPath).text
-               else: ""
-  rt.settingsVM = newSettingsPageVM(
+  let kb = readKeybindingsForEdit(kbPath)
+  let vm = newSettingsPageVM(
     rt.configWatch.lastText,
     baseKeymap = rt.router.base,
-    userKeybindingsJson = kbText)
-  rt.settingsVM.configFilePath.val = rt.configWatch.path
-  let curTheme = rt.settingsVM.getSettingValue("theme").asString().toLowerAscii()
+    userKeybindingsJson = kb.text,
+    configPath = rt.configWatch.path,
+    delivery = rt.keyDelivery,
+    keybindingsFileExists = kb.exists)
+  rt.settingsVM = vm
+  vm.configFilePath.val = rt.configWatch.path
+  var live = @TerminalLiveSettingKeys
+  if not rt.themeService.isNil:
+    live.add "theme"
+  vm.setApplyModes(live, terminalUnsupportedKeys())
+  # The theme in the file at start is the one the terminal is NOT switched
+  # to (its own background decides); only a change is applied.
+  rt.settingsAppliedTheme = vm.getSettingValue("theme").asString()
   rt.settingsState = initTuiSettingsViewState(
     viewportRows = max(6, rt.height - 8),
-    isLight = ("white" in curTheme or "light" in curTheme))
+    isLight = rt.caps.mode == dmLight)
+  # The editor settings the file holds, at start.
+  rt.applyEditorSettingsOf(vm.tomlText.val)
 
-  rt.settingsVM.onConfigWrite = proc(dottedKey: string; val: TomlValue; fullToml: string) =
-    if dottedKey.len > 0:
-      discard writeTomlConfigKey(rt.configWatch, dottedKey, val)
-    else:
-      discard writeTomlConfigText(rt.configWatch, fullToml)
+  vm.onConfigWrite = proc(dottedKey: string; val: TomlValue;
+                          fullToml: string): string =
+    if dottedKey.len == 0:
+      return "a whole-file write is not supported; save one setting at a time"
+    rt.configWatch.writeTomlConfigKey(dottedKey, val).error
 
-  rt.settingsVM.onRuntimeSettingChanged = proc(dottedKey: string; val: TomlValue) =
-    if dottedKey == "theme":
-      let t = val.asString().toLowerAscii()
-      rt.settingsState.isLightTheme = ("white" in t or "light" in t)
+  vm.onRuntimeSettingChanged = proc(dottedKey: string; val: TomlValue) =
+    rt.applySettingsLive(rt.settingsVM, dottedKey)
 
-  rt.settingsVM.onRuntimeReload = proc(vals: Table[string, TomlValue]) =
-    if vals.hasKey("theme"):
-      let t = vals["theme"].asString().toLowerAscii()
-      rt.settingsState.isLightTheme = ("white" in t or "light" in t)
+  vm.onRuntimeReload = proc(vals: Table[string, TomlValue]) =
+    rt.applySettingsLive(rt.settingsVM, "")
 
-  rt.settingsVM.onKeymapModeChanged = proc(mode: BaseKeymap) =
-    rt.chooseKeymap($mode)
+  vm.onKeymapModeChanged = proc(mode: BaseKeymap) =
+    rt.switchBaseLive(mode)
 
-  rt.settingsVM.onKeybindingsChanged = proc(jsonText, presetId: string) =
+  vm.onKeybindingsRefresh = proc(): tuple[ok, exists: bool; text: string] =
+    readKeybindingsForEdit(keybindingsPath())
+
+  vm.onKeybindingsChanged = proc(jsonText, presetId, baseText: string;
+                                 baseExists: bool): string =
     let targetPath = keybindingsPath()
-    if targetPath.len > 0:
-      let wr = writeConfigFile(targetPath, jsonText)
-      if wr.ok:
-        let fresh = readKeybindings(targetPath)
-        if fresh.readError.len == 0:
-          discard rt.applyUserKeymap(fresh.keymap)
-          rt.refreshMenuForKeymap()
+    if targetPath.len == 0:
+      return "there is no keybindings.json location"
+    let failure = writeKeybindingsEdit(targetPath, jsonText, baseText,
+                                       baseExists)
+    if failure.len > 0:
+      return failure
+    let fresh = readKeybindings(targetPath)
+    if fresh.readError.len > 0:
+      return fresh.readError
+    rt.note(rt.applyUserKeymap(fresh.keymap))
+    rt.refreshMenuForKeymap()
+    ""
 
 proc pollSettingsConfig*(rt: TuiRuntime): bool =
+  ## `config.toml` changed on disk (an editor, a dotfiles checkout): reload
+  ## it into the page and the running session. A file that does not parse
+  ## keeps the last good values and says so (`tomlParseError`).
   if rt.settingsVM.isNil or rt.configWatch.path.len == 0:
     return false
   if not hasExternalChange(rt.configWatch):
     return false
   let res = reloadConfigFile(rt.configWatch)
+  if res.error.len > 0:
+    rt.note("config.toml could not be read: " & res.error)
+    return true
   if res.changed:
     discard rt.settingsVM.reloadFromExternalToml(res.text)
+    if rt.settingsVM.tomlParseError.val.len > 0:
+      rt.note("config.toml: " & rt.settingsVM.tomlParseError.val)
+    elif rt.settingsVM.configProblems.val.len > 0:
+      rt.note("config.toml: " & rt.settingsVM.configProblems.val[0])
+    if rt.settingsOpen:
+      rt.settingsState.clampSelection(rt.settingsVM)
     return true
   false
+
+proc tickSettings*(rt: TuiRuntime; nowMs: int64): bool =
+  ## Between frames: at most every `SettingsPollIntervalMs`, the external
+  ## `config.toml` reload (`pollSettingsConfig`). The page is created on the
+  ## first tick if nothing created it yet, so an edit of the file is live
+  ## whether or not the Settings tab was ever opened.
+  if nowMs < rt.settingsPollDueMs:
+    return false
+  rt.settingsPollDueMs = nowMs + SettingsPollIntervalMs
+  rt.ensureSettingsVM()
+  rt.pollSettingsConfig()
+
+proc adoptStoredKeymap(rt: TuiRuntime; base: BaseKeymap;
+                       source: BaseSource): BaseKeymap =
+  ## THE STORED BASE IS `config.toml`'s `keymap` (`baseKeymapOfToml`). The
+  ## host hands `selectBase` the old state-root preference (`ksStored`) or
+  ## the product default (`ksDefault`) at start; the file outranks both.
+  ## A non-default preference the file does not have yet is moved into the
+  ## file once (`writeTomlConfigKey`), and the preference is not read again
+  ## once the file has a `keymap`.
+  result = base
+  let path = defaultTomlConfigPath()
+  let r = readConfigFile(path)
+  if not r.ok:
+    return
+  let text = if r.exists: r.text else: ""
+  let parsed = parseTomlConfig(text)
+  if parsed.ok and parsed.values.hasKey("keymap"):
+    return baseKeymapOfToml(text, base)
+  if source == ksStored and base != bkCua and parsed.ok:
+    var watch = loadOrInitConfigFile(path)
+    let wr = watch.writeTomlConfigKey("keymap", tomlStr($base))
+    if not wr.ok:
+      rt.note("the keymap could not be moved into config.toml: " & wr.error)
 
 proc openSettingsTab*(rt: TuiRuntime; category: SettingsCategoryId = scAppearance) =
   rt.ensureSettingsVM()
   rt.settingsOpen = true
+  rt.settingsVM.setSearchQuery("")
   rt.settingsVM.selectCategory(category)
+  rt.settingsState.selectedRow = 0
+  rt.settingsState.scrollTop = 0
+  rt.settingsState.cancelEdit()
   discard rt.focus.focusPaneKind(paneEditor)
 
 proc closeSettingsTab*(rt: TuiRuntime) =
+  ## Close the tab: a recording or a field being typed is abandoned (nothing
+  ## half-typed is saved), and the editor underneath is shown as it was.
   rt.settingsOpen = false
+  if not rt.settingsVM.isNil:
+    rt.settingsVM.cancelRecordingShortcut()
+    rt.settingsVM.clearWriteError()
+  rt.settingsState.cancelEdit()
+
+proc handleSettingsToken(rt: TuiRuntime; token: string; nowMs: int64;
+                         outcome: var RuntimeOutcome): bool =
+  ## CTFEAT-M6: THE SETTINGS TAB TAKES EVERY KEY while it holds the keys
+  ## (`settingsOwnsKeys`). Nothing typed here reaches the editor it is drawn
+  ## over. The key is RESOLVED BY THE ROUTER for the page's scope path (its
+  ## input, with the palette's table pushed for it — `scopePath`,
+  ## `syncOverlayLayers`) and handed to the page as the operation or typed
+  ## character the router answered (`settings_view.handleTuiSettingsKey`);
+  ## only the shortcut recorder reads the key's canonical name. A window-
+  ## level operation (quitting, the palette) is handed on to the rest of
+  ## `handleTokenUnwatched`; an open command line (`:` opens one from the
+  ## page, so `:settings close` works) has the keys itself. Answers whether
+  ## the token was taken.
+  if not rt.settingsOwnsKeys:
+    return false
+  let canonical = rt.lastKey
+  var operation, character = ""
+  if canonical.len > 0:
+    let res = rt.probeKey(canonical)
+    case res.kind
+    of erOperation: operation = res.operation
+    of erCharacter: character = res.character
+    of erNothing, erPending: discard
+  elif token.len > 0 and ord(token[0]) >= 0xC0:
+    # A UTF-8 character the key decoder does not name is typed as is.
+    character = token
+  else:
+    # A mouse report or a reply: not a key, and nothing to do with it here.
+    return true
+  case rt.settingsState.handleTuiSettingsKey(rt.settingsVM, operation,
+                                             character, canonical)
+  of tskPassThrough:
+    return false
+  of tskConsumed:
+    discard
+  of tskClose:
+    rt.closeSettingsTab()
+    rt.note("Settings closed")
+  of tskCommandLine:
+    discard rt.openPrompt(pkCommand)
+  outcome.repaint = true
+  true
 
 proc unmountGoneOwners(rt: TuiRuntime) =
   ## §5.4: a layer's lifetime is bounded by its owner. After the panes are
@@ -9599,6 +9906,7 @@ proc unmountGoneOwners(rt: TuiRuntime) =
   ## its mode told: the find widget closes.
   var present = @["window"]
   for r in rt.focus.regions: present.add $r.pane
+  if rt.settingsOwnsKeys: present.add SettingsFocusId
   let editorId = rt.editorElementId()
   if editorId.len > 0 and paneEditor in rt.focus.focusOrder:
     present.add editorId
@@ -11654,12 +11962,11 @@ proc handleTokenUnwatched(rt: TuiRuntime; token: string;
     rt.handleTerminalInfoToken(token, nowMs, result)
     return
 
-  # CTFEAT-M6: Live shortcut chord capture inside the Settings virtual tab.
-  if rt.settingsOpen and not rt.settingsVM.isNil and
-     rt.settingsVM.recordingOperation.val.len > 0 and rt.lastKey.len > 0:
-    if rt.settingsVM.feedRecordedKey(rt.lastKey):
-      result.repaint = true
-      return
+  # CTFEAT-M6: THE OPEN SETTINGS TAB takes every key before anything that
+  # would read it as the editor's (`handleSettingsToken`): its rows, fields,
+  # search and shortcut recorder.
+  if rt.handleSettingsToken(token, nowMs, result):
+    return
 
   # PLAT-6's MOUSE HALF, ROUTED HERE AND ONLY WHEN A BINDING IS ENABLED. The
   # decoder is not even CALLED without one, so with the flag off this is one
@@ -12230,14 +12537,19 @@ proc shellScreenOf*(rt: TuiRuntime): ShellScreen =
       result.styledRows[r] = g.rowSpans(r)
       result.rows[r] = g.rowText(r)
   if rt.settingsOpen and not rt.settingsVM.isNil and result.rows.len == rt.height:
-    # CTFEAT-M6: Settings virtual file tab painted inside the main editor pane.
-    let edArea = rt.paintedAreaOf(paneEditor)
-    let area = if edArea.width > 12 and edArea.height > 4: edArea
-               else: bodyArea(rt.width, rt.height)
-    let frame = renderTuiSettings(rt.settingsVM, rt.settingsState,
-                                  area.width, area.height)
+    # CTFEAT-M6: the Settings virtual tab over the whole body (top bar and
+    # status line kept), as `:terminal-info` is: full rows, so no pane's
+    # half-row is left beside it. The editor underneath is untouched and is
+    # what the body shows again when the tab closes.
+    let area = bodyArea(rt.width, rt.height)
+    var st = rt.settingsState
+    st.isLightTheme = rt.caps.mode == dmLight
+    st.viewportRows = max(4, area.height - 3)
+    rt.settingsState.viewportRows = st.viewportRows
+    let frame = renderTuiSettings(rt.settingsVM, st, area.width, area.height)
     for idx, line in frame.lines:
       let rr = area.row + idx
+      if idx >= area.height: break
       if rr >= 0 and rr < result.rows.len:
         result.rows[rr] = line
         if rr < result.styledRows.len:

@@ -39,6 +39,7 @@ import ../app/edit_binding
 import ../app/runtime
 import ../app/tests/editor_ownership
 import ../app/theme/capabilities
+import ../../viewmodel/host/config_file
 import ../../viewmodel/host/keymap_preference
 import ../../viewmodel/host/native_state
 import ../../viewmodel/tests/generators/keymap_task_set
@@ -119,7 +120,7 @@ suite "PLAT-43: the model partition, and refusal by name":
 
 suite "PLAT-43: `:keymap` through the runtime's own prompt":
 
-  test "`:keymap vim` re-keys the OPEN buffer and asks the host to remember it":
+  test "`:keymap vim` re-keys the OPEN buffer and stores it in config.toml":
     let rt = editingRuntime()
     var remembered: seq[BaseKeymap] = @[]
     rt.editServices.saveKeymap = proc(m: BaseKeymap): string =
@@ -135,7 +136,11 @@ suite "PLAT-43: `:keymap` through the runtime's own prompt":
     ck buf.doc.state.mode == emNormal
     ck buf.text == TextA
     ck rt.keymapModel == bkVim
-    ck remembered == @[bkVim]
+    # CTFEAT-M6: the choice is `config.toml`'s `keymap` (this suite's private
+    # CODETRACER_HOME), no longer the state-root preference the host's
+    # `saveKeymap` writes.
+    ck remembered.len == 0
+    ck readFile(defaultTomlConfigPath()).contains("keymap = \"vim\"")
     # A file opened AFTER the choice opens under it.
     let second = rt.app.editSession.openFile("src/beta.nim", "x\n")
     ck rt.app.editSession.buffers[second].doc.model == bkVim

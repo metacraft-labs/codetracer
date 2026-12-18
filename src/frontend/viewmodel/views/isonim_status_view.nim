@@ -4,6 +4,7 @@
 ## module owns the DOM structure for the shared ``#status`` host and exposes a
 ## generic view (`renderStatusShell[R, N]`) rendered under every renderer.
 
+import std/strutils
 import isonim/dsl/ui
 import ./field_keys
 import isonim/core/[signals, computation]
@@ -1080,6 +1081,20 @@ when defined(js):
     let shellNode = isonim_dom.Node(shell)
     while not isonim_dom.isNodeNil(shellNode.firstChild):
       discard isonim_dom.appendChild(containerNode, shellNode.firstChild)
+
+    # Only the shell's CHILDREN move into the host, so the shell's own
+    # `ct-status-hidden` (`editor.statusBar.visible = false`) is put on the
+    # host here: the stylesheet hides `#status.ct-status-hidden #status-base`.
+    # The flag is part of the structure signature, so every change of it
+    # comes through this rebuild.
+    let hostClass = isonim_dom.getAttribute(container, cstring"class")
+    var classes: seq[string] = @[]
+    if not hostClass.isNil:
+      for c in ($hostClass).splitWhitespace():
+        if c != "ct-status-hidden": classes.add c
+    if model.base.hideStatusBar:
+      classes.add "ct-status-hidden"
+    isonim_dom.setAttribute(container, cstring"class", cstring(classes.join(" ")))
 
     isonim_dom.setAttribute(container, StatusStructureAttr, signature)
 

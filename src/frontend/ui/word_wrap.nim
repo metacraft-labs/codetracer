@@ -135,6 +135,17 @@ proc desktopEditorSettings*(data: Data): EditorSettings =
   result = defaultEditorSettings()
   result.wordWrap = settingOfConfig(if data.isNil: nil else: data.config).setting
 
+proc setConfiguredWordWrap*(data: Data; setting: WordWrapSetting) =
+  ## The Settings page changed `editor.wordWrap*`: the configured mode and
+  ## column become `setting` at once for every editor (files toggled away
+  ## from the configuration keep their toggle).
+  configureWordWrap(data)
+  if desktopWordWrap.setting == setting: return
+  desktopWordWrap.setting = setting
+  inc desktopWordWrap.revision
+  applyWordWrapToAll(data)
+  if not onWordWrapChanged.isNil: onWordWrapChanged("")
+
 proc restoreText(data: Data; text: string; source: string) =
   let decoded = decodeWordWrapState(text)
   if decoded.ok:

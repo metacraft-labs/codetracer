@@ -73,14 +73,26 @@ fn non_empty_var(name: &str) -> Option<OsString> {
     env::var_os(name).filter(|v| !v.is_empty())
 }
 
-/// `$CODETRACER_HOME` as an absolute path, or `None` when it is unset or empty.
-/// A relative value is resolved against the current directory.
+/// An XDG base-directory variable, honoured only when it is an absolute path:
+/// the XDG Base Directory spec says a relative value "should be considered
+/// invalid and ignored" (<https://specifications.freedesktop.org/basedir-spec/latest/>).
+/// Mirrors `src/common/ct_home.nim`'s `xdgOrHome`.
+fn xdg_var(name: &str) -> Option<OsString> {
+    non_empty_var(name).filter(|v| std::path::Path::new(v).is_absolute())
+}
+
+/// `$CODETRACER_HOME` as an absolute path, or `None` when it is unset, empty
+/// or relative.
 pub fn codetracer_home() -> Option<PathBuf> {
+    // A relative value is ignored, as the XDG Base Directory spec rules for
+    // its own variables (SEC-895): it would put the user's configuration
+    // below whatever folder CodeTracer was started in. Mirrors
+    // `src/common/ct_home.nim`'s `codetracerHome`.
     let raw = PathBuf::from(non_empty_var(CODETRACER_HOME_ENV)?);
     if raw.is_absolute() {
         Some(raw)
     } else {
-        Some(env::current_dir().map(|cwd| cwd.join(&raw)).unwrap_or(raw))
+        None
     }
 }
 
@@ -115,10 +127,10 @@ pub fn tmp_dir() -> PathBuf {
 /// (neither variable set — an unusual hermetic environment).
 pub fn config_dir() -> Option<PathBuf> {
     area_or(Area::Config, || {
-        if let Some(xdg) = non_empty_var("XDG_CONFIG_HOME") {
+        if let Some(xdg) = xdg_var("XDG_CONFIG_HOME") {
             return Some(PathBuf::from(xdg).join("codetracer"));
         }
-        non_empty_var("HOME").map(|home| PathBuf::from(home).join(".config").join("codetracer"))
+        non_empty_var("HOME").filter(|v| std::path::Path::new(v).is_absolute()).map(|home| PathBuf::from(home).join(".config").join("codetracer"))
     })
 }
 
@@ -309,6 +321,13 @@ mod tests {
             config_dir(),
             Some(PathBuf::from("/h").join(".config").join("codetracer"))
         );
+        // A relative XDG value is invalid (XDG Base Directory spec): ignored.
+        env::set_var("XDG_CONFIG_HOME", "relative/cfg");
+        assert_eq!(
+            config_dir(),
+            Some(PathBuf::from("/h").join(".config").join("codetracer"))
+        );
+        env::remove_var("XDG_CONFIG_HOME");
         assert_eq!(
             area_or(Area::Cache, || Some(PathBuf::from("/legacy"))),
             Some(PathBuf::from("/legacy"))
@@ -316,6 +335,10 @@ mod tests {
         // An empty value is "unset", not "the current directory".
         env::set_var(CODETRACER_HOME_ENV, "");
         assert_eq!(codetracer_home(), None);
+        // A relative value is ignored too (SEC-895).
+        env::set_var(CODETRACER_HOME_ENV, "relative/home");
+        assert_eq!(codetracer_home(), None);
+        env::remove_var(CODETRACER_HOME_ENV);
     }
 
     #[test]

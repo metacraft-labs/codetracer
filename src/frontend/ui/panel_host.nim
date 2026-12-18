@@ -54,6 +54,7 @@ import ../viewmodel/views/[isonim_search_results_view, isonim_trace_log_view,
                             isonim_terminal_output_view, isonim_event_log_view,
                             isonim_sequence_diagram_view, isonim_extensions_page_view,
                             isonim_settings_view]
+from ../viewmodel/viewmodels/settings_page_vm import sharedSettingsPageVM
 from ../viewmodel/viewmodels/sequence_diagram_vm import followDebuggerMoves,
   fetchWindow, SequenceDefaultWindowCount
 from ../viewmodel/viewmodels/event_log_vm import followStop, EventLogVM,
@@ -390,10 +391,14 @@ proc render(m: PanelMount; session: SessionViewModel) =
             r, vm)
           dom_api.appendChild(node, dom_api.Node(panel))
       of Content.Settings:
-        if not session.settingsVM.isNil:
-          let panel = renderSettingsPage[WebRenderer, dom_api.Element](
-            r, session.settingsVM)
-          dom_api.appendChild(node, dom_api.Node(panel))
+        # The window's Settings VM: the page renders with or without a
+        # replay session (the Welcome screen has none).
+        let settingsVm = if session.isNil or session.settingsVM.isNil:
+                           sharedSettingsPageVM()
+                         else: session.settingsVM
+        let panel = renderSettingsPage[WebRenderer, dom_api.Element](
+          r, settingsVm)
+        dom_api.appendChild(node, dom_api.Node(panel))
       of Content.Scratchpad:
         let panel = renderScratchpadPanel[WebRenderer, dom_api.Element](
           r, session.scratchpadVM)

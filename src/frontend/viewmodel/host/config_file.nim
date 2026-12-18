@@ -14,7 +14,7 @@
 
 import std/[os, times]
 
-import ../../../common/[config_file_write, config_toml, ct_home]
+import ../../../common/[config_file_write, config_toml, user_config_location]
 
 export config_toml, config_file_write
 
@@ -34,10 +34,11 @@ type
     readError*: string
 
 proc defaultTomlConfigPath*(): string =
-  ctConfigDir() / "config.toml"
+  ## The user's `config.toml` (SEC-895: `common/user_config_location`).
+  userConfigTomlFile()
 
 proc legacyYamlConfigPath*(): string =
-  ctConfigDir() / ".config.yaml"
+  userLegacyConfigYamlFile()
 
 proc mtimeOf(path: string): Time =
   try: getLastModificationTime(path)
@@ -58,6 +59,9 @@ proc loadOrInitConfigFile*(path = defaultTomlConfigPath();
     result.lastText = ShippedDefaultConfigToml
     return
   if r.exists:
+    let tightened = tightenUserConfigMode(path, r.text)
+    if tightened.len > 0:
+      result.readError = tightened
     result.exists = true
     result.stamp = r.stamp
     result.mtime = mtimeOf(path)
@@ -67,11 +71,12 @@ proc loadOrInitConfigFile*(path = defaultTomlConfigPath();
   # `config.toml` does not exist yet: check legacy `.config.yaml` beside it.
   let yamlCandidate =
     if legacyYamlPath.len > 0: legacyYamlPath
+    elif path == defaultTomlConfigPath(): legacyYamlConfigPath()
     else: path.parentDir / ".config.yaml"
   let legacyRead = readConfigFile(yamlCandidate)
   if legacyRead.ok and legacyRead.exists and legacyRead.text.len > 0:
     let migrated = yamlConfigToToml(legacyRead.text)
-    let wr = writeConfigFile(path, migrated)
+    let wr = writeConfigFile(path, migrated, newFileMode = UserConfigFileMode)
     if wr.ok:
       let after = readConfigFile(path)
       result.exists = after.exists
@@ -133,7 +138,7 @@ proc writeTomlConfigKey*(w: var ConfigFileWatch; dottedKey: string;
     let baseText = if cur.exists and cur.text.len > 0: cur.text
                    else: ShippedDefaultConfigToml
     let updated = updateTomlKey(baseText, dottedKey, val)
-    let wr = writeConfigFile(w.path, updated, cur.stamp)
+    let wr = writeConfigFile(w.path, updated, cur.stamp, newFileMode = UserConfigFileMode)
     if wr.ok:
       let fresh = readConfigFile(w.path)
       w.exists = fresh.exists
@@ -149,7 +154,7 @@ proc writeTomlConfigKey*(w: var ConfigFileWatch; dottedKey: string;
 proc writeTomlConfigText*(w: var ConfigFileWatch;
                           newText: string): tuple[ok: bool; error: string] =
   ## Persist full TOML text through `config_file_write` and refresh watch stamp.
-  let wr = writeConfigFile(w.path, newText, w.stamp)
+  let wr = writeConfigFile(w.path, newText, w.stamp, newFileMode = UserConfigFileMode)
   if not wr.ok:
     return (false, wr.failureText)
   let fresh = readConfigFile(w.path)
@@ -159,3 +164,30 @@ proc writeTomlConfigText*(w: var ConfigFileWatch;
   w.lastText = newText
   w.readError = ""
   (true, "")
+
+# ---------------------------------------------------------------------------
+# keybindings.json, as the Settings page edits it (`CFG-AREQ3`)
+# ---------------------------------------------------------------------------
+
+proc readKeybindingsForEdit*(path: string): tuple[ok, exists: bool; text: string] =
+  ## The file's current text, read before a shortcut edit
+  ## (`SettingsPageVM.onKeybindingsRefresh`): an edit starts from the disk.
+  let r = readConfigFile(path)
+  if not r.ok:
+    return (false, false, "")
+  (true, r.exists, if r.exists: r.text else: "")
+
+proc writeKeybindingsEdit*(path, text, baseText: string;
+                           baseExists: bool): string =
+  ## Write the Settings page's edit of `keybindings.json` through
+  ## `config_file_write`, ONLY if the file still holds `baseText` (or is still
+  ## absent, when `not baseExists`): an edit made outside CodeTracer since
+  ## the page read the file is never overwritten. "" or why it was not
+  ## written.
+  let expected = if baseExists: stampOf(baseText) else: absentStamp()
+  let wr = writeConfigFile(path, text, expected)
+  if wr.ok: ""
+  elif wr.outcome == cwoConflict:
+    "keybindings.json changed on disk since it was loaded; the page now " &
+      "shows the file's current bindings, try again"
+  else: wr.failureText

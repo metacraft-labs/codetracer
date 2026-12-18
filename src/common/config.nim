@@ -1,9 +1,12 @@
 ## keep this in sync with types.nim Config def
 ## a file with config code for the c backend, used mostly by ui_data for repl/tests
 
-import std / [ strutils, sequtils, streams, strformat, os, tables ]
+import std / [ strutils, sequtils, streams, strformat, os, tables, times ]
 import json_serialization/std/tables as jsontables, yaml
-import .. / common / [paths, types, config_file_write, config_toml]
+import .. / common / [paths, types, config_file_write, config_toml,
+                      user_config_location]
+
+export user_config_location
 
 type
   RRBackendConfig* = object
@@ -353,17 +356,15 @@ let userConfigDir* = ctConfigDir()
 let userLayoutDir* = ctConfigDir()
 
 proc userTomlConfigFilePath*: string =
-  ## Absolute path to the user's primary TOML configuration file (`CFG-AREQ2`).
-  userConfigDir / tomlConfigPath
+  ## Absolute path to the user's primary TOML configuration file (`CFG-AREQ2`):
+  ## `user_config_location.userConfigTomlFile`.
+  userConfigTomlFile()
 
 proc userConfigFilePath*: string =
-  ## Absolute path to the user's active configuration file: `config.toml` when
-  ## present (or when neither exists yet), falling back to legacy `.config.yaml`.
-  let tomlPath = userTomlConfigFilePath()
-  if fileExists(tomlPath) or not fileExists(userConfigDir / configPath):
-    tomlPath
-  else:
-    userConfigDir / configPath
+  ## The user's active configuration file: `config.toml` when present (or
+  ## when neither exists yet), falling back to the legacy `.config.yaml`.
+  let existing = existingUserConfigFile()
+  if existing.len > 0: existing else: userConfigTomlFile()
 
 proc defaultConfigObject*(): ConfigObject =
   ## Shipped defaults matching `src/config/default_config.toml`.
@@ -475,27 +476,15 @@ func initShortcutMap*(map: InputShortcutMap): ShortcutMap =
     result.conflictList.add((key, value))
   return result
 
-proc findConfig*(folder: string, configPath: string): string =
-  var current = folder
-  var config = false
-  while true:
-    let path = current / configPath
-    if fileExists(path):
-      return path
-    else:
-      if config:
-        return ""
-      current = current.parentDir
-      if current == "":
-        current = userConfigDir
-        config = true
+proc findConfigAny*(): string =
+  ## The configuration file to load (SEC-895): the user's own
+  ## (`user_config_location.existingUserConfigFile`), never one found in or
+  ## above a folder. "" when the user has none yet.
+  existingUserConfigFile()
 
-proc findConfigAny*(folder: string): string =
-  ## Prefer `config.toml` (`CFG-AREQ2`), falling back to legacy `.config.yaml`.
-  let tomlFound = findConfig(folder, tomlConfigPath)
-  if tomlFound.len > 0:
-    return tomlFound
-  findConfig(folder, configPath)
+var configLoadWarnings*: seq[string]
+  ## What the last `parseConfigToml` ignored (unknown keys), for callers that
+  ## want to show it; `loadConfig` prints it on stderr.
 
 proc applyTomlKey(cfg: var ConfigObject; key: string; v: TomlValue) =
   case key
@@ -589,7 +578,11 @@ proc applyTomlKey(cfg: var ConfigObject; key: string; v: TomlValue) =
     if key.startsWith("bindings."):
       cfg.bindings[key["bindings.".len .. ^1]] = v.asString()
     else:
-      raise newException(ValueError, "unknown configuration key: " & key)
+      # Not a setting `ct` reads: another section a front end or a newer
+      # CodeTracer owns (`[extensions]`, the sessions bar, ...). The file is
+      # the user's and the Settings page keeps such keys, so `ct` ignores
+      # them instead of declaring the whole file broken (and replacing it).
+      configLoadWarnings.add "unknown configuration key ignored: " & key
 
 proc parseConfigToml*(raw: string): Config =
   ## Parse a TOML configuration document (`config.toml`) against `ConfigObject`.
@@ -599,6 +592,7 @@ proc parseConfigToml*(raw: string): Config =
     raise newException(ValueError,
       fmt"config.toml line {parsed.errorLine}: {parsed.errorMessage}")
   var cfg = defaultConfigObject()
+  configLoadWarnings = @[]
   for k, v in parsed.values:
     applyTomlKey(cfg, k, v)
   result = Config()
@@ -622,8 +616,13 @@ proc parseConfig*(raw: string): Config =
   result.shortcutMap = initShortcutMap(config.bindings)
 
 proc loadConfig*(folder: string, inTest: bool): Config =
+  ## The user's configuration (SEC-895: `user_config_location`). `folder` is
+  ## NOT searched: a `config.toml` or `.config.yaml` in it or in any of its
+  ## parents is neither read nor written. Kept as a parameter for the callers'
+  ## signature only.
   # ignore inTest from now: TODO eventually remove?
-  var file = findConfigAny(folder)
+  discard folder
+  var file = findConfigAny()
   if file.len == 0:
     file = userTomlConfigFilePath()
     let defaultSrc =
@@ -634,7 +633,7 @@ proc loadConfig*(folder: string, inTest: bool): Config =
     # `config_file_write`: a `config.toml` the user links from dotfiles but
     # has not created yet (a dangling link into an existing directory) gets
     # the default THERE, and the link is kept.
-    let installed = copyIntoConfigFile(defaultSrc, file)
+    let installed = copyIntoConfigFile(defaultSrc, file, newFileMode = UserConfigFileMode)
     if not installed.ok:
       echo "error: ", installed.message
       quit(1)
@@ -644,8 +643,13 @@ proc loadConfig*(folder: string, inTest: bool): Config =
   except CatchableError as e:
     echo "error: ", e.msg
     quit(1)
+  let tightened = tightenUserConfigMode(file, raw)
+  if tightened.len > 0:
+    stderr.writeLine "warning: ", tightened
   try:
     var c = parseConfig(raw)
+    for w in configLoadWarnings:
+      stderr.writeLine "warning: ", file, ": ", w
 
     # Auto-discover ct-native-replay from PATH if not configured.
     if c.rrBackend.path == "":
@@ -658,9 +662,20 @@ proc loadConfig*(folder: string, inTest: bool): Config =
   except Exception as e:
     echo "ERROR: loading config: ", e.msg
     echo "  if the schema has changed, and you have an existing config file, you might get an error here"
+    if not isUserConfigFile(file):
+      # Defensive (SEC-895): only the user's own file is ever repaired. The
+      # loader above reads nothing else, but a file that is not the user's
+      # must never be overwritten with the defaults.
+      echo "ERROR: ", file, " is not the user configuration; it was left untouched"
+      quit(1)
     let isToml = file.endsWith(".toml") or isLikelyToml(raw)
-    let backupFilePath = userConfigDir / (if isToml: "backup_config.toml" else: "backup_config.yaml")
-    let backup = copyIntoConfigFile(file, backupFilePath)
+    # A backup name of its own per repair, so an earlier backup is never
+    # overwritten.
+    let stampPart = $getTime().toUnix()
+    let backupFilePath = userConfigDir / (
+      if isToml: "backup_config-" & stampPart & ".toml"
+      else: "backup_config-" & stampPart & ".yaml")
+    let backup = copyIntoConfigFile(file, backupFilePath, newFileMode = UserConfigFileMode)
     if backup.ok:
       echo fmt"   for now we now have directly copied your existing config file to {backupFilePath}"
     else:
@@ -672,7 +687,7 @@ proc loadConfig*(folder: string, inTest: bool): Config =
         configDir / defaultConfigPath
     # In place, through any symlink: a stowed config file gets the default
     # content in its dotfiles copy and stays linked.
-    let replaced = copyIntoConfigFile(defaultSrc, file)
+    let replaced = copyIntoConfigFile(defaultSrc, file, newFileMode = UserConfigFileMode)
     if replaced.ok:
       echo "  REPLACED with new up to date default config file"
     else:

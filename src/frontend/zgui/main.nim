@@ -269,7 +269,7 @@ proc paneWidth(paneId: string): int
 proc loadWordWrap() =
   ## The configuration file the desktop reads, and in a persistent session
   ## the toggles remembered in the native state root.
-  let file = findUserConfigFile(getCurrentDir(), ctConfigDir())
+  let file = findUserConfigFile()
   let (setting, problems) = wordWrapSettingOfConfigFile(file)
   for p in problems: stderr.writeLine("codetracer-zgui: " & file & ": " & p)
   let load = loadWordWrapState(setting)

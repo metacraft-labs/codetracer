@@ -40,8 +40,9 @@ import ../../common/config
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
-# declaration is invisible to it.
-const ExpectedAssertions = 53
+# declaration is invisible to it. (54: the walk-up case's four assertions
+# became the SEC-895 user-only case's five.)
+const ExpectedAssertions = 54
 
 var countedAssertions = 0
 
@@ -76,20 +77,29 @@ let
 removeDir(scratch)
 createDir(scratch)
 
-proc writeConfig(dir, body: string) =
-  createDir(dir)
-  writeFile(dir / configPath, body)
+proc userConfigDirOf(dir: string): string =
+  ## The user config dir when `CODETRACER_HOME` is `dir`
+  ## (`ct_home.ctConfigDir`).
+  dir / "config"
 
-proc readUiFrom(dir: string): string =
-  ## `configuredUiValue` as seen from `dir`. The working directory is the input
-  ## to the subject — `findConfig` walks up from it — so it is set rather than
-  ## passed.
+proc writeConfig(dir, body: string) =
+  ## `body` as the user configuration of the CodeTracer home `dir`.
+  createDir(userConfigDirOf(dir))
+  writeFile(userConfigDirOf(dir) / configPath, body)
+
+proc readUiFrom(dir: string; cwd = ""): string =
+  ## `configuredUiValue` with `dir` as the CodeTracer home (so its `config/`
+  ## is the user's configuration, the only file read: SEC-895), run from
+  ## `cwd` (default: `dir` itself).
   let previous = getCurrentDir()
-  setCurrentDir(dir)
+  let previousHome = getEnv("CODETRACER_HOME")
+  putEnv("CODETRACER_HOME", dir)
+  setCurrentDir(if cwd.len > 0: cwd else: dir)
   try:
     configuredUiValue()
   finally:
     setCurrentDir(previous)
+    putEnv("CODETRACER_HOME", previousHome)
 
 suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
 
@@ -159,28 +169,29 @@ suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
     writeConfig(emptyFile, "")
     ck readUiFrom(emptyFile) == ""
 
-  test "the NEAREST configuration wins, and stops the walk":
-    # `common/config.findConfig` walks up from the working directory and stops
-    # at the first file it finds. A reader that kept walking would let a config
-    # three directories up answer for a project that has one of its own — the
-    # setting would then depend on where the user stood.
-    let outer = scratch / "walk"
+  test "SEC-895: a configuration in or above the working directory is never read":
+    # Only the user's own configuration answers. A `config.toml` or
+    # `.config.yaml` in the working directory or any parent — a checkout the
+    # user only cloned — is not the user's choice of front-end.
+    let home = scratch / "sec895-home"
+    let outer = scratch / "sec895-tree"
     let inner = outer / "a" / "b"
-    writeConfig(outer, "ui: webui\n")
     createDir(inner)
-    # From `outer/a/b` with no file of its own, the walk finds `outer`'s.
-    ck readUiFrom(inner) == "webui"
-    # …and a file at `outer/a` shadows it.
-    writeConfig(outer / "a", "ui: tui\n")
-    ck readUiFrom(inner) == "tui"
-    # …and one at `inner` shadows that.
-    writeConfig(inner, "ui: electron\n")
-    ck readUiFrom(inner) == "electron"
-    # A nearer file with NO key answers "" rather than deferring outward. That
-    # is the same rule stated from the other side, and it is the one a reader
-    # that "kept looking for an answer" would get wrong.
-    writeConfig(inner, "theme: \"x\"\n")
-    ck readUiFrom(inner) == ""
+    createDir(home)
+    writeFile(outer / configPath, "ui: webui\n")
+    writeFile(outer / "a" / "config.toml", "ui = \"tui\"\n")
+    writeFile(inner / configPath, "ui: electron\n")
+    # No user configuration: nothing in the tree answers.
+    ck readUiFrom(home, cwd = inner) == ""
+    # The user's own configuration answers, whatever the tree holds.
+    writeConfig(home, "ui: gui\n")
+    ck readUiFrom(home, cwd = inner) == "gui"
+    # Its `config.toml` takes precedence over its legacy `.config.yaml`.
+    writeFile(userConfigDirOf(home) / "config.toml", "ui = \"webui\"\n")
+    ck readUiFrom(home, cwd = inner) == "webui"
+    # The foreign files are untouched.
+    ck readFile(outer / configPath) == "ui: webui\n"
+    ck readFile(outer / "a" / "config.toml") == "ui = \"tui\"\n"
 
   test "reading the configuration creates nothing and rewrites nothing":
     # `common/config.loadConfig` — the ordinary loader — CREATES
@@ -189,21 +200,20 @@ suite "PLAT-1 §5 layer 3: reading `ui` out of a real configuration file":
     # that, so it must have no effect at all. Asserted on a directory holding a
     # file this reader cannot parse.
     let dir = scratch / "no-side-effects"
-    createDir(dir)
     let body = "this: is: not: yaml:\n\t- [\n"
-    writeFile(dir / configPath, body)
+    writeConfig(dir, body)
     var before: seq[string] = @[]
-    for kind, path in walkDir(dir):
+    for kind, path in walkDir(userConfigDirOf(dir)):
       before.add path.lastPathPart
     ck readUiFrom(dir) == ""
     var after: seq[string] = @[]
-    for kind, path in walkDir(dir):
+    for kind, path in walkDir(userConfigDirOf(dir)):
       after.add path.lastPathPart
     ck after == before
     ck after.len == 1
     # Byte for byte: the file the reader could not use is the file that is
     # still there.
-    ck readFile(dir / configPath) == body
+    ck readFile(userConfigDirOf(dir) / configPath) == body
 
 suite "PLAT-1 §3: finding the component the handoff names":
 

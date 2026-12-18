@@ -94,15 +94,26 @@ suite "window policy: the launch":
 
 suite "window policy: which file":
 
-  test "the nearest file up the tree, else the user's":
+  test "SEC-895: only the user's own file, never one up the tree":
     let root = getTempDir() / ("window-policy-" & $getCurrentProcessId())
-    let user = root / "user"
+    let home = root / "home"
+    let user = home / "config"
     let deep = root / "a" / "b"
     createDir(deep)
     createDir(user)
-    defer: removeDir(root)
-    check findUserConfigFile(deep, user) == ""
+    let previousHome = getEnv("CODETRACER_HOME")
+    let previousDir = getCurrentDir()
+    putEnv("CODETRACER_HOME", home)
+    setCurrentDir(deep)
+    defer:
+      setCurrentDir(previousDir)
+      putEnv("CODETRACER_HOME", previousHome)
+      removeDir(root)
+    # Foreign files in the working directory and its parents never count.
+    writeFile(root / "a" / ".config.yaml", "window:\n  initial: windowed\n")
+    writeFile(deep / "config.toml", "[window]\ninitial = \"windowed\"\n")
+    check findUserConfigFile() == ""
     writeFile(user / ".config.yaml", "window:\n  initial: windowed\n")
-    check findUserConfigFile(deep, user) == user / ".config.yaml"
-    writeFile(root / "a" / ".config.yaml", "")
-    check findUserConfigFile(deep, user) == root / "a" / ".config.yaml"
+    check findUserConfigFile() == user / ".config.yaml"
+    writeFile(user / "config.toml", "")
+    check findUserConfigFile() == user / "config.toml"

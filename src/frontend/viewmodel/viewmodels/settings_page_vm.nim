@@ -4,7 +4,7 @@
 ## Owns:
 ## 1. Authoritative registry (`AllSettingDescriptors`) covering 100% of user
 ##    configuration keys in `src/common/config.nim` (mechanically verified by
-##    `codetracer-pm/scripts/check-config-spec.py`).
+##    `test_settings_page_vm.nim`'s coverage check).
 ## 2. Searchable category sidebar, typed setting values, validation, modified
 ##    state, and per-setting / reset-all actions.
 ## 3. Live bidirectional TOML synchronization (`config.toml`):
@@ -32,13 +32,15 @@ import isonim/core/[signals, computation, owner]
 import isonim/viewmodel
 
 import ../../../common/[config_toml, key_names]
+import ./keybindings_json_edit
 import ../keymap/[base_keymaps, binding_sets, context_keys, editing_keymap,
                   keymap_importers, keymap_router, operation_catalogue,
                   scope_path, user_keymap, when_expr]
 import ./editor_chrome_settings
 import ./word_wrap_setting
 
-export config_toml, base_keymaps, keymap_router, editing_keymap
+export config_toml, base_keymaps, keymap_router, editing_keymap,
+       keybindings_json_edit
 
 type
   SettingsCategoryId* = enum
@@ -83,11 +85,26 @@ type
     secret*: bool
     readOnly*: bool
 
+  SettingApplyMode* = enum
+    ## When a change takes effect in THIS front end (`SettingsPageVM.liveKeys`
+    ## / `unsupportedKeys`, set by the host): shown next to the setting, so
+    ## the page never implies an effect the running app does not have.
+    samLive = "live"
+      ## Applied to the running app at once.
+    samRestart = "restart"
+      ## Saved now; read when CodeTracer (or the next window) starts.
+    samUnsupported = "unsupported"
+      ## Saved, but this front end does not implement the setting.
+
   SettingItemState* = object
     descriptor*: SettingDescriptor
     value*: TomlValue
+    displayValue*: string
+      ## `value` as a view shows it: a `secret` setting's value is masked
+      ## (`maskedSecret`), never shown in clear text.
     isModified*: bool
     validationError*: string
+    applyMode*: SettingApplyMode
 
   KeymapPresetInfo* = object
     id*: string
@@ -136,6 +153,17 @@ type
     configRevision*: Signal[int]
     lastChangedKey*: Signal[string]
     lastSyncNotice*: Signal[string]
+    writeError*: Signal[string]
+      ## Why the last save did not reach the disk ("" after a good one): the
+      ## page shows it as an error banner instead of a "saved" state.
+    configProblems*: Signal[seq[string]]
+      ## Values in `config.toml` that are not valid for their setting (a bad
+      ## enum, an out-of-range number, the wrong type): the default is used
+      ## for each, and the page lists them.
+    liveKeys*: Signal[seq[string]]
+    unsupportedKeys*: Signal[seq[string]]
+      ## Set by the host (`setApplyModes`): which settings the running front
+      ## end applies at once, and which it does not implement at all.
 
     # Derived settings views
     visibleItems*: Memo[seq[SettingItemState]]
@@ -147,6 +175,9 @@ type
     baseKeymap*: Signal[BaseKeymap]
     activePreset*: Signal[string]
     keybindingsJsonText*: Signal[string]
+    keybindingsFileExists*: Signal[bool]
+      ## Whether `keybindingsJsonText` came from an existing file (the base a
+      ## conditional write is checked against).
     keymapRevision*: Signal[int]
     keymapErrors*: Signal[seq[string]]
     recordingOperation*: Signal[string]
@@ -156,11 +187,24 @@ type
     recordingConflicts*: Memo[seq[ShortcutConflict]]
 
     # Optional host/runtime propagation hooks (wired by Desktop/Web, GPUI, TUI)
-    onConfigWrite*: proc(dottedKey: string; val: TomlValue; fullToml: string)
+    onConfigWrite*: proc(dottedKey: string; val: TomlValue;
+                         fullToml: string): string
+      ## Persist one key. Returns "" when written (or, for an asynchronous
+      ## host, sent: it reports the outcome later with
+      ## `reportConfigWriteResult`), else why it was not: the edit is then
+      ## rolled back and `writeError` set.
     onRuntimeSettingChanged*: proc(dottedKey: string; val: TomlValue)
     onRuntimeReload*: proc(values: Table[string, TomlValue])
     onKeymapModeChanged*: proc(mode: BaseKeymap)
-    onKeybindingsChanged*: proc(jsonText: string; presetId: string)
+    onKeybindingsChanged*: proc(jsonText, presetId, baseText: string;
+                                baseExists: bool): string
+      ## Persist `keybindings.json`. `baseText` / `baseExists` are what the
+      ## edit started from: the host writes only if the file still holds
+      ## them (`config_file_write`'s stamp), so an external edit is never
+      ## overwritten. Returns "" or why it was not written (then rolled back).
+    onKeybindingsRefresh*: proc(): tuple[ok, exists: bool; text: string]
+      ## The file's current text, read by the host before each shortcut edit
+      ## so the edit starts from what is on disk. Optional.
 
 const
   ShippedDefaultToml* = staticRead("../../../config/default_config.toml")
@@ -290,6 +334,19 @@ proc buildSettingDescriptors(): seq[SettingDescriptor] =
     boolDesc("autoHide.rightMinimal", scAppearance, "Right Sidebar Minimal Auto-Hide",
       "Start the right auto-hide sidebar as a thin collapsed line instead of a full tab strip.",
       false),
+    enumDesc("sessionsBar", scAppearance, "Session Tabs Bar Placement",
+      "Where the native front ends draw the replay session tabs.",
+      "bottom", [
+        opt("bottom", "Bottom (Status Line)"),
+        opt("top", "Top"),
+        opt("panel", "Own Panel"),
+      ]),
+    enumDesc("sessionsBarOverflow", scAppearance, "Session Tabs Overflow",
+      "What the session tabs bar does with tabs that do not fit on its line.",
+      "rows", [
+        opt("rows", "Extra Rows"),
+        opt("popup", "Popup Behind +N"),
+      ]),
 
     # --- Editor ---
     boolDesc("sharedEditor", scEditor, "Use Shared Editing Core",
@@ -620,31 +677,6 @@ proc defaultValuesTable(): Table[string, TomlValue] =
   for d in AllSettingDescriptors:
     result[d.key] = d.defaultVal
 
-proc valuesFromToml(tomlText: string): tuple[
-    ok: bool; values: Table[string, TomlValue]; errorMsg: string] =
-  let parsed = parseTomlConfig(tomlText)
-  if not parsed.ok:
-    return (false, initTable[string, TomlValue](),
-            "config.toml line " & $parsed.errorLine & ": " & parsed.errorMessage)
-  var vals = defaultValuesTable()
-  var legacyBindingCount = 0
-  for k, v in parsed.values:
-    if k.startsWith("bindings."):
-      inc legacyBindingCount
-      continue
-    let (found, desc) = descriptorByKey(k)
-    if found:
-      case desc.kind
-      of svkBool: vals[k] = tomlBool(v.asBool(desc.defaultVal.boolVal))
-      of svkInt: vals[k] = tomlInt(v.asInt(int(desc.defaultVal.intVal)))
-      of svkEnum, svkString: vals[k] = tomlStr(v.asString(desc.defaultVal.strVal))
-      of svkStringList: vals[k] = tomlStringArray(v.asStringSeq())
-      of svkKeyValueMap: discard
-  vals["bindings"] = tomlStr(
-    if legacyBindingCount > 0: $legacyBindingCount & " legacy entries (edit in Keyboard Shortcuts)"
-    else: "Managed in Keyboard Shortcuts")
-  (true, vals, "")
-
 proc validateValue*(desc: SettingDescriptor; val: TomlValue): string =
   case desc.kind
   of svkInt:
@@ -665,6 +697,65 @@ proc validateValue*(desc: SettingDescriptor; val: TomlValue): string =
   else:
     discard
   ""
+
+const
+  MaskedSecret* = "••••••••"
+    ## What every view shows for a `secret` setting that has a value.
+
+proc displayValueOf*(desc: SettingDescriptor; val: TomlValue): string =
+  ## `val` as a view shows it. A `secret` setting is masked: its text never
+  ## reaches a view (`MaskedSecret`, or "" when it is not set).
+  if desc.secret:
+    return (if val.asString().len > 0: MaskedSecret else: "")
+  case val.kind
+  of tvString: val.strVal
+  of tvArray: val.asStringSeq().join(", ")
+  else: formatTomlValue(val)
+
+proc typeMatches(desc: SettingDescriptor; v: TomlValue): bool =
+  case desc.kind
+  of svkBool: v.kind == tvBool
+  of svkInt: v.kind == tvInt
+  of svkEnum, svkString: v.kind == tvString
+  of svkStringList: v.kind == tvArray
+  of svkKeyValueMap: true
+
+proc valuesFromToml(tomlText: string): tuple[
+    ok: bool; values: Table[string, TomlValue]; errorMsg: string;
+    problems: seq[string]] =
+  ## The settings `tomlText` gives, over the defaults. A value that is not
+  ## valid for its setting (wrong type, unknown enum value, out of range) is
+  ## NOT taken: the setting keeps its default and `problems` says why, so
+  ## the page and the app agree on what is in effect.
+  let parsed = parseTomlConfig(tomlText)
+  if not parsed.ok:
+    return (false, initTable[string, TomlValue](),
+            "config.toml line " & $parsed.errorLine & ": " & parsed.errorMessage,
+            newSeq[string]())
+  var vals = defaultValuesTable()
+  var problems: seq[string] = @[]
+  var legacyBindingCount = 0
+  for k, v in parsed.values:
+    if k.startsWith("bindings."):
+      inc legacyBindingCount
+      continue
+    let (found, desc) = descriptorByKey(k)
+    if not found or desc.kind == svkKeyValueMap:
+      continue
+    if not typeMatches(desc, v):
+      problems.add k & ": expected " & $desc.kind & ", found " &
+        formatTomlValue(v) & " (using the default)"
+      continue
+    let err = validateValue(desc, v)
+    if err.len > 0:
+      problems.add k & ": " & err & " (found " & formatTomlValue(v) &
+        "; using the default)"
+      continue
+    vals[k] = v
+  vals["bindings"] = tomlStr(
+    if legacyBindingCount > 0: $legacyBindingCount & " legacy entries (edit in Keyboard Shortcuts)"
+    else: "Managed in Keyboard Shortcuts")
+  (true, vals, "", problems)
 
 proc detectActivePresetFromJson*(jsonText: string): string =
   ## Inspect `keybindings.json` text for a `"stepping:<id>"` include set.
@@ -848,72 +939,6 @@ proc buildShortcutRows(router: KeymapRouter; query, recordingOp, highlightedOp: 
     if result == 0:
       result = cmp(a.label.toLowerAscii(), b.label.toLowerAscii())
 
-proc upsertKeybindingJson*(jsonText, operation, chordText: string;
-                           whenText = ""; baseFilter = ""): string =
-  ## Insert or replace a user keybinding row for `operation` in `keybindings.json`.
-  var arr = newJArray()
-  if jsonText.strip().len > 0:
-    try:
-      let parsed = parseJson(stripJsonc(jsonText))
-      if parsed.kind == JArray:
-        arr = parsed
-    except CatchableError:
-      arr = newJArray()
-
-  var kept = newJArray()
-  for entry in arr.elems:
-    if entry.kind == JObject and entry.hasKey("command") and
-       entry["command"].kind == JString:
-      let cmd = entry["command"].getStr
-      if cmd == operation or cmd == "-" & operation:
-        continue
-    kept.add entry
-
-  var row = newJObject()
-  row["key"] = %chordText
-  row["command"] = %operation
-  if whenText.len > 0:
-    row["when"] = %whenText
-  if baseFilter.len > 0:
-    row["base"] = %baseFilter
-  kept.add row
-  pretty(kept, indent = 2) & "\n"
-
-proc removeKeybindingOverrideJson*(jsonText, operation: string): string =
-  ## Remove any user override or removal rows for `operation` from `keybindings.json`.
-  var arr = newJArray()
-  if jsonText.strip().len > 0:
-    try:
-      let parsed = parseJson(stripJsonc(jsonText))
-      if parsed.kind == JArray:
-        arr = parsed
-    except CatchableError:
-      return "[]\n"
-  var kept = newJArray()
-  for entry in arr.elems:
-    if entry.kind == JObject and entry.hasKey("command") and
-       entry["command"].kind == JString:
-      let cmd = entry["command"].getStr
-      if cmd == operation or cmd == "-" & operation:
-        continue
-    kept.add entry
-  pretty(kept, indent = 2) & "\n"
-
-proc unbindKeybindingJson*(jsonText, operation, chordText: string;
-                           whenText = ""): string =
-  ## Remove user overrides for `operation` and append a `-operation` removal row
-  ## for `chordText` so a base binding is cleanly unbound.
-  let cleaned = removeKeybindingOverrideJson(jsonText, operation)
-  var arr = parseJson(cleaned)
-  if chordText.len > 0:
-    var row = newJObject()
-    row["key"] = %chordText
-    row["command"] = %("-" & operation)
-    if whenText.len > 0:
-      row["when"] = %whenText
-    arr.add row
-  pretty(arr, indent = 2) & "\n"
-
 # ---------------------------------------------------------------------------
 # Actions
 # ---------------------------------------------------------------------------
@@ -939,9 +964,29 @@ proc getSettingValue*(vm: SettingsPageVM; key: string): TomlValue =
   if found: return desc.defaultVal
   tomlStr("")
 
+proc applyModeOf*(vm: SettingsPageVM; key: string): SettingApplyMode =
+  ## When a change of `key` takes effect in this front end (`setApplyModes`).
+  if key in vm.unsupportedKeys.val: samUnsupported
+  elif key in vm.liveKeys.val: samLive
+  else: samRestart
+
+proc setApplyModes*(vm: SettingsPageVM; live, unsupported: openArray[string]) =
+  ## The host says which settings it applies at once and which it does not
+  ## implement; every other setting takes effect on the next start.
+  vm.liveKeys.val = @live
+  vm.unsupportedKeys.val = @unsupported
+
+proc clearWriteError*(vm: SettingsPageVM) =
+  vm.writeError.val = ""
+
 proc setSettingValue*(vm: SettingsPageVM; key: string; val: TomlValue): bool =
   ## Validate and apply `val` to `key`, updating live TOML text (preserving all
-  ## comments), bumping `configRevision`, and invoking host/runtime callbacks.
+  ## comments), persisting it through the host (`onConfigWrite`), and then
+  ## propagating it to the running app (`onRuntimeSettingChanged`).
+  ##
+  ## A write the host reports as failed is ROLLED BACK: the page keeps
+  ## showing what the disk holds, `writeError` says why, and the running app
+  ## is not changed. Returns whether the value was applied.
   let (found, desc) = descriptorByKey(key)
   if not found or desc.readOnly:
     return false
@@ -955,22 +1000,43 @@ proc setSettingValue*(vm: SettingsPageVM; key: string; val: TomlValue): bool =
     errs.del(key)
     vm.validationErrors.val = errs
 
-  var vals = vm.values.val
+  let prevValues = vm.values.val
+  let prevToml = vm.tomlText.val
+  var vals = prevValues
   vals[key] = val
   vm.values.val = vals
 
-  let nextToml = updateTomlKey(vm.tomlText.val, key, val)
+  let nextToml = updateTomlKey(prevToml, key, val)
   vm.tomlText.val = nextToml
-  vm.tomlParseError.val = ""
   vm.lastSyncNotice.val = ""
   vm.lastChangedKey.val = key
-  vm.configRevision.val = vm.configRevision.val + 1
 
+  if not vm.onConfigWrite.isNil:
+    let failure = vm.onConfigWrite(key, val, nextToml)
+    if failure.len > 0:
+      vm.values.val = prevValues
+      vm.tomlText.val = prevToml
+      vm.writeError.val = "Not saved: " & key & " — " & failure
+      vm.configRevision.val = vm.configRevision.val + 1
+      return false
+  vm.writeError.val = ""
+  vm.configRevision.val = vm.configRevision.val + 1
   if not vm.onRuntimeSettingChanged.isNil:
     vm.onRuntimeSettingChanged(key, val)
-  if not vm.onConfigWrite.isNil:
-    vm.onConfigWrite(key, val, nextToml)
   true
+
+proc reportConfigWriteResult*(vm: SettingsPageVM; key: string; ok: bool;
+                              error: string) =
+  ## An asynchronous host's answer to an `onConfigWrite` it accepted (the
+  ## desktop's main process). A failure is shown as `writeError`; the host
+  ## then sends the file's text again (`reloadFromExternalToml`), which puts
+  ## the page back on what the disk holds.
+  if ok:
+    if vm.writeError.val.len > 0 and (key.len == 0 or key in vm.writeError.val):
+      vm.writeError.val = ""
+  else:
+    vm.writeError.val = "Not saved: " &
+      (if key.len > 0: key & " — " else: "") & error
 
 proc setBoolSetting*(vm: SettingsPageVM; key: string; v: bool): bool =
   vm.setSettingValue(key, tomlBool(v))
@@ -991,25 +1057,18 @@ proc resetSetting*(vm: SettingsPageVM; key: string): bool =
     return false
   vm.setSettingValue(key, desc.defaultVal)
 
-proc resetAllSettings*(vm: SettingsPageVM) =
-  ## Reset every mutable setting back to its shipped default value.
-  var vals = vm.values.val
-  var nextToml = vm.tomlText.val
+proc resetAllSettings*(vm: SettingsPageVM): int {.discardable.} =
+  ## Reset every mutable setting back to its shipped default value, as one
+  ## key update per changed setting (never a whole-file write, which would
+  ## replace comments, unknown keys and edits made elsewhere with this page's
+  ## copy). Returns how many settings could not be reset (`writeError` says
+  ## why).
   for d in AllSettingDescriptors:
-    if d.readOnly: continue
-    if vals.getOrDefault(d.key, d.defaultVal) != d.defaultVal:
-      vals[d.key] = d.defaultVal
-      nextToml = updateTomlKey(nextToml, d.key, d.defaultVal)
-      if not vm.onRuntimeSettingChanged.isNil:
-        vm.onRuntimeSettingChanged(d.key, d.defaultVal)
-  vm.values.val = vals
+    if d.readOnly or d.kind == svkKeyValueMap: continue
+    if vm.values.val.getOrDefault(d.key, d.defaultVal) != d.defaultVal:
+      if not vm.setSettingValue(d.key, d.defaultVal):
+        inc result
   vm.validationErrors.val = initTable[string, string]()
-  vm.tomlText.val = nextToml
-  vm.tomlParseError.val = ""
-  vm.lastSyncNotice.val = ""
-  vm.configRevision.val = vm.configRevision.val + 1
-  if not vm.onConfigWrite.isNil:
-    vm.onConfigWrite("", tomlStr(""), nextToml)
 
 proc parseBaseKeymapName(s: string): BaseKeymap =
   case s.strip().toLowerAscii()
@@ -1030,6 +1089,7 @@ proc reloadFromExternalToml*(vm: SettingsPageVM; newText: string): bool =
     return false
   let changed = newText != vm.tomlText.val
   vm.tomlParseError.val = ""
+  vm.configProblems.val = loaded.problems
   vm.tomlText.val = newText
   vm.values.val = loaded.values
   vm.validationErrors.val = initTable[string, string]()
@@ -1057,9 +1117,12 @@ proc importLegacyYaml*(vm: SettingsPageVM; yamlText: string): bool =
 # Keyboard Shortcuts & Modal Modes (`CFG-AREQ3`)
 # ---------------------------------------------------------------------------
 
-proc reloadKeybindingsJson*(vm: SettingsPageVM; jsonText: string) =
+proc reloadKeybindingsJson*(vm: SettingsPageVM; jsonText: string;
+                            exists = true) =
   ## Apply external or updated `keybindings.json` text to the live router.
+  ## `exists`: whether the text came from an existing file.
   vm.keybindingsJsonText.val = jsonText
+  vm.keybindingsFileExists.val = exists
   let uk = parseUserKeymap(jsonText)
   vm.router.applyUserKeymap(uk)
   var errs: seq[string] = @[]
@@ -1069,16 +1132,52 @@ proc reloadKeybindingsJson*(vm: SettingsPageVM; jsonText: string) =
   vm.activePreset.val = detectActivePresetFromJson(jsonText)
   vm.keymapRevision.val = vm.keymapRevision.val + 1
 
+proc refreshKeybindingsFromHost(vm: SettingsPageVM) =
+  ## Start a shortcut edit from what the file holds NOW (`onKeybindingsRefresh`),
+  ## so an edit made outside CodeTracer since the page loaded is the base of
+  ## this one rather than overwritten by it.
+  if vm.onKeybindingsRefresh.isNil:
+    return
+  let cur = vm.onKeybindingsRefresh()
+  if not cur.ok:
+    return
+  if cur.text != vm.keybindingsJsonText.val or
+     cur.exists != vm.keybindingsFileExists.val:
+    vm.reloadKeybindingsJson(cur.text, cur.exists)
+
+proc commitKeybindingsEdit(vm: SettingsPageVM; edit: KbEdit;
+                           presetId: string): bool =
+  ## Persist an edit computed from `keybindingsJsonText`, or refuse it with
+  ## the reason. On a failed write the router and page keep the file's text.
+  if not edit.ok:
+    vm.writeError.val = "Not saved: " & edit.error
+    return false
+  let baseText = vm.keybindingsJsonText.val
+  let baseExists = vm.keybindingsFileExists.val
+  if not vm.onKeybindingsChanged.isNil:
+    let failure = vm.onKeybindingsChanged(edit.text, presetId, baseText,
+                                          baseExists)
+    if failure.len > 0:
+      vm.writeError.val = "Not saved: keybindings.json — " & failure
+      # The host may have reloaded the file meanwhile; refresh from it.
+      vm.refreshKeybindingsFromHost()
+      return false
+  vm.writeError.val = ""
+  vm.reloadKeybindingsJson(edit.text, true)
+  true
+
 proc selectBaseKeymap*(vm: SettingsPageVM; mode: BaseKeymap) =
   ## Instantly switch the active modal/base keymap (`CUA`, `Vim`, `Kakoune`,
   ## `Emacs`) without restarting (`CFG-AREQ3`), persisting `keymap` to
-  ## `config.toml` while preserving comments.
+  ## `config.toml` — THE one place the mode is stored — while preserving
+  ## comments. A mode that could not be saved is not switched to.
+  if vm.getSettingValue("keymap").asString("cua") != $mode:
+    if not vm.setSettingValue("keymap", tomlStr($mode)):
+      return
   vm.router.switchBase(mode, ksCommand)
   vm.baseKeymap.val = mode
   vm.lastSyncNotice.val = ""
   vm.keymapRevision.val = vm.keymapRevision.val + 1
-  if vm.getSettingValue("keymap").asString("cua") != $mode:
-    discard vm.setSettingValue("keymap", tomlStr($mode))
   if not vm.onKeymapModeChanged.isNil:
     vm.onKeymapModeChanged(mode)
 
@@ -1086,18 +1185,20 @@ proc applyKeymapPreset*(vm: SettingsPageVM; presetId: string): bool =
   ## Apply a named stepping preset (`codetracer`, `vscode`, `intellij`,
   ## `chorded`, `none`) via `keybindings.json` `include` sets (`CFG-AREQ3`),
   ## clearing stale manual stepping overrides so every stepping chord updates
-  ## cleanly to the selected preset.
+  ## cleanly to the selected preset. Every other row and comment is kept.
   if bindingSetIndex("stepping:" & presetId) < 0:
     return false
-  var cleaned = vm.keybindingsJsonText.val
+  vm.refreshKeybindingsFromHost()
+  var edit = KbEdit(ok: true, text: vm.keybindingsJsonText.val)
   for op in SteppingPresetOperations:
-    cleaned = removeKeybindingOverrideJson(cleaned, op)
-  let nextJson = withSteppingPreset(cleaned, presetId)
+    edit = removeKeybindingRows(edit.text, op, anyScope = true)
+    if not edit.ok: break
+  if edit.ok:
+    edit.text = withSteppingPreset(edit.text, presetId)
   vm.lastSyncNotice.val = ""
-  vm.reloadKeybindingsJson(nextJson)
+  if not vm.commitKeybindingsEdit(edit, presetId):
+    return false
   vm.activePreset.val = presetId
-  if not vm.onKeybindingsChanged.isNil:
-    vm.onKeybindingsChanged(nextJson, presetId)
   true
 
 proc startRecordingShortcut*(vm: SettingsPageVM; operation: string) =
@@ -1132,29 +1233,31 @@ proc feedRecordedKey*(vm: SettingsPageVM; canonicalKey: string): bool =
 
 proc commitRecordedShortcut*(vm: SettingsPageVM; whenText = ""): bool =
   ## Persist the recorded chord sequence for `recordingOperation` into
-  ## `keybindings.json`, reload the live `KeymapRouter`, and bump `keymapRevision`.
+  ## `keybindings.json` (one row replaced or added; the rest of the file is
+  ## kept byte for byte), reload the live `KeymapRouter`, and bump
+  ## `keymapRevision`.
   let op = vm.recordingOperation.val
   let chords = vm.recordedChords.val
   if op.len == 0 or chords.len == 0:
     return false
   let chordStr = chords.join(" ")
-  let nextJson = upsertKeybindingJson(vm.keybindingsJsonText.val, op, chordStr, whenText)
   vm.recordingOperation.val = ""
   vm.recordedChords.val = @[]
   vm.lastSyncNotice.val = ""
-  vm.reloadKeybindingsJson(nextJson)
-  if not vm.onKeybindingsChanged.isNil:
-    vm.onKeybindingsChanged(nextJson, vm.activePreset.val)
-  true
+  vm.refreshKeybindingsFromHost()
+  let edit = upsertKeybindingRow(vm.keybindingsJsonText.val, op, chordStr,
+                                 whenText)
+  vm.commitKeybindingsEdit(edit, vm.activePreset.val)
 
-proc resetShortcut*(vm: SettingsPageVM; operation: string) =
-  ## Remove custom user binding overrides for `operation` so it returns to base/preset.
-  let nextJson = removeKeybindingOverrideJson(vm.keybindingsJsonText.val, operation)
-  vm.reloadKeybindingsJson(nextJson)
-  if not vm.onKeybindingsChanged.isNil:
-    vm.onKeybindingsChanged(nextJson, vm.activePreset.val)
+proc resetShortcut*(vm: SettingsPageVM; operation: string): bool {.discardable.} =
+  ## Remove the user's override rows for `operation` (every scope) so it
+  ## returns to base/preset. Other rows and comments are kept.
+  vm.refreshKeybindingsFromHost()
+  let edit = removeKeybindingRows(vm.keybindingsJsonText.val, operation,
+                                  anyScope = true)
+  vm.commitKeybindingsEdit(edit, vm.activePreset.val)
 
-proc unbindShortcut*(vm: SettingsPageVM; operation: string) =
+proc unbindShortcut*(vm: SettingsPageVM; operation: string): bool {.discardable.} =
   ## Explicitly unbind `operation` by emitting a `-operation` removal row.
   var currentChord = ""
   var currentWhen = ""
@@ -1163,11 +1266,10 @@ proc unbindShortcut*(vm: SettingsPageVM; operation: string) =
       currentChord = row.chordText
       currentWhen = row.whenText
       break
-  let nextJson = unbindKeybindingJson(vm.keybindingsJsonText.val, operation,
-                                      currentChord, currentWhen)
-  vm.reloadKeybindingsJson(nextJson)
-  if not vm.onKeybindingsChanged.isNil:
-    vm.onKeybindingsChanged(nextJson, vm.activePreset.val)
+  vm.refreshKeybindingsFromHost()
+  let edit = unbindKeybindingRow(vm.keybindingsJsonText.val, operation,
+                                 currentChord, currentWhen)
+  vm.commitKeybindingsEdit(edit, vm.activePreset.val)
 
 proc jumpToConflict*(vm: SettingsPageVM; targetOperation: string) =
   ## Jump directly to a conflicting operation in the Keyboard Shortcuts view.
@@ -1196,18 +1298,42 @@ proc currentEditorChromeSettings*(vm: SettingsPageVM): EditorChromeSettings =
 # Factory
 # ---------------------------------------------------------------------------
 
+proc baseKeymapOfToml*(tomlText: string; fallback = bkCua): BaseKeymap =
+  ## THE stored base keymap (`CFG-AREQ3`): `keymap` in `config.toml`, the one
+  ## place every front end starts its router from. `fallback` when the file
+  ## does not set it (or cannot be parsed).
+  let parsed = parseTomlConfig(tomlText)
+  if parsed.ok and parsed.values.hasKey("keymap"):
+    let name = parsed.values["keymap"].asString().strip().toLowerAscii()
+    case name
+    of "cua": return bkCua
+    of "vim": return bkVim
+    of "kakoune": return bkKakoune
+    of "emacs": return bkEmacs
+    else: discard
+  fallback
+
 proc createSettingsPageVM*(
     initialToml = ShippedDefaultToml;
-    configPath = "~/.config/codetracer/config.toml";
+    configPath = "";
     initialBase = bkCua;
     initialKeybindingsJson = "";
     delivery = KeyDelivery(frontEnd: feDesktop, platform: pkLinux,
-                           keyProtocol: kpNative)): SettingsPageVM =
-  ## Create a headless `SettingsPageVM` inside an IsoNim reactive root.
+                           keyProtocol: kpNative);
+    keybindingsFileExists = true): SettingsPageVM =
+  ## Create a headless `SettingsPageVM` inside an IsoNim reactive root. The
+  ## base keymap is the TOML's `keymap` when it sets one (`initialBase`
+  ## otherwise), so the page never shows a mode other than the stored one.
+  let initialBase = baseKeymapOfToml(initialToml, initialBase)
   withViewModel proc(dispose: proc()): SettingsPageVM =
     let parsed = valuesFromToml(initialToml)
     let startValues = if parsed.ok: parsed.values else: defaultValuesTable()
     let startError = if parsed.ok: "" else: parsed.errorMsg
+    let writeError = createSignal("")
+    let configProblems = createSignal(parsed.problems)
+    let liveKeys = createSignal(newSeq[string]())
+    let unsupportedKeys = createSignal(newSeq[string]())
+    let kbFileExists = createSignal(keybindingsFileExists)
 
     let activeCategory = createSignal(scAppearance)
     let searchQuery = createSignal("")
@@ -1244,6 +1370,8 @@ proc createSettingsPageVM*(
       let modOnly = showModifiedOnly.val
       let curVals = values.val
       let curErrs = validationErrors.val
+      let live = liveKeys.val
+      let unsupported = unsupportedKeys.val
       result = @[]
       for d in AllSettingDescriptors:
         let v = curVals.getOrDefault(d.key, d.defaultVal)
@@ -1261,8 +1389,12 @@ proc createSettingsPageVM*(
         result.add SettingItemState(
           descriptor: d,
           value: v,
+          displayValue: displayValueOf(d, v),
           isModified: isMod,
-          validationError: curErrs.getOrDefault(d.key, ""))
+          validationError: curErrs.getOrDefault(d.key, ""),
+          applyMode: (if d.key in unsupported: samUnsupported
+                      elif d.key in live: samLive
+                      else: samRestart))
 
     let modifiedCount = createMemo[int] proc(): int =
       let curVals = values.val
@@ -1326,6 +1458,10 @@ proc createSettingsPageVM*(
       configRevision: configRevision,
       lastChangedKey: lastChangedKey,
       lastSyncNotice: lastSyncNotice,
+      writeError: writeError,
+      configProblems: configProblems,
+      liveKeys: liveKeys,
+      unsupportedKeys: unsupportedKeys,
       visibleItems: visibleItems,
       modifiedCount: modifiedCount,
       categoryCounts: categoryCounts,
@@ -1333,6 +1469,7 @@ proc createSettingsPageVM*(
       baseKeymap: baseKeymap,
       activePreset: activePreset,
       keybindingsJsonText: keybindingsJsonText,
+      keybindingsFileExists: kbFileExists,
       keymapRevision: keymapRevision,
       keymapErrors: keymapErrors,
       recordingOperation: recordingOperation,
@@ -1348,13 +1485,30 @@ proc newSettingsPageVM*(
     initialToml = ShippedDefaultToml;
     baseKeymap = bkCua;
     userKeybindingsJson = "";
-    configPath = "~/.config/codetracer/config.toml";
+    configPath = "";
     delivery = KeyDelivery(frontEnd: feDesktop, platform: pkLinux,
-                           keyProtocol: kpNative)): SettingsPageVM =
+                           keyProtocol: kpNative);
+    keybindingsFileExists = true): SettingsPageVM =
   ## Convenience alias for `createSettingsPageVM` used by native front-ends.
   createSettingsPageVM(
     initialToml = initialToml,
     configPath = configPath,
     initialBase = baseKeymap,
     initialKeybindingsJson = userKeybindingsJson,
-    delivery = delivery)
+    delivery = delivery,
+    keybindingsFileExists = keybindingsFileExists)
+
+var sharedVm {.threadvar.}: SettingsPageVM
+
+proc sharedSettingsPageVM*(): SettingsPageVM =
+  ## The window's ONE Settings VM. Settings are the application's, not a
+  ## replay session's: every session's `settingsVM` is this one, so every
+  ## replay tab shows the user's values and edits the same state (a second
+  ## tab never holds a copy of the defaults that a Reset All could save).
+  if sharedVm.isNil:
+    sharedVm = createSettingsPageVM()
+  sharedVm
+
+proc isSharedSettingsPageVM*(vm: SettingsPageVM): bool =
+  ## Whether `vm` is the window's shared VM (which no session disposes).
+  not vm.isNil and vm == sharedVm

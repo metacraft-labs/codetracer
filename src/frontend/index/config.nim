@@ -7,7 +7,7 @@ import
   ./mode_default_layout,
   ../ui/layout_renderer_flag,
   ../../common/[ paths, ct_logging, trace_source_paths, review_source_paths,
-                 config_file_write, config_toml ]
+                 config_file_write, config_toml, user_config_location ]
 
 type
   ServerData* = object
@@ -416,24 +416,18 @@ proc open*(data: ServerData, main: js, location: types.Location, editorView: Edi
   sendTabInfo(main, location, filename, source, editorView, messagePath, lang, tab)
 
 
-proc findConfig(folder: cstring, configPath: cstring): cstring =
-  var current = folder
-  var config = false
-  while true:
-    let path = nodePath.join(current, configPath)
-    if fs.existsSync(path):
-      return path
-    else:
-      if config:
-        return cstring""
-      let parent = nodePath.dirname(current)
-      # On Linux/macOS, the root is "/".  On Windows, path.dirname("D:\")
-      # returns "D:\" (i.e. parent == current).  Detect both cases.
-      if parent == cstring"/" or parent == current:
-        current = userConfigDir
-        config = true
-      else:
-        current = parent
+proc userConfigFileToLoad(): cstring =
+  ## The configuration file to load (SEC-895, `common/user_config_location`):
+  ## the user's `config.toml`, else the user's legacy `.config.yaml`, else ""
+  ## (none yet). Never a file in or above the opened folder: the folder is
+  ## not searched at all.
+  let toml = cstring(userConfigTomlFile())
+  if fs.existsSync(toml):
+    return toml
+  let yaml = cstring(userLegacyConfigYamlFile())
+  if fs.existsSync(yaml):
+    return yaml
+  cstring""
 
 proc setNestedJsValue(root: JsObject; dottedKey: string; val: TomlValue) =
   let parts = dottedKey.split('.')
@@ -473,13 +467,11 @@ proc parseTomlToJsConfig(raw: string): Config =
   cast[Config](root)
 
 proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring"", send: bool = false): Future[Config] {.async.} =
-  var file = findConfig(startOptions.folder, cstring(tomlConfigPath))
+  var file = userConfigFileToLoad()
   if file.len == 0:
-    file = findConfig(startOptions.folder, configPath)
-  if file.len == 0:
-    file = cstring($userConfigDir / tomlConfigPath)
+    file = cstring(userConfigTomlFile())
 
-    let errMkdir = await fsMkdirWithErr(cstring(userConfigDir), js{recursive: true})
+    let errMkdir = await fsMkdirWithErr(cstring(($file).parentDir), js{recursive: true})
     if not errMkdir.isNil:
       errorPrint "mkdir for config folder error: exiting: ", errMkdir
       quit(1)
@@ -489,7 +481,7 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
         $configDir / defaultTomlConfigPath
       else:
         $configDir / defaultConfigPath
-    let installed = copyIntoConfigFile(defaultSrc, $file)
+    let installed = copyIntoConfigFile(defaultSrc, $file, newFileMode = UserConfigFileMode)
 
     if not installed.ok:
       errorPrint "can't copy default config to user config dir: ", installed.message
@@ -506,7 +498,15 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
     let rawStr = $s
     let config =
       if ($file).endsWith(".toml") or isLikelyToml(rawStr):
-        parseTomlToJsConfig(rawStr)
+        try:
+          parseTomlToJsConfig(rawStr)
+        except ValueError:
+          # A hand edit the parser rejects does not stop the app: it runs on
+          # the shipped defaults, the file is left as the user wrote it, and
+          # the Settings page shows the parse error (`tomlParseError`).
+          errorPrint "config: ", file, ": ", getCurrentExceptionMsg(),
+            "; running on the shipped defaults until it is fixed"
+          parseTomlToJsConfig(defaultConfigToml)
       else:
         cast[Config](yaml.load(s))
     config.shortcutMap = initShortcutMap(config.bindings)

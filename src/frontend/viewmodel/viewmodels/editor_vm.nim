@@ -14,6 +14,7 @@
 ##   and direct jump-to-trace affordances.
 
 import std/options
+
 import isonim/core/[signals, computation, owner]
 import isonim/viewmodel
 
@@ -23,9 +24,12 @@ import ./virtual_file_model
 export virtual_file_model
 
 const
-  SettingsTabId* = "settings"
   SettingsTabTitle* = "Settings"
   SettingsTabUri* = "ct://settings"
+  SettingsTabKind* = "settings"
+    ## The Settings page (`CFG-AREQ1`): a singleton virtual page tab in the
+    ## main editor area, in the same registry as the Extensions page
+    ## (`openVirtualTab`), never in the source tabs' index space.
 
 type
   OpenVirtualFileProc* = proc(tab: VirtualFileTab)
@@ -38,24 +42,10 @@ type
     title*: string
     kind*: string
 
-  EditorTabKind* = enum
-    etkSource = "source"
-    etkVirtualSettings = "virtual-settings"
-    etkVirtualDocument = "virtual-document"
-
-  EditorTab* = object
-    id*: string
-    title*: string
-    uri*: string
-    kind*: EditorTabKind
-    closable*: bool
-    dirty*: bool
-
   EditorVM* = ref object of ViewModel
     ## Reactive state for the Editor panel.
     ##
     ## Mutable signals:
-    ##   tabs                 — open editor-area tabs (source + virtual file tabs)
     ##   activeTabIndex       — index of the currently focused editor tab
     ##   cursorLine           — current cursor line (1-based)
     ##   cursorColumn         — current cursor column (1-based)
@@ -77,7 +67,6 @@ type
     store*: ReplayDataStore
 
     # -- Mutable state --
-    tabs*: Signal[seq[EditorTab]]
     activeTabIndex*: Signal[int]
     cursorLine*: Signal[int]
     cursorColumn*: Signal[int]
@@ -110,85 +99,13 @@ type
 # Standard editor actions
 # ---------------------------------------------------------------------------
 
-proc openSourceTab*(vm: EditorVM; path, title: string): int =
-  ## Open or focus a source file tab in the editor area.
-  var list = vm.tabs.val
-  for i, t in list:
-    if t.kind == etkSource and t.uri == path:
-      vm.activeTabIndex.val = i
-      return i
-  list.add EditorTab(
-    id: path, title: title, uri: path,
-    kind: etkSource, closable: true, dirty: false)
-  vm.tabs.val = list
-  let idx = list.len - 1
-  vm.activeTabIndex.val = idx
-  idx
-
-proc openEditorAreaTab*(vm: EditorVM; id, title, uri: string;
-                         kind: EditorTabKind = etkVirtualDocument): int =
-  ## Open or focus a virtual file tab in the main editor area (`CFG-AREQ1`).
-  ## Reuses and focuses an existing tab with the same `id` so singleton virtual
-  ## tabs like Settings never duplicate.
-  var list = vm.tabs.val
-  for i, t in list:
-    if t.id == id:
-      vm.activeTabIndex.val = i
-      return i
-  list.add EditorTab(
-    id: id, title: title, uri: uri,
-    kind: kind, closable: true, dirty: false)
-  vm.tabs.val = list
-  let idx = list.len - 1
-  vm.activeTabIndex.val = idx
-  idx
-
-proc openSettingsTab*(vm: EditorVM): int =
-  ## Open or focus the singleton Settings virtual file tab (`CFG-AREQ1`).
-  vm.openEditorAreaTab(SettingsTabId, SettingsTabTitle, SettingsTabUri,
-                       etkVirtualSettings)
-
-proc activeTab*(vm: EditorVM): Option[EditorTab] =
-  let list = vm.tabs.val
-  let idx = vm.activeTabIndex.val
-  if idx >= 0 and idx < list.len:
-    return some(list[idx])
-  none(EditorTab)
-
-proc hasSettingsTabOpen*(vm: EditorVM): bool =
-  for t in vm.tabs.val:
-    if t.kind == etkVirtualSettings and t.id == SettingsTabId:
-      return true
-  false
-
-proc isSettingsTabActive*(vm: EditorVM): bool =
-  let cur = vm.activeTab()
-  cur.isSome and cur.get.kind == etkVirtualSettings
-
 proc switchTab*(vm: EditorVM; index: int) =
   if index < 0:
     vm.activeTabIndex.val = 0
   else:
-    let list = vm.tabs.val
-    if list.len > 0 and index >= list.len:
-      vm.activeTabIndex.val = list.len - 1
-    else:
-      vm.activeTabIndex.val = index
+    vm.activeTabIndex.val = index
 
 proc closeTab*(vm: EditorVM; index: int) =
-  ## Close the tab at `index`. If the closed tab was active (or to
-  ## the left of the active tab), the active tab index is adjusted.
-  var list = vm.tabs.val
-  if list.len > 0 and index >= 0 and index < list.len:
-    list.delete(index)
-    vm.tabs.val = list
-    if list.len == 0:
-      vm.activeTabIndex.val = 0
-    elif index == vm.activeTabIndex.val:
-      vm.activeTabIndex.val = min(index, list.len - 1)
-    elif index < vm.activeTabIndex.val:
-      vm.activeTabIndex.val = vm.activeTabIndex.val - 1
-    return
   if index == vm.activeTabIndex.val:
     vm.activeTabIndex.val = 0
   elif index < vm.activeTabIndex.val:
@@ -232,6 +149,13 @@ proc closeVirtualTab*(vm: EditorVM; uri: string) =
   vm.virtualTabs.val = nextTabs
   if vm.activeVirtualTabUri.val == uri:
     vm.activeVirtualTabUri.val = if nextTabs.len > 0: nextTabs[^1].uri else: ""
+
+proc openSettingsTab*(vm: EditorVM) =
+  ## Open or focus the singleton Settings virtual page tab (`CFG-AREQ1`).
+  vm.openVirtualTab(SettingsTabUri, SettingsTabTitle, SettingsTabKind)
+
+proc closeSettingsTab*(vm: EditorVM) =
+  vm.closeVirtualTab(SettingsTabUri)
 
 proc focusSourceEditor*(vm: EditorVM) =
   ## Return editor focus from any virtual tab back to source code tabs.
@@ -464,7 +388,6 @@ proc openTraceFromVirtualFile*(vm: EditorVM; uri: string): bool =
 
 proc createEditorVM*(store: ReplayDataStore): EditorVM =
   withViewModel proc(dispose: proc()): EditorVM =
-    let tabs = createSignal(newSeq[EditorTab]())
     let activeTabIndex = createSignal(0)
     let cursorLine = createSignal(1)
     let cursorColumn = createSignal(1)
@@ -525,7 +448,6 @@ proc createEditorVM*(store: ReplayDataStore): EditorVM =
 
     EditorVM(
       store: store,
-      tabs: tabs,
       activeTabIndex: activeTabIndex,
       cursorLine: cursorLine,
       cursorColumn: cursorColumn,
@@ -549,3 +471,9 @@ proc createEditorVM*(store: ReplayDataStore): EditorVM =
       instructionLevelStepping: instructionLevelStepping,
       disposeProc: dispose,
     )
+
+proc hasSettingsTabOpen*(vm: EditorVM): bool =
+  vm.hasVirtualTab(SettingsTabUri)
+
+proc isSettingsTabActive*(vm: EditorVM): bool =
+  not vm.isNil and vm.activeVirtualTabUri.val == SettingsTabUri

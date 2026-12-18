@@ -69,3 +69,40 @@ suite "the editor settings value":
     check st.indentUnit == "\t"
     check st.wordSeparators == "."
     check st.history.groupDelayOf == 900
+
+suite "CTFEAT-M6: the editor settings the Settings page writes are consumed":
+
+  test "config.toml's tabSize, insertSpaces and cursorSurroundingLines":
+    let (s, problems) = editorSettingsOfConfigText(
+      "[editor]\ntabSize = 2\ninsertSpaces = false\ncursorSurroundingLines = 5\n")
+    check problems.len == 0
+    check s.tabSize == 2
+    check s.columnPolicyOf.tabSize == 2
+    check s.wrapSettingsOf(60).policy.tabSize == 2
+    check s.indentUnit == "\t"
+    check s.scrollMarginOf == 5
+    let (spaces, _) = editorSettingsOfConfigText("[editor]\ntabSize = 3\n")
+    check spaces.indentUnit == "   "
+    # Out of range or mistyped: reported, the base kept.
+    let (bad, badProblems) = editorSettingsOfConfigText(
+      "[editor]\ntabSize = 99\ninsertSpaces = \"yes\"\n")
+    check badProblems.len == 2
+    check bad.tabSize == DefaultTabSize
+    check bad.insertSpaces
+
+  test "detectIndentation takes a consistent document's indent unit":
+    var st = initEditorState("")
+    var s = defaultEditorSettings()
+    let twoSpace = "a:\n  b\n  c:\n    d\n  e\n"
+    s.applyTo(st, twoSpace)
+    check st.indentUnit == "  "
+    s.applyTo(st, "x\n\ty\n\tz\n\t\tw\n")
+    check st.indentUnit == "\t"
+    # Off: the configured unit, whatever the document.
+    s.detectIndentation = false
+    s.applyTo(st, twoSpace)
+    check st.indentUnit == DefaultIndentUnit
+    # Inconclusive document: the configured unit.
+    s.detectIndentation = true
+    s.applyTo(st, "a\nb\n")
+    check st.indentUnit == DefaultIndentUnit

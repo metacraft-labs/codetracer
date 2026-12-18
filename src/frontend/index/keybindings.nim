@@ -153,17 +153,46 @@ proc onKeybindingsRequest*(sender: js, response: js) {.async.} =
 
 proc onKeybindingsSave*(sender: js, response: js) {.async.} =
   ## Settings > Keyboard Shortcuts (`CFG-AREQ3`): persist updated
-  ## `keybindings.json` text strictly through `common/config_file_write` and
-  ## broadcast to every client immediately.
+  ## `keybindings.json` text strictly through `common/config_file_write`,
+  ## and answer `CODETRACER::keybindings-save-result` (`{ok, conflict,
+  ## error}`).
+  ##
+  ## `base` is the text the page edited (and `baseExists` whether the file
+  ## existed then): the write is conditional on the file still holding it
+  ## (`stampOf`), so a hand edit saved since the page last loaded the file is
+  ## never overwritten — the page is sent the file again and says so.
+  proc answer(ok, conflict: bool; error: string) =
+    if not mainWindow.isNil:
+      mainWindow.webContents.send(cstring"CODETRACER::keybindings-save-result",
+        js{ok: ok, conflict: conflict, error: cstring(error)})
   if response[cstring"text"].isUndefined or response[cstring"text"].isNil:
+    answer(false, false, "no text given")
     return
   let next = $cast[cstring](response[cstring"text"])
   let path = keybindingsPath()
-  let current = readConfigFile(path)
-  let wr =
-    if current.ok: writeConfigFile(path, next, current.stamp)
-    else: writeConfigFile(path, next)
+  let hasBase = not response[cstring"base"].isUndefined and
+                not response[cstring"base"].isNil
+  let expected =
+    if not hasBase:
+      # A renderer that does not say what it edited gets no write: writing
+      # blind is what overwrote external edits.
+      answer(false, false, "the edited keybindings.json text was not given")
+      return
+    else:
+      let base = $cast[cstring](response[cstring"base"])
+      let baseExists = not response[cstring"baseExists"].isUndefined and
+                       cast[bool](response[cstring"baseExists"])
+      if baseExists: stampOf(base) else: absentStamp()
+  let wr = writeConfigFile(path, next, expected)
   if not wr.ok:
+    let conflict = wr.outcome == cwoConflict
     warnPrint "keybindings: could not save ", path, ": ", wr.failureText
+    answer(false, conflict,
+      if conflict: "keybindings.json changed on disk since it was loaded; " &
+                   "the page now shows the file's current bindings, try again"
+      else: wr.failureText)
+    # Either way the renderer goes back to what the disk holds.
+    sendKeybindings()
   else:
+    answer(true, false, "")
     forEveryClient(proc() = sendKeybindings())

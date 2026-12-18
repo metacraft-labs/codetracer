@@ -3,17 +3,17 @@
 ##
 ## Serves EXT-AREQ3: allows configuring a custom or enterprise Extensions
 ## Marketplace URL, auth token, cache TTL, signature policy, and offline mode
-## directly in `config.toml` (project-local or user config directory).
+## directly in the user's `config.toml` (SEC-895: never a project's).
 
 import std/[os, strutils]
 import ./ct_home
+import ./user_config_location
 
 const
   DefaultMarketplaceUrl* = "https://marketplace.codetracer.com"
   DefaultCacheTtlSeconds* = 300
   MarketplaceUrlEnvVar* = "CODETRACER_MARKETPLACE_URL"
   MarketplaceTokenEnvVar* = "CODETRACER_MARKETPLACE_TOKEN"
-  ConfigTomlEnvVar* = "CODETRACER_CONFIG_TOML"
 
 type
   ExtensionsConfig* = object
@@ -159,29 +159,17 @@ proc parseExtensionsConfigToml*(tomlText: string; base = defaultExtensionsConfig
       discard
 
 proc userConfigTomlPath*(): string =
-  ctConfigDir() / "config.toml"
+  userConfigTomlFile()
 
 proc findConfigToml*(startDir = getCurrentDir()): string =
-  ## Resolves the active `config.toml`:
-  ## 1. `$CODETRACER_CONFIG_TOML` when set
-  ## 2. Nearest `config.toml` walking upwards from `startDir`
-  ## 3. User config file (`$CODETRACER_HOME/config/config.toml` / XDG)
-  let envPath = getEnv(ConfigTomlEnvVar, "")
-  if envPath.len > 0 and fileExists(envPath):
-    return envPath
-  var dir = startDir
-  while dir.len > 0:
-    let candidate = dir / "config.toml"
-    if fileExists(candidate):
-      return candidate
-    let parent = dir.parentDir
-    if parent == dir or parent.len == 0:
-      break
-    dir = parent
-  let userPath = userConfigTomlPath()
-  if fileExists(userPath):
-    return userPath
-  ""
+  ## The active `config.toml` (SEC-895, `common/user_config_location`): the
+  ## user's own — `$CODETRACER_CONFIG_TOML`, else the config dir's — or ""
+  ## when it does not exist. `startDir` is NOT searched: a `config.toml` in
+  ## or above it is someone else's file (it never names the marketplace or
+  ## its token). Kept as a parameter for the callers' signature only.
+  discard startDir
+  let path = userConfigTomlFile()
+  if fileExists(path): path else: ""
 
 proc loadExtensionsConfig*(startDir = getCurrentDir(); explicitPath = ""; urlOverride = ""): ExtensionsConfig =
   ## Loads `[extensions]` from `config.toml` and applies environment & CLI

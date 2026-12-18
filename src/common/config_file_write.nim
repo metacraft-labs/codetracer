@@ -148,11 +148,11 @@ when defined(js):
       try { fs.accessSync(p, fs.constants.W_OK); return true; }
       catch (e) { return false; }
     })(#)""".}
-  proc jsWriteDurable(p: cstring; data: JsObject): cstring {.importjs: """
-    (function (p, data) {
+  proc jsWriteDurable(p: cstring; data: JsObject; mode: int): cstring {.importjs: """
+    (function (p, data, mode) {
       var fs = require('fs'), fd = -1;
       try {
-        fd = fs.openSync(p, 'w');
+        fd = fs.openSync(p, 'w', mode);
         var off = 0;
         while (off < data.length) { off += fs.writeSync(fd, data, off); }
         fs.fsyncSync(fd);
@@ -162,7 +162,7 @@ when defined(js):
         if (fd >= 0) { try { fs.closeSync(fd); } catch (_) {} }
         return String(e.message || e);
       }
-    })(#, #)""".}
+    })(#, #, #)""".}
   proc jsFsyncDir(p: cstring) {.importjs: """
     (function (p) {
       var fs = require('fs');
@@ -187,8 +187,8 @@ when defined(js):
   proc realDir(p: string): string = $jsRealpath(p.cstring)
   proc linkCount(p: string): int = jsNlink(p.cstring)
   proc writable(p: string): bool = jsWritable(p.cstring)
-  proc writeDurable(p, text: string): string =
-    $jsWriteDurable(p.cstring, bytesOf(text))
+  proc writeDurable(p, text: string; mode = 0o666): string =
+    $jsWriteDurable(p.cstring, bytesOf(text), mode)
   proc fsyncDir(p: string) = jsFsyncDir(p.cstring)
   proc renameOwn(a, b: string): string = $jsRename(a.cstring, b.cstring)
   proc unlinkPath(p: string): string = $jsUnlink(p.cstring)
@@ -234,12 +234,13 @@ else:
       access(p.cstring, W_OK) == 0
     else:
       true
-  proc writeDurable(p, text: string): string =
+  proc writeDurable(p, text: string; mode = 0o666): string =
     ## Open (create or truncate — the same inode when it exists), write
-    ## everything, fsync, close.
+    ## everything, fsync, close. `mode` applies only when the file is created
+    ## (less the umask).
     when defined(posix):
       let fd = posix.open(p.cstring, O_WRONLY or O_CREAT or O_TRUNC or O_CLOEXEC,
-                          Mode(0o666))
+                          Mode(mode))
       if fd < 0: return $strerror(errno)
       var off = 0
       while off < text.len:
@@ -394,9 +395,12 @@ proc failed(path, destination, message: string): ConfigWriteResult =
                     message: message)
 
 proc writeConfigFile*(path, text: string;
-                      expected = NoStamp): ConfigWriteResult =
+                      expected = NoStamp;
+                      newFileMode = 0o666): ConfigWriteResult =
   ## Make the file `path` ultimately names hold `text`, keeping every link,
   ## the inode, the mode and the owner. See the module header for the rules.
+  ## `newFileMode` is the mode a file that does not exist yet is created
+  ## with (less the umask); an existing file keeps its own.
   result.path = path
   let r = resolveConfigDestination(path)
   result.destination = r.destination
@@ -435,7 +439,7 @@ proc writeConfigFile*(path, text: string;
     # A new file: nothing to preserve, so the plain staged create is the
     # crash-safe one (the destination appears whole or not at all).
     let temp = journalTempPath(dest)
-    let err = writeDurable(temp, text)
+    let err = writeDurable(temp, text, newFileMode)
     if err.len > 0:
       discard unlinkPath(temp)
       return failed(path, dest, "cannot write " & dest & ": " & err)
@@ -521,10 +525,11 @@ proc removeConfigFile*(path: string): ConfigWriteResult =
     return failed(path, abs, "cannot remove " & abs & ": " & err)
   result.outcome = cwoRemoved
 
-proc copyIntoConfigFile*(source, path: string): ConfigWriteResult =
+proc copyIntoConfigFile*(source, path: string;
+                         newFileMode = 0o666): ConfigWriteResult =
   ## Install `source`'s content (a shipped default) as `path`'s, through the
   ## same rules as `writeConfigFile`.
   let read = readAll(source)
   if not read.ok:
     return failed(path, path, "cannot read " & source & ": " & read.error)
-  writeConfigFile(path, read.text)
+  writeConfigFile(path, read.text, newFileMode = newFileMode)

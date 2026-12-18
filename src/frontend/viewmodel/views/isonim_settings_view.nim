@@ -446,9 +446,14 @@ proc renderSettingsPage*[R, N](r: R; vm: SettingsPageVM): N =
   let syncBadge = makeEl[R, N](r, "span", "ct-settings-sync-badge")
   createEffect proc() =
     let err = vm.tomlParseError.val
+    let writeErr = vm.writeError.val
     let rev = vm.configRevision.val
     r.clearChildren(syncBadge)
-    if err.len > 0:
+    if writeErr.len > 0:
+      # A save that did not reach the disk is never shown as synced.
+      setElAttr(r, syncBadge, "class", "ct-settings-sync-badge is-error")
+      addText(r, syncBadge, "Not saved")
+    elif err.len > 0:
       setElAttr(r, syncBadge, "class", "ct-settings-sync-badge is-error")
       addText(r, syncBadge, "TOML error")
     else:
@@ -496,12 +501,25 @@ proc renderSettingsPage*[R, N](r: R; vm: SettingsPageVM): N =
   # --- Non-destructive TOML diagnostic banner ---
   let errBanner = makeEl[R, N](r, "div", "ct-settings-error-banner hidden")
   setElAttr(r, errBanner, "role", "alert")
+  setElAttr(r, errBanner, "data-settings-error-banner", "true")
   createEffect proc() =
     let err = vm.tomlParseError.val
+    let writeErr = vm.writeError.val
+    let problems = vm.configProblems.val
     r.clearChildren(errBanner)
+    var lines: seq[string] = @[]
+    if writeErr.len > 0:
+      lines.add writeErr
     if err.len > 0:
+      lines.add "Invalid TOML in config file (keeping last valid settings): " & err
+    for p in problems:
+      lines.add "Invalid value in config file: " & p
+    if lines.len > 0:
       setElAttr(r, errBanner, "class", "ct-settings-error-banner")
-      addText(r, errBanner, "Invalid TOML in config file (keeping last valid settings): " & err)
+      for i, line in lines:
+        let lineEl = makeEl[R, N](r, "div", "ct-settings-error-line")
+        addText(r, lineEl, line)
+        r.appendChild(errBanner, lineEl)
     else:
       setElAttr(r, errBanner, "class", "ct-settings-error-banner hidden")
   r.appendChild(root, errBanner)
@@ -602,6 +620,15 @@ proc renderSettingsPage*[R, N](r: R; vm: SettingsPageVM): N =
             let modBadge = makeEl[R, N](r, "span", "ct-settings-mod-badge")
             addText(r, modBadge, "Modified")
             r.appendChild(rowTop, modBadge)
+          if not d.readOnly and item.applyMode != samLive:
+            # When the change takes effect here: never implied to be live.
+            let applyBadge = makeEl[R, N](r, "span",
+              "ct-settings-mod-badge ct-settings-apply-badge")
+            setElAttr(r, applyBadge, "data-setting-apply", $item.applyMode)
+            addText(r, applyBadge,
+              if item.applyMode == samRestart: "Applies after restart"
+              else: "Not supported in this window")
+            r.appendChild(rowTop, applyBadge)
           r.appendChild(meta, rowTop)
 
           let descEl = makeEl[R, N](r, "p", "ct-settings-item-desc")

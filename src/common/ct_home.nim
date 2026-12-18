@@ -58,6 +58,8 @@
 
 import std / [os, strutils]
 import env
+when defined(posix) and not defined(js):
+  import std/posix
 
 when defined(js) and not defined(ctRenderer):
   import std / jsffi
@@ -80,13 +82,13 @@ type
     chaLauncher = "launcher"
 
 proc codetracerHome*(): string =
-  ## The absolute value of `$CODETRACER_HOME`, or "" when it is unset or
-  ## empty. A relative value is resolved against this process's current
-  ## directory, so a child started elsewhere still agrees with its parent only
-  ## if the value was absolute — every harness in this repository sets an
-  ## absolute one.
+  ## The value of `$CODETRACER_HOME`, or "" when it is unset, empty or
+  ## RELATIVE. A relative value is ignored, as the XDG Base Directory spec
+  ## rules for its own variables (SEC-895): it would put the user's
+  ## configuration below whatever folder CodeTracer was started in. Every
+  ## harness in this repository sets an absolute one.
   let raw = env.get(CodetracerHomeEnvVar, "").strip()
-  if raw.len == 0:
+  if raw.len == 0 or not isAbsolute(raw):
     return ""
   when defined(js):
     when defined(ctRenderer):
@@ -123,11 +125,28 @@ proc userHomeDir*(): string =
     else:
       $ctHomeNodeOs.homedir().to(cstring)
   else:
-    getHomeDir()
+    # An empty or relative `HOME` must not turn every fallback location into
+    # a path below the working directory (SEC-895): the password database's
+    # home is used instead, as node's `os.homedir()` does.
+    let h = getHomeDir()
+    if h.len > 0 and isAbsolute(h):
+      return h
+    when defined(posix):
+      let pw = getpwuid(getuid())
+      if not pw.isNil and not pw.pw_dir.isNil and isAbsolute($pw.pw_dir):
+        return $pw.pw_dir
+    # No usable home at all: an absolute, unwritable-by-default root rather
+    # than the working directory.
+    "/nonexistent"
 
 proc xdgOrHome(xdgVar: string; homeRelative: openArray[string]): string =
   let xdg = env.get(xdgVar, "")
-  if xdg.len > 0:
+  # The XDG Base Directory spec: "If an implementation encounters a relative
+  # path in any of these variables it should consider the path invalid and
+  # ignore it" (https://specifications.freedesktop.org/basedir-spec/latest/).
+  # A relative value would otherwise name a folder below wherever
+  # CodeTracer was started (SEC-895).
+  if xdg.len > 0 and isAbsolute(xdg):
     return xdg
   result = userHomeDir()
   for part in homeRelative:
