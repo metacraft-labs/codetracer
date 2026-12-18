@@ -53,9 +53,14 @@ suite "CTF-M7 4b GPUI: the inbox group in the caption bar":
     let bell = lay.segOf(gtInboxBell).rect
     let prev = lay.segOf(gtInboxPrev).rect
     let next = lay.segOf(gtInboxNext).rect
-    check bell.w == ControlPx and prev.w == ControlPx and next.w == ControlPx
-    check prev.x == bell.x + ControlPx + ControlGapPx
-    check next.x == prev.x + ControlPx + ControlGapPx
+    check bell.w == InboxControlWPx and prev.w == InboxControlWPx and
+      next.w == InboxControlWPx
+    check bell.h == InboxControlHPx
+    check prev.x == bell.x + InboxControlWPx + InboxGapPx
+    check next.x == prev.x + InboxControlWPx + InboxGapPx
+    # The web's group: three 28 px controls 2 px apart (`session_tabs.styl`).
+    check next.x + next.w - bell.x == 88
+    check inboxGroupWidthPx(group()) == 88
     # The strip's end: the band's, less what no window buttons still keep.
     check next.x + next.w == lay.band.x + lay.band.w - windowButtonsReservePx(0)
     check lay.noOverlap
@@ -67,8 +72,8 @@ suite "CTF-M7 4b GPUI: the inbox group in the caption bar":
       let bell = lay.segOf(gtInboxBell).rect
       if bell.w > 0:
         inc drawnAt
-        check lay.segOf(gtInboxPrev).rect.w == ControlPx
-        check lay.segOf(gtInboxNext).rect.w == ControlPx
+        check lay.segOf(gtInboxPrev).rect.w == InboxControlWPx
+        check lay.segOf(gtInboxNext).rect.w == InboxControlWPx
         check lay.noOverlap
       else:
         check lay.segOf(gtInboxNext).rect.w == 0
@@ -79,7 +84,7 @@ suite "CTF-M7 4b GPUI: the inbox group in the caption bar":
                      item = GAgentHarborItem(full: "2 Agent Harbor sessions",
                                              short: "2 AH"))
     let bell = lay.segOf(gtInboxBell).rect
-    check bell.w == ControlPx
+    check bell.w == InboxControlWPx
     for s in lay.segs:
       if s.part in {gtTab, gtTabClose, gtTabAdd, gtAgentHarbor}:
         check s.rect.x + s.rect.w <= bell.x
@@ -90,7 +95,7 @@ suite "CTF-M7 4b GPUI: the inbox group in the caption bar":
     let next = lay.segOf(gtInboxNext).rect
     let auto = lay.segOf(gtInboxAuto).rect
     check auto.w > 0
-    check auto.x == next.x + ControlPx + ControlGapPx
+    check auto.x == next.x + InboxControlWPx + InboxGapPx
     check lay.noOverlap
 
   test "each part answers its own hit":

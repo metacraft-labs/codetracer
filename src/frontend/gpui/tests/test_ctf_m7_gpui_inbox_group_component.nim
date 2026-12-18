@@ -50,7 +50,7 @@ suite "CTF-M7 4b GPUI: the inbox group as a component":
     let g = group(auto = true)
     let bar = layout(1920, g).groupSegs
     let dx = 40 - bar[0].rect.x
-    let barRow = bar[1].rect.y + 1          # the controls sit one pixel above the row
+    let barRow = bar[1].rect.y              # the controls fill the row's content line
     let dy = 100 - barRow
     let own = inboxGroupSegs(g, 40, 100)
     check own.len == bar.len
