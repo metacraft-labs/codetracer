@@ -425,9 +425,21 @@ proc recordExecution*(exec: TestExecution; spec: RecorderSpec;
     return excluded(spec)
   if spec.name == rnLang:
     return notRun(spec, "no language recorder for this program")
-  if spec.program.len == 0 or not fileExists(spec.program):
+  # A bare tool name (``ct-mcr``, ``rr``) is found on PATH, where a build
+  # system's tool provisioning put the declared recorder (spec §3).
+  let program =
+    if spec.program.len > 0 and DirSep notin spec.program and
+        '/' notin spec.program:
+      findExe(spec.program)
+    else:
+      spec.program
+  if program.len == 0 or not fileExists(program):
     return notRun(spec, "recorder '" & $spec.name & "' not found: " &
       spec.program)
+  var spec = spec
+  spec.program = program
+  if spec.build.len == 0:
+    spec.build = program
   createDir(workDir)
   let trace = workDir / (if spec.name == rnMcr: "trace.ct" else: "trace")
   removeTrace(trace)

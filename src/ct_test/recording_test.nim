@@ -237,3 +237,13 @@ suite "recorded test runs":
     check row["trace_bytes"].getInt == 4096
     check row["verdict"].getStr == "pass"
     check row["replay_ok"].getInt == 1
+
+  test "a recorder named by its tool is found on PATH, and reported by path":
+    let tool = fakeMcr("onpath")
+    let saved = getEnv("PATH")
+    putEnv("PATH", tool.parentDir & ":" & saved)
+    defer: putEnv("PATH", saved)
+    let o = recordExecution(passingTest(), RecorderSpec(name: rnMcr,
+      program: "ct-mcr"), rkFailed, scratch / "w-onpath")
+    check o.verdict == rvPass
+    check o.recorderBuild == tool
