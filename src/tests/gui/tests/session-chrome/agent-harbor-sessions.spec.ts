@@ -33,6 +33,7 @@
  * never skips.
  */
 import { expect, test as base } from "../../lib/fixtures";
+import type { Page } from "@playwright/test";
 import * as childProcess from "node:child_process";
 import * as readline from "node:readline";
 
@@ -224,6 +225,61 @@ test.describe("CTF-M3: Agent Harbor sessions in the desktop caption bar", () => 
       await expect(ctPage.locator(`${activity} [data-ah-line]`)).toHaveCount(0);
       await expect(ctPage.locator(item)).toHaveText("3 Agent Harbor sessions");
       await ctPage.screenshot({ path: testInfo.outputPath("5-closed.png") });
+    });
+  });
+
+  // The window that starts on the welcome screen (plain `ct`). The welcome
+  // screen is a fixed layer above the panes, and a session's view used to be
+  // drawn under it: the tab opened, `toBeVisible` held, and the user saw the
+  // welcome screen and could press nothing in the view. So this asks what a
+  // pointer reaches, not what is laid out.
+  test.describe("a window on the welcome screen", () => {
+    test.use({
+      launchMode: "welcome",
+      launchEnv: async ({ server }, use) =>
+        use({
+          CODETRACER_AGENT_HARBOR_URL: server.url,
+          CODETRACER_AGENT_HARBOR_API_KEY: server.key,
+        }),
+    });
+
+    /**
+     * "on top" when the topmost element at the centre of `selector` is inside
+     * it (what a pointer there reaches), else what covers it.
+     */
+    async function onTop(page: Page, selector: string): Promise<string> {
+      return page.evaluate((sel) => {
+        const view = document.querySelector(sel);
+        if (!view) return `no ${sel}`;
+        const b = view.getBoundingClientRect();
+        const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+        if (hit && view.contains(hit)) return "on top";
+        return hit ? `covered by ${hit.tagName}#${hit.id}.${String(hit.className)}` : "nothing at its centre";
+      }, selector);
+    }
+
+    test("a session's tab shows its view over the welcome screen, and the welcome tab shows it again", async ({ ctPage }, testInfo) => {
+      await expect(ctPage.locator(".welcome-screen-wrapper")).toBeVisible({ timeout: 60_000 });
+      await expect(ctPage.locator(item)).toHaveText("2 Agent Harbor sessions", { timeout: 60_000 });
+
+      await ctPage.locator(item).click();
+      await ctPage.locator(menuItem).first().click();
+      await expect(ctPage.locator(sessionTab)).toHaveCount(1);
+      await expect(ctPage.locator(`${sessionView} [data-ah-session-title]`)).toContainText("Add jitter");
+      await expect.poll(() => onTop(ctPage, sessionView), { timeout: 10_000 }).toBe("on top");
+      // The composer's field is reachable by the pointer, not only laid out
+      // (its Send is disabled until there is text, and a disabled button
+      // takes no pointer events, so the field is what a press reaches first).
+      await expect.poll(() => onTop(ctPage, `${sessionView} [data-ah-input="instruction"]`)).toBe("on top");
+      await ctPage.screenshot({ path: testInfo.outputPath("welcome-1-session.png") });
+
+      // The welcome screen's own tab: the welcome screen again, mounted as
+      // it was, and the session's tab kept.
+      await ctPage.locator(".session-tab:not(.agent-harbor-session)").first().click();
+      await expect(ctPage.locator(sessionView)).toBeHidden();
+      await expect.poll(() => onTop(ctPage, ".welcome-screen-wrapper")).toBe("on top");
+      await expect(ctPage.locator(sessionTab)).toHaveCount(1);
+      await ctPage.screenshot({ path: testInfo.outputPath("welcome-2-back.png") });
     });
   });
 
