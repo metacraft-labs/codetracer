@@ -77,12 +77,15 @@ proc nodeMkdtemp(prefix: cstring): cstring
 proc nodeHomedir(): cstring {.importjs: "require('os').homedir()".}
 proc nodeEnv(name: cstring): cstring {.importjs: "process.env[#]".}
 
+proc nodePathIsAbsolute(p: cstring): bool {.importjs: "require('path').isAbsolute(#)".}
+
 proc electronUserConfigDir(): string =
   ## `$CODETRACER_HOME/config`, else `~/.config/codetracer` —
   ## `common/ct_home.ctConfigDir`'s rule, spelt with this module's own node
   ## bindings because `ct_home` reads no environment in a renderer build.
   let ctHome = nodeEnv(cstring"CODETRACER_HOME")
-  if not ctHome.isNil and ctHome.len > 0:
+  # A relative value is ignored (`common/ct_home`'s rule, SEC-895).
+  if not ctHome.isNil and ctHome.len > 0 and nodePathIsAbsolute(ctHome):
     $ctHome / "config"
   else:
     $nodeHomedir() / ".config" / "codetracer"
@@ -872,7 +875,9 @@ proc electronSettings(profile: PlatformProfile): SettingsFacade =
   proc scopeDir(scope: SettingsScope): string =
     case scope
     of ssUser: electronUserConfigDir()
-    of ssWorkspace: ".codetracer"
+    # Settings come only from the user's own configuration (SEC-895): the
+    # workspace scope is kept under it, never in the working directory.
+    of ssWorkspace: electronUserConfigDir() / "workspace"
     of ssSession: electronUserConfigDir() / "session"
 
   proc keyPath(scope: SettingsScope; key: string): string =

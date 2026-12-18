@@ -9,6 +9,7 @@
 
 import std/[os, strutils]
 import ./ct_home
+import ./config_file_write
 
 const
   DefaultMarketplaceUrl* = "https://marketplace.codetracer.com"
@@ -192,6 +193,10 @@ proc loadExtensionsConfig*(startDir = ""; explicitPath = ""; urlOverride = ""): 
     if explicitPath.len > 0: explicitPath
     else: findConfigToml()
   if path.len > 0 and fileExists(path):
+    # The user's file can hold the marketplace token: a file other users can
+    # read is made 0600 (SEC-895). A path given explicitly is left alone.
+    if explicitPath.len == 0:
+      discard tightenConfigFileMode(path)
     try:
       result = parseExtensionsConfigToml(readFile(path), result)
       result.sourcePath = path

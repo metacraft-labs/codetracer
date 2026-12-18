@@ -443,6 +443,9 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
       errorPrint "  to: ", fmt"{userConfigDir / configPath}"
       quit(1)
 
+  # The user's settings are private (SEC-895): a file other users can read is
+  # made 0600.
+  discard tightenConfigFileMode($file)
   infoPrint "index: load config ", file
   let (s, err) = await fsreadFileWithErr(file)
   if not err.isNil:

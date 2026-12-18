@@ -411,6 +411,9 @@ proc loadConfig*(folder: string, inTest: bool): Config =
       quit(1)
   # if inTest:
   #   file = codetracerTestDir / testConfigPath
+  # The user's settings are private (SEC-895): a file other users can read is
+  # made 0600.
+  discard tightenConfigFileMode(file)
   var raw = ""
   try:
     raw = readFile(file)

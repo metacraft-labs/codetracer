@@ -16,7 +16,9 @@
 ##   5. a Stow layout: `<home>/.config/codetracer/.config.yaml` →
 ##      `../../dotfiles/stow/codetracer/.config/codetracer/.config.yaml`
 ##      (a relative link, as `stow` makes it), plus a stowed DIRECTORY;
-##   6. the mode is kept (0600 stays 0600, 0640 stays 0640);
+##   6. the owner's mode bits are kept and group/other bits are removed
+##      (0600 stays 0600; 0640 becomes 0600, through a link too — settings
+##      are private, SEC-895);
 ##   7. a concurrent external edit is detected (`cwoConflict`), even one
 ##      that restores the mtime and keeps the size — and nothing is written;
 ##   8. a dangling link whose target directory exists is written through
@@ -277,7 +279,7 @@ proc runConfigFileWriteCases*(): int =
       setMode(q, 0o640)
       mkSymlink(q, root /+ "group-link.yaml")
       discard write(root /+ "group-link.yaml", "y")
-      ck modeOf(q) == 0o640, "6: 0640 through a link stays 0640"
+      ck modeOf(q) == 0o600, "6: 0640 through a link becomes 0600"
 
     # 7. a concurrent edit
     block:

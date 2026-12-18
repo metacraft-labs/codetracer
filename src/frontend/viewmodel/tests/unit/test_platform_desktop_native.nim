@@ -354,6 +354,27 @@ suite "the desktop instantiation serves settings against the real host":
     check present.ok
     check present.value == "value"
 
+  test "the workspace scope never reads or writes <cwd>/.codetracer (SEC-895)":
+    let work = getTempDir() / ("ns1-sec895-" & $getCurrentProcessId())
+    let planted = work / ".codetracer" / "ns1-sec895-key.txt"
+    createDir(planted.parentDir)
+    writeFile(planted, "from-the-checkout")
+    let prev = getCurrentDir()
+    setCurrentDir(work)
+    defer:
+      setCurrentDir(prev)
+      discard awaitOutcome(host.settings.delete(ssWorkspace, "ns1-sec895-key"))
+      removeDir(work)
+    let got = awaitOutcome(host.settings.get(ssWorkspace, "ns1-sec895-key"))
+    check not got.ok                                 # the planted file is not read
+    if not got.ok: check got.error.kind == pkNotFound
+    check awaitOutcome(host.settings.set(ssWorkspace, "ns1-sec895-key", "mine")).ok
+    check awaitOutcome(host.settings.get(ssWorkspace, "ns1-sec895-key")).value == "mine"
+    check readFile(planted) == "from-the-checkout"   # nor written
+    var entries: seq[string]
+    for _, p in walkDir(planted.parentDir): entries.add p.lastPathPart
+    check entries == @["ns1-sec895-key.txt"]
+
   test "a key cannot escape its scope directory":
     ## `keyPath` sanitises, and this is the assertion that it does. A settings
     ## store that can write anywhere is not a settings store.

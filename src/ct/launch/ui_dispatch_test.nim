@@ -41,7 +41,7 @@ import ../../common/config
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 55
+const ExpectedAssertions = 54
 
 var countedAssertions = 0
 

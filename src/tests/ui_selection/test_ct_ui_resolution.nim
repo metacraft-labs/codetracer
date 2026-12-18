@@ -55,7 +55,10 @@ import ../../frontend/tui/tests/fixtures/fixture_provider
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count, and inside a `const` block the
 # declaration is invisible to it.
-const ExpectedAssertions = 200
+const ExpectedAssertions = 214
+  ## Was 200. +14 on 2026-12-18 (SEC-895): the case proving a `.config.yaml`
+  ## in the working folder and its parent is ignored (one `ckUsageError`, 11,
+  ## plus three file checks).
   ## Was 218. -18 on 2026-10-24: `PaneTitles` lost the Timeline with its pane
   ## (`740d76be2`), so every `ckFrame` / `ckNoFrame` sweeps one title fewer:
   ## nine `ckFrame`, and `ckNoFrame` once directly, three times in the
@@ -246,6 +249,19 @@ template ckUsageError(res: Run; mustContain: openArray[string]) =
     ck res.stderr.contains(needle)
   ck compared == mustContain.len
   ckNoFrame(res)
+
+proc userConfigFile(): string =
+  ## The user's configuration file every child reads: `ct` takes settings
+  ## ONLY from `$CODETRACER_HOME/config/.config.yaml` (SEC-895), and every
+  ## child inherits this suite's scratch `CODETRACER_HOME`.
+  scratch / "ct-home" / "config" / ".config.yaml"
+
+proc writeUserConfig(body: string) =
+  createDir(userConfigFile().parentDir)
+  writeFile(userConfigFile(), body)
+
+proc clearUserConfig() =
+  removeFile(userConfigFile())
 
 proc prepareArtefacts() =
   ## What the two cases of "the artefacts this suite composes" make and
@@ -555,7 +571,8 @@ suite "PLAT-1 §4.2: an unrecognised value is refused, naming the accepted set":
   test "an unrecognised configured value is refused, naming the setting":
     let dir = scratch / "bad-config"
     createDir(dir)
-    writeFile(dir / ".config.yaml", "ui: banana\n")
+    writeUserConfig("ui: banana\n")
+    defer: clearUserConfig()
     let res = runProcessCapturing(ctBinary,
       @["replay", tracePath],
       extraEnv = [("XDG_CONFIG_HOME", emptyConfigHome)],
@@ -585,7 +602,8 @@ suite "PLAT-1 §5: the resolution order, through the shipped binary":
   test "the CONFIGURATION layer selects the front-end, and a frame proves it":
     let dir = scratch / "config-tui"
     createDir(dir)
-    writeFile(dir / ".config.yaml", "ui: tui\n")
+    writeUserConfig("ui: tui\n")
+    defer: clearUserConfig()
     let res = runProcessCapturing(ctBinary,
       @["replay", "--headless", tracePath],
       extraEnv = [("CODETRACER_TUI_BIN", tuiBinary),
@@ -596,6 +614,7 @@ suite "PLAT-1 §5: the resolution order, through the shipped binary":
   test "the ENVIRONMENT layer selects it too, with no configuration at all":
     let dir = scratch / "no-config"
     createDir(dir)
+    clearUserConfig()
     let res = runProcessCapturing(ctBinary,
       @["replay", "--headless", tracePath],
       extraEnv = [("CODETRACER_UI", "tui"),
@@ -609,6 +628,9 @@ suite "PLAT-1 §5: the resolution order, through the shipped binary":
     # answering. `--headless` is what makes the answer visible: with `electron`
     # it is a usage error naming the source, with `tui` it is a frame.
     let dir = scratch / "config-tui"
+    createDir(dir)
+    writeUserConfig("ui: tui\n")
+    defer: clearUserConfig()
     let res = runProcessCapturing(ctBinary,
       @["replay", "--headless", tracePath],
       extraEnv = [("CODETRACER_UI", "electron"),
@@ -620,6 +642,9 @@ suite "PLAT-1 §5: the resolution order, through the shipped binary":
 
   test "the FLAG beats the environment AND the configuration":
     let dir = scratch / "config-tui"
+    createDir(dir)
+    writeUserConfig("ui: tui\n")
+    defer: clearUserConfig()
     let res = runProcessCapturing(ctBinary,
       @["replay", "--ui=electron", "--headless", tracePath],
       extraEnv = [("CODETRACER_UI", "tui"),
@@ -633,7 +658,8 @@ suite "PLAT-1 §5: the resolution order, through the shipped binary":
     # the FLAG always loses and `electron` merely happens to be the default.
     let dir = scratch / "config-electron"
     createDir(dir)
-    writeFile(dir / ".config.yaml", "ui: electron\n")
+    writeUserConfig("ui: electron\n")
+    defer: clearUserConfig()
     let res = runProcessCapturing(ctBinary,
       @["replay", "--ui=tui", "--headless", tracePath],
       extraEnv = [("CODETRACER_UI", "electron"),
@@ -644,11 +670,37 @@ suite "PLAT-1 §5: the resolution order, through the shipped binary":
 
   test "the DEFAULT is electron: with nothing set, `--headless` contradicts it":
     let dir = scratch / "no-config"
+    createDir(dir)
+    clearUserConfig()
     let res = runProcessCapturing(ctBinary,
       @["replay", "--headless", tracePath],
       extraEnv = [("XDG_CONFIG_HOME", emptyConfigHome)],
       workDir = dir)
     ckUsageError(res, ["--headless", "--ui=electron", "built-in default"])
+
+  test "a `.config.yaml` in the working folder or its parent is IGNORED (SEC-895)":
+    # Settings come only from the user's configuration. Here the working
+    # folder and its parent both say `ui: tui` and the user's configuration
+    # says nothing, so the answer is the built-in default (electron), which
+    # `--headless` contradicts. A `ct` that read either folder file would
+    # paint a frame instead. The CONFIGURATION case above is the control: the
+    # same `ui: tui` in the user's file IS read.
+    let parent = scratch / "folder-config"
+    let dir = parent / "work"
+    createDir(dir)
+    writeFile(parent / ".config.yaml", "ui: tui\n")
+    writeFile(dir / ".config.yaml", "ui: tui\n")
+    clearUserConfig()
+    ck not fileExists(userConfigFile())
+    let res = runProcessCapturing(ctBinary,
+      @["replay", "--headless", tracePath],
+      extraEnv = [("CODETRACER_TUI_BIN", tuiBinary),
+                  ("XDG_CONFIG_HOME", emptyConfigHome)],
+      workDir = dir)
+    ckUsageError(res, ["--headless", "--ui=electron", "built-in default"])
+    # Neither folder file was written.
+    ck readFile(parent / ".config.yaml") == "ui: tui\n"
+    ck readFile(dir / ".config.yaml") == "ui: tui\n"
 
 suite "PLAT-1 §8: `--headless` belongs to `--ui=tui` and to nothing else":
 
