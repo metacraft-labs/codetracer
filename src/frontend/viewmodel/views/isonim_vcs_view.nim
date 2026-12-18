@@ -1045,14 +1045,14 @@ proc renderWorkingTreeRow[R](r: R; callbacks: VCSCallbacks;
       span(class = "vcs-file-name vcs-working-path"):
         text rowPath
       if canDiscard:
-        button(class = "vcs-working-discard-btn ct-button-text-xs-tertiary",
+        button(class = "vcs-working-discard-btn",
                `type` = "button",
-               title = "Discard changes to " & rowPath,
-               `aria-label` = "Discard changes to " & rowPath,
+               title = "Discard Changes",
+               `aria-label` = "Discard Changes",
                `data-ct-vcs-discard-path` = rowPath,
                onclick = proc() =
                  callbacks.invokeDiscardFile(rowPath)):
-          text "Discard"
+          discard
   r.attachFileDiffClick(row, callbacks, rowTarget)
   node
 
@@ -1071,14 +1071,14 @@ proc renderWorkingTree[R](r: R; vm: VCSVM; callbacks: VCSCallbacks): auto =
           span(class = "vcs-working-count"):
             text " (" & $files.len & ")"
         if hasDiscardable:
-          button(class = "vcs-working-discard-all-btn ct-button-text-xs-tertiary",
+          button(class = "vcs-working-discard-all-btn",
                  `type` = "button",
-                 title = "Discard all working-tree changes",
-                 `aria-label` = "Discard all working-tree changes",
+                 title = "Discard All Changes",
+                 `aria-label` = "Discard All Changes",
                  `data-ct-vcs-discard-all` = "1",
                  onclick = proc() =
                    callbacks.invokeDiscardAll()):
-            text "Discard all"
+            discard
       tdiv(ref = list, class = "vcs-file-list vcs-working-list")
   if files.len == 0:
     let empty = ui(r):

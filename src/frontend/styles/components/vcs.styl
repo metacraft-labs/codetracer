@@ -829,6 +829,11 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   align-items: center
   justify-content: space-between
   gap: 0.5em
+  min-height: 1.5rem
+  // Use `PANEL_INSET` (0.5rem = 8px) horizontally instead of `.vcs-section-header`'s
+  // 0.5em (which shrinks to 5.5px at 11px header font-size) so the header icon
+  // aligns pixel-for-pixel with the row Discard icons below it.
+  padding: 0.125rem PANEL_INSET
 
 .vcs-working-title
   min-width: 0
@@ -836,28 +841,56 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   text-overflow: ellipsis
   white-space: nowrap
 
-// Working-tree discard buttons share the hunk toolbar's extra-small tertiary
-// text-button look (`ct-button-text-xs-tertiary`), without uppercase or bold
-// inherited from `.vcs-section-header`.
+// VS Code-style compact borderless ghost icon buttons for working-tree discard.
+// Uses the design system's `arrows-turn-backward` mask painted in icon tokens so
+// both Dark and Light themes stay restrained and match Variables row icons.
 .vcs-working-discard-all-btn, .vcs-working-discard-btn
-  font-family: FONT_UI
-  font-size: unit(type-ui-size-label-sm / 16, 'rem')
-  font-weight: 500
-  text-transform: none
-  letter-spacing: 0
-  line-height: "calc(%s - 2 * %s)" % (CONTROL_HEIGHT_XS BUTTON_BORDER_WIDTH)
-  padding: 0 0.45em
-  white-space: nowrap
-  flex-shrink: 0
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  box-sizing: border-box
+  // Override global `button { flex: 0 0 1.75em !important }` from button.styl.
+  flex: 0 0 CONTROL_HEIGHT_XS !important
+  width: CONTROL_HEIGHT_XS
+  height: CONTROL_HEIGHT_XS
+  padding: 0
+  border: none !important
+  border-radius: CONTROL_RADIUS !important
+  background-color: transparent
+  color: colors-ui-icon-primary-subtle
   user-select: none
+  transition: BUTTON_TRANSITION, opacity 100ms ease
+
+  &::before
+    content: ""
+    mask-icon(ICON_DISCARD, 0.875rem)
+
+  &:hover:not(:disabled),
+  &:focus-visible
+    background-color: colors-ui-surface-primary-default-hover
+    color: colors-ui-icon-primary-default
+    opacity: 1
+
+  &:focus-visible
+    key-focus()
+
+.vcs-working-discard-all-btn
+  opacity: 0.72
+
+.vcs-working-file
+  min-height: 1.375rem
 
 .vcs-working-discard-btn
   margin-left: auto
-  opacity: 0.78
-  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease
+  opacity: 0
 
 .vcs-working-file:hover .vcs-working-discard-btn,
 .vcs-working-file.vcs-pointer-rests .vcs-working-discard-btn,
+.vcs-working-file:focus-within .vcs-working-discard-btn
+  opacity: 0.85
+
+.vcs-working-file:hover .vcs-working-discard-btn:hover,
+.vcs-working-file.vcs-pointer-rests .vcs-working-discard-btn:hover,
 .vcs-working-discard-btn:focus-visible
   opacity: 1
 

@@ -381,11 +381,21 @@ suite "PLAT-47 deliverable 4: one working tree for every VCS pane":
       # Only tracked rows (`A added.txt`, `M notes.txt`) get Discard; `? scratch.txt` does not.
       ck discardBtns.len == 2
       ck discardAllBtns.len == 1
+      # Both controls are compact ghost icon buttons (no visible text label,
+      # no bordered text-button class, accessible VS Code-style tooltips).
+      ck textOf(discardAllBtns[0]) == ""
+      ck discardAllBtns[0].attributes.getOrDefault("title", "") == "Discard All Changes"
+      ck discardAllBtns[0].attributes.getOrDefault("aria-label", "") == "Discard All Changes"
+      ck "ct-button-text-xs-tertiary" notin discardAllBtns[0].attributes.getOrDefault("class", "")
       var btnPaths: seq[string] = @[]
       var notesBtn: MockNode = nil
       for btn in discardBtns:
         let p = btn.attributes.getOrDefault("data-ct-vcs-discard-path", "")
         btnPaths.add(p)
+        ck textOf(btn) == ""
+        ck btn.attributes.getOrDefault("title", "") == "Discard Changes"
+        ck btn.attributes.getOrDefault("aria-label", "") == "Discard Changes"
+        ck "ct-button-text-xs-tertiary" notin btn.attributes.getOrDefault("class", "")
         if p == "notes.txt":
           notesBtn = btn
       ck btnPaths == @["added.txt", "notes.txt"]
