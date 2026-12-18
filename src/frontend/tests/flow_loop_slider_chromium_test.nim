@@ -39,11 +39,23 @@
 ## does — `ck` tallies, each case prints `[OK]` / `[FAILED]`, and the tally is
 ## compared with a number written from a run.
 
-import std/[asyncjs, dom, jsffi]
+import std/[asyncjs, dom, jsffi, os]
 
 import ../ui/flow_loop_slider
 
-const NoUiSliderSource = staticRead("../../../node_modules/nouislider/dist/nouislider.min.js")
+func buildArg(value: string): string {.compileTime.} =
+  when hostOS == "windows": quoteShellWindows(value)
+  else: quoteShellPosix(value)
+
+const
+  RepoRoot = currentSourcePath().parentDir.parentDir.parentDir.parentDir
+  NoUiSliderSource = staticRead("../../../node_modules/nouislider/dist/nouislider.min.js")
+  NoUiSliderCss = staticRead("../../public/third_party/nouislider.css")
+  CssBuild = gorgeEx("node " & buildArg(RepoRoot / "node_modules/stylus/bin/stylus") &
+    " --print " & buildArg(RepoRoot / "src/frontend/styles/default_dark_theme_electron.styl"))
+  ElectronCss = CssBuild.output
+static:
+  doAssert CssBuild.exitCode == 0, "The shipped stylesheet must compile: " & CssBuild.output
 {.emit: NoUiSliderSource.}
 
 proc ctFinish(code: int) {.importjs: "window.ctFinish(#)".}
@@ -51,6 +63,24 @@ proc wait(ms: int): Future[void] {.importjs:
   "(new Promise((resolve) => setTimeout(resolve, #)))".}
 proc frames(): Future[void] {.importjs:
   "(new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 50)))))".}
+proc settle(node: Node): Future[void] {.importjs: """
+  ((n) => new Promise((resolve) => {
+    requestAnimationFrame(() => {
+      var anims = n && n.getAnimations ? n.getAnimations({ subtree: true }) : [];
+      Promise.all(anims.map((a) => a.finished.catch(() => {}))).then(() => {
+        requestAnimationFrame(() => resolve());
+      });
+    });
+  }))(#)""".}
+proc installStyle(id, css: cstring) {.importjs: """
+  ((id, css) => {
+    var existing = document.getElementById(id);
+    if (existing) existing.remove();
+    var s = document.createElement('style');
+    s.id = id;
+    s.textContent = css;
+    document.head.appendChild(s);
+  })(#, #)""".}
 proc setHtml(html: cstring) {.importjs: "document.body.innerHTML = #".}
 proc qs(sel: cstring): Node {.importjs: "document.querySelector(#)".}
 proc show(node: Node) {.importjs:
@@ -59,6 +89,16 @@ proc built(node: Node): bool {.importjs:
   "((n) => !!n.querySelector('.noUi-base') && !!n.noUiSlider)(#)".}
 proc observing(node: Node): bool {.importjs: "(!!#.__ctSliderLayoutObserver)".}
 proc widthOf(node: Node): int {.importjs: "(#.clientWidth)".}
+proc handleLeftRatio(node: Node): float {.importjs: """
+  ((n) => {
+    var base = n.querySelector('.noUi-base');
+    var handle = n.querySelector('.noUi-handle');
+    if (!base || !handle) return -999.0;
+    var br = base.getBoundingClientRect();
+    var hr = handle.getBoundingClientRect();
+    if (br.width <= 0) return -999.0;
+    return (hr.left - br.left) / br.width;
+  })(#)""".}
 
 var checks = 0
 var caseFailed = false
@@ -97,7 +137,7 @@ const
       </div>
     </div>
   """
-  ExpectedChecks = 16
+  ExpectedChecks = 28
 
 proc caseLaidOutLate() {.async.} =
   beginCase()
@@ -161,6 +201,60 @@ proc caseSingleLoopPass() {.async.} =
   ck not slider.built
   endCase("a loop with a single pass gets no slider and no observer")
 
+proc caseHandlePositionTracksIteration() {.async.} =
+  ## Regression test for noUiSlider v15 `.noUi-origin` width (`flow.styl`).
+  ## Under v15, `.noUi-origin` translates `-100%..0%` relative to its own width;
+  ## overriding width to `10%` stranded the handle near 90% on iteration 0.
+  beginCase()
+  installStyle(cstring"test-noui-css", cstring(NoUiSliderCss))
+  installStyle(cstring"test-electron-css", cstring(ElectronCss))
+  setHtml(cstring("""
+    <div style="position: relative; width: 420px; height: 40px; padding: 20px;">
+      <div class="flow-loop-slider-container" style="left: 0; width: 300px !important;">
+        <div class="flow-loop-slider" id="dbg-slider" style="width: 300px;"></div>
+      </div>
+    </div>
+    <div class="ct-flow-loop-hdr-slider-host" style="position: relative; width: 300px; height: 40px;">
+      <div class="flow-loop-slider-container">
+        <div class="flow-loop-slider" id="inline-slider"></div>
+      </div>
+    </div>
+  """))
+  await frames()
+
+  let dbg = qs("#dbg-slider")
+  ck ensureFlowLoopSlider(dbg, 2, 0, proc(iteration: int) = discard)
+  await settle(dbg)
+  let r0 = dbg.handleLeftRatio
+  ck r0 >= -0.05 and r0 < 0.15, "debugger handle at iter 0 must sit near left edge, got " & $r0
+
+  ck ensureFlowLoopSlider(dbg, 2, 1, proc(iteration: int) = discard)
+  await settle(dbg)
+  let r1 = dbg.handleLeftRatio
+  ck r1 >= 0.40 and r1 <= 0.60, "debugger handle at iter 1 must sit near middle, got " & $r1
+
+  ck ensureFlowLoopSlider(dbg, 2, 2, proc(iteration: int) = discard)
+  await settle(dbg)
+  let r2 = dbg.handleLeftRatio
+  ck r2 > 0.85 and r2 <= 1.05, "debugger handle at iter 2 must sit near right edge, got " & $r2
+
+  let inl = qs("#inline-slider")
+  ck ensureFlowLoopSlider(inl, 2, 0, proc(iteration: int) = discard)
+  await settle(inl)
+  let ir0 = inl.handleLeftRatio
+  ck ir0 >= -0.05 and ir0 < 0.15, "inline handle at iter 0 must sit near left edge, got " & $ir0
+
+  ck ensureFlowLoopSlider(inl, 2, 1, proc(iteration: int) = discard)
+  await settle(inl)
+  let ir1 = inl.handleLeftRatio
+  ck ir1 >= 0.40 and ir1 <= 0.60, "inline handle at iter 1 must sit near middle, got " & $ir1
+
+  ck ensureFlowLoopSlider(inl, 2, 2, proc(iteration: int) = discard)
+  await settle(inl)
+  let ir2 = inl.handleLeftRatio
+  ck ir2 > 0.85 and ir2 <= 1.05, "inline handle at iter 2 must sit near right edge, got " & $ir2
+  endCase("handle position tracks iterations 0, 1, 2 across the track under shipped CSS")
+
 proc main() {.async.} =
   echo ""
   echo "[Suite] a review's loop slider and its control's layout"
@@ -168,6 +262,7 @@ proc main() {.async.} =
   await caseLaidOutAlready()
   await caseRemovedFirst()
   await caseSingleLoopPass()
+  await caseHandlePositionTracksIteration()
   beginCase()
   # THE TALLY: a case that returned early is a count mismatch, not a pass.
   inc checks

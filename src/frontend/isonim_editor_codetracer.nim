@@ -52,6 +52,11 @@ const
   componentsBundleUrl = "/codetracer-storybook/components.js"
   surfacesModuleUrl = "/codetracer-storybook/lib/surfaces.js"
 
+  # Match `frontend_imports.js` (noUiSlider v15 from `node_modules`) rather than
+  # the legacy v14 vendored file in `public/third_party/`, so `.noUi-origin`
+  # `width: 100%` + `-100%..0%` translation matches the desktop app identically.
+  noUiSliderV15Script = staticRead("../../node_modules/nouislider/dist/nouislider.min.js")
+
   themeStylesheets = {"dark": "default_dark_theme_electron.css",
                       "light": "default_white_theme_electron.css"}.toTable
     ## The theme names CodeTracer's `loadTheme` resolves, as in
@@ -165,7 +170,7 @@ proc codeTracerPreviewDocument*(story: CodeTracerStory; theme: string;
   # no visual property.
   result.add "<style>html,body{margin:0;padding:0;height:" & height &
     ";overflow:hidden}</style>"
-  result.add "<script src=\"/public/third_party/nouislider.min.js\"></script>"
+  result.add "<script>" & noUiSliderV15Script & "</script>"
   result.add "<script src=\"" & componentsBundleUrl & "\"></script>"
   result.add "<script type=\"module\">import { renderSurface } from \"" &
     surfacesModuleUrl & "\"; window.__ctRenderStory = renderSurface;</script>"

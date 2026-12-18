@@ -541,11 +541,12 @@ ICON_CODE_HIDDEN ?= embedurl('../../../public/resources/shared/code_icons_hidden
     height: 0.125rem !important
     background-color: colors-ui-surface-primary-tertiary
 
-  // noUiSlider v15 translates `.noUi-origin` by `-1000%..0%` assuming `width: 10%`.
-  // Keeping `width: 10%` explicit ensures the handle sits on the track for EVERY
-  // iteration (not only the final 0%-translate iteration).
+  // noUiSlider v15 translates `.noUi-origin` by `-100%..0%` assuming `width: 100%`
+  // (v14 used `-1000%..0%` with `width: 10%`; forcing `10%` under v15 strands the
+  // handle at 90%..100% on the right edge). Keeping `width: 100%` explicit ensures
+  // the handle sits at 0% on iteration 0 and tracks the fill across every iteration.
   .noUi-origin
-    width: 10% !important
+    width: 100% !important
     height: 0 !important
     overflow: visible !important
 
@@ -2154,7 +2155,7 @@ html[data-ct-if-cond-style="underline"]
       background: colors-editor-action-primary !important
 
     .noUi-origin
-      width: 10% !important
+      width: 100% !important
       height: 0 !important
       overflow: visible !important
 
