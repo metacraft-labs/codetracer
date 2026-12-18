@@ -1171,7 +1171,9 @@ the bottom of the diff views. (Nikolay, 2026-12-18)
 the editor's right or bottom edge, the thumb on that edge grows from 8px to
 16px, from the edge inwards over the text, and is drawn at 40% opacity so the
 text shows through and in its hover colour, as if the pointer were on it, in 0.15s (at once with reduced motion), and shrinks back as the pointer moves away. It stays 16px while it is
-dragged. The diff views do the same. It is a transform, so it costs no layout,
+dragged. The diff views do the same, the whole-commit Unified Diff included:
+its column of file sections scrolls as one, so it hides the browser's bar and
+draws the editor's in its place (`ui/doc_scrollbar.nim`). It is a transform, so it costs no layout,
 and the width drawn is the width that can be grabbed. (Nikolay, 2026-12-18)
 
 **Row backgrounds.** A background that covers a whole row (the stop's grey

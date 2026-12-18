@@ -80,6 +80,7 @@ import ../viewmodel/viewmodels/omniscience_options
 import diff_expansion
 import ./shared_diff_editor
 import ./shared_editor_flag
+import ./doc_scrollbar
 
 from isonim/web/dom_api as isonim_dom_api import nil
 import isonim/web/web_renderer
@@ -2041,6 +2042,11 @@ setPanelRenderer(Content.UnifiedDiff,
         proc(index: int; path: string; sectionHost: isonim_dom_api.Element) =
           document.renderSectionInto(r, index, path, sectionHost))
       documentRoots[component.scopedKey()] = root
+      # The code editor's scrollbar on the column (D-59): the sections'
+      # editors hide their own vertical bars, so the column is what scrolls.
+      let column = cast[JsObject](root).querySelector(
+        cstring".unified-diff-document-sections")
+      attachDocScrollbar(column, cast[JsObject](root))
       root
     else:
       renderUnifiedDiffTab[WebRenderer, isonim_dom_api.Element](

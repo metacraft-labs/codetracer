@@ -188,7 +188,7 @@ const
   HScrollbarPx* = 14
     ## The horizontal scrollbar's strip, under the text (Nikolay, 2026-12-18;
     ## was 12, Monaco's `horizontalScrollbarSize` default). Handle as above.
-  ScrollbarNearPx = 32
+  ScrollbarNearPx* = 32
     ## How close to the right or bottom edge the pointer comes before the
     ## scrollbar's handle on that edge doubles in thickness (Nikolay,
     ## 2026-12-18): a 16px handle and 16px more of approach.
