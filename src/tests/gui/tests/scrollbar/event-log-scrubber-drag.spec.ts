@@ -9,14 +9,13 @@
  * Uses the noir_space_ship trace which is always available.
  */
 import { test, expect } from "../../lib/fixtures";
-import { readyOnEntryTest as readyOnEntry } from "../../lib/fixtures";
 import { LayoutPage } from "../../page-objects/layout-page";
 
 test.use({ sourcePath: "noir_space_ship/", launchMode: "trace" });
 test.setTimeout(120_000);
 
 test.beforeEach(async ({ ctPage }) => {
-  await readyOnEntry(ctPage);
+  await expect(ctPage.locator(".lm_goldenlayout")).toBeVisible({ timeout: 60_000 });
 });
 
 async function currentTicks(ctPage: any): Promise<number | null> {
