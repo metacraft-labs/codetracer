@@ -2,8 +2,8 @@
 ## SHA-256 integrity primitives, and strict identifier validators.
 ##
 ## Package signatures are Ed25519 and are verified by the native client
-## (`ct/extensions_client.nim` via `common/ed25519.nim`); this module stays
-## free of 64-bit-limb arithmetic so it keeps compiling on the JS backend.
+## (`ct/extensions_client.nim`) with OpenSSL (`ct/extensions_openssl.nim`);
+## this module stays dependency-free so it keeps compiling on the JS backend.
 ##
 ## Zero external dependencies and compiles identically on C, JS, and WASM:
 ## - FIPS 180-4 SHA-256 with constant-time comparison.
