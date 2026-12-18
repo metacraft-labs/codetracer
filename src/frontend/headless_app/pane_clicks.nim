@@ -44,7 +44,8 @@ from codetracer_embed import AgentAddContextItem, label,
   AgentNoEditorSelectionReason
 # The editor's Nim trace entries (`viewmodels/nim_tracing_vm`).
 from codetracer_embed import NimTraceAction, nimTraceLabelOf,
-  nimTraceOperationOf
+  nimTraceOperationOf, TerminalProfileMenuItem, TerminalProfileMenuItemKind,
+  tpmProfile, tpmSeparator, tpmConfigureProfiles
 
 type
   ClickGesture* = enum
@@ -1040,3 +1041,34 @@ func describe*(b: ClickBehaviour): string =
     gestures.add $g
   b.id & " " & b.target & " [" & gestures.join(",") & "] " &
     b.desktop & " -> " & $b.terminal & "/" & $b.gpui
+
+proc terminalProfileContextMenu*(items: seq[TerminalProfileMenuItem];
+                                 groupId: int): ContextMenuModel =
+  ## Shared right-click profile picker menu for GPUI and TUI.
+  result = ContextMenuModel(
+    kind: cmkTerminalProfiles,
+    target: ContextTarget(pane: paneShell, index: int64(groupId)),
+  )
+  for item in items:
+    case item.kind
+    of tpmSeparator:
+      discard
+    of tpmProfile:
+      let hint =
+        if item.isCtShell: "instrumented"
+        elif item.isDefault: "default"
+        else: ""
+      result.entries.add ContextMenuEntry(
+        label: item.label,
+        hint: hint,
+        action: caTerminalNewProfile,
+        enabled: not item.disabled,
+        carriesValue: true,
+        value: item.profileId,
+      )
+    of tpmConfigureProfiles:
+      result.entries.add ContextMenuEntry(
+        label: item.label,
+        action: caTerminalConfigureProfiles,
+        enabled: true,
+      )

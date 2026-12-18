@@ -293,6 +293,41 @@ pane-tab-title()
 .lm_header .lm_controls
   height: 100% !important
   align-items: center !important
+  display: flex
+  flex: 0 0 auto
+  gap: 0.25rem
+
+.lm_header .lm_controls:empty
+  display: none
+
+.lm_header .lm_controls > .ct-terminal-add-btn
+  width: 1.5rem !important
+  height: 1.5rem !important
+  margin-top: LAYOUT_TAB_TOP !important
+  margin-left: 0.25rem !important
+  padding: 0 !important
+  display: inline-flex !important
+  align-items: center !important
+  justify-content: center !important
+  font-family: FONT_UI !important
+  font-size: 0.95rem !important
+  font-weight: 600 !important
+  line-height: 1 !important
+  color: colors-ui-text-primary-label !important
+  background-color: colors-ui-surface-base-panel !important
+  border: 0.0625rem solid colors-ui-border-tertiary !important
+  border-radius: TAB_CORNER_RADIUS !important
+  cursor: pointer !important
+  flex: 0 0 auto !important
+  transition: background-color 120ms ease, border-color 120ms ease
+
+  &:hover
+    background-color: colors-ui-surface-primary-tertiary !important
+    border-color: colors-ui-border-primary !important
+
+  &:focus-visible
+    outline: 0.125rem solid colors-ui-border-focus !important
+    outline-offset: 0.0625rem !important
 
 .lm_controls > *
   // Secondary button style — matches [class*="-button-"][class*="-secondary"] in button.styl

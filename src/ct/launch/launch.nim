@@ -451,6 +451,10 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
         conf.recordTestTestName, conf.recordTestPath,
         conf.recordTestLine, conf.recordTestColumn,
         conf.recordTestWithDiff, conf.recordTestStoreTraceFolderForPid)
+    of StartupCommand.shell:
+      # Dispatched ahead of confutils in `codetracer.nim`.
+      errorMessage "internal: `ct shell` should have been dispatched before argument parsing"
+      quit(1)
     of StartupCommand.run:
       # Resolve the effective new-trace policy:
       # CLI flags override the config setting.

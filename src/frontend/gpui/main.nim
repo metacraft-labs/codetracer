@@ -243,7 +243,7 @@ import ../viewmodel/host/native_constraints_host   # PLAT-62: its host
 import ../viewmodel/viewmodels/constraints_vm
 import headless_app/constraint_menu   # PLAT-62: its row menu (K68)
 import ./shell_leaf            # PLAT-61: the Shell pane, drawn natively
-import ../viewmodel/host/native_shell_host   # PLAT-61: its shell's process
+import ../viewmodel/host/native_terminal_groups_host   # PLAT-61: its shell's process
 from isonim/core/async_compat import drainPlatformCallbacks
 import ../viewmodel/host/native_test_host   # PLAT-53: the desktop's host, native producers
 import ./agent_activity_leaf   # PLAT-54: Agent Activity, drawn natively
@@ -3983,6 +3983,10 @@ proc shellVM(): ShellVM =
   if gSession.isNil or gSession.session.isNil: nil
   else: gSession.session.shellVM
 
+proc terminalGroupsVM(): TerminalGroupsVM =
+  if gSession.isNil or gSession.session.isNil: nil
+  else: gSession.session.terminalGroupsVM
+
 proc shellBody(): PxRect =
   ## PLAT-61: the Shell pane's body in window pixels — revealed, docked open,
   ## or the visible tab of a box — or a zero rectangle.
@@ -4016,7 +4020,7 @@ proc drawShellPane(r: GpuiRenderer) =
                    vm.statusWords)
     elif vm.state.val == sssRunning:
       vm.resizeShell(lay.cols, lay.rows)
-  if drawShell(r, pane, vm, body):
+  if drawShell(r, pane, vm, body, groups = terminalGroupsVM()):
     applyTextFaces(r, pane)
 
 proc pumpShellWindow(r: GpuiRenderer; timeoutMs = 0): bool =
@@ -4216,7 +4220,7 @@ proc wireSearch(s: HeadlessDebugSession)
 proc wireRequestsOf(s: HeadlessDebugSession)
 proc pumpRequestsWindow(r: GpuiRenderer): bool
 proc wireShellOf(s: HeadlessDebugSession)
-proc pressShell(r: GpuiRenderer; x, y: int): bool
+proc pressShell(r: GpuiRenderer; x, y: int; right = false): bool
   ## PLAT-61: forward-declared; defined beside the Shell pane's host.
 proc visualVM(): VisualReplayPanesVM
 proc attachVisualOf(s: HeadlessDebugSession)
@@ -4710,6 +4714,9 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
       return
     # K76: a right press on a Pixel History row opens its menu.
     if pressPixelHistoryMenu(r, x, y):
+      return
+    # a right press on the Shell `+` button opens the profile picker.
+    if pressShell(r, x, y, right = true):
       return
     # PLAT-50 (K42): a right-click on a docked pane's label opens the
     # desktop's strip menu (`ui/auto_hide`'s `onContextMenu`).
@@ -12758,6 +12765,19 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
     # CTF-M3: an entry of the Agent Harbor session list; the session's id is
     # the entry's value, carried in `target.text`.
     openAgentHarborSession(r, target.text)
+  of caTerminalNewProfile:
+    let tgvm = terminalGroupsVM()
+    if not tgvm.isNil:
+      let tab = tgvm.createTerminal(groupId = int(target.index),
+                                    profileId = target.text)
+      if not tab.isNil:
+        drawShellPane(r)
+  of caTerminalConfigureProfiles:
+    let tgvm = terminalGroupsVM()
+    if not tgvm.isNil:
+      tgvm.triggerConfigureProfiles()
+      sayStatus("Terminal profiles configuration opened")
+      drawTopBar(r)
   of caAddValueToScratchpad, caAddAllValuesToScratchpad:
     for (name, value) in target.scratchpadSamplesOf(action):
       gSession.addToScratchpad(name, value)
@@ -12872,22 +12892,44 @@ proc wireShellOf(s: HeadlessDebugSession) =
     # and their session directories go.
     addExitProc(proc() =
       for n in gShells: n.closeNativeShell())
-  gShells.add wireNativeShell(s.session.shellVM, proc(path: string): string =
+  let openFn = proc(path: string): string =
     var r: GpuiRenderer
     traceGesture("shell: open " & path)
     openRecordingInTab(r, path)
-    "")
+    ""
+  gShells.add wireNativeShell(s.session.shellVM, openFn)
+  if not s.session.terminalGroupsVM.isNil:
+    let tgvm = s.session.terminalGroupsVM
+    tgvm.openRecording = s.session.shellVM.openRecording
+    tgvm.hostFactory = proc(tab: TerminalTab): ShellHost =
+      let n = wireNativeTerminalTab(tab, openFn)
+      gShells.add n
+      tab.shellVM.host
 
-proc pressShell(r: GpuiRenderer; x, y: int): bool =
-  ## PLAT-61 (§7.6): a press on the Shell pane — a recorded command's gutter
-  ## opens its recording (or says why not), the scrubber moves the view, the
-  ## output takes the focus. Whether the press was the pane's.
+proc pressShell(r: GpuiRenderer; x, y: int; right = false): bool =
+  ## PLAT-61 (§7.6): a press on the Shell pane — `+` creates a new
+  ## terminal tab (right-click opens the profile picker including `ct shell`),
+  ## a recorded command's gutter opens its recording, the scrubber moves the
+  ## view, and the output takes focus.
   let vm = shellVM()
+  let tgvm = terminalGroupsVM()
   let body = shellBody()
   if vm.isNil or body.w <= 0 or not body.contains(x, y):
     return false
-  let hit = vm.shellHitAt(body, x, y)
+  let hit = vm.shellHitAt(body, x, y, groups = tgvm)
+  if right:
+    if hit.kind == gshAddButton and not tgvm.isNil:
+      openContextMenuAt(r, terminalProfileContextMenu(
+        tgvm.profileMenuItems(hit.groupId), hit.groupId), x, y)
+      return true
+    return false
   case hit.kind
+  of gshAddButton:
+    if not tgvm.isNil:
+      discard tgvm.createTerminal(groupId = hit.groupId)
+  of gshTab:
+    if not tgvm.isNil and hit.tabId >= 0:
+      discard tgvm.activateTab(hit.tabId)
   of gshGutter:
     let note = vm.activateAction(hit.action)
     traceGesture("shell: " & note)

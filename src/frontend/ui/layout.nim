@@ -38,6 +38,9 @@ import kdom except Location
 import ./panel_host
 import ./low_level_code_host
 import ../viewmodel/input/dom_pointer
+import ../viewmodel/input/element_operations
+import ../viewmodel/viewmodels/terminal_groups_vm
+from ../viewmodel/views/context_menu_bridge import nil
 from ./session_viewmodels import tabScopedKey
 from ./pane_host_lookup import findPaneHost
 from isonim/web/dom_api import nil
@@ -229,7 +232,7 @@ proc addPanelTransferContextMenu(tab: GoldenTab, contentItem: GoldenContentItem)
         knownOtherWindows = await requestWindowList()
       discard refreshWindows()
     else:
-      showContextMenu(items, x, y)
+      context_menu_bridge.showContextMenu(items, x, y)
     true)
 
 let commonContextMenuOptions: seq[ContextMenuOption] = @[
@@ -2124,7 +2127,11 @@ proc editorTabActivated(editorPath: cstring) =
 
 proc genericTabTitle(state: GoldenItemState): cstring =
   ## A generic pane's tab title, as both layout renderers set it: a diff's
-  ## names its target, every other pane its kind's caption.
+  ## names its target, a multi-instance shell tab shows its profile title,
+  ## and every other pane shows its kind's caption.
+  if state.content == Content.Shell and state.id > 0 and
+     not state.name.isNil and state.name.len > 0:
+    return state.name
   if state.content == Content.CiLog:
     let component = data.ui.componentMapping[state.content][state.id]
     if not component.isNil:
@@ -2259,7 +2266,7 @@ proc addNativeTabMenu(tab: kdom.Element; item: JsObject) =
         knownOtherWindows = await requestWindowList()
       discard refreshWindows()
     else:
-      showContextMenu(items, x, y)
+      context_menu_bridge.showContextMenu(items, x, y)
     true)
 
 proc decorateNativeTab(tab: kdom.Element; state: GoldenItemState;
@@ -2400,6 +2407,8 @@ proc initNativeLayout(root: kdom.Element;
       discard dock.restorePane(state, kind.get, atStart = true, title = title),
       windowHasTab)
   true
+
+proc syncTerminalStackControls*(layout: GoldenLayout)
 
 proc initGoldenLayout(root: kdom.Element;
                       initialLayout: GoldenLayoutResolvedConfig): GoldenLayout =
@@ -2668,6 +2677,7 @@ proc initGoldenLayout(root: kdom.Element;
   # leave a half-initialised window — issue #608.
   loadLayoutSafely(layout, initialLayout)
   enforceMinStackWidth(layout)
+  syncTerminalStackControls(layout)
 
   # M21: Register IPC handler for receiving panels from other windows.
   # Desktop only: a web build has no second window to receive a pane FROM, so
@@ -2675,6 +2685,235 @@ proc initGoldenLayout(root: kdom.Element;
   when not defined(ctWeb):
     registerPanelAttachHandler(layout, windowHasTab)
   layout
+
+var terminalStackCounter = 0
+
+proc ensureStackKey(stackEl: JsObject): string =
+  if stackEl.isNil or stackEl.isUndefined:
+    return ""
+  var existing: cstring = cstring""
+  {.emit: "`existing` = (`stackEl`.getAttribute && `stackEl`.getAttribute('data-ct-stack-key')) || '';".}
+  if existing.len > 0:
+    return $existing
+  inc terminalStackCounter
+  result = "gl-stack-" & $terminalStackCounter
+  let k = cstring(result)
+  {.emit: "if (`stackEl`.setAttribute) { `stackEl`.setAttribute('data-ct-stack-key', `k`); }".}
+
+proc collectLayoutStacks(item: JsObject; outStacks: var seq[JsObject]) =
+  if item.isNil or item.isUndefined:
+    return
+  var isStk = false
+  {.emit: "`isStk` = !!(`item`.isStack);".}
+  if isStk:
+    outStacks.add(item)
+    return
+  var count = 0
+  {.emit: "`count` = (`item`.contentItems && `item`.contentItems.length) || 0;".}
+  for i in 0 ..< count:
+    var child: JsObject
+    {.emit: "`child` = `item`.contentItems[`i`];".}
+    collectLayoutStacks(child, outStacks)
+
+proc spawnTerminalTabInStack*(layout: GoldenLayout; stack: GoldenContentItem;
+                              groupId: int; profileId: string) =
+  ## Launch a new interactive terminal tab inside
+  ## `stack` using `profileId` (default profile when empty) and focus it.
+  if layout.isNil or stack.isNil:
+    return
+  let session = panelSession()
+  if session.isNil or session.terminalGroupsVM.isNil:
+    return
+  let tgvm = session.terminalGroupsVM
+  let tab = tgvm.createTerminal(groupId = groupId, profileId = profileId)
+  if tab.isNil:
+    return
+  let label = cstring("shellComponent-" & $tab.tabId)
+  let title = cstring(tab.title)
+  let childConfig = GoldenLayoutConfig(
+    `type`: cstring"component",
+    componentName: cstring"genericUiComponent",
+    componentState: GoldenItemState(
+      id: tab.tabId,
+      label: label,
+      content: Content.Shell,
+      fullPath: cstring"",
+      name: title,
+    ),
+  )
+  let resolvedConfig = data.ui.contentItemConfig.resolve(childConfig)
+  let child = layout.createAndInitContentItem(resolvedConfig, stack)
+  let idx = stack.contentItems.len
+  discard stack.addChild(child, idx)
+  stack.setActiveContentItem(child)
+  data.ui.saveLayout = true
+  syncTerminalStackControls(layout)
+
+proc buildTerminalProfileMenu(layout: GoldenLayout; stack: GoldenContentItem;
+                              groupId: int): seq[ContextMenuItem] =
+  let session = panelSession()
+  if session.isNil or session.terminalGroupsVM.isNil:
+    return @[]
+  let tgvm = session.terminalGroupsVM
+  for entry in tgvm.profileMenuItems(groupId):
+    case entry.kind
+    of tpmSeparator:
+      result.add ContextMenuItem(isSeparator: true)
+    of tpmProfile:
+      let capturedProfileId = entry.profileId
+      let capturedGroupId = groupId
+      let capturedLayout = layout
+      let capturedStack = stack
+      let hintText = if entry.isCtShell: cstring"instrumented" else: cstring""
+      result.add ContextMenuItem(
+        name: cstring(entry.label),
+        hint: hintText,
+        checked: entry.isDefault,
+        handler: proc(ev: kdom.Event) =
+          spawnTerminalTabInStack(capturedLayout, capturedStack,
+                                  capturedGroupId, capturedProfileId),
+      )
+    of tpmConfigureProfiles:
+      let capturedTgvm = tgvm
+      result.add ContextMenuItem(
+        name: cstring(entry.label),
+        handler: proc(ev: kdom.Event) =
+          capturedTgvm.triggerConfigureProfiles(),
+      )
+
+proc ensureTerminalAddButton(layout: GoldenLayout; stack: JsObject;
+                             groupId: int) =
+  ## Place one `+` button inside `section.lm_controls` (NEVER inside
+  ## `section.lm_tabs`), keeping `header["_tabControlOffset"] = 0`, and route
+  ## both left-click and right-click through the IR-1 compliant input router.
+  var controlsEl: JsObject
+  {.emit: """
+    var el = `stack` && `stack`.element;
+    `controlsEl` = el && el.querySelector ? el.querySelector(':scope > .lm_header > .lm_controls') : null;
+    if (!`controlsEl` && el && el.querySelector) {
+      `controlsEl` = el.querySelector('.lm_header > .lm_controls');
+    }
+  """.}
+  if controlsEl.isNil or controlsEl.isUndefined:
+    return
+  let header = stack[cstring"header"]
+  if not header.isNil and not header.isUndefined:
+    header[cstring"_tabControlOffset"] = toJs(0)
+  var btn: JsObject
+  {.emit: "`btn` = `controlsEl`.querySelector('.ct-terminal-add-btn');".}
+  let gidStr = cstring($groupId)
+  if btn.isNil or btn.isUndefined:
+    {.emit: """
+      `btn` = document.createElement('button');
+      `btn`.type = 'button';
+      `btn`.className = 'ct-terminal-add-btn';
+      `btn`.textContent = '+';
+      `btn`.title = 'New Terminal (Right-click for profiles)';
+      `btn`.setAttribute('aria-label', 'New Terminal');
+      `controlsEl`.appendChild(`btn`);
+    """.}
+    let capturedLayout = layout
+    let capturedStack = cast[GoldenContentItem](stack)
+    let capturedBtn = btn
+    bindElementOperation(btn, "terminal.new-in-group", proc(press: PressInfo) =
+      var rawGid: cstring = cstring"-1"
+      {.emit: "`rawGid` = `capturedBtn`.getAttribute('data-ct-terminal-group') || '-1';".}
+      var gid = -1
+      try: gid = parseInt($rawGid)
+      except ValueError: gid = -1
+      spawnTerminalTabInStack(capturedLayout, capturedStack, gid, ""))
+    setPressMenu(btn, proc(ev: JsObject): bool =
+      var rawGid: cstring = cstring"-1"
+      {.emit: "`rawGid` = `capturedBtn`.getAttribute('data-ct-terminal-group') || '-1';".}
+      var gid = -1
+      try: gid = parseInt($rawGid)
+      except ValueError: gid = -1
+      let items = buildTerminalProfileMenu(capturedLayout, capturedStack, gid)
+      if items.len == 0:
+        return false
+      let x = ev[cstring"clientX"].to(int)
+      let y = ev[cstring"clientY"].to(int)
+      context_menu_bridge.showContextMenu(items, x, y)
+      true)
+  {.emit: "`btn`.setAttribute('data-ct-terminal-group', `gidStr`);".}
+
+proc removeTerminalAddButton(stack: JsObject) =
+  {.emit: """
+    var el = `stack` && `stack`.element;
+    var btn = el && el.querySelector ? el.querySelector('.lm_header > .lm_controls > .ct-terminal-add-btn') : null;
+    if (btn && btn.parentNode) { btn.parentNode.removeChild(btn); }
+  """.}
+
+proc syncTerminalStackControls*(layout: GoldenLayout) =
+  ## Reconcile GoldenLayout stacks carrying `Content.Shell` tabs with
+  ## `TerminalGroupsVM` and sync each terminal stack's `+` control in
+  ## `section.lm_controls`.
+  if layout.isNil:
+    return
+  var rootItem: JsObject
+  {.emit: "`rootItem` = (`layout`.groundItem && `layout`.groundItem.contentItems && `layout`.groundItem.contentItems[0]) || null;".}
+  if rootItem.isNil or rootItem.isUndefined:
+    return
+  var allStacks: seq[JsObject] = @[]
+  collectLayoutStacks(rootItem, allStacks)
+
+  var snapshots: seq[TerminalLayoutStackSnapshot] = @[]
+  var shellStackKeys: seq[(JsObject, string)] = @[]
+  var nonShellStacks: seq[JsObject] = @[]
+
+  for stk in allStacks:
+    var tabIds: seq[int] = @[]
+    var activeTabId = -1
+    var count = 0
+    {.emit: "`count` = (`stk`.contentItems && `stk`.contentItems.length) || 0;".}
+    var activeItem: JsObject
+    {.emit: "`activeItem` = `stk`.getActiveComponentItem ? `stk`.getActiveComponentItem() : null;".}
+    for i in 0 ..< count:
+      var ci: JsObject
+      {.emit: "`ci` = `stk`.contentItems[`i`];".}
+      if ci.isNil or ci.isUndefined:
+        continue
+      var isComp = false
+      {.emit: "`isComp` = !!(`ci`.isComponent);".}
+      if not isComp:
+        continue
+      let cfg = cast[GoldenContentItem](ci).toConfig()
+      if cfg.isNil or cfg.componentState.isNil:
+        continue
+      let st = cast[GoldenItemState](cfg.componentState)
+      if st.content == Content.Shell:
+        tabIds.add(st.id)
+        var isAct = false
+        {.emit: "`isAct` = (`ci` === `activeItem`);".}
+        if isAct:
+          activeTabId = st.id
+    if tabIds.len > 0:
+      var stkEl: JsObject
+      {.emit: "`stkEl` = `stk`.element || null;".}
+      let key = ensureStackKey(stkEl)
+      snapshots.add TerminalLayoutStackSnapshot(
+        stackKey: key,
+        tabIds: tabIds,
+        activeTabId: (if activeTabId >= 0: activeTabId else: tabIds[0]),
+      )
+      shellStackKeys.add((stk, key))
+    else:
+      nonShellStacks.add(stk)
+
+  let session = panelSession()
+  if not session.isNil and not session.terminalGroupsVM.isNil and snapshots.len > 0:
+    session.terminalGroupsVM.reconcileLayoutStacks(snapshots)
+
+  for (stk, key) in shellStackKeys:
+    var gid = -1
+    if not session.isNil and not session.terminalGroupsVM.isNil:
+      let g = session.terminalGroupsVM.groupByStackKey(key)
+      if not g.isNil:
+        gid = g.groupId
+    ensureTerminalAddButton(layout, stk, gid)
+
+  for stk in nonShellStacks:
+    removeTerminalAddButton(stk)
 
 proc wireGoldenLayoutEvents(layout: GoldenLayout) =
   ## The GoldenLayout half of `initLayout`'s last step: what happens when
@@ -2689,6 +2928,7 @@ proc wireGoldenLayoutEvents(layout: GoldenLayout) =
   layout.on(cstring"stateChanged") do (event: js):
     cdebug "layout event: stateChanged"
     enforceMinStackWidth(layout)
+    syncTerminalStackControls(layout)
 
     # check if only one tab is left and prevent user from close/drag it
     # groundItem.contentItems can be empty during loadLayout/swapLayout
@@ -2744,6 +2984,7 @@ proc wireGoldenLayoutEvents(layout: GoldenLayout) =
 
     # prepare layout to be saved on upcoming stateChanged event
     data.ui.saveLayout = true
+    syncTerminalStackControls(layout)
 
   layout.on(cstring"columnCreated") do (event: js):
     cdebug "layout event: columnCreated"
@@ -2779,9 +3020,13 @@ proc wireGoldenLayoutEvents(layout: GoldenLayout) =
         if editorService.open.hasKey(id):
           data.closeEditorTab(id)
 
+      if componentState.content == Content.Shell:
+        closeShellTabInSession(panelSession(), componentState.id)
+
       data.closeLayoutTab(componentState.content, componentState.id)
 
     data.ui.saveLayout = true
+    syncTerminalStackControls(layout)
     dispatchLayoutUpdated()
 
 proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,

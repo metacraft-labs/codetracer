@@ -102,6 +102,7 @@ type
     build,
     record,
     `record-test`,
+    shell,    ## Launch an interactive or one-off CodeTracer shell session
     console,
     host,
     `import`,
@@ -427,6 +428,14 @@ type
       recordTestColumn*: int
       recordTestWithDiff*: string
       recordTestStoreTraceFolderForPid*: int
+    of StartupCommand.shell:
+      shellProgram*: string
+      shellOutputDir*: string
+      shellReportFile*: string
+      shellWhitelist*: string
+      shellExport*: bool
+      shellCleanup*: bool
+      shellCommandArgs*: seq[string]
     of StartupCommand.replay:
       replayRecordingId*: Option[string]
       replayTraceFolder*: Option[string]
@@ -884,6 +893,15 @@ proc toCodetracerConf*(c: CtCli): CodetracerConf =
     result.recordTestColumn = c.`recordTest`.recordTestColumn
     result.recordTestWithDiff = c.`recordTest`.recordTestWithDiff
     result.recordTestStoreTraceFolderForPid = c.`recordTest`.recordTestStoreTraceFolderForPid
+  of CtCliCommand.`shell`:
+    result = CodetracerConf(cmd: StartUpCommand.`shell`)
+    result.shellProgram = c.`shell`.shellProgram
+    result.shellOutputDir = c.`shell`.shellOutputDir
+    result.shellReportFile = c.`shell`.shellReportFile
+    result.shellWhitelist = c.`shell`.shellWhitelist
+    result.shellExport = c.`shell`.shellExport
+    result.shellCleanup = c.`shell`.shellCleanup
+    result.shellCommandArgs = c.`shell`.shellCommandArgs
   of CtCliCommand.`console`:
     result = CodetracerConf(cmd: StartUpCommand.`console`)
     result.consoleRecordingId = c.`console`.consoleRecordingId

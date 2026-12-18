@@ -58,7 +58,8 @@ proc toB64(data: cstring): cstring {.importjs:
   "Buffer.from(#, 'utf8').toString('base64')".}
 
 proc onShellSessionStart*(sender: js; request: JsObject) {.async.} =
-  ## Run `ct shell-session` for the pane `request.id`, at its size.
+  ## Run `ct shell-session` for the pane `request.id`, at its size, forwarding
+  ## optional profile launch parameters (`shell`, `args`, `env`).
   let id = request["id"].to(cstring)
   if shellSessions.hasKey(id):
     return
@@ -70,6 +71,32 @@ proc onShellSessionStart*(sender: js; request: JsObject) {.async.} =
   if not cwd.isNil and cwd.len > 0:
     args.add cstring"--cwd"
     args.add cwd
+  let reqShell = request["shell"]
+  if not reqShell.isNil and not reqShell.isUndefined:
+    var shellProg = $reqShell.to(cstring)
+    if shellProg.len > 0:
+      if shellProg == "ct":
+        shellProg = codetracerExe
+      args.add cstring"--shell"
+      args.add cstring(shellProg)
+  let reqEnv = request["env"]
+  if not reqEnv.isNil and not reqEnv.isUndefined:
+    let envLen = reqEnv["length"].to(int)
+    for i in 0 ..< envLen:
+      let item = reqEnv[i]
+      if not item.isNil and not item.isUndefined:
+        let k = $item[0].to(cstring)
+        let v = $item[1].to(cstring)
+        if k.len > 0:
+          args.add cstring"--env"
+          args.add cstring(k & "=" & v)
+  let reqArgs = request["args"]
+  if not reqArgs.isNil and not reqArgs.isUndefined:
+    let argsLen = reqArgs["length"].to(int)
+    if argsLen > 0:
+      args.add cstring"--"
+      for i in 0 ..< argsLen:
+        args.add reqArgs[i].to(cstring)
   let child = nodeSpawn(cstring(codetracerExe), args, cwd)
   let session = ShellSessionProcess(child: child, pending: cstring"")
   shellSessions[id] = session

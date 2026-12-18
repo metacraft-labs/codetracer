@@ -18,6 +18,7 @@ import
 # Nix store libraries (SQLite, PCRE, etc.) are found at runtime.
 when not defined(js):
   import std / os
+  import shell_command           # `ct shell`
   import shell_session_command   # `ct shell-session` (CodeTracer-Shell.md §7.2)
 
 when not defined(js) and not defined(windows):
@@ -238,6 +239,10 @@ try:
           if dispatch.output.len > 0:
             echo dispatch.output
           quit(dispatch.exitCode)
+      of "shell":
+        # `ct shell [options] [-- <cmd> [args...]]`: dispatched ahead of
+        # confutils so `-- <cmd>` arguments belong to the child verbatim.
+        quit(runCtShellCommand(args[1 .. ^1]))
       of "shell-session":
         # CodeTracer-Shell.md §7.2: the desktop's Shell pane's session on
         # stdio. Internal, and before confutils: its `--` arguments are the

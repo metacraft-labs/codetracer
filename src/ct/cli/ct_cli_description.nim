@@ -128,6 +128,14 @@ cliConfiguration(CtCli, "ct", exported = true):
     pos recordTestColumn is int, help = "column number " & "(can be 1 if nothing " & "applicable) for test section", env = ["RECORDTESTCOLUMN"]
     flag recordTestWithDiff is string, perSource = [cli = "with-diff"], help = "Record a diff related to " & "this trace and produce a " & "multitrace. Arg can be " & "`last-commit`, path to a " & "diff file (must be from the " & "current repo!) or a valid " & "`git diff <arg>` arg", env = ["WITH_DIFF"]
     flag recordTestStoreTraceFolderForPid is int, perSource = [cli = "store-trace-folder-for-pid"], default = 0, help = "sets a pid, if we should " & "store the resulting trace " & "folder in a special tmp " & "file, grouping info for a " & "certain originating " & "codetracer pid. 0 means " & "'do not store in such a file'", env = ["STORE_TRACE_FOLDER_FOR_PID"]
+  subcmd "shell":
+    flag shellProgram is string, perSource = [cli = "shell"], help = "Shell executable to launch in interactive mode", env = ["SHELL_PROGRAM"]
+    flag shellOutputDir is string, perSource = [cli = "output-dir"], help = "Directory for recorded traces", env = ["SHELL_RECORDS_OUTPUT"]
+    flag shellReportFile is string, perSource = [cli = "report-file"], help = "JSONL session event report file", env = ["SHELL_REPORT_FILE"]
+    flag shellWhitelist is string, perSource = [cli = "whitelist"], help = "Colon-separated binary path patterns", env = ["SHELL_WHITELIST"]
+    boolFlag shellExport is bool, perSource = [cli = "export"], default = false, help = "Auto-export traces to zip archives", env = ["SHELL_EXPORT"]
+    boolFlag shellCleanup is bool, perSource = [cli = "cleanup"], default = false, help = "Clean up temporary output folder on exit", env = ["SHELL_CLEANUP_OUTPUT_FOLDER"]
+    pos shellCommandArgs is seq[string], repeated = true, required = false, help = "Optional one-off command to execute after '--'", env = ["SHELLCOMMANDARGS"]
   subcmd "console":
     flag consoleRecordingId is Option[string], perSource = [cli = "id"], help = "a recording id (UUIDv7) — accepts 8+ char short prefix", env = ["ID"]
     flag consoleTraceFolder is Option[string], perSource = [cli = "trace-folder"], short = 't', alias = "--t", help = "the trace output folder", env = ["TRACE_FOLDER"]

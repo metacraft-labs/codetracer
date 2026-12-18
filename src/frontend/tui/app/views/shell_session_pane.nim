@@ -49,6 +49,12 @@ type
     cursorCol*: int
     text*: string
 
+  ShellPaneTab* = object
+    tabId*: int
+    title*: string
+    active*: bool
+    isCtShell*: bool
+
   ShellPaneModel* = object
     ## The Shell pane as a value.
     loaded*: bool
@@ -66,6 +72,9 @@ type
     summaries*: seq[string]
       ## Per action: its words (`actionSummary`), what the status line says
       ## for a press or a hover.
+    groupId*: int
+    tabs*: seq[ShellPaneTab]
+    profileMenu*: seq[TerminalProfileMenuItem]
 
   ShellPaneGeometry* = object
     headerRow*: int
@@ -74,6 +83,8 @@ type
     textCol*, textWidth*: int
     trackCol*: int
       ## The scrollbar's column, -1 when the pane is too narrow.
+    addCol*, addWidth*: int
+      ## The `[+]` button on the header row, -1 when too narrow.
 
   ShellHitKind* = enum
     shNone
@@ -81,20 +92,27 @@ type
     shText         ## the output: `line`
     shTrack        ## the scrollbar
     shHeader
+    shAddButton    ## the `[+]` new-terminal button on the header row
+    shTab          ## a terminal tab label in the header row
 
   ShellHit* = object
     kind*: ShellHitKind
     line*: int
     action*: int
+    tabId*: int
 
   ShellActKind* = enum
-    ## What the runtime asks of the host's ShellVM.
+    ## What the runtime asks of the host's ShellVM / TerminalGroupsVM.
     shaKey         ## a key the focused pane takes: `chord` (or `text`)
     shaText        ## text typed or pasted that has no key name: `text`
     shaPress       ## a press on an action's gutter: `action`
     shaScroll      ## the wheel / the bar: `delta` lines
     shaScrollTo    ## the bar's thumb: `top`
     shaFit         ## the pane's text area: `cols` x `rows` (starts the shell)
+    shaNewTab      ## launch a new terminal tab (`text` = profileId, "" = default)
+    shaActivateTab ## switch to tab `action` (tabId)
+    shaCloseTab    ## close tab `action` (tabId)
+    shaConfigureProfiles
 
   ShellAct* = object
     kind*: ShellActKind
@@ -130,7 +148,8 @@ func gutterRole*(r: ShellPaneRow): GlyphRole =
 proc shellPaneGeometry*(area: CellArea): ShellPaneGeometry =
   ## The parts of the pane painted into `area` — its first row under the tab
   ## strip is the header, the rest the output with its gutter and bar.
-  result = ShellPaneGeometry(headerRow: area.row, trackCol: -1)
+  result = ShellPaneGeometry(headerRow: area.row, trackCol: -1,
+                             addCol: -1, addWidth: 0)
   result.contentTop = area.row + 1
   result.contentRows = max(0, area.height - 1)
   result.gutterCol = area.col
@@ -139,6 +158,9 @@ proc shellPaneGeometry*(area: CellArea): ShellPaneGeometry =
   if area.width >= ShellGutterCells + 2:
     result.trackCol = area.col + area.width - 1
     result.textWidth -= 1
+  if area.width >= ShellPaneTitle.len + 5:
+    result.addWidth = 3
+    result.addCol = area.col + area.width - 3
 
 proc shellPaneSize*(area: CellArea): tuple[cols, rows: int] =
   ## The terminal size the shell runs at in this pane: its text columns and
@@ -155,14 +177,24 @@ proc paintShellPane*(g: var StyledGrid; area: CellArea;
     return
   let geo = shellPaneGeometry(area)
   let sep = g.glyphText(grSeparator)
-  g.paint(geo.headerRow, area.col, fitCells(ShellPaneTitle, area.width),
+  let headerBudget = if geo.addCol >= 0: max(0, geo.addCol - area.col - 1)
+                     else: area.width
+  var prefix = ShellPaneTitle
+  if m.tabs.len > 1:
+    var parts: seq[string] = @[]
+    for t in m.tabs:
+      parts.add(if t.active: "[" & t.title & "]" else: t.title)
+    prefix = parts.join(" ")
+  g.paint(geo.headerRow, area.col, fitCells(prefix, headerBudget),
           TitleStyle)
   let words = "  " & m.words & (if m.note.len > 0: " " & sep & " " & m.note
                                 else: "")
-  let room = area.width - ShellPaneTitle.len
+  let room = headerBudget - textCells(prefix)
   if room > 0:
-    g.paint(geo.headerRow, area.col + ShellPaneTitle.len,
+    g.paint(geo.headerRow, area.col + textCells(prefix),
             fitCells(words, room), HeaderStyle)
+  if geo.addCol >= 0 and m.groupId > 0:
+    g.paint(geo.headerRow, geo.addCol, "[+]", TitleStyle)
   for i, row in m.rows:
     if i >= geo.contentRows: break
     let r = geo.contentTop + i
@@ -196,7 +228,10 @@ proc shellHitAt*(m: ShellPaneModel; area: CellArea; row, col: int): ShellHit =
   ## What a press at `(row, col)` lands on.
   let geo = shellPaneGeometry(area)
   if row == geo.headerRow:
-    return ShellHit(kind: shHeader, action: -1)
+    if geo.addCol >= 0 and m.groupId > 0 and
+       col >= geo.addCol and col < geo.addCol + geo.addWidth:
+      return ShellHit(kind: shAddButton, action: -1, tabId: -1)
+    return ShellHit(kind: shHeader, action: -1, tabId: -1)
   if row < geo.contentTop or row >= geo.contentTop + geo.contentRows or
      col < area.col or col >= area.col + area.width:
     return ShellHit(kind: shNone, action: -1)

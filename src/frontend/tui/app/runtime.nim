@@ -6539,18 +6539,36 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     of tpText, tpNone:
       return false
   of paneShell:
-    # PLAT-61 (CodeTracer-Shell.md §7.6): a press focuses the pane, so the
-    # keys go to its shell; a press on a recorded command's gutter opens its
-    # recording (or says why it cannot); the scrollbar is the scrollbars'.
-    if event.button != mbLeft or not rt.app.shellPane.loaded:
+    # PLAT-61 (CodeTracer-Shell.md §7.6): a press focuses the pane;
+    # left-click `[+]` spawns the default terminal profile, right-click `[+]`
+    # opens the profile picker menu (including `ct shell`); gutter opens the
+    # recording.
+    if event.button notin {mbLeft, mbRight} or not rt.app.shellPane.loaded:
       return false
     rt.app.layoutBinding.focus = paneShell
     discard rt.focus.focusPaneKind(paneShell)
     let hit = rt.app.shellPane.shellHitAt(rt.shellPaneArea(), event.row,
                                           event.col)
-    if hit.kind == shGutter:
+    if event.button == mbRight:
+      if hit.kind == shAddButton and rt.app.shellPane.profileMenu.len > 0:
+        rt.openContextMenu(
+          terminalProfileContextMenu(rt.app.shellPane.profileMenu,
+                                     rt.app.shellPane.groupId),
+          event.row, event.col, outcome)
+        return true
+      return hit.kind != shNone
+    case hit.kind
+    of shGutter:
       discard rt.actOnShell(ShellAct(kind: shaPress, action: hit.action),
                             outcome)
+    of shAddButton:
+      discard rt.actOnShell(ShellAct(kind: shaNewTab, text: ""), outcome)
+    of shTab:
+      if hit.tabId >= 0:
+        discard rt.actOnShell(ShellAct(kind: shaActivateTab, action: hit.tabId),
+                              outcome)
+    else:
+      discard
     outcome.repaint = true
     return hit.kind != shNone
   of paneRequests:
@@ -6809,6 +6827,10 @@ proc runContextAction(rt: TuiRuntime; action: ContextAction;
               else: rt.app.agentHarbor.open(target.text)
     if why.len > 0: rt.note(why)
     outcome.repaint = true
+  of caTerminalNewProfile:
+    discard rt.actOnShell(ShellAct(kind: shaNewTab, text: target.text), outcome)
+  of caTerminalConfigureProfiles:
+    discard rt.actOnShell(ShellAct(kind: shaConfigureProfiles), outcome)
 
 proc routeOverlayMouse(rt: TuiRuntime; event: MouseEvent;
                        outcome: var RuntimeOutcome): bool =

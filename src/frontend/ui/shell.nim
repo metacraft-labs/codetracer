@@ -10,6 +10,7 @@ import ./panel_host
 import ./key_router
 from ../viewmodel/session_vm import SessionViewModel
 import ../viewmodel/viewmodels/shell_vm
+import ../viewmodel/viewmodels/terminal_groups_vm
 import ../viewmodel/views/isonim_shell_view
 
 # ---------------------------------------------------------------------------
@@ -38,14 +39,44 @@ proc shellPaneId(vm: ShellVM): cstring =
   result = cstring("shell-pane-" & $shellPaneCounter)
   shellPaneIds.add((vm, result))
 
-proc wireShellHost(vm: ShellVM) =
+proc toJsStringArray(xs: seq[string]): JsObject =
+  result = newJsObject()
+  {.emit: "`result` = [];".}
+  for x in xs:
+    let s = cstring(x)
+    {.emit: "`result`.push(`s`);".}
+
+proc toJsEnvPairs(pairs: seq[(string, string)]): JsObject =
+  result = newJsObject()
+  {.emit: "`result` = [];".}
+  for (k, v) in pairs:
+    let ks = cstring(k)
+    let vs = cstring(v)
+    {.emit: "`result`.push([`ks`, `vs`]);".}
+
+proc wireShellHost(vm: ShellVM; launch: TerminalLaunchSpec = TerminalLaunchSpec();
+                   useLaunchSpec = false) =
   ## The model's process side on the desktop: the main process's session.
   if not vm.host.start.isNil:
     return
   let id = shellPaneId(vm)
+  let spec = launch
+  let forwardSpec = useLaunchSpec
   vm.host.start = proc(cols, rows: int): string =
-    data.ipc.send "CODETRACER::shell-session-start",
-      js{id: id, cols: cols, rows: rows, cwd: cstring""}
+    if forwardSpec:
+      data.ipc.send "CODETRACER::shell-session-start",
+        js{
+          id: id,
+          cols: cols,
+          rows: rows,
+          cwd: cstring(spec.cwd),
+          shell: cstring(spec.command),
+          args: toJsStringArray(spec.args),
+          env: toJsEnvPairs(spec.extraEnv),
+        }
+    else:
+      data.ipc.send "CODETRACER::shell-session-start",
+        js{id: id, cols: cols, rows: rows, cwd: cstring""}
     ""
   vm.host.input = proc(bytes: string) =
     let text = cstring(bytes)
@@ -63,6 +94,36 @@ proc wireShellHost(vm: ShellVM) =
     let traceId = cstring(a.recordingId)
     data.ipc.send "CODETRACER::open-trace-in-tab", js{traceId: traceId}
     ""
+
+proc resolveShellTabForHost*(host: dom_api.Element;
+                             session: SessionViewModel): TerminalTab =
+  if session.isNil:
+    return nil
+  if not session.terminalGroupsVM.isNil:
+    let compId = panelHostComponentId(host)
+    if compId == 0 and session.terminalGroupsVM.tabById(0).isNil and
+       not session.shellVM.isNil:
+      discard session.terminalGroupsVM.adoptInitialTab(session.shellVM)
+    let tab = session.terminalGroupsVM.tabById(compId)
+    if not tab.isNil:
+      return tab
+  nil
+
+proc closeShellTabInSession*(session: SessionViewModel; tabId: int) =
+  ## Called on explicit GoldenLayout tab close (never on drag-drop reparenting).
+  if session.isNil or session.terminalGroupsVM.isNil:
+    return
+  let tab = session.terminalGroupsVM.tabById(tabId)
+  if tab.isNil:
+    return
+  let vm = tab.shellVM
+  discard session.terminalGroupsVM.closeTab(tabId, stopProcess = true)
+  var i = 0
+  while i < shellPaneIds.len:
+    if shellPaneIds[i][0] == vm:
+      shellPaneIds.delete(i)
+    else:
+      inc i
 
 proc onShellSessionMessage*(sender: js; response: JsObject) =
   ## One line of a pane's session (`index/shell_sessions`), into its model.
@@ -158,12 +219,18 @@ key_router.paneKeyOwner = proc(ev: JsObject): bool =
 setPanelRenderer(Content.Shell,
   proc(r: WebRenderer; host: dom_api.Element;
        session: SessionViewModel): dom_api.Element =
-    renderShellPanel[WebRenderer, dom_api.Element](r, session.shellVM))
+    let tab = resolveShellTabForHost(host, session)
+    let vm = if not tab.isNil: tab.shellVM else: session.shellVM
+    renderShellPanel[WebRenderer, dom_api.Element](r, vm))
 
 setPanelDecorator(Content.Shell,
   proc(host: dom_api.Element; session: SessionViewModel) =
-    let vm = session.shellVM
-    wireShellHost(vm)
+    let tab = resolveShellTabForHost(host, session)
+    let vm = if not tab.isNil: tab.shellVM else: session.shellVM
+    if not tab.isNil and (tab.tabId != 0 or tab.isCtShell):
+      wireShellHost(vm, tab.launchSpec, useLaunchSpec = true)
+    else:
+      wireShellHost(vm)
     let panel = shellPanelIn(host)
     if panel.isNil:
       return

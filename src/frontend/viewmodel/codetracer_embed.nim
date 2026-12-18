@@ -300,6 +300,9 @@ export cell_history_vm
 import viewmodels/shell_vm
 export shell_vm
 
+import viewmodels/terminal_groups_vm
+export terminal_groups_vm
+
 import viewmodels/scrollbar_scrubber
 export scrollbar_scrubber
 

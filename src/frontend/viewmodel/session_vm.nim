@@ -56,6 +56,7 @@ import viewmodels/[
   point_list_vm,
   scratchpad_vm,
   shell_vm,
+  terminal_groups_vm,
   filesystem_vm,
   origin_chain_vm,
   origin_chain_bridges,
@@ -143,6 +144,7 @@ type
     pointListVM*: PointListVM
     scratchpadVM*: ScratchpadVM
     shellVM*: ShellVM
+    terminalGroupsVM*: TerminalGroupsVM
     fileTreeVM*: FilesystemVM
       ## PLAT-41. The REPLAY session's file tree: the recording's own source
       ## folders, as the desktop's Files pane shows them in replay — never the
@@ -421,6 +423,13 @@ proc initializePanelViewModels*(session: SessionViewModel) =
     session.scratchpadVM = createScratchpadVM(session.store)
   if session.shellVM.isNil:
     session.shellVM = createShellVM(session.store)
+  if session.terminalGroupsVM.isNil:
+    session.terminalGroupsVM = createTerminalGroupsVM(
+      session.store, initialShellVM = session.shellVM)
+    let s = session
+    session.terminalGroupsVM.onActiveShellChanged = proc(vm: ShellVM) =
+      if not vm.isNil:
+        s.shellVM = vm
   if session.fileTreeVM.isNil:
     session.fileTreeVM = createFilesystemVM(session.store)
   if session.terminalOutputVM.isNil:
@@ -742,7 +751,11 @@ proc dispose*(session: SessionViewModel; disconnectBackend: bool = true) =
     session.pointListVM.dispose()
   if not session.scratchpadVM.isNil:
     session.scratchpadVM.dispose()
-  if not session.shellVM.isNil:
+  var shellAliasDisposed = false
+  if not session.terminalGroupsVM.isNil:
+    shellAliasDisposed = session.terminalGroupsVM.disposeTabs(session.shellVM)
+    session.terminalGroupsVM.dispose()
+  if not session.shellVM.isNil and not shellAliasDisposed:
     session.shellVM.dispose()
   if not session.fileTreeVM.isNil:
     session.fileTreeVM.dispose()

@@ -123,6 +123,11 @@ type
     caTestOpenInCurrentTab = "test-open-in-current-tab"
     caTestGoToSource = "test-go-to-source"
     caTestDeleteRecording = "test-delete-recording"
+    caTerminalNewProfile = "terminal-new-profile"
+      ## launch a new interactive terminal tab using the profile id
+      ## carried in `ContextTarget.text` inside group `ContextTarget.index`.
+    caTerminalConfigureProfiles = "terminal-configure-profiles"
+      ## open Settings to configure terminal profiles.
 
   ContextMenuKind* = enum
     cmkTab = "tab"
@@ -160,6 +165,8 @@ type
     cmkTestResultsRow = "test-results-row"
       ## CTFEAT-M3: a test row's right-click context menu in the Test Results
       ## pane (`Test-Results-Pane.md` TR-AREQ2/TR-AREQ3).
+    cmkTerminalProfiles = "terminal-profiles"
+      ## right-click profile picker on a terminal group's `+` button.
 
   ContextMenuEntry* = object
     label*: string
@@ -288,7 +295,9 @@ const ContextActionOperations*: array[ContextAction, string] = [
     caTestRunWithoutRecording: "tests.run-without-recording",
     caTestOpenInCurrentTab: "tests.open-test-in-current-tab",
     caTestGoToSource: "tests.go-to-source",
-    caTestDeleteRecording: "tests.delete-recording"]
+    caTestDeleteRecording: "tests.delete-recording",
+    caTerminalNewProfile: "terminal.new-in-group",
+    caTerminalConfigureProfiles: "terminal.configure-profiles"]
   ## The operation each context menu action runs (Input-Routing §3.2): the
   ## array's index type makes it total, and `test_plat64_operation_mapping`
   ## asserts every name is catalogued and none is listed twice.

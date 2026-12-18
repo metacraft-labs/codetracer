@@ -47,6 +47,11 @@ proc runShellSessionCommand*(args: seq[string]): int =
     of "--shell":
       opts.shell = value()
       opts.args = @[]
+    of "--env":
+      let pair = value()
+      let eq = pair.find('=')
+      if eq > 0:
+        opts.extraEnv.add((pair[0 ..< eq], pair[eq + 1 .. ^1]))
     of "--":
       opts.args = args[i + 1 .. ^1]
       break

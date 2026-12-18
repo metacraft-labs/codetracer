@@ -16,7 +16,7 @@
 ## Every element carries what a reader of the window's render plan needs
 ## (`data-ct-shell-*`).
 
-import std/[math, unicode]
+import std/[math, strutils, unicode]
 
 import isonim_gpui/renderer
 
@@ -40,17 +40,20 @@ type
       ## The terminal size the shell runs at.
 
   GShellHitKind* = enum
-    gshNone, gshGutter, gshText, gshTrack, gshHeader
+    gshNone, gshGutter, gshText, gshTrack, gshHeader, gshAddButton, gshTab
 
   GShellHit* = object
     kind*: GShellHitKind
     line*: int
     action*: int
     fraction*: float
+    tabId*: int
+    groupId*: int
 
 const
   ShellRowPx* = 22
   ShellHeaderPx* = 26
+  ShellAddButtonPx* = 24
   ShellGutterCols* = 2
   ShellAttribute* = "data-ct-shell"
     ## On the pane: the session's state (`ShellSessionState`).
@@ -128,8 +131,15 @@ proc gutterText*(vm: ShellVM; row: ShellRow): string =
   of srmStart: vm.actions[row.action].actionGlyph
   of srmRange: actionBar()
 
+proc shellAddButtonRect*(body: PxRect): PxRect =
+  ## The per-group `+` button at the right end of the Shell header.
+  let lay = shellLayout(body)
+  let w = min(ShellAddButtonPx, lay.header.w)
+  PxRect(x: lay.header.x + lay.header.w - w, y: lay.header.y, w: w,
+         h: lay.header.h)
+
 proc drawShell*(r: GpuiRenderer; pane: GpuiElement; vm: ShellVM;
-                body: PxRect): bool =
+                body: PxRect; groups: TerminalGroupsVM = nil): bool =
   ## Draw the pane into `pane` (its children replaced), its body at `body` in
   ## window pixels. False when there is nothing to draw it from.
   if pane.isNil or vm.isNil:
@@ -148,9 +158,38 @@ proc drawShell*(r: GpuiRenderer; pane: GpuiElement; vm: ShellVM;
   let header = rowElement(r, lay.header.w)
   r.setStyle(header, "height", $ShellHeaderPx & "px")
   r.setAttribute(header, "data-ct-shell-header", vm.statusWords)
-  r.appendChild(header, span(r, "SHELL  " & vm.statusWords &
-                            (if note.len > 0: " · " & note else: ""),
-                            TermAttrs()))
+  let activeGroup =
+    if not groups.isNil: groups.groupById(groups.activeGroupId.val)
+    else: nil
+  var headerText = "SHELL  " & vm.statusWords &
+                   (if note.len > 0: " · " & note else: "")
+  if not activeGroup.isNil and activeGroup.tabIds.len > 1:
+    var tabLabels: seq[string] = @[]
+    for tid in activeGroup.tabIds:
+      let t = groups.tabById(tid)
+      if not t.isNil:
+        let tag = if tid == activeGroup.activeTabId: "[" & t.title & "]"
+                  else: t.title
+        tabLabels.add tag
+    headerText = tabLabels.join("  ") & "  ·  " & vm.statusWords &
+                 (if note.len > 0: " · " & note else: "")
+  let titleEl = span(r, headerText, TermAttrs())
+  r.setStyle(titleEl, "flex", "1")
+  r.appendChild(header, titleEl)
+  if not groups.isNil:
+    let gid = if not activeGroup.isNil: activeGroup.groupId else: -1
+    let addEl = r.createElement("span")
+    r.setStyle(addEl, "width", $ShellAddButtonPx & "px")
+    r.setStyle(addEl, "height", $(ShellHeaderPx - 4) & "px")
+    r.setStyle(addEl, "display", "flex")
+    r.setStyle(addEl, "align-items", "center")
+    r.setStyle(addEl, "justify-content", "center")
+    r.setStyle(addEl, "flex-shrink", "0")
+    r.setStyle(addEl, "color", ShellTextColour)
+    r.setAttribute(addEl, "data-ct-terminal-add", "true")
+    r.setAttribute(addEl, "data-ct-terminal-group", $gid)
+    r.appendChild(addEl, r.createTextNode("+"))
+    r.appendChild(header, addEl)
   r.setStyle(header, "padding-left", $ChromePaddingPx & "px")
   r.setStyle(header, "color", ShellMutedColour)
   r.appendChild(pane, header)
@@ -199,14 +238,19 @@ proc drawShell*(r: GpuiRenderer; pane: GpuiElement; vm: ShellVM;
     vm.visibleTop(vm.screen.rows), vm.screen.rows), "shell")
   true
 
-proc shellHitAt*(vm: ShellVM; body: PxRect; x, y: int): GShellHit =
+proc shellHitAt*(vm: ShellVM; body: PxRect; x, y: int;
+                 groups: TerminalGroupsVM = nil): GShellHit =
   ## What a press at window pixel `(x, y)` is on, by the drawing's layout.
-  result = GShellHit(kind: gshNone, line: -1, action: -1)
+  result = GShellHit(kind: gshNone, line: -1, action: -1, tabId: -1, groupId: -1)
   if vm.isNil or not body.contains(x, y):
     return
   let lay = shellLayout(body)
   if lay.header.contains(x, y):
-    return GShellHit(kind: gshHeader, line: -1, action: -1)
+    if not groups.isNil and shellAddButtonRect(body).contains(x, y):
+      return GShellHit(kind: gshAddButton, line: -1, action: -1, tabId: -1,
+                       groupId: groups.activeGroupId.val)
+    return GShellHit(kind: gshHeader, line: -1, action: -1, tabId: -1,
+                     groupId: (if groups.isNil: -1 else: groups.activeGroupId.val))
   let track = listTrackRect(body, "shell")
   if track.contains(x, y):
     result.kind = gshTrack

@@ -86,7 +86,7 @@ import ../app/views/search_results_pane   # PLAT-57
 import ../app/views/agent_activity_pane   # PLAT-54
 import ../app/views/requests_pane   # PLAT-58
 import ../app/views/shell_session_pane   # PLAT-61
-import ../../viewmodel/host/native_shell_host   # PLAT-61: the Shell pane's session
+import ../../viewmodel/host/native_terminal_groups_host   # PLAT-61: the Shell pane's session
 import ../../viewmodel/host/native_requests_host   # PLAT-58: the Requests pane's host
 import ../../viewmodel/host/native_visual_replay_host   # PLAT-59: the Visual Replay producer
 from isonim/core/async_compat import drainPlatformCallbacks
@@ -227,6 +227,8 @@ type
     shell*: NativeShell
       ## PLAT-61: the Shell pane's process side (`wireShell`): the session's
       ## `ShellVM` with its shell on a pty, nil until wired.
+    extraShells*: seq[NativeShell]
+      ## Additional interactive terminal tab PTYs owned by `TerminalGroupsVM`.
       ## PLAT-54: Agent Activity's host — the desktop's `AgentActivityVM`
       ## over this session's store (so a live agent's session is the one
       ## this session's tab reports), a recorded session it was handed, and
@@ -385,6 +387,9 @@ proc close*(s: TuiSession) =
     s.collab = nil
   s.agent.close()
   s.shell.closeNativeShell()
+  for extra in s.extraShells:
+    extra.closeNativeShell()
+  s.extraShells.setLen(0)
   # PLAT-59: the player and its worker.
   if not s.visual.isNil:
     s.visual.close()
@@ -1651,18 +1656,32 @@ proc shellVM*(s: TuiSession): ShellVM =
   if s.isNil or s.session.isNil or s.session.session.isNil: nil
   else: s.session.session.shellVM
 
+proc terminalGroupsVM*(s: TuiSession): TerminalGroupsVM =
+  if s.isNil or s.session.isNil or s.session.session.isNil: nil
+  else: s.session.session.terminalGroupsVM
+
 proc wireShell*(s: TuiSession; openFolder: proc(path: string): string) =
-  ## Give the session's `ShellVM` its shell (`native_shell_host`): started the
-  ## first time the pane is on screen, at its size; a press on a recorded
-  ## command opens the recording through `openFolder` (a new session tab).
+  ## Give the session's `ShellVM` and `TerminalGroupsVM` their process side
+  ## (`native_shell_host`): started the first time each pane is on screen, at
+  ## its size; a press on a recorded command opens the recording through
+  ## `openFolder` (a new session tab).
   let vm = s.shellVM
   if vm.isNil or not s.shell.isNil:
     return
   s.shell = wireNativeShell(vm, openFolder)
+  let tgvm = s.terminalGroupsVM
+  if not tgvm.isNil:
+    let sess = s
+    tgvm.openRecording = vm.openRecording
+    tgvm.hostFactory = proc(tab: TerminalTab): ShellHost =
+      let n = wireNativeTerminalTab(tab, openFolder)
+      sess.extraShells.add n
+      tab.shellVM.host
 
-proc shellModelOf*(vm: ShellVM; height: int): ShellPaneModel =
-  ## The session's `ShellVM` as the pane's value: its words, and the rows a
-  ## `height`-row view shows — every cell and mark the model's.
+proc shellModelOf*(vm: ShellVM; height: int;
+                   groups: TerminalGroupsVM = nil): ShellPaneModel =
+  ## The session's `ShellVM` (and active `TerminalGroupsVM` group) as the
+  ## pane's value: its words, tabs, profile menu, and rows.
   if vm.isNil:
     return
   result = ShellPaneModel(loaded: true, state: vm.state.val,
@@ -1670,6 +1689,21 @@ proc shellModelOf*(vm: ShellVM; height: int): ShellPaneModel =
                           lineCount: vm.lineCount,
                           top: vm.visibleTop(max(1, height)),
                           cols: vm.screen.cols, height: vm.screen.rows)
+  if not groups.isNil:
+    let gid = groups.activeGroupId.val
+    result.groupId = gid
+    result.profileMenu = groups.profileMenuItems(gid)
+    let grp = groups.groupById(gid)
+    if not grp.isNil:
+      for tid in grp.tabIds:
+        let t = groups.tabById(tid)
+        if not t.isNil:
+          result.tabs.add ShellPaneTab(
+            tabId: t.tabId,
+            title: t.title,
+            active: t.tabId == grp.activeTabId,
+            isCtShell: t.isCtShell,
+          )
   for a in vm.actions:
     result.summaries.add a.actionSummary
   for r in vm.shellRows(max(1, height)):
@@ -1693,27 +1727,31 @@ proc refreshShell*(s: TuiSession; rt: TuiRuntime) =
       vm.startShell(cols, rows)
     elif vm.state.val == sssRunning:
       vm.resizeShell(cols, rows)
-  rt.app.shellPane = shellModelOf(vm, vm.screen.rows)
+  rt.app.shellPane = shellModelOf(vm, vm.screen.rows, groups = s.terminalGroupsVM)
 
 proc pumpShell*(s: TuiSession; rt: TuiRuntime): bool =
-  ## The idle tick: what the shell wrote and the commands it reported since
-  ## the last tick, into the model; whether the pane changed.
+  ## The idle tick: what every shell wrote and reported since the last tick,
+  ## into its model; whether the active pane changed.
   if s.ended or s.shell.isNil:
     return false
-  let before = s.shellVM.revision.val
+  let activeVm = s.shellVM
+  let before = if activeVm.isNil: 0 else: activeVm.revision.val
   discard s.shell.pumpShell(0)
-  if s.shellVM.revision.val != before:
+  for extra in s.extraShells:
+    discard extra.pumpShell(0)
+  if not activeVm.isNil and activeVm.revision.val != before:
     s.refreshShell(rt)
     return true
   # The pane may have come on screen (or moved) since the last tick.
   let area = rt.shellPaneArea()
-  if area.width > 0 and s.shellVM.state.val == sssIdle:
+  if area.width > 0 and not activeVm.isNil and activeVm.state.val == sssIdle:
     s.refreshShell(rt)
     return true
   false
 
 proc shellAct*(s: TuiSession; rt: TuiRuntime; act: ShellAct): ShellActResult =
-  ## The pane's act done through the session's `ShellVM`, the pane refreshed.
+  ## The pane's act done through the session's `ShellVM` / `TerminalGroupsVM`,
+  ## the pane refreshed.
   if s.ended:
     return ShellActResult(note: s.endedNote)
   let vm = s.shellVM
@@ -1736,8 +1774,29 @@ proc shellAct*(s: TuiSession; rt: TuiRuntime; act: ShellAct): ShellActResult =
   of shaFit:
     if vm.state.val == sssIdle: vm.startShell(act.cols, act.rows)
     else: vm.resizeShell(act.cols, act.rows)
+  of shaNewTab:
+    let tgvm = s.terminalGroupsVM
+    if not tgvm.isNil:
+      let tab = tgvm.createTerminal(profileId = act.text)
+      if not tab.isNil:
+        result.note = "opened terminal: " & tab.title
+  of shaActivateTab:
+    let tgvm = s.terminalGroupsVM
+    if not tgvm.isNil:
+      discard tgvm.activateTab(act.action)
+  of shaCloseTab:
+    let tgvm = s.terminalGroupsVM
+    if not tgvm.isNil:
+      discard tgvm.closeTab(act.action)
+  of shaConfigureProfiles:
+    let tgvm = s.terminalGroupsVM
+    if not tgvm.isNil:
+      tgvm.triggerConfigureProfiles()
+      result.note = "Terminal profiles configuration opened"
   # The shell's echo of a key arrives a moment later; take what is there.
   discard s.shell.pumpShell(0)
+  for extra in s.extraShells:
+    discard extra.pumpShell(0)
   s.refreshShell(rt)
 
 # ---------------------------------------------------------------------------
