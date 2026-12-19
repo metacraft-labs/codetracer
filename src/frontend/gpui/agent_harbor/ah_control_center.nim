@@ -196,10 +196,10 @@ proc launchColumn(r: GpuiRenderer; p: AhPalette; vm: ControlCenterVM;
                   widthPx: int; press: ControlCenterPress;
                   folded = false): (GpuiElement, int) =
   ## The launch column's parts, `widthPx` wide, and the height they take.
-  ## `folded`: the form is its summary (`formSummary`, wrapped whole), as
-  ## the terminal folds it where the column cannot hold the whole form with
-  ## what follows it (study D75, D84): a GPUI window cannot scroll the tab
-  ## as the web does.
+  ## `folded`: the form is its summary (`formSummary`, wrapped whole) where
+  ## the column cannot hold the whole form with what follows it (study D75,
+  ## D84): a GPUI window cannot scroll the tab yet (the web's and the
+  ## terminal's tabs scroll to the whole form instead).
   let inner = widthPx - 2 * PadXPx
   let c = vm.composer
   # While a launch waits for its answer the form is locked (study D74):
@@ -566,7 +566,7 @@ proc drawControlCenter*(r: GpuiRenderer; host: GpuiElement; vm: ControlCenterVM;
     # An empty fleet's overview draws only its two head bands and their
     # lines: that, not `OverviewFloorPx`, is what it must keep, so the whole
     # form stays (GPUI review of 2026-11-24: about 500px left blank under a
-    # folded form at the sidebar size; the terminal folds by the same rule).
+    # folded form at the sidebar size).
     # The Initiatives panel's head as it will be drawn: at a sidebar's width
     # its summary wraps under its title, so it is taller than `HeadPx`, and
     # `InitiativesFloorPx` is kept under the whole of it (merge review of

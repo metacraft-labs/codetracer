@@ -35,8 +35,10 @@
 ## `control-center.launch-for` with the initiative's id (none: empty), a
 ## waiting row `control-center.open-session` with its session's id, the
 ## keys `Down` / `Up` / `Enter` walk and open the waiting rows, and
-## `PageDown` / `PageUp` scroll the tab, which every host does on its own
-## drawing (`ControlCenterScrollOperations`). The launch
+## `PageDown` / `PageUp` (`ControlCenterScrollOperations`) scroll the tab,
+## which the viewmodel leaves to the host: the terminal scrolls its own
+## drawing, a browser scrolls the web's tab natively, and GPUI, whose window
+## cannot scroll the tab yet, does nothing with them. The launch
 ## form is the composer's, in the `composer` scope inside it, with the
 ## composer's own operations (`agent_harbor_composer_words`).
 
@@ -61,12 +63,15 @@ const
   ControlCenterOperations* = [ControlCenterNextOperation, ControlCenterPreviousOperation,
                               ControlCenterOpenOperation, ControlCenterPageDownOperation,
                               ControlCenterPageUpOperation]
-    ## Every operation the control center's keys run.
+    ## Every operation the control center's keys resolve to: the walk and
+    ## `Enter`, which `runControlCenterOperation` runs, and the page keys
+    ## (`ControlCenterScrollOperations`), which it declines.
   ControlCenterScrollOperations* = [ControlCenterPageDownOperation,
                                     ControlCenterPageUpOperation]
-    ## The operations a host runs on its own drawing: the tab scrolls a page
-    ## (`runControlCenterOperation` leaves them to it; a browser scrolls the
-    ## web's tab itself).
+    ## The operations that scroll the tab a page, on the host's own drawing:
+    ## `runControlCenterOperation` declines them (false). The terminal
+    ## scrolls its scrolling region; a browser scrolls the web's tab itself;
+    ## GPUI's window cannot scroll the tab yet, so there they do nothing.
   ControlCenterPressOperations* = [ControlCenterNewTaskOperation,
                                    ControlCenterNewInitiativeOperation,
                                    ControlCenterLaunchForOperation,
@@ -214,8 +219,8 @@ proc recentFacts*(launch: RecentLaunch): seq[(string, string)] =
 
 proc runControlCenterOperation*(vm: ControlCenterVM; operation: string): bool =
   ## Runs one of the control center's key operations; false for one that is
-  ## not its own, and for the scrolling ones, which the host runs on its own
-  ## drawing (`ControlCenterScrollOperations`).
+  ## not its own, and for the scrolling ones, which a host that scrolls the
+  ## tab runs on its own drawing (`ControlCenterScrollOperations`).
   case operation
   of ControlCenterNextOperation: vm.moveFocus(1)
   of ControlCenterPreviousOperation: vm.moveFocus(-1)

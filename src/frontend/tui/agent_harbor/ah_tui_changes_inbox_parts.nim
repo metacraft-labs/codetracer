@@ -499,7 +499,8 @@ proc trackPress(s: AhP3State; key: string; at, rows, content, first: int): proc(
 proc drawScrolled*(c: var AhCanvas; s: AhP3State; key: string; parent: AhNode;
                    row, col, width, height: int; ground: string;
                    keepFact, keepValue: string; body: ScrolledBody;
-                   keepAtTop = false; frames: openArray[string] = []): int =
+                   keepAtTop = false; frames: openArray[string] = [];
+                   barInMargin = false): int =
   ## Region `key` at (`row`, `col`), `width` x `height` cells on `ground`:
   ## `body`'s content, shown from the region's first row (kept within the
   ## content, and moved to show the node carrying `keepFact` = `keepValue`
@@ -508,19 +509,34 @@ proc drawScrolled*(c: var AhCanvas; s: AhP3State; key: string; parent: AhNode;
   ## is drawn under it shows too), with a scrollbar in its
   ## last column while the content overflows. The nodes carrying one of
   ## `frames` are frames (`shiftNode`). Returns the content's rows.
+  ##
+  ## The scrollbar's column: by default the content is drawn again a cell
+  ## narrower, so a row that runs to the region's edge (a stripe, a band)
+  ## still ends at the bar. `barInMargin` is for a body that keeps its own
+  ## last column empty at every width (a right margin): the bar takes that
+  ## margin and the content is drawn once, at the full width, so nothing in
+  ## it gives up a cell to the bar (the control center's launch column,
+  ## whose send line's hint was cut a cell short at 95x40 otherwise).
   if height <= 0 or width <= 1: return 0
   var w = width
   var sub = newAhCanvas(c.cols, SubCanvasRows, c.p)
   let menusBefore = if s.isNil: 0 else: s.menus.len
   sub.area("region", 0, col, w, SubCanvasRows, ground)
   var content = body(sub, sub.root, 0, w)
-  if content > height:
+  if content > height and barInMargin:
+    # The scrollbar takes the body's own margin: the content stays as drawn,
+    # and only the columns left of the margin are shown.
+    w = width - ScrubberTrackCells
+  elif content > height:
     # The scrollbar takes the last column: the content again, a cell narrower.
     if not s.isNil: s.menus.setLen(menusBefore)
     w = width - ScrubberTrackCells
     sub = newAhCanvas(c.cols, SubCanvasRows, c.p)
     sub.area("region", 0, col, w, SubCanvasRows, ground)
     content = body(sub, sub.root, 0, w)
+  # The content column whose ground the scrollbar's column takes: the
+  # body's margin when the bar sits in it, else the content's last column.
+  let underBar = if barInMargin: col + width - 1 else: col + w - 1
   content = min(content, SubCanvasRows)
   var top = clamp(s.scrollTopOf(key), 0, max(0, content - height))
   if not s.isNil:
@@ -555,15 +571,19 @@ proc drawScrolled*(c: var AhCanvas; s: AhP3State; key: string; parent: AhNode;
     if w < width:
       # The scrollbar's column is on its row's ground (a stripe, a band or
       # the panel run on under it), so it parts nothing.
-      c.fill(row + r, col + w, width - w, 1, sub.grid.styleAt(src, col + w - 1).bg)
+      c.fill(row + r, col + w, width - w, 1, sub.grid.styleAt(src, underBar).bg)
   let delta = row - top
   for a in sub.areas:
     let r0 = max(a.row + delta, row)
     let r1 = min(a.row + a.height + delta, row + height)
     if r1 > r0 and a.name != "region":
       # An area that reaches the content's right edge runs on under the
-      # scrollbar's column.
-      let aw = if w < width and a.col + a.width == col + w: a.width + width - w else: a.width
+      # scrollbar's column. With the bar in the body's margin the content's
+      # areas keep their widths: one drawn across the margin covers the bar's
+      # column already, and one that stops short of it stops there.
+      let aw = if w < width and not barInMargin and a.col + a.width == col + w:
+                 a.width + width - w
+               else: a.width
       c.areas.add AhArea(name: a.name, row: r0, col: a.col, width: aw,
                          height: r1 - r0, bg: a.bg)
   for n in sub.root.children:

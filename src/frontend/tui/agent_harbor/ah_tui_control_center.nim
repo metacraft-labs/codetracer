@@ -424,8 +424,14 @@ proc drawControlCenter*(c: var AhCanvas; vm: ControlCenterVM; row, col, width, h
     let body: ScrolledBody = proc(sub: var AhCanvas; parent: AhNode; top, w: int): int =
       # A row of the column's ground under the last recent launch.
       sub.drawLaunchBody(parent, vm, top, col, w, press) + 1
+    # The body keeps a cell of the column's ground at its right edge at
+    # every width, and the scrollbar takes that cell (`barInMargin`): the
+    # form, the send line and its hint keep the widths the column gives them
+    # whether it scrolls or not (at 95x40 the hint was cut a cell short
+    # while the bar took a cell of the content instead).
     discard c.drawScrolled(scroll, ControlCenterScrollKey, launch, row + head, col, launchW,
-                           height - head, c.tone.body, "", "", body, frames = ScrolledFrames)
+                           height - head, c.tone.body, "", "", body, frames = ScrolledFrames,
+                           barInMargin = true)
     discard c.drawOverview(host, vm, row, col + launchW + 1, width - launchW - 1, height,
                            press, bounded = true)
   else:

@@ -103,9 +103,10 @@ suite "CTF-P2c: the GPUI control center":
 
   test "a column too short for the whole form folds it to its summary":
     # 760x640: the launch column cannot hold the whole form with the answer
-    # and the recent launches under it, and a GPUI window does not scroll:
-    # the form folds to its summary, as the terminal's does (study D75,
-    # D84); at a laptop's size it is whole.
+    # and the recent launches under it, and a GPUI window does not scroll
+    # the tab yet: the form folds to its summary (study D75, D84), where the
+    # web's and the terminal's tabs scroll to it; at a laptop's size it is
+    # whole.
     for fixture in ["populated", "launching", "launched", "launch-failed"]:
       let m = mount(fixture, 760, 640)
       let summaries = m.view.tagged("form-summary")
@@ -337,7 +338,7 @@ suite "CTF-P2c: the GPUI control center":
     check e.view.tagged("initiative").len == 0
     e.dispose()
     # One column: an empty fleet keeps the whole form where its overview's
-    # own lines fit under it (study D84), as the terminal does.
+    # own lines fit under it (study D84).
     let es = mount("empty", 360, 900)
     check es.view.fact("columns") == "one"
     check es.view.tagged("form-summary").len == 0

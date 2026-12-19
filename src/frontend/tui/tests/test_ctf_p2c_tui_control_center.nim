@@ -541,6 +541,43 @@ suite "CTF-P2c: the terminal control center":
     check scrolled > 0
     check pressed > 0
 
+  test "the send line's hint is drawn whole while the launch column scrolls":
+    # The scrollbar takes the launch column's right margin, not a cell of
+    # its content: at 95x40, where the column scrolls, the send line keeps
+    # the width it has where the column does not scroll, so its hint is
+    # drawn whole (it was `Type the instruction to laun…` while the bar took
+    # a content cell) and `Launch` ends a cell short of the column's edge,
+    # at every size and in one column too.
+    var scrolling = 0
+    for (cols, rows) in [(95, 40), (180, 56), (45, 56), (70, 24)]:
+      for fixture in ["populated", "launched"]:
+        for mode in [dmDark, dmLight]:
+          let at = $cols & "x" & $rows & " " & fixture & " " & $mode
+          let m = mount(fixture, cols, rows, mode)
+          let hint = m.reveal("send-hint")
+          check not hint.isNil
+          if hint.isNil:
+            echo "  ", at, ": no screen shows the send line's hint whole"
+            m.dispose()
+            continue
+          let words = hint.attr("send-hint")
+          var drawn = ""
+          for col in hint.col ..< hint.col + hint.width:
+            drawn.add m.canvas.grid.runeAt(hint.row, col)
+          if drawn != words: echo "  ", at, ": the hint drawn as ", drawn
+          check words.len > 0
+          check drawn == words
+          let launch = m.view.first("cc-launch")
+          let button = m.view.first("send").first("button")
+          check m.shownWhole(button)
+          check button.col + button.width == launch.col + launch.width - 1
+          if m.view.attr("columns") == "two" and m.view.all("scrollbar").len == 1:
+            inc scrolling
+          m.dispose()
+    # The panel size is where the launch column scrolls: both fixtures, both
+    # themes.
+    check scrolling == 4
+
   test "a locked form's fields read as sent, and the instruction is never cut":
     # 95x40: the 40-character task does not fit the field's 39 cells; it
     # wraps rather than being cut in its middle (study D84). Locked, the
