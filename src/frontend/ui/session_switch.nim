@@ -228,6 +228,13 @@ proc ensureLaunchCaptionModel*(data: Data; programMenu: MenuNode) =
     discard data.makeMenuComponent()
   data.ui.menuNode = programMenu
 
+var beforeSessionSwitch*: proc() = nil
+  ## Run by `switchSession` before it shows another recording's session,
+  ## whatever started the switch: a tab's press, its `+`, the menu's new
+  ## trace tab, a trace opened in a new tab. The desktop window's Agent
+  ## Harbor half sets it (`ui/agent_harbor_sessions`) to hide a shown
+  ## session's view, which otherwise stays over the session switched to.
+
 proc switchSession*(data: Data, targetIndex: int)
   ## Forward declaration — defined below, called by createNewSession.
 
@@ -610,6 +617,7 @@ proc switchSession*(data: Data, targetIndex: int) =
 
   clog "session_switch: switching from session " &
     $data.activeSessionIndex & " to " & $targetIndex
+  if not beforeSessionSwitch.isNil: beforeSessionSwitch()
 
   # 1. Hide the current session's container.
   let currentContainer = getSessionContainer(data.activeSessionIndex)

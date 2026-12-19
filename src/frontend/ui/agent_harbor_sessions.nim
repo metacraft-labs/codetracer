@@ -69,6 +69,7 @@ import ../viewmodel/input/agent_harbor_activity_input
 import isonim/web/web_renderer
 from ./key_router import registerHostOperation
 from ./session_tabs import CaptionBarAgentHarbor, installCaptionBarAgentHarbor
+from ./session_switch import nil
 from ./agent_harbor_session_composer import drawSessionComposer
 from ../stories/dom_activity_presses import copyToClipboard
 from ../viewmodel/platform/platform import openAgentHarborAction
@@ -505,3 +506,8 @@ proc installCaptionBarSessions*() =
     discard stepAgentHarborInbox(true))
   registerHostOperation("inbox.previous", proc() =
     discard stepAgentHarborInbox(false))
+  # Any switch to a recording's session (its tab, the `+`, the menu's new
+  # trace tab, a trace opened in a new tab) hides a shown session's view:
+  # the view sits over the panes and the welcome screen, so left shown it
+  # covered the session just switched to.
+  session_switch.beforeSessionSwitch = showRecordings

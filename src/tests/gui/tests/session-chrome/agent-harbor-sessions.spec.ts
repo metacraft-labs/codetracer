@@ -258,7 +258,7 @@ test.describe("CTF-M3: Agent Harbor sessions in the desktop caption bar", () => 
       }, selector);
     }
 
-    test("a session's tab shows its view over the welcome screen, and the welcome tab shows it again", async ({ ctPage }, testInfo) => {
+    test("a session's tab shows its view over the welcome screen; the welcome tab and the + show theirs again", async ({ ctPage }, testInfo) => {
       await expect(ctPage.locator(".welcome-screen-wrapper")).toBeVisible({ timeout: 60_000 });
       await expect(ctPage.locator(item)).toHaveText("2 Agent Harbor sessions", { timeout: 60_000 });
 
@@ -271,6 +271,11 @@ test.describe("CTF-M3: Agent Harbor sessions in the desktop caption bar", () => 
       // (its Send is disabled until there is text, and a disabled button
       // takes no pointer events, so the field is what a press reaches first).
       await expect.poll(() => onTop(ctPage, `${sessionView} [data-ah-input="instruction"]`)).toBe("on top");
+      // With text in the field, Send is enabled, and it is what a press on it
+      // reaches (a disabled button takes no pointer events).
+      await ctPage.locator(`${sessionView} [data-ah-input="instruction"]`).fill("Keep the retry budget.");
+      await expect(ctPage.locator(`${sessionView} [data-ah-action="Send"]`)).toBeEnabled();
+      await expect.poll(() => onTop(ctPage, `${sessionView} [data-ah-action="Send"]`)).toBe("on top");
       await ctPage.screenshot({ path: testInfo.outputPath("welcome-1-session.png") });
 
       // The welcome screen's own tab: the welcome screen again, mounted as
@@ -280,6 +285,18 @@ test.describe("CTF-M3: Agent Harbor sessions in the desktop caption bar", () => 
       await expect.poll(() => onTop(ctPage, ".welcome-screen-wrapper")).toBe("on top");
       await expect(ctPage.locator(sessionTab)).toHaveCount(1);
       await ctPage.screenshot({ path: testInfo.outputPath("welcome-2-back.png") });
+
+      // The session's tab again, then the "+": the new tab's welcome screen
+      // is what the window shows, not the session's view left over it.
+      await ctPage.locator(sessionTab).click();
+      await expect.poll(() => onTop(ctPage, sessionView)).toBe("on top");
+      const recordingTabs = await ctPage.locator(".session-tab:not(.agent-harbor-session)").count();
+      await ctPage.locator(".session-tab-add").click();
+      await expect(ctPage.locator(".session-tab:not(.agent-harbor-session)")).toHaveCount(recordingTabs + 1);
+      await expect(ctPage.locator(sessionView)).toBeHidden();
+      await expect.poll(() => onTop(ctPage, ".welcome-screen-wrapper")).toBe("on top");
+      await expect(ctPage.locator(sessionTab)).toHaveCount(1);
+      await ctPage.screenshot({ path: testInfo.outputPath("welcome-3-plus.png") });
     });
   });
 
