@@ -306,6 +306,42 @@ lint_step "shellcheck: flake pin alignment guard" \
 lint_step "shellcheck: reprobuild dependency pins guard" \
 	shellcheck scripts/test-reprobuild-dependency-pins.sh
 
+# scripts/check-reprobuild-matches-org-pin.sh holds flake.lock's `reprobuild`
+# node, repro.lock and locks/*.lock at the organisation's pin
+# (`pins/reprobuild.json` of metacraft-github-actions, at the revision
+# flake.lock records). Its contract suite is bash, git and python3 over a
+# local fixture repository, under a few seconds. The real-tree run reads the
+# pin from the Nix store when the input is already there (nix is on PATH in
+# this stage), and otherwise fetches that one revision with git.
+#
+# --require-on-dev is CI-only: it also requires the locked
+# metacraft-github-actions revision to be on that repository's `dev` (it
+# fetches dev's commit history with git), so a lock that points at a pin bump
+# still under review fails here until the bump is promoted. The pre-commit /
+# pre-push hook omits it and stays offline-capable.
+lint_step "shellcheck: reprobuild org pin check" \
+	shellcheck scripts/check-reprobuild-matches-org-pin.sh
+lint_step "contract suite: reprobuild org pin check" \
+	bash ci/test/reprobuild-org-pin-test.sh
+lint_step "reprobuild is the organisation's pin, on metacraft-github-actions dev (flake.lock, repro.lock, locks/*.lock)" \
+	bash scripts/check-reprobuild-matches-org-pin.sh --require-on-dev
+
+# scripts/check-reprobuild-shell-is-pin-build.sh holds the `repro` the dev
+# shells ship to the pin's own build: the `reprobuild` in devShells.default
+# and devShells.ci must have the drvPath and outPath of the pin's
+# `packages.<system>.<attrs.repro>`, and flake.lock may carry no `follows`
+# from this flake into Reprobuild's inputs. The check above compares revs and
+# narHashes, which a `follows` leaves untouched while it changes the binary.
+# Its contract suite evaluates `path:` fixture flakes of plain derivations,
+# about a second. The real-tree run evaluates both shells and the pin's
+# Reprobuild, builds nothing, and needs the inputs those evaluations read.
+lint_step "shellcheck: reprobuild shell is the pin's build check" \
+	shellcheck scripts/check-reprobuild-shell-is-pin-build.sh
+lint_step "contract suite: reprobuild shell is the pin's build check" \
+	bash ci/test/reprobuild-shell-is-pin-build-test.sh
+lint_step "the dev shells' repro is the organisation pin's own build (drvPath and outPath; no follows into reprobuild)" \
+	bash scripts/check-reprobuild-shell-is-pin-build.sh
+
 # scripts/test-pinned-repro-sibling-recipes.sh runs the pinned reprobuild's
 # `repro` over the sibling recipes codetracer's build enters with `repro exec`.
 # Same reason: under scripts/, out of the glob's reach.
