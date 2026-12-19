@@ -5,6 +5,11 @@ name: test (headless DAP, Windows)
 # (ci/test/workflow-file-size-test.sh).
 on:
   workflow_call:
+    secrets:
+      CI_TOKEN_PROVIDER_APP_ID:
+        required: false
+      CI_TOKEN_PROVIDER_PRIVATE_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -95,7 +100,7 @@ jobs:
           gh-token: ${{ steps.ci_token.outputs.token }}
           env-ps1-path: ./env.ps1
           siblings: |
-            codetracer-native-recorder=f31b729ab5c307900c31a47d87f35166a57f48ca
+            codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
             # A bare name takes the revision this commit's repro.lock pins. Only a
             # sibling the public lock cannot carry is named by commit, at its home's
             # revision (setup-db-backend-siblings/action.yml explains both).

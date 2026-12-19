@@ -86,7 +86,8 @@ proc invokeAdd(cb: AgentHarborTabCallbacks) =
   if cb.onAdd != nil: cb.onAdd()
 
 when defined(js):
-  proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  when not declared(isonim_dom.stopPropagation):
+    proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
 
 proc renderTab[R](r: R; vm: SessionTabStripVM; cb: AgentHarborTabCallbacks;
                   tab: SessionItem; closable: bool; opensMenu = false): auto =

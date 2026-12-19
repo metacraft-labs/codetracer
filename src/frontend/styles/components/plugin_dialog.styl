@@ -1,0 +1,105 @@
+@import "../generated/index"
+@import "font_stacks"
+// The plugins' dialog (D-80): the recovery chord's "Keyboard taken back"
+// box, a plugin's grant screen, the plugin log and the plugins' status. One
+// `<dialog class="plugin-dialog">`, built by src/frontend/ui/plugin_panes.nim.
+//
+// It had no stylesheet at all, so it drew the browser's own dialog: a white
+// box with a thick black border in both themes, and grey browser buttons.
+// The design system has no dialog component yet, so this one follows the
+// app's other dialog (file_conflict_dialog.styl): panel surface, the theme's
+// border, 16px corners (DIALOG_RADIUS), a dimmed backdrop. Its buttons are the shared
+// `ct-button-md-*` (D-41), so they need no rules here beyond their placement.
+//
+// Spacing, top to bottom: title, 8px, text, 16px, the plugin rows, 12px, the
+// note, then at least 24px before the buttons (never let a button sit tight
+// under content).
+
+.plugin-dialog
+  box-sizing: border-box
+  width: 35rem
+  max-width: calc(100vw - 3rem)
+  max-height: calc(100vh - 3rem)
+  margin: auto
+  padding: 1.25rem
+  border: 0.0625rem solid colors-ui-border-secondary
+  border-radius: DIALOG_RADIUS
+  background: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+  font-size: 0.875rem
+  // Running interface text: 300 dark, 400 light (typography.md).
+  font-weight: by-mode(300, 400)
+  line-height: 1.25rem
+  // A still box: the one shadow costs nothing after it is drawn.
+  box-shadow: 0 0.75rem 2rem alpha(colors-base-black, 0.35)
+
+  // Laid out only while open: `display` on a closed `<dialog>` would show it.
+  &[open]
+    display: flex
+    flex-direction: column
+
+  &::backdrop
+    background: alpha(colors-base-black, 0.42)
+
+.plugin-dialog-title
+  margin: 0 0 0.5rem
+  // header/heading-md: 16px; weight 300 dark (no weight above 300), 500 light.
+  font-size: 1rem
+  line-height: 1.5rem
+  font-weight: by-mode(300, 500)
+  color: colors-ui-text-primary-headings
+  overflow-wrap: anywhere
+
+.plugin-dialog-body
+  margin: 0
+  white-space: pre-wrap
+  overflow-wrap: anywhere
+  // A long answer (a grant screen, the status) scrolls inside the dialog;
+  // the title and the buttons stay in view.
+  flex: 0 1 auto
+  min-height: 0
+  overflow-y: auto
+
+// The plugin log is program output: the code font (typography.md).
+.plugin-dialog-body-code
+  font-family: FONT_CODE
+  font-size: 0.75rem
+  font-weight: 400
+  line-height: 1.125rem
+
+// One row per plugin that held the keyboard: its name, then its buttons.
+.plugin-dialog-plugins
+  display: flex
+  flex-direction: column
+  margin-top: 1rem
+  border-top: 0.0625rem solid colors-ui-border-secondary
+
+.plugin-dialog-plugin
+  display: flex
+  align-items: center
+  gap: CONTROL_GAP
+  padding: 0.5rem 0
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+
+.plugin-dialog-plugin-name
+  flex: 1 1 auto
+  min-width: 0
+  color: colors-ui-text-primary-headings
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+
+.plugin-dialog-plugin button
+  flex: none
+
+.plugin-dialog-note
+  margin-top: 0.75rem
+  color: colors-ui-text-primary-body-subtle
+
+.plugin-dialog-actions
+  display: flex
+  flex-wrap: wrap
+  justify-content: flex-end
+  gap: CONTROL_GAP
+  margin-top: 1.5rem

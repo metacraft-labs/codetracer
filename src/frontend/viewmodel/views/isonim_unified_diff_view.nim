@@ -27,6 +27,7 @@ when defined(js):
 
 import ../viewmodels/vcs_vm
 import ../viewmodels/diff_document
+import ../viewmodels/agent_activity_text
 
 export signals, computation, components
 
@@ -60,6 +61,7 @@ type
     ## rely on.
     onCopySelectedHunks*: proc()
     onStageSelectedHunks*: proc()
+    onDiscardSelectedHunks*: proc()
     onClearSelectedHunks*: proc()
     onOpenFullFile*: proc(path: string)
       ## The heading's file name was clicked: open the full file
@@ -84,27 +86,38 @@ proc renderHunkToolbar[R, N](r: R; vm: VCSVM;
       span(class = "hunk-toolbar-count"):
         text hunkToolbarText(vm.selectedHunkCount.val)
       tdiv(ref = actions, class = "hunk-toolbar-actions"):
-        tdiv(class = "hunk-toolbar-button",
-             onclick = proc() =
-               if callbacks.onCopySelectedHunks != nil:
-                 callbacks.onCopySelectedHunks()):
+        # All three are the panels' extra-small text button
+        # (`ct-button-text-xs-tertiary`, button.styl), like the State pane's
+        # "Show in side panel" (Nikolay, 2026-12-15): no indigo fill.
+        button(class = "hunk-toolbar-button ct-button-text-xs-tertiary",
+               onclick = proc() =
+                 if callbacks.onCopySelectedHunks != nil:
+                   callbacks.onCopySelectedHunks()):
           text copyButtonText(vm.hunkCopyFeedback.val)
   # VCS-Panel.md, "DeepReview Mode": "Commit operations: Disabled (read-only
-  # view)".  Staging is offered only where there is a working tree to stage
-  # into; selection and copy-as-patch stay available in both modes.
+  # view)".  Staging and discarding are offered only where there is a working
+  # tree to mutate; selection and copy-as-patch stay available in both modes.
   if vm.mutatingHunkOpsEnabled():
     let stage = ui(r):
-      tdiv(class = "hunk-toolbar-button",
-           onclick = proc() =
-             if callbacks.onStageSelectedHunks != nil:
-               callbacks.onStageSelectedHunks()):
+      button(class = "hunk-toolbar-button ct-button-text-xs-tertiary",
+             onclick = proc() =
+               if callbacks.onStageSelectedHunks != nil:
+                 callbacks.onStageSelectedHunks()):
         text "Stage hunks"
     r.appendChild(actions, stage)
+    let discardHunks = ui(r):
+      button(class = "hunk-toolbar-button ct-button-text-xs-tertiary",
+             `data-ct-vcs-discard-hunks` = "1",
+             onclick = proc() =
+               if callbacks.onDiscardSelectedHunks != nil:
+                 callbacks.onDiscardSelectedHunks()):
+        text "Discard hunks"
+    r.appendChild(actions, discardHunks)
   let clear = ui(r):
-    tdiv(class = "hunk-toolbar-button hunk-toolbar-button-subtle",
-         onclick = proc() =
-           if callbacks.onClearSelectedHunks != nil:
-             callbacks.onClearSelectedHunks()):
+    button(class = "hunk-toolbar-button hunk-toolbar-button-subtle ct-button-text-xs-tertiary",
+           onclick = proc() =
+             if callbacks.onClearSelectedHunks != nil:
+               callbacks.onClearSelectedHunks()):
       text "Clear"
   r.appendChild(actions, clear)
   bar
@@ -112,6 +125,19 @@ proc renderHunkToolbar[R, N](r: R; vm: VCSVM;
 proc opensFullFile(entry: DiffFileEntry): bool =
   ## A deleted file has no full file to open.
   not isDeletedStatus(entry.status)
+
+proc headerStatusClass(status: string): string =
+  ## The status letter coloured as the VCS panel colours it
+  ## (`accordionFileStatusClass`, isonim_vcs_view; Nikolay, 2026-12-15), with
+  ## the same design-system tokens (components/unified_diff.styl). Literal
+  ## strings, one per status.
+  case status
+  of "A", "added": "unified-diff-file-header-status vcs-accordion-status-added"
+  of "D", "deleted": "unified-diff-file-header-status vcs-accordion-status-deleted"
+  of "M", "modified": "unified-diff-file-header-status vcs-accordion-status-modified"
+  of "C", "copied": "unified-diff-file-header-status vcs-accordion-status-copied"
+  of "R", "renamed": "unified-diff-file-header-status vcs-accordion-status-renamed"
+  else: "unified-diff-file-header-status vcs-accordion-status-other"
 
 proc headerPathClass(entry: DiffFileEntry): string =
   if entry.opensFullFile:
@@ -140,17 +166,27 @@ proc renderFileHeader[R, N](r: R; entry: DiffFileEntry;
   ## is what a file header should have been all along.
   ui(r):
     tdiv(class = UnifiedDiffFileHeaderClass):
-      span(class = UnifiedDiffFileHeaderStatusClass):
+      span(class = headerStatusClass(entry.status)):
         text entry.status
       # VCS-Panel.md: "the path in the heading is a link that opens the full
       # file" — the way to the full file while a click on a file row opens
       # the diff (the owner's 2026-10-23 decision).
+      let displayPath = formatDiffDisplayPath(entry.path)
       span(class = headerPathClass(entry),
-           title = (if entry.opensFullFile: "Open " & entry.path else: ""),
+           title = (if entry.opensFullFile: "Open " & displayPath else: ""),
            onclick = openFullFileHandler(callbacks, entry)):
-        text entry.path
+        text displayPath
+      # "+8 -3" as two pieces so each takes its colour — added lines green,
+      # removed red, the VCS panel's `vcs-accordion-file-adds` / `-dels`
+      # tokens (Nikolay, 2026-12-15). Same text as `fileStatsText`, which
+      # still decides whether there is any.
       span(class = UnifiedDiffFileHeaderStatsClass):
-        text fileStatsText(entry.additions, entry.deletions)
+        if fileStatsText(entry.additions, entry.deletions).len > 0:
+          span(class = "unified-diff-file-header-adds"):
+            text "+" & $entry.additions
+          text " "
+          span(class = "unified-diff-file-header-dels"):
+            text "-" & $entry.deletions
 
 proc renderUnifiedDiffTab*[R, N](r: R; vm: VCSVM;
                                   editorHostId = "unifiedDiffEditor-0";

@@ -14,7 +14,9 @@
 ##     region towards a side;
 ##   * `edgeQuery` / `entryTarget` — the same answers in the shape a window
 ##     manager nesting this layout asks them: can the app do it, or is it at
-##     its edge, and which pane does focus land on when it comes in.
+##     its edge, and which pane does focus land on when it comes in;
+##   * `nearestDividerOf` — which divider a modifier right-drag inside a pane
+##     resizes (Layout-Gestures §5.5, §7.1a).
 ##
 ## Each takes regions OR derives them: a front end passes the rectangles it
 ## painted (any unit — cells, pixels), so the answer matches what the user
@@ -26,6 +28,7 @@
 import std/[options]
 
 import ./layout_model
+import ./layout_interaction
 
 type
   Direction* = enum
@@ -449,3 +452,150 @@ proc entryTarget*(regions: openArray[PaneRect]; fromSide: Direction;
       best = i
       bestGap = gap
   regions[best].id
+
+# ---------------------------------------------------------------------------
+# The nearest divider (Layout-Gestures §5.5, §7.1a: `Ctrl+Alt` + right-drag)
+# ---------------------------------------------------------------------------
+
+type
+  DividerRef* = object
+    ## One divider, named the way `layout_interaction.beginResizeDivider`
+    ## takes it: the divider between children `index` and `index + 1` of the
+    ## row or column at `containerPath` (`nodePath`'s spelling; `""` is the
+    ## root).
+    containerPath*: string
+    index*: int
+    axis*: SplitAxis
+      ## `saRow`: a vertical divider, moved left and right; `saColumn`: a
+      ## horizontal one, moved up and down.
+    distance*: float
+      ## From the pressed region's chosen side to the divider, in the
+      ## regions' unit.
+
+  DividerPlace = object
+    reference: DividerRef
+    at: float          ## x of a vertical divider, y of a horizontal one
+    lo, hi: float      ## its extent along the other axis
+
+proc boxOf(node: LayoutNode; regions: openArray[PaneRect]):
+    Option[tuple[x0, y0, x1, y1: float]] =
+  ## The bounding box of the regions `node` shows: a pane's own region, a
+  ## stack's active tab's, a container's union. `none` when nothing of it is
+  ## painted.
+  if node.isNil:
+    return
+  var ids: seq[PaneId] = @[]
+  case node.kind
+  of lnPane:
+    ids.add node.id
+  of lnStack:
+    if node.activeIndex >= 0 and node.activeIndex < node.children.len:
+      ids.add node.children[node.activeIndex].id
+  of lnRow, lnColumn:
+    for c in node.children:
+      let b = boxOf(c, regions)
+      if b.isSome:
+        if result.isNone:
+          result = b
+        else:
+          var u = result.get
+          u.x0 = min(u.x0, b.get.x0); u.y0 = min(u.y0, b.get.y0)
+          u.x1 = max(u.x1, b.get.x1); u.y1 = max(u.y1, b.get.y1)
+          result = some(u)
+    return
+  for r in regions:
+    if r.id in ids:
+      return some((r.x, r.y, r.x + r.w, r.y + r.h))
+
+proc dividersOf(node: LayoutNode; path: string; regions: openArray[PaneRect];
+                into: var seq[DividerPlace]) =
+  ## Every divider of the tree that is painted, in pre-order (a container's
+  ## own dividers, left to right or top to bottom, before its children's) —
+  ## the document order of GoldenLayout's splitters, which the desktop's rule
+  ## broke ties by. A divider sits midway between the two neighbouring boxes
+  ## and spans its container's box.
+  if node.isNil or node.kind notin {lnRow, lnColumn}:
+    return
+  let whole = boxOf(node, regions)
+  if whole.isSome:
+    for i in 0 ..< node.children.len - 1:
+      let a = boxOf(node.children[i], regions)
+      let b = boxOf(node.children[i + 1], regions)
+      if a.isNone or b.isNone:
+        continue
+      if node.kind == lnRow:
+        into.add DividerPlace(
+          reference: DividerRef(containerPath: path, index: i, axis: saRow),
+          at: (a.get.x1 + b.get.x0) / 2, lo: whole.get.y0, hi: whole.get.y1)
+      else:
+        into.add DividerPlace(
+          reference: DividerRef(containerPath: path, index: i, axis: saColumn),
+          at: (a.get.y1 + b.get.y0) / 2, lo: whole.get.x0, hi: whole.get.x1)
+  for i, c in node.children:
+    dividersOf(c, childPathOf(path, i), regions, into)
+
+proc nearestDividerOf*(layout: Layout; regions: openArray[PaneRect];
+                       at: tuple[x, y: float]; reach = 64.0;
+                       slack = 24.0): Option[DividerRef] =
+  ## The divider a `Ctrl+Alt` + right-drag pressed at `at` resizes, from the
+  ## regions the caller painted (any unit; `reach` and `slack` are in it, and
+  ## their defaults are the desktop's pixels). The rule is the desktop's
+  ## GoldenLayout one, moved into the core so every front end answers the
+  ## same press with the same divider:
+  ##
+  ## 1. The pressed region is the first region containing `at` (edges
+  ##    included). None, or a region the tree does not place (an open docked
+  ##    pane's band): `none`.
+  ## 2. Its quadrant picks one vertical side (the right edge when `at` is in
+  ##    the right half, a press on the midline counting as right) and one
+  ##    horizontal side (the bottom edge in the bottom half).
+  ## 3. Candidates are the painted dividers whose extent covers the press
+  ##    within `slack`: vertical ones by `at.y`, horizontal ones by `at.x`.
+  ##    Each is measured from the chosen side on its axis.
+  ## 4. The nearest vertical divider wins if it is within `reach`; else the
+  ##    nearest horizontal one within `reach`; else, beyond reach, the nearest
+  ##    vertical one, then the nearest horizontal one. Vertical goes first
+  ##    whatever the two distances, as on the desktop. Equal distances go to
+  ##    the earlier divider in pre-order.
+  ## 5. `none` when no divider covers the press: a lone pane, or a region with
+  ##    no divider along either of its extents.
+  ##
+  ## The answer feeds `beginResizeDivider(layout, r.containerPath, r.index)`.
+  var pressed = -1
+  for i, r in regions:
+    if at.x >= r.x - Eps and at.x <= r.x + r.w + Eps and
+       at.y >= r.y - Eps and at.y <= r.y + r.h + Eps:
+      pressed = i
+      break
+  if pressed < 0:
+    return none(DividerRef)
+  let r = regions[pressed]
+  if layout.tree.find(r.id).isNil:
+    return none(DividerRef)   # an open docked pane's band: no divider of the tree
+  let sideX = if at.x >= r.x + r.w * 0.5: r.x + r.w else: r.x
+  let sideY = if at.y >= r.y + r.h * 0.5: r.y + r.h else: r.y
+  var places: seq[DividerPlace] = @[]
+  dividersOf(layout.tree, "", regions, places)
+  var bestV, bestH = -1
+  var distV, distH = Inf
+  for i, p in places:
+    if p.reference.axis == saRow:
+      if at.y >= p.lo - slack and at.y <= p.hi + slack:
+        let d = abs(p.at - sideX)
+        if d < distV:
+          distV = d; bestV = i
+    else:
+      if at.x >= p.lo - slack and at.x <= p.hi + slack:
+        let d = abs(p.at - sideY)
+        if d < distH:
+          distH = d; bestH = i
+  let pick =
+    if bestV >= 0 and distV <= reach: bestV
+    elif bestH >= 0 and distH <= reach: bestH
+    elif bestV >= 0: bestV
+    else: bestH
+  if pick < 0:
+    return none(DividerRef)
+  var answer = places[pick].reference
+  answer.distance = if pick == bestV: distV else: distH
+  some(answer)

@@ -1,3 +1,4 @@
+@import "font_stacks"
 // CODE TEXT — every element that must use Space Mono (the font rule is written
 // down in components/font_family.styl).
 //
@@ -22,11 +23,14 @@
 .call-arg-name
 .call-arg-text
 .return-text
-.ct-origin-hop
+// The side panel's hop row holds labels too ("confidence 0.7", "1 operand
+// snapshot"), so only its place in the source and its operand values are code.
+.ct-origin-hop-location
+.ct-origin-operand
 .ct-origin-terminator-row
 .ct-origin-badge-text
 .ct-origin-badge-fn
-  font-family: "SpaceMono"
+  font-family: FONT_CODE
 
 // Event log and table cells: ticks, indexes and program output.  Header cells
 // and the empty-table message stay on the interface face.
@@ -34,7 +38,7 @@
 .rr-ticks-time
 .direct-location-rr-ticks
 .data-table td:not(.dt-empty):not(.dataTables_empty)
-  font-family: "SpaceMono"
+  font-family: FONT_CODE
 
 // Flow steps, low-level instructions and addresses.
 .flow-step-index
@@ -49,28 +53,28 @@
 .low-level-code-instruction-source
 .low-level-code-instruction-count
 .low-level-code-address
-  font-family: "SpaceMono", "FiraMono", monospace
+  font-family: FONT_CODE_FACE, "FiraMono", FONT_CODE_FALLBACK
 
-// Terminals: REPL, shell, build command, agent test and evidence output.
+// Terminals: REPL, shell, agent test and evidence output.  (The BUILD pane's
+// `.build-command-label` is its verdict in words since D-71, not a command.)
 [id^="replComponent-"] .repl-input-history
 [id^="replComponent-"] .repl-output-history
 .shell-output
 .shell-prompt
 .shell-event
 .recording-command
-.build-command-label
 .agent-test-row-output
 .agent-test-run-output
 .agent-evidence-command
 .agent-evidence-output
-  font-family: "SpaceMono"
+  font-family: FONT_CODE
 
 // Code typed into a terminal.  `!important`, and a class-qualified selector,
 // only to beat `input { font-family: "SpaceGrotesk" !important }` (input.styl),
 // which is right for every other field.
 .shell-component .shell-input
 #repl-input
-  font-family: "SpaceMono" !important
+  font-family: FONT_CODE !important
 
 // Locations, URLs and graphics data.
 .request-row .request-col-url
@@ -79,11 +83,10 @@
 .point-list-label
 .point-list-location
 .ct-process-tree-name
-.frame-viewer-selected-pixel
+.frame-viewer-player-url
 .frame-viewer-draw-call-name
 .frame-viewer-draw-call-pipeline
-.pixel-history-pixel
-.pixel-history-color-label
+.pixel-history-color-value
 .shader-debug-line-number
 .shader-debug-line-code
 .shader-debug-instruction-value
@@ -94,4 +97,4 @@
 .video-player-loupe-readout
 .video-player-loupe-rgba
 .video-player-selected-pixel
-  font-family: "SpaceMono"
+  font-family: FONT_CODE

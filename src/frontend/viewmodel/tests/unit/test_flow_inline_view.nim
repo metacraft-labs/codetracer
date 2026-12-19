@@ -130,7 +130,7 @@ suite "a variable's chip":
       @[("fontSize", "13px")],
       FlowChipHandlers(onViewMore: (proc(input: FlowInput) = inc opened)))
     let button = chip.byClass("flow-view-more-button")
-    check "flow-hide-content" in button.classes
+    check "flow-show-content" in button.classes  # the open eye: it shows more
     check button.styles["fontSize"] == "13px"
     discard button.fire("mousedown")
     check opened == 0             # CONTROL: no handler of its own

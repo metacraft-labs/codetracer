@@ -289,6 +289,9 @@ _tlf_tui_tier1_candidates() {
 	# (it needs no pty). Tier-1 flags are harmless to it: it links no
 	# grammar archive and imports no `isonim_tui`.
 	_tlf_glob src/tests/launcher 'test_*.nim'
+	# Unified syntax highlighting core suites (headless, linking the vendored
+	# Tree-sitter grammar archive that this lane provisions).
+	_tlf_glob src/frontend/viewmodel/syntax/tests 'test_*.nim'
 }
 
 # _tlf_reject PATTERN... — filter stdin, dropping any line matching any of the
@@ -328,6 +331,7 @@ ct-trace-units
 mcr-enrichment-units
 online-sharing-live
 identity-device-grant-live
+extensions-marketplace-live
 host-instantiations
 renderer-electron
 renderer-web
@@ -389,6 +393,7 @@ test_lane_description() {
 	mcr-enrichment-units) echo "ct upload / MCR-enrichment unit suites" ;;
 	online-sharing-live) echo "live sharing round-trip (compile-checked only, never executed)" ;;
 	identity-device-grant-live) echo "live OIDC device-grant probe (compile-checked only; it needs a running issuer AND a browser)" ;;
+	extensions-marketplace-live) echo "live Extensions Marketplace E2E suite (compile-checked only in CI; spawns local IsoNim marketplace binary when run)" ;;
 	host-instantiations) echo "JS-backend modules no other lane compiles: the facade's host instantiations and platform_host's Electron arm (compile-checked only)" ;;
 	renderer-electron) echo "the renderer entry points, BROWSER target, Electron arm (compile-checked only)" ;;
 	renderer-web) echo "the renderer entry point, BROWSER target, -d:ctWeb arm (compile-checked only)" ;;
@@ -676,7 +681,7 @@ test_lane_backend() {
 # ADD compile-only, never remove it.
 test_lane_is_compile_only() {
 	case "$1" in
-	online-sharing-live | identity-device-grant-live) echo 1 ;;
+	online-sharing-live | identity-device-grant-live | extensions-marketplace-live) echo 1 ;;
 	*) echo 0 ;;
 	esac
 }
@@ -811,6 +816,11 @@ test_lane_extra_flags() {
 		# exist and the probe does not compile.
 		echo "-d:ssl -d:useOpenssl3"
 		;;
+	extensions-marketplace-live)
+		# The E2E suite drives the native extensions client (std/httpclient),
+		# SessionPlugins, and ExtensionsPageVM together.
+		echo "--mm:orc --threads:on --path:src/frontend/viewmodel -d:ssl -d:useOpenssl3"
+		;;
 	ct-cli-units)
 		# src/ct/sourcemap.nim calls `GC_disable`, which only exists under the
 		# refc memory manager; with Nim 2.x's default ORC it is an undeclared
@@ -823,6 +833,12 @@ test_lane_extra_flags() {
 		# before the define was added: `undeclared identifier: 'newContext'`,
 		# i.e. the whole lane red, from a suite that touches no network.
 		echo "--mm:refc -d:ssl -d:useOpenssl3"
+		;;
+	cli-record)
+		# `src/tests/cli/ct_ci_parity_test.nim` exercises `ct ci` HTTP + OIDC
+		# refresh + loopback fixture server over `std/asynchttpserver` and
+		# `std/httpclient` (`api_client.nim` requires OpenSSL 3 and threads).
+		echo "-d:ssl -d:useOpenssl3 --threads:on"
 		;;
 	ct-test-incremental | ct-test-incremental-e2e)
 		# test_incremental_adapter_seam.nim imports `ct_incremental_adapter`,
@@ -1001,6 +1017,7 @@ test_lane_extra_flags() {
 		#       asserts the member count at both paths for the same reason.
 		local tui_flags="--path:src/frontend/viewmodel"
 		tui_flags="${tui_flags} -d:isonimTuiGrammarArchive=${PWD}/build/grammars/libcodetracer_tui_grammars.a"
+		tui_flags="${tui_flags} -d:ctGrammarArchive=${PWD}/build/grammars/libcodetracer_tui_grammars.a"
 		if [ -r build/grammars/tui-link-flags.txt ]; then
 			# `sed` rather than a read-and-loop: the file holds one line of
 			# whitespace-separated linker flags, and each has to reach `nim` as
@@ -1033,8 +1050,11 @@ test_lane_files() {
 
 	common-units)
 		# Discovery. src/common holds no test helpers, so the glob is the
-		# whole rule.
-		_tlf_find src/common '*_test.nim'
+		# whole rule. Also include top-level shared rich-html suite.
+		{
+			_tlf_find src/common '*_test.nim'
+			_tlf_find tests 'test_rich_html_*.nim'
+		} | LC_ALL=C sort
 		;;
 
 	ct-cli-units)
@@ -1099,6 +1119,13 @@ test_lane_files() {
 		# it. A file nothing collects and no guard misses is the quietest hole
 		# there is; naming it here is the whole fix.
 		echo ci/test/identity_live_device_grant_probe.nim
+		;;
+
+	extensions-marketplace-live)
+		# Compile-checked in CI; executed live against a running
+		# extensions_marketplace_server binary (from sibling codetracer-ci)
+		# when CODETRACER_MARKETPLACE_SERVER_BIN or sibling checkout is present.
+		echo src/tests/e2e/test_extensions_marketplace_e2e.nim
 		;;
 
 	host-instantiations)
@@ -1279,6 +1306,11 @@ test_lane_files() {
 		# is drawn into `#status` only while that tab is the one on screen.
 		echo src/frontend/tests/locals_answer_identity_test.nim
 		echo src/frontend/tests/later_session_launch_failure_test.nim
+		# `notification_time_unit_test.nim` holds a notice the renderer makes
+		# itself (`event_helpers.makeNotification`, behind `infoMessage` and
+		# its siblings) to stamping Unix SECONDS, the unit the engine uses and
+		# the notification history reads.
+		echo src/frontend/tests/notification_time_unit_test.nim
 		# `complete_move_redelivery_test.nim` holds the last move, asked for
 		# by a pane built after it, to reaching that pane only, and an editor
 		# to building its flow once for one jump that opens it.

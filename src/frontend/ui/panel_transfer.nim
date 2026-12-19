@@ -212,13 +212,15 @@ proc buildSendToWindowMenuItems*(
 
 var panelAttachRegistered = false
 
-proc registerPanelAttachHandler*(layout: GoldenLayout;
+proc registerPanelAttachHandler*(attach: proc(config: JsObject);
                                  hasTab: proc(sessionId: int): bool) =
   ## Register the IPC handler that listens for incoming panel configs
-  ## from other windows.  Call this once after the GL layout is initialised.
+  ## from other windows.  Call this once after the layout is initialised.
   ## The main process names the tab of this window that shows the pane's
   ## replay (`sessionId`); a pane for a tab this window does not have is
-  ## refused.
+  ## refused. `attach` places an accepted pane: GoldenLayout's
+  ## `handlePanelAttach`, or the native renderer's same placement
+  ## (`NativeDock.restorePane` at the start).
   let ipc = ipcRenderer()
   if ipc.isNil or ipc.isUndefined or panelAttachRegistered:
     return
@@ -232,7 +234,14 @@ proc registerPanelAttachHandler*(layout: GoldenLayout;
         ", which this window does not have"
       return
     console.log cstring"panel_transfer: attaching a pane of tab ", sid
-    handlePanelAttach(layout, config))
+    attach(config))
+
+proc registerPanelAttachHandler*(layout: GoldenLayout;
+                                 hasTab: proc(sessionId: int): bool) =
+  ## The GoldenLayout path's registration: an accepted pane is added by
+  ## `handlePanelAttach`.
+  registerPanelAttachHandler(proc(config: JsObject) =
+    handlePanelAttach(layout, config), hasTab)
 
 proc registerInitSessionHandler*() =
   ## Listen for the ``CODETRACER::init-session`` message sent by the main

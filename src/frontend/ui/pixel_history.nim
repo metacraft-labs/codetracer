@@ -25,8 +25,18 @@ var pixelHistoryVMProvider*: proc(): PixelHistoryVM
   ## The Visual Replay panes' model's Pixel History (`ui/video_player`): a
   ## row's click there shows the draw call in the Video Player and loads its
   ## shader (`VisualReplayPanesVM`).
+var pixelHistoryVMForStore*: proc(store: ReplayDataStore): PixelHistoryVM
+  ## Per-session provider so multi-process workspaces keep each session's
+  ## Pixel History independent.
+
+proc bindPixelHistoryVM*(vm: PixelHistoryVM) =
+  if not vm.isNil:
+    pixelHistoryVMInstance = vm
 
 proc initPixelHistoryVM(store: ReplayDataStore = nil) =
+  if not store.isNil and not pixelHistoryVMForStore.isNil:
+    pixelHistoryVMInstance = pixelHistoryVMForStore(store)
+    return
   if not pixelHistoryVMInstance.isNil:
     pixelHistoryVMInstance.bindReplayStore(store)
     return
@@ -63,9 +73,13 @@ proc loadPixelHistoryFromFrameViewer*(x, y, frame: int) =
 setPanelRenderer(Content.PixelHistory,
   proc(r: WebRenderer; host: dom_api.Element;
        session: SessionViewModel): dom_api.Element =
-    initPixelHistoryVM()
-    renderPixelHistoryPanel[WebRenderer, dom_api.Element](
-      r, pixelHistoryVMInstance))
+    let vm =
+      if not session.isNil and not session.store.isNil and not pixelHistoryVMForStore.isNil:
+        pixelHistoryVMForStore(session.store)
+      else:
+        initPixelHistoryVM()
+        pixelHistoryVMInstance
+    renderPixelHistoryPanel[WebRenderer, dom_api.Element](r, vm))
 
 method register*(self: PixelHistoryComponent, api: MediatorWithSubscribers) =
   self.api = api

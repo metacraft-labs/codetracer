@@ -7,7 +7,7 @@
 ##
 ## Spec: codetracer-specs/GUI/Debugging-Features/Visual-Replay.md
 
-import std/[options, strformat]
+import std/[math, options, strformat, strutils]
 
 import isonim/core/[computation, signals]
 import isonim/dsl/[ui, components]
@@ -23,6 +23,80 @@ import ../viewmodels/visual_replay_client
 # The generic procs expand the DSL at their instantiation site.
 export signals, computation, components
 
+# The panel's look is all in styles/components/video_player.styl (D-73): the
+# icons are Design System masks there, keyed by each button's class.
+when defined(js):
+  proc wireVpTrackPointer(
+      trackEl: isonim_dom.Element;
+      onEvent: proc(frac: float; phase: int)) {.importjs: """
+    (function(el, onEvent) {
+      if (!el || el.__ctVpTrackBound) return;
+      el.__ctVpTrackBound = true;
+      function measureRail() {
+        var rail = el.querySelector ? el.querySelector('.ct-vp-track-rail') : null;
+        if (rail) {
+          var rr = rail.getBoundingClientRect();
+          if (rr && rr.width > 0) return { left: rr.left, width: rr.width };
+        }
+        var rect = el.getBoundingClientRect();
+        if (!rect || rect.width <= 0) return null;
+        var pad = 4;
+        return { left: rect.left + pad, width: Math.max(1, rect.width - pad * 2) };
+      }
+      function fracFor(ev, lockedRect) {
+        var r = lockedRect || measureRail();
+        if (!r || r.width <= 0) return 0;
+        var rel = (ev.clientX - r.left) / r.width;
+        return Math.max(0, Math.min(1, rel));
+      }
+      el.addEventListener('pointerdown', function(ev) {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        var lockedRect = measureRail();
+        var rafId = 0;
+        var pendingFrac = 0;
+        var active = true;
+        if (el.setPointerCapture) {
+          try { el.setPointerCapture(ev.pointerId); } catch (_) {}
+        }
+        onEvent(fracFor(ev, lockedRect), 0);
+        function onMove(mv) {
+          if (!active) return;
+          pendingFrac = fracFor(mv, lockedRect);
+          if (typeof requestAnimationFrame === 'function') {
+            if (!rafId) {
+              rafId = requestAnimationFrame(function() {
+                rafId = 0;
+                if (active) onEvent(pendingFrac, 1);
+              });
+            }
+          } else {
+            onEvent(pendingFrac, 1);
+          }
+        }
+        function onUp(up) {
+          if (!active) return;
+          active = false;
+          if (rafId && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+          onEvent(fracFor(up, lockedRect), 2);
+        }
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+      });
+    })(#, #)""".}
+
+proc markVpIcon[R, N](r: R; host: N; iconName: string) =
+  ## Names the Design System icon a button draws (its mask is in
+  ## video_player.styl), for tests and tools.
+  r.setAttribute(host, "data-icon", iconName)
+
 ## Loupe geometry — keep these in lockstep with .video-player-loupe-canvas
 ## in styles/components/video_player.styl.
 ##
@@ -30,17 +104,16 @@ export signals, computation, components
 ##   "Diameter: 120 px (configurable). Magnification: 8× (samples an 11×11
 ##    pixel neighbourhood…)"
 ##
-## With an 11×11 grid at 8× we cover 88 px of the 120 px canvas; the
-## remaining 32 px (16 on each side) is margin between the magnified pixels
-## and the circular border, leaving room for the 2 px border + ring without
-## visually crowding the centre marker.
+## The magnification stays 8×, but the grid fills the circle: 15×15 samples
+## × 8 = 120 px (Nikolay, 2026-12-16). An 11×11 grid covered only 88 px and
+## left a 16 px black band inside the ring, which read as broken.
 const
   LoupeCanvasSize* = 120
-  LoupeGridRadius* = 5            ## (11 - 1) / 2 — pixels on either side of centre
-  LoupeGridSize* = LoupeGridRadius * 2 + 1   ## 11×11 sample grid
-  LoupePixelScale* = 8           ## device pixels per source pixel
-  LoupeGridPixels* = LoupeGridSize * LoupePixelScale   ## 88
-  LoupeGridOffset* = (LoupeCanvasSize - LoupeGridPixels) div 2  ## 16
+  LoupeGridRadius* = 7            ## (15 - 1) / 2 — pixels on either side of centre
+  LoupeGridSize* = LoupeGridRadius * 2 + 1   ## 15×15 sample grid
+  LoupePixelScale* = 8           ## canvas pixels per source pixel
+  LoupeGridPixels* = LoupeGridSize * LoupePixelScale   ## 120
+  LoupeGridOffset* = (LoupeCanvasSize - LoupeGridPixels) div 2  ## 0
 
 # ---------------------------------------------------------------------------
 # Display helpers.
@@ -52,15 +125,27 @@ proc displayIf(cond: bool): string =
 proc playStateLabel(vm: VideoPlayerVM): string =
   if vm.playState.val == Playing: "Pause" else: "Play"
 
-proc playStateIcon(vm: VideoPlayerVM): string =
-  if vm.playState.val == Playing: "⏸" else: "▶"
+proc playButtonClass(vm: VideoPlayerVM): string =
+  ## The icon is a mask (video_player.styl): play, or pause while playing.
+  if vm.playState.val == Playing:
+    "video-player-button video-player-play is-playing"
+  else:
+    "video-player-button video-player-play"
 
 proc rateBadge(vm: VideoPlayerVM): string =
   if vm.playState.val == Playing:
     let arrow = if vm.direction.val == Forward: "▶" else: "◀"
     arrow & " " & $int(vm.rate.val) & "×"
+  elif vm.isLiveMode.val:
+    "Live · " & livePreviewFpsLabel(vm.livePreviewFps.val)
   else:
     "Paused"
+
+proc rateBadgeClass(vm: VideoPlayerVM): string =
+  if vm.playState.val == Playing:
+    "video-player-rate-badge is-playing"
+  else:
+    "video-player-rate-badge"
 
 proc bufferingDisplay(vm: VideoPlayerVM): string =
   displayIf(vm.bufferingDegraded.val and vm.playState.val == Playing)
@@ -157,12 +242,44 @@ proc maxFrameValue(vm: VideoPlayerVM): string =
 proc currentFrameValue(vm: VideoPlayerVM): string =
   $vm.frameVm.currentFrame.val
 
+const
+  LoupeCursorGap = 24.0     ## px between the pointer and the circle
+  LoupeInfoWidth = 264.0    ## px, the coordinates + RGBA box (about)
+  LoupeBoxHeight = 176.0    ## px, the circle + the box under it
+  LoupeEdgeMargin = 4.0     ## px kept clear of the stage's edges
+
 proc magnifierStyle(vm: VideoPlayerVM): string =
+  ## Where the loupe sits in the stage: above-right of the pointer, so it
+  ## never hides the pixel being inspected; to the left when there is no room
+  ## on the right, and moved down / up to stay inside the stage (the
+  ## drop-down rule, D-63). The magnifier reports the pointer over the frame
+  ## image, so the image's place in the stage is added first.
   if vm.magnifier.val.isNone: return ""
   let m = vm.magnifier.val.get
-  ## Position the loupe slightly above-right of the cursor so it doesn't
-  ## occlude the pixel being inspected.
-  &"left: {m.displayX + 24:.0f}px; top: {m.displayY - 96:.0f}px;"
+  if not vm.stageCssRev.isNil:
+    discard vm.stageCssRev.val
+  let lay = vm.currentViewportLayout()
+  let cx = lay.imageLeft + m.displayX
+  let cy = lay.imageTop + m.displayY
+  let size = float(LoupeCanvasSize)
+  let infoOverhang = max(0.0, (LoupeInfoWidth - size) / 2.0)
+  let sw = vm.stageCssWidth
+  let sh = vm.stageCssHeight
+  var left = cx + LoupeCursorGap
+  if sw > 0.0 and left + size + infoOverhang > sw - LoupeEdgeMargin:
+    left = cx - LoupeCursorGap - size
+  var top = cy - size + LoupeCursorGap
+  if sh > 0.0:
+    # No room below for the readings box: the whole loupe goes above the
+    # pointer, so the box never lands on it.
+    if top + LoupeBoxHeight > sh - LoupeEdgeMargin:
+      top = cy - LoupeCursorGap - LoupeBoxHeight
+    top = min(top, sh - LoupeEdgeMargin - LoupeBoxHeight)
+    top = max(top, LoupeEdgeMargin)
+  if sw > 0.0:
+    left = min(left, sw - LoupeEdgeMargin - size - infoOverhang)
+    left = max(left, LoupeEdgeMargin + infoOverhang)
+  &"left: {left:.0f}px; top: {top:.0f}px;"
 
 proc magnifierReadout(vm: VideoPlayerVM): string =
   if vm.magnifier.val.isNone: return ""
@@ -183,6 +300,89 @@ proc selectedPixelText(vm: VideoPlayerVM): string =
     "Selected: " & $pixel.get.x & ", " & $pixel.get.y
   else:
     "No pixel selected"
+
+proc selectedPixelClass(vm: VideoPlayerVM): string =
+  ## Coordinates are program data (code face, code_font.styl); "No pixel
+  ## selected" is a sentence, so it stays in the interface face.
+  if vm.frameVm.selectedPixel.val.isSome:
+    "video-player-selected-pixel"
+  else:
+    "video-player-selected-pixel is-empty"
+
+proc modeBadgeClass(vm: VideoPlayerVM): string =
+  if vm.isLiveMode.val:
+    "ct-vp-mode-badge is-live"
+  elif vm.liveSessionAvailable.val:
+    "ct-vp-mode-badge is-history can-snap-live"
+  else:
+    "ct-vp-mode-badge is-history"
+
+proc modeBadgeLabel(vm: VideoPlayerVM): string =
+  if vm.isLiveMode.val: "Live" else: "History"
+
+proc modeBadgeTitle(vm: VideoPlayerVM): string =
+  if vm.isLiveMode.val:
+    "Live preview. Scrub back to replay the history"
+  elif vm.liveSessionAvailable.val:
+    "Replaying the history. Click to go back to live"
+  else:
+    "Replaying the history"
+
+proc nativeResText(vm: VideoPlayerVM): string =
+  let w = vm.frameVm.frameWidth.val
+  let h = vm.frameVm.frameHeight.val
+  if w > 0 and h > 0:
+    $w & "×" & $h
+  else:
+    ""
+
+proc spatialFitBtnClass(vm: VideoPlayerVM): string =
+  if vm.spatialZoomMode.val == szFit:
+    "ct-vp-spatial-btn ct-vp-spatial-fit is-active"
+  else:
+    "ct-vp-spatial-btn ct-vp-spatial-fit"
+
+proc spatial100BtnClass(vm: VideoPlayerVM): string =
+  if vm.spatialZoomMode.val == szActual100:
+    "ct-vp-spatial-btn ct-vp-spatial-100 ct-vp-spatial-readout is-active"
+  else:
+    "ct-vp-spatial-btn ct-vp-spatial-100 ct-vp-spatial-readout"
+
+proc toolInspectBtnClass(vm: VideoPlayerVM): string =
+  if vm.isLiveMode.val:
+    "ct-vp-spatial-btn ct-vp-tool-inspect is-dimmed"
+  elif vm.viewportTool.val == vtInspectPixel:
+    "ct-vp-spatial-btn ct-vp-tool-inspect is-active"
+  else:
+    "ct-vp-spatial-btn ct-vp-tool-inspect"
+
+proc toolPanBtnClass(vm: VideoPlayerVM): string =
+  if vm.isLiveMode.val:
+    "ct-vp-spatial-btn ct-vp-tool-pan is-dimmed"
+  elif vm.viewportTool.val == vtPan:
+    "ct-vp-spatial-btn ct-vp-tool-pan is-active"
+  else:
+    "ct-vp-spatial-btn ct-vp-tool-pan"
+
+proc liveEdgeBtnClass(vm: VideoPlayerVM): string =
+  if vm.isLiveMode.val:
+    "ct-vp-live-edge-btn is-live"
+  else:
+    "ct-vp-live-edge-btn"
+
+proc modeBadgeDisplay(vm: VideoPlayerVM): string =
+  ## History / Live only means something while a live program is attached: a
+  ## finished recording is all history, so the badge is hidden there
+  ## (Nikolay, 2026-12-16; it read as a button that did nothing).
+  if vm.liveSessionAvailable.val: "inline-flex" else: "none"
+
+proc liveEdgeBtnDisplay(vm: VideoPlayerVM): string =
+  if vm.liveSessionAvailable.val: "inline-flex" else: "none"
+
+proc fpsOptionValueStr(fps: float): string =
+  if fps <= 0.0: "0"
+  elif abs(fps - 0.5) < 0.05: "0.5"
+  else: $int(round(fps))
 
 # ---------------------------------------------------------------------------
 # Event handlers (button onclicks).
@@ -218,6 +418,29 @@ proc onStepDrawForwardClick(vm: VideoPlayerVM): proc() =
 proc onPickerClick(vm: VideoPlayerVM): proc() =
   result = proc() = vm.togglePicker()
 
+proc onModeBadgeClick(vm: VideoPlayerVM): proc() =
+  result = proc() =
+    if vm.liveSessionAvailable.val and not vm.isLiveMode.val:
+      vm.snapToLive()
+
+proc onSpatialFitClick(vm: VideoPlayerVM): proc() =
+  result = proc() = vm.setSpatialFit()
+
+proc onSpatial100Click(vm: VideoPlayerVM): proc() =
+  result = proc() = vm.setSpatialActual100()
+
+proc onSpatialZoomOutClick(vm: VideoPlayerVM): proc() =
+  result = proc() = vm.stepSpatialZoom(-1)
+
+proc onSpatialZoomInClick(vm: VideoPlayerVM): proc() =
+  result = proc() = vm.stepSpatialZoom(1)
+
+proc onToolInspectClick(vm: VideoPlayerVM): proc() =
+  result = proc() = vm.setViewportTool(vtInspectPixel, exitLiveIfNeeded = true)
+
+proc onToolPanClick(vm: VideoPlayerVM): proc() =
+  result = proc() = vm.setViewportTool(vtPan, exitLiveIfNeeded = true)
+
 # ---------------------------------------------------------------------------
 # Template.
 # ---------------------------------------------------------------------------
@@ -228,15 +451,97 @@ proc renderScrubTick[R, N](r: R; tick: proc(): ScrubTick): N =
          style = "left: " & $tick().leftPercent & "%"):
       text ""
 
+proc scrubberDockClass(vm: VideoPlayerVM): string =
+  if scrubDisabled(vm):
+    "video-player-scrubber ct-vp-scrubber-dock disabled"
+  else:
+    "video-player-scrubber ct-vp-scrubber-dock"
+
 proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
-  ## The panel's markup, for every renderer. The clear-frame ticks follow
-  ## ``FrameViewerVM.clearFrames`` reactively (``layoutScrubTicks`` maps
-  ## them to 0..100 % positions; legacy traces have none).
-  var ticks, scrub: N
+  ## The panel's markup, for every renderer. Uses the exact same 2-row
+  ## 3-Scrubber Loop-Iteration-Picker dock as Terminal Output:
+  ##   * Row 1: full-width Coarse frame scrubber + clear-frame ticks + readout pill
+  ##   * Row 2: `‹`/`›` 1-frame steppers + `Fine` time scrubber + `Precision`
+  ##            time-window span slider
+  mixin createElement, setAttribute, removeAttribute, clearChildren, appendChild,
+        createTextNode, setStyle
+  var
+    stageEl, imageEl, fpsSelectEl: N
+    ticks, scrub, pickerBtn: N
+    jumpStartBtn, rewindBtn, fastForwardBtn, jumpEndBtn: N
+    coarseWrap, coarseFill, zoomWin, coarseThumb: N
+    stepPrevBtn, stepNextBtn: N
+    precStartLbl, precWrap, precFill, precTicks, precThumb, precRange, precEndLbl: N
+    precIcon, zoomWrap, zoomFill, zoomThumb, zoomRange, zoomLabel: N
   let panel = ui(r):
     tdiv(class = rootClassFor(vm, "video-player-component isonim-video-player")):
+      ## --- Top Viewport & Live Preview Bar ---------------------------------
+      tdiv(class = "ct-vp-viewport-bar"):
+        tdiv(class = "ct-vp-live-group"):
+          button(class = modeBadgeClass(vm),
+                 title = modeBadgeTitle(vm),
+                 display = modeBadgeDisplay(vm),
+                 onclick = onModeBadgeClick(vm)):
+            span(class = "ct-vp-mode-dot"):
+              discard
+            span(class = "ct-vp-mode-text"):
+              text modeBadgeLabel(vm)
+          span(class = "ct-vp-fps"):
+            select(class = "ct-vp-fps-select",
+                   title = "Live preview refresh rate (per session, 1 FPS default)",
+                   ref = fpsSelectEl):
+              option(value = "0"):
+                text "Paused"
+              option(value = "0.5"):
+                text "0.5 FPS"
+              option(value = "1", selected = "selected"):
+                text "1 FPS"
+              option(value = "2"):
+                text "2 FPS"
+              option(value = "5"):
+                text "5 FPS"
+              option(value = "15"):
+                text "15 FPS"
+          span(class = "ct-vp-native-res",
+               title = "Target native framebuffer resolution (unchanged by panel resize)"):
+            text nativeResText(vm)
+        tdiv(class = "ct-vp-spatial-group"):
+          button(class = spatialFitBtnClass(vm),
+                 title = "Fit frame inside panel preserving aspect ratio with black letterbox",
+                 onclick = onSpatialFitClick(vm)):
+            text "Fit"
+          button(class = "ct-vp-spatial-btn ct-vp-spatial-out is-step",
+                 title = "Zoom out image viewport",
+                 onclick = onSpatialZoomOutClick(vm)):
+            discard
+          ## The zoom level, and the way back to 100%: one control
+          ## (Nikolay, 2026-12-16; there was a separate "100%" button too).
+          button(class = spatial100BtnClass(vm),
+                 title = "Zoom level. Click for 100% (one screen pixel per frame pixel)",
+                 onclick = onSpatial100Click(vm)):
+            text vm.spatialZoomPercent()
+          button(class = "ct-vp-spatial-btn ct-vp-spatial-in is-step",
+                 title = "Zoom in image viewport",
+                 onclick = onSpatialZoomInClick(vm)):
+            discard
+          span(class = "ct-vp-divider"):
+            discard
+          button(class = toolInspectBtnClass(vm),
+                 title = "History mode: click frame to inspect native pixel (x, y)",
+                 onclick = onToolInspectClick(vm)):
+            span(class = "ct-vp-tool-icon"):
+              discard
+            span(class = "ct-vp-tool-label"):
+              text "Inspect"
+          button(class = toolPanBtnClass(vm),
+                 title = "History mode: drag zoomed frame to pan (or Space+drag)",
+                 onclick = onToolPanClick(vm)):
+            span(class = "ct-vp-tool-icon"):
+              discard
+            span(class = "ct-vp-tool-label"):
+              text "Pan"
       ## --- Canvas area -----------------------------------------------------
-      tdiv(class = "video-player-stage"):
+      tdiv(class = "video-player-stage", ref = stageEl):
         tdiv(class = "video-player-empty", display = emptyDisplay(vm)):
           text "No visual recording loaded"
         tdiv(class = "video-player-loading", display = loadingDisplay(vm)):
@@ -258,13 +563,14 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
         tdiv(class = "video-player-error",
              display = playerErrorDisplay(vm)):
           tdiv(class = "video-player-error-icon"):
-            text "!"
+            discard
           tdiv(class = "video-player-error-message"):
             text vm.frameVm.error.val
         img(class = "video-player-image",
             src = vm.frameVm.frameImageSrc.val,
             alt = "Visual replay frame",
-            display = frameImageDisplay(vm))
+            display = frameImageDisplay(vm),
+            ref = imageEl)
         ## Hidden mirror canvas at 1:1 source resolution. The frame image is
         ## blitted here once per frame so the loupe can sample 11×11 pixel
         ## neighbourhoods cheaply (getImageData) without bouncing through
@@ -287,10 +593,12 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
                  width = "120",
                  height = "120"):
             text ""
-          tdiv(class = "video-player-loupe-readout"):
-            text magnifierReadout(vm)
-          tdiv(class = "video-player-loupe-readout video-player-loupe-rgba"):
-            text magnifierColorReadout(vm)
+          ## Where and what: one box under the loupe.
+          tdiv(class = "video-player-loupe-info"):
+            tdiv(class = "video-player-loupe-readout"):
+              text magnifierReadout(vm)
+            tdiv(class = "video-player-loupe-readout video-player-loupe-rgba"):
+              text magnifierColorReadout(vm)
       ## --- Transport bar ---------------------------------------------------
       ## Class flips to ``video-player-transport disabled`` when the
       ## player has errored — CSS sets opacity + pointer-events: none
@@ -299,83 +607,199 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
       tdiv(class = transportDisabledClass(vm)):
         button(class = "video-player-button video-player-jump-start",
                title = "Jump to start (Home)",
-               onclick = onJumpStartClick(vm)):
-          text "⏮"
+               onclick = onJumpStartClick(vm),
+               ref = jumpStartBtn):
+          text ""
         button(class = "video-player-button video-player-rewind",
                title = "Rewind / cycle reverse speed (J)",
-               onclick = onRewindClick(vm)):
-          text "⏪"
-        button(class = "video-player-button video-player-play",
+               onclick = onRewindClick(vm),
+               ref = rewindBtn):
+          text ""
+        button(class = playButtonClass(vm),
                title = "Play / Pause (Space)",
                onclick = onPlayClick(vm)):
-          text playStateIcon(vm)
+          text ""
         button(class = "video-player-button video-player-fast-forward",
                title = "Fast forward / cycle speed (L)",
-               onclick = onFastForwardClick(vm)):
-          text "⏩"
+               onclick = onFastForwardClick(vm),
+               ref = fastForwardBtn):
+          text ""
         button(class = "video-player-button video-player-jump-end",
                title = "Jump to end (End)",
-               onclick = onJumpEndClick(vm)):
-          text "⏭"
+               onclick = onJumpEndClick(vm),
+               ref = jumpEndBtn):
+          text ""
         tdiv(class = "video-player-divider"):
           text ""
+        span(class = "video-player-step-label"):
+          text "Draw call"
         button(class = "video-player-button video-player-step-draw-back",
                title = "Previous draw call (Shift+←)",
                onclick = onStepDrawBackClick(vm)):
-          text "⏷←"
+          text ""
         button(class = "video-player-button video-player-step-draw-forward",
                title = "Next draw call (Shift+→)",
                onclick = onStepDrawForwardClick(vm)):
-          text "⏷→"
+          text ""
         tdiv(class = "video-player-divider"):
           text ""
+        span(class = "video-player-step-label"):
+          text "Frame"
         button(class = "video-player-button video-player-step-frame-back",
                title = "Previous frame (←)",
                onclick = onStepFrameBackClick(vm)):
-          text "⇕←"
+          text ""
         button(class = "video-player-button video-player-step-frame-forward",
                title = "Next frame (→)",
                onclick = onStepFrameForwardClick(vm)):
-          text "⇕→"
+          text ""
         tdiv(class = "video-player-divider"):
           text ""
         button(class = pickerButtonClass(vm),
                title = "Pixel picker (P)",
-               onclick = onPickerClick(vm)):
-          text "🎯"
-        tdiv(class = "video-player-rate-badge"):
+               onclick = onPickerClick(vm),
+               ref = pickerBtn):
+          text ""
+        tdiv(class = selectedPixelClass(vm)):
+          text selectedPixelText(vm)
+        tdiv(class = rateBadgeClass(vm)):
           text rateBadge(vm)
         tdiv(class = "video-player-buffering",
              display = bufferingDisplay(vm),
              title = "Frame fetch behind playback rate"):
           text "●"
-      ## --- Scrub slider ----------------------------------------------------
-      tdiv(class = "video-player-scrubber"):
-        ## Clear-frame tick marks (Visual-Replay.md §Scrub Slider).
-        ## ``layoutScrubTicks`` (video_player_vm.nim) maps the frame
-        ## indices into 0..100 % positions across the track; each tick
-        ## is an absolutely-positioned div whose ``left: <pct>%`` is
-        ## set inline (CSS handles size + colour via
-        ## ``.video-player-scrub-tick``).  The seq is fed by
-        ## ``FrameViewerVM.clearFrames`` (M5-followup; populated by
-        ## ``loadInfo`` from the ``/info`` ``clearFrames`` field).
-        ## Empty input (legacy traces, no clear-frame metadata) →
-        ## no ticks via the helper's early return.
-        tdiv(class = "video-player-scrub-ticks", ref = ticks):
-          discard
-        input(class = "video-player-scrub-range",
-              `type` = "range",
-              min = "0",
-              max = maxFrameValue(vm),
-              value = currentFrameValue(vm),
-              ref = scrub)
-        tdiv(class = "video-player-scrub-labels"):
-          tdiv(class = "video-player-frame-label"):
-            text currentFrameLabel(vm)
-          tdiv(class = "video-player-draw-label"):
-            text currentDrawLabel(vm)
-          tdiv(class = "video-player-selected-pixel"):
-            text selectedPixelText(vm)
+      ## --- 2-Row 3-Scrubber Precision Timeline Dock ------------------------
+      tdiv(class = scrubberDockClass(vm)):
+        ## ROW 1: Full-width Coarse Frame Scrubber + Readout Pill
+        tdiv(class = "ct-vp-scrubber-bar"):
+          tdiv(class = "ct-vp-track-wrap ct-vp-coarse-wrap",
+               ref = coarseWrap):
+            tdiv(class = "ct-vp-track-rail"):
+              tdiv(class = "ct-vp-track-fill", ref = coarseFill):
+                discard
+              tdiv(class = "ct-vp-zoom-window", ref = zoomWin):
+                discard
+              tdiv(class = "video-player-scrub-ticks", ref = ticks):
+                discard
+              tdiv(class = "ct-vp-track-thumb", ref = coarseThumb):
+                discard
+            input(class = "video-player-scrub-range",
+                  `type` = "range",
+                  min = "0",
+                  max = maxFrameValue(vm),
+                  value = currentFrameValue(vm),
+                  ref = scrub)
+          button(class = liveEdgeBtnClass(vm),
+                 title = "Go to the live edge",
+                 display = liveEdgeBtnDisplay(vm),
+                 onclick = onModeBadgeClick(vm)):
+            text "Live"
+          tdiv(class = "ct-vp-readout-pill video-player-scrub-labels"):
+            tdiv(class = "video-player-frame-label"):
+              text currentFrameLabel(vm)
+            tdiv(class = "video-player-draw-label"):
+              text currentDrawLabel(vm)
+        ## ROW 2: `‹`/`›` 1-Frame Steppers + `Fine` Time Scrubber + `Precision` Time-Window Slider
+        tdiv(class = "ct-vp-precision-bar"):
+          tdiv(class = "ct-vp-step-group"):
+            button(class = "ct-vp-icon-btn ct-vp-step-prev",
+                   title = "Previous frame (←)",
+                   onclick = onStepFrameBackClick(vm),
+                   ref = stepPrevBtn):
+              text ""
+            button(class = "ct-vp-icon-btn ct-vp-step-next",
+                   title = "Next frame (→)",
+                   onclick = onStepFrameForwardClick(vm),
+                   ref = stepNextBtn):
+              text ""
+          span(class = "ct-vp-row-label",
+               title = "Fine time scrubber within active precision window"):
+            text "Fine"
+          span(class = "ct-vp-precision-bound is-start", ref = precStartLbl):
+            discard
+          tdiv(class = "ct-vp-track-wrap ct-vp-precision-wrap",
+               ref = precWrap):
+            tdiv(class = "ct-vp-track-rail"):
+              tdiv(class = "ct-vp-track-fill", ref = precFill):
+                discard
+              tdiv(class = "ct-vp-precision-ticks", ref = precTicks):
+                discard
+              tdiv(class = "ct-vp-track-thumb", ref = precThumb):
+                discard
+            input(class = "video-player-precision-range",
+                  `type` = "range",
+                  min = "0",
+                  max = maxFrameValue(vm),
+                  value = currentFrameValue(vm),
+                  ref = precRange)
+          span(class = "ct-vp-precision-bound is-end", ref = precEndLbl):
+            discard
+          span(class = "ct-vp-divider"):
+            discard
+          tdiv(class = "ct-vp-zoom-group"):
+            span(class = "ct-vp-zoom-icon",
+                 title = "Time-window precision span",
+                 ref = precIcon):
+              discard
+            span(class = "ct-vp-row-label",
+                 title = "Adjust time-window span of the Fine scrubber"):
+              text "Precision"
+            tdiv(class = "ct-vp-zoom-wrap",
+                 title = "Adjust Fine scrubber time-window precision",
+                 ref = zoomWrap):
+              tdiv(class = "ct-vp-track-rail"):
+                tdiv(class = "ct-vp-track-fill", ref = zoomFill):
+                  discard
+                tdiv(class = "ct-vp-track-thumb", ref = zoomThumb):
+                  discard
+              input(class = "video-player-zoom-range",
+                    `type` = "range",
+                    min = "0",
+                    max = "100",
+                    value = "72",
+                    ref = zoomRange)
+            span(class = "ct-vp-zoom-label", ref = zoomLabel):
+              discard
+
+  # The Design System icon each button draws (masks in video_player.styl).
+  markVpIcon[R, N](r, jumpStartBtn, "jump-start")
+  markVpIcon[R, N](r, rewindBtn, "rewind")
+  markVpIcon[R, N](r, fastForwardBtn, "fast-forward")
+  markVpIcon[R, N](r, jumpEndBtn, "jump-end")
+  markVpIcon[R, N](r, pickerBtn, "pixel-picker")
+  markVpIcon[R, N](r, stepPrevBtn, "step-back")
+  markVpIcon[R, N](r, stepNextBtn, "step-fwd")
+  markVpIcon[R, N](r, precIcon, "precision")
+
+  # Semantic role & accessibility attributes for all 3 scrubbers & viewport
+  r.setAttribute(fpsSelectEl, "aria-label", "Live preview frame rate")
+  r.setAttribute(coarseWrap, "role", "slider")
+  r.setAttribute(coarseWrap, "data-scrubber-role", "coarse")
+  r.setAttribute(coarseWrap, "aria-label", "Coarse visual replay timeline scrubber")
+  r.setAttribute(precWrap, "role", "slider")
+  r.setAttribute(precWrap, "data-scrubber-role", "precision")
+  r.setAttribute(precWrap, "aria-label", "Fine visual replay timeline scrubber")
+  r.setAttribute(zoomWrap, "role", "slider")
+  r.setAttribute(zoomWrap, "data-scrubber-role", "zoom")
+  r.setAttribute(zoomWrap, "aria-label", "Time-window precision level")
+
+  # Reactive sync of viewport mode, tool, spatial zoom, and Live FPS dropdown
+  createEffect proc() =
+    let isLive = vm.isLiveMode.val
+    let tool = vm.viewportTool.val
+    let fpsVal = fpsOptionValueStr(vm.livePreviewFps.val)
+    let modeStr = if isLive: "live" else: "history"
+    let toolStr = if tool == vtPan: "pan" else: "inspect"
+    r.setAttribute(stageEl, "data-viewport-mode", modeStr)
+    r.setAttribute(stageEl, "data-viewport-tool", toolStr)
+    r.setAttribute(stageEl, "data-spatial-zoom", vm.spatialZoomLabel())
+    r.setAttribute(fpsSelectEl, "value", fpsVal)
+    r.setAttribute(fpsSelectEl, "data-live-fps", fpsVal)
+    when defined(js):
+      when N is isonim_dom.Element:
+        proc syncSelectValue(el: isonim_dom.Element; val: cstring) {.importjs: """
+          (function(el, v) { if (el && el.value !== v) el.value = v; })(#, #)""".}
+        syncSelectValue(fpsSelectEl, cstring(fpsVal))
 
   # `disabled` is a boolean attribute: present at all, even empty, it
   # disables the slider, so it is set while the player has errored and
@@ -384,8 +808,78 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
   createEffect proc() =
     if scrubDisabled(vm):
       r.setAttribute(scrub, "disabled", "disabled")
+      r.setAttribute(precRange, "disabled", "disabled")
+      r.setAttribute(zoomRange, "disabled", "disabled")
     else:
       r.removeAttribute(scrub, "disabled")
+      r.removeAttribute(precRange, "disabled")
+      r.removeAttribute(zoomRange, "disabled")
+
+  # Reactive 3-Scrubber geometry sync (Coarse + Fine + Precision)
+  createEffect proc() =
+    let maxFrame = vm.coarseMaxFrame()
+    let cur = vm.scrubPosition(scrubFrame)
+    let pct = vm.coarseProgressPct()
+    let zoomVal = vm.precisionZoom.val
+    let win = vm.precisionWindowRange()
+    let precPct = vm.precisionProgressPct()
+
+    r.setAttribute(coarseWrap, "aria-valuemin", "0")
+    r.setAttribute(coarseWrap, "aria-valuemax", $maxFrame)
+    r.setAttribute(coarseWrap, "aria-valuenow", $cur)
+    r.setStyle(coarseFill, "width", formatFloat(pct, ffDecimal, 2) & "%")
+    r.setStyle(coarseThumb, "left", formatFloat(pct, ffDecimal, 2) & "%")
+
+    # Active Fine time-window bracket on Coarse rail
+    if maxFrame > 0 and win.span > 0 and win.span < maxFrame:
+      let loPct = 100.0 * clamp(float(win.lo) / float(maxFrame), 0.0, 1.0)
+      let hiPct = 100.0 * clamp(float(win.hi) / float(maxFrame), 0.0, 1.0)
+      r.setStyle(zoomWin, "display", "block")
+      r.setStyle(zoomWin, "left", formatFloat(loPct, ffDecimal, 2) & "%")
+      r.setStyle(zoomWin, "width", formatFloat(max(2.0, hiPct - loPct), ffDecimal, 2) & "%")
+    else:
+      r.setStyle(zoomWin, "display", "none")
+
+    # Scrubber 2: Fine Time Scrubber
+    r.setAttribute(precWrap, "aria-valuemin", $win.lo)
+    r.setAttribute(precWrap, "aria-valuemax", $win.hi)
+    r.setAttribute(precWrap, "aria-valuenow", $cur)
+    r.setAttribute(precWrap, "data-window-lo", $win.lo)
+    r.setAttribute(precWrap, "data-window-hi", $win.hi)
+    r.setStyle(precFill, "width", formatFloat(precPct, ffDecimal, 2) & "%")
+    r.setStyle(precThumb, "left", formatFloat(precPct, ffDecimal, 2) & "%")
+    r.setAttribute(precRange, "min", $win.lo)
+    r.setAttribute(precRange, "max", $win.hi)
+    r.setAttribute(precRange, "value", $cur)
+
+    r.clearChildren(precStartLbl)
+    r.clearChildren(precEndLbl)
+    r.appendChild(precStartLbl, r.createTextNode($win.lo))
+    r.appendChild(precEndLbl, r.createTextNode($win.hi))
+
+    # Individual frame micro-ticks along Fine scrubber when zoomed in (<= 24 frames)
+    r.clearChildren(precTicks)
+    if win.span > 0 and win.span <= 24:
+      for k in 0 .. win.span:
+        let tick = r.createElement("span")
+        r.setAttribute(tick, "class", "ct-vp-precision-tick")
+        let tPct = 100.0 * (float(k) / float(win.span))
+        r.setStyle(tick, "left", formatFloat(tPct, ffDecimal, 2) & "%")
+        r.appendChild(precTicks, tick)
+
+    # Slider 3: Precision time-window span control
+    let zoomPct = 100.0 * clamp(zoomVal, 0.0, 1.0)
+    let zoomInt = int(round(zoomPct))
+    r.setAttribute(zoomWrap, "aria-valuemin", "0")
+    r.setAttribute(zoomWrap, "aria-valuemax", "100")
+    r.setAttribute(zoomWrap, "aria-valuenow", $zoomInt)
+    r.setStyle(zoomFill, "width", formatFloat(zoomPct, ffDecimal, 2) & "%")
+    r.setStyle(zoomThumb, "left", formatFloat(zoomPct, ffDecimal, 2) & "%")
+    r.setAttribute(zoomRange, "value", $zoomInt)
+    r.clearChildren(zoomLabel)
+    let spanTxt = if win.span > 0: $(win.span) & "f" else: "1f"
+    r.appendChild(zoomLabel, r.createTextNode(spanTxt))
+
   indexEach[ScrubTick, R, N](r, ticks,
     proc(): seq[ScrubTick] =
       layoutScrubTicks(vm.frameVm.clearFrames.val, vm.frameVm.frameCount.val),
@@ -485,6 +979,12 @@ when defined(js):
           var mirror = panel.querySelector(".video-player-mirror-canvas");
           var loupe = panel.querySelector(".video-player-loupe-canvas");
           if (!image || !mirror || !loupe) return;
+          // The canvas's own size. The template's width/height become CSS
+          // styles (IsoNim routes them through setStyle), so without this the
+          // canvas kept the browser's 300x150 and its drawing was squeezed
+          // into the 120px circle, off-centre.
+          if (loupe.width !== canvasSize) loupe.width = canvasSize;
+          if (loupe.height !== canvasSize) loupe.height = canvasSize;
 
           // Hide the mirror canvas from layout but keep it in the DOM so its
           // 2D context survives across renders. We use !important via the
@@ -645,24 +1145,42 @@ when defined(js):
   ##    recent request's image is rendered."
   proc installPlaybackTickLoop(
       panel: isonim_dom.Element;
-      onTick: proc(nowMs: float) {.closure.})
+      onTick: proc(nowMs: float) {.closure.};
+      onLiveTick: proc(nowMs: float) {.closure.})
       {.importjs: """
-        (function(panel, onTick) {
+        (function(panel, onTick, onLiveTick) {
           if (panel.__videoPlayerTickHandle) return;
           var raf = (typeof window !== "undefined" &&
                      typeof window.requestAnimationFrame === "function")
             ? window.requestAnimationFrame.bind(window)
             : function(cb) { return setTimeout(function() { cb(Date.now()); }, 16); };
+          function nowVal() {
+            return (typeof performance !== "undefined" && typeof performance.now === "function")
+              ? performance.now()
+              : Date.now();
+          }
           function tick(now) {
             try {
-              onTick(typeof now === "number" ? now : Date.now());
+              var t = typeof now === "number" ? now : nowVal();
+              onTick(t);
+              onLiveTick(t);
             } catch (err) {
               console.warn("video player tick error:", err);
             }
             panel.__videoPlayerTickHandle = raf(tick);
           }
           panel.__videoPlayerTickHandle = raf(tick);
-        })(#, #);
+          // Independent 50ms timer keeps Live Graphical Preview (0.5..15 FPS)
+          // steady even when Chromium throttles rAF during resizes or when the
+          // target graphical window is focused in front of CodeTracer.
+          panel.__videoPlayerLiveInterval = setInterval(function() {
+            try {
+              onLiveTick(nowVal());
+            } catch (err) {
+              console.warn("video player live tick error:", err);
+            }
+          }, 50);
+        })(#, #, #);
       """.}
 
   proc clearLoupe(panel: isonim_dom.Element)
@@ -684,23 +1202,136 @@ when defined(js):
   ## component's ``onEscape``).
   ## Spec: Visual-Replay.md §Pixel Picker Mode → Activation.
 
-  proc observeDevicePixelSize(el: isonim_dom.Element;
-                              cb: proc(width, height: int)) {.importjs: """
+  proc observeStageSize(el: isonim_dom.Element;
+                        cb: proc(devW, devH: int; cssW, cssH: float)) {.importjs: """
     (function(el, cb) {
       if (!el) return;
       const report = function() {
         const ratio = window.devicePixelRatio || 1;
-        cb(Math.round(el.clientWidth * ratio), Math.round(el.clientHeight * ratio));
+        const cw = el.clientWidth || 0;
+        const ch = el.clientHeight || 0;
+        cb(Math.round(cw * ratio), Math.round(ch * ratio), cw, ch);
       };
       if (typeof ResizeObserver === 'function') new ResizeObserver(report).observe(el);
       report();
     })(#, #)""".}
+
+  proc wireFpsSelect(el: isonim_dom.Element;
+                     onChange: proc(fps: float)) {.importjs: """
+    (function(el, onChange) {
+      if (!el || el.__ctVpFpsBound) return;
+      el.__ctVpFpsBound = true;
+      el.addEventListener('change', function() {
+        var v = parseFloat(el.value);
+        if (!isNaN(v)) onChange(v);
+      });
+    })(#, #)""".}
+
+  proc syncImageNaturalSize(img: isonim_dom.Element;
+                            onSize: proc(w, h: int)) {.importjs: """
+    (function(img, onSize) {
+      if (!img || img.__ctVpNatBound) return;
+      img.__ctVpNatBound = true;
+      function report() {
+        var w = img.naturalWidth | 0;
+        var h = img.naturalHeight | 0;
+        if (w > 0 && h > 0) onSize(w, h);
+      }
+      img.addEventListener('load', report);
+      if (img.complete && img.naturalWidth > 0) report();
+    })(#, #)""".}
+
+  proc applyViewportImageRect(stage, img: isonim_dom.Element;
+                              hasLayout: bool;
+                              left, top, width, height, effScale, panX, panY: float) {.importjs: """
+    (function(stage, img, hasLayout, l, t, w, h, effScale, panX, panY) {
+      if (!stage || !img) return;
+      stage.setAttribute('data-effective-scale', effScale.toFixed(4));
+      stage.setAttribute('data-pan-x', panX.toFixed(1));
+      stage.setAttribute('data-pan-y', panY.toFixed(1));
+      if (!hasLayout || w <= 0 || h <= 0) {
+        img.style.position = '';
+        img.style.left = '';
+        img.style.top = '';
+        img.style.width = '';
+        img.style.height = '';
+        img.style.maxWidth = '100%';
+        img.style.maxHeight = '100%';
+        return;
+      }
+      img.style.position = 'absolute';
+      img.style.left = l.toFixed(2) + 'px';
+      img.style.top = t.toFixed(2) + 'px';
+      img.style.width = w.toFixed(2) + 'px';
+      img.style.height = h.toFixed(2) + 'px';
+      img.style.maxWidth = 'none';
+      img.style.maxHeight = 'none';
+      img.style.imageRendering = effScale >= 1.0 ? 'pixelated' : 'auto';
+    })(#, #, #, #, #, #, #, #, #, #)""".}
+
+  proc wireStageViewportInteractions(
+      stage: isonim_dom.Element;
+      canPan: proc(): bool;
+      isPanTool: proc(): bool;
+      onPanDelta: proc(dx, dy, stageW, stageH: float);
+      onWheelZoom: proc(delta: int; stageW, stageH: float)) {.importjs: """
+    (function(stage, canPan, isPanTool, onPanDelta, onWheelZoom) {
+      if (!stage || stage.__ctVpPanBound) return;
+      stage.__ctVpPanBound = true;
+      var spaceDown = false;
+      window.addEventListener('keydown', function(ev) {
+        if (ev.code === 'Space') spaceDown = true;
+      });
+      window.addEventListener('keyup', function(ev) {
+        if (ev.code === 'Space') spaceDown = false;
+      });
+      stage.addEventListener('pointerdown', function(ev) {
+        if (!canPan()) return;
+        var panGesture = (ev.button === 1) || (ev.button === 0 && (isPanTool() || spaceDown));
+        if (!panGesture) return;
+        ev.preventDefault();
+        var lastX = ev.clientX;
+        var lastY = ev.clientY;
+        var moved = false;
+        stage.classList.add('is-panning');
+        function onMove(mv) {
+          var dx = mv.clientX - lastX;
+          var dy = mv.clientY - lastY;
+          if (Math.abs(dx) > 0 || Math.abs(dy) > 0) moved = true;
+          lastX = mv.clientX;
+          lastY = mv.clientY;
+          var r = stage.getBoundingClientRect();
+          onPanDelta(dx, dy, r.width, r.height);
+        }
+        function onUp() {
+          stage.classList.remove('is-panning');
+          if (moved) {
+            stage.__ctVpJustPanned = Date.now();
+          }
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+        }
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+      });
+      stage.addEventListener('wheel', function(ev) {
+        if (!canPan()) return;
+        if (!ev.ctrlKey && !ev.metaKey) return;
+        ev.preventDefault();
+        var r = stage.getBoundingClientRect();
+        onWheelZoom(ev.deltaY < 0 ? 1 : -1, r.width, r.height);
+      }, { passive: false });
+    })(#, #, #, #, #)""".}
+
   proc parentOf(el: isonim_dom.Element): isonim_dom.Element
       {.importjs: "#.parentElement".}
 
   proc decorateVideoPlayer(panel: isonim_dom.Element; vm: VideoPlayerVM) =
     ## The browser's half of the panel: the picker's mouse handling, the
-    ## stage size, the scrubber, the loupe and the playback loop.
+    ## stage size, aspect-ratio viewport layout, pan/zoom, Live FPS select,
+    ## the scrubber, the loupe and the playback/live-preview loop.
 
     setCanvasMouseHandlers(panel,
       proc(renderedX, renderedY, renderedWidth, renderedHeight: float) =
@@ -714,32 +1345,114 @@ when defined(js):
     # performed by the front-end (on the desktop `ui/video_player.nim`'s
     # procedure, at the press's position over `.video-player-image`).
 
-    # FRAMES SIZED (Viewport-Driven-Loading, Decided Q5): the stage the
-    # image is shown in, which the VM turns into the frame size it asks for.
+    let stageLayoutRev = createSignal(0)
+    let capturedVm = vm
+
+    let fpsSel = querySelector(panel, cstring".ct-vp-fps-select")
+    if not isNilElement(fpsSel):
+      wireFpsSelect(fpsSel, proc(fps: float) =
+        capturedVm.setLivePreviewFps(fps))
+
+    # FRAMES SIZED (Viewport-Driven-Loading, Decided Q5) + aspect-ratio-preserving
+    # Fit/100%/Zoom layout inside the black stage.
     let image = querySelector(panel, cstring".video-player-image")
+    let stage = querySelector(panel, cstring".video-player-stage")
     if not isNilElement(image):
-      observeDevicePixelSize(parentOf(image), proc(width, height: int) =
-        vm.setStageSize(width, height))
+      syncImageNaturalSize(image, proc(w, h: int) =
+        if capturedVm.frameVm.frameWidth.val <= 0 and w > 0:
+          capturedVm.frameVm.frameWidth.val = w
+        if capturedVm.frameVm.frameHeight.val <= 0 and h > 0:
+          capturedVm.frameVm.frameHeight.val = h
+        stageLayoutRev.val = stageLayoutRev.val + 1)
+    if not isNilElement(stage):
+      observeStageSize(stage, proc(devW, devH: int; cssW, cssH: float) =
+        capturedVm.setStageSize(devW, devH)
+        capturedVm.setStageCssSize(cssW, cssH)
+        stageLayoutRev.val = stageLayoutRev.val + 1)
+      wireStageViewportInteractions(
+        stage,
+        canPan = proc(): bool = capturedVm.canPanOrInspect(),
+        isPanTool = proc(): bool = capturedVm.viewportTool.val == vtPan,
+        onPanDelta = proc(dx, dy, sw, sh: float) =
+          discard capturedVm.panBy(dx, dy, sw, sh),
+        onWheelZoom = proc(delta: int; sw, sh: float) =
+          capturedVm.stepSpatialZoom(delta, sw, sh))
+
+      createEffect proc() =
+        discard stageLayoutRev.val
+        let fw = float(capturedVm.frameVm.frameWidth.val)
+        let fh = float(capturedVm.frameVm.frameHeight.val)
+        let sw = capturedVm.stageCssWidth
+        let sh = capturedVm.stageCssHeight
+        let mode = capturedVm.spatialZoomMode.val
+        let z = capturedVm.spatialZoom.val
+        let px = capturedVm.panX.val
+        let py = capturedVm.panY.val
+        if sw > 0.0 and sh > 0.0 and fw > 0.0 and fh > 0.0:
+          let lay = computeViewportLayout(sw, sh, fw, fh, mode, z, px, py)
+          applyViewportImageRect(stage, image, true,
+            lay.imageLeft, lay.imageTop, lay.imageWidth, lay.imageHeight,
+            lay.effectiveScale, lay.clampedPanX, lay.clampedPanY)
+        else:
+          applyViewportImageRect(stage, image, false,
+            0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    proc dispatchFrameScrub(frame, phase: int; recenterPrecision = true) =
+      if scrubDisabled(capturedVm): return
+      let now = nowMs()
+      case phase
+      of 0:
+        capturedVm.beginScrub(scrubFrame, frame, now, recenterPrecision)
+      of 1:
+        if not capturedVm.frameScrub.held:
+          capturedVm.beginScrub(scrubFrame, frame, now, recenterPrecision)
+        else:
+          discard capturedVm.dragScrub(scrubFrame, frame, now, recenterPrecision)
+      else:
+        # A keyboard change (or a programmatic one) arrives with no press:
+        # it is a whole drag of its own.
+        if not capturedVm.frameScrub.held:
+          capturedVm.beginScrub(scrubFrame, frame, now, recenterPrecision)
+        capturedVm.releaseScrub(scrubFrame, frame, now)
 
     let scrub = querySelector(panel, cstring".video-player-scrub-range")
     if not isNilElement(scrub):
-      let capturedVm = vm
       setScrubRangeHandler(scrub, proc(frame, phase: int) =
-        let now = nowMs()
-        case phase
-        of 0:
-          capturedVm.beginScrub(scrubFrame, frame, now)
-        of 1:
-          if not capturedVm.frameScrub.held:
-            capturedVm.beginScrub(scrubFrame, frame, now)
-          else:
-            discard capturedVm.dragScrub(scrubFrame, frame, now)
-        else:
-          # A keyboard change (or a programmatic one) arrives with no press:
-          # it is a whole drag of its own.
-          if not capturedVm.frameScrub.held:
-            capturedVm.beginScrub(scrubFrame, frame, now)
-          capturedVm.releaseScrub(scrubFrame, frame, now))
+        dispatchFrameScrub(frame, phase, recenterPrecision = true))
+
+    let precRange = querySelector(panel, cstring".video-player-precision-range")
+    if not isNilElement(precRange):
+      setScrubRangeHandler(precRange, proc(frame, phase: int) =
+        dispatchFrameScrub(frame, phase, recenterPrecision = false))
+
+    let zoomRange = querySelector(panel, cstring".video-player-zoom-range")
+    if not isNilElement(zoomRange):
+      setScrubRangeHandler(zoomRange, proc(val, phase: int) =
+        discard phase
+        if scrubDisabled(capturedVm): return
+        capturedVm.setPrecisionZoom(float(val) / 100.0))
+
+    # Scrubber 1: Coarse full-timeline pointer track
+    let coarseWrap = querySelector(panel, cstring".ct-vp-coarse-wrap")
+    if not isNilElement(coarseWrap):
+      wireVpTrackPointer(coarseWrap, proc(frac: float; phase: int) =
+        let maxF = capturedVm.coarseMaxFrame()
+        let frame = int(round(clamp(frac, 0.0, 1.0) * float(maxF)))
+        dispatchFrameScrub(frame, phase, recenterPrecision = true))
+
+    # Scrubber 2: Fine time-window pointer track
+    let precWrap = querySelector(panel, cstring".ct-vp-precision-wrap")
+    if not isNilElement(precWrap):
+      wireVpTrackPointer(precWrap, proc(frac: float; phase: int) =
+        let frame = capturedVm.precisionFrameAtFrac(frac)
+        dispatchFrameScrub(frame, phase, recenterPrecision = false))
+
+    # Slider 3: Precision time-window span pointer track
+    let zoomWrap = querySelector(panel, cstring".ct-vp-zoom-wrap")
+    if not isNilElement(zoomWrap):
+      wireVpTrackPointer(zoomWrap, proc(frac: float; phase: int) =
+        discard phase
+        if scrubDisabled(capturedVm): return
+        capturedVm.setPrecisionZoom(frac))
 
     ## Loupe pixel-grid rendering. The JS side owns the mirror canvas and
     ## the per-frame blit; the Nim side drives it from a reactive effect
@@ -793,7 +1506,11 @@ when defined(js):
         # A held drag's coalesced frame, once its window passed.
         discard vm.pumpScrub(nowMs)
         if not isInTest():
-          vm.tickPlayback(nowMs))
+          vm.tickPlayback(nowMs),
+      proc(nowMs: float) =
+        # Live Graphical Preview polling at the per-session livePreviewFps
+        # (default 1 FPS; no-op in History mode or when Paused).
+        discard vm.tickLivePreview(nowMs))
 
     ## Escape → cancelPicker flows through the standard ClientAction
     ## pipeline (M4).  No raw keydown listener is installed here — it is a

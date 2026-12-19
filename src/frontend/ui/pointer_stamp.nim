@@ -23,7 +23,7 @@ type
   JsEv {.importc: "Event".} = ref object
 
 const
-  PointerBindings: array[299, PointerBinding] = [
+  PointerBindings: array[303, PointerBinding] = [
     (cstring".ct-origin-inline-chain-hop", hkRow, false),
     (cstring".ct-origin-inline-chain-terminator", hkNone, false),
     (cstring".ct-origin-hop", hkRow, false),
@@ -148,6 +148,7 @@ const
     (cstring".eventLog-columns-menu .eventLog-column-option .eventLog-column-title", hkControl, false),
     (cstring".eventLog-columns-menu .eventLog-column-option .eventLog-column-handle", hkDragHandle, false),
     (cstring".file-conflict-dialog-actions button", hkControl, false),
+    (cstring".plugin-dialog button", hkControl, false),
     (cstring".filesystem-entry", hkNone, false),
     (cstring".diff-file-path", hkControl, false),
     (cstring".flow-component .flow-mode-selector button", hkControl, false),
@@ -196,6 +197,7 @@ const
     (cstring"#ct-origin-chain-side-panel button", hkControl, false),
     (cstring".ct-origin-breadcrumb-chip.ct-origin-breadcrumb-chip-placeholder", hkNone, false),
     (cstring".pixel-history-component .pixel-history-entry", hkControl, false),
+    (cstring".cell-history-component .cell-history-entry", hkControl, false),
     (cstring".point-list-row", hkControl, false),
     (cstring".problems-filter-btn", hkControl, false),
     (cstring".problems-row", hkControl, false),
@@ -300,6 +302,8 @@ const
     (cstring".hunk-toolbar-button", hkControl, false),
     (cstring".hunk-toolbar-button-subtle", hkControl, false),
     (cstring".vcs-file-diff-btn", hkControl, false),
+    (cstring".vcs-working-discard-btn", hkControl, false),
+    (cstring".vcs-working-discard-all-btn", hkControl, false),
     (cstring".video-player-component.picker-active", hkControl, false),
     (cstring".video-player-component .video-player-button", hkControl, false),
     (cstring".video-player-component .video-player-scrub-range:disabled", hkControl, true),

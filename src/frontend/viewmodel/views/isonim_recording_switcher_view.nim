@@ -38,7 +38,7 @@ proc appendRendered[R, N](r: R; host, child: N) =
   r.appendChild(host, child)
 
 when defined(js):
-  proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  proc stopEvPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
 
 proc invokeSelect(onSelect: proc(id: string); id: string) =
   if onSelect != nil: onSelect(id)
@@ -59,7 +59,7 @@ proc renderRecordingButton[R](r: R; rb: RecordingButton;
     when typeof(node) is isonim_dom.Element:
       # Inside a tab: choosing a recording does not also re-activate the tab.
       isonim_dom.addEventListener(isonim_dom.Node(node), cstring"click",
-        proc(ev: isonim_dom.Event) = ev.stopPropagation())
+        proc(ev: isonim_dom.Event) = ev.stopEvPropagation())
   res
 
 proc renderRecordingSwitcher*[R, N](r: R; buttons: RecordingButtons;

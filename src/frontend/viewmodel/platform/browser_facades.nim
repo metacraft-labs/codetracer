@@ -280,7 +280,8 @@ proc buildBrowserShell*(bridge: BrowserTabBridge;
     openAgentHarborTask: proc(sessionId: string
                              ): PlatformFuture[PlatformOutcome[Nothing]] =
       # A tab does not hand a handler scheme to the OS (`capOpenAgentHarborTask`
-      # is the Electron desktop's alone); the view shows the link instead.
+      # is the desktop's and the native front-ends'); the view shows the link
+      # instead.
       resolvedUnsupported[Nothing]("opening Agent Harbor"),
     windowState: proc(): PlatformFuture[PlatformOutcome[WindowState]] =
       bridge.windowState(),

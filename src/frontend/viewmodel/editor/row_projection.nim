@@ -244,8 +244,9 @@ func valueWidth*(v: EditorValue): int =
 func decorationsForRow*(mark: EditorMark; pointer: EditorPointer;
                         flow: EditorFlowState;
                         values: openArray[EditorValue];
-                        lineStart, lineLen, baseId: int): seq[Decoration] =
-  ## **THE OTHER DIRECTION**: the decorations a row's four vocabulary values
+                        lineStart, lineLen, baseId: int;
+                        conditionSpans: openArray[ConditionHighlightSpan] = []): seq[Decoration] =
+  ## **THE OTHER DIRECTION**: the decorations a row's vocabulary values
   ## are. Exported because a producer builds them and because the round trip
   ## `decorationsForRow -> editorRowsOf` is what `LAW-D*`'s projection cases
   ## assert — a codec tested in one direction is a codec half tested.
@@ -263,6 +264,14 @@ func decorationsForRow*(mark: EditorMark; pointer: EditorPointer;
     result.add decoration(id, lineStart, lineStart,
                           linePayload(classOfFlow(flow)))
     inc id
+  for span in conditionSpans:
+    if span.startCol >= 1 and span.endCol > span.startCol:
+      let sOff = lineStart + min(lineLen, span.startCol - 1)
+      let eOff = lineStart + min(lineLen, span.endCol - 1)
+      if eOff > sOff:
+        result.add decoration(id, sOff, eOff,
+                              markPayload(conditionHighlightClass(span.kind)))
+        inc id
   for v in values:
     let text = inlineTextOf(v)
     result.add decoration(id, lineStart + lineLen, lineStart + lineLen,
@@ -351,8 +360,26 @@ proc editorRowsOf*(p: RowProjection): seq[EditorRow] =
             "declared vocabulary. A row has four fields and this is none of " &
             "them; ignoring it would be a decoration nothing draws and " &
             "nothing reports.")
-      of dkMark, dkBlockWidget: discard
+      of dkMark:
+        let cls = d.payload.markClass
+        if isConditionHighlightClass(cls):
+          let sOff = max(lo, d.value.fromAnchor.pos)
+          let eOff = min(hi, d.value.toAnchor.pos)
+          if eOff > sOff:
+            row.conditionSpans.add ConditionHighlightSpan(
+              startCol: (sOff - lo) + 1,
+              endCol: (eOff - lo) + 1,
+              kind: conditionKindOfClass(cls),
+            )
+      of dkBlockWidget: discard
       of dkInlineWidget: discard
+    for k in 1 ..< row.conditionSpans.len:
+      let cur = row.conditionSpans[k]
+      var j = k - 1
+      while j >= 0 and row.conditionSpans[j].startCol > cur.startCol:
+        row.conditionSpans[j + 1] = row.conditionSpans[j]
+        dec j
+      row.conditionSpans[j + 1] = cur
     # THE INLINE VALUES COME SECOND AND THROUGH `sortedAtPosition`, so the
     # order is the declared one rather than the payload sequence's.
     var seenPositions: seq[int] = @[]

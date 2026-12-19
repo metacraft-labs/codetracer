@@ -37,6 +37,7 @@ from ../viewmodel/viewmodels/event_log_vm import EventLogVM,
 from ../viewmodel/viewmodels/omnibar_sources import parseColumnWidthLine
 from ../viewmodel/session_vm import SessionViewModel
 from isonim/core/signals import val, `val=`
+from ./keep_in_window import keepInWindow
 # Horizontal-Overflow.md §5: the cut cells, their hover and detail, and the
 # column widths, through the shared model.
 import ../viewmodel/views/table_overflow_dom
@@ -49,6 +50,10 @@ from isonim/web/dom_api import nil
 from ../viewmodel/views/isonim_event_log_filter_dropdown_view import
   FilterTabRecord, FilterTagRow, FilterKindRecord, FilterDropdownCallbacks,
   FilterDropdownContainerId, mountFilterDropdownInto
+import ../viewmodel/views/isonim_chronology_view
+when defined(js):
+  import isonim/web/web_renderer
+  from isonim/core/owner import createRoot
 import ./panel_host
 when defined(ctWasmPanes):
   import ./wasm_pane_split
@@ -248,6 +253,9 @@ const FilterDropdownTriggerGap = 6.0
   ## every menu positioned by CSS uses; this menu is positioned from JavaScript,
   ## so it cannot read that value.
 
+proc isPressedDown(el: Element): bool {.importjs: "#.matches(':active')".}
+  ## Whether a press (mouse button or Space) is down on `el` right now.
+
 proc setupFilterDropdown(host: Element; vm: EventLogVM) =
   ## Wire the pane's filter button (`#category-image`) to the event-kind
   ## drop-down. The drop-down's container is appended once to the document
@@ -257,8 +265,10 @@ proc setupFilterDropdown(host: Element; vm: EventLogVM) =
   if filterBtn.isNil:
     cwarn "event_log: the filter button is not in the pane"
     return
-  var open = false
   var focused = false
+  var openedByPress = false
+    ## The list was opened by the focus that a mouse press on the button
+    ## gave it, so the click that ends that same press must leave it open.
 
   proc showDropdown()
 
@@ -325,9 +335,17 @@ proc setupFilterDropdown(host: Element; vm: EventLogVM) =
     let rect = filterBtn.getBoundingClientRect()
     container.style.position = "absolute"
     container.style.top = &"{rect.bottom + FilterDropdownTriggerGap}px"
-    container.style.left = &"{rect.left}px"
     container.style.zIndex = "1000".cstring
     container.style.display = "block"
+    # Right edge on the button's right edge, as the Columns menu beside it:
+    # the button sits at the toolbar's right end since 2026-12-14 (Find event,
+    # Filter, Columns), and a menu hung from its LEFT edge ran off the window.
+    # Measured once shown; never past the window's left edge.
+    let menuWidth = cast[Element](container).getBoundingClientRect().width
+    container.style.left = &"{max(0.0, rect.right - menuWidth)}px"
+    # And inside the window, as every drop-down (D-63, ui/keep_in_window):
+    # this list has no shared reveal, so it asks for the check itself.
+    keepInWindow(container)
     filterBtn.classList.add(cstring"open")
     filterBtn.focus()
 
@@ -337,18 +355,34 @@ proc setupFilterDropdown(host: Element; vm: EventLogVM) =
       container.style.display = "none"
     filterBtn.classList.remove(cstring"open")
 
+  # ONE CLICK FLIPS THE LIST, however it was opened (Nikolay, 2026-12-14).
+  # The list shows while the button holds the focus.  A mouse press focuses
+  # the button (that opens the list) and its click follows; the focus that
+  # Tab gives opens it with no click at all.  So the click asks whether the
+  # list was ALREADY open before its own press: if so it closes it, if this
+  # press opened it, it leaves it open.  `:active` tells the two apart at the
+  # moment of focus: it holds only while a press is down on the button.
+  # (It used to count clicks, so a list opened by Tab took two clicks to close.)
   filterBtn.addEventListener(cstring"focus", proc(e: Event) =
     focused = true
+    openedByPress = isPressedDown(filterBtn)
     showDropdown())
   filterBtn.addEventListener(cstring"blur", proc(e: Event) =
-    if open or focused:
+    if focused:
       focused = false
-      open = false
+      openedByPress = false
       hideDropdown())
   filterBtn.addEventListener(cstring"click", proc(e: Event) =
-    open = not open
-    if not open and focused:
-      cast[Element](e.target).blur())
+    if openedByPress:
+      # This press opened it: leave it open.
+      openedByPress = false
+    elif focused:
+      # Open already (a press before, Tab, or Enter / Space on the focused
+      # button): close it.  The BUTTON loses the focus, not `e.target`: the
+      # button holds a word and an icon, and a click lands on one of those.
+      filterBtn.blur()
+    else:
+      showDropdown())
   # Escape closes it with every other drop-down (`views/keyboard_focus`), by
   # blurring the button: the button holds the focus while the menu is open.
 
@@ -700,6 +734,21 @@ method register*(self: EventLogComponent, api: MediatorWithSubscribers) =
   ## The pane subscribes to nothing: its rows are the session's
   ## `EventLogVM`'s, which asks the engine for them.
   self.api = api
+
+proc mountChronologyPresetInto*(host: dom_api.Element; vm: EventLogVM): proc() =
+  ## Mount the shared unified Chronology view (`cpEventLog`, `cpHttpRequests`,
+  ## or `cpTransactions`) into `host` and return its disposer.
+  when defined(js):
+    var disposeFn: proc() = proc() = discard
+    createRoot proc(dispose: proc()) =
+      disposeFn = dispose
+      let r = WebRenderer()
+      let panel = renderChronologyPanel[WebRenderer, dom_api.Element](r, vm)
+      r.clearChildren(host)
+      r.appendChild(host, panel)
+    disposeFn
+  else:
+    proc() = discard
 
 proc registerEventLogComponent*(component: EventLogComponent, api: MediatorWithSubscribers) {.exportc.} =
   component.register(api)

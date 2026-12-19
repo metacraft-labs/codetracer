@@ -171,6 +171,9 @@ export calltrace_vm
 import viewmodels/event_log_vm
 export event_log_vm
 
+import viewmodels/sequence_diagram_vm
+export sequence_diagram_vm
+
 # The Timeline panel's ViewModel (CTUI-8).
 #
 # Exported for the same reason `origin_chain_vm` was, and it adds NOTHING to
@@ -197,6 +200,9 @@ export value_changes
 
 import viewmodels/flow_vm
 export flow_vm
+
+import viewmodels/flow_condition_highlight
+export flow_condition_highlight
 
 # Omniscience's renderer-neutral layout: where each inline value goes, which
 # expression heads which column, how deep a line is nested, which steps belong
@@ -254,6 +260,8 @@ export origin_walk
 
 import viewmodels/editor_vm
 export editor_vm
+import viewmodels/extensions_page_vm
+export extensions_page_vm
 
 import viewmodels/debug_controls_vm
 export debug_controls_vm
@@ -280,6 +288,9 @@ export constraints_vm
 # `isonim/viewmodel`, `backend_service` and `store/*`, all already here.
 import viewmodels/terminal_output_vm
 export terminal_output_vm
+
+import viewmodels/cell_history_vm
+export cell_history_vm
 
 # PLAT-61: the Shell pane's model (CodeTracer-Shell.md §7) — its rows, its
 # actions' words and glyphs, its keys. The terminal and GPUI front-ends draw
@@ -337,6 +348,20 @@ import viewmodels/verification_payload
 export verification_payload
 import viewmodels/counterexample_session_vm
 export counterexample_session_vm
+
+# CTFEAT-M3 (`Test-Results-Pane.md` TR-AREQ1..3): the Test Results pane's
+# smart single-button freshness model and right-click context menu descriptor
+# with live router-resolved shortcuts, shared by Desktop/Web, GPUI, and TUI.
+from viewmodels/test_results_vm import
+  TestResultsVM, TestResultsRow, TestFreshness, TestStalenessVerdict,
+  TestRowMenuAction, TestRowMenuItem, TestShortcutResolver,
+  rowContextMenu, rowContextMenuFor, runRowMenuAction,
+  operationOf, testRowMenuActionOfOperation, testResultsScopePath, labelOf
+export
+  TestResultsVM, TestResultsRow, TestFreshness, TestStalenessVerdict,
+  TestRowMenuAction, TestRowMenuItem, TestShortcutResolver,
+  rowContextMenu, rowContextMenuFor, runRowMenuAction,
+  operationOf, testRowMenuActionOfOperation, testResultsScopePath, labelOf
 
 # PLAT-70 Part C: the editor's find session — highlight as you type, the
 # walk, accept and cancel, the seeds and the word-under-the-caret launchers
@@ -616,6 +641,21 @@ export word_wrap_setting
 import viewmodels/about_vm
 export about_vm
 
+# Unified Syntax Highlighting Core (Architecture/Unified-Syntax-Highlighting.md):
+# the single headless-exercisable syntax highlighting ViewModel, 4-layer
+# precedence model (`hlLexical < hlTreeSitter < hlInjection < hlSemantic`),
+# LSP semantic token decoder/cache (`pkSemanticTokens`), nested injection
+# scanner, and TUI / GPUI / ZGUI / WebUI projections. Pure Nim (zero C FFI,
+# zero I/O, compiles under C, JS, and WASM); native targets attach the
+# incremental Tree-sitter engine (`syntax/ts_incremental.newTreeSitterBackend`).
+import syntax/syntax_highlight_vm
+export syntax_highlight_vm except normalizeLanguageId
+
+# CodeTracer CI panel and read-only virtual-file log tabs (CTFEAT-M4, CIP-AREQ2..4):
+# front-end-agnostic headless ViewModels over `std/*` and `isonim/core/*`,
+# re-exported through the SDK facade so GPUI, TUI, and embedders consume one model.
+import viewmodels/[virtual_file_model, ci_panel_vm]
+export virtual_file_model, ci_panel_vm
 const
   CodeTracerEmbedFacadeModule* = "codetracer_embed"
     ## The one module name a consumer may import from this SDK. The import

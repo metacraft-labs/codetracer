@@ -185,7 +185,7 @@ const
       wireToken: "review-dataset",
       urlSegment: "review-datasets",
       whatCodeTracerDoes:
-        "opens it as a DeepReview session: the diff, per-line coverage and " &
+        "opens it as a LiveDiff session: the diff, per-line coverage and " &
         "recorded values for the change it describes",
       idOrigin: aioMintedAtStore,
       allowedLayouts: {aplSingleFile, aplSliceSet},

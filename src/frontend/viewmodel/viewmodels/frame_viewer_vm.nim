@@ -281,7 +281,16 @@ proc loadFrameByIndex*(vm: FrameViewerVM; frame: int) =
     vm.currentFrame.val = nextFrame
     return
   vm.frameInFlight = true
-  let serial = vm.beginFrameLoad()
+  # Keep the previously displayed frame visible during interactive scrubbing so
+  # continuous Coarse/Fine drags update smoothly without blanking to "Loading frame...".
+  let hasShownFrame = vm.frameImageSrc.val.len > 0
+  let serial =
+    if hasShownFrame:
+      inc vm.frameRequestSerial
+      vm.error.val = ""
+      vm.frameRequestSerial
+    else:
+      vm.beginFrameLoad()
   let startMs = vm.nowMs()
   vm.currentFrame.val = nextFrame
   vm.currentGeid.val = none(uint64)
@@ -300,16 +309,60 @@ proc loadFrameByIndex*(vm: FrameViewerVM; frame: int) =
   async_compat.onComplete(fut,
     onSuccess = proc(frameData: VisualReplayFrame) =
       vm.recordFetchLatency(startMs)
-      if vm.landed() or not vm.isCurrentFrameRequest(serial):
+      if not vm.isCurrentFrameRequest(serial):
+        discard vm.landed()
         return
       vm.setFrame(frameData)
       vm.loading.val = false
-      vm.loadDrawCalls(),
+      if not vm.landed():
+        vm.loadDrawCalls(),
     onError = proc(message: string) =
       vm.recordFetchLatency(startMs)
       if vm.landed():
         return
       if vm.isCurrentFrameRequest(serial):
+        vm.failFrame(message))
+
+proc reloadCurrentFrame*(vm: FrameViewerVM) =
+  ## Re-fetch the currently displayed frame and its draw-call list from the
+  ## visual replay player (e.g. after a live `reprobuild` hot reload updated
+  ## the target IsoNim app's rendered view).
+  if vm.isNil:
+    return
+  vm.drawCallsFrame = -1
+  vm.loadFrameByIndex(vm.currentFrame.val)
+
+proc loadLivePreviewFrame*(vm: FrameViewerVM; frame: int;
+                           shouldApply: proc(): bool = nil) =
+  ## Flicker-free live recreator preview fetch: requests `frame` without
+  ## blanking `frameImageSrc` or flashing the loading overlay, and only applies
+  ## the landed frame if `shouldApply` still returns true (i.e. the user has not
+  ## scrubbed off the LIVE edge into History mode while the request was in flight).
+  if vm.isNil or vm.frameInFlight:
+    return
+  let nextFrame = max(frame, 0)
+  vm.frameInFlight = true
+  inc vm.frameRequestSerial
+  let serial = vm.frameRequestSerial
+  let startMs = vm.nowMs()
+  let fut = vm.client.getFrameByFrame(nextFrame)
+  async_compat.onComplete(fut,
+    onSuccess = proc(frameData: VisualReplayFrame) =
+      vm.frameInFlight = false
+      vm.recordFetchLatency(startMs)
+      if not vm.isCurrentFrameRequest(serial):
+        return
+      if not shouldApply.isNil and not shouldApply():
+        return
+      vm.error.val = ""
+      vm.setFrame(frameData)
+      vm.loading.val = false,
+    onError = proc(message: string) =
+      vm.frameInFlight = false
+      vm.recordFetchLatency(startMs)
+      if not shouldApply.isNil and not shouldApply():
+        return
+      if vm.isCurrentFrameRequest(serial) and vm.frameImageSrc.val.len == 0:
         vm.failFrame(message))
 
 proc loadFrameForDraw*(vm: FrameViewerVM; draw: int;

@@ -147,9 +147,9 @@ proc bgHex(c: Cell): string =
   if c.bg.kind == ckRgb: hexOf((c.bg.r.int, c.bg.g.int, c.bg.b.int)) else: ""
 
 proc tick(sess: var TuiTestSession): int =
-  ## The debugger's tick, as the status line's location says it
-  ## (`…:<line>#<ticks>`, `screen_tick`).
-  locationTick(sess.snap().text(Rows - 1))
+  ## The debugger's tick, as the status line says it: its location
+  ## (`…:<line>#<ticks>`), else a note's (`screen_tick.statusTick`).
+  statusTick(sess.snap().text(Rows - 1))
 
 const TrackGlyphs = ["│", "┃", "╹", "╻", "╿", "╽"]
   ## PLAT-70 Part H: a `thin` bar on its track (`open`'s flags).

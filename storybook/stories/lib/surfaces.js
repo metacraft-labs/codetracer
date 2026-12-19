@@ -960,7 +960,7 @@ function createKaraxReferenceShell(container, variant) {
 // Layouts that are a whole window: the Nim mount builds the caption bar, the
 // panels area (`#root-container` ... `#session-container-0`) and the status
 // bar itself, as the app composes them, so the harness gives it a bare frame.
-const WINDOW_LAYOUTS = new Set(["agentic-window"]);
+const WINDOW_LAYOUTS = new Set(["agentic-window", "noir-workbench"]);
 
 function createAppShell(container, kind, name, displayTitle = null) {
   if (kind === "view" || kind === "component" || (kind === "layout" && WINDOW_LAYOUTS.has(name))) {
@@ -1032,9 +1032,18 @@ function renderDefaultDebugLayout(container, fixture) {
   const variant = defaultDebugVariant(fixture);
   const root = createKaraxReferenceShell(container, variant);
   const mounts = appendDefaultDebugLayout(root, variant);
+  let disposed = false;
+  const disposes = [];
+  container.__dispose = () => {
+    disposed = true;
+    for (const dispose of disposes) {
+      if (typeof dispose === "function") dispose();
+    }
+    disposes.length = 0;
+  };
 
   ensureComponentsLoaded().then(() => {
-    const disposes = [];
+    if (disposed || !container.isConnected) return;
     // The caption bar, by the app's views. `#menu` is a sibling of the
     // `#ROOT` the shell returns, so it is looked up in the whole surface.
     const menu = container.querySelector("#menu");
@@ -1064,11 +1073,6 @@ function renderDefaultDebugLayout(container, fixture) {
         console.error("Failed to mount default layout command palette", error);
       }
     }
-    container.__dispose = () => {
-      for (const dispose of disposes) {
-        if (typeof dispose === "function") dispose();
-      }
-    };
   });
 }
 
@@ -1089,10 +1093,19 @@ export function renderSurface(kind, name, fixture = "populated", displayTitle = 
   }
 
   const frame = createAppShell(container, kind, name, displayTitle);
+  let disposed = false;
+  let innerDispose = null;
+  container.__dispose = () => {
+    disposed = true;
+    if (typeof innerDispose === "function") {
+      innerDispose();
+      innerDispose = null;
+    }
+  };
 
   ensureComponentsLoaded().then(() => {
-    const dispose = mountCodeTracerStory(frame, kind, name, fixture, options);
-    container.__dispose = dispose;
+    if (disposed || !container.isConnected) return;
+    innerDispose = mountCodeTracerStory(frame, kind, name, fixture, options);
   });
 
   return container;

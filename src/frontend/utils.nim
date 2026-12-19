@@ -11,6 +11,12 @@ from viewmodel / viewmodels / c_formatter import FormattedCResult,
   formatGeneratedC, primaryFormattedRow, rawLine1OfFormattedRow
 from viewmodel / viewmodels / nim_c_producer import isGeneratedNimC
 from ui / editor_chrome import demangleNimIdentifiersOfConfig
+from ui / code_font import currentCodeFontEditorFamily
+from ui / native_dock import NativeDock, nativeDockOf, openPane, activatePane,
+  findPane, findPaneByLabel
+from headless_app / desktop_panes import paneOfContent
+from std / options import get
+from headless_app / codetracer_panes import paneEditor
 
 proc jsHasKey(obj: JsObject; key: cstring): bool {.importjs: "#.hasOwnProperty(#)".}
 
@@ -36,8 +42,11 @@ proc codeFontFamily*(ui: Components): cstring =
   ## Every editor goes through here rather than naming a face itself, so a font
   ## chosen from the menus only has to be written to `ui.codeFontFamily` to take
   ## effect everywhere.
+  ##
+  ## The default is View > Fonts' choice in force (`ui/code_font`, D-81),
+  ## which is Space Mono until the user picks another.
   if ui.isNil or ui.codeFontFamily.isNil or ui.codeFontFamily == cstring"":
-    CODE_FONT_FAMILY
+    cstring(currentCodeFontEditorFamily())
   else:
     ui.codeFontFamily
 
@@ -156,7 +165,7 @@ proc makeEditorViewDetailed*(
   ## `openNewEditorView`, which exists to ASK a host for the source and would
   ## send a `tab-load` for a path no filesystem has.
 
-const WindowUniqueIdContents* = {Content.EditorView, Content.UnifiedDiff}
+const WindowUniqueIdContents* = {Content.EditorView, Content.UnifiedDiff, Content.CiLog}
   ## The panes whose ids must be unique across EVERY tab of the window, not
   ## only within the tab that opens them (issue #835).
   ##
@@ -423,6 +432,16 @@ proc makeTestResultsComponent*(data: Data, id: int): TestResultsComponent =
   when defined(ctRenderer):
     data.registerComponent(result, Content.TestResults)
 
+proc makeCIComponent*(data: Data, id: int): CIComponent =
+  result = CIComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.CI)
+
+proc makeCiLogTabComponent*(data: Data, id: int): CiLogTabComponent =
+  result = CiLogTabComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.CiLog)
+
 proc makePointListComponent*(data: Data, id: int): PointListComponent =
   result = PointListComponent(id: id)
   when defined(ctRenderer):
@@ -432,6 +451,20 @@ proc makeConstraintsComponent*(data: Data, id: int): ConstraintsComponent =
   result = ConstraintsComponent(id: id)
   when defined(ctRenderer):
     data.registerComponent(result, Content.Constraints)
+
+proc makeSequenceDiagramComponent*(data: Data, id: int): SequenceDiagramComponent =
+  result = SequenceDiagramComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.SequenceDiagram)
+
+proc makeExtensionsPageComponent*(data: Data, id: int): ExtensionsPageComponent =
+  result = ExtensionsPageComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.ExtensionsPage)
+proc makeNotificationsComponent*(data: Data, id: int): NotificationsComponent =
+  result = NotificationsComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.Notifications)
 
 proc makeTraceLogComponent*(data: Data, id: int): TraceLogComponent =
   result = TraceLogComponent(
@@ -1124,6 +1157,11 @@ proc makePixelHistoryComponent*(data: Data, id: int): PixelHistoryComponent =
   when defined(ctRenderer):
     data.registerComponent(result, Content.PixelHistory)
 
+proc makeCellHistoryComponent*(data: Data, id: int): CellHistoryComponent =
+  result = CellHistoryComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.CellHistory)
+
 proc makeShaderDebugComponent*(data: Data, id: int): ShaderDebugComponent =
   result = ShaderDebugComponent(id: id)
   when defined(ctRenderer):
@@ -1189,7 +1227,12 @@ proc makeComponent*(data: Data, content: Content, id: int, path: cstring = "", n
   of Content.Repl:            data.makeReplComponent(id)
   of Content.TraceLog:        data.makeTraceLogComponent(id)
   of Content.TestResults:     data.makeTestResultsComponent(id)
+  of Content.CI:              data.makeCIComponent(id)
+  of Content.CiLog:           data.makeCiLogTabComponent(id)
   of Content.Constraints:     data.makeConstraintsComponent(id)
+  of Content.SequenceDiagram: data.makeSequenceDiagramComponent(id)
+  of Content.ExtensionsPage:  data.makeExtensionsPageComponent(id)
+  of Content.Notifications:   data.makeNotificationsComponent(id)
   of Content.TerminalOutput:  data.makeTerminalOutputComponent(id)
   of Content.Shell:           data.makeShellComponent(id)
   of Content.StepList:        data.makeStepListComponent(id)
@@ -1203,6 +1246,7 @@ proc makeComponent*(data: Data, content: Content, id: int, path: cstring = "", n
   # ``raise`` branch below; the additive walker ensures fresh sessions never
   # emit one.
   of Content.PixelHistory:    data.makePixelHistoryComponent(id)
+  of Content.CellHistory:     data.makeCellHistoryComponent(id)
   of Content.ShaderDebug:     data.makeShaderDebugComponent(id)
   of Content.VideoPlayer:     data.makeVideoPlayerComponent(id)
   of Content.AgentActivityDeepReview: data.makeAgentActivityDeepReviewComponent(id)
@@ -1458,6 +1502,64 @@ proc hasActiveOpenEditors*(data: Data): bool =
   return false
 
 
+proc openNativeLayoutTab(
+  data: Data,
+  dock: NativeDock,
+  content: Content,
+  id: int,
+  isEditor: bool,
+  layoutPath: cstring,
+  editorView: EditorView,
+  noInfoMessage: cstring
+) =
+  ## `openLayoutTab` on the native layout renderer (`ui/native_dock`): the
+  ## same reuse rules and the same component, placed where GoldenLayout's API
+  ## would put it (`NativeDock.openPane`).
+  if content == Content.EditorView:
+    let open = dock.findPaneByLabel(content, layoutPath)
+    if not open.isNil:
+      dock.activatePane(open)
+      return
+  elif opensAsIndependentTab(content, isEditor):
+    for _, comp in data.ui.componentMapping[content]:
+      if not comp.isNil and comp.independentTabPath == layoutPath:
+        let open = dock.findPane(content, comp.id)
+        if not open.isNil:
+          dock.activatePane(open)
+          return
+  elif content != Content.AgentActivity:
+    for compId, comp in data.ui.componentMapping[content]:
+      let open = dock.findPane(content, compId)
+      if not open.isNil:
+        dock.activatePane(open)
+        return
+
+  let comp =
+    if isEditor and data.ui.editors.hasKey(layoutPath):
+      data.ui.editors[layoutPath]
+    else:
+      let c = data.makeComponent(content,
+        if id != -1: id else: data.generateId(content), layoutPath)
+      if content == Content.UnifiedDiff:
+        cast[UnifiedDiffComponent](c).diffTarget = layoutPath
+      elif content == Content.CiLog:
+        cast[CiLogTabComponent](c).logUri = layoutPath
+      c
+  if content == Content.NoInfo:
+    cast[NoSourceComponent](comp).message = noInfoMessage
+  let label =
+    if content == Content.EditorView: layoutPath
+    else: convertComponentLabel(content, comp.id)
+  let state = GoldenItemState(
+    id: comp.id, label: label, content: content, fullPath: label, name: label,
+    editorView: editorView,
+    isEditor: isEditor and content == Content.EditorView,
+    noInfoMessage: noInfoMessage)
+  let inEditorArea = content in {Content.EditorView, Content.NoInfo} or
+    opensAsIndependentTab(content, isEditor)
+  discard dock.openPane(state, paneOfContent(ord(content)).get(paneEditor),
+                        inEditorArea, float(data.ui.editorAreaPercent))
+
 proc openLayoutTab*(
   data: Data,
   content: Content,
@@ -1489,6 +1591,13 @@ proc openLayoutTab*(
       # re-opens the current source file).
       revealOverlay(autoHidePanel)
       return
+
+  # The native layout renderer places the pane itself.
+  let dock = data.nativeDockOf()
+  if not dock.isNil:
+    data.openNativeLayoutTab(dock, content, id, isEditor, layoutPath,
+                             editorView, noInfoMessage)
+    return
 
   var parent: GoldenContentItem
   let similarComponents = data.ui.componentMapping[content]
@@ -1565,6 +1674,20 @@ proc openLayoutTab*(
           parent = data.openNewLayoutContainer(cstring"stack", isEditor)
           if content == Content.EditorView:
             data.ui.editorPanels[EditorView.ViewSource] = parent
+      elif content == Content.CellHistory:
+        # Terminal-Output-Pane.md §5.1: additive Cell History tab opens in
+        # GoldenLayout's state stack beside Variables / Watch.
+        var stateParent: GoldenContentItem = nil
+        if data.ui.componentMapping[Content.State].len() > 0:
+          for _, stateComp in data.ui.componentMapping[Content.State]:
+            if not stateComp.isNil and not stateComp.layoutItem.isNil and
+               isAttachedToLayout(stateComp.layoutItem, data.ui.layout):
+              stateParent = cast[GoldenContentItem](stateComp.layoutItem.parent)
+              break
+        if not stateParent.isNil:
+          parent = stateParent
+        else:
+          parent = data.openNewLayoutContainer(cstring"stack", isEditor)
       else:
         parent = data.openNewLayoutContainer(cstring"stack", isEditor)
         if content == Content.EditorView:
@@ -1587,6 +1710,8 @@ proc openLayoutTab*(
         # The tab's identity: `independentTabPath` reads it back so a second
         # request for the same diff focuses this tab (#611).
         cast[UnifiedDiffComponent](comp).diffTarget = layoutPath
+      elif content == Content.CiLog:
+        cast[CiLogTabComponent](comp).logUri = layoutPath
       comp
     else:
       data.ui.editors[layoutPath]
@@ -1768,7 +1893,18 @@ proc waitForLayoutGround*(data: Data): Future[bool] {.async.} =
   ##
   ## Timing out is now a REPORTED failure rather than a silent fall-through;
   ## see the call site.
+  ##
+  ## ## On the native layout renderer
+  ##
+  ## There is no GoldenLayout there: the layout is ready once the native
+  ## renderer has drawn it (`nativeDockOf`), and `openLayoutTab` places the
+  ## pane through it. Waiting for a ground item there only held every first
+  ## editor tab back by the whole budget — a window opened by "Send to New
+  ## Window" showed its pane for five seconds without the editor GoldenLayout's
+  ## window opens with.
   for _ in 0 ..< 250:
+    if not data.nativeDockOf().isNil:
+      return true
     if not data.ui.layout.isNil and not data.ui.layout.groundItem.isNil and
         data.ui.layout.groundItem.contentItems.len > 0:
       return true

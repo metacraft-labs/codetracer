@@ -19,6 +19,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -43,6 +45,8 @@ PARSED
   cmd = ci
   ciToken = some("tok")
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -67,6 +71,8 @@ PARSED
   cmd = ci
   ciToken = some("tok")
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -91,6 +97,8 @@ PARSED
   cmd = ci
   ciToken = some("tok")
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -115,6 +123,8 @@ PARSED
   cmd = ci
   ciToken = some("tok")
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -139,6 +149,8 @@ PARSED
   cmd = ci
   ciToken = some("tok")
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -163,6 +175,8 @@ PARSED
   cmd = ci
   ciToken = some("")
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -187,6 +201,8 @@ PARSED
   cmd = ci
   ciToken = some("")
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -211,6 +227,8 @@ PARSED
   cmd = ci
   ciToken = some("tok")
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -235,6 +253,8 @@ PARSED
   cmd = ci
   ciToken = some("-x")
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -259,6 +279,8 @@ PARSED
   cmd = ci
   ciToken = some("--x")
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -293,6 +315,8 @@ PARSED
   cmd = ci
   ciToken = some("tok")
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -327,6 +351,8 @@ PARSED
   cmd = ci
   ciToken = some("tok")
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -351,6 +377,8 @@ PARSED
   cmd = ci
   ciToken = some("tok")
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -375,6 +403,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = some("https://b.test")
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -399,6 +429,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = some("https://b.test")
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -423,6 +455,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = some("https://b.test")
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -447,6 +481,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = some("https://b.test")
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -471,6 +507,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = some("https://b.test")
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -495,6 +533,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = some("")
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -519,6 +559,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = some("")
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -543,6 +585,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = some("https://b.test")
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -567,6 +611,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = some("-x")
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -591,6 +637,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = some("--x")
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -625,6 +673,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = some("https://b.test")
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -659,6 +709,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = some("https://b.test")
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -683,6 +735,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = some("https://b.test")
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -727,7 +781,10 @@ PARSED
   cmd = ci
   ciToken = some("t")
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = status
+  ciStatusRunId = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -751,7 +808,10 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = status
+  ciStatusRunId = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -775,7 +835,10 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = cancel
+  ciCancelRunId = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -799,7 +862,10 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = status
+  ciStatusRunId = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -823,7 +889,10 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = status
+  ciStatusRunId = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -857,6 +926,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -874,21 +945,55 @@ exit: 0
 ### 42: status help word
 argv: ct "ci" "status" "help"
 env: (none)
-exit: 1
+exit: 0
 --- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = ci
+  ciToken = none
+  ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
+  ciCommand = status
+  ciStatusRunId = some("help")
+VALIDATED replayInteractive = false
 --- stderr
-The subcommand 'status' does not accept arguments\e[0m
-Try \e[36mct --help\e[0m for more information.
 --- end
 
 ### 43: status extra
 argv: ct "ci" "status" "extra"
 env: (none)
-exit: 1
+exit: 0
 --- stdout
+PARSED
+  cwd = none
+  envFiles = @[]
+  env0Files = @[]
+  tmpEnvFiles = @[]
+  tmpEnv0Files = @[]
+  inspect = none
+  remoteDebuggingPort = none
+  remoteDebuggingPipe = false
+  newTab = false
+  newWindow = false
+  cmd = ci
+  ciToken = none
+  ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
+  ciCommand = status
+  ciStatusRunId = some("extra")
+VALIDATED replayInteractive = false
 --- stderr
-The subcommand 'status' does not accept arguments\e[0m
-Try \e[36mct --help\e[0m for more information.
 --- end
 
 ### 44: start bare
@@ -910,6 +1015,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -940,6 +1047,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = some("https://g.test/r")
   ciStartCommit = none
@@ -970,6 +1079,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = some("https://g.test/r")
   ciStartCommit = none
@@ -1000,6 +1111,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = some("https://g.test/r")
   ciStartCommit = none
@@ -1030,6 +1143,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = some("https://g.test/r")
   ciStartCommit = none
@@ -1060,6 +1175,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = some("https://g.test/r")
   ciStartCommit = none
@@ -1090,6 +1207,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = some("")
   ciStartCommit = none
@@ -1120,6 +1239,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = some("")
   ciStartCommit = none
@@ -1150,6 +1271,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = some("https://g.test/r")
   ciStartCommit = none
@@ -1180,6 +1303,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = some("-x")
   ciStartCommit = none
@@ -1210,6 +1335,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = some("--x")
   ciStartCommit = none
@@ -1250,6 +1377,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = some("https://g.test/r")
   ciStartCommit = none
@@ -1290,6 +1419,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = some("https://g.test/r")
   ciStartCommit = none
@@ -1320,6 +1451,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = some("https://g.test/r")
   ciStartCommit = none
@@ -1350,6 +1483,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = some("abc123")
@@ -1380,6 +1515,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = some("abc123")
@@ -1410,6 +1547,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = some("abc123")
@@ -1440,6 +1579,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = some("abc123")
@@ -1470,6 +1611,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = some("abc123")
@@ -1500,6 +1643,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = some("")
@@ -1530,6 +1675,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = some("")
@@ -1560,6 +1707,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = some("abc123")
@@ -1590,6 +1739,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = some("-x")
@@ -1620,6 +1771,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = some("--x")
@@ -1660,6 +1813,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = some("abc123")
@@ -1700,6 +1855,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = some("abc123")
@@ -1730,6 +1887,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = some("abc123")
@@ -1760,6 +1919,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -1790,6 +1951,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -1820,6 +1983,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -1850,6 +2015,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -1880,6 +2047,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -1910,6 +2079,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -1940,6 +2111,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -1970,6 +2143,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2000,6 +2175,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2030,6 +2207,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2070,6 +2249,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2110,6 +2291,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2140,6 +2323,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2170,6 +2355,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2200,6 +2387,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2230,6 +2419,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2260,6 +2451,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2290,6 +2483,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2320,6 +2515,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2350,6 +2547,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2380,6 +2579,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2410,6 +2611,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2440,6 +2643,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2480,6 +2685,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2520,6 +2727,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2550,6 +2759,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2600,6 +2811,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2630,6 +2843,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2660,6 +2875,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2690,6 +2907,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2720,6 +2939,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2750,6 +2971,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2780,6 +3003,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2810,6 +3035,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2840,6 +3067,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2870,6 +3099,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2910,6 +3141,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2950,6 +3183,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -2980,6 +3215,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3010,6 +3247,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3040,6 +3279,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3070,6 +3311,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3100,6 +3343,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3130,6 +3375,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3160,6 +3407,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3190,6 +3439,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3220,6 +3471,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3250,6 +3503,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3290,6 +3545,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3320,6 +3577,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3360,6 +3619,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3400,6 +3661,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3430,6 +3693,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3550,6 +3815,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3580,6 +3847,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -3640,6 +3909,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = some("https://g.test/r")
   ciRunCommit = none
@@ -3673,6 +3944,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = some("https://g.test/r")
   ciRunCommit = none
@@ -3706,6 +3979,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = some("https://g.test/r")
   ciRunCommit = none
@@ -3739,6 +4014,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = some("https://g.test/r")
   ciRunCommit = none
@@ -3772,6 +4049,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = some("https://g.test/r")
   ciRunCommit = none
@@ -3805,6 +4084,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = some("")
   ciRunCommit = none
@@ -3848,6 +4129,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = some("https://g.test/r")
   ciRunCommit = none
@@ -3881,6 +4164,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = some("-x")
   ciRunCommit = none
@@ -3914,6 +4199,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = some("--x")
   ciRunCommit = none
@@ -3947,6 +4234,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = some("--new-tab")
   ciRunCommit = none
@@ -3980,6 +4269,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = some("https://g.test/r")
   ciRunCommit = none
@@ -4033,6 +4324,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = some("https://g.test/r")
   ciRunCommit = none
@@ -4066,6 +4359,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = some("https://g.test/r")
   ciRunCommit = none
@@ -4099,6 +4394,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = some("abc123")
@@ -4132,6 +4429,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = some("abc123")
@@ -4165,6 +4464,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = some("abc123")
@@ -4198,6 +4499,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = some("abc123")
@@ -4231,6 +4534,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = some("abc123")
@@ -4264,6 +4569,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = some("")
@@ -4307,6 +4614,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = some("abc123")
@@ -4340,6 +4649,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = some("-x")
@@ -4373,6 +4684,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = some("--x")
@@ -4406,6 +4719,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = some("--new-tab")
@@ -4439,6 +4754,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = some("abc123")
@@ -4492,6 +4809,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = some("abc123")
@@ -4525,6 +4844,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = some("abc123")
@@ -4558,6 +4879,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -4591,6 +4914,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -4624,6 +4949,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -4657,6 +4984,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -4690,6 +5019,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -4723,6 +5054,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -4766,6 +5099,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -4799,6 +5134,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -4832,6 +5169,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -4865,6 +5204,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -4898,6 +5239,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -4951,6 +5294,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -4984,6 +5329,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5017,6 +5364,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5050,6 +5399,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5083,6 +5434,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5116,6 +5469,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5149,6 +5504,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5182,6 +5539,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5225,6 +5584,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5258,6 +5619,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5291,6 +5654,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5324,6 +5689,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5357,6 +5724,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5410,6 +5779,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5443,6 +5814,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5496,6 +5869,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5529,6 +5904,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5562,6 +5939,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5595,6 +5974,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5628,6 +6009,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5661,6 +6044,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5704,6 +6089,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5737,6 +6124,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5770,6 +6159,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5803,6 +6194,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5836,6 +6229,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5889,6 +6284,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5922,6 +6319,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5955,6 +6354,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -5988,6 +6389,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6021,6 +6424,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6054,6 +6459,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6087,6 +6494,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6120,6 +6529,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6153,6 +6564,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6186,6 +6599,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6219,6 +6634,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6272,6 +6689,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6305,6 +6724,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6338,6 +6759,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6381,6 +6804,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6414,6 +6839,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6527,6 +6954,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6560,6 +6989,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6593,6 +7024,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6646,6 +7079,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6679,6 +7114,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6712,6 +7149,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6745,6 +7184,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6778,6 +7219,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6811,6 +7254,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6844,6 +7289,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6877,6 +7324,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6910,6 +7359,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6943,6 +7394,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -6996,6 +7449,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -7029,6 +7484,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -7062,6 +7519,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -7105,6 +7564,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -7138,6 +7599,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = run
   ciRunRepo = none
   ciRunCommit = none
@@ -7181,6 +7644,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = attach
   ciAttachRunId = "r1"
 VALIDATED replayInteractive = false
@@ -7286,6 +7751,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = attach
   ciAttachRunId = "r1"
 VALIDATED replayInteractive = false
@@ -7311,6 +7778,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = attach
   ciAttachRunId = "r1"
 VALIDATED replayInteractive = false
@@ -7366,6 +7835,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = false
@@ -7394,6 +7865,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = false
@@ -7432,6 +7905,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = true
   ciExecRecord = false
@@ -7460,6 +7935,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = true
   ciExecRecord = false
@@ -7488,6 +7965,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = false
@@ -7516,6 +7995,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = true
   ciExecRecord = false
@@ -7544,6 +8025,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = false
@@ -7572,6 +8055,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = true
   ciExecRecord = false
@@ -7600,6 +8085,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = false
@@ -7628,6 +8115,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = true
   ciExecRecord = false
@@ -7656,6 +8145,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = false
@@ -7704,6 +8195,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = false
@@ -7732,6 +8225,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = true
   ciExecRecord = false
@@ -7760,6 +8255,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = true
   ciExecRecord = false
@@ -7798,6 +8295,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = true
   ciExecRecord = false
@@ -7826,6 +8325,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = true
   ciExecRecord = false
@@ -7874,6 +8375,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = true
@@ -7902,6 +8405,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = true
@@ -7930,6 +8435,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = false
@@ -7958,6 +8465,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = true
@@ -7986,6 +8495,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = false
@@ -8014,6 +8525,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = true
@@ -8042,6 +8555,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = false
@@ -8070,6 +8585,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = true
@@ -8098,6 +8615,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = false
@@ -8146,6 +8665,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = false
@@ -8174,6 +8695,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = true
@@ -8202,6 +8725,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = true
@@ -8240,6 +8765,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = true
@@ -8268,6 +8795,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = true
@@ -8356,6 +8885,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = false
@@ -8384,6 +8915,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = false
@@ -8412,6 +8945,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = exec
   ciExecMonitorProcesses = false
   ciExecRecord = false
@@ -8460,6 +8995,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = none
 VALIDATED replayInteractive = false
@@ -8485,6 +9022,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = some("passed")
 VALIDATED replayInteractive = false
@@ -8510,6 +9049,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = some("passed")
 VALIDATED replayInteractive = false
@@ -8535,6 +9076,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = some("passed")
 VALIDATED replayInteractive = false
@@ -8560,6 +9103,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = some("passed")
 VALIDATED replayInteractive = false
@@ -8585,6 +9130,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = some("passed")
 VALIDATED replayInteractive = false
@@ -8610,6 +9157,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = some("failed")
 VALIDATED replayInteractive = false
@@ -8635,6 +9184,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = some("failed")
 VALIDATED replayInteractive = false
@@ -8660,6 +9211,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = some("")
 VALIDATED replayInteractive = false
@@ -8685,6 +9238,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = some("")
 VALIDATED replayInteractive = false
@@ -8710,6 +9265,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = some("passed")
 VALIDATED replayInteractive = false
@@ -8735,6 +9292,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = some("-x")
 VALIDATED replayInteractive = false
@@ -8760,6 +9319,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = some("--x")
 VALIDATED replayInteractive = false
@@ -8795,6 +9356,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = some("failed")
 VALIDATED replayInteractive = false
@@ -8830,6 +9393,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = some("passed")
 VALIDATED replayInteractive = false
@@ -8855,6 +9420,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = some("passed")
 VALIDATED replayInteractive = false
@@ -8950,6 +9517,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = none
 VALIDATED replayInteractive = false
@@ -8975,6 +9544,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = finish
   ciFinishStatus = none
 VALIDATED replayInteractive = false
@@ -9030,6 +9601,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = log
   ciLogMessage = "hello"
 VALIDATED replayInteractive = false
@@ -9065,6 +9638,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -9089,6 +9664,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = start
   ciStartRepo = none
   ciStartCommit = none
@@ -9119,7 +9696,10 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = status
+  ciStatusRunId = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -9213,6 +9793,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr
@@ -9237,6 +9819,8 @@ PARSED
   cmd = ci
   ciToken = none
   ciBaseUrl = none
+  ciOrg = none
+  ciJson = false
   ciCommand = noCommand
 VALIDATED replayInteractive = false
 --- stderr

@@ -43,6 +43,9 @@ import ../platform/download
 import ../platform/shell
 import ../platform/platform
 import ./native_vcs
+import ./native_agent_harbor_link
+
+export NativeSurface, LinkEnv, processEnv
 import ../../../ct_test/certificate_store_roots_native
 import ../../../common/config_file_write
 
@@ -466,7 +469,8 @@ proc desktopSettings(profile: PlatformProfile): SettingsFacade =
 # The instantiation
 # ---------------------------------------------------------------------------
 
-proc newDesktopNativePlatform*(): Platform =
+proc newDesktopNativePlatform*(surface = nsWindowless;
+                              env = processEnv()): Platform =
   ## The desktop instantiation for the C backend: the ViewModel suites, the
   ## headless session, `ct host`'s own process, and anything else that runs the
   ## front-end logic natively.
@@ -478,7 +482,15 @@ proc newDesktopNativePlatform*(): Platform =
   ## capabilities being data — a native desktop process genuinely has no
   ## clipboard, and saying so is more useful than a facade that fails at run
   ## time.
-  let profile = PlatformProfile(
+  ##
+  ## `surface` is what the process shows itself on. Opening Agent Harbor's
+  ## link (`capOpenAgentHarborTask`) depends on it: never without a window or
+  ## a terminal, and in the GPUI window (`nsWindow`) or a terminal in a local
+  ## graphical session (`nsTerminal`) where the operating system has a
+  ## handler for the scheme (`native_agent_harbor_link`). `env` is the
+  ## environment that decides the latter, injected for tests.
+  let linkOpener = newAgentHarborLinkOpener(surface, env)
+  var profile = PlatformProfile(
     kind: pkDesktop,
     displayName: "desktop (native)",
     capabilities: desktopCapabilities - {
@@ -515,9 +527,6 @@ proc newDesktopNativePlatform*(): Platform =
         "there is no window"),
       DegradationRule(capability: capShareLink, behaviour:
         "a desktop project is a directory; the equivalent is an archive export"),
-      DegradationRule(capability: capOpenAgentHarborTask, behaviour:
-        "there is no window server to hand Agent Harbor's link to; the link " &
-        "is shown instead"),
       DegradationRule(capability: capSecretStore, behaviour:
         "no keychain binding exists in this tree yet, so nothing is stored " &
         "rather than something being stored badly"),
@@ -526,6 +535,25 @@ proc newDesktopNativePlatform*(): Platform =
         "second native watcher would be a second implementation of one " &
         "capability"),
     ])
+  if linkOpener.offered:
+    profile.capabilities.incl capOpenAgentHarborTask
+  else:
+    # Why it is not offered here, in the words the profile is read in.
+    profile.degradations.add DegradationRule(capability: capOpenAgentHarborTask,
+                                             behaviour: linkOpener.why)
+
+  var shellFacade = unavailableShell(profile)
+  if linkOpener.offered:
+    shellFacade.openAgentHarborTask = proc(sessionId: string
+        ): PlatformFuture[PlatformOutcome[Nothing]] =
+      # Only `agentHarborTaskUrl(sessionId)` is ever opened; the opener
+      # builds it, and an id outside the grammar is refused here first.
+      if agentHarborTaskUrl(sessionId).len == 0:
+        return refuseAgentHarborTask(sessionId)
+      let why = linkOpener.open(sessionId)
+      if why.len > 0:
+        return resolvedErr[Nothing](pkFailed, "cannot open Agent Harbor", why)
+      resolvedOk()
 
   let procFacade = desktopProcess(profile)
   Platform(
@@ -536,4 +564,4 @@ proc newDesktopNativePlatform*(): Platform =
     settings: desktopSettings(profile),
     clipboard: unavailableClipboard(profile),
     download: unavailableDownload(profile),
-    shell: unavailableShell(profile))
+    shell: shellFacade)

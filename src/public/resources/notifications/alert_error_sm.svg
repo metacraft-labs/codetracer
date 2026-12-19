@@ -1,0 +1,8 @@
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<!-- Figma: CodeTracer Design System, alert-icons type=error, size=sm (101:376) -->
+<g transform="translate(0.5 0.5)" stroke="#FCA5A5" stroke-linejoin="round">
+<path d="M14.5 7.5C14.5 11.366 11.366 14.5 7.5 14.5C3.63401 14.5 0.5 11.366 0.5 7.5C0.5 3.63401 3.63401 0.5 7.5 0.5C11.366 0.5 14.5 3.63401 14.5 7.5Z" stroke-linecap="round"/>
+<path d="M10.5 4.49998L4.49998 10.5"/>
+<path d="M4.49998 4.49998L10.5 10.5"/>
+</g>
+</svg>

@@ -381,7 +381,7 @@ impl EventDb {
         } else {
             res += &format!("<error: {}>", trace.error_message);
         }
-        ProgramEvent {
+        let mut event = ProgramEvent {
             kind: EventLogKind::TraceLogEvent,
             semantic_kind: String::new(),
             content: res,
@@ -405,7 +405,10 @@ impl EventDb {
             max_rr_ticks: self.recording_extent(),
             source_generation: 0,
             source_digest: String::new(),
-        }
+            ..ProgramEvent::default()
+        };
+        crate::chronology::classify_program_event(&mut event);
+        event
     }
 
     /// The recording's extent as the RECORDED rows report it (`db.rs` stamps

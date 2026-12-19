@@ -277,6 +277,59 @@
       isonimNimPaths = pkgs.lib.concatMapStringsSep " " (
         name: ''--path:"$ISONIM_STAGE/${name}/src"''
       ) isonimSiblings;
+
+      # What every NATIVE Nim front-end (`codetracer-tui`, `codetracer-gpui`,
+      # `codetracer-zgui`) compiles against, written once: the staged isonim
+      # siblings, the Yoga sources the staged ``isonim`` lacks, and the sibling
+      # libraries ``config.nims`` reads from ``*_SRC`` variables. Each derivation
+      # appends only what is its own (the TUI's grammar archive, a shim path).
+      # A package's shared library, as a link line names it: the ELF file
+      # (`linuxName`, often a versioned soname) on Linux, `<base>.dylib` on
+      # macOS, where no `.so` exists. The Linux path is exactly what the call
+      # sites named before, so their Linux derivations are unchanged.
+      sharedLib =
+        drv: base: linuxName:
+        "${drv}/lib/${if stdenv.hostPlatform.isDarwin then "${base}.dylib" else linuxName}";
+
+      nativeFrontEndPrelude = prepareIsonimSiblings + ''
+        # YOGA, WHICH THE STAGED ``isonim`` DOES NOT CARRY.
+        #
+        # ``prepareIsonimSiblings`` copies the ``isonim`` flake input, and
+        # that input is a ``github:`` TARBALL: submodule content is not in
+        # it, so ``src/isonim/layout/yoga`` arrives empty and
+        # ``yoga_bindings.nim``'s 40-odd ``{.compile.}`` pragmas fail on
+        # the first file. See the ``isonim-yoga`` input in flake.nix for
+        # why it is pinned by sha and why ``isonim`` itself was not
+        # refetched with ``submodules=1``.
+        #
+        # Staged HERE rather than in ``prepareIsonimSiblings`` because only
+        # the native front-ends compile the C++ branch; the JS-target
+        # derivations that share that helper would pay for a copy they
+        # never read.
+        mkdir -p "$ISONIM_STAGE/isonim/src/isonim/layout/yoga"
+        cp -a ${inputs.isonim-yoga}/. \
+          "$ISONIM_STAGE/isonim/src/isonim/layout/yoga/"
+        chmod -R u+w "$ISONIM_STAGE/isonim/src/isonim/layout/yoga"
+        # Fail HERE, naming the input, rather than 40 lines into a nim
+        # compile that reports a missing file and not a missing pin.
+        if [ ! -f "$ISONIM_STAGE/isonim/src/isonim/layout/yoga/yoga/YGConfig.cpp" ]; then
+          echo "the isonim-yoga input does not look like a Yoga checkout:" >&2
+          echo "  no yoga/YGConfig.cpp under ${inputs.isonim-yoga}" >&2
+          exit 1
+        fi
+
+        # The sibling libraries config.nims puts on the path from these
+        # variables, as the codetracer package sets them: a native front-end's
+        # import chain reaches src/ct_test (certificate_content_id_native.nim ->
+        # `import runquota_process`), and without RUNQUOTA_SRC the build
+        # stopped at "cannot open file: runquota_process".
+        export RUNQUOTA_SRC="${inputs.runquota}"
+        export CODETRACER_TRACE_FORMAT_NIM_SRC="${inputs.codetracer-trace-format-nim}/src"
+        export CODETRACER_RESULTS_SRC="${inputs.nim-results}"
+        export IO_MON_SRC="${inputs.io-mon}/src"
+        export NIM_STACKABLE_HOOKS_SRC="${inputs.nim-stackable-hooks}/src"
+        export TEST_CERTIFICATES_TOOLS_SRC="${inputs.test-certificates-tools}/src"
+      '';
     in
     {
       packages = rec {
@@ -787,8 +840,13 @@
             pkgs.which
 
             # pkgs.nodejs-18_x
+            # `npm` comes from `nodejs_20` above. `pkgs.nodePackages.npm` is
+            # nixpkgs' alias for the default Node.js with its main program
+            # set to npm, a separate derivation that cache.nixos.org does not
+            # build for aarch64-darwin, so it cost every macOS build a Node.js
+            # compiled from source -- for links that `nodejs_20`'s, joined
+            # first, already shadowed.
             pkgs.nodejs_20
-            pkgs.nodePackages.npm
             pkgs.nodePackages.webpack-cli
             pkgs.bashInteractive
             pkgs.zip
@@ -1183,13 +1241,35 @@
               # Copy the .so into ``$out/lib`` and rewrite the RPATH so
               # the runtime lookup uses an ``$ORIGIN/../lib`` reference
               # instead of the sandbox path.
-              find target/release/build -name 'libmcr_emulator.so' -exec cp {} $out/lib/ \;
-              for bin in replay-server virtualization-layers schema-generator; do
-                ${pkgs.patchelf}/bin/patchelf \
-                  --set-rpath '$ORIGIN/../lib' \
-                  "$out/bin/$bin"
-              done
-            '';
+            ''
+            + (
+              if stdenv.isDarwin then
+                ''
+                  # macOS: build.rs links the binaries with an
+                  # ``@loader_path`` rpath and names the library
+                  # ``@rpath/libmcr_emulator.dylib``, so nothing names the
+                  # sandbox; the library goes to ``$out/lib`` and each binary
+                  # gains ``@loader_path/../lib``. patchelf rewrites ELF only,
+                  # and failed here on every darwin build of this package.
+                  find target/release/build -name 'libmcr_emulator.dylib' -exec cp {} $out/lib/ \;
+                  [ -f $out/lib/libmcr_emulator.dylib ] || {
+                    echo "cargo built no libmcr_emulator.dylib" >&2
+                    exit 1
+                  }
+                  for bin in replay-server virtualization-layers schema-generator; do
+                    install_name_tool -add_rpath '@loader_path/../lib' "$out/bin/$bin"
+                  done
+                ''
+              else
+                ''
+                  find target/release/build -name 'libmcr_emulator.so' -exec cp {} $out/lib/ \;
+                  for bin in replay-server virtualization-layers schema-generator; do
+                    ${pkgs.patchelf}/bin/patchelf \
+                      --set-rpath '$ORIGIN/../lib' \
+                      "$out/bin/$bin"
+                  done
+                ''
+            );
 
             doCheck = true;
             checkPhase = ''
@@ -1528,9 +1608,36 @@
               $cargoTestTargets -- --list)
             listed=$(printf '%s\n' "$listing" | grep -c ': test$')
 
+            # ---------------------------------------------------------------
+            # Fourth exclusion: FOUR tests of ``tests/mcp_digest_test.rs``,
+            #
+            #   digest_and_failure_path_on_a_{python,c,rust,nim}_recording
+            #
+            # Each records a real program -- the Python one with
+            # ``codetracer_python_recorder``, the C, Rust and Nim ones with
+            # ``ct-native-replay`` -- and the suite's prerequisite gate fails a
+            # test whose recorder is missing (``DIGEST_TESTS_ALLOW_MISSING``
+            # is the local opt-out). This sandbox has neither recorder and
+            # cannot be given them, so since the suite landed (cbd2f0827) every
+            # build of this package, and so of ``codetracer``, failed here:
+            #
+            #   missing prerequisite: ct-native-replay (CT_NATIVE_REPLAY_PATH,
+            #     PATH, or the codetracer-native-backend sibling)
+            #   test result: FAILED. 1 passed; 4 failed; 1 ignored
+            #
+            # The tests are NOT weakened and NOT made to pass on a missing
+            # recorder: they still fail where one is missing. Unlike the
+            # exclusions above, NO LANE RUNS THESE YET; see codetracer-pm
+            # issues/2026-12-03-codetracer-nix-package-fails-its-backend-manager-check-phase-on-mcp-digest-test.md.
+            # The suite's other tests stay here: the allow-list test needs no
+            # recorder and runs, and the Ruby one is ``#[ignore]``d in source.
             excludedTests=(
               browser_stream_host::tests::a_real_browser_recording_is_a_ct_with_a_complete_boundary_log
               a_native_recording_and_each_of_its_slices_name_the_recording
+              digest_and_failure_path_on_a_python_recording
+              digest_and_failure_path_on_a_c_recording
+              digest_and_failure_path_on_a_rust_recording
+              digest_and_failure_path_on_a_nim_recording
             )
             skipArgs=()
             for excluded in "''${excludedTests[@]}"; do
@@ -1862,7 +1969,14 @@
             # The WASM plugin host: the prefix's `bin/ct-plugin-host`, which
             # the desktop's main process and `ct host` resolve (§11.9).
             ct-plugin-host
+          ]
+          ++ pkgs.lib.optionals (pkgs.lib.meta.availableOn stdenv.hostPlatform ctRemote) [
+            # Published only as a prebuilt x86_64-linux binary (its
+            # `meta.platforms`), so other platforms go without it rather than
+            # failing to evaluate.
             ctRemote
+          ]
+          ++ [
             codetracer-electron
             node-modules-derivation
             stdenv.cc
@@ -1894,6 +2008,11 @@
 
             # index.html file
             cp -L ${codetracer-electron.out}/src/frontend/index.html $out/
+            # Its font preloads name the development tree too (`../../libs/...`):
+            # point them at the packaged copies (see `design-system-fonts` in
+            # the codetracer-electron derivation).
+            chmod u+w $out/index.html
+            sed -i 's|\.\./\.\./libs/codetracer-design-system/|frontend/styles/design-system-fonts/|g' $out/index.html
 
             # subwindow.html file
             cp -L ${codetracer-electron.out}/src/frontend/subwindow.html $out/
@@ -2016,6 +2135,8 @@
             # pkgs.nodejs-18_x
             pkgs.nodejs_20
             node-modules-derivation
+            # Runs scripts/package-design-system-fonts.py (installPhase).
+            pkgs.python3
           ];
 
           buildPhase = ''
@@ -2078,6 +2199,31 @@
           '';
 
           installPhase = ''
+            # The design system's font files, shipped beside the stylesheets.
+            #
+            # The stylesheets name every font by the development tree's path,
+            # `../../../../libs/codetracer-design-system/...`, which from
+            # `<package>/frontend/styles/` is above the package itself, so no
+            # font file loaded and the whole interface was drawn in a stand-in
+            # face: the browser's serif, on Linux (Nikolay, 2026-12-10).  The
+            # shared script copies the files the stylesheets name into
+            # `design-system-fonts/` beside them and points the stylesheets at
+            # the copies; it fails the build when a font is missing.  The
+            # macOS app, the Windows app and the AppImage run the same script.
+            #
+            # FIRST in this phase, and in the build tree, on purpose.  The
+            # stylesheets leave this derivation twice: `cp -Lr src/*` below
+            # puts them in `$out/src/frontend/styles`, which is what the
+            # `codetracer` package installs, and the `mv` further down puts
+            # them in `$out/styles`, which is what the `runtime-deps` join
+            # installs.  Done after either copy, one of the two packages
+            # ships the untouched stylesheets and no font file.
+            #
+            # The pages' preloads are pointed at the copies where each package
+            # installs `index.html` (below), because only there is it known
+            # where the page sits relative to the stylesheets.
+            python3 scripts/package-design-system-fonts.py src/frontend/styles
+
             mkdir -p $out/src/
             mv src/helpers.js $out/src/
             cp src/public/dist/frontend_bundle.js $out/src
@@ -2117,6 +2263,10 @@
             mkdir -p $out/styles
             mv src/frontend/styles/*.css $out/styles/
             mv src/frontend/styles/styl-sources.sha256 $out/styles/
+
+            # The font files those stylesheets name: packaged at the top of this
+            # phase, beside the stylesheets in the build tree.
+            cp -r src/frontend/styles/design-system-fonts $out/styles/
 
             mkdir -p $out/views
             mv views/* $out/views/
@@ -2265,91 +2415,103 @@
             pkgs.libzip
             pkgs.openssl
             pkgs.libuv
+          ]
+          # The BPF backend modules are Linux-only, and so are libbpf and
+          # elfutils (their `meta.platforms`): taking them on darwin stops the
+          # whole package at evaluation, before anything is built.
+          ++ pkgs.lib.optionals stdenv.hostPlatform.isLinux [
             pkgs.libbpf
             pkgs.elfutils
+          ]
+          ++ [
             pkgs.zstd
             # pkgs.zip
           ];
 
-          buildPhase = prepareIsonimSiblings + ''
-            ls -al ${pkgs.sqlite.out}/lib/
-            ls -al ${staticDeps.outPath}/bin
-            echo ${runtimeDeps.outPath}/bin
-            ls -al ${runtimeDeps.outPath}/bin
+          buildPhase =
+            prepareIsonimSiblings
+            + ''
+              ls -al ${pkgs.sqlite.out}/lib/
+              ls -al ${staticDeps.outPath}/bin
+              echo ${runtimeDeps.outPath}/bin
+              ls -al ${runtimeDeps.outPath}/bin
 
-            # Ensure the C compiler can find libbpf headers for BPF backend modules
-            export C_INCLUDE_PATH="${pkgs.libbpf}/include''${C_INCLUDE_PATH:+:$C_INCLUDE_PATH}"
-            export LIBRARY_PATH="${pkgs.libbpf.out}/lib:${pkgs.elfutils.out}/lib''${LIBRARY_PATH:+:$LIBRARY_PATH}"
+            ''
+            + pkgs.lib.optionalString stdenv.hostPlatform.isLinux ''
+              # Ensure the C compiler can find libbpf headers for BPF backend modules
+              export C_INCLUDE_PATH="${pkgs.libbpf}/include''${C_INCLUDE_PATH:+:$C_INCLUDE_PATH}"
+              export LIBRARY_PATH="${pkgs.libbpf.out}/lib:${pkgs.elfutils.out}/lib''${LIBRARY_PATH:+:$LIBRARY_PATH}"
+            ''
+            + ''
 
-            # `ct` is compiled with -d:ctTest and therefore imports the
-            # incremental test runner.  In a normal workspace these are sibling
-            # repos reached through src/ct_test/nim.cfg; in the Nix sandbox the
-            # flake inputs are the only available source layout.
-            export RUNQUOTA_SRC="${inputs.runquota}"
-            export CODETRACER_TRACE_FORMAT_NIM_SRC="${inputs.codetracer-trace-format-nim}/src"
-            export CODETRACER_RESULTS_SRC="${inputs.nim-results}"
-            export IO_MON_SRC="${inputs.io-mon}/src"
-            export NIM_STACKABLE_HOOKS_SRC="${inputs.nim-stackable-hooks}/src"
-            export TEST_CERTIFICATES_TOOLS_SRC="${inputs.test-certificates-tools}/src"
+              # `ct` is compiled with -d:ctTest and therefore imports the
+              # incremental test runner.  In a normal workspace these are sibling
+              # repos reached through src/ct_test/nim.cfg; in the Nix sandbox the
+              # flake inputs are the only available source layout.
+              export RUNQUOTA_SRC="${inputs.runquota}"
+              export CODETRACER_TRACE_FORMAT_NIM_SRC="${inputs.codetracer-trace-format-nim}/src"
+              export CODETRACER_RESULTS_SRC="${inputs.nim-results}"
+              export IO_MON_SRC="${inputs.io-mon}/src"
+              export NIM_STACKABLE_HOOKS_SRC="${inputs.nim-stackable-hooks}/src"
+              export TEST_CERTIFICATES_TOOLS_SRC="${inputs.test-certificates-tools}/src"
 
-            ${nim-codetracer.out}/bin/nim2 \
-              ${isonimNimPaths} \
-              -d:debug -d:asyncBackend=asyncdispatch \
-              --mm:refc --hints:off --warnings:off \
-              --debugInfo --lineDir:on \
-              --boundChecks:on --stacktrace:on --linetrace:on \
-              -d:chronicles_sinks=json -d:chronicles_line_numbers=true \
-              -d:chronicles_timestamps=UnixTime \
-              -d:ssl \
-              -d:ctTest -d:testing --hint[XDeclaredButNotUsed]:off \
-              -d:codetracerPrefixConst=${runtimeDeps.outPath}/ \
-              -d:libcPath=${pkgs.glibc.out} \
-              -d:builtWithNix \
-              -d:ctEntrypoint \
-              -d:pathToNodeModules=${node-modules-derivation.outPath}/bin/node_modules \
-              --passL:${pkgs.sqlite.out}/lib/libsqlite3.so.0 \
-              --nimcache:nimcache \
-              --out:ct c ./src/ct/codetracer.nim
+              ${nim-codetracer.out}/bin/nim2 \
+                ${isonimNimPaths} \
+                -d:debug -d:asyncBackend=asyncdispatch \
+                --mm:refc --hints:off --warnings:off \
+                --debugInfo --lineDir:on \
+                --boundChecks:on --stacktrace:on --linetrace:on \
+                -d:chronicles_sinks=json -d:chronicles_line_numbers=true \
+                -d:chronicles_timestamps=UnixTime \
+                -d:ssl \
+                -d:ctTest -d:testing --hint[XDeclaredButNotUsed]:off \
+                -d:codetracerPrefixConst=${runtimeDeps.outPath}/ \
+                ${pkgs.lib.optionalString stdenv.hostPlatform.isLinux "-d:libcPath=${pkgs.glibc.out}"} \
+                -d:builtWithNix \
+                -d:ctEntrypoint \
+                -d:pathToNodeModules=${node-modules-derivation.outPath}/bin/node_modules \
+                --passL:${sharedLib pkgs.sqlite.out "libsqlite3" "libsqlite3.so.0"} \
+                --nimcache:nimcache \
+                --out:ct c ./src/ct/codetracer.nim
 
-            ${nim-codetracer.out}/bin/nim2 \
-              ${isonimNimPaths} \
-              -d:debug -d:asyncBackend=asyncdispatch \
-              --mm:refc --hints:off --warnings:off \
-              --debugInfo --lineDir:on \
-              --boundChecks:on --stacktrace:on --linetrace:on \
-              -d:chronicles_sinks=json -d:chronicles_line_numbers=true \
-              -d:chronicles_timestamps=UnixTime \
-              -d:ssl \
-              -d:ctTest -d:testing --hint[XDeclaredButNotUsed]:off \
-              -d:codetracerPrefixConst=${runtimeDeps.outPath}/ \
-              -d:libcPath=${pkgs.glibc.out} \
-              -d:builtWithNix \
-              -d:ctEntrypoint \
-              --passL:${pkgs.sqlite.out}/lib/libsqlite3.so.0 \
-              --passL:${pkgs.openssl.out}/lib/libssl.so \
-              --passL:${pkgs.openssl.out}/lib/libcrypto.so \
-              --nimcache:nimcache \
-              --out:db-backend-record c ./src/ct/db_backend_record.nim
+              ${nim-codetracer.out}/bin/nim2 \
+                ${isonimNimPaths} \
+                -d:debug -d:asyncBackend=asyncdispatch \
+                --mm:refc --hints:off --warnings:off \
+                --debugInfo --lineDir:on \
+                --boundChecks:on --stacktrace:on --linetrace:on \
+                -d:chronicles_sinks=json -d:chronicles_line_numbers=true \
+                -d:chronicles_timestamps=UnixTime \
+                -d:ssl \
+                -d:ctTest -d:testing --hint[XDeclaredButNotUsed]:off \
+                -d:codetracerPrefixConst=${runtimeDeps.outPath}/ \
+                ${pkgs.lib.optionalString stdenv.hostPlatform.isLinux "-d:libcPath=${pkgs.glibc.out}"} \
+                -d:builtWithNix \
+                -d:ctEntrypoint \
+                --passL:${sharedLib pkgs.sqlite.out "libsqlite3" "libsqlite3.so.0"} \
+                --passL:${sharedLib pkgs.openssl.out "libssl" "libssl.so"} \
+                --passL:${sharedLib pkgs.openssl.out "libcrypto" "libcrypto.so"} \
+                --nimcache:nimcache \
+                --out:db-backend-record c ./src/ct/db_backend_record.nim
 
-            # CTC-3i: the ORC test runner, installed beside `ct`. `ct test run`
-            # hands the run to it (src/ct_test/ct_test_delegate.nim), because
-            # the parallel runner is unsafe under the refc `ct` above. Same
-            # flags as `repro build ct-test` (repro.nim) and the AppImage
-            # (appimage-scripts/build_with_nim.sh); it links none of `ct`'s
-            # native libraries. Its own nimcache: refc and ORC C output for the
-            # same modules must not share one.
-            ${nim-codetracer.out}/bin/nim2 \
-              --mm:orc --threads:on --hints:off --warnings:off \
-              --debugInfo --lineDir:on \
-              --boundChecks:on --stacktrace:on --linetrace:on \
-              --nimcache:nimcache-ct-test \
-              --out:ct-test c ./src/ct_test/ct_test.nim
-          '';
+              # CTC-3i: the ORC test runner, installed beside `ct`. `ct test run`
+              # hands the run to it (src/ct_test/ct_test_delegate.nim), because
+              # the parallel runner is unsafe under the refc `ct` above. Same
+              # flags as `repro build ct-test` (repro.nim) and the AppImage
+              # (appimage-scripts/build_with_nim.sh); it links none of `ct`'s
+              # native libraries. Its own nimcache: refc and ORC C output for the
+              # same modules must not share one.
+              ${nim-codetracer.out}/bin/nim2 \
+                --mm:orc --threads:on --hints:off --warnings:off \
+                --debugInfo --lineDir:on \
+                --boundChecks:on --stacktrace:on --linetrace:on \
+                --nimcache:nimcache-ct-test \
+                --out:ct-test c ./src/ct_test/ct_test.nim
+            '';
 
           installPhase = ''
 
             mkdir -p $out/bin
-            mkdir -p $out/lib
             mkdir -p $out/src
             mkdir -p $out/share/codetracer
             mkdir -p $out/tools
@@ -2412,15 +2574,32 @@
             cp ./db-backend-record $out/bin
             # Beside `ct`, which is where `ct test run` looks for it first.
             cp ./ct-test $out/bin
-            # The io-mon monitor `ct-test` captures its read set with (CTC-3g):
-            # the CLI beside `ct-test` (`findSnoopCli` looks beside the running
-            # executable) and the shim in `lib/`, where io-mon's discovery
-            # looks (`<bin>/../lib`).
-            cp ${ct-io-mon}/bin/io-mon $out/bin/
-            cp ${ct-io-mon}/lib/librepro_monitor_shim.* $out/lib/
-            cp -L ${ctRemote}/bin/ct-remote $out/bin/
+            # The io-mon monitor `ct-test` captures its read set with: a private
+            # helper, so it is installed under `libexec/codetracer/`, not in
+            # the package's `bin/` and `lib/`. A profile links those two
+            # directories, and other tools ship io-mon's shim at the same
+            # `lib/librepro_monitor_shim.*` path, so a profile holding both
+            # would refuse to build. The CLI and the shim stay a pair, in
+            # `bin/` and `lib/` of that prefix, which is where io-mon's own
+            # discovery looks for its shim (`<bin>/../lib`). `ct-test`'s
+            # wrapper names both, through the pins `findSnoopCli` (`IO_MON`)
+            # and io-mon's `findShimLibrary` (`REPRO_MONITOR_SHIM_LIB`) honour
+            # first, so the pair that shipped together is the one used.
+            # `--set-default`: a pin the caller sets still wins.
+            mkdir -p $out/libexec/codetracer/bin $out/libexec/codetracer/lib
+            cp ${ct-io-mon}/bin/io-mon $out/libexec/codetracer/bin/
+            cp ${ct-io-mon}/lib/librepro_monitor_shim.* $out/libexec/codetracer/lib/
+            wrapProgram $out/bin/ct-test \
+              --set-default IO_MON $out/libexec/codetracer/bin/io-mon \
+              --set-default REPRO_MONITOR_SHIM_LIB $out/libexec/codetracer/lib/librepro_monitor_shim${stdenv.hostPlatform.extensions.sharedLibrary}
+            ${pkgs.lib.optionalString (pkgs.lib.meta.availableOn stdenv.hostPlatform ctRemote) "cp -L ${ctRemote}/bin/ct-remote $out/bin/"}
 
             cp -r src/frontend/index.html $out/
+            # Its font preloads name the development tree (`../../libs/...`):
+            # point them at the packaged copies (see `design-system-fonts` in
+            # the codetracer-electron derivation).
+            chmod u+w $out/index.html
+            sed -i 's|\.\./\.\./libs/codetracer-design-system/|frontend/styles/design-system-fonts/|g' $out/index.html
             cp -r src/frontend/subwindow.html $out/
 
           '';
@@ -2440,12 +2619,28 @@
           # and neither was in this closure, so an installed CodeTracer could
           # not trace Nim at all. `--set-default`: a user's own value wins.
           # `ci/test/packaged-nim-tracing.sh` runs this wrapper's environment.
+          #
+          # `ct replay` starts the desktop with the `electron` it finds on
+          # PATH (`electronExe`, src/common/paths.nim), and this package put
+          # none there: `runtimeDeps` carries `pkgs.electron`, but only
+          # `$out/bin` was on the wrapper's PATH, so an installed `ct replay`
+          # exec'd an empty path and exited 1 with no message. The same
+          # `pkgs.electron` now goes on PATH after `$out/bin`.
+          #
+          # The libraries `ct` loads with dlopen go on the loader's search
+          # path: `LD_LIBRARY_PATH` on Linux. On macOS dyld reads neither that
+          # nor the Linux names, so they go on `DYLD_FALLBACK_LIBRARY_PATH`,
+          # which dyld consults only when a library is not found otherwise, so
+          # the processes `ct` starts (Electron among them) keep loading their
+          # own and the system's libraries. Setting it replaces dyld's default
+          # fallback, so that default (`/usr/local/lib:/usr/lib`) is appended.
+          # The Linux wrapper is unchanged.
           postFixup = ''
             wrapProgram $out/bin/ct \
               --set-default CODETRACER_NIMSUGGEST ${nim-fork}/libexec/nimsuggest \
               --set-default CODETRACER_NIM_LS_COMMAND ${pkgs.nimlangserver}/bin/nimlangserver \
-              --prefix PATH : $out/bin:${pkgs.lib.makeBinPath [ cargo-stylus ]} \
-              --prefix LD_LIBRARY_PATH : ${
+              --prefix PATH : $out/bin:${pkgs.lib.makeBinPath [ cargo-stylus pkgs.electron ]} \
+              --prefix ${if stdenv.hostPlatform.isDarwin then "DYLD_FALLBACK_LIBRARY_PATH" else "LD_LIBRARY_PATH"} : ${
                 pkgs.lib.makeLibraryPath [
                   pkgs.openssl
                   pkgs.sqlite
@@ -2454,7 +2649,7 @@
                   pkgs.libzip
                   stdenv.cc.cc.lib
                 ]
-              } \
+              } \${pkgs.lib.optionalString stdenv.hostPlatform.isDarwin "\n              --suffix DYLD_FALLBACK_LIBRARY_PATH : /usr/local/lib:/usr/lib \\"}
               --set CODETRACER_PREFIX ${runtimeDeps.outPath}
           '';
 
@@ -2547,6 +2742,7 @@
 
           nativeBuildInputs = [
             nim-codetracer
+            pkgs.makeWrapper
             pkgs.tree-sitter # the CLI: tree-sitter-nim ships no parser.c
             pkgs.git # scripts/build-tui-grammars.sh reads .gitmodules
             pkgs.python3 # ... and realpaths the CLI with it
@@ -2554,35 +2750,10 @@
           ];
           buildInputs = [
             pkgs.tree-sitter # the runtime: the link line ends in -ltree-sitter
+            pkgs.zstd # the trace codecs: `codetracer_ctfs/zstd_bindings.nim` includes `zstd.h`
           ];
 
-          buildPhase = prepareIsonimSiblings + ''
-            # YOGA, WHICH THE STAGED ``isonim`` DOES NOT CARRY.
-            #
-            # ``prepareIsonimSiblings`` copies the ``isonim`` flake input, and
-            # that input is a ``github:`` TARBALL: submodule content is not in
-            # it, so ``src/isonim/layout/yoga`` arrives empty and
-            # ``yoga_bindings.nim``'s 40-odd ``{.compile.}`` pragmas fail on
-            # the first file. See the ``isonim-yoga`` input in flake.nix for
-            # why it is pinned by sha and why ``isonim`` itself was not
-            # refetched with ``submodules=1``.
-            #
-            # Staged HERE rather than in ``prepareIsonimSiblings`` because
-            # this is the only derivation that compiles the C++ branch; the
-            # JS-target derivations that share that helper would pay for a
-            # copy they never read.
-            mkdir -p "$ISONIM_STAGE/isonim/src/isonim/layout/yoga"
-            cp -a ${inputs.isonim-yoga}/. \
-              "$ISONIM_STAGE/isonim/src/isonim/layout/yoga/"
-            chmod -R u+w "$ISONIM_STAGE/isonim/src/isonim/layout/yoga"
-            # Fail HERE, naming the input, rather than 40 lines into a nim
-            # compile that reports a missing file and not a missing pin.
-            if [ ! -f "$ISONIM_STAGE/isonim/src/isonim/layout/yoga/yoga/YGConfig.cpp" ]; then
-              echo "the isonim-yoga input does not look like a Yoga checkout:" >&2
-              echo "  no yoga/YGConfig.cpp under ${inputs.isonim-yoga}" >&2
-              exit 1
-            fi
-
+          buildPhase = nativeFrontEndPrelude + ''
             # WHY THE OVERRIDE IS SET RATHER THAN LEFT TO THE PROBE.
             # `scripts/build-tui-grammars.sh` resolves the tree-sitter runtime
             # through four routes and refuses to guess; `CT_TREE_SITTER_LIB_DIR`
@@ -2604,18 +2775,6 @@
             # developer's link against the same runtime.
             read -r -a ts_flags < <(sed 's/^/--passL:/; s/ / --passL:/g' \
               build/grammars/tui-link-flags.txt)
-
-            # The sibling libraries config.nims puts on the path from these
-            # variables, as the codetracer package sets them: the TUI's import
-            # chain reaches src/ct_test (certificate_content_id_native.nim ->
-            # `import runquota_process`), and without RUNQUOTA_SRC the build
-            # stopped at "cannot open file: runquota_process".
-            export RUNQUOTA_SRC="${inputs.runquota}"
-            export CODETRACER_TRACE_FORMAT_NIM_SRC="${inputs.codetracer-trace-format-nim}/src"
-            export CODETRACER_RESULTS_SRC="${inputs.nim-results}"
-            export IO_MON_SRC="${inputs.io-mon}/src"
-            export NIM_STACKABLE_HOOKS_SRC="${inputs.nim-stackable-hooks}/src"
-            export TEST_CERTIFICATES_TOOLS_SRC="${inputs.test-certificates-tools}/src"
 
             ${nim-codetracer.out}/bin/nim2 \
               ${isonimNimPaths} \
@@ -2640,6 +2799,15 @@
             # launcher, and one that re-typed the declaration would ship a
             # different routing contract from the one the tests assert.
             cp ./packaging/codetracer-tui.caps $out/share/codetracer-tui/
+            # The terminal finds `replay-server` through
+            # `src/common/replay_server_path.nim`: an override, or the
+            # checkout it was compiled in, which an installed binary does
+            # not have, so without this it opened no recording at all
+            # ("no replay-server found"). `--set-default`, so a user's own
+            # REPLAY_SERVER_BIN wins. `codetracer-tui-component` publishes
+            # the unwrapped binary, as before.
+            wrapProgram $out/bin/codetracer-tui \
+              --set-default REPLAY_SERVER_BIN ${db-backend}/bin/replay-server
           '';
 
           meta.mainProgram = "codetracer-tui";
@@ -2663,7 +2831,7 @@
             # would present as `ct: execv failed` with nothing naming the cause.
             bash ./scripts/build-tui-component.sh \
               --out-root $out/components \
-              --tui-bin ${codetracer-tui}/bin/codetracer-tui \
+              --tui-bin ${codetracer-tui}/bin/.codetracer-tui-wrapped \
               --plugin-host ${ct-plugin-host}/bin/ct-plugin-host \
               --copy
 
@@ -2682,6 +2850,191 @@
             "codetracer-tui as a `ct` launcher component: point "
             + "CODETRACER_COMPONENTS_ROOT at $out/components";
         };
+
+        # THE GPUI FRONT-END (`codetracer-gpui`, src/frontend/gpui/), as the
+        # `build-gpui` just recipe builds it, plus the two things that recipe
+        # leaves to the developer's checkout: the Rust shim it loads, and the
+        # design system's faces (`design_fonts.nim` looks in
+        # `<exe dir>/../share/codetracer/fonts`, where this installs them).
+        #
+        # The shim is isonim-gpui's `gpui-nim-shim` crate with `gpui-backend`,
+        # the windowed launch path; that feature carries
+        # `gpui_platform/runtime_shaders`, so no Metal toolchain is needed at
+        # build time (the shaders compile when the window opens). Built here
+        # because isonim-gpui's flake exports no package for it; its lock
+        # holds crates.io sources only, so no cargo hashes are needed. The
+        # binary records the shim's store path (`-d:gpuiShimPath`), so it
+        # never searches the loader path for one.
+        #
+        # `REPLAY_SERVER_BIN` is set by the wrapper because the front-end
+        # finds `replay-server` through `src/common/replay_server_path.nim`,
+        # whose candidates are an override and the checkout the binary was
+        # compiled in; an installed binary has no checkout, so without it no
+        # recording would open. `--set-default`, so a user's own override wins.
+        #
+        # macOS only for now: on Linux the windowed shim also needs the
+        # Wayland, X11 and Vulkan runtime set the dev shell carries
+        # (`CODETRACER_GPUI_RUNTIME_LIB_PATH`), and no Linux build of this
+        # package has been made. ci/test/flake-packages-built-test.sh lists it
+        # as an exception until one is.
+        codetracer-gpui =
+          let
+            # Fenix's stable Rust, as isonim-gpui's own dev shell builds with:
+            # gpui-pre 0.3.5 uses library features newer than nixpkgs' rustc
+            # (`slice_as_array`, stable since 1.93), and it tracks stable.
+            rustPlatformStable = pkgs.makeRustPlatform {
+              cargo = rustVersions.rust-stable;
+              rustc = rustVersions.rust-stable;
+            };
+            shim = rustPlatformStable.buildRustPackage {
+              pname = "gpui-nim-shim";
+              version = "0.0.1";
+              src = "${inputs.isonim-gpui}/rust";
+              cargoLock.lockFile = "${inputs.isonim-gpui}/rust/Cargo.lock";
+              buildAndTestSubdir = "gpui-nim-shim";
+              buildFeatures = [ "gpui-backend" ];
+              # bindgen (core-video's and the font stack's bindings) needs libclang.
+              nativeBuildInputs = [
+                pkgs.pkg-config
+                rustPlatformStable.bindgenHook
+              ];
+              doCheck = false;
+              # Only the C library is the product; the rlib is for the crate's tests.
+              postInstall = ''
+                mkdir -p $out/lib
+                find target -name 'libgpui_nim_shim.dylib' -path '*release*' \
+                  -exec cp {} $out/lib/ \; -quit
+                [ -f $out/lib/libgpui_nim_shim.dylib ] || {
+                  echo "cargo built no libgpui_nim_shim.dylib" >&2
+                  exit 1
+                }
+              '';
+              meta.platforms = [ "aarch64-darwin" ];
+            };
+          in
+          stdenv.mkDerivation {
+            pname = "codetracer-gpui";
+            version = "0.0.1";
+
+            inherit src;
+
+            nativeBuildInputs = [
+              nim-codetracer
+              pkgs.makeWrapper
+            ];
+            # The trace codecs the front-end links compress with zstd
+            # (`codetracer_ctfs/zstd_bindings.nim` includes `zstd.h` and links
+            # `-lzstd`); the development shell provides it, a Nix build only
+            # what is listed here.
+            buildInputs = [ pkgs.zstd ];
+
+            buildPhase = nativeFrontEndPrelude + ''
+              # `agent_harbor/ah_theme.nim` embeds golden-layout's close icon
+              # through the tracked symlink
+              # `src/public/third_party/golden-layout/dist` ->
+              # `node_modules/golden-layout/dist`, so the repository's
+              # node_modules must be where a checkout has them: the same
+              # derivation (and so the same yarn.lock versions) the Electron
+              # front-end is built from.
+              ln -sf ${node-modules-derivation.out}/bin/node_modules node_modules
+
+              # The recipe's flags are `bf_gpui_nim_args`
+              # (ci/lib/build-freshness.sh). ci/ is not in this source (see
+              # `src` above), so they are restated here; keep the two equal.
+              ${nim-codetracer.out}/bin/nim2 \
+                ${isonimNimPaths} \
+                --mm:orc -d:release --path:src/frontend/viewmodel \
+                --hints:off --warnings:off \
+                -d:gpuiShimPath=${shim}/lib/libgpui_nim_shim.dylib \
+                --nimcache:nimcache \
+                --out:codetracer-gpui \
+                c ./src/frontend/gpui/main.nim
+            '';
+
+            installPhase = ''
+              mkdir -p $out/bin $out/share/codetracer/fonts
+              cp ./codetracer-gpui $out/bin/
+              cp ./resources/third-party-notices.json $out/share/codetracer/
+              # The faces `design_fonts.nim` registers, flat, under the names
+              # it asks for; a missing one fails the build rather than the window.
+              fonts=libs/codetracer-design-system/SpaceGrotesk_Complete/Fonts
+              for f in SpaceGrotesk-Light.otf SpaceGrotesk-Regular.otf \
+                       SpaceGrotesk-Medium.otf SpaceGrotesk-SemiBold.otf \
+                       SpaceGrotesk-Bold.otf; do
+                cp "$fonts/SpaceGrotesk_OTF/$f" $out/share/codetracer/fonts/
+              done
+              for f in SpaceMono-Regular.ttf SpaceMono-Bold.ttf \
+                       SpaceMono-Italic.ttf SpaceMono-BoldItalic.ttf; do
+                cp "$fonts/Space_Mono/$f" $out/share/codetracer/fonts/
+              done
+              wrapProgram $out/bin/codetracer-gpui \
+                --set-default REPLAY_SERVER_BIN ${db-backend}/bin/replay-server
+            '';
+
+            passthru = { inherit shim; };
+            meta.mainProgram = "codetracer-gpui";
+            meta.platforms = [ "aarch64-darwin" ];
+          };
+
+        # THE ZGUI FRONT-END (`codetracer-zgui`, src/frontend/zgui/), as the
+        # `build-zgui` just recipe builds it, against isonim-zgui's own shim
+        # package (the `isonim-zgui` input in flake.nix says why it is a flake
+        # input). The binary records the shim's store path (`-d:zguiShimPath`).
+        # `REPLAY_SERVER_BIN` as for `codetracer-gpui`. The editor's sheets
+        # (`installEditorSheets`: Monaco's and the editor pane's) are read from
+        # a build root, `$CODETRACER_BUILD_ROOT` when `--build-root` is not
+        # given; the wrapper defaults it to the `codetracer` package, whose
+        # tree is the layout the sheets are compiled for (`frontend/styles`
+        # beside `public`, which their `url()`s name relatively). macOS only
+        # for now, as `codetracer-gpui`.
+        codetracer-zgui =
+          let
+            shim = inputs.isonim-zgui.packages.${system}.shim;
+            shimLib = "${shim}/lib/libzgui_nim_shim.${if stdenv.isDarwin then "dylib" else "so"}";
+          in
+          stdenv.mkDerivation {
+            pname = "codetracer-zgui";
+            version = "0.0.1";
+
+            inherit src;
+
+            nativeBuildInputs = [
+              nim-codetracer
+              pkgs.makeWrapper
+            ];
+            # The trace codecs the front-end links compress with zstd
+            # (`codetracer_ctfs/zstd_bindings.nim` includes `zstd.h` and links
+            # `-lzstd`); the development shell provides it, a Nix build only
+            # what is listed here.
+            buildInputs = [ pkgs.zstd ];
+
+            buildPhase = nativeFrontEndPrelude + ''
+              # src/frontend/zgui/config.nims adds isonim-zgui's sources from
+              # this variable when no workspace checkout is beside the tree.
+              export ISONIM_ZGUI_SRC="${inputs.isonim-zgui}/src"
+              ${nim-codetracer.out}/bin/nim2 \
+                ${isonimNimPaths} \
+                --mm:orc -d:release --hints:off --warnings:off \
+                --path:src/frontend/viewmodel \
+                -d:zguiShimPath=${shimLib} \
+                --nimcache:nimcache \
+                --out:codetracer-zgui \
+                c ./src/frontend/zgui/main.nim
+            '';
+
+            installPhase = ''
+              mkdir -p $out/bin $out/share/codetracer
+              cp ./codetracer-zgui $out/bin/
+              cp ./resources/third-party-notices.json $out/share/codetracer/
+              wrapProgram $out/bin/codetracer-zgui \
+                --set-default REPLAY_SERVER_BIN ${db-backend}/bin/replay-server \
+                --set-default CODETRACER_BUILD_ROOT ${codetracer}
+            '';
+
+            passthru = { inherit shim; };
+            meta.mainProgram = "codetracer-zgui";
+            meta.platforms = [ "aarch64-darwin" ];
+          };
 
         # AppImage-based package for end-user distribution.
         # Wraps the pre-built AppImage with desktop integration and bundles
@@ -2830,6 +3183,10 @@
       # needs /dev/kvm). See the file's header for what it is for.
       // pkgs.lib.optionalAttrs stdenv.hostPlatform.isLinux {
         codetracer-incus-vm = import ./incus-vm.nix { inherit pkgs; };
-      };
+      }
+      # The pinned Agent Harbor inputs of the CTF-M13 suites, which
+      # `scripts/ah-test-inputs.sh` builds for `just test-tui` and
+      # `just test-gpui-shell` (x86_64-linux only, as the tarballs are).
+      // pkgs.lib.optionalAttrs (system == "x86_64-linux") (import ../ah-test-kit.nix { inherit pkgs; });
     };
 }

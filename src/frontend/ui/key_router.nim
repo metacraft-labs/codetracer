@@ -57,6 +57,7 @@ import ./shared_editor, ./shared_editor_facade
 from ../viewmodel/editing_core import EditingOutcome, eoIgnored
 import ./native_key_operations
 import ./editor_scope
+import ../viewmodel/input/dom_pointer
 import ./video_player   # `videoPlayerHasFocus`, `currentVideoPlayerVM`
 import ./menu_keys
 import ../viewmodel/input/[dom_pointer, dom_pane_presses]
@@ -153,6 +154,7 @@ var
     ## Set by the host (`ui_js`): the menus and tooltips re-read their
     ## chords.
   toggleSidePanelsHook*: proc(data: Data) = nil
+  testResultsKeyHook*: proc(operation: string): bool = nil
     ## `ui/layout.toggleSidePanels`, installed by `ui_js` (the layout reaches
     ## the editor, which reaches this module, so it cannot be imported here).
   toggleMacroExpansionHook*: proc(editor: EditorViewComponent) = nil
@@ -1029,6 +1031,12 @@ proc runDesktopOperation(res: EditingResolution): NativeKind =
       return nkLeaveToElement
     discard viewOperation(scroller, res.operation)
     return nkHandled
+  of "tests.smart-open-or-record", "tests.rerecord-test",
+     "tests.enter-last-recording", "tests.run-without-recording",
+     "tests.open-test-in-current-tab", "tests.go-to-source",
+     "tests.delete-recording":
+    if not testResultsKeyHook.isNil and testResultsKeyHook(res.operation):
+      return nkHandled
   else: discard
   let action = clientActionOf(op)
   if action.len > 0 and runAction(action):
@@ -1386,6 +1394,13 @@ copyChordOf = proc(): string =
   deskRouter.chordFor("list.copy", desktopFacts(), desktopScopePath(),
                       nmNormal, "")
 
+proc chordForTestResultsOp*(operation: string): string =
+  ## Live router-resolved keyboard shortcut for a Test Results pane operation
+  ## (`Test-Results-Pane.md` TR-AREQ3, matching DM-AREQ5). Consults the active
+  ## base keymap plus user `keybindings.json` in `pane:testResults` scope.
+  let path = @[element(ekWindow, "window"), pane("testResults")]
+  deskRouter.chordFor(operation, desktopFacts(), path, nmNormal, "")
+
 proc importStoredPreset() =
   ## The ONE-TIME IMPORT of the old shortcuts dialog's stepping preset, which
   ## lives in this renderer's `localStorage`: handed to the main process,
@@ -1475,8 +1490,13 @@ proc installKeyRouter*() =
     else: "`:" & line.strip & "` has nothing to act on here"
   installZoomFollowsFocus(proc(): JsObject =
     if data.isNil or data.ui.isNil: nil else: cast[JsObject](data.ui.layout))
-  installSplitterDoubleClick(proc(): JsObject =
-    if data.isNil or data.ui.isNil: nil else: cast[JsObject](data.ui.layout))
+  # Layout-Gestures §5.5: a double-click on a divider is the pointer
+  # keymap's row (`layout.equalize` on a `divider`), performed here on the
+  # splitter pressed: no listener of its own.
+  registerPaneOperation("layout.equalize", ChromePane,
+    proc(press: ElementPress): bool =
+      if data.isNil or data.ui.isNil: return false
+      equalizeAtSplitter(cast[JsObject](data.ui.layout), press.element))
   {.emit: ["window.addEventListener('keydown', ", onKeyDown, ", true);",
            "window.addEventListener('keyup', ", onKeyUp, ", true);",
            "window.addEventListener('mousedown', ", onPointerDown, ", true);",

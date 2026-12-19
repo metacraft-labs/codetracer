@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 // The diff tab's empty state.  It sits as a sibling of the Monaco host inside
 // `.unified-diff-container`, and only one of the two is visible at a time, so it
 // has to fill the tab rather than sit above the editor.  The text treatment
@@ -12,7 +13,7 @@
 // app-wide `body` rule, which is now Space Grotesk (the interface face), so
 // it has to be stated here — diff bodies are source lines.
 .unified-diff
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
 
 // Unified diff editor tab (DR-R4, UD-1).
 //
@@ -110,7 +111,7 @@
     // Monaco's own metrics: 16px at weight 400 against the editor's 14px at
     // 300, so the two panels showed visibly different numbers.
     line-number-type()
-    // The editor dims its numbers to half strength — `opacity: 0.5` on
+    // The editor dims its numbers — `opacity: LINE_NUMBER_OPACITY` on
     // `.gutter-line` (components/text_editor.styl), the box that holds the
     // number inside its gutter markup.  Both gutters already share the colour
     // token; without this the diff painted it at full strength and simply read
@@ -120,15 +121,15 @@
     // identical if the token behind them moves.  It lives here and not in
     // `line-number-type()` because the editor applies it one level further in:
     // putting it in the shared mixin would multiply with `.gutter-line`'s own
-    // 0.5 and take the editor down to a quarter.
-    opacity 0.5
+    // opacity and dim the editor twice.
+    opacity LINE_NUMBER_OPACITY
     white-space pre
     text-align right
     padding-right 0.5rem !important
 
     // ...except the line the cursor is on, which `.active-line-number` in
     // components/text_editor.styl brightens for both gutters.  The lift has to
-    // be repeated here: that rule and the `opacity 0.5` above tie on
+    // be repeated here: that rule and the `opacity` above tie on
     // specificity, and this file loads later, so without it the dimming wins
     // and halves the brighter colour straight back down.
     &.active-line-number
@@ -242,8 +243,47 @@
 .ct-diff-line-hunk-header,
 .monaco-diff-editor .modified-in-monaco-diff-editor .margin-view-overlays div.ct-diff-line-hunk-header
   background-color colors-ui-divider-primary
-  // D-40: white hairlines vanish on the light band; `border/secondary` there.
-  box-shadow inset 0 0.0625rem 0 by-mode(rgba(255, 255, 255, 0.14), colors-ui-border-secondary), inset 0 -0.0625rem 0 by-mode(rgba(255, 255, 255, 0.14), colors-ui-border-secondary)
+  // Fill only, no hairlines above and below (Nikolay, 2026-12-15). They were
+  // white at 14% in dark, `border/secondary` in light (D-40).
+
+// The divider's text, "Lines 42–45", set as a label (Nikolay, 2026-12-15):
+// uppercase, 12px, light. A label, so Space Grotesk (typography.md: Space
+// Mono only for code and program data) — and Space Grotesk's lightest cut is
+// 300; there is no 200 in either font. One plain colour: the text is a model
+// line, and without this the file's syntax colours reached it (a Ruby file
+// greened its numbers). The inline class sits on every piece of the line's
+// text (`DiffHunkHeaderLabelClass`, diff_document.nim); the editor scopes
+// outrank a bare class, so the selector names the editor. The colour needs
+// `!important`: the shared editor writes each piece's syntax colour as an
+// inline `style` (measured: the numbers stayed #bfd8b0 without it).
+.monaco-editor .view-line span.ct-diff-hunk-header-label
+  font-family FONT_UI
+  font-size 0.75rem
+  font-weight 300
+  text-transform uppercase
+  color colors-ui-text-primary-body !important
+
+// The selected hunk's label in the accent (Nikolay, 2026-12-15): indigo/300,
+// #A5B4FC, in dark — his pick, a step lighter than the selected hunk's left
+// edge (`border/action`, #6366F1). No semantic token carries it, so the
+// primitive. Light keeps `border/action`: indigo/300 on the light band is
+// too pale to read. The view adds the class while the hunk is selected
+// (`DiffHunkHeaderLabelActiveClass`, diff_document.nim).
+.monaco-editor .view-line span.ct-diff-hunk-header-label.ct-diff-hunk-header-label-active
+  color by-mode(colors-indigo-300, colors-ui-border-action) !important
+
+// The label's own box: 8px in from the code column's left edge (Nikolay,
+// 2026-12-15; 4px first, then 4 more), and centred top to bottom in the row.
+// On the box, not the pieces: the line's text comes in several syntax pieces
+// ("Lines ", "1", "–", "8"), and padding on each would open gaps inside the
+// label. The box takes the label's font and size so the row's 22px line
+// height centres the 12px text; left at the code font's 16px, the small text
+// sat on the big font's baseline, low in the row. Now 6.5px above and
+// below the letters (measured).
+.monaco-editor .view-line > span:has(> span.ct-diff-hunk-header-label)
+  font-family FONT_UI
+  font-size 0.75rem
+  padding-left 0.5rem
 
 // A selected hunk (VCS-Panel.md, "Hunk Selection") keeps its kind colouring
 // and gains a marked left edge, the way the DOM renderer's `.hunk-selected`
@@ -280,7 +320,7 @@
   // Sides at the panel inset (PANEL_INSET, 8px, button.styl); the row runs
   // edge to edge.  0.9em here came to 13.68px at this 0.95em font size.
   padding 0.25em PANEL_INSET
-  font-family "SpaceGrotesk"
+  font-family FONT_UI
   font-size 0.95em
   // Neutral. A blue tint here measured as `#2C3339` against a `#282828`
   // editor and a `#1b1b1b` panel, and two reviewers inventoried it as
@@ -296,8 +336,12 @@
   overflow hidden
   text-overflow ellipsis
 
+// The status letter in the VCS panel's colour (Nikolay, 2026-12-15): the
+// view adds `vcs-accordion-status-*` (components/vcs.styl), the design-system
+// status tokens in both themes — M warning, A success, D error, R violet,
+// C active. Full strength and bold, as in the panel; it was a 75% grey.
 .unified-diff-file-header-status
-  opacity 0.75
+  font-weight 700
 
 .unified-diff-file-header-path
   font-weight 400
@@ -306,16 +350,39 @@
 
 // The file name opens the full file (VCS-Panel.md, "Unified Diff View (Editor
 // Integration)"). A link only on hover, so the heading still reads as a
-// heading.
-.unified-diff-file-header-link
+// heading. On hover it takes the colour of the status letter before it
+// (Nikolay, 2026-12-15) — M warning, A success, D error, R violet, C active,
+// the `vcs-accordion-status-*` tokens (components/vcs.styl) — not a blue,
+// and no underline (Nikolay, same day): the colour change alone marks it.
+.vcs-accordion-status-added ~ .unified-diff-file-header-link:hover
+  color colors-ui-text-success-primary
 
-  &:hover
-    text-decoration underline
-    color colors-ui-border-action
+.vcs-accordion-status-deleted ~ .unified-diff-file-header-link:hover
+  color colors-ui-text-error-primary
+
+.vcs-accordion-status-modified ~ .unified-diff-file-header-link:hover
+  color colors-ui-text-warning-primary
+
+.vcs-accordion-status-copied ~ .unified-diff-file-header-link:hover
+  color colors-ui-text-primary-active
+
+.vcs-accordion-status-renamed ~ .unified-diff-file-header-link:hover
+  color colors-ui-chart-series-2
+
+.vcs-accordion-status-other ~ .unified-diff-file-header-link:hover
+  color colors-ui-text-primary-body
 
 .unified-diff-file-header-stats
   margin-left auto
-  opacity 0.75
+
+// "+8 -3": added lines green, removed red — the design system's status text
+// tokens, as the VCS panel's `vcs-accordion-file-adds` / `-dels` (Nikolay,
+// 2026-12-15). They were one 75% grey string.
+.unified-diff-file-header-adds
+  color colors-ui-text-success-primary
+
+.unified-diff-file-header-dels
+  color colors-ui-text-error-primary
 
 // --- Context expansion (DR-R5, UD-2) -------------------------------------
 //
@@ -424,17 +491,21 @@
   // there costs the band the one thing it turned out to need — being legible as
   // a single control (see `.diff-hidden-lines .center`).
   //
-  // `height: 3px` and no borders, so the whole widget — two handles plus the
-  // 16px band between them — is exactly one 22px code row. Monaco stacks
+  // `height: 2px` and no borders, so the whole widget — two handles plus the
+  // 18px band between them — is exactly one 22px code row (Nikolay,
+  // 2026-12-15; it was 3px + 16px, measured as 3 + 14 + 3 = 20px because
+  // Monaco's `translate` offsets on the handles were still applied: they are
+  // cancelled below, so the three stack top to bottom). Monaco stacks
   // `.top`, `.center` and `.bottom` inside a ZERO-height box, so anything
   // taller than the row is drawn across the lines either side of the fold
   // whatever offset it is given; the campaign has traded that overlap from the
   // line above to the line below and back again. Fitting the row is what
   // removes it rather than moving it.
   position relative
-  height 0.1875rem !important
+  height 0.125rem !important
   border-top 0 !important
   border-bottom 0 !important
+  transform none !important
   // Palette grey, not accent blue.
   //
   // Blue rules bracketing a tinted strip are the vocabulary of a SPLITTER, and
@@ -453,18 +524,21 @@
   background-clip padding-box
   transition background-color 0.1s ease-out, box-shadow 0.1s ease-out
 
+  // Under the pointer, focused or dragged, the rule is the brand accent
+  // (`surface/action/primary`: indigo-500 dark, -600 light; Nikolay,
+  // 2026-12-15). At rest it stays grey, so the folds do not all shout.
   &:hover
-    background-color rgba(190, 190, 190, 0.95) !important
+    background-color colors-ui-surface-action-primary !important
 
   // Keyboard reachability (§4.2's controls must not be mouse-only).  The
   // handle is a few pixels high, so an outline on it alone is nearly
   // invisible; the focus state rings the whole rule.
   &:focus-visible
-    background-color rgba(190, 190, 190, 0.95) !important
+    background-color colors-ui-surface-action-primary !important
 
 .monaco-editor .diff-hidden-lines .top.dragging,
 .monaco-editor .diff-hidden-lines .bottom.dragging
-  background-color rgba(86, 156, 214, 0.8) !important
+  background-color colors-ui-surface-action-primary !important
 
 // The band between the two handles carries Monaco's "N hidden lines" text and
 // its unfold link.  It is themed from `--vscode-diffEditor-unchangedRegion*`,
@@ -515,16 +589,27 @@
   background-color rgba(colors-ui-divider-primary, 0.92)
   color by-mode(rgba(232, 232, 232, 0.98), colors-ui-text-primary-body)
   transition background-color 0.1s ease-out
-  // 16px + the two 3px handles is one 22px code row, so the band occupies a
-  // row of its own instead of being drawn across the rows either side of it.
-  // Monaco's own compact variant of this widget uses an 11px/11px text row for
-  // the same reason, so this is its idiom rather than a shrink.
-  height 1rem
-  line-height 1rem
+  // 18px + the two 2px handles is one 22px code row (Nikolay, 2026-12-15), so
+  // the band occupies a row of its own instead of being drawn across the rows
+  // either side of it; the shared diff reserves exactly that
+  // (`BandHeightPx`, view_vocabulary/diff_regions.nim). `!important` because
+  // Monaco's own sheet gives `.center` 24px at the same specificity — that is
+  // what this row measured, under a `height 1rem` that never applied.
+  height 1.125rem !important
+  line-height 1.125rem
   font-size 0.6875rem
   // The rules the band needs are the two handles; a second pair inset here read
   // as a broken line where the two met.
   box-shadow none
+  // Icon, then the count, centred in the band (Nikolay, 2026-12-15) — not
+  // lined up with the code past the line numbers. Monaco's first cell is a
+  // spacer as wide as the line-number gutter (its unfold link moves out of it
+  // to `.ct-diff-unfold`, below; the shared editor draws it empty), so it
+  // goes. `!important`: both editors write that cell's `display` inline.
+  justify-content center
+
+  > div:first-child
+    display none !important
 
   // Monaco puts a symbol BREADCRUMB in this band — the enclosing function of
   // the hidden run, as a chain of clickable items. In a 600px review pane it is
@@ -552,89 +637,226 @@
   .codicon
     color by-mode(rgba(210, 210, 210, 1), colors-ui-icon-primary-default) !important
 
-  // The band says what pressing it does.
+  // The band's one control: the design-system icon alone, just before the
+  // count (Nikolay, 2026-12-15); its name is in the tooltip and the
+  // `aria-label`. It is the band's unfold link
+  // (`a.ct-diff-unfold`, `diff.show-unchanged-region`): a single press
+  // reveals the whole hidden run. It replaces two things that did not work:
+  // a stylesheet-drawn "expand" pill (`::after`), which looked like a button
+  // and did nothing when pressed, and Monaco's `$(unfold)` codicon, which
+  // drew nothing at all because the codicon font is not loaded here.
   //
-  // Everything else about the fold had been tried across four milestones — a
-  // hairline rule, a grabber pill, grip texture, a lift so it wins the hit
-  // test, an accent-coloured icon — and reviewers kept answering the same
-  // question the same way: "nothing here reads as a button"; "reads as a
-  // passive status strip; nothing about it says 'click me'"; "the text — the
-  // only thing that says what would happen — has no affordance at all". Nine
-  // of ten fresh readers across the campaign have located the COUNT TEXT as
-  // the thing they would aim at, and it was the one element with no chrome.
-  //
-  // So the chrome goes on the text, and it carries a verb. `⇕` because the
-  // control does both things — a press expands by ten lines, a drag follows
-  // the gesture — and an up/down glyph is the one that says both. Monaco owns
-  // the "N hidden lines" string, so the label is appended rather than
-  // replacing it; the count stays where a reader already found it.
-  &::after
-    // The VERB is what made this read as a control — a reviewer shown it cold
-    // called it "the only convincingly pressable thing: it has a border, a
-    // background, and a verb". The `⇕` that came with it did the opposite: two
-    // later reviewers read the double-headed arrow as a resize grip and the
-    // whole band as a splitter. The verb stays; the glyph goes.
-    content "expand"
-    // Sized in PIXELS against the band's own 16px row rather than in `em`
-    // against an inherited font: an em-sized pill with a border came out taller
-    // than the band and hung over its top edge onto the divider below, which a
-    // reviewer reported as "the expand pill overhangs the band's top border and
-    // both overlay the `@@` divider, partly occluding it".
-    display inline-block
-    margin-left 0.5rem
-    padding 0 0.25rem
-    // ALIGNED WITH THE BAND'S OWN TEXT, and `vertical-align` is not how.
-    //
-    // Monaco's `.center` is `display: flex`, so this pseudo-element is a FLEX
-    // ITEM: `vertical-align` has no effect on it at all, and the earlier
-    // `vertical-align: middle` was doing nothing while looking like it was.
-    // What actually placed the pill was `align-items`, which is `normal` —
-    // stretch — so with no height the pill grew to the flex line's full 24px,
-    // and with a height it fell back to the start of the line. Measured off a
-    // capture of the shipped build: the band's text ran y 55..63 and the
-    // pill's y 48..60, which three reviewers reported in three ways — "the
-    // `expand` label sits ~6px above the band's text baseline", "it sits ~4px
-    // above the label's baseline", "a pale grey capsule that breaks the
-    // band's top rule, sitting half outside it".
-    //
-    // `align-self: center` is the property that governs here, and it lands on
-    // the baseline as a consequence rather than by tuning: Monaco centres the
-    // "N hidden lines" label in the same 24px line (measured 121.9..137.9 in
-    // 117.9..141.9), so two centred boxes with the same text centre share a
-    // baseline. Measured after: both baselines at 132.9.
-    //
-    // `height` and `line-height` are the same number so the pill's box IS its
-    // line box — a box taller than its text is what let the alignment drift
-    // unnoticed in the first place. 12px plus two 1px borders is 14px in a
-    // 16px band, so the pill keeps a pixel of band above and below it and its
-    // border stays its own rather than merging into the band's rules.
+  // No border and no fill at rest — it is drawn in the text colour, like the
+  // count — and the panels' dark hover fill under the pointer (the button
+  // look's hover, button.styl). Always visible: no hover-only controls. A
+  // 16px square in the 18px band, 4px from the count.
+  .ct-diff-unfold
+    display inline-flex
+    align-items center
+    justify-content center
     align-self center
-    height 0.75rem
-    line-height 0.75rem
-    // The pill's outline and its hover: white at 30% / 55%, about
-    // `border/primary` / `-hover` on the dark band; those tokens in the
-    // light theme (`by-mode`, defaults.styl).
-    border 0.0625rem solid by-mode(rgba(255, 255, 255, 0.30), colors-ui-border-primary)
-    // A fill, for the same reason. An outline-only pill on a band that already
-    // has two rules is one more line among lines; a filled one is an object on
-    // top of them.
-    background-color by-mode(rgba(255, 255, 255, 0.10), colors-ui-surface-primary-secondary-hover) // D-40
-    border-radius 0
-    font-size 0.625rem
-    // Neutral, for the reason on `.ct-diff-line-hunk-header` above: this is
-    // chrome on a grey band, and a blue outline made two reviewers inventory it
-    // as something from a different product.
-    color by-mode(rgba(226, 226, 226, 1), colors-ui-text-primary-body)
+    flex-shrink 0
+    width 1rem
+    height 1rem
+    margin-right 0.25rem
+    padding 0
+    border-radius 0.1875rem
+    color inherit
+    text-decoration none
+    cursor pointer
+
+    // Light: one step past the hovered band (stone-150, below), so the
+    // control still shows under the pointer — `secondary-hover`, stone-200.
+    &:hover
+      background-color by-mode(colors-ui-surface-primary-default, colors-ui-surface-primary-secondary-hover)
+
+    &:focus-visible
+      outline 0.0625rem solid colors-ui-border-focus
+      outline-offset 0
+
+  // The icon, painted in the text colour (icons.md).
+  .ct-diff-unfold-icon
+    mask-icon(ICON_ARROWS_VERTICAL_EXPAND, 0.875rem)
 
   // A step further from the editor surface than the band: lighter in the
-  // dark theme, `border/primary` (darker) in the light one.
+  // dark theme, darker in the light one. Light is ONE step: the band shows
+  // the panel (stone-100) at rest — the `--vscode-diffEditor-unchangedRegion*`
+  // variable the fallback above loses to is empty in light — so its hover is
+  // the app's own light hover fill, `surface/primary/default-hover` (stone-150,
+  // #e4e2df). It was `border/primary` (stone-450, #a8a49c), a jump Nikolay
+  // found too aggressive (2026-12-15).
   &:hover
-    background-color by-mode(rgba(74, 74, 74, 0.98), rgba(colors-ui-border-primary, 0.98))
+    background-color by-mode(rgba(74, 74, 74, 0.98), colors-ui-surface-primary-default-hover)
     color by-mode(rgba(246, 246, 246, 1), colors-ui-text-primary-body)
 
+  // Modern GitHub / VS Code / Cursor directional + expand-all bar
+  // (`installReviewHunkExpansionAffordances` in `review_omniscience_overlay.nim`).
+  &.ct-diff-expand-enhanced
+    justify-content flex-start
+    height 1.5rem !important
+    line-height 1.5rem !important
+    padding 0 0.5rem
+    background-color by-mode(#2F2F31, #ECEBE8)
+    border-top 0.0625rem solid by-mode(rgba(255, 255, 255, 0.07), rgba(0, 0, 0, 0.09))
+    border-bottom 0.0625rem solid by-mode(rgba(255, 255, 255, 0.07), rgba(0, 0, 0, 0.09))
+    box-sizing border-box
+
+    > :not(.ct-diff-expand-bar)
+      display none !important
+
+    &:hover
+      background-color by-mode(#363639, #E3E2DE)
+
+.monaco-editor .diff-hidden-lines:has(> .center.ct-diff-expand-enhanced)
+  position relative
+  height 1.5rem !important
+  margin-left var(--ct-diff-gutter-left, 0px)
+  width calc(100% - var(--ct-diff-gutter-left, 0px)) !important
+  box-sizing border-box
+
+  > .ct-diff-expand-boundary
+    position absolute !important
+    left 0
+    right 0
+    height 0.3125rem !important
+    z-index 6
+    background-color transparent !important
+    cursor ns-resize
+
+    &.top
+      top 0
+
+    &.bottom
+      bottom 0
+
     &::after
-      background-color by-mode(rgba(255, 255, 255, 0.14), colors-ui-surface-primary-tertiary) // D-40
-      border-color by-mode(rgba(255, 255, 255, 0.55), colors-ui-border-primary-hover)
+      content ""
+      position absolute
+      left 50%
+      transform translateX(-50%)
+      width 2.25rem
+      height 0.125rem
+      border-radius 999px
+      background-color by-mode(rgba(255, 255, 255, 0.14), rgba(0, 0, 0, 0.14))
+      opacity 0
+      transition opacity 0.12s ease-out, background-color 0.12s ease-out, width 0.12s ease-out
+      pointer-events none
+
+    &.top::after
+      top 0.0625rem
+
+    &.bottom::after
+      bottom 0.0625rem
+
+    &[data-ct-expand-active="true"]:hover,
+    &:hover,
+    &:focus-visible
+      background-color by-mode(rgba(129, 140, 248, 0.22), rgba(79, 70, 229, 0.16)) !important
+
+      &::after
+        opacity 1
+        width 3.25rem
+        background-color by-mode(rgba(165, 180, 252, 0.92), rgba(79, 70, 229, 0.85))
+
+    &[data-ct-expand-active="false"]
+      cursor default
+      pointer-events none
+
+  &:hover > .ct-diff-expand-boundary[data-ct-expand-active="true"]::after
+    opacity 0.65
+
+  > .top.dragging,
+  > .bottom.dragging
+    background-color by-mode(rgba(129, 140, 248, 0.42), rgba(79, 70, 229, 0.28)) !important
+
+    &::after
+      opacity 1 !important
+      width 4.5rem
+      background-color by-mode(#A5B4FC, #4F46E5)
+
+.ct-diff-expand-bar
+  display inline-flex
+  align-items center
+  gap 0.3125rem
+  height 100%
+  width 100%
+  font-family FONT_UI
+  font-size 0.72rem
+  line-height 1
+  pointer-events auto
+  z-index 4
+
+.ct-diff-expand-btn
+  display inline-flex
+  align-items center
+  gap 0.25rem
+  // D-70: 20px tall, the dense floor (was 19px).
+  height 1.25rem
+  padding 0 0.4375rem
+  border 0.0625rem solid by-mode(rgba(255, 255, 255, 0.09), rgba(0, 0, 0, 0.10))
+  border-radius 0.25rem
+  background-color by-mode(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.65))
+  color by-mode(rgba(228, 228, 231, 0.92), rgba(38, 37, 35, 0.88))
+  font-family FONT_UI
+  font-size 0.7rem
+  font-weight 500
+  cursor pointer
+  white-space nowrap
+  transition background-color 0.1s ease-out, border-color 0.1s ease-out, color 0.1s ease-out
+
+  svg
+    flex-shrink 0
+    opacity 0.82
+    pointer-events none
+
+  &:hover
+    background-color by-mode(rgba(129, 140, 248, 0.18), rgba(79, 70, 229, 0.12))
+    border-color by-mode(rgba(165, 180, 252, 0.36), rgba(79, 70, 229, 0.32))
+    color by-mode(#FFFFFF, #1E1B4B)
+
+    svg
+      opacity 1
+
+  &:active
+    transform translateY(0.5px)
+
+  &.is-expand-all
+    background-color by-mode(rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.82))
+
+// Light: the panels' button look (`control-button()`, button.styl) — the
+// design system's fill, hairline and ink, the app's hover fill, no indigo.
+// Under the band's own selector, because the band's `.center *` rule
+// (`color: inherit`, above) outranks a bare `.ct-diff-expand-btn`: the
+// buttons never had their own text colour, only the band's — and Monaco's
+// band colour is the dark theme's #E8E8E8 whenever the diff was opened
+// dark, so the labels read near-white on the light band (Nikolay,
+// 2026-12-17). Dark keeps its look.
+if BUTTON_IS_LIGHT
+  .monaco-editor .diff-hidden-lines .center .ct-diff-expand-btn
+    control-button()
+
+    &.is-expand-all
+      background-color colors-ui-surface-primary-default
+
+    &:hover
+      control-button-hover()
+      border-color BUTTON_BORDER_COLOR
+
+    &:focus-visible
+      key-focus()
+
+.ct-diff-expand-drag-hint
+  margin-left auto
+  padding-right 0.25rem
+  font-size 0.66rem
+  color by-mode(rgba(161, 161, 170, 0.62), rgba(113, 113, 122, 0.72))
+  opacity 0
+  pointer-events none
+  user-select none
+  transition opacity 0.15s ease-out
+
+.monaco-editor .diff-hidden-lines:hover .ct-diff-expand-drag-hint
+  opacity 1
 
 // --- The boundary's context menu (UD-2) ----------------------------------
 //
@@ -650,7 +872,9 @@
 .ct-diff-expand-menu
   z-index 10002
   min-width 15em
-  padding 0.25em 0
+  // The menus' inset on every side (DROPDOWN_INSET, shared_widgets.styl; D-51).
+  // It was `0.25em 0`: space above and below the rows, none beside them.
+  padding DROPDOWN_INSET
   border-radius 0.125rem
   // A popup: the raised surface and the primary border in the light theme;
   // the dark theme keeps its colours (`by-mode`, defaults.styl).
@@ -766,5 +990,8 @@
   .unified-diff-file-header-host
     position sticky
     top 0
-    z-index 2
+    // Above the section editors: each `.monaco-editor` box is z-index 2
+    // too, and the later one in the page wins a tie, so the next file's code
+    // painted over the stuck header while the document scrolled.
+    z-index 5
     background-color colors-ui-surface-base-canvas

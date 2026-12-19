@@ -628,3 +628,169 @@ fn assert_fixture_shape_lone_if() {
         "the point of this fixture is that the conditional has NO else arm"
     );
 }
+
+/// Bug 1 regression: when a compiler (such as Noir on a branchless tail
+/// `if cond { a } else { b }`) emits zero source steps inside EITHER arm of an
+/// `if`/`else` sibling pair, `final_branch_load` must NOT stamp `NotTaken` onto
+/// both headers.
+///
+/// Includes a control `if`/`else` earlier in the same function whose `else`
+/// arm DOES execute so the assertion cannot pass vacuously by emitting nothing.
+#[test]
+fn unobserved_branchless_if_else_pair_is_not_stamped_not_taken() {
+    const SOURCE: &str = r#"fn main() {
+    let n: i64 = 3;
+    if n > 10 {
+        let big: i64 = n * 2;
+    } else {
+        let small: i64 = n + 1;
+    }
+    let ok: bool = n > 0;
+    let out: i64 = if ok {
+        1
+    } else {
+        0
+    };
+    let done: i64 = out;
+}
+"#;
+    const CTRL_IF_HEADER: usize = 3;
+    const CTRL_ELSE_HEADER: usize = 5;
+    const TAIL_IF_HEADER: usize = 9;
+    const TAIL_ELSE_HEADER: usize = 11;
+    // Steps execute the control `else` body (line 6), evaluate `ok` (line 8),
+    // and jump straight to `done` (line 14) with zero steps inside either arm
+    // of the branchless tail `if ok { 1 } else { 0 }`.
+    const STEPS: [(i64, i64); 5] = [(0, 2), (1, 3), (2, 6), (3, 8), (4, 14)];
+
+    assert_fixture_shape(SOURCE, CTRL_IF_HEADER, CTRL_ELSE_HEADER);
+    let lines: Vec<&str> = SOURCE.lines().collect();
+    assert!(lines[TAIL_IF_HEADER - 1].contains("if ok {"));
+    assert_eq!(lines[TAIL_ELSE_HEADER - 1].trim(), "} else {");
+
+    let dir = temp_dir("branchless_pair");
+    let recorded = write_fixture(&dir, "branchless_pair.rs", SOURCE);
+    let reader = build_reader(&dir, &recorded, &STEPS);
+    let update = load_flow(&recorded, reader, STEPS[0].1);
+    assert!(!update.error, "flow update errored: {}", update.error_message);
+
+    let entries = dump_branches(&update);
+
+    // Non-vacuity: the observed control if/else still reports NotTaken / Taken.
+    let ctrl_if = state_at(&entries, CTRL_IF_HEADER);
+    let ctrl_else = state_at(&entries, CTRL_ELSE_HEADER);
+    assert!(
+        ctrl_if.iter().any(|(_, _, s)| *s == BranchState::NotTaken),
+        "control `if` header (line {CTRL_IF_HEADER}) must still be NotTaken; got {ctrl_if:?}"
+    );
+    assert!(
+        ctrl_else.iter().any(|(_, _, s)| *s == BranchState::Taken),
+        "control `else` header (line {CTRL_ELSE_HEADER}) must still be Taken; got {ctrl_else:?}"
+    );
+
+    // Neither arm of the unobserved branchless if/else pair may be stamped NotTaken.
+    let tail_if = state_at(&entries, TAIL_IF_HEADER);
+    let tail_else = state_at(&entries, TAIL_ELSE_HEADER);
+    assert!(
+        tail_if.is_empty(),
+        "unobserved branchless `if` (line {TAIL_IF_HEADER}) must stay absent/Unknown, got {tail_if:?}"
+    );
+    assert!(
+        tail_else.is_empty(),
+        "unobserved branchless `else` (line {TAIL_ELSE_HEADER}) must stay absent/Unknown, got {tail_else:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Bug 2 backend regression: inside a loop iteration where a lone `if` is
+/// skipped and the recorder steps straight across surrounding lines (before ->
+/// after) WITHOUT emitting a step on the `if` header line itself, the backend
+/// must still record `(header_line, NotTaken)` in `branches_taken[loop][iter]`.
+#[test]
+fn skipped_lone_if_in_loop_without_header_step_is_recorded_not_taken() {
+    const SOURCE: &str = r#"fn main() {
+    let mut debit: i64 = 0;
+    let mut i: i64 = 0;
+    while i < 4 {
+        let amt: i64 = i * 10;
+        if i % 3 == 0 {
+            debit = debit + amt;
+        }
+        i = i + 1;
+    }
+    let done: i64 = debit;
+}
+"#;
+    const IF_HEADER: usize = 6;
+    // Notice: NO step ever lands on line 6 (`if i % 3 == 0 {`)!
+    // Pass 0 (taken):    4 -> 5 -> 7 -> 9
+    // Pass 1 (skipped):  4 -> 5 -> 9
+    // Pass 2 (skipped):  4 -> 5 -> 9
+    // Pass 3 (taken):    4 -> 5 -> 7 -> 9
+    // Loop exit (pass 4): 4 -> 11
+    const STEPS: [(i64, i64); 18] = [
+        (0, 2),
+        (1, 3),
+        // iter 0 — taken
+        (2, 4),
+        (3, 5),
+        (4, 7),
+        (5, 9),
+        // iter 1 — skipped, no step on line 6
+        (6, 4),
+        (7, 5),
+        (8, 9),
+        // iter 2 — skipped, no step on line 6
+        (9, 4),
+        (10, 5),
+        (11, 9),
+        // iter 3 — taken
+        (12, 4),
+        (13, 5),
+        (14, 7),
+        (15, 9),
+        // loop exit (iter 4)
+        (16, 4),
+        (17, 11),
+    ];
+
+    let lines: Vec<&str> = SOURCE.lines().collect();
+    assert!(lines[IF_HEADER - 1].trim_start().starts_with("if "));
+
+    let dir = temp_dir("lone_if_no_header_step");
+    let recorded = write_fixture(&dir, "lone_if_no_header_step.rs", SOURCE);
+    let reader = build_reader(&dir, &recorded, &STEPS);
+    let update = load_flow(&recorded, reader, STEPS[0].1);
+    assert!(!update.error, "flow update errored: {}", update.error_message);
+
+    let entries = dump_branches(&update);
+    let per_pass = state_at(&entries, IF_HEADER);
+
+    assert!(
+        per_pass.contains(&(1, 0, BranchState::Taken)),
+        "iter 0 entered line 7 so [1][0] must be Taken; got {per_pass:?}"
+    );
+    assert!(
+        per_pass.contains(&(1, 1, BranchState::NotTaken)),
+        "iter 1 stepped 5 -> 9 past skipped lone `if` so [1][1] must be NotTaken; got {per_pass:?}"
+    );
+    assert!(
+        per_pass.contains(&(1, 2, BranchState::NotTaken)),
+        "iter 2 stepped 5 -> 9 past skipped lone `if` so [1][2] must be NotTaken; got {per_pass:?}"
+    );
+    assert!(
+        per_pass.contains(&(1, 3, BranchState::Taken)),
+        "iter 3 entered line 7 so [1][3] must be Taken; got {per_pass:?}"
+    );
+    assert!(
+        !per_pass.iter().any(|(lp, it, _)| *lp == 1 && *it == 4),
+        "loop-exit pass 4 never entered loop body and must not be marked NotTaken; got {per_pass:?}"
+    );
+    assert!(
+        !per_pass.iter().any(|(lp, it, _)| *lp == 0 && *it == 0),
+        "taken-on-some-passes lone `if` must not be stamped NotTaken in [0][0]; got {per_pass:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

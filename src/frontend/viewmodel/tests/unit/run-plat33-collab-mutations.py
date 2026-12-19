@@ -742,6 +742,7 @@ def install_restore_on_signal():
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[5] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 from mutation_views import split_subject, view_digest  # noqa: E402
 
 
@@ -752,6 +753,9 @@ def main():
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--needle-scan", action="store_true")
     ap.add_argument("--record-control-hashes", action="store_true")
@@ -798,6 +802,7 @@ def main():
     problems = 0
     kills = 0
     for arm in ARMS + DECLARED_SURVIVORS:
+        run_log_tag(arm)
         if only and arm.id not in only:
             continue
         original = read_source(arm.path)

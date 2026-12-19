@@ -428,27 +428,34 @@ impl fmt::Display for ContainerVersionRefusal {
 
 impl Error for ContainerVersionRefusal {}
 
-#[allow(clippy::too_many_arguments)]
-fn setup(
-    trace_folder: &Path,
-    trace_file: &Path,
-    raw_diff_index: Option<String>,
-    recreator_exe: &Path,
-    restore_location: Option<Location>,
-    sender: Sender<DapMessage>,
-    for_launch: bool,
-    thread_name: &str,
-    rename_list_path: Option<&Path>,
-    host_reads: HostSourceReads,
-) -> Result<Handler, Box<dyn Error>> {
+/// Thread-safe result of the disk-I/O and container-decoding phase of trace
+/// setup. Keeping this phase pure (`Send`) lets [`setup_session`] open
+/// multi-client sessions (e.g. 6–8 heterogeneous `rr` + `mcr` + `ctfs` traces)
+/// concurrently across scoped threads without requiring `ReplaySession: Send`.
+enum PreparedTrace {
+    JsBoundary {
+        reader: Box<CTFSTraceReader>,
+    },
+    MaterializedCtfs {
+        reader: Box<CTFSTraceReader>,
+        origin_decoder: Option<crate::origin_metadata_indexer::OriginMetadataDecoder>,
+    },
+    LegacyBinary {
+        reader: Box<CTFSTraceReader>,
+    },
+    ReplayWorker {
+        replay_path: PathBuf,
+        terminal_events: Vec<crate::db::DbRecordEvent>,
+    },
+}
+
+type PreparedTraceResult = Result<PreparedTrace, Box<dyn Error + Send + Sync>>;
+
+/// Phase 1 of trace setup: format detection, container version validation,
+/// CTFS/legacy-binary/MCR disk I/O and stream decoding. Safe to run in parallel
+/// across multiple traces in a `session.toml`.
+fn prepare_trace(trace_folder: &Path, trace_file: &Path) -> PreparedTraceResult {
     info!("run setup() for {:?}", trace_folder);
-    // The session's source-reading rule, in force from the handler's
-    // construction on (see `crate::source_access`). The copy roots are
-    // filled in as the trace folder and the bundle become known.
-    let source_access = SourceAccess {
-        host_reads,
-        ..SourceAccess::default()
-    };
     let trace_path = trace_folder.join(trace_file);
 
     // A JS boundary recording (codetracer-pm CTFS-Binary-Format.md §4.8) is a
@@ -468,24 +475,11 @@ fn setup(
                 candidate.display()
             );
             let workdir = candidate.parent().map(Path::to_path_buf).unwrap_or_default();
-            let reader: Arc<dyn TraceReader> = Arc::new(CTFSTraceReader::from_events(Vec::new(), &workdir)?);
-            let mut handler = Handler::construct_with_reader_and_source_access(
-                TraceKind::Materialized,
-                RecreatorArgs {
-                    name: thread_name.to_string(),
-                    ..RecreatorArgs::default()
-                },
-                reader,
-                false,
-                source_access.clone(),
-            );
-            handler.raw_diff_index = raw_diff_index;
-            handler.set_trace_folder(trace_folder);
-            if for_launch {
-                handler.run_to_launch_position(restore_location, sender)?;
-            }
-            handler.initialized = true;
-            return Ok(handler);
+            let reader = CTFSTraceReader::from_events(Vec::new(), &workdir)
+                .map_err(|e| -> Box<dyn Error + Send + Sync> { e.to_string().into() })?;
+            return Ok(PreparedTrace::JsBoundary {
+                reader: Box::new(reader),
+            });
         }
     }
 
@@ -534,69 +528,15 @@ fn setup(
                     ctfs_reader.call_count(),
                     ctfs_reader.event_count(),
                 );
-                let reader: Arc<dyn TraceReader> = Arc::new(ctfs_reader);
-                let mut handler = Handler::construct_with_reader_and_source_access(
-                    TraceKind::Materialized,
-                    RecreatorArgs {
-                        name: thread_name.to_string(),
-                        ..RecreatorArgs::default()
-                    },
-                    reader,
-                    false,
-                    source_access.clone(),
-                );
-                if let Some(decoder) = load_materialized_origin_metadata_decoder_from_path(&ctfs_path) {
-                    handler.install_materialized_origin_metadata_decoder(decoder);
-                }
-                handler.raw_diff_index = raw_diff_index;
-                // Load macro sourcemaps for Nim macro expansion support (S6).
-                // RS-M2 — remember the recording directory so
-                // `ct/load-request-spans` can find the container (and any
-                // pre-cutover sidecar beside it).  Stores a path only: the
-                // span stream is deliberately not read at trace-open time.
-                handler.set_trace_folder(trace_folder);
-                handler.load_macro_sourcemaps(trace_folder);
-                // Load Source Map V3 indexes for every recorded source
-                // path that has one (P3 — Column-Aware-Tracing-And-
-                // Deminification milestone).
-                handler.load_sourcemaps(trace_folder);
-                // §P6.2 — recorder-baked alternate source views
-                // (`srcviews.dat`).  Runs AFTER `load_sourcemaps` so
-                // any srcviews record overwrites the sibling-map
-                // entry for the same path (the recorder explicitly
-                // baked this view).
-                handler.load_source_views(trace_folder);
-                // §5.2 — extract any BUNDLED sources (a self-contained GDScript
-                // `.ct` bundles its `res://` `.gd` text so the value-origin
-                // classifier and Editor Pane resolve it without the original
-                // project). Additive to the srcviews path above; only raw
-                // (kind 0) views are materialised.
-                handler.load_bundled_sources(trace_folder);
-                // IS-M2 — cache the container's VM crossing spans so each move's
-                // active-altitude computation (Mixed-Trace-Implicit-Switch §2) is
-                // a pure scan. Additive: a trace with no span stream leaves the
-                // cache empty and every altitude is native.
-                handler.load_crossing_spans(trace_folder);
-                // §P5 — user-provided variable rename list.
-                handler.load_rename_list(trace_folder, rename_list_path);
-                if for_launch {
-                    handler.run_to_launch_position(restore_location, sender)?;
-                }
-                handler.initialized = true;
-                return Ok(handler);
+                let origin_decoder = load_materialized_origin_metadata_decoder_from_path(&ctfs_path);
+                return Ok(PreparedTrace::MaterializedCtfs {
+                    reader: Box::new(ctfs_reader),
+                    origin_decoder,
+                });
             }
             Err(e) => {
                 // Not a valid CTFS materialised trace — fall through to
                 // MCR native replay or rr replay-worker handling below.
-                //
-                // A container whose VERSION this build refuses never reaches
-                // here: `refuse_unreadable_ctfs_version` above has already
-                // returned it, structurally, off the header's six bytes. That
-                // is the right place for it — a header probe needs no reader,
-                // so it answers even for a container no reader will open. A
-                // `meta.dat` whose schema version this build refuses never
-                // reaches here either: `refuse_unreadable_meta_dat_version`
-                // returned it before the open.
                 info!(
                     "CTFS open as materialised trace failed for {}: {e} — trying replay-worker path",
                     ctfs_path.display()
@@ -663,46 +603,24 @@ fn setup(
                 .map(|d| d.to_path_buf())
                 .unwrap_or_else(|| PathBuf::from("."))
         });
-        let reader = CTFSTraceReader::from_events(events, &workdir)?;
+        let reader = CTFSTraceReader::from_events(events, &workdir)
+            .map_err(|e| -> Box<dyn Error + Send + Sync> { e.to_string().into() })?;
         info!(
             "legacy binary materialized trace loaded: {} steps, {} calls, {} events",
             reader.step_count(),
             reader.call_count(),
             reader.event_count(),
         );
-        let reader: Arc<dyn TraceReader> = Arc::new(reader);
-        let mut handler = Handler::construct_with_reader_and_source_access(
-            TraceKind::Materialized,
-            RecreatorArgs {
-                name: thread_name.to_string(),
-                ..RecreatorArgs::default()
-            },
-            reader,
-            false,
-            source_access.clone(),
-        );
-        handler.raw_diff_index = raw_diff_index;
-        // RS-M2 — remember the recording directory so
-        // `ct/load-request-spans` can find the container (and any
-        // pre-cutover sidecar beside it).  Stores a path only: the
-        // span stream is deliberately not read at trace-open time.
-        handler.set_trace_folder(trace_folder);
-        handler.load_macro_sourcemaps(trace_folder);
-        // P3 — load Source Map V3 indexes for every recorded source.
-        handler.load_sourcemaps(trace_folder);
-        // §P5 — user-provided variable rename list.
-        handler.load_rename_list(trace_folder, rename_list_path);
-        if for_launch {
-            handler.run_to_launch_position(restore_location, sender)?;
-        }
-        handler.initialized = true;
-        return Ok(handler);
+        return Ok(PreparedTrace::LegacyBinary {
+            reader: Box::new(reader),
+        });
     }
 
     info!("not a CTFS materialized trace; trying replay-worker (MCR / rr / TTD .run) path");
     if let Some(path) = resolve_replay_trace_path(trace_folder, trace_file) {
-        let mut db = Db::new(&PathBuf::from(""));
+        let mut terminal_events = Vec::new();
         if path.extension().is_some_and(|ext| ext == std::ffi::OsStr::new("ct")) {
+            refuse_unreadable_ctfs_version(&path)?;
             match CTFSTraceReader::load_native_terminal_events_from_path(&path) {
                 Ok(events) if !events.is_empty() => {
                     info!(
@@ -710,7 +628,7 @@ fn setup(
                         events.len(),
                         path.display()
                     );
-                    db.events.extend(events);
+                    terminal_events = events;
                 }
                 Ok(_) => {}
                 Err(e) => {
@@ -718,48 +636,178 @@ fn setup(
                 }
             }
         }
-        let ct_rr_args = RecreatorArgs {
-            worker_exe: PathBuf::from(recreator_exe),
-            rr_trace_folder: path,
-            name: thread_name.to_string(),
-            // M-REC-11: recording_id plumbing is incremental.  The
-            // setup path here does not yet read meta.dat to obtain the
-            // UUIDv7; passing an empty string keeps the legacy
-            // PID-derived run-id rendezvous for now.  Tracked as part
-            // of M-REC-11 follow-up cleanup.
-            recording_id: String::new(),
-            ..RecreatorArgs::default()
-        };
-        info!("ct_rr_args {:?}", ct_rr_args);
-        let mut handler = Handler::construct_with_reader_and_source_access(
-            TraceKind::Recreator,
-            ct_rr_args,
-            Arc::new(crate::in_memory_trace_reader::InMemoryTraceReader::new(db)),
-            false,
-            source_access,
-        );
-        handler.raw_diff_index = raw_diff_index;
-        // Load macro sourcemaps for Nim macro expansion support (S6).
-        // RS-M2 — remember the recording directory so
-        // `ct/load-request-spans` can find the container (and any
-        // pre-cutover sidecar beside it).  Stores a path only: the
-        // span stream is deliberately not read at trace-open time.
-        handler.set_trace_folder(trace_folder);
-        handler.load_macro_sourcemaps(trace_folder);
-        // P3 — load Source Map V3 indexes for every recorded source.
-        handler.load_sourcemaps(trace_folder);
-        // §P5 — user-provided variable rename list.
-        handler.load_rename_list(trace_folder, rename_list_path);
-        if for_launch {
-            log::debug!("setup: running to the launch position");
-            handler.run_to_launch_position(restore_location, sender)?;
-            log::debug!("setup: reached the launch position");
-        }
-        handler.initialized = true;
-        Ok(handler)
+        Ok(PreparedTrace::ReplayWorker {
+            replay_path: path,
+            terminal_events,
+        })
     } else {
         Err("problem with reading metadata or trace files and no replay-worker trace path was found".into())
     }
+}
+
+/// Phase 2 of trace setup: wrap a [`PreparedTrace`] in a [`Handler`], load
+/// sourcemaps/source-views/rename-lists, and optionally run to the launch
+/// position.
+#[allow(clippy::too_many_arguments)]
+fn finalize_prepared_trace(
+    prepared: PreparedTrace,
+    trace_folder: &Path,
+    raw_diff_index: Option<String>,
+    recreator_exe: &Path,
+    restore_location: Option<Location>,
+    sender: Sender<DapMessage>,
+    for_launch: bool,
+    thread_name: &str,
+    rename_list_path: Option<&Path>,
+    host_reads: HostSourceReads,
+) -> Result<Handler, Box<dyn Error>> {
+    let source_access = SourceAccess {
+        host_reads,
+        ..SourceAccess::default()
+    };
+    match prepared {
+        PreparedTrace::JsBoundary { reader } => {
+            let reader: Arc<dyn TraceReader> = Arc::new(*reader);
+            let mut handler = Handler::construct_with_reader_and_source_access(
+                TraceKind::Materialized,
+                RecreatorArgs {
+                    name: thread_name.to_string(),
+                    ..RecreatorArgs::default()
+                },
+                reader,
+                false,
+                source_access,
+            );
+            handler.raw_diff_index = raw_diff_index;
+            handler.set_trace_folder(trace_folder);
+            if for_launch {
+                handler.run_to_launch_position(restore_location, sender)?;
+            }
+            handler.initialized = true;
+            Ok(handler)
+        }
+        PreparedTrace::MaterializedCtfs { reader, origin_decoder } => {
+            let reader: Arc<dyn TraceReader> = Arc::new(*reader);
+            let mut handler = Handler::construct_with_reader_and_source_access(
+                TraceKind::Materialized,
+                RecreatorArgs {
+                    name: thread_name.to_string(),
+                    ..RecreatorArgs::default()
+                },
+                reader,
+                false,
+                source_access,
+            );
+            if let Some(decoder) = origin_decoder {
+                handler.install_materialized_origin_metadata_decoder(decoder);
+            }
+            handler.raw_diff_index = raw_diff_index;
+            handler.set_trace_folder(trace_folder);
+            handler.load_macro_sourcemaps(trace_folder);
+            handler.load_sourcemaps(trace_folder);
+            handler.load_source_views(trace_folder);
+            handler.load_bundled_sources(trace_folder);
+            handler.load_crossing_spans(trace_folder);
+            handler.load_rename_list(trace_folder, rename_list_path);
+            if for_launch {
+                handler.run_to_launch_position(restore_location, sender)?;
+            }
+            handler.initialized = true;
+            Ok(handler)
+        }
+        PreparedTrace::LegacyBinary { reader } => {
+            let reader: Arc<dyn TraceReader> = Arc::new(*reader);
+            let mut handler = Handler::construct_with_reader_and_source_access(
+                TraceKind::Materialized,
+                RecreatorArgs {
+                    name: thread_name.to_string(),
+                    ..RecreatorArgs::default()
+                },
+                reader,
+                false,
+                source_access,
+            );
+            handler.raw_diff_index = raw_diff_index;
+            handler.set_trace_folder(trace_folder);
+            handler.load_macro_sourcemaps(trace_folder);
+            handler.load_sourcemaps(trace_folder);
+            handler.load_rename_list(trace_folder, rename_list_path);
+            if for_launch {
+                handler.run_to_launch_position(restore_location, sender)?;
+            }
+            handler.initialized = true;
+            Ok(handler)
+        }
+        PreparedTrace::ReplayWorker {
+            replay_path,
+            terminal_events,
+        } => {
+            let mut db = Db::new(&PathBuf::from(""));
+            if !terminal_events.is_empty() {
+                db.events.extend(terminal_events);
+            }
+            let ct_rr_args = RecreatorArgs {
+                worker_exe: PathBuf::from(recreator_exe),
+                rr_trace_folder: replay_path,
+                name: thread_name.to_string(),
+                // M-REC-11: recording_id plumbing is incremental.  The
+                // setup path here does not yet read meta.dat to obtain the
+                // UUIDv7; passing an empty string keeps the legacy
+                // PID-derived run-id rendezvous for now.  Tracked as part
+                // of M-REC-11 follow-up cleanup.
+                recording_id: String::new(),
+                ..RecreatorArgs::default()
+            };
+            info!("ct_rr_args {:?}", ct_rr_args);
+            let mut handler = Handler::construct_with_reader_and_source_access(
+                TraceKind::Recreator,
+                ct_rr_args,
+                Arc::new(crate::in_memory_trace_reader::InMemoryTraceReader::new(db)),
+                false,
+                source_access,
+            );
+            handler.raw_diff_index = raw_diff_index;
+            handler.set_trace_folder(trace_folder);
+            handler.load_macro_sourcemaps(trace_folder);
+            handler.load_sourcemaps(trace_folder);
+            handler.load_rename_list(trace_folder, rename_list_path);
+            if for_launch {
+                log::debug!("setup: running to the launch position");
+                handler.run_to_launch_position(restore_location, sender)?;
+                log::debug!("setup: reached the launch position");
+            }
+            handler.initialized = true;
+            Ok(handler)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn setup(
+    trace_folder: &Path,
+    trace_file: &Path,
+    raw_diff_index: Option<String>,
+    recreator_exe: &Path,
+    restore_location: Option<Location>,
+    sender: Sender<DapMessage>,
+    for_launch: bool,
+    thread_name: &str,
+    rename_list_path: Option<&Path>,
+    host_reads: HostSourceReads,
+) -> Result<Handler, Box<dyn Error>> {
+    let prepared = prepare_trace(trace_folder, trace_file).map_err(|e| -> Box<dyn Error> { e })?;
+    finalize_prepared_trace(
+        prepared,
+        trace_folder,
+        raw_diff_index,
+        recreator_exe,
+        restore_location,
+        sender,
+        for_launch,
+        thread_name,
+        rename_list_path,
+        host_reads,
+    )
 }
 
 /// File name of a multi-recording session manifest. Mirrored on the Nim
@@ -841,12 +889,18 @@ fn resolve_session_manifest_path(trace_folder: &Path, trace_file: &Path) -> Opti
     None
 }
 
+/// Upper bound on concurrent threads used by [`setup_session`] during the
+/// parallel disk-I/O + CTFS/MCR container decoding phase. Keeps opening 6–8
+/// heterogeneous Ethereum clients fast while bounding thread fan-out for
+/// large (`N=256`) manifests.
+const MAX_PARALLEL_SESSION_OPEN_THREADS: usize = 8;
+
 /// M24 — load a `session.toml` manifest and build a
-/// [`SessionHandler`] by calling the existing single-trace [`setup`]
-/// for each `[[trace]]` entry. The single-trace `Handler` code is
-/// unchanged: we reuse it through the same call surface a single
-/// `.ct` launch would, then wrap the resulting handlers behind the
-/// session multiplexer.
+/// [`SessionHandler`]. Runs the thread-safe I/O and container-decoding
+/// phase ([`prepare_trace`]) in parallel across traces when the manifest
+/// has more than one entry, resolves `ct-native-replay` once on demand
+/// if any trace is a native (`rr` / `mcr` / `.run`) recording, and then
+/// finalises each trace's [`Handler`] in manifest order.
 #[allow(clippy::too_many_arguments)]
 fn setup_session(
     manifest_path: &Path,
@@ -862,31 +916,116 @@ fn setup_session(
     info!("setup_session: loading manifest from {}", manifest_path.display());
     let manifest = SessionManifest::load(manifest_path)
         .map_err(|e| -> Box<dyn Error> { format!("failed to load session manifest: {e}").into() })?;
-    let mut handlers: Vec<Handler> = Vec::with_capacity(manifest.traces.len());
-    for (idx, trace) in manifest.traces.iter().enumerate() {
-        let resolved = manifest.resolved_trace_path(trace);
+
+    let resolved_paths: Vec<PathBuf> = manifest
+        .traces
+        .iter()
+        .map(|trace| manifest.resolved_trace_path(trace))
+        .collect();
+
+    for (idx, (trace, resolved)) in manifest.traces.iter().zip(resolved_paths.iter()).enumerate() {
         info!(
             "setup_session: loading trace [{idx}] role={} recording_id={} from {}",
             trace.role,
             trace.recording_id,
             resolved.display()
         );
-        // The single-trace `setup` resolves the CTFS container by
-        // probing both `trace_folder` and `trace_folder/trace_file`.
-        // We pass the resolved per-trace path as `trace_folder` and an
-        // empty file so the existing autodetect picks it up uniformly
-        // for both ".ct" files and ".ct"-containing directories.
+    }
+
+    // Phase 1: open/decode all trace containers in parallel (for N > 1) so
+    // heterogeneous 6–8 client sessions (rr + mcr + ctfs) overlap disk I/O
+    // and CTFS indexing instead of serialising every trace.
+    let prepared_results: Vec<PreparedTraceResult> = if resolved_paths.len() <= 1 {
+        resolved_paths
+            .iter()
+            .map(|resolved| prepare_trace(resolved, Path::new("")))
+            .collect()
+    } else {
+        let total = resolved_paths.len();
+        let worker_count = total.min(MAX_PARALLEL_SESSION_OPEN_THREADS);
+        let next_idx = std::sync::atomic::AtomicUsize::new(0);
+        let slots: Vec<std::sync::Mutex<Option<PreparedTraceResult>>> =
+            (0..total).map(|_| std::sync::Mutex::new(None)).collect();
+
+        std::thread::scope(|scope| {
+            for _ in 0..worker_count {
+                scope.spawn(|| {
+                    loop {
+                        let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if idx >= total {
+                            break;
+                        }
+                        let res = prepare_trace(&resolved_paths[idx], Path::new(""));
+                        if let Ok(mut guard) = slots[idx].lock() {
+                            *guard = Some(res);
+                        }
+                    }
+                });
+            }
+        });
+
+        slots
+            .into_iter()
+            .enumerate()
+            .map(|(idx, slot)| {
+                slot.into_inner().ok().flatten().unwrap_or_else(|| {
+                    Err(format!("setup_session: trace [{idx}] worker did not produce a result").into())
+                })
+            })
+            .collect()
+    };
+
+    // Unwrap results in manifest order so diagnostics remain deterministic.
+    let mut prepared_traces: Vec<PreparedTrace> = Vec::with_capacity(manifest.traces.len());
+    for (idx, (trace, (resolved, res))) in manifest
+        .traces
+        .iter()
+        .zip(resolved_paths.iter().zip(prepared_results))
+        .enumerate()
+    {
+        let prepared = res.map_err(|e| -> Box<dyn Error> {
+            format!(
+                "failed to load trace [{idx}] (role={}) from {}: {e}",
+                trace.role,
+                resolved.display()
+            )
+            .into()
+        })?;
+        prepared_traces.push(prepared);
+    }
+
+    // Resolve `ct-native-replay` once on demand only if at least one trace
+    // in the manifest requires the native replay-worker path (rr / mcr / .run).
+    // Pure CTFS/DB multi-trace sessions never probe PATH for ct-native-replay.
+    let has_native_trace = prepared_traces
+        .iter()
+        .any(|p| matches!(p, PreparedTrace::ReplayWorker { .. }));
+    let effective_recreator_exe: PathBuf = if has_native_trace {
+        if !recreator_exe.as_os_str().is_empty() {
+            recreator_exe.to_path_buf()
+        } else {
+            resolve_recreator_exe(None)
+        }
+    } else {
+        PathBuf::new()
+    };
+
+    // Phase 2: construct Handlers in manifest order; only slot 0 pays the
+    // run-to-entry cost while secondary traces initialize lazily on demand.
+    let mut handlers: Vec<Handler> = Vec::with_capacity(manifest.traces.len());
+    for (idx, (trace, (resolved, prepared))) in manifest
+        .traces
+        .iter()
+        .zip(resolved_paths.iter().zip(prepared_traces))
+        .enumerate()
+    {
         let per_trace_thread_name = format!("{}-{}", thread_name, trace.recording_id);
-        // Only the first trace pays the run-to-entry cost; secondary
-        // traces are positioned via subsequent DAP requests in the
-        // session. This mirrors the §14.1 contract where every trace
-        // starts at its own entry until the user steers it.
         let trace_for_launch = for_launch && idx == 0;
-        let handler = setup(
-            &resolved,
-            Path::new(""),
+        let mut handler = finalize_prepared_trace(
+            prepared,
+            resolved,
             raw_diff_index.clone(),
-            recreator_exe,
+            &effective_recreator_exe,
             if idx == 0 { restore_location.clone() } else { None },
             sender.clone(),
             trace_for_launch,
@@ -902,7 +1041,6 @@ fn setup_session(
             )
             .into()
         })?;
-        let mut handler = handler;
         // Its stops name the thread `threads` lists it under, so a client
         // (VS Code's call stack and editor) follows a stop into this
         // recording rather than showing the first recording's.
@@ -975,23 +1113,97 @@ fn build_session_pair_index_lookup_response(
         .get(&args.boundary_id, direction.opposite())
         .iter()
         .filter(|view| view.payload.key_value == args.key_value)
-        .map(|view| crate::dap_handler::PairIndexCounterpart {
-            recording_id: view.recording_id.clone(),
-            step_id: view.step_id,
-            source_path: view.source_path.clone(),
-            source_line: view.source_line,
-            marker_id: view.payload.marker_id,
-            boundary_id: view.payload.boundary_id.clone(),
-            direction: view.payload.direction.as_str().to_string(),
-            key_text: view.payload.key_text.clone(),
-            key_value: view.payload.key_value.clone(),
-            show_text: view.payload.show_text.clone(),
-            show_value: view.payload.show_value.clone(),
-            format: view.payload.format.clone(),
+        .map(|view| {
+            let role = session
+                .slot_for_recording_id(&crate::session_manifest::RecordingId(view.recording_id.clone()))
+                .and_then(|slot| session.trace(slot))
+                .map(|loaded| loaded.entry.role.clone());
+            crate::dap_handler::PairIndexCounterpart {
+                recording_id: view.recording_id.clone(),
+                role,
+                step_id: view.step_id,
+                source_path: view.source_path.clone(),
+                source_line: view.source_line,
+                marker_id: view.payload.marker_id,
+                boundary_id: view.payload.boundary_id.clone(),
+                direction: view.payload.direction.as_str().to_string(),
+                key_text: view.payload.key_text.clone(),
+                key_value: view.payload.key_value.clone(),
+                show_text: view.payload.show_text.clone(),
+                show_value: view.payload.show_value.clone(),
+                format: view.payload.format.clone(),
+            }
         })
         .collect();
 
     Ok(serde_json::json!({ "counterparts": counterparts }))
+}
+
+/// Answer `ct/sequence-diagram-load` from the session-wide cached
+/// [`crate::sequence_diagram::StreamingSequenceModel`].
+///
+/// Strictly windowed: the backend enforces `MAX_WINDOW_COUNT` (200) and
+/// computes `currentPlayheadIndex` via O(log N) lookup against the active
+/// trace slot's current step/tick (unless overridden in request arguments).
+fn build_session_sequence_diagram_load_response(
+    session: &mut SessionHandler,
+    req: &dap::Request,
+) -> Result<Value, Box<dyn Error>> {
+    let args: crate::sequence_diagram::SequenceDiagramLoadArgs = if req.arguments.is_null() {
+        crate::sequence_diagram::SequenceDiagramLoadArgs::default()
+    } else {
+        req.load_args()?
+    };
+
+    let active_slot = extract_thread_id_from_request(req)
+        .map(|tid| decompose_thread_id(tid).0)
+        .filter(|&slot| (slot as usize) < session.trace_count())
+        .unwrap_or(0);
+
+    let default_playhead = session
+        .trace(active_slot)
+        .map(|loaded| crate::sequence_diagram::PlayheadRef {
+            process_id: Some(loaded.entry.recording_id.0.clone()),
+            tick: Some(loaded.handler.step_id.0),
+            step_id: Some(loaded.handler.step_id.0),
+            timestamp_ns: None,
+        });
+
+    let model = session.sequence_diagram_model_with_config(args.config.as_deref());
+    let response = model.query(&args, default_playhead.as_ref());
+    Ok(serde_json::to_value(response)?)
+}
+
+/// Answer `ct/sequence-diagram-stats` from the session-wide cached
+/// [`crate::sequence_diagram::StreamingSequenceModel`].
+fn build_session_sequence_diagram_stats_response(
+    session: &mut SessionHandler,
+    req: &dap::Request,
+) -> Result<Value, Box<dyn Error>> {
+    let args: crate::sequence_diagram::SequenceDiagramStatsArgs = if req.arguments.is_null() {
+        crate::sequence_diagram::SequenceDiagramStatsArgs::default()
+    } else {
+        req.load_args()?
+    };
+    let model = session.sequence_diagram_model_with_config(args.config.as_deref());
+    let response = model.stats(&args);
+    Ok(serde_json::to_value(response)?)
+}
+
+/// Answer `ct/sequence-diagram-jump-match` via O(log N) counter stepping on the
+/// session-wide cached [`crate::sequence_diagram::StreamingSequenceModel`].
+fn build_session_sequence_diagram_jump_match_response(
+    session: &mut SessionHandler,
+    req: &dap::Request,
+) -> Result<Value, Box<dyn Error>> {
+    let args: crate::sequence_diagram::SequenceDiagramJumpMatchArgs = if req.arguments.is_null() {
+        crate::sequence_diagram::SequenceDiagramJumpMatchArgs::default()
+    } else {
+        req.load_args()?
+    };
+    let model = session.sequence_diagram_model_with_config(args.config.as_deref());
+    let response = model.jump_match(&args);
+    Ok(serde_json::to_value(response)?)
 }
 
 /// Build the `ct/listProcesses` payload. Each entry carries the
@@ -1173,6 +1385,54 @@ fn handle_request_via_session(
     // clicking it resolved no counterpart and so rotated nothing.
     if req.command == "ct/pairIndexLookup" {
         let body = build_session_pair_index_lookup_response(session, &req)?;
+        let response = dap::DapMessage::Response(dap::Response {
+            base: dap::ProtocolMessage {
+                seq: 0,
+                type_: "response".to_string(),
+            },
+            request_seq: req.base.seq,
+            success: true,
+            command: req.command.clone(),
+            message: None,
+            body,
+        });
+        sender.send(response)?;
+        return Ok(());
+    }
+    if req.command == "ct/sequence-diagram-load" {
+        let body = build_session_sequence_diagram_load_response(session, &req)?;
+        let response = dap::DapMessage::Response(dap::Response {
+            base: dap::ProtocolMessage {
+                seq: 0,
+                type_: "response".to_string(),
+            },
+            request_seq: req.base.seq,
+            success: true,
+            command: req.command.clone(),
+            message: None,
+            body,
+        });
+        sender.send(response)?;
+        return Ok(());
+    }
+    if req.command == "ct/sequence-diagram-stats" {
+        let body = build_session_sequence_diagram_stats_response(session, &req)?;
+        let response = dap::DapMessage::Response(dap::Response {
+            base: dap::ProtocolMessage {
+                seq: 0,
+                type_: "response".to_string(),
+            },
+            request_seq: req.base.seq,
+            success: true,
+            command: req.command.clone(),
+            message: None,
+            body,
+        });
+        sender.send(response)?;
+        return Ok(());
+    }
+    if req.command == "ct/sequence-diagram-jump-match" {
+        let body = build_session_sequence_diagram_jump_match_response(session, &req)?;
         let response = dap::DapMessage::Response(dap::Response {
             base: dap::ProtocolMessage {
                 seq: 0,
@@ -1697,6 +1957,27 @@ pub fn setup_from_vfs(
     Err("setup_from_vfs: no CTFS (.ct) container found in VFS".into())
 }
 
+/// Returns true when `dir` itself is an `rr` trace directory (for
+/// example, a `session.toml` entry pointing straight at `./nimbus/rr`
+/// rather than its parent folder).
+fn is_direct_rr_trace_dir(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    (dir.join("version").is_file() && dir.join("events").is_file()) || dir.join("latest-trace").exists()
+}
+
+/// Returns true when `path` begins with the 5-byte CTFS magic header
+/// (`C0 DE 72 AC E2`).
+fn has_ctfs_magic(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 5];
+    file.read_exact(&mut magic).is_ok() && magic == [0xC0, 0xDE, 0x72, 0xAC, 0xE2]
+}
+
 fn resolve_replay_trace_path(trace_folder: &Path, trace_file: &Path) -> Option<PathBuf> {
     // MCR traces: if trace_folder itself is a .ct file, use it directly.
     // The ct-dap-client test runner passes the .ct file path as trace_folder
@@ -1724,6 +2005,12 @@ fn resolve_replay_trace_path(trace_folder: &Path, trace_file: &Path) -> Option<P
     let legacy_rr_path = trace_folder.join("rr");
     if legacy_rr_path.is_dir() {
         return Some(legacy_rr_path);
+    }
+
+    // Direct rr recording directory (e.g. `path = "./nimbus/rr"` in
+    // `session.toml`). Checked before scanning for `.ct`/`.run` files.
+    if is_direct_rr_trace_dir(trace_folder) {
+        return Some(trace_folder.to_path_buf());
     }
 
     let explicit_trace_path = trace_folder.join(trace_file);
@@ -1767,6 +2054,18 @@ fn resolve_replay_trace_path(trace_folder: &Path, trace_file: &Path) -> Option<P
         if let Some((_, path)) = newest_run {
             return Some(path);
         }
+    }
+
+    // MCR recordings placed in a directory (e.g. `path = "./nethermind-mcr"`
+    // in `session.toml` with no explicit `trace_file` and no `rr/` subdir):
+    // discover a native MCR `.ct` container in `trace_folder`.
+    if trace_folder.is_dir()
+        && trace_file.as_os_str().is_empty()
+        && let Some(ct_path) = find_ct_file_in_dir(trace_folder)
+        && has_ctfs_magic(&ct_path)
+        && !is_codetracer_ctfs_file(&ct_path)
+    {
+        return Some(ct_path);
     }
 
     if legacy_rr_path.exists() {
@@ -2292,6 +2591,9 @@ pub fn handle_request(
             req.load_args::<crate::dap_handler::PairIndexLookupArguments>()?,
             sender.clone(),
         )?,
+        "ct/sequence-diagram-load" => handler.sequence_diagram_load(req.clone(), sender.clone())?,
+        "ct/sequence-diagram-stats" => handler.sequence_diagram_stats(req.clone(), sender.clone())?,
+        "ct/sequence-diagram-jump-match" => handler.sequence_diagram_jump_match(req.clone(), sender.clone())?,
         // Same guard, and this is the command the defect was filed against:
         // two of its three callers sent payloads with no field in common with
         // `Location`, and every "Jump back" and every origin-chain hop seek
@@ -2824,11 +3126,11 @@ pub fn handle_message(msg: &DapMessage, sender: Sender<DapMessage>, ctx: &mut Ct
                 // that fails and blocks trace loading.
                 ctx.recreator_exe =
                     if resolve_session_manifest_path(&ctx.launch_trace_folder, &ctx.launch_trace_file).is_some() {
-                        // M24 — the session loader resolves the recreator
-                        // exe per-trace through the same paths the
-                        // single-trace launch uses; the session-level
-                        // value is unused.
-                        PathBuf::new()
+                        // Preserve any explicit `recreator_exe` passed in the
+                        // launch request; `setup_session` resolves on PATH
+                        // lazily if any manifest entry is a native (rr/mcr)
+                        // recording and no explicit path was supplied.
+                        args.recreator_exe.unwrap_or_default()
                     } else if is_db_trace(&ctx.launch_trace_folder, &ctx.launch_trace_file) {
                         info!("DB-based trace detected — skipping replay-worker resolution");
                         PathBuf::new()
@@ -3943,10 +4245,11 @@ fn task_thread(
                     // Only resolve the replay-worker executable for non-DB traces
                     // (see the parallel comment in the initial launch handler).
                     let recreator_exe = if session_manifest_path.is_some() {
-                        // Session loader resolves per-trace recreator exes
-                        // through the same paths the single-trace launch
-                        // uses; the per-session value is unused.
-                        PathBuf::new()
+                        // Preserve any explicit `recreator_exe` passed in the
+                        // launch request; `setup_session` resolves on PATH
+                        // lazily if any manifest entry is a native (rr/mcr)
+                        // recording and no explicit path was supplied.
+                        args.recreator_exe.clone().unwrap_or_default()
                     } else if is_db_trace(&launch_trace_folder, &launch_trace_file) {
                         info!("DB-based trace detected — skipping replay-worker resolution");
                         PathBuf::new()
@@ -6095,6 +6398,181 @@ mod tests {
                 8
             );
             assert!(answers(&responses).is_empty());
+        }
+    }
+
+    mod multiclient_session_open {
+        use super::*;
+
+        fn write_minimal_ctfs_container(path: &Path, include_steps_dat: bool) {
+            let mut writer = codetracer_ctfs::CtfsWriter::create(path, 4096, 31).expect("create ctfs container");
+            if include_steps_dat {
+                writer.add_file("steps.dat").expect("add empty steps.dat");
+            } else {
+                // Native MCR containers carry stream members like `t00000000000`
+                // and no `steps.dat`.
+                writer.add_file("t00000000000").expect("add mcr stream");
+            }
+            writer.close().expect("close ctfs container");
+        }
+
+        #[test]
+        fn resolve_replay_trace_path_handles_rr_subdir_direct_rr_and_mcr_layouts() {
+            let tmp = tempfile::tempdir().expect("tempdir");
+
+            // 1. Recording folder with `rr/` subdir (e.g. `./nimbus-cl`).
+            let rr_parent = tmp.path().join("nimbus-cl");
+            std::fs::create_dir_all(rr_parent.join("rr")).unwrap();
+            assert_eq!(
+                resolve_replay_trace_path(&rr_parent, Path::new("")),
+                Some(rr_parent.join("rr"))
+            );
+
+            // 2. Direct `rr/` trace directory (e.g. `./lighthouse-cl/rr`).
+            let rr_direct = tmp.path().join("lighthouse-rr");
+            std::fs::create_dir_all(&rr_direct).unwrap();
+            std::fs::write(rr_direct.join("version"), b"5\n").unwrap();
+            std::fs::write(rr_direct.join("events"), b"").unwrap();
+            assert_eq!(
+                resolve_replay_trace_path(&rr_direct, Path::new("")),
+                Some(rr_direct.clone())
+            );
+
+            // 3. Direct MCR `.ct` file (e.g. `./nethermind.ct`).
+            let mcr_file = tmp.path().join("nethermind.ct");
+            write_minimal_ctfs_container(&mcr_file, false);
+            assert_eq!(
+                resolve_replay_trace_path(&mcr_file, Path::new("")),
+                Some(mcr_file.clone())
+            );
+
+            // 4. Directory containing an MCR `.ct` file with no `rr/` subdir.
+            let mcr_dir = tmp.path().join("nethermind-dir");
+            std::fs::create_dir_all(&mcr_dir).unwrap();
+            let nested_mcr = mcr_dir.join("trace.ct");
+            write_minimal_ctfs_container(&nested_mcr, false);
+            assert_eq!(resolve_replay_trace_path(&mcr_dir, Path::new("")), Some(nested_mcr));
+        }
+
+        #[test]
+        fn setup_session_opens_six_heterogeneous_traces_in_parallel_without_spawning_idle_workers() {
+            let tmp = tempfile::tempdir().expect("tempdir");
+
+            // Build 6 heterogeneous trace layouts:
+            //   0: rr subdir (nimbus-cl)
+            //   1: direct rr dir (lighthouse-cl)
+            //   2: rr subdir (prysm-cl)
+            //   3: legacy trace.bin / empty CTFS-like fallback -> rr subdir (geth-el)
+            //   4: direct MCR .ct (nethermind-el)
+            //   5: MCR directory (reth-el)
+            let nimbus_dir = tmp.path().join("nimbus-cl");
+            std::fs::create_dir_all(nimbus_dir.join("rr")).unwrap();
+
+            let lh_dir = tmp.path().join("lighthouse-rr");
+            std::fs::create_dir_all(&lh_dir).unwrap();
+            std::fs::write(lh_dir.join("version"), b"5\n").unwrap();
+            std::fs::write(lh_dir.join("events"), b"").unwrap();
+
+            let prysm_dir = tmp.path().join("prysm-cl");
+            std::fs::create_dir_all(prysm_dir.join("rr")).unwrap();
+
+            let geth_dir = tmp.path().join("geth-el");
+            std::fs::create_dir_all(geth_dir.join("rr")).unwrap();
+
+            let nm_ct = tmp.path().join("nethermind-el.ct");
+            write_minimal_ctfs_container(&nm_ct, false);
+
+            let reth_dir = tmp.path().join("reth-mcr");
+            std::fs::create_dir_all(&reth_dir).unwrap();
+            write_minimal_ctfs_container(&reth_dir.join("trace.ct"), false);
+
+            let manifest_path = tmp.path().join("session.toml");
+            let manifest_text = r#"
+version = 1
+
+[[trace]]
+recording_id = "rec-nimbus"
+path = "./nimbus-cl"
+role = "nimbus-cl"
+default_thread_prefix = "nimbus"
+
+[[trace]]
+recording_id = "rec-lighthouse"
+path = "./lighthouse-rr"
+role = "lighthouse-cl"
+default_thread_prefix = "lh"
+
+[[trace]]
+recording_id = "rec-prysm"
+path = "./prysm-cl"
+role = "prysm-cl"
+default_thread_prefix = "prysm"
+
+[[trace]]
+recording_id = "rec-geth"
+path = "./geth-el"
+role = "geth-el"
+default_thread_prefix = "geth"
+
+[[trace]]
+recording_id = "rec-nethermind"
+path = "./nethermind-el.ct"
+role = "nethermind-el"
+default_thread_prefix = "nm"
+
+[[trace]]
+recording_id = "rec-reth"
+path = "./reth-mcr"
+role = "reth-el"
+default_thread_prefix = "reth"
+"#;
+            std::fs::write(&manifest_path, manifest_text).unwrap();
+
+            let (tx, _rx) = mpsc::channel();
+            let fake_recreator = Path::new("/nonexistent/ct-native-replay");
+            let mut session = setup_session(
+                &manifest_path,
+                None,
+                fake_recreator,
+                None,
+                tx,
+                false,
+                "stable",
+                None,
+                HostSourceReads::default(),
+            )
+            .expect("setup_session should open all 6 heterogeneous traces");
+
+            assert_eq!(session.trace_count(), 6);
+            let roles: Vec<&str> = (0..6)
+                .map(|slot| session.trace(slot as TraceSlot).unwrap().entry.role.as_str())
+                .collect();
+            assert_eq!(
+                roles,
+                vec![
+                    "nimbus-cl",
+                    "lighthouse-cl",
+                    "prysm-cl",
+                    "geth-el",
+                    "nethermind-el",
+                    "reth-el",
+                ]
+            );
+            // Every native trace received the explicit `recreator_exe` rather
+            // than an empty PathBuf.
+            for slot in 0..6u8 {
+                let loaded = session.trace(slot).unwrap();
+                assert_eq!(loaded.handler.ct_rr_args.worker_exe, fake_recreator);
+                assert!(loaded.handler.replay.has_unstarted_worker());
+            }
+
+            // Secondary slots (1..6) must NOT attempt to spawn `/nonexistent/ct-native-replay`
+            // during `process_list()` — slot 0 tries and falls back cleanly, while
+            // slots 1..6 return the lightweight default immediately.
+            let processes = session.process_list().expect("process_list");
+            assert_eq!(processes.len(), 6);
+            assert_eq!(processes[4].role, "nethermind-el");
+            assert_eq!(processes[5].role, "reth-el");
         }
     }
 }

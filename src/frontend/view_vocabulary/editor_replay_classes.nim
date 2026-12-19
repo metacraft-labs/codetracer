@@ -59,11 +59,20 @@ func flowInlineAnchorClass*(expression: string): string =
 func isWholeLineStyle*(className: string; classSet: bool): bool =
   ## Whether the desktop's line style with class `className` decorates the
   ## whole line (`ui/editor.lineStyleDecorations`): no class, the execution
-  ## line, a diff line, or a flow-taken mark. Any other class decorates the
-  ## line's text from its first non-blank column.
+  ## line, or a diff line. Any other class decorates the line's text from its
+  ## first non-blank column to its end.
+  ##
+  ## The branch marks (`flow-taken` / `flow-not-taken`) are NOT whole-line
+  ## (UI-Design-Decisions.md D-56): the green or red sits behind the condition's
+  ## own text and stops where the text stops, so the colour points at the test
+  ## that was evaluated instead of banding the editor from edge to edge.
   not classSet or className.startsWith("on") or className == "diff-added" or
-    className.startsWith("line-diff-") or className == "flow-taken" or
-    className == "flow-not-taken"
+    className.startsWith("line-diff-")
+
+const BranchMarkClasses* = ["flow-taken", "flow-not-taken"]
+  ## The two branch marks. An editor hands these to `decorationsByLine` as its
+  ## `textWide` classes, so the mark is drawn over the condition's text only
+  ## (D-56); `isWholeLineStyle` above is what keeps their range the text's.
 
 func flowRowInlineClass*(flow: EditorFlowState): string =
   ## The inline class the desktop's flow layer gives a line the loaded flow
@@ -121,3 +130,18 @@ proc replayRowRequests*(rows: openArray[EditorRow]; ix: LineIndex;
     let flow = flowRowInlineClass(row.flow)
     if flow.len > 0:
       result.add lineStyleRequest(ix, text, row.line, "", flow, classSet = false)
+    if row.conditionSpans.len > 0:
+      let line0 = row.line - 1
+      let lineStart = ix.lineStart(line0)
+      let lineLen = ix.lineText(text, line0).len
+      for span in row.conditionSpans:
+        if span.startCol >= 1 and span.endCol > span.startCol:
+          let sOff = lineStart + min(lineLen, span.startCol - 1)
+          let eOff = lineStart + min(lineLen, span.endCol - 1)
+          if eOff > sOff:
+            result.add DecoRequest(
+              fromOffset: sOff,
+              toOffset: eOff,
+              options: DecoOptions(
+                inlineClassName: conditionHighlightClass(span.kind),
+                isWholeLine: false))

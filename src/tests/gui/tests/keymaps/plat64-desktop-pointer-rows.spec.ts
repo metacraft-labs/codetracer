@@ -191,7 +191,10 @@ test.describe("a right press on an inline value is the pointer keymap's row", ()
     // function arrives; step over until it shows one (the first lines of a
     // module may hold none).
     const values = ctPage.locator(InlineValues);
-    for (let i = 0; i < 6 && (await values.count()) === 0; i++) {
+    // Some lines have no inline values; step forward until one appears.
+    // Use isVisible() not count() — hidden "after-only" boxes are counted
+    // but would fail the subsequent expect(value).toBeVisible() assertion.
+    for (let i = 0; i < 6 && !(await values.first().isVisible()); i++) {
       try {
         await values.first().waitFor({ state: "visible", timeout: 20_000 });
       } catch {
@@ -199,7 +202,9 @@ test.describe("a right press on an inline value is the pointer keymap's row", ()
         await settled(ctPage);
       }
     }
-    const value = values.first();
+    // Filter to the first actually-visible value box in case hidden "after-only"
+    // elements still precede any visible ones in document order.
+    const value = values.filter({ visible: true }).first();
     await expect(value).toBeVisible({ timeout: 60_000 });
     await value.scrollIntoViewIfNeeded();
 

@@ -151,6 +151,21 @@ def raw_colours(stylesheet):
     return found
 
 
+ORIGIN_KIND_ICON = re.compile(r"origin-icons/")
+
+
+def origin_kind_icons(stylesheet):
+    """The (line number, line) pairs that paint one of the old per-kind origin
+    icons (`resources/origin-icons/*.svg`).  D-68: the origin button has ONE
+    icon, `ICON_ORIGIN`; those hand-drawn icons came back once, unseen, in a
+    merge.  Comments may still name them.
+    """
+    blanked = BLOCK_COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), stylesheet)
+    return [(number, line.strip())
+            for number, line in enumerate(blanked.splitlines(), 1)
+            if ORIGIN_KIND_ICON.search(LINE_COMMENT.sub("", line))]
+
+
 def raw_colour_increases(counts, baseline):
     """(path, count, allowed) for every file above its baseline (new files: 0)."""
     return [(path, n, baseline.get(path, 0))
@@ -211,6 +226,13 @@ def run_controls():
     assert [n for n, _ in colours] == [2, 4, 8], f"control: colours on lines {[n for n, _ in colours]}"
     assert raw_colour_increases({"a": 3, "b": 1, "c": 2}, {"a": 3, "c": 5}) == [("b", 1, 0)], \
         "control: ratchet"
+
+    kinds = origin_kind_icons(
+        ".a .ct-origin-badge-icon\n  mask-image: url(\"../origin-icons/sigma.svg\")\n"
+        "  // origin-icons/door.svg in a comment\n  /* origin-icons/globe.svg */\n"
+        "  mask-image: ICON_ORIGIN\n"
+    )
+    assert [n for n, _ in kinds] == [2], f"control: origin icons on lines {[n for n, _ in kinds]}"
 
 
 def main():
@@ -276,6 +298,19 @@ def main():
               "\n(button.styl) instead of a per-theme picture.")
         return 1
 
+    kind_icons = [
+        (path, number, line)
+        for path in sorted(STYLES_DIR.rglob("*.styl"))
+        for number, line in origin_kind_icons(path.read_text(encoding="utf-8"))
+    ]
+    if kind_icons:
+        print("FAILED: a stylesheet paints an old per-kind origin icon (D-68).\n")
+        for path, number, line in kind_icons:
+            print(f"  {path}:{number}: {line}")
+        print("\nThe origin button has one icon everywhere, ICON_ORIGIN (button.styl);"
+              f"\nsee D-68 in {DECISIONS_DOC}.")
+        return 1
+
     baseline = {}
     if RAW_COLOUR_BASELINE.is_file():
         import json
@@ -300,6 +335,7 @@ def main():
 
     print(f"OK: {len(guards)} guards across {len(headed)} UI design decisions;"
           " no px in the stylesheets; every theme icon is defined in both themes;"
+          " no per-kind origin icons;"
           f" {sum(counts.values())} raw colours in components, none new.")
     if lowered:
         print(f"Fewer raw colours than {RAW_COLOUR_BASELINE} allows; lower it:")

@@ -390,10 +390,21 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     "A nudge to ask this front-end's window again; the rows it brings are the backend's.")
   entries.addEntry("EventLogVM", "columnsMenuOpen", vscRendererLocal,
     "An open column menu is this participant's transient UI, like any open drop-down.")
+  entries.addEntry("EventLogVM", "counterpartPicker", vscRendererLocal,
+    "An open 1-to-many counterpart jump menu is this participant's transient UI, like any open drop-down.")
   entries.addEntry("EventLogVM", "filterBar", vscSharedSessionViewState,
     "Parsed marker filter bar mirrors the shared search/filter intent.")
+  entries.addMany("EventLogVM",
+    ["presetSignal", "importanceFilter", "categoryFilters", "schemaFilter",
+     "httpMethodFilter", "statusBucketFilter", "typedSortCol", "typedSortAsc"],
+    vscSharedSessionViewState,
+    "Unified chronology preset, importance/category/schema/method/status filters, and typed table sort are shared logical view state.")
+  entries.addEntry("EventLogVM", "expandedRowKey", vscRendererLocal,
+    "An expanded inline detail drawer is this participant's transient UI.")
   entries.addDerived("EventLogVM",
-    ["totalPages", "isLoading", "visibleMarkerRows", "degradedState"])
+    ["totalPages", "isLoading", "visibleMarkerRows", "degradedState",
+     "chronologyRows", "chronologyDisplayMode", "chronologyCategoryChips",
+     "hasMultipleProcesses"])
 
   entries.addMany("FlowVM", ["flowMode", "showRawValues"],
     vscSharedSessionViewState,
@@ -616,8 +627,30 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     "Lines or screen is a per-viewer choice, remembered per recording by each front-end.")
   entries.addEntry("TerminalOutputVM", "scrubPreview", vscRendererLocal,
     "A dragged screen scrubber's preview moves no debugger and belongs to the viewer dragging it.")
+  entries.addMany("TerminalOutputVM",
+    ["paneMode", "hasLiveProcess", "cellPickerActive", "rawFilter",
+     "rawHexMode", "rawOverlayOpen", "precisionZoom", "paneCols", "paneRows",
+     "liveElapsedMs", "hcrMarkers", "liveVersion", "selectedCellCol",
+     "selectedCellRow", "liveStatusMessage"],
+    vscRendererLocal,
+    "Per-viewer terminal pane mode, live PTY session status/markers, raw stream filters, precision zoom, viewport dimensions, and cell-picker state are local terminal UI state.")
   entries.addDerived("TerminalOutputVM",
     ["isLoading", "isEmpty", "screenOffered", "shownWrite"])
+
+  for f in ["selectedCell", "selectedCol", "selectedRow", "selectedEventIndex"]:
+    entries.addEntry("CellHistoryVM", f, vscSharedSessionViewState,
+      "Cell-history target can be shared once tied to stable terminal event and coordinate identity.",
+      requiresStableId = true,
+      stableIdNote = "Needs stable terminal write/event identity plus cell coordinate identity.")
+  entries.addEntry("CellHistoryVM", "entries", vscBackendAuthoritative,
+    "Cell-history write rows are derived from the terminal output trace and provenance resolvers.")
+  for f in ["selectedEntry", "selectedEntryIndex"]:
+    entries.addEntry("CellHistoryVM", f, vscSharedSessionViewState,
+      "Cell-history row selection can be shared with stable write-entry ids.",
+      requiresStableId = true,
+      stableIdNote = "Current fields reference a row/index; needs stable cell-history entry id.")
+  entries.addEntry("CellHistoryVM", "tabBringForwardCount", vscRendererLocal,
+    "Monotonic counter nudging this front-end to bring the Cell History pane forward.")
 
   entries.addMany("StepListVM", ["lineSteps", "currentLocation"],
     vscBackendAuthoritative,
@@ -1107,9 +1140,11 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
 
   entries.addMany("VideoPlayerVM",
     ["playState", "direction", "rate", "pickerState", "magnifier",
-     "magnifierCenterColor", "bufferingDegraded"],
+     "magnifierCenterColor", "bufferingDegraded",
+     "precisionZoom", "liveSessionAvailable", "isLiveMode", "livePreviewFps",
+     "spatialZoomMode", "spatialZoom", "panX", "panY", "viewportTool"],
     vscRendererLocal,
-    "Video playback controls, picker state, loupe sampling, and buffering hints are local visual-replay UI state.")
+    "Video playback controls, picker state, loupe sampling, live preview rate, spatial viewport state, and buffering hints are local visual-replay UI state.")
 
   entries.addEntry("PixelHistoryVM", "selectedPixel", vscSharedSessionViewState,
     "Pixel-history target can be shared once tied to stable frame identity.",

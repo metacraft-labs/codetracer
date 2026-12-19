@@ -218,8 +218,8 @@ suite "a docked contributed pane persists, and an unknown one keeps its slot":
     let doc = saveLayout(docked)
     ck doc["version"].getInt == LayoutSchemaVersion
     # 12 since a docked entry may carry its open size (`openShare`); 13 since
-    # a layout may carry its zoom.
-    ck LayoutSchemaVersion == 13
+    # a layout may carry its zoom; 14 since `paneCi` joined the shared default.
+    ck LayoutSchemaVersion == 14
     let entry = doc["docked"][0]
     ck entry["contributedPane"].getStr == Metrics
     ck not entry.hasKey("pane")
@@ -269,8 +269,8 @@ suite "a docked contributed pane persists, and an unknown one keeps its slot":
     var doc = saveLayout(base())
     doc["version"] = %10
     let back = restoreLayoutDocument(doc)
-    # Through v11 and v12 to the current version, 13.
-    ck back.version == 13
+    # Through v11, v12 and v13 to the current version, 14.
+    ck back.version == 14
     ck equalTrees(back.tree, base().tree)
 
   test "an unknown contributed pane decodes to a typed slot, placed or docked":

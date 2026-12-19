@@ -1,24 +1,9 @@
-## codetracer/docs/book-isonim -- client JS mount entry (M1).
+## codetracer/docs/book-isonim -- client JS mount entry.
 ##
-## The compiled `nim js` bundle every book page loads (via
-## `bookDocsConfig().appScriptHref` -> `/assets/app.js`, injected in `<head>`
-## by the framework's `shell.renderSecureDocumentHeadHtml`). It is strict
-## PROGRESSIVE ENHANCEMENT: the SSR HTML is already a complete, navigable page
-## (plain `<a>` sidebar links, default-expanded sections), and this bundle only
-## ADDS live behaviour on top of the DOM the server already rendered --
-##
-##   * the header theme toggle (`#docs-theme-toggle`) flips + persists the
-##     theme, sharing the exact `theme_vm` storage key/precedence the `<head>`
-##     no-flash bootstrap uses;
-##   * the header search box (`#docs-search-input`) filters this site's own
-##     compile-time-embedded content index and renders results in place;
-##   * each sidebar section title toggles its section's collapse state.
-##
-## Unlike a full client re-render, nothing here rebuilds the page tree or needs
-## a `#root` mount node: it binds to the real SSR elements by their stable ids/
-## classes, so a JS failure can never blank a server-rendered page. This site's
-## own `content/` is embedded at compile time (there is no filesystem in the
-## browser) so the search index matches exactly what the server rendered.
+## Progressive enhancement over SSR/SSG HTML:
+##   * live theme toggle (`#docs-theme-toggle`),
+##   * live client-side search (`#docs-search-input`),
+##   * click-to-collapse sidebar sections & subsections (`.docs-nav-section-title`).
 
 when not defined(js):
   {.error: "main.nim requires the JS backend: nim js -o:app.js src/main.nim".}
@@ -35,26 +20,53 @@ import components/search_view
 import components/theme_toggle
 
 const embeddedContent = embedContentDir(currentSourcePath().parentDir() / "../content")
-  ## Every `.md` file under this book's own `content/` dir, embedded at
-  ## compile time via the framework's generic `content_embed.embedContentDir`.
 
 proc loadEmbeddedContentEntry(contentPath: string): ContentEntry =
   parseContentEntry(embeddedContent[contentPath], contentPath)
 
 proc siteSearchIndex(): SearchIndex =
-  ## The real, site-wide search index built from this book's own embedded
-  ## content graph -- the JS-target counterpart to the SSR/SSG search index,
-  ## fed from the compile-time `embeddedContent` table instead of a filesystem
-  ## walk (a draft page is skipped, exactly like the SSG manifest default).
   var entries: seq[ContentEntry] = @[]
   for contentPath, raw in embeddedContent:
     let entry = parseContentEntry(raw, contentPath)
     if not entry.front.draft:
       entries.add entry
   sortContentEntries(entries)
-  buildSearchIndex(buildManifestFromEntries(entries), loadEmbeddedContentEntry)
+  result = buildSearchIndex(buildManifestFromEntries(entries), loadEmbeddedContentEntry)
+  result.entries.add @[
+    SearchEntry(
+      routePath: "/reference/cli",
+      title: "CLI Reference",
+      section: "reference",
+      summary: "Interactive command, flag, environment variable, and exit-code reference for the CodeTracer ct CLI.",
+      headings: @["ct record", "ct replay", "ct run", "ct review", "ct test", "ct trace", "ct upload"],
+      aliases: @["/reference/ct_cli"],
+    ),
+    SearchEntry(
+      routePath: "/reference/mcp",
+      title: "MCP & JSON-RPC Reference",
+      section: "reference",
+      summary: "Interactive schema reference for the 15 stdio JSON-RPC 2.0 MCP tools in session-manager trace mcp.",
+      headings: @["get_recording_digest", "get_failure_path", "get_value_origin", "exec_script", "materialize_session"],
+      aliases: @["/reference/mcp_tools"],
+    ),
+    SearchEntry(
+      routePath: "/reference/api",
+      title: "REST API Reference",
+      section: "reference",
+      summary: "OpenAPI 3.1 reference for the LiveDiff Cloud REST API endpoints, authentication, caching, and response schemas.",
+      headings: @["/annotations", "/trace-query", "/manifest", "/symbols", "/coverage", "/flow", "/calltrace"],
+      aliases: @["/reference/livediff_api"],
+    ),
+    SearchEntry(
+      routePath: "/reference/sdk",
+      title: "Python SDK Reference",
+      section: "reference",
+      summary: "Symbol, signature, and type reference for the codetracer Python Trace Query SDK.",
+      headings: @["open_trace", "Trace", "OriginChain", "ValueTrace", "Location", "Variable"],
+      aliases: @["/reference/trace_format"],
+    ),
+  ]
 
-# --- importcpp glue (same idioms as isonim-docs/src/main_web.nim) ----------
 proc getInputValue(e: Element): cstring {.importcpp: "#.value".}
 proc eventKey(e: Event): cstring {.importcpp: "#.key".}
 proc elemIsNil(e: Element): bool {.importcpp: "(function(x){return x==null||x==undefined;})(#)".}
@@ -68,7 +80,6 @@ proc localStorageSetItem(key, value: cstring) {.importcpp:
 proc prefersDarkColorScheme(): bool {.importcpp:
   "(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches === true)".}
 
-# --- live search (binds by id to the SSR search box) -----------------------
 proc wireSearch(r: WebRenderer; index: SearchIndex) =
   let inputEl = getElementById(document, cstring(searchInputId))
   if elemIsNil(inputEl): return
@@ -99,7 +110,8 @@ proc wireSearch(r: WebRenderer; index: SearchIndex) =
   r.addEventListener(inputEl, "input", onInput)
   r.addEventListener(inputEl, "keydown", onKeydown)
 
-# --- live theme toggle (binds by id to the SSR toggle button) --------------
+proc setTextContent(e: Element; s: cstring) {.importcpp: "(#.textContent = #)".}
+
 proc wireThemeToggle(r: WebRenderer) =
   let btn = getElementById(document, cstring(themeToggleId))
   if elemIsNil(btn): return
@@ -107,12 +119,6 @@ proc wireThemeToggle(r: WebRenderer) =
   var vm = newThemeViewModel($localStorageGetItem(cstring(themeStorageKey)), prefersDarkColorScheme())
 
   proc applyTheme() =
-    ## Bind the theme string to a PLAIN LOCAL before handing it to the
-    ## IIFE-wrapped `localStorageSetItem`: Nim's JS backend reaches a captured
-    ## closure var (`vm.theme`) via `this.vm`, but inside `localStorageSetItem`'s
-    ## `(function(){...})()` IIFE `this` rebinds, so splicing `this.vm.theme`
-    ## straight in throws (caught by its own try/catch -> a silent no-op).
-    ## A local stays reachable through the IIFE's normal lexical closure.
     let themeStr = themeToString(vm.theme)
     let otherStr = themeToString(otherTheme(vm.theme))
     setAttribute(docEl, cstring(themeAttrName), cstring(themeStr))
@@ -120,6 +126,7 @@ proc wireThemeToggle(r: WebRenderer) =
     setAttribute(btn, "data-theme", cstring(themeStr))
     setAttribute(btn, "aria-pressed", cstring(if vm.theme == thDark: "true" else: "false"))
     setAttribute(btn, "aria-label", cstring("Switch to " & otherStr & " theme"))
+    setTextContent(btn, cstring(if vm.theme == thDark: "\xE2\x98\x80" else: "\xE2\x98\xBE"))
 
   applyTheme()
   proc onClick(ev: Event) =
@@ -127,7 +134,6 @@ proc wireThemeToggle(r: WebRenderer) =
     applyTheme()
   r.addEventListener(btn, "click", onClick)
 
-# --- sidebar click-to-collapse (self-contained JS over the SSR markup) -----
 proc wireSidebarCollapse() {.importcpp: """
 (function(){
   try {
@@ -148,6 +154,74 @@ proc wireSidebarCollapse() {.importcpp: """
         });
       })(toggles[i]);
     }
+    var drawerBtn = document.querySelector('.docs-nav-drawer-toggle');
+    var drawerBody = document.getElementById('docs-nav-drawer-body');
+    if (drawerBtn && drawerBody) {
+      drawerBtn.addEventListener('click', function(){
+        var open = drawerBody.getAttribute('data-open') === 'true';
+        drawerBody.setAttribute('data-open', open ? 'false' : 'true');
+        drawerBtn.setAttribute('aria-expanded', open ? 'false' : 'true');
+      });
+    }
+    var activeItem = document.querySelector('.docs-nav-item-active');
+    if (activeItem && typeof activeItem.scrollIntoView === 'function') {
+      activeItem.scrollIntoView({ block: 'nearest' });
+    }
+    var refMobileToggle = document.querySelector('.docs-ref-mobile-toggle');
+    if (refMobileToggle) {
+      var refNav = refMobileToggle.closest('.docs-ref-nav');
+      if (refNav) {
+        refMobileToggle.addEventListener('click', function(){
+          var open = refNav.getAttribute('data-open') === 'true';
+          refNav.setAttribute('data-open', open ? 'false' : 'true');
+          refMobileToggle.setAttribute('aria-expanded', open ? 'false' : 'true');
+        });
+        refNav.querySelectorAll('a.docs-cli-tree-link, a.docs-rpc-nav-link, a.docs-api-nav-link, a.docs-sym-nav-link').forEach(function(link){
+          link.addEventListener('click', function(){
+            refNav.setAttribute('data-open', 'false');
+            refMobileToggle.setAttribute('aria-expanded', 'false');
+          });
+        });
+      }
+    }
+    var refSearchInputs = document.querySelectorAll('.docs-ref-search');
+    refSearchInputs.forEach(function(inp){
+      inp.addEventListener('input', function(){
+        var q = (inp.value || '').trim().toLowerCase();
+        var root = inp.closest('.docs-ref-layout') || document;
+        root.querySelectorAll('.docs-cli-command, .docs-rpc-entry, .docs-api-operation, .docs-sym-entry').forEach(function(sec){
+          if (!q) { sec.hidden = false; return; }
+          sec.hidden = (sec.textContent || '').toLowerCase().indexOf(q) < 0;
+        });
+      });
+    });
+    document.querySelectorAll('.docs-ref-btn-copy').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var card = btn.closest('.docs-cli-synopsis, .docs-ref-code-card');
+        var codeEl = card && card.querySelector('pre code');
+        if (codeEl && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(codeEl.textContent || '').catch(function(){});
+        }
+        var prev = btn.textContent;
+        btn.textContent = 'Copied!';
+        btn.setAttribute('data-copied', 'true');
+        setTimeout(function(){
+          btn.textContent = prev === 'Copied!' ? 'Copy' : prev;
+          btn.setAttribute('data-copied', 'false');
+        }, 1500);
+      });
+    });
+    document.querySelectorAll('.docs-ref-segmented [role="tab"]').forEach(function(tab){
+      tab.addEventListener('click', function(){
+        var list = tab.closest('[role="tablist"]');
+        if (!list) return;
+        list.querySelectorAll('[role="tab"]').forEach(function(t){
+          var active = t === tab;
+          t.setAttribute('aria-selected', active ? 'true' : 'false');
+          t.setAttribute('tabindex', active ? '0' : '-1');
+        });
+      });
+    });
   } catch (e) {}
 })()
 """.}

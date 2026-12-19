@@ -1,5 +1,6 @@
 @import "widget_constants"
 @import "../generated/index"
+@import "font_stacks"
 
 .eventLogComponent-columns
   position: relative
@@ -108,7 +109,9 @@
   // than twice every other dropdown, and a value that would have moved again
   // the next time the font size did.
   border-radius: DROPDOWN_RADIUS
-  border: 0.0625em solid colors-ui-border-tertiary
+  // Every menu's frame (D-61): 0.5px `border/primary`.  It was 1px
+  // `border/tertiary`, the panel's own colour in the dark theme.
+  border: 0.03125rem solid colors-ui-border-primary
   background: colors-ui-surface-base-canvas
   color: colors-ui-text-primary-body
   z-index: TRACE_LOG_EDITOR_Z_INDEX + 7
@@ -124,7 +127,7 @@
   // fallback for the brief moment before that runs.
   top: 100%
   font-size: 0.875rem
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
 
   // The menu scrollbar, matching every dropdown that calls
   // `dropdown-surface()`.  This menu still paints its own surface — it is a
@@ -322,7 +325,7 @@ table.dataTable tbody tr:not(.active):hover
     // to 33px and centred them on a half pixel.
     min-height: 2rem
     align-items: center
-    font-family: "SpaceGrotesk"
+    font-family: FONT_UI
     font-size: 0.75rem
     line-height: 1.1
     color: colors-ui-text-primary-body
@@ -355,7 +358,7 @@ table.dataTable tbody tr:not(.active):hover
       border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
       background: field-fill(colors-ui-surface-input-secondary)
       color: colors-ui-text-primary-body !important
-      font-family: "SpaceGrotesk"
+      font-family: FONT_UI
       font-size: 1em !important
       line-height: 1
       text-align: left
@@ -417,6 +420,19 @@ table.dataTable tbody tr:not(.active):hover
     display: flex
     overflow: visible
     padding-right: 0.5em
+
+  // PLAT-70 Part B: a body OUTPUT cell is a table cell, cut with "…" when
+  // its text is wider than the column (table_overflow.styl).  The rule above
+  // out-ranked that shared one, so a long output ran past the cell and was
+  // chopped off at the panel edge with no "…" and no hover (Nikolay,
+  // 2026-12-14).  `block`, not `flex`: `text-overflow` draws no "…" on a
+  // flex box's text.  An expanded row (`.eventLog-expanded`, below) still
+  // opens the whole text.
+  .eventLog-rows .eventLog-text[data-ct-cell]
+    display: block
+    overflow: hidden
+    text-overflow: ellipsis
+    white-space: nowrap
 
   .eventLog-fullpath
     min-width: 20%
@@ -625,7 +641,7 @@ label
       .eventLog-event
         height: auto
       .eventLog-column-label
-        font-family: "SpaceGrotesk"
+        font-family: FONT_UI
         font-size: 0.6875rem
         font-weight: 500
         line-height: 1.125rem
@@ -700,6 +716,23 @@ label
     &.past
       opacity: 1
 
+    // Rows after the current position ("future") at full strength: the shared
+    // table fade (data_tables.styl) read as disabled (Nikolay, 2026-12-14).
+    // On hover too: only the background changes, never the text (Nikolay,
+    // 2026-12-15). data_tables.styl's `tr.future:hover` (0.72) loads later
+    // and outranked the plain `&.future` under the pointer, so the hovered
+    // row greyed out; the `.odd` / `.even` forms outrank its odd/even ones.
+    &.future,
+    &.future:hover,
+    &.future.odd:hover,
+    &.future.even:hover
+      opacity: 1
+
+    // The list hover (LIST_HOVER_BG, widget_constants.styl, D-64), as every
+    // panel row.
+    &:not(.active):not(.event-selected):not(.selected):hover
+      background-color: LIST_HOVER_BG
+
     &.active, &.event-selected, &.selected
       background-color: colors-editor-surface-select
       opacity: 1
@@ -731,26 +764,109 @@ label
       flex-basis: 20%
 
 .dt-empty
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   padding-left: 0.5em
   padding-top: 1em
 
+// The toolbar (Nikolay, 2026-12-14): one 26px row of Messages (its header;
+// the rows open under the row), Find event, Filter, Columns.  The search
+// field takes the free width; the two
+// buttons each have two faces, and the TOOLBAR's width picks one (not the
+// window's: the panel can be narrow in a wide window):
+//
+//   room      "Filter"   "Columns"      words only, no "+" after Columns
+//   narrow    "…"        "+"            the icon alone, a 26px square
+//
+// The word stays the button's name either way (`aria-label`, the tooltip).
+// The toolbar is the Columns menu's containing block, so the menu opens under
+// its button wherever the toolbar is.
+.eventLog > .eventLog-toolbar
+  position: relative
+  container-type: inline-size
+  container-name: eventlog-toolbar
+
+// The search field shares the row with the Messages header since
+// 2026-12-14: it starts at 12rem, takes the free width and keeps at least
+// 6rem.
+.eventLog-toolbar .eventLog-search-field
+  flex: 1 1 12rem
+  width: auto
+  min-width: 6rem
+  // A short field ends its placeholder in "…" rather than cutting a word.
+  text-overflow: ellipsis
+
 // PLAT-49 part B (finding 14): the column menu — Event-Log-Pane.md's
 // "[+ Columns]", a row per column of `EventLogVM.columns`: a check to show or
-// hide it, and a move left / right.
-.eventLog-columns-button
-  margin-left: auto
+// hide it, and a move left / right.  The filter button is its twin.
+.eventLog-columns-button,
+.eventLog-filter-button
+  flex-shrink: 0
   white-space: nowrap
   display: inline-flex
   align-items: center
+  justify-content: center
   gap: 0.125rem
-  font-size: 0.75em
-  padding: 0.125em 0.5em
+  // The search field's and the Messages header's text size, 14px (Nikolay,
+  // 2026-12-14: every text in the toolbar one size).  It was 0.75em, 12px.
+  font-size: 0.875rem
+  padding: 0 0.5rem
 
-// The plus after "Columns": `icons-lg=plus-sm` (a 16px box with an 8px plus),
-// in the button's text colour.  It was a typed "+" in the label.
+// DARK THEME: the toolbar's three buttons (Messages, Filter, Columns) have no
+// fill at rest and the dark button fill under the pointer and while open.
+// That is the shared button look now (`control-button`, button.styl), so it
+// has no rule of its own here.
+
+// LIGHT THEME: the active outline of those three buttons (Messages open,
+// Filter's and Columns' menu open) is 1px of brand/600 (indigo-600, #4f46e5), not
+// the shared `border/action` (brand/500, #6366f1), which reads faint on the
+// light ground (Nikolay, 2026-12-14).  `!important` because Filter's open
+// outline is itself `!important` (`#category-image.open`, button.styl).
+if COLOR_MODE is defined and COLOR_MODE == "Light"
+  .eventLog .eventLog-toolbar .event-log-messages-header[data-open="true"],
+  .eventLog .eventLog-toolbar .eventLog-columns-button.open,
+  .eventLog .eventLog-toolbar #category-image.open
+    // 1px, not the buttons' 0.5px hairline (Nikolay, 2026-12-14).  This
+    // look is now every button's active line (`button-active-line`,
+    // button.styl); the Messages header (`data-open`) is not one of the
+    // shared button states, so it is named here.
+    button-active-line(true)
+
+// The narrow faces: `icons-lg=tab-menu` (the "…") and `icons-lg=plus-sm` (a
+// 16px box with an 8px plus), in the button's text colour.  Hidden while the
+// toolbar has room for the words.
+.eventLog-filter-icon
+  mask-icon(ICON_TAB_MENU, 1rem)
+
 .eventLog-columns-icon
   mask-icon(ICON_PLUS_SM, 1rem)
+
+.eventLog-toolbar .eventLog-filter-icon,
+.eventLog-toolbar .eventLog-columns-icon
+  display: none
+
+// 27rem: below it the two words (14px since 2026-12-14) would leave Find
+// event less than 8rem, with the Messages header (~8.5rem) in the row.  (Written out: Stylus does
+// not substitute variables inside `@container`; 1.625rem is
+// CONTROL_HEIGHT_MD.)
+@container eventlog-toolbar (max-width: 27rem)
+  .eventLog-toolbar .eventLog-toolbar-label
+    display: none
+
+  .eventLog-toolbar .eventLog-filter-icon,
+  .eventLog-toolbar .eventLog-columns-icon
+    display: inline-block
+
+  .eventLog-toolbar .eventLog-filter-button,
+  .eventLog-toolbar .eventLog-columns-button
+    width: 1.625rem
+    min-width: 1.625rem
+    padding: 0
+
+// 22rem: the Messages header keeps its chevron and count; its word goes, the
+// name stays in its tooltip and accessible name.
+@container eventlog-toolbar (max-width: 22rem)
+  .eventLog-toolbar .event-log-messages-title
+    display: none
 
 // The menu is every other dropdown (Nikolay, 2026-10-20): the shared surface
 // (`dropdown-surface()`, shared_widgets.styl — the Requests pickers' menu), its
@@ -762,14 +878,15 @@ label
   dropdown-surface()
   position: absolute
   // Right edge on the button's right edge, and DROPDOWN_TRIGGER_GAP (6px)
-  // below it: the toolbar's 8px top inset + the 26px button + 6px.
+  // below it.  Placed in the toolbar (`.eventLog-toolbar`, position: relative):
+  // the 26px button + 6px from the toolbar's top.
   right: 0.5rem
-  top: 2.5rem
+  top: CONTROL_HEIGHT_MD + DROPDOWN_TRIGGER_GAP
   z-index: 20
   min-width: 12rem
-  // The dropdown row's text size (D-26), and a whole-pixel 4px inset.
+  // The dropdown row's text size (D-26), and the menus' 4px inset (D-51).
   font-size: 0.875rem
-  padding: 0.25rem
+  padding: DROPDOWN_INSET
   .eventLog-column-option
     // The title takes the room; the drag handle sits at the row's end.
     .eventLog-column-title
@@ -816,3 +933,153 @@ html:not([data-focus-mode="mouse"]) .eventLog-column-option:has(> .eventLog-colu
 
 .eventLog-column-check:focus-visible
   outline: none
+
+// ---------------------------------------------------------------------------
+// Boundary marker rows (§5.1): one line per crossing between processes, above
+// the event table.  They had no styles: the arrow, the boundary name and the
+// value ran together ("↓[account-balance]620") and sat on the panel's edge.
+// Now (Nikolay, 2026-12-13), on the panel's 4/8 scale:
+//   - the rows sit 8px in from the panel's edges (D-11), 4px apart;
+//   - arrow, boundary, value are 8px apart on one 24px line;
+//   - the boundary is the same blue tag as the crossing badge in the Value
+//     origin panel (`.marker-boundary-chip`, origin_chain_panel.styl);
+//   - a long value ends in "…" instead of running past the panel.
+// ---------------------------------------------------------------------------
+.event-log-marker-rows
+  display: flex
+  flex-direction: column
+  gap: 0.25rem
+  padding: PANEL_INSET PANEL_INSET 0
+
+  &:empty
+    display: none
+
+.marker-row
+  display: flex
+  align-items: center
+  gap: 0.5rem
+  min-width: 0
+  min-height: 1.5rem
+  font-family: FONT_UI
+  font-size: 0.875rem
+  line-height: 1.25rem
+  color: colors-ui-text-primary-body
+
+// The direction: sent / received, two Design System icons
+// (arrows-bend-up-right1 / arrows-bend-down-left2), painted as a mask in the
+// caption colour.  A fixed 16px slot, so the tags line up whichever way the
+// row points.  An unknown direction keeps its "?" glyph.
+.marker-direction-icon
+  flex: 0 0 1rem
+  text-align: center
+  color: colors-ui-text-primary-caption
+
+.marker-direction-send .marker-direction-icon
+  mask-icon(ICON_SEND)
+
+.marker-direction-recv .marker-direction-icon
+  mask-icon(ICON_RECEIVE)
+
+.marker-boundary-chip-wrapper
+  position: relative
+  display: inline-flex
+  align-items: center
+  flex: 0 0 auto
+
+// The tag's look is shared (origin_chain_panel.styl); here it is a button:
+// a press jumps to the other side of the boundary.
+.marker-boundary-chip
+  flex: 0 0 auto
+  cursor: pointer
+
+  &:hover
+    background-color: colors-ui-surface-alert-information-subtle
+
+  &:focus-visible
+    outline: 0.09375rem solid colors-ui-border-focus
+    outline-offset: 0.0625rem
+
+// Native 1-to-many multicast peer picker dropdown (reuses `dropdown-surface()`
+// and `.ct-menu-item` per D-26/D-29/D-30; zero left-bracket borders).
+.marker-counterpart-menu
+  dropdown-surface()
+  position: absolute
+  top: "calc(100% + %s)" % DROPDOWN_TRIGGER_GAP
+  left: 0
+  z-index: 20
+  min-width: 12rem
+  max-width: 24rem
+  font-size: 0.875rem
+  padding: 0.25rem
+
+  .marker-counterpart-option
+    justify-content: space-between
+    gap: 0.75rem
+
+    .marker-counterpart-peer
+      flex: 1 1 auto
+      min-width: 0
+
+    .marker-counterpart-meta
+      flex: 0 0 auto
+      font-family: FONT_CODE
+      color: colors-ui-text-primary-body-subtle
+
+.marker-show-value
+  flex: 1 1 auto
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+
+// Live search input wrapper, clear button, count badge, and Sync Scroll button
+.event-log-component
+  .ct-chronology-search-wrap
+    display: flex
+    align-items: center
+    flex: 1 1 auto
+    min-width: 0
+    gap: 0.25rem
+
+  .ct-chronology-search-count
+    flex: 0 0 auto
+    align-items: center
+    padding: 0 0.375rem
+    height: 1.25rem
+    border-radius: 999rem
+    background: colors-ui-surface-base-card
+    border: 0.0625rem solid colors-ui-border-secondary
+    color: colors-ui-text-primary-label
+    font-family: FONT_CODE
+    font-size: 0.625rem
+    font-variant-numeric: tabular-nums
+    white-space: nowrap
+
+  .ct-chronology-search-clear
+    appearance: none
+    flex: 0 0 auto
+    align-items: center
+    justify-content: center
+    width: 1.25rem
+    height: 1.25rem
+    padding: 0
+    border-radius: 999rem
+    border: 0.0625rem solid colors-ui-border-secondary
+    background: colors-ui-surface-base-raised
+    color: colors-ui-text-primary-body-subtle
+    font-size: 0.75rem
+    line-height: 1
+    cursor: pointer
+
+    &:hover
+      background: LIST_HOVER_BG
+      color: colors-ui-text-primary-headings
+
+  .eventLog-sync-scroll-btn
+    white-space: nowrap
+    font-size: 0.6875rem
+
+    &[data-active="true"]
+      background: by-mode(rgba(99, 102, 241, 0.18), rgba(79, 70, 229, 0.12))
+      border-color: by-mode(rgba(129, 140, 248, 0.65), rgba(79, 70, 229, 0.5))
+      color: by-mode(#c7d2fe, #3730a3)

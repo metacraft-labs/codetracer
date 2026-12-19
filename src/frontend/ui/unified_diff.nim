@@ -52,14 +52,21 @@
 import
   ui_imports, session_viewmodels
 
-import std/strformat
+import std/[asyncjs, json, sets, strformat, tables]
 import ../viewmodel/page_lifetime
 import isonim/core/signals
 import git_cli
 import flow_line_styles
 import flow_loop_slider
+import flow_value_change_tracker
 import review_flow_adapter
 import review_flow_selection
+import agent_diff_review
+import ../dap
+import ../../common/ct_event
+import ../../common/flow_wire
+from ../viewmodel/viewmodels/flow_layout import FlowLayoutWindow
+from ../viewmodel/viewmodels/flow_vm import flowLayoutWindowOf
 import ../viewmodel/viewmodels/vcs_vm
 import ../viewmodel/input/element_operations
 import ../viewmodel/viewmodels/diff_document
@@ -67,6 +74,9 @@ import ../viewmodel/viewmodels/diff_target
 import ../viewmodel/viewmodels/context_expansion
 import ../viewmodel/viewmodels/review_flow_overlay
 import ./review_diff_editor
+import ./flow_display_modes_editor
+import ./review_omniscience_overlay
+import ../viewmodel/viewmodels/omniscience_options
 import diff_expansion
 import ./shared_diff_editor
 import ./shared_editor_flag
@@ -87,6 +97,36 @@ var unifiedDiffSourceCaches: JsAssoc[int, SourceTextCache] =
   ## §4.2).  Per tab rather than global because a tab's lifetime is exactly the
   ## lifetime the cached blobs are wanted for, and `forgetUnifiedDiffTab`
   ## drops both this and the tab's ViewModel when the tab closes.
+var unifiedDiffValueTrackers = initTable[int, FlowValueChangeTracker]()
+  ## Per-tab inline value-change tracker for subtle `.ct-omni-value-changed`
+  ## flashes when switching invocations (`Call 1 / 2` ↔ `Call 2 / 2`) or loop
+  ## iterations inside LiveDiff.
+var unifiedDiffBranchTables = initTable[int, Table[string, seq[AdaptedBranchInfo]]]()
+  ## Per-tab branch state & extent table keyed by
+  ## `filePath & ":" & functionKey & ":" & $executionIndex`, populated from
+  ## live `FlowLayoutWindow.branchesTaken` + source analysis.
+var unifiedDiffHydrationSerial = initTable[int, int]()
+  ## Monotonic generation counter per tab so stale async multi-invocation trace
+  ## probes ignore themselves if the tab reloads or closes.
+var unifiedDiffOmniOptions = initTable[int, OmniscienceEditorOptions]()
+  ## Per-tab local Omniscience display mode / alignment / filter options.
+var unifiedDiffInlineCollections = initTable[int, js]()
+  ## Per-tab Inline mode injectedText decoration collection on the modified editor.
+var unifiedDiffContextMenus = initTable[int, proc()]()
+  ## Per-tab disposer for the integrated Omniscience right-click menu.
+var unifiedDiffScrollDisposables = initTable[int, JsObject]()
+  ## Per-tab scroll listener keeping Timeline connector endpoints aligned on scroll.
+var unifiedDiffSelectorEntries = initTable[int, Table[string, tuple[sig: string, zoneId: int]]]()
+  ## Per-tab map of currently mounted invocation/loop ViewZones keyed by stable
+  ## selector identity (`I:<fnKey>` / `L:<fnKey>:<loopIdx>`) for flicker-free
+  ## per-key ViewZone reconciliation.
+var unifiedDiffHiddenKeys = initTable[int, string]()
+  ## Per-tab canonical key of Monaco's hidden lines to ignore no-op diff updates.
+
+proc udPerfNow(): float {.importjs: "(typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now())".}
+proc requestFrame(f: proc()) {.importjs: "requestAnimationFrame(#)".}
+proc udJsonStringify(v: JsObject): cstring {.importjs: "((x) => { try { return JSON.stringify(x); } catch (e) { return ''; } })(#)".}
+proc udHasOwn(o: JsObject; k: cstring): bool {.importjs: "((obj, key) => obj != null && Object.prototype.hasOwnProperty.call(obj, key))(#, #)".}
 
 # The Monaco bindings, the editor's options, its decorations and the value
 # bands are `review_diff_editor`'s: the half of this tab that needs no `Data`,
@@ -161,6 +201,22 @@ proc forgetUnifiedDiffTab*(componentId: int) =
     discard jsDelete(unifiedDiffSourceCaches[componentId])
   if unifiedDiffComponentRefs.hasKey(componentId):
     discard jsDelete(unifiedDiffComponentRefs[componentId])
+  unifiedDiffValueTrackers.del(componentId)
+  unifiedDiffBranchTables.del(componentId)
+  unifiedDiffHydrationSerial.del(componentId)
+  unifiedDiffOmniOptions.del(componentId)
+  unifiedDiffInlineCollections.del(componentId)
+  if unifiedDiffContextMenus.hasKey(componentId):
+    let disp = unifiedDiffContextMenus[componentId]
+    if not disp.isNil: disp()
+    unifiedDiffContextMenus.del(componentId)
+  if unifiedDiffScrollDisposables.hasKey(componentId):
+    let sh = unifiedDiffScrollDisposables[componentId]
+    if not sh.isNil:
+      {.emit: "if (`sh` && typeof `sh`.dispose === 'function') `sh`.dispose();".}
+    unifiedDiffScrollDisposables.del(componentId)
+  unifiedDiffSelectorEntries.del(componentId)
+  unifiedDiffHiddenKeys.del(componentId)
 
 # ---------------------------------------------------------------------------
 # Data loading
@@ -339,6 +395,400 @@ proc registerAgentDiffEntry*(key: string; paths, originals, modifieds: seq[strin
     })
   agentDiffRegistry[cstring(key)] = arr.toJs
 
+proc appendFlowWindowIfMatching(acc: var seq[FlowLayoutWindow];
+                                seenKeys: var seq[string];
+                                win: FlowLayoutWindow;
+                                targetPath: string;
+                                fallbackPath = "") =
+  if win.steps.len == 0 and win.relevantStepCount.len == 0:
+    return
+  let winPath =
+    if win.highLevelPath.len > 0: win.highLevelPath
+    elif win.path.len > 0: win.path
+    else: fallbackPath
+  if not pathsMatchForReview(winPath, targetPath):
+    return
+  let dedupKey = invocationIdentityKey(win)
+  if dedupKey in seenKeys:
+    return
+  seenKeys.add(dedupKey)
+  acc.add(win)
+
+proc collectActiveFlowWindowsForPath(data: Data; targetPath: string): seq[FlowLayoutWindow] =
+  ## Collect live `FlowLayoutWindow`s from the active recorded session (open
+  ## editors + active `FlowVM.layoutWindows`) matching `targetPath`.
+  result = @[]
+  if data.isNil or targetPath.len == 0:
+    return
+  var seenKeys: seq[string] = @[]
+
+  # 1. Active session's FlowVM layout windows (holds decoded flow windows for the current stop).
+  let sessionVm = data.activeSessionVM()
+  if not sessionVm.isNil and not sessionVm.flowVM.isNil:
+    for win in sessionVm.flowVM.layoutWindows.val:
+      appendFlowWindowIfMatching(result, seenKeys, win, targetPath)
+
+  # 2. Any open source editor tabs whose FlowComponent holds a loaded flow window.
+  if not data.ui.isNil:
+    for edKey, ed in data.ui.editors:
+      if ed.isNil or ed.flow.isNil or ed.flow.flow.isNil:
+        continue
+      let edPath =
+        if not ed.path.isNil and ed.path.len > 0: $ed.path
+        else: $edKey
+      appendFlowWindowIfMatching(result, seenKeys, ed.flow.flow[], targetPath, edPath)
+
+proc applyAdaptedCollectionToFile(tabKey: int; file: DeepReviewFileData;
+                                  path, original, modified: string;
+                                  windows: openArray[FlowLayoutWindow]): bool =
+  ## Populate `file` (`functions`, `loops`, `flow`, `coverage`, `flags`) and
+  ## `unifiedDiffBranchTables[tabKey]` from all collected `FlowLayoutWindow`s.
+  if windows.len == 0:
+    return false
+  let collection = adaptFlowWindowsToDeepReview(windows, original, modified)
+  if collection.invocations.len == 0 and collection.coverage.len == 0:
+    return false
+
+  file.functions = @[]
+  file.loops = @[]
+  file.flow = @[]
+  file.coverage = @[]
+
+  for fn in collection.functions:
+    file.functions.add(DeepReviewFunctionCoverage(
+      name: cstring(fn.name),
+      startLine: fn.startLine,
+      endLine: fn.endLine,
+      callCount: fn.callCount,
+      executionCount: fn.executionCount,
+    ))
+  for lp in collection.loops:
+    file.loops.add(DeepReviewLoop(
+      loopId: lp.loopId,
+      headerLine: lp.headerLine,
+      startLine: lp.startLine,
+      endLine: lp.endLine,
+      totalIterations: lp.totalIterations,
+    ))
+
+  if not unifiedDiffBranchTables.hasKey(tabKey):
+    unifiedDiffBranchTables[tabKey] = initTable[string, seq[AdaptedBranchInfo]]()
+  for inv in collection.invocations:
+    var drSteps: seq[DeepReviewFlowStep] = @[]
+    for st in inv.steps:
+      var drVals: seq[DeepReviewVariableValue] = @[]
+      for v in st.values:
+        drVals.add(DeepReviewVariableValue(
+          name: cstring(v.name),
+          value: cstring(v.value),
+          kind: cstring(v.kind),
+          truncated: v.truncated,
+          structured: nil,
+        ))
+      drSteps.add(DeepReviewFlowStep(
+        line: st.line,
+        stepCount: st.stepCount,
+        rrTicks: st.rrTicks,
+        loopId: st.loopId,
+        iteration: st.iteration,
+        values: drVals,
+      ))
+    if drSteps.len > 0:
+      file.flow.add(DeepReviewFunctionFlow(
+        functionKey: cstring(inv.functionKey),
+        executionIndex: inv.executionIndex,
+        steps: drSteps,
+      ))
+      let brKey = path & ":" & inv.functionKey & ":" & $inv.executionIndex
+      unifiedDiffBranchTables[tabKey][brKey] = inv.branches
+
+  for cov in collection.coverage:
+    file.coverage.add(DeepReviewLineCoverage(
+      line: cov.line,
+      executionCount: cov.executionCount,
+      sampleCount: cov.executionCount,
+      executed: cov.executed,
+      unreachable: false,
+      partial: false,
+    ))
+
+  let hasFlow = file.flow.len > 0
+  let hasCov = file.coverage.len > 0
+  file.flags = DeepReviewFileFlags(
+    hasSymbols: false,
+    hasCoverage: hasCov,
+    hasFlow: hasFlow,
+    isUnreachable: false,
+    isPartial: false,
+  )
+  hasFlow or hasCov
+
+proc populateAgentFileWithActiveTrace(tabKey: int; data: Data; file: DeepReviewFileData;
+                                      path, original, modified: string): bool =
+  ## Synchronously enrich an agent-diff `DeepReviewFileData` with live trace
+  ## windows already held in memory for the active recorded session.
+  let windows = collectActiveFlowWindowsForPath(data, path)
+  applyAdaptedCollectionToFile(tabKey, file, path, original, modified, windows)
+
+type
+  TraceCallCandidate = object
+    path: string
+    line: int
+    rrTicks: int
+    functionName: string
+    functionFirst: int
+    functionLast: int
+
+proc extractCallCandidatesFromSearchBody(body: JsObject): seq[TraceCallCandidate] =
+  result = @[]
+  if body.isNil or body.isUndefined:
+    return
+  let rawStr = $udJsonStringify(body)
+  if rawStr.len == 0:
+    return
+  try:
+    let node = parseJson(rawStr)
+    let callsNode =
+      if node.kind == JObject and node.hasKey("calls") and node["calls"].kind == JArray:
+        node["calls"]
+      elif node.kind == JArray:
+        node
+      else:
+        nil
+    if callsNode.isNil:
+      return
+    for item in callsNode:
+      if item.kind != JObject:
+        continue
+      let loc = item{"location"}
+      if loc.isNil or loc.kind != JObject:
+        continue
+      var callPath = loc{"highLevelPath"}.getStr("")
+      if callPath.len == 0:
+        callPath = loc{"path"}.getStr("")
+      let callLine =
+        if loc{"highLevelLine"}.getInt(0) > 0: loc{"highLevelLine"}.getInt(0)
+        else: loc{"line"}.getInt(0)
+      let ticks = loc{"rrTicks"}.getInt(0)
+      var fnName = loc{"highLevelFunctionName"}.getStr("")
+      if fnName.len == 0:
+        fnName = loc{"functionName"}.getStr("")
+      if fnName.len == 0:
+        fnName = item{"rawName"}.getStr("")
+      if callPath.len == 0 or ticks <= 0:
+        continue
+      result.add(TraceCallCandidate(
+        path: callPath,
+        line: callLine,
+        rrTicks: ticks,
+        functionName: fnName,
+        functionFirst: loc{"functionFirst"}.getInt(0),
+        functionLast: loc{"functionLast"}.getInt(0),
+      ))
+  except CatchableError:
+    discard
+
+proc collectStoreCallCandidates(data: Data): seq[TraceCallCandidate] =
+  result = @[]
+  if data.isNil:
+    return
+  let sessionVm = data.activeSessionVM()
+  if sessionVm.isNil or sessionVm.store.isNil:
+    return
+  for cl in sessionVm.store.calltrace.lines.val:
+    let callPath =
+      if cl.location.file.len > 0: cl.location.file
+      else: ""
+    if callPath.len == 0 or cl.rrTicks == 0'u64:
+      continue
+    result.add(TraceCallCandidate(
+      path: callPath,
+      line: cl.location.line,
+      rrTicks: int(cl.rrTicks),
+      functionName: cl.name,
+      functionFirst: 0,
+      functionLast: 0,
+    ))
+
+proc applyFlowDecorations(self: UnifiedDiffComponent; doc: DiffDocument)
+proc rebuildInvocationZones(self: UnifiedDiffComponent; doc: DiffDocument)
+
+when not defined(ctInExtension):
+  proc probeSingleInvocationFlow(dapApi: DapApi; cand: TraceCallCandidate):
+      Future[tuple[ok: bool, win: FlowLayoutWindow]] =
+    ## Issue one private `ct/load-flow` side-replay request for `cand` and
+    ## capture its `ct/updated-flow` payload without touching `FlowVM` or open
+    ## source editors.
+    newPromise proc(resolve: proc(res: tuple[ok: bool, win: FlowLayoutWindow])) =
+      var done = false
+      var timerId = -1
+      proc finish(ok: bool; win: FlowLayoutWindow) =
+        if done:
+          return
+        done = true
+        setPrivateFlowInterceptor(nil)
+        if timerId >= 0:
+          windowClearTimeout(timerId)
+          timerId = -1
+        resolve((ok: ok, win: win))
+
+      setPrivateFlowInterceptor(proc(incomingDap: DapApi; rawValue: JsObject): bool =
+        if incomingDap != dapApi or rawValue.isNil:
+          return false
+        if udHasOwn(rawValue, cstring"mode") and $rawValue["mode"].to(cstring) == "diff":
+          return false
+        let rawJson = $udJsonStringify(rawValue)
+        if rawJson.len == 0:
+          finish(false, FlowLayoutWindow(tabSize: 4))
+          return true
+        try:
+          let node = parseJson(rawJson)
+          let unreadable = restoreElidedFlowValues(node)
+          if unreadable.len > 0:
+            finish(false, FlowLayoutWindow(tabSize: 4))
+            return true
+          let views = node{"viewUpdates"}
+          if not views.isNil and views.kind == JArray and views.len > 0:
+            var win = flowLayoutWindowOf(views[0], node)
+            if win.functionName.len == 0:
+              win.functionName = cand.functionName
+            if win.highLevelPath.len == 0 and win.path.len == 0:
+              win.path = cand.path
+            finish(win.steps.len > 0 or win.relevantStepCount.len > 0, win)
+          else:
+            finish(false, FlowLayoutWindow(tabSize: 4))
+        except CatchableError:
+          finish(false, FlowLayoutWindow(tabSize: 4))
+        true
+      )
+
+      timerId = windowSetTimeout(proc() =
+        finish(false, FlowLayoutWindow(tabSize: 4))
+      , 3000)
+
+      let args = js{
+        flowMode: cstring"call",
+        location: js{
+          path: cstring(cand.path),
+          highLevelPath: cstring(cand.path),
+          line: cand.line,
+          rrTicks: cand.rrTicks,
+          functionName: cstring(cand.functionName),
+          functionFirst: cand.functionFirst,
+          functionLast: cand.functionLast
+        }
+      }
+      dapApi.sendCtRequestForOutcome(CtLoadFlow, args, proc(outcome: DapRequestOutcome) =
+        if not outcome.succeeded:
+          finish(false, FlowLayoutWindow(tabSize: 4))
+      , private = true)
+
+  proc searchAllTraceCalls(dapApi: DapApi; data: Data): Future[seq[TraceCallCandidate]] =
+    newPromise proc(resolve: proc(res: seq[TraceCallCandidate])) =
+      var done = false
+      proc finish(cands: seq[TraceCallCandidate]) =
+        if done:
+          return
+        done = true
+        resolve(cands)
+      let fallback = collectStoreCallCandidates(data)
+      if dapApi.isNil or not dapApi.hasReplay:
+        finish(fallback)
+        return
+      dapApi.sendCtRequestForOutcome(CtSearchCalltrace,
+        js{value: cstring".*", limit: 500},
+        proc(outcome: DapRequestOutcome) =
+          if outcome.succeeded:
+            let found = extractCallCandidatesFromSearchBody(outcome.body)
+            if found.len > 0:
+              finish(found)
+              return
+          finish(fallback)
+      , private = true)
+
+  proc hydrateAgentFilesFromActiveTrace(
+      self: UnifiedDiffComponent;
+      tabKey, serial: int;
+      expectedDiff: DeepReviewData;
+      fileSpecs: seq[tuple[file: DeepReviewFileData, path, original, modified: string]]) {.async.} =
+    ## Enumerate ALL recorded calls in the active trace matching each modified
+    ## file in this LiveDiff tab, load each invocation's real `FlowLayoutWindow`
+    ## via private side-replay `ct/load-flow` probes, and repaint the tab once
+    ## every invocation (`Call 1 / N` ↔ `Call N / N`) is populated.
+    if self.isNil or self.data.isNil or self.data.dapApi.isNil:
+      return
+    let dapApi = self.data.dapApi
+    if not dapApi.hasReplay:
+      return
+    let allCalls = await searchAllTraceCalls(dapApi, self.data)
+    if allCalls.len == 0:
+      return
+    if unifiedDiffHydrationSerial.getOrDefault(tabKey, -1) != serial or
+       self.diffData != expectedDiff:
+      return
+
+    const MaxInvocationsPerFile = 24
+    var anyUpdated = false
+    for spec in fileSpecs:
+      if unifiedDiffHydrationSerial.getOrDefault(tabKey, -1) != serial or
+         self.diffData != expectedDiff:
+        return
+      var windows = collectActiveFlowWindowsForPath(self.data, spec.path)
+      var existingEntryTicks = initHashSet[int]()
+      for w in windows:
+        let t = windowFirstStepRRTicks(w)
+        if t > 0:
+          existingEntryTicks.incl(t)
+
+      var matchingCalls: seq[TraceCallCandidate] = @[]
+      var seenTicks = initHashSet[int]()
+      for cand in allCalls:
+        if not pathsMatchForReview(cand.path, spec.path):
+          continue
+        if cand.rrTicks in seenTicks:
+          continue
+        seenTicks.incl(cand.rrTicks)
+        matchingCalls.add(cand)
+
+      if matchingCalls.len == 0:
+        continue
+
+      var probedCount = 0
+      for cand in matchingCalls:
+        if probedCount >= MaxInvocationsPerFile:
+          break
+        if cand.rrTicks in existingEntryTicks:
+          continue
+        if unifiedDiffHydrationSerial.getOrDefault(tabKey, -1) != serial or
+           self.diffData != expectedDiff:
+          return
+        let res = await probeSingleInvocationFlow(dapApi, cand)
+        inc probedCount
+        if res.ok:
+          windows.add(res.win)
+          let entryTick = windowFirstStepRRTicks(res.win)
+          if entryTick > 0:
+            existingEntryTicks.incl(entryTick)
+
+      if unifiedDiffHydrationSerial.getOrDefault(tabKey, -1) != serial or
+         self.diffData != expectedDiff:
+        return
+
+      if applyAdaptedCollectionToFile(
+          tabKey, spec.file, spec.path, spec.original, spec.modified, windows):
+        anyUpdated = true
+        if unifiedDiffValueTrackers.hasKey(tabKey):
+          unifiedDiffValueTrackers[tabKey].clearFile(spec.path)
+
+    if anyUpdated and self.diffData == expectedDiff:
+      self.diffData.recordingCount = 1
+      if self.editorInitialized and not self.editor.isNil:
+        let vm = self.ensureUnifiedDiffVM()
+        if not vm.isNil:
+          let doc = diffPairFor(vm).modified
+          self.applyFlowDecorations(doc)
+          self.rebuildInvocationZones(doc)
+
 proc loadFromAgentRegistry(self: UnifiedDiffComponent): bool =
   ## Fill the tab from the in-memory agent diff registry.  Returns true when
   ## the target is an ``agent-diff:`` one and the registry entry exists.
@@ -351,47 +801,65 @@ proc loadFromAgentRegistry(self: UnifiedDiffComponent): bool =
     return false
   let entries = agentDiffRegistry[ckey]
   let count = entries.length.to(int)
+  let tabKey = self.scopedKey()
   var files: seq[DeepReviewFileData] = @[]
+  var hydrateSpecs: seq[tuple[file: DeepReviewFileData, path, original, modified: string]] = @[]
+  var traceRecordingCount = 0
   for i in 0 ..< count:
     let e = entries[i]
     let path = $(e.path.to(cstring))
     let original = $(e.original.to(cstring))
     let modified = $(e.modified.to(cstring))
-    let origLines = original.splitLines()
-    let modLines = modified.splitLines()
-    var hunkLines: seq[DeepReviewHunkLine] = @[]
-    var oldNum = 1
-    for line in origLines:
-      hunkLines.add(DeepReviewHunkLine(
-        `type`: cstring"removed", content: cstring(line),
-        oldLine: oldNum, newLine: 0))
-      inc oldNum
-    var newNum = 1
-    for line in modLines:
-      hunkLines.add(DeepReviewHunkLine(
-        `type`: cstring"added", content: cstring(line),
-        oldLine: 0, newLine: newNum))
-      inc newNum
-    files.add(DeepReviewFileData(
+    let computed = computeDiffHunks(original, modified, contextLines = 3)
+    var drHunks: seq[DeepReviewHunk] = @[]
+    for h in computed.hunks:
+      var drLines: seq[DeepReviewHunkLine] = @[]
+      for ln in h.lines:
+        drLines.add(DeepReviewHunkLine(
+          `type`: cstring($ln.kind),
+          content: cstring(ln.content),
+          oldLine: ln.oldLine,
+          newLine: ln.newLine,
+        ))
+      drHunks.add(DeepReviewHunk(
+        oldStart: h.oldStart, oldCount: h.oldCount,
+        newStart: h.newStart, newCount: h.newCount,
+        lines: drLines,
+      ))
+    let statusStr =
+      if original.len == 0 and modified.len > 0: cstring"A"
+      elif modified.len == 0 and original.len > 0: cstring"D"
+      else: cstring"M"
+    let fileData = DeepReviewFileData(
       path: cstring(path),
       sourceContent: cstring(modified),
       symbols: @[], coverage: @[], functions: @[], loops: @[], flow: @[],
       diff: DeepReviewFileDiff(
-        status: cstring"M",
-        linesAdded: modLines.len,
-        linesRemoved: origLines.len,
-        hunks: @[DeepReviewHunk(
-          oldStart: 1, oldCount: origLines.len,
-          newStart: 1, newCount: modLines.len,
-          lines: hunkLines)])))
+        status: statusStr,
+        linesAdded: computed.linesAdded,
+        linesRemoved: computed.linesRemoved,
+        hunks: drHunks))
+    if populateAgentFileWithActiveTrace(tabKey, self.data, fileData, path, original, modified):
+      traceRecordingCount = 1
+    files.add(fileData)
+    hydrateSpecs.add((file: fileData, path: path, original: original, modified: modified))
   let title =
-    if count == 1: cstring("Agent Diff: " & $files[0].path)
-    else: cstring"Agent Unified Diff"
-  self.diffData = DeepReviewData(
+    if count == 1:
+      let p = $files[0].path
+      let slashIdx = p.rfind('/')
+      let baseName = if slashIdx >= 0: p[slashIdx + 1 .. ^1] else: p
+      cstring("LiveDiff: " & baseName)
+    else: cstring"LiveDiff"
+  let builtDiff = DeepReviewData(
     commitSha: cstring"", baseCommitSha: cstring"",
-    collectionTimeMs: 0, recordingCount: 0,
+    collectionTimeMs: 0, recordingCount: traceRecordingCount,
     sessionTitle: title, files: files)
+  self.diffData = builtDiff
   self.reviewBacked = true
+  when not defined(ctInExtension):
+    let nextSerial = unifiedDiffHydrationSerial.getOrDefault(tabKey, 0) + 1
+    unifiedDiffHydrationSerial[tabKey] = nextSerial
+    discard hydrateAgentFilesFromActiveTrace(self, tabKey, nextSerial, builtDiff, hydrateSpecs)
   true
 
 proc ensureLoaded(self: UnifiedDiffComponent) =
@@ -508,7 +976,20 @@ proc reviewLoopIterationsFor(self: UnifiedDiffComponent;
 proc reviewFlowDecorationsFor(self: UnifiedDiffComponent; doc: DiffDocument):
     seq[ReviewFlowDecoration] =
   let (file, fileIndex) = self.reviewFlowFile()
-  reviewFlowDecorationsOf(file, fileIndex, doc, FlowUpdate, ViewSource)
+  if file.isNil or fileIndex < 0:
+    return @[]
+  let tabKey = self.scopedKey()
+  let filePath = safeStr(file.path)
+  let hasTabBranches = unifiedDiffBranchTables.hasKey(tabKey)
+  result = @[]
+  for plan in reviewDisplayedPlansOf(file, fileIndex, doc):
+    let brKey = filePath & ":" & plan.functionKey & ":" & $plan.executionIndex
+    let branches =
+      if hasTabBranches: unifiedDiffBranchTables[tabKey].getOrDefault(brKey, @[])
+      else: @[]
+    let iters = reviewLoopIterationsOf(plan)
+    result.add(planLiveDiffFlowDecorations(doc, fileIndex, plan, iters, branches,
+                                           languageId = filePath))
 
 proc reviewValueAnnotationsFor(self: UnifiedDiffComponent; doc: DiffDocument;
                                maxColumns: int = 1):
@@ -538,6 +1019,9 @@ proc clearFlowValueWidgets(self: UnifiedDiffComponent) =
     self.editor.udRemoveViewZone(zoneId)
   self.flowValueZoneIds = @[]
 
+proc setLoopIterationTo(self: UnifiedDiffComponent; functionKey: string;
+                        loopIndex, iteration: int)
+
 proc applyFlowValueBands(self: UnifiedDiffComponent; doc: DiffDocument) =
   ## Draw the parallel value band for every annotated line of the document
   ## (`review_diff_editor.placeReviewValueBands`, which says how a band is
@@ -549,15 +1033,49 @@ proc applyFlowValueBands(self: UnifiedDiffComponent; doc: DiffDocument) =
   # from the room that line's band has. A cap here would be a cap on what the
   # loop control can ever scroll to.
   let annotations = reviewValueAnnotationsFor(self, doc, high(int16).int)
+  let (file, _) = self.reviewFlowFile()
+  let filePath = if file.isNil: "" else: safeStr(file.path)
+  let tabKey = self.scopedKey()
+  if not unifiedDiffValueTrackers.hasKey(tabKey):
+    unifiedDiffValueTrackers[tabKey] = initFlowValueChangeTracker()
+  let recId =
+    if not self.data.isNil and not self.data.trace.isNil and not self.data.trace.recordingId.isNil:
+      $self.data.trace.recordingId
+    else: ""
+  unifiedDiffValueTrackers[tabKey].syncRecording(recId)
+  let changedChips = collectLiveDiffChangedChips(
+    unifiedDiffValueTrackers[tabKey],
+    filePath,
+    annotations,
+    nowMs = udPerfNow())
   let fontSize =
     if self.data.isNil or self.data.ui.isNil: 14 else: self.data.ui.fontSize
-  # Recorded on `self` as each is added, so `clearFlowValueWidgets` can
-  # remove every band even when the placement raises half-way.
-  placeReviewValueBands(self.editor, doc, annotations, self.id, fontSize,
-    ReviewValueBandSink(
+  let opts = unifiedDiffOmniOptions.getOrDefault(tabKey, getDefaultOmniscienceOptions())
+  let hostEl = dom.document.getElementById(cstring(editorHostId(self.id)))
+  placeReviewOmniscience(
+    self.editor, doc, annotations, self.id, fontSize, opts,
+    ReviewOmniscienceSink(
       bandLeft: proc(px: int) = self.flowValueWidgetMax = px,
       widget: proc(widget: js) = self.flowValueWidgets.add(widget),
-      zone: proc(zoneId: int) = self.flowValueZoneIds.add(zoneId)))
+      zone: proc(zoneId: int) = self.flowValueZoneIds.add(zoneId),
+      inlineDecos: proc(decs: seq[JsObject]) =
+        if self.editor.isNil: return
+        let jsDecs = decs.toJs
+        if not unifiedDiffInlineCollections.hasKey(tabKey) or unifiedDiffInlineCollections[tabKey].isNil:
+          unifiedDiffInlineCollections[tabKey] = self.editor.udCreateDecorationsCollection(jsDecs)
+        else:
+          unifiedDiffInlineCollections[tabKey].udCollectionSet(jsDecs)),
+    changedChips = changedChips,
+    diffEditor = self.diffEditor,
+    rootEl = hostEl,
+    onSelectLoopIter = proc(loopId, iter: int) =
+      let vm = self.ensureUnifiedDiffVM()
+      if vm.isNil: return
+      let curDoc = diffPairFor(vm).modified
+      for z in self.reviewLoopZonesFor(curDoc):
+        if z.loopIndex == loopId:
+          self.setLoopIterationTo(z.functionKey, loopId, iter)
+          break)
 
 proc applyFlowDecorations(self: UnifiedDiffComponent; doc: DiffDocument) =
   ## Repaint the whole overlay: the per-line classes and the value bands.
@@ -576,9 +1094,26 @@ proc applyFlowDecorations(self: UnifiedDiffComponent; doc: DiffDocument) =
     self.flowDecorationCollection.udCollectionSet(decorations.toJs)
   self.applyFlowValueBands(doc)
 
-proc rebuildInvocationZones(self: UnifiedDiffComponent; doc: DiffDocument)
 proc scheduleLoopSliders(self: UnifiedDiffComponent; doc: DiffDocument;
                          attempt: int)
+
+proc setInvocationOrdinalTo(self: UnifiedDiffComponent; functionKey: string;
+                            nextOrdinal: int) =
+  let vm = self.ensureUnifiedDiffVM()
+  if vm.isNil: return
+  let doc = diffPairFor(vm).modified
+  let (file, _) = self.reviewFlowFile()
+  if file.isNil: return
+  for zone in self.reviewInvocationZonesFor(doc):
+    if zone.functionKey != functionKey:
+      continue
+    let wanted = clamp(nextOrdinal, 0, max(0, zone.total - 1))
+    if wanted == zone.ordinal:
+      return
+    setReviewInvocationOrdinal(safeStr(file.path), functionKey, wanted)
+    self.rebuildInvocationZones(doc)
+    self.applyFlowDecorations(doc)
+    return
 
 proc stepInvocation(self: UnifiedDiffComponent; functionKey: string;
                     delta: int) =
@@ -758,7 +1293,7 @@ proc loopZoneDom(self: UnifiedDiffComponent; zone: ReviewLoopZone): Node =
   # container is dropped again by `ensureFlowLoopSlider`'s zero-range refusal
   # rather than by a second copy of the "is there anything to choose between"
   # rule here.
-  if zone.total > 1:
+  if zone.total > 2:
     result.appendChild(flowLoopSliderContainerDom(
       cstring(fmt"review-loop-slider-{self.id}-{zone.functionKey}-{zone.loopIndex}"),
       "review-loop-slider"))
@@ -813,51 +1348,82 @@ proc scheduleLoopSliders(self: UnifiedDiffComponent; doc: DiffDocument;
       self.setLoopIterationTo(functionKey, loopIndex, iteration))
 
 proc rebuildInvocationZones(self: UnifiedDiffComponent; doc: DiffDocument) =
-  ## Replace the whole set of in-editor controls — invocation selectors and loop
-  ## iteration controls alike.
-  ##
-  ## Wholesale, and previous ids removed first: leaving them behind is how the
-  ## loop slider ended up with a stack of dead controls (#562), and the anchors
-  ## move whenever context expansion changes the document's numbering.
+  ## Reconcile in-editor invocation & loop selector ViewZones per stable key.
+  ## Selectors whose key and signature are unchanged remain mounted in place
+  ## (zero DOM remove/recreate flicker even when unrelated hunks expand or
+  ## collapse); only added/removed/changed zones are patched in one atomic
+  ## `changeViewZones` transaction.
   if not self.editorInitialized or self.editor.isNil:
     return
-  for zoneId in self.flowViewZoneIds:
-    self.editor.udRemoveViewZone(zoneId)
-  self.flowViewZoneIds = @[]
-  # Taller than a line, and the control is laid out against the BOTTOM of it.
-  #
-  # Monaco's unchanged-region boundary straddles the lines either side of its
-  # fold (UD-2 measured that and drew its own rule as a hairline because of
-  # it), and `unified_diff.styl` lifts that widget to `z-index: 3` so its drag
-  # handle can be pressed at all — above `.lines-content`, which is where a
-  # view zone lives and where no `z-index` of ours can reach. A control drawn
-  # in the top of a zone that shares a gap with a fold is therefore visible and
-  # unpressable, which is worse than either. Measured with
-  # `document.elementFromPoint` over the loop slider's handle: the hit was
-  # `div.ct-diff-expand-boundary`. The clearance moves the control out from
-  # under it.
-  let lineHeight = self.data.ui.fontSize + 22
-  # `afterLineNumber` is copied out of each `lent` zone before the descriptor
-  # closes over it — see `monacoDecorations` for the lifetime rule.
-  for zone in self.reviewInvocationZonesFor(doc):
-    let
-      dom = self.invocationZoneDom(zone)
-      afterLine = zone.afterLineNumber
-    self.flowViewZoneIds.add(self.editor.udAddViewZone(js{
-      afterLineNumber: afterLine,
-      heightInPx: lineHeight,
-      domNode: dom
-    }))
-  for zone in self.reviewLoopZonesFor(doc):
-    let
-      dom = self.loopZoneDom(zone)
-      afterLine = zone.afterLineNumber
-    self.flowViewZoneIds.add(self.editor.udAddViewZone(js{
-      afterLineNumber: afterLine,
-      heightInPx: lineHeight,
-      domNode: dom
-    }))
-  self.scheduleLoopSliders(doc, attempt = 0)
+  let tabKey = self.scopedKey()
+  let lineHeight = 30
+  let hiddenLines = self.editor.udHiddenLineSet(self.diffEditor)
+  unifiedDiffHiddenKeys[tabKey] = $udHiddenLineKey(hiddenLines)
+  var entries = unifiedDiffSelectorEntries.getOrDefault(
+    tabKey, initTable[string, tuple[sig: string, zoneId: int]]())
+  let invZones = self.reviewInvocationZonesFor(doc)
+  let lpZones = self.reviewLoopZonesFor(doc)
+  let component = self
+  var desiredSigs = initTable[string, string]()
+  var toAddKeys: seq[string] = @[]
+  var toAddSpecs: seq[JsObject] = @[]
+
+  for zone in invZones:
+    if udIsLineHidden(hiddenLines, zone.firstModelLine):
+      continue
+    let k = "I:" & zone.functionKey
+    let sig = $zone.ordinal & ":" & $zone.total & ":" & $zone.afterLineNumber
+    desiredSigs[k] = sig
+    if not entries.hasKey(k) or entries[k].sig != sig:
+      let
+        (domNode, _) = buildReviewInvocationControlZoneDom(
+          self.editor, doc, self.id, zone,
+          proc(fnKey: string; nextOrd: int) =
+            component.setInvocationOrdinalTo(fnKey, nextOrd))
+        afterLine = zone.afterLineNumber
+      toAddKeys.add(k)
+      toAddSpecs.add(js{
+        afterLineNumber: afterLine,
+        heightInPx: lineHeight,
+        domNode: domNode
+      })
+  for zone in lpZones:
+    if udIsLineHidden(hiddenLines, zone.firstModelLine):
+      continue
+    let k = "L:" & zone.functionKey & ":" & $zone.loopIndex
+    let sig = $zone.iteration & ":" & $zone.total & ":" & $zone.afterLineNumber
+    desiredSigs[k] = sig
+    if not entries.hasKey(k) or entries[k].sig != sig:
+      let
+        (domNode, _) = buildReviewLoopControlZoneDom(
+          self.editor, doc, self.id, zone,
+          proc(fnKey: string; lpIdx, nextIter: int) =
+            component.setLoopIterationTo(fnKey, lpIdx, nextIter))
+        afterLine = zone.afterLineNumber
+      toAddKeys.add(k)
+      toAddSpecs.add(js{
+        afterLineNumber: afterLine,
+        heightInPx: lineHeight,
+        domNode: domNode
+      })
+
+  var removeIds: seq[int] = @[]
+  var removeKeys: seq[string] = @[]
+  for k, entry in entries.pairs:
+    if not desiredSigs.hasKey(k) or desiredSigs[k] != entry.sig:
+      removeIds.add(entry.zoneId)
+      removeKeys.add(k)
+  if removeIds.len > 0 or toAddSpecs.len > 0:
+    for k in removeKeys:
+      entries.del(k)
+    let addedIds = self.editor.udReplaceViewZones(removeIds, toAddSpecs)
+    for i, k in toAddKeys:
+      if i < addedIds.len:
+        entries[k] = (sig: desiredSigs[k], zoneId: addedIds[i])
+    unifiedDiffSelectorEntries[tabKey] = entries
+    self.flowViewZoneIds = @[]
+    for _, entry in entries.pairs:
+      self.flowViewZoneIds.add(entry.zoneId)
 
 proc syncIntoVM*(self: UnifiedDiffComponent) =
   ## Push the tab's parsed diff into its ViewModel.  The hunk selection is left
@@ -995,6 +1561,23 @@ proc stageSelectedHunks(self: UnifiedDiffComponent) =
   self.syncIntoVM()
   self.refreshModel()
 
+proc discardSelectedHunks(self: UnifiedDiffComponent) =
+  ## VCS-Panel.md, "Hunk Operations": "Discard hunk — revert individual hunks
+  ## in the working tree". Refused in DeepReview mode (`mutatingHunkOpsEnabled`).
+  let vm = self.ensureUnifiedDiffVM()
+  if vm.isNil or not vm.mutatingHunkOpsEnabled():
+    return
+  let patch = vm.buildPatchFromSelectedHunks()
+  if patch.len == 0:
+    return
+  discardPatchFromWorkingTree(cstring(patch), gitWorkingDirectory(self.data),
+    onDone = proc() =
+      self.initialized = false
+      self.ensureSourceCache().invalidate()
+      vm.clearHunkSelection()
+      self.syncIntoVM()
+      self.refreshModel())
+
 proc scheduleDeletedLineTokens*(self: UnifiedDiffComponent; attempt: int) =
   ## Repaint the deleted lines with their syntax tokens, once they have any
   ## (`review_diff_editor.scheduleReviewDeletedLineTokens`).
@@ -1118,21 +1701,80 @@ proc initEditor(self: UnifiedDiffComponent) =
       return
     component.handleHunkClick(line, udMouseShift(e), udMouseCtrl(e)))
 
+  var initialDiffSettled = false
+  var hiddenRefreshQueued = false
+  self.editor.udOnDidChangeHiddenAreas(self.diffEditor, proc() =
+    if not initialDiffSettled or hiddenRefreshQueued or not component.editorInitialized or component.editor.isNil:
+      return
+    hiddenRefreshQueued = true
+    requestFrame(proc() =
+      hiddenRefreshQueued = false
+      if not component.editorInitialized or component.editor.isNil:
+        return
+      let curHiddenKey = $udHiddenLineKey(component.editor.udHiddenLineSet(component.diffEditor))
+      let tk = component.scopedKey()
+      if curHiddenKey == unifiedDiffHiddenKeys.getOrDefault(tk, ""):
+        return
+      let cvm = component.ensureUnifiedDiffVM()
+      if cvm.isNil:
+        return
+      let modDoc = diffPairFor(cvm).modified
+      component.applyFlowDecorations(modDoc)
+      component.rebuildInvocationZones(modDoc)))
+
   # UD-2: the expansion gesture.  The drag and the click are Monaco's own —
   # see `ui/diff_expansion.nim` — and this adds the affordance, the accessible
   # name, the keyboard path and the context menu on top of them.
   installExpansionGestures(self.diffEditor, editorHostId(self.id))
 
   self.applyDecorations()
-  # §7 step 3, "Omniscience/flow data from the trace overlays onto diff lines",
-  # for a review; a no-op for a git-backed tab, which carries no flow.
-  self.applyFlowDecorations(pair.modified)
-  self.rebuildInvocationZones(pair.modified)
 
-  if not self.sectionOf.isNil:
-    self.fitSectionEditor()
+  let tabKey = self.scopedKey()
+  let hostEl = dom.document.getElementById(cstring(editorHostId(self.id)))
+  if not hostEl.isNil:
+    udSetHostOpacity(hostEl, cstring"0")
+    if unifiedDiffContextMenus.hasKey(tabKey):
+      let prevDisp = unifiedDiffContextMenus[tabKey]
+      if not prevDisp.isNil: prevDisp()
+    let ctxMenu = attachOmniscienceContextMenu(
+      surface = hostEl,
+      getOptions = proc(): OmniscienceEditorOptions =
+        unifiedDiffOmniOptions.getOrDefault(tabKey, getDefaultOmniscienceOptions()),
+      setOptions = proc(nextOpts: OmniscienceEditorOptions) =
+        unifiedDiffOmniOptions[tabKey] = nextOpts,
+      includeModeSelector = true,
+      onChanged = proc() =
+        let vm = self.ensureUnifiedDiffVM()
+        if not vm.isNil:
+          self.applyFlowValueBands(diffPairFor(vm).modified))
+    unifiedDiffContextMenus[tabKey] = ctxMenu.dispose
+    if unifiedDiffScrollDisposables.hasKey(tabKey):
+      let sh = unifiedDiffScrollDisposables[tabKey]
+      if not sh.isNil:
+        {.emit: "if (`sh` && typeof `sh`.dispose === 'function') `sh`.dispose();".}
+    unifiedDiffScrollDisposables[tabKey] = fdmOnDidScrollChange(self.editor, proc() =
+      let opts = unifiedDiffOmniOptions.getOrDefault(tabKey, getDefaultOmniscienceOptions())
+      if opts.displayMode == odmTimeline:
+        fdmSyncConnectorEndpoints(hostEl, ConnectorLabelGapPx))
 
-  self.scheduleDeletedLineTokens(attempt = 0)
+  let hostIdStr = editorHostId(self.id)
+  udOnFirstDiffReady(self.diffEditor, 1200, proc() =
+    if not component.editorInitialized or component.editor.isNil:
+      return
+    initialDiffSettled = true
+    installReviewHunkExpansionAffordances(component.diffEditor, hostIdStr)
+    let cvm = component.ensureUnifiedDiffVM()
+    let modDoc = if not cvm.isNil: diffPairFor(cvm).modified else: pair.modified
+    component.applyFlowDecorations(modDoc)
+    component.rebuildInvocationZones(modDoc)
+    if not component.sectionOf.isNil:
+      component.fitSectionEditor()
+    component.scheduleDeletedLineTokens(attempt = 0)
+    requestFrame(proc() =
+      if component.editorInitialized and not component.diffEditor.isNil:
+        installReviewHunkExpansionAffordances(component.diffEditor, hostIdStr)
+      if not hostEl.isNil:
+        udSetHostOpacity(hostEl, cstring"1")))
 
 proc resetEditor(self: UnifiedDiffComponent) =
   ## Drop the Monaco instance of a tab whose container GoldenLayout re-created
@@ -1166,6 +1808,19 @@ proc resetEditor(self: UnifiedDiffComponent) =
   self.flowValueWidgets = @[]
   self.flowValueZoneIds = @[]
   self.flowValueWidgetMax = 0
+  let tabKey = self.scopedKey()
+  unifiedDiffInlineCollections.del(tabKey)
+  unifiedDiffSelectorEntries.del(tabKey)
+  unifiedDiffHiddenKeys.del(tabKey)
+  if unifiedDiffContextMenus.hasKey(tabKey):
+    let disp = unifiedDiffContextMenus[tabKey]
+    if not disp.isNil: disp()
+    unifiedDiffContextMenus.del(tabKey)
+  if unifiedDiffScrollDisposables.hasKey(tabKey):
+    let sh = unifiedDiffScrollDisposables[tabKey]
+    if not sh.isNil:
+      {.emit: "if (`sh` && typeof `sh`.dispose === 'function') `sh`.dispose();".}
+    unifiedDiffScrollDisposables.del(tabKey)
 
 proc unifiedDiffComponentFor(host: isonim_dom_api.Element): UnifiedDiffComponent =
   ## The tab `host` (`unifiedDiffComponent-<id>`) belongs to, or nil — in the
@@ -1183,8 +1838,6 @@ proc isCurrent(self: UnifiedDiffComponent; host: isonim_dom_api.Element): bool =
 
 proc hostIsConnected(host: isonim_dom_api.Element): bool
   {.importjs: "Boolean(#.isConnected)".}
-
-proc requestFrame(f: proc()) {.importjs: "requestAnimationFrame(#)".}
 
 const EditorAttachFrameLimit = 120
   ## About two seconds of frames: GoldenLayout attaches a container it has
@@ -1234,6 +1887,7 @@ proc tabCallbacks(self: UnifiedDiffComponent; vm: VCSVM): UnifiedDiffCallbacks =
   UnifiedDiffCallbacks(
     onCopySelectedHunks: proc() = component.copySelectedHunks(),
     onStageSelectedHunks: proc() = component.stageSelectedHunks(),
+    onDiscardSelectedHunks: proc() = component.discardSelectedHunks(),
     onClearSelectedHunks: proc() =
       vm.clearHunkSelection()
       component.applyDecorations(),
@@ -1345,6 +1999,45 @@ proc requestDocumentScroll*(data: Data; target, path: string) =
       let vm = tab.ensureUnifiedDiffVM()
       if not vm.isNil:
         vm.requestDocumentScroll(path)
+
+proc restyleDeletedLines(hostId: cstring; face: cstring) {.importjs: """
+  (function(id, face) {
+    var host = document.getElementById(id);
+    if (!host) { return; }
+    host.querySelectorAll('.view-lines.line-delete').forEach(function(el) {
+      el.style.fontFamily = face;
+    });
+  })(#, #)""".}
+
+proc applyCodeFont*(data: Data) =
+  ## View > Fonts (D-81): the new code face on every open diff tab's editor,
+  ## each section of a whole-commit document included. Monaco's own diff
+  ## editor (the default, without the developer setting `sharedEditor`) is
+  ## in no list `ui_js.updateEditors` walks, so without this a diff tab kept
+  ## the face it was created with (seen on Linux, 2026-12-17). The shared
+  ## editor's diff is left alone: its two editors are in `sharedEditors`,
+  ## which the font switch already reaches.
+  if sharedEditorEnabled(data.config):
+    return
+  let mapping = data.ui.componentMapping[Content.UnifiedDiff]
+  if mapping.isNil:
+    return
+  let face = codeFontFamily(data.ui)
+  proc apply(tab: UnifiedDiffComponent) =
+    if not tab.isNil and tab.editorInitialized and not tab.diffEditor.isNil:
+      tab.diffEditor.udUpdateDiffOptions(JsObject(js{fontFamily: face}))
+      # Monaco draws each deleted line once, when the diff first renders, and
+      # never rebuilds it (see `initEditor`), so the option alone leaves the
+      # removed lines in the old face. Those already drawn take it here;
+      # Monaco draws any later ones in the new face itself.
+      restyleDeletedLines(cstring(editorHostId(tab.id)), face)
+  for _, component in mapping:
+    let tab = UnifiedDiffComponent(component)
+    if tab.isNil:
+      continue
+    apply(tab)
+    for section in tab.sections:
+      apply(section)
 
 # The panel host mounts each diff tab into the container GoldenLayout creates
 # (`ui/panel_host`); the factory has created the tab's component by then.

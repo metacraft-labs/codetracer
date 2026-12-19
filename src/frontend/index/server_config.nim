@@ -17,6 +17,8 @@ proc flushStdoutSync() {.importjs:
 from ../viewmodel/platform/web_deployment import cacheClassFor, headerFor
 import ../viewmodel/platform/deployment_descriptor
 import host_clients   # every client its own replay and session
+when defined(server):
+  import collab_room_hub
 
 proc nodeRelative(fromPath, toPath: cstring): cstring {.importjs:
   "require('path').relative(require('path').resolve(#), #)".}
@@ -56,7 +58,17 @@ when not defined(server):
              keyword: function() { return id; } };
   })()""".}
   var chalkRaw: js = try: require(cstring"chalk") except: undefined
-  var chalk*: Chalk = cast[Chalk](if not isUndefined(chalkRaw): chalkRaw else: passthroughChalk())
+  # chalk 5.x is ESM-only.  On Node.js < 22, require() throws ERR_REQUIRE_ESM
+  # and chalkRaw is undefined (caught above).  On Node.js >= 22 (Electron 35+),
+  # require() of an ESM module succeeds but returns a namespace object whose
+  # exports are on `.default`, not at the top level — so `.blue` is not a
+  # function on the namespace itself.  Either way, fall back to passthroughChalk
+  # unless the loaded object directly exposes a callable `.blue`.
+  proc hasCallableBlue(x: js): bool {.importjs:
+    "(function(c){return !!(c && typeof c.blue === 'function')})(#)".}
+  var chalk*: Chalk = cast[Chalk](
+    if not isUndefined(chalkRaw) and hasCallableBlue(chalkRaw): chalkRaw
+    else: passthroughChalk())
   type DebugMainIPC = ref object
     electron*: js
 
@@ -192,13 +204,19 @@ when defined(server):
 
     # Every request: a foreign `Origin` is refused before any route answers,
     # so a page elsewhere cannot use this server even for the public bundle.
+    # Exception: Electron Desktop (`file://` or `null` origin) reaching the
+    # collab room API, which enforces the host session secret directly.
     proc refuseForeignOrigin(request: JsObject, response: JsObject, next: JsObject) =
       let origin = request.headers[cstring"origin"]
-      if not origin.isUndefined and
-          not guard.originAllowed($origin.to(cstring)):
-        refuseHttp(response, "origin not allowed")
-      else:
-        jsAsFunction[proc(): void](next)()
+      if not origin.isUndefined:
+        let originStr = $origin.to(cstring)
+        let reqUrl = if not request[cstring"url"].isUndefined: $request[cstring"url"].to(cstring) else: ""
+        let isCollabApi = reqUrl.startsWith("/api/v1/collab")
+        let isElectronOrigin = originStr == "null" or originStr.startsWith("file://")
+        if not guard.originAllowed(originStr) and not (isCollabApi and isElectronOrigin):
+          refuseHttp(response, "origin not allowed")
+          return
+      jsAsFunction[proc(): void](next)()
     server.use(cstring"/", toJs(refuseForeignOrigin))
 
     # The routes that carry this session (the entry page and its descriptor)
@@ -225,6 +243,26 @@ when defined(server):
       })
 
     server.toJs.set(cstring"view engine", cstring"ejs")
+    block:
+      proc resolveViewsDir(exeDir, installDir: cstring): cstring {.importjs: """
+        (function(exeDir, installDir) {
+          var fs = require("fs"), path = require("path");
+          var candidates = [
+            exeDir ? path.join(exeDir, "views") : "",
+            installDir ? path.join(installDir, "views") : "",
+            path.join(process.cwd(), "views")
+          ];
+          for (var i = 0; i < candidates.length; i++) {
+            if (candidates[i] && fs.existsSync(path.join(candidates[i], "server_index.ejs"))) {
+              return candidates[i];
+            }
+          }
+          return "";
+        })(#, #)
+      """.}
+      let viewsDir = resolveViewsDir(codetracerExeDir, codetracerInstallDir)
+      if viewsDir.len > 0:
+        server.toJs.set(cstring"views", viewsDir)
     server.get(cstring"/", renderIndex)
     server.get(cstring"/collab/join/:inviteToken", renderIndex)
 
@@ -309,6 +347,53 @@ when defined(server):
     # beside `ui.js`; a renderer built with -d:ctWasmPanes loads them from
     # here. Absent on every other build, and then nothing asks for them.
     server.use(cstring"/wasm-panes/", cached("/wasm-panes/", codetracerExeDir & cstring"/wasm-panes/"))
+
+    var lastConnectionMs = nowMs()
+    var lastActivityMs = lastConnectionMs
+    proc resetActivity() =
+      lastActivityMs = nowMs()
+    proc resetConnection() =
+      lastConnectionMs = nowMs()
+      resetActivity()
+
+    let bindAddress = data.startOptions.address
+    var httpListener: JsObject
+
+    proc checkCollabAdmitted(req: JsObject): bool =
+      let reason = guard.refusal(req)
+      if reason.len == 0:
+        return true
+      if reason == "origin not allowed":
+        let origin = req.headers[cstring"origin"]
+        if not origin.isUndefined:
+          let o = $origin.to(cstring)
+          if (o == "null" or o.startsWith("file://")) and
+             guard.secretMatches(presentedSecret(req)):
+            return true
+      false
+
+    proc collabBaseInfo(): JsObject =
+      let tracePath =
+        if not data.startOptions.folder.isNil and ($data.startOptions.folder).len > 0:
+          $data.startOptions.folder
+        elif not data.startOptions.recordingID.isNil:
+          $data.startOptions.recordingID
+        else: ""
+      js{
+        host: bindAddress.cstring,
+        port: data.startOptions.port,
+        secret: guard.sessionSecret().cstring,
+        tracePath: tracePath.cstring
+      }
+
+    var collabHub = installCollabRoomHub(
+      server.toJs,
+      jsNull,
+      collabBaseInfo,
+      checkCollabAdmitted,
+      resetActivity
+    )
+
     # BIND THE ADDRESS, AND REPORT THE ONE ACTUALLY BOUND.
     #
     # `server.listen(port, cb)` with no host argument binds 0.0.0.0. This line
@@ -317,8 +402,6 @@ when defined(server):
     # loopback by default because "a trace contains the recorded program's
     # memory and I/O", and a reader watching the log had no way to tell the
     # rule was not being kept.
-    let bindAddress = data.startOptions.address
-    var httpListener: JsObject
     httpListener = server.listen(data.startOptions.port, bindAddress.cstring, proc =
       # THE PORT IS READ BACK FROM THE SOCKET, not echoed from the argument.
       #
@@ -341,6 +424,7 @@ when defined(server):
       # The page's own origins follow from the bound port, so they are set
       # here; until now the socket has accepted no page origin at all.
       guard.setPagePort($bindAddress, boundPort)
+      discard collabHub.attachUpgradeListener(httpListener)
       infoPrint fmt"listening on {bindAddress}:{boundPort}"
       # One line, one prefix, the whole URL. A supervisor greps for the prefix
       # and takes the rest; `infoPrint` above is for a person and carries a
@@ -348,6 +432,10 @@ when defined(server):
       # It is the one place the session secret is written, and only when this
       # process generated it (`sessionUrl`); the log lines never carry it.
       echo "CODETRACER_HOST_URL=" & guard.sessionUrl($bindAddress, boundPort)
+      let preRoom = collabHub.maybePrecreateEnvRoom()
+      if not preRoom.isNil and not preRoom.isUndefined:
+        echo "CODETRACER_COLLAB_ROOM_URL=" & $preRoom[cstring"joinUrl"].to(cstring)
+        echo "CODETRACER_COLLAB_WS_URL=" & $preRoom[cstring"wsUrl"].to(cstring)
       # An explicit flush: node buffers stdout when it is a pipe, which is
       # exactly the case a supervisor reads it through, and "before the first
       # client connects" is a promise about when the bytes ARRIVE.
@@ -383,8 +471,6 @@ when defined(server):
         credentials: false
       }
     })
-    var lastConnectionMs = nowMs()
-    var lastActivityMs = lastConnectionMs
     var idleTimer: JsObject
     # EVERY CLIENT ITS OWN SESSION (`host_clients`, `CLI/ct/host.md`
     # "Sessions are isolated"): a client per id its page holds, each with its
@@ -392,13 +478,6 @@ when defined(server):
     # reloads for as long as the idle timeout, and released after it.
     serverClients = newHostClients(ipc, data.startOptions.idleTimeoutMs)
     serverClients.installRouting()
-
-    proc resetActivity() =
-      lastActivityMs = nowMs()
-
-    proc resetConnection() =
-      lastConnectionMs = nowMs()
-      resetActivity()
 
     proc startIdleTimer(timeoutMs: int) =
       let interval = idleCheckInterval(timeoutMs)
@@ -410,7 +489,8 @@ when defined(server):
         # the server itself is idle: its replay is not kept for a page that is
         # not coming back.
         serverClients.releaseGone(now.float)
-        let attached = serverClients.attachedCount > 0
+        let collabPeers = collabHub.activePeerCount().to(int)
+        let attached = serverClients.attachedCount > 0 or collabPeers > 0
         if shouldExitIdle(attached, lastConnectionMs, lastActivityMs, now, timeoutMs):
           let reason = if attached: "no activity" else: "no connection"
           infoPrint fmt"ct host idle timeout reached ({reason}); exiting."

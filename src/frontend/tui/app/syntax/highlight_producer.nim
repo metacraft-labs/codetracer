@@ -268,3 +268,30 @@ proc spansForWindow*(bh: BufferHighlights; d: EditingDocument;
       for sp in result[i].mitems:
         sp.startCell += shift
         sp.endCell += shift
+
+# ---------------------------------------------------------------------------
+# Unified Syntax Core (`SyntaxHighlightVM`) projection into TUI `SyntaxSpan`s
+# ---------------------------------------------------------------------------
+
+func tuiSpansToSyntaxSpans*(spans: openArray[TuiSpan]): seq[SyntaxSpan] =
+  ## Project unified `TuiSpan`s from `codetracer_embed`'s shared syntax core
+  ## into TUI `SyntaxSpan`s for terminal cell-grid painting.
+  result = newSeqOfCap[SyntaxSpan](spans.len)
+  for sp in spans:
+    if sp.endCell > sp.startCell:
+      result.add SyntaxSpan(startCell: sp.startCell, endCell: sp.endCell,
+                            class: sp.class)
+
+func resolvedSpansToSyntaxSpans*(spans: openArray[ResolvedSpan]): seq[SyntaxSpan] =
+  ## Project unified `ResolvedSpan`s directly to TUI `SyntaxSpan`s.
+  tuiSpansToSyntaxSpans(toTuiSpans(spans))
+
+proc spansForWindowFromSyntaxVM*(vm: SyntaxHighlightVM;
+                                 firstLine, count: int): seq[seq[SyntaxSpan]] =
+  ## Query the shared headless `SyntaxHighlightVM` strictly over the visible
+  ## viewport `[firstLine ..< firstLine + count)` (1-based) and project to TUI
+  ## `SyntaxSpan`s — zero linear `lineStartsOf(d.text)` scan.
+  let tuiRows = vm.viewportTuiSpans(firstLine, count)
+  result = newSeq[seq[SyntaxSpan]](tuiRows.len)
+  for i, row in tuiRows:
+    result[i] = tuiSpansToSyntaxSpans(row)

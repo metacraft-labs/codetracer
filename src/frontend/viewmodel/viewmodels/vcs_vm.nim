@@ -1152,6 +1152,23 @@ proc vcsStatusLabel*(status: string): string =
   of "modified": "M"
   else: status
 
+proc isDiscardableWorkingFile*(status: string): bool =
+  ## Whether a working-tree row represents a tracked path whose working-tree
+  ## edits can be reverted via `vcs.discardChanges` (`git restore -- <path>`).
+  ## Untracked files (`?` / `untracked`) are not tracked in HEAD/index and
+  ## cannot be restored by `git restore`.
+  status.len > 0 and status != "?" and status != "untracked"
+
+proc discardableWorkingTreePaths*(vm: VCSVM): seq[string] =
+  ## Repository-relative paths of all tracked working-tree entries that can be
+  ## discarded.
+  result = @[]
+  if vm.isNil:
+    return
+  for file in vm.workingTreeFiles.val:
+    if isDiscardableWorkingFile(file.status) and file.path.len > 0:
+      result.add(file.path)
+
 proc changedFilesHeaderText*(vm: VCSVM): string =
   ## DeepReview-GUI.md §3: "The section header shows the review's file count
   ## and, when the changeset came from local git history, the commit it

@@ -320,6 +320,23 @@ type
     elementsTotal*: int
       ## With `moreElements`: the collection's full length; 0 otherwise.
 
+  EventImportance* = enum
+    ## Semantic importance tier for unified chronology entries.
+    ## Ordinal 0 (`eiDetail`) keeps legacy EventLogRow defaults unchanged.
+    eiDetail = "detail"
+    eiHighLevel = "high_level"
+
+  ChronologyCategory* = enum
+    ## High-level category chip / filter bucket for unified chronology entries.
+    ccIo = "io"
+    ccHttp = "http"
+    ccTx = "tx"
+    ccP2p = "p2p"
+    ccError = "error"
+    ccTrace = "trace"
+    ccProcess = "process"
+    ccCustom = "custom"
+
   EventLogRow* = object
     ## One row in the event-log panel.
     ##
@@ -381,6 +398,39 @@ type
       ## was on the wire all along (`ProgramEvent.stdout`,
       ## `src/db-backend/src/task.rs`) and every consumer that needed it had to
       ## go back to the wire because this row did not carry it.
+    # -- Unified Chronology / Typed Presets fields (all zero-defaulted) --
+    importance*: EventImportance
+      ## `eiHighLevel` for semantic milestones (HTTP requests, on-chain txs,
+      ## P2P/gossipsub messages, runtime errors, custom blessed-HTML events);
+      ## `eiDetail` for low-level I/O and raw trace lines.
+    category*: ChronologyCategory
+      ## High-level category bucket (`ccHttp`, `ccTx`, `ccP2p`, `ccError`,
+      ## `ccTrace`, `ccProcess`, `ccCustom`, `ccIo`).
+    schemaId*: string
+      ## Typed schema identifier (`"http"`, `"tx"`, `"p2p"`, `"custom"`, or `""`).
+    processName*: string
+      ## Process / tier label for cross-process chronology streams.
+    spanId*: uint64
+      ## Originating span id when projected from a span stream (0 if none).
+    durationMs*: int
+      ## Optional span wall-clock duration in milliseconds.
+    responseSize*: int
+      ## Optional payload size in bytes (e.g. HTTP response body size).
+    statusLabel*: string
+      ## Compact status text (e.g. `"200"`, `"REVERTED"`, `"OK"`, `"ERROR"`).
+    statusTone*: string
+      ## Semantic tone (`"success"`, `"redirect"`, `"warning"`, `"error"`,
+      ## `"info"`, `"neutral"`).
+    fields*: seq[(string, string)]
+      ## Ordered structured fields for typed columns and expandable drawers.
+    customHtml*: string
+      ## Optional bounded blessed-HTML snippet for custom/user-defined events.
+    startGeid*: int64
+      ## Global Event ID to seek to when activating span-backed rows.
+    externalTracePath*: string
+      ## Optional sibling container path for external spans.
+    isOpen*: bool
+      ## True while a live span row is still in flight.
 
   PointListEntry* = object
     ## One row in the point list (tracepoints / breakpoints).
@@ -624,6 +674,9 @@ type
     locationPath*: string
     locationLine*: int
     locationCol*: int
+    atMs*: float
+      ## When the line arrived (ms since the epoch; 0 = not known). The BUILD
+      ## pane's steps (D-71) time themselves from their header lines' times.
 
   BuildErrorLine* = object
     ## One row in the Problems / Errors view.  ``rawLocation`` is the

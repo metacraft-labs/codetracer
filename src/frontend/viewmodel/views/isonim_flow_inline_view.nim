@@ -286,9 +286,13 @@ proc renderFlowVariableChip*[R, N](r: R; flowMode, name: string;
   ## with the `=>` arrow between them.
   result = renderFlowValueContainer[R, N](r, style)
   if viewMore:
-    let button = element[R, N](r, "span",
-      "flow-" & flowMode & "-value-name flow-view-more-button flow-hide-content")
+    # A real `<button>`, like the origin badge at the chip's other end: it
+    # gets the pointer cursor from the shared button rule and keyboard focus
+    # (Nikolay, 2026-12-11: the eye kept the editor's text cursor as a span).
+    let button = element[R, N](r, "button",
+      "flow-" & flowMode & "-value-name flow-view-more-button flow-show-content")
     applyStyle[R, N](r, button, style)
+    r.setAttribute(button, "type", "button")
     r.setAttribute(button, "title", "Show the full value")
     bindPress[R, N](r, button, FlowViewFullValue, handlers.onViewMore)
     r.appendChild(result, button)
@@ -337,9 +341,10 @@ proc renderFlowEventChip*[R, N](r: R; flowMode: string; event: FlowEventChip;
   ## more" button (propagation stopped) and the cap.
   result = renderFlowValueContainer[R, N](r, style)
   if event.truncated:
-    let button = element[R, N](r, "span", "ct-omni-name" &
-      event.nameClassSuffix & " flow-view-more-button flow-hide-content")
+    let button = element[R, N](r, "button", "ct-omni-name" &
+      event.nameClassSuffix & " flow-view-more-button flow-show-content")
     applyStyle[R, N](r, button, style)
+    r.setAttribute(button, "type", "button")
     r.setAttribute(button, "title", "Show the full value")
     bindPress[R, N](r, button, FlowViewFullValue, onViewMore)
     r.appendChild(result, button)

@@ -64,6 +64,17 @@ suite "§5.1: a gesture on an element":
     check opOf(r, "calltrace", ekHeader, "Click") == ""
     check opOf(r, "calltrace", ekRow, "Ctrl+Click") == ""
 
+  test "a divider's double-click equalizes its container, and nothing else on it acts":
+    ## Layout-Gestures §5.5 on the desktop: a `divider` outside every pane
+    ## (the layout's chrome scope). Its single clicks run nothing, so the
+    ## presses that make up the double-click do nothing of their own (the
+    ## desktop hit-tests a divider for a double-click only: a right press on
+    ## a splitter stays GoldenLayout's, as before).
+    for base in BaseKeymap:
+      let r = initKeymapRouter(base, Desktop)
+      check opOf(r, "layout", ekDivider, "DoubleClick") == "layout.equalize"
+      check opOf(r, "layout", ekDivider, "Click") == ""
+
   test "a gesture is no key: a keyboard route never reaches a pointer row":
     var r = initKeymapRouter(bkCua, Desktop)
     let res = r.route(facts(), pathOf("calltrace", ekRow), nmNormal, "Click", 0)

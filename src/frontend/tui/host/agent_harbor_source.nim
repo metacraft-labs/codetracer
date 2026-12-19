@@ -8,6 +8,14 @@
 ## among them how an opened session's activity is drawn (the session's
 ## timeline, `timelineOf`, through the terminal's activity renderer
 ## `ah_tui_session_activity`), and the turn of its loop (`tickAgentHarbor`).
+##
+## An agent's approval request decided only in Agent Harbor offers `Open in
+## Agent Harbor` in the inbox popover where this terminal can open Agent
+## Harbor's link: in a local graphical session, with a handler for the
+## scheme registered (`terminalOpenInAgentHarbor`, the native platform for a
+## terminal). Elsewhere, over ssh without a display say, its link is shown
+## alone. The same action is the session tab's held card's, whose buttons
+## and fields take presses (`tabPress`) as well as keys.
 
 import std/tables
 
@@ -25,8 +33,17 @@ import ../../viewmodel/viewmodels/agent_harbor_sessions_bar_words
 import ./agent_harbor_session_composers
 import isonim/core/signals
 import nim_agents_isonim_viewmodels
+from ../../viewmodel/platform/platform import openAgentHarborAction
+import ../../viewmodel/host/desktop_native
 
-export agent_harbor_host
+export agent_harbor_host, LinkEnv, processEnv
+
+proc terminalOpenInAgentHarbor*(env = processEnv()): proc(sessionId: string) =
+  ## The action of the terminal's `Open in Agent Harbor`: the native
+  ## platform's for a terminal (`nsTerminal`), nil where this terminal cannot
+  ## open Agent Harbor's link, so the cards draw the link alone. Asks the
+  ## operating system for the scheme's handler once, here.
+  newDesktopNativePlatform(nsTerminal, env).openAgentHarborAction
 
 proc itemWords(source: AgentHarborSource): tuple[full, short: string] =
   if source.isClosed: return ("", "")
@@ -61,10 +78,13 @@ proc itemShortLabel*(source: AgentHarborSource): string =
   ## `[N AH]`, `[AH off]` when the server refused, "" otherwise.
   source.itemWords.short
 
-proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
+proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource;
+                      openInAgentHarbor: proc(sessionId: string) = nil) =
   ## Installs the source's hooks on the app (the session list menu, opening
   ## and closing a session's tab, what a tab shows). With no source the
   ## hooks stay nil and the terminal draws nothing of Agent Harbor.
+  ## `openInAgentHarbor` is the inbox cards' `Open in Agent Harbor`
+  ## (`terminalOpenInAgentHarbor`); nil, the cards show the link alone.
   if source.isNil: return
   let rtRef = rt
   var drawnSizes = newTable[string, tuple[width, height: int]]()
@@ -83,7 +103,7 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
         return ""
     "the Agent Harbor session " & id & " is not listed"
   # CTF-M13: each opened session's composer, at the foot of its tab.
-  let composers = newTuiSessionComposers(source.live)
+  let composers = newTuiSessionComposers(source.live, openInAgentHarbor)
   rt.app.agentHarbor = AgentHarborHooks(
     menu: proc(): ContextMenuModel = source.sessionsMenu(),
     open: openTab,
@@ -96,12 +116,15 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
       let timeline = source.timelineOf(id)
       if timeline.isNil or width <= 0 or height <= 0:
         return newStyledGrid(0, 0)
-      var canvas = newAhCanvas(width, height, ahPalette(rtRef.caps.mode))
+      # Kept as the drawing a press on the tab reaches (`tabPress`).
+      let drawn = composers.drawTabBody(id, timeline, width, height,
+                                        ahPalette(rtRef.caps.mode))
       # The wheel scrolls the activity in the rows it was given, above the
       # held card and the composer.
-      drawnSizes[id] = (width, canvas.drawSessionTabBody(composers, id, timeline,
-                                                         width, height))
-      canvas.grid,
+      drawnSizes[id] = (width, drawn.activityRows)
+      drawn.grid,
+    tabPress: proc(id: string; row, col: int): bool =
+      not source.isClosed and composers.pressTabBody(id, row, col),
     fieldPath: proc(id: string): tuple[scope, input: string] =
       composers.focusedPath(id),
     fieldText: proc(id, text: string): bool = composers.typeInto(id, text),
@@ -131,7 +154,8 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource) =
       var c = newAhCanvas(width, height, ahPalette(rtRef.caps.mode))
       if not source.isClosed:
         c.drawInboxPopover(source.inbox, 0, 0, width, height,
-                           AgentHarborInboxContext(nowMs: int64(epochTime() * 1000)),
+                           AgentHarborInboxContext(nowMs: int64(epochTime() * 1000),
+                                                   onOpenInAgentHarbor: openInAgentHarbor),
                            panelState)
       lastPanel = c
       c.grid,

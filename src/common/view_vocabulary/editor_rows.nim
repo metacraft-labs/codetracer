@@ -70,6 +70,8 @@
 ##      whole package and which a consumer added carelessly would remove.
 
 import std/strutils
+import ../flow_condition_types
+export flow_condition_types
 
 type
   EditorMark* = enum
@@ -197,6 +199,10 @@ type
     mark*: EditorMark
     values*: seq[EditorValue]
     flow*: EditorFlowState
+    conditionSpans*: seq[ConditionHighlightSpan]
+      ## Per-condition inline Flow highlight spans (`chkTrue`, `chkFalse`,
+      ## `chkSkipped`) on evaluated conditional lines, projected from the
+      ## shared ViewModel planner. Empty on plain `else` and non-conditional lines.
 
   EditorConcern* = enum
     ## **PLAT-22's four evaluation criteria, as a value.**

@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Reviews (SEC-850)
+
+- **A review dataset names its agent session; your settings decide how to
+  load it.** Opening a review starts only the ACP agent named by your own
+  `CODETRACER_AGENT_ACP_COMMAND` (with `CODETRACER_AGENT_ACP_ARGS`), and
+  contacts only the Agent Harbor named by your own
+  `CODETRACER_AGENT_HARBOR_URL`. A dataset's `session` block holds
+  identifiers only: an agent command, arguments or endpoint written in it is
+  ignored, and `ct review collect` no longer writes them. With none of those
+  settings, the review opens and the Agent Activity panel says which setting
+  loads the session.
+- **Update before opening reviews from other people.** A review dataset can
+  come from someone else (`ct download`, a repository, a CI artifact). Until
+  you run a release that carries this change, open only review datasets you
+  collected yourself.
+
 ### Online sharing
 
 - **`ct upload`, `ct download` and `ct login` talk to `api.codetracer.com`

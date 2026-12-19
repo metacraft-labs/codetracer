@@ -240,6 +240,11 @@ pub struct Handler {
     /// `cached_events` drops this cache.
     cached_terminal_events: Option<Vec<ProgramEvent>>,
 
+    /// Cached thread descriptors returned by `collect_thread_descriptors()` for
+    /// non-live recordings so repeated `ct/listProcesses` and `threads` queries
+    /// across multi-trace sessions do not repeat worker IPC round-trips.
+    cached_thread_descriptors: Option<Vec<(u32, String)>>,
+
     /// The terminal output split into lines (`ct/load-terminal-lines`), with
     /// each write's text and tick; built from `cached_terminal_events` and
     /// dropped with it.
@@ -422,6 +427,12 @@ pub struct Handler {
     ///
     /// Spec: `codetracer-specs/Planned-Features/Mixed-Trace-Implicit-Switch.md` §2.
     pub crossing_spans: Vec<SpanRecord>,
+    /// Unified chronology spans (HTTP requests, on-chain tx, P2P, process descriptors)
+    /// settled from the container's span stream at trace open.
+    pub chronology_spans: Vec<SpanRecord>,
+    /// Single-trace cached streaming sequence diagram model (used when
+    /// `ct/sequence-diagram-load` is served directly by a single `Handler`).
+    pub cached_sequence_diagram: Option<crate::sequence_diagram::StreamingSequenceModel>,
 
     /// IS-M2 — the deliberate-descent override carried across moves (spec §2, P3).
     ///
@@ -430,6 +441,11 @@ pub struct Handler {
     /// [`Handler::complete_move`] already consults it and the P3 wiring lands
     /// additively later.
     pub altitude_state: AltitudeState,
+
+    /// Last `(requested_ticks, landed_step_id)` completed by `goto_ticks`.
+    /// Lets repeat cross-process correlation jumps skip redundant `SeekToTicks`
+    /// when this recording's worker is still parked at the same landing stop.
+    pub(crate) last_goto_ticks: Option<(i64, StepId)>,
 }
 
 /// M25b — Event-Log marker row returned by `ct/event-load`. The
@@ -479,6 +495,11 @@ pub struct PairIndexLookupArguments {
 #[serde(rename_all = "camelCase")]
 pub struct PairIndexCounterpart {
     pub recording_id: String,
+    /// Optional manifest role of the counterpart trace (e.g.
+    /// `"lighthouse-cl"`, `"prysm-cl"`). Populated on session-wide
+    /// lookups so 1:N multicast pickers can label peer targets directly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
     pub step_id: i64,
     pub source_path: String,
     pub source_line: usize,
@@ -511,15 +532,53 @@ pub struct PairIndexCounterpart {
 //   sender.
 
 /// What `ct/event-load`'s `search` matches of a marker row, lower-cased: its
-/// boundary, key and shown value — the fields the Event Log shows for it.
-/// Each is matched on its own, so a query cannot match across two of them.
+/// boundary, correlation key name/value, shown value, and description.
+/// Each is separated by `\n`, so a query cannot accidentally match across fields.
 fn marker_search_text(row: &MarkerEventRow) -> String {
-    let mut text = format!("{}\n{}", row.boundary_id, row.key_value);
+    let mut text = format!("{}\n{}\n{}", row.boundary_id, row.key_text, row.key_value);
+    if let Some(show_text) = &row.show_text {
+        text.push('\n');
+        text.push_str(show_text);
+    }
     if let Some(show) = &row.show_value {
         text.push('\n');
         text.push_str(show);
     }
+    if let Some(desc) = &row.description {
+        text.push('\n');
+        text.push_str(desc);
+    }
     text.to_lowercase()
+}
+
+/// Case-insensitive live-search predicate for `ct/event-load`.
+///
+/// Matches across message (`content`), source path, category, semantic kind,
+/// process name, schema id, status label, correlation marker text (boundary,
+/// key, value, show), structured `fields` (both key and value), and metadata.
+pub(crate) fn event_matches_search(event: &ProgramEvent, marker_text: Option<&str>, query_lower: &str) -> bool {
+    if query_lower.is_empty() {
+        return true;
+    }
+    if event.content.to_lowercase().contains(query_lower)
+        || event.high_level_path.to_lowercase().contains(query_lower)
+        || event.category.as_str().contains(query_lower)
+        || (!event.semantic_kind.is_empty() && event.semantic_kind.to_lowercase().contains(query_lower))
+        || (!event.process_name.is_empty() && event.process_name.to_lowercase().contains(query_lower))
+        || (!event.schema_id.is_empty() && event.schema_id.to_lowercase().contains(query_lower))
+        || (!event.status_label.is_empty() && event.status_label.to_lowercase().contains(query_lower))
+        || (!event.metadata.is_empty() && event.metadata.to_lowercase().contains(query_lower))
+    {
+        return true;
+    }
+    if event
+        .fields
+        .iter()
+        .any(|(k, v)| k.to_lowercase().contains(query_lower) || v.to_lowercase().contains(query_lower))
+    {
+        return true;
+    }
+    marker_text.is_some_and(|text| text.contains(query_lower))
 }
 
 fn decode_event_log_marker_payload(
@@ -533,6 +592,7 @@ fn decode_event_log_marker_payload(
     let metadata: serde_json::Value = serde_json::from_str(&event.metadata).ok()?;
     let direction = metadata
         .get("direction")
+        .or_else(|| metadata.get("kind"))
         .and_then(serde_json::Value::as_str)
         .and_then(crate::correlation_markers::MarkerDirection::parse)?;
     let boundary_id = metadata
@@ -542,14 +602,21 @@ fn decode_event_log_marker_payload(
         .to_string();
 
     let content: serde_json::Value = serde_json::from_str(&event.content).ok()?;
-    let key_value = content.get("key").map(|value| match value {
+    let key_value = match content.get("key").map(|value| match value {
         serde_json::Value::String(text) => text.clone(),
         other => other.to_string(),
-    })?;
-    let show_value = content.get("payload").map(|value| match value {
-        serde_json::Value::String(text) => text.clone(),
-        other => other.to_string(),
-    });
+    }) {
+        Some(k) => k,
+        None if direction.allows_empty_key() => String::new(),
+        None => return None,
+    };
+    let show_value = content
+        .get("payload")
+        .or_else(|| content.get("show"))
+        .map(|value| match value {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        });
 
     Some(crate::correlation_markers::MarkerPayload {
         marker_id,
@@ -724,6 +791,7 @@ impl Handler {
             full_locals: None,
             flow_held_back: std::collections::VecDeque::new(),
             cached_terminal_events: None,
+            cached_thread_descriptors: None,
             cached_terminal_lines: None,
             native_call_tree: None,
             macro_sourcemaps: MacroSourceMapCollection::default(),
@@ -743,7 +811,10 @@ impl Handler {
             bundled_sources_root: None,
             source_access,
             crossing_spans: Vec::new(),
+            chronology_spans: Vec::new(),
+            cached_sequence_diagram: None,
             altitude_state: AltitudeState::default(),
+            last_goto_ticks: None,
         };
         handler.initialize_breakpoint_cache();
         handler
@@ -2970,10 +3041,12 @@ impl Handler {
         let mut reader = reader;
         match reader.settled_spans() {
             Ok(spans) => {
-                self.crossing_spans = spans.into_iter().filter(is_vm_crossing_span).collect();
+                self.crossing_spans = spans.iter().filter(|s| is_vm_crossing_span(s)).cloned().collect();
+                self.chronology_spans = spans;
                 debug!(
-                    "crossing-spans: cached {} VM crossing span(s) from {}",
+                    "crossing-spans: cached {} VM crossing span(s) and {} chronology span(s) from {}",
                     self.crossing_spans.len(),
+                    self.chronology_spans.len(),
                     ct_path.display()
                 );
             }
@@ -3151,6 +3224,214 @@ impl Handler {
         out
     }
 
+    /// True while this handler is attached to a live streaming recreator
+    /// recording whose event log is still growing.
+    pub fn is_live_session(&self) -> bool {
+        self.is_live_recreator_session()
+    }
+
+    /// Collect correlation markers for [`crate::sequence_diagram::StreamingSequenceModel`],
+    /// enriching each firing with an optional wall-clock `timestamp_ns` extracted
+    /// from the recorded log line when available.
+    pub fn sequence_marker_inputs(&mut self, recording_id: &str) -> Vec<crate::sequence_diagram::SequenceMarkerInput> {
+        use crate::correlation_markers::MarkerPayload;
+        use crate::sequence_diagram::{SequenceMarkerInput, extract_log_timestamp_ns};
+
+        let mut out: Vec<SequenceMarkerInput> = Vec::new();
+
+        for (_, firings) in self.event_db.firings_by_source_location.iter() {
+            for firing in firings {
+                let Some(event) = self.event_db.program_event_at(firing) else {
+                    continue;
+                };
+                let Some(payload) = MarkerPayload::decode(&event.metadata) else {
+                    continue;
+                };
+                let ts_ns = extract_log_timestamp_ns(&event.content);
+                out.push(SequenceMarkerInput::new(
+                    recording_id,
+                    firing.step_id.0,
+                    firing.step_id.0,
+                    ts_ns,
+                    event.high_level_path.clone(),
+                    event.high_level_line.max(0) as usize,
+                    payload,
+                ));
+            }
+        }
+
+        if let Err(err) = self.ensure_events_loaded() {
+            log::warn!("sequence markers: could not load the event log: {err}");
+            return out;
+        }
+        if let Some(events) = self.cached_events.as_ref() {
+            for event in events {
+                let Some(payload) = MarkerPayload::decode(&event.metadata) else {
+                    continue;
+                };
+                let ts_ns = extract_log_timestamp_ns(&event.content);
+                out.push(SequenceMarkerInput::new(
+                    recording_id,
+                    event.direct_location_rr_ticks,
+                    event.direct_location_rr_ticks,
+                    ts_ns,
+                    event.high_level_path.clone(),
+                    event.high_level_line.max(0) as usize,
+                    payload,
+                ));
+            }
+        }
+
+        out
+    }
+
+    fn ensure_sequence_diagram_model_with_config(&mut self, config_name: Option<&str>) {
+        use crate::sequence_diagram::{SequenceParticipant, StreamingSequenceModel};
+        use crate::sequence_diagram_config::{discover_sequence_diagram_configs, find_sequence_diagram_config};
+
+        let live = self.is_live_recreator_session();
+        let mut roots: Vec<std::path::PathBuf> = Vec::new();
+        if let Some(dir) = self.trace_folder.as_ref() {
+            roots.push(dir.clone());
+            if let Some(parent) = dir.parent() {
+                roots.push(parent.to_path_buf());
+            }
+        }
+        let root_refs: Vec<&std::path::Path> = roots.iter().map(std::path::PathBuf::as_path).collect();
+        let configs = discover_sequence_diagram_configs(&root_refs);
+        let available_ids: Vec<String> = configs.iter().map(|c| c.id.clone()).collect();
+        let prev_active_id = self
+            .cached_sequence_diagram
+            .as_ref()
+            .and_then(|m| m.active_config_id().map(str::to_string));
+
+        if live || self.cached_sequence_diagram.is_none() {
+            let pid = "local".to_string();
+            let participants = vec![SequenceParticipant {
+                index: 0,
+                process_id: pid.clone(),
+                label: "Process".to_string(),
+                language: "Process".to_string(),
+                role: "local".to_string(),
+                edge_count: 0,
+            }];
+            let mut model = StreamingSequenceModel::new(participants, std::collections::HashMap::new());
+            model.set_available_configs(available_ids);
+            let desired_cfg = match config_name {
+                Some(sel) => find_sequence_diagram_config(&configs, sel),
+                None => prev_active_id
+                    .as_deref()
+                    .and_then(|id| find_sequence_diagram_config(&configs, id)),
+            };
+            if let Some(cfg) = desired_cfg {
+                model.apply_config(Some(cfg));
+            }
+            for marker in self.sequence_marker_inputs(&pid) {
+                model.push_marker_event(marker);
+            }
+            if !self.chronology_spans.is_empty() {
+                let spans = self.chronology_spans.clone();
+                for span in &spans {
+                    model.push_chronology_span(&pid, span);
+                }
+            }
+            if !live {
+                model.finalize_stream();
+            }
+            self.cached_sequence_diagram = Some(model);
+        } else if let Some(sel) = config_name {
+            let desired = find_sequence_diagram_config(&configs, sel);
+            let desired_id = desired.map(|c| c.id.as_str());
+            if let Some(model) = self.cached_sequence_diagram.as_mut() {
+                model.set_available_configs(available_ids);
+                if model.active_config_id() != desired_id {
+                    model.apply_config(desired);
+                }
+            }
+        }
+    }
+
+    /// Single-trace `ct/sequence-diagram-load` DAP handler.
+    ///
+    /// Multi-process sessions are answered at the `SessionHandler` layer in
+    /// `dap_server.rs::handle_request_via_session`; this method provides the
+    /// identical windowed wire contract for direct single-trace launches.
+    pub fn sequence_diagram_load(
+        &mut self,
+        req: dap::Request,
+        sender: Sender<DapMessage>,
+    ) -> Result<(), Box<dyn Error>> {
+        use crate::sequence_diagram::{PlayheadRef, SequenceDiagramLoadArgs, StreamingSequenceModel};
+
+        let args: SequenceDiagramLoadArgs = if req.arguments.is_null() {
+            SequenceDiagramLoadArgs::default()
+        } else {
+            req.load_args()?
+        };
+
+        self.ensure_sequence_diagram_model_with_config(args.config.as_deref());
+
+        let playhead = PlayheadRef {
+            process_id: Some("local".to_string()),
+            tick: Some(self.step_id.0),
+            step_id: Some(self.step_id.0),
+            timestamp_ns: None,
+        };
+        let response = self
+            .cached_sequence_diagram
+            .as_ref()
+            .map(|m| m.query(&args, Some(&playhead)))
+            .unwrap_or_else(|| StreamingSequenceModel::default().query(&args, Some(&playhead)));
+        self.respond_dap(req, serde_json::to_value(response)?, sender)?;
+        Ok(())
+    }
+
+    /// Single-trace `ct/sequence-diagram-stats` DAP handler.
+    pub fn sequence_diagram_stats(
+        &mut self,
+        req: dap::Request,
+        sender: Sender<DapMessage>,
+    ) -> Result<(), Box<dyn Error>> {
+        use crate::sequence_diagram::{SequenceDiagramStatsArgs, StreamingSequenceModel};
+
+        let args: SequenceDiagramStatsArgs = if req.arguments.is_null() {
+            SequenceDiagramStatsArgs::default()
+        } else {
+            req.load_args()?
+        };
+        self.ensure_sequence_diagram_model_with_config(args.config.as_deref());
+        let response = self
+            .cached_sequence_diagram
+            .as_ref()
+            .map(|m| m.stats(&args))
+            .unwrap_or_else(|| StreamingSequenceModel::default().stats(&args));
+        self.respond_dap(req, serde_json::to_value(response)?, sender)?;
+        Ok(())
+    }
+
+    /// Single-trace `ct/sequence-diagram-jump-match` DAP handler.
+    pub fn sequence_diagram_jump_match(
+        &mut self,
+        req: dap::Request,
+        sender: Sender<DapMessage>,
+    ) -> Result<(), Box<dyn Error>> {
+        use crate::sequence_diagram::{SequenceDiagramJumpMatchArgs, StreamingSequenceModel};
+
+        let args: SequenceDiagramJumpMatchArgs = if req.arguments.is_null() {
+            SequenceDiagramJumpMatchArgs::default()
+        } else {
+            req.load_args()?
+        };
+        self.ensure_sequence_diagram_model_with_config(args.config.as_deref());
+        let response = self
+            .cached_sequence_diagram
+            .as_ref()
+            .map(|m| m.jump_match(&args))
+            .unwrap_or_else(|| StreamingSequenceModel::default().jump_match(&args));
+        self.respond_dap(req, serde_json::to_value(response)?, sender)?;
+        Ok(())
+    }
+
     fn ensure_events_loaded(&mut self) -> Result<(), Box<dyn Error>> {
         if self.cached_events.is_none() || self.is_live_recreator_session() {
             let events_data = self.replay.load_events()?;
@@ -3169,6 +3450,7 @@ impl Handler {
             // gained since the terminal was last built.
             self.cached_terminal_events = None;
             self.cached_terminal_lines = None;
+            self.cached_sequence_diagram = None;
         }
         Ok(())
     }
@@ -3231,20 +3513,80 @@ impl Handler {
                 None
             }
         };
+        // Optional unified chronology filters (`importance`, `categories`, `schemaId`, `includeSpans`).
+        let chronology_filter = crate::chronology::ChronologyFilter {
+            importance: req
+                .arguments
+                .get("importance")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|raw| {
+                    if raw.eq_ignore_ascii_case("all") {
+                        None
+                    } else {
+                        crate::chronology::EventImportance::parse_str(raw)
+                    }
+                }),
+            categories: req
+                .arguments
+                .get("categories")
+                .and_then(serde_json::Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .filter_map(crate::chronology::EventCategory::parse_str)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            schema_id: req
+                .arguments
+                .get("schemaId")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+        };
+        let include_spans = req
+            .arguments
+            .get("includeSpans")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or_else(|| chronology_filter.is_active());
+
+        let chronology_merged: Option<Vec<ProgramEvent>> = if include_spans && !self.chronology_spans.is_empty() {
+            let base: &[ProgramEvent] = match &merged {
+                Some((events, _)) => events,
+                None => self.cached_events.as_deref().unwrap_or_default(),
+            };
+            let max_step = base.iter().map(|e| e.max_rr_ticks).max().unwrap_or(0);
+            Some(crate::chronology::merge_chronology_events(
+                base,
+                &self.chronology_spans,
+                max_step,
+            ))
+        } else {
+            None
+        };
+
         let recorded_of = |i: usize| -> Option<usize> {
-            match &merged {
-                Some((_, recorded)) => recorded[i],
-                None => Some(i),
+            if chronology_merged.is_some() {
+                None
+            } else {
+                match &merged {
+                    Some((_, recorded)) => recorded[i],
+                    None => Some(i),
+                }
             }
         };
         // Safety: `ensure_events_loaded` guarantees `cached_events` is Some.
-        let all_events: &[ProgramEvent] = match &merged {
-            Some((events, _)) => events,
-            None => match self.cached_events.as_ref() {
-                Some(events) => events,
-                None => {
-                    return Err("internal error: cached_events is None after population".into());
-                }
+        let all_events: &[ProgramEvent] = match &chronology_merged {
+            Some(events) => events,
+            None => match &merged {
+                Some((events, _)) => events,
+                None => match self.cached_events.as_ref() {
+                    Some(events) => events,
+                    None => {
+                        return Err("internal error: cached_events is None after population".into());
+                    }
+                },
             },
         };
 
@@ -3286,7 +3628,7 @@ impl Handler {
             .arguments
             .get("search")
             .and_then(serde_json::Value::as_str)
-            .map(str::to_lowercase)
+            .map(|s| s.trim().to_lowercase())
             .filter(|q| !q.is_empty());
         let positions: Vec<usize> = match search {
             Some(query) => {
@@ -3301,11 +3643,11 @@ impl Handler {
                     .into_iter()
                     .filter(|&i| {
                         let event = &all_events[i];
-                        event.content.to_lowercase().contains(&query)
-                            || event.high_level_path.to_lowercase().contains(&query)
-                            || recorded_of(i)
-                                .and_then(|r| marker_text.get(&r))
-                                .is_some_and(|text| text.contains(&query))
+                        let mtext = recorded_of(i)
+                            .and_then(|r| marker_text.get(&r))
+                            .or_else(|| marker_text.get(&event.event_index))
+                            .map(String::as_str);
+                        event_matches_search(event, mtext, &query)
                     })
                     .collect()
             }
@@ -3325,6 +3667,14 @@ impl Handler {
                 .collect(),
             None => positions,
         };
+        let positions: Vec<usize> = if chronology_filter.is_active() {
+            positions
+                .into_iter()
+                .filter(|&i| chronology_filter.matches(&all_events[i]))
+                .collect()
+        } else {
+            positions
+        };
         let (skip, take) = if count > 0 { (start, count) } else { (0, 20) };
         // `total` is the size of the list the pane pages through — the search
         // and the kind selection applied — which its scrollbar scrubber spans
@@ -3342,7 +3692,7 @@ impl Handler {
                 // The cached recorded list keeps its tick index; a merged
                 // list (a tracepoint run's events among them) is indexed for
                 // this request.
-                let best = if merged.is_some() {
+                let best = if merged.is_some() || chronology_merged.is_some() {
                     last_event_at_or_before(&event_tick_index_of(all_events), at)
                 } else {
                     if self.event_tick_index.is_none() {
@@ -3555,6 +3905,7 @@ impl Handler {
             .filter(|view| view.payload.key_value == args.key_value)
             .map(|view| PairIndexCounterpart {
                 recording_id: view.recording_id.clone(),
+                role: None,
                 step_id: view.step_id,
                 source_path: view.source_path.clone(),
                 source_line: view.source_line,
@@ -5507,15 +5858,17 @@ impl Handler {
     // }
 
     fn get_call_target(&self, loc: &SourceCallJumpTarget) -> Option<StepId> {
-        let mut line: Line = Line(loc.line as i64);
-        let mut path_id: PathId = self.load_path_id(&loc.path)?;
+        let mut matched_step_id: Option<StepId> = None;
         // M0/3 — a BOUNDED forward walk. This used to iterate
         // `steps_from(self.step_id)`, whose borrowed slice runs to the end of
         // the trace and so forced the whole step table to be materialized for a
         // loop that breaks at the first step whose enclosing function matches
-        // the clicked token — normally within a few steps of the cursor. (The
-        // old `TODO: eventually expose slice index?` here was asking for
-        // exactly this.)
+        // the clicked token — normally within a few steps of the cursor.
+        //
+        // Returning the matched `step.step_id` directly guarantees we enter the
+        // exact call reached from the current cursor position (for example, the
+        // call in loop iteration `k` after moving to iteration `k`), even when
+        // the callee's signature line itself recorded no step.
         //
         // `scan_steps_from` skips its start step and `steps_from` included it,
         // so the current step is tested first.
@@ -5530,8 +5883,15 @@ impl Handler {
                 return true;
             };
             if loc.token == function.name {
-                line = function.line;
-                path_id = function.path_id;
+                // `TraceProcessor` stamps the call-site step itself (`self.step_id`)
+                // with the callee's `call_key` when `Call` immediately follows `Step`.
+                // Only accept `self.step_id` itself when it is already at `function.line`
+                // (e.g. `<top-level>` entry); otherwise continue to the first executed
+                // step inside the callee.
+                if step.step_id == self.step_id && (step.path_id != function.path_id || step.line != function.line) {
+                    return true;
+                }
+                matched_step_id = Some(step.step_id);
                 return false;
             }
             true
@@ -5544,20 +5904,7 @@ impl Handler {
             self.reader.scan_steps_from(self.step_id, true, &mut check);
         }
 
-        if let Some(step_id) = self.get_closest_step_id(&SourceLocation {
-            line: line.into(),
-            path: self.reader.path(path_id).unwrap_or("").to_string(),
-            column: None,
-            condition: None,
-            log_message: None,
-            // Call jumps carry their own `behaviour` field and do not route it
-            // here; `Smart` keeps this helper doing exactly what it did.
-            behaviour: JumpBehaviour::Smart,
-        }) {
-            return Some(step_id);
-        }
-
-        None
+        matched_step_id
     }
 
     pub fn source_call_jump(
@@ -5566,14 +5913,27 @@ impl Handler {
         call_target: SourceCallJumpTarget,
         sender: Sender<DapMessage>,
     ) -> Result<(), Box<dyn Error>> {
-        if let Some(line_step_id) = self.get_closest_step_id(&SourceLocation {
-            line: call_target.line,
-            path: call_target.path.clone(),
-            column: None,
-            condition: None,
-            log_message: None,
-            behaviour: JumpBehaviour::Smart,
-        }) {
+        // If the debugger cursor is already on `(call_target.path, call_target.line)`
+        // (for instance, right after changing a loop iteration moved the cursor to
+        // the first statement of that iteration's block, and that statement calls
+        // `call_target.token`), stay at `self.step_id` instead of calling
+        // `get_closest_step_id`, whose strict `> self.step_id` search would skip
+        // this iteration and enter the NEXT iteration's call.
+        let target_path_ids = self.load_path_ids(&call_target.path);
+        let already_on_target_line = self
+            .reader
+            .step(self.step_id)
+            .is_some_and(|cur| cur.line == Line(call_target.line as i64) && target_path_ids.contains(&cur.path_id));
+        if !already_on_target_line
+            && let Some(line_step_id) = self.get_closest_step_id(&SourceLocation {
+                line: call_target.line,
+                path: call_target.path.clone(),
+                column: None,
+                condition: None,
+                log_message: None,
+                behaviour: JumpBehaviour::Smart,
+            })
+        {
             self.replay.jump_to(line_step_id)?;
             self.step_id = self.replay.current_step_id();
         }
@@ -6682,8 +7042,39 @@ impl Handler {
         arg: GoToTicksArguments,
         sender: Sender<DapMessage>,
     ) -> Result<(), Box<dyn Error>> {
-        self.replay.jump_to(StepId(arg.ticks))?;
-        self.step_id = self.replay.current_step_id();
+        // If this recording's worker is already stopped at the exact landing
+        // position of the requested `ticks` (e.g. bouncing back to a correlated
+        // peer that has not been stepped away from), skip the redundant
+        // `SeekToTicks` so cross-process navigation stays instantaneous.
+        let already_at_target = self.trace_kind == TraceKind::Recreator
+            && self
+                .last_goto_ticks
+                .is_some_and(|(req_ticks, landed)| req_ticks == arg.ticks && landed == self.step_id)
+            && self
+                .replay
+                .load_location(&mut self.expr_loader)
+                .map(|loc| !loc.path.is_empty() && loc.line > 0)
+                .unwrap_or(false);
+        if !already_at_target {
+            self.replay.jump_to(StepId(arg.ticks))?;
+            // On multi-threaded rr recordings, a background logger thread's tick
+            // count can be smaller than the main thread's dynamic-linker startup,
+            // landing before user symbols are mapped (empty path / line <= 0).
+            // When that happens, advance to the binary's entry point so the user
+            // always lands on real source with a valid stack frame.
+            if self.trace_kind == TraceKind::Recreator
+                && let Ok(loc) = self.replay.load_location(&mut self.expr_loader)
+                && (loc.path.is_empty() || loc.line <= 0)
+            {
+                info!(
+                    "goto_ticks({}) landed at unresolved location ({}:{}); advancing to entry",
+                    arg.ticks, loc.path, loc.line
+                );
+                let _ = self.replay.run_to_entry();
+            }
+            self.step_id = self.replay.current_step_id();
+            self.last_goto_ticks = Some((arg.ticks, self.step_id));
+        }
         self.complete_move(false, sender.clone())?;
         self.respond_dap(req, serde_json::json!({}), sender)?;
         Ok(())
@@ -7942,7 +8333,17 @@ impl Handler {
     /// recordings, an empty `rr ps`, or a worker error) keep the historical
     /// single thread `(1, "<thread 1>")`.
     pub fn collect_thread_descriptors(&mut self) -> Vec<(u32, String)> {
-        thread_descriptors_from_processes(self.replay.list_processes())
+        let live = self.is_live_recreator_session();
+        if !live && let Some(cached) = self.cached_thread_descriptors.as_ref() {
+            return cached.clone();
+        }
+        let result = self.replay.list_processes();
+        let cacheable = !live && result.is_ok();
+        let descriptors = thread_descriptors_from_processes(result);
+        if cacheable {
+            self.cached_thread_descriptors = Some(descriptors.clone());
+        }
+        descriptors
     }
 
     pub fn threads(&mut self, request: dap::Request, sender: Sender<DapMessage>) -> Result<(), Box<dyn Error>> {
@@ -10743,6 +11144,116 @@ mod tests {
     }
 
     #[test]
+    fn source_call_jump_from_first_loop_body_line_enters_that_iterations_call() -> Result<(), Box<dyn Error>> {
+        // 3 loop iterations where line 10 (first body statement) calls `helper`
+        // (signature line 2, first executed body step line 3) and line 11 also
+        // calls `helper`. Parking on line 10 of iteration 1 and clicking `helper`
+        // on line 10 MUST enter iteration 1's first `helper` call (NOT skip to
+        // iteration 2), and clicking `helper` on line 11 from line 10 of
+        // iteration 1 MUST enter iteration 1's second `helper` call.
+        let none_type = TypeRecord {
+            kind: TypeKind::None,
+            lang_type: "None".to_string(),
+            specific_info: TypeSpecificInfo::None,
+        };
+        let mut trace: Vec<TraceLowLevelEvent> = vec![
+            TraceLowLevelEvent::Path(PathBuf::from("/test/workdir/loop.nr")),
+            TraceLowLevelEvent::Function(FunctionRecord {
+                path_id: PathId(0),
+                line: Line(8),
+                name: "main".to_string(),
+            }),
+            TraceLowLevelEvent::Function(FunctionRecord {
+                path_id: PathId(0),
+                line: Line(2),
+                name: "helper".to_string(),
+            }),
+            TraceLowLevelEvent::Call(CallRecord {
+                function_id: FunctionId(0),
+                args: vec![],
+            }),
+            TraceLowLevelEvent::Type(none_type),
+        ];
+        // Step layout per iteration k (0, 1, 2):
+        //   loop header (line 9):             5*k + 0
+        //   first body stmt (line 10):        5*k + 1
+        //   helper body for line 10 (line 3): 5*k + 2
+        //   second body stmt (line 11):       5*k + 3
+        //   helper body for line 11 (line 3): 5*k + 4
+        for _ in 0..3 {
+            trace.push(TraceLowLevelEvent::Step(StepRecord {
+                path_id: PathId(0),
+                line: Line(9),
+            }));
+            trace.push(TraceLowLevelEvent::Step(StepRecord {
+                path_id: PathId(0),
+                line: Line(10),
+            }));
+            trace.push(TraceLowLevelEvent::Call(CallRecord {
+                function_id: FunctionId(1),
+                args: vec![],
+            }));
+            trace.push(TraceLowLevelEvent::Step(StepRecord {
+                path_id: PathId(0),
+                line: Line(3),
+            }));
+            trace.push(TraceLowLevelEvent::Return(codetracer_trace_types::ReturnRecord {
+                return_value: ValueRecord::None { type_id: TypeId(0) },
+            }));
+            trace.push(TraceLowLevelEvent::Step(StepRecord {
+                path_id: PathId(0),
+                line: Line(11),
+            }));
+            trace.push(TraceLowLevelEvent::Call(CallRecord {
+                function_id: FunctionId(1),
+                args: vec![],
+            }));
+            trace.push(TraceLowLevelEvent::Step(StepRecord {
+                path_id: PathId(0),
+                line: Line(3),
+            }));
+            trace.push(TraceLowLevelEvent::Return(codetracer_trace_types::ReturnRecord {
+                return_value: ValueRecord::None { type_id: TypeId(0) },
+            }));
+        }
+        let mut db = Db::new(&PathBuf::from("/test/workdir"));
+        let mut trace_processor = TraceProcessor::new(&mut db);
+        trace_processor.postprocess(&trace).unwrap();
+
+        let (sender, _r) = mpsc::channel();
+        let mut handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+
+        // Park at the beginning of iteration 1's block (line 10 -> StepId(6)).
+        seek_to(&mut handler, 6)?;
+        handler.source_call_jump(
+            dap::Request::default(),
+            SourceCallJumpTarget {
+                path: "/test/workdir/loop.nr".to_string(),
+                line: 10,
+                token: "helper".to_string(),
+            },
+            sender.clone(),
+        )?;
+        // Must enter iteration 1's first `helper` call (StepId(7)), NOT iteration 2's (StepId(12))!
+        assert_eq!(handler.step_id, StepId(7));
+
+        // Park at the beginning of iteration 1's block (line 10 -> StepId(6)) again,
+        // then click `helper` on line 11 -> must enter iteration 1's second `helper` call (StepId(9))!
+        seek_to(&mut handler, 6)?;
+        handler.source_call_jump(
+            dap::Request::default(),
+            SourceCallJumpTarget {
+                path: "/test/workdir/loop.nr".to_string(),
+                line: 11,
+                token: "helper".to_string(),
+            },
+            sender,
+        )?;
+        assert_eq!(handler.step_id, StepId(9));
+        Ok(())
+    }
+
+    #[test]
     fn run_to_cursor_refuses_to_rewind_when_the_line_will_not_run_again() -> Result<(), Box<dyn Error>> {
         // THE CASE THAT SEPARATES THE TWO COMMANDS. From step 6 the loop head
         // (line 2) has no hit left. `Smart` falls back to the line's LAST hit
@@ -11886,6 +12397,103 @@ mod tests {
             },
             stop_after: 0,
             with_locals: true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod event_load_search_tests {
+    use super::*;
+    use crate::chronology::{EventCategory, EventImportance};
+    use crate::correlation_markers::MarkerDirection;
+    use codetracer_trace_types::EventLogKind;
+
+    fn sample_event() -> ProgramEvent {
+        ProgramEvent {
+            kind: EventLogKind::TraceLogEvent,
+            semantic_kind: "gossipsub".to_string(),
+            content: "Published beacon block root 0xdeadbeef".to_string(),
+            rr_event_id: 7,
+            high_level_path: "beacon_chain/gossip.nim".to_string(),
+            high_level_line: 120,
+            metadata: r#"{"direction":"send","boundary":"block-gossip"}"#.to_string(),
+            bytes: 38,
+            stdout: false,
+            direct_location_rr_ticks: 4200,
+            tracepoint_result_index: -1,
+            event_index: 3,
+            base64_encoded: false,
+            max_rr_ticks: 9000,
+            source_generation: 0,
+            source_digest: String::new(),
+            importance: EventImportance::HighLevel,
+            category: EventCategory::P2p,
+            schema_id: "p2p".to_string(),
+            process_name: "cl_0_nimbus".to_string(),
+            span_id: 0,
+            duration_ms: 0,
+            response_size: 0,
+            status_label: "DELIVERED".to_string(),
+            status_tone: "success".to_string(),
+            fields: vec![
+                ("p2p.topic".to_string(), "/eth2/beacon_block".to_string()),
+                ("slot".to_string(), "42".to_string()),
+            ],
+            custom_html: String::new(),
+            start_geid: 0,
+        }
+    }
+
+    #[test]
+    fn event_matches_search_covers_message_category_process_marker_and_fields() {
+        let ev = sample_event();
+        let marker_row = MarkerEventRow {
+            event_index: 3,
+            marker_id: 1,
+            boundary_id: "block-gossip".to_string(),
+            direction: MarkerDirection::Send.as_str().to_string(),
+            key_text: "block_root".to_string(),
+            key_value: "0xCafeBabe".to_string(),
+            show_text: Some("summary".to_string()),
+            show_value: Some("Slot 42 Proposal".to_string()),
+            description: Some("Beacon gossip broadcast".to_string()),
+            format: Some("summary:80".to_string()),
+            source_path: "beacon_chain/gossip.nim".to_string(),
+            source_line: 120,
+            step_id: 4200,
+        };
+        let mtext = marker_search_text(&marker_row);
+
+        // Message (case-insensitive)
+        assert!(event_matches_search(&ev, Some(&mtext), "deadbeef"));
+        // Category
+        assert!(event_matches_search(&ev, Some(&mtext), "p2p"));
+        // Process name
+        assert!(event_matches_search(&ev, Some(&mtext), "cl_0_nimbus"));
+        // Correlation key name & value
+        assert!(event_matches_search(&ev, Some(&mtext), "block_root"));
+        assert!(event_matches_search(&ev, Some(&mtext), "cafebabe"));
+        // Structured field key & value
+        assert!(event_matches_search(&ev, Some(&mtext), "p2p.topic"));
+        assert!(event_matches_search(&ev, Some(&mtext), "beacon_block"));
+        // Status label
+        assert!(event_matches_search(&ev, Some(&mtext), "delivered"));
+        // Non-matching needle
+        assert!(!event_matches_search(&ev, Some(&mtext), "unrelated-token"));
+    }
+
+    #[test]
+    fn decode_event_log_marker_payload_accepts_milestone_kind() {
+        let mut ev = sample_event();
+        ev.metadata = r#"{"kind":"milestone","boundary_id":"eth-slot"}"#.to_string();
+        ev.content = r#"{"key":"12","show":"Slot 12 · Epoch 0"}"#.to_string();
+        let decoded = decode_event_log_marker_payload(&ev, 9);
+        assert!(decoded.is_some(), "milestone payload decodes");
+        if let Some(decoded) = decoded {
+            assert_eq!(decoded.direction, MarkerDirection::Milestone);
+            assert_eq!(decoded.boundary_id, "eth-slot");
+            assert_eq!(decoded.key_value, "12");
+            assert_eq!(decoded.show_value.as_deref(), Some("Slot 12 · Epoch 0"));
         }
     }
 }

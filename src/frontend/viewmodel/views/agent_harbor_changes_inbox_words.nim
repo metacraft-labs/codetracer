@@ -341,6 +341,10 @@ proc autoSwitchText*(on, compact: bool): string =
   if compact: (if on: AutoOn else: AutoOff)
   else: (if on: AutoSwitchOn else: AutoSwitchOff)
 
+var
+  cachedStepperKeySet: array[bool, bool]
+  cachedStepperKey: array[bool, string]
+
 proc stepperKey*(next: bool): string =
   ## The key the base keymap binds to Next or Previous in the Inbox's scope
   ## (`overlay_rows`: `]` and `[`), as a tooltip names it (IR-3: the key
@@ -353,10 +357,13 @@ proc stepperKey*(next: bool): string =
   ## them; the panel names its own, unmodified key. Each candidate is typed
   ## through the router in the panel's scope, as `chordFor` checks its rows,
   ## and named only when it lands on the operation.
+  if cachedStepperKeySet[next]:
+    return cachedStepperKey[next]
   let router = initKeymapRouter(bkCua, KeyDelivery(frontEnd: feWeb, platform: hostPlatform(),
                                                    keyProtocol: kpNative))
   let operation = if next: InboxNextOperation else: InboxPreviousOperation
   let path = @[element(ekWindow, "window"), pane(InboxPanelScope)]
+  var found = ""
   for b in router.effective.bindingsFor(operation):
     if tableOf(b) != InboxTable: continue
     var typed = router
@@ -364,8 +371,11 @@ proc stepperKey*(next: bool): string =
     for chord in b.chords:
       res = typed.route(SessionFacts(), path, nmNormal, chord, 0)
     if res.kind == erOperation and res.operation == operation and res.argument.len == 0:
-      return b.spelling
-  ""
+      found = b.spelling
+      break
+  cachedStepperKeySet[next] = true
+  cachedStepperKey[next] = found
+  found
 
 proc stepperTitle*(next: bool): string =
   ## Previous's or Next's tooltip: what it does and its key (N6).

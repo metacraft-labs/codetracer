@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 // Caption bar progress indicator styles (M9).
 //
 // The progress indicator sits in the caption/title bar area and shows
@@ -29,13 +30,13 @@
   gap 0.5rem
   padding 0.125rem 0.75rem
   font-size 0.75rem
-  font-family "SpaceGrotesk"
+  font-family FONT_UI
   min-height 1.5rem
   border-radius 0.125rem
   transition background-color 0.15s ease
 
   &:hover
-    background-color LIST_HOVER_BG
+    background-color colors-ui-surface-primary-secondary-hover
 
 // --- State-dependent colour coding ---
 //
@@ -137,12 +138,12 @@
   color colors-ui-text-primary-body
 
   &:hover
-    background-color LIST_HOVER_BG
+    background-color colors-ui-surface-primary-secondary-hover
 
 .caption-progress-milestone-icon
   // Space Mono deliberately (font rule, font_family.styl): the "[x]" / "[>]" /
   // "[ ]" marks are ASCII boxes that only line up in a fixed-width face.
-  font-family "SpaceMono", monospace
+  font-family FONT_CODE
   flex-shrink 0
   min-width 1.5rem
 

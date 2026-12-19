@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 // Space reserved for window controls the operating system paints on top of our
 // web contents.  On macOS `titleBarStyle: hidden` keeps the native traffic-light
 // buttons and `trafficLightPosition` (src/frontend/index/window.nim) puts them at
@@ -121,7 +122,7 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
   .debug-finished-background
     background-color: colors-ui-surface-base-panel
 
-// The 6em on the right reserves room for OUR minimise/maximise/close buttons —
+// The 6.675em on the right reserves room for OUR minimise/maximise/close buttons —
 // the `.window-menu` block `isonim_menu_shell_view` renders only when
 // `model.showWindowMenu` is true, which is Windows and Linux.  It used to be
 // unconditional, so on every other target the bar carried 96px of empty gutter
@@ -136,10 +137,14 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
 //
 // Tying the reserve to the element it reserves for means the three targets stop
 // needing to agree about it separately: Windows and Linux match `:has()` and
-// keep the 6em, macOS falls through to the traffic-light inset below, and the
+// keep the 6.675em, macOS falls through to the traffic-light inset below, and the
 // web keeps the same 0.25em it has on the left.
+//
+// 6.675em = the three buttons (3 x 1.725em) + their 0.3125em edge + the
+// 1.1875em of clear space the bar's contents kept before them when the buttons
+// were 1.5em wide and the reserve was 6em.
 #menu:has(> .window-menu)
-  padding-right: 6em
+  padding-right: 6.675em
 
 // Keep the bar's own controls clear of the OS-drawn window buttons.  The class is
 // set by the menu view when the platform paints its own controls over the bar
@@ -149,7 +154,7 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
 #menu.menu-shell--reserved-window-controls
   padding-left: NATIVE_WINDOW_CONTROLS_INSET
   // Match the right edge to the left so the centred command prompt is centred
-  // on the *window*, not merely between two unequal paddings.  The 6em default
+  // on the *window*, not merely between two unequal paddings.  The 6.675em default
   // reserves room for our own minimise/maximise/close buttons, which macOS
   // never renders (`showWindowMenu` is false there), so the reserve is dead
   // space and its asymmetry pulled the prompt off-centre.
@@ -196,20 +201,29 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
   margin-right: 0
   -webkit-app-region: no-drag
   z-index: 50
-  align-items: flex-end
+  // `center`, not `flex-end`: the 24px buttons sat on the row's bottom edge,
+  // which put their marks on 20px, one pixel below the logo and the toolbar
+  // (Nikolay, 2026-12-10).
+  align-items: center
   gap: 0
 
   // The three marks are stencils painted in the theme's icon colour
-  // (`icon/primary/default`), as `.value-history-button` and the origin badge
-  // draw theirs (button.styl): a mask uses only the file's SHAPE, so one file
+  // (`icon/primary/default`), drawn as masks the way `.value-history-button`
+  // and the origin badge draw theirs (button.styl): a mask uses only the file's SHAPE, so one file
   // serves every theme and the colour comes from the palette's role.  They
   // used to be `background-image`s named by per-palette variables, and the
   // light palette pointed those at 16px near-white (`#FDFDFD`) artwork: on the
   // light caption bar the buttons drew oversized white glyphs that read as
   // nothing.  Drawn at the artwork's own size (10x2, 14x11, 10x10 units), as
   // the dark theme always drew them.
+  //
+  // 40% larger than they were (Nikolay, 2026-12-10): the mark is 0.7em
+  // (was 0.5em).  Each button is 1.725em wide (was 1.5em): 2.1em would keep the
+  // old proportion, and Nikolay then asked for the marks 6px closer together
+  // (0.375em off each button), which leaves about 15px between two marks.  The
+  // height stays 1.5em: the caption bar's row is 26px.
   .menu-button-svg
-    width: 1.5em
+    width: 1.725em
     height: 1.5em
     border-radius: 50%
     background-color: colors-ui-icon-primary-default
@@ -217,35 +231,53 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
     mask-position: center
     -webkit-mask-repeat: no-repeat
     mask-repeat: no-repeat
-    // Fixed 0.5em icon within the 1.5em circle: the mark is small relative to
-    // the button, giving breathing room inside each circle.
-    -webkit-mask-size: 0.5em
-    mask-size: 0.5em
+    // Fixed 0.7em mark within the 1.725em x 1.5em button: the mark is small
+    // relative to the button, giving breathing room around it.
+    -webkit-mask-size: 0.7em
+    mask-size: 0.7em
 
     &.minimize
       -webkit-mask-image: url('../../public/resources/window/minimize_window_dark.svg')
       mask-image: url('../../public/resources/window/minimize_window_dark.svg')
       opacity: 1
-      // Centre the minimize line vertically, same as the other icons.
-      -webkit-mask-position: center 50%
-      mask-position: center 50%
+      // The line sits on the BOTTOM edge of the other two marks, not on their
+      // middle (Nikolay, 2026-12-10).  Those are 0.7em tall and centred in the
+      // 1.5em button, so their bottom edge is (1.5em - 0.7em) / 2 = 0.4em above
+      // the button's.
+      -webkit-mask-position: left 50% bottom 0.4em
+      mask-position: left 50% bottom 0.4em
 
     // The restore button shows the maximize mark, so the button looks the
     // same whichever state the window is in.
+    //
+    // Sized by HEIGHT, as the close mark is: the artwork is wider than it is
+    // tall (13.6 x 10 against the cross's 10 x 10.2), so at one shared width
+    // the box came out 9px tall beside an 11px cross.  At one shared height
+    // both are 0.7em tall and the box is the wider of the two, as drawn
+    // (Nikolay, 2026-12-10).
     &.restore,
     &.maximize
       -webkit-mask-image: url('../../public/resources/window/maximize_window_dark.svg')
       mask-image: url('../../public/resources/window/maximize_window_dark.svg')
+      -webkit-mask-size: auto 0.7em
+      mask-size: auto 0.7em
       opacity: 1
 
     &.close
       -webkit-mask-image: url('../../public/resources/window/close_window_dark.svg')
       mask-image: url('../../public/resources/window/close_window_dark.svg')
+      -webkit-mask-size: auto 0.7em
+      mask-size: auto 0.7em
       opacity: 1
       font-size: inherit !important
 
+    // D-65: hover adds contrast.  On light, fading to 50 % made the mark
+    // paler, so it darkens instead; dark keeps its fade.
     &:hover
-      opacity: 0.5;
+      if COLOR_MODE is defined and COLOR_MODE == "Light"
+        background-color: colors-ui-icon-primary-default-hover
+      else
+        opacity: 0.5
 
 #menu
   /* based on design : psd file and krita color selector */
@@ -299,21 +331,20 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
       min-width: 0
 
   #menu-root
-    height: 100%
+    // The caption-bar button height (CONTROL_HEIGHT_LG), so its hover fill is
+    // the same 28px square as the buttons beside it; `100%` gave the 26px of
+    // `#navigation-menu` and a shorter highlight.
+    height: CONTROL_HEIGHT_LG
     display: flex
     width: fit-content
     min-width: fit-content
     align-items: center
     justify-content: center
 
-    // No POINTER feedback on hover or active: the logo reads as part of the
-    // caption bar rather than as a raised button, so it deliberately keeps
-    // the bar's own background in both states instead of the highlight
-    // `.ct-button-image-md-secondary` gives every other icon button.
-    &:hover:not(:disabled)
-      background-color: colors-ui-surface-primary-default !important
-    &:active
-      background-color: colors-ui-surface-primary-default !important
+    // Hover and pressed: the same fill as every other caption-bar button
+    // (D-47, the `#menu button[...]` rule further down, which matches this
+    // button too).  Nikolay, 2026-12-11: the logo opens the application menu,
+    // so it should answer the pointer like the buttons beside it.
 
     // The KEYBOARD focus ring stays.  `:focus-visible` only matches keyboard
     // focus, never a mouse press, so suppressing it buys nothing visually and
@@ -323,10 +354,11 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
     // unable to see where focus is (WCAG 2.4.7).  If the ring is the wrong
     // shape here, restyle it; do not remove it.
 
-    // Canonical CodeTracer brand mark: `ct_logo_dark.svg` has a `0 0 20 21`
-    // viewBox with vertical arrow tips reaching y=0 and y=20.2593, so `contain`
-    // preserves both tips uncropped inside the square icon box. Dark mode keeps
-    // the asset's `#F3F3F3` (`colors-grey-50`) luminance matching noirstudio.dev;
+    // Canonical CodeTracer brand mark (the 2026-12 symbol): `ct_logo_dark.svg`
+    // has a `0 0 176 185` viewBox with vertical arrow tips reaching y=0 and
+    // y=184.282, so `contain` preserves both tips uncropped inside the square
+    // icon box. Dark mode keeps the asset's `#F3F3F3` (`colors-grey-50`)
+    // luminance matching noirstudio.dev;
     // light mode paints `colors-ui-icon-primary-default` so the symbol stays
     // crisp on the light caption bar.
     #menu-logo-img
@@ -350,12 +382,16 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
       padding-right: 0.625rem
 
   #menu-main
-    font-family: "SpaceGrotesk"
+    font-family: FONT_UI
     // D-26, in every theme.
     font-size: 0.875rem
     width: fit-content
     min-width: 12em
-    padding: 0
+    // The rows stand 4px inside the frame, as in every menu (DROPDOWN_INSET,
+    // shared_widgets.styl; D-51).  A submenu is placed from this box's inside
+    // edge (`nestedStyleString`, ui/menu.nim) and has the same inset, so its
+    // first row still lines up with the row that opened it.
+    padding: DROPDOWN_INSET
     position: absolute
     // Below the caption bar, by the gap every other menu leaves below its
     // trigger (DROPDOWN_TRIGGER_GAP, components/shared_widgets.styl).  This
@@ -539,10 +575,10 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
 
   #menu-elements
     width: 100%
-    // Clips the end rows to the surface's curve, so it has to be the surface's
-    // curve — see DROPDOWN_RADIUS in components/shared_widgets.styl.
+    // The rows stand DROPDOWN_INSET inside the surface (D-51), so they no
+    // longer reach its corners and are not clipped to its curve: every row is
+    // square.
     overflow: hidden
-    border-radius: DROPDOWN_RADIUS
 
   .menu-node-container
     width: 100%
@@ -552,7 +588,7 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
     font-size: 1em
     width: fit-content
     min-width: 12em
-    padding: 0
+    padding: DROPDOWN_INSET
     // CHROME ONLY, for the second reason given on `#menu-main` above: a submenu
     // is rebuilt on every pointer move within it, so the reveal animation
     // replayed from `opacity: 0` each time.  The clip is kept — a submenu's
@@ -561,12 +597,8 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
     overflow: hidden
 
   #menu-elements, .menu-nested-elements
-    .menu-node-container:first-child > .ct-menu-item
-      border-radius: DROPDOWN_RADIUS DROPDOWN_RADIUS 0 0
-
     .menu-node-container:last-child > .ct-menu-item
       border-bottom: none
-      border-radius: 0 0 DROPDOWN_RADIUS DROPDOWN_RADIUS
 
   // `.menu-enabled` / `.menu-disabled` are semantic hooks only — the enabled
   // and disabled *appearance* of a menu row is owned by `.ct-menu-item` and
@@ -643,7 +675,7 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
     // The list hover (LIST_HOVER_BG, button.styl); these rows had none.  In
     // light they are a dropdown's rows and take its hover (D-30).
     &:hover
-      background-color: by-mode(LIST_HOVER_BG, DROPDOWN_HOVER_BG)
+      background-color: by-mode(colors-ui-surface-primary-secondary-hover, DROPDOWN_HOVER_BG)
 
   .menu-sub-group-separator
     display: none
@@ -671,9 +703,14 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
   height: CONTROL_HEIGHT_LG
   max-height: CONTROL_HEIGHT_LG
 
-// The logo keeps no outline: it reads as part of the caption bar, not as a
-// button (see its hover rule above), so it opts out of the icon-button outline
-// every other icon button carries (button.styl).
+// The logo keeps no outline, like the other caption-bar buttons (D-47), so it
+// opts out of the icon-button outline every other icon button carries
+// (button.styl).
+//
+// `#menu-root` IS the button (isonim_menu_shell_view.nim), so the selector has
+// to name it directly.  The descendant form alone matched nothing, and the
+// logo drew the outline on Linux and Windows, the two platforms that show it.
+#menu #menu-root[class*="ct-button-image-"],
 #menu #menu-root [class*="ct-button-image-"]
   border: none !important
 
@@ -682,7 +719,9 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
 // fill is the canvas, so a button reads as part of the bar; on hover, and while
 // it is open or switched on, the fill is the panel colour.  Open / on also
 // carries the action border where the button has one.  Disabled stays on the
-// canvas with a dimmed icon (D-20).  The logo is not a button here (above).
+// canvas with a dimmed icon (D-20).  The logo (`#menu-root`) takes these states
+// too (2026-12-11); the `:not(:where(#menu-root *))` only skips what sits
+// INSIDE it, the mark itself, so the mark never gets a fill of its own.
 #menu button[class*="ct-button-image-"]:not(:where(#menu-root *))
   background-color: colors-ui-surface-base-canvas !important
 

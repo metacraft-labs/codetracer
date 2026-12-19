@@ -71,6 +71,12 @@ when defined(js):
     button.setAttribute(cstring"class", cstring(badgeClassFor(summary, iconOnly)))
     button.setAttribute(cstring"aria-label",
                         cstring(ariaLabelForSummary(summary, prefs, atSidePanel)))
+    # The same words as the shared tooltip (D-31), as the Variables row's
+    # origin button has.  The icon-only button (the Flow value chip, the
+    # value-history row) had none, so hovering it told nothing (Nikolay,
+    # 2026-12-11).
+    button.setAttribute(cstring"title",
+                        cstring(ariaLabelForSummary(summary, prefs, atSidePanel)))
     if summary.isPlaceholder:
       let token = tokenForSummary(summary)
       if token.len > 0:

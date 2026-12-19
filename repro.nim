@@ -354,6 +354,20 @@ else:
     "-lzip"
   ]
 
+# The nix-wrapped GCC injects `/usr/include` via `NIX_CFLAGS_COMPILE` as
+# `-idirafter /usr/include`.  The reprobuild daemon inherits env from its
+# start-up shell: when it was started before the nix dev shell entered,
+# NIX_CFLAGS_COMPILE is absent and headers like `<bpf/libbpf.h>` — which
+# live at `/usr/include/bpf/libbpf.h` on NixOS via the compat layer — are
+# not found by the C compile step.  Add the path unconditionally for Linux
+# native edges so the build is independent of the daemon's start-up env.
+# `-idirafter` has lower priority than any `-I` path, so it cannot shadow
+# a header that reprobuild supplies through a tool-identity realisation.
+when defined(linux):
+  const NativePassC = @["-idirafter /usr/include"]
+else:
+  const NativePassC = @[]
+
 proc codeTracerWorkspaceRoot(projectRoot: string): string =
   for candidate in [projectRoot.parentDir, projectRoot.parentDir.parentDir]:
     if candidate.len == 0:
@@ -1157,6 +1171,7 @@ package codeTracer:
               warningsOn = true,
               hintsOn = true,
               dynlibOverrides = NativeDynlibOverrides,
+              passC = NativePassC,
               passL = NativePassL,
               nimcache = nimcachePath,
               paths = CodeTracerNimPaths,
@@ -2245,6 +2260,19 @@ package codeTracer:
           "  [ -x \"$binary\" ] || continue\n" &
           "  codesign -s - --force \"$binary\" 2>/dev/null || true\n" &
           "done\n" &
+          # The design system's font files, into the bundle beside its
+          # stylesheets, and the stylesheets and pages pointed at them.  The
+          # stylesheets name the fonts by the development tree's path
+          # (`../../../../libs/...`), which from `Contents/MacOS/frontend/styles`
+          # lands on `CodeTracer.app/libs` — not part of the bundle — so the
+          # published app drew every text in a stand-in face.  One script for
+          # every package (see its header); it fails the build if a font is
+          # missing rather than ship a bundle without them.
+          "pages=\"\"\n" &
+          "for page in index.html subwindow.html src/index.html src/subwindow.html; do\n" &
+          "  if [ -f \"$MACOS/$page\" ]; then pages=\"$pages $MACOS/$page\"; fi\n" &
+          "done\n" &
+          "python3 scripts/package-design-system-fonts.py \"$MACOS/frontend/styles\" $pages\n" &
           # Shell completion: the scripts the bundle's own `ct completion
           # <shell>` prints, under the prefix's share/ (`Contents/MacOS` is
           # CODETRACER_PREFIX): share/bash-completion/completions/ct,
@@ -2284,7 +2312,10 @@ package codeTracer:
             "scripts/stage-desktop-node-modules.py",
             "ci/test/electron-supply-chain-closure.py",
             "node-packages/package.json",
-            "node-packages/yarn.lock"
+            "node-packages/yarn.lock",
+            # The fonts packaged into the bundle, and the script that does it.
+            "scripts/package-design-system-fonts.py",
+            "libs/codetracer-design-system"
           ],
           extraOutputsValue = @["non-nix-build/CodeTracer.app"],
           afterValue = codetracerActions & frontendActions & styleActions)
@@ -2450,7 +2481,14 @@ package codeTracer:
           "const NM=path.join(APP_ROOT,'node_modules');" &
           "if(fs.existsSync('node_modules'))" &
             "py(['scripts/stage-desktop-node-modules.py','stage','node_modules',NM]);" &
-          "py(['scripts/stage-desktop-node-modules.py','relink',APP_ROOT,NM]);"
+          "py(['scripts/stage-desktop-node-modules.py','relink',APP_ROOT,NM]);" &
+          # The design system's font files beside the stylesheets, as in the
+          # macOS bundle (see `macos-app` and the script's header): the
+          # stylesheets' development-tree paths reach above the app folder.
+          "const PAGES=['index.html','subwindow.html','src/index.html','src/subwindow.html']" &
+            ".map(p=>path.join(APP_ROOT,p)).filter(p=>fs.existsSync(p));" &
+          "py(['scripts/package-design-system-fonts.py'," &
+            "path.join(APP_ROOT,'frontend','styles'),...PAGES]);"
         let windowsApp = node(
           args = @["-e", windowsAppScript],
           actionId = "windows-app",
@@ -2462,7 +2500,10 @@ package codeTracer:
             "scripts/stage-desktop-node-modules.py",
             "ci/test/electron-supply-chain-closure.py",
             "node-packages/package.json",
-            "node-packages/yarn.lock"
+            "node-packages/yarn.lock",
+            # The fonts packaged into the app, and the script that does it.
+            "scripts/package-design-system-fonts.py",
+            "libs/codetracer-design-system"
           ],
           extraOutputs = @[appRoot],
           after = codetracerActions & frontendActions & styleActions)

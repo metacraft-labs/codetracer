@@ -62,9 +62,17 @@ import ./editor_dom_frame
 export editor_dom_frame, editor_chrome_settings
 
 const
-  GlyphMarginPx* = 12
+  GlyphInsetPx* = 4
+    ## Clear space left of the breakpoint / tracepoint marks (as
+    ## `ui/shared_editor.nim`'s, Nikolay 2026-12-14): the lane grows by it and
+    ## the marks keep their 12px slot.
+  GlyphGapPx* = 4
+    ## Clear space right of the marks, before the current line's triangle: a
+    ## tracepoint's ring overlapped it by about 1.4px; 4px leaves at least 2px
+    ## between the ring and the triangle (3.5px from a plain dot) (Nikolay, 2026-12-14).
+  GlyphMarginPx* = GlyphInsetPx + 12 + GlyphGapPx
   LineDecorationsPx* = 6
-  FoldingPx* = 16
+  FoldingPx* = 19
   GutterPointerPadPx* = 10
   GutterTextGapPx* = 10
   ScrollbarPx* = 10
@@ -72,8 +80,8 @@ const
     ## On the editor's root: present on the shared editor, never on Monaco's.
   FoldedEllipsis* = " ⋯ "
     ## Monaco's folded-line ellipsis.
-  FoldChevronCollapsedPath* = "M6.25 4.5L9.75 8L6.25 11.5"
-  FoldChevronExpandedPath* = "M4.5 6.25L8 9.75L11.5 6.25"
+  FoldChevronCollapsedPath* = "M10.08 8.0L5.707 3.68L6.347 3.04L10.987 7.733L10.987 8.32L6.347 13.013L5.707 12.373Z"
+  FoldChevronExpandedPath* = "M8.0 10.08L12.32 5.707L12.96 6.347L8.267 10.987L7.68 10.987L2.987 6.347L3.627 5.707Z"
 
 # ---------------------------------------------------------------------------
 # Values
@@ -255,14 +263,15 @@ var desktopLanguagesAdded = false
 
 proc editorLexerFor*(path, language: string): LexerId =
   ## The tokenizer the shared editor colours `path` with: the extension's,
-  ## else Monaco's language id's. Nim, which the terminal colours with its
-  ## grammar, is coloured with the desktop's own Monarch definition
-  ## (`languages/nimLanguage.js`), as Monaco colours it.
-  if language == "nim" or lowerExtension(path) in [".nim", ".nims", ".nimble"]:
+  ## else Monaco's language id's. Nim and Web3/ZK languages (`.sol`, `.cairo`,
+  ## `.move`, `.circom`, `.leo`, `.masm`, `.sw`, `.ak`, `.cdc`, `.tolk`) use
+  ## CodeTracer's own desktop Monarch definitions (`monarch_desktop_languages.json`).
+  let desktop = desktopLexerForLanguage(path, language)
+  if desktop != lxNone:
     if not desktopLanguagesAdded:
       desktopLanguagesAdded = true
       addMonarchDefinitions(DesktopMonarchDefinitions)
-    return lxNim
+    return desktop
   if language in ["assembly", "asm"] or lowerExtension(path) in [".asm", ".s"]:
     return lxAsm
   result = lexerForPath(path)
@@ -312,7 +321,7 @@ proc editorStyleThemeRules(dark: bool): string =
   "  box-sizing: border-box; }\n" &
   scope & " .margin .ct-gutter-separator { background: " & gutterSep & "; }\n" &
   scope & " .margin .current-line-margin-both { background: " & activeLineTint & "; border: none; }\n" &
-  scope & " .margin .ct-gutter-exec-row { background: linear-gradient(to right, " & execLineTint & " 0, " & execLineTint & " var(--ct-gutter-sep-left, 100%), transparent var(--ct-gutter-sep-left, 100%)); }\n" &
+  scope & " .margin .ct-gutter-exec-row { background-color: " & execLineTint & "; }\n" &
   scope & " .margin .ct-gutter-exec-row .current-line-margin-both { background: transparent; }\n" &
   scope & " .line-numbers { color: var(--vscode-editorLineNumber-foreground, " & num & "); }\n" &
   scope & " .line-numbers.active-line-number {\n" &
@@ -381,16 +390,17 @@ proc editorFrameStylesheet*(): string =
   border-bottom: 2px dotted var(--vscode-editorInfo-foreground, #3794ff); }
 .ct-shared-editor .ct-fold-toggle {
   cursor: pointer; text-align: center;
+  font-size: 0.8rem;
   display: flex; align-items: center; justify-content: center;
   transition: opacity 120ms ease; }
 .ct-shared-editor .ct-fold-toggle[data-folded="false"] { opacity: 0; }
 .ct-shared-editor .margin:hover .ct-fold-toggle[data-folded="false"],
-.ct-shared-editor .ct-fold-toggle[data-folded="false"]:focus-visible { opacity: 0.78; }
-.ct-shared-editor .ct-fold-toggle[data-folded="true"] { opacity: 0.85; }
+.ct-shared-editor .ct-fold-toggle[data-folded="false"]:focus-visible { opacity: 1; }
+.ct-shared-editor .ct-fold-toggle[data-folded="true"] { opacity: 1; }
 .ct-shared-editor .ct-fold-toggle:hover { opacity: 1; }
-.ct-shared-editor[data-ct-fold-controls="always"] .ct-fold-toggle[data-folded="false"] { opacity: 0.78; }
+.ct-shared-editor[data-ct-fold-controls="always"] .ct-fold-toggle[data-folded="false"] { opacity: 1; }
 .ct-shared-editor[data-ct-fold-controls="never"] .ct-fold-toggle { display: none; }
-.ct-shared-editor .ct-fold-chevron { pointer-events: none; display: block; }
+.ct-shared-editor .ct-fold-chevron { pointer-events: none; display: block; width: 1em; height: 1em; }
 .ct-shared-editor .ct-gutter-vcs-bar {
   position: absolute; top: 1px; bottom: 1px; width: 3px; border-radius: 1.5px;
   pointer-events: none; }
@@ -797,23 +807,19 @@ proc createSvgNode[R, N](r: R; tag: string): N =
     r.createElement(tag)
 
 proc appendFoldChevron*[R, N](r: R; parent: N; folded: bool) =
-  ## Crisp 1.2px-stroke geometric inline SVG chevron for pages without the
+  ## Exact Codicon filled-outline inline SVG chevron for pages without the
   ## codicon font.
   mixin setAttribute, appendChild
   let svg = createSvgNode[R, N](r, "svg")
   r.setAttribute(svg, "class", "ct-fold-chevron")
   r.setAttribute(svg, "viewBox", "0 0 16 16")
-  r.setAttribute(svg, "width", "12")
-  r.setAttribute(svg, "height", "12")
+  r.setAttribute(svg, "width", "13")
+  r.setAttribute(svg, "height", "13")
   r.setAttribute(svg, "aria-hidden", "true")
   let path = createSvgNode[R, N](r, "path")
   r.setAttribute(path, "d",
     if folded: FoldChevronCollapsedPath else: FoldChevronExpandedPath)
-  r.setAttribute(path, "fill", "none")
-  r.setAttribute(path, "stroke", "currentColor")
-  r.setAttribute(path, "stroke-width", "1.2")
-  r.setAttribute(path, "stroke-linecap", "round")
-  r.setAttribute(path, "stroke-linejoin", "round")
+  r.setAttribute(path, "fill", "currentColor")
   r.appendChild(svg, path)
   r.appendChild(parent, svg)
 
@@ -853,8 +859,7 @@ proc gutterRow[R, N](r: R; g: EditorFrameGeometry; l: EditorFrameLine): N =
     r.setStyle(hl, "position", "absolute")
     r.setStyle(hl, "top", "0px")
     r.setStyle(hl, "left", "0px")
-    let hlW = if g.foldPx > 0: max(0, g.gutterPx - g.foldPx) else: g.gutterPx
-    r.setStyle(hl, "width", $hlW & "px")
+    r.setStyle(hl, "width", "100%")
     r.setStyle(hl, "height", "100%")
     r.setStyle(hl, "pointer-events", "none")
     r.appendChild(row, hl)
@@ -891,11 +896,13 @@ proc gutterRow[R, N](r: R; g: EditorFrameGeometry; l: EditorFrameLine): N =
     r.appendChild(num, r.createTextNode(l.numberLabel))
   r.appendChild(row, num)
   if l.foldable and g.foldPx > 0:
+    let foldLeft = max(0, g.gutterPx - g.foldPx) + 1
+    let foldW = max(0, g.gutterPx - foldLeft)
     let fold = r.createElement("div")
     r.setStyle(fold, "position", "absolute")
-    r.setStyle(fold, "left", $(g.gutterPx - g.foldPx) & "px")
+    r.setStyle(fold, "left", $foldLeft & "px")
     r.setStyle(fold, "top", "0px")
-    r.setStyle(fold, "width", $g.foldPx & "px")
+    r.setStyle(fold, "width", $foldW & "px")
     r.setStyle(fold, "height", $g.lineHeight & "px")
     r.setAttribute(fold, "data-ct-target", "fold")
     r.setAttribute(fold, "class",
@@ -922,6 +929,9 @@ proc glyphCell[R, N](r: R; g: EditorFrameGeometry; l: EditorFrameLine): N =
   r.setStyle(result, "left", "0px")
   r.setStyle(result, "top", $l.top & "px")
   r.setStyle(result, "width", $GlyphMarginPx & "px")
+  r.setStyle(result, "box-sizing", "border-box")
+  r.setStyle(result, "padding-left", $GlyphInsetPx & "px")
+  r.setStyle(result, "padding-right", $GlyphGapPx & "px")
   r.setStyle(result, "height", $g.lineHeight & "px")
   r.setAttribute(result, "data-line", $l.line1)
   r.setAttribute(result, "data-ct-target", "glyph")

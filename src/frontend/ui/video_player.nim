@@ -19,9 +19,9 @@ import
   shader_debug,
   visual_replay_client_factory
 
-import std/[json, options]
+import std/[json, math, options, tables]
 import ../viewmodel/page_lifetime
-import isonim/core/signals
+import isonim/core/[async_compat, signals]
 import isonim/web/dom_api as dom_api
 import isonim/web/web_renderer
 import ./panel_host
@@ -29,33 +29,94 @@ import ../viewmodel/input/dom_pointer
 from std/jsffi import JsObject, to, `[]`
 from ../viewmodel/session_vm import SessionViewModel
 
+var visualReplayPanesByStore = initTable[int, VisualReplayPanesVM]()
+  ## Per-session Visual Replay panes models (keyed by ReplayDataStore.storeId,
+  ## or 0 when unbound). Preserves each session's timeline position, LIVE/History
+  ## mode, livePreviewFps, Precision window, spatial zoom/pan, and pixel selection
+  ## across multi-process workspace tab switches with zero cross-session bleed.
 var visualReplayPanesInstance: VisualReplayPanesVM
-  ## The three Visual Replay panes' ONE model (`visual_replay_panes_vm`): the
-  ## frame, the transport, the pixel history and the shader debugger over
-  ## one player — the model the terminal and the GPUI window draw too.
+  ## The SHOWN session's VisualReplayPanesVM.
 var videoPlayerFrameVMInstance: FrameViewerVM
 var videoPlayerVMInstance: VideoPlayerVM
 
+proc wireLivePreviewFeed(panes: VisualReplayPanesVM) =
+  if panes.isNil or panes.player.isNil or panes.frame.isNil:
+    return
+  let p = panes
+  p.player.onLivePreviewRequest = proc() =
+    if not p.player.isLiveMode.val or p.player.livePreviewFps.val <= 0.0:
+      return
+    if p.frame.client.isNil or p.frame.client.playerUrl.len == 0:
+      return
+    let fut = p.frame.client.getInfo()
+    async_compat.onComplete(fut,
+      onSuccess = proc(info: VisualReplayInfo) =
+        if info.frameCount > 0:
+          p.frame.frameCount.val = info.frameCount
+        if info.width > 0:
+          p.frame.frameWidth.val = info.width
+        if info.height > 0:
+          p.frame.frameHeight.val = info.height
+        if info.clearFrames.len > 0:
+          p.frame.clearFrames.val = info.clearFrames
+        if info.live and not p.player.liveSessionAvailable.val:
+          p.player.liveSessionAvailable.val = true
+        if not p.player.isLiveMode.val:
+          return
+        if info.frameCount > 0:
+          let latest = info.frameCount - 1
+          p.frame.loadLivePreviewFrame(latest, shouldApply = proc(): bool =
+            p.player.isLiveMode.val),
+      onError = proc(msg: string) =
+        discard msg)
+
+proc ensureVisualReplayPanesForStore(store: ReplayDataStore = nil;
+                                     activate = true): VisualReplayPanesVM =
+  ## Per-session panes model over one player client. Each ReplayDataStore gets
+  ## its own independent VisualReplayPanesVM so switching sessions (e.g. client
+  ## <-> server in one workspace) never bleeds or resets Visual Replay state.
+  let key = if store.isNil: 0 else: store.storeId
+  var panes: VisualReplayPanesVM
+  if visualReplayPanesByStore.hasKey(key):
+    panes = visualReplayPanesByStore[key]
+    if not store.isNil:
+      panes.frame.bindReplayStore(store)
+      panes.history.bindReplayStore(store)
+      panes.shader.bindReplayStore(store)
+  else:
+    if key != 0 and visualReplayPanesByStore.hasKey(0) and
+        visualReplayPanesByStore.len == 1 and visualReplayPanesByStore[0].frame.store.isNil:
+      # Adopt the pre-session bootstrap instance for the first real session.
+      panes = visualReplayPanesByStore[0]
+      visualReplayPanesByStore.del(0)
+      visualReplayPanesByStore[key] = panes
+      panes.frame.bindReplayStore(store)
+      panes.history.bindReplayStore(store)
+      panes.shader.bindReplayStore(store)
+    else:
+      panes = createPageLived(proc(): VisualReplayPanesVM =
+        createVisualReplayPanesVM(createInactiveVisualReplayClient(""), store))
+      wireLivePreviewFeed(panes)
+      visualReplayPanesByStore[key] = panes
+  if activate:
+    visualReplayPanesInstance = panes
+    videoPlayerFrameVMInstance = panes.frame
+    videoPlayerVMInstance = panes.player
+    pixel_history.bindPixelHistoryVM(panes.history)
+    shader_debug.bindShaderDebugVM(panes.shader)
+  panes
+
 proc ensureVisualReplayPanes(store: ReplayDataStore = nil): VisualReplayPanesVM =
-  ## The panes' model, made on first use with no player yet (`setClient`
-  ## gives it the session's). The Pixel History and Shader Debug panes take
-  ## their ViewModels from it, so a picked pixel's history is asked of the
-  ## player the frame came from.
-  if visualReplayPanesInstance.isNil:
-    visualReplayPanesInstance = createPageLived(proc(): VisualReplayPanesVM =
-      createVisualReplayPanesVM(createInactiveVisualReplayClient(""), store))
-    videoPlayerFrameVMInstance = visualReplayPanesInstance.frame
-    videoPlayerVMInstance = visualReplayPanesInstance.player
-  elif not store.isNil:
-    visualReplayPanesInstance.frame.bindReplayStore(store)
-    visualReplayPanesInstance.history.bindReplayStore(store)
-    visualReplayPanesInstance.shader.bindReplayStore(store)
-  visualReplayPanesInstance
+  ensureVisualReplayPanesForStore(store, activate = true)
 
 pixel_history.pixelHistoryVMProvider = proc(): PixelHistoryVM =
   ensureVisualReplayPanes().history
+pixel_history.pixelHistoryVMForStore = proc(store: ReplayDataStore): PixelHistoryVM =
+  ensureVisualReplayPanesForStore(store, activate = false).history
 shader_debug.shaderDebugVMProvider = proc(): ShaderDebugVM =
   ensureVisualReplayPanes().shader
+shader_debug.shaderDebugVMForStore = proc(store: ReplayDataStore): ShaderDebugVM =
+  ensureVisualReplayPanesForStore(store, activate = false).shader
 
 proc currentVideoPlayerVM*(): VideoPlayerVM =
   ## Accessor used by the global ClientAction dispatcher in ``ui_js.nim`` to
@@ -70,7 +131,7 @@ proc currentVideoPlayerVM*(): VideoPlayerVM =
 const initialVisualReplayIndexingDraw = 999
 
 proc syncVisualReplaySessionIntoPlayerVM*() =
-  if videoPlayerFrameVMInstance.isNil:
+  if videoPlayerFrameVMInstance.isNil or visualReplayPanesInstance.isNil:
     return
   let session = data.activeSession
   let playerUrl =
@@ -97,9 +158,24 @@ proc syncVisualReplaySessionIntoPlayerVM*() =
   if session.visualReplayAvailable and playerUrl.len > 0 and
       videoPlayerFrameVMInstance.frameImageSrc.val.len == 0 and
       not videoPlayerFrameVMInstance.loading.val:
-    videoPlayerFrameVMInstance.loadFrameForDraw(
-      initialVisualReplayIndexingDraw, seekSource = false)
-    videoPlayerFrameVMInstance.loadInfo()
+    let panes = visualReplayPanesInstance
+    let infoFut = panes.frame.client.getInfo()
+    async_compat.onComplete(infoFut,
+      onSuccess = proc(info: VisualReplayInfo) =
+        panes.frame.frameCount.val = info.frameCount
+        if info.width > 0: panes.frame.frameWidth.val = info.width
+        if info.height > 0: panes.frame.frameHeight.val = info.height
+        panes.frame.clearFrames.val = info.clearFrames
+        if info.live:
+          panes.player.setLiveSessionAvailable(true, enterLive = true)
+          if info.frameCount > 0:
+            panes.frame.loadLivePreviewFrame(info.frameCount - 1,
+              shouldApply = proc(): bool = panes.player.isLiveMode.val)
+        elif panes.frame.frameImageSrc.val.len == 0 and not panes.frame.loading.val:
+          panes.frame.loadFrameForDraw(
+            initialVisualReplayIndexingDraw, seekSource = false),
+      onError = proc(message: string) =
+        panes.frame.error.val = message)
 
 proc initVideoPlayerVM(store: ReplayDataStore = nil) =
   # The panes' model joins a picked pixel to its history and its shader,
@@ -213,8 +289,9 @@ when defined(js):
   ##   - ``visualReplayAvailable``: bool
   ##   - ``playerUrl``: string
   proc installVideoPlayerStateHook(
-      apply: proc(scenarioJson: cstring)) {.importjs: """
-    (function(apply) {
+      apply: proc(scenarioJson: cstring);
+      readState: proc(): cstring) {.importjs: """
+    (function(apply, readState) {
       window.__CODETRACER_TEST__ = window.__CODETRACER_TEST__ || {};
       window.__CODETRACER_TEST__.videoPlayerSetState = function(scenario) {
         var encoded = (typeof scenario === "string")
@@ -222,7 +299,10 @@ when defined(js):
           : JSON.stringify(scenario || {});
         apply(encoded);
       };
-    })(#);
+      window.__CODETRACER_TEST__.videoPlayerGetState = function() {
+        try { return JSON.parse(readState()); } catch (_) { return null; }
+      };
+    })(#, #);
   """.}
 
   ## M5-followup hook: light-/dark-theme toggle for the storybook
@@ -270,7 +350,8 @@ else:
   proc installVideoPlayerTestHooks(
       dispatch: proc(name: cstring): bool) = discard
   proc installVideoPlayerStateHook(
-      apply: proc(scenarioJson: cstring)) = discard
+      apply: proc(scenarioJson: cstring);
+      readState: proc(): cstring) = discard
   proc installVideoPlayerThemeHook() = discard
 
 proc initVideoPlayerVMWithStore*(store: ReplayDataStore) =
@@ -300,54 +381,140 @@ proc initVideoPlayerVMWithStore*(store: ReplayDataStore) =
       ## for the CSS variable override the toggle keys off.
       installVideoPlayerThemeHook()
 
-      installVideoPlayerStateHook(proc(scenarioJson: cstring) =
-        ## Apply a Playwright-supplied scenario JSON to the live VM
-        ## signals so the storybook spec can render a deterministic
-        ## state per visual diff entry.  Wrapped in a try/except so a
-        ## malformed scenario never panics the panel under test.
-        let vm = currentVideoPlayerVM()
-        if vm.isNil: return
-        try:
-          let scenario = parseJson($scenarioJson)
-          if scenario.kind != JObject: return
-          if scenario.hasKey("playState"):
-            case scenario["playState"].getStr("")
-            of "playing": vm.playState.val = video_player_vm.Playing
-            of "paused":  vm.playState.val = video_player_vm.Paused
-            else: discard
-          if scenario.hasKey("direction"):
-            case scenario["direction"].getStr("")
-            of "forward": vm.direction.val = video_player_vm.Forward
-            of "reverse": vm.direction.val = video_player_vm.Reverse
-            else: discard
-          if scenario.hasKey("rate"):
-            case scenario["rate"].getInt(1)
-            of 1: vm.rate.val = video_player_vm.Rate1x
-            of 2: vm.rate.val = video_player_vm.Rate2x
-            of 4: vm.rate.val = video_player_vm.Rate4x
-            of 8: vm.rate.val = video_player_vm.Rate8x
-            else: discard
-          if scenario.hasKey("buffering"):
-            vm.bufferingDegraded.val = scenario["buffering"].getBool(false)
-          if scenario.hasKey("picker"):
-            vm.pickerState.val =
-              if scenario["picker"].getBool(false): video_player_vm.PickerActive
-              else: video_player_vm.PickerOff
-          if scenario.hasKey("currentFrame"):
-            vm.frameVm.currentFrame.val = scenario["currentFrame"].getInt(0)
-          if scenario.hasKey("frameCount"):
-            vm.frameVm.frameCount.val = scenario["frameCount"].getInt(0)
-          if scenario.hasKey("error"):
-            vm.frameVm.error.val = scenario["error"].getStr("")
-          if scenario.hasKey("imageSrc"):
-            vm.frameVm.frameImageSrc.val = scenario["imageSrc"].getStr("")
-          if scenario.hasKey("visualReplayAvailable"):
-            vm.frameVm.visualReplayAvailable.val =
-              scenario["visualReplayAvailable"].getBool(false)
-          if scenario.hasKey("playerUrl"):
-            vm.frameVm.playerUrl.val = scenario["playerUrl"].getStr("")
-        except CatchableError:
-          discard)
+      installVideoPlayerStateHook(
+        proc(scenarioJson: cstring) =
+          ## Apply a Playwright-supplied scenario JSON to the live VM
+          ## signals so the storybook spec can render a deterministic
+          ## state per visual diff entry.  Wrapped in a try/except so a
+          ## malformed scenario never panics the panel under test.
+          let vm = currentVideoPlayerVM()
+          if vm.isNil: return
+          try:
+            let scenario = parseJson($scenarioJson)
+            if scenario.kind != JObject: return
+            if scenario.hasKey("connectPlayerUrl"):
+              let url = scenario["connectPlayerUrl"].getStr("")
+              if not data.activeSession.isNil:
+                data.activeSession.visualReplayAvailable = url.len > 0
+                data.activeSession.visualReplayPlayerUrl = cstring(url)
+                data.activeSession.visualReplayPlayerError = cstring""
+              if not visualReplayPanesInstance.isNil:
+                visualReplayPanesInstance.setClient(
+                  if url.len > 0: createHttpVisualReplayClient(url)
+                  else: createInactiveVisualReplayClient(""))
+                vm.frameVm.setVisualReplayConnection(url.len > 0, url, "")
+            if scenario.hasKey("playState"):
+              case scenario["playState"].getStr("")
+              of "playing": vm.playState.val = video_player_vm.Playing
+              of "paused":  vm.playState.val = video_player_vm.Paused
+              else: discard
+            if scenario.hasKey("direction"):
+              case scenario["direction"].getStr("")
+              of "forward": vm.direction.val = video_player_vm.Forward
+              of "reverse": vm.direction.val = video_player_vm.Reverse
+              else: discard
+            if scenario.hasKey("rate"):
+              case scenario["rate"].getInt(1)
+              of 1: vm.rate.val = video_player_vm.Rate1x
+              of 2: vm.rate.val = video_player_vm.Rate2x
+              of 4: vm.rate.val = video_player_vm.Rate4x
+              of 8: vm.rate.val = video_player_vm.Rate8x
+              else: discard
+            if scenario.hasKey("buffering"):
+              vm.bufferingDegraded.val = scenario["buffering"].getBool(false)
+            if scenario.hasKey("picker"):
+              vm.pickerState.val =
+                if scenario["picker"].getBool(false): video_player_vm.PickerActive
+                else: video_player_vm.PickerOff
+            if scenario.hasKey("frameCount"):
+              vm.frameVm.frameCount.val = scenario["frameCount"].getInt(0)
+            if scenario.hasKey("currentFrame"):
+              vm.frameVm.currentFrame.val = scenario["currentFrame"].getInt(0)
+            if scenario.hasKey("frameWidth"):
+              vm.frameVm.frameWidth.val = scenario["frameWidth"].getInt(0)
+            if scenario.hasKey("frameHeight"):
+              vm.frameVm.frameHeight.val = scenario["frameHeight"].getInt(0)
+            if scenario.hasKey("clearFrames") and scenario["clearFrames"].kind == JArray:
+              var cf: seq[int] = @[]
+              for item in scenario["clearFrames"].items:
+                cf.add item.getInt(0)
+              vm.frameVm.clearFrames.val = cf
+            if scenario.hasKey("error"):
+              vm.frameVm.error.val = scenario["error"].getStr("")
+            if scenario.hasKey("imageSrc"):
+              vm.frameVm.frameImageSrc.val = scenario["imageSrc"].getStr("")
+            if scenario.hasKey("visualReplayAvailable"):
+              vm.frameVm.visualReplayAvailable.val =
+                scenario["visualReplayAvailable"].getBool(false)
+            if scenario.hasKey("playerUrl"):
+              vm.frameVm.playerUrl.val = scenario["playerUrl"].getStr("")
+            if scenario.hasKey("liveSessionAvailable"):
+              vm.liveSessionAvailable.val = scenario["liveSessionAvailable"].getBool(false)
+            if scenario.hasKey("isLiveMode"):
+              vm.isLiveMode.val = scenario["isLiveMode"].getBool(false)
+              vm.lastLivePollMs = -1.0
+            if scenario.hasKey("livePreviewFps"):
+              vm.setLivePreviewFps(scenario["livePreviewFps"].getFloat(DefaultLivePreviewFps))
+            if scenario.hasKey("precisionZoom"):
+              vm.setPrecisionZoom(scenario["precisionZoom"].getFloat(0.72))
+            if scenario.hasKey("spatialZoomMode"):
+              case scenario["spatialZoomMode"].getStr("")
+              of "fit": vm.setSpatialFit()
+              of "100": vm.setSpatialActual100()
+              of "custom":
+                if scenario.hasKey("spatialZoom"):
+                  vm.setSpatialZoom(scenario["spatialZoom"].getFloat(1.0))
+              else: discard
+            elif scenario.hasKey("spatialZoom"):
+              vm.setSpatialZoom(scenario["spatialZoom"].getFloat(1.0))
+            if scenario.hasKey("panX"):
+              vm.panX.val = scenario["panX"].getFloat(0.0)
+            if scenario.hasKey("panY"):
+              vm.panY.val = scenario["panY"].getFloat(0.0)
+            if scenario.hasKey("viewportTool"):
+              case scenario["viewportTool"].getStr("")
+              of "pan": vm.viewportTool.val = vtPan
+              of "inspect": vm.viewportTool.val = vtInspectPixel
+              else: discard
+            if scenario.hasKey("triggerLiveTick") and scenario["triggerLiveTick"].getBool(false):
+              if not vm.onLivePreviewRequest.isNil:
+                vm.onLivePreviewRequest()
+          except CatchableError:
+            discard,
+        proc(): cstring =
+          let vm = currentVideoPlayerVM()
+          if vm.isNil: return cstring"{}"
+          let sel = vm.frameVm.selectedPixel.val
+          let selNode =
+            if sel.isSome: %*{"x": sel.get.x, "y": sel.get.y}
+            else: newJNull()
+          let modeStr =
+            case vm.spatialZoomMode.val
+            of szFit: "fit"
+            of szActual100: "100"
+            of szCustom: "custom"
+          let toolStr =
+            if vm.viewportTool.val == vtPan: "pan" else: "inspect"
+          let payload = %*{
+            "liveSessionAvailable": vm.liveSessionAvailable.val,
+            "isLiveMode": vm.isLiveMode.val,
+            "livePreviewFps": vm.livePreviewFps.val,
+            "currentFrame": vm.frameVm.currentFrame.val,
+            "frameCount": vm.frameVm.frameCount.val,
+            "frameWidth": vm.frameVm.frameWidth.val,
+            "frameHeight": vm.frameVm.frameHeight.val,
+            "precisionZoom": vm.precisionZoom.val,
+            "spatialZoomMode": modeStr,
+            "spatialZoom": vm.spatialZoom.val,
+            "spatialZoomLabel": vm.spatialZoomLabel(),
+            "panX": vm.panX.val,
+            "panY": vm.panY.val,
+            "viewportTool": toolStr,
+            "selectedPixel": selNode,
+            "activeSessionIndex": data.activeSessionIndex,
+            "sessionCount": data.sessions.len,
+          }
+          cstring($payload))
 
 # The panel host mounts the pane into the container GoldenLayout creates
 # (`ui/panel_host`), after syncing the session's visual-replay player into
@@ -355,10 +522,13 @@ proc initVideoPlayerVMWithStore*(store: ReplayDataStore) =
 setPanelRenderer(Content.VideoPlayer,
   proc(r: WebRenderer; host: dom_api.Element;
        session: SessionViewModel): dom_api.Element =
-    initVideoPlayerVM()
+    let panes =
+      if not session.isNil and not session.store.isNil:
+        ensureVisualReplayPanesForStore(session.store, activate = true)
+      else:
+        ensureVisualReplayPanes()
     syncVisualReplaySessionIntoPlayerVM()
-    renderVideoPlayerPanel[WebRenderer, dom_api.Element](
-      r, videoPlayerVMInstance))
+    renderVideoPlayerPanel[WebRenderer, dom_api.Element](r, panes.player))
 # Once the panel is in the document: the focus / hover tracker the global
 # ClientAction handlers (in ``ui_js.nim``) gate Video Player keys on. The
 # selector matches the root class the view renders.
@@ -373,27 +543,47 @@ method register*(self: VideoPlayerComponent, api: MediatorWithSubscribers) =
 # A press on the frame picks the pixel under it (K72): the pointer row
 # `video-player.select-pixel`, performed on the stage the key router's hit
 # test found (`input/dom_pointer`), at the press's position over the frame
-# image. With the picker on, the pick is made where the press is (the
-# magnifier moved there first, for a press with no motion before it); with it
-# off, the press still selects the pixel, for Pixel History.
+# image. In LIVE mode clicks pass through without pixel inspection; in History
+# mode with Pan tool active drags pan instead of selecting pixels; clicks in
+# the black letterbox/pillarbox margins are cleanly ignored.
 proc imageRectOf(stage: JsObject): JsObject {.importjs: """
   ((s) => { const i = s && s.querySelector && s.querySelector('.video-player-image');
             return i ? i.getBoundingClientRect() : null; })(#)""".}
 
+proc stageJustPanned(stage: JsObject): bool {.importjs: """
+  ((s) => !!(s && s.__ctVpJustPanned && (Date.now() - s.__ctVpJustPanned) < 250))(#)""".}
+
 registerElementOperation("video-player.select-pixel", proc(p: ElementPress): bool =
   let vm = videoPlayerVMInstance
+  if vm.isNil:
+    return false
+  if not vm.canPanOrInspect():
+    return false
+  if stageJustPanned(p.element):
+    return false
+  if vm.viewportTool.val == vtPan and vm.pickerState.val != PickerActive:
+    return false
   let rect = imageRectOf(p.element)
-  if vm.isNil or rect.isNil:
+  if rect.isNil:
     return false
   let x = p.event[cstring"clientX"].to(float) - rect[cstring"left"].to(float)
   let y = p.event[cstring"clientY"].to(float) - rect[cstring"top"].to(float)
   let w = rect[cstring"width"].to(float)
   let h = rect[cstring"height"].to(float)
+  if w <= 0.0 or h <= 0.0 or x < 0.0 or y < 0.0 or x >= w or y >= h:
+    return false
   if vm.pickerState.val == PickerActive:
     vm.updateMagnifier(x, y, w, h)
     vm.commitPickedPixel()
     vm.magnifier.val = none(MagnifierPosition)
     vm.magnifierCenterColor.val = none(VisualReplayPixelColor)
   else:
-    vm.frameVm.selectPixelFromRenderedPoint(x, y, w, h)
+    let fw = vm.frameVm.frameWidth.val
+    let fh = vm.frameVm.frameHeight.val
+    if fw > 0 and fh > 0:
+      let px = clamp(int(math.floor((x / w) * float(fw))), 0, fw - 1)
+      let py = clamp(int(math.floor((y / h) * float(fh))), 0, fh - 1)
+      vm.frameVm.selectPixel(px, py)
+    else:
+      vm.frameVm.selectPixelFromRenderedPoint(x, y, w, h)
   true)

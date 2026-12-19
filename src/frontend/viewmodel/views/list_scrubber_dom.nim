@@ -62,11 +62,20 @@ when defined(js):
         ## Optional, with `firstVisible`: how many rows show.
       jumpTo*: proc(row: int)
         ## Optional: bring `row` to the top of the view, for such a container.
+      onSeek*: proc(absoluteRow: int)
+        ## Optional: seek the replay to the event at `absoluteRow` (absolute
+        ## index in the full population). Called on each drag move and on a
+        ## track click, so the scrubber drives the debug cursor — not just
+        ## the view's scroll position.
       visibleHeight*: proc(): int
         ## Optional: how much of the container is not covered by the pane's
         ## own chrome (the event log's footer overlaps its body) — the track
         ## is that tall, so every pixel of it takes a press.
       dragging: bool
+      lastShown: int8
+      lastTop, lastHeight, lastThumbTop, lastThumbLen: int
+      lastTotal, lastFirst, lastVisible, lastCurrent, lastMarkTop: int
+      lastFits, lastKnown: bool
 
   const
     MinThumbPx = 20
@@ -86,9 +95,14 @@ when defined(js):
   proc setAttrJs(el: JsObject; name, value: cstring)
     {.importjs: "#.setAttribute(#, #)".}
   proc addClassJs(el: JsObject; cls: cstring) {.importjs: "#.classList.add(#)".}
+  proc addScrollMirror(container, track: JsObject) {.importjs:
+    "(function(c,t){(c.ctScrollMirrors = c.ctScrollMirrors || []).push(t);})(#, #)".}
+    ## The track lights with its pane while the pane is scrolled by the
+    ## wheel or keyboard (`ct-scrolling`, ui_js.nim's scroll listener).
   proc scrollTopOf(el: JsObject): float {.importjs: "(#.scrollTop || 0)".}
   proc setScrollTop(el: JsObject; v: float) {.importjs: "#.scrollTop = #".}
   proc clientHeightOf(el: JsObject): float {.importjs: "(#.clientHeight || 0)".}
+  proc isConnectedJs(el: JsObject): bool {.importjs: "(function(e){return !!(e && e.isConnected);})(#)".}
   proc offsetTopIn(el, host: JsObject): float {.importjs:
     "(function(e,h){const a=e.getBoundingClientRect(),b=h.getBoundingClientRect();return a.top-b.top;})(#,#)".}
   proc trackTopOf(el: JsObject): float {.importjs: "#.getBoundingClientRect().top".}
@@ -184,19 +198,47 @@ when defined(js):
     ## Place the track over the container, the thumb at the view, the mark
     ## at "now". A container that is not shown (another view of the pane)
     ## shows no track.
-    if s.container.clientHeightOf() < 2.0:
-      s.track.setStyleJs("display", "none")
+    if not s.container.isConnectedJs():
       return
-    s.track.setStyleJs("display", "block")
+    # Read all layout geometry BEFORE any style/attribute writes to avoid
+    # forced synchronous layout thrashing, and skip DOM writes when unchanged.
+    if s.container.clientHeightOf() < 2.0:
+      if s.lastShown != -1:
+        s.lastShown = -1
+        s.track.setStyleJs("display", "none")
+      return
     let m = s.model()
     let h = s.trackHeight()
-    s.track.setStyleJs("top", cstring($int(s.container.offsetTopIn(s.host)) & "px"))
-    s.track.setStyleJs("height", cstring($h & "px"))
+    let topPx = int(s.container.offsetTopIn(s.host))
     let projected = s.projection(m).model
     let span = projected.thumbSpan(h, MinThumbPx)
     # Nothing to scroll — every row is in view — shows no thumb, as the
     # app-wide scrollbar shows none; the track stays for the "now" mark.
     let fits = projected.totalKnown and projected.visible >= projected.total
+    let f = m.currentFraction
+    let markTop = if f < 0.0: -1 else: min(h - MarkPx, int(f * float(h)))
+    if s.lastShown == 1 and s.lastTop == topPx and s.lastHeight == h and
+        s.lastThumbTop == span.start and s.lastThumbLen == span.length and
+        s.lastTotal == m.total and s.lastFirst == m.firstVisible and
+        s.lastVisible == m.visible and s.lastCurrent == m.current and
+        s.lastKnown == m.totalKnown and s.lastFits == fits and
+        s.lastMarkTop == markTop:
+      return
+    s.lastShown = 1
+    s.lastTop = topPx
+    s.lastHeight = h
+    s.lastThumbTop = span.start
+    s.lastThumbLen = span.length
+    s.lastTotal = m.total
+    s.lastFirst = m.firstVisible
+    s.lastVisible = m.visible
+    s.lastCurrent = m.current
+    s.lastKnown = m.totalKnown
+    s.lastFits = fits
+    s.lastMarkTop = markTop
+    s.track.setStyleJs("display", "block")
+    s.track.setStyleJs("top", cstring($topPx & "px"))
+    s.track.setStyleJs("height", cstring($h & "px"))
     s.thumb.setStyleJs("display", if fits: cstring"none" else: cstring"block")
     s.thumb.setStyleJs("top", cstring($span.start & "px"))
     s.thumb.setStyleJs("height", cstring($span.length & "px"))
@@ -207,12 +249,11 @@ when defined(js):
     s.track.setAttrJs("data-ct-scrub-known", cstring($m.totalKnown))
     s.thumb.setAttrJs("data-ct-thumb-top", cstring($span.start))
     s.thumb.setAttrJs("data-ct-thumb-px", cstring($span.length))
-    let f = m.currentFraction
-    if f < 0.0:
+    if markTop < 0:
       s.mark.setStyleJs("display", "none")
     else:
       s.mark.setStyleJs("display", "block")
-      s.mark.setStyleJs("top", cstring($min(h - MarkPx, int(f * float(h))) & "px"))
+      s.mark.setStyleJs("top", cstring($markTop & "px"))
 
   proc moveViewTo(s: ListScrubberDom; firstRow: int; physical = false) =
     ## The VIEW to `firstRow` — the container's scroll, which the pane's own
@@ -251,8 +292,12 @@ when defined(js):
                            firstVisible: proc(): int = nil;
                            visibleRows: proc(): int = nil;
                            jumpTo: proc(row: int) = nil;
-                           visibleHeight: proc(): int = nil): ListScrubberDom =
+                           visibleHeight: proc(): int = nil;
+                           onSeek: proc(absoluteRow: int) = nil): ListScrubberDom =
     ## Draw a scrubber over `container` inside `host`, and route its presses.
+    ## `onSeek`, when provided, is called with the absolute row index on every
+    ## drag-move and on a track click, so the caller can seek the replay cursor
+    ## in addition to scrolling the view.
     let s = ListScrubberDom(container: container, host: host, total: total,
                             current: current, rowHeight: rowHeight,
                             totalKnown: (if totalKnown.isNil:
@@ -260,6 +305,7 @@ when defined(js):
                                          else: totalKnown),
                             firstVisible: firstVisible,
                             visibleRows: visibleRows, jumpTo: jumpTo,
+                            onSeek: onSeek,
                             visibleHeight: visibleHeight)
     container.addClassJs("ct-scrubbed")
     host.setStyleJs("position", "relative")
@@ -272,6 +318,7 @@ when defined(js):
     s.track.appendChildJs(s.thumb)
     s.track.appendChildJs(s.mark)
     host.appendChildJs(s.track)
+    container.addScrollMirror(s.track)
     var grab = 0.0
     var onMove: proc(ev: JsObject)
     var onUp: proc(ev: JsObject)
@@ -285,6 +332,12 @@ when defined(js):
       # where on the thumb it was grabbed.
       let p = s.projection(m)
       s.moveViewTo(p.model.dragTo(y / float(h)), p.physical)
+      # Seek the replay to the event under the pointer, not just scroll the
+      # view.  `y + grab` recovers the pointer's raw Y (before grab is
+      # subtracted), i.e. the fraction the pointer is at on the track.
+      if not s.onSeek.isNil:
+        let pointerFraction = trackFractionAt(int(y + grab), h)
+        s.onSeek(p.model.rowAtFraction(pointerFraction))
     onUp = proc(ev: JsObject) =
       s.dragging = false
       unlistenDoc("mousemove", onMove)
@@ -307,7 +360,10 @@ when defined(js):
       else:
         # §3.2: a click on the track JUMPS there (the row at the fraction
         # centred), instead of the platform's page-by-page step.
-        s.moveViewTo(p.model.clickAt(trackFractionAt(int(y), h)), p.physical))
+        let f = trackFractionAt(int(y), h)
+        s.moveViewTo(p.model.clickAt(f), p.physical)
+        if not s.onSeek.isNil:
+          s.onSeek(p.model.rowAtFraction(f)))
     container.listen("scroll", proc(ev: JsObject) = s.refresh())
     # The total and "now" change without a scroll (a filter, a move): the
     # track follows them.
@@ -336,6 +392,9 @@ when defined(js):
       verticalTrack*: bool
         ## A vertical scrubber shares the container's right edge: the bar
         ## stops short of it, leaving the corner square to neither.
+      lastShown: int8
+      lastLeft, lastTop, lastWidth, lastThumbLeft, lastThumbLen: int
+      lastContent, lastViewport, lastScrollLeft: int
 
   proc scrollLeftOf(el: JsObject): float {.importjs: "(#.scrollLeft || 0)".}
   proc setScrollLeft(el: JsObject; v: float) {.importjs: "#.scrollLeft = #".}
@@ -369,20 +428,39 @@ when defined(js):
     ## The bar exists only while the content is wider than the container
     ## (HO-1); the thumb where the model says; the attributes a reader of
     ## the DOM reads the model from.
-    let v = s.view
-    if not v.overflows or s.container.clientHeightOf() < 2.0:
-      s.track.setStyleJs("display", "none")
-      s.container.removeAttrJs("data-ct-hbar")
+    if not s.container.isConnectedJs():
       return
+    let v = s.view
+    let ch = s.container.clientHeightOf()
+    if not v.overflows or ch < 2.0:
+      if s.lastShown != -1:
+        s.lastShown = -1
+        s.track.setStyleJs("display", "none")
+        s.container.removeAttrJs("data-ct-hbar")
+      return
+    let w = s.barWidth
+    let topPx = int(s.container.offsetTopIn(s.host) + ch - float(TrackPx))
+    let leftPx = int(s.container.offsetLeftIn(s.host))
+    let span = v.barModel.thumbSpan(w, MinThumbPx)
+    if s.lastShown == 1 and s.lastLeft == leftPx and s.lastTop == topPx and
+        s.lastWidth == w and s.lastThumbLeft == span.start and
+        s.lastThumbLen == span.length and s.lastContent == v.contentCols and
+        s.lastViewport == v.viewportCols and s.lastScrollLeft == v.leftCol:
+      return
+    s.lastShown = 1
+    s.lastLeft = leftPx
+    s.lastTop = topPx
+    s.lastWidth = w
+    s.lastThumbLeft = span.start
+    s.lastThumbLen = span.length
+    s.lastContent = v.contentCols
+    s.lastViewport = v.viewportCols
+    s.lastScrollLeft = v.leftCol
     s.container.setAttrJs("data-ct-hbar", "1")
     s.track.setStyleJs("display", "block")
-    let w = s.barWidth
-    let top = s.container.offsetTopIn(s.host) + s.container.clientHeightOf() -
-              float(TrackPx)
-    s.track.setStyleJs("left", cstring($int(s.container.offsetLeftIn(s.host)) & "px"))
-    s.track.setStyleJs("top", cstring($int(top) & "px"))
+    s.track.setStyleJs("left", cstring($leftPx & "px"))
+    s.track.setStyleJs("top", cstring($topPx & "px"))
     s.track.setStyleJs("width", cstring($w & "px"))
-    let span = v.barModel.thumbSpan(w, MinThumbPx)
     s.thumb.setStyleJs("left", cstring($span.start & "px"))
     s.thumb.setStyleJs("width", cstring($span.length & "px"))
     s.track.setAttrJs("data-ct-hscrub-content", cstring($v.contentCols))
@@ -477,6 +555,7 @@ when defined(js):
     s.track.setAttrJs("data-ct-hscrubber", cstring(paneId))
     s.track.appendChildJs(s.thumb)
     host.appendChildJs(s.track)
+    container.addScrollMirror(s.track)
     var onMove: proc(ev: JsObject)
     var onUp: proc(ev: JsObject)
     onMove = proc(ev: JsObject) =

@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 // BP-M4: Problems panel styles
 // Matches the dark theme of existing CodeTracer panels.
 
@@ -10,7 +11,7 @@
   overflow: hidden
   color: colors-ui-text-primary-body
   font-size: 0.8125rem
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   background: colors-ui-surface-base-panel
 
 // No top inset for Problems.  Every other panel opens with a row of controls
@@ -51,11 +52,21 @@
   gap: 0.75rem
 
 .problems-count-badge
+  // A count is the kind's icon (`.problems-icon`, below) and its number, 4px
+  // apart.
+  display: inline-flex
+  align-items: center
+  gap: 0.25rem
   font-size: 0.75rem
-  opacity: 0.8
+  // Full strength in light: at 80% on the light header band (#CFCCC7) the
+  // counts came to 3.31:1 (error) and 3.39:1 (warning), under AA
+  // (Nikolay, 2026-12-17, D-78).
+  opacity: by-mode(0.8, 1)
 
 .problems-count-error
-  color: by-mode(#f85149, colors-ui-text-error-primary)
+  // Light: one shade darker than the error text tier, which is 4.04:1 on
+  // that band even at full strength; error-800 is 5.19:1.
+  color: by-mode(#f85149, colors-error-800)
 
 .problems-count-warning
   // GitHub-dark's amber, 2.3:1 on the light ground: the warning text token
@@ -144,22 +155,31 @@
   overflow: hidden
   text-overflow: ellipsis
 
+// A severity icon — a row's, and a header count's. The Design System's
+// `alert-icons`, the notifications' ones (D-38, notifications.styl), 14px, as
+// a mask in each kind's status icon token, so one file serves both themes. It
+// replaced the typed ● ⚠ ⓘ, which no theme drew the same way twice
+// (Nikolay, 2026-12-17).
+//
+// It has no text baseline: in a row (which lines its texts up on theirs) it
+// centres itself instead.
 .problems-icon
-  flex-shrink: 0
-  width: 1rem
-  text-align: center
-  font-size: 0.75rem
+  mask-icon(ICON_ALERT_INFO, 0.875rem)
+  align-self: center
+  color: colors-ui-icon-information-primary
 
 .problems-icon-error
-  color: by-mode(#f85149, colors-ui-text-error-primary)
+  color: colors-ui-icon-error-primary
+  -webkit-mask-image: ICON_ALERT_ERROR
+  mask-image: ICON_ALERT_ERROR
 
-// The severity glyphs and the dimmed path text were written for the dark
-// ground; the light theme takes the icon and caption tokens (`by-mode`, defaults.styl).
 .problems-icon-warning
-  color: by-mode(#d29922, colors-ui-icon-warning-primary)
+  color: colors-ui-icon-warning-primary
+  -webkit-mask-image: ICON_ALERT_WARNING
+  mask-image: ICON_ALERT_WARNING
 
-.problems-icon-info
-  color: by-mode(#58a6ff, colors-ui-icon-information-primary)
+// The dimmed path text was written for the dark ground; the light theme takes
+// the caption token (`by-mode`, defaults.styl).
 
 .problems-path
   color: by-mode(#8b949e, colors-ui-text-primary-caption)
@@ -222,24 +242,39 @@
     position: absolute
     top: 0
     left: 0
-    width: var(--ct-gutter-pointer-lane, 0.75em)
+    // D-70: the symbol is drawn ~10px, the size of the Problems list's (was
+    // ~6px at 0.7em).  The lane width is an `em` of the GUTTER's font, so it
+    // is divided by this box's own font scale to stay the lane's width — at
+    // 0.7em the box was 70% of the lane and the symbol sat ~2px left of it.
+    width: calc(var(--ct-gutter-pointer-lane, 0.75em) / 1.125)
     height: 100%
     display: flex
     align-items: center
     justify-content: center
-    font-size: 0.7em
+    font-size: 1.125em
     z-index: 3
     pointer-events: none
 
+// Part 30: the icons are the design system's problem icons (Figma page
+// "Gutter", frame "3 · Problems New"), the same shapes and colours
+// `lib/gutter_icons.diagnosticIconSvg` draws in the IDE-full gutter's problem
+// lane, no longer typed characters (● ⚠ ⓘ). Fitted to the lane, ~10px (D-70).
+.build-diagnostic-margin:before
+  content: ""
+  background-position: center
+  background-repeat: no-repeat
+  background-size: contain
+
+// A gutter with its own problem lane (IDE-full) already draws this line's
+// icon there, from the same markers: one icon per line, not two.
+.build-diagnostic-margin:has(> .ct-gutter-diag-cell):before
+  content: none
+
 .build-diagnostic-margin-error:before
-  content: "\25cf"
-  // Light: the icon tokens of the Problems pane above (D-44).
-  color: by-mode(#f85149, colors-ui-icon-error-primary)
+  background-image: by-mode(url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23EF4444'/%3E%3Cpath d='M11 5 L5 11 M5 5 L11 11' fill='none' stroke='%23DDDDDD' stroke-width='1' stroke-linejoin='round'/%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23DC2626'/%3E%3Cpath d='M11 5 L5 11 M5 5 L11 11' fill='none' stroke='%23DDDDDD' stroke-width='1' stroke-linejoin='round'/%3E%3C/svg%3E"))
 
 .build-diagnostic-margin-warning:before
-  content: "\26a0"
-  color: by-mode(#d29922, colors-ui-icon-warning-primary)
+  background-image: by-mode(url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg transform='translate%280 0.8%29'%3E%3Cpath d='M9.09589 0.586157C8.99256 0.409675 8.83557 0.261568 8.64221 0.158146C8.44885 0.0547241 8.22662 0 8 0C7.77338 0 7.55115 0.0547241 7.35779 0.158146C7.16443 0.261568 7.00744 0.409675 6.90411 0.586157L0.131722 12.4377C0.0372653 12.6018 -0.00770579 12.7842 0.00107906 12.9677C0.00986391 13.1512 0.0721131 13.3297 0.181915 13.4862C0.291717 13.6427 0.445426 13.7721 0.628445 13.862C0.811464 13.9519 1.01772 13.9994 1.22762 14H14.7724C14.9823 13.9994 15.1885 13.9519 15.3716 13.862C15.5546 13.7721 15.7083 13.6427 15.8181 13.4862C15.9279 13.3297 15.9901 13.1512 15.9989 12.9677C16.0077 12.7842 15.9627 12.6018 15.8683 12.4377L9.09589 0.586157Z' fill='%23FDBA74'/%3E%3Cpath d='M8.8 5.4C8.8 4.95817 8.44183 4.6 8 4.6C7.55817 4.6 7.2 4.95817 7.2 5.4L7.6 9C7.6 9 7.55817 9.4 8 9.4C8.44183 9.4 8.4 9 8.4 9L8.8 5.4ZM7.9998 11.8C8.44163 11.8 8.7998 11.4418 8.7998 11C8.7998 10.5581 8.44163 10.2 7.9998 10.2C7.55798 10.2 7.1998 10.5581 7.1998 11C7.1998 11.4418 7.55798 11.8 7.9998 11.8Z' fill-rule='evenodd' fill='%23242424'/%3E%3C/g%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg transform='translate%280 0.8%29'%3E%3Cpath d='M9.09589 0.586157C8.99256 0.409675 8.83557 0.261568 8.64221 0.158146C8.44885 0.0547241 8.22662 0 8 0C7.77338 0 7.55115 0.0547241 7.35779 0.158146C7.16443 0.261568 7.00744 0.409675 6.90411 0.586157L0.131722 12.4377C0.0372653 12.6018 -0.00770579 12.7842 0.00107906 12.9677C0.00986391 13.1512 0.0721131 13.3297 0.181915 13.4862C0.291717 13.6427 0.445426 13.7721 0.628445 13.862C0.811464 13.9519 1.01772 13.9994 1.22762 14H14.7724C14.9823 13.9994 15.1885 13.9519 15.3716 13.862C15.5546 13.7721 15.7083 13.6427 15.8181 13.4862C15.9279 13.3297 15.9901 13.1512 15.9989 12.9677C16.0077 12.7842 15.9627 12.6018 15.8683 12.4377L9.09589 0.586157Z' fill='%23EA580C'/%3E%3Cpath d='M8.8 5.4C8.8 4.95817 8.44183 4.6 8 4.6C7.55817 4.6 7.2 4.95817 7.2 5.4L7.6 9C7.6 9 7.55817 9.4 8 9.4C8.44183 9.4 8.4 9 8.4 9L8.8 5.4ZM7.9998 11.8C8.44163 11.8 8.7998 11.4418 8.7998 11C8.7998 10.5581 8.44163 10.2 7.9998 10.2C7.55798 10.2 7.1998 10.5581 7.1998 11C7.1998 11.4418 7.55798 11.8 7.9998 11.8Z' fill-rule='evenodd' fill='%23F3F3F3'/%3E%3C/g%3E%3C/svg%3E"))
 
 .build-diagnostic-margin-info:before
-  content: "\24d8"
-  color: by-mode(#58a6ff, colors-ui-icon-information-primary)
+  background-image: by-mode(url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%2393C5FD'/%3E%3Cpath transform='translate%286 4%29' d='M2 3C2.27614 3 2.5 3.22386 2.5 3.5V6.5H4V7.5H0V6.5H1.5V4H0V3H2ZM2 0C2.55228 0 3 0.44772 3 1C3 1.55228 2.55228 2 2 2C1.44772 2 1 1.55228 1 1C1 0.44772 1.44772 0 2 0Z' fill='%23242424'/%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%232563EB'/%3E%3Cpath transform='translate%286 4%29' d='M2 3C2.27614 3 2.5 3.22386 2.5 3.5V6.5H4V7.5H0V6.5H1.5V4H0V3H2ZM2 0C2.55228 0 3 0.44772 3 1C3 1.55228 2.55228 2 2 2C1.44772 2 1 1.55228 1 1C1 0.44772 1.44772 0 2 0Z' fill='%23F3F3F3'/%3E%3C/svg%3E"))

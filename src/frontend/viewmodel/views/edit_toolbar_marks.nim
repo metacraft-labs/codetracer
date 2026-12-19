@@ -39,7 +39,7 @@
 ##
 ## `currentColor` in both channels and no colour literal anywhere. The asset
 ## files baked `#DDDDDD` into every path, which is precisely why the strip was
-## twelve blank buttons on the white theme; restoring the DRAWINGS is not a
+## twelve blank buttons on the light theme; restoring the DRAWINGS is not a
 ## reason to restore that.
 ##
 ## ## What the two marks say

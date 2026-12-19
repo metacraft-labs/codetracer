@@ -23,6 +23,10 @@ const EVENT_LOG_LOADING_RETRY_ATTEMPTS = 60;
 // Other components load from GoldenLayout immediately and use the default 10 attempts.
 const EDITOR_COMPONENT_RETRY_ATTEMPTS = 60;
 
+// Default waitForComponent timeout aligns with the outer LIMIT_COMPONENTS_LOADED_MS
+// budget so the inner check never exhausts before the outer limit fires.
+const COMPONENT_DEFAULT_TIMEOUT_MS = 45_000;
+
 /**
  * Main layout page that contains all pane tabs, debug buttons, and menu elements.
  *
@@ -46,23 +50,30 @@ export class LayoutPage extends BasePage {
     selector: string,
     retryOpts?: { maxAttempts?: number; delayMs?: number },
   ): Promise<void> {
-    const locator = this.page.locator(selector);
+    // Use waitForSelector (event-driven, no polling gap) instead of a manual
+    // retry loop.  The timeout is derived from retryOpts when supplied so callers
+    // that customise attempts/delay (e.g. the editor component) are unaffected;
+    // the default matches LIMIT_COMPONENTS_LOADED_MS so the inner check never
+    // exhausts before the outer timedVoid budget fires.
+    const timeoutMs = retryOpts
+      ? (retryOpts.maxAttempts ?? 10) * (retryOpts.delayMs ?? 1_000)
+      : COMPONENT_DEFAULT_TIMEOUT_MS;
+    debugLogger.log(
+      `LayoutPage: component '${componentName}' pending (selector='${selector}', timeout=${timeoutMs}ms)`,
+    );
     try {
-      await retry(async () => {
-        const count = await locator.count();
-        if (count === 0) {
-          debugLogger.log(
-            `LayoutPage: component '${componentName}' pending (selector='${selector}', count=0)`,
-          );
-          return false;
-        }
-        const visible = await locator.first().isVisible();
-        debugLogger.log(
-          `LayoutPage: component '${componentName}' ready (count=${count}, firstVisible=${visible})`,
-        );
-        return true;
-      }, retryOpts);
+      await this.page.waitForSelector(selector, {
+        state: "attached",
+        timeout: timeoutMs,
+      });
+      const locator = this.page.locator(selector);
+      const count = await locator.count();
+      const visible = await locator.first().isVisible();
+      debugLogger.log(
+        `LayoutPage: component '${componentName}' ready (count=${count}, firstVisible=${visible})`,
+      );
     } catch (ex) {
+      const locator = this.page.locator(selector);
       const count = await locator.count();
       const candidateIds: string[] = await this.page.evaluate(() =>
         Array.from(document.querySelectorAll("div[id]"))
@@ -188,18 +199,20 @@ export class LayoutPage extends BasePage {
    * Waits for the trace to be fully loaded by checking the document title.
    */
   async waitForTraceLoaded(): Promise<void> {
-    debugLogger.log("LayoutPage: waiting for trace to be loaded (checking document title)");
+    debugLogger.log("LayoutPage: waiting for trace to be loaded");
     await timedVoid("trace loaded", LIMIT_TRACE_LOADED_MS, async () => {
-      await retry(async () => {
-        const title = await this.page.title();
-        const isLoaded = title.toLowerCase().includes("trace");
-        if (!isLoaded) {
-          debugLogger.log(`LayoutPage: trace not yet loaded (title='${title}')`);
-        }
-        return isLoaded;
+      // The calltrace component is only mounted once a trace is active —
+      // it is a reliable DOM signal that the trace has fully loaded and
+      // the main panels are ready.  The title-based check tried before
+      // proved unreliable: trace.program is empty for some recorders (JS
+      // traces), so sessionDocumentTitle produces "CodeTracer" (no em dash)
+      // and the title never changed from its initial value.
+      await this.page.waitForSelector("div[id^='calltraceComponent']", {
+        state: "attached",
+        timeout: LIMIT_TRACE_LOADED_MS,
       });
     });
-    debugLogger.log("LayoutPage: trace loaded confirmed via title");
+    debugLogger.log("LayoutPage: trace loaded (calltraceComponent present)");
   }
 
   async waitForAllComponentsLoaded(): Promise<void> {

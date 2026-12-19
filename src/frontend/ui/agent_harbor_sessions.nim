@@ -71,6 +71,8 @@ from ./key_router import registerHostOperation
 from ./session_tabs import CaptionBarAgentHarbor, installCaptionBarAgentHarbor
 from ./agent_harbor_session_composer import drawSessionComposer
 from ../stories/dom_activity_presses import copyToClipboard
+from ../viewmodel/platform/platform import openAgentHarborAction
+from ../platform_host import ctPlatform
 
 export agent_harbor_tab_records
 
@@ -309,6 +311,10 @@ proc openFromInbox(id: string) =
 proc startAgentHarborSessions*(onChange: proc()) =
   ## Starts the window's feed once; `onChange` redraws the caption bar.
   if not feed.isNil: return
+  # A browser served by `ct host` runs this same renderer with no main
+  # process to follow a server for it: no feed, and the strip stays empty
+  # (codetracer-pm issues/2026-12-06-ct-host-in-a-browser-is-a-blank-page-...).
+  if not mainProcessIpcAvailable(): return
   routeActivityInput()
   redraw = onChange
   feed = newAgentHarborWindowFeed(mainProcessIpc())
@@ -396,7 +402,10 @@ proc openAgentHarborInbox*(right, top: int) =
     popoverRoot = disposeRoot
     # The popover's content is the inbox view's component
     # (`renderAgentHarborInboxPopover`), which a story frame places too.
-    mountAgentHarborInboxPopover(host, inbox, AgentHarborInboxContext(scope: scope))
+    # An approval request's page offers `Open in Agent Harbor` where the
+    # platform can open it, as the session tab's held card does.
+    mountAgentHarborInboxPopover(host, inbox, AgentHarborInboxContext(scope: scope,
+      onOpenInAgentHarbor: ctPlatform().openAgentHarborAction))
   if not redraw.isNil: redraw()
 
 proc showAgentSession*(id: string) =

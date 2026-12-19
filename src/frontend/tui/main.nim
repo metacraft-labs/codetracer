@@ -98,6 +98,7 @@ import ./app/theme/terminal_settings
 import ./app/theme/degradation
 import ./app/theme/colour_math
 import ./host/tui_session
+import ./host/tui_hcr
 import ./host/vcs_source
 import ./host/test_results_source   # PLAT-53
 import ./host/problems_source       # PLAT-55
@@ -110,6 +111,8 @@ from ../viewmodel/viewmodels/test_results_vm import TraceOpenPolicy,
 import ./host/build_output_source   # PLAT-56
 import ./host/word_wrap_host        # soft word wrap: the default and the remembered toggles
 import ../host/plugin_processes      # Extensibility-Model.md §11: plugins
+import ../host/extensions_port_native
+from ../viewmodel/viewmodels/extensions_page_vm import createExtensionsPageVM
 import ./host/plugin_service
 import ./host/agent_harbor_source   # CTF-M3: the Agent Harbor fleet
 import ../viewmodel/plugin_host/supervisor as plugin_supervisor
@@ -132,10 +135,11 @@ from ./app/views/file_tree import FileTreeModel
 import ./host/control_icons
 import ./host/image_probe
 import ./host/frame_image   # PLAT-59: the Video Player's frame at tier 0
+import ./host/scrubber_graphics   # Graphical Kitty/Sixel 3-Scrubber + Transport
 import ./app/theme/palette
 import ../viewmodel/host/keymap_preference
 import ../viewmodel/host/keybindings_file
-import ../viewmodel/host/nested_tiling_socket   # PLAT-98: a window manager's gestures
+import ./host/nested_tiling_host   # PLAT-98: a window manager's gestures
 import ct_docking_layout/layout_gestures        # `Direction`, for `pass`
 import ../viewmodel/keymap/keymap_router
 
@@ -149,7 +153,7 @@ import ../viewmodel/host/table_column_widths
 from codetracer_embed import withColumnWidths, ColumnWidthEntry
 
 const
-  IdlePollMs = 200
+  IdlePollMs = 40
   PluginPollMs = 5
     ## While a plugin request is in flight (`PluginsService.busy`).
     ## How long the loop blocks when nothing is happening.
@@ -350,6 +354,7 @@ proc adoptMouseMetrics(driver: TerminalDriver; n: StartupNegotiation) =
 
 var gIconState: ControlIconState
 var gFrameImage: FrameImageState
+var gScrubberGraphics: ScrubberGraphicsState
   ## PLAT-59: what the terminal holds of the Video Player's tier-0 frame.
   ## What the terminal already holds of the controls' pictures (one terminal
   ## per process).
@@ -476,17 +481,67 @@ proc paint(driver: TerminalDriver; rt: TuiRuntime) =
   # cells the top bar reserved — only on a terminal measured to draw them,
   # and never in the screen-reader mode, which reads text (SR-D3).
   let mode = rt.caps.mode
-  if not rt.caps.screenReader:
-    epilogue.add controlIconBytes(gIconState, screen.topBarLayout,
-                                  rt.app.controlsEnabledOf(),
-                                  RoleColourTable[mode][srChromeText].fgRgb,
-                                  RoleColourTable[mode][srChromeMuted].fgRgb)
+  let vpScreen = rt.videoPlayerScreen().screen
+  let frameRect =
+    if rt.app.frameViewer.transmitsProtocol: vpScreen.protocolRect
+    else: CellArea()
+
+  proc emitIconBytes(): string =
+    if rt.caps.screenReader:
+      return ""
+    let tb = screen.topBar
+    let logoHex = if mode == dmDark: "#f3f3f3"
+                  else: RoleColourTable[mode][srChromeText].fgRgb
+    let iconProto = if rt.imageCapability.protocol == ipSixel: ipSixel
+                    else: ipKitty
+    let (cellW, cellH) = rt.imageCapability.sixelCellPx
+    controlIconBytes(
+      gIconState, screen.topBarLayout,
+      rt.app.controlsEnabledOf(),
+      RoleColourTable[mode][srChromeText].fgRgb,
+      RoleColourTable[mode][srChromeMuted].fgRgb,
+      wrapForTmux = rt.imageCapability.wrapForMultiplexer,
+      extra = ExtraControlStates(
+        historyBack: tb.historyBackEnabled,
+        historyForward: tb.historyForwardEnabled,
+        resetOperation: tb.resetOperationEnabled,
+        runTests: tb.runTestsEnabled,
+        stop: tb.stopEnabled),
+      logoInk = logoHex,
+      cellWidthPx = cellW,
+      cellHeightPx = cellH,
+      protocol = iconProto)
+
+  proc emitScrubberBytes(): string =
+    if rt.caps.screenReader:
+      return ""
+    scrubberGraphicsBytes(
+      gScrubberGraphics, vpScreen, rt.app.frameViewer,
+      RoleColourTable[mode][srChromeText].fgRgb,
+      RoleColourTable[mode][srChromeMuted].fgRgb,
+      dark = (mode == dmDark))
+
+  # Full frames emit `ClearScreenBytes` (`\x1b[2J\x1b[H`), which in Kitty
+  # deletes both active placements AND stored image data on the alternate
+  # screen. Clearing both placement signatures and transmitted caches before a
+  # known full frame (startup or resize) re-transmits and re-places every active
+  # graphic cleanly in the same epilogue.
+  let sz = driver.size()
+  let willFullFrame = not driver.emitter.diffing or
+                      not driver.emitter.hasPrevious or
+                      driver.emitter.previous.cols != sz.cols or
+                      driver.emitter.previous.rowsCount != sz.rows
+  if willFullFrame:
+    gIconState.resetPlaced()
+    gScrubberGraphics.signature = ""
+    gFrameImage.placed = CellArea()
+    gFrameImage.key = ""
+
+  epilogue.add emitIconBytes()
   # PLAT-59: the Video Player's frame at tier 0, transmitted over the cells
   # the pane reserved (taken down when they go).
-  let frameRect =
-    if rt.app.frameViewer.transmitsProtocol: rt.videoPlayerScreen().screen.protocolRect
-    else: CellArea()
   epilogue.add frameImageBytes(gFrameImage, frameRect, rt.app.frameViewer)
+  epilogue.add emitScrubberBytes()
   if gFrameImage.repaintNeeded:
     # An iTerm2 or Sixel frame went away or moved: its pixels stay on the
     # terminal until the cells under them are written, so this frame writes
@@ -568,10 +623,27 @@ proc paint(driver: TerminalDriver; rt: TuiRuntime) =
     rt.clipboardRead.open = true
     rt.clipboardRead.deadlineMs = nowMs() + ClipboardReadWaitMs
     driver.expectReplies(true)
+  let fullFramesBefore = driver.emitter.fullFrames
   driver.paint(screen.styledRows,
                prologue = cursorControlBytes(rt.modal.mode),
                epilogue = epilogue,
                overlays = screen.frameOverlays)
+  if driver.emitter.fullFrames > fullFramesBefore and not willFullFrame:
+    # `FrameEmitter` chose a full frame (`ClearScreenBytes` = `\x1b[2J\x1b[H`),
+    # e.g. because `diffBody.len >= fullBody.len` after a full-viewport syntax
+    # highlight or scroll. `\x1b[2J` erases both placements and stored images
+    # in Kitty, so invalidate caches and re-transmit/re-place all active graphics.
+    var rePlace = ""
+    gIconState.resetPlaced()
+    rePlace.add emitIconBytes()
+    if frameRect.width > 0 and frameRect.height > 0:
+      gFrameImage.placed = CellArea()
+      gFrameImage.key = ""
+      rePlace.add frameImageBytes(gFrameImage, frameRect, rt.app.frameViewer)
+    gScrubberGraphics.signature = ""
+    rePlace.add emitScrubberBytes()
+    if rePlace.len > 0:
+      writeAll(driver.outFd, bracketFrame(driver.caps, rePlace))
 
 proc takeClipboardReply(rt: TuiRuntime; driver: TerminalDriver;
                         token: string): bool =
@@ -850,6 +922,7 @@ proc interactive(command: TuiCommand): int =
   let projectRoot = getCurrentDir()
   app.projectRoot = projectRoot
   let rt = newTuiRuntime(app, negotiation.caps, size.cols, size.rows)
+  rt.extensionsVM = createExtensionsPageVM(nil, createNativeExtensionsPort())
   wireWordWrap(rt)
   # A MOVE IN FLIGHT IS DRAWN AS ONE. The frame painted just before a move
   # is sent carries the desktop's busy state on the status line
@@ -877,7 +950,10 @@ proc interactive(command: TuiCommand): int =
   # when a server is found (nothing of it is drawn otherwise).
   let agentHarbor = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
   defer: agentHarbor.close()
-  rt.wireAgentHarbor(agentHarbor)
+  # An approval request's `Open in Agent Harbor`, where this terminal can
+  # open Agent Harbor (asked of the system only when there is a server).
+  rt.wireAgentHarbor(agentHarbor, openInAgentHarbor =
+    (if not agentHarbor.isNil: terminalOpenInAgentHarbor() else: nil))
   let keybindings = wireKeybindings(rt)
   # PLAT-29: the Edit pane's parse runs on this worker, never on the render
   # path; stopped when the loop that owns it returns.
@@ -1429,7 +1505,12 @@ proc interactive(command: TuiCommand): int =
     resolveFolder = proc(id: string): string = recordingFolderOf(id),
     openFolder = proc(testId, recordingId, folder: string;
                       policy: TraceOpenPolicy): string =
-      placeTestRecording(testId, recordingId, folder, policy))
+      placeTestRecording(testId, recordingId, folder, policy),
+    goToSource = proc(path: string; line: int): string =
+      if rt.app.modes.product == pmEdit:
+        rt.openWorkingFileAt(path, max(1, line), 1)
+      else:
+        session.showFileAt(rt, path, max(1, line), 1))
   defer: tests.close()
   proc syncTestsTabs(): bool =
     ## §9: the current tab, and whether a replay may replace it — a live
@@ -1682,6 +1763,19 @@ proc interactive(command: TuiCommand): int =
   # bounds, and those are what `ct/event-load`'s `maxRRTicks` just supplied.
   if command.gotoTick != NoGotoTick:
     app.notification = session.seekToStartupTick(rt, command.gotoTick)
+  let collabUrl =
+    if command.collabJoin.len > 0: command.collabJoin
+    else: getEnv("CT_COLLAB_JOIN")
+  if collabUrl.len > 0:
+    let collabName =
+      if command.collabName.len > 0: command.collabName
+      else: getEnv("CT_COLLAB_NAME")
+    let collabSurface =
+      if command.collabSurface.len > 0: command.collabSurface
+      else: "tui"
+    app.notification = session.joinCollab(rt, collabUrl,
+                                          surface = collabSurface,
+                                          displayName = collabName)
   if journal.isReplaying:
     app.notification = describe(journal)
   # A SAVED LAYOUT THAT COULD NOT BE READ OUTLIVES THE "opened" MESSAGE, and
@@ -1708,17 +1802,24 @@ proc interactive(command: TuiCommand): int =
       cellAspect = initCellAspect(negotiation.probe.cellWidthPx,
                                   negotiation.probe.cellHeightPx))
   proc adoptImageCapability() =
-    ## Re-resolve and, when the answer moved, repaint the Video Player.
+    ## Re-resolve and, when the answer moved, repaint the Video Player and
+    ## refresh aspect-corrected top bar graphics.
     let next = imageCapabilityNow()
     if next != rt.imageCapability:
       rt.imageCapability = next
-      if session.refreshVisualIfShown(rt):
-        paint(driver, rt)
+      if next.protocol in {ipKitty, ipSixel} and not rt.app.graphicsDrawn:
+        rt.app.graphicsDrawn = true
+        if not rt.app.iconsChosen:
+          rt.app.icons = imGraphics
+      discard session.refreshVisualIfShown(rt)
+      paint(driver, rt)
   if graphicsWanted(rt, not session.visualPanes.isNil):
     graphics.askGraphics(driver, command.flags.noMouse)
   adoptImageCapability()
 
   var running = true
+  let hcrHost = startTuiHcr()
+  defer: hcrHost.stopTuiHcr()
   var frameOwed = false
   var lastPaintMs = 0'i64
     ## PLAT-71 (Terminal-Adaptation §4.6): when the last token-driven frame
@@ -1863,6 +1964,8 @@ proc interactive(command: TuiCommand): int =
       let shellChanged = session.pumpShell(rt)
       # PLAT-59: the player's answers, playback, a held scrubber's frame.
       let visualChanged = session.pumpVisual(rt, nowMs())
+      # Cross-surface collaborative debugging room pump (non-blocking).
+      let collabChanged = not session.moving and session.pumpCollab(rt)
       # PLAT-51: a welcome tab's recording, when it finishes; a Nim trace's
       # too.
       # HSF-E11: Edit mode's generated C, when its compile settles.
@@ -1890,6 +1993,7 @@ proc interactive(command: TuiCommand): int =
       if rt.pumpNestedTiling(nested, nowMs()): pluginsChanged = true
       # CTF-M3: what the Agent Harbor source read, the item, the tabs.
       let harborChanged = rt.tickAgentHarbor(agentHarbor)
+      let hcrReloaded = hcrHost.pumpTuiHcr()
       # EVERY ACTION A PLUGIN RELAYED, run on the terminal's own route
       # (`plugin_service.pluginMoveOf`): a step as its command line, a jump
       # as the pane's own jump, a watch as `:watch` — so the loop pumps a move
@@ -1934,7 +2038,7 @@ proc interactive(command: TuiCommand): int =
          hoverChanged or frameOwed or recorded or keysChanged or searched or
          barsChanged or testsChanged or agentChanged or problemsChanged or
          requestsChanged or verified or constraintsChanged or shellChanged or visualChanged or
-         definitionsChanged or pluginsChanged or harborChanged:
+         definitionsChanged or pluginsChanged or harborChanged or hcrReloaded or collabChanged:
         paint(driver, rt)
         frameOwed = false
     of dekResize:
@@ -2276,6 +2380,7 @@ proc editInteractive(command: TuiCommand): int =
   app.projectRoot = root
 
   let rt = newTuiRuntime(app, negotiation.caps, size.cols, size.rows)
+  rt.extensionsVM = createExtensionsPageVM(nil, createNativeExtensionsPort())
   wireWordWrap(rt)
   rt.eraseByte = driver.eraseByte()
   rt.themeService = themeSwitch(negotiation, driver, rt)
@@ -2307,7 +2412,10 @@ proc editInteractive(command: TuiCommand): int =
   # when a server is found (nothing of it is drawn otherwise).
   let agentHarbor = newAgentHarborSource(chooseConfiguredServer(getCurrentDir()))
   defer: agentHarbor.close()
-  rt.wireAgentHarbor(agentHarbor)
+  # An approval request's `Open in Agent Harbor`, where this terminal can
+  # open Agent Harbor (asked of the system only when there is a server).
+  rt.wireAgentHarbor(agentHarbor, openInAgentHarbor =
+    (if not agentHarbor.isNil: terminalOpenInAgentHarbor() else: nil))
   let keybindings = wireKeybindings(rt)
   # THE LAYOUT IS THE USER'S IN EDIT MODE TOO — AND IT IS NOT REMEMBERED.
   #
@@ -2384,7 +2492,9 @@ proc editInteractive(command: TuiCommand): int =
     resolveFolder = proc(id: string): string = recordingFolderOf(id),
     openFolder = proc(testId, recordingId, folder: string;
                       policy: TraceOpenPolicy): string =
-      NoSessionTabsText & folder)
+      NoSessionTabsText & folder,
+    goToSource = proc(path: string; line: int): string =
+      rt.openWorkingFileAt(path, max(1, line), 1))
   defer: tests.close()
   # §9: no session tabs here.
   discard tests.setTabs(-1, false, false)
@@ -2427,6 +2537,28 @@ proc editInteractive(command: TuiCommand): int =
   # (Find-And-Incremental-Search.md §5.1); a result opens in the editor.
   let editSearch = newEditSearchSource(rt, root)
 
+  # PLAT-48 + Desktop-Parity Graphical Top Bar: probe Kitty/Sixel graphics in
+  # Edit mode just as `interactive` does so the canonical CodeTracer logo
+  # (`ct_logo_dark.svg`) replaces the fallback `≡` glyph on graphical terminals.
+  var graphics = GraphicsProbeState()
+  proc imageCapabilityNow(): ImageCapability =
+    resolveImageCapability(readTerminalEnv(), graphics.imageEnvOf(),
+      rt.caps, command.editFlags, graphics.probe,
+      cellAspect = initCellAspect(negotiation.probe.cellWidthPx,
+                                  negotiation.probe.cellHeightPx))
+  proc adoptImageCapability() =
+    let next = imageCapabilityNow()
+    if next != rt.imageCapability:
+      rt.imageCapability = next
+      if next.protocol in {ipKitty, ipSixel} and not rt.app.graphicsDrawn:
+        rt.app.graphicsDrawn = true
+        if not rt.app.iconsChosen:
+          rt.app.icons = imGraphics
+      paint(driver, rt)
+
+  if graphicsWanted(rt, hasVisual = false):
+    graphics.askGraphics(driver, command.editFlags.noMouse)
+  adoptImageCapability()
   paint(driver, rt)
 
   # Nested-Tiling-Protocol §6: a window manager's socket, as in replay.
@@ -2437,6 +2569,8 @@ proc editInteractive(command: TuiCommand): int =
   defer: driver.extraWakeFds = nil
 
   var loop = true
+  let hcrHost = startTuiHcr()
+  defer: hcrHost.stopTuiHcr()
   while loop:
     let ev = driver.nextEvent(idleWaitMs(rt))
     case ev.kind
@@ -2446,7 +2580,7 @@ proc editInteractive(command: TuiCommand): int =
       if rt.pumpNestedTiling(nested, nowMs()):
         paint(driver, rt)
       discard rt.clipboardReadDue(driver)
-      if not rt.clipboardRead.open:
+      if not graphics.waiting and not rt.clipboardRead.open:
         negotiation.closeReplyWindow(driver)
       let searched = editSearch.tick(rt)
       # THE BUILD IS ADVANCED FROM THE SAME LOOP THAT READS THE KEYBOARD, which
@@ -2470,10 +2604,11 @@ proc editInteractive(command: TuiCommand): int =
       let keysChanged = rt.pollKeybindings(keybindings)
       # CTF-M3: what the Agent Harbor source read, the item, the tabs.
       let harborChanged = rt.tickAgentHarbor(agentHarbor)
+      let hcrReloaded = hcrHost.pumpTuiHcr()
       if drainHighlights(rt, highlights, files) or built or vcsChanged or
          hoverChanged or keysChanged or barsChanged or testsChanged or
          problemsChanged or searched or verified or constraintsChanged or
-         harborChanged:
+         harborChanged or hcrReloaded:
         paint(driver, rt)
     of dekResize:
       size = ev.size
@@ -2493,9 +2628,24 @@ proc editInteractive(command: TuiCommand): int =
     of dekToken:
       if rt.takeClipboardReply(driver, ev.token):
         continue
+      if graphics.asked and (isProbeReplyToken(ev.token) or
+          (isFenceToken(ev.token) and not graphics.fenced and
+           negotiation.probe.answered)):
+        if graphics.probe.noteProbeReplies(ev.token):
+          graphics.fenced = true
+        graphics.waiting = graphics.waiting and not graphics.fenced and
+                           not graphics.probe.kitty
+        if graphics.probe.kitty and not rt.app.graphicsDrawn:
+          rt.app.graphicsDrawn = true
+          if not rt.app.iconsChosen:
+            rt.app.icons = imGraphics
+          paint(driver, rt)
+        adoptImageCapability()
+        continue
       let (wasReply, changed) = negotiation.takeReply(driver, ev.token)
       if wasReply:
         adoptMouseMetrics(driver, negotiation)
+        adoptImageCapability()
         if changed:
           rt.adoptCaps(negotiation.caps)
           let (write, text) = noteSlot.lateNote(

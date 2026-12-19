@@ -98,6 +98,8 @@ type
       ## `isDirty` is a comparison against this rather than a flag set by a
       ## mutator, so an edit-then-undo leaves the buffer CLEAN — a flag would
       ## leave it dirty forever and the `[+]` marker would stop meaning
+    readOnly*: bool
+      ## True for read-only virtual files such as `ct-ci://` CI log tabs.
       ## anything.
     recordedText*: string
       ## What was on disk when this session FIRST opened the file, and never
@@ -718,6 +720,25 @@ proc openFile*(s: EditSession; path, text: string; viewportHeight = 20): int =
     s.buffers[^1].doc.installImported(s.imported)
   s.activateBuffer(s.buffers.high)
   s.active
+
+proc openVirtualReadOnly*(s: EditSession; uri, text: string;
+                          viewportHeight = 20): int =
+  ## Open or update a read-only virtual file (e.g. `ct-ci://run/<id>/log`) in
+  ## the TUI main editor pane. Never marked dirty and never written to disk.
+  if s.isNil:
+    return NoBuffer
+  let existing = s.indexOfPath(uri)
+  if existing >= 0:
+    s.buffers[existing].doc = initEditingDocument(uri, text, s.model,
+                                                  delivery = s.delivery)
+    s.buffers[existing].loadedText = text
+    s.buffers[existing].readOnly = true
+    s.activateBuffer(existing)
+    return existing
+  let idx = s.openFile(uri, text, viewportHeight)
+  if idx >= 0 and idx < s.buffers.len:
+    s.buffers[idx].readOnly = true
+  idx
 
 proc recordEdit*(s: EditSession; path: string) =
   ## Note that `path`'s text changed. Idempotent, and ORDER-PRESERVING so the

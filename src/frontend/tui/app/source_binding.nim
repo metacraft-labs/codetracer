@@ -313,6 +313,20 @@ proc lineAnnotationsOf*(byLine: Table[int, seq[EditorValue]]):
       anns.add inline_annotations.Annotation(name: v.name, value: value)
     result.add (line, anns)
 
+proc lineConditionSpansOf*(
+    byLine: Table[int, seq[ConditionHighlightSpan]]):
+    seq[(int, seq[ConditionHighlightSpan])] =
+  ## Per-condition inline Flow spans in sorted line order for `SourcePaneModel`.
+  result = @[]
+  var lines: seq[int] = @[]
+  for line in byLine.keys:
+    lines.add line
+  lines.sort()
+  for line in lines:
+    let spans = byLine[line]
+    if spans.len > 0:
+      result.add (line, spans)
+
 proc sourcePaneModelFor*(vm: SourceVM;
                          availability: SourceAvailability;
                          points: seq[SourcePoint] = @[];
@@ -321,7 +335,8 @@ proc sourcePaneModelFor*(vm: SourceVM;
                          gutterMode = gutLineNumbers;
                          notTakenLines: seq[int] = @[];
                          inlineValues: seq[EditorValue] = @[];
-                         lineValues = initTable[int, seq[EditorValue]]()):
+                         lineValues = initTable[int, seq[EditorValue]]();
+                         conditionSpans = initTable[int, seq[ConditionHighlightSpan]]()):
                         SourcePaneModel =
   ## The pane's model for the CURRENT frame.
   ##
@@ -361,7 +376,8 @@ proc sourcePaneModelFor*(vm: SourceVM;
       if availability == savAbsent: absentSourceMessageFor(path)
       else: ""),
     notTakenLines = notTakenLines,
-    lineValues = lineAnnotationsOf(lineValues))
+    lineValues = lineAnnotationsOf(lineValues),
+    conditionSpans = lineConditionSpansOf(conditionSpans))
 
 proc withSourceWindow*(model: SourcePaneModel; vm: SourceVM): SourcePaneModel =
   ## `model` with `vm`'s CURRENT window: the held lines, their first line and

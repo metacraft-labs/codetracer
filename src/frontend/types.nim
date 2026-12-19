@@ -103,10 +103,6 @@ type
     actions*: JsAssoc[int, proc()]
     dom*: dom.Node
 
-  EventTag* = enum EventStd, EventReads, EventWrites, EventNetwork, EventTrace, EventFiles, EventErrorEvents, EventEvm, EventProcess
-
-  EventDropDownBox* = enum Filter, OnlyTrace, OnlyRecordedEvent, EnableDisable
-
   ExpireTraceState* = enum ThreeDaysLeft, Expired, NotExpiringSoon, NoExpireState
 
   # works great yes
@@ -1183,6 +1179,8 @@ type
 
   PixelHistoryComponent* = ref object of Component
 
+  CellHistoryComponent* = ref object of Component
+
   ShaderDebugComponent* = ref object of Component
 
   VideoPlayerComponent* = ref object of Component
@@ -1856,6 +1854,17 @@ type
     ## a div someone mounted into a GoldenLayout container.
     discard
 
+  CIComponent* = ref object of Component
+    ## CodeTracer CI narrow-sidebar pane (`Content.CI`). Stateless: all state
+    ## lives in `viewmodel/viewmodels/ci_panel_vm.CiPanelVM`.
+    discard
+
+  CiLogTabComponent* = ref object of Component
+    ## Read-only virtual-file CI log tab (`Content.CiLog`) opened in the main
+    ## editor area (`ct-ci://run/<id>/log`, `ct-ci://run/<id>/process/<pid>/log`).
+    logUri*: cstring
+    logTitle*: cstring
+
   PointListComponent* = ref object of Component
     ## PLAT-40's Point List pane. Stateless: it draws
     ## `viewmodel/viewmodels/point_list_vm.PointListVM`, the ViewModel
@@ -1865,6 +1874,20 @@ type
   ConstraintsComponent* = ref object of Component
     ## NS9's Constraints pane. Stateless for the same reason; see
     ## `viewmodel/viewmodels/constraints_vm.ConstraintsVM`.
+    discard
+
+  SequenceDiagramComponent* = ref object of Component
+    ## Strictly backend-windowed multi-process Sequence Diagram pane; see
+    ## `viewmodel/viewmodels/sequence_diagram_vm.SequenceDiagramVM`.
+    discard
+
+  ExtensionsPageComponent* = ref object of Component
+    ## Extensions Marketplace virtual page tab (`ct-virtual://extensions`);
+    ## see `viewmodel/viewmodels/extensions_page_vm.ExtensionsPageVM`.
+  NotificationsComponent* = ref object of Component
+    ## The notification history sidebar pane (`Content.Notifications`). It
+    ## holds no state: the notices are the status component's, which draws
+    ## them into the pane's container (`ui/status.renderNotificationPanes`).
     discard
 
   TraceLogComponent* = ref object of Component
@@ -2036,6 +2059,10 @@ type
       ## why it is named for it.
     editModeLayout*: GoldenLayoutResolvedConfig         # NEW - persistent edit layout
     layout*:         GoldenLayout
+    nativeDock*:     RootRef
+      ## The native layout renderer's state (`ui/native_dock.NativeDock`)
+      ## when `layoutRenderer: native` drew this window's layout; nil under
+      ## GoldenLayout. A `RootRef` because `native_dock` imports this module.
     mode*:           LayoutMode
     readOnly*:       bool
     # not the same: we might want DebugMode layout with readonly off soon
@@ -2377,6 +2404,10 @@ type
       ## The `vcs:` entry, or nil in a config file written before it existed.
       ## Read through `vcsFileClickOpensFullFile`.
     sharedEditor*:            bool
+    layoutRenderer*:          cstring
+      ## `layoutRenderer:` (see `common/config.nim`), read only through
+      ## `ui/layout_renderer_flag`; undefined in a config written before it
+      ## existed, which reads as GoldenLayout.
     agentHarbor*:             AgentHarborConfig
       ## `agentHarbor:` (Agentic-Coding-Integration.md §6.8); nil when the
       ## file has none. `index/config` applies `CODETRACER_AGENT_HARBOR_URL`
@@ -3064,6 +3095,11 @@ method independentTabPath*(self: UnifiedDiffComponent): cstring =
   ## A diff tab is identified by the target it shows, so a second `View Diff`
   ## on the same file focuses the tab that already shows it (#611).
   if self.diffTarget.isNil: cstring"" else: self.diffTarget
+
+method independentTabPath*(self: CiLogTabComponent): cstring =
+  ## A virtual CI log tab is keyed by its `ct-ci://` URI so clicking the same
+  ## run or process log focuses the already-open editor-area tab.
+  if self.logUri.isNil: cstring"" else: self.logUri
 
 method restart*(self: Component) {.base.} =
   discard

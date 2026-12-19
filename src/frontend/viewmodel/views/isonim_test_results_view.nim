@@ -131,6 +131,9 @@ import isonim/dsl/[ui, components]
 when defined(js):
   import isonim/web/web_renderer
   import isonim/web/dom_api as isonim_dom
+  import kdom
+  import ../../context_menu_item
+  import ./context_menu_bridge
 
 import ../viewmodels/test_results_vm
 
@@ -172,19 +175,25 @@ type
 
 proc applyOpenButton[R, N](r: R; vm: TestResultsVM;
                           handle: RowActionHandles[N]) =
-  ## The open button's four shift-sensitive faces, from ONE call to
+  ## The single smart button's faces (`TR-AREQ1`), from ONE call to
   ## `openButtonMode` inside the VM's own accessors.
   # Bound where instantiated: on JS this module also sees WebRenderer's.
   mixin clearChildren, appendChild, setAttribute, createTextNode
-  r.setAttribute(handle.openButton, "class", openButtonClass(vm, handle.row))
-  r.setAttribute(handle.openButton, "title", openButtonTitle(vm, handle.row))
+  let latest =
+    block:
+      let idx = vm.rowOfTest(handle.row.testId)
+      if idx >= 0: vm.rows.val[idx] else: handle.row
+  r.setAttribute(handle.openButton, "class", openButtonClass(vm, latest))
+  r.setAttribute(handle.openButton, "title", openButtonTitle(vm, latest))
   r.setAttribute(handle.openButton, "aria-label",
-                 openButtonTitle(vm, handle.row))
+                 openButtonTitle(vm, latest))
   r.setAttribute(handle.openButton, "data-ct-open-mode",
-                 $openButtonMode(vm, handle.row))
+                 $openButtonMode(vm, latest))
+  r.setAttribute(handle.openButton, "data-ct-freshness", $latest.freshness)
+  r.setAttribute(handle.rowNode, "data-ct-freshness", $latest.freshness)
   r.clearChildren(handle.openButton)
   r.appendChild(handle.openButton,
-                r.createTextNode(openButtonMark(vm, handle.row)))
+                r.createTextNode(openButtonMark(vm, latest)))
 
 proc applySelection[R, N](r: R; vm: TestResultsVM;
                           handle: RowActionHandles[N]) =
@@ -197,6 +206,30 @@ proc applySelection[R, N](r: R; vm: TestResultsVM;
   r.setAttribute(handle.rowNode, "data-ct-selected",
                  if selected: "true" else: "")
 
+when defined(js):
+  proc rowMenuHandler(vm: TestResultsVM; testId: string;
+                      action: TestRowMenuAction): proc(ev: kdom.Event) =
+    ## Factory proc so Nim JS never shares a mutable loop binding across menu
+    ## handlers.
+    result = proc(clickEv: kdom.Event) =
+      let refusal = vm.runRowMenuAction(testId, action)
+      if refusal.len > 0:
+        vm.noteRowActionRefusal(refusal)
+
+  proc rowMenuItems*(vm: TestResultsVM; testId: string): seq[ContextMenuItem] =
+    ## Right-click context menu items for test row `testId` (`TR-AREQ2` /
+    ## `TR-AREQ3`): all 7 operations with explicit disabled states & live
+    ## router-resolved keyboard shortcuts.
+    if vm.isNil or testId.len == 0:
+      return @[]
+    for item in vm.rowContextMenuFor(testId):
+      result.add ContextMenuItem(
+        name: cstring(item.label),
+        hint: cstring(item.shortcut),
+        disabled: not item.enabled,
+        disabledReason: cstring(item.disabledReason),
+        handler: rowMenuHandler(vm, testId, item.action))
+
 proc renderRow[R, N](r: R; vm: TestResultsVM; row: TestResultsRow;
                      handle: var RowActionHandles[N]): N =
   # Bound where instantiated: on JS this module also sees WebRenderer's.
@@ -205,10 +238,11 @@ proc renderRow[R, N](r: R; vm: TestResultsVM; row: TestResultsRow;
   let where = rowWhere(row)
   let duration = rowDuration(row)
   let message = row.message
-  var refreshButton, openButton, nameNode, whereNode: N
+  var openButton, nameNode, whereNode: N
   let node = ui(r):
-    # A click on the row — or on its ⟳ / ⏵, which bubble here — selects it
-    # (§9.3: the row the palette pair acts on).
+    # A click on the row — or on its smart button, which bubbles here — selects
+    # it (§9.3). Per TR-AREQ1 each row renders ONE single smart action button;
+    # all secondary operations live in the right-click context menu (TR-AREQ2).
     tdiv(class = stateClass(row.state),
          onclick = proc() = vm.selectTest(row.testId)):
       span(class = "test-results-mark"):
@@ -220,40 +254,18 @@ proc renderRow[R, N](r: R; vm: TestResultsVM; row: TestResultsRow;
       span(class = "test-results-duration"):
         text duration
       span(class = "test-results-actions"):
-        span(ref = refreshButton, class = "test-results-refresh-btn",
-             onclick = proc() = vm.triggerRefresh(row)):
-          text "⟳"
         span(ref = openButton, class = "test-results-open-btn",
-             onclick = proc() = vm.triggerOpen(row)):
+             onclick = proc() = vm.triggerSmartAction(row)):
           discard
-  # THE IDENTITIES, ON THE ROW. `data-ct-recording-id` is what lets a check
-  # answer "did that click re-execute?" by comparing two strings — see
-  # `TestResultsRow.recordingId`.
-  #
-  # AND THE TIME IS PUBLISHED BESIDE IT, as a SECOND witness to the same fact.
-  # The id alone would carry the claim on its own, and a single string carrying
-  # a claim is what Verification-Harness-Traps.md warns about: an implementation
-  # that re-ran the test but minted the id from the selector would leave the id
-  # unchanged and pass. The two are produced by different code at different
-  # moments — the id is minted per retention in `web_noir_build`, the time is
-  # read off the clock at the same instant — so "⏵ executed nothing" is
-  # asserted twice over, and an id that is stable for the wrong reason no
-  # longer certifies it. `recordedAtText` is emphatically NOT an identity and
-  # is not used as one (see `rememberRecording`); it is corroboration.
+  r.setAttribute(node, ScopeKindAttribute, $ekRow)
+  r.setAttribute(node, ScopeIdAttribute, row.testId)
   r.setAttribute(node, "data-ct-test-id", row.testId)
   r.setAttribute(node, "data-ct-recording-id", row.recordingId)
   r.setAttribute(node, "data-ct-recorded-at", row.recordedAtText)
-  # THE FULL NAME AND THE FULL PATH, ON HOVER. This pane is a tab of a ~285px
-  # panel and now carries two controls, so both text columns ellipsis — which
-  # is the right trade only if the truncated text is still recoverable. The
-  # selector rather than the short name, because that is the string a reader
-  # would paste into `nargo test --exact`.
+  r.setAttribute(node, "data-ct-freshness", $row.freshness)
   r.setAttribute(nameNode, "title", row.selector)
   if rowWhere(row).len > 0:
     r.setAttribute(whereNode, "title", rowWhere(row))
-  r.setAttribute(refreshButton, "class", refreshButtonClass(vm))
-  r.setAttribute(refreshButton, "title", refreshButtonTitle(vm, row))
-  r.setAttribute(refreshButton, "aria-label", refreshButtonTitle(vm, row))
   handle = RowActionHandles[N](row: row, openButton: openButton,
                                rowNode: node)
   # UNTRACKED. This runs inside the structural effect, and the paint reads
@@ -352,6 +364,9 @@ proc renderTestResultsPanel*[R, N](r: R; vm: TestResultsVM): N =
       tdiv(ref = emptyContainer, class = "test-results-empty hidden"):
         text EmptyStateText
 
+  r.setAttribute(panel, ScopeKindAttribute, $ekPane)
+  r.setAttribute(panel, ScopeIdAttribute, "testResults")
+
   createRenderEffect proc() =
     let rows = vm.rows.val
     let absence = vm.runAbsence.val
@@ -406,6 +421,7 @@ proc renderTestResultsPanel*[R, N](r: R; vm: TestResultsVM): N =
     discard vm.currentTabReplaceable.val
     discard vm.sessionTabsShown.val
     discard vm.testTabs.val
+    discard vm.freshness.val
     for handle in openHandles:
       applyOpenButton[R, N](r, vm, handle)
 

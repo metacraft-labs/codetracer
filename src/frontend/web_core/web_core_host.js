@@ -133,7 +133,7 @@
     // the time each was sent: after `requestTimeoutMs` (the renderer's DAP
     // timeout, 30 s, by default) the core settles one as failed.
     const waiting = new Map();
-    const timeoutMs = requestTimeoutMs || 30000;
+    const timeoutMs = requestTimeoutMs || 60000;
     const post = (json) => {
       try { const m = JSON.parse(json); if (m.type === 'request') waiting.set(m.seq, Date.now()); } catch (e) {}
       transport.send(json);

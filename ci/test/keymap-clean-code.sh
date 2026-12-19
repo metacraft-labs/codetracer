@@ -30,12 +30,14 @@
 #      2a `key_names.chordName` spells every canonical key name. Its callers
 #         outside `key_names` are exactly the declared decoders: GPUI's
 #         (`gpui/app/gpui_keys`), the desktop's KeyboardEvent decoder
-#         (`common/key_event_names`), and the `.vimrc` importer
+#         (`common/key_event_names`), zgui's (`zgui/zgui_keys`), and the
+#         `.vimrc` importer
 #         (`viewmodel/keymap/vim_import`, a text notation, not a device). Both
 #         directions: a declared decoder that stopped calling it is stale.
 #      2b Each front-end's key entry reaches its decoder: the terminal runtime
 #         calls `keyName(`, GPUI's window `canonicalKeyOfGpui(`, the desktop's
-#         router `canonicalKeyOfDom(` (the positive control: a decoder nobody
+#         router `canonicalKeyOfDom(`, zgui's window `canonicalKeyOfZgui(`
+#         (the positive control: a decoder nobody
 #         calls is not the front-end's decoder).
 #      2c No module but `key_names` spells a terminal KEY as its bytes — a
 #         string literal holding `ESC [ … <A-D F H P-S ~ u>` or `ESC O <…>`.
@@ -80,11 +82,14 @@ DECLARED_DECODERS = {
     "src/common/key_event_names.nim": "the desktop's KeyboardEvent decoder",
     "src/frontend/viewmodel/keymap/vim_import.nim":
         "the .vimrc importer (Vim's <C-x> notation, not a device)",
+    "src/frontend/zgui/zgui_keys.nim":
+        "the zgui window's keystroke decoder (a DOM-spelled key and a modifier mask, no code)",
 }
 ENTRIES = [
     ("src/frontend/tui/app/runtime.nim", "keyName(", "the terminal"),
     ("src/frontend/gpui/main.nim", "canonicalKeyOfGpui(", "GPUI"),
     ("src/frontend/ui/key_router.nim", "canonicalKeyOfDom(", "the desktop"),
+    ("src/frontend/zgui/main.nim", "canonicalKeyOfZgui(", "zgui"),
 ]
 OUTPUT_SEQUENCES = {
     # file -> the exact literals it may hold: screen OUTPUT, not keys.

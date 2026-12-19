@@ -17,6 +17,10 @@
         {
           "kind": "pane",
           "pane": "testResults"
+        },
+        {
+          "kind": "pane",
+          "pane": "ci"
         }
       ]
     },

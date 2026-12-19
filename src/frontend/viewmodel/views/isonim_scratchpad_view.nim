@@ -22,7 +22,7 @@
 ##   div#scratchpadComponent-0.component-container.active-state
 ##     div.value-components-container
 ##       div.scratchpad-value-view (one per entry)
-##         button#close-element.ct-button-image-sm-secondary.ct-mr-2
+##         button#close-element.ct-button-image-sm-secondary.ct-panel-close.ct-mr-2
 ##         div.value-expanded.border-value-0.value-expanded-name
 ##           div.value-expanded-atom-parent
 ##             div.value-name-container
@@ -76,7 +76,7 @@ const ScratchpadEmptyStateText* =
   ## user sees stays unchanged.
 
 const CloseButtonClass* =
-  "ct-button-image-sm-secondary ct-mr-2 scratchpad-value-close"
+  "ct-button-image-sm-secondary ct-panel-close ct-mr-2 scratchpad-value-close"
   ## Class string the legacy panel attached to the per-row close
   ## button, plus the existing page-object hook for the clickable icon.
   ## Kept as a constant so the view + tests share one source.
@@ -222,6 +222,13 @@ proc atomOrCompoundClass*(row: ScratchpadRowView): string =
   else:
     "value-expanded-atom-parent"
 
+proc rowTooltip*(row: ScratchpadRowView): string =
+  ## The row's full text, for its hover tooltip: name, value and type, as
+  ## the row shows them before they are cut to the panel's width.
+  result = row.expression & ": " & row.valueText
+  if row.typeName.len > 0:
+    result.add " " & row.typeName
+
 proc onCloseClick(vm: ScratchpadVM; index: int): proc() =
   let captured = index
   result = proc() = vm.removeValue(captured)
@@ -243,10 +250,10 @@ const ScratchpadChainRowClass* = "scratchpad-chain-view"
 const ScratchpadChainTerminatorClass* = "scratchpad-chain-terminator"
 const ScratchpadChainHopSummaryClass* = "scratchpad-chain-hop-summary"
 const ScratchpadChainCloseClass* =
-  "ct-button-image-sm-secondary ct-mr-2 scratchpad-chain-close"
+  "ct-button-image-sm-secondary ct-panel-close ct-mr-2 scratchpad-chain-close"
 
 proc chainCardLabel*(entry: ScratchpadChainEntry): string =
-  ## Heading text for a chain card: `<queryVariable>: <hopCount> hops →
+  ## Heading text for a chain card: `<queryVariable>: <hopCount> hop(s) →
   ## <terminator.expression>`.  Exposed as a pure helper so headless
   ## tests can assert against the exact string the view emits.
   let hops = entry.chain.hops.len
@@ -254,7 +261,9 @@ proc chainCardLabel*(entry: ScratchpadChainEntry): string =
     if entry.chain.terminator.expression.len > 0:
       " → " & entry.chain.terminator.expression
     else: ""
-  entry.chain.queryVariable & ": " & $hops & " hops" & suffix
+  # "1 hop", not "1 hops" (Nikolay, 2026-12-11).
+  entry.chain.queryVariable & ": " & $hops &
+    (if hops == 1: " hop" else: " hops") & suffix
 
 proc chainTerminatorIconClass*(entry: ScratchpadChainEntry): string =
   ## Convenience accessor used by the view + tests.  Returns the same
@@ -366,8 +375,11 @@ proc renderRow[R, N](r: R; vm: ScratchpadVM; row: ScratchpadRowView;
                title = "Remove from the scratchpad",
                onclick = onClick):
           discard
+      # The whole value on hover: the row is cut to the panel's width and
+      # ends in "…" (scratchpad.styl), so this is where the rest of it is.
       tdiv(class = valueExpandedClass(row),
-           padding_left = rowPaddingLeft(row, 16)):
+           padding_left = rowPaddingLeft(row, 16),
+           title = rowTooltip(row)):
         tdiv(class = atomOrCompoundClass(row)):
           tdiv(class = "value-name-container"):
             if row.hasChildren:

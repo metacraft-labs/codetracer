@@ -5,6 +5,11 @@ name: origin-DAP (materialized Python, Windows)
 # (ci/test/workflow-file-size-test.sh).
 on:
   workflow_call:
+    secrets:
+      CI_TOKEN_PROVIDER_APP_ID:
+        required: false
+      CI_TOKEN_PROVIDER_PRIVATE_KEY:
+        required: false
 
 permissions:
   contents: read

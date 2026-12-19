@@ -142,7 +142,7 @@ fi
 	--briefs:"$out/briefs" --json-out:"$out/brief-index.json")
 
 echo "==> editor bundle"
-(cd "$repo" && nim js -d:chronicles_enabled=off --hints:off \
+(cd "$repo" && nim js -d:release --checks:off -d:chronicles_enabled=off --hints:off \
 	--path:"$workspace/isonim-render-serve/src" \
 	-d:isonimBriefIndexJson="$out/brief-index.json" \
 	--out:"$out/editor.js" src/frontend/isonim_editor_codetracer.nim)

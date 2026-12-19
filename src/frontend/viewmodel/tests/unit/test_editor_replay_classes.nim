@@ -61,8 +61,9 @@ suite "the replay facts' class names":
     check isWholeLineStyle(ExecutionLineCallClass, classSet = true)
     check isWholeLineStyle("diff-added", classSet = true)
     check isWholeLineStyle("line-diff-removed", classSet = true)
-    check isWholeLineStyle("flow-taken", classSet = true)
-    check isWholeLineStyle("flow-not-taken", classSet = true)
+    # D-56: a branch mark covers the condition's text, not the whole row.
+    check not isWholeLineStyle("flow-taken", classSet = true)
+    check not isWholeLineStyle("flow-not-taken", classSet = true)
     check not isWholeLineStyle("highlight", classSet = true)
     check not isWholeLineStyle("", classSet = true)
     check flowRowInlineClass(efsTaken) == "line-flow-hit"

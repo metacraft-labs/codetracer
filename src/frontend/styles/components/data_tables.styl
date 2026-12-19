@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "font_stacks"
 .dts_label
   display: none !important
 
@@ -6,7 +7,7 @@
   // font-family: Arial, Helvetica, sans-serif
   font-size: inherit !important
   font-weight: 400 !important
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   letter-spacing: -0.00875em !important
   flex: 1 1 auto
   overflow: hidden
@@ -100,19 +101,19 @@
       opacity: 0.72
 
     &.odd.past:hover
-      background-color: colors-ui-surface-primary-secondary-hover
+      background-color: LIST_HOVER_BG
       opacity: 1
 
     &.even.past:hover
-      background-color: colors-ui-surface-primary-secondary-hover
+      background-color: LIST_HOVER_BG
       opacity: 1
 
     &.odd.future:hover
-      background-color: colors-ui-surface-primary-secondary-hover
+      background-color: LIST_HOVER_BG
       opacity: 0.72
 
     &.even.future:hover
-      background-color: colors-ui-surface-primary-secondary-hover
+      background-color: LIST_HOVER_BG
       opacity: 0.72
 
     td
@@ -159,7 +160,7 @@
   background-color: colors-ui-surface-base-panel
   font-size: 0.75rem
   line-height: 1.25rem
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   color: colors-ui-text-primary-body
   display: flex
   align-items: center

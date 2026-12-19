@@ -1,0 +1,16 @@
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<!-- Figma: CodeTracer Design System, icons-lg=bug-icon (192:11882) -->
+<g transform="translate(2 1.4024)" stroke="#DDDDDD">
+<rect x="2.25" y="2.4736" width="7.5" height="10.5" rx="3.75"/>
+<path d="M12 4.7236H9.75"/>
+<path d="M7.5 6.2236L4.5 6.2236"/>
+<path d="M2.64997 0.223603L3.44997 1.82363L4.64996 3.02364"/>
+<path d="M9.35003 0.223603L8.55003 1.82363L7.35004 3.02364"/>
+<path d="M7.5 9.2236L4.5 9.2236"/>
+<path d="M12 7.7236H9.75"/>
+<path d="M12 10.7236H9.75"/>
+<path d="M2.25 4.7236H0"/>
+<path d="M2.25 7.7236H0"/>
+<path d="M2.25 10.7236H0"/>
+</g>
+</svg>

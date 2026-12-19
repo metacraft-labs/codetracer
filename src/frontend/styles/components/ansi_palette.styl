@@ -1,0 +1,35 @@
+// The sixteen terminal colours in the light theme (D-79).
+//
+// A recorded program's coloured output (Terminal Output, Shell, BUILD) is
+// drawn with inline `color:rgb(...)` from `terminal_output_model.cssOf`: the
+// desktop's long-standing dark-background palette (`AnsiPalette16`), which the
+// terminal and GPUI front-ends and their tests share. On the light theme's
+// pale panel its yellow, bright green, cyan and white all but vanish.
+//
+// The views also tag each run drawn in one of the sixteen named colours with
+// `ansi-fg-N` / `ansi-bg-N` (`ansiClassOf`). Only the light theme repaints
+// those classes, so the dark themes compile byte-identically and keep the
+// palette they always had. `!important` is what lets a stylesheet rule beat
+// the inline colour; it is scoped to these classes alone.
+//
+// Text: the editor's light code colours (Alucard), already tuned for a light
+// background — red = error, green = function, yellow = string, blue = number
+// (Alucard has no blue; Dracula's terminal blue is its purple too),
+// magenta = keyword, cyan = type. Black is the primary code colour, white the
+// darker grey (the lighter one fell under 4.5:1), bright black the comment
+// colour. Every text colour is 5:1 or better on the light panel. The bright eight
+// repeat the normal eight: there is nothing lighter that still reads.
+//
+// Backgrounds: a pale tint of the same colour, so text of any colour on top
+// of it stays readable (a full-strength dark red under the default dark text
+// would not be). 256-colour and 24-bit colours are the program's exact choice
+// and are left alone.
+
+if COLOR_MODE is defined and COLOR_MODE == "Light"
+  ANSI_LIGHT = colors-editor-syntax-primary colors-editor-syntax-error colors-editor-syntax-function colors-editor-syntax-string colors-editor-syntax-number colors-editor-syntax-keyword colors-editor-syntax-type colors-editor-syntax-tertiary colors-editor-syntax-comment colors-editor-syntax-error colors-editor-syntax-function colors-editor-syntax-string colors-editor-syntax-number colors-editor-syntax-keyword colors-editor-syntax-type colors-editor-syntax-tertiary
+
+  for c, i in ANSI_LIGHT
+    .ansi-fg-{i}
+      color: c !important
+    .ansi-bg-{i}
+      background-color: alpha(c, 0.16) !important

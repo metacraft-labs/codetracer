@@ -471,6 +471,7 @@ def first_check(lines: list[str]) -> str:
 def derive(selected: list[Arm]) -> int:
     derived = {}
     for arm in selected:
+        run_log_tag(arm)
         original = (REPO / arm.path).read_text()
         try:
             apply_patch(arm.path, arm.find, arm.replace)
@@ -508,6 +509,7 @@ def grade(selected: list[Arm]) -> int:
         return 2
     results = []
     for arm in selected:
+        run_log_tag(arm)
         original = (REPO / arm.path).read_text()
         before = hashlib.sha256(original.encode()).hexdigest()
         try:
@@ -561,6 +563,7 @@ def grade(selected: list[Arm]) -> int:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -569,6 +572,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--needle-scan", action="store_true")
     ap.add_argument("--record-control-hashes", action="store_true")

@@ -341,8 +341,11 @@ arm, src, dst = sys.argv[1], sys.argv[2], sys.argv[3]
 css = open(src, encoding="utf-8").read()
 # The compiled form of `calltrace.styl`'s fix: the strut block and the
 # arrow block, each with exactly these declarations.
-STRUT = re.compile(r'\.calltrace-view \.return\s*\{\s*font-family:\s*"SpaceMono";?\s*\}')
-ARROW = re.compile(r'(\.calltrace-view \.return-arrow\s*\{\s*font-family:\s*"SpaceGrotesk",\s*sans-serif;)'
+# Each rule names its brand font first and then the stand-in fonts of
+# components/font_stacks.styl (FONT_CODE, FONT_UI), so the rest of the list is
+# matched without being spelled out.
+STRUT = re.compile(r'\.calltrace-view \.return\s*\{\s*font-family:\s*"SpaceMono"[^;}]*;?\s*\}')
+ARROW = re.compile(r'(\.calltrace-view \.return-arrow\s*\{\s*font-family:\s*"SpaceGrotesk"[^;}]*;)'
                    r'\s*line-height:\s*1;?(\s*\})')
 def sub(pat, repl):
     global css

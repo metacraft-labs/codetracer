@@ -491,6 +491,28 @@ func constraintRowContextMenu*(index: int; name: string;
                              hint = (if d.enabled: "" else: d.reason),
                              enabled = d.enabled, reason = d.reason)
 
+func testResultsRowContextMenu*(testId: string;
+                                decided: openArray[tuple[label: string;
+                                                         action: ContextAction;
+                                                         hint: string;
+                                                         enabled: bool;
+                                                         reason: string]]):
+    ContextMenuModel =
+  ## CTFEAT-M3 (`Test-Results-Pane.md` TR-AREQ2 / TR-AREQ3): a test row's
+  ## right-click context menu built from `TestResultsVM.rowContextMenu`.
+  ## Every item carries its live router-resolved shortcut in `hint`, and
+  ## unavailable items stay visible in disabled state with their reason.
+  result = ContextMenuModel(kind: cmkTestResultsRow,
+                            target: ContextTarget(pane: paneTestResults,
+                                                  text: testId, index: -1))
+  for d in decided:
+    let shownHint =
+      if d.enabled or d.reason.len == 0: d.hint
+      elif d.hint.len > 0: d.reason & " · " & d.hint
+      else: d.reason
+    result.entries.add entry(d.label, d.action, hint = shownHint,
+                             enabled = d.enabled, reason = d.reason)
+
 func variablesContextMenu*(path: string): ContextMenuModel =
   ## A Variables row's right-click menu — the State pane's
   ## `buildVariableRowContextMenu`: value history and value origin.

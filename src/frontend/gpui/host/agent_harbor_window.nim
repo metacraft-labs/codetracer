@@ -33,6 +33,12 @@
 ## The item is worded for a window: `2 Agent Harbor sessions`, short
 ## `2 AH`; `Agent Harbor unavailable`, short `AH off`, when the server
 ## refused or could not be read; nothing while no session waits in the list.
+##
+## An agent's approval request decided only in Agent Harbor offers `Open in
+## Agent Harbor`, on its inbox page and the session tab's held card, where
+## the window can open Agent Harbor's link (`windowOpenInAgentHarbor`: the
+## native platform for a window, with a handler for the scheme registered);
+## elsewhere its link is shown alone.
 
 import ../../headless_app/[agent_harbor_host, pane_clicks, welcome_tabs]
 import ../../viewmodel/input/agent_harbor_activity_input
@@ -42,8 +48,17 @@ import ../agent_harbor/[ah_agent_session_tab, ah_session_activity]
 import ../window_top_bar
 import ../../viewmodel/viewmodels/agent_harbor_sessions_bar_words
 import nim_agents_isonim_viewmodels
+from ../../viewmodel/platform/platform import openAgentHarborAction
+import ../../viewmodel/host/desktop_native
 
-export agent_harbor_host
+export agent_harbor_host, LinkEnv, processEnv
+
+proc windowOpenInAgentHarbor*(env = processEnv()): proc(sessionId: string) =
+  ## The action of the window's `Open in Agent Harbor`: the native platform's
+  ## for a window (`nsWindow`; a window is a graphical session), nil where
+  ## the operating system has no handler for `agent-harbor://`, so the cards
+  ## draw the link alone. Asks the operating system once, here.
+  newDesktopNativePlatform(nsWindow, env).openAgentHarborAction
 
 type
   AgentHarborWindow* = ref object

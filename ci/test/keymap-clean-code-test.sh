@@ -48,6 +48,8 @@ FILES=(
 	src/frontend/gpui/main.nim
 	src/frontend/ui/key_router.nim
 	src/frontend/tui/app/runtime.nim
+	src/frontend/zgui/zgui_keys.nim
+	src/frontend/zgui/main.nim
 )
 
 make_tree() {

@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "font_stacks"
 .search-component
   height: 100%
   display: flex
@@ -6,7 +7,7 @@
   overflow: hidden
   background: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
-  font-family: "SpaceGrotesk", sans-serif
+  font-family: FONT_UI
   font-size: 0.8125rem
 
 // Command / File / Find in Files / Find Symbol: the shared segmented tabs
@@ -55,7 +56,9 @@
   padding: 0 0.75em
   border-bottom: 0.0625rem solid colors-ui-border-secondary
 
-  &:hover,
+  &:hover
+    background: LIST_HOVER_BG
+
   &.selected
     background: colors-ui-surface-primary-secondary-hover
 
@@ -74,7 +77,7 @@
 .search-selected-indicator
   display: block
   padding: 0.5em 0.75em
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.75rem
 
   &.active

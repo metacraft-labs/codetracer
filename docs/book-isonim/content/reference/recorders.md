@@ -1,74 +1,141 @@
 ---
 title: Recorder CLI Reference
-order: 104
+order: 3
+description: Command-line flag reference for standalone language and smart-contract/ZK recorder binaries.
+kind: reference
+persona: P3
 ---
-## Recorder CLI Reference
 
-Each supported blockchain language has its own recorder binary that produces trace files in CodeTracer's format. This page provides a comprehensive reference for all recorder CLIs.
+# Recorder CLI Reference
 
-All recorders share common conventions:
+Standalone recorder packages and binaries produce trace folders in CodeTracer's format for mainstream runtimes as well as smart-contract and zero-knowledge ecosystems.
+
+Most standalone binaries share common conventions:
 
 - Output directory: `-o, --out-dir <DIR>` (default: `./ct-traces/`)
-- Output format: `-f, --format <FMT>` (`binary` or `json`, default: `binary`)
-- Version: `version` subcommand
-- Output files: `trace.bin` (or `trace.json`), `trace_metadata.json`, `trace_paths.json`
+- Output format: CTFS `.ct` container (`trace.ct` inside the output directory; standalone recorders no longer accept a `--format` flag)
+- Version: `-V, --version` flag
+- Output files: `.ct` container (or legacy `trace.bin`, `trace_metadata.json`, `trace_paths.json`)
 
-After recording, open the trace with `ct replay --trace-folder <DIR>`.
+After recording, open any recorded trace folder with `ct replay --trace-folder <DIR>`.
 
----
+## Mainstream runtime recorders
+
+
+### Python Recorder
+
+The Python recorder is a pip-installable package, not a standalone binary.
+
+```sh
+python -m codetracer_python_recorder [options] <script> [-- args]
+python -m codetracer_python_recorder --pytest [pytest-args]
+python -m codetracer_python_recorder --unittest [unittest-args]
+```
+Usually invoked automatically via `ct record script.py`. See the [Python Getting Started](/languages/python) guide.
+
+| Flag                        | Description                                           |
+| --------------------------- | ----------------------------------------------------- |
+| `<script>`                  | Python script to trace                                |
+| `-o, --out-dir <DIR>`       | Output directory (default: `./trace-out/`)            |
+| `--pytest [ARGS]`           | Run pytest with arguments                             |
+| `--unittest [ARGS]`         | Run unittest with arguments                           |
+| `--activation-path <PATH>`  | Gate tracing to specific path                         |
+| `--trace-filter <PATH>`     | Trace filter file path (repeatable)                   |
+| `--io-capture <MODE>`       | Stdout/stderr capture: `off`, `proxies`, `proxies+fd` |
+| `--on-recorder-error <ACT>` | Response to errors: `abort` or `disable`              |
+| `--require-trace`           | Exit 1 if no trace produced                           |
+| `--keep-partial-trace`      | Preserve partial traces on failure                    |
+| `--log-level <LEVEL>`       | Log verbosity (e.g., `info`, `debug`)                 |
+| `--log-file <PATH>`         | Write logs to file instead of stderr                  |
+| `--json-errors`             | Emit JSON error trailers on stderr                    |
+
+
+### codetracer-js-recorder
+
+Traces JavaScript and TypeScript programs.
+
+```sh
+codetracer-js-recorder record <file> [options] [-- app-args]
+codetracer-js-recorder instrument <src> --out <dir> [options]
+```
+**record** — Record a JS/TS program into a CTFS `.ct` trace container.
+
+| Flag               | Description                                      |
+| ------------------ | ------------------------------------------------ |
+| `<file>`           | Entry file or directory                          |
+| `--out-dir <DIR>`  | Trace output directory (default: `./ct-traces/`) |
+| `--include <GLOB>` | Include glob pattern (repeatable)                |
+| `--exclude <GLOB>` | Exclude glob pattern (repeatable)                |
+| `-- <args>`        | Arguments passed to the instrumented program     |
+
+**instrument** — Instrument source files without executing.
+
+| Flag               | Description                       |
+| ------------------ | --------------------------------- |
+| `<src>`            | Source file or directory          |
+| `--out <DIR>`      | Output directory (required)       |
+| `--source-maps`    | Emit source maps                  |
+| `--include <GLOB>` | Include glob pattern (repeatable) |
+| `--exclude <GLOB>` | Exclude glob pattern (repeatable) |
+
+
+### Ruby Recorder
+
+The Ruby recorder is a gem installed alongside your Ruby environment.
+
+```sh
+codetracer-ruby-recorder <script.rb> [args]
+```
+Usually invoked automatically via `ct record script.rb`. See the [Ruby Getting Started](/languages/ruby) guide.
+
+## Smart Contracts & Zero-Knowledge recorders
+
 
 ### codetracer-evm-recorder
 
 Traces Solidity smart contracts on the EVM.
 
-```
+```sh
 codetracer-evm-recorder record <solidity-file> [options]
 ```
-
 | Flag                | Description                       |
 | ------------------- | --------------------------------- |
 | `<solidity-file>`   | Path to the `.sol` source file    |
-| `--trace-dir <DIR>` | Output directory for trace files  |
+| `--out-dir <DIR>` | Output directory for trace files  |
 | `--function <NAME>` | Function to call (default: `run`) |
 
----
 
 ### codetracer-circom-recorder
 
 Traces Circom zero-knowledge circuits during witness generation.
 
-```
+```sh
 codetracer-circom-recorder record <circom-file> [options]
 codetracer-circom-recorder version
 ```
-
 | Flag                  | Description                                          |
 | --------------------- | ---------------------------------------------------- |
 | `<circom-file>`       | Path to the `.circom` source file                    |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`)           |
-| `-f, --format <FMT>`  | `binary` or `json` (default: `binary`)               |
 | `-b, --backend <BE>`  | Witness generator: `wasm` or `cpp` (default: `wasm`) |
 
----
 
 ### codetracer-cairo-recorder
 
 Traces Cairo programs and StarkNet contracts.
 
-```
+```sh
 codetracer-cairo-recorder record <cairo-file> [options]
 codetracer-cairo-recorder trace-starknet <trace-file> [options]
 codetracer-cairo-recorder replay [options]
 codetracer-cairo-recorder version
 ```
-
 **record** — Record a standalone Cairo program.
 
 | Flag                  | Description                                |
 | --------------------- | ------------------------------------------ |
 | `<cairo-file>`        | Path to the `.cairo` source file           |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`) |
-| `-f, --format <FMT>`  | `binary` or `json` (default: `binary`)     |
 
 **trace-starknet** — Convert an snforge trace JSON.
 
@@ -76,7 +143,6 @@ codetracer-cairo-recorder version
 | --------------------- | ------------------------------------------ |
 | `<trace-file>`        | Path to snforge trace JSON                 |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`) |
-| `-f, --format <FMT>`  | `binary` or `json` (default: `binary`)     |
 
 **replay** — Replay an on-chain StarkNet transaction.
 
@@ -86,25 +152,22 @@ codetracer-cairo-recorder version
 | `--rpc-url <URL>`     | StarkNet JSON-RPC endpoint            |
 | `--source-dir <PATH>` | Directory with contract source code   |
 
----
 
 ### codetracer-cardano-recorder
 
 Traces Aiken smart contracts on Cardano (UPLC CEK machine).
 
-```
+```sh
 codetracer-cardano-recorder record <aiken-file> [options]
 codetracer-cardano-recorder replay [options]
 codetracer-cardano-recorder version
 ```
-
 **record** — Record an Aiken source file.
 
 | Flag                  | Description                                |
 | --------------------- | ------------------------------------------ |
 | `<aiken-file>`        | Path to the `.ak` source file              |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`) |
-| `-f, --format <FMT>`  | `binary` or `json` (default: `binary`)     |
 
 **replay** — Replay an on-chain Cardano transaction.
 
@@ -113,27 +176,23 @@ codetracer-cardano-recorder version
 | `--tx-hash <HASH>`       | Transaction hash (64 hex characters)                 |
 | `--blockfrost-key <KEY>` | Blockfrost API key (or `BLOCKFROST_API_KEY` env var) |
 | `-o, --out-dir <DIR>`    | Output directory (default: `./ct-traces/`)           |
-| `-f, --format <FMT>`     | `binary` or `json` (default: `binary`)               |
 
----
 
 ### codetracer-flow-recorder
 
 Traces Cadence smart contracts on the Flow blockchain.
 
-```
+```sh
 codetracer-flow-recorder record <cdc-file> [options]
 codetracer-flow-recorder replay [options]
 codetracer-flow-recorder version
 ```
-
 **record** — Record a Cadence source file.
 
 | Flag                  | Description                                |
 | --------------------- | ------------------------------------------ |
 | `<cdc-file>`          | Path to the `.cdc` source file             |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`) |
-| `-f, --format <FMT>`  | `binary` or `json` (default: `binary`)     |
 
 **replay** — Replay an on-chain Flow transaction.
 
@@ -143,20 +202,17 @@ codetracer-flow-recorder version
 | `--access-node <URL>` | Flow Access Node gRPC endpoint             |
 | `--source-dir <PATH>` | Directory with Cadence source files        |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`) |
-| `-f, --format <FMT>`  | `binary` or `json` (default: `binary`)     |
 
----
 
 ### codetracer-solana-recorder
 
 Traces Solana programs (SBF virtual machine).
 
-```
+```sh
 codetracer-solana-recorder record <elf-file> [options]
 codetracer-solana-recorder replay [options]
 codetracer-solana-recorder version
 ```
-
 **record** — Record from a compiled Solana program.
 
 | Flag                  | Description                                   |
@@ -166,7 +222,6 @@ codetracer-solana-recorder version
 | `--elf <PATH>`        | Unstripped ELF for DWARF source mapping       |
 | `--idl <FILE>`        | Anchor IDL JSON for account data decoding     |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`)    |
-| `-f, --format <FMT>`  | `binary` or `json` (default: `binary`)        |
 
 **replay** — Replay a Solana transaction.
 
@@ -176,21 +231,18 @@ codetracer-solana-recorder version
 | `--rpc-url <URL>`      | Solana JSON-RPC endpoint (default: `http://localhost:8899`)     |
 | `--program-dir <PATH>` | Directory with compiled `.so` files (default: `target/deploy/`) |
 | `-o, --out-dir <DIR>`  | Output directory (default: `./ct-traces/`)                      |
-| `-f, --format <FMT>`   | `binary` or `json` (default: `binary`)                          |
 
----
 
 ### codetracer-move-recorder
 
 Traces Move smart contracts on Sui and Aptos.
 
-```
+```sh
 codetracer-move-recorder record <trace-file> [options]
 codetracer-move-recorder replay [options]
-codetracer-move-recorder aptosreplay [options]
+codetracer-move-recorder aptos-replay [options]
 codetracer-move-recorder version
 ```
-
 **record** — Convert a Move trace file to CodeTracer format.
 
 | Flag                  | Description                                |
@@ -198,7 +250,6 @@ codetracer-move-recorder version
 | `<trace-file>`        | Trace file (`.json` or `.json.zst`)        |
 | `-s, --source <FILE>` | Move source file                           |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`) |
-| `-f, --format <FMT>`  | `binary` or `json` (default: `binary`)     |
 
 **replay** — Replay a Sui transaction.
 
@@ -209,7 +260,7 @@ codetracer-move-recorder version
 | `--source-dir <PATH>` | Directory with Move source files                    |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`)          |
 
-**aptosreplay** — Replay an Aptos transaction.
+**aptos-replay** — Replay an Aptos transaction.
 
 | Flag                  | Description                                                           |
 | --------------------- | --------------------------------------------------------------------- |
@@ -219,18 +270,16 @@ codetracer-move-recorder version
 | `--profile-gas`       | Run gas profiling (default: `true`)                                   |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`)                            |
 
----
 
 ### codetracer-fuel-recorder
 
 Traces Sway smart contracts on FuelVM.
 
-```
+```sh
 codetracer-fuel-recorder record [project-dir] [options]
 codetracer-fuel-recorder replay [options]
 codetracer-fuel-recorder version
 ```
-
 **record** — Record a Sway project.
 
 | Flag                  | Description                                     |
@@ -239,7 +288,6 @@ codetracer-fuel-recorder version
 | `--bytecode <FILE>`   | Raw FuelVM bytecode file                        |
 | `--abi <FILE>`        | Sway ABI JSON for variable enrichment           |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`)      |
-| `-f, --format <FMT>`  | `binary` or `json` (default: `binary`)          |
 
 **replay** — Replay an on-chain Fuel transaction.
 
@@ -250,26 +298,23 @@ codetracer-fuel-recorder version
 | `--source-dir <PATH>` | Directory with forc build output                                         |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`)                               |
 
----
 
 ### codetracer-miden-recorder
 
 Traces Miden VM programs and contracts.
 
-```
+```sh
 codetracer-miden-recorder record <program> [options]
 codetracer-miden-recorder contract [options]
 codetracer-miden-recorder replay [options]
 codetracer-miden-recorder version
 ```
-
 **record** — Record a MASM program.
 
 | Flag                  | Description                                        |
 | --------------------- | -------------------------------------------------- |
 | `<program>`           | Path to MASM source (`.masm`) or package (`.masp`) |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`)         |
-| `-f, --format <FMT>`  | `binary` or `json` (default: `binary`)             |
 
 **contract** — Record a MockChain contract simulation.
 
@@ -291,26 +336,23 @@ codetracer-miden-recorder version
 | `--captured-inputs <FILE>` | Path to captured TransactionInputs JSON    |
 | `-o, --out-dir <DIR>`      | Output directory (default: `./ct-traces/`) |
 
----
 
 ### codetracer-polkavm-recorder
 
 Traces PolkaVM programs and ink! smart contracts.
 
-```
+```sh
 codetracer-polkavm-recorder record <program> [options]
 codetracer-polkavm-recorder trace-ink [options]
 codetracer-polkavm-recorder replay [options]
 codetracer-polkavm-recorder version
 ```
-
 **record** — Record a PolkaVM program.
 
 | Flag                  | Description                                |
 | --------------------- | ------------------------------------------ |
 | `<program>`           | Path to PolkaVM program blob (`.polkavm`)  |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`) |
-| `-f, --format <FMT>`  | `binary` or `json` (default: `binary`)     |
 
 **trace-ink** — Record an ink! contract execution.
 
@@ -334,25 +376,22 @@ codetracer-polkavm-recorder version
 | `--source-dir <PATH>` | Contract source directory                               |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`)              |
 
----
 
 ### codetracer-leo-recorder
 
 Traces Leo smart contracts on Aleo.
 
-```
+```sh
 codetracer-leo-recorder record <leo-file> [options]
 codetracer-leo-recorder replay [options]
 codetracer-leo-recorder version
 ```
-
 **record** — Record a Leo source file.
 
 | Flag                  | Description                                |
 | --------------------- | ------------------------------------------ |
 | `<leo-file>`          | Path to the `.leo` source file             |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`) |
-| `-f, --format <FMT>`  | `binary` or `json` (default: `binary`)     |
 
 **replay** — Replay an on-chain Aleo program.
 
@@ -364,26 +403,23 @@ codetracer-leo-recorder version
 | `--endpoint <URL>`    | Aleo node REST API (default: `https://api.explorer.aleo.org/v1`) |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`)                       |
 
----
 
 ### codetracer-ton-recorder
 
 Traces Tolk/FunC smart contracts on TON.
 
-```
+```sh
 codetracer-ton-recorder record <tolk-file> [options]
 codetracer-ton-recorder trace-sandbox [options]
 codetracer-ton-recorder replay [options]
 codetracer-ton-recorder version
 ```
-
 **record** — Record a Tolk source file.
 
 | Flag                  | Description                                |
 | --------------------- | ------------------------------------------ |
 | `<tolk-file>`         | Path to the `.tolk` source file            |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`) |
-| `-f, --format <FMT>`  | `binary` or `json` (default: `binary`)     |
 
 **trace-sandbox** — Convert `@ton/sandbox` VM log output.
 
@@ -402,78 +438,3 @@ codetracer-ton-recorder version
 | `--endpoint <URL>`    | Liteserver endpoint (default: `https://ton.org/global-config.json`) |
 | `--source-dir <PATH>` | Contract source directory                                           |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`)                          |
-
----
-
-### codetracer-js-recorder
-
-Traces JavaScript and TypeScript programs.
-
-```
-codetracer-js-recorder record <file> [options] [-- app-args]
-codetracer-js-recorder instrument <src> --out <dir> [options]
-```
-
-**record** — Record a JS/TS program.
-
-| Flag               | Description                                      |
-| ------------------ | ------------------------------------------------ |
-| `<file>`           | Entry file or directory                          |
-| `--out-dir <DIR>`  | Trace output directory (default: `./ct-traces/`) |
-| `--format <FMT>`   | `json` or `binary` (default: `json`)             |
-| `--include <GLOB>` | Include glob pattern (repeatable)                |
-| `--exclude <GLOB>` | Exclude glob pattern (repeatable)                |
-| `-- <args>`        | Arguments passed to the instrumented program     |
-
-**instrument** — Instrument source files without executing.
-
-| Flag               | Description                       |
-| ------------------ | --------------------------------- |
-| `<src>`            | Source file or directory          |
-| `--out <DIR>`      | Output directory (required)       |
-| `--source-maps`    | Emit source maps                  |
-| `--include <GLOB>` | Include glob pattern (repeatable) |
-| `--exclude <GLOB>` | Exclude glob pattern (repeatable) |
-
----
-
-### Python Recorder
-
-The Python recorder is a pip-installable package, not a standalone binary.
-
-```
-python -m codetracer_python_recorder [options] <script> [-- args]
-python -m codetracer_python_recorder --pytest [pytest-args]
-python -m codetracer_python_recorder --unittest [unittest-args]
-```
-
-Usually invoked automatically via `ct record script.py`. See the [Python Getting Started](../getting_started/python.md) guide.
-
-| Flag                        | Description                                           |
-| --------------------------- | ----------------------------------------------------- |
-| `<script>`                  | Python script to trace                                |
-| `-o, --out-dir <DIR>`       | Output directory (default: `./trace-out/`)            |
-| `--format <FMT>`            | `binary` or `json`                                    |
-| `--pytest [ARGS]`           | Run pytest with arguments                             |
-| `--unittest [ARGS]`         | Run unittest with arguments                           |
-| `--activation-path <PATH>`  | Gate tracing to specific path                         |
-| `--trace-filter <PATH>`     | Trace filter file path (repeatable)                   |
-| `--io-capture <MODE>`       | Stdout/stderr capture: `off`, `proxies`, `proxies+fd` |
-| `--on-recorder-error <ACT>` | Response to errors: `abort` or `disable`              |
-| `--require-trace`           | Exit 1 if no trace produced                           |
-| `--keep-partial-trace`      | Preserve partial traces on failure                    |
-| `--log-level <LEVEL>`       | Log verbosity (e.g., `info`, `debug`)                 |
-| `--log-file <PATH>`         | Write logs to file instead of stderr                  |
-| `--json-errors`             | Emit JSON error trailers on stderr                    |
-
----
-
-### Ruby Recorder
-
-The Ruby recorder is a gem installed alongside your Ruby environment.
-
-```
-codetracer-ruby-recorder <script.rb> [args]
-```
-
-Usually invoked automatically via `ct record script.rb`. See the [Ruby Getting Started](../getting_started/ruby.md) guide.

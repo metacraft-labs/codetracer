@@ -1480,6 +1480,11 @@ impl<'a> CallFlowPreloader<'a> {
         let path_buf = &PathBuf::from(&self.location.path);
         // TODO: maybe not true for diff flow, we can have multiple files/paths there
         flow_view_update.comment_lines = self.flow_preloader.expr_loader.get_comment_positions(path_buf);
+        // Detect lone `if` branches skipped inside loop iterations when the
+        // debugger stepped on surrounding lines of the iteration without
+        // landing on the `if` header line itself (e.g. Noir stepping 22 -> 26
+        // past `if note.is_active { ... }` on lines 23..=25).
+        self.record_skipped_loop_lone_ifs(&mut flow_view_update, path_buf);
         // THE FILE-WIDE SWEEP, over the branches the walk NEVER OBSERVED TO RUN.
         //
         // The check list used to be `branches_taken[0][0]` alone — the table of
@@ -1494,6 +1499,23 @@ impl<'a> CallFlowPreloader<'a> {
             0,
             self.flow_preloader.expr_loader.final_branch_load(path_buf, &observed),
         );
+        // If a conditional inside a loop was recorded `NotTaken` on loop passes
+        // and NEVER observed `Taken` anywhere in the window, promote that
+        // `NotTaken` to `branches_taken[0][0]` as well so window-level views
+        // still dim it even before a loop iteration is selected.
+        let mut always_declined_in_loops: HashMap<usize, BranchState> = HashMap::default();
+        for iterations in flow_view_update.branches_taken.iter().skip(1) {
+            for taken in iterations {
+                for (&header, &state) in &taken.table {
+                    if state == BranchState::NotTaken && !observed.contains_key(&header) {
+                        always_declined_in_loops.insert(header, BranchState::NotTaken);
+                    }
+                }
+            }
+        }
+        if !always_declined_in_loops.is_empty() {
+            flow_view_update.add_branches(0, always_declined_in_loops);
+        }
         // WHERE EACH ARM IS, alongside whether it ran.
         //
         // Shipped so the renderer can dim the interior of an arm the run
@@ -1511,6 +1533,16 @@ impl<'a> CallFlowPreloader<'a> {
         Ok((flow_view_update, max_seen_ticks, call_entry_path, call_entry_line))
     }
 
+    fn innermost_loop_index(loops: &[Loop], line: Position) -> Option<usize> {
+        loops
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, lp)| lp.first.0 <= line.0 && line.0 <= lp.last.0)
+            .min_by_key(|(_, lp)| lp.last.0 - lp.first.0)
+            .map(|(idx, _)| idx)
+    }
+
     #[allow(clippy::unwrap_used)]
     fn process_loops(
         &mut self,
@@ -1522,78 +1554,91 @@ impl<'a> CallFlowPreloader<'a> {
     ) -> FlowViewUpdate {
         if let Some(loop_shape) = self.flow_preloader.expr_loader.get_loop_shape(line, path_buf) {
             info!("  loop shape {:?}", loop_shape);
-            if loop_shape.first.0 == line.0 && !self.active_loops.contains(&loop_shape.first) {
-                // A loop is named by its POSITION in this update's `loops`,
-                // which is what a step's `loop`, `loop_iteration_steps` and
-                // `branches_taken` are indexed by, here and in the renderer.
-                // The shape's own id numbers the loops of the whole function
-                // as the parser met them. The two agree only while every loop
-                // before this one ran in this window, and the shape ids
-                // restart only at a function node. A Pascal program's main
-                // block is not one, so its loops continued the procedures'
-                // count (10..13 against five loops), and a loop in an untaken
-                // branch shifts every later id.
-                let position = flow_view_update.loops.len() as i64;
-                flow_view_update.loops.push(Loop {
-                    base: LoopId(position),
-                    base_iteration: Iteration(0),
-                    internal: vec![],
-                    first: loop_shape.first,
-                    last: loop_shape.last,
-                    registered_line: loop_shape.first,
-                    iteration: Iteration(0),
-                    step_counts: vec![StepCount(step_count)],
-                    rr_ticks_for_iterations: vec![RRTicks(step_id.0)],
-                });
-                self.active_loops.push(loop_shape.first);
-                flow_view_update
-                    .loop_iteration_steps
-                    .push(vec![LoopIterationSteps::default()]);
-                flow_view_update.branches_taken.push(vec![BranchesTaken::default()]);
-                info!("    add an active loop");
-            } else if (flow_view_update.loops.last().unwrap().first.0) == line.0 {
-                flow_view_update.loops.last_mut().unwrap().iteration.inc();
-                flow_view_update
-                    .loop_iteration_steps
-                    .last_mut()
-                    .unwrap()
-                    .push(LoopIterationSteps::default());
-                flow_view_update
-                    .branches_taken
-                    .last_mut()
-                    .unwrap()
-                    .push(BranchesTaken::default());
-                flow_view_update
+            if loop_shape.first.0 == line.0 {
+                let existing_idx = flow_view_update
                     .loops
-                    .last_mut()
-                    .unwrap()
-                    .rr_ticks_for_iterations
-                    .push(RRTicks(step_id.0));
-                info!("    add iteration");
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .find(|(_, lp)| lp.first.0 == line.0)
+                    .map(|(idx, _)| idx);
+                if let Some(idx) = existing_idx {
+                    flow_view_update.loops[idx].iteration.inc();
+                    flow_view_update.loop_iteration_steps[idx].push(LoopIterationSteps::default());
+                    flow_view_update.branches_taken[idx].push(BranchesTaken::default());
+                    flow_view_update.loops[idx]
+                        .rr_ticks_for_iterations
+                        .push(RRTicks(step_id.0));
+                    info!("    add iteration");
+                } else {
+                    // A loop is named by its POSITION in this update's `loops`,
+                    // which is what a step's `loop`, `loop_iteration_steps` and
+                    // `branches_taken` are indexed by, here and in the renderer.
+                    // The shape's own id numbers the loops of the whole function
+                    // as the parser met them. The two agree only while every loop
+                    // before this one ran in this window, and the shape ids
+                    // restart only at a function node. A Pascal program's main
+                    // block is not one, so its loops continued the procedures'
+                    // count (10..13 against five loops), and a loop in an untaken
+                    // branch shifts every later id.
+                    let position = flow_view_update.loops.len() as i64;
+                    flow_view_update.loops.push(Loop {
+                        base: LoopId(position),
+                        base_iteration: Iteration(0),
+                        internal: vec![],
+                        first: loop_shape.first,
+                        last: loop_shape.last,
+                        registered_line: loop_shape.first,
+                        iteration: Iteration(0),
+                        step_counts: vec![StepCount(step_count)],
+                        rr_ticks_for_iterations: vec![RRTicks(step_id.0)],
+                    });
+                    self.active_loops.push(loop_shape.first);
+                    flow_view_update
+                        .loop_iteration_steps
+                        .push(vec![LoopIterationSteps::default()]);
+                    flow_view_update.branches_taken.push(vec![BranchesTaken::default()]);
+                    info!("    add an active loop");
+                }
             }
         }
 
-        if flow_view_update.loops.last().unwrap().first.0 <= line.0
-            && flow_view_update.loops.last().unwrap().last.0 >= line.0
-        {
-            flow_view_update.steps.last_mut().unwrap().iteration =
-                Iteration(flow_view_update.loops.last().unwrap().iteration.0);
-            flow_view_update.steps.last_mut().unwrap().r#loop = flow_view_update.loops.last().unwrap().base.clone();
-            let index = (flow_view_update.loops.last().unwrap().base.0) as usize;
-            if index < flow_view_update.loop_iteration_steps.len() {
-                flow_view_update
-                    .loops
-                    .last_mut()
-                    .unwrap()
-                    .step_counts
-                    .push(StepCount(step_count));
-                flow_view_update.loop_iteration_steps[index]
+        if let Some(idx) = Self::innermost_loop_index(&flow_view_update.loops, line) {
+            // Bytecode runtimes such as PHP 8.x `foreach` often jump directly back to the
+            // first body line on subsequent iterations without re-executing `loop.first`.
+            // Detect a body wrap-around whenever we revisit a line already recorded in the
+            // active iteration's table (excluding consecutive steps on the same line) so each
+            // pass gets its own iteration slot instead of painting passes on top of each other.
+            let is_header = flow_view_update.loops[idx].first.0 == line.0;
+            if !is_header && idx < flow_view_update.loop_iteration_steps.len() {
+                let already_visited_in_iter = flow_view_update.loop_iteration_steps[idx]
+                    .last()
+                    .map(|st| st.table.contains_key(&(line.0 as usize)))
+                    .unwrap_or(false);
+                let prev_step_line = flow_view_update.steps.iter().rev().nth(1).map(|s| s.position.0);
+                if already_visited_in_iter && prev_step_line != Some(line.0) {
+                    flow_view_update.loops[idx].iteration.inc();
+                    flow_view_update.loop_iteration_steps[idx].push(LoopIterationSteps::default());
+                    flow_view_update.branches_taken[idx].push(BranchesTaken::default());
+                    flow_view_update.loops[idx]
+                        .rr_ticks_for_iterations
+                        .push(RRTicks(step_id.0));
+                    info!("    add iteration (body wrap-around)");
+                }
+            }
+            let iter_num = flow_view_update.loops[idx].iteration.0;
+            let loop_base = flow_view_update.loops[idx].base.clone();
+            flow_view_update.steps.last_mut().unwrap().iteration = Iteration(iter_num);
+            flow_view_update.steps.last_mut().unwrap().r#loop = loop_base.clone();
+            if idx < flow_view_update.loop_iteration_steps.len() {
+                flow_view_update.loops[idx].step_counts.push(StepCount(step_count));
+                flow_view_update.loop_iteration_steps[idx]
                     .last_mut()
                     .unwrap()
                     .table
                     .insert(line.0 as usize, step_count as usize);
                 flow_view_update.add_branches(
-                    flow_view_update.loops.clone().last_mut().unwrap().base.0,
+                    loop_base.0,
                     self.flow_preloader.expr_loader.load_branch_for_position(line, path_buf),
                 );
                 trace!("    add branch for position {:?} {:?}", path_buf.display(), line);
@@ -1714,16 +1759,9 @@ impl<'a> CallFlowPreloader<'a> {
         {
             return;
         }
-        let loop_id = if flow_view_update
-            .loops
-            .last()
-            .map(|l| l.first.0 <= line.0 && l.last.0 >= line.0)
-            == Some(true)
-        {
-            flow_view_update.loops.last().map(|l| l.base.0).unwrap_or(0)
-        } else {
-            0
-        };
+        let loop_id = Self::innermost_loop_index(&flow_view_update.loops, line)
+            .map(|idx| flow_view_update.loops[idx].base.0)
+            .unwrap_or(0);
         self.pending_branches.push(PendingBranch {
             path: path_buf.clone(),
             header_line: line.0,
@@ -1731,6 +1769,115 @@ impl<'a> CallFlowPreloader<'a> {
             last_line: extent.last_line as i64,
             cell: flow_view_update.branch_cell(loop_id),
         });
+    }
+
+    /// Record `(header_line, NotTaken)` in `branches_taken[loop][iter]` for a
+    /// lone `if` inside a loop iteration whose body did not execute while
+    /// surrounding lines of that iteration DID execute, even if the debugger
+    /// never emitted a source step on the `if` header line itself.
+    ///
+    /// `register_pending_branch` only fires when a step lands on the `if`
+    /// header line; recorders such as Noir routinely step directly across
+    /// surrounding lines (`22 -> 26`) when skipping `if note.is_active { ... }`
+    /// on lines `23..=25`, leaving `branches_taken[loop][iter]` silent.
+    fn record_skipped_loop_lone_ifs(&self, flow_view_update: &mut FlowViewUpdate, path_buf: &PathBuf) {
+        if flow_view_update.loops.len() <= 1 {
+            return;
+        }
+        let branches = self.flow_preloader.expr_loader.locatable_branches(path_buf);
+        if branches.is_empty() {
+            return;
+        }
+
+        let loop_spans: Vec<(i64, i64)> = flow_view_update.loops.iter().map(|l| (l.first.0, l.last.0)).collect();
+
+        for (loop_idx, &(loop_first_i64, loop_last_i64)) in loop_spans.iter().enumerate().skip(1) {
+            if loop_idx >= flow_view_update.loop_iteration_steps.len()
+                || loop_idx >= flow_view_update.branches_taken.len()
+            {
+                continue;
+            }
+            let Ok(loop_first) = usize::try_from(loop_first_i64) else {
+                continue;
+            };
+            let Ok(loop_last) = usize::try_from(loop_last_i64) else {
+                continue;
+            };
+            let loop_span = loop_last_i64 - loop_first_i64;
+
+            // Branches whose innermost enclosing loop is `loop_idx`.
+            let mut in_loop: Vec<(usize, crate::task::BranchExtent, bool)> = branches
+                .iter()
+                .copied()
+                .filter(|&(header, extent, _)| {
+                    if header <= loop_first || extent.last_line > loop_last {
+                        return false;
+                    }
+                    let h_i64 = header as i64;
+                    let last_i64 = extent.last_line as i64;
+                    !loop_spans.iter().enumerate().skip(1).any(|(other_idx, &(of, ol))| {
+                        other_idx != loop_idx && of < h_i64 && last_i64 <= ol && (ol - of) < loop_span
+                    })
+                })
+                .collect();
+            in_loop.sort_by_key(|&(header, _, _)| header);
+
+            let iter_count = flow_view_update.loop_iteration_steps[loop_idx]
+                .len()
+                .min(flow_view_update.branches_taken[loop_idx].len());
+
+            for &(header, extent, is_lone_if) in &in_loop {
+                if !is_lone_if {
+                    continue;
+                }
+                // Any enclosing branch within the same loop: if one exists,
+                // this inner lone `if` was only evaluated on passes where the
+                // enclosing arm actually ran.
+                let enclosing_headers: Vec<usize> = in_loop
+                    .iter()
+                    .filter(|&&(other_header, other_ext, _)| {
+                        other_header != header && other_ext.first_line <= header && header <= other_ext.last_line
+                    })
+                    .map(|&(other_header, _, _)| other_header)
+                    .collect();
+
+                let ever_has_step_after = flow_view_update.loop_iteration_steps[loop_idx]
+                    .iter()
+                    .take(iter_count)
+                    .any(|it| it.table.keys().any(|&l| l > extent.last_line));
+                let ever_taken_in_loop = flow_view_update.branches_taken[loop_idx]
+                    .iter()
+                    .take(iter_count)
+                    .any(|bt| bt.table.get(&header) == Some(&BranchState::Taken));
+
+                for iter_idx in 0..iter_count {
+                    if flow_view_update.branches_taken[loop_idx][iter_idx]
+                        .table
+                        .contains_key(&header)
+                    {
+                        continue;
+                    }
+                    if !enclosing_headers.iter().all(|eh| {
+                        flow_view_update.branches_taken[loop_idx][iter_idx].table.get(eh) == Some(&BranchState::Taken)
+                    }) {
+                        continue;
+                    }
+                    let iter_lines = &flow_view_update.loop_iteration_steps[loop_idx][iter_idx].table;
+                    let body_ran = iter_lines
+                        .keys()
+                        .any(|&l| l >= extent.first_line && l <= extent.last_line);
+                    if body_ran {
+                        continue;
+                    }
+                    let has_before = iter_lines.keys().any(|&l| l < header);
+                    let has_after = iter_lines.keys().any(|&l| l > extent.last_line);
+                    let has_body_before = iter_lines.keys().any(|&l| l > loop_first && l < header);
+                    if (has_before && has_after) || (!ever_has_step_after && has_body_before && ever_taken_in_loop) {
+                        flow_view_update.set_branch_state((loop_idx, iter_idx), header, BranchState::NotTaken);
+                    }
+                }
+            }
+        }
     }
 
     fn to_flow_event(&self, event: &DbRecordEvent) -> FlowEvent {
@@ -1895,8 +2042,27 @@ impl<'a> CallFlowPreloader<'a> {
                 }
             }
 
-            // Strategy 2: Try _N suffixes for local variables (Nim 2.2+ uses _1, _2, etc.)
+            // Strategy 2: Try _N suffixes for local variables (Nim 2.2+ uses _1.._5;
+            // Nimony uses `<mangledBase>_0`..`_5`, e.g. `myQ_var_0`, `x_0`).
             if found_value.is_none() {
+                for suffixed_name in nim_mangling::nimony_local_candidates(value_name, 5) {
+                    if let Ok(value) = self.load_one_flow_value(replay, &suffixed_name)
+                        && !value.is_not_found()
+                    {
+                        info!(
+                            "    found Nim/Nimony local via suffixed name: {} -> {}",
+                            value_name, suffixed_name
+                        );
+                        found_value = Some(value);
+                        found_spelling = Some(suffixed_name);
+                        break;
+                    }
+                }
+            }
+
+            if found_value.is_none() && nim_mangling::mangle_nimony_ident(value_name) != value_name {
+                // Classic Nim 2.2+ preserves underscores in locals (`my_var_1`),
+                // whereas Nimony mangled them to `myQ_var_0` above.
                 for suffix in 1..=5 {
                     let suffixed_name = format!("{}_{}", value_name, suffix);
                     if let Ok(value) = self.load_one_flow_value(replay, &suffixed_name)
@@ -1913,8 +2079,8 @@ impl<'a> CallFlowPreloader<'a> {
                 }
             }
 
-            // Strategy 3: Try mangled names for global variables (module-level)
-            // Uses both Nim 1.6 (ROT13) and Nim 2.x (direct) styles
+            // Strategy 3: Try mangled names across Nim 1.6 (ROT13), Nim 2.x (direct),
+            // and Nimony (V3_Nimony) styles.
             if found_value.is_none() {
                 let path = Path::new(&location.path);
                 if let Some(mut iter) = nim_mangling::MangledNameDualIterator::new(value_name, path, 20) {
@@ -2046,8 +2212,13 @@ impl<'a> CallFlowPreloader<'a> {
                     // languages whose locals are not suffixed (C/C++/…), so this
                     // is a no-op everywhere except genuine Nim source variables.
                     let value_name = if self.lang == Lang::Nim {
-                        nim_mangling::nim_local_source_name(&local.expression)
-                            .unwrap_or_else(|| local.expression.clone())
+                        // Drop Nim/Nimony compiler temporaries (`X60*`, `LENGC_ERR_*`,
+                        // `LENGC_OVF_*`, `colontmp*`, `nimErr_`, …) so Flow pills stay clean,
+                        // while demangling locals/params/globals and passing LLVM `was` names through.
+                        let Some(recovered) = nim_mangling::recover_nim_local_name(&local.expression) else {
+                            continue;
+                        };
+                        recovered
                     } else {
                         local.expression.clone()
                     };

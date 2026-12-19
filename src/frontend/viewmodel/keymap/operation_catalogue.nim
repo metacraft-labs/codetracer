@@ -27,7 +27,7 @@
 ##
 ## Pure; compiles on C, JS and wasm32.
 
-import std/strutils
+import std/[strutils, tables]
 
 import ./scope_path
 
@@ -136,6 +136,11 @@ const
     ## The Agent Harbor Inbox's keys (`agent_harbor_changes_inbox_words`):
     ## Previous / Next over the server's cursor and the item's priority,
     ## while the Inbox panel or an inbox item's page has the focus.
+  TestResultsTable* = PaneTablePrefix & "testResults"
+    ## The Test Results pane's per-row operations (`Test-Results-Pane.md`
+    ## `TR-AREQ3`): smart open/record, re-record, enter last recording, run
+    ## without recording, open in current tab, go to test source, delete
+    ## recording.
   PointerTable* = "pointer"
     ## The rows whose key is a pointer gesture (`pointer_rows`). Never on a
     ## scope path: only `keymap_router.routePointer` consults it.
@@ -486,6 +491,18 @@ const
     op("tests.run-test", PaneTablePrefix & "testResults", "Run Test"),
     op("tests.run-test-in-current-tab", PaneTablePrefix & "testResults",
        "Run Test in the Current Tab"),
+    # --- Test Results row actions (`Test-Results-Pane.md` TR-AREQ1..3) ------
+    op("tests.smart-open-or-record", TestResultsTable,
+       "Smart Open / Run Test"),
+    op("tests.rerecord-test", TestResultsTable, "Re-record Test"),
+    op("tests.enter-last-recording", TestResultsTable,
+       "Enter Last Recording"),
+    op("tests.run-without-recording", TestResultsTable,
+       "Run Without Recording"),
+    op("tests.open-test-in-current-tab", TestResultsTable,
+       "Open in Current Tab"),
+    op("tests.go-to-source", TestResultsTable, "Go to Test Source"),
+    op("tests.delete-recording", TestResultsTable, "Delete Recording"),
     op("build.run-program-in-current-tab", GlobalTable,
        "Build and Run in the Current Tab"),
     op("palette.fixed-search", GlobalTable, "Search in Project"),
@@ -512,9 +529,19 @@ const
     op("view.notifications", GlobalTable, "Show Notifications"),
     op("view.start-window", GlobalTable, "Show Start Window"),
     op("view.theme-0", GlobalTable, "Mac Classic Theme"),
-    op("view.theme-1", GlobalTable, "Default White Theme"),
+    op("view.theme-1", GlobalTable, "Default Light Theme"),
     op("view.theme-2", GlobalTable, "Default Black Theme"),
     op("view.theme-3", GlobalTable, "Default Dark Theme"),
+    # View > Fonts (D-81, `viewmodels/code_font_setting`): the code face.
+    op("view.code-font-0", GlobalTable, "Code Font: Space Mono"),
+    op("view.code-font-1", GlobalTable, "Code Font: Fira Code"),
+    op("view.code-font-2", GlobalTable, "Code Font: Silka Mono"),
+    op("view.code-font-3", GlobalTable, "Code Font: Commit Mono"),
+    op("view.code-font-4", GlobalTable, "Code Font: Cascadia Code"),
+    op("view.code-font-5", GlobalTable, "Code Font: Victor Mono"),
+    op("view.code-font-6", GlobalTable, "Code Font: SF Mono"),
+    op("view.code-font-7", GlobalTable, "Code Font: Recursive Mono"),
+    op("view.extensions", GlobalTable, "Extensions: Open Marketplace"),
     op("view.editor-theme-0", GlobalTable, "Editor Theme"),
     op("view.preview-multiline", GlobalTable, "Preview: Multiline"),
     op("view.preview-single-line", GlobalTable, "Preview: Single Line"),
@@ -855,10 +882,17 @@ func parseColumnResize*(arg: string):
     return (false, "", 0)
   (true, column, delta)
 
+const CatalogueIndex = (block:
+  var index = initTable[string, int]()
+  for i, o in Catalogue: index[o.name] = i
+  index)
+  ## Each catalogued name's position, built when this module compiles. A
+  ## base checks every row's operation here as it loads; the scan this
+  ## replaced copied each of the catalogue's 507 entries it passed on the
+  ## JavaScript backend, about half of building a base there.
+
 func operationIndex*(name: string): int =
-  for i, o in Catalogue:
-    if o.name == name: return i
-  -1
+  CatalogueIndex.getOrDefault(name, -1)
 
 func isCatalogued*(name: string): bool =
   ## A namespaced name (it contains a dot) that this catalogue lists. A

@@ -19,13 +19,15 @@
 when not defined(js):
   {.error: "review_diff_editor.nim requires the JS backend".}
 
-import std/[dom, jsffi, strformat]
+import std/[dom, jsffi, sets, strformat]
 import isonim/web/web_renderer
 from isonim/web/dom_api import nil
 import ../lib/monaco_lib
 import ../viewmodel/views/isonim_flow_value_view
 import ../viewmodel/viewmodels/[diff_document, review_flow_overlay, vcs_vm]
+import ./flow_value_change_tracker
 import ./review_flow_adapter
+from ../../common/flow_condition_types import isConditionMarkClass
 
 type
   ReviewValueBandSink* = object
@@ -249,6 +251,108 @@ proc udUpdateDiffOptions*(diffEditor: js, options: JsObject)
 proc udOnMouseDown*(editor: MonacoEditor, handler: proc(e: js))
   {.importjs: "#.onMouseDown(#)".}
 
+proc udHiddenLineSet*(editor: MonacoEditor; diffEditor: js = nil): JsObject {.importjs: """
+  (function(e, de) {
+    var hidden = {};
+    var markRange = function(s, end) {
+      s = s | 0; end = end | 0;
+      for (var ln = s; ln <= end; ln++) {
+        if (ln > 0) hidden[ln] = true;
+      }
+    };
+    try {
+      var vm = e && (typeof e._getViewModel === 'function' ? e._getViewModel() : (e._modelData && e._modelData.viewModel));
+      var areas = null;
+      if (e && typeof e.getHiddenAreas === 'function') {
+        areas = e.getHiddenAreas();
+      } else if (vm && typeof vm.getHiddenAreas === 'function') {
+        areas = vm.getHiddenAreas();
+      }
+      if (Array.isArray(areas)) {
+        for (var i = 0; i < areas.length; i++) {
+          var r = areas[i];
+          if (r) markRange(r.startLineNumber, r.endLineNumber);
+        }
+      }
+    } catch (err) {}
+    try {
+      var model = de && de._diffModel && de._diffModel.get && de._diffModel.get();
+      var regions = model && model.unchangedRegions && model.unchangedRegions.get();
+      if (Array.isArray(regions)) {
+        for (var j = 0; j < regions.length; j++) {
+          var reg = regions[j];
+          if (!reg) continue;
+          var top = (reg.visibleLineCountTop && typeof reg.visibleLineCountTop.get === 'function') ? reg.visibleLineCountTop.get() : 0;
+          var bot = (reg.visibleLineCountBottom && typeof reg.visibleLineCountBottom.get === 'function') ? reg.visibleLineCountBottom.get() : 0;
+          var hiddenCount = (reg.lineCount | 0) - (top | 0) - (bot | 0);
+          if (hiddenCount > 0 && typeof reg.modifiedLineNumber === 'number') {
+            var s = (reg.modifiedLineNumber | 0) + (top | 0);
+            markRange(s, s + hiddenCount - 1);
+          }
+        }
+      }
+    } catch (err) {}
+    return hidden;
+  })(#, #)""".}
+
+proc udIsLineHidden*(hiddenSet: JsObject; line: int): bool
+  {.importjs: "((h, l) => Boolean(h && h[l]))(#, #)".}
+
+proc udHiddenLineKey*(hiddenSet: JsObject): cstring {.importjs: """
+  (function(h) {
+    if (!h) return '';
+    return Object.keys(h).sort(function(a, b) { return Number(a) - Number(b); }).join(',');
+  })(#)""".}
+  ## Canonical stable string for a hidden-line set so `onDidUpdateDiff` events
+  ## that do not change which lines are hidden (e.g. `udRebuildDeletedLineZones`
+  ## toggling `ignoreTrimWhitespace`) do not trigger redundant ViewZone rebuilds.
+
+proc udOnDidChangeHiddenAreas*(editor: MonacoEditor; diffEditor: js; handler: proc()) {.importjs: """
+  (function(e, de, cb) {
+    try {
+      if (e && typeof e.onDidChangeHiddenAreas === 'function') {
+        e.onDidChangeHiddenAreas(function() { cb(); });
+      }
+    } catch (err) {}
+    try {
+      if (de && typeof de.onDidUpdateDiff === 'function') {
+        de.onDidUpdateDiff(function() { cb(); });
+      }
+    } catch (err) {}
+  })(#, #, #)""".}
+
+proc udOnFirstDiffReady*(diffEditor: js; fallbackMs: int; handler: proc()) {.importjs: """
+  (function(de, fallbackMs, cb) {
+    var fired = false;
+    var disp = null;
+    var timer = null;
+    var run = function() {
+      if (fired) return;
+      fired = true;
+      if (timer !== null) { clearTimeout(timer); timer = null; }
+      if (disp && typeof disp.dispose === 'function') {
+        try { disp.dispose(); } catch (_) {}
+        disp = null;
+      }
+      cb();
+    };
+    try {
+      if (de && typeof de.onDidUpdateDiff === 'function') {
+        disp = de.onDidUpdateDiff(function() { run(); });
+      }
+    } catch (_) {}
+    timer = setTimeout(run, fallbackMs > 0 ? fallbackMs : 400);
+  })(#, #, #)""".}
+  ## Fires `handler` once as soon as Monaco's diff worker finishes its initial
+  ## diff computation (unchanged regions collapsed + deleted-line zones placed),
+  ## or after `fallbackMs` for empty/identical diffs where `onDidUpdateDiff` may
+  ## not fire asynchronously.
+
+proc udSetHostOpacity*(el: dom.Element; opacity: cstring) {.importjs: """
+  (function(el, op) {
+    if (el && el.style) { el.style.opacity = op; }
+  })(#, #)""".}
+
 proc udScrollTop*(editor: MonacoEditor): int
   {.importjs: "#.getScrollTop()".}
 
@@ -286,6 +390,32 @@ proc udRemoveViewZone*(editor: MonacoEditor, zoneId: int) {.importjs: """
   (function(editor, id) {
     editor.changeViewZones(function(accessor) { accessor.removeZone(id); });
   })(#, #)""".}
+
+proc udReplaceViewZones*(editor: MonacoEditor; oldIds: seq[int];
+                         zones: seq[JsObject]): seq[int] {.importjs: """
+  (function(editor, oldIds, zones) {
+    var added = [];
+    if (!editor || typeof editor.changeViewZones !== 'function') return added;
+    editor.changeViewZones(function(accessor) {
+      if (oldIds) {
+        for (var i = 0; i < oldIds.length; i++) {
+          if (oldIds[i] !== null && oldIds[i] !== undefined) {
+            try { accessor.removeZone(oldIds[i]); } catch (_) {}
+          }
+        }
+      }
+      if (zones) {
+        for (var j = 0; j < zones.length; j++) {
+          if (zones[j]) {
+            added.push(accessor.addZone(zones[j]));
+          }
+        }
+      }
+    });
+    return added;
+  })(#, #, #)""".}
+  ## Atomically remove old ViewZones and insert replacement ViewZones inside a
+  ## single `changeViewZones` transaction so selectors never flash out for a frame.
 
 proc udLineNumberFn*(labels: seq[cstring]): js
   {.importjs: """(function(labels) {
@@ -330,6 +460,7 @@ proc monacoDecorations*(doc: DiffDocument;
       gutterClass = cstring(decoration.gutterClassName)
       lineNumberClass = cstring(decoration.lineNumberClassName)
       marginClass = cstring(decoration.marginClassName)
+      labelClass = cstring(decoration.inlineClassName)
     result.add(js{
       range: js{
         startLineNumber: lineNumber,
@@ -346,34 +477,56 @@ proc monacoDecorations*(doc: DiffDocument;
         # Paints the margin as well as the content, so the `@@` divider is a
         # full-bleed separator sharing its left edge with a collapsed region's
         # band. Empty on every other kind — see `diff_document.marginClassFor`.
-        marginClassName: marginClass
+        marginClassName: marginClass,
+        # The `@@` divider's text set as a label, not code; empty on every
+        # other kind — see `diff_document.DiffHunkHeaderLabelClass`.
+        inlineClassName: labelClass
       }
     })
 
 proc monacoFlowDecorations*(decorations: seq[ReviewFlowDecoration]):
     seq[JsObject] =
   ## The standard Omniscience appearance: an *inline* class over the line's
-  ## text, exactly as `editor.nim`'s `toDeltaDecorations` applies
-  ## `MonacoLineStyle.inlineClass`.
+  ## text, or over exact 1-based columns when `startColumn`/`endColumn` are
+  ## specified (for per-condition `.flow-cond-true` / `.flow-cond-false` /
+  ## `.flow-cond-skipped` highlights), matching `editor.nim`'s
+  ## `toDeltaDecorations` (`isWholeLine: false`).
   result = @[]
   for decoration in decorations:
     # Owned copies before the descriptor — see `monacoDecorations` above for
     # why a `lent` loop variable cannot cross into a `js{...}` closure.
     let
       lineNumber = decoration.modelLine
+      startCol = if decoration.startColumn > 0: decoration.startColumn else: 1
+      endCol =
+        if decoration.startColumn > 0 and decoration.endColumn > decoration.startColumn:
+          decoration.endColumn
+        else:
+          100000
       inlineClass = cstring(decoration.inlineClassName)
-    result.add(js{
-      range: js{
+      range = js{
         startLineNumber: lineNumber,
-        startColumn: 1,
+        startColumn: startCol,
         endLineNumber: lineNumber,
-        endColumn: 100000
-      },
-      options: js{
-        isWholeLine: false,
-        inlineClassName: inlineClass
+        endColumn: endCol
       }
-    })
+    # The green / red behind an evaluated condition goes on as Monaco's
+    # `className`, not `inlineClassName`: Monaco puts an inline class on every
+    # syntax-coloured piece of the range (`target`, ` !==`, ` null`), each with
+    # its own corners, which read as borders between the words (Nikolay,
+    # 2026-12-14). A `className` range is ONE box in the layer behind the text
+    # (`.cdr.flow-cond-*`, flow.styl), as the desktop editor draws it.
+    # `flow-cond-skipped` and the line classes stay inline: they fade the text.
+    if isConditionMarkClass(decoration.inlineClassName):
+      result.add(js{
+        range: range,
+        options: js{isWholeLine: false, className: inlineClass}
+      })
+    else:
+      result.add(js{
+        range: range,
+        options: js{isWholeLine: false, inlineClassName: inlineClass}
+      })
 
 # ---------------------------------------------------------------------------
 # The parallel value band (UD-3)
@@ -447,14 +600,42 @@ proc udMaxLineOffset*(editor: MonacoEditor, lines: seq[int]): int {.importjs: ""
     var model = e.getModel();
     if (!model || !lines || lines.length === 0) { return 0; }
     var count = model.getLineCount();
+    var cw = 8.4;
+    try {
+      var fontInfo = e.getOption && typeof monaco !== 'undefined' && monaco.editor && monaco.editor.EditorOption
+        ? e.getOption(monaco.editor.EditorOption.fontInfo)
+        : null;
+      if (fontInfo && fontInfo.typicalHalfwidthCharacterWidth > 0) {
+        cw = fontInfo.typicalHalfwidthCharacterWidth;
+      }
+    } catch (_) {}
+    var tabSize = 4;
+    try {
+      var mOpts = typeof model.getOptions === 'function' ? model.getOptions() : null;
+      if (mOpts && mOpts.tabSize > 0) tabSize = mOpts.tabSize;
+    } catch (_) {}
     var best = 0;
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
       if (line < 1 || line > count) { continue; }
-      // Monaco's own measurement, so it is right for tabs, for a changed font
-      // size and for a proportional font — all three of which a
-      // `column * charWidth` estimate gets wrong.
-      var offset = e.getOffsetForColumn(line, model.getLineMaxColumn(line));
+      // Monaco's own measurement when the line is in the viewport; exact
+      // visual-column fallback when the line is virtualized off-screen
+      // (e.g. a second hunk below the fold, where getOffsetForColumn returns -1).
+      var maxCol = model.getLineMaxColumn(line);
+      var offset = e.getOffsetForColumn(line, maxCol);
+      if (!(offset > 0) && maxCol > 1) {
+        var lineText = typeof model.getLineContent === 'function' ? (model.getLineContent(line) || '') : '';
+        var visCol = 0;
+        var limit = Math.min(maxCol - 1, lineText.length);
+        for (var ci = 0; ci < limit; ci++) {
+          if (lineText.charCodeAt(ci) === 9) {
+            visCol += tabSize - (visCol % tabSize);
+          } else {
+            visCol += 1;
+          }
+        }
+        offset = visCol * cw;
+      }
       if (offset > best) { best = offset; }
     }
     return best | 0;
@@ -543,12 +724,61 @@ proc reviewValueBandGeometry*(editor: MonacoEditor; fontSize: int;
   let maxOffset = float(editor.udMaxLineOffset(lines))
   (maxOffset, charWidth, contentWidth)
 
+proc scheduleReviewValueChangeFlash(chipNode: Node) =
+  ## Apply `.ct-omni-value-changed` on the first painted animation frame once
+  ## Monaco attaches `chipNode` (supporting both beside-line content widgets
+  ## and row-below view zones), then clear cleanly on `animationend` / fallback.
+  let chipEl = cast[Element](chipNode)
+  let cls = cstring(FlowValueChangedClass)
+  {.emit: """
+  (function(el, c) {
+    if (!el) return;
+    var tries = 0;
+    var start = function() {
+      if (!el) return;
+      if (!el.isConnected) {
+        if (tries < 6 && typeof requestAnimationFrame === 'function') {
+          tries += 1;
+          requestAnimationFrame(start);
+        }
+        return;
+      }
+      try { el.classList.add(c); } catch (e) {}
+      var done = false;
+      var clear = function() {
+        if (done) return;
+        done = true;
+        try { el.classList.remove(c); } catch (e) {}
+      };
+      try { el.addEventListener('animationend', clear, { once: true }); } catch (e) {}
+      try {
+        setTimeout(function() {
+          try {
+            if (el.getAnimations && el.getAnimations().some(function(a) {
+              return a.animationName === 'ct-omni-value-flash' &&
+                (a.playState === 'running' || a.playState === 'paused');
+            })) return;
+          } catch (e) {}
+          clear();
+        }, 1450);
+      } catch (e) {}
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(start);
+    } else {
+      start();
+    }
+  })(`chipEl`, `cls`);
+  """.}
+
 proc reviewValueBandDom*(scope: int;
                          annotation: ReviewValueAnnotation;
                         leftPx, columnWidthPx, maxWidthPx: float;
                         visibleColumns, chipCharBudget: int;
                         morePassesMarker: bool;
-                        hostClasses: string): Node =
+                        hostClasses: string;
+                        changedChips: HashSet[tuple[sourceLine: int, name: string]] =
+                          initHashSet[tuple[sourceLine: int, name: string]]()): Node =
   ## One line's band, built out of the debugger's own elements.
   ##
   ## ``hostClasses`` says which placement this band is in and which wash its
@@ -649,6 +879,9 @@ proc reviewValueBandDom*(scope: int;
         break
       drawn += 1
       let chipDom = flowValueContainerDom(noFlowStyle)
+      if column.selected and
+         (sourceLine: annotation.sourceLine, name: chip.name) in changedChips:
+        scheduleReviewValueChangeFlash(chipDom)
       let nameDom = flowValueNameDom(cstring(reviewValueChipName(chip)))
       nameDom.setAttribute(
         cstring"class",
@@ -691,68 +924,75 @@ proc reviewValueBandDom*(scope: int;
       cstring(fmt"{dropped} more pass(es) than fit — the loop control reaches them"))
     host.appendChild(more)
 
+proc udHalfwidthCharPx(editor: MonacoEditor): float {.importjs: """
+  (function(e) {
+    var O = (window.monaco && monaco.editor.EditorOption) || {};
+    var font = e.getOption(O.fontInfo) || {};
+    return +font.typicalHalfwidthCharacterWidth || 0;
+  })(#)""".}
+  ## Monaco's half-width character, in pixels: the unit
+  ## `scrollBeyondLastColumn` is counted in.
+
+proc udLongestLineWidthPx(editor: MonacoEditor): float {.importjs: """
+  (function(e) {
+    var O = (window.monaco && monaco.editor.EditorOption) || {};
+    var font = e.getOption(O.fontInfo) || {};
+    var cw = +font.typicalHalfwidthCharacterWidth || 0;
+    var extra = (+e.getOption(O.scrollBeyondLastColumn) || 0) * cw;
+    var vbar = +(e.getLayoutInfo().verticalScrollbarWidth) || 0;
+    return Math.max(0, e.getScrollWidth() - extra - vbar);
+  })(#)""".}
+  ## The longest line of `editor`'s document that Monaco has laid out, in
+  ## pixels: what `scrollBeyondLastColumn` counts from.
+  ##
+  ## Monaco's horizontal scroll width, without wrapping, is that line plus
+  ## `scrollBeyondLastColumn` half-width characters plus the vertical
+  ## scrollbar (viewLayout `_computeContentWidth`), so it is what is left when
+  ## the other two are taken off. The longest line of the WHOLE file, which
+  ## the scroll is counted from; the band is placed after the longest
+  ## ANNOTATED line, which may be shorter.
+
 proc placeReviewValueBands*(editor: MonacoEditor; doc: DiffDocument;
                             annotations: seq[ReviewValueAnnotation];
-                            scope, fontSize: int; sink: ReviewValueBandSink) =
+                            scope, fontSize: int; sink: ReviewValueBandSink;
+                            changedChips: HashSet[tuple[sourceLine: int, name: string]] =
+                              initHashSet[tuple[sourceLine: int, name: string]]();
+                            diffEditor: js = nil) =
   ## Draw the parallel value band for every annotated line of the document.
-  ##
-  ## Two placements, and which one is used is MEASURED rather than chosen:
-  ##
-  ##   * **Beside the code**, in a content widget at a common left offset —
-  ##     `FlowParallel`, the placement §4.4 describes. Used whenever the pane is wide enough to hold a whole
-  ##     column past the widest annotated line.
-  ##   * **On its own row under the line**, in a Monaco view zone — the
-  ##     placement the debugger's `FlowMultiline` mode uses
-  ##     (`ui/flow.createFlowViewZone`). Used when it is not.
-  ##
-  ## The second is not a review-specific invention and it is not a compromise
-  ## on the elements: the same band, the same columns, the same chips, moved to
-  ## the row below. It exists because the diff tab is ONE PANE of a layout — in
-  ## the design corpus at 1920x1080 its content area measures about 580px, and
-  ## the file's own annotated lines run to 59 characters — so "past the longest
-  ## line" is off the right edge, and beside-the-code placement would put every
-  ## value out of sight. That is the same measurement that produced the clipped
-  ## chips every UD-1 and UD-2 reviewer reported; RV-5's trailing strip did not
-  ## fit either, and drew itself sheared rather than admitting it.
-  ##
-  ## ``annotations`` should ask for every recorded pass
-  ## (``maxColumns = high(int16)``): how many are DRAWN is decided per line
-  ## here, from the room that line's band has, and a cap there would be a cap
-  ## on what the loop control can ever scroll to. The caller removes the
-  ## previous placement's widgets and zones first (see
-  ## ``ui/unified_diff.clearFlowValueWidgets``), and ``sink`` is told of each
-  ## new one as it is added (``ReviewValueBandSink``).
   if editor.isNil:
     return
-  let geometry = editor.reviewValueBandGeometry(fontSize, annotations)
-  # Both decisions — where the band starts, and whether it goes beside the code
-  # at all — are taken against the width the WIDEST annotated line's column
-  # actually needs.
-  #
-  # `reviewValueBandFitsBeside` used to be asked against a 12-character floor,
-  # which is a width no band's content is ever measured against, so the beside
-  # branch accepted panes it then overflowed. Measured on `sample-review.json`
-  # at 1920x1080: 210px of room past a band placed at 309px, against a column
-  # needing 240px — the column was drawn at its full 230px from x=618 to x=848
-  # with the pane ending at 829, and the chips that missed the 21-character
-  # budget were replaced by an ellipsis, so `<y> 20` left the screen.
-  #
-  # What gives now is the GAP first (`reviewValueBandLeftPx`'s three-argument
-  # form) and the placement only after that, because the gap is whitespace and
-  # the placement is not: a row-below band is a view zone and adds its own
-  # height to the document.
+  let hiddenLines = editor.udHiddenLineSet(diffEditor)
+  var visibleAnnotations: seq[ReviewValueAnnotation] = @[]
+  for ann in annotations:
+    if ann.modelLine <= 0 or ann.modelLine > doc.lines.len:
+      continue
+    if ann.columns.len == 0:
+      continue
+    if udIsLineHidden(hiddenLines, ann.modelLine):
+      continue
+    visibleAnnotations.add(ann)
+  if visibleAnnotations.len == 0:
+    editor.udUpdateOptions(js{scrollBeyondLastColumn: MonacoScrollBeyondLastColumn})
+    return
+  let geometry = editor.reviewValueBandGeometry(fontSize, visibleAnnotations)
   let widestColumnPx =
-    float(reviewWidestColumnChars(annotations)) * geometry.charWidthPx
-  let bandLeftPx = reviewValueBandLeftPx(
-    geometry.maxOffsetPx, geometry.contentWidthPx, widestColumnPx)
+    float(reviewWidestColumnChars(visibleAnnotations)) * geometry.charWidthPx
+  # ALWAYS beside the code, and the pane scrolls sideways to reach the values
+  # when they start past its right edge (Nikolay, 2026-12-14: "small
+  # resolutions and screens allow the horizontal scroll so the lines do not
+  # get broken"). The row-below placement this used to fall back to when the
+  # widest column did not fit put every value on a row of its own and broke
+  # the code into one line of code, one line of values. So the band keeps the
+  # debugger's full gap past the longest annotated line (the one-argument
+  # `reviewValueBandLeftPx`), never squeezed towards the code, and
+  # `scrollBeyondLastColumn` below gives the horizontal scroll the room to
+  # reach its right end. `reviewValueBandFitsBeside` still says whether the
+  # values are on screen without scrolling; it no longer picks the placement.
+  let bandLeftPx = reviewValueBandLeftPx(geometry.maxOffsetPx)
   sink.bandLeft(int(bandLeftPx))
-  let beside = reviewValueBandFitsBeside(
-    geometry.contentWidthPx, bandLeftPx, widestColumnPx)
-  for annotation in annotations:
-    if annotation.modelLine <= 0 or annotation.modelLine > doc.lines.len:
-      continue
-    if annotation.columns.len == 0:
-      continue
+  let beside = widestColumnPx > 0.0
+  var bandRightPx = 0.0
+  for annotation in visibleAnnotations:
     # An OWNED copy of the anchor line, for the same reason `monacoDecorations`
     # takes one: `items` over `annotations` yields `lent ReviewValueAnnotation`,
     # and the view-zone descriptor below is a `js{...}` closure that outlives
@@ -779,7 +1019,16 @@ proc placeReviewValueBands*(editor: MonacoEditor; doc: DiffDocument;
     let prefix =
       if beside: 0.0
       else: ReviewValueBandLinePrefixChars * geometry.charWidthPx
-    let available = geometry.contentWidthPx - lineLeft - prefix
+    # Beside the code, the band is no longer held to the room left of the
+    # pane's right edge, which may be none: it gets at least one pane's width
+    # (and at least one whole column), and the pane scrolls to it. A loop's
+    # further passes are still paged by its loop control, as before.
+    let paneRoom = geometry.contentWidthPx - lineLeft - prefix
+    let available =
+      if beside:
+        max(paneRoom, max(geometry.contentWidthPx,
+          float(reviewColumnWidthChars(annotation)) * geometry.charWidthPx))
+      else: paneRoom
     # The column's width is decided in CHARACTERS and turned into pixels once,
     # so the box the column is drawn in and the budget its chips are measured
     # against are the same number rather than two roundings of it. That
@@ -801,6 +1050,10 @@ proc placeReviewValueBands*(editor: MonacoEditor; doc: DiffDocument;
     let markerFits = reviewMorePassesMarkerFits(
       available, columnWidth, visible,
       float(ReviewValueMorePassesChars) * geometry.charWidthPx)
+    bandRightPx = max(bandRightPx, lineLeft + float(visible) * columnWidth +
+      (if markerFits and visible < annotation.columns.len:
+         float(ReviewValueMorePassesChars) * geometry.charWidthPx
+       else: 0.0))
     # A ROW-BELOW band takes the WASH of the line it describes.
     #
     # It is a view zone under the line, so the diff editor paints nothing
@@ -832,7 +1085,7 @@ proc placeReviewValueBands*(editor: MonacoEditor; doc: DiffDocument;
       (if beside: ReviewValueBandBesideClass else: ReviewValueBandRowBelowClass)
     let dom = reviewValueBandDom(
       scope, annotation, lineLeft, columnWidth, available, visible, drawnColumnChars,
-      markerFits, hostClasses)
+      markerFits, hostClasses, changedChips)
     # The same id in both placements, on the DOM node as well as on the
     # widget: a test that asks "does the line that shows source line N carry a
     # band" needs to name one, and `getId` is not reachable from a selector.
@@ -905,6 +1158,12 @@ proc placeReviewValueBands*(editor: MonacoEditor; doc: DiffDocument;
         heightInPx: if lineHeight > 0: lineHeight else: fontSize + 16,
         domNode: dom
       }))
+  # Room for the horizontal scroll to reach the band's right end. Monaco
+  # scrolls only as far as its longest line plus `scrollBeyondLastColumn`
+  # characters, and the band is a content widget, which adds nothing to that
+  # width; without this the values past the pane's edge could not be reached.
+  editor.udUpdateOptions(js{scrollBeyondLastColumn: reviewValueBandScrollColumns(
+    bandRightPx, editor.udLongestLineWidthPx(), editor.udHalfwidthCharPx())})
 
 # ---------------------------------------------------------------------------
 # The editor

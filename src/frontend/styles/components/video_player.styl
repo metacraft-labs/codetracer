@@ -1,43 +1,48 @@
 @import "../generated/index"
-// Video Player pane — Visual Replay GUI.
+@import "font_stacks"
+// Video Player pane — Visual Replay GUI (isonim_video_player_view.nim).
 // Spec: codetracer-specs/GUI/Debugging-Features/Visual-Replay.md
 //
-// Theming strategy
-// ----------------
-// The pane chrome (transport bar, scrubber, text) is themed via CSS
-// custom properties scoped to ``.video-player-component`` so the colours
-// can swap at runtime without a Stylus rebuild.  Production users see
-// dark theme (the only theme the Electron host currently ships), and
-// the defaults below mirror the historical compile-time Stylus
-// values exactly — pixel-identical for dark theme.
+// Polished to the Design System in UI design improvements, part 21 (D-73).
+// All of the panel's look is here, on the `mapped` tokens, so each theme's
+// stylesheet draws it in its own colours. It used to be split: ~760 lines of
+// CSS with fixed dark colours were injected by the view at run time
+// (`VideoPlayerScrubberCss`), and their light-theme overrides only switched on
+// under a test hook's `body.theme-light`, so the real light theme kept dark bars.
 //
-// Light theme is enabled by adding ``theme-light`` to ``<body>``; the
-// override block below switches the same CSS variables to the values
-// used by ``default_white_theme.styl``.  The storybook Playwright spec
-// (``video-player-storybook.spec.ts``) uses the
-// ``__CODETRACER_TEST__.setTheme`` hook installed by
-// ``ui/video_player.nim`` to flip the class and capture light-theme
-// snapshots without recompiling the Stylus bundle.
-//
-// Milestone: codetracer-specs/GUI/Debugging-Features/Visual-Replay.milestones.org
-//            §M5-followup: light-theme storybook coverage.
+//   * interface text in Space Grotesk at the body weight (300 dark / 400
+//     light), sentence case, never under 10px. Program data stays in Space
+//     Mono (code_font.styl): the loupe's coordinates and RGBA, the selected
+//     pixel. Frame numbers are interface text with tabular figures;
+//   * one button look (control-button, D-41), 24px targets (D-70), Design
+//     System icons as masks (button.styl ICON_*), the shared active line
+//     (D-66) for a tool or zoom that is on;
+//   * the mode (History / Live) and the speed are the Design System badge;
+//   * the three scrubbers are the shared slider (slider-rail / -fill /
+//     -handle, shared_widgets.styl), the Frame Viewer's look;
+//   * the bars sit on the panel's fill, split by `border/secondary` lines; the
+//     video sits on the window's frame colour (`surface/base/canvas`, D-46),
+//     as the Frame Viewer's picture does;
+//   * the buffering dot pulses its opacity (cheap), and stands still under
+//     reduced motion.
+
+VP_BAR_HEIGHT = 2.5rem
+VP_DOCK_ROW_HEIGHT = 2rem
+VP_LINE = 0.0625rem solid colors-ui-border-secondary
+
+// The dock's buttons and divider are the shared ones (dock-button,
+// shared_widgets.styl), which the Terminal Output's scrubber uses too (D-76).
+vp-button()
+  dock-button()
+
+vp-icon-button(img)
+  dock-icon-button(img)
+
+vp-divider()
+  dock-divider()
 
 .video-player-component
-  // Dark-theme defaults — sourced from the surrounding Stylus
-  // variables so the production look-and-feel keeps tracking the
-  // global theme tokens.  The whole pane reads colours via
-  // ``var(--video-player-*)``; the override block at the bottom of
-  // this file swaps the values when ``<body>`` carries
-  // ``theme-light``.
-  --video-player-fg: colors-ui-text-primary-body
-  --video-player-bg: colors-ui-surface-base-panel
-  --video-player-chrome-bg: colors-ui-surface-primary-tertiary
-  --video-player-chrome-border: colors-ui-surface-input-default
-  --video-player-button-hover-bg: colors-ui-surface-input-default
-  --video-player-button-active-bg: colors-ui-surface-input-default
-  --video-player-divider: colors-ui-surface-input-default
-  --video-player-scrub-labels-fg: colors-ui-text-primary-body
-
+  container-type: inline-size
   display: flex
   flex-direction: column
   height: 100%
@@ -45,14 +50,156 @@
   min-height: 0
   box-sizing: border-box
   overflow: hidden
-  color: var(--video-player-fg)
-  background: var(--video-player-bg)
-  font-family: "SpaceGrotesk"
+  color: colors-ui-text-primary-body
+  background: colors-ui-surface-base-panel
+  font-family: FONT_UI
   font-size: 0.8125rem
+  // type/ui/fontWeight/body, written as numbers: the generated token is the
+  // style name ("Light"), which is not a CSS weight (as in frame_viewer.styl).
+  font-weight: by-mode(300, 400)
   line-height: 1.25rem
 
+  // --- View bar: mode, live rate, size, zoom and tools ------------------
+  .ct-vp-viewport-bar
+    flex: 0 0 auto
+    display: flex
+    flex-wrap: wrap
+    align-items: center
+    justify-content: space-between
+    gap: 0.25rem CONTROL_GAP
+    min-height: VP_BAR_HEIGHT
+    padding: 0.5rem PANEL_INSET
+    box-sizing: border-box
+    border-bottom: VP_LINE
+    overflow: hidden
 
-  // --- Stage (frame canvas + overlays) ----------------------------------
+  .ct-vp-live-group,
+  .ct-vp-spatial-group
+    display: inline-flex
+    align-items: center
+    gap: 0.25rem
+    flex: 0 0 auto
+
+  .ct-vp-live-group
+    gap: CONTROL_GAP
+    min-width: 0
+    flex: 0 1 auto
+
+  // History / Live: the Design System badge. It is a button only while a
+  // live session can be returned to (`can-snap-live`).
+  .ct-vp-mode-badge
+    ds-badge('.ct-vp-mode-dot')
+    flex: 0 0 auto !important
+    border-radius: unit(border-border-radius-xs / 16, 'rem') !important
+    cursor: default
+    transition: BUTTON_TRANSITION
+
+    &.is-live
+      ds-badge-type('success')
+
+    &.can-snap-live
+      cursor: pointer
+
+      &:hover
+        border-color: colors-ui-border-primary-hover
+        color: colors-ui-text-primary-body
+
+  // The live preview's frame rate: a field with the shared button look and
+  // the Design System chevron (D-57); the list is the system's own.
+  .ct-vp-fps
+    position: relative
+    display: inline-flex
+    flex: 0 0 auto
+
+    &::after
+      content: ""
+      position: absolute
+      right: 0.25rem
+      top: 50%
+      margin-top: -0.5rem
+      mask-icon(ICON_CHEVRON_DOWN)
+      background: colors-ui-icon-primary-subtle
+      pointer-events: none
+
+  .ct-vp-fps-select
+    -webkit-appearance: none
+    appearance: none
+    control-button()
+    height: CONTROL_HEIGHT_SM
+    padding: 0 1.5rem 0 0.5rem !important
+    border-radius: CONTROL_RADIUS !important
+    // `!important`: input.styl gives every field with a value a field fill and
+    // an action border (D-43); this is a button-looking picker.
+    border: BUTTON_BORDER_WIDTH solid BUTTON_BORDER_COLOR !important
+    background-color: by-mode(transparent, colors-ui-surface-primary-default) !important
+    font-family: FONT_UI
+    font-size: 0.75rem
+    font-weight: by-mode(300, 400)
+    font-variant-numeric: tabular-nums
+    line-height: 1
+    cursor: pointer
+    outline: none
+
+    &:hover
+      control-button-hover()
+      background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-primary-default-hover) !important
+
+    &:focus-visible
+      key-focus()
+
+  .ct-vp-native-res
+    flex: 0 1 auto
+    min-width: 0
+    overflow: hidden
+    text-overflow: ellipsis
+    white-space: nowrap
+    font-size: 0.75rem
+    font-variant-numeric: tabular-nums
+    color: colors-ui-text-primary-body-subtle
+
+    &:empty
+      display: none
+
+  .ct-vp-spatial-btn
+    vp-button()
+
+    // Live mode: the tools wait for History. Text and border only (D-20).
+    &.is-dimmed
+      color: colors-ui-text-primary-disabled
+      border-color: colors-ui-border-disabled
+
+      .ct-vp-tool-icon
+        background: colors-ui-text-primary-disabled
+
+  .ct-vp-spatial-fit
+    &::before
+      content: ""
+      mask-icon(ICON_FIT_SCREEN)
+
+  .ct-vp-spatial-out
+    vp-icon-button(ICON_MINUS_SM)
+
+  .ct-vp-spatial-in
+    vp-icon-button(ICON_PLUS_SM)
+
+  // The zoom level between − and +, a button: a click sets 100%, and it
+  // shows the active line while at 100% (it replaced a separate "100%"
+  // button). One width for "Fit", "100%" and "150%", so − and + stay put.
+  .ct-vp-spatial-readout
+    min-width: 3.25rem
+    font-variant-numeric: tabular-nums
+
+  .ct-vp-tool-icon
+    mask-icon(ICON_CURSOR)
+
+  .ct-vp-tool-pan .ct-vp-tool-icon
+    -webkit-mask-image: ICON_HAND
+    mask-image: ICON_HAND
+
+  .ct-vp-divider
+    vp-divider()
+
+  // --- Stage: the frame, its overlays and the loupe ----------------------
   .video-player-stage
     position: relative
     flex: 1 1 auto
@@ -61,11 +208,26 @@
     display: flex
     align-items: center
     justify-content: center
-    background: #0a0a0a
+    background: colors-ui-surface-base-canvas
+    user-select: none
+
+    &[data-viewport-mode="live"]
+      cursor: default
+
+    &[data-viewport-mode="history"][data-viewport-tool="inspect"]
+      cursor: crosshair
+
+    &[data-viewport-mode="history"][data-viewport-tool="pan"]
+      cursor: grab
+
+    &.is-panning
+      cursor: grabbing !important
 
   .video-player-image
+    display: block
     max-width: 100%
     max-height: 100%
+    object-fit: contain
     image-rendering: pixelated
     user-select: none
     pointer-events: none
@@ -86,14 +248,13 @@
     top: 50%
     left: 50%
     transform: translate(-50%, -50%)
-    color: #cccccc
-    font-size: 0.875rem
+    color: colors-ui-text-primary-body-subtle
     text-align: center
+    white-space: nowrap
     pointer-events: none
 
-  // --- M5: Startup spinner overlay (spec §Status Indicators) -----------
-  // Centred over the canvas while ct_gfx_player is launching and /info
-  // hasn't yet succeeded.  Pure CSS spinner — no SVG asset, no JS.
+  // "Starting player…" (spec §Status Indicators): a raised box (D-61) with a
+  // spinning ring. The ring is the only thing that moves: a transform, cheap.
   .video-player-startup
     position: absolute
     top: 50%
@@ -102,27 +263,22 @@
     display: flex
     flex-direction: column
     align-items: center
-    gap: 0.625rem
-    padding: 0.875rem 1.375rem
-    border-radius: 0.25rem
-    background: rgba(20, 20, 20, 0.78)
-    color: #f5f5f5
-    font-size: 0.8125rem
-    line-height: 1.125rem
+    gap: 0.75rem
+    padding: 1rem 1.5rem
+    border-radius: RAISED_RADIUS
+    background: colors-ui-surface-base-raised
+    hover-raised-border()
+    color: colors-ui-text-primary-body
     pointer-events: none
-    box-shadow: 0 0.375rem 1.125rem rgba(0, 0, 0, 0.45)
 
   .video-player-startup-spinner
-    width: 1.75rem
-    height: 1.75rem
+    width: 1.5rem
+    height: 1.5rem
+    box-sizing: border-box
     border-radius: 50%
-    border: 0.1875rem solid rgba(255, 255, 255, 0.18)
-    border-top-color: rgba(120, 180, 255, 0.95)
+    border: 0.125rem solid colors-ui-border-primary
+    border-top-color: colors-editor-action-primary
     animation: video-player-startup-spin 0.9s linear infinite
-
-  .video-player-startup-label
-    color: #eaeaea
-    font-weight: 500
 
   @keyframes video-player-startup-spin
     from
@@ -130,38 +286,30 @@
     to
       transform: rotate(360deg)
 
-  // --- M5: Player-error badge (spec §Status Indicators) ----------------
-  // Bottom-left red banner when ct_gfx_player exits or /info reports an
-  // error.  Sits above the canvas, leaves the transport bar to its
-  // disabled styling.
+  // Player error (spec §Status Indicators): a raised box with the error
+  // outline and the Design System alert icon, bottom left over the frame.
   .video-player-error
     position: absolute
-    left: 0.625rem
-    bottom: 0.625rem
-    max-width: calc(100% - 1.25rem)
+    left: PANEL_INSET
+    bottom: PANEL_INSET
+    max-width: calc(100% - 1rem)
     display: flex
     align-items: flex-start
     gap: 0.5rem
     padding: 0.5rem 0.75rem
-    border-radius: 0.125rem
-    background: rgba(168, 27, 27, 0.92)
-    color: #fff5f5
+    box-sizing: border-box
+    border: 0.0625rem solid colors-ui-border-error
+    border-radius: RAISED_RADIUS
+    background: colors-ui-surface-base-raised
+    color: colors-ui-text-primary-body
     font-size: 0.75rem
     line-height: 1rem
-    box-shadow: 0 0.25rem 0.75rem rgba(0, 0, 0, 0.4)
     pointer-events: auto
 
   .video-player-error-icon
-    width: 1.125rem
-    height: 1.125rem
-    border-radius: 50%
-    background: #fff5f5
-    color: #a81b1b
-    font-weight: 700
-    font-size: 0.75rem
-    line-height: 1.125rem
-    text-align: center
-    flex: 0 0 auto
+    mask-icon(ICON_ALERT_ERROR_SM)
+    background: colors-ui-icon-error-primary
+    font-size: 0
 
   .video-player-error-message
     white-space: pre-wrap
@@ -169,16 +317,15 @@
 
   .video-player-canvas-overlay
     position: absolute
-    top: 0
-    left: 0
-    right: 0
-    bottom: 0
+    inset: 0
     pointer-events: none
 
+    // Picker on: the frame takes the active line (D-66), inside its edge.
     &.picker
-      box-shadow: inset 0 0 0 0.125rem rgba(80, 160, 255, 0.85)
+      box-shadow: inset 0 0 0 0.125rem BUTTON_ACTIVE_COLOR
 
   // --- Magnifier loupe --------------------------------------------------
+  // The ring stays white in both themes: it sits on the video (D-40).
   .video-player-loupe
     display: none
     position: absolute
@@ -187,51 +334,65 @@
     z-index: 10
     transform-origin: top left
 
+    // A column, so the info box centres under the circle even when it is
+    // wider than it.
     &.visible
-      display: block
+      display: flex
+      flex-direction: column
+      align-items: center
 
   .video-player-loupe-canvas
     width: 7.5rem
     height: 7.5rem
+    flex: 0 0 auto
     border-radius: 50%
     border: 0.125rem solid rgba(255, 255, 255, 0.85)
     box-shadow: 0 0 0 0.0625rem rgba(0, 0, 0, 0.6), 0 0.5rem 1rem rgba(0, 0, 0, 0.5)
     background: #111
     image-rendering: pixelated
 
-  .video-player-loupe-readout
-    margin-top: 0.25rem
-    padding: 0.125rem 0.375rem
-    background: rgba(0, 0, 0, 0.78)
-    color: #eaeaea
-    font-size: 0.6875rem
-    line-height: 0.875rem
-    border-radius: 0.0625rem
-    white-space: nowrap
-    text-align: center
+  // Coordinates and colour: one raised box (D-61) centred under the loupe,
+  // as wide as its text.
+  .video-player-loupe-info
+    display: flex
+    flex-direction: column
+    align-items: flex-start
+    gap: 0.125rem
+    flex: 0 0 auto
+    width: max-content
+    // No auto side margins: they would beat `align-items: center` and pin a
+    // box wider than the circle to its left edge.
+    margin-top: 0.375rem
+    padding: 0.25rem 0.5rem
+    border-radius: CONTROL_RADIUS
+    background: colors-ui-surface-base-raised
+    hover-raised-border()
+    color: colors-ui-text-primary-body
 
-  // RGBA channel readout sits directly under the coordinates readout. The
-  // distinct class keeps room for future styling (e.g. swatch chip) without
-  // disturbing the existing coords line.
-  .video-player-loupe-rgba
-    margin-top: 0.125rem
+  .video-player-loupe-readout
+    font-size: 0.75rem
+    line-height: 1rem
+    white-space: nowrap
     font-variant-numeric: tabular-nums
-    color: #f4f4f4
+
+    &:empty
+      display: none
 
   // --- Transport bar ----------------------------------------------------
   .video-player-transport
     flex: 0 0 auto
     display: flex
+    flex-wrap: wrap
     align-items: center
-    gap: 0.375rem
-    padding: 0.375rem 0.625rem
-    border-top: 0.0625rem solid var(--video-player-chrome-border)
-    background: var(--video-player-chrome-bg)
+    gap: 0.25rem
+    min-height: VP_BAR_HEIGHT
+    padding: 0.5rem PANEL_INSET
+    box-sizing: border-box
+    border-top: VP_LINE
+    overflow: hidden
 
-    // M5 spec §Status Indicators / "Player error": controls disabled.
-    // This one class greys every button and makes it inert in one place — no
-    // per-button disabled state to keep in sync with the VM error signal.
-    // Text and border only, never the fill (D-20).
+    // Player error: every control greyed and inert in one place. Text and
+    // border only, never the fill (D-20).
     &.disabled
       pointer-events: none
 
@@ -240,139 +401,316 @@
         border-color: colors-ui-border-disabled
 
   .video-player-button
-    display: inline-flex
-    align-items: center
-    justify-content: center
-    min-width: 1.75rem
-    height: 1.75rem
-    box-sizing: border-box
-    padding: 0 0.375rem
-    border-radius: CONTROL_RADIUS
-    // The button look (button.styl); pressed is its active state.
-    control-button()
-    font-size: 0.875rem
-    line-height: 1
+    vp-button()
+
+  .video-player-jump-start
+    vp-icon-button(ICON_TO_START)
+
+  .video-player-rewind
+    vp-icon-button(ICON_REWIND)
+
+  .video-player-play
+    vp-icon-button(ICON_PLAY)
+    // The view writes no glyph; the icon is the mask.
+    font-size: 0
+
+    &.is-playing::before
+      -webkit-mask-image: ICON_PAUSE
+      mask-image: ICON_PAUSE
+
+  .video-player-fast-forward
+    vp-icon-button(ICON_FAST_FORWARD)
+
+  .video-player-jump-end
+    vp-icon-button(ICON_TO_END)
+
+  .video-player-step-draw-back,
+  .video-player-step-frame-back
+    vp-icon-button(ICON_CHEVRON_LEFT)
+
+  .video-player-step-draw-forward,
+  .video-player-step-frame-forward
+    vp-icon-button(ICON_CHEVRON_RIGHT)
+
+  .video-player-picker
+    vp-icon-button(ICON_PICKER)
+
+  // "Draw call" / "Frame": which pair of steppers follows.
+  .video-player-step-label
+    flex: 0 0 auto
+    margin: 0 0.125rem 0 0.25rem
+    font-size: 0.75rem
+    color: colors-ui-text-primary-body-subtle
+    white-space: nowrap
     user-select: none
 
-    &:hover
-      control-button-hover()
-
-    &:active,
-    &.pressed
-      control-button-active()
-
   .video-player-divider
-    width: 0.0625rem
-    height: 1.125rem
-    background: var(--video-player-divider)
-    margin: 0 0.25rem
+    vp-divider()
 
-  .video-player-rate-badge
-    margin-left: auto
-    padding: 0.125rem 0.5rem
-    border-radius: 0.0625rem
-    background: rgba(80, 160, 255, 0.18)
-    // Pale blue on the dark bar, the information text token on the light
-    // one (`by-mode`, defaults.styl).
-    color: by-mode(#cfe7ff, colors-ui-text-information-primary)
-    font-size: 0.6875rem
-    font-weight: 600
-    text-transform: uppercase
+  .video-player-selected-pixel
+    flex: 1 0 auto
+    min-width: max-content
+    padding: 0 0.25rem
+    text-align: right
     white-space: nowrap
+    font-size: 0.75rem
+    font-variant-numeric: tabular-nums
+    color: colors-ui-text-primary-body-subtle
 
-  // M5 polish: yellow dot next to the rate badge.  The bullet glyph
-  // ("●") in the markup is sized via font-size; the colour and
-  // pulsing animation are CSS so the indicator reads as "active
-  // network problem" rather than "static badge".
+    // No pixel yet: a sentence, not data (code_font.styl sets the coordinates
+    // in the code face).
+    &.is-empty
+      font-family: FONT_UI
+
+  // Paused / speed and direction / live rate: the Design System badge,
+  // information while playing.
+  .video-player-rate-badge
+    ds-badge()
+    font-variant-numeric: tabular-nums
+
+    &.is-playing
+      ds-badge-type('info')
+
+  // Frame fetch behind the playback rate: a warning dot that breathes. Only
+  // its opacity changes, so the pulse costs no layout or paint.
   .video-player-buffering
-    display: inline-flex
-    align-items: center
-    justify-content: center
-    margin-left: 0.375rem
-    width: 0.875rem
-    height: 0.875rem
+    display: inline-block
+    flex: 0 0 auto
+    width: 0.5rem
+    height: 0.5rem
+    margin-left: 0.25rem
     border-radius: 50%
-    background: #ffcc55
+    background: colors-ui-icon-warning-primary
     color: transparent
     font-size: 0
-    line-height: 1
-    box-shadow: 0 0 0 0.125rem rgba(255, 204, 85, 0.25)
     animation: video-player-buffering-pulse 1.4s ease-in-out infinite
 
   @keyframes video-player-buffering-pulse
     0%, 100%
-      box-shadow: 0 0 0 0.125rem rgba(255, 204, 85, 0.18)
+      opacity: 1
     50%
-      box-shadow: 0 0 0 0.3125rem rgba(255, 204, 85, 0.28)
+      opacity: 0.35
 
-  // --- Scrub slider -----------------------------------------------------
-  .video-player-scrubber
+  @media (prefers-reduced-motion: reduce)
+    .video-player-buffering,
+    .video-player-startup-spinner
+      animation: none
+
+  // --- Timeline dock: two rows, three sliders ---------------------------
+  // Row 1: the whole recording (coarse), the Live edge, the frame readout.
+  // Row 2: one-frame steppers, the fine slider inside the precision window,
+  // and the window's width (precision).
+  .video-player-scrubber.ct-vp-scrubber-dock
+    position: relative
+    z-index: 6
+    display: flex
+    flex-direction: column
     flex: 0 0 auto
-    padding: 0.25rem 0.625rem 0.5rem
-    background: var(--video-player-chrome-bg)
-    border-top: 0.0625rem solid var(--video-player-chrome-border)
-    position: relative
+    padding: 0.25rem 0
+    box-sizing: border-box
+    border-top: VP_LINE
+    overflow: hidden
 
-  .video-player-scrub-range
-    width: 100%
-    accent-color: rgba(80, 160, 255, 0.85)
-
-    &:disabled
+    &.disabled
       opacity: 0.5
+      pointer-events: none
 
-  // M5 placeholder for clear-frame tick marks.  Today the contents
-  // are empty (the /info endpoint doesn't expose clear-frame info —
-  // see Visual-Replay.milestones.org M5-followup).  When the
-  // backend lands, the view emits one .video-player-scrub-tick per
-  // tick with ``left: <leftPercent>%`` inline-styled from
-  // ``layoutScrubTicks`` in video_player_vm.nim.
-  .video-player-scrub-ticks
-    position: relative
-    height: 0.25rem
-    margin: 0 0.375rem
-
-  .video-player-scrub-tick
-    position: absolute
-    top: 0
-    width: 0.125rem
-    height: 0.25rem
-    background: rgba(200, 200, 200, 0.65)
-    transform: translateX(-50%)
-
-  .video-player-scrub-labels
+  .ct-vp-scrubber-bar,
+  .ct-vp-precision-bar
     display: flex
     align-items: center
-    justify-content: space-between
-    gap: 0.75rem
-    margin-top: 0.125rem
-    color: var(--video-player-scrub-labels-fg)
-    font-size: 0.6875rem
-    line-height: 0.875rem
+    gap: 0.25rem
+    height: VP_DOCK_ROW_HEIGHT
+    padding: 0 PANEL_INSET
+    box-sizing: border-box
 
-  .video-player-selected-pixel
-    color: var(--video-player-fg)
+  .ct-vp-scrubber-bar
+    gap: CONTROL_GAP
 
-// --- Light theme override (M5-followup) -------------------------------
-// Activated by adding ``theme-light`` to ``<body>``.  Today this is
-// driven exclusively by the storybook Playwright spec via the
-// ``__CODETRACER_TEST__.setTheme`` hook in ``ui/video_player.nim``;
-// when the broader app gains a runtime theme switch the same class
-// will light up the override.
-//
-// Colour values mirror ``default_white_theme.styl`` for the
-// corresponding global tokens so the panel reads visually consistent
-// with the hypothetical light-themed shell.  ``colors-ui-text-primary-body``
-// is undefined in that file, so ``colors-ui-text-primary-body`` falls back to
-// ``colors-ui-text-primary-body`` here (the closest meaningful approximation
-// for "secondary text on a light background").
-body.theme-light .video-player-component
-  --video-player-fg: #464646
-  --video-player-bg: #F5F5F5
-  --video-player-chrome-bg: #b8c0cf
-  // In the light sheet the primary border token, as everything else there
-  // (`by-mode`, defaults.styl); the dark sheet keeps this block's own value.
-  --video-player-chrome-border: by-mode(#9aa3b5, colors-ui-border-primary)
-  --video-player-button-hover-bg: rgba(0, 0, 0, 0.08)
-  --video-player-button-active-bg: rgba(0, 0, 0, 0.14)
-  --video-player-divider: rgba(0, 0, 0, 0.18)
-  --video-player-scrub-labels-fg: #464646
+  .ct-vp-step-group
+    display: inline-flex
+    align-items: center
+    gap: 0.25rem
+    flex: 0 0 auto
+
+  .ct-vp-step-prev
+    vp-icon-button(ICON_CHEVRON_LEFT)
+
+  .ct-vp-step-next
+    vp-icon-button(ICON_CHEVRON_RIGHT)
+
+  .ct-vp-row-label
+    flex: 0 0 auto
+    font-size: 0.75rem
+    color: colors-ui-text-primary-body-subtle
+    white-space: nowrap
+    user-select: none
+
+  .ct-vp-track-wrap
+    position: relative
+    display: flex
+    align-items: center
+    flex: 1 1 4rem
+    min-width: 2.75rem
+    height: CONTROL_HEIGHT_SM
+    padding: 0 0.3125rem
+    box-sizing: border-box
+    cursor: pointer
+    user-select: none
+
+    &:hover .ct-vp-track-thumb
+      background: SLIDER_HANDLE_COLOR_HOVER
+
+  .ct-vp-track-rail
+    position: relative
+    width: 100%
+    slider-rail()
+    overflow: visible
+
+  .ct-vp-track-fill
+    position: absolute
+    left: 0
+    top: 0
+    bottom: 0
+    slider-fill()
+    pointer-events: none
+
+  // The fine slider's window, marked on the whole-recording rail.
+  .ct-vp-zoom-window
+    position: absolute
+    top: -0.1875rem
+    height: 0.5625rem
+    box-sizing: border-box
+    border: 0.0625rem solid SLIDER_FILL_COLOR
+    border-radius: 0.125rem
+    background: alpha(SLIDER_FILL_COLOR, 0.16)
+    pointer-events: none
+
+  .ct-vp-track-thumb
+    position: absolute
+    top: 50%
+    transform: translate(-50%, -50%)
+    slider-handle()
+    pointer-events: none
+
+  .video-player-scrub-ticks,
+  .ct-vp-precision-ticks
+    position: absolute
+    inset: 0
+    margin: 0
+    pointer-events: none
+
+  // Clear-frame marks on the whole-recording rail.
+  .video-player-scrub-tick
+    position: absolute
+    top: -0.125rem
+    width: 0.125rem
+    height: 0.4375rem
+    border-radius: 0.0625rem
+    background: colors-ui-text-primary-body-subtle
+    transform: translateX(-50%)
+
+  // One mark per frame, when the fine window is 24 frames or fewer.
+  .ct-vp-precision-tick
+    position: absolute
+    top: -0.125rem
+    width: 0.0625rem
+    height: 0.4375rem
+    background: colors-ui-text-primary-body-subtle
+    transform: translateX(-50%)
+
+  .ct-vp-precision-bound
+    flex: 0 0 2rem
+    width: 2rem
+    overflow: hidden
+    text-align: center
+    white-space: nowrap
+    font-size: 0.75rem
+    font-variant-numeric: tabular-nums
+    color: colors-ui-text-primary-body-subtle
+    user-select: none
+
+  .ct-vp-zoom-group
+    display: inline-flex
+    align-items: center
+    gap: 0.25rem
+    flex: 0 1 auto
+    min-width: 0
+
+  .ct-vp-zoom-icon
+    mask-icon(ICON_ZOOM_AREA)
+    background: colors-ui-icon-primary-subtle
+
+  .ct-vp-zoom-wrap
+    flex: 0 1 3.5rem
+    width: 3.5rem
+    min-width: 2.25rem
+
+  .ct-vp-zoom-label
+    flex: 0 0 auto
+    min-width: 2rem
+    text-align: right
+    font-size: 0.75rem
+    font-variant-numeric: tabular-nums
+    color: colors-ui-text-primary-body-subtle
+
+  // Back to the live edge: a text button; green while live.
+  .ct-vp-live-edge-btn
+    vp-button()
+
+    &.is-live
+      border-color: colors-ui-border-success
+      color: colors-ui-text-success-primary
+
+  // The frame / draw readout: read-only, so text, not a box.
+  .ct-vp-readout-pill.video-player-scrub-labels
+    display: inline-flex
+    align-items: baseline
+    justify-content: flex-end
+    gap: 0.375rem
+    flex: 0 0 auto
+    min-width: 6rem
+    margin: 0
+    font-size: 0.75rem
+    font-variant-numeric: tabular-nums
+    white-space: nowrap
+
+  .video-player-frame-label
+    color: colors-ui-text-primary-body
+
+  .video-player-draw-label
+    color: colors-ui-text-primary-body-subtle
+
+    &:empty
+      display: none
+
+  // The native ranges stay for keyboard, tests and screen readers; the
+  // drawn rails above are what the pointer uses.
+  .video-player-scrub-range,
+  .video-player-precision-range,
+  .video-player-zoom-range
+    position: absolute
+    width: 0.0625rem
+    height: 0.0625rem
+    opacity: 0
+    pointer-events: none
+
+  // --- Narrow panels (after the base rules, so they win) ----------------
+  @container (max-width: 30rem)
+    .ct-vp-native-res,
+    .ct-vp-tool-label,
+    .video-player-step-label
+      display: none
+
+  @container (max-width: 22rem)
+    .ct-vp-zoom-icon,
+    .ct-vp-row-label
+      display: none
+
+    .ct-vp-track-wrap
+      flex: 1 1 1.75rem
+      min-width: 1.5rem
+
+    .ct-vp-precision-bound
+      flex-basis: 1.5rem
+      width: 1.5rem

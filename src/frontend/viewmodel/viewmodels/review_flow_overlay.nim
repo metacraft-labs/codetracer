@@ -47,6 +47,7 @@
 ## and the two zone types into Monaco view zones.
 
 import ./diff_document
+import ./flow_condition_highlight
 import ../../ui/flow_line_styles
 import ../../ui/review_flow_adapter
 import ../../ui/review_flow_selection
@@ -62,9 +63,16 @@ type
     ## `MonacoLineStyle.inlineClass` into `inlineClassName`), and
     ## `styles/components/flow.styl` styles them as text weight and opacity.
     ## A whole-line background would not look like the debugger's overlay.
+    ##
+    ## When `startColumn > 0` and `endColumn > startColumn`, the decoration is
+    ## scoped to those exact 1-based columns (e.g. per-condition inline
+    ## `.flow-cond-true` / `.flow-cond-false` / `.flow-cond-skipped` spans);
+    ## otherwise it covers the whole line text (`1 .. 100000`).
     modelLine*: int
     sourceLine*: int
     inlineClassName*: string
+    startColumn*: int
+    endColumn*: int
 
   ReviewInvocationZone* = object
     ## The in-editor invocation selector for one function, and where it goes.
@@ -180,6 +188,31 @@ proc reviewFlowDecorations*(doc: DiffDocument; fileIndex: int;
         sourceLine: line.newNumber,
         inlineClassName: flowLineStyleClass(entry.kind)))
       break
+
+proc reviewConditionDecorations*(
+    doc: DiffDocument;
+    fileIndex: int;
+    conditionSpansByLine: Table[int, seq[ConditionHighlightSpan]]):
+    seq[ReviewFlowDecoration] =
+  ## Map per-line condition highlight spans (`ConditionHighlightSpan`) onto
+  ## `doc`'s modified model lines for `fileIndex`.
+  result = @[]
+  if conditionSpansByLine.len == 0:
+    return
+  for i, line in doc.lines:
+    if line.fileIndex != fileIndex:
+      continue
+    if line.kind notin {dlkAdded, dlkContext}:
+      continue
+    if line.newNumber <= 0 or not conditionSpansByLine.hasKey(line.newNumber):
+      continue
+    for span in conditionSpansByLine[line.newNumber]:
+      result.add(ReviewFlowDecoration(
+        modelLine: i + 1,
+        sourceLine: line.newNumber,
+        inlineClassName: conditionHighlightClass(span.kind),
+        startColumn: span.startCol,
+        endColumn: span.endCol))
 
 proc functionSpanInDocument(doc: DiffDocument; fileIndex, startLine,
                             endLine: int): int =
@@ -553,6 +586,29 @@ func reviewChipsThatFit*(chips: openArray[ReviewValueChip];
       return
     used += width
     result += 1
+
+const MonacoScrollBeyondLastColumn* = 5
+  ## Monaco's own `scrollBeyondLastColumn`: how many characters the
+  ## horizontal scroll goes past the longest line
+  ## (https://microsoft.github.io/monaco-editor/typedoc/interfaces/editor.IEditorOptions.html#scrollBeyondLastColumn).
+
+func reviewValueBandScrollColumns*(bandRightPx, maxLineWidthPx,
+                                   charWidthPx: float): int =
+  ## The `scrollBeyondLastColumn` a review diff needs so that its horizontal
+  ## scroll reaches the right end of the value band, in characters.
+  ##
+  ## The values always sit beside the code and the pane scrolls to them when
+  ## they start past its edge (Nikolay, 2026-12-14), but Monaco scrolls only as
+  ## far as its longest line plus this many characters: the band, a content
+  ## widget, adds nothing to that width. Counted from the longest ANNOTATED
+  ## line, which the band is placed after, so a longer line elsewhere in the
+  ## file can only add room, never take it away. One character more than the
+  ## band needs, so its last chip does not sit on the edge; never less than
+  ## Monaco's own default.
+  if charWidthPx <= 0.0 or bandRightPx <= maxLineWidthPx:
+    return MonacoScrollBeyondLastColumn
+  let needed = int((bandRightPx - maxLineWidthPx) / charWidthPx + 0.999) + 1
+  max(MonacoScrollBeyondLastColumn, needed)
 
 func reviewColumnWidthChars*(annotation: ReviewValueAnnotation): int =
   ## How wide one column of this line's band is, in characters.

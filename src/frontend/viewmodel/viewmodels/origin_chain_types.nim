@@ -202,6 +202,21 @@ type
     drawCallIndex*: int
     geid*: uint64
 
+  CellOriginQuery* = object
+    ## "Show value origin" asked of a Terminal Output cell write rather than of
+    ## a variable: the bytes emitted at `eventIndex` (`fd`, `byteOffset`,
+    ## `byteLength`) that produced cell (`col`, `row`)
+    ## (Terminal-Output-Pane.md §5.3). Mirrors `PixelOriginQuery` 1-to-1: when
+    ## no CPU-side origin chain resolves beyond the emission syscall, the side
+    ## panel refuses it by name (`OriginChainVM.onShowCellOrigin`,
+    ## `cellOriginRefusalText`).
+    col*: int
+    row*: int
+    eventIndex*: int
+    fd*: int
+    byteOffset*: int
+    byteLength*: int
+
   ScratchpadChainEntry* = object
     ## Sibling variant of `ScratchpadValueEntry` for pinned origin
     ## chains (M4 deliverable §3.5 + spec §8.1 "Scratchpad data
@@ -376,6 +391,20 @@ proc pixelOriginRefusalText*(q: PixelOriginQuery): string =
     " in frame " & $q.frame & " (draw " & $q.drawCallIndex & ", GEID " &
     $q.geid & "): the colour this draw wrote cannot be traced back to the " &
     "program's values."
+
+proc cellOriginLabel*(q: CellOriginQuery): string =
+  ## The breadcrumb of a terminal cell's origin question:
+  ## `cell <col>, <row> event <e>` (Terminal-Output-Pane.md §5.1 / §5.3).
+  "cell " & $q.col & ", " & $q.row & " event " & $q.eventIndex
+
+proc cellOriginRefusalText*(q: CellOriginQuery): string =
+  ## What the side panel (and TUI status line / GPUI footer) says in place of a
+  ## chain when a terminal cell write has no CPU-side provenance beyond the
+  ## emission syscall (Terminal-Output-Pane.md §5.3).
+  "The recording has no CPU-side origin for cell " & $q.col & ", " & $q.row &
+    " at event " & $q.eventIndex & " (write fd=" & $q.fd & ", offset " &
+    $q.byteOffset & "): the bytes that produced this cell cannot be traced " &
+    "back beyond the emission syscall."
 
 proc defaultOriginPreferences*(): OriginPreferences =
   ## Defaults per the spec §3.2.3 V1 table + §3.7 preference rows.

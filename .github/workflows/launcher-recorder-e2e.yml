@@ -276,6 +276,8 @@ on:
       # §14), and a bare name here then resolved against the caller's own lock,
       # which does not record codetracer's develop set.
     secrets:
+      ATTIC_TOKEN:
+        required: false
       CI_TOKEN_PROVIDER_APP_ID:
         # Optional because some repos carry the App ID as a repository/org
         # VARIABLE rather than a secret (see

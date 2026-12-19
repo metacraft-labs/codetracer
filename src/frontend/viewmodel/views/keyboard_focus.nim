@@ -24,6 +24,7 @@ when defined(js):
   const
     DropdownListSelector* =
       ".ct-picker-dropdown, .vcs-branch-dropdown, .agent-add-context-dropdown, .eventLog-columns-menu, " &
+      ".marker-counterpart-menu, " &
       ".agent-model-dropdown, .agent-branch-dropdown, .agent-settings-dropdown-list"
     CompositeItemSelector* =
       ".state-tabs button, #auto-hide-bottom-strip .auto-hide-strip-tab, " &
@@ -52,8 +53,10 @@ when defined(js):
       if (typeof document === 'undefined' || globalThis.__ctKeyboardFocus) return;
       globalThis.__ctKeyboardFocus = true;
       var CONTAINER = '.ct-picker, .vcs-branch-picker, .agent-add-context-wrapper, ' +
+        '.marker-boundary-chip-wrapper, ' +
         '.agent-model-wrapper, .agent-branch-wrapper, .agent-settings-select-wrapper';
       var TRIGGER = '.ct-picker-trigger, .vcs-branch-current, .agent-add-context-button, .eventLog-columns-button, ' +
+        '.marker-boundary-chip, ' +
         '.agent-model-select, .agent-branch-button, .agent-settings-select-trigger';
       var COLUMNS = '.eventLog-columns-menu';
       var COLUMN_ITEM = '.eventLog-column-check, .eventLog-column-handle';
@@ -87,6 +90,7 @@ when defined(js):
         { open: '.ct-picker-dropdown', box: '.ct-picker', trigger: '.ct-picker-trigger' },
         { open: '.vcs-branch-dropdown', box: '.vcs-branch-picker', trigger: '.vcs-branch-current' },
         { open: '.eventLog-columns-menu', box: '.eventLog', trigger: '.eventLog-columns-button' },
+        { open: '.marker-counterpart-menu', box: '.marker-boundary-chip-wrapper', trigger: '.marker-boundary-chip' },
         { open: '.session-tab-bar.overflow-open', box: '.session-tab-bar', trigger: '.session-tab-overflow' },
         { open: '.dropdown-list.active', prev: true },
         // The tracepoint options (⋯): open is "not .hidden"; nothing ever adds
@@ -106,6 +110,11 @@ when defined(js):
             var label = button ? button.getAttribute('aria-label') : null;
             if (globalThis.__ctCloseTabLists) globalThis.__ctCloseTabLists();
             return label ? '.auto-hide-tablist-button[aria-label="' + label + '"]' : null;
+          } },
+        // Help → Report a problem (isonim_status_view.nim, wireReportPanel).
+        { open: '[id="bug-report-container"]', close: function () {
+            if (globalThis.__ctCloseReportPanel) globalThis.__ctCloseReportPanel();
+            return null;
           } },
         { open: '[id="category-image"].open', blur: true }
       ];

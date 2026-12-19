@@ -26,21 +26,20 @@
     CODETRACER_TRACE_FORMAT_NIM_SKIP_NIMBLE_INSTALL = "1";
   };
   shellHook = ''
-    # Inject the codetracer/libs Nim package directories so
-    # ``results`` and ``stew`` resolve when
-    # build_native_api.sh (ct_emulator) runs ``nim c``;
+    # Inject the Nim package directories so ``results`` and ``stew``
+    # resolve when build_native_api.sh (ct_emulator) runs ``nim c``;
     # ``$PWD`` is the unpacked codetracer source at this point.
+    #
+    # ``results`` is the standalone package, from the same flake input
+    # (the Metacraft fork of arnetheduck/nim-results) that repro.lock and
+    # the libs/nim-result gitlink pin, and it comes first. ct_emulator's
+    # ``import results`` used to resolve to stew's own ``stew/results.nim``
+    # copy through ``libs/nim-stew/stew``; stew no longer carries that copy,
+    # and the standalone package is where it moved. ``libs/nim-stew`` stays
+    # on the path for ``stew/byteutils``, ``stew/io2`` and the other modules
+    # the trace-format-nim sources pull in.
     if [ -d "$PWD/libs/nim-stew/stew" ]; then
-      # Use ``libs/nim-stew/stew`` only -- it ships a
-      # newer ``results.nim`` with proper ``Result[void,
-      # E]`` support that ct_emulator relies on (the older
-      # standalone libs/nim-result
-      # mishandles ``?`` on void results so we
-      # deliberately leave it off the path).  The stew
-      # path also provides ``stew/byteutils``, ``stew/io2``
-      # and the other modules the trace-format-nim sources
-      # transitively pull in.
-      NIM_PATHS_LIB="$PWD/libs/nim-stew/stew:$PWD/libs/nim-stew"
+      NIM_PATHS_LIB="${inputs.nim-results}:$PWD/libs/nim-stew/stew:$PWD/libs/nim-stew"
       export CT_EMULATOR_EXTRA_NIM_PATHS="$NIM_PATHS_LIB"
     fi
     # trace-format-nim itself needs the standalone `results`

@@ -209,6 +209,23 @@ when defined(js):
       # pixel's origin: `OriginChainVM.onShowPixelOrigin`).
       let shown = originChainVMInstance.sidePanelShown()
       let host = ensureOriginSidePanelHost()
+      # The panel takes its own room at the right instead of lying over the
+      # panes (Nikolay, 2026-12-13): the body class narrows the layout
+      # (origin_chain_panel.styl), and a resize event makes GoldenLayout
+      # re-fit its panes into what is left, on the next frame, once the
+      # browser has applied the new width.
+      let bodyClasses = kdom_state.document.body.classList
+      let wasOpen = bodyClasses.contains(cstring"ct-origin-panel-open")
+      if shown != wasOpen:
+        if shown:
+          bodyClasses.add(cstring"ct-origin-panel-open")
+        else:
+          bodyClasses.remove(cstring"ct-origin-panel-open")
+        {.emit: """
+        requestAnimationFrame(function() {
+          window.dispatchEvent(new Event('resize'));
+        });
+        """.}
       if shown:
         host.style.display = cstring"block"
         renderPanelDom(host, originChainVMInstance, originSidePanelState)

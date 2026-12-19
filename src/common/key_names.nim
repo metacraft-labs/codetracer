@@ -280,12 +280,25 @@ func pointerGesture*(button: PressButton; ctrl, shift, alt: bool;
                   of prMiddle: "MiddleClick"
                   of prSecondary: "RightClick")
 
+const PointerGestures* = ["Click", "DoubleClick", "TripleClick",
+    "QuadrupleClick", "MiddleClick", "RightClick", "BackClick", "ForwardClick"]
+  ## Every gesture the pointer keymap names, without its modifiers.
+
+func pointerChord*(mods: KeyModifiers; gesture: string): string =
+  ## A press as the pointer keymap names it, given its gesture
+  ## (`PointerGestures`) and modifiers: `Ctrl+DoubleClick`, `BackClick`. The
+  ## DOM front-ends' pointer routing hands its presses here, so the spelling
+  ## is this module's, in the one modifier order; "" for a gesture the
+  ## keymap does not name.
+  if gesture notin PointerGestures:
+    return ""
+  chordName(mods, gesture)
+
 func isPointerChord*(name: string): bool =
   ## Whether a canonical name is a pointer gesture, modifiers or not.
   let at = name.rfind('+')
   let key = if at < 0: name else: name[at + 1 .. ^1]
-  key in ["Click", "DoubleClick", "TripleClick", "QuadrupleClick",
-          "MiddleClick", "RightClick", "BackClick", "ForwardClick"]
+  key in PointerGestures
 
 func isPrintableKey*(name: string): bool =
   ## Whether a canonical key name is a single printable character.

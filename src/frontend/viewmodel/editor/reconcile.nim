@@ -111,13 +111,14 @@ export document_version
 
 type
   ProducerKind* = enum
-    ## The four asynchronous producers §11 names. Closed, and its cardinality
-    ## is the multiplier in PLAT-29's floor, so it cannot drift from the
-    ## reconciliation table without a gate noticing.
+    ## The asynchronous producers §11 names plus LSP semantic tokens. Closed,
+    ## and its cardinality is the multiplier in PLAT-29's floor, so it cannot
+    ## drift from the reconciliation table without a gate noticing.
     pkTreeSitter      ## re-parse and re-highlight
     pkInlineValues    ## the DAP data that feeds inline values and provenance
     pkFileRead        ## a file load
     pkFileWrite       ## a file save's acknowledgement
+    pkSemanticTokens  ## LSP semantic tokens overlay (`textDocument/semanticTokens/range`)
 
   StaleRule* = enum
     ## What makes a moved result WRONG, as opposed to merely misplaced.
@@ -225,6 +226,11 @@ const
      "'differs from saved' decoration is drawn from. An edit elsewhere only " &
      "moves that boundary; a deletion of the range means the buffer that was " &
      "saved is gone and the ack describes a document that no longer exists"),
+    (srTextDerived,
+     "LSP semantic token classifications are derived from the bytes and " &
+     "resolved symbols in the requested range, so an edit inside the " &
+     "evidence makes the semantic classification a guess while untouched " &
+     "regions map cleanly to their new coordinates"),
   ]
 
 func staleRule*(p: ProducerKind): StaleRule =

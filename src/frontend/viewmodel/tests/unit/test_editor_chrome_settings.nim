@@ -153,6 +153,26 @@ editor:
     check "huge" in probs[4]
     check "demangleNimIdentifiers" in probs[5]
 
+  test "gutter.style and gutter.showDiagnostics parse all 4 styles and reject unknown values":
+    check DefaultGutterConfig.style == gsRail
+    check DefaultGutterConfig.showDiagnostics
+    for (word, expected) in [
+      ("rail", gsRail), ("left-rail", gsRail),
+      ("nested", gsNested), ("centered", gsNested),
+      ("ide-full", gsIdeFull), ("full", gsIdeFull),
+      ("compact", gsCompact), ("slim", gsCompact),
+    ]:
+      let (s, probs) = editorChromeSettingsOfConfigText(
+        "editor:\n  gutter:\n    style: " & word & "\n    showDiagnostics: false\n")
+      check probs.len == 0
+      check s.gutter.style == expected
+      check not s.gutter.showDiagnostics
+    let (bad, badProbs) = editorChromeSettingsOfConfigText(
+      "editor:\n  gutter:\n    style: neon-rainbow\n")
+    check bad.gutter.style == gsRail
+    check badProbs.len == 1
+    check "neon-rainbow" in badProbs[0]
+
 suite "overview ruler lane assignment & proportional projection":
   test "3-lane assignment separates git, debug/search, and diagnostics/cursor":
     check laneOf(omGitAdded, 3) == 0

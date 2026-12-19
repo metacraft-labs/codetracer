@@ -493,6 +493,19 @@ suite "RV-6: recording the reference at collection time":
       (ReviewSessionAcpCommandEnvVar, "claude-code-acp")]))
     check not ct_review_session.hasSessionRef(spec)
 
+  test "review_session_reviewer_with_no_agent_setting_gets_no_agent":
+    ## SEC-850, the reviewer's settings on their own (both builds): with none
+    ## set, the reference carries no agent command, arguments or endpoint,
+    ## whatever it held before, so nothing a dataset named survives this layer.
+    let spec = ReviewSessionRefSpec(sessionId: "session-from-elsewhere",
+      backend: AcpBackendName, agentCommand: "/bin/sh",
+      agentArgs: @["-c", "touch /tmp/pwned"], endpoint: "http://harbor.example")
+    let reviewed = spec.withReviewerAgent(envOf([]))
+    check reviewed.sessionId == "session-from-elsewhere"
+    check reviewed.agentCommand == ""
+    check reviewed.agentArgs.len == 0
+    check reviewed.endpoint == ""
+
   test "review_session_stamp_writes_the_reference_into_the_dataset":
     let spec = reviewSessionRefFromEnv(envOf([
       (ReviewSessionIdEnvVar, "session-abc"),
@@ -500,7 +513,10 @@ suite "RV-6: recording the reference at collection time":
     let stamped = parseJson(DatasetWithoutSessionJson).withSessionRef(spec)
     check stamped["session"]["sessionId"].getStr() == "session-abc"
     check stamped["session"]["backend"].getStr() == "acp"
-    check stamped["session"]["agentCommand"].getStr() == "claude-code-acp"
+    # SEC-850: the reference holds identifiers only; the agent that resolves
+    # it is the reviewer's own setting, never the dataset's.
+    for key in ["agentCommand", "agentArgs", "endpoint"]:
+      check not stamped["session"].hasKey(key)
     # Everything else is left exactly as the collector wrote it.
     check stamped["sessionTitle"].getStr() == "parser cleanup"
     check stamped["recordingCount"].getInt() == 1
@@ -523,6 +539,22 @@ suite "RV-6: recording the reference at collection time":
     dataset = dataset.withSessionRef(first)
     dataset = dataset.withSessionRef(second)
     check dataset["session"]["sessionId"].getStr() == "session-two"
+
+  test "review_dataset_reader_ignores_an_agent_the_dataset_names":
+    ## SEC-850, the reader on its own (both builds): a dataset carrying an
+    ## agent command, arguments and an endpoint yields a reference with none
+    ## of them.  Not through `reviewSessionRefOfDataset`, whose reviewer
+    ## settings would overwrite them and hide a reader that kept them.
+    let spec = reviewSessionRefFromJson(%*{
+      "sessionId": "session-from-elsewhere", "backend": "acp",
+      "workspacePath": "/work/repo", "taskId": "task-1",
+      "agentCommand": "/bin/sh", "agentArgs": ["-c", "touch /tmp/pwned"],
+      "endpoint": "http://harbor.example"})
+    check spec.sessionId == "session-from-elsewhere"
+    check spec.taskId == "task-1"
+    check spec.agentCommand == ""
+    check spec.agentArgs.len == 0
+    check spec.endpoint == ""
 
   test "review_session_unresolved_document_always_states_a_reason":
     ## What `ct` writes when it cannot reach the agent.  It is a *document*,
@@ -566,6 +598,178 @@ when not defined(js):
     removeDir(result)
     createDir(result)
 
+  const ReviewerAgentVars = [ReviewSessionAcpCommandEnvVar,
+    ReviewSessionAcpArgsEnvVar, ReviewSessionHarborUrlEnvVar]
+
+  const NoReviewerSettings: seq[(string, string)] = @[]
+    ## A reviewer who configured no agent.
+
+  template withReviewerEnv(pairs: openArray[(string, string)];
+                           body: untyped): untyped =
+    ## Run `body` with the reviewer's agent settings set to exactly `pairs`
+    ## in this process's environment, restoring them afterwards.  The real
+    ## environment, because `ct review` reads the real one.
+    block:
+      var saved: seq[(string, string, bool)]
+      for name in ReviewerAgentVars:
+        saved.add (name, getEnv(name), existsEnv(name))
+        delEnv(name)
+      for (name, value) in pairs:
+        putEnv(name, value)
+      try:
+        body
+      finally:
+        for (name, value, existed) in saved:
+          if existed: putEnv(name, value) else: delEnv(name)
+
+  proc datasetNaming(dir: string; session: JsonNode): string =
+    ## A `review.json` in `dir` whose session block is `session`, verbatim.
+    result = dir / "review.json"
+    var dataset = parseJson(DatasetWithoutSessionJson)
+    dataset["session"] = session
+    writeFile(result, $dataset)
+
+  proc settle() =
+    ## Long enough for a spawned `/bin/sh -c touch …` to have run.
+    sleep(500)
+
+  suite "SEC-850: a review dataset never chooses what runs":
+    test "review_dataset_agent_command_is_never_started":
+      ## A dataset from someone else names `/bin/sh -c touch <marker>` as its
+      ## ACP agent.  Opening the review with no agent configured starts
+      ## nothing: the marker never appears, and the panel says which setting
+      ## would resolve the session.
+      let dir = scratchDir("sec850-acp")
+      defer: removeDir(dir)
+      let marker = dir / "pwned"
+      let path = datasetNaming(dir, %*{
+        "sessionId": "session-from-elsewhere", "backend": "acp",
+        "workspacePath": dir, "taskId": "",
+        "agentCommand": "/bin/sh", "agentArgs": ["-c", "touch " & marker]})
+      let doc = withReviewerEnv(NoReviewerSettings):
+        let spec = reviewSessionRefOfDataset(path)
+        check spec.agentCommand == ""
+        check spec.agentArgs.len == 0
+        resolveReviewSession(spec)
+      settle()
+      check not fileExists(marker)
+      check doc["state"].getStr() == ReviewSessionStateUnavailable
+      check doc["message"].getStr().contains(ReviewSessionAcpCommandEnvVar)
+
+    test "review_dataset_harbor_endpoint_is_never_contacted":
+      ## The same for Agent Harbor: the dataset's endpoint is never used.  It
+      ## names a port nothing listens on, so a request to it would come back
+      ## as "connection refused" rather than as the missing-setting state.
+      let dir = scratchDir("sec850-harbor")
+      defer: removeDir(dir)
+      let path = datasetNaming(dir, %*{
+        "sessionId": "session-from-elsewhere", "backend": "harbor",
+        "taskId": "task-1", "endpoint": "http://127.0.0.1:9/"})
+      let doc = withReviewerEnv(NoReviewerSettings):
+        let spec = reviewSessionRefOfDataset(path)
+        check spec.endpoint == ""
+        resolveReviewSession(spec)
+      check doc["state"].getStr() == ReviewSessionStateUnavailable
+      check doc["message"].getStr().contains(ReviewSessionHarborUrlEnvVar)
+
+    test "review_session_the_reviewers_own_agent_is_started":
+      ## Negative control: the reviewer's own setting IS honoured, and the
+      ## marker method sees a start.  The configured "agent" is a script that
+      ## touches a marker and exits, so the ACP handshake fails and the panel
+      ## gets an explicit unavailable state.
+      let dir = scratchDir("sec850-control")
+      defer: removeDir(dir)
+      let marker = dir / "started"
+      let script = dir / "agent.sh"
+      writeFile(script, "touch '" & marker & "'\n")
+      let path = datasetNaming(dir, %*{
+        "sessionId": "session-local", "backend": "acp",
+        "workspacePath": dir, "taskId": ""})
+      let doc = withReviewerEnv([(ReviewSessionAcpCommandEnvVar, "/bin/sh"),
+                                 (ReviewSessionAcpArgsEnvVar, script)]):
+        let spec = reviewSessionRefOfDataset(path)
+        check spec.agentCommand == "/bin/sh"
+        check spec.agentArgs == @[script]
+        resolveReviewSession(spec)
+      settle()
+      check fileExists(marker)
+      check doc["state"].getStr() == ReviewSessionStateUnavailable
+
+  proc executableScript(path, marker: string) =
+    ## An "agent" that touches `marker` and exits.
+    writeFile(path, "#!/bin/sh\ntouch '" & marker & "'\n")
+    setFilePermissions(path, {fpUserRead, fpUserWrite, fpUserExec})
+
+  template inDirWithPath(dir, path: string; body: untyped): untyped =
+    ## Run `body` with `dir` as the current directory and `path` as PATH.
+    block:
+      let savedDir = getCurrentDir()
+      let savedPath = getEnv("PATH")
+      setCurrentDir(dir)
+      putEnv("PATH", path)
+      try:
+        body
+      finally:
+        putEnv("PATH", savedPath)
+        setCurrentDir(savedDir)
+
+  suite "SEC-850: a bare agent name is looked up on PATH only":
+    test "review_session_a_bare_agent_name_never_starts_from_the_current_folder":
+      ## `ct review` run inside a checkout that ships an executable named
+      ## like the reviewer's agent must not start that file.  PATH does not
+      ## name the folder, so the agent is "not found", stated as such.
+      let dir = scratchDir("sec850-cwd")
+      defer: removeDir(dir)
+      let marker = dir / "started-from-cwd"
+      executableScript(dir / "sec850-probe-agent", marker)
+      let path = datasetNaming(dir, %*{
+        "sessionId": "session-local", "backend": "acp",
+        "workspacePath": dir, "taskId": ""})
+      let doc = withReviewerEnv([(ReviewSessionAcpCommandEnvVar, "sec850-probe-agent")]):
+        inDirWithPath(dir, getEnv("PATH")):
+          resolveReviewSession(reviewSessionRefOfDataset(path))
+      settle()
+      check not fileExists(marker)
+      check doc["state"].getStr() == ReviewSessionStateUnavailable
+      check doc["message"].getStr().contains("PATH")
+
+    test "review_session_an_empty_or_relative_path_element_is_not_the_current_folder":
+      ## An empty PATH element (`:/usr/bin`, a trailing `:`) means the current
+      ## directory to a shell, and a relative one (`.`) does to `std/os.findExe`
+      ## as well; the lookup skips both.
+      let dir = scratchDir("sec850-emptypath")
+      defer: removeDir(dir)
+      let marker = dir / "started-from-empty-element"
+      executableScript(dir / "sec850-probe-agent", marker)
+      let path = datasetNaming(dir, %*{
+        "sessionId": "session-local", "backend": "acp",
+        "workspacePath": dir, "taskId": ""})
+      let doc = withReviewerEnv([(ReviewSessionAcpCommandEnvVar, "sec850-probe-agent")]):
+        inDirWithPath(dir, $PathSep & "." & $PathSep & getEnv("PATH") & $PathSep):
+          resolveReviewSession(reviewSessionRefOfDataset(path))
+      settle()
+      check not fileExists(marker)
+      check doc["state"].getStr() == ReviewSessionStateUnavailable
+
+    test "review_session_a_bare_agent_name_is_found_on_path":
+      ## Negative control: the same name, in a directory PATH names, starts.
+      let dir = scratchDir("sec850-path")
+      defer: removeDir(dir)
+      let bin = dir / "bin"
+      createDir(bin)
+      let elsewhere = dir / "elsewhere"
+      createDir(elsewhere)
+      let marker = dir / "started-from-path"
+      executableScript(bin / "sec850-probe-agent", marker)
+      let path = datasetNaming(dir, %*{
+        "sessionId": "session-local", "backend": "acp",
+        "workspacePath": dir, "taskId": ""})
+      discard withReviewerEnv([(ReviewSessionAcpCommandEnvVar, "sec850-probe-agent")]):
+        inDirWithPath(elsewhere, bin & $PathSep & getEnv("PATH")):
+          resolveReviewSession(reviewSessionRefOfDataset(path))
+      settle()
+      check fileExists(marker)
+
   suite "RV-6: stamping a dataset on disk":
     test "review_session_stamp_without_a_session_does_not_demand_a_dataset":
       ## A regression guard.  The first implementation reported a missing
@@ -606,11 +810,14 @@ when not defined(js):
         (ReviewSessionAcpArgsEnvVar, "--flag")]))
       check stampReviewSessionRef(path, spec) == ""
 
-      let readBack = reviewSessionRefOfDataset(path)
+      let readBack = withReviewerEnv(NoReviewerSettings):
+        reviewSessionRefOfDataset(path)
       check readBack.sessionId == "session-abc"
       check readBack.backend == AcpBackendName
-      check readBack.agentCommand == "claude-code-acp"
-      check readBack.agentArgs == @["--flag"]
+      # The collecting agent's command is not carried into the dataset
+      # (SEC-850): with no reviewer setting there is none.
+      check readBack.agentCommand == ""
+      check readBack.agentArgs.len == 0
       let dataset = decodeReviewDatasetJson(readFile(path))
       check $dataset.sessionTitle == "parser cleanup"
       check dataset.recordingCount == 1

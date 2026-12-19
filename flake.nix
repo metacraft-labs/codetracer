@@ -67,7 +67,7 @@
     # THIS INPUT WAS A FLAKE.  Dropping ``flake = true`` is what let the pin
     # move to a branch that produces a trace this product can open.
     noir = {
-      url = "git+https://github.com/metacraft-labs/noir.git?ref=codetracer&rev=6a3d93ddfaf6c3e77d9d24a6923f9802bdf4df5e";
+      url = "git+https://github.com/metacraft-labs/noir.git?ref=codetracer&rev=01677c19a001f0709b8bbd5140e0824645f6e6d5";
       flake = false;
     };
 
@@ -436,8 +436,11 @@
     # building the locked Python recorder. The main source input does not
     # include Git submodules, so pin the exact nim-stew revision recorded by
     # this repository's libs/nim-stew gitlink for sandboxed recorder builds.
+    # It is the Metacraft fork's `codetracer` branch, the repository and
+    # revision repro.lock and the workspace checkout use; the fork carries the
+    # slim-system std/assertions guard the column-aware compiler needs.
     nim-stew = {
-      url = "github:status-im/nim-stew/9c3596d9de809a5933fd777cec1183c2cdf521ec";
+      url = "github:metacraft-labs/nim-stew/dc32244eb18e35c20145330a179de38d64867c49";
       flake = false;
     };
 
@@ -447,10 +450,12 @@
     # type as well (`[T, E: not void]`), so `unsafeError` on a
     # `Result[void, E]` does not compile under upstream Nim 2.2, and the
     # writer uses exactly that. Every sandboxed build that compiles
-    # trace-format-nim takes `results` from here. Tracks the same branch as
-    # trace-format-nim's own flake.
+    # trace-format-nim takes `results` from here. It is the Metacraft fork's
+    # `codetracer` branch, the same repository repro.lock and the workspace
+    # checkout use: the fork adds only a repro.nim, so the two locks name one
+    # repository at one revision. Move it with `repro lock update nim-results`.
     nim-results = {
-      url = "github:arnetheduck/nim-results";
+      url = "github:metacraft-labs/nim-results/codetracer";
       flake = false;
     };
 
@@ -588,7 +593,7 @@
     # 2026-09-30) and have never been promoted to `dev`, whose tip has not
     # moved since 2026-09-29.
     reprobuild-packages = {
-      url = "github:metacraft-labs/reprobuild-packages/2b0f2d99b2ec4b17f232cadf2df88bf86596c63a";
+      url = "github:metacraft-labs/reprobuild-packages/bd86595b9222e451e730a62e9313419740a62086";
       flake = false;
     };
 
@@ -667,6 +672,18 @@
     isonim-gpui = {
       url = "github:metacraft-labs/isonim-gpui/agents";
       flake = false;
+    };
+    # The zgui front-end's renderer (`codetracer-zgui`, src/frontend/zgui/).
+    # A FLAKE input, unlike its renderer siblings, because isonim-zgui's own
+    # flake builds its Rust shim (`packages.<system>.shim`, cargo hashes and
+    # all), and `codetracer-zgui` links that package rather than a second
+    # copy of its recipe. Its nixpkgs follows ours so the shim and the Nim
+    # binary that loads it share one C library (the reason `just build-zgui`
+    # builds the shim in this repository's shell, not in isonim-zgui's). Pinned
+    # by revision: its `agents` branch moves, and the shim's ABI with it.
+    isonim-zgui = {
+      url = "github:metacraft-labs/isonim-zgui/62b2671c01c48bdd69291fdf198bfdbcbaa2bbfe";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
     nim-everywhere = {
       url = "github:metacraft-labs/nim-everywhere/dev";

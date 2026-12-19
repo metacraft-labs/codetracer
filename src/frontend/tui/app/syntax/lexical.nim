@@ -23,9 +23,10 @@ import ./token_class
 import ./monarch
 import ./json_tokens
 import ./asm_tokens
+import ./css_shader_tokens
 import ../theme/editor_theme
 
-export token_class
+export token_class, css_shader_tokens
 
 func textChecksum*(lines: seq[string]): uint32
   ## A cheap FNV-1a over lines and their boundaries (defined below).
@@ -75,6 +76,20 @@ type
                    ## selects it here — the terminal has the Nim grammar)
     lxAsm          ## Assembly / disassembly (`ViewInstructions`, `.low-level-code`,
                    ## `.asm` / `.s` files in the shared editor)
+    lxCss          ## CSS / SCSS / Less stylesheets and UI compositing rules
+    lxShader       ## GLSL / WGSL / HLSL GPU shaders (and Shader Debug)
+    lxSolidity     ## Desktop SharedEditor Monarch definitions (`web3Languages.js`):
+    lxCairo        ## not in `LexerExtensions` so the terminal keeps its vendored
+    lxMove         ## tree-sitter grammars while the desktop SharedEditor colours
+    lxCircom       ## `.sol`, `.cairo`, `.move`, `.circom`, `.leo`, `.masm`,
+    lxLeo          ## `.sw`, `.ak`, `.cdc`, and `.tolk` natively.
+    lxMasm
+    lxSway
+    lxAiken
+    lxCadence
+    lxTolk
+    lxPhp          ## Desktop SharedEditor Monarch definitions (`webLanguages.js`):
+    lxElixir       ## `.php` / `.phtml` and `.ex` / `.exs` / `.heex`.
 
 const GrammarExtensions*: seq[(string, GrammarId)] = @[
   (".nim", giNim), (".nims", giNim), (".nimble", giNim),
@@ -119,7 +134,8 @@ const LexerExtensions*: seq[(string, LexerId)] = @[
   (".json", lxJson),
   (".yaml", lxYaml), (".yml", lxYaml),
   (".md", lxMarkdown), (".markdown", lxMarkdown),
-  (".ini", lxIni), (".cfg", lxIni)]
+  (".ini", lxIni), (".cfg", lxIni),
+  (".css", lxCss)]
   ## Every extension here opens in the desktop's editor in the same Monaco
   ## language (`diff_document.editorLanguageForPath`;
   ## `test_plat47_monaco_lexers.nim` asserts it). TOML is not here: Monaco has
@@ -187,6 +203,11 @@ proc lexerForPath*(path: string): LexerId =
   for (candidate, lexer) in LexerExtensions:
     if candidate == ext:
       return lexer
+  if ext in [".scss", ".less", ".styl"]:
+    return lxCss
+  if ext in [".glsl", ".vert", ".frag", ".comp", ".geom", ".tesc", ".tese",
+             ".wgsl", ".hlsl", ".slang", ".shader"]:
+    return lxShader
   lxNone
 
 
@@ -242,6 +263,54 @@ func monacoLanguageOf*(lexer: LexerId): string =
   of lxToml: ""
   of lxNim: "nim"
   of lxAsm: "assembly"
+  of lxCss: "css"
+  of lxShader: "glsl"
+  of lxSolidity: "solidity"
+  of lxCairo: "cairo"
+  of lxMove: "move"
+  of lxCircom: "circom"
+  of lxLeo: "leo"
+  of lxMasm: "masm"
+  of lxSway: "sway"
+  of lxAiken: "aiken"
+  of lxCadence: "cadence"
+  of lxTolk: "tolk"
+  of lxPhp: "php"
+  of lxElixir: "elixir"
+
+proc desktopLexerForLanguage*(path, language: string): LexerId =
+  ## CodeTracer's own desktop Monarch tokenizers (`monarch_desktop_languages.json`)
+  ## selected by path extension or language id, or `lxNone` when the file uses
+  ## Monaco's built-in definitions (`lexerForPath`).
+  let ext = lowerExtension(path)
+  let lang = language.toLowerAscii()
+  if lang == "nim" or ext in [".nim", ".nims", ".nimble"]:
+    return lxNim
+  if lang in ["solidity", "sol"] or ext == ".sol":
+    return lxSolidity
+  if lang == "cairo" or ext == ".cairo":
+    return lxCairo
+  if lang == "move" or ext == ".move":
+    return lxMove
+  if lang == "circom" or ext == ".circom":
+    return lxCircom
+  if lang == "leo" or ext == ".leo":
+    return lxLeo
+  if lang in ["masm", "miden"] or ext == ".masm":
+    return lxMasm
+  if lang == "sway" or ext == ".sw":
+    return lxSway
+  if lang == "aiken" or ext == ".ak":
+    return lxAiken
+  if lang == "cadence" or ext == ".cdc":
+    return lxCadence
+  if lang == "tolk" or ext == ".tolk":
+    return lxTolk
+  if lang == "php" or ext in [".php", ".phtml"]:
+    return lxPhp
+  if lang in ["elixir", "ex", "exs"] or ext in [".ex", ".exs", ".heex"]:
+    return lxElixir
+  lxNone
 
 # ---------------------------------------------------------------------------
 # TOML, for a medium that links no tree-sitter
@@ -499,6 +568,10 @@ const EmbeddedLanguageNames: seq[(string, LexerId)] = @[
 proc embeddedLexerFor*(name: string): LexerId =
   ## The tokenizer a fence's language name selects, or `lxNone`.
   let lower = name.toLowerAscii()
+  if lower in ["css", "scss", "less", "text/css"]:
+    return lxCss
+  if lower in ["glsl", "wgsl", "hlsl", "shader", "vert", "frag"]:
+    return lxShader
   for (n, lexer) in EmbeddedLanguageNames:
     if n == lower:
       return lexer
@@ -510,6 +583,10 @@ proc initialContext*(lexer: LexerId): string =
     encodeJsonState(JsonLineState())
   elif lexer == lxAsm:
     encodeAsmState(AsmLineState())
+  elif lexer == lxCss:
+    encodeCssState(CssLineState())
+  elif lexer == lxShader:
+    encodeShaderState(ShaderLineState())
   elif lexer == lxToml:
     TomlContextTag & "|"
   elif lexer == lxNone:
@@ -596,6 +673,14 @@ proc monacoLineTokens*(lexer: LexerId; line: string;
     var s = if context.len == 0: AsmLineState() else: decodeAsmState(context)
     result = asmTokenizeLine(line, s)
     context = encodeAsmState(s)
+  of lxCss:
+    var s = if context.len == 0: CssLineState() else: decodeCssState(context)
+    result = cssTokenizeLine(line, s)
+    context = encodeCssState(s)
+  of lxShader:
+    var s = if context.len == 0: ShaderLineState() else: decodeShaderState(context)
+    result = shaderTokenizeLine(line, s)
+    context = encodeShaderState(s)
   of lxToml:
     result = tomlLineTokens(line, context)
   else:

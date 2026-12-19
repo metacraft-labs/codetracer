@@ -27,6 +27,7 @@
 when defined(js):
   import std/[jsffi, math]
   from std/unicode import runeLen
+  from isonim/core/owner import onCleanup
 
   import ./table_fit_plan
 
@@ -34,14 +35,21 @@ when defined(js):
 
   proc charPxOf(el: JsObject): float {.importjs: """(function(el){
       const s = getComputedStyle(el);
+      const key = s.fontStyle + ' ' + s.fontWeight + ' ' + s.fontSize + ' ' + s.fontFamily;
+      const cache = (window.__ctCharPxCache = window.__ctCharPxCache || {});
+      if (cache[key] !== undefined) return cache[key];
       const c = (window.__ctCharCanvas = window.__ctCharCanvas ||
                  document.createElement('canvas')).getContext('2d');
       if (!c) return 8;
-      c.font = s.fontStyle + ' ' + s.fontWeight + ' ' + s.fontSize + ' ' +
-               s.fontFamily;
+      c.font = key;
       const w = c.measureText('0000000000').width / 10;
-      return w > 0 ? w : 8;
+      const res = w > 0 ? w : 8;
+      cache[key] = res;
+      return res;
     })(#)""".}
+  proc isConnectedJs(el: JsObject): bool {.importjs: "(function(e){return !!(e && e.isConnected);})(#)".}
+  proc disconnectObs(o: JsObject) {.importjs: "(function(o){if(o)o.disconnect();})(#)".}
+  proc getStyleProp(el: JsObject; key: cstring): cstring {.importjs: "(#.style.getPropertyValue(#) || '')".}
   proc clientWidthOf(el: JsObject): float {.importjs: "#.clientWidth".}
   proc queryAll(el: JsObject; sel: cstring): seq[JsObject]
     {.importjs: "Array.from(#.querySelectorAll(#))".}
@@ -95,11 +103,16 @@ when defined(js):
     ## overflow-only bar); out of it the view returns to its left edge.
     scroller.setAttr(TableFitAttribute, cstring($fit.mode))
     if fit.overflows:
-      scroller.setStyle("overflow-x", "auto")
-      inner.setStyle("min-width", cstring($widthPx & "px"))
+      if scroller.getStyleProp("overflow-x") != cstring"auto":
+        scroller.setStyle("overflow-x", "auto")
+      let mw = cstring($widthPx & "px")
+      if inner.getStyleProp("min-width") != mw:
+        inner.setStyle("min-width", mw)
     else:
-      scroller.setStyle("overflow-x", "hidden")
-      inner.removeStyle("min-width")
+      if scroller.getStyleProp("overflow-x") != cstring"hidden":
+        scroller.setStyle("overflow-x", "hidden")
+      if inner.getStyleProp("min-width").len > 0:
+        inner.removeStyle("min-width")
       if scroller.scrollLeftOf > 0.0: scroller.setScrollLeft(0.0)
 
   # -------------------------------------------------------------------------
@@ -111,6 +124,7 @@ when defined(js):
     ## Report the columns' viewport, in characters of the table's font, on
     ## every resize; keep the header strip over the body's sideways scroll.
     let measure = proc() =
+      if not scrollBody.isConnectedJs: return
       let px = max(1.0, dataTable.charPxOf)
       report(int(floor((scrollBody.clientWidthOf - float(ScrubberPx)) / px)),
              px)
@@ -118,6 +132,7 @@ when defined(js):
     # sideways scroll by a translation (the table clips it in SCROLL,
     # `components/table_overflow.styl`), so each title stays over its cells.
     let follow = proc() =
+      if not scrollBody.isConnectedJs: return
       let head = dataTable.query(".eventLog-column-header")
       if not head.isNil:
         let left = scrollBody.scrollLeftOf
@@ -125,9 +140,11 @@ when defined(js):
           head.setStyle("transform", cstring("translateX(" & $(-left) & "px)"))
         else:
           head.removeStyle("transform")
-    newResizeObserver(proc() =
+    let ro = newResizeObserver(proc() =
       measure()
-      follow()).observeSize(scrollBody)
+      follow())
+    ro.observeSize(scrollBody)
+    onCleanup proc() = disconnectObs(ro)
     measure()
     scrollBody.listen("scroll", proc(ev: JsObject) = follow())
 
@@ -171,15 +188,21 @@ when defined(js):
     ## overflow passes (`table_overflow_dom`) can re-measure truncated cells.
     var scheduled = false
     let run = proc() =
-      if scheduled: return
+      if scheduled or not scroller.isConnectedJs: return
       scheduled = true
       rafJs(proc() =
         scheduled = false
+        if not scroller.isConnectedJs: return
         discard fitCallTrace(scroller, lines)
         if not onFitted.isNil:
           onFitted())
-    newResizeObserver(run).observeSize(scroller)
-    newMutationObserver(run).observeTree(lines)
+    let ro = newResizeObserver(run)
+    ro.observeSize(scroller)
+    let mo = newMutationObserver(run)
+    mo.observeTree(lines)
+    onCleanup proc() =
+      disconnectObs(ro)
+      disconnectObs(mo)
     run()
 
   # -------------------------------------------------------------------------
@@ -201,11 +224,17 @@ when defined(js):
   proc attachStateFit*(container, rowContainer: JsObject) =
     var scheduled = false
     let run = proc() =
-      if scheduled: return
+      if scheduled or not container.isConnectedJs: return
       scheduled = true
       rafJs(proc() =
         scheduled = false
+        if not container.isConnectedJs: return
         discard fitState(container, rowContainer))
-    newResizeObserver(run).observeSize(container)
-    newMutationObserver(run).observeTree(rowContainer)
+    let ro = newResizeObserver(run)
+    ro.observeSize(container)
+    let mo = newMutationObserver(run)
+    mo.observeTree(rowContainer)
+    onCleanup proc() =
+      disconnectObs(ro)
+      disconnectObs(mo)
     run()

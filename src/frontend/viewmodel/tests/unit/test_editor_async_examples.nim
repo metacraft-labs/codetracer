@@ -70,7 +70,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 163
+const ExpectedAssertions = 181
   ## Asserted against the runtime tally after the last test (`whenEveryTestRan`).
 
 const Seed = 0x29e0a11e'u32

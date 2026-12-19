@@ -549,6 +549,19 @@ proc requestInitialPanelData*(data: Data) =
 # proc saveClose(data: Data, index: int) =
 #   ipc.send "CODETRACER::save-close", index
 
+var clearEditorFlowOnReloadHook*: proc(ed: EditorViewComponent) = nil
+  ## Installed by `ui/editor.nim`: clears stale flow widgets/zones and flow
+  ## Monaco decorations before replacing an editor's text on external reload.
+
+proc clearEditorFlowBeforeReload(ed: EditorViewComponent) =
+  if ed.isNil:
+    return
+  if not clearEditorFlowOnReloadHook.isNil:
+    clearEditorFlowOnReloadHook(ed)
+  elif not ed.monacoEditor.isNil and not ed.monacoEditor.decorations.toJs.isNil:
+    ed.monacoEditor.decorations = ed.monacoEditor.deltaDecorations(
+      ed.monacoEditor.decorations, newSeq[DeltaDecoration]())
+
 proc onTabReloaded*(sender: js, response: jsobject(argId=cstring, value=TabInfo)) =
   var tab = data.services.editor.open[response.value.path]
   tab.source = response.value.source
@@ -556,7 +569,10 @@ proc onTabReloaded*(sender: js, response: jsobject(argId=cstring, value=TabInfo)
   tab.changed = false
   redrawAll()
   tab.reloadChange = true
-  data.ui.editors[response.value.path].monacoEditor.setValue(response.value.source)
+  let ed = data.ui.editors[response.value.path]
+  if not ed.isNil:
+    clearEditorFlowBeforeReload(ed)
+    ed.monacoEditor.setValue(response.value.source)
   tab.changed = false
 
 proc placeByRRTicks*(stops: var seq[Stop], currentStop: Stop): int =
@@ -1028,6 +1044,136 @@ proc swapThemeHrefImpl(link: js; newHref, newName, prevHref, prevName: cstring;
   ## with a blocker recorded in `rewritePrefixes` — `/demo` on a language host
   ## is served ONLY by the SPA fallback, so a `404.html` would take it out.
 
+proc ensureBundledDesignFontsImpl() {.importjs: """
+(function() {
+  if (typeof document === 'undefined' || !document.head) return;
+  if (document.getElementById('ct-bundled-design-fonts')) return;
+  var faces = [
+    { fam: 'SpaceGrotesk', weight: 300, style: 'normal', file: 'SpaceGrotesk-Light.woff2', fmt: 'woff2', dsRel: 'SpaceGrotesk_Complete/Fonts/WEB/fonts/SpaceGrotesk-Light.woff2' },
+    { fam: 'SpaceGrotesk', weight: 400, style: 'normal', file: 'SpaceGrotesk-Regular.woff2', fmt: 'woff2', dsRel: 'SpaceGrotesk_Complete/Fonts/WEB/fonts/SpaceGrotesk-Regular.woff2' },
+    { fam: 'SpaceGrotesk', weight: 500, style: 'normal', file: 'SpaceGrotesk-Medium.woff2', fmt: 'woff2', dsRel: 'SpaceGrotesk_Complete/Fonts/WEB/fonts/SpaceGrotesk-Medium.woff2' },
+    { fam: 'SpaceGrotesk', weight: 600, style: 'normal', file: 'SpaceGrotesk-SemiBold.woff2', fmt: 'woff2', dsRel: 'SpaceGrotesk_Complete/Fonts/WEB/fonts/SpaceGrotesk-SemiBold.woff2' },
+    { fam: 'SpaceGrotesk', weight: 700, style: 'normal', file: 'SpaceGrotesk-Bold.woff2', fmt: 'woff2', dsRel: 'SpaceGrotesk_Complete/Fonts/WEB/fonts/SpaceGrotesk-Bold.woff2' },
+    { fam: 'SpaceMono', weight: 400, style: 'normal', file: 'SpaceMono-Regular.ttf', fmt: 'truetype', dsRel: 'SpaceGrotesk_Complete/Fonts/Space_Mono/SpaceMono-Regular.ttf' },
+    { fam: 'SpaceMono', weight: 700, style: 'normal', file: 'SpaceMono-Bold.ttf', fmt: 'truetype', dsRel: 'SpaceGrotesk_Complete/Fonts/Space_Mono/SpaceMono-Bold.ttf' },
+    { fam: 'SpaceMono', weight: 400, style: 'italic', file: 'SpaceMono-Italic.ttf', fmt: 'truetype', dsRel: 'SpaceGrotesk_Complete/Fonts/Space_Mono/SpaceMono-Italic.ttf' },
+    { fam: 'SpaceMono', weight: 700, style: 'italic', file: 'SpaceMono-BoldItalic.ttf', fmt: 'truetype', dsRel: 'SpaceGrotesk_Complete/Fonts/Space_Mono/SpaceMono-BoldItalic.ttf' },
+    { fam: 'FiraMono', weight: 400, style: 'normal', file: 'FiraMono-Regular.ttf', fmt: 'truetype', dsRel: 'Fira_Mono/FiraMono-Regular.ttf' },
+    { fam: 'FiraMono', weight: 500, style: 'normal', file: 'FiraMono-Medium.ttf', fmt: 'truetype', dsRel: 'Fira_Mono/FiraMono-Medium.ttf' },
+    { fam: 'FiraMono', weight: 700, style: 'normal', file: 'FiraMono-Bold.ttf', fmt: 'truetype', dsRel: 'Fira_Mono/FiraMono-Bold.ttf' },
+    // The code faces a user can pick from View > Fonts (D-81). Shipped only
+    // in public/resources/fonts (no design-system copy, so no `dsRel`).
+    { fam: 'Fira Code', weight: 400, style: 'normal', file: 'FiraCode/FiraCode-Regular.woff2', fmt: 'woff2' },
+    { fam: 'Fira Code', weight: 700, style: 'normal', file: 'FiraCode/FiraCode-Bold.woff2', fmt: 'woff2' },
+    { fam: 'Commit Mono', weight: 400, style: 'normal', file: 'CommitMono/CommitMono-400-Regular.ttf', fmt: 'truetype' },
+    { fam: 'Commit Mono', weight: 700, style: 'normal', file: 'CommitMono/CommitMono-700-Regular.ttf', fmt: 'truetype' },
+    { fam: 'Commit Mono', weight: 400, style: 'italic', file: 'CommitMono/CommitMono-400-Italic.ttf', fmt: 'truetype' },
+    { fam: 'Commit Mono', weight: 700, style: 'italic', file: 'CommitMono/CommitMono-700-Italic.ttf', fmt: 'truetype' },
+    { fam: 'Cascadia Code', weight: 400, style: 'normal', file: 'CascadiaCode/CascadiaCode-Regular.woff2', fmt: 'woff2' },
+    { fam: 'Cascadia Code', weight: 700, style: 'normal', file: 'CascadiaCode/CascadiaCode-Bold.woff2', fmt: 'woff2' },
+    { fam: 'Cascadia Code', weight: 400, style: 'italic', file: 'CascadiaCode/CascadiaCode-Italic.woff2', fmt: 'woff2' },
+    { fam: 'Cascadia Code', weight: 700, style: 'italic', file: 'CascadiaCode/CascadiaCode-BoldItalic.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 400, style: 'normal', file: 'VictorMono/VictorMono-Regular.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 700, style: 'normal', file: 'VictorMono/VictorMono-Bold.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 400, style: 'italic', file: 'VictorMono/VictorMono-Italic.woff2', fmt: 'woff2' },
+    { fam: 'Victor Mono', weight: 700, style: 'italic', file: 'VictorMono/VictorMono-BoldItalic.woff2', fmt: 'woff2' },
+    { fam: 'Rec Mono Linear', weight: 400, style: 'normal', file: 'RecMonoLinear/RecMonoLinear-Regular-1.085.ttf', fmt: 'truetype' },
+    { fam: 'Rec Mono Linear', weight: 700, style: 'normal', file: 'RecMonoLinear/RecMonoLinear-Bold-1.085.ttf', fmt: 'truetype' },
+    { fam: 'Rec Mono Linear', weight: 400, style: 'italic', file: 'RecMonoLinear/RecMonoLinear-Italic-1.085.ttf', fmt: 'truetype' },
+    { fam: 'Rec Mono Linear', weight: 700, style: 'italic', file: 'RecMonoLinear/RecMonoLinear-BoldItalic-1.085.ttf', fmt: 'truetype' }
+  ];
+  var baseHref = (document.baseURI || (typeof location !== 'undefined' ? location.href : '')) || '';
+  var cssLines = [];
+  var isFile = baseHref.indexOf('file://') === 0;
+  var nodeFs = null, nodePath = null, nodeUrl = null;
+  if (isFile && typeof require === 'function') {
+    try {
+      nodeFs = require('fs');
+      nodePath = require('path');
+      nodeUrl = require('url');
+    } catch (_) {}
+  }
+  function toFileUrl(p) {
+    if (nodeUrl && nodeUrl.pathToFileURL) return nodeUrl.pathToFileURL(p).href;
+    return 'file://' + encodeURI(p);
+  }
+  var appDir = '';
+  if (isFile && nodeUrl && nodeUrl.fileURLToPath && nodePath) {
+    try { appDir = nodePath.dirname(nodeUrl.fileURLToPath(baseHref)); } catch (_) {}
+  }
+  var cwd = (typeof process !== 'undefined' && process.cwd) ? process.cwd() : '';
+  var envInstall = (typeof process !== 'undefined' && process.env && process.env.CODETRACER_INSTALL_DIR) ? process.env.CODETRACER_INSTALL_DIR : '';
+
+  for (var i = 0; i < faces.length; i++) {
+    var f = faces[i];
+    var srcs = [];
+    if (isFile && nodeFs && nodePath) {
+      var candidates = [];
+      if (appDir) {
+        candidates.push(nodePath.join(appDir, 'public', 'resources', 'fonts', f.file));
+        if (f.dsRel) candidates.push(nodePath.resolve(appDir, '..', '..', 'libs', 'codetracer-design-system', f.dsRel));
+        candidates.push(nodePath.resolve(appDir, '..', '..', 'src', 'public', 'resources', 'fonts', f.file));
+      }
+      if (envInstall) {
+        candidates.push(nodePath.join(envInstall, 'public', 'resources', 'fonts', f.file));
+        if (f.dsRel) candidates.push(nodePath.join(envInstall, 'libs', 'codetracer-design-system', f.dsRel));
+      }
+      if (cwd) {
+        candidates.push(nodePath.join(cwd, 'src', 'public', 'resources', 'fonts', f.file));
+        if (f.dsRel) candidates.push(nodePath.join(cwd, 'libs', 'codetracer-design-system', f.dsRel));
+      }
+      for (var c = 0; c < candidates.length; c++) {
+        try {
+          if (nodeFs.existsSync(candidates[c])) {
+            srcs.push("url('" + toFileUrl(candidates[c]) + "') format('" + f.fmt + "')");
+            break;
+          }
+        } catch (_) {}
+      }
+    }
+    if (srcs.length === 0) {
+      try {
+        var u1 = new URL('public/resources/fonts/' + f.file, baseHref).href;
+        srcs.push("url('" + u1 + "') format('" + f.fmt + "')");
+      } catch (_) {
+        srcs.push("url('public/resources/fonts/" + f.file + "') format('" + f.fmt + "')");
+      }
+      if (!isFile && f.dsRel) {
+        srcs.push("url('/libs/codetracer-design-system/" + f.dsRel + "') format('" + f.fmt + "')");
+      }
+    }
+    cssLines.push(
+      "@font-face { font-family: '" + f.fam + "'; font-weight: " + f.weight +
+      "; font-style: " + f.style + "; font-display: swap; src: " + srcs.join(', ') + "; }"
+    );
+  }
+  var st = document.createElement('style');
+  st.id = 'ct-bundled-design-fonts';
+  st.textContent = cssLines.join('\n');
+  document.head.appendChild(st);
+  if (document.fonts && document.fonts.load) {
+    Promise.all([
+      document.fonts.load('400 14px "SpaceGrotesk"'),
+      document.fonts.load('500 14px "SpaceGrotesk"'),
+      document.fonts.load('400 14px "SpaceMono"'),
+      document.fonts.load('700 14px "SpaceMono"')
+    ]).then(function() {
+      if (typeof window !== 'undefined' && window.monaco && window.monaco.editor && window.monaco.editor.remeasureFonts) {
+        try { window.monaco.editor.remeasureFonts(); } catch (_) {}
+      }
+    }).catch(function() {});
+  }
+})()
+""".}
+
+proc ensureBundledDesignFonts*() =
+  ## Guarantee SpaceGrotesk, SpaceMono, and FiraMono `@font-face` rules resolve
+  ## against self-contained `public/resources/fonts/` (or verified repo paths)
+  ## in relocated Electron bundles, Nix packages, and isolated XDG environments.
+  ensureBundledDesignFontsImpl()
+
+ensureBundledDesignFonts()
+
 proc loadTheme*(name: cstring; onApplied: proc() = nil) =
   ## `onApplied` runs once the theme is on screen: after the new stylesheet
   ## has loaded, or at once when `name` is already the current theme.
@@ -1060,6 +1206,7 @@ proc loadTheme*(name: cstring; onApplied: proc() = nil) =
   ## Reading the DOM property rather than the attribute is deliberate: `.href`
   ## is already resolved against the document, so the prefix it yields is
   ## correct on both hosts without this proc having to know which one it is on.
+  ensureBundledDesignFonts()
   var link = jq("#theme")
   let currentTheme = cast[JsObject](link).dataset.theme.to(cstring)
   if currentTheme != name:
@@ -1626,8 +1773,12 @@ proc search*(data: Data, mode: SearchMode, query: cstring = cstring"") =
         # The mode's prefix, as the branch below writes it for a palette
         # that is already open: `Find Symbol` chosen IN the palette closes it
         # first (`command.runChosen`) and lands here.
+        # Only into an empty field: the input is visible and focusable
+        # before this delay ends, and text typed into it meanwhile (`:wincmd
+        # o` typed as the palette appears) was replaced by the prefix.
         let prefix = paletteModePrefix(mode)
-        if query.len == 0 and prefix.len > 0:
+        if query.len == 0 and prefix.len > 0 and
+           data.ui.commandPalette.inputField.toJs.value.to(cstring).len == 0:
           data.ui.commandPalette.inputField.toJs.value = prefix
     discard windowSetTimeout(focusPaletteInput, 200)
 
@@ -1734,19 +1885,51 @@ proc appendContextMenuBrowserHint*(container: dom.Element) =
   hintRow.textContent = cstring text
   container.append(cast[dom.Element](hintRow))
 
+var contextMenuKeepOpen: seq[bool]
+var rendererMenuDismissInstalled = false
+
+proc rendererTargetInside(container: kdom.Element; ev: Event): bool {.importjs: """
+  (function(c, e){ return !!(c && e && e.target && c.contains(e.target)); })(#, #)
+""".}
+proc rendererStopProp(ev: Event) {.importjs: "(function(e){ if (e && e.stopPropagation) e.stopPropagation(); })(#)".}
+
 proc showContextMenu*(options: seq[ContextMenuItem], x: int, yPos: int): void =
   let container = dom.document.getElementById("context-menu-container")
   container.style.display = "flex"
   container.innerHTML = ""
   contextMenuHandlers.setLen(options.len)
+  contextMenuKeepOpen.setLen(options.len)
   for i, option in options:
     contextMenuHandlers[i] = option.handler
+    contextMenuKeepOpen[i] = option.keepOpen
+    if option.isSeparator:
+      let sep = kdom.document.createElement("div")
+      sep.classList.add("ct-menu-separator")
+      sep.setAttribute("role", "separator")
+      container.append(cast[dom.Element](sep))
+      continue
+    if option.isSectionHeader:
+      let hdr = kdom.document.createElement("div")
+      hdr.classList.add("ct-menu-section-header")
+      hdr.setAttribute("role", "presentation")
+      hdr.textContent = option.name
+      container.append(cast[dom.Element](hdr))
+      continue
     let newElement = kdom.document.createElement("div")
     let itemContainer = kdom.document.createElement("div")
     itemContainer.classList.add("context-menu-item-container")
     newElement.classList.add("context-menu-item")
     newElement.classList.add("ct-menu-item")
     newElement.id = cstring(fmt"menu-item-{i}")
+    if option.keepOpen:
+      let checkEl = kdom.document.createElement("span")
+      checkEl.classList.add("ct-menu-item-check")
+      if option.checked:
+        checkEl.classList.add("is-checked")
+        checkEl.textContent = cstring(if option.isRadio: "●" else: "✓")
+      else:
+        checkEl.textContent = cstring(if option.isRadio: "○" else: "")
+      cast[dom.Element](newElement).append(cast[dom.Element](checkEl))
     let labelEl = kdom.document.createElement("span")
     labelEl.classList.add("ct-menu-item-label")
     # `textContent`, not `innerHTML` — see the twin of this loop in
@@ -1765,17 +1948,29 @@ proc showContextMenu*(options: seq[ContextMenuItem], x: int, yPos: int): void =
     else:
       newElement.onclick = proc(ev: Event) {.nimcall.} =
         let targetId = $cast[kdom.Element](ev.toJs.currentTarget).id
+        var shouldKeep = false
         if targetId.startsWith("menu-item-"):
           let itemIndex = parseInt(targetId["menu-item-".len..^1])
-          if itemIndex >= 0 and itemIndex < contextMenuHandlers.len:
+          if itemIndex >= 0 and itemIndex < contextMenuKeepOpen.len:
+            shouldKeep = contextMenuKeepOpen[itemIndex]
+          if shouldKeep:
+            rendererStopProp(ev)
+          if itemIndex >= 0 and itemIndex < contextMenuHandlers.len and
+             not contextMenuHandlers[itemIndex].isNil:
             contextMenuHandlers[itemIndex](ev)
-        cast[kdom.Element](dom.document.getElementById("context-menu-container")).style.display = "none"
-    # THE REASON TAKES THE SUBLABEL SLOT when there is one, because a disabled
-    # row's shortcut is not what the reader needs and the reason is.  The row
-    # cannot be hovered, so a `title` would be unreachable.
+        if not shouldKeep:
+          cast[kdom.Element](dom.document.getElementById("context-menu-container")).style.display = "none"
+    # Show BOTH disabledReason and live shortcut hint when a disabled item also
+    # carries a keyboard binding (`TR-AREQ2` + `TR-AREQ3`), never overwriting
+    # the shortcut.
     let sublabel =
-      if option.disabled and option.disabledReason.len > 0: option.disabledReason
-      else: option.hint
+      if option.disabled and option.disabledReason.len > 0:
+        if option.hint.len > 0 and ($option.hint) notin ($option.disabledReason):
+          cstring(($option.disabledReason) & " · " & ($option.hint))
+        else:
+          option.disabledReason
+      else:
+        option.hint
     if sublabel != "":
       let hint = kdom.document.createElement("span")
       hint.classList.add("ct-menu-item-sublabel")
@@ -1801,12 +1996,18 @@ proc showContextMenu*(options: seq[ContextMenuItem], x: int, yPos: int): void =
   container.style.top = cstring(fmt"{topPos}px")
   container.style.left = cstring(fmt"{leftPos}px")
 
-  kdom.document.addEventListener("click", proc(e: Event) =
-    container.style.display = "none")
+  if not rendererMenuDismissInstalled:
+    rendererMenuDismissInstalled = true
+    kdom.document.addEventListener("click", proc(e: Event) =
+      let c = dom.document.getElementById("context-menu-container")
+      if not c.isNil and not rendererTargetInside(cast[kdom.Element](c), e):
+        c.style.display = "none")
 
-  kdom.document.addEventListener("keydown", proc(e: Event) =
-    if cast[int](e.toJs.keyCode) == ESC_KEY_CODE:
-      container.style.display = "none")
+    kdom.document.addEventListener("keydown", proc(e: Event) =
+      if cast[int](e.toJs.keyCode) == ESC_KEY_CODE:
+        let c = dom.document.getElementById("context-menu-container")
+        if not c.isNil:
+          c.style.display = "none")
 
   # Close context menu if clicked outside on any other element
   try:
@@ -1939,7 +2140,13 @@ proc reloadOpenFileFromDisk(data: Data, targetPath: cstring) {.async.} =
         let beforeValue = $editorView.monacoEditor.getValue()
         let afterValue = $tab.source
         clog fmt"reload-file: applying refreshed content to {name} ({tab.path}); len before={beforeValue.len}, len after={afterValue.len}, changed={beforeValue != afterValue}"
-        editorView.monacoEditor.setValue(tab.source)
+        if beforeValue != afterValue:
+          # Clear stale flow decorations and inline value widgets BEFORE
+          # `setValue` replaces `(1,1)..(EOF,EOL)`, preventing Monaco from
+          # stretching stale branch/skip decorations across the entire file
+          # (the all-green editor flash during agent edits).
+          clearEditorFlowBeforeReload(editorView)
+          editorView.monacoEditor.setValue(tab.source)
     except:
       cerror fmt"reload-file: failed to refresh {name}: {getCurrentExceptionMsg()}"
 

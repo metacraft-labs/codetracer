@@ -1695,7 +1695,7 @@ pub fn program_event_of_record(reader: &dyn TraceReader, event_record: &DbRecord
         (NO_PATH.to_string(), NO_POSITION)
     };
 
-    ProgramEvent {
+    let mut event = ProgramEvent {
         kind: event_record.kind,
         semantic_kind: String::new(),
         content: event_record.content.clone(),
@@ -1718,7 +1718,10 @@ pub fn program_event_of_record(reader: &dyn TraceReader, event_record: &DbRecord
         max_rr_ticks: reader.last_step_id().map_or(0, |id| id.0),
         source_generation: 0,
         source_digest: String::new(),
-    }
+        ..ProgramEvent::default()
+    };
+    crate::chronology::classify_program_event(&mut event);
+    event
 }
 
 impl MaterializedReplaySession {

@@ -319,7 +319,7 @@ suite "PLAT-2: the language is an argument here too":
       elements: @[Value(kind: Int, i: "1000", typ: Type(kind: Int, langType: "i32"))])
     ck presentValueText(v, TracepointBudget, LangUnknown) == "@[1000]"
     ck presentValueText(v, TracepointBudget, LangRust) == "vec![1000]"
-    ck presentValueText(v, TracepointBudget, LangPythonDb) == "@[1000]"
+    ck presentValueText(v, TracepointBudget, LangPythonDb) == "[1000]"
     # `CURRENT_LANG` is `common_lang`'s module-level `var`, and the point is
     # that setting it changes NOTHING here. `textRepr` read it whenever it was
     # called without a language, which was nearly every call site — so the same
