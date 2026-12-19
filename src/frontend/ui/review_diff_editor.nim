@@ -19,7 +19,7 @@
 when not defined(js):
   {.error: "review_diff_editor.nim requires the JS backend".}
 
-import std/[dom, jsffi, sets, strformat]
+import std/[dom, jsffi, sets, strformat, tables]
 import isonim/web/web_renderer
 from isonim/web/dom_api import nil
 import ../lib/monaco_lib
@@ -724,15 +724,20 @@ proc reviewValueBandGeometry*(editor: MonacoEditor; fontSize: int;
   let maxOffset = float(editor.udMaxLineOffset(lines))
   (maxOffset, charWidth, contentWidth)
 
-proc scheduleReviewValueChangeFlash(chipNode: Node) =
+proc scheduleReviewValueChangeFlash(chipNode: Node; elapsedMs: float = 0.0) =
   ## Apply `.ct-omni-value-changed` on the first painted animation frame once
   ## Monaco attaches `chipNode` (supporting both beside-line content widgets
   ## and row-below view zones), then clear cleanly on `animationend` / fallback.
+  ## When `elapsedMs > 0`, applies a negative `animation-delay` so a mid-flight
+  ## DOM redraw continues seamlessly from its exact current progress.
   let chipEl = cast[Element](chipNode)
   let cls = cstring(FlowValueChangedClass)
+  let durMs = FlowValueFlashDurationMs
   {.emit: """
-  (function(el, c) {
+  (function(el, c, elapsed, dur) {
     if (!el) return;
+    var scheduledAt = (typeof performance !== 'undefined' && performance.now)
+      ? performance.now() : Date.now();
     var tries = 0;
     var start = function() {
       if (!el) return;
@@ -743,24 +748,48 @@ proc scheduleReviewValueChangeFlash(chipNode: Node) =
         }
         return;
       }
-      try { el.classList.add(c); } catch (e) {}
+      var nowTs = (typeof performance !== 'undefined' && performance.now)
+        ? performance.now() : Date.now();
+      var curElapsed = elapsed > 0
+        ? elapsed + Math.max(0, nowTs - scheduledAt)
+        : 0;
+      if (curElapsed >= dur) return;
+      try {
+        if (curElapsed > 0) {
+          el.style.animationDelay = '-' + Math.round(curElapsed) + 'ms';
+        } else {
+          el.style.removeProperty('animation-delay');
+        }
+        el.classList.add(c);
+      } catch (e) {}
       var done = false;
       var clear = function() {
         if (done) return;
         done = true;
         try { el.classList.remove(c); } catch (e) {}
+        try { el.style.removeProperty('animation-delay'); } catch (e) {}
       };
-      try { el.addEventListener('animationend', clear, { once: true }); } catch (e) {}
+      var onAnimEnd = function(ev) {
+        if (ev && ev.target && ev.target !== el) return;
+        clear();
+      };
+      try { el.addEventListener('animationend', onAnimEnd); } catch (e) {}
+      var cleanup = function() {
+        try { el.removeEventListener('animationend', onAnimEnd); } catch (e) {}
+        clear();
+      };
+      var fallbackMs = Math.max(150, Math.ceil(dur - curElapsed) + 250);
       try {
         setTimeout(function() {
           try {
             if (el.getAnimations && el.getAnimations().some(function(a) {
-              return a.animationName === 'ct-omni-value-flash' &&
+              return (a.animationName === 'ct-omni-value-flash' ||
+                      a.animationName === 'ct-omni-value-flash-added') &&
                 (a.playState === 'running' || a.playState === 'paused');
             })) return;
           } catch (e) {}
-          clear();
-        }, 1450);
+          cleanup();
+        }, fallbackMs);
       } catch (e) {}
     };
     if (typeof requestAnimationFrame === 'function') {
@@ -768,7 +797,7 @@ proc scheduleReviewValueChangeFlash(chipNode: Node) =
     } else {
       start();
     }
-  })(`chipEl`, `cls`);
+  })(`chipEl`, `cls`, `elapsedMs`, `durMs`);
   """.}
 
 proc reviewValueBandDom*(scope: int;
@@ -778,7 +807,9 @@ proc reviewValueBandDom*(scope: int;
                         morePassesMarker: bool;
                         hostClasses: string;
                         changedChips: HashSet[tuple[sourceLine: int, name: string]] =
-                          initHashSet[tuple[sourceLine: int, name: string]]()): Node =
+                          initHashSet[tuple[sourceLine: int, name: string]]();
+                        changedChipDelays: Table[tuple[sourceLine: int, name: string], float] =
+                          initTable[tuple[sourceLine: int, name: string], float]()): Node =
   ## One line's band, built out of the debugger's own elements.
   ##
   ## ``hostClasses`` says which placement this band is in and which wash its
@@ -879,9 +910,12 @@ proc reviewValueBandDom*(scope: int;
         break
       drawn += 1
       let chipDom = flowValueContainerDom(noFlowStyle)
-      if column.selected and
-         (sourceLine: annotation.sourceLine, name: chip.name) in changedChips:
-        scheduleReviewValueChangeFlash(chipDom)
+      if column.selected:
+        let chipKey = (sourceLine: annotation.sourceLine, name: chip.name)
+        if changedChipDelays.hasKey(chipKey):
+          scheduleReviewValueChangeFlash(chipDom, changedChipDelays[chipKey])
+        elif chipKey in changedChips:
+          scheduleReviewValueChangeFlash(chipDom)
       let nameDom = flowValueNameDom(cstring(reviewValueChipName(chip)))
       nameDom.setAttribute(
         cstring"class",
@@ -957,7 +991,9 @@ proc placeReviewValueBands*(editor: MonacoEditor; doc: DiffDocument;
                             scope, fontSize: int; sink: ReviewValueBandSink;
                             changedChips: HashSet[tuple[sourceLine: int, name: string]] =
                               initHashSet[tuple[sourceLine: int, name: string]]();
-                            diffEditor: js = nil) =
+                            diffEditor: js = nil;
+                            changedChipDelays: Table[tuple[sourceLine: int, name: string], float] =
+                              initTable[tuple[sourceLine: int, name: string], float]()) =
   ## Draw the parallel value band for every annotated line of the document.
   if editor.isNil:
     return
@@ -1085,7 +1121,7 @@ proc placeReviewValueBands*(editor: MonacoEditor; doc: DiffDocument;
       (if beside: ReviewValueBandBesideClass else: ReviewValueBandRowBelowClass)
     let dom = reviewValueBandDom(
       scope, annotation, lineLeft, columnWidth, available, visible, drawnColumnChars,
-      markerFits, hostClasses, changedChips)
+      markerFits, hostClasses, changedChips, changedChipDelays)
     # The same id in both placements, on the DOM node as well as on the
     # widget: a test that asks "does the line that shows source line N carry a
     # band" needs to name one, and `getId` is not reachable from a selector.

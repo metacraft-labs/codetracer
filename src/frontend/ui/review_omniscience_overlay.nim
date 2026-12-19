@@ -142,7 +142,9 @@ proc placeReviewOmniscience*(
       initHashSet[tuple[sourceLine: int, name: string]]();
     diffEditor: js = nil;
     rootEl: dom.Element = nil;
-    onSelectLoopIter: proc(loopId, iter: int) = nil) =
+    onSelectLoopIter: proc(loopId, iter: int) = nil;
+    changedChipDelays: Table[tuple[sourceLine: int, name: string], float] =
+      initTable[tuple[sourceLine: int, name: string], float]()) =
   ## Renders LiveDiff Omniscience using the exact same production components
   ## across all 3 modes (`odmDefault`, `odmInline`, `odmTimeline`).
   if editor.isNil:
@@ -220,7 +222,11 @@ proc placeReviewOmniscience*(
           maxWidthCss = "30ch",
           onShowFull = nil)
         rowDiv.appendChild(chip)
-        if (sourceLine: ann.sourceLine, name: v.name) in changedChips:
+        let chipKey = (sourceLine: ann.sourceLine, name: v.name)
+        if changedChipDelays.hasKey(chipKey):
+          fdmScheduleValueChangePulse(
+            chip, cstring(FlowValueChangedClass), changedChipDelays[chipKey])
+        elif chipKey in changedChips:
           fdmScheduleValueChangePulse(chip, cstring(FlowValueChangedClass))
 
       hostDiv.appendChild(rowDiv)
@@ -418,7 +424,11 @@ proc placeReviewOmniscience*(
           maxWidthCss = fmt"{int(max(120.0, tableViewportPx))}px",
           onShowFull = nil)
         valWrap.appendChild(chip)
-        if (sourceLine: ann.sourceLine, name: fallbackVal.name) in changedChips:
+        let chipKey = (sourceLine: ann.sourceLine, name: fallbackVal.name)
+        if changedChipDelays.hasKey(chipKey):
+          fdmScheduleValueChangePulse(
+            chip, cstring(FlowValueChangedClass), changedChipDelays[chipKey])
+        elif chipKey in changedChips:
           fdmScheduleValueChangePulse(chip, cstring(FlowValueChangedClass))
         valWrap
 

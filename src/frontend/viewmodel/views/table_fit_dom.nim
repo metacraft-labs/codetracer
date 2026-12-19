@@ -92,6 +92,7 @@ when defined(js):
       let right = cr.right;
       for (const sib of cell.parentElement.children) {
         if (sib === cell) continue;
+        if (getComputedStyle(sib).position === 'absolute') continue;
         const r = sib.getBoundingClientRect();
         if (r.width > 0) right = Math.max(right, r.right);
       }

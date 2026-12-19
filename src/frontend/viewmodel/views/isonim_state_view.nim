@@ -183,17 +183,21 @@ proc rowPaddingLeft(item: proc(): VariableViewState; pxPerLevel: int): string =
 proc caretClass(item: proc(): VariableViewState): string =
   if item().isExpanded: "caret-expand" else: "caret-collapse"
 
-proc compoundTypeVisible(item: proc(): VariableViewState): bool =
-  ## Show the type annotation next to the name when the row is an
-  ## expanded compound with a non-empty type name.
-  let v = item()
-  v.hasChildren and v.isExpanded and v.typeName.len > 0
+proc variableTypeTooltip*(item: VariableViewState): string =
+  ## Hover tooltip for a variable row's type (tooltip-only type display in the
+  ## Variables pane leaves full horizontal room for variable values).
+  if item.typeName.len > 0: "Type: " & item.typeName
+  else: ""
 
-proc atomTypeVisible(item: proc(): VariableViewState): bool =
-  ## Show the type annotation next to the value when the row is NOT an
-  ## expanded compound and has a non-empty type name.
-  let v = item()
-  (not (v.hasChildren and v.isExpanded)) and v.typeName.len > 0
+proc variableValueTooltip*(item: VariableViewState): string =
+  ## Hover tooltip for a variable row's value cell: combines the variable's
+  ## type with any presenter-supplied value tooltip (e.g. Noir Field hex).
+  if item.typeName.len > 0 and item.tooltip.len > 0:
+    "Type: " & item.typeName & "\n" & item.tooltip
+  elif item.typeName.len > 0:
+    "Type: " & item.typeName
+  else:
+    item.tooltip
 
 # ---------------------------------------------------------------------------
 # Value Origin Tracking (M4 deliverable #3 + #4) — per-row badge helpers.
@@ -680,21 +684,18 @@ proc renderVariableRow*[R, N](r: R; vm: StateVM;
   ## the reactive `indexEach` lists are attached to them once the element
   ## exists (see the GOTCHA above `renderOriginChainLine`).
   ##
-  ## DOM structure (matches legacy `value-component`):
-  ##   div.value-expanded.value-expanded-name.border-value-{depth}
+  ## DOM structure (matches legacy `value-component`, with type moved to tooltip
+  ## and hover-revealed history button so values get full horizontal width):
+  ##   div.value-expanded.value-expanded-name.border-value-{depth}[data-variable-type]
   ##     div.value-expanded-{atom|compound}-parent
   ##       div.value-name-container
   ##         [shown while hasChildren]
   ##           span.value-expand-button > div.{caret-expand|caret-collapse}
-  ##         span.value-name : "{name}: "
-  ##         [shown while compoundTypeVisible]
-  ##           span.value-type : "{typeName}"
+  ##         span.value-name[title="Type: {typeName}"] : "{name}: "
   ##       div
   ##         span.value-view
-  ##           span.value-expanded-text : "{value}"
-  ##           [shown while atomTypeVisible]
-  ##             span.value-type : "{typeName}"
-  ##           button#value-history
+  ##           span.value-expanded-text[title="Type: {typeName}..."] : "{value}"
+  ##           button#value-history.value-history-button (hover/focus/expanded reveal)
   ##           button.value-load-more[display: when moreElements and expanded]
   ##           button.ct-origin-badge[.{terminator-icon}|.ct-origin-badge-placeholder]
   ##             span.ct-origin-badge-icon
@@ -722,25 +723,24 @@ proc renderVariableRow*[R, N](r: R; vm: StateVM;
   ## the underlying VariableViewState signal updates.
   mixin BadgeEvent
   var chainContainer, historyContainer: N
-  var expandSlot, nameTypeSlot, valueTypeSlot: N
+  var expandSlot: N
   let onBadgeClick = onToggleOriginBadge(vm, item, BadgeEvent(r))
   let row = ui(r):
     tdiv(class = rowClass(item),
          `data-variable-name` = item().name,
          `data-variable-path` = item().path,
+         `data-variable-type` = item().typeName,
          padding_left = rowPaddingLeft(item, 16)):
       tdiv(class = atomOrCompoundClass(item)):
         tdiv(class = "value-name-container"):
-          # Slots for the parts a row shows only sometimes: `show` below puts
-          # each in or takes it out as the row's item changes (a reused row
-          # becomes a compound, a compound is expanded). `display: contents`
-          # keeps a slot out of the layout.
+          # Slot for the expand caret shown only on compound values: `show`
+          # below puts it in or takes it out as the row's item changes.
+          # `display: contents` keeps the slot out of the layout.
           span(ref = expandSlot, display = "contents"):
             discard
-          span(class = "value-name"):
+          span(class = "value-name",
+               title = variableTypeTooltip(item())):
             text item().name & ": "
-          span(ref = nameTypeSlot, display = "contents"):
-            discard
         tdiv:
           span(class = "value-view"):
             # PLAT-70 Part B (Horizontal-Overflow.md §5): the value is a
@@ -749,12 +749,11 @@ proc renderVariableRow*[R, N](r: R; vm: StateVM;
             # for only when the pass finds it cut (`fullValueOf`, below), so a
             # row carries nothing more than its key.
             span(class = valueTextClass(vm, item),
-                 title = item().tooltip,
+                 title = variableValueTooltip(item()),
                  `data-ct-cell` = "variables|" & item().path & "|value",
+                 `data-ct-type` = item().typeName,
                  `data-ct-rich-tooltip` = (if item().hasRichTooltip: "1" else: "")):
               text item().value
-            span(ref = valueTypeSlot, display = "contents"):
-              discard
             button(class = "value-history-button ct-button-image-xs-secondary ct-ml-2",
                    id = "value-history",
                    # The shared tooltip (D-31), not a `.custom-tooltip` child:
@@ -853,18 +852,6 @@ proc renderVariableRow*[R, N](r: R; vm: StateVM;
              `data-variable-path` = item().path):
           tdiv(class = caretClass(item)):
             discard)
-  show(r, nameTypeSlot,
-    proc(): bool = compoundTypeVisible(item),
-    proc(): N =
-      ui(r):
-        span(class = "value-type"):
-          text item().typeName)
-  show(r, valueTypeSlot,
-    proc(): bool = atomTypeVisible(item),
-    proc(): N =
-      ui(r):
-        span(class = "value-type"):
-          text item().typeName)
   # Attach the reactive sub-lists AFTER the row exists — a plain `for`
   # inside the `ui()` block would only ever run once (see #558).
   renderOriginChainLines[R, N](r, chainContainer, item, vm)

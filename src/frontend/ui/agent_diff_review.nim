@@ -1228,6 +1228,28 @@ proc planLiveDiffFlowDecorations*(
         inlineClassName: FlowLineHitClass,
       ))
 
+proc collectLiveDiffChangedChipDelays*(
+    tracker: var FlowValueChangeTracker;
+    filePath: string;
+    annotations: openArray[ReviewValueAnnotation];
+    nowMs: float = -1.0): Table[tuple[sourceLine: int, name: string], float] =
+  ## Observe every rendered value chip in the active column of `annotations`
+  ## against `tracker` and return a map from changed `(sourceLine, name)` slots
+  ## to their elapsed animation milliseconds (`0.0` for fresh changes,
+  ## `0.0 < elapsed < FlowValueFlashDurationMs` for mid-flight redraws).
+  result = initTable[tuple[sourceLine: int, name: string], float]()
+  if filePath.len == 0:
+    return
+  for ann in annotations:
+    for col in ann.columns:
+      if not col.selected:
+        continue
+      for chip in col.values:
+        let elapsed = tracker.observeChipValueElapsed(
+          filePath, ann.sourceLine, chip.name, chip.text, nowMs = nowMs)
+        if elapsed >= 0.0:
+          result[(sourceLine: ann.sourceLine, name: chip.name)] = elapsed
+
 proc collectLiveDiffChangedChips*(
     tracker: var FlowValueChangeTracker;
     filePath: string;
@@ -1237,13 +1259,5 @@ proc collectLiveDiffChangedChips*(
   ## against `tracker` and return ONLY the `(sourceLine, name)` slots whose
   ## value changed since the previous invocation/iteration render.
   result = initHashSet[tuple[sourceLine: int, name: string]]()
-  if filePath.len == 0:
-    return
-  for ann in annotations:
-    for col in ann.columns:
-      if not col.selected:
-        continue
-      for chip in col.values:
-        if tracker.observeChipValue(
-            filePath, ann.sourceLine, chip.name, chip.text, nowMs = nowMs):
-          result.incl((sourceLine: ann.sourceLine, name: chip.name))
+  for key in collectLiveDiffChangedChipDelays(tracker, filePath, annotations, nowMs).keys:
+    result.incl(key)

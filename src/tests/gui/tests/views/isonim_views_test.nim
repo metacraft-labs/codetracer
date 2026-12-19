@@ -1524,18 +1524,65 @@ suite "IsoNim State Panel — watches in the list":
       let rows = findAllByClass(container, "value-expanded")
       check rows.len == 2
 
-      # Check first variable content
+      # Check first variable content (type is tooltip-only, no inline .value-type badge)
       let firstText = rows[0].textContent
       check "x" in firstText
       check "42" in firstText
-      check "int" in firstText
+      check findAllByClass(rows[0], "value-type").len == 0
       check rows[0].attributes["data-variable-name"] == "x"
+      check rows[0].attributes["data-variable-type"] == "int"
+      let firstName = findByClass(rows[0], "value-name")
+      let firstValue = findByClass(rows[0], "value-expanded-text")
+      check firstName != nil and firstName.attributes.getOrDefault("title") == "Type: int"
+      check firstValue != nil and firstValue.attributes.getOrDefault("title") == "Type: int"
+      check firstValue.attributes.getOrDefault("data-ct-type") == "int"
 
       # Check second variable content
       let secondText = rows[1].textContent
       check "y" in secondText
       check "hello" in secondText
+      check findAllByClass(rows[1], "value-type").len == 0
       check rows[1].attributes["data-variable-name"] == "y"
+      check rows[1].attributes["data-variable-type"] == "string"
+      let secondValue = findByClass(rows[1], "value-expanded-text")
+      check secondValue != nil and secondValue.attributes.getOrDefault("title") == "Type: string"
+
+      dispose()
+
+  test "variable type appears only in tooltip and combines cleanly with value tooltips":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createStateVM(store)
+      let r = MockRenderer()
+
+      store.updateLocals(@[
+        Variable(name: "shield", value: "10000", tooltip: "10000 (0x2710)",
+                 typeName: "Field", hasChildren: false, children: @[]),
+        makeVariable("cfg", "{...}", "Config", hasChildren = true, children = @[
+          makeVariable("port", "8080", "u16"),
+        ]),
+      ])
+      vm.toggleExpand("cfg")
+
+      let panel = renderStatePanel[MockRenderer, MockNode](r, vm)
+      # No inline .value-type spans anywhere in the Variables panel (collapsed or expanded)
+      check findAllByClass(panel, "value-type").len == 0
+
+      let rows = findAllByClass(panel, "value-expanded")
+      check rows.len == 3
+      let shieldVal = findByClass(rows[0], "value-expanded-text")
+      check shieldVal != nil
+      check shieldVal.attributes.getOrDefault("title") == "Type: Field\n10000 (0x2710)"
+      check shieldVal.attributes.getOrDefault("data-ct-type") == "Field"
+
+      let cfgName = findByClass(rows[1], "value-name")
+      check cfgName != nil
+      check cfgName.attributes.getOrDefault("title") == "Type: Config"
+      check rows[1].attributes.getOrDefault("data-variable-type") == "Config"
+
+      let portVal = findByClass(rows[2], "value-expanded-text")
+      check portVal != nil
+      check portVal.attributes.getOrDefault("title") == "Type: u16"
 
       dispose()
 

@@ -27,10 +27,12 @@ when defined(js):
       if (typeof document === 'undefined' || globalThis.__ctTooltips) return;
       globalThis.__ctTooltips = true;
       var DELAY = 200, GAP = 8, EDGE = 8, CUT_DEPTH = 3;
-      // The editor shows its own hovers; a tracepoint's box inside it is ours,
-      // and so is the value-origin button on a Flow value chip: an icon-only
-      // control, with no editor hover of its own (D-31; Nikolay, 2026-12-11).
-      var OWN_TOOLTIPS = '.monaco-editor, [data-ct-cell]',
+      // The editor shows its own hovers; truncated or rich-tooltip table cells
+      // show `.ct-table-tooltip` via `table_overflow_dom`, whereas non-cut
+      // cells with a `title` (such as Variables pane type tooltips) use the
+      // shared `.ct-tooltip` (D-31). A tracepoint's box and value-origin
+      // button inside the editor also use `.ct-tooltip`.
+      var OWN_TOOLTIPS = '.monaco-editor, [data-ct-cut], [data-ct-rich-tooltip="1"]',
           OURS_INSIDE = '.trace',
           OURS_INSIDE_TOO = '.ct-origin-badge';
       var BUILT_IN = [['.jstree-ocl', 'Show or hide the folder']];

@@ -1129,7 +1129,24 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
         padding-left: 0.55em
         border-left: 0.0625rem solid colors-ui-divider-subtle
 
-    .test-movement,
+    // Test-only completed-move counter (`CODETRACER_TEST=1`). Kept in the DOM
+    // with a 1x1 non-colliding box pinned to the corner so test harnesses can
+    // read its live `textContent` and `showTestMovementCounter` specs still
+    // observe a non-zero box, without rendering stray digits or peeking behind
+    // the centered `#auto-hide-bottom-strip` (`BUILD`) at split-screen widths.
+    .test-movement
+      position: absolute
+      right: 0
+      bottom: 0
+      width: 1px
+      height: 1px
+      overflow: hidden
+      opacity: 0
+      pointer-events: none
+      white-space: nowrap
+      user-select: none
+      font-variant-numeric: tabular-nums
+
     .build-identity
       font-variant-numeric: tabular-nums
 

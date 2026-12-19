@@ -29,29 +29,64 @@
     margin-right: 0.5em
 
 // Subtle inline-value change pulse on loop iteration change / code motion.
-// Smooth fade-in to a calm, low-contrast tint followed by a gentle ease-out so
-// changed values read clearly without flashing harshly or feeling like a glitch.
+// Uses CodeTracer's design-system changed-value information accent (`state.styl`
+// `.value-changed` / `colors-ui-text-information-primary-hover` in Dark,
+// `colors-ui-border-information` in Light) mixed into the chip's resting ground.
+// Two-leg silky curve (`0% -> 12%` brisk ease-out attack, then one uninterrupted
+// `12% -> 100%` ease decay with `forwards` and no boxy outline) so the highlight
+// dissolves seamlessly into the resting surface with 0.0 RGB jump on class removal.
+OMNI_VALUE_FLASH_DURATION = 950ms
+OMNI_VALUE_FLASH_ACCENT = by-mode(colors-ui-text-information-primary-hover, colors-ui-border-information)
+OMNI_VALUE_FLASH_PEAK_BG = mix-ink(colors-editor-surface-primary, OMNI_VALUE_FLASH_ACCENT, by-mode(26, 16))
+OMNI_VALUE_NAME_FLASH_PEAK_BG = mix-ink(colors-ui-surface-primary-secondary-hover, OMNI_VALUE_FLASH_ACCENT, by-mode(22, 14))
+
 @keyframes ct-omni-value-flash
     0%
         background-color: colors-editor-surface-primary
-        box-shadow: inset 0 0 0 0.0625rem transparent
-    18%
-        background-color: by-mode(rgba(129, 140, 248, 0.17), rgba(79, 70, 229, 0.11))
-        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(165, 180, 252, 0.42), rgba(79, 70, 229, 0.28))
-    34%
-        background-color: by-mode(rgba(129, 140, 248, 0.15), rgba(79, 70, 229, 0.09))
-        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(165, 180, 252, 0.34), rgba(79, 70, 229, 0.22))
+        animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1)
+    12%
+        background-color: OMNI_VALUE_FLASH_PEAK_BG
+        animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1)
     100%
         background-color: colors-editor-surface-primary
-        box-shadow: inset 0 0 0 0.0625rem transparent
+
+@keyframes ct-omni-value-name-flash
+    0%
+        background-color: colors-ui-surface-primary-secondary-hover
+        animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1)
+    12%
+        background-color: OMNI_VALUE_NAME_FLASH_PEAK_BG
+        animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1)
+    100%
+        background-color: colors-ui-surface-primary-secondary-hover
 
 .ct-omni-value.ct-omni-value-changed
-    animation: ct-omni-value-flash 1200ms cubic-bezier(0.22, 1, 0.36, 1) 1
+    animation: ct-omni-value-flash OMNI_VALUE_FLASH_DURATION 1 forwards
 
     .flow-parallel-value-name,
-    .flow-parallel-value-box
+    .flow-parallel-value-box,
+    .flow-parallel-value-before,
+    .flow-parallel-value-after
         background: transparent
         background-color: transparent
+
+    .flow-dual-arrow
+        background: transparent !important
+        background-color: transparent !important
+
+    @media (prefers-reduced-motion: reduce)
+        animation: none
+
+// Inside `.code-editor`, `.flow-parallel-value-name` rests on
+// `colors-ui-surface-primary-secondary-hover` (`text_editor.styl`). Animate it
+// from and back to that exact ground (inheriting any negative `animation-delay`
+// from mid-flight DOM redraws) so removing `.ct-omni-value-changed` at 100%
+// has 0.0 RGB jump while keeping the name/value tone step intact.
+.code-editor .ct-omni-value.ct-omni-value-changed .flow-parallel-value-name
+    background: colors-ui-surface-primary-secondary-hover
+    background-color: colors-ui-surface-primary-secondary-hover
+    animation: ct-omni-value-name-flash OMNI_VALUE_FLASH_DURATION 1 forwards
+    animation-delay: inherit
 
     @media (prefers-reduced-motion: reduce)
         animation: none
@@ -62,16 +97,12 @@
 @keyframes ct-omni-value-flash-added
     0%
         background-color: by-mode(rgba(16, 36, 23, 0.78), rgba(188, 232, 202, 0.88))
-        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(134, 239, 172, 0.14), rgba(22, 101, 52, 0.16))
-    18%
-        background-color: by-mode(rgba(40, 96, 59, 0.86), rgba(146, 224, 170, 0.94))
-        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(134, 239, 172, 0.52), rgba(21, 128, 61, 0.40))
-    34%
-        background-color: by-mode(rgba(34, 82, 50, 0.84), rgba(162, 228, 182, 0.92))
-        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(134, 239, 172, 0.38), rgba(21, 128, 61, 0.30))
+        animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1)
+    12%
+        background-color: by-mode(rgba(36, 86, 56, 0.88), rgba(148, 218, 174, 0.94))
+        animation-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1)
     100%
         background-color: by-mode(rgba(16, 36, 23, 0.78), rgba(188, 232, 202, 0.88))
-        box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(134, 239, 172, 0.14), rgba(22, 101, 52, 0.16))
 
 .ct-omni-on-added .ct-omni-value,
 .ct-omni-value.ct-omni-on-added
@@ -86,7 +117,22 @@
         color: by-mode(#F0FDF4, #0F2918)
 
     &.ct-omni-value-changed
-        animation: ct-omni-value-flash-added 1200ms cubic-bezier(0.22, 1, 0.36, 1) 1
+        animation: ct-omni-value-flash-added OMNI_VALUE_FLASH_DURATION 1 forwards
+
+        .flow-parallel-value-name,
+        .flow-parallel-value-box,
+        .flow-parallel-value-before,
+        .flow-parallel-value-after
+            background: transparent
+            background-color: transparent
+            animation: none
+
+        .flow-dual-arrow
+            background: transparent !important
+            background-color: transparent !important
+
+        @media (prefers-reduced-motion: reduce)
+            animation: none
 
 .ct-omni-on-removed .ct-omni-value,
 .ct-omni-value.ct-omni-on-removed

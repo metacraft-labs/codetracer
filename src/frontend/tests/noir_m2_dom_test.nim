@@ -178,12 +178,14 @@ suite "M2 JS-DOM verification":
 
       # VARIABLES DOM assertions
       ck qsaLen(cstring"#state-host .value-expanded-text") == 3
+      ck qsaLen(cstring"#state-host .value-type") == 0
       ck textOf(qsaAt(cstring"#state-host .value-expanded-text", 0)) == "10000"
-      ck attrOf(qsaAt(cstring"#state-host .value-expanded-text", 0), cstring"title") == "10000 (0x2710)"
+      ck attrOf(qsaAt(cstring"#state-host .value-expanded-text", 0), cstring"title") ==
+        "Type: Field\n10000 (0x2710)"
       ck textOf(qsaAt(cstring"#state-host .value-expanded-text", 1)) == "30"
       ck textOf(qsaAt(cstring"#state-host .value-expanded-text", 2)) == "p - 250 (0x3064…ff07)"
       ck attrOf(qsaAt(cstring"#state-host .value-expanded-text", 2), cstring"title") ==
-        "p - 250 (" & HexPMinus250 & ")"
+        "Type: Field\np - 250 (" & HexPMinus250 & ")"
 
       # CALLTRACE DOM assertions
       ck qsaLen(cstring"#call-host .call-arg-text") == 2

@@ -49,7 +49,11 @@ export class ProgramStateVariable {
   }
 
   async valueType(): Promise<string> {
-    return (await this.root.locator(".value-type").textContent()) ?? "";
+    const inlineType = this.root.locator(".value-type");
+    if ((await inlineType.count()) > 0) {
+      return (await inlineType.first().textContent()) ?? "";
+    }
+    return (await this.root.getAttribute("data-variable-type")) ?? "";
   }
 
   async value(): Promise<string> {

@@ -650,12 +650,28 @@ proc fdmRequestAnimFrame*(cb: proc()) {.importjs: """
 
 proc fdmPerfNow(): float {.importjs: "(typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now())".}
 
-proc fdmScheduleValueChangePulse*(el: dom.Element; cls: cstring) {.importjs: """
-  (function(el, c) {
+proc fdmScheduleValueChangePulse*(el: dom.Element; cls: cstring; elapsedMs: float = 0.0) {.importjs: """
+  (function(el, c, elapsed) {
     if (!el) return;
+    var dur = 950;
+    var scheduledAt = (typeof performance !== 'undefined' && performance.now)
+      ? performance.now() : Date.now();
     var start = function() {
       if (!el || !el.isConnected) return;
+      var nowTs = (typeof performance !== 'undefined' && performance.now)
+        ? performance.now() : Date.now();
+      var curElapsed = elapsed > 0
+        ? elapsed + Math.max(0, nowTs - scheduledAt)
+        : 0;
+      if (curElapsed >= dur) return;
       try { el.classList.remove(c); } catch (e) {}
+      try {
+        if (curElapsed > 0) {
+          el.style.animationDelay = '-' + Math.round(curElapsed) + 'ms';
+        } else {
+          el.style.removeProperty('animation-delay');
+        }
+      } catch (e) {}
       try { void el.offsetWidth; } catch (e) {}
       try { el.classList.add(c); } catch (e) {}
       var done = false;
@@ -663,18 +679,29 @@ proc fdmScheduleValueChangePulse*(el: dom.Element; cls: cstring) {.importjs: """
         if (done) return;
         done = true;
         try { el.classList.remove(c); } catch (e) {}
+        try { el.style.removeProperty('animation-delay'); } catch (e) {}
       };
-      try { el.addEventListener('animationend', clear, { once: true }); } catch (e) {}
+      var onAnimEnd = function(ev) {
+        if (ev && ev.target && ev.target !== el) return;
+        clear();
+      };
+      try { el.addEventListener('animationend', onAnimEnd); } catch (e) {}
+      var cleanup = function() {
+        try { el.removeEventListener('animationend', onAnimEnd); } catch (e) {}
+        clear();
+      };
+      var fallbackMs = Math.max(150, Math.ceil(dur - curElapsed) + 250);
       try {
         setTimeout(function() {
           try {
             if (el.getAnimations && el.getAnimations().some(function(a) {
-              return a.animationName === 'ct-omni-value-flash' &&
+              return (a.animationName === 'ct-omni-value-flash' ||
+                      a.animationName === 'ct-omni-value-flash-added') &&
                 (a.playState === 'running' || a.playState === 'paused');
             })) return;
           } catch (e) {}
-          clear();
-        }, 1450);
+          cleanup();
+        }, fallbackMs);
       } catch (e) {}
     };
     if (typeof requestAnimationFrame === 'function') {
@@ -682,7 +709,7 @@ proc fdmScheduleValueChangePulse*(el: dom.Element; cls: cstring) {.importjs: """
     } else {
       start();
     }
-  })(#, #)
+  })(#, #, #)
 """.}
 
 proc fdmOnDidChangeHiddenAreas(editor: MonacoEditor; cb: proc()): JsObject {.importjs: """
@@ -2051,11 +2078,11 @@ proc mountOmniscienceInEditor*(
           includeName = true,
           maxWidthCss = "30ch",
           onShowFull = showPopover)
-        let didChange = defaultValueTracker.observeChipValue(
+        let elapsedMs = defaultValueTracker.observeChipValueElapsed(
           dispScenario.path, lnNum, v.name, rawVal, nowMs = nowTs)
         rowDiv.appendChild(chip)
-        if triggerPulse and didChange:
-          fdmScheduleValueChangePulse(chip, cstring(FlowValueChangedClass))
+        if triggerPulse and elapsedMs >= 0.0:
+          fdmScheduleValueChangePulse(chip, cstring(FlowValueChangedClass), elapsedMs)
 
     proc updateDefaultIterInPlace(nextIter: int; fromSlider: bool) =
       let c = clamp(nextIter, 0, dispLoopMaxIter)

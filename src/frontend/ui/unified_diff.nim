@@ -1043,11 +1043,14 @@ proc applyFlowValueBands(self: UnifiedDiffComponent; doc: DiffDocument) =
       $self.data.trace.recordingId
     else: ""
   unifiedDiffValueTrackers[tabKey].syncRecording(recId)
-  let changedChips = collectLiveDiffChangedChips(
+  let changedChipDelays = collectLiveDiffChangedChipDelays(
     unifiedDiffValueTrackers[tabKey],
     filePath,
     annotations,
     nowMs = udPerfNow())
+  var changedChips = initHashSet[tuple[sourceLine: int, name: string]]()
+  for k in changedChipDelays.keys:
+    changedChips.incl(k)
   let fontSize =
     if self.data.isNil or self.data.ui.isNil: 14 else: self.data.ui.fontSize
   let opts = unifiedDiffOmniOptions.getOrDefault(tabKey, getDefaultOmniscienceOptions())
@@ -1066,6 +1069,7 @@ proc applyFlowValueBands(self: UnifiedDiffComponent; doc: DiffDocument) =
         else:
           unifiedDiffInlineCollections[tabKey].udCollectionSet(jsDecs)),
     changedChips = changedChips,
+    changedChipDelays = changedChipDelays,
     diffEditor = self.diffEditor,
     rootEl = hostEl,
     onSelectLoopIter = proc(loopId, iter: int) =

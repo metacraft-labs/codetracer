@@ -13,11 +13,14 @@ import std/tables
 
 const
   FlowValueChangedClass* = "ct-omni-value-changed"
-  FlowValueFlashPreserveMs* = 350.0
-    ## Grace window (ms) during which a rapid DOM redraw of the exact same newly
-    ## changed value (e.g. optimistic loop-arrow render followed ~30–120ms later
-    ## by authoritative `ct/updated-flow` redraw) preserves `.ct-omni-value-changed`
-    ## instead of snuffing out the flash immediately after it starts.
+  FlowValueFlashDurationMs* = 950.0
+    ## Full duration (ms) of the `.ct-omni-value-changed` CSS animation
+    ## (`OMNI_VALUE_FLASH_DURATION` in `omniscience.styl`). Tracking elapsed
+    ## time across the full duration lets mid-flight DOM redraws re-attach the
+    ## class with a negative `animation-delay` (`-elapsedMs`) so the fade
+    ## continues seamlessly instead of restarting or cutting off early.
+  FlowValueFlashPreserveMs* = FlowValueFlashDurationMs
+    ## Backward-compatible alias for `FlowValueFlashDurationMs`.
 
 type
   FlowValueSlotKey* = tuple[filePath: string, line: int, name: string]
@@ -52,17 +55,22 @@ proc clearFile*(tracker: var FlowValueChangeTracker; filePath: string) =
     tracker.lastRendered.del(k)
     tracker.lastChangedAtMs.del(k)
 
-proc observeChipValue*(tracker: var FlowValueChangeTracker;
-                       filePath: string; line: int; name: string;
-                       displaySignature: string;
-                       nowMs: float = -1.0): bool =
-  ## Record `displaySignature` for `(filePath, line, name)` and return `true`
-  ## iff a previously rendered baseline existed at this slot AND differed from
-  ## `displaySignature` (or was freshly changed within `FlowValueFlashPreserveMs`
-  ## when `nowMs >= 0`, so rapid post-step flow redraws do not extinguish the
-  ## subtle flash prematurely).
+proc observeChipValueElapsed*(tracker: var FlowValueChangeTracker;
+                              filePath: string; line: int; name: string;
+                              displaySignature: string;
+                              nowMs: float = -1.0): float =
+  ## Record `displaySignature` for `(filePath, line, name)` and return the
+  ## elapsed milliseconds since the active value-change flash started:
+  ##   * `0.0` when a previously rendered baseline existed at this slot AND
+  ##     differed from `displaySignature` (start fresh at `t = 0ms`).
+  ##   * `0.0 <= elapsed < FlowValueFlashDurationMs` when a mid-flight DOM
+  ##     redraw renders the same newly changed value while `nowMs >= 0`, so the
+  ##     caller can apply `style.animationDelay = "-" & $elapsed & "ms"` and
+  ##     continue the fade seamlessly without restarting or cutting it off.
+  ##   * `-1.0` when no flash should be active (first baseline, invalid key,
+  ##     unchanged past `FlowValueFlashDurationMs`, or unchanged without clock).
   if filePath.len == 0 or line <= 0 or name.len == 0:
-    return false
+    return -1.0
   let key: FlowValueSlotKey = (filePath: filePath, line: line, name: name)
   if tracker.lastRendered.hasKey(key):
     let prev = tracker.lastRendered[key]
@@ -70,12 +78,22 @@ proc observeChipValue*(tracker: var FlowValueChangeTracker;
       tracker.lastRendered[key] = displaySignature
       if nowMs >= 0.0:
         tracker.lastChangedAtMs[key] = nowMs
-      return true
+      else:
+        tracker.lastChangedAtMs.del(key)
+      return 0.0
     if nowMs >= 0.0 and tracker.lastChangedAtMs.hasKey(key):
       let elapsed = nowMs - tracker.lastChangedAtMs[key]
-      if elapsed >= 0.0 and elapsed <= FlowValueFlashPreserveMs:
-        return true
+      if elapsed >= 0.0 and elapsed < FlowValueFlashDurationMs:
+        return elapsed
       tracker.lastChangedAtMs.del(key)
-    return false
+    return -1.0
   tracker.lastRendered[key] = displaySignature
-  false
+  -1.0
+
+proc observeChipValue*(tracker: var FlowValueChangeTracker;
+                       filePath: string; line: int; name: string;
+                       displaySignature: string;
+                       nowMs: float = -1.0): bool =
+  ## Record `displaySignature` for `(filePath, line, name)` and return `true`
+  ## iff a flash should be active (`observeChipValueElapsed(...) >= 0.0`).
+  tracker.observeChipValueElapsed(filePath, line, name, displaySignature, nowMs) >= 0.0

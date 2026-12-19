@@ -859,7 +859,9 @@ export function readSurface(memo = true): any {
       const name = r.getAttribute("data-variable-name") ?? "";
       const value = text(r.querySelector(".value-expanded-text, .value-text, .value") ?? r);
       vs.children.push(node("variable", r, {
-        name, type: text(r.querySelector(".value-type")), value,
+        name,
+        type: text(r.querySelector(".value-type")) || (r.getAttribute("data-variable-type") ?? ""),
+        value,
       }, [["name", name]]));
     }
     root.children.push(vs);

@@ -524,6 +524,11 @@ when defined(js):
     box.setStyle(cstring"font", cell.fontOf)
     box.setAttr(cstring"data-ct-cell-tooltip",
                 cstring(hover.key & "|" & hover.column))
+    let typeName = $cell.attr(cstring"data-ct-type")
+    if typeName.len > 0:
+      let t = createEl(cstring"div", cstring"ct-table-tooltip-type")
+      t.setText(cstring("Type: " & typeName))
+      box.appendTo(t)
     for line in view.lines:
       let l = createEl(cstring"div", cstring"ct-table-tooltip-line")
       l.setText(cstring(line))

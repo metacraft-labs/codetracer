@@ -2014,37 +2014,67 @@ proc flowSimpleValue*(
     for b in boxes:
       sigParts.add(b.text)
     let displaySig = sigParts.join(" => ")
-    if inlineValueTracker.observeChipValue(
-        filePath, self.flow.steps[stepCount].line, displayName, displaySig,
-        nowMs = float(now())):
+    let elapsedMs = inlineValueTracker.observeChipValueElapsed(
+      filePath, self.flow.steps[stepCount].line, displayName, displaySig,
+      nowMs = float(now()))
+    if elapsedMs >= 0.0:
       let chipEl = cast[Element](result)
       let cls = cstring(FlowValueChangedClass)
-      # Add the flash class on the next animation frame so `t = 0%` begins on
-      # the first actual painted frame (after Monaco's synchronous layout/reflow)
-      # rather than burning through the fade before the chip is even visible.
+      let durMs = FlowValueFlashDurationMs
+      # Apply `.ct-omni-value-changed` on the next animation frame so `t = 0%`
+      # begins on the first painted frame. When a DOM redraw rebuilds the chip
+      # mid-flight (`elapsedMs > 0`), apply a negative `animation-delay` so the
+      # fade continues seamlessly from its exact current progress without
+      # restarting or cutting off early.
       {.emit: """
-      (function(el, c) {
+      (function(el, c, elapsed, dur) {
         if (!el) return;
+        var scheduledAt = (typeof performance !== 'undefined' && performance.now)
+          ? performance.now() : Date.now();
         var start = function() {
           if (!el || !el.isConnected) return;
-          try { el.classList.add(c); } catch (e) {}
+          var nowTs = (typeof performance !== 'undefined' && performance.now)
+            ? performance.now() : Date.now();
+          var curElapsed = elapsed > 0
+            ? elapsed + Math.max(0, nowTs - scheduledAt)
+            : 0;
+          if (curElapsed >= dur) return;
+          try {
+            if (curElapsed > 0) {
+              el.style.animationDelay = '-' + Math.round(curElapsed) + 'ms';
+            } else {
+              el.style.removeProperty('animation-delay');
+            }
+            el.classList.add(c);
+          } catch (e) {}
           var done = false;
           var clear = function() {
             if (done) return;
             done = true;
             try { el.classList.remove(c); } catch (e) {}
+            try { el.style.removeProperty('animation-delay'); } catch (e) {}
           };
-          try { el.addEventListener('animationend', clear, { once: true }); } catch (e) {}
+          var onAnimEnd = function(ev) {
+            if (ev && ev.target && ev.target !== el) return;
+            clear();
+          };
+          try { el.addEventListener('animationend', onAnimEnd); } catch (e) {}
+          var cleanup = function() {
+            try { el.removeEventListener('animationend', onAnimEnd); } catch (e) {}
+            clear();
+          };
+          var fallbackMs = Math.max(150, Math.ceil(dur - curElapsed) + 250);
           try {
             setTimeout(function() {
               try {
                 if (el.getAnimations && el.getAnimations().some(function(a) {
-                  return a.animationName === 'ct-omni-value-flash' &&
+                  return (a.animationName === 'ct-omni-value-flash' ||
+                          a.animationName === 'ct-omni-value-flash-added') &&
                     (a.playState === 'running' || a.playState === 'paused');
                 })) return;
               } catch (e) {}
-              clear();
-            }, 1450);
+              cleanup();
+            }, fallbackMs);
           } catch (e) {}
         };
         if (typeof requestAnimationFrame === 'function') {
@@ -2052,7 +2082,7 @@ proc flowSimpleValue*(
         } else {
           start();
         }
-      })(`chipEl`, `cls`);
+      })(`chipEl`, `cls`, `elapsedMs`, `durMs`);
       """.}
 
   # Value Origin Tracking (M4 deliverable §3.2.3 + Gap 2) — attach the

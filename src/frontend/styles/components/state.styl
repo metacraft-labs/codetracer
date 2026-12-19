@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "font_stacks"
+@import "widget_constants"
 .state-component
   font-family: FONT_UI !important
 
@@ -32,8 +33,63 @@
       padding-right: PANEL_INSET
 
   // Value rows do not wrap: a long value is cut instead.
+  // Each row spans the full panel width so hovering anywhere on the row
+  // highlights it cleanly and reveals the hover-only value-history button on
+  // the right edge with 0px idle layout footprint and zero text reflow.
+  .value-expanded > .value-expanded-atom-parent,
+  .value-expanded > .value-expanded-compound-parent
+    width: 100%
+    border-radius: 0.1875rem
+
+  .value-name-container
+    margin-right: 0.375rem
+
+  .value-expanded:hover > .value-expanded-atom-parent,
+  .value-expanded:hover > .value-expanded-compound-parent
+    background-color: LIST_HOVER_BG
+
   .value-view
+    position: relative
+    width: 100%
+    min-height: 1.375rem
     flex-wrap: nowrap
+
+  .value-history-button
+    position: absolute
+    right: 0.0625rem
+    top: 50%
+    transform: translateY(-50%)
+    margin-left: 0 !important
+    z-index: 2
+    opacity: 0
+    pointer-events: none
+    background-color: colors-ui-surface-base-panel
+    box-shadow: -0.625rem 0 0.375rem 0 colors-ui-surface-base-panel
+    transition: opacity 100ms ease
+
+    @media (prefers-reduced-motion: reduce)
+      transition: none
+
+  // When a row also carries a visible inline origin badge, shift the hover
+  // history button left so the two icons never collide.
+  .value-view:has(> .ct-origin-badge[style*="inline-flex"]) .value-history-button
+    right: 1.625rem
+
+  .value-expanded:hover > .value-expanded-atom-parent .value-history-button,
+  .value-expanded:hover > .value-expanded-compound-parent .value-history-button,
+  .value-expanded:focus-within > .value-expanded-atom-parent .value-history-button,
+  .value-expanded:focus-within > .value-expanded-compound-parent .value-history-button,
+  .value-history-button[aria-expanded="true"]
+    opacity: 1
+    pointer-events: auto
+
+  .value-expanded:hover > .value-expanded-atom-parent .value-history-button:not(:hover):not([aria-expanded="true"]),
+  .value-expanded:hover > .value-expanded-compound-parent .value-history-button:not(:hover):not([aria-expanded="true"])
+    background-color: LIST_HOVER_BG
+
+  .value-expanded:hover > .value-expanded-atom-parent .value-history-button,
+  .value-expanded:hover > .value-expanded-compound-parent .value-history-button
+    box-shadow: -0.625rem 0 0.375rem 0 LIST_HOVER_BG
 
   // One column (Variable-State-Pane.md, "Decisions (2026-10-24)" & 2026-12-03):
   // the watch field, the toolbar under it, then the variables list (no
