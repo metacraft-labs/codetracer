@@ -27,15 +27,20 @@ when defined(js):
       if (typeof document === 'undefined' || globalThis.__ctTooltips) return;
       globalThis.__ctTooltips = true;
       var DELAY = 200, GAP = 8, EDGE = 8, CUT_DEPTH = 3;
-      // The editor shows its own hovers; a tracepoint's box inside it is ours.
-      var OWN_TOOLTIPS = '.monaco-editor, [data-ct-cell]', OURS_INSIDE = '.trace';
+      // The editor shows its own hovers; a tracepoint's box inside it is ours,
+      // and so is the value-origin button on a Flow value chip: an icon-only
+      // control, with no editor hover of its own (D-31; Nikolay, 2026-12-11).
+      var OWN_TOOLTIPS = '.monaco-editor, [data-ct-cell]',
+          OURS_INSIDE = '.trace',
+          OURS_INSIDE_TOO = '.ct-origin-badge';
       var BUILT_IN = [['.jstree-ocl', 'Show or hide the folder']];
       var box = null, current = null, timer = 0;
       // A pressed control stays quiet until the pointer leaves it (D-35).
       var quiet = null;
 
       function isOwn(el) {
-        return !!el.closest(OWN_TOOLTIPS) && !el.closest(OURS_INSIDE);
+        return !!el.closest(OWN_TOOLTIPS) && !el.closest(OURS_INSIDE) &&
+          !el.closest(OURS_INSIDE_TOO);
       }
       function words(s) { return (s || '').replace(/\s+/g, ' ').trim(); }
       function isCut(el) {

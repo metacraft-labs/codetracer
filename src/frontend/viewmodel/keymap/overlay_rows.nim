@@ -308,4 +308,30 @@ const
     BaseRow(chords: "Enter", operation: "video-player.commit-pick", table: VideoMagnifierTable),
     BaseRow(chords: "Escape", operation: "video-player.cancel-picker", table: VideoMagnifierTable),
     BaseRow(chords: "p", operation: "video-player.cancel-picker", table: VideoMagnifierTable),
+
+    # --- The Test Results pane (`Test-Results-Pane.md` TR-AREQ1..3): every
+    # test-row action has a keyboard shortcut shared across CUA, Emacs, Vim,
+    # and Kakoune, and resolved dynamically into the row's right-click context
+    # menu. `Ctrl+Enter` stays in `ListTable` (`list.activate-redirected`).
+    BaseRow(chords: "Enter", operation: "tests.smart-open-or-record",
+            whenText: "paneKind == testResults && !textInputFocus",
+            table: TestResultsTable),
+    BaseRow(chords: "Shift+Enter", operation: "tests.rerecord-test",
+            whenText: "paneKind == testResults && !textInputFocus",
+            table: TestResultsTable),
+    BaseRow(chords: "Alt+Enter", operation: "tests.enter-last-recording",
+            whenText: "paneKind == testResults && !textInputFocus",
+            table: TestResultsTable),
+    BaseRow(chords: "Ctrl+Shift+Enter", operation: "tests.run-without-recording",
+            whenText: "paneKind == testResults && !textInputFocus",
+            table: TestResultsTable),
+    BaseRow(chords: "Ctrl+Alt+Enter", operation: "tests.open-test-in-current-tab",
+            whenText: "paneKind == testResults && !textInputFocus",
+            table: TestResultsTable),
+    BaseRow(chords: "Alt+S", operation: "tests.go-to-source",
+            whenText: "paneKind == testResults && !textInputFocus",
+            table: TestResultsTable),
+    BaseRow(chords: "Delete", operation: "tests.delete-recording",
+            whenText: "paneKind == testResults && !textInputFocus",
+            table: TestResultsTable),
   ]

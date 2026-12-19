@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "font_stacks"
 // The space between two tabs.
 LAYOUT_TAB_GAP = 0.25em
 
@@ -8,8 +9,10 @@ LAYOUT_TAB_GAP = 0.25em
 // strip tabs and the panels share one top line.  4px.
 LAYOUT_TAB_TOP = 0.25rem
 
-// The radius of the curve that joins a tab to its panel: 4px, the same as
-// every tab and panel corner (TAB_CORNER_RADIUS below, D-12).
+// The radius of the curve that joins a tab to its panel: 8px, 4px more than
+// the tab's own corners (TAB_CORNER_RADIUS below, D-12).  At the same 4px the
+// outer, concave curve read visibly tighter than the convex corners beside it,
+// so it is drawn larger to look the same size (Nikolay, 2026-12-04).
 //
 // The connectors are box-shadows on a tab's `::before` / `::after`.  A box
 // never paints its own shadow under itself, so the curve you see is the
@@ -22,8 +25,8 @@ LAYOUT_TAB_TOP = 0.25rem
 // One value now, used by every connector in this file and auto_hide.styl, and
 // read back by the path builder in `ui/layout.nim` (from the `::before`, and
 // from the outline path's own `border-top-left-radius`).  `rem`, so it lands on
-// 4px whatever text size the tab has.
-LAYOUT_TAB_CONNECTOR_RADIUS = 0.25rem
+// 8px whatever text size the tab has.
+LAYOUT_TAB_CONNECTOR_RADIUS = 0.5rem
 
 // The corner radius of every tab and panel — layout tabs and panels, the side
 // and footer strip tabs, docked and hovered (overlay) panels — selected or
@@ -35,6 +38,33 @@ LAYOUT_TAB_CONNECTOR_RADIUS = 0.25rem
 // The selected-panel outlines read radii back from computed style, so they
 // follow without a change of their own.
 TAB_CORNER_RADIUS = 0.25rem
+
+// A PANEL OUTSIDE THE LAYOUT IS DRAWN AS A PANE (D-58).  The Value origin
+// panel (origin_chain_panel.styl) and the Processes panel (process_tree.styl)
+// are not GoldenLayout panes, so none of the rules below reach them.  They take
+// these, so a pane and a panel beside it cannot drift apart again:
+//
+//   PANE_FRAME        the 4px between two panes, and between a pane and the
+//                     window's edge (GoldenLayout `splitterSize`, ui/layout.nim)
+//   PANE_FRAME_COLOR  what shows through that gap: `.lm_splitter` below (D-46)
+//   pane-tab-title()  `.lm_title` below, value for value
+//
+// with LAYOUT_TAB_TOP and TAB_CORNER_RADIUS above for the tab's place and
+// every corner, and PANEL_INSET (button.styl) for the body's inset.
+PANE_FRAME = 0.25rem
+PANE_FRAME_COLOR = by-mode(colors-ui-surface-primary-default, colors-ui-surface-base-canvas)
+
+pane-tab-title()
+  overflow: hidden
+  white-space: nowrap
+  text-overflow: ellipsis
+  font-family: FONT_UI
+  font-size: 0.875rem
+  font-weight: 400
+  letter-spacing: -0.00875rem
+  line-height: normal
+  text-transform: uppercase
+  color: colors-ui-text-primary-label
 
 .lm_goldenlayout
   background: colors-ui-surface-primary-default !important
@@ -87,7 +117,7 @@ TAB_CORNER_RADIUS = 0.25rem
 // `colors-ui-text-primary-label` is the label tier, which is what a tab is:
 // #c8c8c8 on this rule's own #282828 background, measured at 8.81:1.
 .lm_tab
-  font-family: "SpaceGrotesk" !important
+  font-family: FONT_UI !important
   font-size: inherit !important
   font-style: normal
   font-weight: 600 !important
@@ -179,7 +209,11 @@ TAB_CORNER_RADIUS = 0.25rem
   background-color: colors-ui-border-action
 
 .lm_title
-  color: colors-ui-text-primary-disabled !important
+  // A tab at the back of its group is clickable, not disabled.  In dark the
+  // disabled tier still clears AA on the panel; in light it came to 3.08:1
+  // (#8B8780 on #EFEEEC), so light uses label-subtle, 4.80:1 (Nikolay,
+  // 2026-12-17, D-78).
+  color: by-mode(colors-ui-text-primary-disabled, colors-ui-text-primary-label-subtle) !important
   // font-family: sans-serif !important
   // 14px.  Set here and not on `.lm_tab`: the tab's padding, its pin and close
   // icons and the active tab's connector curves are all sized in `em` off the
@@ -299,8 +333,12 @@ TAB_CORNER_RADIUS = 0.25rem
 .lm_header .lm_tab .lm_close_tab
   // 10px, a whole pixel (0.6em came to 9.6px).
   tab-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.625rem 0.625rem)
-  width: 0.625rem !important
-  height: 0.625rem !important
+  // D-70: the × is drawn 10px and clicked 20x20.  The box is 20px with the
+  // 10px mask centred; the -5px margin gives the space back, so the tab's
+  // layout is the same as before.
+  width: 1.25rem !important
+  height: 1.25rem !important
+  margin: -0.3125rem
   position: static !important
   // `.lm_tab` is a flex row and `.lm_title` asks for `width: 100%`, so the row
   // is always over-constrained and every shrinkable item gives up width. Without
@@ -316,10 +354,12 @@ TAB_CORNER_RADIUS = 0.25rem
   // 14px with 5px after it, whole pixels (0.85em and 0.3em came to 13.6px
   // and 4.8px).
   tab-icon(LAYOUT_TAB_PIN_ICON_PATH, 0.875rem 0.875rem)
-  width: 0.875rem !important
-  height: 0.875rem !important
+  // D-70: drawn 14px, clicked 20x20 (box 20px, -3px margin, same layout).
+  width: 1.25rem !important
+  height: 1.25rem !important
   position: static !important
-  margin-right: 0.3125rem
+  margin: -0.1875rem
+  margin-right: 0.125rem
   flex-shrink: 0
 
 // On a tab at the BACK of its group, both icons rest at 40% and come up to full

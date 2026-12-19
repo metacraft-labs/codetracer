@@ -1,10 +1,11 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 // Code surface: keep a monospace face.  This used to be inherited from the
 // app-wide `body` rule, which is now Space Grotesk (the interface face), so
 // it has to be stated here — process names and commands read as code.
 .ct-process-tree
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
 
 // Multi-process session sidebar (spec
 // GUI/Debugging-Features/Value-Origin-Tracking.md §14.8: "A process tree
@@ -19,36 +20,93 @@
 // `shouldRenderTree` returns false), and an empty host collapses to zero
 // width, so the pre-multi-process layout is unchanged to the pixel.
 
+// ONE LOOK FOR EVERY PANEL (D-58, Nikolay, 2026-12-14).  This panel is not a
+// GoldenLayout pane either, and had its own look: a flat "PROCESSES" title on
+// the frame's colour, a line down its right side, square corners, and rows a
+// size smaller than the Files tree beside it.  It is drawn as a pane now, as
+// the Value origin panel is (origin_chain_panel.styl), from the panes' own
+// values (golden_layout.styl, "A panel outside the layout"):
+//
+//   frame   4px from the window's edge; the strip or the layout after it
+//           brings the 4px on its other side
+//   tab     LAYOUT_TAB_TOP below the top, 24px tall, TAB_CORNER_RADIUS
+//           corners, the panel's colour, joined to the body with no rule
+//   title   a pane's tab title
+//   body    the panel's colour, first row PANEL_INSET below the tab's join,
+//           TAB_CORNER_RADIUS bottom corners
+//   rows    the name 16px on a 24px line, as a row of the Files tree; the
+//           file and the thread count under it 14px
+//
+// The view's markup is one flat list (title, then the rows) shared with the
+// terminal and native front ends, so nothing is wrapped: the list itself is
+// the body, and the title stays at its top while the rows scroll.
+// HIDDEN (Nikolay, 2026-12-14): "the process panel is not supposed to appear
+// in the sidebar".  The column is kept out of the window altogether; the
+// session still receives its processes (`ct/listProcesses`), so the tree
+// comes back by setting `display` back to `flex`.  The look below is kept for the day
+// it returns (as a layout pane or the recording switcher, P2c §2.6).
 #ct-process-tree-host
-  display: flex
+  display: none
   flex-direction: column
   flex-shrink: 0
   flex-grow: 0
   overflow: hidden
+  box-sizing: border-box
+  padding-left: PANE_FRAME
+  background-color: PANE_FRAME_COLOR
 
   &:empty
     width: 0
     max-width: 0
+    padding-left: 0
 
 .ct-process-tree
   display: flex
   flex-direction: column
   box-sizing: border-box
-  width: 12em
-  min-width: 12em
+  width: 12rem
+  min-width: 12rem
   height: 100%
   overflow-y: auto
-  background-color: colors-ui-surface-base-canvas
-  border-right: 0.0625rem solid colors-ui-border-secondary
-  font-size: 0.8rem
+  border-radius: 0 0 TAB_CORNER_RADIUS TAB_CORNER_RADIUS
+  background-color: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  // The panes' text: 16px on a 24px line.
+  font-size: 1rem
+  line-height: 1.5rem
   user-select: none
 
+// The tab.  The box is the panes' whole 32px header in the frame's colour,
+// which is what hides the rows as they scroll under it; the tab itself is
+// painted inside it, LAYOUT_TAB_TOP down, with its rounded top corners.  The
+// 4px left under the 24px title row are the join to the body.
 .ct-process-tree-header
-  padding: 0.4em 0.6em
-  text-transform: uppercase
-  letter-spacing: 0.05em
-  font-weight: bold
-  opacity: 0.6
+  position: sticky
+  top: 0
+  z-index: 1
+  flex: 0 0 auto
+  display: flex
+  align-items: center
+  box-sizing: border-box
+  height: 2rem
+  padding: LAYOUT_TAB_TOP 0.5rem (2rem - 1.5rem - LAYOUT_TAB_TOP)
+  background-color: PANE_FRAME_COLOR
+  pane-tab-title()
+
+  &::before
+    content: ""
+    position: absolute
+    top: LAYOUT_TAB_TOP
+    right: 0
+    bottom: 0
+    left: 0
+    z-index: -1
+    border-radius: TAB_CORNER_RADIUS TAB_CORNER_RADIUS 0 0
+    background-color: colors-ui-surface-base-panel
+
+// The first row starts PANEL_INSET below the tab's join, as in every pane.
+.ct-process-tree-header + .ct-process-tree-entry
+  margin-top: PANEL_INSET
 
 // Four of this pane's colours named variables that do not exist
 // (`colors-ui-border-base`, `colors-ui-surface-base-hover`,
@@ -71,8 +129,8 @@
 //   rail      colors-ui-border-action                  #6366f1 — the
 //             interactive/brand border.
 //
-// The rail measures 2.83:1 against the active row's #333333 and 3.86:1
-// against the pane's #1b1b1b canvas. The first is short of the 3:1 WCAG
+// The rail measures 2.83:1 against the active row's #333333 and 3.30:1
+// against the panel's #282828. The first is short of the 3:1 WCAG
 // 1.4.11 asks of a UI graphic, and it is recorded here rather than papered
 // over: no `colors-ui-*` token on the brand ramp clears 3:1 on #333333
 // (indigo-600 manages 2.01:1, and this indigo-500 is the brightest of them),
@@ -82,8 +140,11 @@
 .ct-process-tree-entry
   display: flex
   flex-direction: column
-  padding: 0.35em 0.6em
+  flex: 0 0 auto
+  // 8px in (the rail's 2px included, so the text lines up with the title).
+  padding: 0.25rem 0.5rem 0.25rem 0.375rem
   border-left: 0.125rem solid transparent
+  cursor: pointer
 
   // The list hover (LIST_HOVER_BG, button.styl).  The active row has the same
   // fill, but is also marked by its left rail, which the hover never draws.
@@ -94,12 +155,20 @@
     border-left-color: colors-ui-border-action
     background-color: colors-ui-surface-primary-secondary-hover
 
+// The process's role is the name to read; the file and thread count under
+// it are captions.  Regular weight: the dark theme keeps text light.
 .ct-process-tree-role
-  font-weight: bold
+  font-weight: type-ui-fontweight-body
+  color: colors-ui-text-primary-body
+
+.ct-process-tree-entry.active .ct-process-tree-role
+  color: colors-ui-text-primary-headings
 
 .ct-process-tree-name,
 .ct-process-tree-threads
-  opacity: 0.7
+  font-size: 0.875rem
+  line-height: 1.25rem
+  color: colors-ui-text-primary-caption
   white-space: nowrap
   overflow: hidden
   text-overflow: ellipsis

@@ -1,4 +1,10 @@
 @import "../generated/index"
+@import "font_stacks"
+
+// The panel row hover is LIST_HOVER_BG (button.styl, D-64).  The editor pane's
+// sheet compiles this file without button.styl and without the colour tokens,
+// so `?=` keeps there the token name it always printed.
+LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
 
 .flow-status-widget
   height: 1.1875rem
@@ -19,7 +25,7 @@
   box-sizing: border-box
   overflow: hidden
   color: colors-ui-text-primary-body
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.8125rem
   line-height: 1.25rem
 
@@ -79,7 +85,7 @@
 
     &:hover,
     &.hovered
-      background: colors-ui-surface-primary-secondary-hover
+      background: LIST_HOVER_BG
 
   .flow-step-index
     color: colors-ui-text-primary-body
@@ -171,13 +177,119 @@
   min-width: 3.5ch
   max-width: 3.5ch
 
+// The show/hide icon's size.  The Flow view gives these buttons an inline
+// `background-size` of the editor's text size + 2px (`ui/flow.nim`, 16px at the
+// default 14px), which sizes the dark theme's picture.  The light theme paints the
+// icon as a mask on a `::before` (`light-icon()`, D-42), which that inline size
+// does not reach, so it needs the same size here: 1em is the button's own font
+// size (also set inline, the editor's text size), plus 0.125rem (2px).  `auto`
+// drew the files at their 24px, wider and taller than the 18px chip
+// (Nikolay, 2026-12-11).
+FLOW_TOGGLE_ICON_SIZE = unquote("calc(1em + 0.125rem)")
+
 .flow-hide-content
   background-image: FLOW_HIDE_ICON !important
-  light-icon(FLOW_HIDE_ICON, auto) // D-42
+  light-icon(FLOW_HIDE_ICON, FLOW_TOGGLE_ICON_SIZE) // D-42
 
 .flow-show-content
   background-image: FLOW_SHOW_ICON !important
-  light-icon(FLOW_SHOW_ICON, auto) // D-42
+  light-icon(FLOW_SHOW_ICON, FLOW_TOGGLE_ICON_SIZE) // D-42
+
+// The gap between a chip's icon buttons and its text: the eye to the name and
+// the value to the origin badge.  4px, tighter than CONTROL_GAP's 6px between
+// free-standing controls, because inside a chip the icon belongs to the text
+// beside it (Nikolay, 2026-12-11).
+FLOW_CHIP_ICON_GAP = 0.25rem
+
+.ct-omni-value > .ct-origin-badge
+  margin-left: FLOW_CHIP_ICON_GAP
+
+// The "Show the full value" eye: the mirror of the origin badge at the chip's
+// other end (`.ct-omni-value > .ct-origin-badge`, button.styl), so the chip's
+// two icon buttons look and behave alike (Nikolay, 2026-12-11).
+//
+//   box     a square exactly as tall as the chip (`1lh`, see the badge), no
+//           border, no fill at rest: the chip is its surface.  It used to be
+//           3.5ch wide with the icon centred, which put 7px inside the button
+//           on top of the chip's own 7px padding, before the icon.
+//   gap     FLOW_CHIP_ICON_GAP (4px) to the name, the badge's gap to the
+//           value.  There was none: the name started at the button's edge.
+//   divider none.  The button is built with the name half's class
+//           (`flow-<mode>-value-name`) and took its 1px right border and its
+//           old fill, `surface/primary/secondary-hover` — a hover colour shown
+//           at rest, a darker box round the icon in both themes.
+//   icon    16px, a mask, so its colour follows the states in both themes
+//           and the dark theme's fixed-colour picture is replaced too.
+//   states  the editor's icon button (`editor-icon-button`, D-55), shared
+//           with the badge so the two can't drift apart.
+//
+// `.code-editor` is listed to outrank the name rule's copy in
+// `text_editor.styl`; two classes outrank `.flow-show-content`'s
+// `!important` picture and `.flow-view-more-button`'s `!important` corners.
+.ct-omni-value > .flow-view-more-button,
+.code-editor .ct-omni-value > .flow-view-more-button
+  position: relative
+  display: inline-block
+  box-sizing: border-box
+  flex: 0 0 unquote("1lh") !important
+  width: unquote("1lh")
+  min-width: unquote("1lh")
+  max-width: unquote("1lh")
+  height: unquote("1lh")
+  // 4px to the name, the same as the origin badge's gap to the value at the
+  // chip's other end (`FLOW_CHIP_ICON_GAP`, above; Nikolay, 2026-12-11).
+  margin: 0 FLOW_CHIP_ICON_GAP 0 0
+  padding: 0
+  background-image: none !important
+  font: inherit
+  color: inherit
+  // The editor's icon button (D-55, button.styl), the same as the origin
+  // badge: no border or fill at rest, the quiet icon colour, the hover fill
+  // and the bright icon on hover and focus.
+  editor-icon-button('&::before')
+
+  // No fill on hover, in either theme (Nikolay, 2026-12-14): only the icon
+  // brightens.  Keyboard focus keeps its ring.  The origin badge keeps D-55's
+  // fill.
+  &:hover:not(:disabled),
+  &:focus-visible
+    background-color: transparent
+
+  &::before
+    content: ""
+    position: absolute
+    inset: 0
+    pointer-events: none
+    -webkit-mask-image: FLOW_SHOW_ICON
+    mask-image: FLOW_SHOW_ICON
+    -webkit-mask-size: unquote("calc(1lh - 0.125rem)")
+    mask-size: unquote("calc(1lh - 0.125rem)")
+    -webkit-mask-repeat: no-repeat
+    mask-repeat: no-repeat
+    -webkit-mask-position: center
+    mask-position: center
+
+// button.styl defines it for the app; the editor pane's sheet compiles this
+// file without button.styl, so `?=` gives it the same picture there (see
+// DROPDOWN_INSET in text_editor.styl).
+ICON_CODE_HIDDEN ?= embedurl('../../../public/resources/shared/code_icons_hidden.svg') // code-icons=hidden
+
+// While the chip's "Values" popup is open, the eye shows `code-icons=hidden`,
+// and a press on it closes the popup (Nikolay, 2026-12-14).  `flow-popup-open`
+// is set on the chip from the popup's show and hide (`markPopupOpen`,
+// ui/flow.nim), whether the eye or a hover opened it.
+.ct-omni-value.flow-popup-open > .flow-view-more-button::before
+  -webkit-mask-image: ICON_CODE_HIDDEN
+  mask-image: ICON_CODE_HIDDEN
+
+// The `=>` between a dual chip's old and new value.  It is built with the name
+// half's class too (`flow-<mode>-value-name flow-dual-arrow`), so it took that
+// half's 1px divider on its right, drawn as a line before the new value.  No
+// line, and 2px from the arrow to the new value (Nikolay, 2026-12-11).
+.ct-omni-value > .flow-dual-arrow,
+.code-editor .ct-omni-value > .flow-dual-arrow
+  border-right: none
+  padding-right: 0.125rem
 
 .flow-error-name
   background: colors-editor-surface-primary !important
@@ -429,6 +541,15 @@
     height: 0.125rem !important
     background-color: colors-ui-surface-primary-tertiary
 
+  // noUiSlider v15 translates `.noUi-origin` by `-100%..0%` assuming `width: 100%`
+  // (v14 used `-1000%..0%` with `width: 10%`; forcing `10%` under v15 strands the
+  // handle at 90%..100% on the right edge). Keeping `width: 100%` explicit ensures
+  // the handle sits at 0% on iteration 0 and tracks the fill across every iteration.
+  .noUi-origin
+    width: 100% !important
+    height: 0 !important
+    overflow: visible !important
+
   .noUi-touch-area
     height: calc(100% + 1em) !important
     width: calc(100% + 1em) !important
@@ -510,12 +631,15 @@
 // clipped to one line; this is where the whole of a long stdout line is
 // readable. It wraps and scrolls rather than growing without bound — a popup
 // that can be taller than the window is the same overdraw in a new place.
+//
+// It no longer scrolls on its own: it sits in the code popup's scrolling area
+// (`.tippy-content`, below), whose scrollbars run along the popup's frame.
+// Its own scrollbar sat inside that area's padding, away from the frame
+// (Nikolay, 2026-12-14).  The popup box stops it at 50vh.
 .flow-event-value-popup
   white-space: pre-wrap
   overflow-wrap: anywhere
   max-width: 60ch
-  max-height: 40vh
-  overflow: auto
 
 
 // TODO
@@ -592,12 +716,48 @@
 .flow-loop-value-single
   display: flex
 
+// The "Values" popup a value chip opens: a raised hover box, so 6px corners
+// and a 0.5px `border/primary` border inside its edge (D-61).  Its "Values:"
+// header sits INSIDE the box so the one border wraps header and values
+// together; it used to hang above the box, which left the header outside any
+// border.
+//
+// 4px inside the edge on every side, and the header and the value both start
+// at that 4px (Nikolay, 2026-12-14; first 8px, then 4px the same day).  The paddings used to come from three
+// places — tippy's own 5px/9px, a 1ch indent and an 8px right — and gave 4px
+// to the header, ~10px to the value and 17px on the right.  rem, not em: the
+// box takes the editor's font size.
+//
+// The left side is 8px (Nikolay, 2026-12-14, later the same day): the header
+// and the "+" both start 8px in.  Top, right and bottom stay 4px.
+FLOW_POPUP_PADDING = 0.25rem
+FLOW_POPUP_PADDING_LEFT = 0.5rem
+// The bottom: 8px between the last value and the sideways scrollbar under a
+// value too long for the box, and nothing under the scrollbar (Nikolay,
+// 2026-12-14).  The 8px is the scrolling area's own bottom padding, which
+// the browser keeps above its scrollbar; the box adds none below it.  With
+// no scrollbar, that same 8px is the space under the last value.
+FLOW_POPUP_SCROLL_GAP = 0.5rem
+FLOW_POPUP_HEADER_GAP = 0.25rem
+//
+// Scrollbars touch the frame (Nikolay, 2026-12-14: "the scroll of all
+// tooltips … not affected by any padding … touch the end of the panel
+// frame").  So the box itself has NO padding: the header carries its own,
+// and the scrolling area (`.tippy-content`) carries the rest INSIDE it.  A
+// scrollbar is drawn at the edge of the box that scrolls, outside that box's
+// padding, so it now runs along the frame: the sideways one the full width
+// of the bottom edge, the up-and-down one the full height of the right edge
+// under the header.  The box clips to its rounded corners (`overflow:
+// hidden`) so a scrollbar's ends follow the corners instead of poking past
+// them.  The frame (a 0.5px line drawn inside the edge, D-61) lies over the
+// scrollbar's outer edge.
+
 .tippy-box[data-theme~='internal_default_light']
   background-color: colors-editor-surface-primary
-  border-top-left-radius: 0
-  border-top-right-radius: 0
-  border-bottom-left-radius: calc(max(0rem, 0.375em - 0.125rem))
-  border-bottom-right-radius: calc(max(0rem, 0.375em - 0.125rem))
+  hover-raised-border()
+  padding: 0
+  overflow: hidden
+  box-sizing: border-box
   color: colors-ui-text-primary-body
   display: inline-flex
   flex-direction: column
@@ -606,28 +766,28 @@
   min-width: 3.125em
   max-width: 100ch !important
   max-height: 50vh !important
-  padding-right: 0.5em
   position: relative
   // width: fit-content
   // margin-top: 16px
   z-index: 20
   // padding-left: 8px
-  top: 1.2ch
+  // No offset of its own: the popup stands 4px from the value it opened from
+  // (tippy's `offset`, FlowPopupGapPx in ui/flow.nim).
 
+  // The header, as the column's first item: above the value, at the same 4px.
   &::before
-    position: absolute
-    display: flex
-    align-items: center
+    display: block
+    flex: none
     content: 'Values:'
-    font-size: 0.75em
-    width: 100%
-    height: 1.5em
-    top: -1.5em
-    left: 0
-    background-color: colors-editor-surface-primary
-    border-top-left-radius: calc(max(0rem, 0.375em - 0.125rem))
-    border-top-right-radius: calc(max(0rem, 0.375em - 0.125rem))
-    text-indent: 0.3125em
+    padding: FLOW_POPUP_PADDING FLOW_POPUP_PADDING 0 FLOW_POPUP_PADDING_LEFT
+    // A label, so the UI font, whatever the content below uses.  Capitals,
+    // 10px, +0.5px letter spacing (Nikolay, 2026-12-14; it was 12px as typed).
+    font-family: FONT_UI
+    font-size: 0.625rem
+    text-transform: uppercase
+    letter-spacing: 0.03125rem
+    line-height: 1rem
+    margin-bottom: FLOW_POPUP_HEADER_GAP
     font-weight: bold
 
   .value-expanded-compound::before
@@ -639,6 +799,15 @@
   .value-expand-button
     display: none
 
+  // The type after a value ("String") at 12px, smaller than the 16px name and
+  // value, so it reads as a note on the value rather than part of it
+  // (Nikolay, 2026-12-14).  It stays on the value's 24px line.
+  .value-type
+    font-size: 0.75rem
+    // Still 8px after the value: its gap (state.styl) is in em, so the
+    // smaller text would have shrunk it to 6px.
+    margin-left: 0.5rem
+
   .value-expanded-name
     padding-left: 0 !important
 
@@ -648,20 +817,33 @@
     // light theme takes the tooltip's own body text (`by-mode`, defaults.styl).
     color: by-mode(colors-ui-surface-primary-secondary-hover, colors-ui-text-primary-body)
 
+  // 20px at the editor's 16px (Nikolay, 2026-12-14; it was 16px).  In em, so
+  // it follows the editor's font size as the text beside it does; the "+"
+  // grows with the circle, so the two keep their proportions.
   .add-to-scratchpad-button
-    width: 1em
-    height: 1em
+    width: 1.25em
+    height: 1.25em
+    flex: none
     background-image: ADD_TO_SCRATCHPAD_BUTTON_IMAGE
-    background-size: 1em 1em
-    light-icon(ADD_TO_SCRATCHPAD_BUTTON_IMAGE, 1em 1em) // D-42
+    background-size: 1.25em 1.25em
+    light-icon(ADD_TO_SCRATCHPAD_BUTTON_IMAGE, 1.25em 1.25em) // D-42
     background-position: center
     background-repeat: no-repeat
-    transform: translateX(-0.25em)
+    // No sideways shift: it starts at the box's 8px, under the header.  It
+    // used to be pulled 4px left, which was also its only space before the
+    // value's name; that space is now a margin: 8px (Nikolay, 2026-12-14;
+    // it was 4px).
+    margin-right: 0.5rem
     border-radius: calc(max(0rem, 6.25em - 0.125rem))
-    outline: 0.0625em solid colors-ui-border-primary-hover
+    // The ring is drawn just INSIDE the button's edge (an inset shadow), not
+    // as an outline, which is drawn outside it.  The button sits at the very
+    // left of `.tippy-content`, which scrolls (`overflow: auto`, below) and
+    // so crops anything outside its box: the outline's left side was cut off
+    // (Nikolay, 2026-12-14).  Same width and colour as the outline was.
+    box-shadow: inset 0 0 0 0.0625em colors-ui-border-primary-hover
 
     &:hover
-      outline: 0.125em solid colors-ui-border-primary-hover
+      box-shadow: inset 0 0 0 0.125em colors-ui-border-primary-hover
 
     &:active
       opacity: 0.5
@@ -682,13 +864,28 @@
 
   .tippy-content {
     position: relative
+    // Program data — names, values, types — in the code font, as in the
+    // editor the popup opens from and in the Variables panel (typography.md:
+    // "Space Mono only for code and program data").  It inherited the body's
+    // UI font, so the same value read in Space Grotesk here and Space Mono
+    // one line below (Nikolay, 2026-12-11).  The size already matched: the
+    // box takes the editor's font size (`font-size: inherit`).
+    font-family: FONT_CODE
     font-weight: 400
     overflow-y: auto !important
     overflow-x: auto !important
-    max-height: 100%
+    // The rest of the box under the header, scrolling past 50vh.
+    flex: 1 1 auto
+    min-height: 0
     white-space: nowrap
     max-width: 100%
-    padding-left: 1ch
+    // Its padding counts inside that 100%, or it would push past the frame.
+    box-sizing: border-box
+    // All the padding under the header lives here, inside the scrolling
+    // area, so the scrollbars sit on the frame (see the top of this block).
+    // The bottom is the gap above the sideways scrollbar
+    // (FLOW_POPUP_SCROLL_GAP).  tippy's own 5px/9px are replaced.
+    padding: 0 FLOW_POPUP_PADDING FLOW_POPUP_SCROLL_GAP FLOW_POPUP_PADDING_LEFT
   }
 
 .line-flow-hit
@@ -714,51 +911,83 @@
 // buttons — the shape of the loop iteration slider they are modelled on. They
 // borrow the flow panel's iteration slider palette so a reader fluent in one
 // recognises the others.
-.review-flow-selector
-  display: flex
-  // Bottom-aligned inside a zone that is deliberately taller than the control
-  // — see `unified_diff.rebuildInvocationZones` for what the clearance is for.
-  align-items: flex-end
+.review-flow-selector:not(.ct-flow-loop-hdr-zone)
+  display: inline-flex
+  align-items: center
   height: 100%
   box-sizing: border-box
-  gap: 0.375rem
-  padding: 0 0.5rem 0.125rem
-  font-size: 0.85em
+  gap: 0.25rem
+  padding: 0 0.5rem
+  font-family: FONT_CODE
+  font-size: 0.78rem
   color: colors-ui-text-primary-body
-  opacity: 0.85
-  // Monaco paints `.view-lines` over the `.view-zones` container, so a zone's
-  // own controls are unreachable without being lifted out of that stack — the
-  // buttons are visible but every click lands on the text layer.
   position: relative
   z-index: 12
   pointer-events: auto
 
   .review-flow-label
+    display: inline-flex
+    align-items: center
+    height: 1.35em
+    line-height: 1.25em
+    padding: 0 0.45em
+    border-radius: 0.25rem
+    border: 0.0625rem solid colors-ui-border-secondary
+    background: colors-ui-surface-primary-default
+    color: colors-ui-text-primary-body
     white-space: nowrap
+    font-variant-numeric: tabular-nums
+    box-sizing: border-box
 
   .review-flow-step
+    display: inline-flex
+    align-items: center
+    justify-content: center
+    height: 1.3em
+    width: 1.3em
+    padding: 0
     background: transparent
-    border: 0.0625rem solid colors-ui-border-secondary
-    border-radius: 0.0625rem
-    color: inherit
+    border: 0
+    border-radius: 0.1875rem
+    color: colors-ui-text-primary-body
     font: inherit
     line-height: 1
-    padding: 0 0.3125rem
+    cursor: pointer
 
     &:hover
-      background: colors-ui-surface-input-default
+      background: colors-ui-surface-primary-secondary-hover
 
-    // Its text takes the disabled colour from `button:disabled` (D-20).
     &[disabled]
-      border-color: colors-ui-border-disabled
+      opacity: 0.38
+      cursor: default
+      background: transparent
 
-// The invocation selector is as wide as its counter and two buttons. Monaco
-// gives every view zone `width: 100%` of the zones' layer, which is the
-// editor's scroll width: on a diff with lines wider than the pane the zone ran
-// past the pane's right edge, and the control's box with it. The loop
-// selector keeps the zone's width, as its slider takes the space left over.
-.review-invocation-selector
+.review-invocation-selector:not(.ct-flow-loop-hdr-zone)
   width: max-content !important
+
+.review-invocation-selector.ct-flow-loop-hdr-zone
+  .flow-loop-button
+    display: inline-flex
+    align-items: center
+    justify-content: center
+    padding: 0
+    color: colors-ui-text-primary-body
+    cursor: pointer
+
+    svg
+      pointer-events: none
+
+    &[disabled],
+    &.ct-btn-disabled
+      opacity: 0.38
+      cursor: default
+
+  .ct-review-invocation-input
+    border: 0.0625rem solid colors-ui-border-secondary !important
+    box-shadow: none !important
+
+    &:focus
+      border-color: colors-ui-border-action !important
 
 // The loop iteration control sits directly under the invocation selector for
 // the same function, so it is dimmed slightly to read as the narrower choice.
@@ -864,7 +1093,7 @@
   padding: 0 0.4em
 
 .review-flow-value-box.review-inline-value
-  font-family: "SpaceMono"
+  font-family: FONT_CODE
   background: colors-ui-surface-input-default
   color: colors-ui-text-primary-body
   margin-right: 0.5em
@@ -940,7 +1169,7 @@
   // `ui/unified_diff.applyFlowValueBands` sizes a row-below band at exactly one
   // code row, so the annotations keep the code's vertical rhythm instead of
   // adding half a row each. The debugger's chip is taller than a line of text —
-  // `.ct-omni-value` carries `padding: 0.25em 0.5em` and the name half another
+  // `.ct-omni-value` carries `padding: 0.25em 0.25rem` and the name half another
   // 3px below it — so inside this band the vertical padding is spent and the
   // line box does the spacing instead. The horizontal padding, which is what
   // makes a chip read as a pill, is untouched.
@@ -1089,6 +1318,27 @@
   // clipping that IS wanted is one level in, on the value text, where an
   // ellipsis can say what happened.
 
+// Per-condition inline Flow highlights: crisp green/red tint strictly over
+// the evaluated condition expression(s), never full-line background blocks.
+// No underline: every editor draws the mark as one box behind the text
+// (`.cdr.flow-cond-*` below), and an underline read as a border (Nikolay,
+// 2026-12-14).
+.flow-cond-true
+  background: by-mode(rgba(34, 197, 94, 0.28), rgba(22, 163, 74, 0.22))
+  border-radius: 0.1875rem
+
+.flow-cond-false
+  background: by-mode(rgba(239, 68, 68, 0.42), rgba(220, 38, 38, 0.28))
+  border-radius: 0.1875rem
+
+// Over green diff-addition lines inside LiveDiff, keep false conditions
+// unmistakably crimson rather than alpha-blending to olive-brown.
+.monaco-diff-editor .flow-cond-false
+  background: rgba(220, 38, 38, 0.58) !important
+
+.flow-cond-skipped
+  opacity: 0.45
+
 .flow-taken
   width: 6.25rem
   background: FLOW_CONDITION_TAKEN
@@ -1096,6 +1346,54 @@
 .flow-not-taken
   width: 6.25rem
   background: FLOW_CONDITION_NOT_TAKEN
+
+// A branch mark in the editor is drawn as the box of a value chip (D-56,
+// Nikolay, 2026-12-14): the same height, corners and room round the text as
+// the dark box under a value on the same row (`.ct-omni-value`,
+// omniscience.styl), in the mark's own green or red.  It was a square block
+// the full height of the row, cut off right at the first and last character.
+//
+// The chip's sizes hang off its own text size, which is the editor's less 2px,
+// and its height is the row's less 4px (`calculateLineHeight`, ui/flow.nim).
+// The mark sits in the editor's layers, where 1em is the editor's text, so
+// the same three values are worked out from that here:
+//   height   the row less 4px, 2px clear above and below
+//   corners  the chip's `0.25em - 2px`
+//   sides    the chip's 4px of room before the first character and after
+//            the last (FLOW_CHIP_SIDE; omniscience.styl gives the chip the
+//            same 0.25rem)
+// The editor writes the mark's place inline as the text's own left edge and
+// width, with `height: 100%`; so the room at the sides is padding outside
+// that width, pulled back by the same amount on the left, and the height
+// needs `!important`.
+FLOW_CHIP_TEXT = "(1em - 0.125rem)"
+FLOW_CHIP_SIDE = 0.25rem
+
+.cdr.flow-taken,
+.cdr.flow-not-taken,
+.cdr.flow-cond-true,
+.cdr.flow-cond-false
+  box-sizing: content-box
+  top: 0.125rem
+  height: calc(100% - 0.25rem) !important
+  margin-left: -(FLOW_CHIP_SIDE)
+  padding: 0 FLOW_CHIP_SIDE
+  border-radius: unquote("calc(max(0rem, %s * 0.25 - 0.125rem))" % unquote(FLOW_CHIP_TEXT))
+
+// The green / red behind an evaluated condition (`flow-cond-true` /
+// `flow-cond-false`) is the same kind of mark and takes the same box. The
+// editor draws it as one box per condition in its layers (shared_editor.nim),
+// no longer once per syntax-coloured piece of the text, and with no underline:
+// the pieces' corners and underlines read as borders between `target`, `!==`
+// and `null` (Nikolay, 2026-12-14). Same in Monaco's diff editors
+// (review_diff_editor.monacoFlowDecorations). Half the side room of a branch mark: a
+// condition usually sits right inside `(` `)`, and 4px ran over them.
+FLOW_COND_SIDE = 0.125rem
+
+.cdr.flow-cond-true,
+.cdr.flow-cond-false
+  margin-left: -(FLOW_COND_SIDE)
+  padding: 0 FLOW_COND_SIDE
 
 .diff-added
   background: FLOW_CONDITION_TAKEN
@@ -1125,3 +1423,1274 @@
   height: 1.125rem
   background-color: #0ff
   display: inline-block
+
+// A line's chips, fitted to the editor (ui/flow_chip_fit.nim gives the row
+// the room left before the editor's right edge, Nikolay 2026-12-13).  Inside
+// that room the chips share the squeeze: names and values shorten with "…",
+// while the origin and "show more" buttons keep their size, so each chip's
+// button stays on screen however long the line of code is.
+//
+// A chip never goes below its floor (D-59): flow_chip_fit.nim writes each
+// chip's `min-width` (its buttons, a short value whole, about three
+// characters and "…" of a name or long value) over the `min-width: 0` below,
+// so its fixed parts can't spill over the next chip; a row whose floors don't
+// fit runs past the edge and is reached with the horizontal scrollbar.
+.flow-parallel.ct-chips-fit
+  overflow: hidden
+
+  > .ct-omni-value
+    flex-shrink: 1
+    min-width: 0
+
+    > .ct-omni-name,
+    > .flow-parallel-value-box
+      min-width: 0
+      overflow: hidden
+      text-overflow: ellipsis
+      white-space: nowrap
+
+    // Long values give way first, then names; a short value (8 characters
+    // or fewer, marked by flow_chip_fit.nim) keeps its width, as "6…" for a
+    // 620 says nothing.
+    > .flow-parallel-value-box
+      flex-shrink: 4
+
+    > .ct-omni-name
+      flex-shrink: 1
+
+    > .flow-parallel-value-box.ct-chip-value-short
+      flex-shrink: 0
+
+    > .ct-origin-badge,
+    > .flow-view-more-button
+      flex-shrink: 0
+
+
+// ---------------------------------------------------------------------------
+// Real Monaco In-Editor Omniscience / Flow Display Modes & Zoomable Loop Table
+// ---------------------------------------------------------------------------
+
+alpha-tint(tok, pct)
+  unquote("color-mix(in srgb, %s %s, transparent)" % (tok pct))
+
+.ct-flow-editor-surface
+  display: flex
+  flex-direction: column
+  width: 100%
+  height: 100%
+  min-width: 0
+  min-height: 0
+  position: relative
+  overflow: hidden
+  // Match the real CodeTracer editor panel surface (`#282828` dark / stone-100 light)
+  // so shipped `.ct-omni-value` pills (`colors-editor-surface-primary`, `#1B1B1B` dark /
+  // stone-50 light) stand out with exact approved video contrast on every line!
+  background: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+
+  .ct-shared-editor,
+  .ct-shared-editor .monaco-editor-background,
+  .ct-shared-editor .lines-content
+    background: transparent !important
+
+  // Lift interactive Flow ViewZones above `.view-lines` hit layer (zones sit
+  // in dedicated vertical gaps between code lines, never obscuring code).
+  .monaco-editor .view-zones
+    z-index: 6
+
+  // Keep the editor line-number gutter 100% continuous and unbroken across
+  // every inserted ViewZone row (matches `noir-v6-1m40.png` with no stray
+  // gutter divider line that gets occluded on `.view-line` rows).
+  .monaco-editor .margin
+    background-color: colors-ui-surface-base-panel !important
+    box-shadow: none !important
+
+  .monaco-editor .margin .margin-view-overlays > div:not(.ct-gutter-exec-row)
+    background-color: transparent !important
+
+  .monaco-editor .margin .margin-view-zones
+    background-color: transparent !important
+
+  .ct-flow-margin-zone
+    width: 100%
+    height: 100%
+    background-color: colors-ui-surface-base-panel
+    box-shadow: none
+    pointer-events: none
+
+  // Clean margin for the execution-line triangle so it never kisses the left edge.
+  .monaco-editor .gutter-highlight-active:before
+    left: 0.3125rem !important
+
+  // Hide empty overview ruler chrome so no stray horizontal tick appears top-right.
+  .monaco-editor .decorationsOverviewRuler,
+  .monaco-editor .overviewRuler
+    display: none !important
+
+  // Clean subtle horizontal border on ViewZone containers without cutting across gutter.
+  .monaco-editor .view-lines
+    font-variant-numeric: tabular-nums
+
+  // Configurable If-Expression truthfulness highlighting (Background vs Underline
+  // with selectable 1px / 2px / 3px thickness via workspace settings):
+  //   - Background mode (default): full line-height translucent tint with clean
+  //     0.125rem (2px) side room so adjacent parentheses `(debit <= 250)` are
+  //     never bisected, crisp corners, and zero vertical off-center shift.
+  //   - Underline mode: clean transparent ground with crisp green/red bottom border
+  //     whose thickness follows `--ct-if-cond-border-w` (1px / 2px / 3px).
+  .monaco-editor .view-overlays .cdr.flow-cond-true,
+  .monaco-editor .view-overlays .cdr.flow-cond-false
+    top: 0 !important
+    margin-top: 0 !important
+    height: 100% !important
+    box-sizing: content-box !important
+    margin-left: -0.125rem !important
+    padding: 0 0.125rem !important
+    border-radius: 0.1875rem !important
+
+  .monaco-editor .view-overlays .cdr.flow-cond-true
+    background: by-mode(alpha-tint(colors-green-500, 22%), alpha-tint(colors-green-600, 18%)) !important
+    box-shadow: none
+
+  .monaco-editor .view-overlays .cdr.flow-cond-false
+    background: by-mode(alpha-tint(colors-red-500, 26%), alpha-tint(colors-red-600, 20%)) !important
+    box-shadow: none
+
+html[data-ct-if-cond-thickness="1"]
+  --ct-if-cond-border-w: 0.0625rem
+
+html[data-ct-if-cond-thickness="2"]
+  --ct-if-cond-border-w: 0.125rem
+
+html[data-ct-if-cond-thickness="3"]
+  --ct-if-cond-border-w: 0.1875rem
+
+html[data-ct-if-cond-style="underline"]
+  .monaco-editor .view-overlays .cdr.flow-cond-true,
+  .monaco-editor .view-overlays .cdr.flow-cond-false
+    top: 0 !important
+    margin-top: 0 !important
+    height: 100% !important
+    box-sizing: border-box !important
+    margin-left: 0 !important
+    padding: 0 !important
+    border-radius: 0 !important
+    background: transparent !important
+    box-shadow: none !important
+    border-bottom-style: solid !important
+    border-bottom-width: var(--ct-if-cond-border-w, 0.125rem) !important
+
+  .monaco-editor .view-overlays .cdr.flow-cond-true
+    border-bottom-color: by-mode(colors-green-400, colors-green-600) !important
+
+  .monaco-editor .view-overlays .cdr.flow-cond-false
+    border-bottom-color: by-mode(colors-red-400, colors-red-600) !important
+
+
+.ct-flow-editor-switcher
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.5rem
+  flex: 0 0 auto
+  height: 2.125rem
+  padding: 0 0.75rem
+  background: colors-ui-surface-base-panel
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+  box-sizing: border-box
+
+.ct-flow-switcher-group
+  display: inline-flex
+  align-items: center
+  gap: 0.125rem
+  padding: 0.125rem
+  border-radius: 0.3125rem
+  background: colors-ui-surface-primary-tertiary
+  border: 0.0625rem solid colors-ui-border-secondary
+
+.ct-flow-switcher-btn
+  flex: 0 0 auto !important
+  align-items: center
+  justify-content: center
+  height: 1.375rem
+  padding: 0 0.5625rem
+  border: 0
+  border-radius: 0.25rem
+  background: transparent
+  color: colors-ui-text-primary-body-subtle
+  font-family: FONT_UI
+  font-size: 0.72rem
+  font-weight: 500
+  cursor: pointer
+  white-space: nowrap
+
+  &:hover
+    color: colors-ui-text-primary-body
+    background: colors-ui-surface-primary-secondary-hover
+
+  &.active
+    background: by-mode(alpha-tint(colors-blue-500, 24%), alpha-tint(colors-blue-600, 14%))
+    color: by-mode(colors-blue-100, colors-blue-700)
+    font-weight: 600
+
+.ct-flow-monaco-wrap
+  flex: 1 1 auto
+  min-width: 0
+  min-height: 0
+  width: 100%
+  position: relative
+  display: flex
+
+  > div
+    flex: 1 1 auto
+    width: 100%
+    height: 100%
+    min-width: 0
+    min-height: 0
+
+// Shared native chip appearance inside Monaco & SharedEditor ViewZones & ContentWidgets,
+// matching the exact approved borderless matte `.ct-omni-value` pill from `omniscience.styl`
+// and the recorded Noir promotional videos (no custom borders around mutations).
+.ct-flow-ed-chip
+  display: inline-flex
+  align-items: center
+  height: 1.4375rem
+  line-height: 1.3125rem
+  padding: 0.125rem 0.375rem
+  margin-right: 0
+  gap: 0
+  border-radius: calc(max(0rem, 0.25em - 0.125rem))
+  font-family: FONT_CODE
+  font-size: 0.875rem
+  font-variant-numeric: tabular-nums
+  font-variant-ligatures: none
+  box-sizing: border-box
+  white-space: nowrap
+  background: colors-editor-surface-primary
+  border: 0
+  color: colors-ui-text-primary-body
+  box-shadow: none
+  pointer-events: auto
+
+  .ct-omni-name
+    color: colors-ui-icon-primary-subtle
+    margin-right: 0.5em
+    font-weight: 400
+    border-right: 0 !important
+
+  .flow-parallel-value-box
+    color: colors-ui-text-primary-body
+    font-weight: 600
+    background: transparent !important
+
+  > .flow-dual-arrow,
+  .flow-dual-arrow
+    color: colors-ui-icon-primary-subtle
+    font-family: FONT_CODE
+    font-weight: 400
+    font-variant-ligatures: none
+    background: transparent !important
+    padding: 0 0.35em !important
+    border-right: 0 !important
+
+// Lift Monaco's `.view-zones` and `.contentWidgets` layers above `.view-lines`
+// inside Omniscience editors so loop sliders, Fit buttons, hover-only zoom %,
+// and BOTH ViewZone & inline-row pixel-hover tooltips are 100% interactive!
+.ct-flow-editor-surface .monaco-editor .view-zones
+  z-index: 12 !important
+
+.ct-flow-editor-surface .monaco-editor .view-zones > div
+  pointer-events: none
+
+.ct-flow-editor-surface .monaco-editor .view-zones .flow-view-zone
+  pointer-events: auto
+
+.ct-flow-editor-surface .monaco-editor .contentWidgets
+  z-index: 14 !important
+  pointer-events: none
+
+// Continuous unbroken indentation guide inside inserted ViewZones
+// (mirrors Monaco's `.core-guide.core-guide-indent.vertical` from `text_editor.styl`).
+.ct-omni-indent-guide
+  position: absolute
+  top: 0
+  bottom: 0
+  width: 0.5rem
+  font-size: 1rem
+  pointer-events: none
+  z-index: 0
+  transform: translateX(0.18em)
+  box-shadow: 0.0625em 0 0 0 colors-ui-border-primary inset
+
+// Default Omniscience (shipped right-of-line chips inside Monaco / SharedEditor)
+.ct-omni-default-widget-host
+  pointer-events: none
+
+.ct-omni-default-row
+  display: inline-flex
+  align-items: center
+  gap: 0.375rem
+  height: 1.5rem
+  pointer-events: none
+
+  .ct-omni-value
+    height: 1.25rem
+    line-height: 1.15rem
+    padding: 0 0.45rem
+    margin-right: 0
+    font-size: 0.78rem
+    pointer-events: auto
+
+// Mode: Multiline (1 Variable Per Separate Sub-Line, Rightmost-on-Top ->
+// Leftmost-on-Bottom, SVG T-cap Wider-Spaced Dashed Connectors)
+.ct-flow-ml-zone
+  position: relative
+  width: 100%
+  height: 100%
+  box-sizing: border-box
+  pointer-events: auto
+
+.ct-flow-ml-subline
+  position: absolute
+  left: 0
+  right: 0
+  height: 1.5rem
+  box-sizing: border-box
+  z-index: 2
+  pointer-events: none
+
+.ct-flow-ml-cell-wrap
+  position: absolute
+  top: 0
+  height: 1.5rem
+  display: inline-flex
+  align-items: center
+  pointer-events: auto
+
+.ct-flow-ml-cell
+  height: 1.375rem
+  line-height: 1.25rem
+  margin-right: 0
+  padding: 0.0625rem 0.35rem 0.0625rem 0.25rem
+  font-size: 0.70rem
+
+  .flow-parallel-value-box
+    max-width: 80ch
+
+// Shared SVG connector (T-cap directly under middle of first letter +
+// slightly dimmer wider-spaced dashed stroke) used identically in Multiline
+// and Zoomable Loop Timeline.
+.ct-omni-connector-svg
+  position: absolute
+  top: 0
+  left: 0
+  overflow: visible
+  pointer-events: none
+  z-index: 1
+
+.ct-omni-connector-path
+  fill: none
+  stroke: by-mode(alpha-tint(colors-slate-400, 34%), alpha-tint(colors-slate-500, 36%))
+  stroke-width: 1
+  stroke-linecap: round
+  stroke-linejoin: round
+
+.ct-omni-connector-dot
+  fill: by-mode(alpha-tint(colors-slate-400, 52%), alpha-tint(colors-slate-500, 52%))
+  stroke: none
+
+// Mode: Inline Token-Level `after` `injectedText` Inlays
+// Styled identically to the shipped `.ct-omni-value` pill (`omniscience.styl`).
+.ct-flow-inline-inlay
+  font-family: FONT_CODE
+  font-size: 0.84em
+  font-weight: 600
+  font-variant-numeric: tabular-nums
+  font-variant-ligatures: none
+  line-height: 1.15
+  vertical-align: 0.01em
+  margin: 0 0.0625rem 0 0.2rem
+  padding: 0.0625rem 0.35rem
+  border-radius: calc(max(0rem, 0.25em - 0.125rem))
+  border: 0
+  background: colors-editor-surface-primary
+  color: colors-ui-text-primary-body !important
+
+.ct-flow-inline-write
+  background: colors-editor-surface-primary
+
+.ct-flow-inline-changed
+  background: colors-editor-surface-primary
+
+.ct-flow-inline-seg-l
+  margin-right: 0 !important
+  padding-right: 0.125rem !important
+  border-top-right-radius: 0 !important
+  border-bottom-right-radius: 0 !important
+
+.ct-flow-inline-seg-m
+  margin-left: 0 !important
+  margin-right: 0 !important
+  padding-left: 0.18em !important
+  padding-right: 0.18em !important
+  border-radius: 0 !important
+
+.ct-flow-inline-seg-r
+  margin-left: 0 !important
+  padding-left: 0.125rem !important
+  border-top-left-radius: 0 !important
+  border-bottom-left-radius: 0 !important
+
+.ct-flow-inline-seg-before
+  color: colors-ui-text-primary-body !important
+  font-weight: 600 !important
+
+.ct-flow-inline-seg-arrow
+  color: colors-ui-icon-primary-subtle !important
+  font-weight: 400 !important
+  font-variant-ligatures: none !important
+
+.ct-flow-inline-seg-after
+  color: colors-ui-text-primary-body !important
+  font-weight: 600 !important
+
+.ct-flow-inline-tight-r
+  margin-right: 0.0625rem !important
+
+.ct-flow-inline-paren-r
+  margin-right: 0.1875rem !important
+
+.ct-flow-inline-truncated
+  cursor: pointer !important
+  text-decoration: none
+
+  &:after
+    content: ""
+    display: inline-block
+    width: 0.75rem
+    height: 0.75rem
+    margin-left: 0.25rem
+    vertical-align: -0.125rem
+    background-color: colors-ui-icon-primary-subtle
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E")
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E")
+    -webkit-mask-repeat: no-repeat
+    mask-repeat: no-repeat
+    -webkit-mask-size: contain
+    mask-size: contain
+
+// Mode: Zoomable Loop-Iteration Timeline (Shipped `noUiSlider` Header +
+// Loop Variable Directly Below on `for` Line + Demand-Driven Columns)
+.ct-flow-loop-hdr-zone
+  position: relative
+  width: 100%
+  height: 100%
+  box-sizing: border-box
+  background: transparent
+  pointer-events: auto
+  z-index: 6
+
+  &.is-zoom-active
+    .ct-flow-loop-zoom-hover
+      opacity: 1
+      pointer-events: auto
+
+.ct-flow-loop-hdr-controls
+  position: absolute
+  top: 0
+  bottom: 0
+  display: inline-flex
+  align-items: center
+  gap: 0.3125rem
+  overflow: visible
+  white-space: nowrap
+  z-index: 4
+
+  .flow-multiline-value-container
+    position: relative !important
+    display: inline-flex !important
+    align-items: center
+    gap: 0.25rem
+    font-family: FONT_CODE
+    font-size: 0.8125rem
+
+  // Exact approved loop chevron buttons & iteration pill from the Noir promo videos:
+  // borderless matte `colors-editor-surface-primary` (`#1B1B1B` dark / stone-50 light).
+  .flow-loop-button
+    border: 0 !important
+    box-shadow: none !important
+    border-radius: calc(max(0rem, 0.25em - 0.125rem)) !important
+    background-color: colors-editor-surface-primary !important
+    height: 1.45em !important
+    width: 1.45em !important
+    max-height: 1.45em !important
+    max-width: 1.45em !important
+
+    &:hover:not(:disabled)
+      background-color: colors-ui-surface-primary-secondary-hover !important
+
+  .ct-omniscience-loop
+    display: inline-flex
+    padding: 0 0.45em
+    margin: 0
+    gap: 0.25em
+    height: 1.45em !important
+    line-height: 1.35em !important
+    justify-content: center
+    align-items: center
+    border-radius: calc(max(0rem, 0.25em - 0.125rem))
+    border: 0
+    background: colors-editor-surface-primary
+    color: colors-ui-text-primary-body-subtle
+    white-space: nowrap
+    box-sizing: border-box
+
+  .flow-loop-textarea
+    height: 1.15em
+    line-height: 1.15em
+    min-width: 1.25ch
+    background-color: colors-ui-surface-base-panel
+    font-family: FONT_CODE
+    font-variant-numeric: tabular-nums
+    border: 0.0625rem solid colors-ui-border-secondary
+    border-radius: 0.1875rem
+    padding: 0 0.25em
+    overflow: hidden
+    white-space: nowrap
+    resize: none
+    color: colors-ui-text-primary-body
+    outline: none
+    text-align: center !important
+    box-sizing: content-box
+
+    &:focus
+      border-color: colors-ui-border-action
+
+// Whitespace hover-zone directly before the slider (`[ctrlRight .. tableStartPx - 8px]`):
+// reveals `< N% >` ONLY when the mouse is over this whitespace area (never when over the
+// slider itself!), right-aligned flush with the clickable variable labels below.
+.ct-flow-loop-hdr-table-actions
+  position: absolute
+  top: 0
+  bottom: 0
+  display: inline-flex
+  align-items: center
+  justify-content: flex-end
+  gap: 0.25rem
+  z-index: 5
+  pointer-events: auto
+
+  &:hover
+    .ct-flow-loop-zoom-hover
+      opacity: 1
+      pointer-events: auto
+
+// Always-visible `Focus` button (= fits this loop's columns to ideal legible width!)
+.ct-flow-loop-hdr-controls > button.ct-flow-zoom-fit-btn,
+.ct-flow-loop-hdr-table-actions > button.ct-flow-zoom-fit-btn
+  flex: 0 0 auto !important
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  height: 1.35rem
+  padding: 0 0.4375rem
+  border: 0 !important
+  border-radius: calc(max(0rem, 0.25em - 0.125rem))
+  background: colors-editor-surface-primary !important
+  box-shadow: none !important
+  color: colors-ui-text-primary-body-subtle !important
+  font-family: FONT_UI
+  font-size: 0.6875rem
+  font-weight: 600
+  cursor: pointer
+  line-height: 1
+
+  &:hover
+    color: colors-ui-text-primary-body !important
+    background: colors-ui-surface-primary-secondary-hover !important
+
+  &.is-focused-fit
+    background: by-mode(alpha-tint(colors-blue-500, 22%), alpha-tint(colors-blue-600, 14%)) !important
+    color: by-mode(colors-blue-100, colors-blue-700) !important
+
+// Hover-only zoom percentage control (`< 100% >`, click to type / drag exponentially)
+.ct-flow-loop-zoom-hover
+  display: inline-flex
+  align-items: center
+  gap: 0.0625rem
+  height: 1.35rem
+  border-radius: calc(max(0rem, 0.25em - 0.125rem))
+  border: 0
+  background: colors-editor-surface-primary
+  padding: 0 0.125rem
+  box-sizing: border-box
+  opacity: 0
+  pointer-events: none
+  transition: opacity 120ms ease
+
+  &.is-at-fit
+    box-shadow: inset 0 0 0 0.0625rem by-mode(alpha-tint(colors-blue-400, 35%), alpha-tint(colors-blue-600, 30%))
+
+.ct-flow-loop-zoom-hover > button.ct-flow-zoom-btn
+  flex: 0 0 auto !important
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  height: 1.1rem
+  min-width: 0.95rem
+  padding: 0 0.15rem
+  border: 0 !important
+  border-radius: 0.1875rem
+  background: transparent !important
+  box-shadow: none !important
+  color: colors-ui-text-primary-body-subtle !important
+  font-family: FONT_UI
+  font-size: 0.8125rem
+  font-weight: 600
+  cursor: pointer
+  line-height: 1
+
+  &:hover
+    color: colors-ui-text-primary-body !important
+    background: colors-ui-surface-primary-secondary-hover !important
+
+.ct-flow-loop-zoom-hover > button.ct-flow-zoom-scrub-val
+  flex: 0 0 auto !important
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  height: 1.1rem
+  min-width: 2.3rem
+  padding: 0 0.2rem
+  border: 0 !important
+  border-radius: 0.1875rem
+  background: transparent !important
+  box-shadow: none !important
+  color: colors-ui-text-primary-body !important
+  font-family: FONT_CODE
+  font-size: 0.6875rem
+  font-weight: 600
+  font-variant-numeric: tabular-nums
+  cursor: ew-resize
+  user-select: none
+  line-height: 1
+
+  &:hover
+    background: colors-ui-surface-primary-secondary-hover !important
+
+  &.is-at-fit
+    color: by-mode(colors-blue-300, colors-blue-700) !important
+
+.ct-flow-zoom-input
+  width: 2.5rem
+  height: 1.1rem
+  padding: 0 0.2rem
+  border: 0.0625rem solid by-mode(colors-blue-400, colors-blue-600)
+  border-radius: 0.1875rem
+  background: colors-editor-surface-primary
+  color: colors-ui-text-primary-body
+  font-family: FONT_CODE
+  font-size: 0.6875rem
+  font-weight: 600
+  font-variant-numeric: tabular-nums
+  text-align: center
+  outline: none
+  box-sizing: border-box
+
+// Right side of loop header ViewZone: hosts the REAL approved desktop `noUiSlider`
+// (exact slim 2px track + crisp slim vertical bar thumb from `flow.styl:526-586`
+// and the Noir promotional videos)!
+.ct-flow-loop-hdr-slider-host
+  position: absolute
+  top: 0
+  bottom: 0
+  display: flex
+  align-items: center
+  padding: 0
+  box-sizing: border-box
+  pointer-events: auto
+  overflow: visible
+  z-index: 5
+
+  &.is-inline-slider
+    position: relative
+    top: auto
+    bottom: auto
+    height: 1.375rem
+    flex: 0 0 auto
+    margin-left: 0.5rem
+
+  .flow-loop-slider-container
+    position: relative !important
+    width: 100% !important
+    height: 1.25rem
+    display: flex
+    align-items: center
+    margin: 0
+    overflow: visible
+
+  .flow-loop-slider
+    position: relative !important
+    width: 100% !important
+    height: 0.125rem !important
+    margin: 0 !important
+    border: 0 !important
+    box-shadow: none !important
+    background: colors-ui-surface-primary-tertiary !important
+    overflow: visible !important
+
+    .noUi-base
+      width: 100% !important
+      height: 0.125rem !important
+      background: colors-ui-surface-primary-tertiary !important
+      overflow: visible !important
+
+    .noUi-connects
+      width: 100% !important
+      height: 0.125rem !important
+      border-radius: 62.4375rem
+
+    .noUi-connect
+      background: colors-editor-action-primary !important
+
+    .noUi-origin
+      width: 100% !important
+      height: 0 !important
+      overflow: visible !important
+
+    .noUi-handle
+      display: block !important
+      width: 0.25rem !important
+      right: -0.125rem !important
+      height: 0.875rem !important
+      top: -0.375rem !important
+      border: 0 !important
+      border-radius: 0.125rem !important
+      background: colors-editor-action-tertiary !important
+      box-shadow: none !important
+      cursor: ew-resize
+
+      &::before,
+      &::after
+        display: none !important
+
+.ct-flow-loop-table-scroll
+  position: absolute
+  top: 0
+  bottom: 0
+  overflow-x: hidden
+  overflow-y: hidden
+  box-sizing: border-box
+  border-left: 0.0625rem solid colors-ui-border-primary
+  scrollbar-width: none
+  pointer-events: auto
+
+  &::-webkit-scrollbar
+    display: none
+
+.ct-flow-loop-cells-track
+  position: relative
+  display: flex
+  align-items: center
+  height: 100%
+  box-sizing: border-box
+
+.ct-flow-loop-label-wrap
+  position: absolute
+  top: 0
+  height: 100%
+  transform: translateX(-100%)
+  display: inline-flex
+  align-items: center
+  pointer-events: auto
+  z-index: 3
+
+.ct-flow-loop-inline-widget-host
+  pointer-events: none
+
+.ct-flow-loop-inline-row
+  position: relative
+  height: 1.5rem
+  pointer-events: none
+
+.ct-flow-loop-inline-leader
+  position: absolute
+  top: 0.75rem
+  height: 0
+  border-top: 0.0625rem solid by-mode(alpha-tint(colors-slate-400, 32%), alpha-tint(colors-slate-500, 34%))
+  pointer-events: none
+
+.ct-flow-loop-var-subline
+  height: 1.375rem
+
+.ct-flow-loop-init-cell
+  // Override `button { flex: 0 0 1.75em !important }` from button.styl so loop
+  // label buttons size naturally to their variable name + uniform padding.
+  flex: 0 0 auto !important
+  width: auto !important
+  height: 1.3125rem
+  line-height: 1.1875rem
+  min-width: 1.5rem
+  justify-content: center
+  padding: 0 0.4375rem
+  margin-right: 0 !important
+  gap: 0
+  background: colors-editor-surface-primary
+  border: 0
+  box-shadow: none
+
+  &.is-var-focus-btn
+    cursor: pointer
+    transition: background-color 120ms ease, color 120ms ease
+
+    &:hover
+      background: colors-ui-surface-primary-secondary-hover
+
+      .ct-flow-loop-init-name
+        color: colors-ui-text-primary-body
+
+    &.is-var-focused
+      background: by-mode(alpha-tint(colors-blue-500, 22%), alpha-tint(colors-blue-600, 14%))
+
+      .ct-flow-loop-init-name
+        color: by-mode(colors-blue-100, colors-blue-700)
+        font-weight: 600
+
+.ct-flow-loop-init-name
+  padding: 0
+  border: 0
+  background: transparent
+  color: colors-ui-icon-primary-subtle
+  font-size: 0.72rem
+  font-weight: 500
+  white-space: nowrap
+
+.ct-flow-loop-val-cell
+  flex: 0 0 auto
+  height: 1.375rem
+  display: flex
+  align-items: center
+  justify-content: center
+  padding: 0 0.25rem
+  box-sizing: border-box
+  font-family: FONT_CODE
+  font-size: 0.68rem
+  font-weight: 600
+  font-variant-numeric: tabular-nums
+  color: colors-ui-text-primary-body
+  background: colors-editor-surface-primary
+  border-right: 0.0625rem solid colors-ui-border-secondary
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+  overflow: hidden
+  white-space: nowrap
+  cursor: pointer
+
+  &:hover
+    background: colors-ui-surface-primary-secondary-hover
+
+  &.is-changed
+    background: by-mode(alpha-tint(colors-slate-300, 6%), alpha-tint(colors-slate-700, 5%))
+
+  &.is-not-taken
+    background: by-mode(rgba(18, 18, 18, 0.78), rgba(232, 230, 226, 0.88))
+    color: colors-ui-text-primary-body-subtle
+    opacity: 0.55
+
+  &.is-stretched-cell
+    justify-content: flex-start
+    background: colors-editor-surface-primary
+
+  &.is-active-iter
+    background: by-mode(alpha-tint(colors-slate-200, 10%), alpha-tint(colors-slate-800, 9%))
+    box-shadow: inset 0.0625rem 0 0 colors-ui-border-primary, inset -0.0625rem 0 0 colors-ui-border-primary
+
+    &.is-changed
+      background: by-mode(alpha-tint(colors-slate-200, 12%), alpha-tint(colors-slate-800, 11%))
+
+  &.is-stretched-cell.is-active-iter
+    background: by-mode(alpha-tint(colors-slate-200, 5%), alpha-tint(colors-slate-800, 5%))
+    box-shadow: inset 0.0625rem 0 0 colors-ui-border-secondary, inset -0.0625rem 0 0 colors-ui-border-secondary
+
+  // Distinct seam separating columns from different outer-loop instances
+  // (where a new nested inner-loop run begins).
+  &.is-instance-start
+    border-left: 0.125rem solid by-mode(alpha-tint(colors-slate-300, 52%), alpha-tint(colors-slate-700, 52%))
+
+.ct-flow-loop-val-text
+  position: sticky
+  left: 0.5rem
+  display: inline-flex
+  align-items: center
+  gap: 0.125rem
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+
+.ct-flow-val-before
+  color: colors-ui-text-primary-body
+  font-weight: 600
+
+.ct-flow-val-arrow
+  color: colors-ui-icon-primary-subtle
+  font-family: FONT_CODE
+  font-weight: 400
+  font-variant-ligatures: none
+  padding: 0 0.22em
+
+.ct-flow-val-after
+  color: colors-ui-text-primary-body
+  font-weight: 600
+
+.ct-flow-loop-shrink-cell
+  flex: 0 0 auto
+  height: 0.9375rem
+  box-sizing: border-box
+  border-right: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.10))
+  background: by-mode(rgba(156, 163, 175, 0.26), rgba(100, 96, 90, 0.24))
+  cursor: pointer
+
+  &.is-not-taken
+    background: by-mode(rgba(18, 18, 18, 0.86), rgba(235, 233, 229, 0.92))
+    border-right-color: by-mode(rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.05))
+
+  &.is-active-iter
+    box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(255, 255, 255, 0.78), rgba(28, 25, 23, 0.72))
+
+  &.is-instance-start
+    border-left: 0.125rem solid by-mode(alpha-tint(colors-slate-300, 56%), alpha-tint(colors-slate-700, 56%))
+
+.ct-flow-loop-cont-strip
+  position: relative
+  height: 0.9375rem
+  border-radius: 0.1875rem
+  border: 0
+  background: colors-editor-surface-primary
+  box-shadow: inset 0 0 0 0.0625rem colors-ui-border-secondary
+  box-sizing: border-box
+  cursor: crosshair
+  overflow: hidden
+
+.ct-flow-loop-active-marker
+  position: absolute
+  top: 0
+  bottom: 0
+  width: 0.125rem
+  transform: translateX(-50%)
+  background: colors-editor-action-tertiary
+  box-shadow: 0 0 0 0.0625rem colors-editor-surface-primary
+  pointer-events: none
+  z-index: 6
+
+.ct-flow-loop-cont-divider
+  position: absolute
+  top: 0
+  bottom: 0
+  width: 0.125rem
+  transform: translateX(-50%)
+  background: colors-ui-surface-base-panel
+  box-shadow: inset 0.0625rem 0 0 by-mode(alpha-tint(colors-slate-300, 32%), alpha-tint(colors-slate-700, 32%))
+  pointer-events: none
+
+.ct-flow-loop-hover-cursor
+  position: absolute
+  top: 0
+  bottom: 0
+  width: 0.0625rem
+  background: colors-editor-action-tertiary
+  pointer-events: none
+  z-index: 15
+
+// ---------------------------------------------------------------------------
+// Floating Full-Value Popover & Loop Pixel-Hover Tooltip (Inside Editor)
+// ---------------------------------------------------------------------------
+
+.ct-flow-full-value-popover,
+.ct-flow-loop-hover-tooltip
+  position: absolute
+  z-index: 60
+  min-width: 12.5rem
+  max-width: 24rem
+  padding: 0.5rem 0.625rem
+  border-radius: 0.3125rem
+  background: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  border: 0.0625rem solid colors-ui-border-primary
+  box-shadow: 0 0.5rem 1.5rem by-mode(alpha-tint(black, 55%), alpha-tint(colors-slate-900, 18%))
+  box-sizing: border-box
+  font-size: 0.75rem
+
+  &[hidden]
+    display: none
+
+.ct-flow-loop-hover-tooltip
+  pointer-events: none
+
+.ct-flow-popover-header
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.5rem
+  margin-bottom: 0.25rem
+
+.ct-flow-popover-title
+  font-family: FONT_CODE
+  font-weight: 700
+  color: colors-ui-text-primary-body
+
+.ct-flow-popover-actions
+  display: inline-flex
+  gap: 0.25rem
+
+.ct-flow-popover-btn
+  flex: 0 0 auto !important
+  align-items: center
+  justify-content: center
+  padding: 0.0625rem 0.375rem
+  border-radius: 0.1875rem
+  border: 0.0625rem solid colors-ui-border-secondary
+  background: colors-ui-surface-primary-tertiary
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+  font-size: 0.6875rem
+  cursor: pointer
+
+  &:hover
+    background: colors-ui-surface-primary-secondary-hover
+
+.ct-flow-popover-sub
+  color: colors-ui-text-primary-body-subtle
+  font-size: 0.6875rem
+  margin-bottom: 0.375rem
+
+.ct-flow-popover-value
+  display: block
+  padding: 0.375rem 0.5rem
+  border-radius: 0.1875rem
+  background: colors-editor-surface-primary
+  border: 0.0625rem solid colors-ui-border-secondary
+  font-family: FONT_CODE
+  font-size: 0.72rem
+  color: colors-ui-text-primary-body
+  word-break: break-all
+  white-space: pre-wrap
+
+.ct-flow-tooltip-hdr
+  font-family: FONT_CODE
+  font-size: 0.72rem
+  font-weight: 700
+  color: by-mode(colors-blue-300, colors-blue-700)
+  margin-bottom: 0.25rem
+
+.ct-flow-tooltip-primary
+  font-family: FONT_CODE
+  font-size: 0.78rem
+  font-weight: 700
+  padding: 0.1875rem 0.375rem
+  margin-bottom: 0.3125rem
+  border-radius: 0.1875rem
+  background: by-mode(alpha-tint(colors-amber-500, 16%), alpha-tint(colors-amber-600, 12%))
+  color: by-mode(colors-amber-200, colors-amber-800)
+
+.ct-flow-tooltip-rows
+  display: flex
+  flex-direction: column
+  gap: 0.125rem
+
+.ct-flow-tooltip-row
+  display: flex
+  justify-content: space-between
+  gap: 0.75rem
+  font-family: FONT_CODE
+  font-size: 0.72rem
+
+.ct-flow-tooltip-k
+  color: colors-ui-text-primary-body-subtle
+
+.ct-flow-tooltip-v
+  color: colors-ui-text-primary-body
+  font-weight: 600
+
+.ct-flow-tooltip-hint
+  margin-top: 0.3125rem
+  padding-top: 0.25rem
+  border-top: 0.0625rem solid colors-ui-border-secondary
+  font-family: FONT_UI
+  font-size: 0.6875rem
+  color: colors-ui-text-primary-body-subtle
+
+// ---------------------------------------------------------------------------
+// Per-Editor Multi-Modification Omniscience Right-Click Context Menu (D-61)
+// ---------------------------------------------------------------------------
+
+.ct-omni-context-menu
+  position: absolute
+  z-index: 80
+  min-width: 14.5rem
+  max-width: 19rem
+  max-height: calc(100% - 1rem)
+  overflow-y: auto
+  padding: 0.25rem
+  border-radius: 0.375rem
+  border: 0.03125rem solid colors-ui-border-primary
+  background: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  box-shadow: 0 0.5rem 1.5rem by-mode(alpha-tint(black, 55%), alpha-tint(colors-slate-900, 18%))
+  box-sizing: border-box
+  font-family: FONT_UI
+  font-size: 0.75rem
+  user-select: none
+
+  &[hidden]
+    display: none
+
+.ct-omni-ctx-header,
+.ct-menu-section-header
+  padding: 0.25rem 0.5rem 0.1875rem
+  font-family: FONT_UI
+  font-size: 0.65rem
+  font-weight: 600
+  letter-spacing: 0.04em
+  text-transform: uppercase
+  color: colors-ui-text-primary-body-subtle
+
+.ct-omni-ctx-sep,
+.ct-menu-separator
+  height: 0.0625rem
+  margin: 0.25rem 0.25rem
+  background: colors-ui-border-secondary
+
+.ct-omni-ctx-item
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.5rem
+  width: 100%
+  padding: 0.22rem 0.5rem
+  border: 0
+  border-radius: 0.25rem
+  background: transparent
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+  font-size: 0.75rem
+  text-align: left
+  cursor: pointer
+  box-sizing: border-box
+
+  &:hover:not(:disabled)
+    background: colors-ui-surface-primary-secondary-hover
+
+  &:disabled,
+  &.is-disabled
+    opacity: 0.78
+    cursor: default
+
+.ct-omni-ctx-left
+  display: inline-flex
+  align-items: center
+  gap: 0.45rem
+  min-width: 0
+
+.ct-omni-ctx-check,
+.ct-menu-item-check
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  width: 0.9rem
+  flex: 0 0 0.9rem
+  font-size: 0.72rem
+  color: colors-ui-text-primary-body-subtle
+
+  &.is-checked
+    color: colors-editor-action-primary
+
+.ct-omni-ctx-hint
+  font-size: 0.6875rem
+  color: colors-ui-text-primary-body-subtle
+  white-space: nowrap
+
+.ct-omni-ctx-footer
+  padding: 0.25rem 0.5rem 0.125rem
+  margin-top: 0.125rem
+  border-top: 0.0625rem solid colors-ui-border-secondary
+  font-size: 0.65rem
+  color: colors-ui-text-primary-body-subtle
+
+// ---------------------------------------------------------------------------
+// LiveDiff Harmonious Surfaces Over Added (Green) / Removed (Red) Diff Lines
+// Applies across all 3 Omniscience modes: Default, Inline, and Timeline.
+// ---------------------------------------------------------------------------
+
+.ct-flow-inline-inlay.ct-omni-on-added
+  background: by-mode(rgba(16, 36, 23, 0.82), rgba(188, 232, 202, 0.90)) !important
+  color: by-mode(#F0FDF4, #0F2918) !important
+  box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(134, 239, 172, 0.15), rgba(22, 101, 52, 0.16))
+
+  &.ct-flow-inline-seg-arrow
+    color: by-mode(rgba(187, 247, 208, 0.66), rgba(20, 83, 45, 0.70)) !important
+
+  &.ct-flow-inline-seg-before
+    color: by-mode(rgba(187, 247, 208, 0.74), rgba(20, 83, 45, 0.76)) !important
+
+.ct-flow-inline-inlay.ct-omni-on-removed
+  background: by-mode(rgba(48, 20, 24, 0.82), rgba(247, 206, 210, 0.90)) !important
+  color: by-mode(#FEF2F2, #3B0D11) !important
+  box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(252, 165, 165, 0.16), rgba(153, 27, 27, 0.16))
+
+// Timeline sub-line ViewZones & loop slider headers inside an added diff hunk
+// match Monaco's exact composited green diff wash (insertedTextBackground over
+// insertedLineBackground) so rows stay one seamless, unbroken added block in
+// both Dark and Light themes.
+.ct-flow-nonloop-val-wrap
+  position: absolute
+  top: 0
+  bottom: 0
+  display: flex
+  align-items: center
+  pointer-events: auto
+
+.ct-flow-ml-zone.ct-omni-on-added,
+.ct-flow-loop-hdr-zone.ct-omni-on-added
+  background: linear-gradient(var(--vscode-diffEditor-insertedTextBackground, transparent), var(--vscode-diffEditor-insertedTextBackground, transparent)), var(--vscode-diffEditor-insertedLineBackground, by-mode(rgba(74, 222, 128, 0.15), rgba(34, 197, 94, 0.14)))
+
+.ct-flow-ml-zone.ct-omni-on-removed,
+.ct-flow-loop-hdr-zone.ct-omni-on-removed
+  background: linear-gradient(var(--vscode-diffEditor-removedTextBackground, transparent), var(--vscode-diffEditor-removedTextBackground, transparent)), var(--vscode-diffEditor-removedLineBackground, by-mode(rgba(248, 113, 113, 0.15), rgba(239, 68, 68, 0.14)))
+
+.ct-omni-on-added
+  .ct-flow-loop-init-cell
+    background: by-mode(rgba(16, 36, 23, 0.78), rgba(188, 232, 202, 0.88))
+    box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(134, 239, 172, 0.14), rgba(22, 101, 52, 0.16))
+
+    .ct-flow-loop-init-name
+      color: by-mode(rgba(187, 247, 208, 0.74), rgba(20, 83, 45, 0.76))
+
+    &.is-var-focus-btn:hover
+      background: by-mode(rgba(26, 58, 38, 0.88), rgba(168, 224, 186, 0.94))
+
+      .ct-flow-loop-init-name
+        color: by-mode(#F0FDF4, #0F2918)
+
+  .ct-flow-loop-val-cell
+    background: by-mode(rgba(16, 36, 23, 0.78), rgba(188, 232, 202, 0.88))
+    border-right-color: by-mode(rgba(134, 239, 172, 0.14), rgba(22, 101, 52, 0.16))
+    color: by-mode(#F0FDF4, #0F2918)
+
+    &.is-active-iter
+      background: by-mode(rgba(36, 78, 52, 0.90), rgba(154, 218, 175, 0.92))
+      color: by-mode(#FFFFFF, #0A2113)
+
+    &.is-not-taken
+      background: by-mode(rgba(12, 27, 17, 0.62), rgba(204, 238, 214, 0.72))
+
+  .ct-flow-loop-scroll-box
+    border-left-color: by-mode(rgba(134, 239, 172, 0.22), rgba(22, 101, 52, 0.22))
+
+  .ct-omni-connector-path
+    stroke: by-mode(rgba(134, 239, 172, 0.34), rgba(22, 101, 52, 0.30))
+
+  .ct-omni-connector-dot
+    fill: by-mode(rgba(134, 239, 172, 0.52), rgba(22, 101, 52, 0.48))
+
+  .ct-flow-loop-inline-leader
+    border-top-color: by-mode(rgba(134, 239, 172, 0.34), rgba(22, 101, 52, 0.30))

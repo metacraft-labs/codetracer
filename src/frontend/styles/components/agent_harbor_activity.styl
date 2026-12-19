@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "font_stacks"
 // Agent Harbor session activity timeline
 // (isonim_agent_harbor_session_activity_view.nim): the cardless timeline of
 // one session, framed as the Agent Activity panel. A file of its own so the
@@ -226,7 +227,7 @@ AH_ACTIVITY_TURN_GAP = 0.5rem      // above each turn after the first
 
 .ah-activity-role-mono
   color: colors-ui-text-primary-body
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
 
 // The loading, empty and cannot-be-loaded notices, and the error block.
 .ah-activity-notice

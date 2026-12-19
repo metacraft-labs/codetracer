@@ -21,6 +21,8 @@ cd "$(dirname "$0")/../.."
 # name|reason
 exceptions=(
 	"codetracer-appimage|flake package not shipped through CI: AppImages are built by appimage-scripts/ (release.yml), and no release doc or script references the package"
+	"codetracer-gpui|macOS-only for now (meta.platforms aarch64-darwin): built on an aarch64-darwin host and installed from the dotfiles; no CI job has a macOS Nix runner that builds it"
+	"codetracer-zgui|as codetracer-gpui"
 	"chromedriver-102|a pinned chromedriver for manual browser testing; referenced only commented out (nix/shells/armShell.nix)"
 	"darwin-lzma-native-clang|a macOS-only build helper: node-modules-derivation takes it only when stdenv.isDarwin"
 	"darwin-lzma-native-cxx|as darwin-lzma-native-clang"

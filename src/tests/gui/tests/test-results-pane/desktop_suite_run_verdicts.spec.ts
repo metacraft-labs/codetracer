@@ -155,9 +155,20 @@ async function sessionTabs(ctPage: any): Promise<{ count: number; active: number
   });
 }
 
-/** Back to the edit session's tab (the first), by clicking it. */
+/** Back to the edit session's tab (the first), by clicking it.
+ *
+ * A recording of the edit session's own workspace opens as a sub-tab of that
+ * session's tab (`.session-subtab`, the trace sub-tabs of the session bar), so
+ * the first `.session-tab` is already the active group and a click on it shows
+ * nothing new. The edit session is then the group's main sub-tab
+ * (`data-subtab-kind="main"`); without sub-tabs it is the first tab. */
 async function showEditTab(ctPage: any) {
-  await ctPage.locator(".session-tab").first().click();
+  const main = ctPage.locator(".session-tab").first().locator(".session-subtab[data-subtab-kind='main']");
+  if (await main.count()) {
+    await main.first().click();
+  } else {
+    await ctPage.locator(".session-tab").first().click();
+  }
   await expect.poll(async () => (await sessionTabs(ctPage)).active, { timeout: 30_000 }).toBe(0);
   // The edit session's container is shown again, its Tests pane as it was.
   await expect(ctPage.locator("#session-container-0 .test-results-row").first()).toBeVisible({

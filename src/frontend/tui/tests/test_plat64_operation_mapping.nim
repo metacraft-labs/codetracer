@@ -13,7 +13,10 @@
 ##   * nothing in the three tables names an operation the catalogue does not
 ##     have, nor a member the enums do not have (the other direction);
 ##   * an operation table refuses a name no catalogue has, and refuses a name
-##     twice.
+##     twice;
+##   * every client action's operation binds in an operation table, as GPUI's
+##     menu-actions table binds them when a window starts, and the editor's
+##     save rows still reach the vocabulary's host intents.
 ##
 ## No mocks: the tables are the shipped constants, the enums the shipped enums.
 
@@ -24,6 +27,8 @@ import ../app/input/operation_dispatch
 import ../../headless_app/pane_clicks
 import ../../viewmodel/keymap/[client_actions, operation_catalogue, base_rows]
 import ../../viewmodel/input/operation_table
+import ../../viewmodel/keymap/[cua_keymap, emacs_keymap]
+import ../../viewmodel/editor/[editor_state, operations, selection, wrap]
 
 const FrontendSource = staticRead(
   "../../../common/common_types/codetracer_features/frontend.nim")
@@ -139,6 +144,49 @@ suite "the operation table's shape (§3.1)":
     expect OperationTableError:
       t.bindOp("debugger.no-such-operation",
            proc(c: OperationCall[int]; x: var Ctx): bool = true)
+
+  test "a namespaced name the vocabulary does not have does not bind":
+    let t = newOperationTable[int, Ctx]("test")
+    expect OperationTableError:
+      t.bindOp("editor.no-such-operation",
+           proc(c: OperationCall[int]; x: var Ctx): bool = true)
+    check isKnownOperation("editor.save")
+    check isKnownOperation("save")
+    check not isKnownOperation("editor.no-such-operation")
+    check not isKnownOperation("editor.debugger.step-over")
+    check not isKnownOperation("no-namespace.save")
+
+  test "every client action's operation binds, as a GPUI window binds them":
+    # gpui/main.nim builds its "menu-actions" table from ClientActionOperations
+    # when a window starts; one name bindOp refuses raises there and the
+    # window exits. `named` (operationProblem) accepted `editor.save` while
+    # bindOp refused it, which is how that went unnoticed.
+    let actions = newOperationTable[int, Ctx]("menu-actions")
+    for (op, _) in ClientActionOperations:
+      let (name, _) = splitOperation(op)
+      if not isKnownOperation(name): checkpoint(name & " does not bind")
+      check isKnownOperation(name)
+      check named(op) == isKnownOperation(name)
+      if isKnownOperation(name) and not actions.holds(name):
+        actions.bindOp(name, proc(c: OperationCall[int]; x: var Ctx): bool = true)
+    check actions.holds("editor.save")
+
+  test "the save rows still run the vocabulary's save intents":
+    # `editor.save` is the editing vocabulary's `save` (a host intent), not a
+    # catalogued operation: a keymap row reaches it through vocabularyName.
+    var saveRows = 0
+    for row in CuaRows & EmacsRows:
+      if row.operation notin ["editor.save", "editor.save-as", "editor.save-all"]:
+        continue
+      inc saveRows
+      check not isCatalogued(row.operation)
+      let vocab = vocabularyName(row.operation)
+      let r = applyOperation(initEditorState("x", caretSelection(0)), vocab,
+                             OpArgs(), WrapSettings(policy: DefaultColumnPolicy))
+      check r.intents.len == 1
+      if r.intents.len == 1:
+        check $r.intents[0].kind == vocab
+    check saveRows >= 6
 
   test "a name bound twice does not bind":
     let t = newOperationTable[int, Ctx]("test")

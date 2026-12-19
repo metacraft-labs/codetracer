@@ -38,6 +38,7 @@ import
 from isonim/web/dom_api import nil
 from ./tab_answer_routing import deliverPendingTabAnswers
 from ./test_results import forgetTestResultsVM
+from ./ci_panel import forgetCiPanelVM
 
 import kdom except Location
 
@@ -573,6 +574,7 @@ proc closeSession*(data: Data, targetIndex: int) =
   let closingVMs = viewModelsOf(closingSession)
   if not closingVMs.isNil:
     forgetTestResultsVM(closingVMs.testResultsVM)
+    forgetCiPanelVM(closingVMs.ciPanelVM)
   # Its plugins stop with it (Extensibility-Model.md §11.8).
   if not pluginTabClosed.isNil and not closingSession.dapApi.isNil:
     pluginTabClosed(closingSession.dapApi.sessionId)

@@ -30,6 +30,11 @@ type
     activity*: proc(id: string; width, height: int): StyledGrid {.closure.}
       ## Session `id`'s activity, drawn `width` x `height` cells, for its
       ## tab's body below the facts (nil: the host draws none).
+    tabPress*: proc(id: string; row, col: int): bool {.closure.}
+      ## CTF-M13: a press at (`row`, `col`) of session `id`'s last drawn
+      ## tab body (what `activity` drew): the control there runs (a held
+      ## card's or the composer's button, a field takes the focus); false
+      ## when no control is there.
     activityOperation*: proc(id, operation: string): bool {.closure.}
       ## Runs `operation` (a key resolved in the `sessionActivity` scope)
       ## on session `id`'s activity; false when it is not the activity's.

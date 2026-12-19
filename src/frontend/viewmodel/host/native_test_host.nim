@@ -44,7 +44,7 @@
 ## a spawn error) — refused, which the desktop host settles at once. There is
 ## no fourth.
 
-import std/[algorithm, monotimes, os, osproc, strutils, times]
+import std/[algorithm, monotimes, options, os, osproc, strutils, times]
 when defined(posix):
   import std/posix
 
@@ -55,6 +55,7 @@ import ../viewmodels/desktop_test_host
 import ../viewmodels/test_catalog_answer
 import ../viewmodels/replay_open_setting
 import ../viewmodels/edit_mode_toolbar
+import ./test_staleness
 from ../platform/capabilities import desktopProfile
 import ./native_state
 from ../../../ct/trace/recorder_output import recordingIdFromOutput,
@@ -278,6 +279,23 @@ proc dispatchSuite(h: NativeTestHost; root: string): string =
   h.startJob(nrkSuite, @[ct, "test", "run", "--workspace", root,
                          "--events", events], root)
 
+proc dispatchSingleTest(h: NativeTestHost; root, relFile, selector: string): string =
+  ## `ct test run --workspace <root> [--file <file>] --events <file>`
+  ## (`TR-AREQ2`: Run Without Recording).
+  let ct = if h.ctBinary.isNil: "" else: h.ctBinary()
+  if ct.len == 0:
+    return NoCtBinaryText
+  let events = ctTmpDir() / SuiteRunsDirName /
+               ($getCurrentProcessId() & "-single-events-" & $(h.serial + 1) &
+                "-" & $int(epochTime() * 1000) & ".jsonl")
+  var argv = @[ct, "test", "run", "--workspace", root]
+  if relFile.len > 0:
+    argv.add "--file"
+    argv.add relFile
+  argv.add "--events"
+  argv.add events
+  h.startJob(nrkSuite, argv, root)
+
 proc dispatchRecord(h: NativeTestHost; selector, file: string;
                     line: int): string =
   ## `ct record-test <selector> <file> <line> 1 --with-diff=HEAD
@@ -338,9 +356,11 @@ proc setReplayOpen*(h: NativeTestHost; policy: TraceOpenPolicy): string =
 proc newNativeTestHost*(vm: TestResultsVM; projectRoot: NativeProjectRoot;
                         ctBinary: NativeCtBinary;
                         resolveFolder: NativeResolveFolder;
-                        openFolder: NativeOpenFolder): NativeTestHost =
-  ## The host, installed on `vm`: the header ▶ and the three row actions, as
-  ## `ui_js` installs the desktop's.
+                        openFolder: NativeOpenFolder;
+                        goToSource: TestGoToSourceProc = nil): NativeTestHost =
+  ## The host, installed on `vm`: the header ▶, the smart single-button row
+  ## actions, `codetracer test` incremental staleness checking (`TR-AREQ1`),
+  ## and the right-click context menu secondary actions (`TR-AREQ2`).
   let h = NativeTestHost(vm: vm, projectRoot: projectRoot, ctBinary: ctBinary,
                          resolveFolder: resolveFolder, openFolder: openFolder)
   h.host = newDesktopTestHost(vm,
@@ -361,6 +381,20 @@ proc newNativeTestHost*(vm: TestResultsVM; projectRoot: NativeProjectRoot;
     openRecording = proc(testId, recordingId: string;
                          policy: TraceOpenPolicy): string =
       h.openRecordingFolder(testId, recordingId, policy))
+  h.host.installDesktopSecondaryRowActions(
+    singleTestDispatch = proc(root, file, selector: string): string =
+      h.dispatchSingleTest(root, file, selector),
+    goToSource = goToSource,
+    deleteRecording = proc(testId, recordingId: string): string =
+      let root = if h.projectRoot.isNil: "" else: h.projectRoot()
+      if root.len > 0:
+        removeCtTestBaseline(root, testId)
+      h.note = "deleted cached recording for " & testId
+      "")
+  vm.setStalenessChecker(makeCtTestStalenessChecker(
+    workspaceRoot = proc(): string =
+      if h.projectRoot.isNil: "" else: h.projectRoot(),
+    resolveFolder = resolveFolder))
   h
 
 # ---------------------------------------------------------------------------
@@ -393,6 +427,13 @@ proc settleRecord(h: NativeTestHost; job: NativeTestJob; exitCode: int) =
   else:
     error = recordTestFailureSentence(exitCode,
       (if signal > 0: $signal else: ""), stdoutText, stderrText, "")
+  let pendingTestId =
+    if h.host.pending.isSome: h.host.pending.get.testId else: ""
+  if recordingId.len > 0 and pendingTestId.len > 0 and not h.resolveFolder.isNil:
+    let root = if h.projectRoot.isNil: "" else: h.projectRoot()
+    let traceDir = h.resolveFolder(recordingId)
+    if root.len > 0 and traceDir.len > 0:
+      discard recordCtTestBaseline(root, pendingTestId, traceDir)
   h.host.settleDesktopTestRun(
     recordingId = recordingId,
     recordedAtText = (if recordingId.len > 0: localTimeText() else: ""),

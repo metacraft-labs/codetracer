@@ -118,7 +118,8 @@ const
   TerminalMarkColours*: array[ScreenMarkKind, string] = [
     DesignTokenHex[dtColorsUiTextWarningPrimary][dmDark],
     DesignTokenHex[dtColorsUiTextInformationPrimary][dmDark],
-    DesignTokenHex[dtColorsUiTextSuccessPrimary][dmDark]]
+    DesignTokenHex[dtColorsUiTextSuccessPrimary][dmDark],
+    DesignTokenHex[dtColorsUiTextPrimaryCaption][dmDark]]
 
 proc initGTerminalPane*(): GTerminalPane =
   GTerminalPane(follow: true, scrubSent: -1)

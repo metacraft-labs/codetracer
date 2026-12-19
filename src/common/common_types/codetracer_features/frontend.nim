@@ -387,7 +387,19 @@ type
     # The active file's soft word wrap (`viewmodels/word_wrap_setting`):
     # View > Word Wrap, the palette's View: Toggle Word Wrap, `Alt+Z`.
     # Appended, for the same reason.
-    aToggleWordWrap               # View > Word Wrap
+    aToggleWordWrap,              # View > Word Wrap
+    # VIEW > FONTS (D-81): the face code and program data are drawn in,
+    # one action per choice (`viewmodels/code_font_setting`), in the menu's
+    # order. Appended, for the same reason.
+    aCodeFont0,                   # View > Fonts > Space Mono
+    aCodeFont1,                   # View > Fonts > Fira Code
+    aCodeFont2,                   # View > Fonts > Silka Mono
+    aCodeFont3,                   # View > Fonts > Commit Mono
+    aCodeFont4,                   # View > Fonts > Cascadia Code
+    aCodeFont5,                   # View > Fonts > Victor Mono
+    aCodeFont6,                   # View > Fonts > SF Mono
+    aCodeFont7,                   # View > Fonts > Recursive Mono
+    aExtensions                   # View > Extensions (opens Extensions virtual page tab)
 
   InputShortcutMap* = TableLike[langstring, langstring]
 
@@ -424,6 +436,8 @@ type
     frontendSocket*: SocketAddressInfo
     backendSocket*: SocketAddressInfo
     idleTimeoutMs*: int
+    collabJoinUrl*: langstring
+    collabDisplayName*: langstring
     rawTestStrategy*: langstring
     diff*: Diff
     withDiff*: bool
@@ -577,6 +591,30 @@ type
       ## What the circuit costs, as `nargo info --json` reports it. See
       ## `src/common/noir_constraints.nim` for why the rows are per ACIR
       ## function rather than the per-module roll-up §1a's picture draws.
+    CellHistory = 50
+      ## Terminal Output per-cell write history (Terminal-Output-Pane.md §§5-6).
+      ## Additive tab opened beside `Content.State` (Variables / Watch) when a
+      ## terminal cell is clicked in Screen view, mirroring `PixelHistory`.
+    SequenceDiagram = 51
+      ## Multi-process Sequence Diagram pane (`ct/sequence-diagram-load`),
+      ## strictly backend-windowed and lazily virtualized. Absent from default
+      ## single-process layouts; opened on demand in multi-process sessions.
+    CI = 52
+    CiLog = 53
+      ## CodeTracer CI narrow-sidebar panel (`CIP-AREQ1`–`CIP-AREQ4`). Placed
+      ## beside Files / VCS / Tests in the default left sidebar stack; opens
+      ## CI logs as read-only virtual files (`ct-ci://...`) in the editor area.
+    ExtensionsPage = 54
+      ## Extensions Marketplace virtual page tab (`ct-virtual://extensions`)
+      ## opened inside the main editor area (`ExtensionsPageVM`, EXT-AREQ1).
+    Notifications = 55
+      ## View › Notifications: every notice this window was given, newest
+      ## first, laid out as the PROBLEMS pane. A sidebar pane: `ui/layout`
+      ## pins it to the RIGHT auto-hide edge on startup (the way BUILD and
+      ## PROBLEMS go to the bottom one), so it reveals, pins, docks and
+      ## unpins like every other sidebar pane. Drawn by `ui/status`, which
+      ## owns the notifications, into the pane's `notificationsComponent-0`
+      ## container wherever that container is.
 
   ConnectionLossReason* = enum
     ConnectionLossNone,
@@ -727,6 +765,7 @@ proc editModeHiddenContentIds*(): seq[int] =
     ord(Content.AgentActivityDeepReview),
     # Content.FrameViewer removed in M3 — pane no longer dispatched.
     ord(Content.PixelHistory),
+    ord(Content.CellHistory),
     ord(Content.ShaderDebug),
     ord(Content.VideoPlayer)
   ]
@@ -812,14 +851,15 @@ proc paneHomesForMode*(mode: LayoutMode): seq[seq[int]] =
   case mode
   of DebugMode, CalltraceLayoutMode:
     @[
-      @[ord(Content.TestResults), ord(Content.Filesystem)]
+      @[ord(Content.TestResults), ord(Content.Filesystem)],
+      @[ord(Content.CI), ord(Content.Filesystem)]
     ]
   of EditMode, QuickEditMode, InteractiveEditMode:
-    # CONSTRAINTS keeps its column here and TESTS does not: the editing surface
-    # has no EVENT LOG to nest CONSTRAINTS under (`modeHiddenContentIds`), and
-    # a circuit's cost is a thing you act on while editing the circuit.
+    # CONSTRAINTS keeps its column here and TESTS/CI nest in the narrow left
+    # sidebar stack alongside Files and VCS (`CIP-AREQ3`).
     @[
-      @[ord(Content.TestResults), ord(Content.Filesystem)]
+      @[ord(Content.TestResults), ord(Content.Filesystem)],
+      @[ord(Content.CI), ord(Content.Filesystem)]
     ]
 
 proc modeDefaultOmittedContentIds*(mode: LayoutMode): seq[int] =

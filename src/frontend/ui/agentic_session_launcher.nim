@@ -681,7 +681,7 @@ proc waitForEvidenceDeepReview*(launcher: AgenticSessionLauncher): cstring =
     cstring($request))
   if not launcher.vm.handleAgentEvidenceRpcPayload($notificationRaw):
     raise newException(ValueError,
-      "CodeTracer evidence command did not activate DeepReview")
+      "CodeTracer evidence command did not activate LiveDiff")
   launcher.syncProductPanels()
   let response = launcher.snapshot()
   let notification = parseJson($notificationRaw)

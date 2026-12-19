@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 .history-list
   position: absolute
   display: flex
@@ -21,7 +22,7 @@
       width: 100%
       padding-left: 0.5rem
       padding-right: 0.5rem
-      font-family: "SpaceGrotesk"
+      font-family: FONT_UI
       color: colors-ui-text-primary-body
       border-radius: 0.25rem
       font-size: 0.875rem
@@ -31,7 +32,7 @@
 
 
       &:hover
-        background: colors-ui-surface-primary-secondary-hover
+        background: LIST_HOVER_BG
 
       &:focus
         outline: none
@@ -262,7 +263,7 @@
     border: 0
     background: transparent
     color: inherit
-    font-family: "SpaceGrotesk"
+    font-family: FONT_UI
     font-size: 0.875rem
     line-height: 1.5rem
     padding: 0.125rem 0.5rem

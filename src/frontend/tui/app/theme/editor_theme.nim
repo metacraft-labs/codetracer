@@ -73,7 +73,8 @@ const
     tcVariable: "variable",
     tcNamespace: "namespace",
     tcAttributeName: "attribute.name",
-    tcMetatag: "metatag"]
+    tcMetatag: "metatag",
+    tcFunction: "support.function"]
     ## **THE TABLE.** Indexed by `TokenClass`, so a class added without a row
     ## does not compile.
 
@@ -117,7 +118,8 @@ const MonacoScopeClass*: seq[(string, TokenClass)] = @[
   ("delimiter", tcPunctuation), ("delimiter.bracket", tcBracket),
   ("tag", tcTag), ("regexp", tcRegexp), ("variable", tcVariable),
   ("namespace", tcNamespace), ("attribute.name", tcAttributeName),
-  ("metatag", tcMetatag)]
+  ("metatag", tcMetatag), ("support.function", tcFunction),
+  ("entity.name.function", tcFunction), ("identifier.function", tcFunction)]
   ## Every theme rule a token of the exported tokenizers can resolve to, and
   ## the class painted for it. A rule the tokenizers cannot reach has no row;
   ## `tests/test_plat47_monaco_lexers.nim` walks every token the definitions

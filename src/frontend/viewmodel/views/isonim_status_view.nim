@@ -76,6 +76,18 @@ type
     text*: string
     dismissible*: bool
     actions*: seq[StatusNotificationActionRecord]
+    timeText*: string
+      ## When it arrived, "14:05:31" (local time). Shown on the history's
+      ## rows only; empty: no time column text.
+
+  NotificationHistoryFilter* = enum
+    ## The history's filter buttons, laid out as the Problems panel's
+    ## (All · Errors · Warnings), plus Info, which also holds the success
+    ## notices (they carry no problem to act on).
+    nhfAll = "all"
+    nhfErrors = "error"
+    nhfWarnings = "warning"
+    nhfInfo = "info"
 
   StatusBaseModel* = object
     language*: string
@@ -150,14 +162,39 @@ type
     hideEncoding*: bool
     hideCursorPosition*: bool
 
+  ReportPanelState* = enum
+    ## The four states of the "Report a problem" panel (Figma
+    ## `issue-report-panel`, node 5793:2750).
+    rpEditing   ## the form; empty or partly filled
+    rpSending   ## inputs locked, "Sending…" in place of the send button
+    rpFailed    ## the text is kept, an inline error, "Try again"
+    rpSent      ## a confirmation with the report's reference
+
+  StatusReportModel* = object
+    ## Everything the panel shows. The text lives here, not only in the DOM,
+    ## because the status shell rebuilds its DOM whenever its structure
+    ## changes (a notification arriving, say), and typed text must survive.
+    state*: ReportPanelState
+    title*: string
+    description*: string
+    attachLogs*: bool
+    attachTrace*: bool
+    attachScreenshot*: bool
+    traceLabel*: string
+      ## The trace row's caption, e.g. "ui_panels_tour.rb". Empty: no trace is
+      ## open, so the "This trace" row is not drawn.
+    reference*: string
+      ## The id the server gave the report. Empty: the sent state shows no
+      ## Reference line.
+    errorText*: string
+
   StatusShellModel* = object
     activeNotifications*: seq[StatusNotificationRecord]
     hasOperationNotification*: bool
     operationNotification*: StatusNotificationRecord
     base*: StatusBaseModel
-    showNotifications*: bool
-    notificationHistory*: seq[StatusNotificationRecord]
     showBugReport*: bool
+    report*: StatusReportModel
 
   StatusShellCallbacks* = object
     onPauseActiveNotifications*: proc()
@@ -166,6 +203,15 @@ type
     onNotificationAction*: proc(notificationIndex: int; actionIndex: int)
     onCopyLocation*: proc()
     onSendBugReport*: proc(title: string; description: string)
+      ## Send (or Try again) pressed, or Cmd/Ctrl + Enter in a field.
+    onReportEdit*: proc(title: string; description: string)
+      ## Typing in either field: keeps the model's copy current.
+    onReportToggle*: proc(attachment: string; on: bool)
+      ## One attachment ticked or unticked: "logs", "trace" or "screenshot".
+    onReportClose*: proc()
+      ## ×, Cancel, Done or Escape.
+    onReportViewLogs*: proc()
+    onReportCopyReference*: proc()
     onSelectBuildStatus*: proc()
       ## PLAT-56 (§3.10): the build indicator pressed — the Build Output pane
       ## revealed.
@@ -221,6 +267,87 @@ proc actionHandler(callbacks: StatusShellCallbacks;
   ## the reason `dismissHandler` gives.
   result = proc() = callbacks.invokeAction(notificationIndex, actionIndex)
 
+# ---------------------------------------------------------------------------
+# Notification history: the Notifications panel. It lives in the right
+# sidebar like the other side panels (auto-hide strip, pin, dock), so the
+# panel's tab carries the title and the ×. Its content is laid out as the
+# Problems panel (`isonim_errors_view`): a header band with the counts at the
+# left and the filter buttons at the right, then one row per notice: a
+# severity edge, the icon, the message, the time. It reuses the Problems
+# panel's classes (`problems.styl`) so the two read as one family;
+# `notifications.styl` adds only what Problems has no counterpart for (the
+# time and the icon).
+# ---------------------------------------------------------------------------
+
+type
+  NotificationHistoryModel* = object
+    history*: seq[StatusNotificationRecord]
+      ## Every notice of the session, newest first.
+    filter*: NotificationHistoryFilter
+      ## The active filter button; `nhfAll` by default.
+
+  NotificationHistoryCallbacks* = object
+    onFilter*: proc(filter: NotificationHistoryFilter)
+      ## One of the filter buttons pressed.
+    onAction*: proc(notificationIndex: int; actionIndex: int)
+      ## One of a notice's action buttons pressed.
+
+const
+  NotificationHistoryTitle* = "Notifications"
+  NotificationHistoryEmptyText* = "No notifications."
+    ## The list's empty state; `.problems-empty` centres it (D-78).
+  NotificationHistoryFilterLabels*: array[NotificationHistoryFilter, string] =
+    ["All", "Errors", "Warnings", "Info"]
+
+proc historySeverity*(kindClass: string): string =
+  ## A notice's kind as one of the history's three severities: "error",
+  ## "warning", or "info" (info and success).
+  case kindClass
+  of "error": "error"
+  of "warning": "warning"
+  else: "info"
+
+proc historyMatches*(record: StatusNotificationRecord;
+                     filter: NotificationHistoryFilter): bool =
+  ## Whether `record` shows under `filter`.
+  filter == nhfAll or historySeverity(record.kindClass) == $filter
+
+proc historyCount*(history: seq[StatusNotificationRecord];
+                   filter: NotificationHistoryFilter): int =
+  ## How many notices `filter` shows.
+  for record in history:
+    if record.historyMatches(filter):
+      inc result
+
+proc historyFilterClass(model: NotificationHistoryModel;
+                        filter: NotificationHistoryFilter): string =
+  if model.filter == filter:
+    "problems-filter-btn active"
+  else:
+    "problems-filter-btn"
+
+proc historyRowClass(record: StatusNotificationRecord): string =
+  ## The Problems row and its severity edge; success keeps its own edge
+  ## colour (`notifications.styl`).
+  let edge =
+    if record.kindClass == "success": "success"
+    else: historySeverity(record.kindClass)
+  "problems-row notification-history-row problems-severity-" & edge
+
+proc historyFilterHandler(callbacks: NotificationHistoryCallbacks;
+                          filter: NotificationHistoryFilter): proc() =
+  ## Per button, for the loop-capture reason `dismissHandler` gives.
+  result = proc() =
+    if not callbacks.onFilter.isNil:
+      callbacks.onFilter(filter)
+
+proc historyActionHandler(callbacks: NotificationHistoryCallbacks;
+                          notificationIndex, actionIndex: int): proc() =
+  ## Per button, for the loop-capture reason `dismissHandler` gives.
+  result = proc() =
+    if not callbacks.onAction.isNil:
+      callbacks.onAction(notificationIndex, actionIndex)
+
 proc invokeCopyLocation(callbacks: StatusShellCallbacks) =
   if not callbacks.onCopyLocation.isNil:
     callbacks.onCopyLocation()
@@ -244,6 +371,41 @@ proc notificationClass(notification: StatusNotificationRecord): string =
   "status-notification ct-notification ct-notification-" &
     notification.kindClass & "-" & notification.variantClass
 
+const
+  ReportStateClass*: array[ReportPanelState, string] =
+    ["editing", "sending", "failed", "sent"]
+  ReportTitleMax* = 200
+  ReportDescriptionMax* = 2000
+    ## Figma: the counter under "What happened?" reads "n / 2000".
+  DefaultReportError* = "CodeTracer could not reach the server. Your text " &
+    "is kept — check your connection and try again."
+
+when defined(macosx) or defined(js):
+  # The JS build cannot ask the OS at compile time; the hint is fixed up from
+  # `navigator.platform` after render (see `wireReportPanel`).
+  const SendShortcutHint = "Cmd + Enter to send"
+else:
+  const SendShortcutHint = "Ctrl + Enter to send"
+
+proc counterText*(description: string): string =
+  ## "131 / 2000". Counts characters as the browser's `maxlength` does
+  ## (UTF-16 units), close enough for a counter that never blocks.
+  $description.len & " / " & $ReportDescriptionMax
+
+proc sentText(report: StatusReportModel): string =
+  ## Names only what was actually attached.
+  var parts: seq[string] = @[]
+  if report.attachLogs: parts.add "logs"
+  if report.attachTrace: parts.add "trace"
+  if report.attachScreenshot: parts.add "screenshot"
+  case parts.len
+  of 0: "Thanks — the CodeTracer team has your report."
+  of 1: "Thanks — the CodeTracer team has your report and " & parts[0] & "."
+  of 2: "Thanks — the CodeTracer team has your report, " & parts[0] &
+          " and " & parts[1] & "."
+  else: "Thanks — the CodeTracer team has your report, " & parts[0] & ", " &
+          parts[1] & " and " & parts[2] & "."
+
 proc copyTooltipClass(active: bool): string =
   if active:
     "custom-tooltip active"
@@ -257,7 +419,7 @@ proc notificationSignature(notification: StatusNotificationRecord): string =
   ## in-place update path for it and no benefit in distinguishing the cases.
   result = $notification.index & "\x1f" & notification.kindClass & "\x1f" &
     notification.variantClass & "\x1f" & notification.text & "\x1f" &
-    (if notification.dismissible: "1" else: "0")
+    (if notification.dismissible: "1" else: "0") & "\x1f" & notification.timeText
   for action in notification.actions:
     result.add("\x1f" & action.label)
 
@@ -330,18 +492,17 @@ proc statusStructureSignature*(model: StatusShellModel): string =
     result.add("|cn:" & $model.base.certificate.detail.len)
     for row in model.base.certificate.detail:
       result.add("\x1e" & row.label)
-  result.add("|nh:" & (if model.showNotifications: "1" else: "0"))
   result.add("|br:" & (if model.showBugReport: "1" else: "0"))
+  if model.showBugReport:
+    result.add("|rs:" & $model.report.state & "|rt:" &
+      (if model.report.traceLabel.len > 0: "1" else: "0") & "|rr:" &
+      model.report.reference & "\x1e" & model.report.errorText)
   result.add("|op:" & (if model.hasOperationNotification: "1" else: "0"))
   if model.hasOperationNotification:
     result.add("\x1e" & notificationSignature(model.operationNotification))
   result.add("|an:" & $model.activeNotifications.len)
   for notification in model.activeNotifications:
     result.add("\x1e" & notificationSignature(notification))
-  if model.showNotifications:
-    result.add("|hi:" & $model.notificationHistory.len)
-    for notification in model.notificationHistory:
-      result.add("\x1e" & notificationSignature(notification))
 
 proc renderStatusShell*[R, N](
     r: R;
@@ -543,6 +704,8 @@ proc renderStatusShell*[R, N](
                 `aria-live` = "polite",
                 title = model.base.disconnectedTitle):
               text model.base.disconnectedText
+          span(id = "ct-collab-status-host", class = "ct-collab-status-host"):
+            discard
           span(id = "location-status"):
             if model.base.showFinished:
               span(class = "finished"):
@@ -565,59 +728,173 @@ proc renderStatusShell*[R, N](
         tdiv(id = CollapsedIconZoneRightHostId, class = CollapsedIconZoneClass):
           discard
 
-      if model.showNotifications:
-        tdiv(id = "notifications-container"):
-          tdiv(class = "status-notification-header"):
-            text "Notifications"
-          for modelIndex in 0 ..< model.notificationHistory.len:
-            var notification = model.notificationHistory[modelIndex]
-            let notificationIndex = notification.index
-            tdiv(class = notificationClass(notification)):
-              tdiv(class = "notification-wrapper"):
-                tdiv(class = "notification-icon " & notification.kindClass):
-                  discard
-                tdiv(class = "notification-message"):
-                  text notification.text
-                if notification.dismissible:
-                  tdiv(
-                      class = "notification-button dismiss-notification-button " &
-                        notification.kindClass, title = "Dismiss",
-                      onclick = dismissHandler(callbacks, notificationIndex)):
+      if model.showBugReport:
+        let report = model.report
+        let locked = report.state == rpSending
+        tdiv(id = "bug-report-container",
+             class = "ct-report-panel ct-report-panel--" & ReportStateClass[report.state],
+             role = "dialog", `aria-label` = "Report a problem"):
+          tdiv(class = "ct-report-header"):
+            span(class = "ct-report-header-icon", `aria-hidden` = "true")
+            tdiv(class = "ct-report-heading"):
+              text "Report a problem"
+            button(class = "ct-button-image-sm-secondary ct-panel-close ct-report-close ct-dialog-close",
+                   title = "Close"):
+              discard
+          if report.state == rpSent:
+            tdiv(class = "ct-report-confirmation"):
+              span(class = "ct-report-sent-icon", `aria-hidden` = "true")
+              tdiv(class = "ct-report-heading"):
+                text "Report sent"
+              tdiv(class = "ct-report-sent-text"):
+                text sentText(report)
+              if report.reference.len > 0:
+                tdiv(class = "ct-report-reference"):
+                  span(class = "ct-report-reference-label"):
+                    text "Reference"
+                  span(class = "ct-report-reference-id"):
+                    text report.reference
+                  button(class = "ct-button-image-xs-secondary ct-button-no-border ct-report-copy",
+                         title = "Copy the reference"):
                     discard
+            tdiv(class = "ct-report-divider")
+            tdiv(class = "ct-report-actions"):
+              button(class = "ct-button-lg-primary ct-report-done"):
+                text "Done"
+          else:
+            tdiv(class = "ct-report-intro"):
+              text "Tell us what went wrong and we'll look into it."
+            tdiv(class = "ct-report-field"):
+              label(class = "ct-report-label", `for` = "bug-report-title"):
+                span:
+                  text "Title"
+                span(class = "ct-report-label-optional"):
+                  text "Optional"
+              # The shared form field (input.styl, D-41), 34px as in Figma.
+              input(id = "bug-report-title", `type` = "text", class = "ct-input-form",
+                    placeholder = "One line, e.g. Calltrace jumps to the wrong line",
+                    maxlength = $ReportTitleMax, value = report.title)
+            tdiv(class = "ct-report-field"):
+              label(class = "ct-report-label", `for` = "bug-report-description"):
+                text "What happened?"
+              textarea(id = "bug-report-description", class = "ct-report-textarea",
+                       placeholder = "What were you doing, what did you expect, " &
+                         "and what happened instead?",
+                       maxlength = $ReportDescriptionMax):
+                text report.description
+              tdiv(class = "ct-report-field-footer"):
+                span(class = "ct-report-hint"):
+                  text SendShortcutHint
+                span(class = "ct-report-counter"):
+                  text counterText(report.description)
+            tdiv(class = "ct-report-attachments"):
+              tdiv(class = "ct-report-label"):
+                text "Send with the report"
+              tdiv(class = "ct-report-attachment"):
+                label(class = "ct-checkmark-field"):
+                  input(`type` = "checkbox", class = "ct-checkmark-input",
+                        `data-attachment` = "logs")
+                  span(class = "ct-checkmark", `aria-hidden` = "true")
+                  span(class = "ct-checkmark-label"):
+                    span(class = "ct-report-attachment-name"):
+                      text "App logs"
+                    span(class = "ct-report-attachment-note"):
+                      text "May contain file paths and source code from this session."
+                button(class = "ct-report-link ct-report-view-logs",
+                       title = "Show the log files"):
+                  text "View"
+              if report.traceLabel.len > 0:
+                tdiv(class = "ct-report-attachment"):
+                  label(class = "ct-checkmark-field"):
+                    input(`type` = "checkbox", class = "ct-checkmark-input",
+                          `data-attachment` = "trace")
+                    span(class = "ct-checkmark", `aria-hidden` = "true")
+                    span(class = "ct-checkmark-label"):
+                      span(class = "ct-report-attachment-name"):
+                        text "This trace"
+                      span(class = "ct-report-attachment-note"):
+                        text report.traceLabel & ". Lets us replay exactly what you saw."
+              tdiv(class = "ct-report-attachment"):
+                label(class = "ct-checkmark-field"):
+                  input(`type` = "checkbox", class = "ct-checkmark-input",
+                        `data-attachment` = "screenshot")
+                  span(class = "ct-checkmark", `aria-hidden` = "true")
+                  span(class = "ct-checkmark-label"):
+                    span(class = "ct-report-attachment-name"):
+                      text "Screenshot of the window"
+            if report.state == rpFailed:
+              tdiv(class = "ct-report-error", role = "alert"):
+                span(class = "ct-report-error-icon", `aria-hidden` = "true")
+                tdiv(class = "ct-report-error-text"):
+                  tdiv(class = "ct-report-error-title"):
+                    text "Couldn't send the report"
+                  tdiv(class = "ct-report-error-detail"):
+                    text (if report.errorText.len > 0: report.errorText
+                          else: DefaultReportError)
+            tdiv(class = "ct-report-divider")
+            tdiv(class = "ct-report-actions"):
+              button(class = "ct-button-lg-secondary ct-report-cancel"):
+                text "Cancel"
+              if locked:
+                button(class = "ct-button-lg-primary ct-report-send ct-report-send--sending",
+                       disabled = "disabled"):
+                  text "Sending…"
+              else:
+                button(class = "ct-button-lg-primary ct-report-send"):
+                  text (if report.state == rpFailed: "Try again" else: "Send report")
+
+proc notificationHistorySignature*(model: NotificationHistoryModel): string =
+  ## Everything that decides the Notifications panel's DOM; the host
+  ## re-renders only when it changes.
+  result = "hf:" & $model.filter & "|hi:" & $model.history.len
+  for notification in model.history:
+    result.add("\x1e" & notificationSignature(notification))
+
+proc renderNotificationHistory*[R, N](
+    r: R; model: NotificationHistoryModel;
+    callbacks: NotificationHistoryCallbacks): N =
+  ## The Notifications panel's content (see the section comment above
+  ## `historySeverity`). The panel's tab gives the title and the ×.
+  let history = model.history
+  ui(r):
+    tdiv(id = "notifications-container", class = "notification-history"):
+      tdiv(class = "problems-header notification-history-header"):
+        tdiv(class = "problems-counts"):
+          tdiv(class = "problems-count-badge problems-count-error notification-history-count"):
+            span(class = "notification-history-icon error", `aria-hidden` = "true")
+            text $history.historyCount(nhfErrors)
+          tdiv(class = "problems-count-badge problems-count-warning notification-history-count"):
+            span(class = "notification-history-icon warning", `aria-hidden` = "true")
+            text $history.historyCount(nhfWarnings)
+          tdiv(class = "problems-count-badge"):
+            text "Total: " & $history.len
+        tdiv(class = "problems-controls"):
+          for filter in NotificationHistoryFilter:
+            tdiv(class = historyFilterClass(model, filter),
+                 onclick = historyFilterHandler(callbacks, filter)):
+              text NotificationHistoryFilterLabels[filter]
+      tdiv(class = "problems-list notification-history-list"):
+        if history.historyCount(model.filter) == 0:
+          tdiv(class = "problems-empty"):
+            text NotificationHistoryEmptyText
+        for modelIndex in 0 ..< history.len:
+          let notification = history[modelIndex]
+          if notification.historyMatches(model.filter):
+            let notificationIndex = notification.index
+            tdiv(class = historyRowClass(notification)):
+              span(class = "notification-history-icon " & notification.kindClass,
+                   `aria-hidden` = "true")
+              tdiv(class = "problems-message notification-message"):
+                text notification.text
               for actionIndex, action in notification.actions:
                 let currentActionIndex = actionIndex
-                tdiv(class = "notification-action-wrapper"):
-                  tdiv(
-                      class = "notification-action-button action-notification-button " &
-                        notification.kindClass,
-                      onclick = actionHandler(callbacks, notificationIndex,
-                                             currentActionIndex)):
-                    text action.label
-
-      if model.showBugReport:
-        tdiv(id = "bug-report-container"):
-          tdiv(class = "bug-report-header"):
-            text "Report a problem"
-          tdiv(class = "status-bug-report-form"):
-            tdiv(class = "status-bug-report-textarea"):
-              tdiv(class = "bug-report-text"):
-                text "Title (Optional)"
-              tdiv():
-                # The shared panel field (input.styl, D-41); it had no class.
-                input(id = "bug-report-title", `type` = "text", class = "ct-input-panel")
-              tdiv(class = "bug-report-text"):
-                text "Description (Optional)"
-              tdiv():
-                textarea(id = "bug-report-description"):
-                  discard
-            tdiv(class = "bug-report-button-container"):
-              text "Your logs are attached. They can contain file " &
-                   "paths and source code from this session."
-              button(
-                  class = "bug-report-button",
-                  onclick = proc() =
-                    callbacks.invokeSendBugReport("", "")):
-                text "Send report"
+                tdiv(
+                    class = "problems-filter-btn notification-action-button action-notification-button",
+                    onclick = historyActionHandler(callbacks, notificationIndex,
+                                                   currentActionIndex)):
+                  text action.label
+              tdiv(class = "problems-location notification-history-time"):
+                text notification.timeText
 
 when defined(js):
   proc inputValue(node: isonim_dom.Element): cstring {.importjs: "(#.value || '')".}
@@ -638,11 +915,110 @@ when defined(js):
       node.setInputValue(cstring"")
 
   proc sendBugReportFromDom(callbacks: StatusShellCallbacks) =
+    # The text is NOT cleared here any more: a failed send keeps it (Figma
+    # state=failed), and a successful one replaces the form with the
+    # confirmation, which resets it on Done.
     callbacks.invokeSendBugReport(
       readInputValue(cstring"bug-report-title"),
       readInputValue(cstring"bug-report-description"))
-    clearInputValue(cstring"bug-report-title")
-    clearInputValue(cstring"bug-report-description")
+
+  proc wireBugReportShortcuts(callbacks: StatusShellCallbacks)
+
+  proc reportPanelEl(): JsObject =
+    isonim_dom.getElementById(isonim_dom.document,
+      cstring"bug-report-container").toJs
+
+  proc onClickOf(panel: JsObject; selector: cstring; handler: proc()) =
+    let node = panel.querySelector(selector)
+    if not node.isNil:
+      node.onclick = handler
+
+  proc wireReportPanel(model: StatusShellModel; callbacks: StatusShellCallbacks) =
+    ## Everything the panel does, attached after each rebuild of its DOM.
+    ## Values the DSL cannot express as plain attributes (checked, disabled,
+    ## the platform's shortcut name) are set here as DOM properties.
+    let panel = reportPanelEl()
+    if panel.isNil:
+      return
+    let report = model.report
+    let locked = report.state == rpSending
+    let close = proc() =
+      if not callbacks.onReportClose.isNil:
+        callbacks.onReportClose()
+    panel.onClickOf(cstring".ct-report-close", close)
+    panel.onClickOf(cstring".ct-report-cancel", close)
+    panel.onClickOf(cstring".ct-report-done", close)
+    panel.onClickOf(cstring".ct-report-send", proc() = sendBugReportFromDom(callbacks))
+    panel.onClickOf(cstring".ct-report-view-logs", proc() =
+      if not callbacks.onReportViewLogs.isNil:
+        callbacks.onReportViewLogs())
+    panel.onClickOf(cstring".ct-report-copy", proc() =
+      if not callbacks.onReportCopyReference.isNil:
+        callbacks.onReportCopyReference())
+
+    # Esc closes it (Figma: "Esc / × closes"): the panel is in
+    # keyboard_focus.nim's DROPDOWNS, whose one Escape handler calls this.
+    {.emit: ["globalThis.__ctCloseReportPanel = ", close, ";"].}
+
+    if report.state == rpSent:
+      let done = panel.querySelector(cstring".ct-report-done")
+      if not done.isNil:
+        discard done.focus()
+      return
+
+    var isMac = false
+    {.emit: [isMac, " = /Mac|iPhone|iPad/.test(navigator.platform || '');"].}
+    let hint = panel.querySelector(cstring".ct-report-hint")
+    if not hint.isNil:
+      hint.textContent = (if isMac: cstring"Cmd + Enter to send"
+                          else: cstring"Ctrl + Enter to send")
+
+    let titleEl = panel.querySelector(cstring"#bug-report-title")
+    let descEl = panel.querySelector(cstring"#bug-report-description")
+    let counter = panel.querySelector(cstring".ct-report-counter")
+    for field in [titleEl, descEl]:
+      if field.isNil:
+        continue
+      field.disabled = locked
+      # ir1-gate: text-field editing inside the panel; reports the typed
+      # text to the model so a DOM rebuild cannot lose it.
+      field.oninput = proc() =
+        if not counter.isNil and not descEl.isNil:
+          counter.textContent = cstring($descEl.value.length.to(int) & " / " &
+            $ReportDescriptionMax)
+        if not callbacks.onReportEdit.isNil:
+          callbacks.onReportEdit(
+            $titleEl.value.to(cstring), $descEl.value.to(cstring))
+    wireBugReportShortcuts(callbacks)
+
+    let checks = panel.querySelectorAll(cstring"input[data-attachment]")
+    for i in 0 ..< checks.length.to(int):
+      let box = checks[i]
+      let which = $box.getAttribute(cstring"data-attachment").to(cstring)
+      box.checked = (case which
+        of "logs": report.attachLogs
+        of "trace": report.attachTrace
+        else: report.attachScreenshot)
+      # Not `disabled`: Figma keeps the attachments as they were while
+      # sending. The stylesheet stops pointer input; this stops the keyboard.
+      box.tabIndex = (if locked: -1 else: 0)
+      # ir1-gate: a checkbox's own change event, scoped to the panel.
+      box.onchange = proc() =
+        if not callbacks.onReportToggle.isNil:
+          callbacks.onReportToggle(which, box.checked.to(bool))
+
+    let view = panel.querySelector(cstring".ct-report-view-logs")
+    if not view.isNil:
+      view.tabIndex = (if locked: -1 else: 0)
+
+    # Focus: the title on a fresh open, the send button after a failure.
+    if report.state == rpFailed:
+      let send = panel.querySelector(cstring".ct-report-send")
+      if not send.isNil:
+        discard send.focus()
+    elif not locked and not titleEl.isNil and
+         not panel.contains(isonim_dom.document.toJs.activeElement).to(bool):
+      discard titleEl.focus()
 
   proc wireBugReportShortcuts(callbacks: StatusShellCallbacks) =
     for id in [cstring"bug-report-title", cstring"bug-report-description"]:
@@ -818,11 +1194,29 @@ when defined(js):
     isonim_dom.setAttribute(container, StatusStructureAttr, signature)
 
     if model.showBugReport:
-      let button = isonim_dom.getElementById(
-        isonim_dom.document,
-        cstring"bug-report-container").toJs.querySelector(cstring".bug-report-button")
-      if not button.isNil:
-        button.onclick = proc() = sendBugReportFromDom(callbacks)
-      wireBugReportShortcuts(callbacks)
+      wireReportPanel(model, callbacks)
 
     true
+
+  const NotificationHistoryAttr = cstring"data-notification-history"
+
+  proc renderNotificationHistoryInto*(
+      r: WebRenderer;
+      container: isonim_dom.Element;
+      model: NotificationHistoryModel;
+      callbacks: NotificationHistoryCallbacks = NotificationHistoryCallbacks()) =
+    ## Render the Notifications panel's content into its sidebar host,
+    ## rebuilding only when `notificationHistorySignature` changed: the status
+    ## bar redraws many times a second while a trace opens.
+    let containerNode = isonim_dom.Node(container)
+    let signature = cstring(notificationHistorySignature(model))
+    let previous = isonim_dom.getAttribute(container, NotificationHistoryAttr)
+    if not isonim_dom.isNodeNil(containerNode.firstChild) and
+       not previous.isNil and previous == signature:
+      return
+    while not isonim_dom.isNodeNil(containerNode.firstChild):
+      discard isonim_dom.removeChild(containerNode, containerNode.firstChild)
+    let panel = renderNotificationHistory[WebRenderer, isonim_dom.Element](
+      r, model, callbacks)
+    discard isonim_dom.appendChild(containerNode, isonim_dom.Node(panel))
+    isonim_dom.setAttribute(container, NotificationHistoryAttr, signature)

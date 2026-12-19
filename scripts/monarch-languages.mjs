@@ -143,7 +143,21 @@ function rules(json, rulesIn, out) {
 // (`ui/shared_editor` adds them with `monarch.addMonarchDefinitions`), so it
 // colours those languages as Monaco does. The terminal keeps its tree-sitter
 // grammars for them (`lexical.GrammarExtensions`) and does not link them.
-const OWN = { nim: ["src/frontend/languages/nimLanguage.js", "nimLanguage"] };
+const OWN = {
+  nim: ["src/frontend/languages/nimLanguage.js", "nimLanguage"],
+  solidity: ["src/frontend/languages/web3Languages.js", "solidityLanguage"],
+  cairo: ["src/frontend/languages/web3Languages.js", "cairoLanguage"],
+  move: ["src/frontend/languages/web3Languages.js", "moveLanguage"],
+  circom: ["src/frontend/languages/web3Languages.js", "circomLanguage"],
+  leo: ["src/frontend/languages/web3Languages.js", "leoLanguage"],
+  masm: ["src/frontend/languages/web3Languages.js", "masmLanguage"],
+  sway: ["src/frontend/languages/web3Languages.js", "swayLanguage"],
+  aiken: ["src/frontend/languages/web3Languages.js", "aikenLanguage"],
+  cadence: ["src/frontend/languages/web3Languages.js", "cadenceLanguage"],
+  tolk: ["src/frontend/languages/web3Languages.js", "tolkLanguage"],
+  php: ["src/frontend/languages/webLanguages.js", "phpLanguage"],
+  elixir: ["src/frontend/languages/webLanguages.js", "elixirLanguage"],
+};
 const ownOut = process.argv[3];
 
 const result = { monacoVersion: pkg.version, languages: {} };

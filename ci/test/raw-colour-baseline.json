@@ -18,7 +18,6 @@
     "src/frontend/styles/components/frame_viewer.styl": 6,
     "src/frontend/styles/components/hcr_live_edit_panel.styl": 1,
     "src/frontend/styles/components/low_level_editor.styl": 1,
-    "src/frontend/styles/components/point_list.styl": 1,
     "src/frontend/styles/components/problems.styl": 16,
     "src/frontend/styles/components/search_results.styl": 2,
     "src/frontend/styles/components/session_tabs.styl": 14,

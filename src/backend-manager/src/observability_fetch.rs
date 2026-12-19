@@ -81,6 +81,14 @@
 //! v0 shape) is cached under `otel-trace-<trace id>`, sanitised to one path
 //! component; no recording id has that prefix.
 //!
+//! # Split recordings
+//!
+//! A recording stored as MCR slices is fetched whole, every slice once, but
+//! the replay opens one container. The directory a fetch returns serves the
+//! slice that holds the link's position: the slice an event link names, the
+//! slice whose correlation index holds a span link's span, or the first slice
+//! for a link that names no position ([`crate::dive_in_slice`]).
+//!
 //! # Streaming
 //!
 //! Each range response is streamed to disk through a buffered writer in
@@ -93,6 +101,8 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+
+use crate::dive_in_slice::{self, LinkPosition, SliceFile};
 
 // ---------------------------------------------------------------------------
 // Public surface
@@ -190,12 +200,26 @@ pub const MAX_RECORDING_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 /// How long a read from the gateway may wait for its next bytes.  A gateway
 /// that accepts the connection and then goes silent fails the fetch instead
 /// of holding the tool call forever.
-/// (Two seconds in unit tests, so the silent-gateway test is quick.)
-const READ_IDLE_TIMEOUT: Duration = if cfg!(test) {
-    Duration::from_secs(2)
-} else {
-    Duration::from_secs(60)
-};
+const READ_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[cfg(test)]
+thread_local! {
+    /// The silent-gateway test's shorter wait, set on its own thread only.
+    /// Every other test keeps [`READ_IDLE_TIMEOUT`]: a canned server on a
+    /// loaded machine can take more than a short wait to answer, and that
+    /// test is about sizes, not silence.
+    static READ_IDLE_OVERRIDE: std::cell::Cell<Option<Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// [`READ_IDLE_TIMEOUT`], or a test's override of it.
+fn read_idle_timeout() -> Duration {
+    #[cfg(test)]
+    if let Some(wait) = READ_IDLE_OVERRIDE.with(std::cell::Cell::get) {
+        return wait;
+    }
+    READ_IDLE_TIMEOUT
+}
 
 /// How many bytes of a refused gateway response body an error quotes.
 const ERROR_BODY_QUOTE_BYTES: usize = 512;
@@ -295,9 +319,14 @@ pub fn check_gateway_origin(parsed: &DiveInUrl, gateway: &Origin) -> Result<(), 
 /// Result of fetching a recording from a dive-in URL.
 #[derive(Debug, Clone)]
 pub struct FetchedRecording {
-    /// On-disk directory containing the materialised `.ct` payloads.
-    /// Suitable for passing into `ct/open-trace` directly.
+    /// On-disk directory whose `trace.ct` is the container to open: the
+    /// cache entry itself, or for a split recording the per-slice directory
+    /// of the slice holding the link's position.  Suitable for passing into
+    /// `ct/open-trace` directly.
     pub local_path: PathBuf,
+    /// The `sliceIndex` of the MCR slice `local_path` serves, when the
+    /// recording has more than one.
+    pub slice_index: Option<u32>,
     /// The recording id extracted from the dive-in URL, when it carries one.
     pub recording_id: Option<String>,
     /// The trace id extracted from the dive-in URL (may be empty when the
@@ -329,6 +358,9 @@ pub struct DiveInUrl {
     pub trace_id: String,
     /// `span_id` query parameter (may be empty).
     pub span_id: String,
+    /// `ct.mcr.slice_index` query parameter: the recording manifest's
+    /// `sliceIndex` of the slice an event link's position is in.
+    pub slice_index: Option<u32>,
     /// Optional bearer token harvested from the URL query string.
     pub auth_token: Option<String>,
     /// Optional codetracer-ci share token (`shareToken` or `share_token`).
@@ -349,6 +381,22 @@ impl DiveInUrl {
         match &self.recording_id {
             Some(recording_id) => recording_id.clone(),
             None => format!("otel-trace-{}", sanitize_for_path(&self.trace_id)),
+        }
+    }
+
+    /// Where the link points in its recording: the slice an event link
+    /// names, the span a span link names, or (a recording link) nowhere in
+    /// particular.
+    fn position(&self) -> LinkPosition {
+        if let Some(index) = self.slice_index {
+            LinkPosition::Slice(index)
+        } else if !self.trace_id.is_empty() && !self.span_id.is_empty() {
+            LinkPosition::Span {
+                trace_id: self.trace_id.clone(),
+                span_id: self.span_id.clone(),
+            }
+        } else {
+            LinkPosition::Start
         }
     }
 }
@@ -440,6 +488,7 @@ pub fn parse_dive_in_url(url: &str) -> Result<DiveInUrl, String> {
     let mut recording_id: Option<String> = None;
     let mut trace_id = String::new();
     let mut span_id = String::new();
+    let mut slice_index: Option<u32> = None;
     let mut auth_token: Option<String> = None;
     let mut share_token: Option<String> = None;
     let mut gateway_base_url: Option<Origin> = None;
@@ -464,6 +513,16 @@ pub fn parse_dive_in_url(url: &str) -> Result<DiveInUrl, String> {
             }
             "trace_id" | "traceId" => trace_id = v,
             "span_id" | "spanId" => span_id = v,
+            // A non-negative integer, as the CI service's link contract
+            // requires; anything else is a malformed link, not "no slice".
+            "ct.mcr.slice_index" => {
+                slice_index = Some(v.parse::<u32>().map_err(|_| {
+                    format!(
+                        "dive-in URL's ct.mcr.slice_index is not a non-negative integer: {}",
+                        redact_url(url)
+                    )
+                })?);
+            }
             "authToken" | "auth_token" if !v.is_empty() => auth_token = Some(v),
             "shareToken" | "share_token" if !v.is_empty() => share_token = Some(v),
             "gatewayBaseUrl" | "gateway_base_url" if !v.is_empty() => {
@@ -489,6 +548,7 @@ pub fn parse_dive_in_url(url: &str) -> Result<DiveInUrl, String> {
         recording_id,
         trace_id,
         span_id,
+        slice_index,
         auth_token,
         share_token,
     })
@@ -503,8 +563,16 @@ pub fn parse_dive_in_url(url: &str) -> Result<DiveInUrl, String> {
 ///   $XDG_CACHE_HOME/codetracer/traces/<recording-id or otel-trace-<trace-id>>/
 ///       trace.ct                  # primary CTFS container (always at this name)
 ///       <object-key>.bin          # additional payloads, if any
+///       cas/files/<2 hex>/<hex>   # the recording's file objects, if any
+///       slices.json               # which file holds which MCR slice
+///       slices/<sliceIndex>/      # a later slice as `trace.ct`, with the
+///                                 #   file objects beside it (built on use)
 ///       .complete                 # sentinel written after a successful fetch
 /// ```
+///
+/// The returned `local_path` is the entry itself, or for a split recording
+/// whose link points into a slice other than the one at `trace.ct`, that
+/// slice's directory under `slices/` (see [`crate::dive_in_slice`]).
 ///
 /// The `.complete` sentinel is what distinguishes a finished cache entry
 /// from a partial / interrupted one — partials are torn down and re-fetched.
@@ -541,12 +609,20 @@ pub async fn fetch_recording_from_dive_in_url_via(
     let credentials = GatewayCredentials::new(&bearer, share_token.as_deref())?;
     let cache_dir = cache_root().join(parsed.cache_key());
 
-    if has_complete_marker(&cache_dir).await {
+    // An entry from before the slice list was kept cannot say which file is
+    // which slice: it is fetched again, as a partial one is.
+    if has_complete_marker(&cache_dir).await
+        && tokio::fs::metadata(cache_dir.join(dive_in_slice::SLICES_METADATA_FILE))
+            .await
+            .is_ok()
+    {
         let object_keys = read_object_keys_metadata(&cache_dir)
             .await
             .unwrap_or_default();
+        let (local_path, slice_index) = open_link_position(&cache_dir, &parsed).await?;
         return Ok(FetchedRecording {
-            local_path: cache_dir,
+            local_path,
+            slice_index,
             recording_id: parsed.recording_id,
             trace_id: parsed.trace_id,
             span_id: parsed.span_id,
@@ -592,14 +668,74 @@ pub async fn fetch_recording_from_dive_in_url_via(
         .await
         .map_err(|e| format!("failed to write .complete sentinel: {e}"))?;
 
+    // The recording stays cached when the link's position cannot be found
+    // in it: another link to it may still open.
+    let (local_path, slice_index) = open_link_position(&cache_dir, &parsed).await?;
     Ok(FetchedRecording {
-        local_path: cache_dir,
+        local_path,
+        slice_index,
         recording_id: parsed.recording_id,
         trace_id: parsed.trace_id,
         span_id: parsed.span_id,
         object_keys,
         from_cache: false,
     })
+}
+
+/// The directory serving the slice of the recording cached in `cache_dir`
+/// that holds `parsed`'s position, and that slice's index; the entry itself
+/// and no index when the recording has at most one MCR slice.  The slice's
+/// correlation index is read and its directory built off the async workers.
+async fn open_link_position(
+    cache_dir: &Path,
+    parsed: &DiveInUrl,
+) -> Result<(PathBuf, Option<u32>), String> {
+    let dir = cache_dir.to_path_buf();
+    let position = parsed.position();
+    tokio::task::spawn_blocking(move || {
+        let slices = dive_in_slice::read_slices_metadata(&dir)?.unwrap_or_default();
+        let Some(slice) = dive_in_slice::choose_slice(&dir, &slices, &position)? else {
+            return Ok((dir, None));
+        };
+        if slice.file == "trace.ct" {
+            return Ok((dir, Some(slice.slice_index)));
+        }
+        let view = dive_in_slice::slice_view(&dir, &slice, &list_cached_file_objects(&dir)?)?;
+        Ok((view, Some(slice.slice_index)))
+    })
+    .await
+    .map_err(|e| format!("choosing the recording's slice failed: {e}"))?
+}
+
+/// The relative paths of the file objects cached in `dir`
+/// (`cas/files/<2 hex>/<32 hex>`); anything else under `cas/files` is left
+/// out.
+fn list_cached_file_objects(dir: &Path) -> Result<Vec<String>, String> {
+    let root = dir.join("cas").join("files");
+    let mut objects = Vec::new();
+    let shards = match std::fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(objects),
+        Err(e) => return Err(format!("read {}: {e}", root.display())),
+    };
+    for shard in shards {
+        let shard = shard.map_err(|e| format!("read {}: {e}", root.display()))?;
+        let Ok(files) = std::fs::read_dir(shard.path()) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let relative = format!(
+                "cas/files/{}/{}",
+                shard.file_name().to_string_lossy(),
+                file.file_name().to_string_lossy()
+            );
+            if is_file_object_relative_path(&relative) && file.path().is_file() {
+                objects.push(relative);
+            }
+        }
+    }
+    objects.sort();
+    Ok(objects)
 }
 
 /// The answer of a call of the codetracer-ci API: its status and its
@@ -777,6 +913,7 @@ async fn fetch_recording_into_dir_limited(
     //    sanitised version of their object key (.bin extension preserved).
     let mut canonical_assigned = false;
     let mut budget = limits.recording_bytes;
+    let mut file_of_key: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
     for object_key in &object_keys {
         let range_path = format!(
             "/api/v1/observability/gateway/ranges/{}/{}",
@@ -794,6 +931,7 @@ async fn fetch_recording_into_dir_limited(
             format!("{}.bin", vfs_safe_name(object_key))
         };
         let dest_file = dest_dir.join(&file_name);
+        file_of_key.insert(object_key.as_str(), file_name);
 
         let mut stream = open_http_connection(gateway).await?;
         let bytes = http_get_streaming(
@@ -853,6 +991,19 @@ async fn fetch_recording_into_dir_limited(
             ));
         }
     }
+
+    // 4. Which file holds which MCR slice, so a link into a later slice opens
+    //    that slice (`dive_in_slice`).
+    let slices: Vec<SliceFile> = list_manifest_slices(recording_manifest)
+        .into_iter()
+        .filter_map(|(slice_index, key)| {
+            file_of_key.get(key.as_str()).map(|file| SliceFile {
+                slice_index,
+                file: file.clone(),
+            })
+        })
+        .collect();
+    dive_in_slice::write_slices_metadata(dest_dir, &slices)?;
 
     Ok(object_keys)
 }
@@ -969,6 +1120,32 @@ fn list_manifest_object_keys(manifest: &serde_json::Value) -> Vec<String> {
         }
     }
     keys
+}
+
+/// The manifest's MCR slices (`mcrSlices`) as `(sliceIndex, sliceKey)`, in
+/// manifest order. A slice without a `sliceIndex` takes its position in the
+/// list; one without a key is not fetched and is left out.
+fn list_manifest_slices(manifest: &serde_json::Value) -> Vec<(u32, String)> {
+    let mut slices = Vec::new();
+    if let Some(entries) = manifest.get("mcrSlices").and_then(|v| v.as_array()) {
+        for (position, slice) in entries.iter().enumerate() {
+            let Some(key) = slice.get("sliceKey").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            if key.is_empty() {
+                continue;
+            }
+            let index = slice
+                .get("sliceIndex")
+                .and_then(|v| v.as_u64())
+                .and_then(|v| u32::try_from(v).ok())
+                .or_else(|| u32::try_from(position).ok());
+            if let Some(index) = index {
+                slices.push((index, key.to_string()));
+            }
+        }
+    }
+    slices
 }
 
 /// Whether `relative_path` is a file object's path, and nothing a writer could
@@ -1242,9 +1419,10 @@ impl<R: tokio::io::AsyncRead + Unpin> RawBody<'_, R> {
         // whether or not it ever fetched anything.
         // `tests/record_web_constrained_stack_test.rs` guards this.
         self.buf.reserve(READ_CHUNK);
-        let n = tokio::time::timeout(READ_IDLE_TIMEOUT, self.src.read_buf(&mut self.buf))
+        let idle = read_idle_timeout();
+        let n = tokio::time::timeout(idle, self.src.read_buf(&mut self.buf))
             .await
-            .map_err(|_| format!("the gateway's body stalled for {READ_IDLE_TIMEOUT:?}"))?
+            .map_err(|_| format!("the gateway's body stalled for {idle:?}"))?
             .map_err(|e| format!("read body: {e}"))?;
         // Cooperative yield so a long download does not starve other tasks.
         self.reads = self.reads.wrapping_add(1);
@@ -1473,9 +1651,10 @@ async fn read_response_headers(stream: &mut TcpStream) -> Result<(u16, String, V
     let mut buf: Vec<u8> = Vec::with_capacity(1024);
     let mut tmp = [0u8; 1024];
     loop {
-        let n = tokio::time::timeout(READ_IDLE_TIMEOUT, stream.read(&mut tmp))
+        let idle = read_idle_timeout();
+        let n = tokio::time::timeout(idle, stream.read(&mut tmp))
             .await
-            .map_err(|_| format!("the gateway sent no response within {READ_IDLE_TIMEOUT:?}"))?
+            .map_err(|_| format!("the gateway sent no response within {idle:?}"))?
             .map_err(|e| format!("read headers: {e}"))?;
         if n == 0 {
             return Err("EOF while reading HTTP headers".to_string());
@@ -2322,8 +2501,45 @@ mod tests {
         );
     }
 
+    /// A gateway that takes longer than two seconds to start answering is
+    /// still read: only the silent-gateway test uses a short wait. The size
+    /// check is the one a loaded machine failed with "no response within 2s".
+    #[tokio::test]
+    async fn a_slow_gateway_is_still_read() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 17000000\r\n\r\n{}")
+                .await;
+            let _ = socket.shutdown().await;
+        });
+        let dest = tempfile::tempdir().unwrap();
+        let limits = FetchLimits {
+            manifest_bytes: 64,
+            recording_bytes: 1024,
+        };
+        let err = fetch_recording_into_dir_limited(
+            &origin(&format!("http://{addr}")),
+            "t",
+            &no_credentials(),
+            dest.path(),
+            limits,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("over the 64-byte limit"), "err = {err}");
+    }
+
     #[tokio::test]
     async fn a_silent_gateway_fails_the_fetch() {
+        // A short wait, so this is quick; the runtime is this thread's
+        // (current-thread), so the fetch below reads it.
+        READ_IDLE_OVERRIDE.with(|wait| wait.set(Some(Duration::from_secs(2))));
         // Accepts, reads the request, then never answers (or answers headers
         // only and stalls the body).
         for answer in [
@@ -2801,8 +3017,14 @@ mod tests {
         assert!(!is_file_object_relative_path("cas/files/b4/b4453a"));
     }
 
+    /// Serialises the tests that point `CODETRACER_TRACE_CACHE_DIR` at their
+    /// own directory: the variable is process-wide, and `cargo test` runs a
+    /// module's tests on parallel threads.
+    static CACHE_DIR_ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[tokio::test]
     async fn fetch_recording_from_dive_in_url_caches_and_short_circuits() {
+        let _env = CACHE_DIR_ENV.lock().await;
         let trace_id = "cache-test-trace";
         let payload = b"hello-codetracer".to_vec();
         let mut payloads = std::collections::HashMap::new();
@@ -2851,6 +3073,183 @@ mod tests {
         assert_eq!(r2.local_path, r1.local_path);
 
         let _ = std::fs::remove_dir_all(&tmp);
+        unsafe {
+            std::env::remove_var("CODETRACER_TRACE_CACHE_DIR");
+        }
+    }
+
+    /// A slice of a split recording as the recorder cuts one: a CTFS
+    /// container whose correlation index (`corrmark.ns`) holds the markers
+    /// of its own events, empty when it holds none, and absent when the
+    /// recording was never indexed.  Written with the production CTFS writer
+    /// and index serialiser, so the fetch reads them as it reads a real one.
+    fn slice_container(
+        markers: Option<&[codetracer_trace_writer::corrmark::CorrelationMarker]>,
+        filler: &[u8],
+    ) -> Vec<u8> {
+        use codetracer_ctfs::{CompressionMethod, CtfsWriter};
+        use codetracer_trace_writer::corrmark::{CORRMARK_FILE_NAME, serialize_corrmark, span_key};
+        let mut writer = CtfsWriter::create_in_memory(4096, 31, CompressionMethod::None).unwrap();
+        let events = writer.add_file("events.log").unwrap();
+        writer.write(events, filler).unwrap();
+        if let Some(markers) = markers {
+            let keyed: Vec<_> = markers
+                .iter()
+                .map(|m| {
+                    let trace: [u8; 16] = m.identity[..16].try_into().unwrap();
+                    let span: [u8; 8] = m.identity[16..].try_into().unwrap();
+                    (span_key(&trace, &span), *m)
+                })
+                .collect();
+            let index = writer.add_file(CORRMARK_FILE_NAME).unwrap();
+            writer
+                .write(index, &serialize_corrmark(&keyed).unwrap())
+                .unwrap();
+        }
+        writer.finish_to_bytes().unwrap()
+    }
+
+    /// A dive-in link into a split recording opens the slice that holds its
+    /// position, not the first slice: the replay opens one container and
+    /// cannot seek past its last event.
+    ///
+    /// Three slices of one recording, real CTFS containers: slice 0 indexes
+    /// another span, slice 1 holds the linked span's start and slice 2 its
+    /// end, plus one file object.  The gateway is the in-process stand-in
+    /// of the other fetch tests (the CI service's range API cannot run
+    /// here; its answers are the documented manifest and range shapes).
+    ///
+    /// * a span link opens slice 1, as `trace.ct` of `slices/1/`, with the
+    ///   file object beside it, and a second follow is served from the
+    ///   cache at the same directory;
+    /// * an event link naming slice 2 opens slice 2, and one naming a slice
+    ///   the recording does not have is refused;
+    /// * a link naming no position opens the entry itself, slice 0;
+    /// * a span no slice holds is refused, never opened at slice 0.
+    #[tokio::test]
+    async fn a_link_into_a_split_recording_opens_the_slice_holding_its_position() {
+        use codetracer_trace_writer::corrmark::CorrelationMarker;
+        let trace_hex = "4bf92f3577b34da6a3ce929d0e0e4736";
+        let span_hex = "00f067aa0ba902b7";
+        let trace: [u8; 16] = (0..16)
+            .map(|i| u8::from_str_radix(&trace_hex[2 * i..2 * i + 2], 16).unwrap())
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        let span = 0x00f0_67aa_0ba9_02b7u64.to_be_bytes();
+        let other_span = 0x1111_1111_1111_1111u64.to_be_bytes();
+        let slice0 = slice_container(
+            Some(&[CorrelationMarker::span(
+                &trace,
+                &other_span,
+                1,
+                1,
+                10,
+                1,
+                false,
+            )]),
+            b"slice zero",
+        );
+        let slice1 = slice_container(
+            Some(&[CorrelationMarker::span(&trace, &span, 2, 2, 1308, 1, false)]),
+            b"slice one",
+        );
+        let slice2 = slice_container(
+            Some(&[CorrelationMarker::span(&trace, &span, 3, 3, 2300, 1, true)]),
+            b"slice two",
+        );
+        let digest = "b4453a8e0b0c4a3f9d2e7c1a5f6b8d90";
+        let file_object = format!("cas/files/b4/{digest}");
+        let program = b"the recorded program".to_vec();
+        let keys = vec![
+            "slices/0000.ct".to_string(),
+            "slices/0001.ct".to_string(),
+            "slices/0002.ct".to_string(),
+        ];
+        let mut payloads = std::collections::HashMap::new();
+        payloads.insert(keys[0].clone(), slice0.clone());
+        payloads.insert(keys[1].clone(), slice1.clone());
+        payloads.insert(keys[2].clone(), slice2.clone());
+        payloads.insert(format!("p/{file_object}"), program.clone());
+        let addr = spawn_mock_gateway_with_file_objects(
+            trace_hex,
+            keys,
+            vec![(format!("p/{file_object}"), file_object.clone())],
+            payloads,
+            None,
+        )
+        .await;
+        let gateway = origin(&format!("http://{addr}"));
+        let cache = tempfile::tempdir().unwrap();
+        let _env = CACHE_DIR_ENV.lock().await;
+        // SAFETY: as in `fetch_recording_from_dive_in_url_caches_and_short_circuits`.
+        unsafe {
+            std::env::set_var("CODETRACER_TRACE_CACHE_DIR", cache.path());
+        }
+        let link = |query: &str| {
+            format!("http://{addr}/observability/v0/debug-session?trace_id={trace_hex}{query}")
+        };
+
+        let span_link = link(&format!("&span_id={span_hex}"));
+        let opened = fetch_recording_from_dive_in_url_via(&span_link, &gateway)
+            .await
+            .unwrap();
+        assert_eq!(opened.slice_index, Some(1));
+        assert!(
+            opened.local_path.ends_with("slices/1"),
+            "{}",
+            opened.local_path.display()
+        );
+        assert_eq!(
+            std::fs::read(opened.local_path.join("trace.ct")).unwrap(),
+            slice1
+        );
+        assert_eq!(
+            std::fs::read(opened.local_path.join(&file_object)).unwrap(),
+            program
+        );
+        let again = fetch_recording_from_dive_in_url_via(&span_link, &gateway)
+            .await
+            .unwrap();
+        assert!(again.from_cache);
+        assert_eq!(again.local_path, opened.local_path);
+
+        let event = fetch_recording_from_dive_in_url_via(&link("&ct.mcr.slice_index=2"), &gateway)
+            .await
+            .unwrap();
+        assert_eq!(event.slice_index, Some(2));
+        assert_eq!(
+            std::fs::read(event.local_path.join("trace.ct")).unwrap(),
+            slice2
+        );
+        assert_eq!(
+            std::fs::read(event.local_path.join(&file_object)).unwrap(),
+            program
+        );
+        let err = fetch_recording_from_dive_in_url_via(&link("&ct.mcr.slice_index=9"), &gateway)
+            .await
+            .unwrap_err();
+        assert!(err.contains("slice 9"), "{err}");
+
+        let start = fetch_recording_from_dive_in_url_via(&link(""), &gateway)
+            .await
+            .unwrap();
+        assert_eq!(start.slice_index, Some(0));
+        assert_eq!(
+            start.local_path,
+            cache.path().join(format!("otel-trace-{trace_hex}"))
+        );
+        assert_eq!(
+            std::fs::read(start.local_path.join("trace.ct")).unwrap(),
+            slice0
+        );
+
+        let err =
+            fetch_recording_from_dive_in_url_via(&link("&span_id=2222222222222222"), &gateway)
+                .await
+                .unwrap_err();
+        assert!(err.contains("no slice of the recording holds"), "{err}");
+
         unsafe {
             std::env::remove_var("CODETRACER_TRACE_CACHE_DIR");
         }

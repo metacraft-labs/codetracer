@@ -11,9 +11,11 @@ pub mod boundary_log;
 pub mod boundary_tools;
 pub mod browser_stream_host;
 pub mod browser_stream_receiver;
+pub mod call_refs;
 mod config;
 mod dap_init;
 mod dap_parser;
+mod dive_in_slice;
 mod errors;
 pub mod mcp_server;
 mod meta_dat;
@@ -21,9 +23,11 @@ pub mod observability_fetch;
 pub mod origin_renderer;
 mod paths;
 pub mod python_bridge;
+mod replay_supervision;
 mod script_confinement;
 mod script_executor;
 mod session;
+pub mod session_api;
 mod trace_metadata;
 
 use std::error::Error;
@@ -3765,10 +3769,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // ------------------------------------------------------------------
     flexi_logger::init();
 
-    // TODO: maybe implement shutdown message?
-    let (_shutdown_send, mut shutdown_recv) = mpsc::unbounded_channel::<()>();
+    // The manager shuts down when its one frontend disconnects (or on
+    // Ctrl+C). Its replays go with it: their children are `kill_on_drop`.
+    let (shutdown_send, mut shutdown_recv) = mpsc::unbounded_channel::<()>();
 
-    let mgr = BackendManager::new().await?;
+    let mgr = BackendManager::new(shutdown_send).await?;
 
     if let Some(cmd) = cli.start {
         let mut mgr = mgr.lock().await;

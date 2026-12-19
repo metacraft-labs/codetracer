@@ -3,6 +3,13 @@ name: scenario-lanes
 # concurrency group, the job's `needs:` (ct-build) and ci-verdict's view of it.
 on:
   workflow_call:
+    secrets:
+      ATTIC_TOKEN:
+        required: false
+      CI_TOKEN_PROVIDER_APP_ID:
+        required: false
+      CI_TOKEN_PROVIDER_PRIVATE_KEY:
+        required: false
     inputs:
       legs:
         # A filtered dispatch (codetracer.yml's `jobs` input, ci/ci-job-select.sh):
@@ -146,7 +153,7 @@ jobs:
             codetracer-trace-format
             codetracer-trace-format-nim
             # Private, so the public repro.lock cannot pin them: flake.lock's revisions.
-            codetracer-native-recorder=f31b729ab5c307900c31a47d87f35166a57f48ca
+            codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
             codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
             codetracer-native-backend=599b25facf20c1d811ac08a840c69f6219ac248c
             # The C, Rust and Nim programs the native-recording scenarios record

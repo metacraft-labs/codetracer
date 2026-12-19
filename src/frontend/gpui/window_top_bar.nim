@@ -51,13 +51,15 @@ const
     ## square (measured 2026-10-17; 30 until then), its mark centred.
   ControlIconPx* = 16
     ## The mark inside it (`.ct-control-mark`, 16 px).
-  ControlGapPx* = 8
-    ## Between two buttons of a group, and after a group's last button.
+  ControlGapPx* = 6
+    ## Between two buttons of a group, and after a group's last button: the
+    ## toolbar's flex gap (the web's caption bar `#menu`, measured part by part from StoryBook's sessions-bar frames at 1440 and 1920 px on 2026-12-14).
   SeparatorPx* = 1
     ## The desktop's `.separate-bar` before every group: 1 px wide, 16 high.
   SeparatorHeightPx* = 16
-  SeparatorLeadPx* = 9
-    ## From a separator to the first button after it.
+  SeparatorLeadPx* = 7
+    ## From a separator to the first button after it: the separator's 1 px
+    ## and the toolbar's 6 px flex gap (the web's caption bar `#menu`, measured part by part from StoryBook's sessions-bar frames at 1440 and 1920 px on 2026-12-14).
   BarContentTopPx* = 6
     ## The bar's content row (`#menu` `padding-top: 6px`): the menu button,
     ## the omnibox's box and the window buttons sit on it.
@@ -69,10 +71,11 @@ const
     ## What the bar reserves past its window buttons' inner edge: the
     ## desktop's `padding-right: 6em` (96 px) for its three 24 px buttons
     ## 5 px from the end.
-  MenuButtonPx* = 34
-  MenuPartGapPx* = 8
+  MenuButtonPx* = 28
+    ## The navigation menu's button, `#navigation-menu` (the web's caption bar `#menu`, measured part by part from StoryBook's sessions-bar frames at 1440 and 1920 px on 2026-12-14).
+  MenuPartGapPx* = 6
     ## Between the menu button and the controls, and the controls and the
-    ## omnibox (the bar's flex gap).
+    ## omnibox: the bar's flex gap (the web's caption bar `#menu`, measured part by part from StoryBook's sessions-bar frames at 1440 and 1920 px on 2026-12-14).
   OmnibarIconPx* = 34
   OmnibarFieldMinPx* = 160
   OmnibarDesktopFloorPx* = 384
@@ -84,13 +87,13 @@ const
     ## Its middle term: 24% of the window (`24vw`).
   OmnibarFieldInsetPx* = 4
     ## The omnibox's input row inside its slot (`#debug` → `.command-input-row`).
-  OmnibarTabGapPx* = 4
-    ## Between the omnibox's slot and the session tabs (the desktop's 4 px,
-    ## measured at 1440 px on 2026-11-29).
-  ControlRowTrailPx* = 8
-    ## After the control row's last button (Stop): the desktop's
-    ## `margin-right: 0.5em` at its 16 px em. The omnibox follows it when the
-    ## controls are wider than its share (1440 px, measured 2026-11-29).
+  OmnibarTabGapPx* = 2
+    ## Between the omnibox's slot and the session tabs' line (the web's caption bar `#menu`, measured part by part from StoryBook's sessions-bar frames at 1440 and 1920 px on 2026-12-14);
+    ## 4 px when measured on 2026-11-29, before the caption bar's redesign.
+  ControlRowTrailPx* = 6
+    ## After the control row's last button (Stop), to the toolbar host's end
+    ## (the web's caption bar `#menu`, measured part by part from StoryBook's sessions-bar frames at 1440 and 1920 px on 2026-12-14). The omnibox follows it when the controls are wider than its share
+    ## (at 1440 px the row is 539 px against a 451 px share).
   MenuItemPx* = 26
     ## One menu or omnibar row.
   MenuPopoverMinPx* = 240

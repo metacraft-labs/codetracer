@@ -2083,56 +2083,120 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 1d'. flake.lock and repro.lock agree on every sibling both pin.
+# 1d'. flake.lock and the repro locks agree on every sibling both pin, on the
+# repository as well as the revision.
 #
 # A sibling locked by both is built twice from two answers to "which commit?":
-# the Nix lane reads flake.lock, the sibling checkout reads repro.lock. A bump
-# of one that leaves the other behind compiles different code in the two
-# lanes, and no build fails to say so. The set is derived, not listed: every
-# root flake input whose node is a metacraft-labs github lock, matched by its
-# `locked.repo` against a repro.lock `deps` entry. The private siblings are not
-# in the set because repro.lock cannot carry them (UNLOCKED_SIBLINGS, checked
-# above); flake.lock is their only lock.
+# the Nix lane reads flake.lock, the sibling checkout reads repro.lock (and CI's
+# test siblings ci/test/siblings/repro.lock). A bump of one that leaves the
+# other behind compiles different code in the two lanes, and no build fails to
+# say so. Two answers can also differ in WHERE the commit comes from: an
+# upstream repository in flake.lock and a fork in repro.lock is two sources for
+# one dependency even when one revision happens to be the other's ancestor.
 #
-# The control plants a mismatch in a copy of repro.lock and requires the same
-# comparison to catch it, so a comparison that silently matches nothing (a
-# changed entry format, a jq that printed nothing) reddens instead of passing.
-flake_repro_disagreements() { # $1 = repro.lock path -> one line per disagreement
-	local name rev lrev
-	while read -r name rev; do
-		lrev="$(lock_rev "$1" "$name")"
-		[ -n "$lrev" ] || continue
-		printf 'checked %s\n' "$name"
-		[ "$lrev" = "$rev" ] ||
-			printf 'mismatch %s: flake.lock locks %s, repro.lock %s\n' "$name" "$rev" "$lrev"
-	done < <(jq -r '. as $l
+# The set is derived, not listed: every root flake input whose node is a
+# GitHub repository, locked either as `github` (any owner) or as `git` with a
+# github.com URL, matched by its repository name against a `deps` entry of
+# each repro lock. The private siblings are not in the set because the repro
+# locks cannot carry them (UNLOCKED_SIBLINGS, checked above); flake.lock is
+# their only lock.
+#
+# The control plants two mismatches in copies of repro.lock, a revision and a
+# repository, and requires the same comparison to catch each, so a comparison
+# that silently matches nothing (a changed entry format, a jq that printed
+# nothing) or compares only revisions reddens instead of passing.
+lock_url() { # $1 = repro lock, $2 = dep name -> its url, normalised
+	grep -o "name = \"$2\", \\(self = \"true\", \\)\\?coord_kind = \"vcs\", url = \"[^\"]*\"" "$1" 2>/dev/null |
+		sed 's/.*url = "//; s/"$//; s#^[a-z+]*://##; s#\.git$##' | head -n 1
+}
+flake_github_inputs() { # -> "<repo> <github.com/owner/repo> <rev>" per root input
+	jq -r '. as $l
 		| $l.nodes[$l.root].inputs | to_entries[]
 		| select(.value | type == "string")
 		| $l.nodes[.value].locked
-		| select(.type == "github" and .owner == "metacraft-labs")
-		| "\(.repo) \(.rev)"' "$REPO_ROOT/flake.lock" 2>/dev/null)
+		| if .type == "github" then "\(.repo) github.com/\(.owner)/\(.repo) \(.rev)"
+		  elif .type == "git" and ((.url // "") | test("github\\.com/")) then
+		    (.url | sub("^[a-z+]*://"; "") | sub("\\.git$"; "")) as $u
+		    | "\($u | split("/") | last) \($u) \(.rev)"
+		  else empty end' "$REPO_ROOT/flake.lock" 2>/dev/null
 }
-agree_out="$(flake_repro_disagreements "$REPRO_LOCK")"
+flake_repro_disagreements() { # $1 = repro lock path -> one line per disagreement
+	local name repo rev lrev lrepo label
+	label="${1#"$REPO_ROOT"/}"
+	while read -r name repo rev; do
+		lrev="$(lock_rev "$1" "$name")"
+		[ -n "$lrev" ] || continue
+		lrepo="$(lock_url "$1" "$name")"
+		printf 'checked %s\n' "$name"
+		[ "$lrepo" = "$repo" ] ||
+			printf 'mismatch %s: flake.lock takes it from %s, %s from %s\n' "$name" "$repo" "$label" "$lrepo"
+		[ "$lrev" = "$rev" ] ||
+			printf 'mismatch %s: flake.lock locks %s, %s %s\n' "$name" "$rev" "$label" "$lrev"
+	done < <(flake_github_inputs)
+}
+# The libs/ submodules are a third answer: the ct and ct_emulator Nim builds
+# compile them (libs/nim-stew, libs/nim-result, ...) wherever the gitlink
+# points. A gitlink to a repository a repro lock also pins must name the
+# same repository and revision. A submodule is matched by its URL's
+# repository name, not its path (libs/nim-result is nim-results).
+gitlink_repro_disagreements() { # $1 = repro lock path -> one line per disagreement
+	local key path url repo name rev lrev lrepo label
+	label="${1#"$REPO_ROOT"/}"
+	while read -r key path; do
+		url="$(git -C "$REPO_ROOT" config -f .gitmodules --get "${key%.path}.url" 2>/dev/null)" || continue
+		repo="$(sed 's#^[a-z+]*://##; s#\.git$##' <<<"$url")"
+		name="${repo##*/}"
+		lrev="$(lock_rev "$1" "$name")"
+		[ -n "$lrev" ] || continue
+		rev="$(git -C "$REPO_ROOT" ls-files -s -- "$path" | awk '$1 == "160000" { print $2 }')"
+		[ -n "$rev" ] || continue
+		lrepo="$(lock_url "$1" "$name")"
+		printf 'checked %s %s\n' "$path" "$name"
+		[ "$lrepo" = "$repo" ] ||
+			printf 'mismatch %s: the gitlink takes it from %s, %s from %s\n' "$path" "$repo" "$label" "$lrepo"
+		[ "$lrev" = "$rev" ] ||
+			printf 'mismatch %s: the gitlink is at %s, %s pins %s %s\n' "$path" "$rev" "$label" "$name" "$lrev"
+	done < <(git -C "$REPO_ROOT" config -f .gitmodules --get-regexp '^submodule\..*\.path$' 2>/dev/null)
+}
+agree_out=""
+for agree_lock in "$REPRO_LOCK" "$TEST_LOCK"; do
+	[ -f "$agree_lock" ] || continue
+	agree_out+="$(flake_repro_disagreements "$agree_lock")"$'\n'
+	agree_out+="$(gitlink_repro_disagreements "$agree_lock")"$'\n'
+done
 agree_checked="$(grep -c '^checked ' <<<"$agree_out" || true)"
 agree_bad="$(grep '^mismatch ' <<<"$agree_out" || true)"
 agree_ctl_lock="$(mktemp)"
-agree_ctl_name="$(sed -n 's/^checked //p' <<<"$agree_out" | head -n 1)"
-agree_ctl_caught=0
+agree_ctl_name="$(flake_repro_disagreements "$REPRO_LOCK" | sed -n 's/^checked //p' | head -n 1)"
+agree_ctl_rev=0 agree_ctl_repo=0
 if [ -n "$agree_ctl_name" ]; then
 	sed "s/\(name = \"$agree_ctl_name\", coord_kind = \"vcs\", url = \"[^\"]*\", revision = \"\)[0-9a-f]*/\1$(printf '0%.0s' {1..40})/" \
 		"$REPRO_LOCK" >"$agree_ctl_lock"
-	grep -q "^mismatch $agree_ctl_name:" <<<"$(flake_repro_disagreements "$agree_ctl_lock")" && agree_ctl_caught=1
+	grep -q "^mismatch $agree_ctl_name: flake.lock locks" <<<"$(flake_repro_disagreements "$agree_ctl_lock")" && agree_ctl_rev=1
+	sed "s#\(name = \"$agree_ctl_name\", coord_kind = \"vcs\", url = \"https://github.com/\)[^/\"]*#\1planted-upstream#" \
+		"$REPRO_LOCK" >"$agree_ctl_lock"
+	grep -q "^mismatch $agree_ctl_name: flake.lock takes it from" <<<"$(flake_repro_disagreements "$agree_ctl_lock")" && agree_ctl_repo=1
+fi
+# The gitlink comparison gets its own planted revision mismatch, for the
+# first submodule it matched.
+read -r agree_ctl_path agree_ctl_gname < <(gitlink_repro_disagreements "$REPRO_LOCK" | sed -n 's/^checked //p' | head -n 1)
+agree_ctl_gitlink=0
+if [ -n "${agree_ctl_gname:-}" ]; then
+	sed "s/\(name = \"$agree_ctl_gname\", coord_kind = \"vcs\", url = \"[^\"]*\", revision = \"\)[0-9a-f]*/\1$(printf '0%.0s' {1..40})/" \
+		"$REPRO_LOCK" >"$agree_ctl_lock"
+	grep -q "^mismatch $agree_ctl_path: the gitlink is at" <<<"$(gitlink_repro_disagreements "$agree_ctl_lock")" && agree_ctl_gitlink=1
 fi
 rm -f "$agree_ctl_lock"
-if [ "$agree_checked" -eq 0 ] || [ "$agree_ctl_caught" -ne 1 ]; then
-	fail "flake.lock and repro.lock agree on every sibling both pin" \
-		"the comparison is vacuous: it matched $agree_checked siblings, and a mismatch" \
-		"planted for '${agree_ctl_name:-<none>}' in a copy of repro.lock was caught: $agree_ctl_caught"
+if [ "$agree_checked" -eq 0 ] || [ "$agree_ctl_rev" -ne 1 ] || [ "$agree_ctl_repo" -ne 1 ] || [ "$agree_ctl_gitlink" -ne 1 ]; then
+	fail "flake.lock, the libs/ gitlinks and the repro locks agree on every sibling they pin" \
+		"the comparison is vacuous: it matched $agree_checked pins; for '${agree_ctl_name:-<none>}'" \
+		"a planted revision mismatch was caught: $agree_ctl_rev, a planted repository mismatch: $agree_ctl_repo;" \
+		"for gitlink '${agree_ctl_path:-<none>}' a planted revision mismatch was caught: $agree_ctl_gitlink"
 elif [ -z "$agree_bad" ]; then
-	ok "flake.lock and repro.lock agree on all $agree_checked siblings both pin (planted mismatch caught)"
+	ok "flake.lock, the libs/ gitlinks and the repro locks agree on all $agree_checked pins, repository and revision (planted mismatches caught)"
 else
-	fail "flake.lock and repro.lock agree on every sibling both pin" \
-		"the Nix lane and the sibling checkout would compile different revisions:" \
+	fail "flake.lock, the libs/ gitlinks and the repro locks agree on every sibling they pin" \
+		"the Nix lane and the sibling checkout would compile different code:" \
 		"$agree_bad"
 fi
 

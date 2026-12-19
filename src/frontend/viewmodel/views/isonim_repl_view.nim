@@ -64,24 +64,28 @@ export signals, computation, components
 # ---------------------------------------------------------------------------
 
 proc materializedMessageText*(langName: string): string =
-  ## Mirrors the legacy
-  ## ``"The Repl Component is not supported for Db based traces '{lang}'"``
-  ## copy.  The lang name is interpolated even when empty (the legacy
-  ## view used ``$lang.toName()`` which can be empty).
-  "The Repl Component is not supported for Db based traces '" &
-    langName & "'"
+  ## The pane's words when the trace's language has no REPL (a DB-based
+  ## trace): "The REPL isn't available for Ruby traces." With no language
+  ## name it speaks of "this trace". (Was "The Repl Component is not
+  ## supported for Db based traces '<lang>'", reworded 2026-12-17, D-78.)
+  if langName.len == 0: "The REPL isn't available for this trace."
+  else: "The REPL isn't available for " & langName & " traces."
 
-const REPL_DISABLED_MESSAGE* = "The Repl Component is disabled with the current configuration.\n*If you want to enable it please:\n1. Edit the 'repl' flag in CodeTracer/config/default_config.yaml\n2. Run rm -rf ~/.config/codetracer to get the updated config"
-  ## Legacy "REPL disabled" copy preserved verbatim so any test or
-  ## visual regression keyed on the message keeps working.
+const REPL_DISABLED_MESSAGE* = "The REPL is turned off in the current configuration.\nTo turn it on:\n1. Set the 'repl' flag in CodeTracer/config/default_config.yaml\n2. Run rm -rf ~/.config/codetracer to load the new configuration"
+  ## The pane's words when the REPL is turned off; the steps keep their own
+  ## lines (repl.styl). Reworded 2026-12-17 (D-78) from "The Repl Component
+  ## is disabled with the current configuration. *If you want to enable it
+  ## please: ...".
 
 # ---------------------------------------------------------------------------
 # The panel
 # ---------------------------------------------------------------------------
 
 when defined(js):
-  proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
-  proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  when not declared(isonim_dom.preventDefault):
+    proc preventDefault(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
+  when not declared(isonim_dom.stopPropagation):
+    proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
   proc inputValue(node: isonim_dom.Node): cstring {.importjs: "(#.value || '')".}
   proc setInputValue(node: isonim_dom.Node; value: cstring) {.importjs: "#.value = #".}
 

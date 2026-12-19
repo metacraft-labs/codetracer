@@ -58,7 +58,8 @@ import ../store/[replay_data_store, types]
 import ../../ui/flow_loop_math
 import ./flow_layout
 import ./flow_value_text
-export flow_value_text
+import ./flow_condition_highlight
+export flow_value_text, flow_condition_highlight
 # PLAT-42 — the per-line flow decision. `flowStyledLines` is the body of the
 # desktop editor's `flowStyleLines`; calling it here rather than re-deriving
 # "which lines ran" is what keeps every medium on ONE rule
@@ -357,11 +358,110 @@ proc maxIteration*(vm: FlowVM): int =
   ## `maxLoopIteration`.
   vm.totalIterations.val - 1
 
+proc loopIterationJumpArgs*(window: FlowLayoutWindow;
+                            loopIndex, iteration: int;
+                            currentRRTicks: int;
+                            activeIteration: int;
+                            fallbackPath: string = ""): Option[JsonNode] =
+  ## Pure computation of the `ct/local-step-jump` DAP payload that moves the
+  ## debugger cursor to the beginning of the selected loop iteration's block
+  ## (first statement inside `(loop.first .. loop.last]`, falling back to
+  ## `loop.first` only when the pass recorded no body statement).
+  ##
+  ## Moving the debugger cursor to the start of the iteration's block ensures
+  ## that subsequent step operations AND click-to-enter-function interactions
+  ## (`ct/source-call-jump`) naturally execute in that exact iteration.
+  if loopIndex <= 0 or loopIndex >= window.loops.len:
+    return none(JsonNode)
+  let loop = window.loops[loopIndex]
+  let total = loop.rrTicksForIterations.len
+  if total <= 0:
+    return none(JsonNode)
+  let clamped = clamp(iteration, 0, total - 1)
+  let path =
+    if window.path.len > 0: window.path
+    elif window.highLevelPath.len > 0: window.highLevelPath
+    else: fallbackPath
+  let targetIdx = firstBodyStepForIteration(window, loopIndex, clamped)
+  if targetIdx != NoStep and targetIdx >= 0 and targetIdx < window.steps.len:
+    let step = window.steps[targetIdx]
+    if step.rrTicks >= 0:
+      let reverse = currentRRTicks > 0 and step.rrTicks < currentRRTicks
+      return some(%*{
+        "path": path,
+        "line": step.line,
+        "stepCount": step.stepCount,
+        "targetIteration": clamped,
+        "firstLoopLine": loop.first,
+        "rrTicks": step.rrTicks,
+        "reverse": reverse,
+        "activeIteration": activeIteration,
+      })
+  # Fallback when `iterationSteps` was not populated for this pass: jump to
+  # the recorded header tick of that iteration.
+  let headerTicks = loop.rrTicksForIterations[clamped]
+  if headerTicks > 0:
+    let reverse = currentRRTicks > 0 and headerTicks < currentRRTicks
+    return some(%*{
+      "path": path,
+      "line": loop.first,
+      "stepCount": 0,
+      "targetIteration": clamped,
+      "firstLoopLine": loop.first,
+      "rrTicks": headerTicks,
+      "reverse": reverse,
+      "activeIteration": activeIteration,
+    })
+  none(JsonNode)
+
+proc selectLoopIteration*(vm: FlowVM; loopIndex, iteration: int): bool =
+  ## Select iteration `iteration` of `loopIndex` and move the debugger cursor
+  ## to the beginning of that iteration's block via `ct/local-step-jump`.
+  ##
+  ## Returns `true` when a `ct/local-step-jump` command was dispatched to the
+  ## backend. Updates `focusedLoop`, `iterationCount`, and `selectedIteration`
+  ## immediately so rapid clicks never compute from a stale iteration (#595).
+  if vm.actionSink.forwards("flow", "selectLoopIteration",
+      %*{"loopIndex": loopIndex, "iteration": iteration}):
+    return false
+  let window = vm.layoutWindow.val
+  if loopIndex <= 0 or loopIndex >= window.loops.len:
+    return false
+  let loop = window.loops[loopIndex]
+  let total = loop.rrTicksForIterations.len
+  if total <= 0:
+    return false
+  let clamped = clamp(iteration, 0, total - 1)
+  let curTicks = int(vm.store.debugger.val.rrTicks)
+  let prevIter =
+    if vm.focusedLoop.val == loopIndex: vm.selectedIteration.val
+    elif curTicks > 0: activeIterationForTicks(loop.rrTicksForIterations, curTicks)
+    else: max(0, loop.iteration)
+  vm.focusedLoop.val = loopIndex
+  vm.iterationCount.val = total
+  vm.selectedIteration.val = clamped
+  let fallbackPath =
+    if vm.windowPath.val.len > 0: vm.windowPath.val
+    else: vm.store.debugger.val.location.file
+  let jumpArgs = loopIterationJumpArgs(
+    window, loopIndex, clamped, curTicks, prevIter, fallbackPath = fallbackPath)
+  if jumpArgs.isSome and not vm.store.backend.isNil:
+    discard vm.store.backend.send("ct/local-step-jump", jumpArgs.get())
+    return true
+  false
+
 proc selectIteration*(vm: FlowVM; iteration: int) =
-  ## Set the currently selected iteration index.
-  ## Clamped to [0, totalIterations - 1].
+  ## Set the currently selected iteration index for the focused loop and move
+  ## the debugger cursor to the beginning of that iteration's block when a flow
+  ## window with loops is loaded. Clamped to [0, totalIterations - 1].
   if vm.actionSink.forwards("flow", "selectIteration",
       %*{"iteration": iteration}):
+    return
+  let focused = vm.focusedLoop.val
+  let window = vm.layoutWindow.val
+  if focused > 0 and focused < window.loops.len and
+     window.loops[focused].rrTicksForIterations.len > 0:
+    discard vm.selectLoopIteration(focused, iteration)
     return
   let maxIter = vm.maxIteration()
   if iteration < 0:
@@ -547,14 +647,15 @@ const FlowFinishedKind* = 3
 proc flowLayoutWindowOf*(view: JsonNode; envelope: JsonNode = nil):
     FlowLayoutWindow
 
-proc flowStyledLinesOf*(window: FlowLayoutWindow; finished: bool):
+proc flowStyledLinesOf*(window: FlowLayoutWindow; finished: bool;
+                        activeIterations: openArray[(int, int)] = @[]):
     seq[FlowStyledLine] =
   ## The shared dimming rule (`common/flow_line_rule.flowStyledLines`) over a
   ## decoded window — the rule the desktop editor styles its lines with.
   ## Instantiated HERE, where `NotTaken` / `Taken` are the wire's ordinals;
   ## a consumer that also sees the `BranchState` enum (the desktop renderer)
   ## calls this rather than instantiating the rule over ints itself.
-  flowStyledLines(window, finished)
+  flowStyledLines(window, finished, activeIterations)
 
 proc flowLineFactsOf*(window: FlowLayoutWindow): seq[FlowStyledLine] =
   ## The per-line facts of one decoded window. See `flowLineFacts`.
@@ -585,6 +686,180 @@ proc flowLineFacts*(view: JsonNode): seq[FlowStyledLine] =
   if view.isNil or view.kind != JObject:
     return @[]
   flowLineFactsOf(flowLayoutWindowOf(view))
+
+proc activeLoopIterationForWindow*(window: FlowLayoutWindow; loopIdx: int;
+                                   tick: int): int =
+  ## Active 0-based iteration of `window.loops[loopIdx]` at `tick`.
+  if loopIdx <= 0 or loopIdx >= window.loops.len:
+    return 0
+  let loop = window.loops[loopIdx]
+  if loop.rrTicksForIterations.len > 0 and tick > 0:
+    return activeIterationForTicks(loop.rrTicksForIterations, tick)
+  max(0, loop.iteration)
+
+proc flowBranchOutcomesOf*(window: FlowLayoutWindow; tick: int = 0):
+    Table[int, bool] =
+  ## Extract active branch outcomes (`1-based header line -> taken: bool`) from
+  ## a decoded `FlowLayoutWindow` for outer branches `(0, 0)` plus each loop's
+  ## active iteration at `tick`.
+  result = initTable[int, bool]()
+  let fnFirst = window.location.functionFirst
+  let fnLast = window.location.functionLast
+  let checkBounds = not (fnFirst <= 0 and fnLast <= 0)
+
+  proc adoptTable(bt: FlowBranchTable; dst: var Table[int, bool]) =
+    for lineNo, stateOrd in bt.table:
+      if lineNo <= 0:
+        continue
+      if checkBounds and (lineNo < fnFirst or lineNo > fnLast):
+        continue
+      if stateOrd == Taken:
+        dst[lineNo] = true
+      elif stateOrd == NotTaken:
+        dst[lineNo] = false
+
+  if window.branchesTaken.len > 0 and window.branchesTaken[0].len > 0:
+    adoptTable(window.branchesTaken[0][0], result)
+
+  for loopIdx in 1 ..< window.branchesTaken.len:
+    let iters = window.branchesTaken[loopIdx]
+    if iters.len == 0:
+      continue
+    let activeIter =
+      if loopIdx < window.loops.len:
+        activeLoopIterationForWindow(window, loopIdx, tick)
+      else: 0
+    if activeIter >= 0 and activeIter < iters.len:
+      adoptTable(iters[activeIter], result)
+
+proc flowConditionVarValuesOf*(
+    window: FlowLayoutWindow;
+    branchOutcomes: Table[int, bool];
+    tick: int = 0;
+    sourceLines: openArray[string] = [];
+    firstLine: int = 1;
+    languageId: string = ""): Table[int, Table[string, string]] =
+  ## Gather recorded Flow variable values up to each branch header line in
+  ## `branchOutcomes` so compound boolean conditions (`a && b`, `a || b`,
+  ## `a and b`, Noir `a & b`) highlight each evaluated sub-condition
+  ## independently.
+  result = initTable[int, Table[string, string]]()
+  if branchOutcomes.len == 0:
+    return
+
+  # Map each loop index to its active iteration at `tick`.
+  var activeIterByLoop = initTable[int, int]()
+  for loopIdx in 1 ..< window.loops.len:
+    activeIterByLoop[loopIdx] = activeLoopIterationForWindow(window, loopIdx, tick)
+
+  proc loopOwningLine(lineNo: int): int =
+    result = 0
+    for loopIdx in 1 ..< window.loops.len:
+      let lp = window.loops[loopIdx]
+      if lp.first > 0 and lp.last >= lp.first and
+         lineNo >= lp.first and lineNo <= lp.last:
+        result = loopIdx
+
+  for headerLine in branchOutcomes.keys:
+    var vals = initTable[string, string]()
+    let targetLoop = loopOwningLine(headerLine)
+    let targetIter = activeIterByLoop.getOrDefault(targetLoop, 0)
+
+    # Pass 1: outer (non-loop) steps up to `headerLine`.
+    for si in 0 ..< window.steps.len:
+      template st: untyped = window.steps[si]
+      if st.loopIndex == 0 and st.line > 0 and st.line <= headerLine:
+        for v in st.beforeValues:
+          if v.expression.len > 0 and not v.value.isNil:
+            vals[v.expression] = textOf(v)
+        for v in st.afterValues:
+          if v.expression.len > 0 and not v.value.isNil:
+            vals[v.expression] = textOf(v)
+
+    # Pass 2: steps inside the active `(targetLoop, targetIter)` up to `headerLine`.
+    if targetLoop != 0:
+      for si in 0 ..< window.steps.len:
+        template st: untyped = window.steps[si]
+        if st.loopIndex == targetLoop and st.iteration == targetIter and
+           st.line > 0 and st.line <= headerLine:
+          for v in st.beforeValues:
+            if v.expression.len > 0 and not v.value.isNil:
+              vals[v.expression] = textOf(v)
+          for v in st.afterValues:
+            if v.expression.len > 0 and not v.value.isNil:
+              vals[v.expression] = textOf(v)
+
+    # Pass 3: earlier proven branch conditions whose base variable was not mutated.
+    if sourceLines.len > 0:
+      for prevLine, prevTaken in branchOutcomes:
+        if prevLine >= headerLine:
+          continue
+        let idx = prevLine - firstLine
+        if idx < 0 or idx >= sourceLines.len:
+          continue
+        let cr = extractConditionRange(sourceLines[idx], languageId)
+        if cr.found:
+          let condExpr = sourceLines[idx][cr.startIdx ..< cr.endIdx].strip()
+          if condExpr.len > 0 and not vals.hasKey(condExpr):
+            let dotPos = condExpr.find('.')
+            let baseIdent = if dotPos > 0: condExpr[0 ..< dotPos].strip() else: condExpr
+            var mutated = false
+            for si in 0 ..< window.steps.len:
+              template st: untyped = window.steps[si]
+              if st.loopIndex == targetLoop and
+                 (targetLoop == 0 or st.iteration == targetIter) and
+                 st.line > prevLine and st.line <= headerLine:
+                for v in st.afterValues:
+                  if v.expression == condExpr or v.expression == baseIdent:
+                    mutated = true
+                    break
+              if mutated:
+                break
+            if not mutated:
+              vals[condExpr] = if prevTaken: "true" else: "false"
+
+    result[headerLine] = vals
+
+proc flowConditionHighlightsOf*(
+    window: FlowLayoutWindow;
+    pathOrLang: string;
+    sourceLines: openArray[string];
+    tick: int = 0;
+    firstLine: int = 1;
+    astExtractor: AstConditionExtractor = nil):
+    Table[int, seq[ConditionHighlightSpan]] =
+  ## Plan per-condition inline Flow highlight spans for `sourceLines` (starting
+  ## at 1-based `firstLine`) from a decoded `FlowLayoutWindow`.
+  let outcomes = flowBranchOutcomesOf(window, tick)
+  if outcomes.len == 0:
+    return initTable[int, seq[ConditionHighlightSpan]]()
+  let varsByLine = flowConditionVarValuesOf(
+    window, outcomes, tick, sourceLines, firstLine, pathOrLang)
+  computeFileConditionHighlights(
+    sourceLines, pathOrLang, outcomes, varsByLine,
+    firstLine = firstLine, astExtractor = astExtractor)
+
+proc flowConditionHighlights*(
+    flow: FlowVM;
+    path: string;
+    sourceLines: openArray[string];
+    tick: int = 0;
+    visible: bool = true;
+    firstLine: int = 1;
+    astExtractor: AstConditionExtractor = nil):
+    Table[int, seq[ConditionHighlightSpan]] =
+  ## Shared ViewModel entry point for per-condition inline Flow highlights,
+  ## consumed identically by `editor_surface`, Desktop GUI, and CodeTracer TUI.
+  if flow.isNil or not visible or sourceLines.len == 0:
+    return initTable[int, seq[ConditionHighlightSpan]]()
+  let window = flow.layoutWindow.val
+  let langOrPath =
+    if path.len > 0: path
+    elif window.highLevelPath.len > 0: window.highLevelPath
+    else: window.path
+  flowConditionHighlightsOf(
+    window, langOrPath, sourceLines, tick,
+    firstLine = firstLine, astExtractor = astExtractor)
 
 const
   FlowWriteEventKinds = {1, 14}

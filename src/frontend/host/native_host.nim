@@ -835,7 +835,7 @@ proc recordedSourcePaths(traceFolder: string;
     except CatchableError:
       result = @[]
   if sourceFolderRootsOf(result).len == 0:
-    result = storedSourcePaths(traceFolder / "files")
+    result = storedSourcePaths(traceFolder / "files", walk)
 
 proc payloadHoldsAnything(store: string; walk: var PayloadWalk): bool =
   ## Whether the trace's `files/` store holds at least one file, within

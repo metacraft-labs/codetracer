@@ -30,7 +30,7 @@
 ##
 ## PURE: asserted by `src/tests/cli/record_lang_forwarding_test.nim`.
 
-import ../../common/lang
+import ../../common/[lang, target_axes]
 
 const RecognizedUnknown* = "unknown"
   ## The `--recognized-lang` value for "the recognizer ran and found no
@@ -56,3 +56,19 @@ proc forwardedLangArgs*(userLang: string, recognitionRan: bool,
   let spelling =
     if detected == LangUnknown: "" else: canonicalLangSpelling(detected)
   @["--recognized-lang", if spelling.len > 0: spelling else: RecognizedUnknown]
+
+proc runRecordLangArg*(targetIsa: TargetIsa, lang: Lang): string =
+  ## The `lang` spelling `ct run` passes into `record()`.
+  ##
+  ## For a wasm target this is `"wasm"`; for any language whose canonical
+  ## extension is a known `--lang` spelling it is that extension; for
+  ## unspelled languages (such as `LangBash` / `LangZsh`, which reach
+  ## `ct record` via `LANGS` rather than `LANG_SPELLINGS`) it returns `""`
+  ## so `record()` detects the shell from the script path instead of refusing
+  ## `"sh"` / `"zsh"` as an unknown `--lang` spelling.
+  if targetIsa == tiWasm:
+    return "wasm"
+  let ext = getExtension(lang)
+  if isKnownLangSpelling(ext):
+    return ext
+  ""

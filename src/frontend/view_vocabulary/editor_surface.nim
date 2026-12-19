@@ -478,7 +478,7 @@ const FlowOverlayShownByDefault* = true
 
 type
   RowFacts = object
-    ## What one row says beyond its text: the four vocabulary fields a
+    ## What one row says beyond its text: the vocabulary fields a
     ## producer decided. `projectedRows` encodes them as decorations and the
     ## projection decodes them, so a row's fields reach the medium through
     ## PLAT-28's model and through nothing else.
@@ -486,6 +486,7 @@ type
     pointer: EditorPointer
     flow: EditorFlowState
     values: seq[EditorValue]
+    conditionSpans: seq[ConditionHighlightSpan]
 
 proc projectedRows(doc: string; firstLine: int; trailing: TrailingLinePolicy;
                    viewportTop, viewportHeight: int; requested: seq[int];
@@ -496,13 +497,9 @@ proc projectedRows(doc: string; firstLine: int; trailing: TrailingLinePolicy;
   ## **EVERY `EditorRow` THIS MODULE RETURNS IS BUILT HERE, AS A PROJECTION**
   ## (PLAT-28, Editor-ViewModel.md §8.4). The producers' per-line answers
   ## become a `DecorationSet` over `doc` — line decorations for the mark, the
-  ## pointer and the flow state, inline widgets for the values — and the rows
-  ## are `row_projection.editorRowsOf` of that set. Until 2026-09-23 both
-  ## surfaces assembled `EditorRow`s field by field beside a projection that
-  ## could have produced them, which is the parallel structure §8.4 names.
-  ##
-  ## `factsOf` is asked only for the lines the viewport shows, so a 40,000-line
-  ## file costs a viewport's worth of decisions, as the direct loop did.
+  ## pointer and the flow state, inline widgets for the values, and mark
+  ## decorations for per-condition spans — and the rows are
+  ## `row_projection.editorRowsOf` of that set.
   let ls = projectionLinesFor(doc, trailing)
   let starts = projectionLineStarts(doc)
   let base = max(1, firstLine)
@@ -517,7 +514,8 @@ proc projectedRows(doc: string; firstLine: int; trailing: TrailingLinePolicy;
     let held = line notin requested
     let f = factsOf(line, if held: ls[idx] else: "", held)
     for d in decorationsForRow(f.mark, f.pointer, f.flow, f.values,
-                               starts[idx], ls[idx].len, nextId):
+                               starts[idx], ls[idx].len, nextId,
+                               f.conditionSpans):
       ds.add d
       inc nextId
   editorRowsOf(RowProjection(doc: doc, decorations: decorationSet(ds),
@@ -529,7 +527,8 @@ proc projectedRows(doc: string; firstLine: int; trailing: TrailingLinePolicy;
 proc rowFactsFor(line: int; text: string; held: bool;
                  executionLine, inspection: int; pts: seq[EditorPoint];
                  path: string; values: seq[EditorValue]; flowVisible: bool;
-                 flowFacts: seq[FlowStyledLine]): RowFacts =
+                 flowFacts: seq[FlowStyledLine];
+                 condSpansByLine: Table[int, seq[ConditionHighlightSpan]]): RowFacts =
   ## One row's facts — the rule every editor surface applies, whoever holds
   ## the text.
   result.pointer = pointerFor(line, executionLine, inspection)
@@ -544,6 +543,8 @@ proc rowFactsFor(line: int; text: string; held: bool;
     result.values = valuesForLine(text, values)
   result.flow = if flowVisible: flowStateOf(flowFacts, line)
                 else: efsUnknown
+  if held and flowVisible and condSpansByLine.hasKey(line):
+    result.conditionSpans = condSpansByLine[line]
 
 proc editorSurfaceFor*(source: SourceVM; editor: EditorVM; state: StateVM;
                        flow: FlowVM; availability: SourceAvailability;
@@ -650,11 +651,14 @@ proc editorSurfaceFor*(source: SourceVM; editor: EditorVM; state: StateVM;
   let path = result.path
   let flowVisible = result.flowOverlayVisible
   let pts = @points
+  let condSpans = flowConditionHighlights(
+    flow, path, windowLines, currentTickOf(flow), flowVisible,
+    firstLine = reads[0].line)
   result.rows = projectedRows(windowLines.join("\n"), reads[0].line, tlpKeep,
                               reads[0].line, 0, requested, policy,
     proc (line: int; text: string; held: bool): RowFacts =
       rowFactsFor(line, text, held, executionLine, inspection, pts, path,
-                  values, flowVisible, flowFacts))
+                  values, flowVisible, flowFacts, condSpans))
   # THE FLOW'S VALUES, on every line it has values for (`flowValuesByLine`);
   # a line it has nothing for — the execution line included — keeps the rule
   # above. Set on the projected rows rather than through the decoration codec
@@ -728,11 +732,14 @@ proc editorSurfaceForView*(path: string; firstLine, lastLine: int;
   let executionLine = result.executionLine
   let inspection = result.inspectionLine
   let flowVisible = result.flowOverlayVisible
+  let condSpans = flowConditionHighlights(
+    flow, path, windowLines, currentTickOf(flow), flowVisible,
+    firstLine = firstLine)
   result.rows = projectedRows(windowLines.join("\n"), firstLine, tlpKeep,
                               firstLine, 0, @[], policy,
     proc (line: int; text: string; held: bool): RowFacts =
       rowFactsFor(line, text, held, executionLine, inspection, pts, path,
-                  values, flowVisible, flowFacts))
+                  values, flowVisible, flowFacts, condSpans))
   # The band: the window's lines, and one window either side.
   let bandSize = lastLine - firstLine + 1
   let flowValues = flowValuesByLine(flow, path, currentTickOf(flow),

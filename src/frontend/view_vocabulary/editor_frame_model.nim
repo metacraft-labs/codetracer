@@ -372,10 +372,11 @@ proc frameOf*(m: EditorFrameModel; budget = unbounded();
   result.tokensBehind = behind
   let contentWidth = max(contentWidthPx,
                          int(float(result.widestColumns + 2) * m.charWidth))
+  let gapPx = if o.monacoGutter or o.foldPx > 0: 0 else: GutterTextGapPx
   let box = layerBox(lay.contentHeight, m.scrollTop, m.height, m.width,
-                     gutter + GutterTextGapPx, contentWidth)
+                     gutter + gapPx, contentWidth)
   result.frame.geometry = EditorFrameGeometry(lineHeight: o.lineHeight, gutterPx: gutter,
-    gutterGapPx: GutterTextGapPx,
+    gutterGapPx: gapPx,
     glyphPx: o.glyphPx, decoPx: o.decoPx, foldPx: o.foldPx, width: m.width,
     viewportHeight: m.height,
     scrollTop: m.scrollTop, scrollLeft: m.scrollLeft,

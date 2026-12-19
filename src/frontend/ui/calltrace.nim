@@ -11,9 +11,16 @@
 import ui_imports, ../communication
 
 import ./panel_host
+import ./wasm_pane_split
 import ../viewmodel/session_vm
 import ../viewmodel/viewmodels/calltrace_navigation
 from ../viewmodel/viewmodels/calltrace_vm import CalltraceVM
+
+when defined(ctWasmPanes):
+  proc ctwPanelsOwns(el: Element): bool
+    {.importjs: "(globalThis.ctwPanels && globalThis.ctwPanels.owns ? globalThis.ctwPanels.owns(#) : false)".}
+  proc ctwPanelsPress(op: cstring; el: Element): bool
+    {.importjs: "(globalThis.ctwPanels ? globalThis.ctwPanels.press(#, #) : false)".}
 
 proc paneVM(): CalltraceVM =
   ## The ViewModel the pane renders: the shown session's.
@@ -22,9 +29,20 @@ proc paneVM(): CalltraceVM =
 
 proc toggleSelectedCall*() =
   ## `list.toggle-expand` on the pane, for the key router, which cannot import
-  ## this module.
+  ## this module. When the WASM core draws the calltrace, routes to the core via
+  ## `ctwPanels.press("calltrace.toggle-call")` on the selected row.
+  when defined(ctWasmPanes):
+    if drawnByWasmCore(Content.Calltrace):
+      let paneEl = document.querySelector(cstring"[data-scope-id='calltrace']")
+      if not paneEl.isNil and ctwPanelsOwns(paneEl):
+        let selectedRow = paneEl.querySelector(
+          cstring".calltrace-call-line.event-selected")
+        if not selectedRow.isNil:
+          discard ctwPanelsPress(cstring"calltrace.toggle-call", selectedRow)
+        return
   let vm = paneVM()
-  if not vm.isNil: vm.toggleSelected()
+  if not vm.isNil:
+    vm.toggleSelected()
 
 method register*(self: CalltraceComponent, api: MediatorWithSubscribers) =
   ## No subscriptions: the pane's data is the session's store.

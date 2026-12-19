@@ -16,7 +16,7 @@
   "F18": "not zoneHidden(lay.hidden, 6, 3)",
   "F19": "byRange[1].rangeClasses == @[(fromCol: 4, toCol: 5, cls: \"char-insert\")]",
   "F2": "monacoColumnOf(line, 8) == 6",
-  "F3": "ix.starts == rebuilt.starts",
+  "F3": "ix.allStarts == rebuilt.starts",
   "F4": "byLine[2].glyphClasses.len == 0",
   "F5": "t.mapped == 1",
   "F6": "foldEnd(ix, Source, 2) == 3",

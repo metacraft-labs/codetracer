@@ -114,10 +114,10 @@ suite "a frame's first write":
     ck layers.linesContent.children[2] == layers.linesLayer
     let nodes = renderEditorFrame[MockRenderer, MockNode](r, layers, frame)
     let g = frame.geometry
-    ck g.gutterGapPx == GutterTextGapPx
+    ck g.gutterGapPx == 0
     ck layers.margin.styles["width"] == $g.gutterPx & "px"
     ck layers.gutterSeparator.styles["left"] == $(g.gutterPx - g.foldPx) & "px"
-    ck g.gutterPx <= 70
+    ck g.gutterPx <= 76 and g.contentLeftPx == g.gutterPx
     ck layers.scrollable.styles["left"] == $g.contentLeftPx & "px"
     ck layers.scrollable.styles["width"] == $(800 - g.contentLeftPx) & "px"
     ck layers.linesLayer.styles["height"] == $(7 * 20) & "px"

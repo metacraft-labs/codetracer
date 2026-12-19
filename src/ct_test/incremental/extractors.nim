@@ -581,6 +581,7 @@ const extractorRegistry: Table[string, ExtractorProc] = {
   ".py": ExtractorProc(extractByIndentation),
   ".nim": ExtractorProc(extractByIndentation),  # M9: Nim's materialized-source path
   ".js": ExtractorProc(extractByBraces),
+  ".nr": ExtractorProc(extractByBraces),        # CTFEAT-M3: Noir function-level staleness
 }.toTable
 
 func normalizeExt(file: string): string =

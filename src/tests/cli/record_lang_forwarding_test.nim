@@ -14,7 +14,7 @@
 
 import std/unittest
 import ../../ct/trace/record_lang_forwarding
-import ../../common/lang
+import ../../common/[lang, target_axes]
 
 suite "ct record: the language arguments passed to db-backend-record":
   test "the user's own --lang is forwarded verbatim, as explicit":
@@ -44,3 +44,19 @@ suite "ct record: the language arguments passed to db-backend-record":
         check spelling.len > 0
         check toLang(spelling) == lang
         check deprecatedLangSpellingNote(spelling).len == 0
+
+suite "ct run: language argument passed to record()":
+  test "unspelled shell languages defer detection to record() instead of passing 'sh'/'zsh'":
+    check runRecordLangArg(tiInterpreted, LangBash) == ""
+    check runRecordLangArg(tiInterpreted, LangZsh) == ""
+
+  test "wasm targets pass 'wasm' and spelled languages pass a known --lang spelling":
+    check runRecordLangArg(tiWasm, LangRust) == "wasm"
+    check runRecordLangArg(tiNative, LangRust) == "rs"
+    check runRecordLangArg(tiInterpreted, LangPythonDb) == "py"
+    check runRecordLangArg(tiInterpreted, LangPhp) == "php"
+    check runRecordLangArg(tiInterpreted, LangElixir) == "ex"
+    for lang in Lang:
+      if lang != LangUnknown:
+        let arg = runRecordLangArg(tiNative, lang)
+        check arg.len == 0 or isKnownLangSpelling(arg)

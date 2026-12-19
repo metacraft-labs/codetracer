@@ -859,5 +859,121 @@ fn test_wasm_realm_event_wire_round_trips_into_marker_payload() {
 // importing pins the surface against accidental visibility regressions.
 // ---------------------------------------------------------------------------
 
+#[test]
+fn test_multicast_gossipsub_five_traces_one_sender_four_receivers() {
+    let block_root = "0xabc123def456";
+    let proposer = synth_event(
+        "block-gossip",
+        MarkerDirection::Send,
+        block_root,
+        Some("slot=128"),
+        "rec-nimbus",
+        10,
+    );
+    let receivers = [
+        synth_event(
+            "block-gossip",
+            MarkerDirection::Recv,
+            block_root,
+            Some("slot=128"),
+            "rec-lighthouse",
+            22,
+        ),
+        synth_event(
+            "block-gossip",
+            MarkerDirection::Recv,
+            block_root,
+            Some("slot=128"),
+            "rec-prysm",
+            31,
+        ),
+        synth_event(
+            "block-gossip",
+            MarkerDirection::Recv,
+            block_root,
+            Some("slot=128"),
+            "rec-lodestar",
+            45,
+        ),
+        synth_event(
+            "block-gossip",
+            MarkerDirection::Recv,
+            block_root,
+            Some("slot=128"),
+            "rec-nethermind",
+            59,
+        ),
+    ];
+
+    let mut events = vec![proposer.clone()];
+    events.extend(receivers.iter().cloned());
+    // Also add an Engine API 1:1 pair and an ambiguous 2-sender key to verify
+    // all buckets coexist cleanly in the same report.
+    events.push(synth_event(
+        "engine-new-payload",
+        MarkerDirection::Send,
+        "0xpay1",
+        None,
+        "rec-nimbus",
+        15,
+    ));
+    events.push(synth_event(
+        "engine-new-payload",
+        MarkerDirection::Recv,
+        "0xpay1",
+        None,
+        "rec-geth",
+        19,
+    ));
+    events.push(synth_event(
+        "dup-att",
+        MarkerDirection::Send,
+        "0xatt",
+        None,
+        "rec-nimbus",
+        70,
+    ));
+    events.push(synth_event(
+        "dup-att",
+        MarkerDirection::Send,
+        "0xatt",
+        None,
+        "rec-prysm",
+        71,
+    ));
+    events.push(synth_event(
+        "dup-att",
+        MarkerDirection::Recv,
+        "0xatt",
+        None,
+        "rec-lighthouse",
+        75,
+    ));
+
+    let idx = PairIndex::build(&events);
+    let send_targets = idx.counterparts_of(&proposer);
+    assert_eq!(send_targets.len(), 4);
+    for recv in &receivers {
+        let back = idx.counterparts_of(recv);
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].recording_id, "rec-nimbus");
+    }
+
+    let report = CorrelationReport::from_index(&idx);
+    assert_eq!(report.pairs.len(), 1);
+    assert_eq!(report.multicasts.len(), 1);
+    assert_eq!(report.multicasts[0].send.recording_id, "rec-nimbus");
+    assert_eq!(report.multicasts[0].recvs.len(), 4);
+    assert_eq!(report.ambiguous.len(), 1);
+    assert_eq!(report.ambiguous[0].boundary_id, "dup-att");
+
+    let rendered = report.render();
+    assert!(rendered.contains("MATCH boundary=engine-new-payload key=0xpay1"));
+    assert!(rendered.contains("MULTICAST boundary=block-gossip key=0xabc123def456"));
+    assert!(rendered.contains("recvs=4"));
+    assert!(rendered.contains("AMBIGUOUS boundary=dup-att key=0xatt candidates=3"));
+    assert!(rendered.contains("totals: matched=1 multicast=1 unmatched_send=0 unmatched_recv=0 ambiguous=1"));
+}
+
 #[allow(dead_code)]
 fn _ensure_public_surface_is_exposed(_: SingleTableId) {}

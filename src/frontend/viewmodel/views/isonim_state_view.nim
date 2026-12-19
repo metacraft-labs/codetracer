@@ -61,8 +61,10 @@ export origin_chain_types
 export signals, computation, components
 
 when defined(js):
-  proc preventDefault*(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
-  proc stopPropagation*(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  when not declared(isonim_dom.preventDefault):
+    proc preventDefault*(ev: isonim_dom.Event) {.importcpp: "#.preventDefault()".}
+  when not declared(isonim_dom.stopPropagation):
+    proc stopPropagation*(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
   template BadgeEvent*(r: MockRenderer): typedesc = MockEvent
   template BadgeEvent*(r: WebRenderer): typedesc = isonim_dom.Event
 else:
@@ -697,16 +699,16 @@ proc renderVariableRow*[R, N](r: R; vm: StateVM;
   ##           button.ct-origin-badge[.{terminator-icon}|.ct-origin-badge-placeholder]
   ##             span.ct-origin-badge-icon
   ##             span.ct-origin-badge-text
+  ##       div.ct-history-inline-container[display: block when expanded]  ← sibling of atom/compound-parent
+  ##         div.ct-history-inline-row (one per history entry)
+  ##           div.history-location : "{rrTicks}"
+  ##           div.history-value    : "{value}"
   ##       div.ct-origin-inline-chain[display: block when expanded]  ← sibling of atom/compound-parent
   ##         div.ct-origin-inline-chain-lines
   ##           div.ct-origin-inline-chain-hop (one per hop) — text "lhs = rhs"
   ##           div.ct-origin-inline-chain-terminator
   ##         button.ct-origin-show-in-side-panel[display: once the chain is held]
   ##         button.ct-origin-continue-chain[display: while the chain can be continued]
-  ##       div.ct-history-inline-container[display: block when expanded]  ← sibling of atom/compound-parent
-  ##         div.ct-history-inline-row (one per history entry)
-  ##           div.history-location : "{rrTicks}"
-  ##           div.history-value    : "{value}"
   ##
   ## Per spec §3.2.1 + M4 deliverable #3, the badge is appended to the
   ## value cell on every row. The placeholder variant (spec §3.2.1
@@ -759,6 +761,9 @@ proc renderVariableRow*[R, N](r: R; vm: StateVM;
                    # that one sat inside the panel, so the panel clipped it
                    # and it covered the origin badge beside it.
                    title = "Show or hide value history",
+                   # Open or shut, for the button's "on" look (the Event Log
+                   # filter's, button.styl) and for screen readers.
+                   `aria-expanded` = (if item().isHistoryExpanded: "true" else: "false"),
                    onclick = proc() = vm.toggleHistory(item().path)):
               discard
             # A collection the locals budget cut short (HSF-V1): fetch the
@@ -788,12 +793,26 @@ proc renderVariableRow*[R, N](r: R; vm: StateVM;
                    `aria-label` = badgeAriaForRow(vm, item()),
                    title = badgeAriaForRow(vm, item()),
                    `data-token` = badgeTokenForRow(vm, item()),
+                   # Whether the chain under the row is open (as the history
+                   # toggle's, above).
+                   `aria-expanded` = (if rowExpanded(vm, item()): "true" else: "false"),
                    display = badgeDisplay(vm, item()),
                    onclick = onBadgeClick):
               span(class = "ct-origin-badge-icon"):
                 discard
               span(class = "ct-origin-badge-text"):
                 text badgeTextForRow(vm, item())
+      # History first, then the origin chain: the two boxes stack in the
+      # order of the row's two buttons (history left, origin right), so the
+      # left button opens the upper box (Nikolay, 2026-12-11).
+      # History container is a sibling of atomOrCompoundClass — placed
+      # outside it so that expanding history does not push the name/value
+      # layout out of line. Populated after the ui() block via
+      # renderHistoryRows (indexEach on item().history).
+      tdiv(class = "ct-history-inline-container ct-mt-2",
+           display = (if item().isHistoryExpanded: "block" else: "none"),
+           ref = historyContainer):
+        discard
       # Origin chain container is a sibling of atomOrCompoundClass — placed
       # outside it so that expanding origin does not push the name/value
       # layout out of line, matching the history container placement.
@@ -820,14 +839,6 @@ proc renderVariableRow*[R, N](r: R; vm: StateVM;
                display = continueChainDisplay(vm, item()),
                `data-ct-operation` = "variables.continue-origin-chain"):
           text continueChainText(vm, item())
-      # History container is a sibling of atomOrCompoundClass — placed
-      # outside it so that expanding history does not push the name/value
-      # layout out of line. Populated after the ui() block via
-      # renderHistoryRows (indexEach on item().history).
-      tdiv(class = "ct-history-inline-container ct-mt-2",
-           display = (if item().isHistoryExpanded: "block" else: "none"),
-           ref = historyContainer):
-        discard
   show(r, expandSlot,
     proc(): bool = item().hasChildren,
     proc(): N =

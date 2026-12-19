@@ -3,8 +3,17 @@
 from dataclasses import dataclass
 from typing import Any, Optional
 
+class DictAccessMixin:
+    _ALIASES: dict[str, str]
+    def __getitem__(self, key: str) -> Any: ...
+    def get(self, key: str, default: Any = ...) -> Any: ...
+    def __contains__(self, key: str) -> bool: ...
+    def keys(self) -> list[str]: ...
+    def values(self) -> list[Any]: ...
+    def items(self) -> list[tuple[str, Any]]: ...
+
 @dataclass(frozen=True)
-class Location:
+class Location(DictAccessMixin):
     """A source-code location (path, line, optional column)."""
     path: str
     line: int
@@ -12,7 +21,7 @@ class Location:
     def __str__(self) -> str: ...
 
 @dataclass(frozen=True)
-class Variable:
+class Variable(DictAccessMixin):
     """A captured variable value at a specific point in execution."""
     name: str
     value: str
@@ -20,14 +29,14 @@ class Variable:
     children: list[Variable] = ...
 
 @dataclass(frozen=True)
-class Frame:
+class Frame(DictAccessMixin):
     """A single call-frame on the execution stack."""
     function_name: str
     location: Location
     variables: list[Variable] = ...
 
 @dataclass(frozen=True)
-class FlowStep:
+class FlowStep(DictAccessMixin):
     """One step in an execution flow (a single executed source line)."""
     location: Location
     ticks: int = ...
@@ -38,14 +47,18 @@ class FlowStep:
     variables: list[Variable] = ...
     step_index: Optional[int] = ...
 
+ValueTraceStep = FlowStep
+
 @dataclass(frozen=True)
-class Flow:
+class Flow(DictAccessMixin):
     """An execution flow: a contiguous sequence of executed steps."""
     steps: list[FlowStep] = ...
     loops: list[Loop] = ...
 
+ValueTrace = Flow
+
 @dataclass(frozen=True)
-class Loop:
+class Loop(DictAccessMixin):
     """A detected loop in the execution trace."""
     id: int = ...
     location: Location = ...
@@ -55,7 +68,7 @@ class Loop:
     body_steps: list[FlowStep] = ...
 
 @dataclass(frozen=True)
-class Call:
+class Call(DictAccessMixin):
     """A recorded function/method call."""
     function_name: str
     location: Location
@@ -67,7 +80,7 @@ class Call:
     ticks: Optional[int] = ...
 
 @dataclass(frozen=True)
-class Event:
+class Event(DictAccessMixin):
     """A trace event (e.g. stdout output, stderr output, signal)."""
     kind: str
     message: str
@@ -78,8 +91,30 @@ class Event:
     content: str = ...
 
 @dataclass(frozen=True)
-class Process:
+class Process(DictAccessMixin):
     """A process in a multi-process trace."""
     id: int
     name: str
     command: str
+
+@dataclass(frozen=True)
+class MemoryPageDiff(DictAccessMixin):
+    """A single page that differs between two memory snapshots."""
+    page_index: int
+    page_va: str
+    region_base: str
+    region_protect: int
+    hash_recorded: str
+    hash_replayed: str
+
+@dataclass(frozen=True)
+class MemoryDiffResult(DictAccessMixin):
+    """Result of :meth:`Trace.memory_diff`."""
+    event_a: int
+    event_b: int
+    snapshots_in_range: int
+    pages_compared: int
+    differing_pages: int
+    truncated: bool
+    first_divergence_event_geid: int
+    diffs: list[MemoryPageDiff]

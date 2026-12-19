@@ -444,6 +444,52 @@ path = "libs/codetracer-design-system/Fira_Mono"
 license = "OFL-1.1"
 license_files = ["libs/codetracer-design-system/Fira_Mono/OFL.txt"]
 
+# The code faces offered in View > Fonts (D-81), each folder holding the
+# release's own files, unmodified, and its licence.
+
+[[component]]
+name = "Fira Code"
+version = "6.2"
+ecosystem = "font"
+path = "src/public/resources/fonts/FiraCode"
+license = "OFL-1.1"
+license_files = ["src/public/resources/fonts/FiraCode/OFL.txt"]
+
+[[component]]
+name = "Commit Mono"
+version = "1.143"
+ecosystem = "font"
+path = "src/public/resources/fonts/CommitMono"
+license = "OFL-1.1"
+license_files = ["src/public/resources/fonts/CommitMono/OFL.txt"]
+notice = "Copyright 2023 Commit Mono authors (https://github.com/eigilnikolajsen/commit-mono)"
+# The font's own copyright line (its name table); the release's licence file
+# carries none.
+
+[[component]]
+name = "Cascadia Code"
+version = "2407.24"
+ecosystem = "font"
+path = "src/public/resources/fonts/CascadiaCode"
+license = "OFL-1.1"
+license_files = ["src/public/resources/fonts/CascadiaCode/OFL.txt"]
+
+[[component]]
+name = "Victor Mono"
+version = "1.5.6"
+ecosystem = "font"
+path = "src/public/resources/fonts/VictorMono"
+license = "OFL-1.1"
+license_files = ["src/public/resources/fonts/VictorMono/OFL.txt"]
+
+[[component]]
+name = "Recursive (Rec Mono Linear)"
+version = "1.085"
+ecosystem = "font"
+path = "src/public/resources/fonts/RecMonoLinear"
+license = "OFL-1.1"
+license_files = ["src/public/resources/fonts/RecMonoLinear/OFL.txt"]
+
 [[component]]
 name = "Devicon"
 version = "vendored"

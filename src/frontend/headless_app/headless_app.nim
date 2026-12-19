@@ -431,6 +431,10 @@ proc paneViewModel*(slot: HeadlessSessionSlot; kind: PaneKind): ViewModel =
     # `ui/verification.nim`, so the pane keeps its run across trace
     # switches). The replay session owns none, so nil, as for Problems.
     nil
+  of paneCi:
+    # CTFEAT-M4 (`CIP-AREQ2`). Window/tab-scoped `CiPanelVM`, owned by the
+    # front-end host rather than the replay session.
+    nil
 
 proc paneIsLive*(slot: HeadlessSessionSlot; kind: PaneKind): bool =
   ## Whether the pane has a ViewModel to render. False for every pane of a

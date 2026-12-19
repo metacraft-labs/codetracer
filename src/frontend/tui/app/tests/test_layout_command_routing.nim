@@ -98,8 +98,7 @@ import ct_docking_layout/layout_model
 import headless_app/codetracer_panes
 # `ProductMode` (`pmEdit`) for the Edit-mode cases, through the facade the
 # modules under test use.
-import codetracer_embed
-import viewmodels/layout_settings   # `tab-strip-wheel`
+import codetracer_embed   # `layout_settings` too (`tab-strip-wheel`)
 
 import ../runtime
 import ../theme/capabilities

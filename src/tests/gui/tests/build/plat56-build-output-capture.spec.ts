@@ -25,8 +25,9 @@
  *     build shown again from it;
  *   * the status bar's indicator pressed: whether the BUILD panel is shown.
  *
- * Written to `src/tests/visual/answers/plat56-build-output.electron.json`,
- * which `src/frontend/tui/tests/test_plat56_build_output.nim`,
+ * Until D-71 it was written to
+ * `src/tests/visual/answers/plat56-build-output.electron.json` (now kept with
+ * the test's results; see the end of the test), which `src/frontend/tui/tests/test_plat56_build_output.nim`,
  * `src/frontend/tui/tests/real_terminal/test_plat56_build_output_pty.nim` and
  * `src/frontend/gpui/tests/test_plat56_gpui_plan.nim` assert the native panes
  * against (`just plat56-capture-electron`).
@@ -97,7 +98,9 @@ async function readPanel(ctPage: any) {
         .split(" ")
         .filter((c) => c !== "build-output-line" && c !== "build-clickable")
         .join(" ") || "build-output-line",
-      text: line.textContent || "",
+      // D-71: a located error or warning is drawn as its icon, its location
+      // and its message; the line as the compiler printed it is its title.
+      text: (line.querySelector(".build-line-link") ? line.getAttribute("title") : null) ?? (line.textContent || ""),
       runs: Array.from(line.querySelectorAll("span")).map((s) => ({
         text: s.textContent || "",
         style: s.getAttribute("style") || "",
@@ -108,6 +111,10 @@ async function readPanel(ctPage: any) {
     const status = document.querySelector("#status .build-status");
     return {
       header: text(panel.querySelector(".build-command-label")),
+      // D-71: the words after the verdict ("2 errors", "1 warning", the
+      // duration, "exit code 1").
+      verdictParts: (Array.from(panel.querySelectorAll(".build-verdict-part")) as HTMLElement[])
+        .filter((p) => p.style.display !== "none").map((p) => (p.textContent || "").trim()),
       headerClass: header ? header.getAttribute("class") : "",
       duration: text(panel.querySelector(".build-duration")),
       empty: (panel.querySelector(".build-empty") as HTMLElement | null)?.style.display === "block",
@@ -161,8 +168,9 @@ async function sendBuild(electronApp: any, command: string, b: { stdout: string[
 
 /** The BUILD panel on screen, docked open from its footer tab if it is not. */
 async function ensureBuildShown(ctPage: any) {
-  // A failed build reveals PROBLEMS (and BUILD) in the bottom overlay (the
-  // desktop's `onBuildCode`); dismissed first, so a press lands on the dock.
+  // A build reveals BUILD in the bottom overlay (the desktop's `onBuildCode`;
+  // D-71: a failure no longer puts PROBLEMS over it); dismissed first, so a
+  // press lands on the dock.
   await dismissOverlay(ctPage);
   if ((await ctPage.locator(".build-panel:visible").count()) > 0) return;
   await openBottomPanel(ctPage, "BUILD");
@@ -181,7 +189,7 @@ test.describe("PLAT-56: the desktop's Build Output, captured", () => {
   test.use({ launchMode: "edit", editFolderPath: project });
   test.setTimeout(300_000);
 
-  test("a real failing build, a passing one, the history and the status bar", async ({ ctPage, electronApp }) => {
+  test("a real failing build, a passing one, the history and the status bar", async ({ ctPage, electronApp }, testInfo) => {
     const failing = realBuild(failCommand);
     const passing = realBuild(passCommand);
     expect(failing.code).toBe(1);
@@ -196,7 +204,7 @@ test.describe("PLAT-56: the desktop's Build Output, captured", () => {
     // THE FAILING BUILD.
     await sendBuild(electronApp, failCommand, failing);
     await expect(ctPage.locator("#build > div")).toHaveCount(failing.stderr.length, { timeout: 60_000 });
-    await expect(ctPage.locator(".build-command-label")).toHaveText(/build failed/, { timeout: 30_000 });
+    await expect(ctPage.locator(".build-command-label")).toHaveText(/Build failed/, { timeout: 30_000 });
     await ensureBuildShown(ctPage);
     const failed = await readPanel(ctPage);
 
@@ -215,7 +223,7 @@ test.describe("PLAT-56: the desktop's Build Output, captured", () => {
 
     // THE PASSING BUILD.
     await sendBuild(electronApp, passCommand, passing);
-    await expect(ctPage.locator(".build-command-label").first()).toHaveText("build succeeded", { timeout: 60_000 });
+    await expect(ctPage.locator(".build-command-label").first()).toHaveText("Build succeeded", { timeout: 60_000 });
     await ensureBuildShown(ctPage);
     const passed = await readPanel(ctPage);
 
@@ -224,7 +232,7 @@ test.describe("PLAT-56: the desktop's Build Output, captured", () => {
     await ctPage.locator(".build-history-btn:visible").click();
     const labels = await ctPage.locator(".build-history-item").allInnerTexts();
     await ctPage.locator(".build-history-item").nth(1).click();
-    await expect(ctPage.locator(".build-command-label")).toHaveText(/build failed/, { timeout: 15_000 });
+    await expect(ctPage.locator(".build-command-label")).toHaveText(/Build failed/, { timeout: 15_000 });
     const historyShown = await readPanel(ctPage);
 
     // THE STATUS BAR'S INDICATOR, pressed with the BUILD panel hidden (its
@@ -264,18 +272,27 @@ test.describe("PLAT-56: the desktop's Build Output, captured", () => {
     expect(failed.lines[1].text).toBe("src/main.c:5:17: error: expected ‘;’ before ‘}’ token");
     expect(failed.lines[1].class).toBe("build-line-error");
     expect(failed.lines[2].class).toBe("build-stderr");
-    // THE COMPILER'S COLOURS, as data drawn into spans (§3.5).
-    expect(failed.lines[1].runs[2].style).toBe("color:rgb(187,0,0);font-weight:bold");
-    expect(failed.header).toBe("build failed (exit code 1)");
+    // D-71: a located line is its icon, its location (the link) and its
+    // message, the compiler's words "error:" left to the icon.
+    expect(failed.lines[1].runs.map((r: any) => r.text)).toEqual(["", "src/main.c:5:17", "expected ‘;’ before ‘}’ token"]);
+    expect(failed.header).toBe("Build failed");
+    expect(failed.verdictParts).toContain("2 errors");
+    expect(failed.verdictParts).toContain("1 warning");
+    expect(failed.verdictParts).toContain("exit code 1");
     expect(failed.status).toBe("Build failed: 2 errors, 1 warning");
     // K35 / EMT-A36: the press opened the line's file at its line.
     expect(inProject(opened.path)).toBe("src/main.c");
     expect(opened.line).toBe(5);
     expect(passed.lines.length).toBe(4);
-    expect(passed.header).toBe("build succeeded");
+    expect(passed.header).toBe("Build succeeded");
     expect(labels.length).toBe(2);
-    expect(historyShown.header).toBe("build failed (exit code 1)");
-    fs.mkdirSync(answersDir, { recursive: true });
-    fs.writeFileSync(answersFile, JSON.stringify(out, null, 1) + "\n");
+    expect(historyShown.header).toBe("Build failed");
+    // D-71 made the desktop's BUILD panel say its verdict in its own words
+    // and draw a located line as icon, location and message, not as the
+    // compiler's coloured runs. The answers the terminal and GPUI panes are
+    // held to (`test_plat56_build_output.nim`, `test_plat56_gpui_plan.nim`)
+    // keep the shared words and runs, so this reading no longer replaces
+    // them: it is kept with the test's results, beside them for a reader.
+    fs.writeFileSync(testInfo.outputPath(path.basename(answersFile)), JSON.stringify(out, null, 1) + "\n");
   });
 });

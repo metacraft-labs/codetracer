@@ -19,6 +19,7 @@ import isonim/testing/mock_dom
 
 import backend/[backend_service, mock_backend]
 import store/[replay_data_store, types]
+import session_vm
 import viewmodels/calltrace_vm
 import views/isonim_calltrace_view
 import input/[element_press, pane_presses]
@@ -273,3 +274,65 @@ suite "the call trace's search answer":
       check vm.backendSearchResults.val.len == 0
       check vm.backendSearchTotal.val == 0
       dispose()
+
+  test "Call Trace header Process Picker hides on single process and switches cleanly on multi-process":
+    createRoot proc(disposeRoot: proc()) =
+      let mock = newMockBackendService(autoRespond = true)
+      let session = createSessionVM(mock.toBackendService())
+      session.initializePanelViewModels()
+      var switchedTo: seq[string] = @[]
+      session.onSwitchProcessProc = proc(recId: string) =
+        switchedTo.add(recId)
+
+      let panel = renderCalltracePanel[MockRenderer, MockNode](MockRenderer(), session.calltraceVM)
+
+      # Single-process session: Process Picker stays hidden.
+      session.setProcessTree([
+        ProcessTreeEntry(recordingId: "rec-0", role: "cl_0_nimbus", displayName: "nimbus.ct", threadCount: 1'u32),
+      ])
+      let pickersSingle = allByClass(panel, "calltrace-process-picker")
+      check pickersSingle.len == 1
+      check pickersSingle[0].styles.getOrDefault("display") == "none"
+
+      # Multi-process session (6 processes): shows active process name + language pill + (6) badge.
+      session.setProcessTree([
+        ProcessTreeEntry(recordingId: "rec-0", role: "cl_0_nimbus", displayName: "cl_0_nimbus.ct", threadCount: 1'u32),
+        ProcessTreeEntry(recordingId: "rec-1", role: "cl_1_prysm", displayName: "cl_1_prysm.ct", threadCount: 2'u32),
+        ProcessTreeEntry(recordingId: "rec-2", role: "cl_2_lighthouse", displayName: "cl_2_lighthouse.ct", threadCount: 1'u32),
+        ProcessTreeEntry(recordingId: "rec-3", role: "el_0_geth", displayName: "el_0_geth.ct", threadCount: 1'u32),
+        ProcessTreeEntry(recordingId: "rec-4", role: "el_1_reth", displayName: "el_1_reth.ct", threadCount: 1'u32),
+        ProcessTreeEntry(recordingId: "rec-5", role: "cl_3_lodestar", displayName: "cl_3_lodestar.ct", threadCount: 1'u32),
+      ])
+      check pickersSingle[0].styles.getOrDefault("display") == "flex"
+
+      let triggers = allByClass(panel, "calltrace-process-picker-trigger")
+      check triggers.len == 1
+      let triggerText = triggers[0].textContent
+      check "cl_0_nimbus" in triggerText
+      check "Nim" in triggerText
+      check "(6)" in triggerText
+
+      # Dropdown starts closed, opens on trigger click, and lists all 6 processes.
+      let menus = allByClass(panel, "calltrace-process-picker-menu")
+      check menus.len == 1
+      check menus[0].styles.getOrDefault("display") == "none"
+
+      triggers[0].fireEvent("click")
+      check session.calltraceVM.processPickerOpen.val
+      check menus[0].styles.getOrDefault("display") == "block"
+
+      let options = allByClass(panel, "calltrace-process-picker-option")
+      check options.len == 6
+      check options[1].attributes.getOrDefault("data-process-role") == "cl_1_prysm"
+      check options[1].attributes.getOrDefault("data-recording-id") == "rec-1"
+
+      # Clicking an option invokes SessionViewModel.onSwitchProcess and closes dropdown.
+      options[1].fireEvent("click")
+      check switchedTo == @["rec-1"]
+      check session.activeProcessRecordingId.val == "rec-1"
+      check not session.calltraceVM.processPickerOpen.val
+      check "cl_1_prysm" in triggers[0].textContent
+      check "Go" in triggers[0].textContent
+
+      session.dispose()
+      disposeRoot()

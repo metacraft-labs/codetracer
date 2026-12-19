@@ -98,7 +98,8 @@ proc renderSessionLine*[R](r: R; item: SessionItem; ground: PieGround): auto =
   node
 
 when defined(js):
-  proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
+  when not declared(isonim_dom.stopPropagation):
+    proc stopPropagation(ev: isonim_dom.Event) {.importcpp: "#.stopPropagation()".}
 
 proc renderMilestoneBar*[R](r: R; counts: array[MilestoneStatusClass, int];
                             labelled = false): auto =

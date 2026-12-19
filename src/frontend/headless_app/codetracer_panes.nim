@@ -162,6 +162,11 @@ type
       ## front-ends and the editors place this pane beside the source when an
       ## expansion opens. In NO default layout. Schema version 10; LAST, for
       ## the ordinal reason the PLAT-16 values give.
+    paneCi = "ci"
+      ## CTFEAT-M4 (`CIP-AREQ3`). CodeTracer CI narrow-sidebar panel
+      ## (`Content.CI`), docked in the left sidebar stack alongside
+      ## Files / VCS / Tests / CI. Schema version 14; LAST, for the ordinal
+      ## reason the PLAT-16 values give.
 
   PaneRefKind* = enum
     ## PLAT-9 / Extensibility-Model.md §6.1. WHAT KIND OF PANE A SLOT HOLDS.
@@ -662,7 +667,7 @@ func pointerAt*(h: var AutoHideHover; label: Option[PaneRef];
 # ---------------------------------------------------------------------------
 
 const
-  LayoutSchemaVersion* = 13
+  LayoutSchemaVersion* = 14
     ## CODETRACER'S saved-layout version: the number its layout documents
     ## carry under `version`. It moves when CodeTracer's pane VOCABULARY
     ## changes (a pane added, renamed or retired) and when the docking core's
@@ -1091,7 +1096,7 @@ proc sharedBundledLayout*(): LayoutNode =
       stack([pane(paneEventLog), pane(paneTerminalOutput)], weight = 50.0)],
       weight = 41.25),
     column([
-      stack([pane(paneTestResults)]),
+      stack([pane(paneTestResults), pane(paneCi)]),
       stack([pane(paneConstraints)])],
       weight = 18.75)])
 
@@ -1167,7 +1172,7 @@ proc sharedEditLayout*(): SharedLayout =
   ## cannot drift apart silently. Its docked panes are the desktop's footer
   ## less the panes the tree places (PLAT-55).
   let tree = row([
-    stack([pane(paneFileTree), pane(paneVcs)], weight = 20.0),
+    stack([pane(paneFileTree), pane(paneVcs), pane(paneCi)], weight = 20.0),
     pane(paneEditor, weight = 55.0),
     column([
       stack([pane(paneBuildOutput), pane(paneTestResults)]),

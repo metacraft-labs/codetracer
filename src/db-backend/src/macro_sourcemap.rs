@@ -330,7 +330,8 @@ impl MacroSourceMap {
     }
 }
 
-/// A collection of loaded macro sourcemaps.
+/// A collection of loaded macro sourcemaps and optional Nimony `--pluginManifest`
+/// entries for native macro/plugin/CTFE tracing.
 #[derive(Debug, Clone, Default)]
 pub struct MacroSourceMapCollection {
     pub maps: Vec<MacroSourceMap>,
@@ -338,6 +339,10 @@ pub struct MacroSourceMapCollection {
     pub levels: HashMap<String, HashMap<i64, MacroExpansionLevel>>,
     /// Cached expansion roots: path -> line -> (root_path, root_line).
     pub expansion_roots: HashMap<String, HashMap<i64, (String, i64)>>,
+    /// Optional Nimony `--pluginManifest` entries discovered alongside the trace
+    /// so "Trace Macro Execution" can record the child macro/plugin/CTFE binary
+    /// natively via `rr`/`MCR` before falling back to `nimsuggest traceExpand`.
+    pub nimony_plugin_manifest: Option<crate::nimony_plugin_manifest::NimonyPluginManifest>,
 }
 
 impl MacroSourceMapCollection {
@@ -446,6 +451,30 @@ impl MacroSourceMapCollection {
             return None;
         }
         Some(resolved)
+    }
+
+    /// Dispatch a "Trace Macro Execution" request at `(file, line, col)`:
+    /// checks the loaded Nimony `--pluginManifest` (plus any extra search dirs)
+    /// first to produce a native `rr`/`MCR` recording spec, falling back cleanly
+    /// to Nim 2's `nimsuggest traceExpand` / `tracestatic` when no Nimony
+    /// invocation matches.
+    #[allow(dead_code)]
+    pub fn resolve_macro_trace_dispatch(
+        &self,
+        file: &Path,
+        line: u32,
+        col: Option<u32>,
+        extra_search_dirs: &[&Path],
+        temp_dir: &Path,
+    ) -> crate::nimony_plugin_manifest::MacroTraceDispatch {
+        crate::nimony_plugin_manifest::resolve_macro_trace_dispatch(
+            self.nimony_plugin_manifest.as_ref(),
+            extra_search_dirs,
+            file,
+            line,
+            col,
+            temp_dir,
+        )
     }
 }
 
@@ -655,11 +684,20 @@ pub fn load_macro_sourcemaps(trace_dir: &Path) -> MacroSourceMapCollection {
         }
     }
 
+    collection.nimony_plugin_manifest = crate::nimony_plugin_manifest::NimonyPluginManifest::discover_in_dir(trace_dir);
+    if let Some(ref manifest) = collection.nimony_plugin_manifest {
+        info!(
+            "macro_sourcemap: loaded Nimony plugin manifest ({} entries) from {}",
+            manifest.entries.len(),
+            trace_dir.display()
+        );
+    }
+
     collection
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 
@@ -911,5 +949,47 @@ mod tests {
         assert!(maps.stop_location(STEPS_MAIN, 17).is_none());
         // A line of the expanded file no expansion owns (a blank separator).
         assert!(maps.stop_location(STEPS_EXPANDED, 6).is_none());
+    }
+
+    #[test]
+    fn load_macro_sourcemaps_discovers_nimony_plugin_manifest_and_dispatches() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("plugin_manifest.json"),
+            r#"[{
+                "kind": "macro",
+                "name": "hello",
+                "exePath": "/cache/macro_hello_0_thez23uu71",
+                "inputNif": "/cache/macro_hello_0_thez23uu71_AAA.in.nif",
+                "outputNif": "/cache/macro_hello_0_thez23uu71_AAA.out.nif",
+                "siteFile": "/proj/thello.nim",
+                "siteLine": 9,
+                "siteCol": 6,
+                "defFile": "/proj/thello.nim",
+                "defLine": 6
+            }]"#,
+        )
+        .unwrap();
+
+        let collection = load_macro_sourcemaps(dir.path());
+        assert!(collection.nimony_plugin_manifest.is_some());
+
+        let temp_out = Path::new("/tmp/ct-macro-dispatch");
+        let dispatch =
+            collection.resolve_macro_trace_dispatch(Path::new("/proj/thello.nim"), 9, Some(6), &[], temp_out);
+        match dispatch {
+            crate::nimony_plugin_manifest::MacroTraceDispatch::NimonyNativeRecord(spec) => {
+                assert_eq!(spec.display_name, "macro hello (thello.nim:9)");
+                assert_eq!(spec.args[0], "/cache/macro_hello_0_thez23uu71_AAA.in.nif");
+            }
+            other => panic!("expected NimonyNativeRecord, got {other:?}"),
+        }
+
+        let fallback =
+            collection.resolve_macro_trace_dispatch(Path::new("/proj/other.nim"), 42, Some(3), &[], temp_out);
+        assert!(matches!(
+            fallback,
+            crate::nimony_plugin_manifest::MacroTraceDispatch::NimsuggestFallback { line: 42, col: 3, .. }
+        ));
     }
 }

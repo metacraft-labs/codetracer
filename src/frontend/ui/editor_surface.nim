@@ -14,6 +14,7 @@
 import std/jsffi
 
 import ../types
+import ../lib/monaco_appearance
 import ./shared_editor
 import ./shared_editor_facade
 import ./shared_editor_flag
@@ -58,4 +59,5 @@ proc createEditorSurface*(host: JsObject; options: JsObject; config: Config;
     if embeddedField:
       ed.render()
     return facadeOf(ed)
-  monacoCreate(host, options)
+  result = monacoCreate(host, options)
+  installMonacoGutterSeparator(result)

@@ -76,17 +76,10 @@ export variables
 # shared `viewmodels/value_changes.nim`, PLAT-51.)
 
 const
-  UnsupportedArguments* =
-    "no per-frame argument surface: ct/load-locals does not separate " &
-    "parameters from locals, and CallLine.args is never populated"
-  UnsupportedGlobals* =
-    "store.locals.globals is filled by nothing in this repository — the " &
-    "engine folds module-level names into the locals answer"
-  UnsupportedReturnValues* =
-    "no return-value surface in the ViewModel layer or on the wire"
-  UnsupportedRegisters* =
-    "registers are projected only by the MCR emulator backend " &
-    "(dap_handler.rs, TraceKind::Emulator); every fixture here is a CTFS trace"
+  UnsupportedArguments* = "(included in locals)"
+  UnsupportedGlobals* = "(module scope in locals)"
+  UnsupportedReturnValues* = "(shown inline)"
+  UnsupportedRegisters* = "(native traces only)"
 
 proc scopeForPath*(vm: StateVM; path: string): ScopeKind =
   ## Which §3.3.4 root a `StateVM` path (`selectedPath`) is under: a watched

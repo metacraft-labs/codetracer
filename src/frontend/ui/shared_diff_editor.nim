@@ -295,11 +295,18 @@ proc bandNode(d: SharedDiffEditor; index: int):
   first.setStyle("align-items", "center")
   first.setStyle("flex-shrink", "0")
   first.setStyle("width", cstring($d.modified.gutterPx & "px"))
+  # The band's one control: the design-system icon alone, BEFORE the count,
+  # the two centred in the band (`.ct-diff-unfold`, unified_diff.styl;
+  # Nikolay, 2026-12-15). No word: its name is the label below, for the
+  # tooltip and for screen readers. The gutter-wide `first` stays, hidden.
   let unfold = createEl("a")
+  unfold.setAttr("class", "ct-diff-unfold")
   unfold.setAttr("title", "Show Unchanged Region")
+  unfold.setAttr("aria-label", "Show Unchanged Region")
   unfold.setAttr("role", "button")
   let icon = createEl("span")
-  icon.setAttr("class", "codicon codicon-unfold")
+  icon.setAttr("class", "ct-diff-unfold-icon")
+  icon.setAttr("aria-hidden", "true")
   discard unfold.appendChild(icon)
   let regionIndex = index
   # The band's presses are routed (Input-Routing-And-Keymaps.md §5.1): each
@@ -309,7 +316,6 @@ proc bandNode(d: SharedDiffEditor; index: int):
   proc unfoldRegion(p: PressInfo) =
     d.regionAction(regionIndex, proc(r: var UnchangedRegion) = r.showAll())
   bindElementOperation(unfold, "diff.show-unchanged-region", unfoldRegion)
-  discard first.appendChild(unfold)
   let others = createEl("div")
   others.setStyle("display", "flex")
   others.setStyle("justify-content", "center")
@@ -322,6 +328,7 @@ proc bandNode(d: SharedDiffEditor; index: int):
                        gesture = "DoubleClick")
   discard others.appendChild(label)
   discard center.appendChild(first)
+  discard center.appendChild(unfold)
   discard center.appendChild(others)
   let bottom = createEl("div")
   bottom.setAttr("class", "bottom")
@@ -631,6 +638,62 @@ proc diffFacade(d: SharedDiffEditor): JsObject =
   f["_diffModel"] = modelObs
   f
 
+proc applyDiffThemeVariables(c: JsObject; light: bool) =
+  ## The theme's diff colours (the change washes, the collapsed region's
+  ## band) as the CSS variables Monaco's theme service writes for its own
+  ## editors — which it does only once one of them exists, never in a window
+  ## drawing only shared editors. Every diff variable already on `c` comes
+  ## off first: the dark theme names the collapsed region's colours and the
+  ## light one does not, so a diff opened dark and switched to light kept the
+  ## dark band's #E8E8E8 text — the expand bar's labels, near-white on the
+  ## light band.
+  let decls = cstring(if light: CodeTracerWhiteDiffVariables
+                      else: CodeTracerDarkDiffVariables)
+  {.emit: ["""
+    (function(c, decls) {
+      for (const p of Array.from(c.style)) {
+        if (p.startsWith('--vscode-diffEditor-')) c.style.removeProperty(p);
+      }
+      for (const d of String(decls).split(';')) {
+        const i = d.indexOf(':');
+        if (i > 0) c.style.setProperty(d.slice(0, i).trim(), d.slice(i + 1).trim());
+      }
+    })(""", c, ", ", decls, ");"].}
+
+var
+  diffsFollowTheme = false
+  liveDiffs: seq[tuple[diff: SharedDiffEditor; light: bool]]
+    ## The diffs a theme switch repaints, until they are disposed, each with
+    ## the theme it was last drawn in.
+
+proc followThemeSwitches(d: SharedDiffEditor; light: bool) =
+  ## The diff takes the new theme when the desktop switches theme
+  ## (`monaco.editor.setTheme`), as Monaco's own diffs do: its colour
+  ## variables, and its removed lines redrawn. Those lines are zones built
+  ## once from the old revision's tokens, with each token's colour written
+  ## inline (`lineContentElement`), so the editors' own repaint never reaches
+  ## them: a diff opened dark and switched to light kept the dark theme's
+  ## near-white code (#F3F3F3) on the light red. The editors have followed
+  ## the theme by the time this runs (`onSharedThemeChange`), so the redraw
+  ## takes the new colours. Only a diff whose theme CHANGED is touched: the
+  ## desktop also names its theme once while it starts, and a redraw then
+  ## left the source editor empty.
+  liveDiffs.add (d, light)
+  if diffsFollowTheme: return
+  diffsFollowTheme = true
+  onSharedThemeChange(proc(dark: bool) =
+    var kept: seq[tuple[diff: SharedDiffEditor; light: bool]] = @[]
+    for entry in liveDiffs:
+      let diff = entry.diff
+      if diff.modified.isNil or diff.modified.disposed: continue
+      if entry.light == not dark:
+        kept.add entry
+        continue
+      kept.add (diff, not dark)
+      applyDiffThemeVariables(diff.container, not dark)
+      diff.redrawDiff()
+    liveDiffs = kept)
+
 proc newSharedDiffEditor*(host: JsObject; options: JsObject; fontSize: int;
                           fontFamily: string; darkTheme: bool;
                           language = ""): JsObject =
@@ -647,17 +710,14 @@ proc newSharedDiffEditor*(host: JsObject; options: JsObject; fontSize: int;
   c.setStyle("width", "100%")
   c.setStyle("height", "100%")
   c.setStyle("overflow", "hidden")
-  # The theme's diff colours (the change washes, the collapsed region's
-  # band) as the CSS variables Monaco's theme service writes for its own
-  # editors — which it does only once one of them exists, never in a window
-  # drawing only shared editors.
+  # The theme's diff colours, and again on every theme switch.
   let themeOpt = opts["theme"]
   let lightTheme = not isNilOrUndef(themeOpt) and
     ($jsStr(themeOpt)).toLowerAscii.contains("white")
-  c.setAttr("style", cstring($jsStr(c.getAttribute("style")) & ";" &
-    (if lightTheme: CodeTracerWhiteDiffVariables else: CodeTracerDarkDiffVariables)))
+  applyDiffThemeVariables(c, lightTheme)
   discard host.appendChild(c)
   d.container = c
+  followThemeSwitches(d, lightTheme)
   # The old revision: its gutter, as a strip beside the new revision.
   let oldHost = createEl("div")
   oldHost.setAttr("class", "editor original ct-diff-original-host")
@@ -697,6 +757,11 @@ proc newSharedDiffEditor*(host: JsObject; options: JsObject; fontSize: int;
   stripCss.textContent = cstring(DiffEditorCss)
   discard c.appendChild(stripCss)
   oldHost.addListener("wheel", proc(ev: JsObject) =
+    # Not when the diff hands the wheel to the page around it
+    # (`scrollbar.handleMouseWheel: false`, as `handlesMouseWheel`); the
+    # strip only ever scrolls up and down.
+    if not d.modified.handlesMouseWheel:
+      return
     discard ev.preventDefault()
     d.modified.setScroll(d.modified.scrollTop + int(jsNum(ev["deltaY"])),
                          d.modified.scrollLeft))

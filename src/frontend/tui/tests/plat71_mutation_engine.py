@@ -30,6 +30,8 @@ TIMEOUT = 3600
 
 sys.path.insert(0, str(REPO / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import classify_unfinished_run, shim_suite_envs, UNFINISHED_RUN  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def path_of(rel):
@@ -71,8 +73,13 @@ def portable_cause(line):
 
 class Harness:
     def __init__(self, name, here, subjects, suites, arms, in_binary,
-                 declared_survivors=()):
+                 declared_survivors=(), shim_suites=None):
         self.name = name
+        # The suites that load isonim-gpui's shim in the test process, by the
+        # lane that owns each: they run with that lane's run library path,
+        # and a shim that is not built is a refusal (ci/lib/harness_guard.py).
+        self.shim_suites = dict(shim_suites or {})
+        self.suite_env = {}
         self.control = Path(here) / f"{name}-mutation-control.sha256"
         self.because_path = Path(here) / f"{name}-mutation-because.json"
         self.nimcache = Path(os.environ.get(
@@ -145,7 +152,8 @@ class Harness:
     def run_suite(self, suite, test_filter):
         self.nimcache.mkdir(parents=True, exist_ok=True)
         stem = Path(suite).stem
-        env = dict(os.environ, CODETRACER_REPO_ROOT=str(REPO))
+        env = dict(self.suite_env.get(suite, os.environ),
+                   CODETRACER_REPO_ROOT=str(REPO))
         cmd = ["nim", "c", "-r", "--hints:off", "--warnings:off",
                f"--nimcache:{self.nimcache}/{stem}",
                f"-o:{self.nimcache}/{stem}.out"] + suite_flags(suite) + [suite]
@@ -171,7 +179,8 @@ class Harness:
             ran = out.count("[OK]")
             return ("GREEN", failures) if ran > 0 else ("RAN-NOTHING", [])
         if not failures and "Error:" in out and "[FAILED]" not in out:
-            return "DID-NOT-COMPILE", failures
+            # A run that could not start is not one that did not compile (ci/lib/harness_guard.py).
+            return classify_unfinished_run(out), failures
         if not failures:
             failures = [portable_cause(ln.strip()) for ln in out.splitlines()
                         if "[FAILED]" in ln or "Unhandled exception" in ln][:1]
@@ -181,7 +190,7 @@ class Harness:
         first, verdict = "", "GREEN"
         for s, flt in suites:
             v, f = self.run_suite(s, flt)
-            if v in ("HUNG", "DID-NOT-COMPILE", "RAN-NOTHING"):
+            if v in ("HUNG", *UNFINISHED_RUN, "RAN-NOTHING"):
                 return v, ""
             if v == "RED":
                 verdict = "RED"
@@ -194,6 +203,9 @@ class Harness:
         refused = refuse_undeclared_arms(argv, module_globals)
         if refused:
             return refused
+        # Every suite run of this grade is kept, so a failure carries its own
+        # evidence (ci/lib/harness_guard.py).
+        start_run_log(module_globals, argv)
         ap = argparse.ArgumentParser()
         ap.add_argument("--only", default="")
         ap.add_argument("--needle-scan", action="store_true")
@@ -208,6 +220,11 @@ class Harness:
         if not self.needle_scan() or not self.controls_match():
             print("the tree is not at the control bytes; nothing was mutated.")
             return 3
+        envs, why = shim_suite_envs(self.shim_suites, root=REPO)
+        if envs is None:
+            print(f"REFUSING TO RUN: {why}")
+            return 2
+        self.suite_env = envs
         only = set(filter(None, a.only.split(",")))
         selected = [arm for arm in self.arms if not only or arm[0] in only]
         pty = lambda s: ("/real_terminal/" in s  # noqa: E731
@@ -232,6 +249,7 @@ class Harness:
         digests = {rel: sha(rel) for rel in self.subjects}
         derived, bad = {}, []
         for arm_id, edits, suites, what in selected:
+            run_log_tag(arm_id)
             files = sorted({rel for rel, _, _ in edits})
             backups = {}
             for rel in files:

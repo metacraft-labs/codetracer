@@ -1353,6 +1353,14 @@ impl FlowUpdate {
 /// `event_log_vm.nim:283-301` adds `eventId` and `line`, and
 /// `trace_log_vm.nim:157-161` sends `{eventId, rrTicks, path, line}`, of
 /// which none are declared below.
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+fn is_zero_i64(v: &i64) -> bool {
+    *v == 0
+}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all(serialize = "camelCase", deserialize = "camelCase"))]
 pub struct ProgramEvent {
@@ -1388,6 +1396,42 @@ pub struct ProgramEvent {
     /// Optional stable source revision digest.
     #[serde(default)]
     pub source_digest: String,
+    /// Semantic importance tier (`high_level` | `detail`) for unified chronology.
+    #[serde(default)]
+    pub importance: crate::chronology::EventImportance,
+    /// Unified chronology category (`http` | `tx` | `p2p` | `error` | `trace` | `io` | `process` | `custom`).
+    #[serde(default)]
+    pub category: crate::chronology::EventCategory,
+    /// Optional typed schema identifier (`"http"`, `"tx"`, `"p2p"`, `"custom"`, etc.).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub schema_id: String,
+    /// Optional process/tier label for cross-process chronology streams.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub process_name: String,
+    /// Optional span id when projected from a container span record.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub span_id: u64,
+    /// Optional span wall-clock duration in milliseconds.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub duration_ms: i64,
+    /// Optional response payload size in bytes (e.g. HTTP response size).
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub response_size: i64,
+    /// Compact status label (e.g. `"200"`, `"REVERTED"`, `"OK"`, `"ERROR"`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status_label: String,
+    /// Semantic status tone (`"success"`, `"redirect"`, `"warning"`, `"error"`, `"info"`, `"neutral"`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status_tone: String,
+    /// Ordered structured fields for typed column projection & detail drawers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<(String, String)>,
+    /// Optional bounded blessed-HTML micro-template for custom/user-defined events.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub custom_html: String,
+    /// Global Event ID to seek to when activating this chronology row.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub start_geid: i64,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]

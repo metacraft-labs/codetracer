@@ -1431,16 +1431,24 @@ proc toggleTraceState*(self: TraceComponent) =
   self.refreshTrace()
   self.editorUI.updateLineNumbersOnly()
 
+# The options button says whether its menu is open (`aria-expanded`): screen
+# readers read it, and the shared button rule draws the active line on it while
+# the menu shows (D-66, button.styl).
+proc setHamburgerExpanded(self: TraceComponent, expanded: bool) =
+  if not self.hamburgerButton.isNil:
+    self.hamburgerButton.setAttribute(cstring"aria-expanded",
+      if expanded: cstring"true" else: cstring"false")
+
 proc closeHamburger(self: TraceComponent) =
-  # deactivateDomElement(self.hamburgerButton)
   self.toggleState = false
   hideDomElement(self.hamburgerDropdownList)
+  self.setHamburgerExpanded(false)
   self.hamburgerButton.blur()
 
 proc openHamburger(self: TraceComponent) =
-  # activateDomElement(self.hamburgerButton)
   self.toggleState = true
   showDomElement(self.hamburgerDropdownList)
+  self.setHamburgerExpanded(true)
 
 proc toggleHamburger(self: TraceComponent) =
   if self.toggleState:
@@ -1693,6 +1701,11 @@ proc traceMenuDom(self: TraceComponent): Node =
   hamburgerButton.setAttribute(cstring"id", cstring"hamburger-dropdown")
   hamburgerButton.setAttribute(cstring"title", cstring"Tracepoint options")
   hamburgerButton.setAttribute(cstring"tabindex", cstring"0")
+  # Open or not, from the same state the menu below is drawn from, so a
+  # rebuild keeps the button's active line in step with the menu (D-66).
+  hamburgerButton.setAttribute(cstring"aria-haspopup", cstring"menu")
+  hamburgerButton.setAttribute(cstring"aria-expanded",
+    if self.toggleState: cstring"true" else: cstring"false")
   hamburgerButton.addEventListener(cstring"click", proc(ev: Event) =
     self.toggleHamburger()
   )
@@ -2154,7 +2167,10 @@ proc renderTraceDom*(self: TraceComponent): Node =
   traceMain.appendChild(traceModal)
 
   let closeButton = document.createElement(cstring"button")
-  closeButton.setAttribute(cstring"class", cstring"modal-close-button")
+  # The panel close × (D-54): the shared icon-button size plus `ct-panel-close`.
+  closeButton.setAttribute(cstring"class",
+    cstring"ct-button-image-sm-secondary ct-panel-close modal-close-button")
+  closeButton.setAttribute(cstring"title", cstring"Close")
   closeButton.addEventListener(cstring"click", proc(ev: Event) =
     document.getElementById(cstring(fmt"modal-content-{self.line}")).style.display = "none"
     document.getElementById(cstring(fmt"trace-modal-window-{self.line}")).style.display = "none"

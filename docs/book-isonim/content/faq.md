@@ -1,42 +1,44 @@
 ---
-title: FAQ
-description: Answers to common questions about CodeTracer — what it is, which languages it supports, recording and replaying traces, tracepoints, and installation.
+title: Frequently Asked Questions
+description: Answers to common questions about installing CodeTracer, supported languages and platforms, time-travel recording overhead, privacy, and LiveDiff.
 hidden: true
+kind: explanation
+persona: P1
 ---
-# FAQ
+# Frequently Asked Questions
 
-Answers to common questions about CodeTracer. Can't find what you need? [Reach out to support](/support).
+Common questions about installing CodeTracer, choosing a recording backend, and replaying traces across platforms.
 
 :::faq
 :::q title="What is CodeTracer?"
-CodeTracer is a user-friendly time-traveling debugger. It records a program's execution into a shareable, self-contained trace file that you can replay — stepping forward and backward to inspect the state of memory and variables at any point.
-:::q title="Which languages does CodeTracer support?"
-CodeTracer can record and replay programs written in Noir, Stylus, WASM, Ruby and Python. See the Getting Started guides for language-specific instructions.
-:::q title="How do I record and replay a trace?"
-Use the command-line interface: `ct record <program>` produces a trace and `ct replay` opens it in the GUI. The Usage Guide covers the CLI and the replay interface in detail.
-:::q title="What are tracepoints?"
-Tracepoints let you log expressions at specific lines across the entire recorded execution at once, without re-running the program. See the Tracepoints page in the Usage Guide.
-:::q title="How do I install CodeTracer?"
-On Linux and macOS you can install the latest binaries with a single command, or build from source. Full steps are on the Installation page.
+CodeTracer is a time-travel debugger. It records a program's execution with `ct record` or `ct run` into a trace container, then replays that recording forward and backward in the Desktop GUI, Terminal UI (`ct replay --ui=tui`), browser (`ct host`), or over MCP for AI coding agents.
+:::q title="Which languages and operating systems are supported?"
+Mainstream native languages (C, C++, Rust, Go, Nim), interpreted and web runtimes (Python, JavaScript/TypeScript, Ruby, PHP, Elixir, WebAssembly), and smart-contract/ZK languages are supported. Recording availability depends on the language backend and OS, while portable `.ct` trace containers replay locally on Linux, macOS, and Windows. See the Supported Languages & Platform Matrix under Get Started.
+:::q title="Does CodeTracer require an account or upload my source code?"
+No. Recording, local replay, Terminal UI, and local `ct review` LiveDiff datasets run entirely offline on your machine. Nothing is uploaded unless you explicitly run `ct upload` or configure a remote CI or LiveDiff service.
+:::q title="How does CodeTracer compare to gdb, pdb, or rr?"
+Traditional step debuggers stop a live process at breakpoints and lose past state once you step past a bug. CodeTracer records execution once so you can step backward, jump to any line or terminal write, view inline Omniscience values and branch highlights across the whole function, and trace any variable back to its Value Origin without re-running.
+:::q title="What is LiveDiff?"
+LiveDiff attaches recorded execution data to a code diff so reviewers see which changed lines executed, what runtime values flowed through each loop iteration, and how many times changed functions were called. You can read LiveDiff datasets locally in the Desktop GUI today, with hosted GitHub, GitLab, and Bitbucket pull-request overlays planned via the upcoming CodeTracer Browser Extension.
 :::
 
-## Popular articles
+## Popular guides
 
 :::cards variant="compact"
-:::card title="Installation" href="/getting_started/installation"
-Getting Started
-:::card title="Graphical interface" href="/usage_guide/gui"
-Usage Guide
-:::card title="Overview" href="/getting_started"
-Getting Started
-:::card title="Environment variables" href="/reference/environment_variables"
+:::card title="Installation" href="/get_started/installation"
+Get Started
+:::card title="2-Minute Quickstart" href="/get_started/quickstart"
+Get Started
+:::card title="Supported Languages" href="/get_started/supported_languages"
+Get Started
+:::card title="Recording Backends & Overhead" href="/core_debugging/backends_and_overhead"
+Core Debugging
+:::card title="LiveDiff Code Review" href="/live_diff"
+LiveDiff
+:::card title="Glossary" href="/reference/glossary"
 Reference
-:::card title="Stylus" href="/getting_started/stylus"
-Getting Started
-:::card title="Noir" href="/getting_started/noir"
-Getting Started
 :::
 
 ## Still have questions?
 
-Browse the documentation from the navigation, or [reach out to our support team](/support) and we'll help you out.
+If your question is not answered here, reach out through [Contact our support](/support) or open an issue on [GitHub](https://github.com/metacraft-labs/codetracer/issues).

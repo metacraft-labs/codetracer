@@ -115,7 +115,7 @@ proc resolveElementPress*(resolve: PressResolver; path: ScopePath;
   ## unfolds on a double click as Monaco's does).
   var p = path
   p.add elementOfAttributes(elementKind, "")
-  var res = resolve(p, chordName(mods, gestureKey))
+  var res = resolve(p, pointerChord(mods, gestureKey))
   if res.kind != erOperation and mods != {}:
     res = resolve(p, gestureKey)
   if res.kind == erOperation:

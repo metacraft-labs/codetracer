@@ -163,7 +163,7 @@ type
 
 const
   ReviewUsage* = """
-`ct review` — review a diff with its recorded executions (DeepReview).
+`ct review` — review a diff with its recorded executions (LiveDiff).
 
 Usage:
   ct review <PATH>                    open a review over an exported dataset
@@ -195,7 +195,7 @@ func retiredDeepReviewMessage*(): string =
   ## replacement.
   "error: `ct --deepreview <PATH>` was retired: use `ct review <PATH>` " &
     "instead.\n" &
-    "  DeepReview's whole command-line surface is the `ct review` command " &
+    "  LiveDiff's whole command-line surface is the `ct review` command " &
     "group:\n" &
     "    ct review <PATH>            open a review over an exported dataset\n" &
     "    ct review collect …         produce a dataset from recordings\n" &

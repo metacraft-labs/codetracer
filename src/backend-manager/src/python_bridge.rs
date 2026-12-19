@@ -18,6 +18,7 @@
 use std::collections::HashMap;
 
 use crate::session::SessionKey;
+use crate::session_api::{MemberRoute, MultiProcessSession, OverlayMarker};
 use serde_json::Value;
 
 // ---------------------------------------------------------------------------
@@ -326,6 +327,19 @@ pub struct PyBridgeState {
     /// (one per host-read setting) have separate backends, so separate
     /// breakpoint tables.
     pub breakpoint_states: HashMap<SessionKey, BreakpointState>,
+    /// Active multi-process sessions opened via `ct/py-open-session`.
+    pub multi_sessions: HashMap<SessionKey, MultiProcessSession>,
+    /// Reverse routing table from each member trace's `SessionKey` back to its
+    /// owning multi-process `SessionHandler` backend and composed DAP thread id.
+    pub member_routes: HashMap<SessionKey, MemberRoute>,
+    /// Purely in-memory correlation markers registered via
+    /// `ct/py-apply-marker-patch` and `ct/py-add-correlation-marker`.
+    pub overlay_markers: HashMap<SessionKey, Vec<OverlayMarker>>,
+    /// Last known `rrTicks` per trace/session key (used as the anchor step for
+    /// `ct/load-history` when the caller omits explicit ticks).
+    pub last_ticks: HashMap<SessionKey, i64>,
+    /// Monotonic counter for synthetic in-memory marker IDs.
+    pub next_marker_id: u64,
 }
 
 impl PyBridgeState {
@@ -335,6 +349,11 @@ impl PyBridgeState {
             pending_requests: Vec::new(),
             next_seq: 1_000_000,
             breakpoint_states: HashMap::new(),
+            multi_sessions: HashMap::new(),
+            member_routes: HashMap::new(),
+            overlay_markers: HashMap::new(),
+            last_ticks: HashMap::new(),
+            next_marker_id: 1,
         }
     }
 
@@ -343,6 +362,13 @@ impl PyBridgeState {
         let seq = self.next_seq;
         self.next_seq += 1;
         seq
+    }
+
+    /// Allocates the next unique in-memory correlation marker identifier.
+    pub fn next_marker_id(&mut self, prefix: &str) -> String {
+        let id = self.next_marker_id;
+        self.next_marker_id += 1;
+        format!("{prefix}-{id}")
     }
 
     /// Returns the breakpoint state for the given session, creating it if
@@ -401,6 +427,13 @@ pub struct PendingPyNavigation {
     /// stop where the replay stands, so the location is read as usual and
     /// then answered as this error instead.
     pub not_reached: Option<String>,
+    /// DAP thread id to pass on the follow-up `stackTrace` request (1 for
+    /// single-trace sessions, or the composed `(slot << 24) | inner` thread id
+    /// for multi-process session members).
+    pub thread_id: i64,
+    /// Optional session key whose `last_ticks` should be updated when the
+    /// navigation finishes.
+    pub trace_session: Option<SessionKey>,
 }
 
 // ---------------------------------------------------------------------------
@@ -474,6 +507,21 @@ pub enum PendingPyRequestKind {
     /// path the materialised DB backend already exposes; the formatter
     /// extracts the most recent assignment hit.
     ResolveVariableStep,
+    /// `ct/sequence-diagram-load` forwarded for a Python `Session` client.
+    SequenceDiagramLoad,
+    /// `ct/event-load` forwarded for a Python `Trace.chronology()` client.
+    EventLoad,
+    /// `ct/load-history` forwarded and formatted for `Trace.value_history()`.
+    LoadHistory {
+        variable_name: String,
+        start: usize,
+    },
+    /// `ct/py-branch-coverage` backed by `ct/load-step-lines`.
+    BranchCoverage {
+        path: String,
+        function: Option<String>,
+        source_text: Option<String>,
+    },
     /// `ct/py-add-breakpoint` -> backend `setBreakpoints`.
     ///
     /// This request WAITS for the backend, rather than firing and
@@ -1577,6 +1625,218 @@ pub fn format_resolve_variable_step_response(
     )
 }
 
+/// Forward a backend `ct/sequence-diagram-load` response verbatim to the Python
+/// `Session.sequence_diagram()` caller.
+pub fn format_sequence_diagram_response(backend_response: &Value) -> (bool, Value) {
+    let success = backend_response
+        .get("success")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !success {
+        let message = backend_response
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("ct/sequence-diagram-load failed");
+        return (false, serde_json::json!({"message": message}));
+    }
+    let body = backend_response
+        .get("body")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    (true, body)
+}
+
+/// Forward a backend `ct/event-load` response to the Python `Trace.chronology()`
+/// caller, preserving `events`, `total`, `unfilteredTotal`, `markers`, etc.
+pub fn format_event_load_response(backend_response: &Value) -> (bool, Value) {
+    let success = backend_response
+        .get("success")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !success {
+        let message = backend_response
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("ct/event-load failed");
+        return (false, serde_json::json!({"message": message}));
+    }
+    let mut body = backend_response
+        .get("body")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(obj) = body.as_object_mut()
+        && let Some(total) = obj.get("total").cloned()
+        && !obj.contains_key("totalCount")
+    {
+        obj.insert("totalCount".to_string(), total);
+    }
+    (true, body)
+}
+
+/// Format a backend `ct/load-history` (`HistoryUpdate`) response for Python's
+/// `Trace.value_history()`.
+///
+/// Translates `results` into `history` entries carrying `variable`, `value`,
+/// `ticks`, `stepId`, `location`, `originSummary`, and `index`, and converts
+/// non-materialized backend refusals (MCR/RR/Recreator) into the structured
+/// `RefusalError` payload (`refusal: "backendLacksValueHistory"`, `refusalCode: "6206"`).
+pub fn format_load_history_response(
+    backend_response: &Value,
+    variable_name: &str,
+    requested_start: usize,
+) -> (bool, Value) {
+    let success = backend_response
+        .get("success")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !success {
+        let message = backend_response
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("ct/load-history failed");
+        let lower = message.to_ascii_lowercase();
+        let lacks_history = lower.contains("not available for mcr")
+            || lower.contains("not supported")
+            || lower.contains("backendlacksvaluehistory")
+            || lower.contains("6206")
+            || lower.contains("no per-step")
+            || lower.contains("needs a record of past values");
+        if lacks_history {
+            return (
+                false,
+                serde_json::json!({
+                    "message": message,
+                    "refusal": "backendLacksValueHistory",
+                    "refusalCode": "6206",
+                    "hint": format!(
+                        "This recording backend lacks a per-step value table; use \
+                         trace.add_tracepoint(path, 'log({variable_name})', anchor=...) + \
+                         trace.run_tracepoints(limit=60) instead."
+                    ),
+                }),
+            );
+        }
+        return (false, serde_json::json!({"message": message}));
+    }
+
+    let body = backend_response.get("body").unwrap_or(&Value::Null);
+    let expr = body
+        .get("expression")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(variable_name);
+    let start = body
+        .get("start")
+        .and_then(Value::as_u64)
+        .map(|v| v as usize)
+        .unwrap_or(requested_start);
+    let raw_results = body
+        .get("results")
+        .or_else(|| body.get("history"))
+        .or_else(|| body.get("entries"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let total = body
+        .get("total")
+        .or_else(|| body.get("totalCount"))
+        .and_then(Value::as_u64)
+        .map(|v| v as usize)
+        .unwrap_or(start + raw_results.len());
+
+    let history: Vec<Value> = raw_results
+        .iter()
+        .enumerate()
+        .map(|(idx, entry)| {
+            let loc = entry.get("location").cloned().unwrap_or(Value::Null);
+            let ticks = entry
+                .get("ticks")
+                .or_else(|| entry.get("rrTicks"))
+                .or_else(|| loc.get("rrTicks"))
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let step_id = entry
+                .get("stepId")
+                .or_else(|| entry.get("step_id"))
+                .and_then(Value::as_i64)
+                .unwrap_or(ticks);
+            let val = entry.get("value").cloned().unwrap_or(Value::Null);
+            let origin = entry
+                .get("originSummary")
+                .or_else(|| entry.get("origin_summary"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            serde_json::json!({
+                "variable": entry.get("variable").and_then(Value::as_str).unwrap_or(expr),
+                "value": val,
+                "ticks": ticks,
+                "stepId": step_id,
+                "location": loc,
+                "originSummary": origin,
+                "index": start + idx,
+            })
+        })
+        .collect();
+
+    let has_more = (start + history.len()) < total;
+    (
+        true,
+        serde_json::json!({
+            "variable": expr,
+            "expression": expr,
+            "history": history,
+            "results": raw_results,
+            "total": total,
+            "totalCount": total,
+            "start": start,
+            "hasMore": has_more,
+        }),
+    )
+}
+
+/// Format a backend `ct/load-step-lines` response into `BranchCoverage` for
+/// `ct/py-branch-coverage`. Non-materialized backend errors become structured
+/// `RefusalError` payloads (`backendLacksBranchCoverage`).
+pub fn format_branch_coverage_response(
+    backend_response: &Value,
+    requested_path: &str,
+    requested_function: Option<&str>,
+    source_text: Option<&str>,
+) -> (bool, Value) {
+    let success = backend_response
+        .get("success")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !success {
+        let message = backend_response
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("ct/load-step-lines failed");
+        return (
+            false,
+            serde_json::json!({
+                "message": message,
+                "refusal": "backendLacksBranchCoverage",
+                "refusalCode": "backend_lacks_branch_coverage",
+                "hint": "Branch coverage requires a materialized trace with per-step line tables; for native RR/MCR traces use trace.add_tracepoint() + trace.run_tracepoints().",
+            }),
+        );
+    }
+    let body = backend_response.get("body").unwrap_or(&Value::Null);
+    let results = body
+        .get("results")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let cov = crate::session_api::compute_branch_coverage(
+        requested_path,
+        requested_function,
+        results,
+        source_text,
+    );
+    (true, cov)
+}
+
 // ---------------------------------------------------------------------------
 // Method mapping
 // ---------------------------------------------------------------------------
@@ -1599,6 +1859,7 @@ pub fn format_resolve_variable_step_response(
 /// | `continue_forward`  | `continue`          | no      |
 /// | `continue_reverse`  | `reverseContinue`   | no      |
 /// | `goto_ticks`        | `ct/goto-ticks`     | yes     |
+/// | `goto_step`         | `ct/goto-ticks`     | yes     |
 /// | `goto_geid`         | `ct/seek-to-geid`   | yes     |
 ///
 /// Returns `None` for unrecognized method names.
@@ -1612,7 +1873,7 @@ pub fn method_to_dap_command(method: &str) -> Option<(&str, bool)> {
         "reverse_step_out" => Some(("ct/reverseStepOut", true)),
         "continue_forward" => Some(("continue", false)),
         "continue_reverse" => Some(("reverseContinue", false)),
-        "goto_ticks" => Some(("ct/goto-ticks", true)),
+        "goto_ticks" | "goto_step" => Some(("ct/goto-ticks", true)),
         "goto_geid" => Some(("ct/seek-to-geid", true)),
         _ => None,
     }
@@ -1624,6 +1885,7 @@ pub fn method_to_dap_command(method: &str) -> Option<(&str, bool)> {
 ///
 /// - `goto_ticks`: `{"threadId": 1, "ticks": <ticks>}`, a missing `ticks`
 ///   being 0 (the start of the trace), as it always was;
+/// - `goto_step`: `{"threadId": 1, "ticks": <stepId>}` (or `ticks` if present);
 /// - `goto_geid`: exactly `{"geid": <geid>}` (db-backend's
 ///   `SeekToGeidArguments`).  A missing geid, or one that is not a positive
 ///   integer, is an error: defaulting it would land the script on an event
@@ -1637,6 +1899,13 @@ pub fn navigation_dap_arguments(method: &str, args: Option<&Value>) -> Result<Va
                 .and_then(Value::as_i64)
                 .unwrap_or(0);
             Ok(serde_json::json!({"threadId": 1, "ticks": ticks}))
+        }
+        "goto_step" => {
+            let step = args
+                .and_then(|a| a.get("stepId").or_else(|| a.get("ticks")))
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            Ok(serde_json::json!({"threadId": 1, "ticks": step}))
         }
         "goto_geid" => match args.and_then(|a| a.get("geid")).and_then(Value::as_u64) {
             Some(geid) if geid > 0 => Ok(serde_json::json!({ "geid": geid })),

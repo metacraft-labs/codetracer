@@ -160,10 +160,8 @@ suite "Production debugger control marks — ControlMarks (noirstudio.dev)":
     check long.len != ControlMarkCount
 
   test "production marks preserve their canonical viewBoxes and 1px stroke weight":
-    check markFor("step-in").viewBox == "0 0 17 17"
-    check markFor("reverse-step-in").viewBox == "0 0 17 17"
-    check markFor("step-out").viewBox == "0 0 18 17"
-    check markFor("reverse-step-out").viewBox == "0 0 18 17"
+    for a in ["step-in", "reverse-step-in", "step-out", "reverse-step-out"]:
+      check markFor(a).viewBox == "0 0 15 17"
     check markFor("reset-operation").viewBox == "0 0 16 17"
     for a in ["history-back", "history-forward", "next", "reverse-next",
               "continue", "reverse-continue", "run-to-entry"]:
@@ -183,6 +181,7 @@ suite "Production debugger control marks — ControlMarks (noirstudio.dev)":
       var symmetric = true
       for i in 0 ..< min(f.shapes.len, r.shapes.len):
         check f.shapes[i].stroked == r.shapes[i].stroked
+        check f.shapes[i].highlight == r.shapes[i].highlight
         let
           ps = f.shapes[i].d.points.withoutCollinear
           rot = rotated180(ps, 8.0, 8.0)
@@ -192,21 +191,74 @@ suite "Production debugger control marks — ControlMarks (noirstudio.dev)":
           symmetric = false
       check not symmetric
 
-  test "production step-in outlines its box, step-out fills its box, and run-to-entry has five rules":
-    for a in ["step-in", "reverse-step-in"]:
+  test "production step marks are code lines, a bent arrow and ONE highlighted target line (D-69)":
+    for a in ["step-in", "reverse-step-in", "step-out", "reverse-step-out"]:
       let m = markFor(a, ProductionControlMarks)
-      check m.shapes.len == 2
-      check m.shapes[0].stroked and m.shapes[1].stroked
-      check "stroke-miterlimit=\"10\"" in m.svgMarkup()
-    for a in ["step-out", "reverse-step-out"]:
-      let m = markFor(a, ProductionControlMarks)
-      check m.shapes.len == 2
-      check m.shapes[0].stroked and (not m.shapes[1].stroked)
+      check m.shapes.len == 4
+      var highlights = 0
+      for sh in m.shapes:
+        check sh.stroked
+        if sh.highlight: inc highlights
+      check highlights == 1
+      check m.shapes[2].highlight
+      let markup = m.svgMarkup()
+      check markup.count("class=\"" & HighlightClass & "\"") == 1
+      check "stroke-miterlimit=\"10\"" in markup
+    for m in ProductionControlMarks:
+      if m.action notin ["step-in", "reverse-step-in", "step-out",
+                         "reverse-step-out", "next", "reverse-next",
+                         "continue", "reverse-continue"]:
+        for sh in m.shapes:
+          check not sh.highlight
     let entry = markFor("run-to-entry", ProductionControlMarks)
     check entry.shapes.len == 6
     for i in 0 .. 4:
       check entry.shapes[i].stroked
     check not entry.shapes[5].stroked
+
+  test "next highlights its line and continue its dot, where each stops (D-69)":
+    # Next lands on the line; continue runs to the dot (a breakpoint). Each
+    # has exactly ONE highlight, the first shape, and its reverse matches.
+    for (action, wantStroked) in [("next", true), ("reverse-next", true),
+                                  ("continue", false),
+                                  ("reverse-continue", false)]:
+      let m = markFor(action, ProductionControlMarks)
+      var highlights = 0
+      for sh in m.shapes:
+        if sh.highlight: inc highlights
+      check highlights == 1
+      check m.shapes[0].highlight
+      check m.shapes[0].stroked == wantStroked
+      let
+        markup = m.svgMarkup()
+        head = "class=\"" & HighlightClass & "\" d=\"" & m.shapes[0].d & "\" "
+      check markup.count("class=\"" & HighlightClass & "\"") == 1
+      if wantStroked:
+        check (head & "fill=\"none\"") in markup
+      else:
+        check (head & "fill=\"currentColor\"") in markup
+
+  test "the target line says forward/back by its height and in/out by its side":
+    # Forward steps land LOWER on the page (code runs down), reverse steps
+    # higher; in-steps land on the indented line (right), out-steps on the
+    # outer line (left). The 15 x 17 grid's middles are x 7.5, y 8.5.
+    for (action, forward, inward) in [("step-in", true, true),
+                                      ("reverse-step-in", false, true),
+                                      ("step-out", true, false),
+                                      ("reverse-step-out", false, false)]:
+      let m = markFor(action, ProductionControlMarks)
+      var target: seq[Pt]
+      for sh in m.shapes:
+        if sh.highlight: target = sh.d.points
+      check target.len >= 2
+      var minX = 99.0
+      var maxX = -99.0
+      for p in target:
+        check (p.y > 8.5) == forward
+        minX = min(minX, p.x)
+        maxX = max(maxX, p.x)
+      if inward: check minX >= 7.0
+      else: check maxX <= 8.0
 
   test "markFor answers nothing for a command the strip does not have":
     check markFor("no-such-command").buttonId.len == 0

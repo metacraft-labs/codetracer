@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "font_stacks"
 // The Shell pane (CodeTracer-Shell.md §7.7): the shared model's rows and
 // gutter (`viewmodel/views/isonim_shell_view.nim`). The tones are the ones the
 // terminal (`srChromeSuccess` / `-Error` / `-Notification`) and the GPUI
@@ -17,11 +18,11 @@
   overflow: hidden
 
   .shell-status
-    font-family: "SpaceGrotesk"
+    font-family: FONT_UI
     color: colors-ui-text-primary-body
 
   .shell-rows
-    font-family: "SpaceMono", monospace
+    font-family: FONT_CODE
 
   .shell-gutter
     user-select: none
@@ -176,7 +177,7 @@
   overflow: auto
   background-color: transparent
   border-radius: 0.375rem
-  font-family: "SpaceMono"
+  font-family: FONT_CODE
 
   // &::-webkit-scrollbar-corner
   //   background-color: colors-ui-surface-base-panel !important

@@ -6,7 +6,12 @@
 ## base's own `Ctrl+W` rows (`navigation_keymap.NavigationRows`), so the two
 ## spellings cannot drift apart.
 ##
-## Pure: the desktop's palette runs the answer (`ui/command.nim`).
+## Owns: the `:wincmd {key}` line's reading — the key looked up among the
+## Vim base's `Ctrl+W` rows, and the operation and argument it names.
+##
+## Refuses to own: the `Ctrl+W` rows themselves (`navigation_keymap`), what
+## the operation does, and running it: the desktop's palette runs the answer
+## (`ui/command.nim`). Pure.
 
 import std/strutils
 

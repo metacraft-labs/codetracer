@@ -68,6 +68,7 @@ import ./tracepoint_manager
 import ./vcs_pane
 import ./search_results_pane
 import ./test_results_pane
+import ./ci_panel_pane
 import ./agent_activity_pane
 import ./problems_pane
 import ./requests_pane
@@ -84,6 +85,7 @@ import ./scratchpad_pane
 import ./terminal_output_pane
 import ./welcome_view
 import ./agent_session_view
+import ./extensions_view
 import ./tooltip   # PLAT-70 Part B: a truncated cell's tooltip
 
 export header, status_bar, profile, project, source_pane, styled_row
@@ -97,6 +99,7 @@ export tab_strip
 export binding
 export call_stack, call_trace, variables
 export event_log, tracepoint_manager
+export ci_panel_pane
 # PLAT-15's frame viewer, on exactly the rule the four lines above follow: a
 # `ShellModel` field is painted by this module, so every consumer that builds
 # one needs the model type in scope from this one import.
@@ -148,6 +151,9 @@ type
       ## (Terminal-Adaptation §6), handed to the painters on the grid.
     ambiguous*: AmbiguousWidth
       ## PLAT-71: the width policy for East Asian Width `A` (§6.6).
+    extensionsVM*: ExtensionsPageVM
+      ## EXT-AREQ1: when non-nil and `isOpen.val`, renders the Extensions
+      ## Marketplace virtual page inside the main editor pane.
     fileInfo*: string
       ## The status bar's file info — the current file's language and
       ## encoding (`headless_app/footer_info`), drawn first on the status row
@@ -234,6 +240,9 @@ type
       ## Editor-Hosted-Front-Ends §E15. The open macro expansions, as a value
       ## (`tui_session.refreshMacroExpansion`).
       ## Not loaded by default.
+    ci*: CiPaneModel
+      ## CTFEAT-M4 (CIP-AREQ3). Narrow-sidebar CodeTracer CI pane projected
+      ## from headless `CiPanelVM` via `host/ci_source.ciPaneModelOf`.
     verification*: VerificationPaneModel
       ## PLAT-63. VERIFICATION, as a value: the window's `VerificationVM`,
       ## read by `verification_source.paneModelOf`. Not loaded by default.
@@ -439,6 +448,10 @@ type
       ## omnibar's caret without rebuilding it.
     menuDropdowns*: seq[MenuDropdown]
     welcomeLayout*: WelcomeLayout
+    agentActivityArea*: CellArea
+      ## CTF-M13: where the shown Agent Harbor session's tab body (its
+      ## activity, held card and composer) was painted, when shown — what a
+      ## press on the tab is hit-tested against.
       ## PLAT-51: where the Welcome Screen's rows were painted, when shown —
       ## what a click on it is hit-tested against.
     contextMenuArea*: CellArea
@@ -806,8 +819,10 @@ proc paintTabRow(g: var StyledGrid; row, col: int; tabs: seq[string];
     let hasRight = lastEnd > width
     if hasRight:
       g.paint(row, col, fitCells(line, width - 1), CellStyle(role: barRole))
+      # In the bar's role, as the left indicator is (part of `line`): the
+      # muted fill and restyle below give it its own surface and ink.
       g.paint(row, col + width - 1, g.glyphText(grOverflowRight),
-              CellStyle(role: srChromeMuted, surface: barRole))
+              CellStyle(role: barRole))
     else:
       g.paint(row, col, fitCells(line, width), CellStyle(role: barRole))
     # Style each visible tab span.
@@ -1118,12 +1133,15 @@ proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
   # the pane up, `binding.onMouse`), so the label's width moves nothing.
   var lone = paneTitle(region.pane, region.title)
   if region.pane == paneEditor:
-    let file =
-      if model.product == pmEdit: editorTabLabel(model.edit.path,
-                                                 model.edit.dirty)
-      else: editorTabLabel(model.source.path, false)
-    if file.len > 0:
-      lone = file
+    if not model.extensionsVM.isNil and model.extensionsVM.isOpen.val:
+      lone = ExtensionsVirtualTabTitle
+    else:
+      let file =
+        if model.product == pmEdit: editorTabLabel(model.edit.path,
+                                                   model.edit.dirty)
+        else: editorTabLabel(model.source.path, false)
+      if file.len > 0:
+        lone = file
   let stripTabs = if stacked: region.tabs else: @[lone]
   let stripActive = if stacked: region.activeTab else: 0
   let under = CellArea(col: a.col, row: a.row, width: inner, height: a.height)
@@ -1140,7 +1158,10 @@ proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
   # Debug shows the recording's source through `SourceVM`'s window, Edit the
   # working tree through a whole mutable buffer — two models, two painters,
   # and the branch is on `model.product`, never on "is there an edit buffer".
-  if region.pane == paneEditor and
+  if region.pane == paneEditor and not model.extensionsVM.isNil and model.extensionsVM.isOpen.val:
+    belowStrip:
+      paintExtensionsPage(g, content, model.extensionsVM)
+  elif region.pane == paneEditor and
      (model.product == pmEdit or model.editorWritable):
     underStrip:
       let painted = paintEditPane(g, under, model.edit, model.highlighting)
@@ -1186,6 +1207,10 @@ proc paintPane(g: var StyledGrid; region: PaneRegion; model: ShellModel;
   elif region.pane == paneMacroExpansion and model.macroExpansion.loaded:
     belowStrip:
       discard paintMacroExpansion(g, content, model.macroExpansion)
+  # CTFEAT-M4 (CIP-AREQ3). CI — narrow-sidebar CodeTracer CI pane.
+  elif region.pane == paneCi and model.ci.loaded:
+    belowStrip:
+      discard paintCiPane(g, content, model.ci)
   # PLAT-63. VERIFICATION — its status and controls are content, so below
   # the strip.
   elif region.pane == paneVerification and model.verification.loaded:
@@ -1435,8 +1460,20 @@ proc shellScreen*(model: ShellModel; width, height: int;
   # so this is the same call CTUI-3 made, and every golden written before
   # PLAT-6 is byte-identical.
   let composed = initLayout(model.layout, model.docked)
-  let geometry = geometryOf(composed, body, model.interaction, policy,
+  var geometry = geometryOf(composed, body, model.interaction, policy,
                             footerLeadCells(model.fileInfo))
+  # Align lone-editor tab title in `geometry` with the filename `paintPane`
+  # actually draws so `dropIndicationCells` places the tab-bar drop indicator
+  # right where the new tab will be inserted.
+  for i in 0 ..< geometry.projection.regions.len:
+    if geometry.projection.regions[i].pane == paneEditor and
+       geometry.projection.regions[i].activeTab < 0:
+      let file =
+        if model.product == pmEdit: editorTabLabel(model.edit.path,
+                                                   model.edit.dirty)
+        else: editorTabLabel(model.source.path, false)
+      if file.len > 0:
+        geometry.projection.regions[i].title = file
   let projection = geometry.projection
   let decorations = decorationsFor(
     composed, geometry, model.interaction, policy,
@@ -1526,7 +1563,8 @@ proc shellScreen*(model: ShellModel; width, height: int;
   if model.welcome.shown:
     result.welcomeLayout = paintWelcome(g, model.welcome, body)
   elif model.agentSession.shown:
-    paintAgentSessionView(g, model.agentSession, body, model.agentActivity)
+    result.agentActivityArea = paintAgentSessionView(g, model.agentSession, body,
+                                                     model.agentActivity)
 
   # THE TRACEPOINT DIALOG IS AN OVERLAY, painted AFTER every pane and over
   # whichever ones it covers. It is deliberately not one of `projectLayout`'s

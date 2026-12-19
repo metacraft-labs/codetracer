@@ -161,6 +161,19 @@ suite "the request panel reads the window it shows":
     check e.sentOf("ct/load-request-spans").len == 2
     check store.requestSpans.recordedTotal.val == 200
 
+  test "a failed initial window load retries once recordedTotal arrives":
+    let (e, store, vm) = setup()
+    e.failNext = true
+    vm.setViewport(Viewport(rows: 20, firstRow: 0))
+    drain()
+    check vm.filteredRequests.val.len == 0
+    store.requestRequestSpansSince()
+    drain()
+    check store.requestSpans.recordedTotal.val == 200
+    check vm.matchingCount == 200
+    check vm.filteredRequests.val.len == 20 + LeadRows
+    check vm.filteredRequests.val[0].id == 1
+
   test "an unmeasured view asks nothing":
     let (e, _, _) = setup()
     drain()

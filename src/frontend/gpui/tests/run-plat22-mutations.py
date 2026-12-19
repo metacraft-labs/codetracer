@@ -779,7 +779,7 @@ def run_suite(suite: str) -> tuple[int, str]:
            f"--nimcache:{NIMCACHE}/{stem}",
            f"-o:{NIMCACHE}/{stem}.out"] + SUITE_CMD[suite] + [suite]
     p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True,
-                       timeout=2400)
+                       timeout=2400, env=SUITE_ENV.get(suite))
     return p.returncode, p.stdout + p.stderr
 
 
@@ -836,6 +836,7 @@ def load_because() -> dict:
 def derive(selected: list[Arm]) -> int:
     derived = {}
     for arm in selected:
+        run_log_tag(arm)
         original = (REPO / arm.path).read_text()
         try:
             apply_patch(arm.path, arm.find, arm.replace)
@@ -891,6 +892,7 @@ def grade(selected: list[Arm]) -> int:
 
     results = []
     for arm in selected:
+        run_log_tag(arm)
         original = (REPO / arm.path).read_text()
         before = hashlib.sha256(original.encode()).hexdigest()
 
@@ -907,7 +909,7 @@ def grade(selected: list[Arm]) -> int:
             continue
 
         if "Error: " in out and "[OK]" not in out and "[FAILED]" not in out:
-            results.append((arm, "DID-NOT-COMPILE", ""))
+            results.append((arm, classify_unfinished_run(out), ""))
             continue
 
         v = verdict_for(out, arm.kills)
@@ -963,6 +965,25 @@ def grade(selected: list[Arm]) -> int:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+from harness_guard import classify_unfinished_run  # noqa: E402
+from harness_guard import shim_suite_envs  # noqa: E402
+
+# The suites that load isonim-gpui's shim IN THE TEST PROCESS, by the lane
+# that owns each. They run with that lane's run library path
+# (`test_lane_run_library_path`), and a shim that is not built is a refusal,
+# not a run that could not start (`ci/lib/harness_guard.py`).
+SHIM_SUITES = {SUITE_EDIT: "gpui-shell"}
+SUITE_ENV = {}
+
+
+def prepare_suite_env():
+    envs, why = shim_suite_envs(SHIM_SUITES, root=REPO)
+    if envs is None:
+        print(f"REFUSING TO RUN: {why}")
+        return False
+    SUITE_ENV.update(envs)
+    return True
 
 
 def main() -> int:
@@ -971,6 +992,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     ap = argparse.ArgumentParser()
     ap.add_argument("--needle-scan", action="store_true")
     ap.add_argument("--record-control-hashes", action="store_true")
@@ -997,6 +1021,8 @@ def main() -> int:
         return rc
     if not check_control_hashes():
         return 3
+    if not prepare_suite_env():
+        return 2
     # PLAT-22 residue 13. AFTER the digest gate and BEFORE any mutation, so a
     # refusal here leaves the tree exactly as it was found.
     if not check_replay_server_runnable():

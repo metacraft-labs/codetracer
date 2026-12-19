@@ -132,7 +132,8 @@ func domainOf*(k: ContextKey): seq[string] =
   of ckProductMode: @["debug", "edit"]
   of ckPaneKind: @["none"] & @PaneKinds & @NonPaneScopes
   of ckElementKind: @["none", "editor", "row", "tab", "input", "button",
-                      "gutter", "menu", "overlay", "toggle", "header", "value"]
+                      "gutter", "menu", "overlay", "toggle", "header", "value",
+                      "divider"]
   of ckEditorMode: @["normal", "insert", "visual", "visual-line",
                      "visual-block", "operator-pending", "replace"]
   of ckFrontEnd: @["terminal", "gpui", "desktop", "web"]
@@ -206,7 +207,7 @@ func contextKeysOf*(facts: SessionFacts; path: ScopePath;
   result.values[ckReplayLoaded] = b(facts.replayLoaded)
   if paneKind.len > 0: result.values[ckPaneKind] = paneKind
   if f.kind in {ekEditor, ekRow, ekTab, ekInput, ekButton, ekGutter, ekMenu,
-                ekOverlay, ekToggle, ekHeader, ekValue}:
+                ekOverlay, ekToggle, ekHeader, ekValue, ekDivider}:
     result.values[ckElementKind] = $f.kind
   result.values[ckEditorFocus] = b(onEditor)
   result.values[ckEditorTextFocus] = b(editorText)

@@ -24,24 +24,29 @@ The first two options name the binaries the agent's session starts; their
 defaults are the bare names `session-manager` and `replay-server`, found on the
 agent's `PATH`.
 
-Three more options carry the licence a session's replays run under, which an
+Four more options carry the licence a session's replays run under, which an
 agent's environment does not carry: `license_file` (the licence file, as
 `CODETRACER_LICENSE_FILE`), `data_home` (CodeTracer's data directory, where the
-replay keeps its per-user state, as `CODETRACER_DATA_HOME`) and
+replay keeps its per-user state, as `CODETRACER_DATA_HOME`), `lease_file` (an
+Enterprise lease that a process outside the session checked out for it, as
+`CODETRACER_ENTERPRISE_HELD_LEASE_FILE`; the replay reads it only when its
+licence needs a lease, and then makes no lease call of its own) and
 `dev_license_verifying_key` (the base64 public key a development build of the
 replay verifies licences against, as
 `CODETRACER_DEV_LICENSE_VERIFYING_KEY_BASE64`; release builds ignore it). Each
-is empty by default, which leaves the replay's own defaults. The first two are
-meant to be set per task, to a directory made for that task:
+is empty by default, which leaves the replay's own defaults. The first three are
+meant to be set per task, inside a directory made for that task (`lease_file`
+only for an Enterprise licence):
 
 ```json
 "extensions": {"with": [{"name": "codetracer",
   "options": {"license_file": "/run/task/licence/licence.ctl",
-              "data_home": "/run/task/licence/codetracer"}}]}
+              "data_home": "/run/task/licence/codetracer",
+              "lease_file": "/run/task/licence/lease.json"}}]}
 ```
 
 Agent Harbor gives the server every `env` entry of the manifest, with an
-option that is not set interpolated as the empty string, so each of these three
+option that is not set interpolated as the empty string, so each of these four
 is a CodeTracer variable that CodeTracer reads as unset when it is empty: the
 replay then uses its own defaults (the default licence path; the data directory
 `$CODETRACER_HOME/data`, else `$XDG_DATA_HOME/codetracer`, else

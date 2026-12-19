@@ -23,6 +23,14 @@
 ## placed in the arrangement, stays (each front-end checks that its revealed
 ## pane is the Build Output pane before hiding it).
 ##
+## THE DESKTOP, SINCE ITS PANE WAS REDESIGNED (UI-Design-Decisions.md D-71),
+## applies two of these steps to the Build pane alone, for a task's or a typed
+## command's build: a failure reveals the Build pane and only highlights the
+## first error in Problems (the pane shows the failed step and Jump to first
+## error itself, and Problems revealed after it covered it: an auto-hide edge
+## shows one pane at a time); a success leaves the pane on screen. The
+## terminal and GPUI apply them as above until their panes follow.
+##
 ## The settings are §5.1's `build.autoReveal` and `build.autoDismissOnSuccess`
 ## (both on by default), read from the configuration file by
 ## `buildRevealSettingOfConfigText` on the native front-ends and from the

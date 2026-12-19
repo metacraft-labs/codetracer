@@ -1066,7 +1066,7 @@ ARMS = [
         G2_FOOTER,
         "GPUI's labels over its footer's file info"),
     Arm("FO5", FOOTERINFO,
-        "  @[toName(toLangFromFilename(path)), FooterEncoding]\n",
+        "  @[footerLanguageName(path), FooterEncoding]\n",
         "  @[\"Text\", FooterEncoding]\n",
         V3_INFO,
         "the file info names no language"),
@@ -1624,6 +1624,7 @@ def check_control_hashes() -> bool:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
 
 
 def main() -> int:
@@ -1632,6 +1633,9 @@ def main() -> int:
     refused = refuse_undeclared_arms(sys.argv[1:], globals())
     if refused:
         return refused
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     only = None
     for arg in sys.argv[1:]:
         if arg == "--needle-scan":
@@ -1691,6 +1695,7 @@ def main() -> int:
     killed = 0
     global _ACTIVE
     for arm in wanted:
+        run_log_tag(arm)
         originals = {path: read_source(path) for path, _f, _r in arm.edits()}
         if any(originals[path].count(find) != 1
                for path, find, _r in arm.edits()):

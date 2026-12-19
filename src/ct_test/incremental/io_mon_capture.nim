@@ -135,11 +135,13 @@ proc findSnoopCli*(): string =
   ## rather than in-process. Lookup order:
   ##   1. `$IO_MON` (operator / dev-shell / test pin) — used as-is if it
   ##      names an existing file.
-  ##   2. `io-mon` beside the running executable — the packaged layout: the
-  ##      Nix package installs it in the `bin/` that holds `ct` and `ct-test`,
-  ##      with the shim in the `lib/` io-mon's own discovery reads
-  ##      (`<bin>/../lib`), so the CLI and the shim found are the pair that
-  ##      shipped together.
+  ##   2. `io-mon` beside the running executable, for an install that puts
+  ##      the CLI next to `ct-test` with the shim in the `lib/` io-mon's own
+  ##      discovery reads (`<bin>/../lib`). The Nix package does not: it keeps
+  ##      the pair private under `libexec/codetracer/{bin,lib}` and its
+  ##      `ct-test` wrapper pins `$IO_MON` (step 1) and
+  ##      `$REPRO_MONITOR_SHIM_LIB` to them, so the CLI and the shim found are
+  ##      still the pair that shipped together.
   ##   3. `io-mon` on `$PATH` (the dev shell prepends io-mon's build/bin
   ##      when the sibling is present).
   ## Returns the absolute path of the first existing candidate, or "" when no

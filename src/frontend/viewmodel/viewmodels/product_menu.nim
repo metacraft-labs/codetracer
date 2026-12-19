@@ -23,6 +23,7 @@
 
 import ./menu_vm
 from ./about_vm import AboutMenuLabel, AboutAction
+import ./code_font_setting
 
 export menu_vm
 
@@ -50,6 +51,17 @@ func macStandardFolder(): MenuItem =
     macRole("hide"), macRole("hideOthers"), sep(macRole("unhide")),
     macRole("quit")], os = OsMac, role = "")
 
+func codeFontFolder(): MenuItem =
+  ## View > Fonts: one toggle per code face, Space Mono (the default) set
+  ## apart from the rest by a separator. SF Mono is the Mac's own font, so it
+  ## is offered on macOS only.
+  var children: seq[MenuItem] = @[]
+  for i, c in CodeFontChoices:
+    let it = toggleItem(c.label, c.action, checked = i == DefaultCodeFont,
+                        os = (if c.source == cfsSystem: OsMac else: 0))
+    children.add(if i == DefaultCodeFont: sep(it) else: it)
+  folder(CodeFontMenuLabel, children)
+
 proc productMenuTree*(program: string; shellUi = false): MenuItem =
   ## THE MENU. `program` titles the root (the trace's program name).
   ##
@@ -63,7 +75,7 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
       macStandardFolder(),
       folder("Themes", @[
         item("Mac Classic Theme", "aTheme0"),
-        item("Default White Theme", "aTheme1"),
+        item("Default Light Theme", "aTheme1"),
         item("Default Black Theme", "aTheme2"),
         item("Default Dark Theme", "aTheme3")]),
       folder("Window", @[
@@ -122,11 +134,16 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
       sep(item("Agent Activity", "aAgentActivity")),
       # Layout — reset and appearance
       item("Reset Layout", "aResetLayout"),
-      sep(folder("Theme", @[
+      folder("Theme", @[
         item("Default Dark Theme", "aTheme3"),
-        item("Default White Theme", "aTheme1")])),
+        item("Default Light Theme", "aTheme1")]),
+      # The code face (D-81, `code_font_setting`): Space Mono, the default,
+      # then the seven others. Each is a toggle so the one in use carries the
+      # tick; each front end ticks it from the remembered choice.
+      sep(codeFontFolder()),
       # Tools
       sep(item("Shell", "aShell")),
+      item("Extensions", "aExtensions"),
       # A toggle: the active file's soft wrap (`word_wrap_setting`), ticked
       # by each front end from that state.
       toggleItem("Word Wrap", "aToggleWordWrap"),

@@ -219,6 +219,15 @@ cp "${ROOT_PATH}/src/frontend/index.html" "${APP_DIR}/index.html"
 cp "${ROOT_PATH}/src/frontend/subwindow.html" "${APP_DIR}/subwindow.html"
 cp "${ROOT_PATH}/src/frontend/subwindow.html" "${APP_DIR}/src/subwindow.html"
 
+# The design system's font files beside the stylesheets, and the stylesheets
+# and pages pointed at them: their development-tree paths (`../../../../libs/`)
+# reach above the AppImage's root, so without this every text was drawn in a
+# stand-in face.  The same script packages the fonts for every platform.
+python3 "${ROOT_PATH}/scripts/package-design-system-fonts.py" \
+	"${APP_DIR}/frontend/styles" \
+	"${APP_DIR}/index.html" "${APP_DIR}/src/index.html" \
+	"${APP_DIR}/subwindow.html" "${APP_DIR}/src/subwindow.html"
+
 cp "${ROOT_PATH}/views/server_index.ejs" "${APP_DIR}/views/server_index.ejs"
 
 rm -rf "${APP_DIR}/config"

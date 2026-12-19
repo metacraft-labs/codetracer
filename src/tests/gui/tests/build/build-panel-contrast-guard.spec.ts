@@ -102,18 +102,13 @@ const THEMES = [
  * status and caption tiers on `ui/surface/base/panel` Light (#e6e2db), filed
  * in `DESIGN_SYSTEM_CONTRAST_ISSUE`. COUNTED — see `lib/light-theme-contrast.ts`.
  */
-const LIGHT_FILED_PAIRS: readonly FiledLightPair[] = [
-  { selector: "#panel-failed .build-header.build-failed .build-command-label", ratio: 3.74, measured: "ui/text/error/primary #dc2626, 3.74:1" },
-  { selector: "#build .build-stderr", ratio: 3.74, measured: "ui/text/error/primary #dc2626, 3.74:1" },
-  { selector: "#build .build-line-error", ratio: 3.74, measured: "ui/text/error/primary #dc2626, 3.74:1" },
-  { selector: "#panel-succeeded .build-header.build-succeeded .build-command-label", ratio: 2.55, measured: "ui/text/success/primary #16a34a, 2.55:1" },
-  // On the button look's `surface/primary/default` Light (#f8f6f2), which the
-  // controls carry since bd4998cd07f, not on the panel.
-  { selector: "#panel-running .build-scroll-btn.active", ratio: 3.05, measured: "ui/text/success/primary #16a34a on surface/primary/default, 3.05:1" },
-  { selector: "#build .build-line-warning", ratio: 2.76, measured: "ui/text/warning/primary #ea580c, 2.76:1" },
-  { selector: "#panel-running .build-duration", ratio: 3.55, measured: "ui/text/primary/caption #7a756a, 3.55:1" },
-  { selector: "#panel-running .build-stop-btn.disabled", ratio: 3.30, measured: "ui/text/primary/label-subtle #8e8778 on surface/primary/default, 3.30:1" },
-];
+// All previously-filed pairs pass as of the Dec 2026 light-theme token update
+// (D-51 to D-61 in feat(ui): UI design improvements, part 11). Error colours
+// changed from #dc2626 to #b91c1c (5.58:1), success from #16a34a to #166534
+// (6.15:1), warning from #ea580c to #9a3412 (6.3:1), and caption/disabled
+// tokens moved to darker stone values. See the closed issue in
+// codetracer-pm/issues/2026-09-26-design-system-contrast-failures.md.
+const LIGHT_FILED_PAIRS: readonly FiledLightPair[] = [];
 
 /**
  * The built stylesheet is the artefact under test, so it is resolved by

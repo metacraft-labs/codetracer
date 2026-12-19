@@ -1071,11 +1071,11 @@
     "codetracer-native-recorder": {
       "flake": false,
       "locked": {
-        "lastModified": 1796285756,
-        "narHash": "sha256-HLwasvjuSU0lHQstVsCvMJnSwW3e1dBrSklpWkNAVY0=",
+        "lastModified": 1796899722,
+        "narHash": "sha256-Vlvn4tB13yw+hROUxlw+uhcxIuGq847dF7Zsg9ITEbs=",
         "owner": "metacraft-labs",
         "repo": "codetracer-native-recorder",
-        "rev": "f31b729ab5c307900c31a47d87f35166a57f48ca",
+        "rev": "a050f09a929c2eded4edda90ba48665a5eb15fd5",
         "type": "github"
       },
       "original": {
@@ -3955,6 +3955,24 @@
     },
     "flake-utils_12": {
       "inputs": {
+        "systems": "systems_13"
+      },
+      "locked": {
+        "lastModified": 1794427683,
+        "narHash": "sha256-o7ey9gEilsxaifqJWnBDlYSKbNWYQYtKwDyXeZU2kaU=",
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "rev": "cd489559845d81f673a12885576016c65cbe9363",
+        "type": "github"
+      },
+      "original": {
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "type": "github"
+      }
+    },
+    "flake-utils_13": {
+      "inputs": {
         "systems": [
           "nix-blockchain-development",
           "nixos-modules",
@@ -3975,9 +3993,9 @@
         "type": "github"
       }
     },
-    "flake-utils_13": {
+    "flake-utils_14": {
       "inputs": {
-        "systems": "systems_15"
+        "systems": "systems_16"
       },
       "locked": {
         "lastModified": 1731533236,
@@ -3985,21 +4003,6 @@
         "owner": "numtide",
         "repo": "flake-utils",
         "rev": "11707dc2f618dd54ca8739b309ec4fc024de578b",
-        "type": "github"
-      },
-      "original": {
-        "owner": "numtide",
-        "repo": "flake-utils",
-        "type": "github"
-      }
-    },
-    "flake-utils_14": {
-      "locked": {
-        "lastModified": 1623875721,
-        "narHash": "sha256-A8BU7bjS5GirpAUv4QA+QnJ4CceLHkcXdRp4xITDB0s=",
-        "owner": "numtide",
-        "repo": "flake-utils",
-        "rev": "f7e004a55b120c02ecb6219596820fcd32ca8772",
         "type": "github"
       },
       "original": {
@@ -4009,8 +4012,23 @@
       }
     },
     "flake-utils_15": {
+      "locked": {
+        "lastModified": 1623875721,
+        "narHash": "sha256-A8BU7bjS5GirpAUv4QA+QnJ4CceLHkcXdRp4xITDB0s=",
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "rev": "f7e004a55b120c02ecb6219596820fcd32ca8772",
+        "type": "github"
+      },
+      "original": {
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "type": "github"
+      }
+    },
+    "flake-utils_16": {
       "inputs": {
-        "systems": "systems_17"
+        "systems": "systems_18"
       },
       "locked": {
         "lastModified": 1731533236,
@@ -4026,7 +4044,7 @@
         "type": "github"
       }
     },
-    "flake-utils_16": {
+    "flake-utils_17": {
       "locked": {
         "lastModified": 1623875721,
         "narHash": "sha256-A8BU7bjS5GirpAUv4QA+QnJ4CceLHkcXdRp4xITDB0s=",
@@ -4041,7 +4059,7 @@
         "type": "github"
       }
     },
-    "flake-utils_17": {
+    "flake-utils_18": {
       "inputs": {
         "systems": [
           "nix-blockchain-development",
@@ -4065,9 +4083,9 @@
         "type": "github"
       }
     },
-    "flake-utils_18": {
+    "flake-utils_19": {
       "inputs": {
-        "systems": "systems_20"
+        "systems": "systems_21"
       },
       "locked": {
         "lastModified": 1731533236,
@@ -4075,21 +4093,6 @@
         "owner": "numtide",
         "repo": "flake-utils",
         "rev": "11707dc2f618dd54ca8739b309ec4fc024de578b",
-        "type": "github"
-      },
-      "original": {
-        "owner": "numtide",
-        "repo": "flake-utils",
-        "type": "github"
-      }
-    },
-    "flake-utils_19": {
-      "locked": {
-        "lastModified": 1623875721,
-        "narHash": "sha256-A8BU7bjS5GirpAUv4QA+QnJ4CceLHkcXdRp4xITDB0s=",
-        "owner": "numtide",
-        "repo": "flake-utils",
-        "rev": "f7e004a55b120c02ecb6219596820fcd32ca8772",
         "type": "github"
       },
       "original": {
@@ -4121,8 +4124,23 @@
       }
     },
     "flake-utils_20": {
+      "locked": {
+        "lastModified": 1623875721,
+        "narHash": "sha256-A8BU7bjS5GirpAUv4QA+QnJ4CceLHkcXdRp4xITDB0s=",
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "rev": "f7e004a55b120c02ecb6219596820fcd32ca8772",
+        "type": "github"
+      },
+      "original": {
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "type": "github"
+      }
+    },
+    "flake-utils_21": {
       "inputs": {
-        "systems": "systems_24"
+        "systems": "systems_25"
       },
       "locked": {
         "lastModified": 1731533236,
@@ -4138,7 +4156,7 @@
         "type": "github"
       }
     },
-    "flake-utils_21": {
+    "flake-utils_22": {
       "locked": {
         "lastModified": 1623875721,
         "narHash": "sha256-A8BU7bjS5GirpAUv4QA+QnJ4CceLHkcXdRp4xITDB0s=",
@@ -4153,9 +4171,9 @@
         "type": "github"
       }
     },
-    "flake-utils_22": {
+    "flake-utils_23": {
       "inputs": {
-        "systems": "systems_26"
+        "systems": "systems_27"
       },
       "locked": {
         "lastModified": 1731533236,
@@ -4447,7 +4465,7 @@
         "flake-compat": "flake-compat_20",
         "home-manager": "home-manager_4",
         "nixpkgs": "nixpkgs_26",
-        "systems": "systems_13",
+        "systems": "systems_14",
         "zig": "zig_3",
         "zon2nix": "zon2nix_2"
       },
@@ -5965,17 +5983,17 @@
     "io-mon-src_2": {
       "flake": false,
       "locked": {
-        "lastModified": 1796657790,
-        "narHash": "sha256-26ENiYr2pAB6AYaKX3sh0z+EM6nGSGiOjkQL6kdSP4Y=",
+        "lastModified": 1796847816,
+        "narHash": "sha256-gXSjMmORdrPAZ1wxsF6x7zxud+gkecpxECpfZQAFoW4=",
         "owner": "metacraft-labs",
         "repo": "io-mon",
-        "rev": "5693a90f732af6b9fb7b42802f57747efebfa2df",
+        "rev": "b6b4b79f9ea52f6c798cc8bab9e02caa471e986a",
         "type": "github"
       },
       "original": {
         "owner": "metacraft-labs",
         "repo": "io-mon",
-        "rev": "5693a90f732af6b9fb7b42802f57747efebfa2df",
+        "rev": "b6b4b79f9ea52f6c798cc8bab9e02caa471e986a",
         "type": "github"
       }
     },
@@ -6044,6 +6062,47 @@
         "owner": "facebook",
         "repo": "yoga",
         "rev": "3acb6cca429736a15e8634fbb3823003a9fe3a3d",
+        "type": "github"
+      }
+    },
+    "isonim-zgui": {
+      "inputs": {
+        "flake-utils": "flake-utils_12",
+        "isonim": "isonim_2",
+        "nim-everywhere": "nim-everywhere",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796480864,
+        "narHash": "sha256-abkYS0OjVzicPptJ19TFuzWr1iRQlru67fDVuGqsbyk=",
+        "owner": "metacraft-labs",
+        "repo": "isonim-zgui",
+        "rev": "62b2671c01c48bdd69291fdf198bfdbcbaa2bbfe",
+        "type": "github"
+      },
+      "original": {
+        "owner": "metacraft-labs",
+        "repo": "isonim-zgui",
+        "rev": "62b2671c01c48bdd69291fdf198bfdbcbaa2bbfe",
+        "type": "github"
+      }
+    },
+    "isonim_2": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796217506,
+        "narHash": "sha256-M98LEsTevihzQ9Bx+HsAjNpooegK9zQQ7O3RVPrVRwQ=",
+        "owner": "metacraft-labs",
+        "repo": "isonim",
+        "rev": "d3a00ab5abd5b0742ae2f8cabb1e476f8f27d563",
+        "type": "github"
+      },
+      "original": {
+        "owner": "metacraft-labs",
+        "repo": "isonim",
+        "rev": "d3a00ab5abd5b0742ae2f8cabb1e476f8f27d563",
         "type": "github"
       }
     },
@@ -6121,7 +6180,7 @@
           "nixos-modules",
           "nixpkgs"
         ],
-        "systems": "systems_14",
+        "systems": "systems_15",
         "treefmt-nix": [
           "nix-blockchain-development",
           "nixos-modules",
@@ -6154,7 +6213,7 @@
           "nixos-modules",
           "nixpkgs"
         ],
-        "systems": "systems_19",
+        "systems": "systems_20",
         "treefmt-nix": [
           "nix-blockchain-development",
           "nixos-modules",
@@ -6195,11 +6254,11 @@
     },
     "metacraft-github-actions_2": {
       "locked": {
-        "lastModified": 1796717966,
-        "narHash": "sha256-sPR1kXJedqz/kKLctvsXdFeBkP7EFJqsAPb9ZegY9TI=",
+        "lastModified": 1796929639,
+        "narHash": "sha256-8DZLP538BoBge28P7kN4fx0r2zuHCCl+ua6DGIoshEk=",
         "owner": "metacraft-labs",
         "repo": "metacraft-github-actions",
-        "rev": "4f091011567a2c87ae95978bff2ff8d663a5b211",
+        "rev": "6b8f97073ea51a69a8cffc30d70221950afcfeee",
         "type": "github"
       },
       "original": {
@@ -6531,6 +6590,23 @@
     "nim-everywhere": {
       "flake": false,
       "locked": {
+        "lastModified": 1795927271,
+        "narHash": "sha256-lclLh7u3OyTC7eAW+BW8orQH0HpN+Dk40Hl0QFV+mUw=",
+        "owner": "metacraft-labs",
+        "repo": "nim-everywhere",
+        "rev": "cc97d76aeca9a8dcf36d1324583f4f2dc1d45d32",
+        "type": "github"
+      },
+      "original": {
+        "owner": "metacraft-labs",
+        "repo": "nim-everywhere",
+        "rev": "cc97d76aeca9a8dcf36d1324583f4f2dc1d45d32",
+        "type": "github"
+      }
+    },
+    "nim-everywhere_2": {
+      "flake": false,
+      "locked": {
         "lastModified": 1796191236,
         "narHash": "sha256-Pg0lAHRC6RGOmF8pf0RvaIUyTheZ7Kr+5NIXm6iDazg=",
         "owner": "metacraft-labs",
@@ -6768,15 +6844,16 @@
     "nim-results_5": {
       "flake": false,
       "locked": {
-        "lastModified": 1792307661,
-        "narHash": "sha256-gD+5DVe1C6L0gc1geVbXZKeI/Zo4HlwFO/l1DUY31OA=",
-        "owner": "arnetheduck",
+        "lastModified": 1795643330,
+        "narHash": "sha256-e4YB9yp4Od4BX/yiHS7p0yELitgExVnZcBwjWw0EZSo=",
+        "owner": "metacraft-labs",
         "repo": "nim-results",
-        "rev": "6f4e4b08901645f41eae7730b29b8c1137365eb0",
+        "rev": "84b23a838da9edb158c54e80590841f6b6fd3201",
         "type": "github"
       },
       "original": {
-        "owner": "arnetheduck",
+        "owner": "metacraft-labs",
+        "ref": "codetracer",
         "repo": "nim-results",
         "type": "github"
       }
@@ -7051,17 +7128,17 @@
     "nim-stew_5": {
       "flake": false,
       "locked": {
-        "lastModified": 1657272861,
-        "narHash": "sha256-VwzRBT99TYX3i3xMh2MFEy79A9Ty4IbZQ81v6oWGR2w=",
-        "owner": "status-im",
+        "lastModified": 1794790228,
+        "narHash": "sha256-jU7Kf5o6O5kTpI+H+BBXoU1pZPlQqIknUTLzZFKHViw=",
+        "owner": "metacraft-labs",
         "repo": "nim-stew",
-        "rev": "9c3596d9de809a5933fd777cec1183c2cdf521ec",
+        "rev": "dc32244eb18e35c20145330a179de38d64867c49",
         "type": "github"
       },
       "original": {
-        "owner": "status-im",
+        "owner": "metacraft-labs",
         "repo": "nim-stew",
-        "rev": "9c3596d9de809a5933fd777cec1183c2cdf521ec",
+        "rev": "dc32244eb18e35c20145330a179de38d64867c49",
         "type": "github"
       }
     },
@@ -7219,7 +7296,7 @@
     "nix-appimage_10": {
       "inputs": {
         "flake-compat": "flake-compat_28",
-        "flake-utils": "flake-utils_20",
+        "flake-utils": "flake-utils_21",
         "nixpkgs": [
           "reprobuild",
           "bundlers",
@@ -7361,7 +7438,7 @@
     "nix-appimage_6": {
       "inputs": {
         "flake-compat": "flake-compat_22",
-        "flake-utils": "flake-utils_13",
+        "flake-utils": "flake-utils_14",
         "nixpkgs": [
           "nix-blockchain-development",
           "nixos-modules",
@@ -7386,7 +7463,7 @@
     "nix-appimage_7": {
       "inputs": {
         "flake-compat": "flake-compat_23",
-        "flake-utils": "flake-utils_15",
+        "flake-utils": "flake-utils_16",
         "nixpkgs": [
           "nix-blockchain-development",
           "nixos-modules",
@@ -7450,7 +7527,7 @@
     "nix-appimage_9": {
       "inputs": {
         "flake-compat": "flake-compat_27",
-        "flake-utils": "flake-utils_18",
+        "flake-utils": "flake-utils_19",
         "nixpkgs": [
           "nix-blockchain-development",
           "nixos-modules",
@@ -8581,7 +8658,7 @@
     },
     "nix-utils_3": {
       "inputs": {
-        "flake-utils": "flake-utils_14",
+        "flake-utils": "flake-utils_15",
         "nixpkgs": "nixpkgs_29"
       },
       "locked": {
@@ -8600,7 +8677,7 @@
     },
     "nix-utils_4": {
       "inputs": {
-        "flake-utils": "flake-utils_16",
+        "flake-utils": "flake-utils_17",
         "nixpkgs": "nixpkgs_31"
       },
       "locked": {
@@ -8619,7 +8696,7 @@
     },
     "nix-utils_5": {
       "inputs": {
-        "flake-utils": "flake-utils_19",
+        "flake-utils": "flake-utils_20",
         "nixpkgs": "nixpkgs_36"
       },
       "locked": {
@@ -8638,7 +8715,7 @@
     },
     "nix-utils_6": {
       "inputs": {
-        "flake-utils": "flake-utils_21",
+        "flake-utils": "flake-utils_22",
         "nixpkgs": "nixpkgs_38"
       },
       "locked": {
@@ -9840,7 +9917,7 @@
         "fenix": "fenix_9",
         "flake-compat": "flake-compat_21",
         "flake-parts": "flake-parts_13",
-        "flake-utils": "flake-utils_12",
+        "flake-utils": "flake-utils_13",
         "flake-utils-plus": "flake-utils-plus_3",
         "git-hooks-nix": "git-hooks-nix_4",
         "hercules-ci-effects": "hercules-ci-effects_3",
@@ -9867,7 +9944,7 @@
         ],
         "nixpkgs-unstable": "nixpkgs-unstable_3",
         "reprobuild": "reprobuild",
-        "systems": "systems_23",
+        "systems": "systems_24",
         "terranix": "terranix_4",
         "treefmt-nix": "treefmt-nix_8",
         "vscode-server": "vscode-server_4"
@@ -9899,7 +9976,7 @@
         "fenix": "fenix_10",
         "flake-compat": "flake-compat_26",
         "flake-parts": "flake-parts_17",
-        "flake-utils": "flake-utils_17",
+        "flake-utils": "flake-utils_18",
         "flake-utils-plus": "flake-utils-plus_4",
         "git-hooks-nix": "git-hooks-nix_5",
         "hercules-ci-effects": "hercules-ci-effects_4",
@@ -9932,7 +10009,7 @@
           "nixos-modules",
           "reprobuild"
         ],
-        "systems": "systems_22",
+        "systems": "systems_23",
         "terranix": "terranix_3",
         "treefmt-nix": "treefmt-nix_7",
         "vscode-server": "vscode-server_3"
@@ -10860,17 +10937,17 @@
     "noir": {
       "flake": false,
       "locked": {
-        "lastModified": 1795455980,
-        "narHash": "sha256-4rtFbKsv/z5N6fvw1wWD6jsbLYuMjpE2Xb1MpW8+dq0=",
+        "lastModified": 1795999991,
+        "narHash": "sha256-QAk3J+TUci3pNXYNejGCFFh9pzv1jVjkHI9Wxu0z634=",
         "ref": "codetracer",
-        "rev": "6a3d93ddfaf6c3e77d9d24a6923f9802bdf4df5e",
-        "revCount": 8657,
+        "rev": "01677c19a001f0709b8bbd5140e0824645f6e6d5",
+        "revCount": 8658,
         "type": "git",
         "url": "https://github.com/metacraft-labs/noir.git"
       },
       "original": {
         "ref": "codetracer",
-        "rev": "6a3d93ddfaf6c3e77d9d24a6923f9802bdf4df5e",
+        "rev": "01677c19a001f0709b8bbd5140e0824645f6e6d5",
         "type": "git",
         "url": "https://github.com/metacraft-labs/noir.git"
       }
@@ -11503,17 +11580,17 @@
     "reprobuild-packages": {
       "flake": false,
       "locked": {
-        "lastModified": 1796571976,
-        "narHash": "sha256-UPLFYeXb3szA77wi+9HCh8bGe4hkacapNhGyVRS7IF0=",
+        "lastModified": 1796888164,
+        "narHash": "sha256-OB4GymlRp8rjeT5ZlsLcMvKPJUrgZf8gATIQLDbD2M4=",
         "owner": "metacraft-labs",
         "repo": "reprobuild-packages",
-        "rev": "2b0f2d99b2ec4b17f232cadf2df88bf86596c63a",
+        "rev": "bd86595b9222e451e730a62e9313419740a62086",
         "type": "github"
       },
       "original": {
         "owner": "metacraft-labs",
         "repo": "reprobuild-packages",
-        "rev": "2b0f2d99b2ec4b17f232cadf2df88bf86596c63a",
+        "rev": "bd86595b9222e451e730a62e9313419740a62086",
         "type": "github"
       }
     },
@@ -11591,11 +11668,11 @@
         "test-certificates-tools-src": "test-certificates-tools-src"
       },
       "locked": {
-        "lastModified": 1796887206,
-        "narHash": "sha256-mkqW6IOS6ip1BJcP3z3n+yjnHyI7XLxQBY7ExTsFIZ0=",
+        "lastModified": 1796955124,
+        "narHash": "sha256-uGsSOqw4iBTRsbn/tTquYm4kLOGY61LQGWZZ+gMpEAo=",
         "owner": "metacraft-labs",
         "repo": "reprobuild",
-        "rev": "2075be954a7872f4a9edea8f3e150e6837586170",
+        "rev": "7925def1228c7e617739424128fcfb6afc125a5f",
         "type": "github"
       },
       "original": {
@@ -11628,12 +11705,13 @@
         "isonim-gpui": "isonim-gpui",
         "isonim-tui": "isonim-tui",
         "isonim-yoga": "isonim-yoga",
+        "isonim-zgui": "isonim-zgui",
         "nim-acp": "nim-acp",
         "nim-agent-harbor": "nim-agent-harbor",
         "nim-agents": "nim-agents",
         "nim-agents-isonim-viewmodels": "nim-agents-isonim-viewmodels",
         "nim-cli-spec": "nim-cli-spec",
-        "nim-everywhere": "nim-everywhere",
+        "nim-everywhere": "nim-everywhere_2",
         "nim-langserver": "nim-langserver",
         "nim-pty": "nim-pty",
         "nim-results": "nim-results_5",
@@ -12311,7 +12389,7 @@
     },
     "stackable-hooks-macos-tools": {
       "inputs": {
-        "flake-utils": "flake-utils_22",
+        "flake-utils": "flake-utils_23",
         "nixpkgs": "nixpkgs_39"
       },
       "locked": {
@@ -12407,13 +12485,12 @@
       }
     },
     "systems_13": {
-      "flake": false,
       "locked": {
-        "lastModified": 1681028828,
-        "narHash": "sha256-Vy1rq5AaRuLzOxct8nz4T6wlgyUR7zLU309k9mBC768=",
+        "lastModified": 1791244623,
+        "narHash": "sha256-uuanbkFk8a313Zfrxdcz8Us/yQtaxNnKJtX8v0ZPpd8=",
         "owner": "nix-systems",
         "repo": "default",
-        "rev": "da67096a3b9bf56a91d16901293e51ba5b49a27e",
+        "rev": "d36eeed142f88b5a636f2e3856a53c61654cf29b",
         "type": "github"
       },
       "original": {
@@ -12423,6 +12500,7 @@
       }
     },
     "systems_14": {
+      "flake": false,
       "locked": {
         "lastModified": 1681028828,
         "narHash": "sha256-Vy1rq5AaRuLzOxct8nz4T6wlgyUR7zLU309k9mBC768=",
@@ -12618,6 +12696,21 @@
       }
     },
     "systems_26": {
+      "locked": {
+        "lastModified": 1681028828,
+        "narHash": "sha256-Vy1rq5AaRuLzOxct8nz4T6wlgyUR7zLU309k9mBC768=",
+        "owner": "nix-systems",
+        "repo": "default",
+        "rev": "da67096a3b9bf56a91d16901293e51ba5b49a27e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-systems",
+        "repo": "default",
+        "type": "github"
+      }
+    },
+    "systems_27": {
       "locked": {
         "lastModified": 1681028828,
         "narHash": "sha256-Vy1rq5AaRuLzOxct8nz4T6wlgyUR7zLU309k9mBC768=",
@@ -13137,7 +13230,7 @@
     },
     "utils_3": {
       "inputs": {
-        "systems": "systems_16"
+        "systems": "systems_17"
       },
       "locked": {
         "lastModified": 1731533236,
@@ -13155,7 +13248,7 @@
     },
     "utils_4": {
       "inputs": {
-        "systems": "systems_18"
+        "systems": "systems_19"
       },
       "locked": {
         "lastModified": 1731533236,
@@ -13173,7 +13266,7 @@
     },
     "utils_5": {
       "inputs": {
-        "systems": "systems_21"
+        "systems": "systems_22"
       },
       "locked": {
         "lastModified": 1731533236,
@@ -13191,7 +13284,7 @@
     },
     "utils_6": {
       "inputs": {
-        "systems": "systems_25"
+        "systems": "systems_26"
       },
       "locked": {
         "lastModified": 1731533236,

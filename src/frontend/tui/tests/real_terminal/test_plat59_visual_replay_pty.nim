@@ -20,6 +20,8 @@ from std/unicode import runeLen, runeSubStr
 import term_assert
 import nim_libvterm/decoders/png as vtpng
 
+import ../../testing/dual_snap   # waitForCompleteFrame
+from ../../../viewmodel/viewmodels/visual_replay_panes_vm import sessionRefusedWords
 import ../fixtures/fixture_provider
 import ../fixtures/visual_fixture
 import ./lifecycle_support
@@ -44,6 +46,36 @@ proc screen(sess: var TuiTestSession): seq[string] =
   discard sess.drainOutput(60)
   for r in 0 ..< Rows:
     result.add sess.regionText(r, 0, Cols, 1).split('\n')[0]
+
+proc settleOnRefusedReplay(sess: var TuiTestSession) =
+  ## Wait for frame 1 of THIS recording: the one whose status row says the
+  ## engine refused it (`sessionRefusedWords`, what `tui_session` notes when it
+  ## opens a refused recording for its graphics).
+  ##
+  ## The fixture is a premain recording the debug server refuses (no stage0
+  ## boundary; its README in codetracer-example-recordings says so), so its
+  ## session has no engine and never draws a stop — the location, the opening
+  ## note's tick or the execution pointer `settleOnDebugger` waits for. Until
+  ## the top bar's session header was removed (2026-11-29) `settleOnDebugger`
+  ## settled on the header naming the trace, which a refused session draws
+  ## too; this waits for what the refused session draws instead, with the same
+  ## generous timeout and the same complete-frame barrier.
+  let refused = sessionRefusedWords("")
+  let deadline = getMonoTime() + initDuration(milliseconds = 180000)
+  var last = ""
+  while getMonoTime() < deadline:
+    discard sess.drainOutput(40)
+    last = statusRowText(sess, Cols, Rows)
+    if last.contains(refused):
+      waitForCompleteFrame(sess, Cols, Rows, timeoutMs = 30000)
+      return
+    if not sess.isAlive:
+      raise newException(AssertionFailedError,
+        "the binary exited before saying the engine refused the recording: " &
+        "status row was '" & last & "', exit code " & $sess.exitCode())
+  raise newException(AssertionFailedError,
+    "the status row never said the engine refused the recording: it was '" &
+    last & "', child alive=" & $sess.isAlive)
 
 proc waitScreen(sess: var TuiTestSession; needle: string;
                 timeoutMs = 120000): seq[string] =
@@ -145,7 +177,7 @@ suite "PLAT-59 on a real terminal: the Visual Replay panes":
         .envSet("CODETRACER_HOME", state / "ct-home")
         .envSet("CODETRACER_TUI_LAYOUT_DIR", state / "layout")
         .spawn()
-      settleOnDebugger(sess, Cols, Rows)
+      settleOnRefusedReplay(sess)
       # The Video Player's tab, beside the editor's; Pixel History's and
       # Shader Debug's beside the state pane's.
       var s = sess.waitScreen("Video Player")
@@ -229,7 +261,7 @@ suite "PLAT-59 on a real terminal: the Visual Replay panes":
         .envSet("XDG_STATE_HOME", state)
         .envSet("CODETRACER_TUI_LAYOUT_DIR", state / "layout")
         .spawn()
-      settleOnDebugger(sess, Cols, Rows)
+      settleOnRefusedReplay(sess)
       # The probe is the product's (`image_probe.graphicsProbeQuery`); the
       # terminal here is libvterm, which answers the DA1 fence and not the
       # graphics query, so the suite answers that as Kitty does. The answer
@@ -311,7 +343,7 @@ suite "PLAT-59 on a real terminal: the Visual Replay panes":
         .envSet("XDG_STATE_HOME", state)
         .envSet("CODETRACER_TUI_LAYOUT_DIR", state / "layout")
         .spawn()
-      settleOnDebugger(sess, Cols, Rows)
+      settleOnRefusedReplay(sess)
       var s = sess.waitScreen("Video Player")
       let tabRow = s.rowWith("Video Player")
       sess.press(tabRow, s[tabRow].cellOf("Video Player") + 2)

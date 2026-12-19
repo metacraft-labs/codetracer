@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "font_stacks"
 // Agent Harbor Inbox (isonim_agent_harbor_inbox_view.nim): the operator's
 // waiting items in the server's order, Previous / Next, and an item's page.
 // A file of its own so its rules stay apart from agent_harbor.styl, which
@@ -452,7 +453,7 @@ AH_ITEM_READING_WIDTH = 48rem
   border-radius: 0.25rem
   background: colors-ui-surface-primary-secondary
   color: colors-ui-text-primary-body
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
   font-size: ah-rem(type-ui-size-body-md)
   line-height: ah-rem(type-ui-lineheight-body-md)
   white-space: pre-wrap
@@ -488,7 +489,7 @@ AH_ITEM_READING_WIDTH = 48rem
   color: colors-ui-text-primary-label
   white-space: nowrap
   overflow: hidden
-  font-family: "SpaceMono", monospace
+  font-family: FONT_CODE
 
 .ah-item-status-lines
   display: flex

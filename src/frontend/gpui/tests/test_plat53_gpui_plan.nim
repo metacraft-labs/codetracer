@@ -224,11 +224,10 @@ proc compareRows(plan: JsonNode; want: JsonNode; ran: bool): int =
     let duration = r.child("data-ct-test-duration").attr("data-ct-test-duration")
     if (duration.len > 0) != (w["duration"].getStr.len > 0):
       diffs.add "duration '" & duration & "'"
-    let refresh = r.control("refresh")
-    if refresh.textOf != w["refresh"]["label"].getStr or
-       refresh.attr("data-ct-title") != w["refresh"]["title"].getStr or
-       refresh.attr("data-ct-disabled") != $w["refresh"]["disabled"].getBool:
-      diffs.add "refresh '" & refresh.attr("data-ct-title") & "'"
+    # CTFEAT-M3 (TR-AREQ1): each row has one smart action button (`open`) and
+    # no separate `refresh` button; Re-record lives in the right-click menu.
+    if not r.control("refresh").isNil:
+      diffs.add "unexpected separate refresh control"
     let open = r.control("open")
     if open.textOf != w["open"]["label"].getStr or
        open.attr("data-ct-title").actionOf != w["open"]["title"].getStr.actionOf or

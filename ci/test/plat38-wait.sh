@@ -5,6 +5,17 @@
 # (`ci/test/plat38-keystroke.sh`), sourced. Every wait is bounded by
 # PLAT38_WAIT_S (default 150 s) and answers non-zero when it runs out.
 
+# plat38_grab OUT — one frame of the screen as PPM: `grim` on Linux (the nested
+# compositor's whole output is the window), the window's own surface on macOS
+# (`gpui_grab_frame`, ci/lib/gpui-window-capture.sh, sourced by the caller).
+plat38_grab() {
+	if [ "$(uname -s)" = "Darwin" ]; then
+		gpui_grab_frame "$1" "$1.grab.log" >/dev/null 2>&1
+	else
+		grim -t ppm "$1" >/dev/null 2>&1
+	fi
+}
+
 # plat38_wait_ready GEOMETRY OUT [DIFFERENT_FROM] — wait until the window has
 # written GEOMETRY (its first arrangement is drawn) and three `grim` grabs a
 # second apart are identical and painted (and, with DIFFERENT_FROM, differ
@@ -14,7 +25,7 @@ plat38_wait_ready() {
 	local prev="${out}.prev"
 	rm -f "${prev}"
 	while [ "${t}" -lt "${PLAT38_WAIT_S:-150}" ]; do
-		if [ -s "${geometry}" ] && grim -t ppm "${out}" >/dev/null 2>&1 && [ -s "${out}" ]; then
+		if [ -s "${geometry}" ] && plat38_grab "${out}" && [ -s "${out}" ]; then
 			if [ -s "${prev}" ] && cmp -s "${out}" "${prev}"; then
 				same=$((same + 1))
 			else

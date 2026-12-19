@@ -26,7 +26,9 @@ when defined(js):
   from ../viewmodel/views/isonim_status_view import
     StatusBaseModel, StatusNotificationActionRecord,
     StatusNotificationRecord, StatusShellCallbacks, StatusShellModel,
-    StatusBuildModel, renderStatusInto
+    StatusBuildModel, renderStatusInto, StatusReportModel, ReportPanelState,
+    NotificationHistoryFilter, NotificationHistoryModel,
+    NotificationHistoryCallbacks, renderNotificationHistoryInto
   # PLAT-56: the build indicator reads the shown tab's Build Output ViewModel.
   from build import buildVMInstance, onBuildStatusChange, revealBuildPane
   from ../viewmodel/viewmodels/build_vm import BuildVM, BuildStatus,
@@ -132,15 +134,124 @@ proc resumeActiveNotificationTimers(self: StatusComponent) =
     if canAutoDismiss(notification):
       self.setNotificationTimer(notification)
 
-proc sendBugReport(self: StatusComponent; title, description: string) =
-  self.data.ipc.send "CODETRACER::send-bug-report-and-logs",
-    BugReportArg(
-      title: cstring title,
-      description: cstring description
-    )
-  self.showBugReport = false
+when defined(js):
+  # The "Report a problem" panel's state (Figma `issue-report-panel`). One
+  # status bar per window, so one panel; kept here rather than on the shared
+  # `StatusComponent` type because only this module and its view read it.
+  # App logs are on by default, the trace and the screenshot opt-in (Figma).
+  var report = StatusReportModel(state: rpEditing, attachLogs: true)
 
-  self.redraw()
+  # The Notifications panel's filter button (right sidebar), kept across
+  # openings of the panel, like the Problems panel's.
+  var notificationFilter = NotificationHistoryFilter.nhfAll
+
+  proc localClockText(epochMs: float): cstring {.importjs:
+    "new Date(#).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false})".}
+    ## The browser's own clock format. Not `std/times`: on the JS backend its
+    ## int64 arithmetic is BigInt, and `Notification.time` arrives as a plain
+    ## JS number, so `fromUnix(..).local` throws "Cannot mix BigInt and other
+    ## types" and takes the whole status-bar render down with it.
+
+  proc notificationTimeText(unixSeconds: int64): string =
+    ## "14:05:31", the arrival time in local time; empty for a notice made
+    ## without one.
+    let seconds = float(unixSeconds)
+    if seconds <= 0.0:
+      return ""
+    $localClockText(seconds * 1000.0)
+
+  proc resetReport() =
+    report = StatusReportModel(state: rpEditing, attachLogs: true)
+
+  proc baseNameOf(path: string): string =
+    let slash = path.rfind('/')
+    if slash >= 0: path[slash + 1 .. ^1] else: path
+
+  proc folderBytes(folder: cstring): float {.importjs: """(function (root) {
+      // The trace folder's size on disk, for the "This trace" row. Capped
+      // at 5000 entries so a huge folder cannot stall the panel's opening.
+      try {
+        var fs = require('fs'), path = require('path');
+        var total = 0, seen = 0, stack = [root];
+        while (stack.length && seen < 5000) {
+          var dir = stack.pop();
+          var names = fs.readdirSync(dir);
+          for (var i = 0; i < names.length && seen < 5000; i++, seen++) {
+            var st = fs.statSync(path.join(dir, names[i]));
+            if (st.isDirectory()) stack.push(path.join(dir, names[i]));
+            else total += st.size;
+          }
+        }
+        return total;
+      } catch (e) { return -1; }
+    })(#)""".}
+
+  proc formatBytes(bytes: float): string =
+    if bytes < 0: return ""
+    if bytes < 1024 * 1024:
+      return $max(1, int(bytes / 1024)) & " KB"
+    let mb = bytes / (1024 * 1024)
+    if mb < 1024:
+      return formatFloat(mb, ffDecimal, 1) & " MB"
+    formatFloat(mb / 1024, ffDecimal, 1) & " GB"
+
+  var traceLabelCache: tuple[folder, label: string]
+
+  proc reportTraceLabel(self: StatusComponent): string =
+    ## The "This trace" caption: the name the app gives the session (the
+    ## window title's `baseName(program)`), its first argument when it has
+    ## one (`ruby script.rb`), and the size on disk. "" hides the row.
+    if self.data.trace.isNil or self.data.trace.program.len == 0:
+      return ""
+    let folder = $self.data.trace.outputFolder
+    if folder.len > 0 and traceLabelCache.folder == folder:
+      return traceLabelCache.label
+    var name = baseNameOf($self.data.trace.program)
+    if self.data.trace.args.len > 0:
+      name.add " " & baseNameOf($self.data.trace.args[0])
+    let size = if folder.len > 0: formatBytes(folderBytes(cstring folder)) else: ""
+    result = if size.len > 0: name & " · " & size else: name
+    traceLabelCache = (folder, result)
+
+  proc sendBugReport(self: StatusComponent; title, description: string) =
+    if report.state == rpSending:
+      return
+    report.title = title
+    report.description = description
+    report.state = rpSending
+    report.errorText = ""
+    self.data.ipc.send "CODETRACER::send-bug-report-and-logs",
+      BugReportArg(
+        title: cstring title,
+        description: cstring description,
+        attachLogs: report.attachLogs,
+        attachTrace: report.attachTrace and self.reportTraceLabel().len > 0,
+        attachScreenshot: report.attachScreenshot
+      )
+    self.redraw()
+
+  proc onBugReportResult*(self: StatusComponent; ok: bool;
+                          reference, message: cstring) =
+    ## The main process's answer to `send-bug-report-and-logs`.
+    if report.state != rpSending:
+      return
+    if ok:
+      report.state = rpSent
+      report.reference = $reference
+    else:
+      report.state = rpFailed
+      report.errorText = $message
+    self.redraw()
+
+  proc closeReport(self: StatusComponent) =
+    ## ×, Cancel, Done, Escape. A sent report starts fresh next time; an
+    ## unsent one keeps its text, so closing by accident loses nothing.
+    if report.state == rpSent:
+      resetReport()
+    elif report.state == rpFailed:
+      report.state = rpEditing
+    self.showBugReport = false
+    self.redraw()
 
 proc onStatusUpdate*(self: StatusComponent, update: StatusState) =
   self.state = update
@@ -246,7 +357,8 @@ when defined(js):
       variantClass: notificationVariantClass(notification, dismiss),
       text: $notification.text,
       dismissible: dismiss,
-      actions: actions)
+      actions: actions,
+      timeText: notificationTimeText(notification.time))
 
   proc statusBuildModel(): StatusBuildModel =
     ## PLAT-56 (Build-Output-Pane.md §3.10): the current build of the shown
@@ -427,22 +539,69 @@ when defined(js):
         self.notifications.high,
         dismiss = false)
 
-    var history: seq[StatusNotificationRecord] = @[]
-    if self.showNotifications:
-      for notificationId in countdown(self.notifications.high, 0):
-        history.add(self.statusNotificationRecord(
-          self.notifications[notificationId],
-          notificationId,
-          dismiss = false))
-
     StatusShellModel(
       activeNotifications: activeNotifications,
       hasOperationNotification: hasOperationNotification,
       operationNotification: operationNotification,
       base: self.statusBaseModel(),
-      showNotifications: self.showNotifications,
-      notificationHistory: history,
-      showBugReport: self.showBugReport)
+      showBugReport: self.showBugReport,
+      report: (block:
+        var r = report
+        r.traceLabel = self.reportTraceLabel()
+        r))
+
+  proc notificationHistoryModel(self: StatusComponent): NotificationHistoryModel =
+    ## The Notifications panel (right sidebar): every notice, newest first.
+    result.filter = notificationFilter
+    for notificationId in countdown(self.notifications.high, 0):
+      result.history.add(self.statusNotificationRecord(
+        self.notifications[notificationId],
+        notificationId,
+        dismiss = false))
+
+  proc notificationHistoryCallbacks(
+      self: StatusComponent): NotificationHistoryCallbacks =
+    NotificationHistoryCallbacks(
+      onFilter: proc(filter: NotificationHistoryFilter) =
+        notificationFilter = filter
+        self.redraw(),
+      onAction: proc(notificationIndex: int; actionIndex: int) =
+        if notificationIndex >= 0 and notificationIndex < self.notifications.len:
+          let notification = self.notifications[notificationIndex]
+          if actionIndex >= 0 and actionIndex < notification.actions.len:
+            notification.actions[actionIndex].handler()
+            self.deactivateNotification(notification))
+
+  proc renderNotificationPanel(self: StatusComponent) =
+    ## Fill the Notifications panel, wherever it sits (the right sidebar's
+    ## slide-out, pinned, or docked as a tab). It has no session of its own
+    ## to render it: the notices live on this component, so each status
+    ## render pass draws it too, and `renderNotificationHistoryInto` skips
+    ## the work while nothing in it changed.
+    let host = dom_api.getElementById(dom_api.document,
+                                      cstring"notificationsComponent-0")
+    if dom_api.isNodeNil(dom_api.Node(host)):
+      return
+    renderNotificationHistoryInto(WebRenderer(), host,
+      self.notificationHistoryModel(), self.notificationHistoryCallbacks())
+
+  proc toggleNotificationsPane*(data: Data) =
+    ## View › Notifications: the Notifications side panel opened or closed,
+    ## the same as a click on its tab in the right sidebar strip. A panel
+    ## docked into the sidebar is already on screen and stays; one the user
+    ## moved into the layout as a tab is brought forward.
+    if data.isNil:
+      return
+    if not autoHideState.isNil:
+      let panel = autoHideState.findPanelByContent(Content.Notifications)
+      if not panel.isNil:
+        if not (autoHideState.dockedVisible and
+                autoHideState.dockedPanel == panel):
+          showOverlay(panel)
+        return
+    if not data.ui.layout.isNil and
+        data.ui.componentMapping[Content.Notifications].len > 0:
+      data.openLayoutTab(Content.Notifications)
 
   proc statusShellCallbacks(self: StatusComponent): StatusShellCallbacks =
     StatusShellCallbacks(
@@ -469,6 +628,21 @@ when defined(js):
             2000),
       onSendBugReport: proc(title: string; description: string) =
         self.sendBugReport(title, description),
+      onReportEdit: proc(title: string; description: string) =
+        # No redraw: the DOM already shows what was typed.
+        report.title = title
+        report.description = description,
+      onReportToggle: proc(attachment: string; on: bool) =
+        case attachment
+        of "logs": report.attachLogs = on
+        of "trace": report.attachTrace = on
+        else: report.attachScreenshot = on,
+      onReportClose: proc() = self.closeReport(),
+      onReportViewLogs: proc() =
+        self.data.ipc.send("CODETRACER::show-report-logs", js{}),
+      onReportCopyReference: proc() =
+        if report.reference.len > 0:
+          clipboardCopy(cstring report.reference),
       onSelectCertificate: proc() = selectCertificateIndicator(),
       onSelectBuildStatus: proc() = revealBuildPane())
 
@@ -547,6 +721,7 @@ when defined(js):
       let r = WebRenderer()
       let rebuilt = renderStatusInto(
         r, container, model, self.statusShellCallbacks())
+      self.renderNotificationPanel()
       if rebuilt:
         inc statusShellRebuilds
         # The collapsed icon zone and the bottom strip are hosts *inside*

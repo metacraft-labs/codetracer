@@ -19,6 +19,11 @@
 ## hands this verb to the tab's opener at all; a real browser tab cannot be
 ## driven from a unit test.
 ##
+## `openAgentHarborAction` is what the cards' `Open in Agent Harbor` is
+## given (the desktop's held card and inbox popover, the GPUI window, the
+## terminal): nil where the platform cannot open the link, so the card draws
+## the link alone, and otherwise the platform's verb.
+##
 ## Every case here is portable and runs on all three backends. The native
 ## desktop's case is `test_agent_harbor_task_link_native.nim`: it needs
 ## `desktop_native`, a C-backend host that spawns processes.
@@ -124,3 +129,21 @@ suite "agent-harbor task link":
     for id in ["abcdef", "bad/id"]:
       check awaitOutcome(shell.openAgentHarborTask(id)).error.kind == pkNotSupported
     check opened.len == 0
+
+suite "the cards' Open in Agent Harbor action":
+  test "nil where the platform cannot open it":
+    check openAgentHarborAction(nil).isNil
+    for profile in [webProfile, containerProfile, headlessProfile]:
+      check openAgentHarborAction(newPlatform(profile)).isNil
+
+  test "where it can, the platform's verb with the session id":
+    var asked: seq[string]
+    let desktop = newPlatform(desktopProfile)
+    desktop.shell.openAgentHarborTask = proc(sessionId: string): auto =
+      asked.add sessionId
+      resolvedOk()
+    let open = openAgentHarborAction(desktop)
+    check not open.isNil
+    if not open.isNil:
+      open("abcdef")
+    check asked == @["abcdef"]

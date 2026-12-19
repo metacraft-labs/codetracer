@@ -15,6 +15,10 @@ type
   BugReportArg* = object
     title*: langstring
     description*: langstring
+    # "Send with the report" (Figma issue-report-panel). Logs on by default.
+    attachLogs*: bool
+    attachTrace*: bool
+    attachScreenshot*: bool
 
   UploadTraceArg* = object
     trace*: Trace

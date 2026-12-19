@@ -38,7 +38,7 @@ template ck(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 333
+const ExpectedAssertions = 339
   ## Written from a run. See the whole-run check at the end of the file.
   ##
   ## Was 179 before 2026-09-07. PLAT-3 extended `PresentationKind` from five
@@ -428,6 +428,26 @@ suite "PLAT-2: presentation is pure":
     let arr = seqOf("Array", i("1000"))
     ck present(arr, TracepointBudget, plRust).root.text == "[1000]"
     ck present(pointOf(), TracepointBudget, plRust).root.text == "Point{x:10, y:20}"
+    ck present(v, TracepointBudget, plPython).root.text == "[1000, 2000]"
+    let pyNone = PValue(kind: pvkNil, typeName: "NoneType", sourceKind: "None")
+    ck present(pyNone, TracepointBudget, plUnknown).root.text == "nil"
+    ck present(pyNone, TracepointBudget, plPython).root.text == "None"
+    let pyNullRef = PValue(kind: pvkReference, typeName: "Ref", sourceKind: "Ref")
+    ck present(pyNullRef, TracepointBudget, plPython).root.text == "None"
+    let pyDict = PValue(
+      kind: pvkSequence, typeName: "Dict", sourceKind: "Seq",
+      members: @[
+        PMember(label: "", value: PValue(
+          kind: pvkTuple, typeName: "Tuple", sourceKind: "Tuple",
+          members: @[PMember(label: "", value: str("id")),
+                     PMember(label: "", value: i("42"))])),
+        PMember(label: "", value: PValue(
+          kind: pvkTuple, typeName: "Tuple", sourceKind: "Tuple",
+          members: @[PMember(label: "", value: str("ok")),
+                     PMember(label: "", value: str("yes"))])),
+      ])
+    ck present(pyDict, TracepointBudget, plPython).root.text == "{\"id\": 42, \"ok\": \"yes\"}"
+    ck present(pyDict, TracepointBudget, plUnknown).root.text == "@[(\"id\", 42), (\"ok\", \"yes\")]"
 
   test "a measure is part of the type's contract, so an impure one cannot be passed":
     # `PresentationMeasure` is `{.noSideEffect, gcsafe, raises: [].}`. This

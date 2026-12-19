@@ -2,8 +2,8 @@
 """The mutation harness for the debugger toolbar's production and experimental marks.
 
 `debug_control_marks_test.nim` asserts both `ProductionControlMarks` (`ControlMarks`)
-and `ExperimentalTransportControlMarks`: rotational pairing and box/rule fidelity
-on the production strip, plus mirror symmetry, vertical depth cue, horizontal
+and `ExperimentalTransportControlMarks`: rotational pairing, rule fidelity and the D-69 step
+marks' highlighted target line on the production strip, plus mirror symmetry, vertical depth cue, horizontal
 direction cue, skip-to-start composition, and `1.0..1.2` stroke-weight bounds on
 the experimental set. Each arm breaks ONE property and requires the suite to go RED.
 """
@@ -36,11 +36,18 @@ ARMS = [
         "reverse-next's rule sits at the bottom instead of rotating 180 degrees to the top.",
     ),
     (
-        "P2", "production step-out box is filled",
+        "P2", "production step-out highlights its target line",
         MARKS,
-        '              shapes: @[drawn(StepOutArrowPath), filled(StepOutBoxPath)]),',
-        '              shapes: @[drawn(StepOutArrowPath), drawn(StepOutBoxPath)]),',
-        "step-out's box becomes stroked instead of filled, breaking its distinction from reverse-step-in.",
+        '                        highlighted(StepOutTargetPath),',
+        '                        drawn(StepOutTargetPath),',
+        "step-out's target line loses its highlight, so the step no longer shows where it lands (D-69).",
+    ),
+    (
+        "P3", "production reverse step-in lands on the indented line above",
+        MARKS,
+        '  ReverseStepInTargetPath = "M15 0.5L7 0.5"',
+        '  ReverseStepInTargetPath = "M15 15.5L7 15.5"',
+        "reverse step-in's target line moves to the bottom, reading as a forward step.",
     ),
     (
         "G1", "experimental reverse = forward mirrored",
@@ -122,11 +129,18 @@ def scan_needles():
     return ok
 
 
+sys.path.insert(0, os.path.join(ROOT, "ci", "lib"))
+from harness_guard import run_log_tag, start_run_log  # noqa: E402
+
+
 def main():
     if sys.argv[1:]:
         print(f"unknown argument(s): {sys.argv[1:]}; this harness takes none")
         return 2
     os.chdir(ROOT)
+    # Every suite run of this grade is kept, so a failure carries its own
+    # evidence (ci/lib/harness_guard.py).
+    start_run_log(globals())
     print("=== transport marks mutation harness ===\n")
 
     for path in CONTROL_HASHES:
@@ -148,6 +162,7 @@ def main():
 
     killed, survived, hung, misdirected = [], [], [], []
     for arm_id, law, path, needle, repl, because in ARMS:
+        run_log_tag(arm_id)
         full = os.path.join(ROOT, path)
         backup = full + ".marksbak"
         shutil.copy2(full, backup)

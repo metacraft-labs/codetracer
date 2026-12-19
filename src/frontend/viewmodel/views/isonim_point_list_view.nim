@@ -9,8 +9,6 @@
 ##
 ## Structure:
 ##   div.point-list-component
-##     div.point-list-header
-##       span.point-list-title             "Points"
 ##     div.point-list-items                 indexEach over the points
 ##     div.point-list-empty                 shown while there are none
 ##     span.point-selected-indicator       text + class reactive
@@ -35,6 +33,7 @@ when defined(js):
   import isonim/web/web_renderer
 
 import ../viewmodels/point_list_vm
+from ../store/types import PointKindTracepoint
 
 # The generic view expands the DSL (`val=`, `createRenderEffect`, `indexEach`)
 # where it is instantiated.
@@ -69,6 +68,28 @@ proc pointRowClass(vm: PointListVM; index: int; enabled: bool): string =
     cls.add " disabled"
   cls
 
+proc pointKindName(point: PointListEntry): string =
+  ## The point's kind in words. D-82: the row shows it as an icon (the
+  ## editor gutter's mark), and the word stays the icon's accessible name
+  ## and tooltip.
+  if point.kind == PointKindTracepoint:
+    if point.enabled: "Tracepoint" else: "Disabled tracepoint"
+  elif not point.enabled:
+    "Disabled breakpoint"
+  elif point.condition.len > 0:
+    "Conditional breakpoint"
+  else:
+    "Breakpoint"
+
+proc pointKindClass(point: PointListEntry): string =
+  ## D-82: which gutter mark the row's icon draws (point_list.styl).
+  let mark =
+    if point.kind == PointKindTracepoint: "tracepoint"
+    elif not point.enabled: "breakpoint-disabled"
+    elif point.condition.len > 0: "breakpoint-conditional"
+    else: "breakpoint"
+  "point-list-kind point-list-kind-" & mark
+
 proc pointLocationText(point: PointListEntry): string =
   if point.line > 0:
     point.path & ":" & $point.line
@@ -93,11 +114,12 @@ proc renderPointRow[R, N](r: R; vm: PointListVM; point: proc(): PointListEntry;
   ui(r):
     tdiv(role = "button", tabindex = "0", class = pointRowClass(vm, index, point().enabled),
          `data-point-index` = $index):
-      span(class = "point-list-kind"):
+      span(class = pointKindClass(point()), role = "img",
+           `aria-label` = pointKindName(point()), title = pointKindName(point())):
         text point().kind
-      span(class = "point-list-label"):
+      span(class = "point-list-label", title = point().label):
         text point().label
-      span(class = "point-list-location"):
+      span(class = "point-list-location", title = pointLocationText(point())):
         text pointLocationText(point())
 
 proc renderPointListPanel*[R, N](r: R; vm: PointListVM): N =
@@ -107,9 +129,6 @@ proc renderPointListPanel*[R, N](r: R; vm: PointListVM): N =
   var items: N
   let panel = ui(r):
     tdiv(class = "point-list-component isonim-point-list"):
-      tdiv(class = "point-list-header"):
-        span(class = "point-list-title"):
-          text "Points"
       tdiv(class = "point-list-items", ref = items):
         discard
       tdiv(class = "point-list-empty", display = emptyDisplay(vm)):

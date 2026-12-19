@@ -70,6 +70,7 @@ type
     dtColorsUiIconErrorOnColorHover = "colors/ui/icon/error/on-color-hover"
     dtColorsUiIconErrorPrimary = "colors/ui/icon/error/primary"
     dtColorsUiIconErrorPrimaryHover = "colors/ui/icon/error/primary-hover"
+    dtColorsUiIconHighlightPrimary = "colors/ui/icon/highlight/primary"
     dtColorsUiIconInformationOnColor = "colors/ui/icon/information/on-color"
     dtColorsUiIconInformationOnColorHover = "colors/ui/icon/information/on-color-hover"
     dtColorsUiIconInformationPrimary = "colors/ui/icon/information/primary"
@@ -212,12 +213,12 @@ type
     dtEditorThemeRuleVariableReadonly = "editor-theme/rule/variable.readOnly"
 
 const
-  DesignTokenCount* = 140
+  DesignTokenCount* = 141
     ## The design system's own `mapped` colour tokens; the editor-theme
     ## members follow them in the enum.
   DesignTokenHex*: array[DesignToken, array[DesignMode, string]] = [
     dtColorsEditorActionPrimary: ["#818cf8", "#4f46e5"],
-    dtColorsEditorActionSecondary: ["#facc15", "#facc15"],
+    dtColorsEditorActionSecondary: ["#facc15", "#a16207"],
     dtColorsEditorActionTertiary: ["#f3f3f3", "#1d1c1a"],
     dtColorsEditorSurfaceFindMatch: ["#1e3a8a", "#93c5fd"],
     dtColorsEditorSurfaceFindMatchHighlight: ["#c2410c", "#fdba74"],
@@ -269,6 +270,7 @@ const
     dtColorsUiIconErrorOnColorHover: ["#fca5a5", "#f7f6f4"],
     dtColorsUiIconErrorPrimary: ["#fca5a5", "#b91c1c"],
     dtColorsUiIconErrorPrimaryHover: ["#f87171", "#991b1b"],
+    dtColorsUiIconHighlightPrimary: ["#facc15", "#a16207"],
     dtColorsUiIconInformationOnColor: ["#bfdbfe", "#dbeafe"],
     dtColorsUiIconInformationOnColorHover: ["#93c5fd", "#f7f6f4"],
     dtColorsUiIconInformationPrimary: ["#93c5fd", "#1d4ed8"],
@@ -297,7 +299,7 @@ const
     dtColorsUiRoleReviewer: ["#4ade80", "#16a34a"],
     dtColorsUiRoleStartup: ["#60a5fa", "#2563eb"],
     dtColorsUiRoleSupervisor: ["#facc15", "#ca8a04"],
-    dtColorsUiSurfaceActionPrimary: ["#6366f1", "#4f46e5"],
+    dtColorsUiSurfaceActionPrimary: ["#4f46e5", "#4f46e5"],
     dtColorsUiSurfaceActionPrimaryHover: ["#4338ca", "#4338ca"],
     dtColorsUiSurfaceAlertError: ["#b91c1c", "#b91c1c"],
     dtColorsUiSurfaceAlertErrorSubtle: ["#dc2626", "#dc2626"],
@@ -308,9 +310,9 @@ const
     dtColorsUiSurfaceAlertWarning: ["#c2410c", "#c2410c"],
     dtColorsUiSurfaceAlertWarningSubtle: ["#ea580c", "#ea580c"],
     dtColorsUiSurfaceBaseCanvas: ["#1b1b1b", "#e4e2df"],
-    dtColorsUiSurfaceBaseCard: ["#262626", "#f7f6f4"],
+    dtColorsUiSurfaceBaseCard: ["#262626", "#f3f2f0"],
     dtColorsUiSurfaceBasePanel: ["#282828", "#efeeec"],
-    dtColorsUiSurfaceBaseRaised: ["#161616", "#f7f6f4"],
+    dtColorsUiSurfaceBaseRaised: ["#161616", "#fbfaf9"],
     dtColorsUiSurfaceInputDefault: ["#242424", "#f7f6f4"],
     dtColorsUiSurfaceInputSecondary: ["#282828", "#efeeec"],
     dtColorsUiSurfaceOnColorDefault: ["#b4b4b4", "#f7f6f4"],
@@ -323,8 +325,8 @@ const
     dtColorsUiSurfacePrimaryDisabled: ["#282828", "#e4e2df"],
     dtColorsUiSurfacePrimarySecondary: ["#282828", "#e4e2df"],
     dtColorsUiSurfacePrimarySecondaryHover: ["#333333", "#d9d6d1"],
-    dtColorsUiSurfacePrimaryTertiary: ["#333333", "#d9d6d1"],
-    dtColorsUiSurfacePrimaryTertiaryHover: ["#414141", "#cfccc7"],
+    dtColorsUiSurfacePrimaryTertiary: ["#333333", "#cfccc7"],
+    dtColorsUiSurfacePrimaryTertiaryHover: ["#414141", "#c5c2bc"],
     dtColorsUiTextErrorOnColor: ["#fecaca", "#fee2e2"],
     dtColorsUiTextErrorOnColorHover: ["#fca5a5", "#f7f6f4"],
     dtColorsUiTextErrorPrimary: ["#fca5a5", "#b91c1c"],
@@ -359,9 +361,9 @@ const
     dtEditorThemeGround: ["#282828", "#efeeec"],
     dtEditorThemeLineNumber: ["#b0b0b0", "#666055"],
     dtEditorThemeActiveLineNumber: ["#c8c8c8", "#353432"],
-    dtEditorThemeExecutionLine: ["#404040", "#e2e0bc"],
-    dtEditorThemeExecutionPointer: ["#facc15", "#ea580c"],
-    dtEditorThemeSelection: ["#353535", "#4f5b66"],
+    dtEditorThemeExecutionLine: ["#404040", "#d9d6d1"],
+    dtEditorThemeExecutionPointer: ["#facc15", "#a16207"],
+    dtEditorThemeSelection: ["#3730a3", "#c7d2fe"],
     dtEditorThemeFindMatch: ["#1e3a8a", "#93c5fd"],
     dtEditorThemeFindMatchHighlight: ["#c2410c", "#fdba74"],
     dtEditorThemeRuleDefault: ["#f3f3f3", "#464646"],

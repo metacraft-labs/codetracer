@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "widget_constants"
+@import "font_stacks"
 // Auto-hide panes: edge strips, strip tabs, overlay, and backdrop.
 // Styling follows Visual Studio's auto-hide behavior: overlays are flush
 // with window edges, no border-radius, and side strip tabs use vertical text.
@@ -713,7 +714,7 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
 // ---------------------------------------------------------------------------
 
 .auto-hide-strip-tab
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: inherit
   // font-weight: 600
   letter-spacing: -0.00875rem
@@ -944,10 +945,13 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
   &:hover
     background-color: colors-ui-surface-primary-default-hover
 
-// Close button — same icon and size as .lm_close_tab.
+// Close button — same icon and size as .lm_close_tab.  In the light theme it
+// is painted in the same icon colour as the unpin beside it (D-42), so the two
+// icons of one tab never differ in tone.
 .auto-hide-strip-tab-close
   background-image: LAYOUT_TAB_CLOSE_ICON_PATH
   background-size: 0.6em 0.6em
+  light-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.6em 0.6em, colors-ui-icon-primary-subtle)
   width: 0.6em
   height: 0.6em
 
@@ -978,22 +982,25 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
 
 .auto-hide-strip-tab-hide
   display: block
-  flex: 0 0 1rem
-  width: 1rem
-  height: 1rem
-  margin-top: 0.25rem
+  // D-70: drawn 16px, clicked 20x20.  The box is 20px with the 16px mask
+  // centred; -2px margins give the space back, so nothing moves.
+  flex: 0 0 1.25rem
+  width: 1.25rem
+  height: 1.25rem
+  margin: -0.125rem
+  margin-top: 0.125rem
   tab-icon(url('../../public/resources/shared/close_sm.svg'), 1rem 1rem)
 
 #auto-hide-strip-right .auto-hide-strip-tab-hide
   order: -1
-  margin-top: 0
-  margin-bottom: 0.25rem
+  margin-top: -0.125rem
+  margin-bottom: 0.125rem
 
 // Status-bar tabs (Nikolay, 2026-10-17): the same ×, after the label on the
 // row, 4px from it.
 #auto-hide-bottom-strip .auto-hide-strip-tab-hide
-  margin-top: 0
-  margin-left: 0.25rem
+  margin-top: -0.125rem
+  margin-left: 0.125rem
 
 // ...and 4px from the tab's right end, not the tab's usual 8px (Nikolay,
 // 2026-10-17).  Only the tab carrying the ×; the label side keeps its 8px.
@@ -1400,7 +1407,7 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
   writing-mode: vertical-lr
   text-orientation: mixed
   transform: rotate(180deg)
-  font-family: "SpaceGrotesk"
+  font-family: FONT_UI
   font-size: 0.75rem
   font-weight: 600
   color: colors-ui-text-primary-label
@@ -1560,6 +1567,8 @@ CLOSE_SM_ICON_PATH = url('../../public/resources/shared/close_sm.svg')
   max-width: 22.5rem
   max-height: 60vh
   dropdown-surface()
+  // The rows stand 4px inside the frame, as in every menu (D-51).
+  padding: DROPDOWN_INSET
   // After the mixin on purpose, as the tab-overflow menu does: it sets
   // `overflow: hidden`, but a long list of pinned tabs has to scroll.
   overflow-y: auto
@@ -1572,15 +1581,10 @@ CLOSE_SM_ICON_PATH = url('../../public/resources/shared/close_sm.svg')
   // Handler button).
   flex: 0 0 auto !important
   white-space: nowrap
-  // Rows are square, as in every dropdown; only the menu's outer corners
-  // round.  The generic `button` rule rounds each row to 7px otherwise.
+  // Rows are square, as in every dropdown, the first and last too: they stand
+  // DROPDOWN_INSET inside the frame (D-51).  The generic `button` rule rounds
+  // each row to 7px otherwise.
   border-radius: 0 !important
-
-  &:first-child
-    border-radius: DROPDOWN_RADIUS DROPDOWN_RADIUS 0 0 !important
-
-  &:last-child
-    border-radius: 0 0 DROPDOWN_RADIUS DROPDOWN_RADIUS !important
 
   .ct-menu-item-label
     overflow: hidden

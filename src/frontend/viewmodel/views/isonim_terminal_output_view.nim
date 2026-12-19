@@ -6,51 +6,23 @@
 ##
 ## Spec: `codetracer-specs/spec/GUI/Core-Panes/Terminal-Output-Pane.md`.
 ##
-## ONE generic builder serves both renderers (Mock for the headless suites,
-## Web for the product), so the tree a suite asserts is the tree the desktop
-## mounts.
-##
-## ## No markup from the program reaches the DOM
-##
-## PLAT-52: a fragment carries its TEXT and its decoded SGR ATTRIBUTES
-## (`types.TermAttrs`), not `ansi_up`'s HTML. Each fragment is a `<span>`
-## whose `style` is built from the attributes (`terminal_output_model.cssOf`,
-## the declarations `ansi_up` wrote) and whose text is a TEXT NODE — so a
-## recorded program's `<img onerror=...>` is text, by construction, and this
-## view has no `innerHTML` write left (`src/frontend/tests/htmlSinks.test.mjs`
-## counts them).
-##
-## Structure (the Playwright contract in
-## ``src/tests/gui/page-objects/panes/terminal/terminal-output-pane.ts``)::
-##
-##   div#terminalComponent-0.component-container.terminal[.isonim-terminal-output]
-##     div.terminal-view-toggle               ← shown when the screen is offered
-##       button.terminal-view-button[data-view=lines|screen][.active]
-##     pre                                    ← the LINE view: the held
-##                                               window, padded to every line
-##       div.terminal-line#terminal-line-{lineIndex}
-##         div.{past|active|future}[data-event-index]  ← click → jumpToEvent
-##           div
-##             span[style=<sgr css>] text
-##     div.terminal-screen                    ← the SCREEN view (§3)
-##       div.terminal-screen-viewport
-##         div.terminal-screen-grid[data-cols][data-rows]
-##           div.terminal-screen-row → span[style] text
-##       div.terminal-scrubber
-##         input.terminal-scrubber-range[type=range][min=0][max=n-1]
-##         div.terminal-scrubber-marks → span.terminal-scrubber-mark[data-kind]
-##         span.terminal-scrubber-label   "write i / n · tick t"
-##     div.empty-overlay
-##
-## The scrubber is REAL-TIME: dragging it (`input` → `scrubTo`) moves the
-## recording position to each write it crosses (`ct/event-jump`), the release
-## (`change` → `releaseScrub`) ends the drag; ArrowLeft / ArrowRight on the
-## screen step a write back / forward.
+## Unified Scrubber Bar V2 architecture:
+##   * Zero tab-header controls & zero top toolbar row — 100% vertical area for
+##     the terminal grid and zero layout shift between Live and Replay.
+##   * Real dynamic PTY grid sizing via ResizeObserver monospace cell probing
+##     -> `TIOCSWINSZ` resize reflow (zero CSS `transform: scale`!).
+##   * Single always-present Loop-Iteration-Picker-style bottom scrubber dock:
+##       - Fine byte-group steppers (bespoke 14px SVG chevrons)
+##       - Custom pill-thumb scrubber track with right-edge LIVE snap + HCR markers
+##       - Running / rewinding tabular-nums clock (`MM:SS.d`)
+##       - Compact `Alt Screen | Lines` icon segmented toggle
+##       - Compact `Raw` toggle (layered raw byte-event ribbon directly behind
+##         the translucent glass scrubber bar, synced in lockstep)
+##       - Compact `Cell Picker` crosshair SVG icon button (zero emoji)
+##   * Zero `innerHTML` sinks for program output (PLAT-52).
 
-import std/[math, strutils, tables]
+import std/[math, strutils, tables, unicode]
 when defined(ctWasmCore):
-  # The command-frame renderer the WebAssembly core draws through
-  # (`src/frontend/web_core`), imported before the generic procs below.
   import isonim/web/frame_renderer
   import ./frame_mock_events
 import ./field_keys
@@ -67,7 +39,6 @@ when defined(js):
 import ../store/types
 import ../viewmodels/terminal_output_vm
 
-# The generic procs expand reactive effects at their instantiation site.
 export signals, computation
 
 # ---------------------------------------------------------------------------
@@ -78,71 +49,368 @@ proc displayIf(cond: bool): string =
   if cond: "block" else: "none"
 
 proc emptyOverlayText(vm: TerminalOutputVM): string =
-  ## "Loading record output..." while ``initialLoad`` is true; the
-  ## post-load fallback otherwise (the legacy view's strings).
   if vm.initialLoad.val:
     "Loading record output..."
   else:
     "The current record does not print anything to the terminal."
 
 proc fragmentClass*(focusRRTicks, fragRRTicks: uint64): string =
-  ## past / active / future, the class every desktop style keys on.
   $fragmentTense(focusRRTicks, fragRRTicks)
 
 proc scrubberLabel*(vm: TerminalOutputVM): string =
-  ## "write i / n · tick t" under the screen's scrubber.
+  if vm.paneMode.val == tmdLive:
+    return "LIVE · " & formatScrubberClock(vm.liveElapsedMs.val)
   let n = vm.events.val.len
   let w = vm.shownWrite.val
   if n == 0:
-    return "no writes"
+    return formatScrubberClock(0) & " · no writes"
   if w < 0:
-    return "before the first write (" & $n & " writes)"
-  "write " & $(w + 1) & " / " & $n & " · tick " &
-    $vm.events.val[w].rrTicks &
-    (if vm.scrubPreview.val >= 0: " · scrubbing" else: "")
+    return formatScrubberClock(0) & " · 0/" & $n
+  formatScrubberClock(vm.displayedClockMs()) & " · " & $(w + 1) & "/" & $n
+
+proc rawKindSlug(k: RawTokenKind): string =
+  case k
+  of rtText: "text"
+  of rtCsi: "csi"
+  of rtSgr: "sgr"
+  of rtOsc: "osc"
+  of rtControl: "control"
+  of rtKittyGraphics: "kitty"
+  of rtSixelGraphics: "sixel"
+  of rtEsc: "esc"
+  of rtInvalidUtf8: "invalid"
+
+proc scrubberProgressPct*(vm: TerminalOutputVM): float =
+  let maxSlot = vm.scrubberMaxSlot()
+  if maxSlot <= 0:
+    return if vm.paneMode.val == tmdLive: 100.0 else: 0.0
+  let cur = vm.scrubberCurrentSlot()
+  100.0 * (float(max(0, min(cur, maxSlot))) / float(maxSlot))
+
+# ---------------------------------------------------------------------------
+# JS DOM helpers & CodeTracer Design System stylesheet injection
+# ---------------------------------------------------------------------------
 
 when defined(js):
+  # The pane's look is all in terminal.styl, on the theme tokens (D-77).
   proc evKey(ev: isonim_dom.Event): cstring {.importjs: "(#.key || '')".}
+  proc evCtrl(ev: isonim_dom.Event): bool {.importjs: "Boolean(#.ctrlKey)".}
+  proc evAlt(ev: isonim_dom.Event): bool {.importjs: "Boolean(#.altKey)".}
+  proc evMeta(ev: isonim_dom.Event): bool {.importjs: "Boolean(#.metaKey)".}
   proc inputValue(n: isonim_dom.Node): cstring {.importjs: "(#.value || '')".}
   proc setInputValue(n: isonim_dom.Node; v: cstring) {.importjs: "#.value = #".}
   proc stopEvent(ev: isonim_dom.Event) {.importjs: "#.preventDefault()".}
-  proc fitScreenGrid(box, grid: isonim_dom.Node) {.importjs: """
-    (function(box, grid) {
-      var fit = function() {
-        grid.style.transform = '';
-        var gw = grid.scrollWidth, gh = grid.scrollHeight;
-        var bw = box.clientWidth, bh = box.clientHeight;
-        if (!gw || !gh || !bw || !bh) return;
-        var s = Math.min(bw / gw, bh / gh);
-        grid.style.transformOrigin = 'top left';
-        grid.style.transform = 'scale(' + s + ')';
-        grid.setAttribute('data-scale', String(Math.round(s * 1000) / 1000));
-      };
-      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fit);
-      else fit();
+  proc stopEventProp(ev: isonim_dom.Event) {.importjs: "#.stopPropagation()".}
+  proc clickColInRow(ev: isonim_dom.Event; rowEl: isonim_dom.Node;
+                     totalCols: int): int {.importjs: """
+    (function(ev, rowEl, totalCols) {
+      if (!rowEl || totalCols <= 0) return 0;
+      var target = ev.target;
+      if (target && target.getAttribute) {
+        var exact = target.getAttribute('data-col');
+        if (exact !== null && exact !== '') {
+          var parsed = parseInt(exact, 10);
+          if (!isNaN(parsed)) return Math.max(0, Math.min(totalCols - 1, parsed));
+        }
+      }
+      var rect = rowEl.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return 0;
+      var rel = (ev.clientX - rect.left) / rect.width;
+      var col = Math.floor(rel * totalCols);
+      return Math.max(0, Math.min(totalCols - 1, col));
+    })(#, #, #)""".}
+
+  proc wireDynamicPtyResizeObserver(viewport, probe, grid: isonim_dom.Node;
+                                    onSize: proc(cols, rows: int)) {.importjs: """
+    (function(box, probe, grid, onSize) {
+      if (!box || box.__ctDynamicPtyObserved) return;
+      box.__ctDynamicPtyObserved = true;
+      var timer = null;
+      var lastCols = 0, lastRows = 0;
+      function measureNow() {
+        var bw = box.clientWidth;
+        var bh = box.clientHeight;
+        if (bw < 60 || bh < 40) return;
+        var cs = window.getComputedStyle ? window.getComputedStyle(box) : null;
+        var padX = cs ? (parseFloat(cs.paddingLeft || '0') + parseFloat(cs.paddingRight || '0')) : 12;
+        var padY = cs ? (parseFloat(cs.paddingTop || '0') + parseFloat(cs.paddingBottom || '0')) : 8;
+        var availW = Math.max(40, bw - padX);
+        var availH = Math.max(32, bh - padY);
+        var cellW = 7.8, cellH = 16.25;
+        if (probe) {
+          var pr = probe.getBoundingClientRect();
+          if (pr && pr.width > 10 && pr.height > 6) {
+            cellW = pr.width / 10.0;
+            cellH = pr.height;
+          }
+        }
+        if (grid && grid.style) {
+          grid.style.setProperty('--ct-cell-w', cellW.toFixed(4) + 'px');
+        }
+        var cols = Math.max(20, Math.min(320, Math.floor(availW / cellW)));
+        var rows = Math.max(6, Math.min(120, Math.floor(availH / cellH)));
+        if (cols !== lastCols || rows !== lastRows) {
+          lastCols = cols;
+          lastRows = rows;
+          onSize(cols, rows);
+        }
+      }
+      function scheduleMeasure() {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(function() {
+          timer = null;
+          measureNow();
+        }, 50);
+      }
+      if (typeof ResizeObserver === 'function') {
+        new ResizeObserver(function() { scheduleMeasure(); }).observe(box);
+      }
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(measureNow);
+      } else {
+        setTimeout(measureNow, 16);
+      }
+    })(#, #, #, #)""".}
+
+  proc wireScrubberTrackPointer(trackEl: isonim_dom.Node;
+                                onFrac: proc(frac: float; commit: bool)) {.importjs: """
+    (function(track, onFrac) {
+      if (!track || track.__ctTrackPointerWired) return;
+      track.__ctTrackPointerWired = true;
+      var dragging = false;
+      var lockedRect = null;
+      var rafId = 0;
+      var pendingFrac = 0;
+      function measureRail() {
+        var rail = track.querySelector ? track.querySelector('.ct-term-track-rail') : null;
+        var r = (rail || track).getBoundingClientRect();
+        if (r && r.width > 0) return { left: r.left, width: r.width };
+        return null;
+      }
+      function calcFrac(ev) {
+        var r = lockedRect || measureRail();
+        if (!r || r.width <= 0) return 0;
+        var f = (ev.clientX - r.left) / r.width;
+        return Math.max(0, Math.min(1, f));
+      }
+      function cancelPending() {
+        if (rafId && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(rafId);
+        }
+        rafId = 0;
+      }
+      track.addEventListener('pointerdown', function(ev) {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        cancelPending();
+        dragging = true;
+        lockedRect = measureRail();
+        if (track.setPointerCapture) {
+          try { track.setPointerCapture(ev.pointerId); } catch (e) {}
+        }
+        onFrac(calcFrac(ev), false);
+      });
+      track.addEventListener('pointermove', function(ev) {
+        if (!dragging) return;
+        ev.preventDefault();
+        pendingFrac = calcFrac(ev);
+        if (typeof requestAnimationFrame === 'function') {
+          if (!rafId) {
+            rafId = requestAnimationFrame(function() {
+              rafId = 0;
+              if (dragging) onFrac(pendingFrac, false);
+            });
+          }
+        } else {
+          onFrac(pendingFrac, false);
+        }
+      });
+      function finish(ev) {
+        if (!dragging) return;
+        cancelPending();
+        dragging = false;
+        var finalFrac = calcFrac(ev);
+        lockedRect = null;
+        onFrac(finalFrac, true);
+      }
+      track.addEventListener('pointerup', finish);
+      track.addEventListener('pointercancel', finish);
     })(#, #)""".}
 
+  proc applyKittyRgbaSrc(imgNode: isonim_dom.Node; uri: cstring) {.importjs: """
+    (function(img, uri) {
+      if (!img || !uri || uri.indexOf('kitty-rgba:') !== 0) return;
+      var cache = window.__ctKittyRgbaCache || (window.__ctKittyRgbaCache = new Map());
+      var hit = cache.get(uri);
+      if (hit) { img.src = hit; return; }
+      var semi = uri.indexOf(';');
+      if (semi < 0) return;
+      var dims = uri.slice(11, semi).split('x');
+      var w = parseInt(dims[0], 10), h = parseInt(dims[1], 10);
+      if (!(w > 0 && h > 0)) return;
+      var b64 = uri.slice(semi + 1);
+      try {
+        var bin = atob(b64);
+        var expected = w * h * 4;
+        if (bin.length < expected) return;
+        var canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        var ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        var imgData = ctx.createImageData(w, h);
+        var dst = imgData.data;
+        for (var i = 0; i < expected; i++) dst[i] = bin.charCodeAt(i) & 255;
+        ctx.putImageData(imgData, 0, 0);
+        var pngUrl = canvas.toDataURL('image/png');
+        if (cache.size > 512) cache.clear();
+        cache.set(uri, pngUrl);
+        img.src = pngUrl;
+      } catch (e) {}
+    })(#, #)""".}
+
+  proc syncRawRibbonScroll(ribbonEl, trackWrapEl: isonim_dom.Node;
+                           pct: float) {.importjs: """
+    (function(ribbon, trackWrap, pct) {
+      if (!ribbon || !ribbon.querySelector) return;
+      var active = ribbon.querySelector('.active[data-raw-kind="kitty"], .active[data-raw-kind="sixel"]')
+                   || ribbon.querySelector('.active');
+      if (!active) return;
+      var anchorX = ribbon.clientWidth * 0.5;
+      if (trackWrap && trackWrap.getBoundingClientRect && ribbon.getBoundingClientRect) {
+        var rr = ribbon.getBoundingClientRect();
+        var tr = trackWrap.getBoundingClientRect();
+        if (tr.width > 0 && rr.width > 0) {
+          anchorX = (tr.left - rr.left) + tr.width * Math.max(0, Math.min(1, pct / 100.0));
+        }
+      }
+      var target = active.offsetLeft + (active.offsetWidth * 0.5) - anchorX;
+      var maxScroll = Math.max(0, ribbon.scrollWidth - ribbon.clientWidth);
+      ribbon.scrollLeft = Math.max(0, Math.min(maxScroll, target));
+    })(#, #, #)""".}
+
+  proc startLiveClockTicker(panelEl: isonim_dom.Node;
+                            isLiveFn: proc(): bool;
+                            onTickMs: proc(elapsedMs: int)) {.importjs: """
+    (function(panel, isLiveFn, onTickMs) {
+      if (!panel || panel.__ctClockTickerStarted) return;
+      panel.__ctClockTickerStarted = true;
+      var elapsed = 0;
+      var lastTs = performance.now();
+      var timer = setInterval(function() {
+        if (!panel.isConnected) {
+          clearInterval(timer);
+          return;
+        }
+        var now = performance.now();
+        var dt = now - lastTs;
+        lastTs = now;
+        if (isLiveFn()) {
+          elapsed += Math.max(0, Math.round(dt));
+          onTickMs(elapsed);
+        }
+      }, 100);
+    })(#, #, #)""".}
+
+  proc wireLiveGridMouseDrag(grid: isonim_dom.Node;
+                             onEvt: proc(btn, col, row: int; pressed: bool)) {.importjs: """
+    (function(grid, onEvt) {
+      if (grid.__ctLiveMouseWired) return;
+      grid.__ctLiveMouseWired = true;
+      var dragging = false;
+      var lastCol = -1, lastRow = -1;
+      function hitCell(ev) {
+        var rect = grid.getBoundingClientRect();
+        var cols = parseInt(grid.getAttribute('data-cols') || '0', 10);
+        var rows = parseInt(grid.getAttribute('data-rows') || '0', 10);
+        if (!rect || rect.width <= 0 || rect.height <= 0 || cols <= 0 || rows <= 0) return null;
+        var col = Math.floor(((ev.clientX - rect.left) / rect.width) * cols);
+        var row = Math.floor(((ev.clientY - rect.top) / rect.height) * rows);
+        col = Math.max(0, Math.min(cols - 1, col));
+        row = Math.max(0, Math.min(rows - 1, row));
+        return { col: col, row: row };
+      }
+      grid.addEventListener('mousedown', function(ev) {
+        if (ev.button !== 0 || (ev.ctrlKey && ev.altKey)) return;
+        if (grid.getAttribute('data-write') !== 'live') return;
+        var c = hitCell(ev);
+        if (!c) return;
+        ev.preventDefault();
+        dragging = true;
+        lastCol = c.col; lastRow = c.row;
+        onEvt(0, c.col + 1, c.row + 1, true);
+      });
+      window.addEventListener('mousemove', function(ev) {
+        if (!dragging) return;
+        if (grid.getAttribute('data-write') !== 'live') { dragging = false; return; }
+        var c = hitCell(ev);
+        if (!c) return;
+        if (c.col !== lastCol || c.row !== lastRow) {
+          lastCol = c.col; lastRow = c.row;
+          onEvt(32, c.col + 1, c.row + 1, true);
+        }
+      });
+      window.addEventListener('mouseup', function(ev) {
+        if (!dragging) return;
+        dragging = false;
+        var c = hitCell(ev) || { col: Math.max(0, lastCol), row: Math.max(0, lastRow) };
+        onEvt(0, c.col + 1, c.row + 1, false);
+      });
+    })(#, #)""".}
+
+proc attachSvgIcon[R, N](r: R; host: N; iconName: string) =
+  ## Names the control's icon. The picture is a Design System icon drawn by
+  ## terminal.styl as a mask (D-76); `data-icon` is what tests look for.
+  mixin createElement, setAttribute, appendChild
+  when defined(js):
+    when N is isonim_dom.Element:
+      r.setAttribute(host, "data-icon", iconName)
+      return
+  let marker = r.createElement("span")
+  r.setAttribute(marker, "class", "ct-svg-icon")
+  r.setAttribute(marker, "data-icon", iconName)
+  r.appendChild(host, marker)
+
+proc keyToLiveBytes(key: string; ctrl, alt: bool): string =
+  if ctrl and key.len == 1:
+    let ch = key[0].toLowerAscii
+    if ch >= 'a' and ch <= 'z':
+      return $chr(ord(ch) - ord('a') + 1)
+  case key
+  of "Enter": "\r"
+  of "Backspace": "\x7f"
+  of "Tab": "\t"
+  of "Escape": "\x1b"
+  of "ArrowUp": "\x1b[A"
+  of "ArrowDown": "\x1b[B"
+  of "ArrowRight": "\x1b[C"
+  of "ArrowLeft": "\x1b[D"
+  of "Home": "\x1b[H"
+  of "End": "\x1b[F"
+  else:
+    if key.len == 1 and not ctrl:
+      (if alt: "\x1b" & key else: key)
+    else:
+      ""
+
 proc stepKey*(vm: TerminalOutputVM; key: string): bool =
-  ## ArrowLeft / ArrowRight on the screen: the previous / next write.
+  if key == "Escape":
+    if vm.cellPickerActive.val:
+      vm.cancelCellPicker()
+      return true
+    return false
   case fieldKeyOf(key)
   of fkLeft:
-    discard vm.stepWrite(-1)
+    discard vm.stepByteGroup(-1)
     true
   of fkRight:
-    discard vm.stepWrite(1)
+    discard vm.stepByteGroup(1)
     true
   else: false
-
-# The renderer-specific parts of the builder, one generic proc each: the
-# event's key, a range input's value, the screen grid's fit. `N` names the
-# renderer's node type; the browser's DOM element is the only one with a
-# layout to fit and an `Event` to read.
 
 proc valueOf[R, N](r: R; n: N): string =
   mixin fieldValueOf
   template headless(): string =
-    # `MockRenderer` keeps the value as an attribute; another native renderer
-    # answers it through its host (`fieldValueOf`, e.g. `zgui_view_support`).
     when compiles(n.attributes): n.attributes.getOrDefault("value", "")
     else: fieldValueOf(r, n)
   template domOrHeadless(): string =
@@ -153,7 +421,6 @@ proc valueOf[R, N](r: R; n: N): string =
       headless()
   when defined(ctWasmCore):
     when N is FrameNode:
-      # The value the host sent with the control's last input or change.
       r.inputValue(n)
     else:
       domOrHeadless()
@@ -170,38 +437,64 @@ proc setValue[R, N](r: R; n: N; v: string) =
   else:
     r.setAttribute(n, "value", v)
 
-proc fitGrid[R, N](r: R; box, grid: N) =
-  ## Scale the screen's grid into its box — a layout only the browser has.
-  when defined(js):
-    when N is isonim_dom.Element:
-      fitScreenGrid(isonim_dom.Node(box), isonim_dom.Node(grid))
-
-proc wireStepKeys[R, N](r: R; node: N; vm: TerminalOutputVM) =
-  ## ArrowLeft / ArrowRight on the screen step by write (`stepKey`).
+proc wireScreenKeys[R, N](r: R; node: N; vm: TerminalOutputVM) =
   mixin addEventListener
   when defined(js):
     when N is isonim_dom.Element:
       r.addEventListener(node, KeyDownEvent, proc(ev: isonim_dom.Event) =
-        if stepKey(vm, $evKey(ev)): stopEvent(ev))
+        let k = $evKey(ev)
+        if vm.paneMode.val == tmdLive:
+          if not evMeta(ev):
+            let bytes = keyToLiveBytes(k, evCtrl(ev), evAlt(ev))
+            if bytes.len > 0 and vm.sendLiveInput(bytes):
+              stopEvent(ev)
+              stopEventProp(ev)
+          return
+        if stepKey(vm, k): stopEvent(ev))
     else:
       r.addEventListener(node, KeyDownEvent, proc(ev: MockEvent) =
         if stepKey(vm, ev.key): ev.preventDefault())
   elif N is MockNode or defined(ctWasmCore):
-    # MockRenderer, and the WebAssembly core's frame renderer, whose host
-    # event reaches a `MockEvent` handler through `frame_mock_events`.
     r.addEventListener(node, KeyDownEvent, proc(ev: MockEvent) =
       if stepKey(vm, ev.key): ev.preventDefault())
   else:
-    # Another native renderer: its host names the event type its listeners
-    # take (`KeyEvent`) and how to read a key off one (`eventKey`).
     mixin KeyEvent, eventKey, preventDefault
     r.addEventListener(node, KeyDownEvent, proc(ev: KeyEvent(r)) =
       if stepKey(vm, eventKey(ev)): ev.preventDefault())
 
-# A fragment's press, and a press on a line past its text, are the pointer
-# row `terminal-output.jump-to-write`, performed by the front-end on the
-# fragment's `data-event-index` (a line's is its last fragment's) — on the
-# desktop `input/pane_presses`'s procedure.
+proc wireRowCellClick[R, N](r: R; rowNode: N; vm: TerminalOutputVM;
+                            rowIdx, totalCols: int) =
+  mixin addEventListener
+  when defined(js):
+    when N is isonim_dom.Element:
+      r.addEventListener(rowNode, "click", proc(ev: isonim_dom.Event) =
+        if vm.paneMode.val == tmdLive:
+          return
+        let col = clickColInRow(ev, isonim_dom.Node(rowNode), totalCols)
+        vm.selectScreenCell(col, rowIdx))
+    else:
+      r.addEventListener(rowNode, "click", proc() =
+        if vm.paneMode.val == tmdRecorded:
+          vm.selectScreenCell(0, rowIdx))
+  else:
+    r.addEventListener(rowNode, "click", proc() =
+      if vm.paneMode.val == tmdRecorded:
+        vm.selectScreenCell(0, rowIdx))
+
+proc wireOverlayClick[R, N](r: R; overlayNode: N; vm: TerminalOutputVM;
+                            col, row: int) =
+  mixin addEventListener
+  when defined(js):
+    when N is isonim_dom.Element:
+      r.addEventListener(overlayNode, "click", proc(ev: isonim_dom.Event) =
+        stopEventProp(ev)
+        vm.selectScreenCell(col, row))
+    else:
+      r.addEventListener(overlayNode, "click", proc() =
+        vm.selectScreenCell(col, row))
+  else:
+    r.addEventListener(overlayNode, "click", proc() =
+      vm.selectScreenCell(col, row))
 
 # ---------------------------------------------------------------------------
 # The builder, generic over the renderer
@@ -219,112 +512,549 @@ proc styledSpan[R](r: R; text: string; style: TermAttrs): auto =
   let css = cssOf(style)
   if css.len > 0:
     r.setAttribute(result, "style", css)
+  let ansi = ansiClassOf(style)
+  if ansi.len > 0:
+    r.setAttribute(result, "class", ansi)
   r.appendChild(result, r.createTextNode(text))
 
+proc styleToolbarBtn[R, N](r: R; btn: N; baseClass: string; active: bool) =
+  ## The Raw view's filter and Hex buttons: their look is terminal.styl's
+  ## (D-77); only the pressed state is set here.
+  mixin setAttribute
+  r.setAttribute(btn, "class", baseClass & (if active: " active" else: ""))
+  r.setAttribute(btn, "aria-pressed", if active: "true" else: "false")
+
+proc cellWidthCss(cells: int): string =
+  if cells <= 1:
+    "var(--ct-cell-w, 1ch)"
+  else:
+    "calc(" & $cells & " * var(--ct-cell-w, 1ch))"
+
+proc emitAsciiChunk[R, N](r: R; rowNode: N; text: string; attrs: TermAttrs;
+                          startCol, cellCount: int) =
+  mixin setAttribute, setStyle, appendChild
+  if text.len == 0 or cellCount <= 0:
+    return
+  let span = styledSpan(r, text, attrs)
+  r.setAttribute(span, "class", "terminal-screen-run")
+  r.setAttribute(span, "data-col-start", $startCol)
+  r.setAttribute(span, "data-col-end", $(startCol + cellCount))
+  r.setAttribute(span, "data-cell-count", $cellCount)
+  r.setStyle(span, "width", cellWidthCss(cellCount))
+  r.appendChild(rowNode, span)
+
+proc emitSingleCellGlyph[R, N](r: R; rowNode: N; glyphText: string;
+                               attrs: TermAttrs; col, cellW: int;
+                               selected: bool) =
+  mixin setAttribute, setStyle, appendChild
+  let span = styledSpan(r, glyphText, attrs)
+  r.setAttribute(span, "class",
+    if selected: "terminal-cell-glyph terminal-cell-selected"
+    else: "terminal-cell-glyph")
+  r.setAttribute(span, "data-col", $col)
+  r.setAttribute(span, "data-cell-width", $cellW)
+  r.setStyle(span, "width", cellWidthCss(cellW))
+  if selected:
+    r.setStyle(span, "outline", "1.5px solid #818cf8")
+    r.setStyle(span, "box-shadow", "0 0 8px rgba(129,140,248,0.85)")
+    r.setStyle(span, "background-color", "rgba(99,102,241,0.34)")
+    r.setStyle(span, "border-radius", "2px")
+  r.appendChild(rowNode, span)
+
+proc renderScreenRows[R, N](r: R; grid: N; screen: TermScreen;
+                            vm: TerminalOutputVM;
+                            selectedCol, selectedRow: int) =
+  mixin setAttribute, setStyle, appendChild, createTextNode, addEventListener
+  r.setAttribute(grid, "data-cols", $screen.cols)
+  r.setAttribute(grid, "data-rows", $screen.rows)
+  for row in 0 ..< screen.rows:
+    let rowNode = el(r, "div", "terminal-screen-row")
+    r.setAttribute(rowNode, "data-row", $row)
+    var colCursor = 0
+    for run in screen.screenRowRuns(row):
+      let runes = toRunes(run.text)
+      var asciiBuf = ""
+      var asciiStart = colCursor
+      var asciiCells = 0
+      for ch in runes:
+        let w = max(1, runeCells(ch))
+        let isSelected = (row == selectedRow and
+                          selectedCol >= colCursor and
+                          selectedCol < colCursor + w)
+        let isNonAscii = int(ch) >= 0x80
+        if isSelected or isNonAscii:
+          if asciiBuf.len > 0:
+            emitAsciiChunk(r, rowNode, asciiBuf, run.attrs, asciiStart, asciiCells)
+            asciiBuf.setLen(0)
+            asciiCells = 0
+          emitSingleCellGlyph(r, rowNode, $ch, run.attrs, colCursor, w, isSelected)
+          colCursor += w
+          asciiStart = colCursor
+        else:
+          if asciiBuf.len == 0:
+            asciiStart = colCursor
+          asciiBuf.add $ch
+          asciiCells += w
+          colCursor += w
+      if asciiBuf.len > 0:
+        emitAsciiChunk(r, rowNode, asciiBuf, run.attrs, asciiStart, asciiCells)
+    wireRowCellClick[R, N](r, rowNode, vm, row, screen.cols)
+    r.appendChild(grid, rowNode)
+
 proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
-  ## The Terminal Output panel. It takes no id: the host it is mounted into
-  ## carries the pane's (`terminalComponent-<n>`), and an id names one
-  ## element.
-  mixin createElement, setAttribute, clearChildren, appendChild, createTextNode, setStyle, addEventListener
+  mixin createElement, setAttribute, removeAttribute, clearChildren, appendChild, createTextNode, setStyle, addEventListener
   let panel = r.createElement("div")
   r.setAttribute(panel, "class",
                  "component-container terminal isonim-terminal-output")
 
-  let toggle = el(r, "div", "terminal-view-toggle")
-  let linesButton = el(r, "button", "terminal-view-button")
-  r.setAttribute(linesButton, "data-view", $tvLines)
-  r.appendChild(linesButton, r.createTextNode("Lines"))
-  let screenButton = el(r, "button", "terminal-view-button")
-  r.setAttribute(screenButton, "data-view", $tvScreen)
-  r.appendChild(screenButton, r.createTextNode("Screen"))
-  r.addEventListener(linesButton, "click", proc() = vm.setView(tvLines))
-  r.addEventListener(screenButton, "click", proc() = vm.setView(tvScreen))
-  r.appendChild(toggle, linesButton)
-  r.appendChild(toggle, screenButton)
-  r.appendChild(panel, toggle)
-
+  # -- Line view (takes 100% area above the constant-height scrubber dock) --
   let pre = r.createElement("pre")
+  r.setAttribute(pre, "class", "terminal-lines")
   r.appendChild(panel, pre)
 
-  # The screen's layout is inline (no stylesheet rule has to be built for
-  # it): a column — the viewport the grid is scaled into, then the scrubber —
-  # and a grid of monospaced rows that keep every space (`pre`), so a row of
-  # blanks is a row and a column is a column.
+  # -- Screen view (Recorded & Live — ZERO CSS scaling, real PTY reflow!) --
   let screenNode = el(r, "div", "terminal-screen")
   r.setAttribute(screenNode, "tabindex", "0")
-  r.setStyle(screenNode, "flex-direction", "column")
-  r.setStyle(screenNode, "height", "100%")
-  r.setStyle(screenNode, "outline", "none")
+
   let viewport = el(r, "div", "terminal-screen-viewport")
-  r.setStyle(viewport, "flex", "1 1 auto")
-  r.setStyle(viewport, "overflow", "hidden")
-  r.setStyle(viewport, "min-height", "0")
+
+  let cellProbe = el(r, "span", "terminal-cell-probe")
+  r.appendChild(cellProbe, r.createTextNode("MMMMMMMMMM"))
+  r.appendChild(viewport, cellProbe)
+
+  let gridWrap = el(r, "div", "terminal-screen-grid-wrap")
   let grid = el(r, "div", "terminal-screen-grid")
-  r.setStyle(grid, "display", "inline-block")
-  r.setStyle(grid, "white-space", "pre")
-  r.setStyle(grid, "font-family", "\"SpaceMono\", monospace")
-  r.setStyle(grid, "line-height", "1.25")
-  r.appendChild(viewport, grid)
+  when defined(js):
+    when N is isonim_dom.Element:
+      wireLiveGridMouseDrag(isonim_dom.Node(grid), proc(btn, col, row: int; pressed: bool) =
+        if vm.paneMode.val == tmdLive:
+          discard vm.sendLiveMouse(btn, col, row, pressed))
+      wireDynamicPtyResizeObserver(
+        isonim_dom.Node(viewport), isonim_dom.Node(cellProbe),
+        isonim_dom.Node(grid),
+        proc(cols, rows: int) = vm.resizePane(cols, rows))
+
+  let graphicsLayer = el(r, "div", "terminal-graphics-layer")
+  r.setStyle(graphicsLayer, "position", "absolute")
+  r.setStyle(graphicsLayer, "top", "0")
+  r.setStyle(graphicsLayer, "left", "0")
+  r.setStyle(graphicsLayer, "right", "0")
+  r.setStyle(graphicsLayer, "bottom", "0")
+  r.setStyle(graphicsLayer, "pointer-events", "none")
+
+  r.appendChild(gridWrap, grid)
+  r.appendChild(gridWrap, graphicsLayer)
+  r.appendChild(viewport, gridWrap)
   r.appendChild(screenNode, viewport)
-  let scrubber = el(r, "div", "terminal-scrubber")
-  r.setStyle(scrubber, "flex", "0 0 auto")
-  r.setStyle(scrubber, "padding", "4px 8px")
+  r.appendChild(panel, screenNode)
+
+  # -- Full-pane Raw fallback (when caller explicitly selects `view == tvRaw`) --
+  let rawNode = el(r, "div", "terminal-raw")
+
+  let rawToolbar = el(r, "div", "terminal-raw-toolbar")
+  # All / stdout / stderr: one segmented control (D-77).
+  let rawFilters = el(r, "div", "terminal-raw-filters")
+
+  let filterAllBtn = el(r, "button", "terminal-raw-filter-btn")
+  r.setAttribute(filterAllBtn, "type", "button")
+  r.setAttribute(filterAllBtn, "data-raw-filter", $rsfAll)
+  r.appendChild(filterAllBtn, r.createTextNode("All"))
+  r.addEventListener(filterAllBtn, "click", proc() = vm.setRawFilter(rsfAll))
+
+  let filterOutBtn = el(r, "button", "terminal-raw-filter-btn")
+  r.setAttribute(filterOutBtn, "type", "button")
+  r.setAttribute(filterOutBtn, "data-raw-filter", $rsfStdout)
+  r.appendChild(filterOutBtn, r.createTextNode("stdout"))
+  r.addEventListener(filterOutBtn, "click", proc() = vm.setRawFilter(rsfStdout))
+
+  let filterErrBtn = el(r, "button", "terminal-raw-filter-btn")
+  r.setAttribute(filterErrBtn, "type", "button")
+  r.setAttribute(filterErrBtn, "data-raw-filter", $rsfStderr)
+  r.appendChild(filterErrBtn, r.createTextNode("stderr"))
+  r.addEventListener(filterErrBtn, "click", proc() = vm.setRawFilter(rsfStderr))
+
+  let hexToggleBtn = el(r, "button", "terminal-raw-hex-btn")
+  r.setAttribute(hexToggleBtn, "type", "button")
+  r.setAttribute(hexToggleBtn, "data-raw-hex", "toggle")
+  r.appendChild(hexToggleBtn, r.createTextNode("Hex / ASCII"))
+  r.addEventListener(hexToggleBtn, "click", proc() =
+    vm.setRawHexMode(not vm.rawHexMode.val))
+
+  r.appendChild(rawFilters, filterAllBtn)
+  r.appendChild(rawFilters, filterOutBtn)
+  r.appendChild(rawFilters, filterErrBtn)
+  r.appendChild(rawToolbar, rawFilters)
+  r.appendChild(rawToolbar, hexToggleBtn)
+  r.appendChild(rawNode, rawToolbar)
+
+  let rawBody = el(r, "div", "terminal-raw-body")
+  r.appendChild(rawNode, rawBody)
+  r.appendChild(panel, rawNode)
+
+  # -- Live status toast (only shown on offline refusal) --
+  let liveStatus = el(r, "div", "terminal-live-status")
+  r.appendChild(panel, liveStatus)
+
+  # -------------------------------------------------------------------------
+  # ALWAYS-PRESENT 3-SCRUBBER PRECISION TIMELINE DOCK (two 32px rows, terminal.styl, D-76)
+  # -------------------------------------------------------------------------
+  let scrubberDock = el(r, "div", "terminal-scrubber ct-term-scrubber-dock")
+
+  # === ROW 1: Scrubber 1 (Coarse 0%..100%, LIVE right-edge snap, Raw track replacement) + Mode Controls ===
+  let scrubberBar = el(r, "div", "ct-term-scrubber-bar")
+
+  # Scrubber 1: Coarse Scrubber track + Raw background replacement + zoom-window bracket + LIVE snap + HCR marks
+  let trackWrap = el(r, "div", "ct-term-track-wrap ct-term-coarse-wrap")
+  r.setAttribute(trackWrap, "role", "slider")
+  r.setAttribute(trackWrap, "data-scrubber-role", "coarse")
+  r.setAttribute(trackWrap, "aria-label", "Coarse terminal timeline scrubber")
+
+  # Raw byte-event stream replaces Scrubber 1's track background when Raw is toggled ON
+  let rawStrip = el(r, "div", "ct-term-raw-strip")
+  let rawBgTrack = el(r, "div", "ct-term-raw-bg-track")
+  r.appendChild(rawStrip, rawBgTrack)
+  r.appendChild(trackWrap, rawStrip)
+
+  let trackRail = el(r, "div", "ct-term-track-rail")
+  let trackFill = el(r, "div", "ct-term-track-fill")
+  let zoomWindow = el(r, "div", "ct-term-zoom-window")
+  let liveZone = el(r, "div", "ct-term-track-live-zone")
+  let marks = el(r, "div", "terminal-scrubber-marks")
+  let hcrMarks = el(r, "div", "ct-term-hcr-marks")
+  let trackThumb = el(r, "div", "ct-term-track-thumb")
+  r.appendChild(trackRail, trackFill)
+  r.appendChild(trackRail, zoomWindow)
+  r.appendChild(trackRail, liveZone)
+  r.appendChild(trackRail, marks)
+  r.appendChild(trackRail, hcrMarks)
+  r.appendChild(trackRail, trackThumb)
+  r.appendChild(trackWrap, trackRail)
+
+  # Synchronized accessible range input (visually hidden, keeps test & AT parity)
   let range = el(r, "input", "terminal-scrubber-range")
   r.setAttribute(range, "type", "range")
   r.setAttribute(range, "min", "0")
   r.setAttribute(range, "step", "1")
-  r.setStyle(range, "width", "100%")
-  let marks = el(r, "div", "terminal-scrubber-marks")
-  r.setStyle(marks, "position", "relative")
-  r.setStyle(marks, "height", "8px")
-  let label = el(r, "span", "terminal-scrubber-label")
-  r.setStyle(label, "opacity", "0.7")
-  r.appendChild(scrubber, range)
-  r.appendChild(scrubber, marks)
-  r.appendChild(scrubber, label)
-  r.appendChild(screenNode, scrubber)
-  r.appendChild(panel, screenNode)
+  r.appendChild(trackWrap, range)
+  r.appendChild(scrubberBar, trackWrap)
 
-  # The scrubber: `input` while dragged previews, `change` on release jumps.
+  # No writes recorded: this note stands where the whole-recording slider was
+  # (shown by `data-empty` on the dock, terminal.styl), so the timeline says
+  # why it does not move (D-77).
+  let emptyNote = el(r, "span", "ct-term-empty-note")
+  const emptyNoteText = "No terminal timeline in this recording. " &
+    "The output follows the program as you step."
+  r.setAttribute(emptyNote, "title", emptyNoteText)
+  r.appendChild(emptyNote, r.createTextNode(emptyNoteText))
+  r.appendChild(scrubberBar, emptyNote)
+
+  # Right-edge LIVE / REPLAY badge + tabular running/rewinding clock
+  let clockPill = el(r, "button", "ct-term-clock-pill")
+  r.setAttribute(clockPill, "type", "button")
+  r.setAttribute(clockPill, "data-scrubber-live-snap", "true")
+  r.setAttribute(clockPill, "title", "Live: the running terminal. Replay: the recording. Click to switch")
+  let clockDot = el(r, "span", "ct-term-clock-dot")
+  let liveBadge = el(r, "span", "ct-term-live-badge")
+  let clockTime = el(r, "span", "ct-term-clock-time")
+  let clockMeta = el(r, "span", "ct-term-clock-meta")
+  r.appendChild(clockPill, clockDot)
+  r.appendChild(clockPill, liveBadge)
+  r.appendChild(clockPill, clockTime)
+  r.appendChild(clockPill, clockMeta)
+  r.addEventListener(clockPill, "click", proc() =
+    if vm.paneMode.val == tmdLive:
+      if vm.events.val.len > 0:
+        discard vm.switchToRecorded(snapshotEventIndex = vm.events.val.len - 1)
+    else:
+      discard vm.switchToLive())
+  r.appendChild(scrubberBar, clockPill)
+
+  let div1 = el(r, "span", "ct-term-divider")
+  r.appendChild(scrubberBar, div1)
+
+  # Compact `Alt Screen | Lines` icon segmented toggle
+  let viewSeg = el(r, "div", "ct-term-view-seg")
+  let screenButton = el(r, "button", "terminal-view-button")
+  r.setAttribute(screenButton, "type", "button")
+  r.setAttribute(screenButton, "data-view", $tvScreen)
+  r.setAttribute(screenButton, "title", "Alt Screen view")
+  r.setAttribute(screenButton, "aria-label", "Alt Screen view")
+  r.appendChild(screenButton, r.createTextNode("Screen"))
+  r.addEventListener(screenButton, "click", proc() = vm.setView(tvScreen))
+
+  let linesButton = el(r, "button", "terminal-view-button")
+  r.setAttribute(linesButton, "type", "button")
+  r.setAttribute(linesButton, "data-view", $tvLines)
+  r.setAttribute(linesButton, "title", "Lines stream view")
+  r.setAttribute(linesButton, "aria-label", "Lines stream view")
+  r.appendChild(linesButton, r.createTextNode("Lines"))
+  r.addEventListener(linesButton, "click", proc() =
+    if vm.paneMode.val == tmdLive:
+      discard vm.switchToRecorded()
+    vm.setView(tvLines))
+
+  r.appendChild(viewSeg, screenButton)
+  r.appendChild(viewSeg, linesButton)
+  r.appendChild(scrubberBar, viewSeg)
+
+  # Compact `Raw` toggle (replaces Coarse Scrubber track background with live raw byte events)
+  let rawOverlayBtn = el(r, "button", "ct-term-pill-btn terminal-raw-overlay-btn")
+  r.setAttribute(rawOverlayBtn, "type", "button")
+  r.setAttribute(rawOverlayBtn, "data-raw-toggle", "overlay")
+  r.setAttribute(rawOverlayBtn, "title", "Replace Coarse Scrubber track with Raw byte-event stream")
+  let rawBtnIcon = el(r, "span", "ct-term-btn-icon")
+  r.setStyle(rawBtnIcon, "display", "inline-flex")
+  r.setStyle(rawBtnIcon, "align-items", "center")
+  attachSvgIcon[R, N](r, rawBtnIcon, "raw-stream")
+  r.appendChild(rawOverlayBtn, rawBtnIcon)
+  r.appendChild(rawOverlayBtn, r.createTextNode("Raw"))
+  r.addEventListener(rawOverlayBtn, "click", proc() = vm.toggleRawOverlay())
+  r.appendChild(scrubberBar, rawOverlayBtn)
+
+  # Compact `Cell Picker` crosshair SVG icon button (zero emoji)
+  let pickerButton = el(r, "button", "ct-term-icon-btn terminal-cell-picker-button")
+  r.setAttribute(pickerButton, "type", "button")
+  r.setAttribute(pickerButton, "data-cell-picker", "toggle")
+  r.setAttribute(pickerButton, "title", "Cell Picker: click any terminal cell to inspect Cell History")
+  r.setAttribute(pickerButton, "aria-label", "Cell Picker")
+  attachSvgIcon[R, N](r, pickerButton, "cell-picker")
+  r.addEventListener(pickerButton, "click", proc() = vm.toggleCellPicker())
+  r.appendChild(scrubberBar, pickerButton)
+
+  # === ROW 2: Fine 1-Step Steppers + Scrubber 2 (Precision Zoomed Vicinity) + Slider 3 (Zoom Control) ===
+  let precisionBar = el(r, "div", "ct-term-precision-bar")
+
+  # Fine 1-step byte-group steppers (`‹` / `›`)
+  let stepGroup = el(r, "div", "ct-term-step-group")
+  let stepPrevBtn = el(r, "button", "ct-term-icon-btn ct-term-step-prev")
+  r.setAttribute(stepPrevBtn, "type", "button")
+  r.setAttribute(stepPrevBtn, "data-scrubber-step", "-1")
+  r.setAttribute(stepPrevBtn, "title", "Step backward 1 write (←)")
+  r.setAttribute(stepPrevBtn, "aria-label", "Previous write step")
+  attachSvgIcon[R, N](r, stepPrevBtn, "step-back")
+  r.addEventListener(stepPrevBtn, "click", proc() = discard vm.stepByteGroup(-1))
+
+  let stepNextBtn = el(r, "button", "ct-term-icon-btn ct-term-step-next")
+  r.setAttribute(stepNextBtn, "type", "button")
+  r.setAttribute(stepNextBtn, "data-scrubber-step", "1")
+  r.setAttribute(stepNextBtn, "title", "Step forward 1 write (→)")
+  r.setAttribute(stepNextBtn, "aria-label", "Next write step")
+  attachSvgIcon[R, N](r, stepNextBtn, "step-fwd")
+  r.addEventListener(stepNextBtn, "click", proc() = discard vm.stepByteGroup(1))
+
+  r.appendChild(stepGroup, stepPrevBtn)
+  r.appendChild(stepGroup, stepNextBtn)
+  r.appendChild(precisionBar, stepGroup)
+
+  # Scrubber 2: Fine Time Scrubber (zoomed time vicinity around current cursor)
+  let fineLabel = el(r, "span", "ct-term-row-label")
+  r.setAttribute(fineLabel, "data-scrubber-label", "fine")
+  r.setAttribute(fineLabel, "title", "Fine time scrubber within active precision window")
+  r.appendChild(fineLabel, r.createTextNode("Fine"))
+  r.appendChild(precisionBar, fineLabel)
+
+  let precStartLbl = el(r, "span", "ct-term-precision-bound is-start")
+  r.appendChild(precisionBar, precStartLbl)
+
+  let precWrap = el(r, "div", "ct-term-track-wrap ct-term-precision-wrap")
+  r.setAttribute(precWrap, "role", "slider")
+  r.setAttribute(precWrap, "data-scrubber-role", "precision")
+  r.setAttribute(precWrap, "aria-label", "Fine terminal timeline scrubber")
+  let precRail = el(r, "div", "ct-term-track-rail")
+  let precFill = el(r, "div", "ct-term-track-fill")
+  let precTicks = el(r, "div", "ct-term-precision-ticks")
+  let precThumb = el(r, "div", "ct-term-track-thumb")
+  r.appendChild(precRail, precFill)
+  r.appendChild(precRail, precTicks)
+  r.appendChild(precRail, precThumb)
+  r.appendChild(precWrap, precRail)
+  let precRange = el(r, "input", "terminal-precision-range")
+  r.setAttribute(precRange, "type", "range")
+  r.setAttribute(precRange, "min", "0")
+  r.setAttribute(precRange, "step", "1")
+  r.appendChild(precWrap, precRange)
+  r.appendChild(precisionBar, precWrap)
+
+  let precEndLbl = el(r, "span", "ct-term-precision-bound is-end")
+  r.appendChild(precisionBar, precEndLbl)
+
+  let div2 = el(r, "span", "ct-term-divider")
+  r.appendChild(precisionBar, div2)
+
+  # Slider 3: Precision time-window span control (controls Fine scrubber granularity)
+  let zoomGroup = el(r, "div", "ct-term-zoom-group")
+  let zoomIcon = el(r, "span", "ct-term-zoom-icon")
+  r.setAttribute(zoomIcon, "title", "Time-window precision span")
+  attachSvgIcon[R, N](r, zoomIcon, "precision")
+  r.appendChild(zoomGroup, zoomIcon)
+
+  let precCtrlLabel = el(r, "span", "ct-term-row-label")
+  r.setAttribute(precCtrlLabel, "data-scrubber-label", "precision")
+  r.setAttribute(precCtrlLabel, "title", "Adjust time-window span of the Fine scrubber")
+  r.appendChild(precCtrlLabel, r.createTextNode("Precision"))
+  r.appendChild(zoomGroup, precCtrlLabel)
+
+  let zoomWrap = el(r, "div", "ct-term-zoom-wrap")
+  r.setAttribute(zoomWrap, "role", "slider")
+  r.setAttribute(zoomWrap, "data-scrubber-role", "zoom")
+  r.setAttribute(zoomWrap, "aria-label", "Time-window precision level")
+  r.setAttribute(zoomWrap, "title", "Adjust Fine scrubber time-window precision")
+  let zoomRail = el(r, "div", "ct-term-track-rail")
+  let zoomFill = el(r, "div", "ct-term-track-fill")
+  let zoomThumb = el(r, "div", "ct-term-track-thumb")
+  r.appendChild(zoomRail, zoomFill)
+  r.appendChild(zoomRail, zoomThumb)
+  r.appendChild(zoomWrap, zoomRail)
+  let zoomRange = el(r, "input", "terminal-zoom-range")
+  r.setAttribute(zoomRange, "type", "range")
+  r.setAttribute(zoomRange, "min", "0")
+  r.setAttribute(zoomRange, "max", "100")
+  r.setAttribute(zoomRange, "step", "1")
+  r.appendChild(zoomWrap, zoomRange)
+  r.appendChild(zoomGroup, zoomWrap)
+
+  let zoomLabel = el(r, "span", "ct-term-zoom-label")
+  r.appendChild(zoomGroup, zoomLabel)
+  r.appendChild(precisionBar, zoomGroup)
+
+  r.appendChild(scrubberDock, scrubberBar)
+  r.appendChild(scrubberDock, precisionBar)
+  r.appendChild(panel, scrubberDock)
+
+  # Wire range inputs + pointer drags for all 3 scrubbers
   r.addEventListener(range, "input", proc() =
     let v = valueOf[R, N](r, range)
     if v.len > 0:
-      try: vm.scrubTo(parseInt(v)) except ValueError: discard)
+      try: vm.scrubToSlot(parseInt(v)) except ValueError: discard)
   r.addEventListener(range, "change", proc() =
     let v = valueOf[R, N](r, range)
     if v.len > 0:
-      try: vm.scrubTo(parseInt(v)) except ValueError: discard
-    discard vm.releaseScrub())
-  # The step-by-write keys, scoped to the screen.
-  wireStepKeys[R, N](r, screenNode, vm)
+      try: vm.scrubToSlot(parseInt(v)) except ValueError: discard
+    if vm.paneMode.val == tmdRecorded:
+      discard vm.releaseScrub())
+
+  r.addEventListener(precRange, "input", proc() =
+    let v = valueOf[R, N](r, precRange)
+    if v.len > 0:
+      try: vm.scrubToSlot(parseInt(v), recenterPrecision = false) except ValueError: discard)
+  r.addEventListener(precRange, "change", proc() =
+    let v = valueOf[R, N](r, precRange)
+    if v.len > 0:
+      try: vm.scrubToSlot(parseInt(v), recenterPrecision = false) except ValueError: discard
+    if vm.paneMode.val == tmdRecorded:
+      discard vm.releaseScrub())
+
+  r.addEventListener(zoomRange, "input", proc() =
+    let v = valueOf[R, N](r, zoomRange)
+    if v.len > 0:
+      try: vm.setPrecisionZoom(float(parseInt(v)) / 100.0) except ValueError: discard)
+
+  when defined(js):
+    when N is isonim_dom.Element:
+      # Scrubber 1: Coarse pointer drag (exact 1:1 bijection with scrubberProgressPct;
+      # only the far-right LIVE zone >= 0.985 snaps to LIVE, with zero track resize!)
+      wireScrubberTrackPointer(isonim_dom.Node(trackWrap), proc(frac: float; commit: bool) =
+        if vm.captureLiveHistory:
+          vm.materializeLiveHistory()
+        let slot = vm.coarseSlotForFrac(frac)
+        vm.scrubToSlot(slot, recenterPrecision = true)
+        if commit and vm.paneMode.val == tmdRecorded:
+          discard vm.releaseScrub())
+
+      # Scrubber 2: Precision zoomed-vicinity pointer drag
+      wireScrubberTrackPointer(isonim_dom.Node(precWrap), proc(frac: float; commit: bool) =
+        vm.scrubPrecisionFrac(frac)
+        if commit and vm.paneMode.val == tmdRecorded:
+          discard vm.releaseScrub())
+
+      # Slider 3: Zoom / Precision window width pointer drag
+      wireScrubberTrackPointer(isonim_dom.Node(zoomWrap), proc(frac: float; commit: bool) =
+        discard commit
+        vm.setPrecisionZoom(frac))
+
+      startLiveClockTicker(
+        isonim_dom.Node(panel),
+        proc(): bool = vm.paneMode.val == tmdLive,
+        proc(elapsedMs: int) = vm.setLiveElapsedMs(int64(elapsedMs)))
+
+  wireScreenKeys[R, N](r, screenNode, vm)
 
   let overlay = el(r, "div", "empty-overlay")
   let overlayText = r.createTextNode("")
   r.appendChild(overlay, overlayText)
   r.appendChild(panel, overlay)
 
-  # Toggle and visibility.
+  # -- View visibility & unified scrubber state effect --
   createRenderEffect proc() =
     let offered = vm.screenOffered.val
     let view = vm.view.val
-    let screenShown = offered and view == tvScreen
-    r.setStyle(toggle, "display", displayIf(offered))
-    r.setAttribute(linesButton, "class", "terminal-view-button" &
-                   (if not screenShown: " active" else: ""))
+    let paneMode = vm.paneMode.val
+    let pickerOn = vm.cellPickerActive.val
+    let rawOn = vm.rawOverlayOpen.val
+    let isLive = paneMode == tmdLive
+    let screenShown = isLive or (offered and view == tvScreen)
+    let rawFullShown = (not isLive) and view == tvRaw
+    let lineShown = (not isLive) and (not screenShown) and (not rawFullShown)
+
+    # Both views are always shown, so the control reads as a choice; Screen
+    # is greyed when the recording never used the full screen (D-77).
+    let screenAvailable = offered or isLive
+    if screenAvailable:
+      r.removeAttribute(screenButton, "disabled")
+      r.setAttribute(screenButton, "title", "Alt Screen view")
+    else:
+      r.setAttribute(screenButton, "disabled", "")
+      r.setAttribute(screenButton, "title",
+        "Alt Screen view: this recording never switched to the full screen")
     r.setAttribute(screenButton, "class", "terminal-view-button" &
                    (if screenShown: " active" else: ""))
-    r.setStyle(pre, "display", displayIf(not screenShown))
+    r.setAttribute(linesButton, "class", "terminal-view-button" &
+                   (if lineShown: " active" else: ""))
+
+    r.setAttribute(rawOverlayBtn, "class",
+      "ct-term-pill-btn terminal-raw-overlay-btn" &
+      (if rawOn or rawFullShown: " active" else: ""))
+    r.setAttribute(rawOverlayBtn, "aria-pressed",
+      if rawOn or rawFullShown: "true" else: "false")
+    r.setAttribute(scrubberBar, "class",
+      "ct-term-scrubber-bar" & (if rawOn: " raw-translucent" else: ""))
+    r.setAttribute(rawStrip, "class",
+      "ct-term-raw-strip" & (if rawOn: " is-open" else: ""))
+
+    r.setAttribute(pickerButton, "class",
+      "ct-term-icon-btn terminal-cell-picker-button" &
+      (if pickerOn: " active" else: ""))
+    r.setAttribute(pickerButton, "aria-pressed", if pickerOn: "true" else: "false")
+    r.setAttribute(grid, "data-cell-picker", if pickerOn: "on" else: "off")
+    r.setStyle(grid, "cursor", if pickerOn: "crosshair" else: "default")
+
+    r.setAttribute(viewport, "class",
+      "terminal-screen-viewport" & (if not isLive: " is-recorded-scroll" else: ""))
+
+    r.clearChildren(liveStatus)
+    let msg = vm.liveStatusMessage.val
+    if msg.len > 0:
+      r.appendChild(liveStatus, r.createTextNode(msg))
+
+    r.setStyle(pre, "display", displayIf(lineShown))
     r.setStyle(screenNode, "display", if screenShown: "flex" else: "none")
+    r.setStyle(rawNode, "display", if rawFullShown: "flex" else: "none")
     r.setAttribute(panel, "data-terminal-view",
-                   (if screenShown: $tvScreen else: $tvLines))
+                   (if isLive: "live"
+                    elif screenShown: $tvScreen
+                    elif rawFullShown: $tvRaw
+                    else: $tvLines))
+    r.setAttribute(panel, "data-pane-mode", $paneMode)
+    r.setAttribute(panel, "data-raw-overlay", if rawOn: "on" else: "off")
 
   createRenderEffect proc() =
-    let empty = vm.lineCount() == 0
+    let isLive = vm.paneMode.val == tmdLive
+    let empty = (not isLive) and vm.lineCount() == 0 and vm.events.val.len == 0
     r.setStyle(overlay, "display", displayIf(empty))
     r.clearChildren(overlay)
     r.appendChild(overlay, r.createTextNode(emptyOverlayText(vm)))
 
-  # The line view.
+  # -- Line view render effect --
   createRenderEffect proc() =
     let lines = vm.lines.val
     let focus = vm.currentRRTicks.val
@@ -344,52 +1074,380 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
         r.appendChild(lineNode, fragNode)
       r.appendChild(pre, lineNode)
 
-  # The screen view and its scrubber.
+  # -- 3-Scrubber (Coarse + Precision + Zoom), clock, screen marks & HCR markers render effect --
   createRenderEffect proc() =
-    let offered = vm.screenOffered.val
-    let shown = vm.view.val == tvScreen
+    let isLive = vm.paneMode.val == tmdLive
     let n = vm.events.val.len
     let write = vm.shownWrite.val
+    let maxSlot = vm.scrubberMaxSlot()
+    let curSlot = vm.scrubberCurrentSlot()
+    let pct = scrubberProgressPct(vm)
+    let zoomVal = vm.precisionZoom.val
+    let win = vm.precisionWindowRange()
+    let precPct = vm.precisionProgressPct()
+    let elapsed = vm.liveElapsedMs.val
+    let hcrs = vm.hcrMarkers.val
     discard vm.scrubPreview.val
-    r.clearChildren(grid)
+    discard vm.hasLiveProcess.val
+    discard elapsed
+
+    # Scrubber 1: Coarse Scrubber
+    r.setAttribute(trackWrap, "class",
+      "ct-term-track-wrap ct-term-coarse-wrap" & (if isLive: " is-live" else: " is-replay"))
+    r.setAttribute(trackWrap, "aria-valuemin", "0")
+    r.setAttribute(trackWrap, "aria-valuemax", $maxSlot)
+    r.setAttribute(trackWrap, "aria-valuenow", $curSlot)
+    r.setStyle(liveZone, "display", if vm.canSnapLive(): "block" else: "none")
+    r.setStyle(trackFill, "width", formatFloat(pct, ffDecimal, 2) & "%")
+    r.setStyle(trackThumb, "left", formatFloat(pct, ffDecimal, 2) & "%")
+
+    # Zoom-window bracket on Scrubber 1 showing Scrubber 2's active zoomed range
+    if maxSlot > 0 and win.span > 0 and win.span < maxSlot:
+      let loPct = 100.0 * clamp(float(win.lo) / float(maxSlot), 0.0, 1.0)
+      let hiPct = 100.0 * clamp(float(win.hi) / float(maxSlot), 0.0, 1.0)
+      r.setStyle(zoomWindow, "display", "block")
+      r.setStyle(zoomWindow, "left", formatFloat(loPct, ffDecimal, 2) & "%")
+      r.setStyle(zoomWindow, "width", formatFloat(max(2.0, hiPct - loPct), ffDecimal, 2) & "%")
+    else:
+      r.setStyle(zoomWindow, "display", "none")
+
+    r.setAttribute(range, "max", $maxSlot)
+    setValue[R, N](r, range, $curSlot)
+    r.setAttribute(range, "value", $curSlot)
+
+    # Scrubber 2: Precision Scrubber (zoomed vicinity `[win.lo .. win.hi]`)
+    r.setAttribute(precWrap, "class",
+      "ct-term-track-wrap ct-term-precision-wrap" & (if isLive: " is-live" else: " is-replay"))
+    r.setAttribute(precWrap, "aria-valuemin", $win.lo)
+    r.setAttribute(precWrap, "aria-valuemax", $win.hi)
+    r.setAttribute(precWrap, "aria-valuenow", $curSlot)
+    r.setAttribute(precWrap, "data-window-lo", $win.lo)
+    r.setAttribute(precWrap, "data-window-hi", $win.hi)
+    r.setStyle(precFill, "width", formatFloat(precPct, ffDecimal, 2) & "%")
+    r.setStyle(precThumb, "left", formatFloat(precPct, ffDecimal, 2) & "%")
+    r.setAttribute(precRange, "min", $win.lo)
+    r.setAttribute(precRange, "max", $win.hi)
+    setValue[R, N](r, precRange, $curSlot)
+    r.setAttribute(precRange, "value", $curSlot)
+
+    r.clearChildren(precStartLbl)
+    r.clearChildren(precEndLbl)
+    # The window's first and last write, shown only when they differ: with
+    # one write (or none) the two numbers said the same thing twice (D-77).
+    if n > 0 and (win.hi > win.lo or isLive):
+      r.appendChild(precStartLbl, r.createTextNode($(win.lo + 1)))
+      let endDisp = if isLive and win.hi >= n: "Live" else: $(min(n, win.hi + 1))
+      r.appendChild(precEndLbl, r.createTextNode(endDisp))
+
+    # Individual write micro-ticks along Precision Scrubber when zoomed in (<= 24 writes)
+    r.clearChildren(precTicks)
+    if win.span > 0 and win.span <= 24:
+      for k in 0 .. win.span:
+        let tick = el(r, "span", "ct-term-precision-tick")
+        let tPct = 100.0 * (float(k) / float(win.span))
+        r.setStyle(tick, "left", formatFloat(tPct, ffDecimal, 2) & "%")
+        r.appendChild(precTicks, tick)
+
+    # Slider 3: Zoom / Precision window control
+    let zoomPct = 100.0 * clamp(zoomVal, 0.0, 1.0)
+    let zoomInt = int(round(zoomPct))
+    r.setAttribute(zoomWrap, "aria-valuemin", "0")
+    r.setAttribute(zoomWrap, "aria-valuemax", "100")
+    r.setAttribute(zoomWrap, "aria-valuenow", $zoomInt)
+    r.setStyle(zoomFill, "width", formatFloat(zoomPct, ffDecimal, 2) & "%")
+    r.setStyle(zoomThumb, "left", formatFloat(zoomPct, ffDecimal, 2) & "%")
+    setValue[R, N](r, zoomRange, $zoomInt)
+    r.setAttribute(zoomRange, "value", $zoomInt)
+    r.clearChildren(zoomLabel)
+    # The window's width in words ("12 writes"), not "12w" (D-77).
+    if n > 0:
+      let span = max(1, win.span)
+      r.appendChild(zoomLabel, r.createTextNode(
+        $span & (if span == 1: " write" else: " writes")))
+    r.setAttribute(scrubberDock, "data-empty", if n == 0 and not isLive: "true" else: "false")
+    for b in [stepPrevBtn, stepNextBtn]:
+      if n == 0 and not isLive: r.setAttribute(b, "disabled", "")
+      else: r.removeAttribute(b, "disabled")
+
+    # Clock + LIVE/REPLAY pill
+    r.setAttribute(clockPill, "class",
+      "ct-term-clock-pill" & (if isLive: " is-live" else: " is-replay"))
+    r.clearChildren(liveBadge)
+    r.appendChild(liveBadge, r.createTextNode(if isLive: "Live" else: "Replay"))
+    r.clearChildren(clockTime)
+    r.appendChild(clockTime, r.createTextNode(formatScrubberClock(vm.displayedClockMs())))
+    r.clearChildren(clockMeta)
+    if not isLive and n > 0:
+      let dispW = if write < 0: 0 else: write + 1
+      r.appendChild(clockMeta, r.createTextNode($dispW & "/" & $n))
+    # The button is as wide as its words; the count keeps the width of its
+    # longest form ("53/53"), so the slider beside it does not move (D-77).
+    r.setStyle(clockMeta, "min-width",
+      if not isLive and n > 0: $(2 * len($n) + 1) & "ch" else: "0")
+
+    # Screen transition marks
     r.clearChildren(marks)
-    r.clearChildren(label)
-    if not offered or not shown or vm.screen.isNil:
+    if not vm.screen.isNil:
+      let denom = float(max(1, maxSlot))
+      for m in vm.screen.marks:
+        let mark = el(r, "span", "terminal-scrubber-mark")
+        r.setAttribute(mark, "data-kind", $m.kind)
+        r.setAttribute(mark, "data-write", $m.write)
+        r.setAttribute(mark, "title", markTitle(m.kind) & " (write " &
+                       $(m.write + 1) & ")")
+        let mPct = 100.0 * clamp(float(m.write) / denom, 0.0, 1.0)
+        r.setStyle(mark, "left", formatFloat(mPct, ffDecimal, 2) & "%")
+        r.appendChild(marks, mark)
+
+    # Live HCR event markers on the scrubber track
+    r.clearChildren(hcrMarks)
+    for hm in hcrs:
+      let marker = el(r, "span", "ct-term-hcr-mark")
+      r.setAttribute(marker, "data-hcr-gen", $hm.generation)
+      r.setAttribute(marker, "data-hcr-symbol", hm.symbol)
+      r.setAttribute(marker, "title",
+        hm.label & " (" & formatScrubberClock(hm.elapsedMs) & ")")
+      let hPct = 100.0 * clamp(hm.fraction, 0.04, 0.96)
+      r.setStyle(marker, "left", formatFloat(hPct, ffDecimal, 2) & "%")
+      r.appendChild(hcrMarks, marker)
+
+  proc renderGraphicsLayer(scr: TermScreen; liveMode: bool) =
+    # Kitty APC / Sixel DCS graphics overlays (§5.4) — composited in BOTH
+    # Live PTY mode (real PNG raster over reserved cells, click-through to PTY)
+    # and Recorded Replay mode (real PNG raster or fallback card, click -> Cell History).
+    if scr.graphics.len == 0:
+      return
+    for g in scr.graphics:
+      let gx = g.col
+      let gy = g.row
+      let card = el(r, "div", "terminal-graphics-overlay")
+      r.setAttribute(card, "data-graphics-protocol", $g.protocol)
+      r.setAttribute(card, "data-col", $gx)
+      r.setAttribute(card, "data-row", $gy)
+      r.setAttribute(card, "data-cols", $g.cols)
+      r.setAttribute(card, "data-rows", $g.rows)
+      r.setAttribute(card, "title",
+        if liveMode: g.summary
+        else: g.summary & " — click to inspect Cell History")
+      let leftPct = 100.0 * float(gx) / float(max(1, scr.cols))
+      let topPct = 100.0 * float(gy) / float(max(1, scr.rows))
+      let widthPct = 100.0 * float(max(1, g.cols)) / float(max(1, scr.cols))
+      let heightPct = 100.0 * float(max(1, g.rows)) / float(max(1, scr.rows))
+      r.setStyle(card, "position", "absolute")
+      r.setStyle(card, "left", formatFloat(leftPct, ffDecimal, 2) & "%")
+      r.setStyle(card, "top", formatFloat(topPct, ffDecimal, 2) & "%")
+      r.setStyle(card, "width", formatFloat(widthPct, ffDecimal, 2) & "%")
+      r.setStyle(card, "height", formatFloat(heightPct, ffDecimal, 2) & "%")
+      r.setStyle(card, "box-sizing", "border-box")
+      if g.imageDataUri.len > 0:
+        r.setAttribute(card, "data-has-image", "true")
+        r.setStyle(card, "pointer-events", if liveMode: "none" else: "auto")
+        r.setStyle(card, "cursor", if liveMode: "default" else: "pointer")
+        r.setStyle(card, "background", "transparent")
+        r.setStyle(card, "border", "none")
+        r.setStyle(card, "overflow", "hidden")
+        r.setStyle(card, "display", "flex")
+        r.setStyle(card, "align-items", "center")
+        r.setStyle(card, "justify-content", "center")
+        let img = el(r, "img", "terminal-graphics-img")
+        if g.imageDataUri.startsWith("kitty-rgba:"):
+          when defined(js):
+            when N is isonim_dom.Element:
+              applyKittyRgbaSrc(isonim_dom.Node(img), cstring(g.imageDataUri))
+            else:
+              r.setAttribute(img, "src", g.imageDataUri)
+          else:
+            r.setAttribute(img, "src", g.imageDataUri)
+        else:
+          r.setAttribute(img, "src", g.imageDataUri)
+        r.setAttribute(img, "alt", g.summary)
+        r.setStyle(img, "width", "100%")
+        r.setStyle(img, "height", "100%")
+        r.setStyle(img, "object-fit",
+          if g.rows == 1 and g.cols >= 4: "fill" else: "contain")
+        r.setStyle(img, "display", "block")
+        r.setStyle(img, "pointer-events", "none")
+        r.appendChild(card, img)
+      else:
+        r.setStyle(card, "pointer-events", if liveMode: "none" else: "auto")
+        r.setStyle(card, "cursor", if liveMode: "default" else: "pointer")
+        r.setStyle(card, "border", "1px solid rgba(34,211,238,0.85)")
+        r.setStyle(card, "background", "rgba(34,211,238,0.14)")
+        r.setStyle(card, "border-radius", "4px")
+        r.setStyle(card, "display", "flex")
+        r.setStyle(card, "align-items", "center")
+        r.setStyle(card, "justify-content", "center")
+        r.setStyle(card, "font-size", "11px")
+        r.setStyle(card, "color", "#cffafe")
+        r.appendChild(card, r.createTextNode(g.summary))
+      if not liveMode:
+        wireOverlayClick[R, N](r, card, vm, gx, gy)
+      r.appendChild(graphicsLayer, card)
+
+  # -- Screen grid & graphics overlays render effect (NO CSS SCALING!) --
+  createRenderEffect proc() =
+    let offered = vm.screenOffered.val
+    let paneMode = vm.paneMode.val
+    let isLive = paneMode == tmdLive
+    let shown = isLive or (offered and vm.view.val == tvScreen)
+    let write = vm.shownWrite.val
+    let selCol = vm.selectedCellCol.val
+    let selRow = vm.selectedCellRow.val
+    discard vm.scrubPreview.val
+    discard vm.liveVersion.val
+    discard vm.paneCols.val
+    discard vm.paneRows.val
+    r.clearChildren(grid)
+    r.clearChildren(graphicsLayer)
+    if not shown:
+      return
+    if isLive:
+      let liveScr =
+        if not vm.liveModel.isNil: vm.liveModel.liveScreen
+        else: newTermScreen(vm.paneCols.val, vm.paneRows.val)
+      r.setAttribute(grid, "data-write", "live")
+      renderScreenRows[R, N](r, grid, liveScr, vm, -1, -1)
+      renderGraphicsLayer(liveScr, liveMode = true)
+      return
+    if vm.screen.isNil:
       return
     let screen = vm.shownScreen()
-    r.setAttribute(grid, "data-cols", $screen.cols)
-    r.setAttribute(grid, "data-rows", $screen.rows)
     r.setAttribute(grid, "data-write", $write)
-    for row in 0 ..< screen.rows:
-      let rowNode = el(r, "div", "terminal-screen-row")
-      r.setStyle(rowNode, "white-space", "pre")
-      r.setStyle(rowNode, "height", "1.25em")
-      for run in screen.screenRowRuns(row):
-        r.appendChild(rowNode, styledSpan(r, run.text, run.attrs))
-      r.appendChild(grid, rowNode)
-    r.setAttribute(range, "max", $max(0, n - 1))
-    setValue[R, N](r, range, $max(0, write))
-    r.setAttribute(range, "value", $max(0, write))
-    for m in vm.screen.marks:
-      let mark = el(r, "span", "terminal-scrubber-mark")
-      r.setAttribute(mark, "data-kind", $m.kind)
-      r.setAttribute(mark, "data-write", $m.write)
-      r.setAttribute(mark, "title", markTitle(m.kind) & " (write " &
-                     $(m.write + 1) & ")")
-      r.setStyle(mark, "left",
-                 formatFloat(100.0 * fractionOfWrite(n, m.write), ffDecimal,
-                             3) & "%")
-      r.setStyle(mark, "position", "absolute")
-      r.setStyle(mark, "width", "3px")
-      r.setStyle(mark, "height", "8px")
-      r.setStyle(mark, "background-color",
-                 case m.kind
-                 of smClear: "rgb(187,187,0)"
-                 of smAltEnter: "rgb(0,187,187)"
-                 of smAltLeave: "rgb(0,187,0)")
-      r.appendChild(marks, mark)
-    r.appendChild(label, r.createTextNode(scrubberLabel(vm)))
-    fitGrid[R, N](r, viewport, grid)
+    renderScreenRows[R, N](r, grid, screen, vm, selCol, selRow)
+    renderGraphicsLayer(screen, liveMode = false)
+
+  # -- Raw byte-event stream rendered AS THE BACKGROUND OF THE SCRUBBER ITSELF --
+  createRenderEffect proc() =
+    let rawOn = vm.rawOverlayOpen.val
+    let focus = vm.currentRRTicks.val
+    let shownW = vm.shownWrite.val
+    let pct = scrubberProgressPct(vm)
+    discard vm.events.val
+    discard vm.rawFilter.val
+    r.clearChildren(rawBgTrack)
+    if not rawOn:
+      return
+    let tokens = vm.rawTokens()
+    # Center the 140-token Raw background window around the active write (or latest
+    # Kitty/Sixel graphic chunk in that write) so scrubbing pans smoothly and highlights
+    # the exact raw byte event directly behind the translucent scrubber thumb!
+    var anchorIdx = -1
+    if shownW >= 0:
+      for idx, t in tokens:
+        if t.eventIndex == shownW:
+          if anchorIdx < 0: anchorIdx = idx
+          if t.kind in {rtKittyGraphics, rtSixelGraphics}:
+            anchorIdx = idx
+            break
+    let winStart =
+      if anchorIdx >= 0: max(0, min(anchorIdx - 24, max(0, tokens.len - 140)))
+      else: 0
+    let winEnd = min(tokens.len, winStart + 140)
+    for i in winStart ..< winEnd:
+      let tok = tokens[i]
+      let tokIdx = i
+      let isCurWrite = (shownW >= 0 and tok.eventIndex == shownW)
+      let tense = if isCurWrite: "active" else: $rawTokenTense(focus, tok)
+      if tok.kind == rtText:
+        let cleanTxt = tok.pill.replace("\n", "↵").replace("\r", "")
+        let displayTxt = if cleanTxt.len > 18: cleanTxt[0 ..< 18] & "…" else: cleanTxt
+        if displayTxt.len > 0:
+          let sp = el(r, "span", "terminal-raw-text " & tense)
+          r.setAttribute(sp, "data-raw-token-index", $tokIdx)
+          r.setAttribute(sp, "data-event-index", $tok.eventIndex)
+          r.addEventListener(sp, "click", proc() = discard vm.clickRawToken(tokIdx))
+          r.appendChild(sp, r.createTextNode(displayTxt))
+          r.appendChild(rawBgTrack, sp)
+      else:
+        let pill = el(r, "button", "terminal-raw-pill " & tense)
+        r.setAttribute(pill, "type", "button")
+        r.setAttribute(pill, "data-raw-kind", rawKindSlug(tok.kind))
+        r.setAttribute(pill, "data-raw-token-index", $tokIdx)
+        r.setAttribute(pill, "data-event-index", $tok.eventIndex)
+        r.setAttribute(pill, "title",
+          "Event " & $tok.eventIndex & " · offset " & $tok.byteOffset &
+          " (" & $tok.byteLen & "B) — click to seek")
+        if tok.sgrSwatchHex.len > 0:
+          # The swatch is the program's own colour: data, so it stays inline.
+          let dot = el(r, "span", "terminal-raw-sgr-swatch")
+          r.setStyle(dot, "background", tok.sgrSwatchHex)
+          r.appendChild(pill, dot)
+        let shortPill = if tok.pill.len > 24: tok.pill[0 ..< 24] & "…" else: tok.pill
+        r.appendChild(pill, r.createTextNode(shortPill))
+        r.addEventListener(pill, "click", proc() = discard vm.clickRawToken(tokIdx))
+        r.appendChild(rawBgTrack, pill)
+
+    when defined(js):
+      when N is isonim_dom.Element:
+        syncRawRibbonScroll(isonim_dom.Node(rawBgTrack),
+                            isonim_dom.Node(trackWrap), pct)
+
+  # -- Full-pane Raw view render effect (when `view == tvRaw`) --
+  createRenderEffect proc() =
+    let rawShown = vm.paneMode.val == tmdRecorded and vm.view.val == tvRaw
+    let filt = vm.rawFilter.val
+    let hexMode = vm.rawHexMode.val
+    let focus = vm.currentRRTicks.val
+    discard vm.events.val
+    styleToolbarBtn[R, N](r, filterAllBtn, "terminal-raw-filter-btn", filt == rsfAll)
+    styleToolbarBtn[R, N](r, filterOutBtn, "terminal-raw-filter-btn", filt == rsfStdout)
+    styleToolbarBtn[R, N](r, filterErrBtn, "terminal-raw-filter-btn", filt == rsfStderr)
+    styleToolbarBtn[R, N](r, hexToggleBtn, "terminal-raw-hex-btn", hexMode)
+    r.clearChildren(rawBody)
+    if not rawShown:
+      return
+    if hexMode:
+      let rows = vm.rawHexRows()
+      for hrow in rows:
+        let evIdx = hrow.eventIndex
+        let rowEl = el(r, "div", "terminal-raw-hex-row " &
+                       fragmentClass(focus, hrow.rrTicks))
+        r.setAttribute(rowEl, "data-event-index", $evIdx)
+        r.setAttribute(rowEl, "data-stream", if hrow.stdout: "stdout" else: "stderr")
+        r.addEventListener(rowEl, "click", proc() = vm.jumpToEvent(evIdx))
+        let offEl = el(r, "span", "terminal-raw-hex-offset")
+        r.appendChild(offEl, r.createTextNode(
+          (if hrow.stdout: "out " else: "err ") &
+          "0x" & toHex(hrow.byteOffset, 4).toLowerAscii))
+        let hexEl = el(r, "span", "terminal-raw-hex-bytes" &
+                       (if hrow.hasEscape: " has-escape" else: ""))
+        r.appendChild(hexEl, r.createTextNode(hrow.hexText))
+        let ascEl = el(r, "span", "terminal-raw-hex-ascii")
+        r.appendChild(ascEl, r.createTextNode("|" & hrow.asciiText & "|"))
+        r.appendChild(rowEl, offEl)
+        r.appendChild(rowEl, hexEl)
+        r.appendChild(rowEl, ascEl)
+        r.appendChild(rawBody, rowEl)
+    else:
+      let tokens = vm.rawTokens()
+      let streamWrap = el(r, "div", "terminal-raw-stream")
+      for i, tok in tokens:
+        let tokIdx = i
+        let tense = $rawTokenTense(focus, tok)
+        if tok.kind == rtText:
+          let sp = el(r, "span", "terminal-raw-text " & tense)
+          r.setAttribute(sp, "data-raw-token-index", $tokIdx)
+          r.setAttribute(sp, "data-event-index", $tok.eventIndex)
+          r.addEventListener(sp, "click", proc() = discard vm.clickRawToken(tokIdx))
+          r.appendChild(sp, r.createTextNode(tok.pill))
+          r.appendChild(streamWrap, sp)
+        else:
+          let pill = el(r, "button", "terminal-raw-pill " & tense)
+          r.setAttribute(pill, "type", "button")
+          r.setAttribute(pill, "data-raw-kind", rawKindSlug(tok.kind))
+          r.setAttribute(pill, "data-raw-token-index", $tokIdx)
+          r.setAttribute(pill, "data-event-index", $tok.eventIndex)
+          r.setAttribute(pill, "title",
+            "Event " & $tok.eventIndex & " · offset " & $tok.byteOffset &
+            " (" & $tok.byteLen & "B) — click to jump")
+          if tok.sgrSwatchHex.len > 0:
+            let dot = el(r, "span", "terminal-raw-sgr-swatch")
+            r.setStyle(dot, "background", tok.sgrSwatchHex)
+            r.appendChild(pill, dot)
+          r.appendChild(pill, r.createTextNode(tok.pill))
+          r.addEventListener(pill, "click", proc() = discard vm.clickRawToken(tokIdx))
+          r.appendChild(streamWrap, pill)
+      r.appendChild(rawBody, streamWrap)
 
   panel
 
@@ -414,22 +1472,12 @@ when defined(js):
     })(#, #)""".}
 
   const FallbackLineHeightPx = 18.0
-    ## A line's height before one is drawn to measure.
   const
     LinesAboveProperty = cstring"--ct-terminal-lines-above"
-      ## The height of the lines above the held window (`terminal.styl`
-      ## draws it as the line view's `::before`).
     LinesBelowProperty = cstring"--ct-terminal-lines-below"
-      ## The height of the lines below it (the `::after`).
 
   proc decorateTerminalOutput*(panel: isonim_dom.Element;
                                vm: TerminalOutputVM) =
-    ## The line view's layout and its scrubbers. PLAT-51 (left by PLAT-52 to
-    ## here): THE LINE VIEW'S SCROLLBAR IS A SCRUBBER over every line of the
-    ## output (Scrollbar-Scrubbers.md §2), as it is on the terminal and GPUI.
-    ## The lines' `pre` is the scroll container; the panel is a column so it
-    ## fills what the toggle leaves. The lines it shows are reported by its
-    ## host (`ui/panel_host`), or by `mountIsoNimTerminalOutput`.
     let p = cast[JsObject](panel)
     let pre = terminalPreOf(p)
     if pre.isNil:
@@ -447,16 +1495,6 @@ when defined(js):
       current = proc(): int = vm.currentLine(),
       rowHeight = lineHeight,
       paneId = "terminalOutput")
-    # The held window sits at its own place in the output: the `pre` holds
-    # SPACERS as tall as the lines above and below it, so its scroll range
-    # is every line's. They are its `::before` / `::after` (`terminal.styl`),
-    # sized by two custom properties — not padding: a box is never shorter
-    # than its padding, so a padded `pre` grew past the panel whenever the
-    # lines it did not hold were taller than the pane, the panel's flex
-    # could not shrink it, and the press at the scrubber's end landed below
-    # the window (measured: the `pre` alternating between 613 and 1992 px in
-    # a 629 px panel as the window refilled). Content is what a scroll range
-    # is made of; a spacer is content, and the flex shrinks the box around it.
     createEffect proc() =
       let held = vm.lines.val.len
       let start = vm.linesStart.val
@@ -469,17 +1507,11 @@ when defined(js):
       else:
         setStyles(pre, LinesAboveProperty, "0px")
         setStyles(pre, LinesBelowProperty, "0px")
-    # PLAT-70 (Horizontal-Overflow.md §4): the line view's overflow-only
-    # horizontal bar, under the lines, the corner left to neither track.
     discard attachHorizontalScrubber(pre, p, paneId = "terminalOutput",
                                      verticalTrack = true)
 
   proc mountIsoNimTerminalOutput*(container: isonim_dom.Element;
                                   vm: TerminalOutputVM) =
-    ## Mount the panel as a child of ``container`` — for the VS Code
-    ## extension's webview, which is not the panel host, so this also
-    ## reports the lines it shows (Viewport-Driven-Loading Q3): the visible
-    ## lines and the first of them, from the `pre`'s size and scroll.
     let r = WebRenderer()
     let panel = renderTerminalOutputPanel[WebRenderer, isonim_dom.Element](r, vm)
     isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(panel))

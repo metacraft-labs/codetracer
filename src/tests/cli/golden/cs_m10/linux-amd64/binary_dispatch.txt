@@ -1,4 +1,4 @@
-# the dispatch before the loader, and every parse case that did not reach runInitial, through ct: 1001 cases
+# the dispatch before the loader, and every parse case that did not reach runInitial, through ct: 999 cases
 
 ### 1: --deepreview x (retired)
 argv: ct "--deepreview" "x"
@@ -7,7 +7,7 @@ exit: 1
 --- stdout
 --- stderr
 error: `ct --deepreview <PATH>` was retired: use `ct review <PATH>` instead.
-  DeepReview's whole command-line surface is the `ct review` command group:
+  LiveDiff's whole command-line surface is the `ct review` command group:
     ct review <PATH>            open a review over an exported dataset
     ct review collect …         produce a dataset from recordings
     ct review inspect <PATH>    summarise a dataset
@@ -21,7 +21,7 @@ exit: 1
 --- stdout
 --- stderr
 error: `ct --deepreview <PATH>` was retired: use `ct review <PATH>` instead.
-  DeepReview's whole command-line surface is the `ct review` command group:
+  LiveDiff's whole command-line surface is the `ct review` command group:
     ct review <PATH>            open a review over an exported dataset
     ct review collect …         produce a dataset from recordings
     ct review inspect <PATH>    summarise a dataset
@@ -35,7 +35,7 @@ exit: 1
 --- stdout
 --- stderr
 error: `ct --deepreview <PATH>` was retired: use `ct review <PATH>` instead.
-  DeepReview's whole command-line surface is the `ct review` command group:
+  LiveDiff's whole command-line surface is the `ct review` command group:
     ct review <PATH>            open a review over an exported dataset
     ct review collect …         produce a dataset from recordings
     ct review inspect <PATH>    summarise a dataset
@@ -149,7 +149,7 @@ argv: ct "review" "collect" "--help"
 env: (none)
 exit: 0
 --- stdout
-`ct review` — review a diff with its recorded executions (DeepReview).
+`ct review` — review a diff with its recorded executions (LiveDiff).
 
 Usage:
   ct review <PATH>                    open a review over an exported dataset
@@ -179,7 +179,7 @@ argv: ct "review" "inspect" "--help"
 env: (none)
 exit: 0
 --- stdout
-`ct review` — review a diff with its recorded executions (DeepReview).
+`ct review` — review a diff with its recorded executions (LiveDiff).
 
 Usage:
   ct review <PATH>                    open a review over an exported dataset
@@ -211,7 +211,7 @@ exit: 1
 --- stdout
 --- stderr
 error: `ct agent` needs a subcommand.
-`ct agent` — the agent handoff into DeepReview.
+`ct agent` — the agent handoff into LiveDiff.
 
 Usage:
   ct agent evidence <PATH>            hand a review dataset to CodeTracer
@@ -246,7 +246,7 @@ argv: ct "agent" "--help"
 env: (none)
 exit: 0
 --- stdout
-`ct agent` — the agent handoff into DeepReview.
+`ct agent` — the agent handoff into LiveDiff.
 
 Usage:
   ct agent evidence <PATH>            hand a review dataset to CodeTracer
@@ -284,7 +284,7 @@ exit: 1
 --- stdout
 --- stderr
 error: unknown subcommand 'frob' for `ct agent`.
-`ct agent` — the agent handoff into DeepReview.
+`ct agent` — the agent handoff into LiveDiff.
 
 Usage:
   ct agent evidence <PATH>            hand a review dataset to CodeTracer
@@ -6730,27 +6730,7 @@ exit: 0
 --- stderr
 --- end
 
-### 662: ci 42: status help word
-argv: ct "ci" "status" "help"
-env: (none)
-exit: 1
---- stdout
---- stderr
-The subcommand 'status' does not accept arguments\e[0m
-Try \e[36mct --help\e[0m for more information.
---- end
-
-### 663: ci 43: status extra
-argv: ct "ci" "status" "extra"
-env: (none)
-exit: 1
---- stdout
---- stderr
-The subcommand 'status' does not accept arguments\e[0m
-Try \e[36mct --help\e[0m for more information.
---- end
-
-### 664: ci 55: --repo --new-tab <v> (an option between it and its value)
+### 662: ci 55: --repo --new-tab <v> (an option between it and its value)
 argv: ct "ci" "start" "--repo" "--new-tab" "https://g.test/r"
 env: (none)
 exit: 1
@@ -6760,7 +6740,7 @@ The subcommand 'start' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 665: ci 57: --repo missing value (last)
+### 663: ci 57: --repo missing value (last)
 argv: ct "ci" "start" "--repo"
 env: (none)
 exit: 1
@@ -6770,7 +6750,7 @@ The option '\e[34m--repo\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 666: ci 70: --commit --new-tab <v> (an option between it and its value)
+### 664: ci 70: --commit --new-tab <v> (an option between it and its value)
 argv: ct "ci" "start" "--commit" "--new-tab" "abc123"
 env: (none)
 exit: 1
@@ -6780,7 +6760,7 @@ The subcommand 'start' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 667: ci 72: --commit missing value (last)
+### 665: ci 72: --commit missing value (last)
 argv: ct "ci" "start" "--commit"
 env: (none)
 exit: 1
@@ -6790,7 +6770,7 @@ The option '\e[34m--commit\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 668: ci 85: --branch --new-tab <v> (an option between it and its value)
+### 666: ci 85: --branch --new-tab <v> (an option between it and its value)
 argv: ct "ci" "start" "--branch" "--new-tab" "main"
 env: (none)
 exit: 1
@@ -6800,7 +6780,7 @@ The subcommand 'start' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 669: ci 87: --branch missing value (last)
+### 667: ci 87: --branch missing value (last)
 argv: ct "ci" "start" "--branch"
 env: (none)
 exit: 1
@@ -6810,7 +6790,7 @@ The option '\e[34m--branch\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 670: ci 100: --base-commit --new-tab <v> (an option between it and its value)
+### 668: ci 100: --base-commit --new-tab <v> (an option between it and its value)
 argv: ct "ci" "start" "--base-commit" "--new-tab" "def456"
 env: (none)
 exit: 1
@@ -6820,7 +6800,7 @@ The subcommand 'start' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 671: ci 102: --base-commit missing value (last)
+### 669: ci 102: --base-commit missing value (last)
 argv: ct "ci" "start" "--base-commit"
 env: (none)
 exit: 1
@@ -6830,7 +6810,7 @@ The option '\e[34m--base-commit\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 672: ci 105: --base_commit <v> (style variant)
+### 670: ci 105: --base_commit <v> (style variant)
 argv: ct "ci" "start" "--base_commit" "def456"
 env: (none)
 exit: 1
@@ -6840,7 +6820,7 @@ Unrecognized option 'base_commit'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 673: ci 106: --basecommit <v> (style variant)
+### 671: ci 106: --basecommit <v> (style variant)
 argv: ct "ci" "start" "--basecommit" "def456"
 env: (none)
 exit: 1
@@ -6850,7 +6830,7 @@ Unrecognized option 'basecommit'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 674: ci 117: --label --new-tab <v> (an option between it and its value)
+### 672: ci 117: --label --new-tab <v> (an option between it and its value)
 argv: ct "ci" "start" "--label" "--new-tab" "nightly"
 env: (none)
 exit: 1
@@ -6860,7 +6840,7 @@ The subcommand 'start' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 675: ci 119: --label missing value (last)
+### 673: ci 119: --label missing value (last)
 argv: ct "ci" "start" "--label"
 env: (none)
 exit: 1
@@ -6870,7 +6850,7 @@ The option '\e[34m--label\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 676: ci 131: --monitor-processes=maybe
+### 674: ci 131: --monitor-processes=maybe
 argv: ct "ci" "start" "--monitor-processes=maybe"
 env: (none)
 exit: 1
@@ -6880,7 +6860,7 @@ Error while processing the \e[34mmonitor-processes=maybe\e[0m parameter: 'maybe'
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 677: ci 134: --monitor-processes false (next word)
+### 675: ci 134: --monitor-processes false (next word)
 argv: ct "ci" "start" "--monitor-processes" "false"
 env: (none)
 exit: 1
@@ -6890,7 +6870,7 @@ The subcommand 'start' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 678: ci 136: --no-monitor-processes
+### 676: ci 136: --no-monitor-processes
 argv: ct "ci" "start" "--no-monitor-processes"
 env: (none)
 exit: 1
@@ -6900,7 +6880,7 @@ Unrecognized option 'no-monitor-processes'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 679: ci 139: --monitor_processes (style variant)
+### 677: ci 139: --monitor_processes (style variant)
 argv: ct "ci" "start" "--monitor_processes"
 env: (none)
 exit: 1
@@ -6910,7 +6890,7 @@ Unrecognized option 'monitor_processes'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 680: ci 140: --monitorprocesses (style variant)
+### 678: ci 140: --monitorprocesses (style variant)
 argv: ct "ci" "start" "--monitorprocesses"
 env: (none)
 exit: 1
@@ -6920,7 +6900,7 @@ Unrecognized option 'monitorprocesses'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 681: ci 141: unknown long option
+### 679: ci 141: unknown long option
 argv: ct "ci" "start" "--bogus"
 env: (none)
 exit: 1
@@ -6930,7 +6910,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 682: ci 142: unknown long option with value
+### 680: ci 142: unknown long option with value
 argv: ct "ci" "start" "--bogus=1"
 env: (none)
 exit: 1
@@ -6940,7 +6920,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 683: ci 143: unknown short option
+### 681: ci 143: unknown short option
 argv: ct "ci" "start" "-Z"
 env: (none)
 exit: 1
@@ -6950,7 +6930,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 684: ci 144: lone -
+### 682: ci 144: lone -
 argv: ct "ci" "start" "-"
 env: (none)
 exit: 1
@@ -6960,7 +6940,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 685: ci 146: --=v
+### 683: ci 146: --=v
 argv: ct "ci" "start" "--=v"
 env: (none)
 exit: 1
@@ -6970,7 +6950,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 686: ci 147: extra positional
+### 684: ci 147: extra positional
 argv: ct "ci" "start" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -6980,7 +6960,7 @@ The subcommand 'start' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 687: ci 150: --version after the command
+### 685: ci 150: --version after the command
 argv: ct "ci" "start" "--version"
 env: (none)
 exit: 0
@@ -6991,7 +6971,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 688: ci 151: -h after the command
+### 686: ci 151: -h after the command
 argv: ct "ci" "start" "-h"
 env: (none)
 exit: 0
@@ -7000,7 +6980,7 @@ exit: 0
 --- stderr
 --- end
 
-### 689: ci 152: run bare
+### 687: ci 152: run bare
 argv: ct "ci" "run"
 env: (none)
 exit: 1
@@ -7010,7 +6990,7 @@ The required option 'ciRunProgram' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 690: ci 159: --repo= (empty)
+### 688: ci 159: --repo= (empty)
 argv: ct "ci" "run" "--repo=" "cmd"
 env: (none)
 exit: 1
@@ -7020,7 +7000,7 @@ The required option 'ciRunProgram' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 691: ci 165: --repo missing value (last)
+### 689: ci 165: --repo missing value (last)
 argv: ct "ci" "run" "cmd" "--repo"
 env: (none)
 exit: 1
@@ -7030,7 +7010,7 @@ The option '\e[34m--repo\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 692: ci 166: --repo missing value (before the rest)
+### 690: ci 166: --repo missing value (before the rest)
 argv: ct "ci" "run" "--repo" "cmd"
 env: (none)
 exit: 1
@@ -7040,7 +7020,7 @@ The required option 'ciRunProgram' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 693: ci 175: --commit= (empty)
+### 691: ci 175: --commit= (empty)
 argv: ct "ci" "run" "--commit=" "cmd"
 env: (none)
 exit: 1
@@ -7050,7 +7030,7 @@ The required option 'ciRunProgram' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 694: ci 181: --commit missing value (last)
+### 692: ci 181: --commit missing value (last)
 argv: ct "ci" "run" "cmd" "--commit"
 env: (none)
 exit: 1
@@ -7060,7 +7040,7 @@ The option '\e[34m--commit\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 695: ci 182: --commit missing value (before the rest)
+### 693: ci 182: --commit missing value (before the rest)
 argv: ct "ci" "run" "--commit" "cmd"
 env: (none)
 exit: 1
@@ -7070,7 +7050,7 @@ The required option 'ciRunProgram' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 696: ci 191: --branch= (empty)
+### 694: ci 191: --branch= (empty)
 argv: ct "ci" "run" "--branch=" "cmd"
 env: (none)
 exit: 1
@@ -7080,7 +7060,7 @@ The required option 'ciRunProgram' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 697: ci 197: --branch missing value (last)
+### 695: ci 197: --branch missing value (last)
 argv: ct "ci" "run" "cmd" "--branch"
 env: (none)
 exit: 1
@@ -7090,7 +7070,7 @@ The option '\e[34m--branch\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 698: ci 198: --branch missing value (before the rest)
+### 696: ci 198: --branch missing value (before the rest)
 argv: ct "ci" "run" "--branch" "cmd"
 env: (none)
 exit: 1
@@ -7100,7 +7080,7 @@ The required option 'ciRunProgram' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 699: ci 207: --base-commit= (empty)
+### 697: ci 207: --base-commit= (empty)
 argv: ct "ci" "run" "--base-commit=" "cmd"
 env: (none)
 exit: 1
@@ -7110,7 +7090,7 @@ The required option 'ciRunProgram' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 700: ci 213: --base-commit missing value (last)
+### 698: ci 213: --base-commit missing value (last)
 argv: ct "ci" "run" "cmd" "--base-commit"
 env: (none)
 exit: 1
@@ -7120,7 +7100,7 @@ The option '\e[34m--base-commit\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 701: ci 214: --base-commit missing value (before the rest)
+### 699: ci 214: --base-commit missing value (before the rest)
 argv: ct "ci" "run" "--base-commit" "cmd"
 env: (none)
 exit: 1
@@ -7130,7 +7110,7 @@ The required option 'ciRunProgram' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 702: ci 217: --base_commit <v> (style variant)
+### 700: ci 217: --base_commit <v> (style variant)
 argv: ct "ci" "run" "--base_commit" "def456" "cmd"
 env: (none)
 exit: 1
@@ -7140,7 +7120,7 @@ Unrecognized option 'base_commit'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 703: ci 218: --basecommit <v> (style variant)
+### 701: ci 218: --basecommit <v> (style variant)
 argv: ct "ci" "run" "--basecommit" "def456" "cmd"
 env: (none)
 exit: 1
@@ -7150,7 +7130,7 @@ Unrecognized option 'basecommit'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 704: ci 225: --label= (empty)
+### 702: ci 225: --label= (empty)
 argv: ct "ci" "run" "--label=" "cmd"
 env: (none)
 exit: 1
@@ -7160,7 +7140,7 @@ The required option 'ciRunProgram' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 705: ci 231: --label missing value (last)
+### 703: ci 231: --label missing value (last)
 argv: ct "ci" "run" "cmd" "--label"
 env: (none)
 exit: 1
@@ -7170,7 +7150,7 @@ The option '\e[34m--label\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 706: ci 232: --label missing value (before the rest)
+### 704: ci 232: --label missing value (before the rest)
 argv: ct "ci" "run" "--label" "cmd"
 env: (none)
 exit: 1
@@ -7180,7 +7160,7 @@ The required option 'ciRunProgram' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 707: ci 244: --monitor-processes=maybe
+### 705: ci 244: --monitor-processes=maybe
 argv: ct "ci" "run" "--monitor-processes=maybe" "cmd"
 env: (none)
 exit: 1
@@ -7190,7 +7170,7 @@ Error while processing the \e[34mmonitor-processes=maybe\e[0m parameter: 'maybe'
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 708: ci 245: --monitor-processes=
+### 706: ci 245: --monitor-processes=
 argv: ct "ci" "run" "--monitor-processes=" "cmd"
 env: (none)
 exit: 1
@@ -7200,7 +7180,7 @@ Error while processing the \e[34mmonitor-processes=cmd\e[0m parameter: 'cmd' is 
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 709: ci 249: --no-monitor-processes
+### 707: ci 249: --no-monitor-processes
 argv: ct "ci" "run" "--no-monitor-processes" "cmd"
 env: (none)
 exit: 1
@@ -7210,7 +7190,7 @@ Unrecognized option 'no-monitor-processes'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 710: ci 252: --monitor_processes (style variant)
+### 708: ci 252: --monitor_processes (style variant)
 argv: ct "ci" "run" "--monitor_processes" "cmd"
 env: (none)
 exit: 1
@@ -7220,7 +7200,7 @@ Unrecognized option 'monitor_processes'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 711: ci 253: --monitorprocesses (style variant)
+### 709: ci 253: --monitorprocesses (style variant)
 argv: ct "ci" "run" "--monitorprocesses" "cmd"
 env: (none)
 exit: 1
@@ -7230,7 +7210,7 @@ Unrecognized option 'monitorprocesses'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 712: ci 254: unknown long option
+### 710: ci 254: unknown long option
 argv: ct "ci" "run" "--bogus" "cmd"
 env: (none)
 exit: 1
@@ -7240,7 +7220,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 713: ci 255: unknown long option with value
+### 711: ci 255: unknown long option with value
 argv: ct "ci" "run" "--bogus=1" "cmd"
 env: (none)
 exit: 1
@@ -7250,7 +7230,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 714: ci 256: unknown short option
+### 712: ci 256: unknown short option
 argv: ct "ci" "run" "-Z" "cmd"
 env: (none)
 exit: 1
@@ -7260,7 +7240,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 715: ci 257: lone -
+### 713: ci 257: lone -
 argv: ct "ci" "run" "-" "cmd"
 env: (none)
 exit: 1
@@ -7270,7 +7250,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 716: ci 259: --=v
+### 714: ci 259: --=v
 argv: ct "ci" "run" "--=v" "cmd"
 env: (none)
 exit: 1
@@ -7280,7 +7260,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 717: ci 263: --version after the command
+### 715: ci 263: --version after the command
 argv: ct "ci" "run" "--version" "cmd"
 env: (none)
 exit: 0
@@ -7291,7 +7271,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 718: ci 264: -h after the command
+### 716: ci 264: -h after the command
 argv: ct "ci" "run" "-h" "cmd"
 env: (none)
 exit: 0
@@ -7300,7 +7280,7 @@ exit: 0
 --- stderr
 --- end
 
-### 719: ci 275: --record=maybe
+### 717: ci 275: --record=maybe
 argv: ct "ci" "run" "--record=maybe" "cmd"
 env: (none)
 exit: 1
@@ -7310,7 +7290,7 @@ Error while processing the \e[34mrecord=maybe\e[0m parameter: 'maybe' is not a v
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 720: ci 276: --record=
+### 718: ci 276: --record=
 argv: ct "ci" "run" "--record=" "cmd"
 env: (none)
 exit: 1
@@ -7320,7 +7300,7 @@ Error while processing the \e[34mrecord=cmd\e[0m parameter: 'cmd' is not a valid
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 721: ci 280: --no-record
+### 719: ci 280: --no-record
 argv: ct "ci" "run" "--no-record" "cmd"
 env: (none)
 exit: 1
@@ -7330,7 +7310,7 @@ Unrecognized option 'no-record'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 722: ci 283: attach no id
+### 720: ci 283: attach no id
 argv: ct "ci" "attach"
 env: (none)
 exit: 1
@@ -7340,7 +7320,7 @@ The required option 'ciAttachRunId' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 723: ci 285: attach two ids
+### 721: ci 285: attach two ids
 argv: ct "ci" "attach" "r1" "r2"
 env: (none)
 exit: 1
@@ -7350,7 +7330,7 @@ The subcommand 'attach' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 724: ci 286: unknown long option
+### 722: ci 286: unknown long option
 argv: ct "ci" "attach" "--bogus" "r1"
 env: (none)
 exit: 1
@@ -7360,7 +7340,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 725: ci 287: unknown long option with value
+### 723: ci 287: unknown long option with value
 argv: ct "ci" "attach" "--bogus=1" "r1"
 env: (none)
 exit: 1
@@ -7370,7 +7350,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 726: ci 288: unknown short option
+### 724: ci 288: unknown short option
 argv: ct "ci" "attach" "-Z" "r1"
 env: (none)
 exit: 1
@@ -7380,7 +7360,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 727: ci 289: lone -
+### 725: ci 289: lone -
 argv: ct "ci" "attach" "-" "r1"
 env: (none)
 exit: 1
@@ -7390,7 +7370,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 728: ci 291: --=v
+### 726: ci 291: --=v
 argv: ct "ci" "attach" "--=v" "r1"
 env: (none)
 exit: 1
@@ -7400,7 +7380,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 729: ci 292: extra positional
+### 727: ci 292: extra positional
 argv: ct "ci" "attach" "r1" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -7410,7 +7390,7 @@ The subcommand 'attach' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 730: ci 295: --version after the command
+### 728: ci 295: --version after the command
 argv: ct "ci" "attach" "--version" "r1"
 env: (none)
 exit: 0
@@ -7421,7 +7401,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 731: ci 296: -h after the command
+### 729: ci 296: -h after the command
 argv: ct "ci" "attach" "-h" "r1"
 env: (none)
 exit: 0
@@ -7430,7 +7410,7 @@ exit: 0
 --- stderr
 --- end
 
-### 732: ci 297: exec bare
+### 730: ci 297: exec bare
 argv: ct "ci" "exec"
 env: (none)
 exit: 1
@@ -7440,7 +7420,7 @@ The required option 'ciExecProgram' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 733: ci 300: exec cmd args that look like options
+### 731: ci 300: exec cmd args that look like options
 argv: ct "ci" "exec" "cmd" "-x" "--y"
 env: (none)
 exit: 1
@@ -7450,7 +7430,7 @@ Unrecognized option 'x'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 734: ci 310: --monitor-processes=maybe
+### 732: ci 310: --monitor-processes=maybe
 argv: ct "ci" "exec" "--monitor-processes=maybe" "cmd"
 env: (none)
 exit: 1
@@ -7460,7 +7440,7 @@ Error while processing the \e[34mmonitor-processes=maybe\e[0m parameter: 'maybe'
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 735: ci 311: --monitor-processes=
+### 733: ci 311: --monitor-processes=
 argv: ct "ci" "exec" "--monitor-processes=" "cmd"
 env: (none)
 exit: 1
@@ -7470,7 +7450,7 @@ Error while processing the \e[34mmonitor-processes=cmd\e[0m parameter: 'cmd' is 
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 736: ci 315: --no-monitor-processes
+### 734: ci 315: --no-monitor-processes
 argv: ct "ci" "exec" "--no-monitor-processes" "cmd"
 env: (none)
 exit: 1
@@ -7480,7 +7460,7 @@ Unrecognized option 'no-monitor-processes'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 737: ci 318: --monitor_processes (style variant)
+### 735: ci 318: --monitor_processes (style variant)
 argv: ct "ci" "exec" "--monitor_processes" "cmd"
 env: (none)
 exit: 1
@@ -7490,7 +7470,7 @@ Unrecognized option 'monitor_processes'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 738: ci 319: --monitorprocesses (style variant)
+### 736: ci 319: --monitorprocesses (style variant)
 argv: ct "ci" "exec" "--monitorprocesses" "cmd"
 env: (none)
 exit: 1
@@ -7500,7 +7480,7 @@ Unrecognized option 'monitorprocesses'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 739: ci 329: --record=maybe
+### 737: ci 329: --record=maybe
 argv: ct "ci" "exec" "--record=maybe" "cmd"
 env: (none)
 exit: 1
@@ -7510,7 +7490,7 @@ Error while processing the \e[34mrecord=maybe\e[0m parameter: 'maybe' is not a v
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 740: ci 330: --record=
+### 738: ci 330: --record=
 argv: ct "ci" "exec" "--record=" "cmd"
 env: (none)
 exit: 1
@@ -7520,7 +7500,7 @@ Error while processing the \e[34mrecord=cmd\e[0m parameter: 'cmd' is not a valid
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 741: ci 334: --no-record
+### 739: ci 334: --no-record
 argv: ct "ci" "exec" "--no-record" "cmd"
 env: (none)
 exit: 1
@@ -7530,7 +7510,7 @@ Unrecognized option 'no-record'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 742: ci 337: unknown long option
+### 740: ci 337: unknown long option
 argv: ct "ci" "exec" "--bogus" "cmd"
 env: (none)
 exit: 1
@@ -7540,7 +7520,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 743: ci 338: unknown long option with value
+### 741: ci 338: unknown long option with value
 argv: ct "ci" "exec" "--bogus=1" "cmd"
 env: (none)
 exit: 1
@@ -7550,7 +7530,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 744: ci 339: unknown short option
+### 742: ci 339: unknown short option
 argv: ct "ci" "exec" "-Z" "cmd"
 env: (none)
 exit: 1
@@ -7560,7 +7540,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 745: ci 340: lone -
+### 743: ci 340: lone -
 argv: ct "ci" "exec" "-" "cmd"
 env: (none)
 exit: 1
@@ -7570,7 +7550,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 746: ci 342: --=v
+### 744: ci 342: --=v
 argv: ct "ci" "exec" "--=v" "cmd"
 env: (none)
 exit: 1
@@ -7580,7 +7560,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 747: ci 346: --version after the command
+### 745: ci 346: --version after the command
 argv: ct "ci" "exec" "--version" "cmd"
 env: (none)
 exit: 0
@@ -7591,7 +7571,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 748: ci 347: -h after the command
+### 746: ci 347: -h after the command
 argv: ct "ci" "exec" "-h" "cmd"
 env: (none)
 exit: 0
@@ -7600,7 +7580,7 @@ exit: 0
 --- stderr
 --- end
 
-### 749: ci 361: --status --new-tab <v> (an option between it and its value)
+### 747: ci 361: --status --new-tab <v> (an option between it and its value)
 argv: ct "ci" "finish" "--status" "--new-tab" "passed"
 env: (none)
 exit: 1
@@ -7610,7 +7590,7 @@ The subcommand 'finish' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 750: ci 363: --status missing value (last)
+### 748: ci 363: --status missing value (last)
 argv: ct "ci" "finish" "--status"
 env: (none)
 exit: 1
@@ -7620,7 +7600,7 @@ The option '\e[34m--status\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 751: ci 366: unknown long option
+### 749: ci 366: unknown long option
 argv: ct "ci" "finish" "--bogus"
 env: (none)
 exit: 1
@@ -7630,7 +7610,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 752: ci 367: unknown long option with value
+### 750: ci 367: unknown long option with value
 argv: ct "ci" "finish" "--bogus=1"
 env: (none)
 exit: 1
@@ -7640,7 +7620,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 753: ci 368: unknown short option
+### 751: ci 368: unknown short option
 argv: ct "ci" "finish" "-Z"
 env: (none)
 exit: 1
@@ -7650,7 +7630,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 754: ci 369: lone -
+### 752: ci 369: lone -
 argv: ct "ci" "finish" "-"
 env: (none)
 exit: 1
@@ -7660,7 +7640,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 755: ci 371: --=v
+### 753: ci 371: --=v
 argv: ct "ci" "finish" "--=v"
 env: (none)
 exit: 1
@@ -7670,7 +7650,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 756: ci 372: extra positional
+### 754: ci 372: extra positional
 argv: ct "ci" "finish" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -7680,7 +7660,7 @@ The subcommand 'finish' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 757: ci 375: --version after the command
+### 755: ci 375: --version after the command
 argv: ct "ci" "finish" "--version"
 env: (none)
 exit: 0
@@ -7691,7 +7671,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 758: ci 376: -h after the command
+### 756: ci 376: -h after the command
 argv: ct "ci" "finish" "-h"
 env: (none)
 exit: 0
@@ -7700,7 +7680,7 @@ exit: 0
 --- stderr
 --- end
 
-### 759: ci 377: log no message
+### 757: ci 377: log no message
 argv: ct "ci" "log"
 env: (none)
 exit: 1
@@ -7710,7 +7690,7 @@ The required option 'ciLogMessage' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 760: ci 379: log two words
+### 758: ci 379: log two words
 argv: ct "ci" "log" "a" "b"
 env: (none)
 exit: 1
@@ -7720,7 +7700,7 @@ The subcommand 'log' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 761: ci 383: unknown long option
+### 759: ci 383: unknown long option
 argv: ct "ci" "--bogus"
 env: (none)
 exit: 1
@@ -7730,7 +7710,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 762: ci 384: unknown long option with value
+### 760: ci 384: unknown long option with value
 argv: ct "ci" "--bogus=1"
 env: (none)
 exit: 1
@@ -7740,7 +7720,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 763: ci 385: unknown short option
+### 761: ci 385: unknown short option
 argv: ct "ci" "-Z"
 env: (none)
 exit: 1
@@ -7750,7 +7730,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 764: ci 386: lone -
+### 762: ci 386: lone -
 argv: ct "ci" "-"
 env: (none)
 exit: 1
@@ -7760,7 +7740,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 765: ci 388: --=v
+### 763: ci 388: --=v
 argv: ct "ci" "--=v"
 env: (none)
 exit: 1
@@ -7770,7 +7750,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 766: ci 389: extra positional
+### 764: ci 389: extra positional
 argv: ct "ci" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -7780,7 +7760,7 @@ The subcommand 'ci' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 767: ci 392: --version after the command
+### 765: ci 392: --version after the command
 argv: ct "ci" "--version"
 env: (none)
 exit: 0
@@ -7791,7 +7771,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 768: ci 393: -h after the command
+### 766: ci 393: -h after the command
 argv: ct "ci" "-h"
 env: (none)
 exit: 0
@@ -7800,7 +7780,7 @@ exit: 0
 --- stderr
 --- end
 
-### 769: index-diff 1: no arguments
+### 767: index-diff 1: no arguments
 argv: ct "index-diff"
 env: (none)
 exit: 1
@@ -7810,7 +7790,7 @@ The required option 'indexDiffTracePath' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 770: index-diff 3: one argument too many
+### 768: index-diff 3: one argument too many
 argv: ct "index-diff" "trace1" "surplus"
 env: (none)
 exit: 1
@@ -7820,7 +7800,7 @@ The subcommand 'index-diff' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 771: index-diff 4: an argument starting with -
+### 769: index-diff 4: an argument starting with -
 argv: ct "index-diff" "-a"
 env: (none)
 exit: 1
@@ -7830,7 +7810,7 @@ Unrecognized option 'a'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 772: index-diff 5: unknown long option
+### 770: index-diff 5: unknown long option
 argv: ct "index-diff" "--bogus" "trace1"
 env: (none)
 exit: 1
@@ -7840,7 +7820,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 773: index-diff 6: unknown long option with value
+### 771: index-diff 6: unknown long option with value
 argv: ct "index-diff" "--bogus=1" "trace1"
 env: (none)
 exit: 1
@@ -7850,7 +7830,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 774: index-diff 7: unknown short option
+### 772: index-diff 7: unknown short option
 argv: ct "index-diff" "-Z" "trace1"
 env: (none)
 exit: 1
@@ -7860,7 +7840,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 775: index-diff 8: lone -
+### 773: index-diff 8: lone -
 argv: ct "index-diff" "-" "trace1"
 env: (none)
 exit: 1
@@ -7870,7 +7850,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 776: index-diff 10: --=v
+### 774: index-diff 10: --=v
 argv: ct "index-diff" "--=v" "trace1"
 env: (none)
 exit: 1
@@ -7880,7 +7860,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 777: index-diff 11: extra positional
+### 775: index-diff 11: extra positional
 argv: ct "index-diff" "trace1" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -7890,7 +7870,7 @@ The subcommand 'index-diff' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 778: index-diff 14: --version after the command
+### 776: index-diff 14: --version after the command
 argv: ct "index-diff" "--version" "trace1"
 env: (none)
 exit: 0
@@ -7901,7 +7881,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 779: index-diff 15: -h after the command
+### 777: index-diff 15: -h after the command
 argv: ct "index-diff" "-h" "trace1"
 env: (none)
 exit: 0
@@ -7910,7 +7890,7 @@ exit: 0
 --- stderr
 --- end
 
-### 780: edit 1: no arguments
+### 778: edit 1: no arguments
 argv: ct "edit"
 env: (none)
 exit: 1
@@ -7920,7 +7900,7 @@ The required option 'editPath' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 781: edit 3: one argument too many
+### 779: edit 3: one argument too many
 argv: ct "edit" "path1" "surplus"
 env: (none)
 exit: 1
@@ -7930,7 +7910,7 @@ The subcommand 'edit' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 782: edit 4: an argument starting with -
+### 780: edit 4: an argument starting with -
 argv: ct "edit" "-a"
 env: (none)
 exit: 1
@@ -7940,7 +7920,7 @@ Unrecognized option 'a'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 783: edit 5: unknown long option
+### 781: edit 5: unknown long option
 argv: ct "edit" "--bogus" "path1"
 env: (none)
 exit: 1
@@ -7950,7 +7930,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 784: edit 6: unknown long option with value
+### 782: edit 6: unknown long option with value
 argv: ct "edit" "--bogus=1" "path1"
 env: (none)
 exit: 1
@@ -7960,7 +7940,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 785: edit 7: unknown short option
+### 783: edit 7: unknown short option
 argv: ct "edit" "-Z" "path1"
 env: (none)
 exit: 1
@@ -7970,7 +7950,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 786: edit 8: lone -
+### 784: edit 8: lone -
 argv: ct "edit" "-" "path1"
 env: (none)
 exit: 1
@@ -7980,7 +7960,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 787: edit 10: --=v
+### 785: edit 10: --=v
 argv: ct "edit" "--=v" "path1"
 env: (none)
 exit: 1
@@ -7990,7 +7970,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 788: edit 11: extra positional
+### 786: edit 11: extra positional
 argv: ct "edit" "path1" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -8000,7 +7980,7 @@ The subcommand 'edit' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 789: edit 14: --version after the command
+### 787: edit 14: --version after the command
 argv: ct "edit" "--version" "path1"
 env: (none)
 exit: 0
@@ -8011,7 +7991,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 790: edit 15: -h after the command
+### 788: edit 15: -h after the command
 argv: ct "edit" "-h" "path1"
 env: (none)
 exit: 0
@@ -8020,7 +8000,7 @@ exit: 0
 --- stderr
 --- end
 
-### 791: trace-metadata 12: --id --new-tab <v> (an option between it and its value)
+### 789: trace-metadata 12: --id --new-tab <v> (an option between it and its value)
 argv: ct "trace-metadata" "--id" "--new-tab" "0190d7a0"
 env: (none)
 exit: 1
@@ -8030,7 +8010,7 @@ The subcommand 'trace-metadata' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 792: trace-metadata 14: --id missing value (last)
+### 790: trace-metadata 14: --id missing value (last)
 argv: ct "trace-metadata" "--id"
 env: (none)
 exit: 1
@@ -8040,7 +8020,7 @@ The option '\e[34m--id\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 793: trace-metadata 27: --path --new-tab <v> (an option between it and its value)
+### 791: trace-metadata 27: --path --new-tab <v> (an option between it and its value)
 argv: ct "trace-metadata" "--path" "--new-tab" "/t"
 env: (none)
 exit: 1
@@ -8050,7 +8030,7 @@ The subcommand 'trace-metadata' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 794: trace-metadata 29: --path missing value (last)
+### 792: trace-metadata 29: --path missing value (last)
 argv: ct "trace-metadata" "--path"
 env: (none)
 exit: 1
@@ -8060,7 +8040,7 @@ The option '\e[34m--path\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 795: trace-metadata 39: -R <v> (other case)
+### 793: trace-metadata 39: -R <v> (other case)
 argv: ct "trace-metadata" "-R" "42"
 env: (none)
 exit: 1
@@ -8070,7 +8050,7 @@ Unrecognized option 'R'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 796: trace-metadata 43: --record-pid bad x
+### 794: trace-metadata 43: --record-pid bad x
 argv: ct "trace-metadata" "--record-pid" "x"
 env: (none)
 exit: 1
@@ -8080,7 +8060,7 @@ Error while processing the \e[34mrecord-pid=x\e[0m parameter: invalid integer: x
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 797: trace-metadata 44: --record-pid=bad x
+### 795: trace-metadata 44: --record-pid=bad x
 argv: ct "trace-metadata" "--record-pid=x"
 env: (none)
 exit: 1
@@ -8090,7 +8070,7 @@ Error while processing the \e[34mrecord-pid=x\e[0m parameter: invalid integer: x
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 798: trace-metadata 45: --record-pid empty
+### 796: trace-metadata 45: --record-pid empty
 argv: ct "trace-metadata" "--record-pid" ""
 env: (none)
 exit: 1
@@ -8100,7 +8080,7 @@ Error while processing the \e[34mrecord-pid=\e[0m parameter: invalid integer: \e
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 799: trace-metadata 46: --record-pid= (empty)
+### 797: trace-metadata 46: --record-pid= (empty)
 argv: ct "trace-metadata" "--record-pid="
 env: (none)
 exit: 1
@@ -8110,7 +8090,7 @@ Error while processing the \e[34mrecord-pid=\e[0m parameter: invalid integer: \e
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 800: trace-metadata 48: --record-pid -x (value starts with -)
+### 798: trace-metadata 48: --record-pid -x (value starts with -)
 argv: ct "trace-metadata" "--record-pid" "-x"
 env: (none)
 exit: 1
@@ -8120,7 +8100,7 @@ Error while processing the \e[34mrecord-pid=-x\e[0m parameter: invalid integer: 
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 801: trace-metadata 49: --record-pid --x (value starts with --)
+### 799: trace-metadata 49: --record-pid --x (value starts with --)
 argv: ct "trace-metadata" "--record-pid" "--x"
 env: (none)
 exit: 1
@@ -8130,7 +8110,7 @@ Error while processing the \e[34mrecord-pid=--x\e[0m parameter: invalid integer:
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 802: trace-metadata 50: --record-pid --new-tab <v> (an option between it and its value)
+### 800: trace-metadata 50: --record-pid --new-tab <v> (an option between it and its value)
 argv: ct "trace-metadata" "--record-pid" "--new-tab" "42"
 env: (none)
 exit: 1
@@ -8140,7 +8120,7 @@ Error while processing the \e[34mrecord-pid=--new-tab\e[0m parameter: invalid in
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 803: trace-metadata 52: --record-pid missing value (last)
+### 801: trace-metadata 52: --record-pid missing value (last)
 argv: ct "trace-metadata" "--record-pid"
 env: (none)
 exit: 1
@@ -8150,7 +8130,7 @@ The option '\e[34m--record-pid\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 804: trace-metadata 55: --record_pid <v> (style variant)
+### 802: trace-metadata 55: --record_pid <v> (style variant)
 argv: ct "trace-metadata" "--record_pid" "42"
 env: (none)
 exit: 1
@@ -8160,7 +8140,7 @@ Unrecognized option 'record_pid'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 805: trace-metadata 56: --recordpid <v> (style variant)
+### 803: trace-metadata 56: --recordpid <v> (style variant)
 argv: ct "trace-metadata" "--recordpid" "42"
 env: (none)
 exit: 1
@@ -8170,7 +8150,7 @@ Unrecognized option 'recordpid'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 806: trace-metadata 67: --program --new-tab <v> (an option between it and its value)
+### 804: trace-metadata 67: --program --new-tab <v> (an option between it and its value)
 argv: ct "trace-metadata" "--program" "--new-tab" "prog"
 env: (none)
 exit: 1
@@ -8180,7 +8160,7 @@ The subcommand 'trace-metadata' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 807: trace-metadata 69: --program missing value (last)
+### 805: trace-metadata 69: --program missing value (last)
 argv: ct "trace-metadata" "--program"
 env: (none)
 exit: 1
@@ -8190,7 +8170,7 @@ The option '\e[34m--program\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 808: trace-metadata 81: --recent=maybe
+### 806: trace-metadata 81: --recent=maybe
 argv: ct "trace-metadata" "--recent=maybe"
 env: (none)
 exit: 1
@@ -8200,7 +8180,7 @@ Error while processing the \e[34mrecent=maybe\e[0m parameter: 'maybe' is not a v
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 809: trace-metadata 84: --recent false (next word)
+### 807: trace-metadata 84: --recent false (next word)
 argv: ct "trace-metadata" "--recent" "false"
 env: (none)
 exit: 1
@@ -8210,7 +8190,7 @@ The subcommand 'trace-metadata' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 810: trace-metadata 86: --no-recent
+### 808: trace-metadata 86: --no-recent
 argv: ct "trace-metadata" "--no-recent"
 env: (none)
 exit: 1
@@ -8220,7 +8200,7 @@ Unrecognized option 'no-recent'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 811: trace-metadata 98: --recent-folders=maybe
+### 809: trace-metadata 98: --recent-folders=maybe
 argv: ct "trace-metadata" "--recent-folders=maybe"
 env: (none)
 exit: 1
@@ -8230,7 +8210,7 @@ Error while processing the \e[34mrecent-folders=maybe\e[0m parameter: 'maybe' is
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 812: trace-metadata 101: --recent-folders false (next word)
+### 810: trace-metadata 101: --recent-folders false (next word)
 argv: ct "trace-metadata" "--recent-folders" "false"
 env: (none)
 exit: 1
@@ -8240,7 +8220,7 @@ The subcommand 'trace-metadata' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 813: trace-metadata 103: --no-recent-folders
+### 811: trace-metadata 103: --no-recent-folders
 argv: ct "trace-metadata" "--no-recent-folders"
 env: (none)
 exit: 1
@@ -8250,7 +8230,7 @@ Unrecognized option 'no-recent-folders'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 814: trace-metadata 106: --recent_folders (style variant)
+### 812: trace-metadata 106: --recent_folders (style variant)
 argv: ct "trace-metadata" "--recent_folders"
 env: (none)
 exit: 1
@@ -8260,7 +8240,7 @@ Unrecognized option 'recent_folders'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 815: trace-metadata 107: --recentfolders (style variant)
+### 813: trace-metadata 107: --recentfolders (style variant)
 argv: ct "trace-metadata" "--recentfolders"
 env: (none)
 exit: 1
@@ -8270,7 +8250,7 @@ Unrecognized option 'recentfolders'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 816: trace-metadata 118: --add-recent-folder --new-tab <v> (an option between it and its value)
+### 814: trace-metadata 118: --add-recent-folder --new-tab <v> (an option between it and its value)
 argv: ct "trace-metadata" "--add-recent-folder" "--new-tab" "/f"
 env: (none)
 exit: 1
@@ -8280,7 +8260,7 @@ The subcommand 'trace-metadata' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 817: trace-metadata 120: --add-recent-folder missing value (last)
+### 815: trace-metadata 120: --add-recent-folder missing value (last)
 argv: ct "trace-metadata" "--add-recent-folder"
 env: (none)
 exit: 1
@@ -8290,7 +8270,7 @@ The option '\e[34m--add-recent-folder\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 818: trace-metadata 123: --add_recent_folder <v> (style variant)
+### 816: trace-metadata 123: --add_recent_folder <v> (style variant)
 argv: ct "trace-metadata" "--add_recent_folder" "/f"
 env: (none)
 exit: 1
@@ -8300,7 +8280,7 @@ Unrecognized option 'add_recent_folder'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 819: trace-metadata 124: --addrecentfolder <v> (style variant)
+### 817: trace-metadata 124: --addrecentfolder <v> (style variant)
 argv: ct "trace-metadata" "--addrecentfolder" "/f"
 env: (none)
 exit: 1
@@ -8310,7 +8290,7 @@ Unrecognized option 'addrecentfolder'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 820: trace-metadata 132: --limit bad x
+### 818: trace-metadata 132: --limit bad x
 argv: ct "trace-metadata" "--limit" "x"
 env: (none)
 exit: 1
@@ -8320,7 +8300,7 @@ Error while processing the \e[34mlimit=x\e[0m parameter: invalid integer: x\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 821: trace-metadata 133: --limit=bad x
+### 819: trace-metadata 133: --limit=bad x
 argv: ct "trace-metadata" "--limit=x"
 env: (none)
 exit: 1
@@ -8330,7 +8310,7 @@ Error while processing the \e[34mlimit=x\e[0m parameter: invalid integer: x\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 822: trace-metadata 134: --limit empty
+### 820: trace-metadata 134: --limit empty
 argv: ct "trace-metadata" "--limit" ""
 env: (none)
 exit: 1
@@ -8340,7 +8320,7 @@ Error while processing the \e[34mlimit=\e[0m parameter: invalid integer: \e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 823: trace-metadata 135: --limit= (empty)
+### 821: trace-metadata 135: --limit= (empty)
 argv: ct "trace-metadata" "--limit="
 env: (none)
 exit: 1
@@ -8350,7 +8330,7 @@ Error while processing the \e[34mlimit=\e[0m parameter: invalid integer: \e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 824: trace-metadata 137: --limit -x (value starts with -)
+### 822: trace-metadata 137: --limit -x (value starts with -)
 argv: ct "trace-metadata" "--limit" "-x"
 env: (none)
 exit: 1
@@ -8360,7 +8340,7 @@ Error while processing the \e[34mlimit=-x\e[0m parameter: invalid integer: -x\e[
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 825: trace-metadata 138: --limit --x (value starts with --)
+### 823: trace-metadata 138: --limit --x (value starts with --)
 argv: ct "trace-metadata" "--limit" "--x"
 env: (none)
 exit: 1
@@ -8370,7 +8350,7 @@ Error while processing the \e[34mlimit=--x\e[0m parameter: invalid integer: --x\
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 826: trace-metadata 139: --limit --new-tab <v> (an option between it and its value)
+### 824: trace-metadata 139: --limit --new-tab <v> (an option between it and its value)
 argv: ct "trace-metadata" "--limit" "--new-tab" "10"
 env: (none)
 exit: 1
@@ -8380,7 +8360,7 @@ Error while processing the \e[34mlimit=--new-tab\e[0m parameter: invalid integer
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 827: trace-metadata 141: --limit missing value (last)
+### 825: trace-metadata 141: --limit missing value (last)
 argv: ct "trace-metadata" "--limit"
 env: (none)
 exit: 1
@@ -8390,7 +8370,7 @@ The option '\e[34m--limit\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 828: trace-metadata 154: --import-ct --new-tab <v> (an option between it and its value)
+### 826: trace-metadata 154: --import-ct --new-tab <v> (an option between it and its value)
 argv: ct "trace-metadata" "--import-ct" "--new-tab" "/t.ct"
 env: (none)
 exit: 1
@@ -8400,7 +8380,7 @@ The subcommand 'trace-metadata' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 829: trace-metadata 156: --import-ct missing value (last)
+### 827: trace-metadata 156: --import-ct missing value (last)
 argv: ct "trace-metadata" "--import-ct"
 env: (none)
 exit: 1
@@ -8410,7 +8390,7 @@ The option '\e[34m--import-ct\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 830: trace-metadata 159: --import_ct <v> (style variant)
+### 828: trace-metadata 159: --import_ct <v> (style variant)
 argv: ct "trace-metadata" "--import_ct" "/t.ct"
 env: (none)
 exit: 1
@@ -8420,7 +8400,7 @@ Unrecognized option 'import_ct'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 831: trace-metadata 160: --importct <v> (style variant)
+### 829: trace-metadata 160: --importct <v> (style variant)
 argv: ct "trace-metadata" "--importct" "/t.ct"
 env: (none)
 exit: 1
@@ -8430,7 +8410,7 @@ Unrecognized option 'importct'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 832: trace-metadata 171: --import-source --new-tab <v> (an option between it and its value)
+### 830: trace-metadata 171: --import-source --new-tab <v> (an option between it and its value)
 argv: ct "trace-metadata" "--import-source" "--new-tab" "/src"
 env: (none)
 exit: 1
@@ -8440,7 +8420,7 @@ The subcommand 'trace-metadata' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 833: trace-metadata 173: --import-source missing value (last)
+### 831: trace-metadata 173: --import-source missing value (last)
 argv: ct "trace-metadata" "--import-source"
 env: (none)
 exit: 1
@@ -8450,7 +8430,7 @@ The option '\e[34m--import-source\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 834: trace-metadata 176: --import_source <v> (style variant)
+### 832: trace-metadata 176: --import_source <v> (style variant)
 argv: ct "trace-metadata" "--import_source" "/src"
 env: (none)
 exit: 1
@@ -8460,7 +8440,7 @@ Unrecognized option 'import_source'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 835: trace-metadata 177: --importsource <v> (style variant)
+### 833: trace-metadata 177: --importsource <v> (style variant)
 argv: ct "trace-metadata" "--importsource" "/src"
 env: (none)
 exit: 1
@@ -8470,7 +8450,7 @@ Unrecognized option 'importsource'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 836: trace-metadata 187: --test=maybe
+### 834: trace-metadata 187: --test=maybe
 argv: ct "trace-metadata" "--test=maybe"
 env: (none)
 exit: 1
@@ -8480,7 +8460,7 @@ Error while processing the \e[34mtest=maybe\e[0m parameter: 'maybe' is not a val
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 837: trace-metadata 190: --test false (next word)
+### 835: trace-metadata 190: --test false (next word)
 argv: ct "trace-metadata" "--test" "false"
 env: (none)
 exit: 1
@@ -8490,7 +8470,7 @@ The subcommand 'trace-metadata' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 838: trace-metadata 192: --no-test
+### 836: trace-metadata 192: --no-test
 argv: ct "trace-metadata" "--no-test"
 env: (none)
 exit: 1
@@ -8500,7 +8480,7 @@ Unrecognized option 'no-test'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 839: trace-metadata 195: a positional
+### 837: trace-metadata 195: a positional
 argv: ct "trace-metadata" "word"
 env: (none)
 exit: 1
@@ -8510,7 +8490,7 @@ The subcommand 'trace-metadata' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 840: trace-metadata 197: unknown long option
+### 838: trace-metadata 197: unknown long option
 argv: ct "trace-metadata" "--bogus"
 env: (none)
 exit: 1
@@ -8520,7 +8500,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 841: trace-metadata 198: unknown long option with value
+### 839: trace-metadata 198: unknown long option with value
 argv: ct "trace-metadata" "--bogus=1"
 env: (none)
 exit: 1
@@ -8530,7 +8510,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 842: trace-metadata 199: unknown short option
+### 840: trace-metadata 199: unknown short option
 argv: ct "trace-metadata" "-Z"
 env: (none)
 exit: 1
@@ -8540,7 +8520,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 843: trace-metadata 200: lone -
+### 841: trace-metadata 200: lone -
 argv: ct "trace-metadata" "-"
 env: (none)
 exit: 1
@@ -8550,7 +8530,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 844: trace-metadata 202: --=v
+### 842: trace-metadata 202: --=v
 argv: ct "trace-metadata" "--=v"
 env: (none)
 exit: 1
@@ -8560,7 +8540,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 845: trace-metadata 203: extra positional
+### 843: trace-metadata 203: extra positional
 argv: ct "trace-metadata" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -8570,7 +8550,7 @@ The subcommand 'trace-metadata' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 846: trace-metadata 206: --version after the command
+### 844: trace-metadata 206: --version after the command
 argv: ct "trace-metadata" "--version"
 env: (none)
 exit: 0
@@ -8581,7 +8561,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 847: trace-metadata 207: -h after the command
+### 845: trace-metadata 207: -h after the command
 argv: ct "trace-metadata" "-h"
 env: (none)
 exit: 0
@@ -8590,7 +8570,7 @@ exit: 0
 --- stderr
 --- end
 
-### 848: start_backend 1: no kind
+### 846: start_backend 1: no kind
 argv: ct "start_backend"
 env: (none)
 exit: 1
@@ -8600,7 +8580,7 @@ The required option 'backendKind' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 849: start_backend 4: two kinds
+### 847: start_backend 4: two kinds
 argv: ct "start_backend" "db" "rr"
 env: (none)
 exit: 1
@@ -8610,7 +8590,7 @@ The subcommand 'start_backend' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 850: start_backend 5: start-backend spelling
+### 848: start_backend 5: start-backend spelling
 argv: ct "start-backend" "db"
 env: (none)
 exit: 1
@@ -8620,7 +8600,7 @@ ct has no such subcommand\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 851: start_backend 16: --stdio=maybe
+### 849: start_backend 16: --stdio=maybe
 argv: ct "start_backend" "--stdio=maybe" "db"
 env: (none)
 exit: 1
@@ -8630,7 +8610,7 @@ Error while processing the \e[34mstdio=maybe\e[0m parameter: 'maybe' is not a va
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 852: start_backend 17: --stdio=
+### 850: start_backend 17: --stdio=
 argv: ct "start_backend" "--stdio=" "db"
 env: (none)
 exit: 1
@@ -8640,7 +8620,7 @@ Error while processing the \e[34mstdio=db\e[0m parameter: 'db' is not a valid bo
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 853: start_backend 19: --stdio false (next word)
+### 851: start_backend 19: --stdio false (next word)
 argv: ct "start_backend" "--stdio" "false" "db"
 env: (none)
 exit: 1
@@ -8650,7 +8630,7 @@ The subcommand 'start_backend' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 854: start_backend 21: --no-stdio
+### 852: start_backend 21: --no-stdio
 argv: ct "start_backend" "--no-stdio" "db"
 env: (none)
 exit: 1
@@ -8660,7 +8640,7 @@ Unrecognized option 'no-stdio'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 855: start_backend 30: --socket-path= (empty)
+### 853: start_backend 30: --socket-path= (empty)
 argv: ct "start_backend" "--socket-path=" "db"
 env: (none)
 exit: 1
@@ -8670,7 +8650,7 @@ The required option 'backendKind' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 856: start_backend 34: --socket-path --new-tab <v> (an option between it and its value)
+### 854: start_backend 34: --socket-path --new-tab <v> (an option between it and its value)
 argv: ct "start_backend" "--socket-path" "--new-tab" "/s.sock" "db"
 env: (none)
 exit: 1
@@ -8680,7 +8660,7 @@ The subcommand 'start_backend' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 857: start_backend 36: --socket-path missing value (last)
+### 855: start_backend 36: --socket-path missing value (last)
 argv: ct "start_backend" "db" "--socket-path"
 env: (none)
 exit: 1
@@ -8690,7 +8670,7 @@ The option '\e[34m--socket-path\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 858: start_backend 37: --socket-path missing value (before the rest)
+### 856: start_backend 37: --socket-path missing value (before the rest)
 argv: ct "start_backend" "--socket-path" "db"
 env: (none)
 exit: 1
@@ -8700,7 +8680,7 @@ The required option 'backendKind' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 859: start_backend 40: --socket_path <v> (style variant)
+### 857: start_backend 40: --socket_path <v> (style variant)
 argv: ct "start_backend" "--socket_path" "/s.sock" "db"
 env: (none)
 exit: 1
@@ -8710,7 +8690,7 @@ Unrecognized option 'socket_path'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 860: start_backend 41: --socketpath <v> (style variant)
+### 858: start_backend 41: --socketpath <v> (style variant)
 argv: ct "start_backend" "--socketpath" "/s.sock" "db"
 env: (none)
 exit: 1
@@ -8720,7 +8700,7 @@ Unrecognized option 'socketpath'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 861: start_backend 43: unknown long option
+### 859: start_backend 43: unknown long option
 argv: ct "start_backend" "--bogus" "db"
 env: (none)
 exit: 1
@@ -8730,7 +8710,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 862: start_backend 44: unknown long option with value
+### 860: start_backend 44: unknown long option with value
 argv: ct "start_backend" "--bogus=1" "db"
 env: (none)
 exit: 1
@@ -8740,7 +8720,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 863: start_backend 45: unknown short option
+### 861: start_backend 45: unknown short option
 argv: ct "start_backend" "-Z" "db"
 env: (none)
 exit: 1
@@ -8750,7 +8730,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 864: start_backend 46: lone -
+### 862: start_backend 46: lone -
 argv: ct "start_backend" "-" "db"
 env: (none)
 exit: 1
@@ -8760,7 +8740,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 865: start_backend 48: --=v
+### 863: start_backend 48: --=v
 argv: ct "start_backend" "--=v" "db"
 env: (none)
 exit: 1
@@ -8770,7 +8750,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 866: start_backend 49: extra positional
+### 864: start_backend 49: extra positional
 argv: ct "start_backend" "db" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -8780,7 +8760,7 @@ The subcommand 'start_backend' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 867: start_backend 52: --version after the command
+### 865: start_backend 52: --version after the command
 argv: ct "start_backend" "--version" "db"
 env: (none)
 exit: 0
@@ -8791,7 +8771,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 868: start_backend 53: -h after the command
+### 866: start_backend 53: -h after the command
 argv: ct "start_backend" "-h" "db"
 env: (none)
 exit: 0
@@ -8800,7 +8780,7 @@ exit: 0
 --- stderr
 --- end
 
-### 869: trace 2: subcommand bogus
+### 867: trace 2: subcommand bogus
 argv: ct "trace" "bogus"
 env: (none)
 exit: 1
@@ -8810,7 +8790,7 @@ The subcommand 'trace' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 870: trace 4: subcommand EXPORT
+### 868: trace 4: subcommand EXPORT
 argv: ct "trace" "EXPORT"
 env: (none)
 exit: 1
@@ -8820,7 +8800,7 @@ The required option 'output' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 871: trace 5: subcommand extract_gfx
+### 869: trace 5: subcommand extract_gfx
 argv: ct "trace" "extract_gfx"
 env: (none)
 exit: 1
@@ -8830,7 +8810,7 @@ The subcommand 'trace' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 872: trace 6: subcommand extractgfx
+### 870: trace 6: subcommand extractgfx
 argv: ct "trace" "extractgfx"
 env: (none)
 exit: 1
@@ -8840,7 +8820,7 @@ The subcommand 'trace' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 873: trace 7: subcommand omniscient_prep
+### 871: trace 7: subcommand omniscient_prep
 argv: ct "trace" "omniscient_prep"
 env: (none)
 exit: 1
@@ -8850,7 +8830,7 @@ The subcommand 'trace' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 874: trace 8: help word
+### 872: trace 8: help word
 argv: ct "trace" "help"
 env: (none)
 exit: 0
@@ -8859,7 +8839,7 @@ exit: 0
 --- stderr
 --- end
 
-### 875: trace 9: extract-gfx bare
+### 873: trace 9: extract-gfx bare
 argv: ct "trace" "extract-gfx"
 env: (none)
 exit: 1
@@ -8869,7 +8849,7 @@ The required option 'output-dir' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 876: trace 10: extract-gfx path only
+### 874: trace 10: extract-gfx path only
 argv: ct "trace" "extract-gfx" "t.ct"
 env: (none)
 exit: 1
@@ -8879,7 +8859,7 @@ The required option 'output-dir' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 877: trace 11: extract-gfx -o only
+### 875: trace 11: extract-gfx -o only
 argv: ct "trace" "extract-gfx" "-o" "/d"
 env: (none)
 exit: 1
@@ -8889,7 +8869,7 @@ The required option 'traceExtractGfxPath' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 878: trace 19: -O <v> (other case)
+### 876: trace 19: -O <v> (other case)
 argv: ct "trace" "extract-gfx" "-O" "/d" "t.ct"
 env: (none)
 exit: 1
@@ -8899,7 +8879,7 @@ Unrecognized option 'O'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 879: trace 24: --output-dir= (empty)
+### 877: trace 24: --output-dir= (empty)
 argv: ct "trace" "extract-gfx" "--output-dir=" "t.ct"
 env: (none)
 exit: 1
@@ -8909,7 +8889,7 @@ The required option 'traceExtractGfxPath' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 880: trace 28: --output-dir --new-tab <v> (an option between it and its value)
+### 878: trace 28: --output-dir --new-tab <v> (an option between it and its value)
 argv: ct "trace" "extract-gfx" "--output-dir" "--new-tab" "/d" "t.ct"
 env: (none)
 exit: 1
@@ -8919,7 +8899,7 @@ The subcommand 'extract-gfx' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 881: trace 30: --output-dir missing value (last)
+### 879: trace 30: --output-dir missing value (last)
 argv: ct "trace" "extract-gfx" "t.ct" "--output-dir"
 env: (none)
 exit: 1
@@ -8929,7 +8909,7 @@ The option '\e[34m--output-dir\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 882: trace 31: --output-dir missing value (before the rest)
+### 880: trace 31: --output-dir missing value (before the rest)
 argv: ct "trace" "extract-gfx" "--output-dir" "t.ct"
 env: (none)
 exit: 1
@@ -8939,7 +8919,7 @@ The required option 'traceExtractGfxPath' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 883: trace 34: --output_dir <v> (style variant)
+### 881: trace 34: --output_dir <v> (style variant)
 argv: ct "trace" "extract-gfx" "--output_dir" "/d" "t.ct"
 env: (none)
 exit: 1
@@ -8949,7 +8929,7 @@ Unrecognized option 'output_dir'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 884: trace 35: --outputdir <v> (style variant)
+### 882: trace 35: --outputdir <v> (style variant)
 argv: ct "trace" "extract-gfx" "--outputdir" "/d" "t.ct"
 env: (none)
 exit: 1
@@ -8959,7 +8939,7 @@ Unrecognized option 'outputdir'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 885: trace 36: unknown long option
+### 883: trace 36: unknown long option
 argv: ct "trace" "extract-gfx" "--bogus" "-o" "/d" "t.ct"
 env: (none)
 exit: 1
@@ -8969,7 +8949,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 886: trace 37: unknown long option with value
+### 884: trace 37: unknown long option with value
 argv: ct "trace" "extract-gfx" "--bogus=1" "-o" "/d" "t.ct"
 env: (none)
 exit: 1
@@ -8979,7 +8959,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 887: trace 38: unknown short option
+### 885: trace 38: unknown short option
 argv: ct "trace" "extract-gfx" "-Z" "-o" "/d" "t.ct"
 env: (none)
 exit: 1
@@ -8989,7 +8969,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 888: trace 39: lone -
+### 886: trace 39: lone -
 argv: ct "trace" "extract-gfx" "-" "-o" "/d" "t.ct"
 env: (none)
 exit: 1
@@ -8999,7 +8979,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 889: trace 41: --=v
+### 887: trace 41: --=v
 argv: ct "trace" "extract-gfx" "--=v" "-o" "/d" "t.ct"
 env: (none)
 exit: 1
@@ -9009,7 +8989,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 890: trace 42: extra positional
+### 888: trace 42: extra positional
 argv: ct "trace" "extract-gfx" "-o" "/d" "t.ct" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -9019,7 +8999,7 @@ The subcommand 'extract-gfx' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 891: trace 45: --version after the command
+### 889: trace 45: --version after the command
 argv: ct "trace" "extract-gfx" "--version" "-o" "/d" "t.ct"
 env: (none)
 exit: 0
@@ -9030,7 +9010,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 892: trace 46: -h after the command
+### 890: trace 46: -h after the command
 argv: ct "trace" "extract-gfx" "-h" "-o" "/d" "t.ct"
 env: (none)
 exit: 0
@@ -9039,7 +9019,7 @@ exit: 0
 --- stderr
 --- end
 
-### 893: trace 47: export bare
+### 891: trace 47: export bare
 argv: ct "trace" "export"
 env: (none)
 exit: 1
@@ -9049,7 +9029,7 @@ The required option 'output' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 894: trace 48: export path only
+### 892: trace 48: export path only
 argv: ct "trace" "export" "t.ct"
 env: (none)
 exit: 1
@@ -9059,7 +9039,7 @@ The required option 'output' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 895: trace 56: -O <v> (other case)
+### 893: trace 56: -O <v> (other case)
 argv: ct "trace" "export" "-O" "/e.ct" "t.ct"
 env: (none)
 exit: 1
@@ -9069,7 +9049,7 @@ Unrecognized option 'O'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 896: trace 61: --output= (empty)
+### 894: trace 61: --output= (empty)
 argv: ct "trace" "export" "--output=" "t.ct"
 env: (none)
 exit: 1
@@ -9079,7 +9059,7 @@ The required option 'traceExportPath' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 897: trace 65: --output --new-tab <v> (an option between it and its value)
+### 895: trace 65: --output --new-tab <v> (an option between it and its value)
 argv: ct "trace" "export" "--output" "--new-tab" "/e.ct" "t.ct"
 env: (none)
 exit: 1
@@ -9089,7 +9069,7 @@ The subcommand 'export' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 898: trace 67: --output missing value (last)
+### 896: trace 67: --output missing value (last)
 argv: ct "trace" "export" "t.ct" "--output"
 env: (none)
 exit: 1
@@ -9099,7 +9079,7 @@ The option '\e[34m--output\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 899: trace 68: --output missing value (before the rest)
+### 897: trace 68: --output missing value (before the rest)
 argv: ct "trace" "export" "--output" "t.ct"
 env: (none)
 exit: 1
@@ -9109,7 +9089,7 @@ The required option 'traceExportPath' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 900: trace 80: --portable=maybe
+### 898: trace 80: --portable=maybe
 argv: ct "trace" "export" "--portable=maybe" "-o" "/e.ct" "t.ct"
 env: (none)
 exit: 1
@@ -9119,7 +9099,7 @@ Error while processing the \e[34mportable=maybe\e[0m parameter: 'maybe' is not a
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 901: trace 83: --portable false (next word)
+### 899: trace 83: --portable false (next word)
 argv: ct "trace" "export" "--portable" "false" "-o" "/e.ct" "t.ct"
 env: (none)
 exit: 1
@@ -9129,7 +9109,7 @@ The subcommand 'export' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 902: trace 85: --no-portable
+### 900: trace 85: --no-portable
 argv: ct "trace" "export" "--no-portable" "-o" "/e.ct" "t.ct"
 env: (none)
 exit: 1
@@ -9139,7 +9119,7 @@ Unrecognized option 'no-portable'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 903: trace 88: unknown long option
+### 901: trace 88: unknown long option
 argv: ct "trace" "export" "--bogus" "-o" "/e.ct" "t.ct"
 env: (none)
 exit: 1
@@ -9149,7 +9129,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 904: trace 89: unknown long option with value
+### 902: trace 89: unknown long option with value
 argv: ct "trace" "export" "--bogus=1" "-o" "/e.ct" "t.ct"
 env: (none)
 exit: 1
@@ -9159,7 +9139,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 905: trace 90: unknown short option
+### 903: trace 90: unknown short option
 argv: ct "trace" "export" "-Z" "-o" "/e.ct" "t.ct"
 env: (none)
 exit: 1
@@ -9169,7 +9149,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 906: trace 91: lone -
+### 904: trace 91: lone -
 argv: ct "trace" "export" "-" "-o" "/e.ct" "t.ct"
 env: (none)
 exit: 1
@@ -9179,7 +9159,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 907: trace 93: --=v
+### 905: trace 93: --=v
 argv: ct "trace" "export" "--=v" "-o" "/e.ct" "t.ct"
 env: (none)
 exit: 1
@@ -9189,7 +9169,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 908: trace 94: extra positional
+### 906: trace 94: extra positional
 argv: ct "trace" "export" "-o" "/e.ct" "t.ct" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -9199,7 +9179,7 @@ The subcommand 'export' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 909: trace 97: --version after the command
+### 907: trace 97: --version after the command
 argv: ct "trace" "export" "--version" "-o" "/e.ct" "t.ct"
 env: (none)
 exit: 0
@@ -9210,7 +9190,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 910: trace 98: -h after the command
+### 908: trace 98: -h after the command
 argv: ct "trace" "export" "-h" "-o" "/e.ct" "t.ct"
 env: (none)
 exit: 0
@@ -9219,7 +9199,7 @@ exit: 0
 --- stderr
 --- end
 
-### 911: trace 99: omniscient-prep bare
+### 909: trace 99: omniscient-prep bare
 argv: ct "trace" "omniscient-prep"
 env: (none)
 exit: 1
@@ -9229,7 +9209,7 @@ The required option 'traceOmniscientPrepPath' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 912: trace 111: --mode= (empty)
+### 910: trace 111: --mode= (empty)
 argv: ct "trace" "omniscient-prep" "--mode=" "t.ct"
 env: (none)
 exit: 1
@@ -9239,7 +9219,7 @@ The required option 'traceOmniscientPrepPath' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 913: trace 115: --mode --new-tab <v> (an option between it and its value)
+### 911: trace 115: --mode --new-tab <v> (an option between it and its value)
 argv: ct "trace" "omniscient-prep" "--mode" "--new-tab" "on" "t.ct"
 env: (none)
 exit: 1
@@ -9249,7 +9229,7 @@ The subcommand 'omniscient-prep' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 914: trace 117: --mode missing value (last)
+### 912: trace 117: --mode missing value (last)
 argv: ct "trace" "omniscient-prep" "t.ct" "--mode"
 env: (none)
 exit: 1
@@ -9259,7 +9239,7 @@ The option '\e[34m--mode\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 915: trace 118: --mode missing value (before the rest)
+### 913: trace 118: --mode missing value (before the rest)
 argv: ct "trace" "omniscient-prep" "--mode" "t.ct"
 env: (none)
 exit: 1
@@ -9269,7 +9249,7 @@ The required option 'traceOmniscientPrepPath' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 916: trace 121: unknown long option
+### 914: trace 121: unknown long option
 argv: ct "trace" "omniscient-prep" "--bogus" "t.ct"
 env: (none)
 exit: 1
@@ -9279,7 +9259,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 917: trace 122: unknown long option with value
+### 915: trace 122: unknown long option with value
 argv: ct "trace" "omniscient-prep" "--bogus=1" "t.ct"
 env: (none)
 exit: 1
@@ -9289,7 +9269,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 918: trace 123: unknown short option
+### 916: trace 123: unknown short option
 argv: ct "trace" "omniscient-prep" "-Z" "t.ct"
 env: (none)
 exit: 1
@@ -9299,7 +9279,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 919: trace 124: lone -
+### 917: trace 124: lone -
 argv: ct "trace" "omniscient-prep" "-" "t.ct"
 env: (none)
 exit: 1
@@ -9309,7 +9289,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 920: trace 126: --=v
+### 918: trace 126: --=v
 argv: ct "trace" "omniscient-prep" "--=v" "t.ct"
 env: (none)
 exit: 1
@@ -9319,7 +9299,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 921: trace 127: extra positional
+### 919: trace 127: extra positional
 argv: ct "trace" "omniscient-prep" "t.ct" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -9329,7 +9309,7 @@ The subcommand 'omniscient-prep' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 922: trace 130: --version after the command
+### 920: trace 130: --version after the command
 argv: ct "trace" "omniscient-prep" "--version" "t.ct"
 env: (none)
 exit: 0
@@ -9340,7 +9320,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 923: trace 131: -h after the command
+### 921: trace 131: -h after the command
 argv: ct "trace" "omniscient-prep" "-h" "t.ct"
 env: (none)
 exit: 0
@@ -9349,7 +9329,7 @@ exit: 0
 --- stderr
 --- end
 
-### 924: trace 135: unknown long option
+### 922: trace 135: unknown long option
 argv: ct "trace" "--bogus"
 env: (none)
 exit: 1
@@ -9359,7 +9339,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 925: trace 136: unknown long option with value
+### 923: trace 136: unknown long option with value
 argv: ct "trace" "--bogus=1"
 env: (none)
 exit: 1
@@ -9369,7 +9349,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 926: trace 137: unknown short option
+### 924: trace 137: unknown short option
 argv: ct "trace" "-Z"
 env: (none)
 exit: 1
@@ -9379,7 +9359,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 927: trace 138: lone -
+### 925: trace 138: lone -
 argv: ct "trace" "-"
 env: (none)
 exit: 1
@@ -9389,7 +9369,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 928: trace 140: --=v
+### 926: trace 140: --=v
 argv: ct "trace" "--=v"
 env: (none)
 exit: 1
@@ -9399,7 +9379,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 929: trace 141: extra positional
+### 927: trace 141: extra positional
 argv: ct "trace" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -9409,7 +9389,7 @@ The subcommand 'trace' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 930: trace 144: --version after the command
+### 928: trace 144: --version after the command
 argv: ct "trace" "--version"
 env: (none)
 exit: 0
@@ -9420,7 +9400,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 931: trace 145: -h after the command
+### 929: trace 145: -h after the command
 argv: ct "trace" "-h"
 env: (none)
 exit: 0
@@ -9429,7 +9409,7 @@ exit: 0
 --- stderr
 --- end
 
-### 932: gfx-replay 1: bare (gfx-stream required)
+### 930: gfx-replay 1: bare (gfx-stream required)
 argv: ct "gfx-replay"
 env: (none)
 exit: 1
@@ -9439,7 +9419,7 @@ The required option 'gfx-stream' was not specified\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 933: gfx-replay 12: --gfx-stream --new-tab <v> (an option between it and its value)
+### 931: gfx-replay 12: --gfx-stream --new-tab <v> (an option between it and its value)
 argv: ct "gfx-replay" "--gfx-stream" "--new-tab" "/g"
 env: (none)
 exit: 1
@@ -9449,7 +9429,7 @@ The subcommand 'gfx-replay' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 934: gfx-replay 14: --gfx-stream missing value (last)
+### 932: gfx-replay 14: --gfx-stream missing value (last)
 argv: ct "gfx-replay" "--gfx-stream"
 env: (none)
 exit: 1
@@ -9459,7 +9439,7 @@ The option '\e[34m--gfx-stream\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 935: gfx-replay 17: --gfx_stream <v> (style variant)
+### 933: gfx-replay 17: --gfx_stream <v> (style variant)
 argv: ct "gfx-replay" "--gfx_stream" "/g"
 env: (none)
 exit: 1
@@ -9469,7 +9449,7 @@ Unrecognized option 'gfx_stream'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 936: gfx-replay 18: --gfxstream <v> (style variant)
+### 934: gfx-replay 18: --gfxstream <v> (style variant)
 argv: ct "gfx-replay" "--gfxstream" "/g"
 env: (none)
 exit: 1
@@ -9479,7 +9459,7 @@ Unrecognized option 'gfxstream'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 937: gfx-replay 28: --http=maybe
+### 935: gfx-replay 28: --http=maybe
 argv: ct "gfx-replay" "--http=maybe" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9489,7 +9469,7 @@ Error while processing the \e[34mhttp=maybe\e[0m parameter: 'maybe' is not a val
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 938: gfx-replay 31: --http false (next word)
+### 936: gfx-replay 31: --http false (next word)
 argv: ct "gfx-replay" "--http" "false" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9499,7 +9479,7 @@ The subcommand 'gfx-replay' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 939: gfx-replay 33: --no-http
+### 937: gfx-replay 33: --no-http
 argv: ct "gfx-replay" "--no-http" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9509,7 +9489,7 @@ Unrecognized option 'no-http'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 940: gfx-replay 41: --port bad x
+### 938: gfx-replay 41: --port bad x
 argv: ct "gfx-replay" "--port" "x" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9519,7 +9499,7 @@ Error while processing the \e[34mport=x\e[0m parameter: invalid integer: x\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 941: gfx-replay 42: --port=bad x
+### 939: gfx-replay 42: --port=bad x
 argv: ct "gfx-replay" "--port=x" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9529,7 +9509,7 @@ Error while processing the \e[34mport=x\e[0m parameter: invalid integer: x\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 942: gfx-replay 43: --port empty
+### 940: gfx-replay 43: --port empty
 argv: ct "gfx-replay" "--port" "" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9539,7 +9519,7 @@ Error while processing the \e[34mport=\e[0m parameter: invalid integer: \e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 943: gfx-replay 44: --port= (empty)
+### 941: gfx-replay 44: --port= (empty)
 argv: ct "gfx-replay" "--port=" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9549,7 +9529,7 @@ Error while processing the \e[34mport=\e[0m parameter: invalid integer: \e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 944: gfx-replay 46: --port -x (value starts with -)
+### 942: gfx-replay 46: --port -x (value starts with -)
 argv: ct "gfx-replay" "--port" "-x" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9559,7 +9539,7 @@ Error while processing the \e[34mport=-x\e[0m parameter: invalid integer: -x\e[0
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 945: gfx-replay 47: --port --x (value starts with --)
+### 943: gfx-replay 47: --port --x (value starts with --)
 argv: ct "gfx-replay" "--port" "--x" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9569,7 +9549,7 @@ Error while processing the \e[34mport=--x\e[0m parameter: invalid integer: --x\e
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 946: gfx-replay 48: --port --new-tab <v> (an option between it and its value)
+### 944: gfx-replay 48: --port --new-tab <v> (an option between it and its value)
 argv: ct "gfx-replay" "--port" "--new-tab" "8080" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9579,7 +9559,7 @@ Error while processing the \e[34mport=--new-tab\e[0m parameter: invalid integer:
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 947: gfx-replay 50: --port missing value (last)
+### 945: gfx-replay 50: --port missing value (last)
 argv: ct "gfx-replay" "--gfx-stream" "/g" "--port"
 env: (none)
 exit: 1
@@ -9589,7 +9569,7 @@ The option '\e[34m--port\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 948: gfx-replay 51: --port missing value (before the rest)
+### 946: gfx-replay 51: --port missing value (before the rest)
 argv: ct "gfx-replay" "--port" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9599,7 +9579,7 @@ Error while processing the \e[34mport=--gfx-stream\e[0m parameter: invalid integ
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 949: gfx-replay 66: --backend --new-tab <v> (an option between it and its value)
+### 947: gfx-replay 66: --backend --new-tab <v> (an option between it and its value)
 argv: ct "gfx-replay" "--backend" "--new-tab" "software" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9609,7 +9589,7 @@ The subcommand 'gfx-replay' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 950: gfx-replay 68: --backend missing value (last)
+### 948: gfx-replay 68: --backend missing value (last)
 argv: ct "gfx-replay" "--gfx-stream" "/g" "--backend"
 env: (none)
 exit: 1
@@ -9619,7 +9599,7 @@ The option '\e[34m--backend\e[0m' requires a value\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 951: gfx-replay 69: --backend missing value (before the rest)
+### 949: gfx-replay 69: --backend missing value (before the rest)
 argv: ct "gfx-replay" "--backend" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9629,7 +9609,7 @@ The subcommand 'gfx-replay' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 952: gfx-replay 72: a positional
+### 950: gfx-replay 72: a positional
 argv: ct "gfx-replay" "--gfx-stream" "/g" "word"
 env: (none)
 exit: 1
@@ -9639,7 +9619,7 @@ The subcommand 'gfx-replay' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 953: gfx-replay 74: unknown long option
+### 951: gfx-replay 74: unknown long option
 argv: ct "gfx-replay" "--bogus" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9649,7 +9629,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 954: gfx-replay 75: unknown long option with value
+### 952: gfx-replay 75: unknown long option with value
 argv: ct "gfx-replay" "--bogus=1" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9659,7 +9639,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 955: gfx-replay 76: unknown short option
+### 953: gfx-replay 76: unknown short option
 argv: ct "gfx-replay" "-Z" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9669,7 +9649,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 956: gfx-replay 77: lone -
+### 954: gfx-replay 77: lone -
 argv: ct "gfx-replay" "-" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9679,7 +9659,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 957: gfx-replay 79: --=v
+### 955: gfx-replay 79: --=v
 argv: ct "gfx-replay" "--=v" "--gfx-stream" "/g"
 env: (none)
 exit: 1
@@ -9689,7 +9669,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 958: gfx-replay 80: extra positional
+### 956: gfx-replay 80: extra positional
 argv: ct "gfx-replay" "--gfx-stream" "/g" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -9699,7 +9679,7 @@ The subcommand 'gfx-replay' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 959: gfx-replay 83: --version after the command
+### 957: gfx-replay 83: --version after the command
 argv: ct "gfx-replay" "--version" "--gfx-stream" "/g"
 env: (none)
 exit: 0
@@ -9710,7 +9690,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 960: gfx-replay 84: -h after the command
+### 958: gfx-replay 84: -h after the command
 argv: ct "gfx-replay" "-h" "--gfx-stream" "/g"
 env: (none)
 exit: 0
@@ -9719,7 +9699,7 @@ exit: 0
 --- stderr
 --- end
 
-### 961: doctor 3: one argument too many
+### 959: doctor 3: one argument too many
 argv: ct "doctor" "lang1" "surplus"
 env: (none)
 exit: 1
@@ -9729,7 +9709,7 @@ The subcommand 'doctor' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 962: doctor 4: an argument starting with -
+### 960: doctor 4: an argument starting with -
 argv: ct "doctor" "-a"
 env: (none)
 exit: 1
@@ -9739,7 +9719,7 @@ Unrecognized option 'a'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 963: doctor 5: unknown long option
+### 961: doctor 5: unknown long option
 argv: ct "doctor" "--bogus" "lang1"
 env: (none)
 exit: 1
@@ -9749,7 +9729,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 964: doctor 6: unknown long option with value
+### 962: doctor 6: unknown long option with value
 argv: ct "doctor" "--bogus=1" "lang1"
 env: (none)
 exit: 1
@@ -9759,7 +9739,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 965: doctor 7: unknown short option
+### 963: doctor 7: unknown short option
 argv: ct "doctor" "-Z" "lang1"
 env: (none)
 exit: 1
@@ -9769,7 +9749,7 @@ Unrecognized option 'Z'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 966: doctor 8: lone -
+### 964: doctor 8: lone -
 argv: ct "doctor" "-" "lang1"
 env: (none)
 exit: 1
@@ -9779,7 +9759,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 967: doctor 10: --=v
+### 965: doctor 10: --=v
 argv: ct "doctor" "--=v" "lang1"
 env: (none)
 exit: 1
@@ -9789,7 +9769,7 @@ Unrecognized option ''\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 968: doctor 11: extra positional
+### 966: doctor 11: extra positional
 argv: ct "doctor" "lang1" "extra1" "extra2" "extra3" "extra4" "extra5"
 env: (none)
 exit: 1
@@ -9799,7 +9779,7 @@ The subcommand 'doctor' does not accept additional arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 969: doctor 14: --version after the command
+### 967: doctor 14: --version after the command
 argv: ct "doctor" "--version" "lang1"
 env: (none)
 exit: 0
@@ -9810,7 +9790,7 @@ CodeTracer version: <VERSION>
 --- stderr
 --- end
 
-### 970: doctor 15: -h after the command
+### 968: doctor 15: -h after the command
 argv: ct "doctor" "-h" "lang1"
 env: (none)
 exit: 0
@@ -9819,7 +9799,7 @@ exit: 0
 --- stderr
 --- end
 
-### 971: help-delegate 2: ct-describe-commands a word
+### 969: help-delegate 2: ct-describe-commands a word
 argv: ct "ct-describe-commands" "w"
 env: (none)
 exit: 1
@@ -9829,7 +9809,7 @@ The subcommand 'ct-describe-commands' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 972: help-delegate 3: ct-describe-commands two words
+### 970: help-delegate 3: ct-describe-commands two words
 argv: ct "ct-describe-commands" "w" "v"
 env: (none)
 exit: 1
@@ -9839,7 +9819,7 @@ The subcommand 'ct-describe-commands' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 973: help-delegate 4: ct-describe-commands an option
+### 971: help-delegate 4: ct-describe-commands an option
 argv: ct "ct-describe-commands" "--x"
 env: (none)
 exit: 1
@@ -9849,7 +9829,7 @@ Unrecognized option 'x'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 974: help-delegate 6: ct-help a word
+### 972: help-delegate 6: ct-help a word
 argv: ct "ct-help" "w"
 env: (none)
 exit: 1
@@ -9859,7 +9839,7 @@ The subcommand 'ct-help' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 975: help-delegate 7: ct-help two words
+### 973: help-delegate 7: ct-help two words
 argv: ct "ct-help" "w" "v"
 env: (none)
 exit: 1
@@ -9869,7 +9849,7 @@ The subcommand 'ct-help' does not accept arguments\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 976: help-delegate 8: ct-help an option
+### 974: help-delegate 8: ct-help an option
 argv: ct "ct-help" "--x"
 env: (none)
 exit: 1
@@ -9879,7 +9859,7 @@ Unrecognized option 'x'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 977: help-delegate 9: ct-complete (retired)
+### 975: help-delegate 9: ct-complete (retired)
 argv: ct "ct-complete" "record" ""
 env: (none)
 exit: 1
@@ -9889,7 +9869,7 @@ ct has no such subcommand\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 978: help-delegate 10: ct-completions (retired)
+### 976: help-delegate 10: ct-completions (retired)
 argv: ct "ct-completions" "bash"
 env: (none)
 exit: 1
@@ -9899,7 +9879,7 @@ ct has no such subcommand\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 979: help-delegate 11: help bare
+### 977: help-delegate 11: help bare
 argv: ct "help"
 env: (none)
 exit: 0
@@ -9908,7 +9888,7 @@ exit: 0
 --- stderr
 --- end
 
-### 980: help-delegate 12: help record
+### 978: help-delegate 12: help record
 argv: ct "help" "record"
 env: (none)
 exit: 0
@@ -9917,7 +9897,7 @@ exit: 0
 --- stderr
 --- end
 
-### 981: help-delegate 13: HELP
+### 979: help-delegate 13: HELP
 argv: ct "HELP"
 env: (none)
 exit: 0
@@ -9926,7 +9906,7 @@ exit: 0
 --- stderr
 --- end
 
-### 982: help-delegate 14: he_lp
+### 980: help-delegate 14: he_lp
 argv: ct "he_lp"
 env: (none)
 exit: 0
@@ -9935,7 +9915,7 @@ exit: 0
 --- stderr
 --- end
 
-### 983: first-refusal 1: value, then an unknown long option
+### 981: first-refusal 1: value, then an unknown long option
 argv: ct "print" "--limit" "abc" "--bogus" "t.jsonl"
 env: (none)
 exit: 1
@@ -9945,7 +9925,7 @@ Error while processing the \e[34mlimit=abc\e[0m parameter: invalid integer: abc\
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 984: first-refusal 2: value, then an unknown short option
+### 982: first-refusal 2: value, then an unknown short option
 argv: ct "print" "t.jsonl" "--limit" "abc" "-Z"
 env: (none)
 exit: 1
@@ -9955,7 +9935,7 @@ Error while processing the \e[34mlimit=abc\e[0m parameter: invalid integer: abc\
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 985: first-refusal 3: unknown option, then a value
+### 983: first-refusal 3: unknown option, then a value
 argv: ct "print" "--bogus" "--limit" "abc" "t.jsonl"
 env: (none)
 exit: 1
@@ -9965,7 +9945,7 @@ Unrecognized option 'bogus'\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 986: first-refusal 4: value, then a missing value
+### 984: first-refusal 4: value, then a missing value
 argv: ct "print" "--limit" "abc" "t.jsonl" "--filter"
 env: (none)
 exit: 1
@@ -9975,7 +9955,7 @@ Error while processing the \e[34mlimit=abc\e[0m parameter: invalid integer: abc\
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 987: first-refusal 5: value, then a stray word
+### 985: first-refusal 5: value, then a stray word
 argv: ct "print" "--limit" "abc" "a" "b"
 env: (none)
 exit: 1
@@ -9985,7 +9965,7 @@ Error while processing the \e[34mlimit=abc\e[0m parameter: invalid integer: abc\
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 988: first-refusal 6: switch value, then an integer value
+### 986: first-refusal 6: switch value, then an integer value
 argv: ct "print" "--verify=maybe" "-n" "abc" "t.jsonl"
 env: (none)
 exit: 1
@@ -9995,7 +9975,7 @@ Error while processing the \e[34mverify=maybe\e[0m parameter: 'maybe' is not a v
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 989: first-refusal 7: integer value, then a switch value
+### 987: first-refusal 7: integer value, then a switch value
 argv: ct "print" "-n" "abc" "--verify=maybe" "t.jsonl"
 env: (none)
 exit: 1
@@ -10005,7 +9985,7 @@ Error while processing the \e[34mlimit=abc\e[0m parameter: invalid integer: abc\
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 990: first-refusal 8: two switch values
+### 988: first-refusal 8: two switch values
 argv: ct "install" "--json=maybe" "--bpf=nah"
 env: (none)
 exit: 1
@@ -10015,7 +9995,7 @@ Error while processing the \e[34mjson=maybe\e[0m parameter: 'maybe' is not a val
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 991: first-refusal 9: global switch value, then an unknown option after the command
+### 989: first-refusal 9: global switch value, then an unknown option after the command
 argv: ct "--new-tab=maybe" "list" "--bogus"
 env: (none)
 exit: 1
@@ -10025,7 +10005,7 @@ Error while processing the \e[34mnew-tab=maybe\e[0m parameter: 'maybe' is not a 
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 992: first-refusal 10: global switch value, then an unknown option before the command
+### 990: first-refusal 10: global switch value, then an unknown option before the command
 argv: ct "--new-tab=maybe" "--bogus" "list"
 env: (none)
 exit: 1
@@ -10035,7 +10015,7 @@ Error while processing the \e[34mnew-tab=maybe\e[0m parameter: 'maybe' is not a 
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 993: first-refusal 11: global switch value, then an unknown command
+### 991: first-refusal 11: global switch value, then an unknown command
 argv: ct "--new-tab=maybe" "frob"
 env: (none)
 exit: 1
@@ -10045,7 +10025,7 @@ Error while processing the \e[34mnew-tab=maybe\e[0m parameter: 'maybe' is not a 
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 994: first-refusal 12: integer value, then an unknown option
+### 992: first-refusal 12: integer value, then an unknown option
 argv: ct "host" "--port" "x" "--bogus"
 env: (none)
 exit: 1
@@ -10055,7 +10035,7 @@ Error while processing the \e[34mport=x\e[0m parameter: invalid integer: x\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 995: first-refusal 13: two integer values
+### 993: first-refusal 13: two integer values
 argv: ct "trace-metadata" "--limit" "x" "--record-pid" "y"
 env: (none)
 exit: 1
@@ -10065,7 +10045,7 @@ Error while processing the \e[34mlimit=x\e[0m parameter: invalid integer: x\e[0m
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 996: first-refusal 14: enum value, then a missing value
+### 994: first-refusal 14: enum value, then a missing value
 argv: ct "upload" "--omniscient-db=bad" "--id"
 env: (none)
 exit: 1
@@ -10075,7 +10055,7 @@ Error while processing the \e[34momniscient-db=bad\e[0m parameter: Invalid enum 
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 997: first-refusal 15: enum value in another style, then an unknown option
+### 995: first-refusal 15: enum value in another style, then an unknown option
 argv: ct "upload" "--omniscient-db=PRE_prepared" "--bogus"
 env: (none)
 exit: 1
@@ -10085,7 +10065,7 @@ Error while processing the \e[34momniscient-db=PRE_prepared\e[0m parameter: Inva
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 998: first-refusal 16: record: integer value, then an unknown option
+### 996: first-refusal 16: record: integer value, then an unknown option
 argv: ct "record" "--store-trace-folder-for-pid" "x" "--bogus" "prog"
 env: (none)
 exit: 1
@@ -10095,7 +10075,7 @@ Error while processing the \e[34mstore-trace-folder-for-pid=x\e[0m parameter: in
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 999: first-refusal 17: ci exec: two switch values
+### 997: first-refusal 17: ci exec: two switch values
 argv: ct "ci" "exec" "--record=nope" "--monitor-processes=x" "cmd"
 env: (none)
 exit: 1
@@ -10105,7 +10085,7 @@ Error while processing the \e[34mrecord=nope\e[0m parameter: 'nope' is not a val
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 1000: first-refusal 18: value on the command line, value in the environment
+### 998: first-refusal 18: value on the command line, value in the environment
 argv: ct "print" "--limit" "abc" "t.jsonl"
 env: <APP>_VERIFY="maybe"
 exit: 1
@@ -10115,7 +10095,7 @@ Error while processing the \e[34mlimit=abc\e[0m parameter: invalid integer: abc\
 Try \e[36mct --help\e[0m for more information.
 --- end
 
-### 1001: first-refusal 19: unknown option on the command line, value in the environment
+### 999: first-refusal 19: unknown option on the command line, value in the environment
 argv: ct "print" "--bogus" "t.jsonl"
 env: <APP>_LIMIT="ten"
 exit: 1

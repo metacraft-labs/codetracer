@@ -97,6 +97,11 @@ type
     lastStatus: string
     statusLine: string
     statusLineAtMs: float
+    answer: string
+    answerAtMs: float
+      ## The last one-line answer of `control` ("disabled ct-lens.jump"),
+      ## kept here, not in the session's state: the next state the main
+      ## process sends replaces that, and with it the answer, at once.
     notesShown: seq[string]
       ## The fault notifications already raised (`plugin|atMs|text`).
     lastMarks: string
@@ -116,8 +121,13 @@ proc ipcOn(ipc: JsObject; channel: cstring;
            cb: proc(event: JsObject; payload: JsObject)) {.importjs: "#.on(#, #)".}
 proc newDiv(): Element {.importjs: "(document.createElement('div'))".}
 proc createEl(tag: cstring): Element {.importjs: "document.createElement(#)".}
-proc setPreWrap(e: Element) {.importjs: "#.style.whiteSpace = 'pre-wrap'".}
 proc closeDialog(e: Element) {.importjs: "#.close()".}
+proc onDialogClosed(e: Element; cb: proc()) {.importjs:
+  "#.addEventListener('close', function () { (#)(); })".}
+  ## The `<dialog>`'s own `close` event: it fires however the dialog closed,
+  ## by one of its buttons or by the browser's Escape (`cancel`).
+proc dialogKind(e: Element): cstring {.importjs:
+  "(#.getAttribute('data-plugin-dialog-kind') || '')".}
 proc showModalOnce(e: Element) {.importjs:
   "(function (d) { if (!d.open) { d.showModal(); } })(#)".}
 proc setText(e: Element; t: cstring) {.importjs: "#.textContent = #".}
@@ -274,71 +284,155 @@ proc openPluginPane*(id, title: string) =
 # The dialog: consent, status, faults, recovery
 # ---------------------------------------------------------------------------
 
-proc dialogButton(d: Element; label: string; words: seq[string]): Element =
-  ## A button running `words` (or closing the recovery dialog): it carries
+const RecoveryDialogKind = "recovery"
+
+proc dialogButton(label: string; words: seq[string]; primary: bool): Element =
+  ## A button running `words` (or closing the dialog): it carries
   ## `PluginDialogRun` and its words (`data-plugin-verb`), and the pointer
   ## router runs the operation on the press (`dom_pointer`, `dialogPressed`).
+  ## A shared design-system button, never the browser's own look (D-41): the
+  ## dialog's main action is primary, every other secondary (D-80).
   result = createEl("button")
+  result.setAttr("type", "button")
+  result.setAttr("class",
+    if primary: "ct-button-md-primary" else: "ct-button-md-secondary")
   result.setText(cstring(label))
   result.setAttr("data-plugin-verb", cstring(words.join(" ")))
   result.setAttr(cstring(OperationAttribute), cstring(PluginDialogRun))
 
 proc dialogPressed(press: ElementPress): bool =
   ## `PluginDialogRun`: the pressed button's words, as `:plugins` verbs; a
-  ## button with none closes the recovery dialog.
+  ## button with none only closes the dialog (its `close` event tells the
+  ## supervisor when it was the recovery dialog: `openDialog`).
   let verb = $attrOr(press.element, cstring"data-plugin-verb")
-  if not ui.isNil and not ui.dialog.isNil: ui.dialog.closeDialog()
+  if not ui.isNil and not ui.dialog.isNil:
+    # Told now, not only by the `close` event: that event comes later, and an
+    # answer opening a new dialog in between would have taken its kind.
+    if $ui.dialog.dialogKind == RecoveryDialogKind: send("close-recovery")
+    ui.dialog.closeDialog()
   if verb.len > 0: control(verb.splitWhitespace)
-  else: send("close-recovery")
   true
 
-proc showDialog(title, body: string; buttons: seq[(string, seq[string])]) =
-  ## A plain `<dialog>`: the text the plugins' `control` answered, and a
-  ## button per verb it offers.
-  if ui.isNil: return
+proc openDialog(kind: string): Element =
+  ## The one plugin `<dialog>`, emptied for a new content. `kind` names what it
+  ## shows (`data-plugin-dialog-kind`), so the `close` event knows whether the
+  ## recovery dialog closed: the supervisor keeps `recoveryOpen` until told,
+  ## and while it is set the next chord opens no dialog. Closing it with
+  ## Escape used to leave it set.
+  if ui.isNil: return nil
   if ui.dialog.isNil:
     ui.dialog = createEl("dialog")
     ui.dialog.setAttr("class", "plugin-dialog")
     ui.dialog.setAttr("data-ct-plugin-dialog", "")
+    let d = ui.dialog
+    d.onDialogClosed(proc() =
+      if $d.dialogKind == RecoveryDialogKind: send("close-recovery"))
     documentBody().appendEl(ui.dialog)
-  let d = ui.dialog
-  clearChildren(d)
-  let h = newDiv()
-  h.setAttr("class", "plugin-dialog-title")
-  h.setText(cstring(title))
-  d.appendEl(h)
-  let pre = newDiv()
-  pre.setAttr("class", "plugin-dialog-body")
-  pre.setPreWrap()
-  pre.setText(cstring(body))
-  d.appendEl(pre)
-  for (label, words) in buttons & @[("Close", newSeq[string]())]:
-    d.appendEl(dialogButton(d, label, words))
+  result = ui.dialog
+  clearChildren(result)
+  result.setAttr("data-plugin-dialog-kind", cstring(kind))
+
+proc addDialogText(d: Element; cls, text: string) =
+  let e = newDiv()
+  e.setAttr("class", cstring(cls))
+  e.setText(cstring(text))
+  d.appendEl(e)
+
+proc addDialogActions(d: Element; buttons: seq[(string, seq[string], bool)]) =
+  ## The dialog's actions, at its foot, right-aligned; `Close` last. The
+  ## primary button (or `Close`, when none is) takes the focus on opening, so
+  ## Enter never runs a destructive action by accident.
+  let row = newDiv()
+  row.setAttr("class", "plugin-dialog-actions")
+  var anyPrimary = false
+  for (_, _, primary) in buttons:
+    if primary: anyPrimary = true
+  for (label, words, primary) in buttons & @[("Close", newSeq[string](), not anyPrimary)]:
+    let b = dialogButton(label, words, primary)
+    if primary: b.setAttr("autofocus", "")
+    row.appendEl(b)
+  d.appendEl(row)
+
+proc showDialog(title, body: string; buttons: seq[(string, seq[string], bool)];
+                code = false) =
+  ## A titled answer of the plugins' `control`: its text, and a button per
+  ## verb it offers. `code`: the body is program output (the plugin log), in
+  ## the code font (typography.md).
+  let d = openDialog("answer")
+  if d.isNil: return
+  d.addDialogText("plugin-dialog-title", title)
+  d.addDialogText(
+    if code: "plugin-dialog-body plugin-dialog-body-code" else: "plugin-dialog-body",
+    body)
+  d.addDialogActions(buttons)
   d.showModalOnce()
+
+proc showRecoveryDialog(plugins: seq[string]) =
+  ## The recovery chord's dialog on the desktop (D-80): plain words and a row
+  ## per plugin that held the keyboard, with its two Disable buttons. The
+  ## terminal's text (`plugin_processes`, `recover`) lists `:plugins` verbs
+  ## to type; here the buttons are those verbs, so the text does not repeat
+  ## them.
+  let d = openDialog(RecoveryDialogKind)
+  if d.isNil: return
+  let one = plugins.len == 1
+  d.addDialogText("plugin-dialog-title", "Keyboard taken back from " &
+    (if one: "a plugin" else: "plugins"))
+  d.addDialogText("plugin-dialog-body",
+    "CodeTracer took the keyboard back from " &
+    (if one: "this plugin. If it keeps holding the keyboard, disable it."
+     else: "these plugins. If one keeps holding the keyboard, disable it."))
+  let list = newDiv()
+  list.setAttr("class", "plugin-dialog-plugins")
+  for id in plugins:
+    let row = newDiv()
+    row.setAttr("class", "plugin-dialog-plugin")
+    row.addDialogText("plugin-dialog-plugin-name", id)
+    row.appendEl(dialogButton("Disable for this session",
+                              @["disable-session", id], false))
+    row.appendEl(dialogButton("Disable", @["disable", id], false))
+    list.appendEl(row)
+  d.appendEl(list)
+  d.addDialogText("plugin-dialog-note",
+    "Pressing Esc three times in a row always takes the keyboard back.")
+  d.addDialogActions(@[("Disable all plugins for this session",
+                        @["disable-all"], false)])
+  d.showModalOnce()
+
+proc sayOnStatusLine(text: string) =
+  ## A one-line answer, on the status bar's plugin item for a few seconds.
+  if ui.isNil: return
+  ui.answer = text
+  ui.answerAtMs = jsNowMs()
+  if not pluginStatusChanged.isNil: pluginStatusChanged()
 
 proc onControlResult(payload: JsonNode) =
   let title = payload{"title"}.getStr("")
   let body = payload{"body"}.getStr("")
-  if title.len == 0:
-    # A one-line answer: the status bar's plugin item carries it.
-    let st = activeState()
-    if not st.isNil: st["statusLine"] = %body
-    if not pluginStatusChanged.isNil: pluginStatusChanged()
-    return
-  var buttons: seq[(string, seq[string])]
-  if title.startsWith("GRANT "):
-    let id = title["GRANT ".len .. ^1].strip(chars = {'?', ' '})
-    buttons = @[("Allow", @["grant", id]), ("Keep it off", @["disable", id])]
-  elif title == "RECOVER INPUT":
-    let st = activeState()
+  let st = activeState()
+  if title == "RECOVER INPUT":
+    var plugins: seq[string]
     if not st.isNil:
       for p in st{"recoveryPlugins"}.getElems():
-        let id = p.getStr("")
-        buttons.add ("Disable " & id & " for this session",
-                     @["disable-session", id])
-        buttons.add ("Disable " & id, @["disable", id])
-    buttons.add ("Disable all for this session", @["disable-all"])
-  showDialog(title, body, buttons)
+        if p.getStr("").len > 0: plugins.add p.getStr("")
+    if plugins.len > 0:
+      showRecoveryDialog(plugins)
+      return
+    # No plugin held the keyboard, so there is nothing to recover or disable:
+    # no dialog, a sentence on the status line (D-80).
+    send("close-recovery")
+    sayOnStatusLine("No plugin was holding the keyboard.")
+    return
+  if title.len == 0:
+    # A one-line answer: the status bar's plugin item carries it.
+    sayOnStatusLine(body)
+    return
+  var buttons: seq[(string, seq[string], bool)]
+  if title.startsWith("GRANT "):
+    let id = title["GRANT ".len .. ^1].strip(chars = {'?', ' '})
+    buttons = @[("Allow", @["grant", id], true),
+                ("Keep it off", @["disable", id], false)]
+  showDialog(title, body, buttons, code = title == "PLUGIN LOG")
 
 # ---------------------------------------------------------------------------
 # State
@@ -370,6 +464,9 @@ proc statusOf(st: JsonNode): tuple[text, title: string] =
   if line.len > 0 and not ui.isNil and
      jsNowMs() - ui.statusLineAtMs < StatusLineShownMs:
     parts.add line
+  if not ui.isNil and ui.answer.len > 0 and ui.answer != line and
+     jsNowMs() - ui.answerAtMs < StatusLineShownMs:
+    parts.add ui.answer
   (parts.join("  "), st{"statusText"}.getStr(""))
 
 proc controlEntry(label: string; words: seq[string]): PluginPaletteCommand =

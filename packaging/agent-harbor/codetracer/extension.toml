@@ -60,6 +60,19 @@ default = ""
 label = "data directory"
 description = "CodeTracer's data directory, where the session's replays keep their per-user state (CODETRACER_DATA_HOME), by absolute path; empty for the replay's default ($CODETRACER_HOME/data, else $XDG_DATA_HOME/codetracer, else ~/.local/share/codetracer)."
 
+# A lease handed to the session by a process outside it, for an Enterprise
+# licence's replay that cannot reach the lease server (the held-lease form,
+# CODETRACER_ENTERPRISE_HELD_LEASE_FILE; the replay reads it only when its
+# licence needs a lease, and an empty value is unset). Set per task to a file
+# beside the task's licence; empty (the default) leaves the replay to check a
+# lease out itself.
+[[options]]
+key = "lease_file"
+type = "string"
+default = ""
+label = "held lease file"
+description = "A signed Enterprise lease that a process outside the session checked out for it (CODETRACER_ENTERPRISE_HELD_LEASE_FILE, the codetracer-held-lease/v1 file), by absolute path; empty for none. Read only when the licence needs a lease; the replay then makes no lease call."
+
 # A development build of the replay verifies licences against this public key
 # instead of the keys built into it (a release build ignores it). For a local
 # stack whose licence signer uses a development key; empty in any other use.
@@ -75,7 +88,7 @@ name = "codetracer"
 type = "stdio"
 command = "${options.session_manager}"
 args = ["trace", "mcp"]
-env = { CODETRACER_REPLAY_SERVER_CMD = "${options.replay_server}", CODETRACER_LICENSE_FILE = "${options.license_file}", CODETRACER_DATA_HOME = "${options.data_home}", CODETRACER_DEV_LICENSE_VERIFYING_KEY_BASE64 = "${options.dev_license_verifying_key}" }
+env = { CODETRACER_REPLAY_SERVER_CMD = "${options.replay_server}", CODETRACER_LICENSE_FILE = "${options.license_file}", CODETRACER_DATA_HOME = "${options.data_home}", CODETRACER_ENTERPRISE_HELD_LEASE_FILE = "${options.lease_file}", CODETRACER_DEV_LICENSE_VERIFYING_KEY_BASE64 = "${options.dev_license_verifying_key}" }
 
 [requires]
 mcp = true

@@ -95,6 +95,9 @@ lint_step "tools this stage invokes are present" \
 shellcheck_in_parallel() {
 	printf '%s\0' "$@" | xargs -0 -P "$(nproc)" -n 4 shellcheck
 }
+lint_step "workflows: no 'secrets: inherit' (SEC-787)" \
+	bash ci/test/no-secrets-inherit.sh
+
 lint_step "shellcheck: CI scripts" \
 	shellcheck_in_parallel ci/**/*.sh
 
@@ -456,6 +459,13 @@ lint_step "a stalled build-once is bounded, dumped and retried without the daemo
 # never compiles io-mon's CLI against another checkout's clispec.
 lint_step "build-once takes CLI_SPEC_SRC from the checkout it builds" \
 	bash ci/test/build-once-cli-spec-src-test.sh
+
+# The dev shell and .envrc export io-mon's source and the three libraries it
+# builds on as one set or not at all, so reprobuild never compiles io-mon
+# against libraries from another revision set. Measured 0.13 s at
+# codetracer 063857c57 plus this change.
+lint_step "the dev shell and .envrc export io-mon's sources as one set" \
+	bash ci/test/dev-shell-io-mon-src-set-test.sh
 
 # The jobs' background helpers (memory sampler, token refresher) end with the
 # job that started them, on a persistent runner too.

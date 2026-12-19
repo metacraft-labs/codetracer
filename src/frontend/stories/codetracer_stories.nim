@@ -1023,6 +1023,38 @@ func panelsSection(): CodeTracerStorySection =
     description: "Every CodeTracer panel over its populated fixture",
     stories: @[
       panel("AgentActivity", "Agent Activity", "agent-activity"),
+      CodeTracerStory(
+        exportName: "AgentActivityCardsCollapsed",
+        name: "Agent Activity: Cards Collapsed",
+        frameTitle: "Agent Activity",
+        kind: "panel",
+        surface: "agent-activity-noir",
+        fixture: "collapsed",
+        state: "data",
+        description: "Calm post-investigation Agent Activity: collapsed Thought for 14s, " &
+          "collapsed 5 tools used summary row, Root cause explanation, Unified diff + " &
+          "Accept Changes buttons, with live expand/collapse toggles"),
+      CodeTracerStory(
+        exportName: "AgentActivityCardsExpanded",
+        name: "Agent Activity: Cards Expanded",
+        frameTitle: "Agent Activity",
+        kind: "panel",
+        surface: "agent-activity-noir",
+        fixture: "expanded",
+        state: "data",
+        description: "Expanded Agent Activity turn: Thought for 14s and 5 tools used unfolded " &
+          "showing Get state, Value Origin (with Field wrap output), Tracepoint (8-pass log), " &
+          "Run command, Re-record trace, green Completed badges, Root cause, and Changes accepted"),
+      CodeTracerStory(
+        exportName: "AgentActivityNarrowCards",
+        name: "Agent Activity: Narrow Badge Collapse",
+        frameTitle: "Agent Activity",
+        kind: "panel",
+        surface: "agent-activity-noir",
+        fixture: "narrow",
+        state: "data",
+        description: "Narrow 320px Agent Activity panel demonstrating @container badge collapse " &
+          "to compact green checkmark indicators with 0px horizontal overflow"),
       panel("AgentWorkspace", "Agent Workspace", "agent-workspace"),
       panel("Build", "Build", "build"),
       panel("Calltrace", "Calltrace", "calltrace"),
@@ -1037,18 +1069,339 @@ func panelsSection(): CodeTracerStorySection =
             description = "Side-by-side review group comparing the production " &
               "noirstudio.dev debugger control marks above the experimental " &
               "1.1px directional transport marks"),
-      story("DeepReview", "Deep Review", "layout", "deepreview", check = "deep-review",
+      story("DeepReview", "LiveDiff", "layout", "deepreview", check = "deep-review",
             description = "A review with src/shield.nr selected: the VCS panel in " &
-              "DeepReview mode and the file's diff tab, with the values the " &
+              "LiveDiff mode and the file's diff tab, with the values the " &
               "recording holds beside the changed lines"),
+      CodeTracerStory(
+        exportName: "LiveDiffNoirCall1",
+        name: "LiveDiff: Noir Call 1 / 2 (Passing Guard)",
+        frameTitle: "LiveDiff: src/settlement.nr",
+        kind: "panel",
+        surface: "livediff-noir",
+        fixture: "call-1",
+        state: "data",
+        description: "Production LiveDiff on Noir settlement.nr at check_solvency call 1 / 2 " &
+          "(vault_u64=1000, total_debit=730, min_reserve=50): green passing guard, green " &
+          "boolean expression, dimmed else body, inline Flow chips, and interactive call switcher"),
+      CodeTracerStory(
+        exportName: "LiveDiffNoirCall2",
+        name: "LiveDiff: Noir Call 2 / 2 (Failing Guard)",
+        frameTitle: "LiveDiff: src/settlement.nr",
+        kind: "panel",
+        surface: "livediff-noir",
+        fixture: "call-2",
+        state: "data",
+        description: "Production LiveDiff on Noir settlement.nr at check_solvency call 2 / 2 " &
+          "(vault_u64=1000, total_debit=1250): coral-red failing guard, dimmed if body, bright " &
+          "else { false }, harmonious forest-tinted Omniscience chips, interactive call switcher, " &
+          "and right-click Omniscience menu (Default | Inline | Timeline)"),
+      CodeTracerStory(
+        exportName: "LiveDiffNoirInline",
+        name: "LiveDiff: Noir Inline Omniscience",
+        frameTitle: "LiveDiff: src/settlement.nr",
+        kind: "panel",
+        surface: "livediff-noir",
+        fixture: "inline",
+        state: "data",
+        description: "Production LiveDiff with Inline Omniscience token-level inlays tinted " &
+          "harmoniously over added green diff lines, interactive call/loop sliders, and right-click mode switcher"),
+      CodeTracerStory(
+        exportName: "LiveDiffNoirTimeline",
+        name: "LiveDiff: Noir Timeline Omniscience",
+        frameTitle: "LiveDiff: src/settlement.nr",
+        kind: "panel",
+        surface: "livediff-noir",
+        fixture: "timeline",
+        state: "data",
+        description: "Production LiveDiff with Timeline Omniscience: aligned variable labels, " &
+          "rounded elbow connectors over green added diff lines, clickable loop iteration columns, " &
+          "and right-click mode switcher"),
+      CodeTracerStory(
+        exportName: "LiveDiffNoirValuesBelowLines",
+        name: "LiveDiff: Noir Values Below Lines (Video Repro)",
+        frameTitle: "LiveDiff",
+        kind: "panel",
+        surface: "livediff-noir",
+        fixture: "video-values-below",
+        state: "data",
+        description: "Exact Noir v6 video reproduction of production LiveDiff when " &
+          "reviewValueBandFitsBeside is false: separate-line Monaco ViewZone value bands " &
+          "below lines 4, 5, 6, 8, 9, 10, 11 with zebra striping, duplicated gutter line " &
+          "numbers, repeated values, and interactive Call 1 / 2 <-> Call 2 / 2 vertical jump"),
       panel("Editor", "Editor", "editor", check = "editor-gutter"),
+      CodeTracerStory(
+        exportName: "GutterExplorationSharedEditor",
+        name: "Gutter: Exploration (SharedEditor)",
+        frameTitle: "src/settlement_guard.nr",
+        kind: "panel",
+        surface: "gutter-exploration",
+        fixture: "shared",
+        state: "data",
+        description: "Interactive SharedEditor gutter exploration with live knobs for " &
+          "Left Rail, Nested, Full IDE, and Compact gutter styles, Folding, Fold Icons, " &
+          "VCS diff bars/deleted triangle, Diagnostics/Quick-Fix, and click-any-line " &
+          "active execution-pointer nesting"),
+      CodeTracerStory(
+        exportName: "GutterExplorationMonaco",
+        name: "Gutter: Exploration (Monaco)",
+        frameTitle: "src/settlement_guard.nr",
+        kind: "panel",
+        surface: "gutter-exploration",
+        fixture: "monaco",
+        state: "data",
+        description: "Interactive Monaco gutter exploration with exact 1:1 parity across " &
+          "Left Rail, Nested, Full IDE, and Compact gutter styles, Folding, Fold Icons, " &
+          "VCS diff, Diagnostics/Quick-Fix, and click-any-line execution-pointer nesting"),
+      CodeTracerStory(
+        exportName: "GutterAllStatesGallery",
+        name: "Gutter: All States Gallery",
+        frameTitle: "Gutter Architecture Gallery",
+        kind: "panel",
+        surface: "gutter-exploration",
+        fixture: "gallery",
+        state: "data",
+        description: "4-column visual comparison board showing Option A (Left Rail), " &
+          "Option B (Nested Execution Pointer), Option C (Full Modern IDE with Diagnostics, " &
+          "Quick-Fix & VCS), and Option D (Compact Debugger) side-by-side with all nested " &
+          "active glyph states in Dark and Light themes"),
       panel("Errors", "Errors", "errors"),
       panel("EventLog", "Event Log", "event-log"),
+      # The Messages section proposal (isonim_event_log_messages_view.nim):
+      # the boundary marker rows as one part of the panel that folds away.
+      CodeTracerStory(
+        exportName: "EventLogMessages", name: "Event Log: Messages",
+        frameTitle: "Event Log", kind: "panel", surface: "event-log-messages",
+        fixture: "open", state: "data",
+        description: "Proposal: the messages this process sent and received " &
+          "(account-balance recording) as a Messages section above the " &
+          "table, open, with Sent / Received filters"),
+      CodeTracerStory(
+        exportName: "EventLogMessagesFolded", name: "Event Log: Messages Folded",
+        frameTitle: "Event Log", kind: "panel", surface: "event-log-messages",
+        fixture: "folded", state: "data",
+        description: "Proposal: the Messages section folded to one line " &
+          "that names the last message"),
       panel("Filesystem", "Filesystem", "filesystem"),
-      panel("Flow", "Flow", "flow"),
+      CodeTracerStory(
+        exportName: "OmniscienceMonaco",
+        name: "Omniscience (Monaco)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "default-monaco",
+        state: "data",
+        description: "Production Omniscience inside Monaco: approved borderless .ct-omni-value " &
+          "chips placed after each line's code, slim vertical-thumb noUiSlider loop control, " &
+          "and per-editor multi-modification right-click menu"),
+      CodeTracerStory(
+        exportName: "OmniscienceSharedEditor",
+        name: "Omniscience (SharedEditor)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "default-shared",
+        state: "data",
+        description: "Production Omniscience inside CodeTracer's in-house SharedEditor: approved " &
+          "borderless .ct-omni-value chips placed after each line's code, slim vertical-thumb " &
+          "noUiSlider loop control, and per-editor multi-modification right-click menu"),
+      CodeTracerStory(
+        exportName: "OmniscienceAlignedLabelsMonaco",
+        name: "Omniscience: Aligned Labels (Monaco)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "aligned-monaco",
+        state: "data",
+        description: "Production Omniscience inside Monaco with optional vertical column label " &
+          "alignment enabled (toggleable per-editor via right-click menu)"),
+      CodeTracerStory(
+        exportName: "OmniscienceAlignedLabelsSharedEditor",
+        name: "Omniscience: Aligned Labels (SharedEditor)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "aligned-shared",
+        state: "data",
+        description: "Production Omniscience inside SharedEditor with optional vertical column " &
+          "label alignment enabled (toggleable per-editor via right-click menu)"),
+      CodeTracerStory(
+        exportName: "OmniscienceContextMenuMonaco",
+        name: "Omniscience: Context Menu (Monaco)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "context-menu-monaco",
+        state: "data",
+        description: "Production Omniscience in Monaco with the per-editor multi-modification " &
+          "right-click context menu open: stays open across changes, applies locally to this " &
+          "editor, and offers Set as Default"),
+      CodeTracerStory(
+        exportName: "OmniscienceContextMenuSharedEditor",
+        name: "Omniscience: Context Menu (SharedEditor)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "context-menu-shared",
+        state: "data",
+        description: "Production Omniscience in SharedEditor with the per-editor multi-modification " &
+          "right-click context menu open: stays open across changes, applies locally to this " &
+          "editor, and offers Set as Default"),
+      CodeTracerStory(
+        exportName: "OmniscienceIfExpressionsMonaco",
+        name: "Omniscience: If Expressions (Monaco)",
+        frameTitle: "src/settlement.nr",
+        kind: "panel",
+        surface: "flow-if-expressions",
+        fixture: "settlement-monaco",
+        state: "data",
+        description: "Production Omniscience in Monaco on Noir settlement.nr showing clean " &
+          "per-condition green/red highlights (no bottom border), dimmed else body, same-line " &
+          "shipped .ct-omni-value chips, and shipped loop slider"),
+      CodeTracerStory(
+        exportName: "OmniscienceIfExpressionsSharedEditor",
+        name: "Omniscience: If Expressions (SharedEditor)",
+        frameTitle: "src/settlement.nr",
+        kind: "panel",
+        surface: "flow-if-expressions",
+        fixture: "settlement-shared",
+        state: "data",
+        description: "Production Omniscience in SharedEditor on Noir settlement.nr showing clean " &
+          "per-condition green/red highlights, dimmed else body, same-line shipped .ct-omni-value " &
+          "chips, and shipped loop slider"),
+      CodeTracerStory(
+        exportName: "OmniscienceIfExpressionsCompoundMonaco",
+        name: "Omniscience: If Expressions — Compound (Monaco)",
+        frameTitle: "src/guards.nr",
+        kind: "panel",
+        surface: "flow-if-expressions",
+        fixture: "compound-monaco",
+        state: "data",
+        description: "Production Omniscience in Monaco comparing single if, compound && mixed " &
+          "(green + red), && short-circuit, || short-circuit, else if, and dimmed plain else"),
+      CodeTracerStory(
+        exportName: "OmniscienceIfExpressionsCompoundSharedEditor",
+        name: "Omniscience: If Expressions — Compound (SharedEditor)",
+        frameTitle: "src/guards.nr",
+        kind: "panel",
+        surface: "flow-if-expressions",
+        fixture: "compound-shared",
+        state: "data",
+        description: "Production Omniscience in SharedEditor comparing single if, compound && mixed, " &
+          "short-circuiting, else if, and dimmed plain else"),
+      CodeTracerStory(
+        exportName: "OmniscienceInlineMonaco",
+        name: "Omniscience: Inline (Monaco)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "inline-monaco",
+        state: "data",
+        description: "Production Omniscience Inline token-level inlays in Monaco styled identically " &
+          "to shipped .ct-omni-value chips with Before=>After deltas and clickable full-value popover"),
+      CodeTracerStory(
+        exportName: "OmniscienceInlineSharedEditor",
+        name: "Omniscience: Inline (SharedEditor)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "inline-shared",
+        state: "data",
+        description: "Production Omniscience Inline token-level inlays in SharedEditor styled identically " &
+          "to shipped .ct-omni-value chips with Before=>After deltas and clickable full-value popover"),
+      CodeTracerStory(
+        exportName: "OmniscienceTimelineOuterMonaco",
+        name: "Omniscience: Timeline — Outer Focus (Monaco)",
+        frameTitle: "src/batch_verifier.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "timeline-outer-monaco",
+        state: "data",
+        description: "Production Omniscience Timeline in Monaco: non-loop variables (inline + " &
+          "per-variable sub-lines with hairline connectors and untruncated 64-hex hash), shipped " &
+          "noUiSlider loop headers, clickable variable labels, whitespace-hover zoom %, Outer loop " &
+          "focused in legible columns, and Inner & Sibling pixel-budgeted strips"),
+      CodeTracerStory(
+        exportName: "OmniscienceTimelineOuterSharedEditor",
+        name: "Omniscience: Timeline — Outer Focus (SharedEditor)",
+        frameTitle: "src/batch_verifier.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "timeline-outer-shared",
+        state: "data",
+        description: "Production Omniscience Timeline in SharedEditor with non-loop variables and Outer loop focused"),
+      CodeTracerStory(
+        exportName: "OmniscienceTimelineInnerMonaco",
+        name: "Omniscience: Timeline — Inner Focus (Monaco)",
+        frameTitle: "src/batch_verifier.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "timeline-inner-monaco",
+        state: "data",
+        description: "Production Omniscience Timeline in Monaco: non-loop variables + Inner 64-pass loop " &
+          "focused in legible columns (slider-driven scrolling, no bottom scrollbar), Outer stretched, Sibling compressed"),
+      CodeTracerStory(
+        exportName: "OmniscienceTimelineInnerSharedEditor",
+        name: "Omniscience: Timeline — Inner Focus (SharedEditor)",
+        frameTitle: "src/batch_verifier.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "timeline-inner-shared",
+        state: "data",
+        description: "Production Omniscience Timeline in SharedEditor with non-loop variables and Inner loop focused"),
+      CodeTracerStory(
+        exportName: "OmniscienceModesInteractiveMonaco",
+        name: "Omniscience: Mode Switcher (Monaco)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "interactive-monaco",
+        state: "data",
+        description: "Production Monaco editor toggling live between Default, Inline, and Timeline Omniscience"),
+      CodeTracerStory(
+        exportName: "OmniscienceModesInteractiveSharedEditor",
+        name: "Omniscience: Mode Switcher (SharedEditor)",
+        frameTitle: "src/settlement_engine.nr",
+        kind: "panel",
+        surface: "flow-display-modes",
+        fixture: "interactive-shared",
+        state: "data",
+        description: "Production SharedEditor toggling live between Default, Inline, and Timeline Omniscience"),
       panel("FrameViewer", "Frame Viewer", "frame-viewer", check = "frame-viewer"),
       panel("PixelHistory", "Pixel History", "pixel-history"),
-      panel("ShaderDebug", "Shader Debugger", "shader-debug"),
+      panel("ShaderDebug", "Shader Debugger", "shader-debug",
+            description = "Unified shader debugging composed from CodeTracer's standard Editor + " &
+              "Omniscience, standard Variables tree (expandable vec2/vec3/vec4), and standard Call Trace"),
+      CodeTracerStory(
+        exportName: "ShaderOmniscienceDefaultMonaco",
+        name: "Shader Debugging: Source + Omniscience (Monaco)",
+        frameTitle: "shaders/pbr_lighting.frag",
+        kind: "panel",
+        surface: "shader-omniscience",
+        fixture: "default-monaco",
+        state: "data",
+        description: "Standard Monaco editor over GLSL PBR fragment shader with full 3-mode Omniscience " &
+          "(Default | Inline | Timeline), 3-light loop slider, dimmed untaken else branch, and right-click menu"),
+      CodeTracerStory(
+        exportName: "ShaderOmniscienceDefaultShared",
+        name: "Shader Debugging: Source + Omniscience (SharedEditor)",
+        frameTitle: "shaders/pbr_lighting.frag",
+        kind: "panel",
+        surface: "shader-omniscience",
+        fixture: "default-shared",
+        state: "data",
+        description: "Standard in-house SharedEditor (native GLSL tokenizer) over PBR fragment shader with " &
+          "full 3-mode Omniscience, 3-light loop slider, dimmed untaken else branch, and right-click menu"),
+      CodeTracerStory(
+        exportName: "ShaderOmniscienceTimelineMonaco",
+        name: "Shader Debugging: Timeline Omniscience (Monaco)",
+        frameTitle: "shaders/pbr_lighting.frag",
+        kind: "panel",
+        surface: "shader-omniscience",
+        fixture: "timeline-monaco",
+        state: "data",
+        description: "Standard Monaco editor in Timeline Omniscience mode over shaders/pbr_lighting.frag: " &
+          "non-loop vec3/vec4 variables + 3-column light loop timeline"),
       panel("LowLevelCode", "Low Level Code", "low-level-code"),
       panel("NoSource", "No Source", "no-source"),
       panel("PointList", "Point List", "point-list"),
@@ -1176,7 +1529,7 @@ func agenticWindows(): seq[CodeTracerStory] =
              "the failing nargo test, Variables, the call trace, the agent's session"),
     window("L2ReviewingAnAgentsChange", "L2 Reviewing An Agent's Change",
            "review-agent-change",
-           "The agent's clamp in Deep Review (changed lines with recorded values), " &
+           "The agent's clamp in LiveDiff (changed lines with recorded values), " &
              "the tests it ran with their recordings, and the call trace of the " &
              "recording, opened from its session tab"),
     window("L3AgentNeedsInput", "L3 Agent Needs Input Mid-Debugging", "needs-input",
@@ -1186,7 +1539,7 @@ func agenticWindows(): seq[CodeTracerStory] =
     window("L4AgentHarborArrangement", "L4 Agent Harbor Arrangement",
            "harbor-arrangement",
            "The Initiatives panel docked left, each initiative over its sessions, the " &
-             "session in view in the centre, its change in Deep Review on the right"),
+             "session in view in the centre, its change in LiveDiff on the right"),
     window("L5RemoteTestRunsStreaming", "L5 Remote Test Runs Streaming",
            "remote-test-runs",
            "nargo test on the arm64 and macOS runners streaming into Test Results " &
@@ -1200,9 +1553,9 @@ func agenticWindows(): seq[CodeTracerStory] =
            "The control center as a full-window tab: launch on the left with the " &
              "recent launches; every initiative and the sessions waiting for you " &
              "on the right"),
-    window("L8AgentDeliversADeepReview", "L8 Agent Delivers A Deep Review",
+    window("L8AgentDeliversADeepReview", "L8 Agent Delivers A LiveDiff",
            "agent-delivers-review",
-           "The agent's session ends with its result, which opened Deep Review on " &
+           "The agent's session ends with its result, which opened LiveDiff on " &
              "the changed lines with recorded values and the tests it ran"),
     window("L9SessionTabsInASidebar", "L9 Session Tabs In A Sidebar", "session-sidebar",
            "The sessions as a sidebar list beside a debugging layout"),
@@ -1265,6 +1618,46 @@ func layoutsSection(): CodeTracerStorySection =
       debug("NoirTraceLogOpen", "Noir Trace Log Open", "trace-log-open"),
       debug("NoirDebugControlsHeader", "Noir Debug Controls Header",
             "debug-controls-header"),
+      story("NoirOmniscienceIfExpressions", "Noir Omniscience: If Expressions", "layout",
+            "noir-workbench", "flow-if-expressions",
+            description = "Full-screen CodeTracer workbench focused on settlement.nr with " &
+              "Omniscience per-condition if-expression highlights, dimmed else body, shipped " &
+              "noUiSlider loop control, inline value chips, Variables, and Calltrace panels"),
+      story("NoirLiveDiffReview", "Noir LiveDiff: Multi-Invocation Review", "layout",
+            "noir-workbench", "livediff-review",
+            description = "Full-screen CodeTracer workbench matching the Noir video review " &
+              "moment: interactive LiveDiff (Call 1 / 2 <-> Call 2 / 2 on settlement.nr) " &
+              "beside Agent Activity with expanded MCP tool cards and Accept Changes"),
+      story("NoirLiveDiffVideoRepro", "Noir LiveDiff: Video Layout (Values Below Lines)", "layout",
+            "noir-workbench", "livediff-video-repro",
+            description = "Full-screen 1920x1080 CodeTracer workbench faithfully reproducing " &
+              "the Noir v6 video LiveDiff screen: src/main.nr / src/settlement.nr / active " &
+              "LiveDiff tabs with separate-line ViewZone value bands below code lines " &
+              "alongside Agent Activity (top) and Variables / Scratchpad (bottom)"),
+      story("NoirAgentActivityCollapsed", "Noir Agent Activity: Collapsed", "layout",
+            "noir-workbench", "agent-activity-collapsed",
+            description = "Full-screen CodeTracer workbench showing calm collapsed post-turn " &
+              "Agent Activity cards beside the green patched settlement.nr Omniscience editor"),
+      story("NoirAgentActivityExpanded", "Noir Agent Activity: Expanded", "layout",
+            "noir-workbench", "agent-activity-expanded",
+            description = "Full-screen CodeTracer workbench showing expanded Agent Activity " &
+              "MCP tool cards (Value Origin and Tracepoint drawers open) beside LiveDiff Call 2 / 2"),
+      story("OmniscienceDisplayModesWorkbench", "Omniscience Display Modes Workbench", "layout",
+            "flow-modes-workbench", "modes",
+            description = "Full-screen 1920x1080 CodeTracer debugging workbench with FILES, interactive " &
+              "Omniscience editor (Default | Inline | Timeline + Before/After " &
+              "selector), VARIABLES, CALLTRACE, caption bar, and status bar"),
+      story("OmniscienceTimelineWorkbench", "Omniscience Timeline (Full Screen)", "layout",
+            "flow-modes-workbench", "timeline",
+            description = "Full-screen 1920x1080 CodeTracer debugging workbench focused on Omniscience " &
+              "Timeline with non-loop variables, nested 4x16 + 48-step loop tracks, shipped noUiSlider " &
+              "headers, clickable variable labels, whitespace-hover zoom %, FILES, VARIABLES, and CALLTRACE"),
+      story("ShaderDebuggingWorkbench", "Shader Debugging Workbench (First-Class GPU Context)", "layout",
+            "shader-workbench", "gpu-context",
+            description = "Full-screen 1920x1080 CodeTracer debugger with an active first-class GPU shader " &
+              "execution context in the caption-bar switcher alongside the CPU process: standard Source Editor " &
+              "with 3-mode Omniscience over shaders/pbr_lighting.frag, Low-Level Code (SPIR-V + SSA registers), " &
+              "standard Variables tree (expandable vec2/vec3/vec4), standard Call Trace, and Pixel History"),
       story("StandaloneAppShell", "Standalone App Shell", "layout",
             "standalone-app-shell"),
       panel("Welcome", "Welcome", "welcome-screen"),

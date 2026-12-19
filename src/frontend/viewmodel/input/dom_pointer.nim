@@ -114,8 +114,11 @@ const
     # Terminal Output (K32): a fragment, and a line past its text.
     ("terminalOutput", "[data-event-index]", "row"),
     ("terminalOutput", ".terminal-line", "row"),
-    # The VCS pane (K34, K53): a changed file's diff button, a commit's
-    # expander.
+    # The VCS pane (K34, K53): working-tree discard buttons own their own
+    # clicks; a changed file's diff button opens its diff; a commit's expander
+    # toggles its accordion.
+    ("vcs", "[data-ct-vcs-discard-path]", ""),
+    ("vcs", "[data-ct-vcs-discard-all]", ""),
     ("vcs", "[data-ct-vcs-file-diff]", "row"),
     ("vcs", "[data-ct-vcs-commit-toggle]", "toggle"),
     # Find in Files (K35).
@@ -133,6 +136,7 @@ const
     # History entry.
     ("videoPlayer", ".video-player-stage", "value"),
     ("pixelHistory", "[data-pixel-history-index]", "row"),
+    ("cellHistory", "[data-cell-history-index]", "row"),
     # An inline value a view marks as one (`data-ct-element-kind`).
     ("*", "[data-ct-element-kind=\"value\"]", "value"),
     # An element that carries its own menu (`setPressMenu`): an inline value
@@ -151,6 +155,9 @@ const
     ## there is a press's only when it carries a menu (`setPressMenu`).
   ChromeMenuSelector = "[data-ct-press-menu]"
   ChromeTabSelector = ".lm_tab, [data-ct-strip-index]"
+  ChromeDividerSelector = ".lm_splitter"
+    ## A divider between two regions of the layout: a `divider` in the scope
+    ## `ChromePane`, its press the pointer keymap's row.
 
 var procedures = initTable[string, ElementProc]()
 var hitTests = initTable[string, HitTest]()
@@ -403,6 +410,11 @@ proc routePointerPress(ev: JsObject; gestureKey: string; onDown = false) =
     let menuEl = if gestureKey == "RightClick":
                    closestOrNull(ev.target, cstring(ChromeMenuSelector))
                  else: nil
+    # Only its double-click: a divider has no other row, and a right press
+    # on a splitter stays GoldenLayout's.
+    let divider = if host.isNil and gestureKey == "DoubleClick":
+                    closestOrNull(ev.target, cstring(ChromeDividerSelector))
+                  else: nil
     if not host.isNil:
       path.add pane(attributeOf(host, "data-ct-pane"))
     elif not menuEl.isNil:
@@ -412,6 +424,11 @@ proc routePointerPress(ev: JsObject; gestureKey: string; onDown = false) =
       path.add pane(ChromePane)
       hit = ElementHit(element: menuEl,
         kind: if matchesJs(menuEl, cstring(ChromeTabSelector)): "tab" else: "value")
+    elif not divider.isNil:
+      # A divider between two regions: in the scope `ChromePane`, a
+      # `divider`.
+      path.add pane(ChromePane)
+      hit = ElementHit(element: divider, kind: "divider")
     elif not closestOrNull(ev.target, cstring"[data-ct-operation]").isNil:
       # An element carrying its operation outside every pane (a popup on
       # the document's body): its press is routed with no pane.
@@ -508,7 +525,7 @@ proc routeWindowGesture(ev: JsObject; gestureKey: string) =
     return
   let path = scopeChainOf(ev.target)
   let mods = modifiersOf(ev)
-  var res = resolver(path, chordName(mods, gestureKey))
+  var res = resolver(path, pointerChord(mods, gestureKey))
   if res.kind != erOperation and mods != {}:
     res = resolver(path, gestureKey)
   if res.kind != erOperation:

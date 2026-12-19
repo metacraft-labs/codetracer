@@ -58,7 +58,7 @@ template ck(condition: untyped) =
   inc asserted
   check condition
 
-const ExpectedAssertions = 122
+const ExpectedAssertions = 205
 
 proc newVM(): BuildVM = createBuildVM(nil)
 
@@ -337,20 +337,29 @@ suite "the desktop's view draws the runs":
       let header = allByClass(panel, "build-header")
       ck header.len == 1
       ck header[0].attr("class") == "build-header build-failed"
-      ck textOf(allByClass(panel, "build-command-label")[0]) ==
-        "build failed (exit code 1)"
+      ck textOf(allByClass(panel, "build-command-label")[0]) == "Build failed"
       ck allByClass(panel, "build-clickable").len == 4
       ck allByClass(panel, "build-line-error").len == 2
       ck allByClass(panel, "build-line-warning").len == 1
       ck allByClass(panel, "build-stderr").len == 11
       ck allByClass(panel, "build-stdout").len == 1
-      # A line is its runs: one span each, styled with `cssOf`, the text a
-      # text node — so a compiler's `<b>` is characters, not an element.
+      # D-71: a located error is its icon, its location (the link to the
+      # editor) and its message with the severity word dropped; the line as
+      # the compiler wrote it is the row's tooltip; its number the gutter's.
       let line = allByClass(panel, "build-line-error")[0]
-      ck line.children.len == vm.output.val[1].runs.len
-      ck line.children[2].attr("style") ==
+      ck textOf(allByClass(line, "build-line-link")[0]) == "src/main.c:5:17"
+      ck textOf(allByClass(line, "build-line-message")[0]) ==
+        "expected ‘;’ before ‘}’ token"
+      ck allByClass(line, "build-line-icon").len == 1
+      ck line.attr("title") == vm.output.val[1].text
+      ck line.attr("data-line") == "2"
+      # Any other line is its runs: one span each, styled with `cssOf`, the
+      # text a text node — so a compiler's `<b>` is characters, not an element.
+      let caret = allByClass(panel, "build-stderr")[2]
+      ck caret.children.len == vm.output.val[3].runs.len
+      ck caret.children[1].attr("style") ==
         "color:rgb(187,0,0);font-weight:bold"
-      ck textOf(line) == vm.output.val[1].text
+      ck textOf(caret) == vm.output.val[3].text
       let stdoutLine = allByClass(panel, "build-stdout")[0]
       ck textOf(stdoutLine) == "<b onclick=go>bold</b>"
       ck stdoutLine.children[0].children[0].kind == mnkText
@@ -370,7 +379,7 @@ suite "the desktop's view draws the runs":
       vm.beginBuild(Plat56PassCommand, 3.0)
       vm.feedAll(Plat56PassTranscript)
       vm.finishBuild(0, 4.0)
-      ck btn[0].style("display") == "inline-block"
+      ck btn[0].style("display") == "inline-flex"
       btn[0].fireEvent("click")
       let items = allByClass(panel, "build-history-item")
       ck items.len == 2
@@ -378,8 +387,198 @@ suite "the desktop's view draws the runs":
       items[1].fireEvent("click")
       ck vm.shownIndex.val == 0
       ck allByClass(panel, "build-clickable").len == 4
-      ck textOf(allByClass(panel, "build-command-label")[0]) ==
-        "build failed (exit code 1)"
+      ck textOf(allByClass(panel, "build-command-label")[0]) == "Build failed"
+      dispose()
+
+# ---------------------------------------------------------------------------
+# D-71: the BUILD pane's steps, verdict bar and folds
+# (UI-Design-Decisions.md D-71; Figma "BUILD redesign" 5914:2 / 5918:69).
+# ---------------------------------------------------------------------------
+
+const DepotTranscript = @[
+  "Northgate Parcel Depot — depot check",
+  "",
+  "[1/3] Syntax (ruby -wc)",
+  "  ok  main.rb",
+  "[2/3] Stock against data/orders.csv",
+  "data/orders.csv:6:20: error: ORD-2003 takes VASE-03 to 3 ordered",
+  "data/orders.csv:7:12: warning: SOFA-11 is discontinued",
+  "[3/3] Style (lines over 80 characters)",
+  "main.rb:43:81: warning: line is 97 characters long (limit 80)",
+  "lib/routing.rb:40:81: warning: line is 94 characters long (limit 80)"]
+  ## A build that prints `[n/m]` step headers (the kitchen-sink depot check's
+  ## shape): an opening line, three steps, one error and three warnings.
+
+proc feedTimed(vm: BuildVM; lines: openArray[string]; first: int) =
+  ## Line `i` of `DepotTranscript` arrives at 1000 + 100·i ms.
+  for i, l in lines:
+    discard vm.feedOutput(l, true, 1000.0 + 100.0 * float(first + i))
+
+suite "D-71: steps read from the log":
+
+  test "step headers":
+    let a = stepHeaderOf("[2/4] Stock against data/orders.csv")
+    ck a.ok and a.number == 2 and a.total == 4
+    ck a.title == "Stock against data/orders.csv" and a.detail == ""
+    let b = stepHeaderOf("  [1/4] Syntax (ruby -wc)")
+    ck b.ok and b.title == "Syntax" and b.detail == "ruby -wc"
+    let c = stepHeaderOf("::group::Run tests")
+    ck c.ok and c.number == 0 and c.title == "Run tests"
+    ck stepHeaderOf("##[group]Lint").title == "Lint"
+    ck not stepHeaderOf("[x/4] nope").ok
+    ck not stepHeaderOf("[1/4]").ok
+    ck not stepHeaderOf("data/orders.csv:6:20: error: no").ok
+
+  test "a log with no step header has no steps":
+    createRoot proc(dispose: proc()) =
+      let vm = newVM()
+      vm.beginBuild(Plat56FailCommand, 1.0)
+      vm.feedAll(Plat56FailTranscript)
+      vm.finishBuild(1, 2.0)
+      ck vm.shownSnapshot.buildSteps.len == 0
+      dispose()
+
+  test "a failed build: states, counts, times, the warnings, the verdict":
+    createRoot proc(dispose: proc()) =
+      let vm = newVM()
+      vm.beginBuild("ruby tools/depot_check.rb", 1000.0, taskName = "check")
+      vm.feedTimed(DepotTranscript, 0)
+      vm.finishBuild(1, 2000.0)
+      let s = vm.shownSnapshot
+      let steps = s.buildSteps
+      ck steps.len == 4
+      ck steps[0].title == BuildOpeningStepTitle
+      ck steps[0].detail == "Northgate Parcel Depot — depot check"
+      ck steps[1].title == "Syntax" and steps[1].detail == "ruby -wc"
+      ck steps[1].state == bssPassed
+      ck steps[2].state == bssFailed and steps[2].errors == 1
+      ck steps[2].warnings == 1
+      ck steps[3].state == bssWarned and steps[3].warnings == 2
+      ck steps[1].first == 3 and steps[1].last == 4
+      # Times from the header lines' arrival; the last step ends with the
+      # build.
+      ck steps[1].stepDurationMs(0.0) == 200.0
+      ck steps[3].stepDurationMs(0.0) == 2000.0 - 1700.0
+      ck formatPaneDuration(200.0) == "0.2 s"
+      ck formatPaneDuration(64_000.0) == "1 min 4.0 s"
+      ck steps[2].stepDetailText == "1 error"
+      ck steps[1].stepDetailText == "ruby -wc"
+      # Failed steps open themselves; the rest are folded.
+      ck steps[2].stepOpensByItself
+      ck not steps[1].stepOpensByItself and not steps[3].stepOpensByItself
+      ck s.warningLines == @[6, 8, 9]
+      ck s.warningFileCount == 3
+      ck warningsRowTitle(3) == "3 warnings"
+      ck warningsRowDetail(3) == "across 3 files"
+      ck warningsRowDetail(1) == "in 1 file"
+      ck s.firstErrorLine == 5
+      ck s.verdictTitle == "Build failed"
+      var words: seq[string]
+      for p in s.verdictParts(0.0): words.add p.text
+      ck words == @["1 error", "3 warnings", "1.0 s", "exit code 1"]
+      ck s.verdictParts(0.0)[0].tone == bvtError
+      ck s.verdictParts(0.0)[1].tone == bvtWarning
+      ck s.taskLabel == "check"
+      ck s.buildProgress == -1.0
+      dispose()
+
+  test "a running build: the step it is in, the steps to come, progress":
+    createRoot proc(dispose: proc()) =
+      let vm = newVM()
+      vm.beginBuild("ruby tools/depot_check.rb --slow", 1000.0)
+      vm.feedTimed(DepotTranscript[0 .. 4], 0)
+      vm.tickClock(1650.0)
+      let s = vm.shownSnapshot
+      let steps = s.buildSteps
+      ck steps.len == 4
+      ck steps[1].state == bssPassed
+      ck steps[2].state == bssRunning and steps[2].stepOpensByItself
+      ck steps[2].stepDurationMs(1650.0) == 250.0
+      ck steps[3].title == "Step 3" and steps[3].state == bssWaiting
+      ck steps[3].stepDetailText == "waiting"
+      ck steps[3].stepDurationMs(1650.0) == -1.0
+      ck s.verdictTitle == "Building…"
+      ck s.verdictParts(1650.0)[0].text ==
+        "step 2 of 3: Stock against data/orders.csv"
+      ck s.verdictParts(1650.0)[1].text == "0.7 s"
+      ck abs(s.buildProgress - 1.0 / 3.0) < 1e-9
+      ck s.taskLabel == BuildCommandTaskLabel
+      # Stopped there: the step it was in says so, the rest were skipped.
+      vm.finishBuild(130, 1700.0, cancelled = true)
+      let after = vm.shownSnapshot.buildSteps
+      ck after[2].state == bssStopped
+      ck after[3].state == bssSkipped
+      ck vm.shownSnapshot.verdictTitle == "Build cancelled"
+      dispose()
+
+  test "a located line split into its location and message":
+    let gcc = plainBuildLine("lib/pricing.rb:42:17: error: NameError: undefined",
+                             severity = blsError, path = "lib/pricing.rb",
+                             line = 42, col = 17)
+    let a = diagnosticParts(gcc)
+    ck a.before == "" and a.location == "lib/pricing.rb:42:17"
+    ck a.message == "NameError: undefined"
+    let nim = plainBuildLine("src/a.nim(12, 5) Error: type mismatch",
+                             severity = blsError, path = "src/a.nim",
+                             line = 12, col = 5)
+    let b = diagnosticParts(nim)
+    ck b.location == "src/a.nim(12, 5)" and b.message == "type mismatch"
+
+suite "D-71: the desktop's pane draws the steps":
+
+  test "folds, the warnings row, the verdict bar's actions":
+    createRoot proc(dispose: proc()) =
+      let vm = newVM()
+      var jumps: seq[string] = @[]
+      vm.onJumpToLine = proc(path: string; line, col: int) =
+        jumps.add path & ":" & $line & ":" & $col
+      var picked = 0
+      vm.pickTask = proc() = inc picked
+      let r = MockRenderer()
+      let panel = renderBuildPanel[MockRenderer, MockNode](r, vm)
+      let stop = allByClass(panel, "build-stop-btn")[0]
+      let run = allByClass(panel, "build-run-btn")[0]
+      let jump = allByClass(panel, "build-jump-btn")[0]
+      vm.beginBuild("ruby tools/depot_check.rb", 1000.0, taskName = "check")
+      vm.feedTimed(DepotTranscript[0 .. 4], 0)
+      # While running: Stop is the only action, the running step is open.
+      ck stop.style("display") == "inline-flex"
+      ck run.style("display") == "none"
+      ck jump.style("display") == "none"
+      ck "build-in-progress" in allByClass(panel, "build-header")[0].attr("class")
+      ck allByClass(panel, "build-progress")[0].style("display") == "block"
+      ck allByClass(panel, "build-step--waiting").len == 1
+      ck allByClass(panel, "build-step-log").len == 1
+      vm.feedTimed(DepotTranscript[5 .. ^1], 5)
+      vm.finishBuild(1, 2000.0)
+      ck stop.style("display") == "none"
+      ck run.style("display") == "inline-flex"
+      ck jump.style("display") == "inline-flex"
+      ck allByClass(panel, "build-progress")[0].style("display") == "none"
+      ck textOf(allByClass(panel, "build-task-label")[0]) == "check"
+      # Four steps and the warnings row; only the failed step is open.
+      ck allByClass(panel, "build-step").len == 5
+      ck allByClass(panel, "build-step--failed").len == 1
+      ck allByClass(panel, "build-step-log").len == 1
+      ck allByClass(panel, "build-warnings-group").len == 1
+      # A folded step opens on a click and folds on the next.
+      let syntaxRow = allByClass(panel, "build-step-row")[1]
+      ck syntaxRow.attr("aria-expanded") == "false"
+      syntaxRow.fireEvent("click")
+      ck allByClass(panel, "build-step-log").len == 2
+      allByClass(panel, "build-step-row")[1].fireEvent("click")
+      ck allByClass(panel, "build-step-log").len == 1
+      # The warnings row holds every warning, from every step.
+      let group = allByClass(panel, "build-warnings-group")[0]
+      allByClass(group, "build-step-row")[0].fireEvent("click")
+      let opened = allByClass(panel, "build-warnings-group")[0]
+      ck allByClass(opened, "build-line-warning").len == 3
+      # Jump to first error opens it, with its column; the picker asks the
+      # host for its list.
+      jump.fireEvent("click")
+      ck jumps == @["data/orders.csv:6:20"]
+      allByClass(panel, "build-task-picker")[0].fireEvent("click")
+      ck picked == 1
       dispose()
 
 suite "the first next error after a failed build":

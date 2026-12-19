@@ -5,14 +5,16 @@
 #
 # WHY THIS EXISTS
 # ---------------
-# That checkPhase excludes three things from the nix build sandbox:
+# That checkPhase excludes four things from the nix build sandbox:
 #
 #   1. one unit test  — browser_stream_host::tests::a_real_browser_recording_...
 #   2. one integration test — meta_dat_real_mcr_recording's
 #      a_native_recording_and_each_of_its_slices_name_the_recording
 #   3. one whole test TARGET — tests/real_recording_integration.rs
+#   4. four tests of tests/mcp_digest_test.rs — the digests of a Python, C,
+#      Rust and Nim recording, which need the real recorders
 #
-# All three are excluded because the sandbox -- or, for (2), the builder's
+# All four are excluded because the sandbox -- or, for (2), the builder's
 # hardware -- cannot supply what they need, not because they are unimportant.
 # (2) records with a real ct-mcr, which refuses a host without CPUID faulting;
 # Nix schedules the derivation on any x86_64-linux builder, so leaving it in
@@ -129,6 +131,10 @@ BROWSER_TEST=browser_stream_host::tests::a_real_browser_recording_is_a_ct_with_a
 MCR_TARGET=meta_dat_real_mcr_recording
 MCR_TEST=a_native_recording_and_each_of_its_slices_name_the_recording
 EXCLUDED_TARGET=real_recording_integration
+DIGEST_TARGET=mcp_digest_test
+DIGEST_TESTS="digest_and_failure_path_on_a_python_recording digest_and_failure_path_on_a_c_recording digest_and_failure_path_on_a_rust_recording digest_and_failure_path_on_a_nim_recording"
+DIGEST_KEPT=tool_allow_list_hides_the_digest_tools
+DIGEST_IGNORED=digest_and_failure_path_on_a_ruby_recording
 
 # -----------------------------------------------------------------------------
 # The stub crate.  Target names and test counts mirror the real crate as
@@ -139,6 +145,13 @@ EXCLUDED_TARGET=real_recording_integration
 #   tests/mcp_origin_test.rs          12 passed
 #   tests/meta_dat_metadata_loading   21 passed
 #   tests/real_recording_integration   4 passed; 75 failed; 7 ignored  -> exit 101
+#
+# plus tests/mcp_digest_test.rs as `nix build .#codetracer` reported it on
+# aarch64-darwin (m3, 2026-12-16), with the four recording tests failing for
+# want of their recorders, the allow-list test passing and the Ruby one
+# ignored in source:
+#
+#   tests/mcp_digest_test              1 passed; 4 failed; 1 ignored        -> exit 101
 #
 # plus tests/meta_dat_real_mcr_recording.rs as job 128586976683 (codetracer
 # agents 9670eb831, runner high-mem-server-mcl-003) reported it: 39 unit tests
@@ -155,7 +168,7 @@ make_stub_crate() {
 	local dir="$1"
 	mkdir -p "$dir/tests" "$dir/src" "$dir/bin"
 	: >"$dir/src/main.rs"
-	for t in dive_in_url_fetch_test mcp_origin_test meta_dat_metadata_loading "$MCR_TARGET" "$EXCLUDED_TARGET"; do
+	for t in dive_in_url_fetch_test mcp_origin_test meta_dat_metadata_loading "$MCR_TARGET" "$EXCLUDED_TARGET" "$DIGEST_TARGET"; do
 		: >"$dir/tests/$t.rs"
 	done
 
@@ -192,7 +205,7 @@ done
 # PRE-FIX behaviour, and modelling it is what makes the red test red.
 if [ "\$explicit_target_selection" = 0 ]; then
 	want_bins=1
-	SELECTED=(dive_in_url_fetch_test mcp_origin_test meta_dat_metadata_loading $MCR_TARGET $EXCLUDED_TARGET)
+	SELECTED=(dive_in_url_fetch_test mcp_origin_test meta_dat_metadata_loading $MCR_TARGET $EXCLUDED_TARGET $DIGEST_TARGET)
 fi
 
 # libtest's --skip is a substring filter; one per excluded name.
@@ -223,6 +236,10 @@ if [ "\$listing" = 1 ]; then
 	for t in "\${SELECTED[@]:-}"; do
 		[ -z "\$t" ] && continue
 		[ "\$t" = "$MCR_TARGET" ] && echo "$MCR_TEST: test"
+		if [ "\$t" = "$DIGEST_TARGET" ]; then
+			for d in $DIGEST_TESTS $DIGEST_KEPT $DIGEST_IGNORED; do echo "\$d: test"; done
+			continue
+		fi
 		n=\$(count_for "\$t")
 		for i in \$(seq 1 "\$n"); do echo "\${t}_case_\$i: test"; done
 	done
@@ -257,6 +274,22 @@ for t in "\${SELECTED[@]:-}"; do
 		echo "MISSING PREREQUISITE: CODETRACER_RR_BACKEND_PATH is not set"
 		echo "test result: FAILED. 4 passed; 75 failed; 7 ignored; 0 measured; 0 filtered out; finished in 0.05s"
 		echo "error: test failed, to rerun pass \\\`--test $EXCLUDED_TARGET\\\`"
+		rc=101
+		continue
+	fi
+	if [ "\$t" = "$DIGEST_TARGET" ]; then
+		run=0
+		for d in $DIGEST_TESTS; do skipped "\$d" || run=\$((run + 1)); done
+		echo "     Running tests/$DIGEST_TARGET.rs"
+		echo "test $DIGEST_KEPT ... ok"
+		if [ "\$run" = 0 ]; then
+			echo "test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 4 filtered out; finished in 0.10s"
+			continue
+		fi
+		# What the package build printed on m3 (2026-12-16) for each one run.
+		echo "missing prerequisite: ct-native-replay (CT_NATIVE_REPLAY_PATH, PATH, or the codetracer-native-backend sibling) (set DIGEST_TESTS_ALLOW_MISSING=1 to skip locally)"
+		echo "test result: FAILED. 1 passed; \$run failed; 1 ignored; 0 measured; \$((4 - run)) filtered out; finished in 0.10s"
+		echo "error: test failed, to rerun pass \\\`--test $DIGEST_TARGET\\\`"
 		rc=101
 		continue
 	fi
@@ -404,7 +437,7 @@ fi
 # still executed. This is the assertion that would catch "we fixed the build by
 # switching the tests off".
 missing=""
-for t in dive_in_url_fetch_test mcp_origin_test meta_dat_metadata_loading "$MCR_TARGET"; do
+for t in dive_in_url_fetch_test mcp_origin_test meta_dat_metadata_loading "$MCR_TARGET" "$DIGEST_TARGET"; do
 	grep -q "Running tests/$t.rs" <<<"$out" || missing="$missing $t"
 done
 grep -q "Running unittests src/main.rs" <<<"$out" || missing="$missing bins"
@@ -412,6 +445,14 @@ if [ -n "$missing" ]; then
 	fail "every OTHER target still runs in this lane" "not run:$missing"
 else
 	pass "every OTHER target still runs in this lane"
+fi
+
+# The digest exclusion is four tests wide, not a target: the suite's test that
+# needs no recorder must still run here.
+if grep -q "test $DIGEST_KEPT ... ok" <<<"$out"; then
+	pass "the digest suite's allow-list test still runs in this lane"
+else
+	fail "the digest suite's allow-list test still runs in this lane" "test $DIGEST_KEPT did not run"
 fi
 
 # =============================================================================
@@ -488,7 +529,7 @@ expect_killed "M8 the crate's unit tests drop out of listing and run" \
 # test) but are no longer RUN. 204 of the 238 tests this lane covers vanish
 # while every earlier guard is happy.
 # shellcheck disable=SC2016 # a sed pattern naming a literal shell variable
-m9="$(mutate 's/$cargoTestTargets -- "${skipArgs/--test dive_in_url_fetch_test --test mcp_origin_test --test meta_dat_metadata_loading --test meta_dat_real_mcr_recording -- "${skipArgs/')"
+m9="$(mutate 's/$cargoTestTargets -- "${skipArgs/--test dive_in_url_fetch_test --test mcp_digest_test --test mcp_origin_test --test meta_dat_metadata_loading --test meta_dat_real_mcr_recording -- "${skipArgs/')"
 expect_killed "M9 unit tests are listed but silently not run" \
 	"$m9" "unit tests did not run"
 
@@ -505,7 +546,19 @@ m11="$(mutate "/^\\s*$MCR_TEST\$/d")"
 expect_killed "M11 CPUID-faulting test is put back into the run" \
 	"$m11" "this host refused CPUID faulting"
 
-rm -f "$CHECK_PHASE_FILE" "$m1" "$m2" "$m4" "$m5" "$m7" "$m8" "$m9" "$m10" "$m11"
+# M12 — a digest exclusion goes stale (one recording test renamed upstream),
+# so its --skip filters nothing and the test is back without its recorder.
+m12="$(mutate "s/^\\(\\s*\\)digest_and_failure_path_on_a_c_recording\$/\\1digest_and_failure_path_renamed_upstream/")"
+expect_killed "M12 a digest exclusion no longer matches any test" \
+	"$m12" "is not in this crate's test list"
+
+# M13 — a digest exclusion is dropped. This is the phase as it stood on every
+# build since the suite landed, and it must fail here for the same reason.
+m13="$(mutate "/^\\s*digest_and_failure_path_on_a_rust_recording\$/d")"
+expect_killed "M13 a digest test is put back into the run" \
+	"$m13" "missing prerequisite: ct-native-replay"
+
+rm -f "$CHECK_PHASE_FILE" "$m1" "$m2" "$m4" "$m5" "$m7" "$m8" "$m9" "$m10" "$m11" "$m12" "$m13"
 
 # =============================================================================
 echo
