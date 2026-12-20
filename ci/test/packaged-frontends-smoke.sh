@@ -32,13 +32,34 @@ set -uo pipefail
 bin_dir="" ct="" trace="" only="gpui,zgui,tui,electron" windowed=0 out=""
 while [ $# -gt 0 ]; do
 	case "$1" in
-	--bin-dir) bin_dir="$2"; shift 2 ;;
-	--ct) ct="$2"; shift 2 ;;
-	--trace) trace="$2"; shift 2 ;;
-	--only) only="$2"; shift 2 ;;
-	--windowed) windowed=1; shift ;;
-	--out) out="$2"; shift 2 ;;
-	*) echo "unknown argument: $1" >&2; exit 2 ;;
+	--bin-dir)
+		bin_dir="$2"
+		shift 2
+		;;
+	--ct)
+		ct="$2"
+		shift 2
+		;;
+	--trace)
+		trace="$2"
+		shift 2
+		;;
+	--only)
+		only="$2"
+		shift 2
+		;;
+	--windowed)
+		windowed=1
+		shift
+		;;
+	--out)
+		out="$2"
+		shift 2
+		;;
+	*)
+		echo "unknown argument: $1" >&2
+		exit 2
+		;;
 	esac
 done
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -56,13 +77,17 @@ echo "logs:  ${out}"
 
 fail=0
 report() { # report <ui> <rc: 0 ok> <message>
-	if [ "$2" -eq 0 ]; then echo "ok: $1: $3"; else echo "FAIL: $1: $3"; fail=1; fi
+	if [ "$2" -eq 0 ]; then echo "ok: $1: $3"; else
+		echo "FAIL: $1: $3"
+		fail=1
+	fi
 }
 
 # The command that opens <ui>, into the array `cmd`: through `ct` when given,
 # else the component binary.
 launch() { # launch <ui> <component-args...>
-	local ui="$1"; shift
+	local ui="$1"
+	shift
 	if [ -n "${ct}" ]; then
 		# `ct replay`'s positional argument is a program-name pattern; a
 		# recording FOLDER is `--trace-folder`, which ct also translates for
@@ -125,7 +150,10 @@ CHECK
 run_headless() { # run_headless <ui>
 	local ui="$1" log="${out}/$1.headless.log" rc verdict input kind
 	case "${ui}" in
-	gpui) launch gpui --report-plan "${trace}"; input="${log}" kind=plan ;;
+	gpui)
+		launch gpui --report-plan "${trace}"
+		input="${log}" kind=plan
+		;;
 	zgui)
 		input="${out}/zgui.facts.json" kind=facts
 		rm -f "${input}"
@@ -143,7 +171,10 @@ run_headless() { # run_headless <ui>
 			launch zgui --headless "--facts-out=${input}" "${trace}"
 		fi
 		;;
-	tui) launch tui --headless "${trace}"; input="${log}" kind=screen ;;
+	tui)
+		launch tui --headless "${trace}"
+		input="${log}" kind=screen
+		;;
 	electron)
 		echo "skip: electron: has no headless arm here; run with --windowed"
 		return
@@ -151,7 +182,10 @@ run_headless() { # run_headless <ui>
 	esac
 	"${cmd[@]}" >>"${log}" 2>&1
 	rc=$?
-	if [ "${rc}" -ne 0 ]; then report "${ui}" 1 "headless run exited ${rc} (${log})"; return; fi
+	if [ "${rc}" -ne 0 ]; then
+		report "${ui}" 1 "headless run exited ${rc} (${log})"
+		return
+	fi
 	verdict="$(drawn_source "${kind}" "${input}")"
 	# zgui reports an editor stylesheet it could not install, or one naming an
 	# unresolved style variable, on stderr (`SheetReport` in
@@ -195,7 +229,10 @@ IFS=, read -r -a uis <<<"${only}"
 for ui in "${uis[@]}"; do
 	case "${ui}" in
 	gpui | zgui | tui | electron) ;;
-	*) echo "unknown front-end: ${ui}" >&2; exit 2 ;;
+	*)
+		echo "unknown front-end: ${ui}" >&2
+		exit 2
+		;;
 	esac
 	if [ "${ui}" = electron ] && [ -z "${ct}" ]; then
 		echo "skip: electron: the desktop front-end is ct itself; pass --ct"
