@@ -505,8 +505,9 @@
     # `CLI_SPEC_SRC`), so `ct-io-mon` in nix/packages/default.nix hands this to
     # io-mon's build. `ct`'s own command line is built against the
     # `libs/nim-cli-spec` submodule (config.nims), not this input; the two are
-    # kept at the same revision (4b25b3f, which `libs/nim-confutils` 7ac80e9
-    # requires), so io-mon and ct print help and errors with the same clispec.
+    # kept at the same revision (5817baf; `libs/nim-confutils` 7ac80e9, written
+    # for 4b25b3f, passes its clispec tests against it), so io-mon and ct print
+    # help and errors with the same clispec.
     # Pinned, like the two libraries above, at the revision repro.lock pins
     # (the push gate requires the two locks to agree). It may not be behind the clispec the
     # locked `io-mon` builds against (its own flake.nix pins
@@ -515,7 +516,7 @@
     # scripts/test-reprobuild-dependency-pins.sh checks that). Move it with
     # `repro lock update nim-cli-spec`, which moves this URL and both locks.
     nim-cli-spec = {
-      url = "github:metacraft-labs/nim-cli-spec/4b25b3fda304a567be036dfadbe4ef42b0c93924";
+      url = "github:metacraft-labs/nim-cli-spec/5817bafe7289d7da947120ad818ba78c74cd2ca6";
       flake = false;
     };
 
