@@ -367,20 +367,16 @@ func initShortcutMap*(map: InputShortcutMap): ShortcutMap =
     result.conflictList.add((key, value))
   return result
 
-proc findConfig*(folder: string, configPath: string): string =
-  var current = folder
-  var config = false
-  while true:
-    let path = current / configPath
-    if fileExists(path):
-      return path
-    else:
-      if config:
-        return ""
-      current = current.parentDir
-      if current == "":
-        current = userConfigDir
-        config = true
+proc findUserConfig*(fileName = configPath): string =
+  ## The user's own configuration file, `<user config dir>/<fileName>`
+  ## (`$CODETRACER_HOME/config`, else `$XDG_CONFIG_HOME/codetracer`, else
+  ## `~/.config/codetracer`), or "" when there is none.
+  ##
+  ## Settings come ONLY from there (SEC-895): no directory is ever searched
+  ## from the working or opened folder upwards, so a `.config.yaml` that
+  ## arrives with a checkout is neither read nor written.
+  let path = userConfigDir / fileName
+  if fileExists(path): path else: ""
 
 proc parseConfig*(raw: string): Config =
   ## Parse the text of a config file against the schema.  Raises on a file
@@ -396,8 +392,14 @@ proc parseConfig*(raw: string): Config =
   result.shortcutMap = initShortcutMap(config.bindings)
 
 proc loadConfig*(folder: string, inTest: bool): Config =
+  ## The user's configuration (`findUserConfig`), created from the shipped
+  ## default when absent. `folder` is NOT consulted (SEC-895): it is kept
+  ## for the callers' signature only. Every file this proc writes (the
+  ## default on a first run, the backup and the reset after a schema error)
+  ## is in the user's configuration directory.
   # ignore inTest from now: TODO eventually remove?
-  var file = findConfig(folder, configPath)
+  discard folder
+  var file = findUserConfig()
   if file.len == 0:
     file = userConfigDir / configPath
     # `config_file_write`: a `.config.yaml` the user links from dotfiles but
@@ -409,6 +411,9 @@ proc loadConfig*(folder: string, inTest: bool): Config =
       quit(1)
   # if inTest:
   #   file = codetracerTestDir / testConfigPath
+  # The user's settings are private (SEC-895): a file other users can read is
+  # made 0600.
+  discard tightenConfigFileMode(file)
   var raw = ""
   try:
     raw = readFile(file)

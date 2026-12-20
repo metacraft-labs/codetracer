@@ -16,9 +16,15 @@
 ##     kernel does), and the write lands in that final file;
 ##   * an existing file is rewritten IN PLACE — the same inode — so a
 ##     symlink stays a symlink, a hardlink keeps its link count, and the
-##     file keeps its mode and owner. Nothing is ever renamed over it or
-##     deleted and recreated, which is what used to turn a stowed file into
-##     a private regular copy;
+##     file keeps its owner. Nothing is ever renamed over it or deleted and
+##     recreated, which is what used to turn a stowed file into a private
+##     regular copy;
+##   * these files are the user's private settings (they can hold API keys
+##     and tokens), so a new one is created 0600, and an existing one whose
+##     mode lets its group or others in is tightened to the owner's bits
+##     (0600 for an ordinary file) whenever it is read or written through
+##     this module (`tightenConfigFileMode`, SEC-895). A file whose mode
+##     cannot be changed (one in a read-only store) is left as it is;
 ##   * crash safety comes from a JOURNAL beside the destination, not from a
 ##     rename: the new content is written to `.<name>.ct-journal.tmp`,
 ##     fsynced, renamed to `.<name>.ct-journal` (a rename of our own file,
@@ -152,7 +158,7 @@ when defined(js):
     (function (p, data) {
       var fs = require('fs'), fd = -1;
       try {
-        fd = fs.openSync(p, 'w');
+        fd = fs.openSync(p, 'w', 0o600);
         var off = 0;
         while (off < data.length) { off += fs.writeSync(fd, data, off); }
         fs.fsyncSync(fd);
@@ -239,7 +245,7 @@ else:
     ## everything, fsync, close.
     when defined(posix):
       let fd = posix.open(p.cstring, O_WRONLY or O_CREAT or O_TRUNC or O_CLOEXEC,
-                          Mode(0o666))
+                          Mode(0o600))
       if fd < 0: return $strerror(errno)
       var off = 0
       while off < text.len:
@@ -283,6 +289,37 @@ else:
     try: (true, readFile(p), "")
     except CatchableError as e: (false, "", e.msg)
   proc absolute(p: string): string = absolutePath(p)
+
+when defined(js):
+  proc jsTighten(p: cstring): bool {.importjs: """
+    (function (p) {
+      var fs = require('fs');
+      try {
+        var st = fs.statSync(p);
+        if (!st.isFile() || (st.mode & 0o077) === 0) { return false; }
+        fs.chmodSync(p, st.mode & 0o700);
+        return true;
+      } catch (e) { return false; }
+    })(#)""".}
+
+proc tightenConfigFileMode*(path: string): bool =
+  ## Removes the group and other permission bits of the file `path`
+  ## ultimately names (0644 becomes 0600), returning whether it changed
+  ## anything. Settings files are private (SEC-895). A file that is already
+  ## private, is not a regular file, or whose mode cannot be changed (a
+  ## read-only store) is left as it is.
+  when defined(js):
+    jsTighten(path.cstring)
+  elif defined(posix):
+    var st: Stat
+    if stat(path.cstring, st) != 0 or not S_ISREG(st.st_mode):
+      return false
+    let mode = int(st.st_mode) and 0o7777
+    if (mode and 0o077) == 0:
+      return false
+    chmod(path.cstring, Mode(mode and 0o700)) == 0
+  else:
+    false
 
 # ---------------------------------------------------------------------------
 # Resolution
@@ -370,6 +407,7 @@ proc readConfigFile*(path: string): ConfigRead =
     result.ok = true
     result.stamp = ConfigStamp(known: true, exists: false)
     return
+  discard tightenConfigFileMode(r.destination)
   let read = readAll(r.destination)
   if not read.ok:
     result.message = path & ": " & read.error
@@ -447,6 +485,7 @@ proc writeConfigFile*(path, text: string;
     result.outcome = cwoWritten
     return
 
+  discard tightenConfigFileMode(dest)
   if not writable(dest):
     return failed(path, dest, dest & " is read-only" &
       (if r.viaLink: " (" & path & " links to it)" else: "") &

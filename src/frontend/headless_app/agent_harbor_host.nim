@@ -38,7 +38,7 @@ import isonim/core/[owner, signals]
 import nim_agent_harbor
 import ./[agent_harbor_strip_views, agent_harbor_timelines, agent_harbor_words,
          agent_session_model, pane_clicks, welcome_tabs]
-import ../../common/config
+import ../../common/[config, config_file_write]
 import nim_agents_isonim_viewmodels
 import nim_agents_isonim_viewmodels/agent_harbor/live_source
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
@@ -94,14 +94,16 @@ proc chooseServer*(configBaseUrl, configApiKey: string;
       origin: soLocalDaemon)
   AgentHarborServerChoice(found: false, origin: soNone, reason: local.reason)
 
-proc configuredAgentHarbor*(folder: string): tuple[baseUrl, apiKey: string] =
-  ## The `agentHarbor:` block of the CodeTracer configuration that applies to
-  ## `folder` (its nearest `.config.yaml`, else the user's), read without
-  ## writing anything; empty when there is none or it cannot be read.
-  var file = findConfig(folder, configPath)
-  if file.len == 0:
-    file = userConfigDir / configPath
-  if not fileExists(file): return
+proc configuredAgentHarbor*(): tuple[baseUrl, apiKey: string] =
+  ## The `agentHarbor:` block of the user's own CodeTracer configuration
+  ## (`findUserConfig`), read without writing anything; empty when there is
+  ## none or it cannot be read. A `.config.yaml` in or above the working
+  ## folder is never read (SEC-895), so it cannot name the server the API key
+  ## is sent to.
+  let file = findUserConfig()
+  if file.len == 0: return
+  # It holds the API key: a file other users can read is made 0600.
+  discard tightenConfigFileMode(file)
   try:
     let config = parseConfig(readFile(file))
     if not config.isNil:
@@ -109,10 +111,9 @@ proc configuredAgentHarbor*(folder: string): tuple[baseUrl, apiKey: string] =
   except CatchableError:
     discard
 
-proc chooseConfiguredServer*(folder: string;
-                             env: EnvLookup = processEnv()): AgentHarborServerChoice =
-  ## `chooseServer` over the configuration that applies to `folder`.
-  let configured = configuredAgentHarbor(folder)
+proc chooseConfiguredServer*(env: EnvLookup = processEnv()): AgentHarborServerChoice =
+  ## `chooseServer` over the user's own configuration.
+  let configured = configuredAgentHarbor()
   chooseServer(configured.baseUrl, configured.apiKey, env)
 
 proc newAgentHarborSource*(choice: AgentHarborServerChoice): AgentHarborSource =

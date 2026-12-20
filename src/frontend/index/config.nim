@@ -416,27 +416,16 @@ proc open*(data: ServerData, main: js, location: types.Location, editorView: Edi
   sendTabInfo(main, location, filename, source, editorView, messagePath, lang, tab)
 
 
-proc findConfig(folder: cstring, configPath: cstring): cstring =
-  var current = folder
-  var config = false
-  while true:
-    let path = nodePath.join(current, configPath)
-    if fs.existsSync(path):
-      return path
-    else:
-      if config:
-        return cstring""
-      let parent = nodePath.dirname(current)
-      # On Linux/macOS, the root is "/".  On Windows, path.dirname("D:\")
-      # returns "D:\" (i.e. parent == current).  Detect both cases.
-      if parent == cstring"/" or parent == current:
-        current = userConfigDir
-        config = true
-      else:
-        current = parent
+proc findUserConfig(configPath: cstring): cstring =
+  ## The user's own configuration file (`<user config dir>/.config.yaml`), or
+  ## "" when there is none. Settings come ONLY from there (SEC-895): the
+  ## opened folder and its parents are never searched, so a `.config.yaml`
+  ## that arrives with a checkout is neither read nor written.
+  let path = nodePath.join(cstring(userConfigDir), configPath)
+  if fs.existsSync(path): path else: cstring""
 
 proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring"", send: bool = false): Future[Config] {.async.} =
-  var file = findConfig(startOptions.folder, configPath)
+  var file = findUserConfig(configPath)
   if file.len == 0:
     file = userConfigDir / configPath
 
@@ -454,6 +443,9 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
       errorPrint "  to: ", fmt"{userConfigDir / configPath}"
       quit(1)
 
+  # The user's settings are private (SEC-895): a file other users can read is
+  # made 0600.
+  discard tightenConfigFileMode($file)
   infoPrint "index: load config ", file
   let (s, err) = await fsreadFileWithErr(file)
   if not err.isNil:
