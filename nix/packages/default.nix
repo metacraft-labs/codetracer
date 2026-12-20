@@ -2639,8 +2639,15 @@
             wrapProgram $out/bin/ct \
               --set-default CODETRACER_NIMSUGGEST ${nim-fork}/libexec/nimsuggest \
               --set-default CODETRACER_NIM_LS_COMMAND ${pkgs.nimlangserver}/bin/nimlangserver \
-              --prefix PATH : $out/bin:${pkgs.lib.makeBinPath [ cargo-stylus pkgs.electron ]} \
-              --prefix ${if stdenv.hostPlatform.isDarwin then "DYLD_FALLBACK_LIBRARY_PATH" else "LD_LIBRARY_PATH"} : ${
+              --prefix PATH : $out/bin:${
+                pkgs.lib.makeBinPath [
+                  cargo-stylus
+                  pkgs.electron
+                ]
+              } \
+              --prefix ${
+                if stdenv.hostPlatform.isDarwin then "DYLD_FALLBACK_LIBRARY_PATH" else "LD_LIBRARY_PATH"
+              } : ${
                 pkgs.lib.makeLibraryPath [
                   pkgs.openssl
                   pkgs.sqlite

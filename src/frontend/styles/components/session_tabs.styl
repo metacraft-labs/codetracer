@@ -489,6 +489,17 @@
   &[hidden]
     display none
 
+// The view is drawn inside #root-container, and the welcome screen is a fixed
+// layer above that whole container (z-index 10 over 0, welcome_screen.styl),
+// so no z-index on the view lifts it over the welcome screen: an opened
+// session's tab showed the welcome screen, with the view unreachable under
+// it. While the view is shown (ui/agent_harbor_sessions.nim sets the
+// attribute on <body>), the welcome screen is hidden instead; it stays
+// mounted, so its own tab shows it again. `!important` because the welcome
+// screen's mount writes an inline `display: block`.
+body[data-agent-harbor-session-shown] > #welcomeScreen
+  display none !important
+
 .agent-harbor-session-info
   display flex
   flex-direction column

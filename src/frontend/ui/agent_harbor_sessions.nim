@@ -69,6 +69,7 @@ import ../viewmodel/input/agent_harbor_activity_input
 import isonim/web/web_renderer
 from ./key_router import registerHostOperation
 from ./session_tabs import CaptionBarAgentHarbor, installCaptionBarAgentHarbor
+from ./session_switch import nil
 from ./agent_harbor_session_composer import drawSessionComposer
 from ../stories/dom_activity_presses import copyToClipboard
 from ../viewmodel/platform/platform import openAgentHarborAction
@@ -85,6 +86,14 @@ const
     ## Its activity, mounted once per shown timeline.
   AgentHarborInboxPopoverId* = "agent-harbor-inbox-popover"
     ## The popover the inbox group's bell opens.
+  AgentHarborSessionShownAttribute* = "data-agent-harbor-session-shown"
+    ## On `<body>` exactly while an opened session's view is shown. The view
+    ## is drawn in `#root-container`, and the welcome screen is a fixed layer
+    ## above that whole container (`welcome_screen.styl`), so no z-index on
+    ## the view can lift it over the welcome screen: the stylesheet
+    ## (`session_tabs.styl`) hides the welcome screen under this attribute
+    ## instead. The welcome view stays mounted, so its tab shows it again as
+    ## soon as the session's view is hidden.
   InboxPopoverWidthPx* = 352
     ## The popover's width, the GPUI window's (`InboxPopoverPx`).
 
@@ -123,6 +132,19 @@ proc shownAgentSession*(): string =
   shown
 
 proc documentBody(): isonim_dom.Node {.importjs: "document.body@".}
+
+proc documentBodyElement(): isonim_dom.Element {.importjs: "document.body@".}
+  ## `<body>` as an element (a conversion from `Node` would be checked
+  ## against Nim type information an imported DOM object does not carry).
+
+proc markSessionShown(shown: bool) =
+  ## Sets or clears `AgentHarborSessionShownAttribute` on `<body>`.
+  let body = documentBodyElement()
+  if isonim_dom.isNodeNil(isonim_dom.Node(body)): return
+  if shown:
+    isonim_dom.setAttribute(body, cstring AgentHarborSessionShownAttribute, cstring"")
+  else:
+    isonim_dom.removeAttribute(body, cstring AgentHarborSessionShownAttribute)
 
 proc el(tag: string): isonim_dom.Element =
   isonim_dom.createElement(isonim_dom.document, cstring tag)
@@ -208,8 +230,10 @@ proc drawSessionView() =
   host.drawSessionComposer(if feed.isNil: nil else: feed.source, shown)
   if shown.len == 0 or strip.isNil:
     isonim_dom.setAttribute(host, cstring"hidden", cstring"")
+    markSessionShown(false)
     return
   isonim_dom.removeAttribute(host, cstring"hidden")
+  markSessionShown(true)
   # Only now: the browser gives no focus inside a hidden element.
   host.childOf(AgentHarborSessionActivityId,
                "agent-harbor-session-activity").focusActivity()
@@ -482,3 +506,8 @@ proc installCaptionBarSessions*() =
     discard stepAgentHarborInbox(true))
   registerHostOperation("inbox.previous", proc() =
     discard stepAgentHarborInbox(false))
+  # Any switch to a recording's session (its tab, the `+`, the menu's new
+  # trace tab, a trace opened in a new tab) hides a shown session's view:
+  # the view sits over the panes and the welcome screen, so left shown it
+  # covered the session just switched to.
+  session_switch.beforeSessionSwitch = showRecordings
