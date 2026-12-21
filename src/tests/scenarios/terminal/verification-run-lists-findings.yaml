@@ -22,8 +22,8 @@ steps:
   - click: { at: 'pane-tab[label="Verification"]', button: right }
   - wait: { until: { at: 'context-menu/menu-item[label="Maximise container"]', present: true }, timeout: 10s }
   - click: { at: 'context-menu/menu-item[label="Maximise container"]' }
-  - wait: { until: { at: 'pane[title="Verification"]/row[first="not run"]/cell[text="▶ Verify with Verno"]', present: true }, timeout: 10s }
-  - click: { at: 'pane[title="Verification"]/row[first="not run"]/cell[text="▶ Verify with Verno"]' }
+  - wait: { until: { at: 'pane[title="Verification"]/row[first="No verification yet"]/cell[text="▶ Verify with Verno"]', present: true }, timeout: 10s }
+  - click: { at: 'pane[title="Verification"]/row[first="No verification yet"]/cell[text="▶ Verify with Verno"]' }
   - wait: { until: { at: 'pane[title="Verification"]', assert: 'has-row("pipeline error (2)")' }, timeout: 120s }
   - expect:
       at: 'pane[title="Verification"]'

@@ -1,0 +1,497 @@
+@import "../generated/index"
+@import "font_stacks"
+// Verification pane — the prover's run and its counterexample
+// (isonim_verification_view.nim, isonim_counterexample_view.nim).
+//
+// Put on the Design System in UI design improvements, part 50. 20 of its 21
+// classes had no CSS anywhere, so it drew in the browser's defaults: no inset,
+// every line the same size, a finding's parts run together
+// ("failed obligationmain.nr:15assertion failedassertion failed"), and the
+// prover's output in a near-black on the dark panel.
+//
+// It now reads like the BUILD pane (D-71), which also runs a tool and gives
+// its verdict:
+//
+//   * the verdict bar: a status icon (the design system's alert-icons; the
+//     pulsing robot, D-87, while it runs), the result in words, the command
+//     in Space Mono, and labelled buttons on the right (Run / Stop, and
+//     "Step through the counterexample");
+//   * the findings, under a caption per kind: one row each — icon, message,
+//     then the kind in words and the location (Space Mono, underlined: a
+//     press opens it) on the right; the prover's own output below it in a
+//     code block on the darker fill BUILD's history list uses. A failed
+//     obligation's row takes BUILD's faint red;
+//   * the counterexample: one header line (what failed, where, a badge for
+//     how complete the prover's values are, the step buttons), the
+//     provenance as an information note, the values as code chips, and the
+//     steps as rows — kind, position, what happened — with the current step
+//     in the chosen fill and the violated obligation in the faint red.
+//
+// Interface words in Space Grotesk at 300 dark / 400 light; program data
+// (commands, positions, code, values) in Space Mono.
+
+VERIF_TEXT = 0.875rem
+VERIF_NOTE = 0.8125rem
+VERIF_SMALL = 0.75rem
+VERIF_WEIGHT = by-mode(300, 400)
+// The icon column: a 16px icon and the 8px gap after it.
+VERIF_ICON_COLUMN = 1.5rem
+// BUILD's faint red (D-71): `alert/error-subtle` mixed into the panel.
+VERIF_ERROR_ROW = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-alert-error-subtle, by-mode(20, 10))
+VERIF_ERROR_ROW_HOVER = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-alert-error-subtle, by-mode(30, 14))
+// BUILD's history list fill: halfway from the panel to the canvas.
+VERIF_CODE_FILL = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-base-canvas, 50)
+
+// A status icon in one tone: the alert-icons as masks in the status icon
+// tokens, so the light theme re-colours them (BUILD's `.build-icon--*`).
+verif-tone-icon(tone)
+  display: inline-block
+  // A status icon keeps its colour (D-86 greys plain icons only).
+  --ct-icon-color: currentColor
+  if tone == 'error'
+    mask-icon(ICON_ALERT_ERROR_SM)
+    color: colors-ui-icon-error-primary
+  else if tone == 'warning'
+    mask-icon(ICON_ALERT_WARNING)
+    color: colors-ui-icon-warning-primary
+  else if tone == 'success'
+    mask-icon(ICON_ALERT_SUCCESS)
+    color: colors-ui-icon-success-primary
+  else
+    mask-icon(ICON_ALERT_INFO)
+    color: colors-ui-icon-information-primary
+
+// The verdict bar's and the counterexample header's labelled buttons: the
+// BUILD pane's (D-71) — the shared medium secondary button with 14px words,
+// 8px sides, the control corner, 6px apart.
+verif-actions()
+  display: flex
+  align-items: center
+  gap: CONTROL_GAP
+  flex-shrink: 0
+
+  button
+    flex-shrink: 0
+    display: inline-flex
+    align-items: center
+    justify-content: center
+    font-size: VERIF_TEXT
+    padding: 0 0.5rem
+    border-radius: CONTROL_RADIUS !important
+    white-space: nowrap
+    user-select: none
+
+// Program data as a chip: a value the prover gave ("x1 = 10").
+verif-code-chip()
+  ds-badge('.ct-verification-no-dot')
+  font-family: FONT_CODE
+  font-size: VERIF_SMALL
+  color: colors-ui-text-primary-body
+
+.ct-verification-pane
+  box-sizing: border-box
+  font-family: FONT_UI
+  font-weight: VERIF_WEIGHT
+  font-size: VERIF_TEXT
+  color: colors-ui-text-primary-body
+
+  // ── The verdict bar ─────────────────────────────────────────────
+
+  // A narrow panel puts the buttons on a second line rather than squeezing
+  // the verdict.
+  .ct-verification-header
+    display: flex
+    flex-wrap: wrap
+    align-items: center
+    justify-content: space-between
+    column-gap: 0.75rem
+    row-gap: 0.375rem
+    min-height: 2.5625rem
+    padding: 0.375rem PANEL_INSET
+    box-sizing: border-box
+    border-bottom: 0.0625rem solid colors-ui-border-secondary
+    color: colors-ui-text-primary-label
+
+  .ct-verification-verdict
+    flex: 1 1 auto
+    display: flex
+    align-items: center
+    gap: 0.5rem
+    min-width: 0
+    overflow: hidden
+    white-space: nowrap
+
+  .ct-verification-status-icon
+    display: none
+
+  for tone in 'error' 'warning' 'success'
+    [data-ct-verification-tone={tone}] > .ct-verification-verdict > .ct-verification-status-icon
+      verif-tone-icon(tone)
+
+  [data-ct-verification-tone="running"] > .ct-verification-verdict > .ct-verification-status-icon
+    display: inline-block
+    width: 1rem
+    height: 1rem
+    flex: 0 0 auto
+    ct-loading(1rem)
+
+  // The result in words ("Not proved — 0ms"), in the outcome's colour, as
+  // BUILD's "Build failed". The model writes it lower-case for the terminal's
+  // sentence; the bar starts it with a capital.
+  // It wraps rather than cuts on a narrow panel.  Scoped to the bar: before a
+  // run the same sentence is the pane's centred empty message
+  // (`.ct-verification-empty`, empty_states.styl) and takes that look.
+  .ct-verification-verdict > .ct-verification-status
+    flex: 0 1 auto
+    min-width: 0
+    white-space: normal
+    font-size: 1rem
+    line-height: 1.5rem
+    color: colors-ui-text-primary-body
+
+    &::first-letter
+      text-transform: uppercase
+
+  [data-ct-verification-tone="error"] > .ct-verification-verdict > .ct-verification-status
+    color: colors-ui-text-error-primary
+
+  [data-ct-verification-tone="warning"] > .ct-verification-verdict > .ct-verification-status
+    color: colors-ui-text-warning-primary
+
+  [data-ct-verification-tone="success"] > .ct-verification-verdict > .ct-verification-status
+    color: colors-ui-text-success-primary
+
+  [data-ct-verification-tone="running"] > .ct-verification-verdict > .ct-verification-status
+    color: colors-ui-text-information-primary
+
+  // The command the run used: program data, in the caption colour, cut with
+  // an ellipsis (its `title` has the whole line).
+  .ct-verification-command
+    flex: 0 1 auto
+    min-width: 0
+    overflow: hidden
+    text-overflow: ellipsis
+    font-family: FONT_CODE
+    font-size: VERIF_SMALL
+    color: colors-ui-text-primary-caption
+
+    &:empty
+      display: none
+
+  // Right-aligned even when it is the bar's only content (before a run), so
+  // the button keeps one place in every state.
+  .ct-verification-actions
+    verif-actions()
+    margin-left: auto
+
+  // The offer buttons join the other actions.
+  .ct-verification-counterexamples
+    display: contents
+
+  // ── Notes under the bar ────────────────────────────────────────
+
+  // "This says nothing about the program" and "no model to walk": an
+  // information note, the icon then the words, as the counterexample's
+  // provenance below.
+  .ct-verification-correctness-note,
+  .ct-verification-no-model
+    display: flex
+    align-items: flex-start
+    gap: 0.5rem
+    padding: 0.5rem PANEL_INSET
+    border-bottom: 0.0625rem solid colors-ui-border-secondary
+    font-size: VERIF_NOTE
+    line-height: 1.25rem
+    color: colors-ui-text-primary-label
+
+    &::before
+      content: ""
+      mask-icon(ICON_ALERT_INFO)
+      margin-top: 0.125rem
+      color: colors-ui-icon-information-primary
+
+  // ── Findings ───────────────────────────────────────────────────
+
+  // A kind's caption ("Failed obligation (2)"): BUILD's step-row height, the
+  // caption size and colour, a line under it.
+  // Block, not flex: `::first-letter` does not reach into a flex box.
+  .ct-verification-group-heading
+    display: block
+    min-height: 2rem
+    line-height: 2rem
+    padding: 0 PANEL_INSET
+    box-sizing: border-box
+    border-bottom: 0.0625rem solid colors-ui-border-secondary
+    font-size: VERIF_SMALL
+    color: colors-ui-text-primary-label
+
+    &::first-letter
+      text-transform: uppercase
+
+  // One finding: icon, message, (its detail), the kind on the right; where it
+  // is on the next line; the prover's output below that.
+  .ct-verification-row
+    display: flex
+    flex-wrap: wrap
+    align-items: center
+    column-gap: 0.5rem
+    row-gap: 0.25rem
+    min-height: 2rem
+    padding: 0.375rem PANEL_INSET
+    box-sizing: border-box
+    border-bottom: 0.0625rem solid colors-ui-border-secondary
+    cursor: pointer
+
+    &:hover
+      background-color: LIST_HOVER_BG
+
+    &.ct-verification-row-selected
+      background-color: colors-ui-surface-primary-tertiary
+
+  // A failed obligation: BUILD's faint red row (D-71).
+  .ct-verification-row-failed-obligation
+    background-color: VERIF_ERROR_ROW
+
+    &:hover
+      background-color: VERIF_ERROR_ROW_HOVER
+
+  .ct-verification-row-icon
+    verif-tone-icon('info')
+
+  for tone in 'error' 'warning' 'success'
+    .ct-verification-row[data-ct-verification-tone={tone}] > .ct-verification-row-icon
+      verif-tone-icon(tone)
+
+  .ct-verification-row-message
+    flex: 0 1 auto
+    min-width: 0
+    font-size: VERIF_TEXT
+    color: colors-ui-text-primary-body
+
+  .ct-verification-row-detail
+    flex: 0 1 auto
+    min-width: 0
+    font-size: VERIF_SMALL
+    color: colors-ui-text-primary-caption
+
+  .ct-verification-row-kind
+    margin-left: auto
+    flex: 0 0 auto
+    font-size: VERIF_SMALL
+    color: colors-ui-text-primary-caption
+    white-space: nowrap
+
+  // Where it is: program data, underlined because a press on the row opens
+  // it (BUILD's log locations, D-71). Its own line, under the message and
+  // starting where the message starts, so a long path never wraps under the
+  // icon.
+  .ct-verification-row-title
+    flex: 1 0 100%
+    box-sizing: border-box
+    max-width: "calc(100% - %s)" % VERIF_ICON_COLUMN
+    margin-left: VERIF_ICON_COLUMN
+    overflow: hidden
+    text-overflow: ellipsis
+    white-space: nowrap
+    font-family: FONT_CODE
+    font-size: VERIF_SMALL
+    color: colors-ui-text-primary-label
+    text-decoration: underline
+    text-underline-offset: 0.15em
+
+  // The prover's own output, as it printed it: a code block under the
+  // message (it starts where the message starts), on the darker fill, in the
+  // body colour — it was near-black on the dark panel.
+  .ct-verification-row-excerpt
+    flex: 1 0 100%
+    box-sizing: border-box
+    margin: 0.25rem 0 0.125rem VERIF_ICON_COLUMN
+    max-width: "calc(100% - %s)" % VERIF_ICON_COLUMN
+    padding: 0.5rem 0.625rem
+    overflow-x: auto
+    border-radius: CONTROL_RADIUS
+    background: VERIF_CODE_FILL
+    font-family: FONT_CODE
+    font-size: VERIF_SMALL
+    font-weight: 400
+    line-height: 1.125rem
+    color: colors-ui-text-primary-body
+    white-space: pre
+    cursor: text
+    user-select: text
+
+// ── The counterexample ───────────────────────────────────────────────
+
+.ct-counterexample[data-ct-counterexample-open="true"]
+  display: flex
+  flex-direction: column
+  font-family: FONT_UI
+  font-weight: VERIF_WEIGHT
+  font-size: VERIF_TEXT
+  color: colors-ui-text-primary-body
+
+  // The header line comes first on screen; the provenance stays first in
+  // the markup (the panel says what it is before what it contains).
+  > .ct-counterexample-head
+    order: -1
+
+  // "These values come from the prover, not from a run.": an information
+  // note, as the run's notes above.
+  > .ct-counterexample-provenance
+    display: flex
+    align-items: flex-start
+    gap: 0.5rem
+    padding: 0.5rem PANEL_INSET
+    border-bottom: 0.0625rem solid colors-ui-border-secondary
+    font-size: VERIF_NOTE
+    line-height: 1.25rem
+    color: colors-ui-text-primary-label
+
+    &::before
+      content: ""
+      mask-icon(ICON_ALERT_INFO)
+      margin-top: 0.125rem
+      color: colors-ui-icon-information-primary
+
+.ct-counterexample-head
+  display: flex
+  flex-wrap: wrap
+  align-items: center
+  column-gap: 0.5rem
+  row-gap: 0.375rem
+  min-height: 2.5625rem
+  padding: 0.375rem PANEL_INSET
+  box-sizing: border-box
+  border-top: 0.0625rem solid colors-ui-border-secondary
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+  white-space: nowrap
+
+.ct-counterexample-title
+  flex: 0 1 auto
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis
+  font-size: 1rem
+  color: colors-ui-text-primary-body
+
+  &::first-letter
+    text-transform: uppercase
+
+.ct-counterexample-obligation-position
+  flex: 0 1 auto
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis
+  font-family: FONT_CODE
+  font-size: VERIF_SMALL
+  color: colors-ui-text-primary-label
+
+// How much of the model the prover gave ("partial"): a badge.
+.ct-counterexample-model-status
+  ds-badge('.ct-verification-no-dot')
+  ds-badge-type('neutral')
+
+  &:empty
+    display: none
+
+.ct-counterexample-controls
+  verif-actions()
+  margin-left: auto
+
+  // An end stop: the button stays (the panel reports the end rather than
+  // removing the control) but reads as unavailable.
+  [data-ct-counterexample-enabled="false"]
+    color: colors-ui-text-primary-disabled
+
+.ct-counterexample-notes
+  display: flex
+  flex-direction: column
+  gap: 0.125rem
+  padding: 0.5rem PANEL_INSET
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+  font-size: VERIF_NOTE
+  line-height: 1.25rem
+  color: colors-ui-text-primary-caption
+
+  .ct-counterexample-position-summary:empty
+    display: none
+
+.ct-counterexample-loop
+  padding: 0.25rem PANEL_INSET
+
+// The prover's values: code chips, 6px apart.
+.ct-counterexample-model
+  display: flex
+  flex-wrap: wrap
+  gap: CONTROL_GAP
+  padding: 0.5rem PANEL_INSET
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+
+  &:empty
+    display: none
+
+.ct-counterexample-model-binding,
+.ct-counterexample-binding
+  verif-code-chip()
+
+// A value with no place in the source: the chip's line is dashed.
+.ct-counterexample-model-binding-unlocated
+  border-style: dashed
+
+// A step: kind, position, what happened, then whatever the step adds
+// (branch taken, the path condition, values).
+.ct-counterexample-step
+  display: flex
+  flex-wrap: wrap
+  align-items: center
+  column-gap: 0.75rem
+  row-gap: 0.25rem
+  min-height: 2rem
+  padding: 0.25rem PANEL_INSET
+  box-sizing: border-box
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+
+  &[data-ct-counterexample-step-current="true"]
+    background-color: colors-ui-surface-primary-tertiary
+
+  // The violated obligation: BUILD's faint red row (D-71).
+  &[data-ct-counterexample-step-violation="true"]
+    background-color: VERIF_ERROR_ROW
+
+    .ct-counterexample-step-kind
+      color: colors-ui-text-error-primary
+
+.ct-counterexample-step-kind
+  flex: 0 0 9rem
+  font-size: VERIF_SMALL
+  color: colors-ui-text-primary-label
+
+  &::first-letter
+    text-transform: uppercase
+
+.ct-counterexample-step-position
+  flex: 0 0 9rem
+  font-family: FONT_CODE
+  font-size: VERIF_SMALL
+  color: colors-ui-text-primary-label
+
+  // "position not recorded": interface words, not program data.
+  &[data-ct-counterexample-position-unknown="true"]
+    font-family: FONT_UI
+    color: colors-ui-text-primary-caption
+
+.ct-counterexample-step-description
+  flex: 1 1 12rem
+  min-width: 0
+  font-family: FONT_CODE
+  font-size: VERIF_NOTE
+  color: colors-ui-text-primary-body
+
+.ct-counterexample-step-taken
+  font-size: VERIF_SMALL
+  color: colors-ui-text-primary-caption
+
+.ct-counterexample-step-path-condition
+  font-family: FONT_CODE
+  font-size: VERIF_SMALL
+  color: colors-ui-text-primary-caption

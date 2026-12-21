@@ -137,15 +137,17 @@ const FIXTURES: readonly Fixture[] = [
     name: "verification",
     markup: `
       <div class="ct-verification-pane">
-        <div class="ct-verification-run-host"><div class="ct-verification-panel" data-ct-verification-phase="idle"><div class="ct-verification-status">not run</div><div class="ct-verification-command"></div><div class="ct-verification-findings"></div></div></div>
+        <div class="ct-verification-run-host"><div class="ct-verification-panel" data-ct-verification-phase="idle"><div class="ct-verification-status ct-verification-empty" data-ct-verification-status="true">No verification yet — Verno checks Noir projects that declare a Verno task</div><div class="ct-verification-findings"></div></div></div>
         <div class="ct-counterexample-host"><div class="ct-counterexample" data-ct-counterexample-open="false">
           <div class="ct-counterexample-provenance">These values come from the prover, not from a run. Nothing executed this program to produce them.</div>
           <div class="ct-counterexample-closed" data-ct-counterexample-closed="true">No counterexample is open.</div>
         </div></div>
       </div>`,
-    // The note and the message are one block (D-78), so they are measured together.
-    messages: [{ message: ".ct-counterexample", above: [".ct-verification-run-host"] }],
-    shippedLayout: `.ct-verification-pane { display: block !important; min-height: 0 !important; }`,
+    // Before a run the status sentence is the pane's only message; the
+    // counterexample's note steps aside (Nikolay, 2026-12-21).
+    messages: [{ message: ".ct-verification-empty" }],
+    shippedLayout: `.ct-verification-pane { display: block !important; min-height: 0 !important; }
+      .ct-verification-run-host, .ct-verification-panel { display: block !important; }`,
   },
   {
     name: "cell history",

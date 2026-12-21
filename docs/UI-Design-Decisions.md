@@ -2657,6 +2657,31 @@ src/frontend/styles/components/golden_layout.styl :: TAB_TITLE_IDLE_COLOR = by-m
 src/frontend/styles/components/golden_layout.styl :: background-color: TAB_TITLE_IDLE_COLOR
 ```
 
+### D-92: The Verification pane reads like BUILD, and says its state once
+
+The Verification pane runs a tool and gives a verdict, so it takes the BUILD
+pane's look (D-71): a verdict bar with a status icon, the result in words, the
+command in Space Mono and labelled buttons on the right (Run / Stop as
+secondary buttons, and "Step through the counterexample"); finding rows with
+an icon by tone, the detail hidden when it repeats the message and the
+location on its own line; the counterexample as one head line (what failed,
+where, a completeness badge, the step buttons) above its notes, values and
+steps. Its styles live in `verification.styl`.
+
+One text says what state the pane is in (Nikolay, 2026-12-21). Before a run
+that is a single centred sentence in the D-78 empty-state look: "No
+verification yet" when a Run is offered beside it, otherwise "No verification
+yet — Verno checks Noir projects that declare a Verno task". A closed
+counterexample (its prover note and "No counterexample is open.") would be a
+second answer, so the pane hides it; the counterexample shows only while one
+is open. The top bar appears only when there is a Run button.
+
+```guard
+src/frontend/styles/codetracer.styl :: @import "components/verification"
+src/frontend/viewmodel/viewmodels/verification_vm.nim :: "No verification yet — Verno checks Noir projects that declare a Verno task"
+src/frontend/styles/components/empty_states.styl :: .ct-verification-pane > .ct-counterexample-host:has(> .ct-counterexample > .ct-counterexample-closed)
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have

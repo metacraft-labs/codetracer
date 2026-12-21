@@ -49,6 +49,7 @@
 .build-empty,
 .request-panel-empty,
 .ct-ext-empty,
+.ct-verification-empty,
 .ct-counterexample-closed,
 .ct-counterexample:has(> .ct-counterexample-closed) > .ct-counterexample-provenance,
 .cell-history-empty,
@@ -298,6 +299,39 @@ table:has(> tbody > tr > .dataTables_empty)
 .ct-verification-pane > .ct-counterexample-host > .ct-counterexample:has(> .ct-counterexample-closed)
   flex: 1 0 auto
   height: auto
+
+//   Since 2026-12-21 (Nikolay) one text says what state the pane is in:
+//   before a run the centred status sentence ("No verification yet — …"),
+//   after it the result in the verdict bar.  A closed counterexample's
+//   provenance note and "No counterexample is open." would be a second answer
+//   to that question, and the note describes values that are not on screen,
+//   so the counterexample shows only while one is open: its note then heads
+//   the values it is about.  The way to open one is the verdict bar's "Step
+//   through the counterexample", and when there is none to open the bar's
+//   no-model note says why.  The centring rules above still lay the closed
+//   message out wherever the counterexample view is shown on its own.
+.ct-verification-pane > .ct-counterexample-host:has(> .ct-counterexample > .ct-counterexample-closed)
+  display: none
+
+.ct-verification-pane:has(.ct-verification-empty)
+  display: flex
+  flex-direction: column
+  min-height: 100%
+
+.ct-verification-pane > .ct-verification-run-host:has(.ct-verification-empty),
+.ct-verification-run-host > .ct-verification-panel:has(> .ct-verification-empty)
+  flex: 1 0 auto
+  display: flex
+  flex-direction: column
+
+.ct-verification-panel > .ct-verification-empty
+  flex: 1 1 auto
+  display: flex
+  align-items: center
+  justify-content: center
+
+.ct-verification-panel:has(> .ct-verification-empty) > .ct-verification-findings:empty
+  display: none
 
 // - Cell History: never had the shared rule.  Its (empty) list took the
 //   spare height under the message; while the message shows, the list gives

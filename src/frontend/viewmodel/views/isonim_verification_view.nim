@@ -172,6 +172,39 @@ proc correctnessNote(model: VerificationPanelModel): string =
   ## verdict on the program (`verification_vm.correctnessNoteText`).
   correctnessNoteText(model)
 
+proc statusTone*(mdl: VerificationPanelModel): string =
+  ## The verdict bar's status icon (D-71's look, the design system's
+  ## alert-icons): "success" for a proof, "error" for an obligation the prover
+  ## could not discharge or a run that broke before it, "warning" for the runs
+  ## that say nothing about the program (out of budget, unsupported, no
+  ## prover), "running" while it works, "none" before and after a stop.
+  ## Compared with `outcomeLabel` itself, so the words and the icon cannot
+  ## drift apart.
+  case mdl.phase
+  of vpStarting, vpRunning, vpCancelling: "running"
+  of vpFailedToStart: "error"
+  of vpIdle, vpCancelled: "none"
+  of vpFinished:
+    if mdl.outcomeText == outcomeLabel(voProved): "success"
+    elif mdl.outcomeText == outcomeLabel(voNotProved) or
+         mdl.outcomeText == outcomeLabel(voPipelineError): "error"
+    elif mdl.outcomeText.len > 0: "warning"
+    else: "none"
+
+proc isIdle(mdl: VerificationPanelModel): bool =
+  ## Nothing has run in this pane yet (or a run was set aside): there is no
+  ## result, only the sentence that says so.
+  mdl.phase == vpIdle
+
+proc rowTone(row: VerificationPanelRow): string =
+  ## A finding's icon: a failed obligation and a broken pipeline are errors,
+  ## a proof is a success, the rest (a limitation, the budget, no prover)
+  ## are warnings. The kind is also in words on the row (`kindLabel`).
+  case row.kind
+  of vfkProved: "success"
+  of vfkFailedObligation, vfkPipelineError: "error"
+  else: "warning"
+
 proc rowClass(row: VerificationPanelRow; selected: bool): string =
   result = "ct-verification-row ct-verification-row-" & $row.kind
   if selected:
@@ -195,28 +228,71 @@ proc renderVerificationPanelTree[R, N](r: R; mdl: VerificationPanelModel;
          `data-ct-verification-tier` = "text-fallback",
          `data-ct-verification-payload` = $mdl.payloadStatus,
          `data-ct-verification-answers-correctness` = $mdl.answersCorrectness):
-      tdiv(class = "ct-verification-status",
-           `data-ct-verification-status` = "true",
-           `data-ct-verification-elapsed` = mdl.elapsed):
-        text mdl.statusText
-      tdiv(class = "ct-verification-command",
-           `data-ct-verification-command` = "true",
-           title = mdl.commandLine):
-        text mdl.commandLine
-      # PLAT-63: a host that runs the project's verifier offers it here; one
-      # that runs nothing (a browser tab, a headless render) draws none.
-      if mdl.canRun:
-        button(class = "ct-verification-run",
-               `data-ct-verification-action` = "run",
-               onclick = plainHandler(hnd.onRun),
-               `aria-label` = "Run " & mdl.runLabel):
-          text mdl.runLabel
-      if mdl.cancellable:
-        button(class = "ct-button-md-secondary ct-verification-cancel",
-               `data-ct-verification-action` = "cancel",
-               onclick = plainHandler(hnd.onStop),
-               `aria-label` = "Stop this verification run"):
-          text "Stop"
+      # The verdict bar (D-71's, the BUILD pane's): the status icon, the
+      # result in words and the command on the left, labelled actions on the
+      # right — Run or Stop, and the counterexample offer.
+      #
+      # Before any run there is no result to put in it: the status sentence
+      # is then the pane's one centred message (below, D-78), and the bar is
+      # drawn only to hold a Run button, so the button keeps the place it has
+      # after a run (Nikolay, 2026-12-21: the centred text is the only text
+      # that tells the user the status).
+      if not isIdle(mdl) or mdl.canRun:
+        tdiv(class = "ct-verification-header",
+             `data-ct-verification-tone` = statusTone(mdl)):
+          if not isIdle(mdl):
+            tdiv(class = "ct-verification-verdict"):
+              span(class = "ct-verification-status-icon",
+                   `aria-hidden` = "true")
+              tdiv(class = "ct-verification-status",
+                   `data-ct-verification-status` = "true",
+                   `data-ct-verification-elapsed` = mdl.elapsed):
+                text mdl.statusText
+              tdiv(class = "ct-verification-command",
+                   `data-ct-verification-command` = "true",
+                   title = mdl.commandLine):
+                text mdl.commandLine
+          tdiv(class = "ct-verification-actions"):
+            # PLAT-63: a host that runs the project's verifier offers it here;
+            # one that runs nothing (a browser tab, a headless render) draws
+            # none.
+            if mdl.canRun:
+              button(class = "ct-button-md-secondary ct-verification-run",
+                     `data-ct-verification-action` = "run",
+                     onclick = plainHandler(hnd.onRun),
+                     `aria-label` = "Run " & mdl.runLabel):
+                text mdl.runLabel
+            if mdl.cancellable:
+              button(class = "ct-button-md-secondary ct-verification-cancel",
+                     `data-ct-verification-action` = "cancel",
+                     onclick = plainHandler(hnd.onStop),
+                     `aria-label` = "Stop this verification run"):
+                text "Stop"
+            # VN-M5 deliverable 1. Rendered only when the payload carries a
+            # counterexample with values to walk; `counterexampleOffers` is
+            # empty in every state VN-M3's tier can reach. There is no disabled
+            # variant of this control on purpose.
+            if mdl.counterexampleOffers.len > 0:
+              tdiv(class = "ct-verification-counterexamples",
+                   `data-ct-verification-counterexamples` = $mdl.counterexampleOffers.len):
+                for offerIndex in 0 ..< mdl.counterexampleOffers.len:
+                  let offer = mdl.counterexampleOffers[offerIndex]
+                  button(class = "ct-button-md-secondary ct-verification-open-counterexample",
+                         `data-ct-verification-action` = "open-counterexample",
+                         `data-ct-verification-finding` = offer.findingId,
+                         `data-ct-verification-counterexample-steps` = $offer.stepCount,
+                         `data-ct-verification-counterexample-model` = offer.modelStatusLabel,
+                         `data-ct-verification-counterexample-location` = offer.location,
+                         `data-ct-verification-key` = offerKey(offer.findingId),
+                         onclick = openHandler(hnd, offer.findingId),
+                         `aria-label` = "Step through the counterexample for this " &
+                           offer.kindLabel):
+                    text OpenCounterexampleLabel
+      if isIdle(mdl):
+        tdiv(class = "ct-verification-status ct-verification-empty",
+             `data-ct-verification-status` = "true",
+             `data-ct-verification-elapsed` = mdl.elapsed):
+          text mdl.statusText
       if correctnessNote(mdl).len > 0:
         tdiv(class = "ct-verification-correctness-note",
              `data-ct-verification-note` = "no-verdict"):
@@ -229,27 +305,6 @@ proc renderVerificationPanelTree[R, N](r: R; mdl: VerificationPanelModel;
         tdiv(class = "ct-verification-no-model",
              `data-ct-verification-no-model` = "true"):
           text noModelNote(mdl)
-      # VN-M5 deliverable 1. Rendered only when the payload carries a
-      # counterexample with values to walk; `counterexampleOffers` is empty in
-      # every state VN-M3's tier can reach, so the paragraph above about this
-      # view promising nothing still describes it whenever there is nothing to
-      # promise. There is no disabled variant of this control on purpose.
-      if mdl.counterexampleOffers.len > 0:
-        tdiv(class = "ct-verification-counterexamples",
-             `data-ct-verification-counterexamples` = $mdl.counterexampleOffers.len):
-          for offerIndex in 0 ..< mdl.counterexampleOffers.len:
-            let offer = mdl.counterexampleOffers[offerIndex]
-            button(class = "ct-button-md-secondary ct-verification-open-counterexample",
-                   `data-ct-verification-action` = "open-counterexample",
-                   `data-ct-verification-finding` = offer.findingId,
-                   `data-ct-verification-counterexample-steps` = $offer.stepCount,
-                   `data-ct-verification-counterexample-model` = offer.modelStatusLabel,
-                   `data-ct-verification-counterexample-location` = offer.location,
-                   `data-ct-verification-key` = offerKey(offer.findingId),
-                   onclick = openHandler(hnd, offer.findingId),
-                   `aria-label` = "Step through the counterexample for this " &
-                     offer.kindLabel):
-              text OpenCounterexampleLabel
       tdiv(ref = findings, class = "ct-verification-findings",
            `data-ct-verification-findings` = $mdl.rows.len):
         for groupIndex in 0 ..< mdl.groups.len:
@@ -265,6 +320,7 @@ proc renderVerificationPanelTree[R, N](r: R; mdl: VerificationPanelModel;
               let row = mdl.rows[rowIndex]
               let key = findingKey(rowIndex)
               tdiv(class = rowClass(row, key == mdl.selectedKey),
+                   `data-ct-verification-tone` = rowTone(row),
                    `data-ct-verification-row` = "true",
                    `data-ct-verification-key` = key,
                    `data-ct-verification-selected` = $(key == mdl.selectedKey),
@@ -272,15 +328,20 @@ proc renderVerificationPanelTree[R, N](r: R; mdl: VerificationPanelModel;
                    `data-ct-verification-is-failure` = $row.isFailure,
                    `data-ct-verification-location` = row.location,
                    `data-ct-verification-target` = "finding"):
+                # The status icon, the message, then on the right the kind in
+                # words and where it is (the kind is never colour alone).
+                span(class = "ct-verification-row-icon", `aria-hidden` = "true")
+                span(class = "ct-verification-row-message"):
+                  text row.message
+                # Verno often repeats the message as its detail ("assertion
+                # failed" twice): the row says it once.
+                if row.detail.len > 0 and row.detail != row.message:
+                  span(class = "ct-verification-row-detail"):
+                    text row.detail
                 span(class = "ct-verification-row-kind"):
                   text row.kindLabel
                 span(class = "ct-verification-row-title"):
                   text row.title
-                span(class = "ct-verification-row-message"):
-                  text row.message
-                if row.detail.len > 0:
-                  span(class = "ct-verification-row-detail"):
-                    text row.detail
                 if row.excerpt.len > 0:
                   pre(class = "ct-verification-row-excerpt",
                       `data-ct-verification-excerpt` = "true"):
