@@ -443,18 +443,21 @@ AGENT_BUTTON_TEXT = 0.75rem
 
 // #862 — a turn the agent ended with an error (`AgentFailed`,
 // DeepReview/Agentic-Coding-Integration.md §3.2/§3.3: "Red X replaces icon").
-// The same error tokens as a failed tool call (`agent-tc-dot-failed`) and a
+// The same error icon and tokens as a failed tool call (`agent-tc-dot-failed`) and a
 // failed recording (`agent-test-row-recording-failed`), so every failure in
 // the pane reads alike.
 .agent-turn-failed
   .agent-thought-label
     color: colors-ui-text-error-primary
 
+  // The design system's error icon (alert-icons, sm), not a typed cross. The
+  // cross stays in the markup (the terminal front-end prints it); the font
+  // size 0 hides it here and the mask draws the icon.
   .agent-turn-failed-icon
-    color: colors-ui-icon-error-primary
-    font-size: 0.8125rem
-    font-weight: bold
-    line-height: 1
+    mask-icon(ICON_ALERT_ERROR_SM, 0.875rem)
+    background: colors-ui-icon-error-primary
+    font-size: 0
+    vertical-align: middle
 
 .agent-turn-error
   border-left: 0.1875em solid colors-ui-border-error
@@ -1279,10 +1282,10 @@ AGENT_BUTTON_TEXT = 0.75rem
   white-space: nowrap
 
 .agent-tc-state-running .agent-tc-status
-  border-color: colors-ui-border-warning
+  border-color: colors-ui-border-information
 
   .agent-tc-status-label
-    color: colors-ui-text-warning-primary
+    color: colors-ui-text-information-primary
 
 .agent-tc-state-done .agent-tc-status
   border-color: colors-ui-border-success
@@ -1296,22 +1299,28 @@ AGENT_BUTTON_TEXT = 0.75rem
   .agent-tc-status-label
     color: colors-ui-text-error-primary
 
-// Status dot inside status pill
+// The status icon inside the status pill: the design system's alert-icons
+// (Figma "alert-icons"), as masks in the status icon tokens so the light
+// theme re-colours them -- the same three the BUILD pane's steps use (D-71):
+// running = info, done = success, failed = error. (They were a CSS dot and a
+// tick and a cross drawn from rotated lines.)
 .agent-tc-dot
-  width: 0.5rem
-  height: 0.5rem
-  border-radius: 50%
-  flex-shrink: 0
   align-self: center
 
 .agent-tc-dot-running
-  background: colors-ui-icon-warning-primary
+  mask-icon(ICON_ALERT_INFO, 0.875rem)
+  background: colors-ui-icon-information-primary
   animation: agent-tc-pulse 1.2s ease-in-out infinite
 
+  @media (prefers-reduced-motion: reduce)
+    animation: none
+
 .agent-tc-dot-done
+  mask-icon(ICON_ALERT_SUCCESS, 0.875rem)
   background: colors-ui-icon-success-primary
 
 .agent-tc-dot-failed
+  mask-icon(ICON_ALERT_ERROR_SM, 0.875rem)
   background: colors-ui-icon-error-primary
 
 // Narrow & medium Agent Activity panels (<= 26rem / 416px): collapse the
@@ -1327,47 +1336,6 @@ AGENT_BUTTON_TEXT = 0.75rem
 
   .agent-tc-status-label
     display: none
-
-  .agent-tc-state-done .agent-tc-dot-done
-    width: 0.75rem
-    height: 0.75rem
-    border-radius: 0
-    background: transparent
-    position: relative
-
-    &:after
-      content: ""
-      position: absolute
-      left: 0.25rem
-      top: 0.0625rem
-      width: 0.25rem
-      height: 0.5rem
-      border: solid colors-ui-icon-success-primary
-      border-width: 0 0.125rem 0.125rem 0
-      transform: rotate(45deg)
-
-  .agent-tc-state-failed .agent-tc-dot-failed
-    width: 0.625rem
-    height: 0.625rem
-    border-radius: 0
-    background: transparent
-    position: relative
-
-    &:before,
-    &:after
-      content: ""
-      position: absolute
-      left: 0.25rem
-      top: 0
-      width: 0.125rem
-      height: 0.625rem
-      background: colors-ui-icon-error-primary
-
-    &:before
-      transform: rotate(45deg)
-
-    &:after
-      transform: rotate(-45deg)
 
 @container agent-tc-panel (max-width: 18rem)
   .agent-tc-args
