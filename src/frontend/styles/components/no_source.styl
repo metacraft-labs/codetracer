@@ -1,0 +1,104 @@
+@import "../generated/index"
+@import "widget_constants"
+@import "font_stacks"
+
+// The "no source" pane: the editor tab shown when the debugger stops where
+// there is no source file (isonim_no_source_view.nim).
+//
+// Put on the Design System in UI design improvements, part 51 (it lived in
+// text_editor.styl and had never had a design review). Before: a bold
+// "Whoops!", the facts as dash bullets in quotes ("- Function: 'rb_ary_each'"),
+// a rule under every block, and the history in one long sentence with the
+// full path in quotes.
+//
+// Now: a title, the message under it, the facts as a label / value list
+// (the label in the caption colour, the value in the code font, as program
+// data), and one line saying how the debugger got here, with Jump back
+// beside it. Interface words in Space Grotesk at 300 dark / 400 light.
+
+NO_SOURCE_LABEL_COLUMN = 4.5rem
+
+.unknown-location
+  display: flex
+  flex-direction: column
+  gap: 1rem
+  max-width: 40rem
+  padding: 1.5rem
+  box-sizing: border-box
+  font-family: FONT_UI
+  font-size: unit(type-ui-size-body-md / 16, 'rem')
+  font-weight: by-mode(300, 400)
+  line-height: 1.25rem
+  color: colors-ui-text-primary-body
+
+  p
+    margin: 0
+
+  // The title at the heading size of every panel title (14px, heading-sm):
+  // set apart by its colour, not by size (Nikolay, 2026-12-21).
+  .unknown-location-header
+    font-size: unit(type-ui-size-heading-sm / 16, 'rem')
+    line-height: 1.25rem
+    font-weight: by-mode(300, 400)
+    color: colors-ui-text-primary-headings
+
+  .unknown-location-content
+    display: flex
+    flex-direction: column
+    gap: 1rem
+
+  .unknown-location-message
+    color: colors-ui-text-primary-label
+
+  // The facts: a label column and a value column. Both lists (the place, then
+  // the address and signal) share the label width, so their values line up.
+  .unknown-location-details
+    display: grid
+    grid-template-columns: NO_SOURCE_LABEL_COLUMN minmax(0, 1fr)
+    row-gap: 0.375rem
+
+    &:empty
+      display: none
+
+  .unknown-location-trailing
+    margin-top: -0.625rem
+
+  .unknown-location-row
+    display: contents
+
+  .unknown-location-label
+    font-size: unit(type-ui-size-caption-md / 16, 'rem')
+    color: colors-ui-text-primary-caption
+
+  .unknown-location-value
+    min-width: 0
+    color: colors-ui-text-primary-body
+    overflow-wrap: anywhere
+
+  .unknown-location-code
+    font-family: FONT_CODE
+    font-size: unit(type-editor-size-body-md / 16, 'rem')
+
+  // How the debugger got here, and the way back.
+  .unknown-location-history
+    display: flex
+    align-items: center
+    gap: 1rem
+    padding-top: 1rem
+    border-top: 0.0625rem solid colors-ui-border-secondary
+
+  .unknown-location-history-text
+    flex: 1 1 auto
+    min-width: 0
+    color: colors-ui-text-primary-label
+
+  .jump-back-button
+    flex: 0 0 auto !important
+    width: auto !important
+    padding: 0 0.75rem
+    border-radius: CONTROL_RADIUS !important
+    white-space: nowrap
+    // A button's own weight is 400; the dark theme's is 300.
+    font-family: FONT_UI
+    // Its size's 12px words come from `ct-button-md-secondary` (D-90).
+    font-weight: by-mode(300, 400)

@@ -45,6 +45,10 @@ type
     plainText*: string
     spans*: seq[VirtualLogSpan]
     isError*: bool
+    isWarning*: bool
+      ## A warning the program printed ("warning: …", "[WARN] …",
+      ## "DEPRECATION …"). Never also `isError`: a warning on stderr is
+      ## not an error, so it is not one of "Next error"'s stops either.
 
   VirtualFileTab* = object
     uri*: string
@@ -101,15 +105,33 @@ proc parseStream*(s: string): VirtualLogStream =
   of "system", "manual": vlsSystem
   else: vlsStdout
 
-proc detectErrorLine*(plainText: string; stream: VirtualLogStream): bool =
-  if stream == vlsStderr:
-    return true
-  let lower = plainText.toLowerAscii()
+proc looksLikeError(lower: string): bool =
+  ## The words that make a line an error wherever it was printed.
   if "fail" in lower and ("test" in lower or "error" in lower or "[fail]" in lower or " failed" in lower or "fail:" in lower or "..... fail" in lower):
     return true
-  if "error:" in lower or "fatal:" in lower or "panic:" in lower or "exception" in lower or "assertion failed" in lower:
+  "error:" in lower or "fatal:" in lower or "panic:" in lower or "exception" in lower or "assertion failed" in lower
+
+proc detectWarningLine*(plainText: string): bool =
+  ## True when the line reports a warning: it starts (after any spaces or a
+  ## `[pid]`/timestamp prefix the program wrote itself) with "warning",
+  ## "warn:" / "[warn]", or "deprecat…", or says "warning:" anywhere — the
+  ## form compilers use ("main.c:4:2: warning: …").  A line that also reads
+  ## as an error (see `looksLikeError`) is an error, not a warning.
+  let lower = plainText.toLowerAscii()
+  if lower.looksLikeError:
+    return false
+  if "warning:" in lower or "[warn]" in lower or "[warning]" in lower:
     return true
-  false
+  let t = lower.strip(trailing = false)
+  t.startsWith("warning") or t.startsWith("warn:") or t.startsWith("warn ") or
+    t.startsWith("deprecat")
+
+proc detectErrorLine*(plainText: string; stream: VirtualLogStream): bool =
+  ## True when the line is an error: its words say so, or the program wrote
+  ## it to stderr and it is not a warning (`detectWarningLine`).
+  if plainText.toLowerAscii().looksLikeError:
+    return true
+  stream == vlsStderr and not detectWarningLine(plainText)
 
 proc parseAnsiLogLine*(lineNumber: int; rawText: string;
                        timestamp = ""; stream = "stdout";
@@ -191,6 +213,7 @@ proc parseAnsiLogLine*(lineNumber: int; rawText: string;
     plainText: plain,
     spans: spans,
     isError: detectErrorLine(plain, streamKind),
+    isWarning: detectWarningLine(plain),
   )
 
 # ---------------------------------------------------------------------------

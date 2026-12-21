@@ -1,0 +1,189 @@
+@import "../generated/index"
+@import "widget_constants"
+@import "font_stacks"
+
+// Step List — the lines executed just before and after the current position
+// (isonim_step_list_view.nim).
+//
+// Put on the Design System in UI design improvements, part 51 (it lived in
+// calltrace.styl and had never had a design review). Before: a line between
+// every row, the location in a hard-coded blue (#9cdcfe), calls and returns
+// on raw orange fills, a call's arguments and a return's value run into
+// their names ("number"ORD-2001"customer…"), and call / return rows with
+// columns of their own, so they did not line up with the code lines.
+//
+// Now every row has the same four columns: the step count, where it is (the
+// file and line in the code font, the function after it, quieter), the code
+// (or, for a call or a return, a badge saying so and the function), and the
+// values. No lines between rows; the shared row hover (D-64) and the chosen
+// fill for the current step are a row's only states. Values read "name=value",
+// the name in the caption colour.
+
+// The code at the editor's body size (14px); the secondary program data —
+// the step count, file:line and the values — at the editor's small size
+// (12px); the function name at the interface caption size (12px)
+// (Nikolay, 2026-12-21).
+STEP_CODE = unit(type-editor-size-body-md / 16, 'rem')
+STEP_CODE_SMALL = unit(type-editor-size-body-sm / 16, 'rem')
+STEP_SMALL = unit(type-ui-size-caption-md / 16, 'rem')
+
+.step-list
+  display: flex
+  flex-direction: column
+  height: 100%
+  overflow: auto
+  box-sizing: border-box
+  background-color: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  font-family: FONT_CODE
+  font-size: STEP_CODE
+  font-weight: by-mode(300, 400)
+  line-height: 1.25rem
+
+  .step-list-lines-box
+    flex: 0 0 auto
+    padding: 0.25rem 0
+
+  // One grid for every row (each row is a subgrid of it), so the columns
+  // line up from row to row and take only the room they need:
+  //   the step count, as wide as the widest;
+  //   file:line, as wide as the widest and NEVER cut (the line number is
+  //   the point of the column);
+  //   the function, at most 12rem or a fifth of the panel, and the first to
+  //   give way — down to nothing — in a narrow panel;
+  //   the code, everything left, never under 6rem;
+  //   the values, at most 24rem or a third of the panel, cut with an
+  //   ellipsis.
+  // (unquote: Stylus would try to work out min() itself.)
+  .step-lines
+    display: grid
+    grid-template-columns: unquote("auto max-content fit-content(min(12rem, 20%)) minmax(6rem, 1fr) fit-content(min(24rem, 33%))")
+    column-gap: 0.75rem
+
+  // D-78: the shared empty message (empty_states.styl), centred in the
+  // panel while there is no step.
+  .step-list-empty
+    flex: 1 1 auto
+    display: flex
+    align-items: center
+    justify-content: center
+
+    &.hidden
+      display: none
+
+  .step-line
+    display: grid
+    grid-column: 1 / -1
+    grid-template-columns: subgrid
+    align-items: center
+    min-height: 1.5rem
+    box-sizing: border-box
+    padding: 0 PANEL_INSET
+    cursor: pointer
+
+    // D-64: the shared row hover, quieter than the chosen row.
+    &:hover
+      background-color: LIST_HOVER_BG
+
+    &:focus-visible
+      key-focus()
+
+  // The current step: the chosen row's fill.
+  .active-step-line
+    background-color: colors-ui-surface-primary-secondary-hover
+
+    &:hover
+      background-color: colors-ui-surface-primary-secondary-hover
+
+  .step-line-column
+    display: block
+    min-width: 0
+    overflow: hidden
+    text-overflow: ellipsis
+    white-space: nowrap
+
+  // Steps from here: right-aligned, every digit the same width.
+  .step-line-delta
+    text-align: right
+    font-size: STEP_CODE_SMALL
+    font-variant-numeric: tabular-nums
+    color: colors-ui-text-primary-caption
+
+  .active-step-line .step-line-delta
+    color: colors-ui-text-primary-body
+
+  // The location's two parts are columns of the grid themselves (see
+  // `.step-lines`), so the box around them steps aside.
+  .step-line-location
+    display: contents
+
+  .step-line-file
+    white-space: nowrap
+    font-size: STEP_CODE_SMALL
+    color: colors-ui-text-primary-label
+
+  .step-line-function
+    min-width: 0
+    white-space: nowrap
+    overflow: hidden
+    text-overflow: ellipsis
+    font-family: FONT_UI
+    font-size: STEP_SMALL
+    color: colors-ui-text-primary-caption
+
+  .step-line-pre
+    display: inline
+    margin: 0
+    font: inherit
+    white-space: pre
+    background-color: transparent
+    color: colors-ui-text-primary-body
+
+  // A call or a return: the Design System badge with the word, then the
+  // function in the code font.
+  .step-line-description
+    display: flex
+    align-items: center
+    gap: 0.5rem
+
+  .step-line-kind
+    ds-badge('.step-line-no-dot')
+
+  .step-line-kind-name
+    min-width: 0
+    overflow: hidden
+    text-overflow: ellipsis
+    color: colors-ui-text-primary-body
+
+  // Values: "name=value" pairs, 12px apart, the name quieter. Inline (not
+  // flex) so a list too long for its column ends in an ellipsis.
+  .step-line-flow-values,
+  .step-line-args
+    font-size: STEP_CODE_SMALL
+
+  .step-line-flow-value,
+  .step-line-value,
+  .step-line-return-value
+    display: inline
+    margin-right: 0.75rem
+
+    &:last-child
+      margin-right: 0
+
+  .step-line-return-value-expression
+    margin-right: 0.25rem
+
+  .step-line-flow-value-expression,
+  .step-line-value-expression,
+  .step-line-return-value-expression
+    color: colors-ui-text-primary-caption
+
+  .step-line-flow-value-expression::after,
+  .step-line-value-expression::after
+    content: "="
+    margin: 0 0.25rem
+
+  .step-line-flow-value-repr,
+  .step-line-value-repr,
+  .step-line-return-value-repr
+    color: colors-ui-text-primary-body

@@ -27,6 +27,8 @@ SEQ_BAR_HEIGHT = 2.5rem
 SEQ_LINE = 0.0625rem solid colors-ui-border-secondary
 SEQ_TEXT_SIZE = 0.8125rem
 SEQ_SMALL_SIZE = 0.6875rem
+// A counter (Undelivered / Late / Milestones) is a small button: 12px.
+SEQ_COUNTER_SIZE = unit(type-ui-size-label-md / 16, 'rem')
 SEQ_WEIGHT = by-mode(300, 400)
 
 // Arrow colours by meaning.
@@ -169,7 +171,8 @@ seq-chevron-button(img)
   border-radius: CONTROL_RADIUS !important
   control-button()
   font-family: FONT_UI
-  font-size: SEQ_TEXT_SIZE
+  // A 24px button's 12px words (D-90); it was 13px.
+  font-size: unit(type-ui-size-label-md / 16, 'rem')
   font-weight: SEQ_WEIGHT
   white-space: nowrap
   cursor: pointer
@@ -293,7 +296,8 @@ seq-chevron-button(img)
   background: transparent
   color: inherit
   font-family: FONT_UI
-  font-size: SEQ_SMALL_SIZE
+  // A 24px button's 12px words (D-90); 11px before (Nikolay, 2026-12-21).
+  font-size: SEQ_COUNTER_SIZE
   font-weight: SEQ_WEIGHT
   line-height: 1
   white-space: nowrap
@@ -307,7 +311,7 @@ seq-chevron-button(img)
 
 .ct-seq-counter-count
   font-family: FONT_UI
-  font-size: SEQ_SMALL_SIZE
+  font-size: SEQ_COUNTER_SIZE
   font-variant-numeric: tabular-nums
   color: colors-ui-text-primary-body
 

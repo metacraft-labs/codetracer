@@ -5,9 +5,48 @@
 // CodeTracer CI narrow-sidebar panel (`Content.CI`, CIP-AREQ3) and
 // read-only virtual-file CI log tab (`ct-ci://...`, CIP-AREQ4).
 //
-// All colours, surfaces, borders, typography, and radii use generated design
-// tokens so dark and light themes stay consistent and `test-css-token-resolution`
-// passes with zero unresolved identifiers.
+// Put on the Design System in UI design improvements, part 51. It had never
+// had a design review: typed marks (▸ ▾ ● ✓ ✗ ⊘ ○ ≡ ▶ × ⟳ ↓ ↑ "Auto-tail ✓",
+// "Open Trace ▶"), uppercase "LIVE" / "READ-ONLY" chips, 11px buttons and
+// raw colours for the log's error and search rows.
+//
+// It now reads like the BUILD pane (D-71), which also shows a tool's runs:
+//
+//   * a run is a row like BUILD's step: chevron (D-57), status icon (the
+//     design system's alert-icons; the pulsing robot, D-87, while it runs),
+//     name, time on the right; under it the branch and commit in Space Mono
+//     and labelled small buttons (Log, Trace, Cancel / Retry). A failed
+//     run's row takes BUILD's faint red;
+//   * the processes, the "open run log" row and the recordings under an open
+//     run are indented past the chevron, each with its icon;
+//   * the status filter is the shared segmented tabs; "Live", "Read-only"
+//     and the trace count are Design System badges (D-73);
+//   * the log tab's bar has labelled medium buttons (D-71), chevron icon
+//     buttons for the search steps, and its lines BUILD's line-number
+//     gutter and faint red error rows.
+//
+// Interface words in Space Grotesk at 300 dark / 400 light; program data
+// (branches, commits, commands, file names, times, the log) in Space Mono.
+
+// Three interface sizes and one code size (Nikolay, 2026-12-21): 14px for
+// titles, row titles, messages and toolbar buttons; 12px for secondary words
+// (labels, captions, row buttons, the filter tabs); 10px for badges only;
+// code 14px, the editor's body size (the log, a process's or a trace's
+// name), and SECONDARY program data 12px, the editor's small size (branch and
+// commit, durations, exit codes, sizes, command lines, the log's address).
+CI_TEXT = unit(type-ui-size-body-md / 16, 'rem')
+CI_CODE = unit(type-editor-size-body-md / 16, 'rem')
+CI_CODE_SMALL = unit(type-editor-size-body-sm / 16, 'rem')
+CI_SMALL = unit(type-ui-size-caption-md / 16, 'rem')
+CI_WEIGHT = by-mode(300, 400)
+// The icon column: a 16px icon and the 8px gap after it.
+CI_ICON_COLUMN = 1.5rem
+// BUILD's faint red (D-71): `alert/error-subtle` mixed into the panel.
+CI_ERROR_ROW = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-alert-error-subtle, by-mode(20, 10))
+CI_ERROR_ROW_HOVER = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-alert-error-subtle, by-mode(30, 14))
+// Search matches, in the same way from the information and warning tints.
+CI_MATCH_ROW = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-alert-information-subtle, by-mode(30, 16))
+CI_ACTIVE_MATCH_ROW = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-alert-warning-subtle, by-mode(35, 20))
 
 .ci-panel
   height: 100%
@@ -18,8 +57,12 @@
   overflow-y: auto
   font-family: FONT_UI !important
   font-style: normal
-  font-weight: 400
-  color: colors-ui-text-primary-label
+  // `!important` to outrank `.component-container` (shared_widgets.styl),
+  // which every panel root carries and which forces the inherited 16px and
+  // weight 400 with `!important` — 400 breaks the dark theme's 300 rule.
+  font-weight: CI_WEIGHT !important
+  font-size: CI_TEXT !important
+  color: colors-ui-text-primary-body
 
   &:focus
     outline: 0
@@ -27,12 +70,15 @@
 .ci-mono
   font-family: FONT_CODE !important
 
+// ── Header: "1 running · 5 runs", Live, Refresh ──────────────────────
+
 .ci-panel-header
   display: flex
   align-items: center
-  justify-content: space-between
-  gap: 0.375rem
+  gap: 0.5rem
+  min-height: 2.5rem
   padding: 0.25rem PANEL_INSET
+  box-sizing: border-box
   min-width: 0
   flex-shrink: 0
 
@@ -42,17 +88,20 @@
   white-space: nowrap
   overflow: hidden
   text-overflow: ellipsis
-  color: colors-ui-text-primary-caption
+  color: colors-ui-text-primary-label
 
+// "Live" while a run streams, and the log's "Read-only" / trace counts: the
+// Design System badge (D-73), not a hand-made chip.
 .ci-live-indicator
-  flex: 0 0 auto
-  padding: 0.0625rem 0.3125rem
-  border-radius: CONTROL_RADIUS
-  font-size: 0.6875rem
-  font-weight: 600
-  color: colors-ui-text-information-primary
-  background-color: by-mode(rgba(colors-blue-500, 0.18), rgba(colors-blue-600, 0.12))
-  border: 0.0625rem solid colors-ui-border-information
+  ds-badge()
+  ds-badge-type('info')
+
+  &.hidden
+    display: none
+
+.ci-trace-pill,
+.ci-pill-ro
+  ds-badge('.ci-no-dot')
 
 .ci-refresh-btn
   flex: 0 0 auto !important
@@ -70,49 +119,44 @@
   .ci-refresh-icon
     mask-icon(ICON_REFRESH)
 
+// ── Status filter: the shared segmented tabs ─────────────────────────
+
 .ci-panel-filters
-  display: flex
+  segmented-tabs()
   flex-wrap: wrap
-  align-items: center
-  gap: 0.25rem
-  padding: 0 PANEL_INSET 0.375rem PANEL_INSET
-  min-width: 0
   flex-shrink: 0
+  margin: 0 PANEL_INSET 0.5rem
 
-.ci-filter-chip
-  flex: 0 0 auto !important
-  width: auto !important
-  height: auto
-  min-width: 0
-  padding: 0.125rem 0.375rem
-  border-radius: CONTROL_RADIUS
-  font-size: 0.6875rem
-  white-space: nowrap
-  control-button()
+  &.hidden
+    display: none
 
-  &.active
-    control-button-active()
+// ── Sign-in card ──────────────────────────────────────────────────────
 
 .ci-auth-card
   margin: PANEL_INSET
-  padding: 0.625rem
+  padding: 0.75rem
   border-radius: CONTROL_RADIUS
   background-color: colors-ui-surface-base-card
   border: 0.0625rem solid colors-ui-border-secondary
   min-width: 0
 
+  &.hidden
+    display: none
+
 .ci-auth-card-inner
   display: flex
   flex-direction: column
-  gap: 0.375rem
+  gap: 0.5rem
   min-width: 0
 
 .ci-auth-title
-  color: colors-ui-text-primary-label
+  font-size: CI_TEXT
+  color: colors-ui-text-primary-body
 
 .ci-auth-message,
 .ci-auth-hint
-  font-size: 0.75rem
+  font-size: CI_SMALL
+  line-height: 1.125rem
   color: colors-ui-text-primary-caption
   word-break: break-word
 
@@ -120,27 +164,24 @@
   padding: 0.25rem 0.5rem
   border-radius: CONTROL_RADIUS
   background-color: colors-ui-surface-input-default
-  border: 0.0625rem solid colors-ui-border-secondary
   color: colors-ui-text-primary-body
-  font-size: 0.75rem
+  font-size: CI_CODE
   white-space: nowrap
   overflow: hidden
   text-overflow: ellipsis
 
 .ci-auth-recheck-btn
-  flex: 0 0 auto !important
-  width: auto !important
-  height: auto
   align-self: flex-start
-  padding: 0.25rem 0.5rem
-  border-radius: CONTROL_RADIUS
-  font-size: 0.75rem
-  control-button()
+  padding: 0 0.5rem
+  border-radius: CONTROL_RADIUS !important
+  font-family: FONT_UI
+  // Its size's 12px words come from `ct-button-md-secondary` (D-90).
+  font-weight: by-mode(300, 400)
 
-.ci-empty-state
-  padding: 0.75rem PANEL_INSET
-  color: colors-ui-text-primary-caption
-  font-size: 0.8125rem
+// ── Runs ──────────────────────────────────────────────────────────────
+
+.ci-empty-state.hidden
+  display: none
 
 .ci-panel-list
   flex: 1 1 auto
@@ -149,6 +190,7 @@
   flex-direction: column
   overflow-x: hidden
   overflow-y: auto
+  border-top: 0.0625rem solid colors-ui-border-secondary
 
 .ci-row
   display: flex
@@ -158,53 +200,109 @@
   min-width: 0
   cursor: pointer
   border-bottom: 0.0625rem solid colors-ui-border-secondary
+  user-select: none
 
+  // D-64: the shared row hover, quieter than the chosen row.
   &:hover
-    background-color: colors-ui-surface-base-card
+    background-color: LIST_HOVER_BG
 
   &.selected
     background-color: colors-ui-surface-primary-secondary-hover
 
+  &:focus-visible
+    key-focus()
+
+// A failed run's row: BUILD's faint red for a failed step (D-71).
+.ci-row--run[data-ct-ci-status="Failed"]
+  background-color: CI_ERROR_ROW
+
+  &:hover
+    background-color: CI_ERROR_ROW_HOVER
+
+// The rows under an open run (processes, its log, its recordings) and
+// their own children sit one icon column further in.
 .ci-indent-1
-  padding-left: 1rem
+  padding-left: "calc(%s + %s)" % (PANEL_INSET CI_ICON_COLUMN)
 
 .ci-indent-2
-  padding-left: 1.5rem
+  padding-left: "calc(%s + %s * 2)" % (PANEL_INSET CI_ICON_COLUMN)
 
 .ci-indent-3
-  padding-left: 2rem
+  padding-left: "calc(%s + %s * 3)" % (PANEL_INSET CI_ICON_COLUMN)
 
 .ci-row-line1,
 .ci-row-line2
   display: flex
   align-items: center
-  gap: 0.3125rem
+  gap: 0.5rem
   min-width: 0
 
+.ci-row-line1
+  min-height: 1.5rem
+
+// The second line starts under the name: past the chevron and the icon on a
+// run, past the icon on the rows under it.
+.ci-row--run .ci-row-line2
+  padding-left: "calc(%s * 2)" % CI_ICON_COLUMN
+
+.ci-row--process .ci-row-line2,
+.ci-row--trace .ci-row-line2
+  padding-left: CI_ICON_COLUMN
+
+// D-57: a chevron, right when folded, down when open.
 .ci-row-chevron
-  flex: 0 0 auto
-  width: 0.75rem
-  text-align: center
-  color: colors-ui-text-primary-caption
+  mask-icon(ICON_CHEVRON_RIGHT)
+  color: colors-ui-icon-primary-subtle
 
+  &.open
+    mask-icon(ICON_CHEVRON_DOWN)
+
+// Status icons: the design system's alert-icons as masks in the status
+// icon tokens, so the light theme re-colours them (BUILD's `.build-icon--*`).
+// A status icon keeps its colour (D-86 greys plain icons only).
 .ci-status-badge
+  display: inline-block
   flex: 0 0 auto
-  width: 0.875rem
-  text-align: center
-
-.ci-status--running
-  color: colors-ui-text-information-primary
+  width: 1rem
+  height: 1rem
+  --ct-icon-color: currentColor
 
 .ci-status--passed
-  color: colors-ui-text-success-primary
+  mask-icon(ICON_ALERT_SUCCESS)
+  color: colors-ui-icon-success-primary
 
 .ci-status--failed
-  color: colors-ui-text-error-primary
+  mask-icon(ICON_ALERT_ERROR_SM)
+  color: colors-ui-icon-error-primary
 
-.ci-status--canceled,
+// Running: the one loading indicator (D-87).
+.ci-status--running
+  ct-loading(1rem)
+
+.ci-status--canceled
+  mask-icon(ICON_STOP)
+  color: colors-ui-icon-primary-subtle
+
+// Queued: not started, so an empty ring in the quiet icon colour (the
+// design system has no "waiting" icon yet).
 .ci-status--queued,
 .ci-status--muted
-  color: colors-ui-text-primary-caption
+  width: 0.75rem
+  height: 0.75rem
+  margin: 0.125rem
+  box-sizing: border-box
+  border: 0.09375rem solid colors-ui-icon-primary-subtle
+  border-radius: 50%
+
+// A row's kind: the run log and a recording.
+.ci-kind-icon
+  color: colors-ui-icon-primary-subtle
+
+.ci-kind--log
+  mask-icon(ICON_LINES)
+
+.ci-kind--trace
+  mask-icon(ICON_REC_AND_REPLAY)
 
 .ci-row-title
   flex: 1 1 auto
@@ -212,58 +310,63 @@
   white-space: nowrap
   overflow: hidden
   text-overflow: ellipsis
-  font-size: 0.8125rem
-  color: colors-ui-text-primary-label
+  font-size: CI_TEXT
+  color: colors-ui-text-primary-body
+
+  &.ci-mono
+    font-size: CI_CODE
 
 .ci-row-duration
   flex: 0 0 auto
-  font-size: 0.75rem
+  font-family: FONT_CODE
+  font-size: CI_CODE_SMALL
+  font-variant-numeric: tabular-nums
   color: colors-ui-text-primary-caption
   white-space: nowrap
 
 .ci-row-meta
   flex: 1 1 auto
   min-width: 0
-  padding-left: 0.875rem
-  font-size: 0.75rem
+  font-size: CI_SMALL
   color: colors-ui-text-primary-caption
   white-space: nowrap
   overflow: hidden
   text-overflow: ellipsis
 
-.ci-trace-pill,
-.ci-pill-ro
-  flex: 0 0 auto
-  padding: 0.0625rem 0.25rem
-  border-radius: 999rem // D-90: a pill is fully round; a button keeps 4px
-  font-size: 0.625rem
-  color: colors-ui-text-primary-caption
-  background-color: colors-ui-surface-base-card
-  border: 0.0625rem solid colors-ui-border-secondary
-  white-space: nowrap
+// A run's branch and commit, and a process's command line, are secondary
+// program data: the code face at its small size.
+.ci-row--run .ci-row-meta,
+.ci-row-meta.ci-mono
+  font-family: FONT_CODE
+  font-size: CI_CODE_SMALL
 
 .ci-row-actions
   flex: 0 0 auto
   display: inline-flex
   align-items: center
-  gap: 0.1875rem
+  gap: CONTROL_GAP
 
+// The labelled buttons: the shared secondary button at its size (xs in the
+// rows, md in the log's bar), sized by their words. `!important` only to
+// beat the app-wide `button { flex: 0 0 1.75em !important }` and radius.
 .ci-action-btn
   flex: 0 0 auto !important
   width: auto !important
-  height: auto
-  padding: 0.0625rem 0.3125rem
-  border-radius: CONTROL_RADIUS
-  font-size: 0.6875rem
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  padding: 0 0.5rem
+  border-radius: CONTROL_RADIUS !important
   white-space: nowrap
-  control-button()
+  font-family: FONT_UI
+  // The dark theme's 300 weight (typography.md); a button's own is 400.
+  font-weight: by-mode(300, 400)
+  // A row's 20px buttons: the button label size, as the Event Log's and the
+  // Variables box's extra-small buttons (event_log_messages.styl).
+  font-size: unit(type-ui-size-label-md / 16, 'rem')
 
   &.active
     control-button-active()
-
-.ci-open-trace-btn
-  border-color: colors-ui-border-information
-  color: colors-ui-text-information-primary
 
 // ---------------------------------------------------------------------------
 // Virtual-file CI Log tab in the main editor area (`CIP-AREQ4`)
@@ -276,73 +379,125 @@
   flex-direction: column
   background-color: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
+  font-family: FONT_UI
+  font-weight: CI_WEIGHT
 
+// The bar: what the log is on the left, labelled buttons on the right; a
+// narrow tab puts the buttons on a second line (BUILD's verdict bar).
 .ci-virtual-log-toolbar
   display: flex
   flex-wrap: wrap
   align-items: center
   justify-content: space-between
-  gap: 0.5rem
+  column-gap: 0.75rem
+  row-gap: 0.375rem
+  min-height: 2.5625rem
   padding: 0.375rem PANEL_INSET
+  box-sizing: border-box
   border-bottom: 0.0625rem solid colors-ui-border-secondary
-  background-color: colors-ui-surface-base-card
+
+.ci-virtual-log-meta
+  flex: 1 1 auto
+  min-width: 0
 
 .ci-virtual-log-meta-inner,
 .ci-virtual-log-controls-inner
   display: flex
-  flex-wrap: wrap
   align-items: center
-  gap: 0.375rem
+  gap: 0.5rem
   min-width: 0
 
-.ci-virtual-log-uri
-  font-size: 0.75rem
-  color: colors-ui-text-primary-label
+.ci-virtual-log-controls-inner
+  flex-wrap: wrap
+  gap: CONTROL_GAP
+
+  // The toolbar's 26px buttons: BUILD's verdict-bar buttons, 14px words
+  // (D-71, status_bar.styl `.build-header-controls button`).
+  .ci-action-btn
+    font-size: CI_TEXT
 
 .ci-virtual-log-subtitle
-  font-size: 0.75rem
+  flex: 0 0 auto
+  font-size: CI_TEXT
+  color: colors-ui-text-primary-body
+  white-space: nowrap
+
+.ci-virtual-log-uri
+  flex: 0 1 auto
+  min-width: 0
+  font-size: CI_CODE_SMALL
   color: colors-ui-text-primary-caption
+  white-space: nowrap
+  overflow: hidden
+  text-overflow: ellipsis
 
 .ci-search-badge
-  font-size: 0.75rem
-  color: colors-ui-text-information-primary
+  font-size: CI_SMALL
+  color: colors-ui-text-primary-label
+
+// Search steps: chevron icon buttons (D-57), down for next, up for previous.
+.ci-search-next-btn
+  button-icon(ICON_CHEVRON_DOWN)
+
+.ci-search-prev-btn
+  button-icon(ICON_CHEVRON_DOWN)
+  transform: scaleY(-1)
 
 .ci-virtual-log-lines
   flex: 1 1 auto
   overflow: auto
   padding: 0.25rem 0
-  font-size: 0.8125rem
-  line-height: 1.45
+  font-family: FONT_CODE
+  font-size: CI_CODE
+  line-height: 1.25rem
 
 .ci-log-line
   display: flex
   align-items: baseline
   gap: 0.5rem
-  padding: 0 PANEL_INSET
+  min-height: 1.25rem
+  padding-right: PANEL_INSET
   white-space: pre
 
   &:hover
-    background-color: colors-ui-surface-base-card
+    background-color: LIST_HOVER_BG
 
 .ci-log-line--error
-  background-color: by-mode(rgba(colors-red-500, 0.16), rgba(colors-red-600, 0.10))
+  background-color: CI_ERROR_ROW
+
+  &:hover
+    background-color: CI_ERROR_ROW_HOVER
+
+// A warning row: no fill (BUILD's rule, D-71 — only error rows are tinted),
+// so it stays quieter than an error; its line number in the warning colour
+// marks it in the gutter. Not one of "Next error"'s stops. (A search match
+// on it still takes the match fill below.)
+.ci-log-line--warning .ci-log-lineno[data-line]::before
+  color: colors-ui-text-warning-primary
 
 .ci-log-line--match
-  background-color: by-mode(rgba(colors-blue-500, 0.18), rgba(colors-blue-600, 0.12))
+  background-color: CI_MATCH_ROW
 
 .ci-log-line--active-match
-  background-color: by-mode(rgba(colors-amber-500, 0.24), rgba(colors-amber-500, 0.18))
-  box-shadow: inset 0.125rem 0 0 colors-amber-400
+  background-color: CI_ACTIVE_MATCH_ROW
+  box-shadow: inset 0.125rem 0 0 colors-ui-border-warning
 
+// BUILD's line-number gutter (D-71): the number comes from `data-line`, so a
+// copied line is the log's text alone; the editor's resting line-number
+// colour, every digit the same width.
 .ci-log-lineno
-  flex: 0 0 3.25rem
+  flex: 0 0 2.75rem
   text-align: right
   user-select: none
-  color: colors-ui-text-primary-caption
+
+  &[data-line]::before
+    content: attr(data-line)
+    color: alpha(editor-theme-line-number, LINE_NUMBER_OPACITY)
+    font-variant-numeric: tabular-nums
 
 .ci-log-pid
   flex: 0 0 auto
-  color: colors-ui-text-information-primary
+  color: colors-ui-text-primary-caption
 
 .ci-log-text
   flex: 1 1 auto
@@ -354,7 +509,7 @@
   color: colors-ui-text-success-primary
 
 .ci-log-span.ansi-yellow
-  color: colors-ui-text-primary-active
+  color: colors-ui-text-warning-primary
 
 .ci-log-span.ansi-blue,
 .ci-log-span.ansi-cyan
@@ -363,8 +518,10 @@
 .ci-log-span.ansi-muted
   color: colors-ui-text-primary-caption
 
+// Bold stays at the theme's weight limit (typography.md: no weight above
+// 300 in the dark theme); the colour carries the emphasis.
 .ci-ansi-bold
-  font-weight: 600
+  font-weight: by-mode(300, 500)
 
 .ci-ansi-dim
   opacity: 0.7

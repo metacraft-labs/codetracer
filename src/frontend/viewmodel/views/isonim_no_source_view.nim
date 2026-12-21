@@ -66,133 +66,107 @@ import ../viewmodels/no_source_vm
 # Reactive helpers used inside DSL expressions
 # ---------------------------------------------------------------------------
 
-proc functionRowText(loc: NoSourceLocationInfo): string =
-  ## "- Function: '<name>'" — emitted unconditionally to mirror the
-  ## legacy view (which always printed the row, possibly with an
-  ## empty function name).
-  "- Function: '" & loc.functionName & "'"
+const NoSourceTitleText* = "No source code for this frame"
 
-proc pathRowText(loc: NoSourceLocationInfo): string =
-  ## "- Path: '<path>'" — only used when ``loc.path`` is non-empty
-  ## (matching the legacy ``NO_PATH = ""`` guard).
-  "- Path: '" & loc.path & "'"
-
-proc lineRowText(loc: NoSourceLocationInfo): string =
-  ## "- Line: '<n>'" — only used when ``loc.line >= 0``
-  ## (matching the legacy ``NO_CODE = -1`` guard).
-  "- Line: '" & $loc.line & "'"
+proc fileName(path: string): string =
+  var i = path.len - 1
+  while i >= 0 and path[i] notin {'/', '\\'}:
+    dec i
+  path[i + 1 .. ^1]
 
 proc historyContextText(history: NoSourceHistoryInfo): string =
-  ## "We were in '<prev>' and ended up here because of an operation:
-  ## '<action>'" — same wording the legacy view used.
-  "We were in '" & history.previousPath &
-    "' and ended up here because of an operation: '" & history.action & "'"
-
-proc originatingAddressText(address: string): string =
-  ## "Originating address: <hex>" — the legacy view formatted the
-  ## ``Instructions.address`` int as ``0x{toHex(address)}`` in Nim
-  ## before rendering; the VM caller does that conversion so the view
-  ## just emits the prepared string.
-  "Originating address: " & address
-
-proc stopSignalLineText(signalText: string): string =
-  ## "Signal received: <signal>" — empty signalText hides the line.
-  "Signal received: " & signalText
+  ## One sentence: how the debugger got here, and from where.
+  var place = fileName(history.previousPath)
+  if history.previousLine > 0:
+    place.add(":" & $history.previousLine)
+  "You came here with \"" & history.action & "\" from " & place &
+    ". Every action still works here, or you can go back."
 
 # ---------------------------------------------------------------------------
 # The panel, for every renderer
 # ---------------------------------------------------------------------------
 
+proc detailRow[R, N](r: R; label, value: string; code = true): N =
+  ## One label / value pair: the label in the caption colour, the value in
+  ## the code font when it is program data.
+  ui(r):
+    tdiv(class = "unknown-location-row"):
+      span(class = "unknown-location-label"):
+        text label
+      span(class = (if code: "unknown-location-value unknown-location-code"
+                    else: "unknown-location-value")):
+        text value
+
 proc renderNoSourcePanel*[R, N](r: R; vm: NoSourceVM): N =
-  ## The no-source panel, for every renderer.
-  ##
-  ## The static shell (``.unknown-location`` + header + body wrapper)
-  ## is built once via the DSL.  Three render-effects wire the
-  ## conditional sub-trees: the message border, the location border,
-  ## and the history-context block.  The trailing ``<p>`` rows update
-  ## via DSL attribute expressions because the macro emits per-attribute
-  ## ``createRenderEffect``s.
+  mixin clearChildren, appendChild, setAttribute
   var contentNode: N
   var trailingNode: N
+  var historyNode: N
 
   let panel = ui(r):
     tdiv(class = "unknown-location"):
       tdiv(class = "unknown-location-header"):
-        text "Whoops!"
+        text NoSourceTitleText
       tdiv(ref = contentNode,
            class = "unknown-location-content"):
         discard
-      tdiv(ref = trailingNode):
+      tdiv(ref = trailingNode, class = "unknown-location-details unknown-location-trailing"):
+        discard
+      tdiv(ref = historyNode, class = "unknown-location-history-host"):
         discard
 
-  # Body content render-effect.  Rebuilds the message + location +
-  # history blocks whenever any of the relevant signals change.  Uses
-  # imperative renderer ops because the conditional shape of the
-  # tree (presence of the optional borders) is easier to express
-  # imperatively than via the declarative DSL.
+  # The message, where the program stopped, and how it got here.
   createRenderEffect proc() =
     let message = vm.message.val
     let location = vm.location.val
     let history = vm.history.val
     r.clearChildren(contentNode)
+    r.clearChildren(historyNode)
 
     if message.len > 0:
-      let msgBorder = ui(r):
-        tdiv(class = "unknown-border"):
-          p(class = "unknown-location-message"):
-            text message
-      r.appendChild(contentNode, msgBorder)
+      let msg = ui(r):
+        p(class = "unknown-location-message"):
+          text message
+      r.appendChild(contentNode, msg)
 
-    let locBorder = ui(r):
-      tdiv(class = "unknown-border"):
-        p:
-          text functionRowText(location)
-    r.appendChild(contentNode, locBorder)
+    let details = ui(r):
+      tdiv(class = "unknown-location-details"):
+        discard
+    if location.functionName.len > 0:
+      r.appendChild(details, detailRow[R, N](r, "Function", location.functionName))
     if location.path.len > 0:
-      let pathRow = ui(r):
-        p:
-          text pathRowText(location)
-      r.appendChild(locBorder, pathRow)
+      let fileRow = detailRow[R, N](r, "File", location.path)
+      r.setAttribute(fileRow, "title", location.path)
+      r.appendChild(details, fileRow)
     if location.line >= 0:
-      let lineRow = ui(r):
-        p:
-          text lineRowText(location)
-      r.appendChild(locBorder, lineRow)
+      r.appendChild(details, detailRow[R, N](r, "Line", $location.line))
+    r.appendChild(contentNode, details)
 
     if history.hasHistory and history.action.len > 0:
-      let contextBorder = ui(r):
-        tdiv(class = "unknown-border"):
-          p:
+      let row = ui(r):
+        tdiv(class = "unknown-location-history"):
+          p(class = "unknown-location-history-text"):
             text historyContextText(history)
-      r.appendChild(contentNode, contextBorder)
-      let buttonBorder = ui(r):
-        tdiv(class = "unknown-border"):
-          tdiv(class = "unknown-location-buttons"):
-            p:
-              text "You can still use all of the actions or you can go back"
-            button(class = "ct-button-md-secondary jump-back-button",
-                   onclick = proc() = vm.jumpBack()):
-              text "Jump back"
-      r.appendChild(contentNode, buttonBorder)
+          button(class = "ct-button-md-secondary jump-back-button",
+                 onclick = proc() = vm.jumpBack()):
+            text "Jump back"
+      r.setAttribute(row, "title", history.previousPath &
+        (if history.previousLine > 0: ":" & $history.previousLine else: ""))
+      r.appendChild(historyNode, row)
 
-  # Trailing rows (originating address + stop-signal line).  Same
-  # imperative render-effect — both rows are independent of the body
-  # so we keep their layout outside ``unknown-location-content`` to
-  # match the legacy structure.
+  # The machine address and the signal, as two more rows of the list.
   createRenderEffect proc() =
     let address = vm.originatingAddress.val
     let signalText = vm.stopSignalText.val
     r.clearChildren(trailingNode)
 
     if address.len > 0:
-      let addrRow = ui(r):
-        p(class = "unknown-location-address"):
-          text originatingAddressText(address)
+      let addrRow = detailRow[R, N](r, "Address", address)
+      r.setAttribute(addrRow, "class", "unknown-location-row unknown-location-address")
       r.appendChild(trailingNode, addrRow)
     if signalText.len > 0:
-      let signalRow = ui(r):
-        p(class = "unknown-location-signal"):
-          text stopSignalLineText(signalText)
+      let signalRow = detailRow[R, N](r, "Signal", signalText)
+      r.setAttribute(signalRow, "class", "unknown-location-row unknown-location-signal")
       r.appendChild(trailingNode, signalRow)
 
   panel

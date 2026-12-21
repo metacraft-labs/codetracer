@@ -443,6 +443,9 @@ editor-icon-button(mark = null)
 // -- Buttons --
 button
   font-family: FONT_UI
+  // The dark theme's 300, light's 400 (typography.md, button.md): a button
+  // with no size class used to keep the browser's 400 (Nikolay, 2026-12-21).
+  font-weight: by-mode(300, 400)
   border-radius: calc(max(0rem, 0.5em - 0.125rem)) !important
   display: inline-flex
   outline: none
@@ -523,6 +526,9 @@ button-size(height, side, gap, type-size, type-line)
   align-items: center
   font-size: type-size
   line-height: type-line
+  // The body weight at every size: 300 dark, 400 light (D-96). Set with the
+  // size so a `ct-button-*` that is not a <button> gets it too.
+  font-weight: by-mode(300, 400)
   border-radius: CONTROL_RADIUS !important
 
 [class*="ct-button-xl-"]

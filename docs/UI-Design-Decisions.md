@@ -2732,6 +2732,49 @@ the bar is flush with the edge while the messages stay where they were.
 src/frontend/styles/components/agent_activity.styl :: .agent-ha-container > &
 ```
 
+### D-96: CI, CI log, No source and Step List in the shared look; dark text at 300
+
+Four panels that still had their own look take the shared one (Nikolay,
+2026-12-21, audit round part 51):
+
+- **CI and CI log.** Status marks are Design System icons with the status in
+  words as their name (no typed glyphs, D-38); rows fold with the chevron
+  (D-57); the row actions are labelled `xs` buttons (Open log, Open trace,
+  Cancel, Retry — not × and ⟳); trace tags and Read-only are the round pill
+  (`ds-badge()`, D-90). **A warning is not an error:** a log line that says
+  "warning" (also `[warn]`, "deprecated") gets a quieter look — its line
+  number in `text/warning/primary` — instead of the error red, even on stderr;
+  an error word on the same line still makes it an error, and "Next error"
+  counts errors only.
+- **No source** uses the shared empty message (D-78) and the medium button.
+- **Step List** puts the step's file:line and its function in columns of their
+  own (`subgrid`), so a long function name never cuts the location.
+- **Type sizes in these panels:** code and program data 14px Space Mono;
+  secondary data (durations, branch and commit, file:line, values) 12px Space
+  Mono; captions 12px Space Grotesk.
+- **No weight above 300 in the dark theme** (the standing rule, applied):
+  every `ct-button-*` at every size (`button-size()`), the shared segmented
+  tabs, the whole status bar (its mode pill and disconnected badge too) and the
+  Share pop-up. The light theme keeps its 400 (500 for the mode pill and the
+  pop-up title, 600 for the disconnected badge).
+- **Welcome screens:** the big start buttons' words are 16px (`body-lg`); the
+  window can shrink to 360px wide — the card keeps a 24px edge, the buttons
+  wrap, the recent lists stack below 768px (`WELCOME_STACK_BELOW`) and the
+  title drops to 28px below 480px. A short window scrolls from the top.
+
+```guard
+src/frontend/viewmodel/viewmodels/virtual_file_model.nim :: proc detectWarningLine*(plainText: string): bool =
+src/frontend/viewmodel/views/isonim_ci_log_tab_view.nim :: lineCls.add(" ci-log-line--warning")
+src/frontend/styles/components/ci_panel.styl :: .ci-log-line--warning .ci-log-lineno[data-line]::before
+src/frontend/styles/codetracer.styl :: @import "components/no_source"
+src/frontend/styles/codetracer.styl :: @import "components/step_list"
+src/frontend/styles/components/step_list.styl :: grid-template-columns: subgrid
+src/frontend/styles/components/button.styl :: // The body weight at every size: 300 dark, 400 light (D-96). Set with the
+src/frontend/styles/components/status_bar.styl :: font-weight: by-mode(300, 500)
+src/frontend/styles/components/welcome_screen.styl :: WELCOME_STACK_BELOW = 48rem
+src/frontend/styles/components/welcome_screen.styl :: font-size: unit(type-ui-size-body-lg / 16, 'rem')
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have
