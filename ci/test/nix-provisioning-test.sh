@@ -350,7 +350,11 @@ done
 # 61 -> 62: scenario-lanes.yml's `scenario-lanes`, the scenario lanes in a job
 # of their own (42fc5a9450a). It landed beside 60 -> 61 without its own bump,
 # so the scanner had found 62 against 61 since.
-readonly EXPECTED_NIX_JOBS=62
+#
+# 62 -> 61: codetracer.yml's `windows-installer-publish` now only signs and
+# uploads the installer the build job handed over, on a GitHub-hosted runner
+# with the runner's own gpg and aws, and runs no nix.
+readonly EXPECTED_NIX_JOBS=61
 
 if [ "${#nix_jobs[@]}" -eq "$EXPECTED_NIX_JOBS" ]; then
 	ok "the scanner still classifies the nix-using jobs (${#nix_jobs[@]})"
