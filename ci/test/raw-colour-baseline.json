@@ -31,7 +31,7 @@
     "src/frontend/styles/components/toggle.styl": 4,
     "src/frontend/styles/components/tracepoint.styl": 10,
     "src/frontend/styles/components/unified_diff.styl": 25,
-    "src/frontend/styles/components/vcs.styl": 19,
+    "src/frontend/styles/components/vcs.styl": 10,
     "src/frontend/styles/components/video_player.styl": 36,
     "src/frontend/styles/components/welcome_screen.styl": 7
   }

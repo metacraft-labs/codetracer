@@ -8,11 +8,6 @@
 SEQ_FONT_UI = "SpaceGrotesk", -apple-system, BlinkMacSystemFont, sans-serif
 SEQ_FONT_MONO = FONT_CODE
 
-seq-chevron(color)
-  hex = replace('#', '%23', '' + color)
-  svg = "<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'><path d='M3 4.5L6 7.5L9 4.5' fill='none' stroke='" + hex + "' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/></svg>"
-  unquote('url("data:image/svg+xml;utf8,' + svg + '")')
-
 .ct-sequence-diagram,
 .ct-sequence-diagram.component-container
   height: 100%
@@ -41,37 +36,21 @@ seq-chevron(color)
   border-bottom: 0.0625rem solid colors-ui-border-secondary
   min-width: 0
 
-.ct-seq-config-select
-  appearance: none
-  -webkit-appearance: none
+// The preset dropdown (the shared Dropdown, agent_harbor_dropdown_view; D-88):
+// the toolbar's medium control size, the shared trigger look
+// (`select-trigger()`, button.styl); its menu is `.ah-dropdown-menu`.
+.ct-seq-config
   flex: 0 0 auto
-  height: CONTROL_HEIGHT_MD
+  display: inline-flex
+  min-width: 0
   max-width: 13.5rem
-  padding: 0 1.625rem 0 0.5625rem
-  border-radius: CONTROL_RADIUS
-  border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
-  background-color: colors-ui-surface-base-card
-  background-image: seq-chevron(colors-ui-text-primary-label-subtle)
-  background-repeat: no-repeat
-  background-position: right 0.4375rem center
-  background-size: 0.75rem
-  color: colors-ui-text-primary-headings
-  font-family: SEQ_FONT_UI
-  font-size: 0.75rem
-  font-weight: 500
-  cursor: pointer
-  transition: BUTTON_TRANSITION
+
+.ct-seq-config-select
+  select-trigger()
+  height: CONTROL_HEIGHT_MD
+  padding: 0 0.5rem 0 0.625rem
+  gap: 0.375rem
   box-sizing: border-box
-  text-overflow: ellipsis
-
-  &:hover
-    background-color: LIST_HOVER_BG
-    border-color: colors-ui-border-primary
-
-  &:focus,
-  &:focus-visible
-    outline: none
-    border-color: colors-ui-border-action
 
 .ct-seq-search
   flex: 1 1 10rem
@@ -171,35 +150,37 @@ seq-chevron(color)
   overflow: hidden
   transition: BUTTON_TRANSITION
 
-  &.is-error
+  // Rest: grey chip; only the dot carries the severity colour.
+  // Active (the chip whose filter is on): the full severity colour.
+  &.is-error .ct-seq-counter-dot
+    background: by-mode(colors-red-400, colors-red-600)
+
+  &.is-warn .ct-seq-counter-dot
+    background: by-mode(colors-amber-400, colors-amber-700)
+
+  &.is-info .ct-seq-counter-dot
+    background: by-mode(colors-brand-400, colors-brand-600)
+
+  &.is-active.is-error
     border-color: by-mode(alpha(colors-red-400, 0.45), colors-ui-border-error)
     background: by-mode(alpha(colors-red-500, 0.12), colors-red-50)
     color: by-mode(colors-red-200, colors-red-800)
 
-    .ct-seq-counter-dot
-      background: by-mode(colors-red-400, colors-red-600)
-
     .ct-seq-counter-step-btn
       border-left-color: by-mode(alpha(colors-red-400, 0.32), colors-ui-border-error)
 
-  &.is-warn
+  &.is-active.is-warn
     border-color: by-mode(alpha(colors-amber-400, 0.45), colors-amber-700)
     background: by-mode(alpha(colors-amber-500, 0.12), colors-amber-50)
     color: by-mode(colors-amber-200, colors-amber-800)
 
-    .ct-seq-counter-dot
-      background: by-mode(colors-amber-400, colors-amber-700)
-
     .ct-seq-counter-step-btn
       border-left-color: by-mode(alpha(colors-amber-400, 0.32), colors-amber-700)
 
-  &.is-info
+  &.is-active.is-info
     border-color: by-mode(alpha(colors-brand-400, 0.45), colors-ui-border-action)
     background: by-mode(alpha(colors-brand-500, 0.12), colors-indigo-50)
     color: by-mode(colors-brand-200, colors-brand-800)
-
-    .ct-seq-counter-dot
-      background: by-mode(colors-brand-400, colors-brand-600)
 
     .ct-seq-counter-step-btn
       border-left-color: by-mode(alpha(colors-brand-400, 0.32), colors-ui-border-action)

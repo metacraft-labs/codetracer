@@ -50,6 +50,7 @@ import ../platform/displayed_build_identity
 # address reaches whenever the entry resolves to something other than a
 # template (`/projects`, an unknown path). See `displayed_product.nim`.
 import ../platform/displayed_product
+import ./agent_harbor_dropdown_view
 import ../store/types
 import ../viewmodels/welcome_screen_vm
 
@@ -411,7 +412,7 @@ proc renderWelcomeMode[R, N](r: R; vm: WelcomeScreenVM;
 proc renderNewRecordMode[R, N](r: R; vm: WelcomeScreenVM;
                                callbacks: WelcomeScreenCallbacks): N =
   var execInput, argsInput, workDirInput, outputInput, checkbox: N
-  var backendSelect: N
+  var backendHost: N
   # The backend choice is read here, in the body: its rows are a plain list
   # below, and a change to either signal rebuilds the form (it runs in
   # `renderWelcomeScreenPanel`'s effect), as before.
@@ -458,20 +459,13 @@ proc renderNewRecordMode[R, N](r: R; vm: WelcomeScreenVM;
                       value = vm.newRecord.val.args.join(" "))
             if showBackend:
               tdiv(class = "new-record-form-row record-backend-row"):
-                select(ref = backendSelect,
-                       id = "new-record-backend",
-                       `data-field` = "new-record-backend",
-                       class = "ct-input-form record-backend-select"):
-                  for row in backendRows:
-                    let backendValue = row.value
-                    let backendLabel = row.label
-                    if row.selected:
-                      option(value = backendValue,
-                             selected = "selected"):
-                        text backendLabel
-                    else:
-                      option(value = backendValue):
-                        text backendLabel
+                # The design system's Dropdown, never a native <select>,
+                # whose open list the OS draws in its own style (D-88).
+                tdiv(ref = backendHost,
+                     id = "new-record-backend",
+                     `data-field` = "new-record-backend",
+                     class = "record-backend-picker"):
+                  discard
             tdiv(class = "new-record-form-row"):
               tdiv(class = "new-record-input-row"):
                 input(ref = workDirInput,
@@ -557,11 +551,22 @@ proc renderNewRecordMode[R, N](r: R; vm: WelcomeScreenVM;
     if callbacks.onRecordOutputFolderChange != nil:
       callbacks.onRecordOutputFolderChange(v))
   if showBackend:
-    wireWelcomeChange(r, backendSelect, proc(v: string) =
+    var choices: seq[DropdownChoice]
+    var shown, current = ""
+    for row in backendRows:
+      choices.add DropdownChoice(id: row.value, label: row.label)
+      if row.selected:
+        shown = row.label
+        current = row.value
+    r.setAttribute(backendHost, "data-value", current)
+    let pick = proc(v: string) =
       let backend = recordBackendChoiceFromWireName(v)
       vm.setRecordBackendChoice(backend)
       if callbacks.onRecordBackendChange != nil:
-        callbacks.onRecordBackendChange(backend))
+        callbacks.onRecordBackendChange(backend)
+    r.appendChild(backendHost, renderAgentHarborDropdown[R, N](
+      r, shown, choices, current, pick,
+      cls = "ct-input-form record-backend-select", title = "Recording backend"))
   wireWelcomeChange(r, checkbox, proc(v: string) =
     vm.toggleDefaultOutputFolder()
     if callbacks.onToggleDefaultOutputFolder != nil:

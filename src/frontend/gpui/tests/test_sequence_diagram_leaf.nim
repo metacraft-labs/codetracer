@@ -164,6 +164,25 @@ suite "GPUI Sequence Diagram Leaf over Shared SequenceDiagramVM":
     check findElementsWithAttr(pane, "data-ct-seq-counter-next").len == 2
     check findElementsWithAttr(pane, SeqRowAttribute).len == 6
 
+    # Counter pills: grey at rest with a leading severity dot; full severity
+    # colours only on the active one (the counter whose filter is on).
+    for chip in findElementsWithAttr(pane, SeqCounterAttribute):
+      check getAttribute(chip, "data-ct-seq-counter-active") == "false"
+      check childCount(chip) == 2
+      check textContent(nthChild(chip, 0)) == "● "
+    vm.filterByCounter("undelivered")
+    drain()
+    let activePane = renderer.createElement("div")
+    var activeSt = initGSequenceDiagramPane()
+    check drawSequenceDiagram(renderer, activePane, vm, activeSt, body)
+    var activeIds: seq[string] = @[]
+    for chip in findElementsWithAttr(activePane, SeqCounterAttribute):
+      if getAttribute(chip, "data-ct-seq-counter-active") == "true":
+        activeIds.add(getAttribute(chip, SeqCounterAttribute))
+    check activeIds == @["undelivered"]
+    vm.filterByCounter("undelivered")
+    drain()
+
     let lay = sequenceDiagramLayout(vm, body)
     check lay.counterPills.len == 2
     let latePill = lay.counterPills[1]

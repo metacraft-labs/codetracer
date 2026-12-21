@@ -557,11 +557,12 @@ test.describe("Reprobuild HCR live GUI E2E", () => {
 
       const backendSelector = ctPage.locator("#new-record-backend");
       if (await backendSelector.isVisible()) {
-        await expect(
-          backendSelector.locator("option[value='mcr']"),
-        ).toHaveCount(1);
-        await backendSelector.selectOption("mcr");
-        await expect(backendSelector).toHaveValue("mcr");
+        // The design system's Dropdown (D-88): open it, pick the row.
+        await backendSelector.locator(".ah-dropdown-trigger").click();
+        const mcr = backendSelector.locator("[data-ah-dropdown-item='mcr']");
+        await expect(mcr).toHaveCount(1);
+        await mcr.click();
+        await expect(ctPage.locator("#new-record-backend")).toHaveAttribute("data-value", "mcr");
       }
 
       await ctPage.locator("#new-record-submit").click();

@@ -275,6 +275,28 @@ control-button-active()
   if not BUTTON_IS_LIGHT
     background-color: colors-ui-surface-primary-default
 
+// D-88: the trigger of every design-system dropdown that stands where a
+// native <select> was (`agent_harbor_dropdown_view`'s `.ah-dropdown-trigger`):
+// the panel button look above at rest, under the pointer and while open, its
+// chevron the Design System icon in `icon/primary/subtle`.  Size (height,
+// padding, width) is the caller's, as for every button.
+select-trigger()
+  control-button()
+  border-radius: CONTROL_RADIUS
+  font-family: FONT_UI
+  font-size: 0.75rem
+  white-space: nowrap
+  cursor: pointer
+
+  .ah-dropdown-arrow
+    background-color: colors-ui-icon-primary-subtle
+
+  &:hover
+    control-button-hover()
+
+  &[aria-expanded="true"]
+    control-button-active()
+
 // D-55: every icon button INSIDE THE CODE EDITOR — the Flow chip's "Show the
 // full value" eye and "Find where this value came from" badge, the find bar's
 // buttons — looks and answers the pointer the same way (Nikolay, 2026-12-11:

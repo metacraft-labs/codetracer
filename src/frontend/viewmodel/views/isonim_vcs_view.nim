@@ -43,6 +43,7 @@ when defined(js):
   import isonim/web/dom_api as isonim_dom
 
 import ../viewmodels/vcs_vm
+import ./agent_harbor_dropdown_view
 
 export signals, computation, components
 
@@ -552,42 +553,15 @@ proc parseControlInt(value: string; fallback: int): int =
   except ValueError:
     fallback
 
-when defined(js):
-  proc selectValue(node: isonim_dom.Node): cstring {.importjs: "(#.value || '')".}
-
-proc readSelectedInt[R, N](r: R; node: N; fallback: int): int =
-  ## The integer value of the `<select>` `node`, or `fallback`.
-  # Bound where instantiated: on JS this module also sees WebRenderer's.
-  mixin inputValue
-  when defined(js):
-    when N is isonim_dom.Element:
-      parseControlInt($isonim_dom.Node(node).selectValue(), fallback)
-    else:
-      parseControlInt(r.inputValue(node), fallback)
-  else:
-    parseControlInt(r.inputValue(node), fallback)
-
-proc renderTraceContextOption[R](r: R; ctx: VCSTraceContextRow;
-                                 isSelected: bool): auto =
-  ## One entry of the trace-context dropdown.
-  ##
-  ## ``selected`` is applied imperatively rather than through the DSL because
-  ## an attribute is either present or absent: rendering ``selected=""`` for
-  ## the unselected options would mark every one of them selected in a real
-  ## browser.
-  let node = ui(r):
-    option(value = $ctx.id):
-      text ctx.label
-  if isSelected:
-    r.setAttribute(node, "selected", "selected")
-  node
-
 proc renderTraceContextSelector[R](r: R; vm: VCSVM;
                                    callbacks: VCSCallbacks): auto =
   ## The review's trace-context selector — DeepReview-GUI.md §2, "Trace
   ## context selector → The VCS panel header, populated only in DeepReview
   ## mode", and §6: "The selected trace context can be changed without leaving
   ## the review, from the selector in the VCS panel header".
+  ##
+  ## The design system's Dropdown (`agent_harbor_dropdown_view`), never a
+  ## native <select>, whose open list the OS draws in its own style (D-88).
   ##
   ## The ``deepreview-trace-selector`` / ``deepreview-trace-select`` classes
   ## carry the control's panel-agnostic appearance and the ``vcs-review-*``
@@ -598,18 +572,24 @@ proc renderTraceContextSelector[R](r: R; vm: VCSVM;
   ## The two-class split is kept because it is a real one: "what the dropdown
   ## looks like" and "how wide it may grow inside a narrow sidebar" are
   ## separate concerns.
-  var traceSelect: typeof(r.createElement("select"))
+  type N = typeof(r.createElement("div"))
   let selectedId = vm.selectedTraceContextId.val
-  let node = ui(r):
-    tdiv(class = "deepreview-trace-selector vcs-review-trace-selector"):
-      select(ref = traceSelect,
-             class = "deepreview-trace-select vcs-review-trace-select",
-             onchange = proc() =
-               vm.invokeSetTraceContext(
-                 callbacks, readSelectedInt(r, traceSelect, selectedId)))
+  var choices: seq[DropdownChoice]
+  var shown = ""
   for ctx in vm.traceContexts.val:
-    r.appendRenderedChild(
-      traceSelect, renderTraceContextOption(r, ctx, ctx.id == selectedId))
+    choices.add DropdownChoice(id: $ctx.id, label: ctx.label)
+    if ctx.id == selectedId:
+      shown = ctx.label
+  let pick = proc(id: string) =
+    vm.invokeSetTraceContext(callbacks, parseControlInt(id, selectedId))
+  var host: N
+  let node = ui(r):
+    tdiv(ref = host, class = "deepreview-trace-selector vcs-review-trace-selector"):
+      discard
+  r.appendRenderedChild(host, renderAgentHarborDropdown[R, N](
+    r, shown, choices, $selectedId, pick,
+    cls = "deepreview-trace-select vcs-review-trace-select",
+    title = "Trace context"))
   node
 
 proc renderHeader[R](r: R; vm: VCSVM; callbacks: VCSCallbacks): auto =
