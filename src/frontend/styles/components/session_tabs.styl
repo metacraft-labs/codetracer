@@ -44,16 +44,13 @@
     .session-tab-overflow-menu
       display flex
 
-    // Open: the chevron points up and the circle is the hover fill at 35%
-    // (Nikolay, 2026-11-03; D-33).
+    // Open: the chevron points up and the button keeps its hover fill
+    // (Nikolay, 2026-11-03 and 2026-12-19; D-33).
     .session-tab-overflow
-      background-color rgba(colors-ui-surface-primary-tertiary-hover, 0.35)
+      background-color colors-ui-surface-primary-tertiary
 
       &::before
         transform rotate(180deg)
-
-      &:hover
-        background-color colors-ui-surface-primary-tertiary-hover
 
 .session-tab
   display flex
@@ -234,6 +231,8 @@
   background-size 0.6em 0.6em
   // Light theme: the × in the icon colour, like the panel tabs' × and pin.
   light-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.6em 0.6em, colors-ui-icon-primary-subtle)
+  dark-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.6em 0.6em)  // D-86
+  icon-hover()
   background-repeat no-repeat
   background-position center
   margin-left 0.5em
@@ -279,84 +278,55 @@
   font-size 1em
   -webkit-app-region no-drag
 
-// The "+" that opens a new trace tab.  NOT an ordinary icon button: a filled
-// square with the controls' 4px corners (CONTROL_RADIUS, the search field's
-// beside it; a circle until Nikolay, 2026-12-17) and no outline, and it behaves like the trace tabs beside it
-// (`.session-tab` above) — its mark rests dim at 70% in the tab's #b0b0b0,
-// comes up to full strength under the pointer, and goes white while pressed.
-// Timing: the shared button transition (BUTTON_TRANSITION, button.styl), like
-// every other button — the fill, the mark's colour and its opacity together.
+// The "+" that opens a new trace tab.  It is the Agent Activity panel's
+// "Add context" button, in the same look (D-83, agent_activity.styl): a 26px
+// square with the controls' 4px corners (CONTROL_RADIUS) and no outline,
+// filled with the panel colour (`surface/base/panel`) at rest and the lighter
+// `surface/primary/tertiary` under the pointer, its "+" the same 16px picture
+// at full strength (AGENT_ADD_CONTEXT_IMG, one file per theme).  The caption
+// bar has the prompt box's colour, so the two read alike (Nikolay,
+// 2026-12-19).  Timing: the shared button transition.
 //
-// Fill: `surface/primary/tertiary` at rest, `surface/primary/tertiary-hover`
-// under the pointer, and the active trace tab's #3c3c3c while pressed.
-//
-// The mark is drawn as a mask filled with `currentColor` rather than as a
-// background image: the SVG bakes its colour in (#dddddd), so as an image it
-// could not follow the tab's states.
-//
-// `#menu` in the selector only for weight — the icon-button outline and the
-// secondary-button fill (button.styl) both outrank a single class.
-#menu .session-tab-add
+// It leaves D-47 (menu_bar.styl), which gives the caption bar's icon buttons
+// the bar's own colour at rest: that rule is `!important` with an id, so
+// this one names the class twice and carries `!important` to outrank it.
+#menu button.session-tab-add.session-tab-add
   border none !important
   border-radius CONTROL_RADIUS !important
-  background-color colors-ui-surface-primary-tertiary
-  background-image none !important
-  // The "+" mark, drawn in currentColor on the tertiary disc: in the light
-  // theme the label token, as caption text would be 2:1 on that disc.
-  color by-mode(#b0b0b0, colors-ui-text-primary-label)
+  background-color colors-ui-surface-base-panel !important
+  background-image AGENT_ADD_CONTEXT_IMG !important
+  background-size auto 1rem !important
+  background-position center
+  background-repeat no-repeat
   transition BUTTON_TRANSITION
+  // Dark theme: the "+" redrawn in the icon colour, #C8C8C8 / #F3F3F3 on
+  // hover (D-86), as the Add context button's is.
+  dark-icon(AGENT_ADD_CONTEXT_IMG, auto 1rem)
 
-  &::before
-    content ""
-    width 0.75em
-    height 0.75em
-    background-color currentColor
-    -webkit-mask-image url('../../public/resources/shared/session_tab_add.svg')
-    mask-image url('../../public/resources/shared/session_tab_add.svg')
-    -webkit-mask-repeat no-repeat
-    mask-repeat no-repeat
-    -webkit-mask-position center
-    mask-position center
-    -webkit-mask-size contain
-    mask-size contain
-    opacity 0.7
-    transition opacity BUTTON_TRANSITION_TIMING
-
-  &:hover
-    background-color colors-ui-surface-primary-tertiary-hover
-    color colors-ui-text-primary-body
-
-    &::before
-      opacity 1
-
-  // The active tab's colours, as the note above says. In the light theme
-  // that fill is also this button's resting one, so a press shows only as the
-  // ink and the mark's opacity.
-  &:active
-    background-color by-mode(#3c3c3c, colors-ui-surface-primary-tertiary)
-    color by-mode(#ffffff, colors-ui-text-primary-body)
-
-    &::before
-      opacity 1
+  &:hover:not(:disabled)
+    background-color colors-ui-surface-primary-tertiary !important
 
 .session-tab-overflow
   display none
   align-items center
   justify-content center
   // Looks and behaves like the "+" beside it (`#menu .session-tab-add`): a
-  // 26px square with 4px corners (CONTROL_HEIGHT_MD, CONTROL_RADIUS) with the same fill, mark colour and 70%
-  // mark at rest, and the same hover and press (Nikolay, 2026-11-03; D-33).
+  // 26px square with 4px corners (CONTROL_HEIGHT_MD, CONTROL_RADIUS), the
+  // panel fill at rest and the tertiary fill under the pointer, its mark at
+  // full strength in the icon colour, #C8C8C8 (D-86; #353430 in the light
+  // theme) (Nikolay, 2026-11-03 and 2026-12-19; D-33).
   flex 0 0 CONTROL_HEIGHT_MD
   width CONTROL_HEIGHT_MD
   height CONTROL_HEIGHT_MD
   // 6px to the "+", as between any two controls (D-32).
   margin-right CONTROL_GAP
-  background-color colors-ui-surface-primary-tertiary
-  color by-mode(#b0b0b0, colors-ui-text-primary-label)
+  background-color colors-ui-surface-base-panel
+  color by-mode(colors-ui-icon-primary-default, colors-clay-900)
   user-select none
   border-radius CONTROL_RADIUS
   -webkit-app-region no-drag
   transition BUTTON_TRANSITION
+  icon-hover()
 
   // The Design System's chevron-down (Figma `icons-lg=chevron-down`),
   // painted in currentColor so it follows the caption/hover colours. It
@@ -366,7 +336,7 @@
     // 18px (Nikolay, 2026-11-03).
     width 1.125rem
     height 1.125rem
-    background-color currentColor
+    background-color var(--ct-icon-color, var(--ct-ui-icon, currentColor))
     -webkit-mask-image url('../../public/resources/shared/build_chevron_down.svg')
     mask-image url('../../public/resources/shared/build_chevron_down.svg')
     -webkit-mask-repeat no-repeat
@@ -375,25 +345,13 @@
     mask-position center
     -webkit-mask-size contain
     mask-size contain
-    opacity 0.7
-    transition opacity BUTTON_TRANSITION_TIMING, transform 150ms ease
+    transition transform 150ms ease
 
     @media (prefers-reduced-motion: reduce)
-      transition opacity BUTTON_TRANSITION_TIMING
+      transition none
 
   &:hover
-    background-color colors-ui-surface-primary-tertiary-hover
-    color colors-ui-text-primary-body
-
-    &::before
-      opacity 1
-
-  &:active
-    background-color by-mode(#3c3c3c, colors-ui-surface-primary-tertiary)
-    color by-mode(#ffffff, colors-ui-text-primary-body)
-
-    &::before
-      opacity 1
+    background-color colors-ui-surface-primary-tertiary
 
 .session-tab-overflow-menu
   display none
@@ -567,7 +525,7 @@ body[data-agent-harbor-session-shown] > #welcomeScreen
     content ""
     width 0.875em
     height 0.875em
-    background-color currentColor
+    background-color var(--ct-icon-color, var(--ct-ui-icon, currentColor))
     -webkit-mask-image url('../../public/resources/shared/alert_alarm_bell1.svg')
     mask-image url('../../public/resources/shared/alert_alarm_bell1.svg')
     -webkit-mask-repeat no-repeat

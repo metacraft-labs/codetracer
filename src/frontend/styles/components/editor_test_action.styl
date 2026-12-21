@@ -74,9 +74,10 @@ BUTTON_ACTIVE_COLOR ?= colors-ui-border-action
     flex: 0 0 auto
     width: 1.25em
     height: 1.25em
-    background-color: currentColor
+    background-color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
     mask: ICON_PLAY center / contain no-repeat
-    opacity: 0.9
+    // Dark: full strength, the icon colour is the rest state (D-86).
+    opacity: by-mode(1, 0.9)
 
   &:hover
     opacity: 1

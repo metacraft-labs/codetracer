@@ -823,6 +823,15 @@
   &.is-expand-all
     background-color by-mode(rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.82))
 
+// D-86: the arrows are icons, so in the dark theme they take the icon colour,
+// #C8C8C8 / #F3F3F3 under the pointer, at full strength.  Also under the
+// band's selector, whose `.center *` (`color: inherit`) outranks a bare one.
+if not BUTTON_IS_LIGHT
+  .ct-diff-expand-btn svg,
+  .monaco-editor .diff-hidden-lines .center .ct-diff-expand-btn svg
+    color var(--ct-ui-icon, currentColor)
+    opacity 1
+
 // Light: the panels' button look (`control-button()`, button.styl) — the
 // design system's fill, hairline and ink, the app's hover fill, no indigo.
 // Under the band's own selector, because the band's `.center *` rule

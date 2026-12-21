@@ -38,6 +38,8 @@
   // light theme every notification had no icon.
   .notification-icon
     mask-icon(ICON_ALERT_INFO, 1.25rem)
+    // A status icon: its kind's colour, not the icon colour (D-86).
+    --ct-icon-color: currentColor
     min-width: 1.25rem
     min-height: 1.25rem
     margin-top: 0.125rem
@@ -83,10 +85,11 @@
     height: 1.125rem
     min-height: 1.125rem
     user-select: none
-    opacity: 0.72
+    // Dark: full strength, the icon colour is the rest state (D-86).
+    opacity: by-mode(1, 0.72)
     // D-38: the Design System × (icons-lg=close-sm), the same as the strip
     // tabs' and the tab list's (D-01), in the text colour.
-    background-color: currentColor
+    background-color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
     -webkit-mask: ICON_CLOSE_SM center / 1rem no-repeat
     mask: ICON_CLOSE_SM center / 1rem no-repeat
     border-radius: 0.125rem
@@ -215,6 +218,8 @@
   // kind's icon token.
   .notification-history-icon
     mask-icon(ICON_ALERT_INFO, 0.875rem)
+    // A status icon: its kind's colour, not the icon colour (D-86).
+    --ct-icon-color: currentColor
     flex: 0 0 auto
     align-self: center
     color: colors-ui-icon-information-primary
