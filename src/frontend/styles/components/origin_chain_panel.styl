@@ -345,3 +345,8 @@ body.ct-origin-panel-open #root-container
   // not a slab (Nikolay, 2026-12-14); the dark sheets keep the solid tag.
   background-color: by-mode(colors-ui-surface-alert-information, rgba(colors-blue-900, 0.15))
   color: by-mode(on-status-text('information'), colors-blue-900)
+
+// D-90: on a hop the name is a label, so it is a pill (fully round).  The
+// Event Log's marker (event_log.styl) is a button and keeps the 4px box.
+.ct-origin-cross-process-badge
+  border-radius: 999rem

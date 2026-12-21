@@ -96,8 +96,8 @@ vp-divider()
   // live session can be returned to (`can-snap-live`).
   .ct-vp-mode-badge
     ds-badge('.ct-vp-mode-dot')
+    ds-badge-button() // D-90: it is a button, not a pill
     flex: 0 0 auto !important
-    border-radius: unit(border-border-radius-xs / 16, 'rem') !important
     cursor: default
     transition: BUTTON_TRANSITION
 
@@ -108,8 +108,7 @@ vp-divider()
       cursor: pointer
 
       &:hover
-        border-color: colors-ui-border-primary-hover
-        color: colors-ui-text-primary-body
+        control-button-hover()
 
   // The live preview's frame rate: the design system's Dropdown (D-88), the
   // shared trigger look (`select-trigger()`, button.styl), small size.

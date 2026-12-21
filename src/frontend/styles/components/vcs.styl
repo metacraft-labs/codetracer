@@ -1018,14 +1018,20 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   flex-shrink: 0
   position: relative
   order: 2
-  width: 0.6875rem
-  height: 0.8125rem
+  // D-90: a button in a row is the row-control height, 20px square; the
+  // 11x13 mark keeps its size, centred.
+  width: CONTROL_HEIGHT_XS
+  height: CONTROL_HEIGHT_XS
   margin-right: 0.167em
   background-image: url("../../public/resources/shared/vc-open-diff.svg")
   background-repeat: no-repeat
-  background-size: contain
+  background-size: 0.6875rem 0.8125rem
   light-icon(url("../../public/resources/shared/vc-open-diff.svg")) // D-42
   dark-icon(url("../../public/resources/shared/vc-open-diff.svg"))  // D-86
+  // D-90: both icon layers draw the mark at its own 11x13, not the box's 20px.
+  &::before
+    -webkit-mask-size: 0.6875rem 0.8125rem
+    mask-size: 0.6875rem 0.8125rem
   background-position: center
 
 .vcs-file-item:hover .vcs-file-diff-btn

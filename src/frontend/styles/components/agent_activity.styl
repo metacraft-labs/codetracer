@@ -269,7 +269,8 @@ agent-remove-icon()
     overflow: visible
     flex: 0 1 max-content !important
     padding: 0 0.5em !important
-    height: 1.75em !important
+    // D-90: the toolbar's control height, like the pickers beside it.
+    height: AGENT_TOOLBAR_CONTROL_SIZE !important
 
     .add-file-img
       background-image: COMMAND_PALETTE_ADD_FILE_IMG
