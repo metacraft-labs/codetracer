@@ -186,12 +186,9 @@ AH_CC_GAP = 0.25rem          // between the columns: the layout's splitter
   &:focus
     border-color: colors-ui-border-action
 
-// A busy `Launch` (a launch waiting for its answer, `aria-busy`): the design
-// system's indeterminate activity spinner (`spinner`, size small) before its
-// label, so it is not read as the plain disabled `Launch` over an empty
-// field. A ring in the action colour's ring step (brand/400 Dark, brand/700
-// Light, the correlation ring's ink, 3:1 or more on the panel), its last
-// quarter open, turning; still where motion is reduced.
+// A busy `Launch` (a launch waiting for its answer, `aria-busy`): the one
+// loading indicator (D-87), small, before its label, so it is not read as the
+// plain disabled `Launch` over an empty field; still where motion is reduced.
 .ah-cc-send .ah-composer-send-button[aria-busy="true"]
   display: inline-flex
   align-items: center
@@ -202,21 +199,7 @@ AH_CC_GAP = 0.25rem          // between the columns: the layout's splitter
   flex-shrink: 0
   width: 0.75rem
   height: 0.75rem
-  box-sizing: border-box
-  border-radius: 50%
-  border: 0.125rem solid by-mode(colors-brand-400, colors-brand-700)
-  border-right-color: transparent
-  animation: ah-busy-spin 0.9s linear infinite
-
-@media (prefers-reduced-motion: reduce)
-  .ah-busy-spinner
-    animation: none
-
-@keyframes ah-busy-spin
-  from
-    transform: rotate(0deg)
-  to
-    transform: rotate(360deg)
+  ct-loading(0.75rem)
 
 .ah-cc-form:empty,
 .ah-cc-send:empty,

@@ -1737,9 +1737,9 @@ const centerChecks = {
     expect(button.textContent).toBe("Launch");
     expect(button.disabled).toBe(true);
     expect(button.getAttribute("aria-busy")).toBe("true");
-    // Busy is seen, not only announced: the design system's spinner before
-    // the label, in the action colour's ring step at 3:1 or more on the
-    // panel; the plain disabled `Launch` (ControlCenterEmpty) draws none.
+    // Busy is seen, not only announced: the one loading indicator (D-87)
+    // before the label, the robot at 3:1 or more on the panel; the plain
+    // disabled `Launch` (ControlCenterEmpty) draws none.
     const spinner = button.querySelector(".ah-busy-spinner");
     expect(spinner).toBeTruthy();
     const spin = getComputedStyle(spinner);
@@ -1750,7 +1750,9 @@ const centerChecks = {
       const bg = getComputedStyle(g).backgroundColor;
       if (rgbOf(bg)[3] > 0) { panel = bg; break; }
     }
-    expect(contrastOf(spin.borderTopColor, panel)).toBeGreaterThanOrEqual(3);
+    const robot = getComputedStyle(spinner, "::before");
+    expect(robot.content).not.toBe("none");
+    expect(contrastOf(robot.backgroundColor, panel)).toBeGreaterThanOrEqual(3);
     expect(center.querySelector(".ah-cc-send .ah-composer-send-hint").textContent).toBe("");
     const notice = center.querySelector(".ah-cc-notice-line");
     expect(notice?.textContent).toBe("Launching\u2026");

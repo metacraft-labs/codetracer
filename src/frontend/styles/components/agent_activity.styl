@@ -284,12 +284,10 @@ AGENT_BUTTON_TEXT = 0.75rem
     background-position: center
     background-repeat: no-repeat
 
+  // The button that stands in while a new agent starts: the one loading
+  // indicator (D-87) on the button's own face.
   .agent-progress-loading
-    background-image: RERECORD_AGENT_ANIMATION
-    background-size: 1.5em 1.5em
-    background-position-y: bottom
-    background-position-x: center
-    background-repeat: no-repeat
+    ct-loading(1em, true, false)
 
   .agent-icon-button
     flex: 0 0 auto !important
@@ -1550,13 +1548,15 @@ AGENT_BUTTON_TEXT = 0.75rem
     button
       flex: 0 0 auto !importantimportant
 
+// The agent is thinking / working: the one loading indicator (D-87), at the
+// text's size, in the box the bouncing dots had.
 .ai-status
-  background-image: AI_LOADING_ANIMATION
-  background-position-y: 70%
-  background-size: 0.75em 0.75em
+  display: inline-block
+  flex-shrink: 0
+  vertical-align: middle
   width: 1.75em
   height: 1.75em
-  background-repeat: no-repeat
+  ct-loading(1em)
 
 // Final text summary shown outside the collapsed thought block when done.
 // Hidden when the user expands the block (via agent-final-message-hidden toggle).
@@ -1589,7 +1589,7 @@ AGENT_BUTTON_TEXT = 0.75rem
   .ai-status
     width: 1.25em
     height: 1.25em
-    background-size: 0.625em 0.625em
+    ct-loading(1em)
 
 // ---------------------------------------------------------------------------
 // Empty prompt — idle state (shown when the conversation has no messages yet)

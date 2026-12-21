@@ -111,25 +111,12 @@ body:has(> #welcomeScreen .welcome-screen-wrapper)
     font-size: x-large
     font-style: italic
 
+  // The one loading indicator (D-87), 32px, in the icon colour, so it reads
+  // on the veil in both themes.
   .welcome-screen-loading-overlay-icon
     width: 2em
     height: 2em
-    background-repeat: no-repeat
-    background-position: center
-    background-image: url("../../public/resources/welcome/loading_sign_dots_32.svg")
-    animation: infinite linear
-    animation-name: loading
-    animation-duration: 3s
-
-    // The dots file is white ink, which vanishes on the light veil. The light
-    // theme draws the same file as a mask, filled with the icon colour; the
-    // dark theme's rule is unchanged.
-    if COLOR_MODE is defined and COLOR_MODE == "Light"
-      background-image: none
-      background-color: colors-ui-icon-primary-default
-      mask-image: url("../../public/resources/welcome/loading_sign_dots_32.svg")
-      mask-repeat: no-repeat
-      mask-position: center
+    ct-loading(2em)
 
 .welcome-logo
   background-image: url('../../public/resources/shared/codetracer_welcome_logo.svg')
@@ -835,11 +822,9 @@ welcome-heading-type()
           background-position: center
           margin-right: 0.25em
 
+          // Recording: the one loading indicator (D-87), 18px.
           &.in-progress
-            background-image: url("../../public/resources/welcome/loading_sign_dots_128.svg")
-            animation: infinite linear
-            animation-name: loading
-            animation-duration: 3s
+            ct-loading(1.125em, false)
 
 
         .new-record-result-info
