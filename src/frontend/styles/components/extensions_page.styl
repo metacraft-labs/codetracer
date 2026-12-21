@@ -1,0 +1,362 @@
+@import "../generated/index"
+@import "widget_constants"
+@import "font_stacks"
+// The Extensions page (View > Extensions), a tab in the editor area.
+//
+// Built from the design system's shared pieces, so it reads as part of the
+// app rather than a web page dropped into it (Nikolay, 2026-12-20). It used to
+// carry its own stylesheet inside `ui/extensions_page.nim`: navy Tailwind
+// greys, the system font, its own blue buttons and px sizes.
+//
+//   page        the panel surface and the interface font, like every panel
+//   header      title, registry, status badge and Refresh; the panel search
+//               field (`.ct-input-panel .ct-input-search-image`); the
+//               categories as sub-tabs (`segmented-tabs()`)
+//   list        panel rows: edge to edge, LIST_HOVER_BG under the pointer,
+//               the selected row `surface/primary/secondary-hover` (D-64)
+//   detail      Install / Update are the primary button, everything else the
+//               secondary button (`ct-button-*` classes, set in the view);
+//               Overview / Permissions / Versions are sub-tabs too
+//   badges      the design-system badge (`ds-badge()`, D-73)
+//   verified    the design system's success icon, not a typed check mark
+//
+// A monogram's fill is the extension's own colour, sent by the marketplace:
+// it is the extension's identity, so it stays.
+
+ext-rem(px)
+  unit(px / 16, 'rem')
+
+EXT_TEXT_WEIGHT = by-mode(300, 400)
+// Headings: the dark theme stays at 300 (no weight above it), the light theme
+// takes the medium step so a heading still stands apart from body text.
+EXT_HEADING_WEIGHT = by-mode(300, 500)
+EXT_DIVIDER = CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
+EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
+
+.ct-extensions-page
+  display: flex
+  flex-direction: column
+  height: 100%
+  min-height: 0
+  overflow: hidden
+  background-color: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+  font-size: ext-rem(type-ui-size-body-sm)
+  font-weight: EXT_TEXT_WEIGHT
+
+  h2, h3, h4
+    font-family: FONT_UI
+
+// ----- Header -------------------------------------------------------------
+
+.ct-ext-header
+  display: flex
+  flex-direction: column
+  gap: 0.5rem
+  padding: PANEL_INSET PANEL_INSET 0.5rem
+  border-bottom: EXT_DIVIDER
+
+.ct-ext-title-row
+  display: flex
+  align-items: center
+  gap: CONTROL_GAP
+  min-width: 0
+
+.ct-ext-title
+  margin: 0
+  font-size: ext-rem(type-ui-size-heading-sm)
+  font-weight: EXT_HEADING_WEIGHT
+  color: colors-ui-text-primary-headings
+  white-space: nowrap
+
+// Which marketplace the list comes from: quiet text, not a pill.
+.ct-ext-url-badge
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+  font-size: ext-rem(type-ui-size-caption-md)
+  color: colors-ui-text-primary-body-subtle
+
+// The status message ("Installed …", "Marketplace unreachable …"): a badge,
+// pushed to the right next to Refresh.
+.ct-ext-banner
+  ds-badge()
+  margin-left: auto
+  max-width: 28rem
+  overflow: hidden
+  text-overflow: ellipsis
+
+.ct-ext-banner-ok
+  ds-badge-type('success')
+
+.ct-ext-banner-error
+  ds-badge-type('error')
+
+// Keeps the row's layout when there is no message, so nothing jumps.
+.ct-ext-banner-hidden
+  visibility: hidden
+  margin-left: auto
+
+.ct-ext-search-row
+  display: flex
+  gap: CONTROL_GAP
+
+  .ct-ext-search-input
+    flex: 1 1 auto
+    width: 100%
+    min-width: 0
+
+// Categories: sub-tabs. They wrap onto a second row in a narrow tab.
+.ct-ext-categories
+  segmented-tabs()
+  flex-wrap: wrap
+  max-width: 100%
+  box-sizing: border-box
+
+// ----- Body: list | detail -----------------------------------------------
+
+.ct-ext-body
+  display: grid
+  grid-template-columns: minmax(16rem, 36%) 1fr
+  flex: 1 1 auto
+  min-height: 0
+  overflow: hidden
+
+.ct-ext-list
+  display: flex
+  flex-direction: column
+  min-height: 0
+  overflow-y: auto
+  border-right: EXT_DIVIDER
+
+// One extension: a panel row.
+.ct-ext-card
+  display: flex
+  gap: 0.5rem
+  padding: 0.5rem PANEL_INSET
+  cursor: pointer
+  background-color: transparent
+
+  &:hover
+    background-color: LIST_HOVER_BG
+
+  &.selected,
+  &.selected:hover
+    background-color: EXT_ROW_SELECTED_BG
+
+.ct-ext-monogram
+  display: flex
+  align-items: center
+  justify-content: center
+  flex: 0 0 auto
+  width: 2rem
+  height: 2rem
+  border-radius: CONTROL_RADIUS
+  color: colors-ui-text-on-action-primary
+  font-size: ext-rem(type-ui-size-caption-md)
+  font-weight: EXT_HEADING_WEIGHT
+  letter-spacing: 0.02em
+
+.ct-ext-monogram-lg
+  width: 3rem
+  height: 3rem
+  border-radius: 0.375rem
+  font-size: ext-rem(type-ui-size-heading-sm)
+
+.ct-ext-card-info
+  display: flex
+  flex-direction: column
+  gap: 0.125rem
+  flex: 1 1 auto
+  min-width: 0
+
+.ct-ext-card-top
+  display: flex
+  align-items: baseline
+  justify-content: space-between
+  gap: 0.5rem
+
+.ct-ext-card-name
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+  font-size: ext-rem(type-ui-size-label-lg)
+  font-weight: EXT_HEADING_WEIGHT
+  color: colors-ui-text-primary-headings
+
+// A version is program data, so it is in the code face.
+.ct-ext-ver-pill
+  flex: 0 0 auto
+  font-family: FONT_CODE
+  font-size: ext-rem(type-ui-size-caption-md)
+  color: colors-ui-text-primary-body-subtle
+
+.ct-ext-card-summary
+  font-size: ext-rem(type-ui-size-caption-md)
+  line-height: 1.35
+  color: colors-ui-text-primary-body-subtle
+
+.ct-ext-card-meta
+  display: flex
+  flex-wrap: wrap
+  align-items: center
+  gap: 0.25rem 0.5rem
+  margin-top: 0.125rem
+  font-size: ext-rem(type-ui-size-caption-md)
+  color: colors-ui-text-primary-body-subtle
+
+.ct-ext-publisher
+  display: inline-flex
+  align-items: center
+  gap: 0.25rem
+
+// Verified publisher: the design system's success icon.
+.ct-ext-verified
+  mask-icon(ICON_ALERT_SUCCESS, 0.75rem)
+  --ct-icon-color: colors-ui-text-success-primary
+
+.ct-ext-badge
+  ds-badge()
+
+.ct-ext-badge-installed
+  ds-badge-type('success')
+
+.ct-ext-badge-update
+  ds-badge-type('warning')
+
+.ct-ext-badge-disabled
+  ds-badge-type('neutral')
+
+// ----- Detail -------------------------------------------------------------
+
+.ct-ext-detail
+  display: flex
+  flex-direction: column
+  gap: 1rem
+  min-height: 0
+  overflow-y: auto
+  padding: 1rem
+
+.ct-ext-detail-hero
+  display: flex
+  gap: 1rem
+  align-items: flex-start
+
+.ct-ext-hero-info
+  min-width: 0
+
+.ct-ext-detail-title
+  margin: 0 0 0.25rem
+  font-size: ext-rem(type-ui-size-heading-lg)
+  font-weight: EXT_HEADING_WEIGHT
+  color: colors-ui-text-primary-headings
+
+.ct-ext-detail-sub
+  margin-bottom: 0.5rem
+  font-size: ext-rem(type-ui-size-caption-md)
+  color: colors-ui-text-primary-body-subtle
+
+.ct-ext-detail-summary
+  margin: 0 0 0.75rem
+  font-size: ext-rem(type-ui-size-body-md)
+  line-height: 1.45
+
+.ct-ext-actions
+  display: flex
+  flex-wrap: wrap
+  gap: CONTROL_GAP
+
+.ct-ext-tabs
+  segmented-tabs()
+
+.ct-ext-tab-body
+  display: flex
+  flex-direction: column
+  gap: 0.5rem
+
+// The README: plain text on the panel, no box around it.
+.ct-ext-readme
+  display: flex
+  flex-direction: column
+  gap: 0.5rem
+  font-size: ext-rem(type-ui-size-body-md)
+  line-height: 1.5
+
+.ct-ext-md-h1,
+.ct-ext-md-h2,
+.ct-ext-md-h3,
+.ct-ext-contrib-hdr
+  margin: 0.5rem 0 0
+  font-weight: EXT_HEADING_WEIGHT
+  color: colors-ui-text-primary-headings
+
+.ct-ext-md-h1
+  margin-top: 0
+  font-size: ext-rem(type-ui-size-heading-md)
+
+.ct-ext-md-h2,
+.ct-ext-contrib-hdr
+  font-size: ext-rem(type-ui-size-heading-sm)
+
+.ct-ext-md-h3
+  font-size: ext-rem(type-ui-size-label-lg)
+
+.ct-ext-md-p
+  margin: 0
+
+.ct-ext-md-ul,
+.ct-ext-contrib-list
+  display: flex
+  flex-direction: column
+  gap: 0.25rem
+  margin: 0
+  padding-left: 1.25rem
+
+.ct-ext-contrib-list
+  font-size: ext-rem(type-ui-size-body-md)
+
+.ct-ext-md-inline-code
+  padding: 0 0.25rem
+  border-radius: unit(border-border-radius-xs / 16, 'rem')
+  background-color: colors-ui-surface-primary-tertiary
+  font-family: FONT_CODE
+  font-size: 0.9em
+  // An app-wide `code` rule paints it pink; inline code reads as body text.
+  color: colors-ui-text-primary-body
+
+.ct-ext-md-code
+  margin: 0.25rem 0
+  padding: 0.5rem 0.75rem
+  overflow-x: auto
+  border: EXT_DIVIDER
+  border-radius: CONTROL_RADIUS
+  background-color: colors-editor-surface-primary
+  font-family: FONT_CODE
+  font-size: ext-rem(type-ui-size-caption-md)
+
+// Permissions & Trust
+.ct-ext-digest-box
+  padding: 0.5rem
+  border: EXT_DIVIDER
+  border-radius: CONTROL_RADIUS
+  background-color: colors-ui-surface-primary-tertiary
+  font-family: FONT_CODE
+  font-size: ext-rem(type-ui-size-caption-md)
+  color: colors-ui-text-primary-body-subtle
+  word-break: break-all
+
+.ct-ext-perm-row,
+.ct-ext-version-row
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: 0.75rem
+  padding: 0.5rem 0
+  border-bottom: EXT_DIVIDER
+  font-size: ext-rem(type-ui-size-caption-lg)
+
+.ct-ext-perm-pill
+  ds-badge()
+  ds-badge-type('info')
