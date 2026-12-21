@@ -397,8 +397,13 @@ proc renderGroupHeader[R](r: R; vm: SessionTabStripVM; group: SessionTabGroup): 
   node
 
 proc renderAgentHarborSessionList*[R, N](r: R; vm: SessionTabStripVM;
-    cb: AgentHarborTabCallbacks = AgentHarborTabCallbacks()): N =
+    cb: AgentHarborTabCallbacks = AgentHarborTabCallbacks();
+    headerSlot: N = default(N)): N =
   ## The sidebar (`tsmSidebar`) or docked (`tsmDocked`) layout.
+  ## `headerSlot`, when given, is a node the host puts in the head's first
+  ## line, after the title and right-aligned (a window whose sessions are
+  ## this list draws its inbox group there); none while the list is
+  ## collapsed to marks.
   mixin clearChildren, setAttribute
   var body, root: N
   let panel = ui(r):
@@ -419,19 +424,27 @@ proc renderAgentHarborSessionList*[R, N](r: R; vm: SessionTabStripVM;
     let collapseTitle = if collapsed: "Expand the session list" else: "Collapse to marks"
     let collapseGlyph = if collapsed: "\xC2\xBB" else: "\xC2\xAB"
     let loadingText = if collapsed: "\xE2\x80\xA6" else: AgentHarborTabsLoadingText
-    let head = ui(r):
-      tdiv(class = "ah-session-list-head"):
+    var head: N
+    let headNode = ui(r):
+      tdiv(ref = head, class = "ah-session-list-head"):
         if not collapsed:
           span(class = "ah-session-list-title"):
             text "Sessions"
-          span(class = "ah-session-list-summary", title = vm.sourceLabel):
-            text headerSummary
-        if sidebar:
-          button(class = "ah-session-list-collapse",
-                 title = collapseTitle,
-                 onclick = proc() = target.collapsed.val = not target.collapsed.val):
-            text collapseGlyph
-    r.appendRendered(body, head)
+    if not collapsed and not headerSlot.isNil:
+      r.appendRendered(head, headerSlot)
+    if not collapsed:
+      let summary = ui(r):
+        span(class = "ah-session-list-summary", title = vm.sourceLabel):
+          text headerSummary
+      r.appendRendered(head, summary)
+    if sidebar:
+      let collapse = ui(r):
+        button(class = "ah-session-list-collapse",
+               title = collapseTitle,
+               onclick = proc() = target.collapsed.val = not target.collapsed.val):
+          text collapseGlyph
+      r.appendRendered(head, collapse)
+    r.appendRendered(body, headNode)
     if not collapsed and vm.sourceLabel.len > 0:
       # Where the sessions come from (a server, a snapshot, an invented set),
       # as the fleet panel names its source.
@@ -504,6 +517,8 @@ when defined(js):
 
   proc mountAgentHarborSessionList*(container: isonim_dom.Element;
                                     vm: SessionTabStripVM;
-                                    cb = AgentHarborTabCallbacks()) =
+                                    cb = AgentHarborTabCallbacks();
+                                    headerSlot: isonim_dom.Element = nil) =
     discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
-      renderAgentHarborSessionList[WebRenderer, isonim_dom.Element](WebRenderer(), vm, cb)))
+      renderAgentHarborSessionList[WebRenderer, isonim_dom.Element](WebRenderer(), vm, cb,
+                                                                    headerSlot)))

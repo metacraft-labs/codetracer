@@ -42,6 +42,16 @@
 ## * **The stories show what they are named for**: a few sessions fit the
 ##   line; forty reach the cap of three rows (the chip on the last), or
 ##   keep one line with the chip.
+## * **The inbox group** (the caption bar's own component, placed by the
+##   frame): exactly one, last on the bar's line and right-aligned to its
+##   end, never on a row, even when the tabs wrap; under `panel` in the
+##   docked list's head. Its width is the component's (`inboxGroupWidthPx`)
+##   for the story's inbox, and the fit is given the line's room less that
+##   width and the gap before it, so every tab and the chip end before the
+##   group. It draws the story's inbox: the bell always (muted, with no
+##   count, when nothing waits), the count, Previous and Next enabled as the
+##   inbox says, the auto mark while auto-switch is on. The window has one
+##   Next press target, the group's.
 ##
 ## No mocks: the frame stories' own viewmodels (the synthetic fixture set)
 ## drawn by the real views into isonim-gpui's element tree.
@@ -54,6 +64,8 @@ from isonim_gpui/bindings import gpui_reset_tree
 
 import ../agent_harbor/ah_sessions_bar_frame
 import ../agent_harbor/ah_theme
+from ../window_top_bar import GInboxGroup, inboxGroupWidthPx
+import ../../viewmodel/viewmodels/agent_harbor_sessions_bar_words
 
 let r = GpuiRenderer()
 
@@ -139,6 +151,37 @@ proc stripTabs(boxes: seq[Box]; strip: int): seq[int] =
     for b in a + 1 ..< placed.len:
       if placed[b][0] < placed[a][0]: swap(placed[a], placed[b])
   for (_, i) in placed: result.add i
+
+proc rawAttr(b: Box; name: string): string =
+  ## An attribute that is not one of the frame's `data-ah-*` facts (the
+  ## inbox group component's own `data-ct-*`).
+  if b.attrs.kind != JObject: "" else: b.attrs{name}.getStr
+
+proc expectedGroupOf(story: SessionsBarStory): GInboxGroup =
+  ## The group the frame must draw for `story`: its inbox (the story's
+  ## fixture, Nexts and auto-switch), read as every front-end reads it.
+  var group: GInboxGroup
+  createRoot proc(dispose: proc()) =
+    let inbox = sessionsBarInboxOf(story.inbox, story.nexts, story.autoSwitch)
+    let s = inboxGroupStateOf(inbox)
+    group = GInboxGroup(shown: s.bellShown, badge: s.badge, prevEnabled: s.prevEnabled,
+                        nextEnabled: s.nextEnabled, autoOn: s.autoSwitchOn)
+    dispose()
+  group
+
+proc lineGroupWidth(group: GInboxGroup; lineW, gap, tabFloor: int): int =
+  ## The group's width on a line `lineW` wide: whole when the line holds it,
+  ## the gap before it and `tabFloor` (a tab at its narrowest where the tabs
+  ## cannot wrap, else nothing), else none (the group gives way; it is never
+  ## cut).
+  let full = inboxGroupWidthPx(group)
+  if full > 0 and lineW >= full + gap + tabFloor: full else: 0
+
+proc descendsFrom(boxes: seq[Box]; i, ancestor: int): bool =
+  var at = boxes[i].parent
+  while at >= 0:
+    if at == ancestor: return true
+    at = boxes[at].parent
 
 proc frameFixtures(): seq[string] =
   for f in sessionsBarStoryFixtures:
@@ -237,6 +280,50 @@ proc checkFrame(fixture, size: string; w, h: int; mode: DesignMode) =
   let lines = boxes.withFact("sb-line")
   let tabs = boxes.withFact("sb-index")
   let chips = boxes.withFact("sb-chip")
+  # The inbox group: one, drawing the story's inbox, with the window's one
+  # Next press target.
+  let want = expectedGroupOf(story)
+  let gw = if setting.placement == sbpPanel: inboxGroupWidthPx(want)
+           else: lineGroupWidth(want, g.line.w, m.frame.sessions.tabGap,
+                                if setting.overflow == sboPopup: m.frame.sessions.tabMinWidth
+                                else: 0)
+  let groups = boxes.withFact("sb-group")
+  ck groups.len == (if gw > 0 or setting.placement == sbpPanel: 1 else: 0)
+  var nexts, prevs, bells, autos, badges: seq[int]
+  for i, b in boxes:
+    case b.rawAttr("data-ct-inbox-step")
+    of "inbox-next": nexts.add i
+    of "inbox-prev": prevs.add i
+    else: discard
+    if b.attrs.kind == JObject and b.attrs.hasKey("data-ct-inbox-bell"): bells.add i
+    if b.rawAttr("data-ct-inbox-auto").len > 0: autos.add i
+    if b.rawAttr("data-ct-inbox-badge").len > 0: badges.add i
+  ck nexts.len == 1
+  ck prevs.len == 1
+  ck bells.len == 1
+  ck autos.len == (if want.autoOn: 1 else: 0)
+  ck badges.len == (if want.badge.len > 0: 1 else: 0)
+  if groups.len == 1:
+    let gb = boxes[groups[0]]
+    ck gb.fact("sb-group-width") == $gw
+    for i in nexts & prevs & bells & autos & badges:
+      ck boxes.descendsFrom(i, groups[0])
+    if nexts.len == 1: ck boxes[nexts[0]].rawAttr("data-ct-enabled") == $want.nextEnabled
+    if prevs.len == 1: ck boxes[prevs[0]].rawAttr("data-ct-enabled") == $want.prevEnabled
+    if bells.len == 1: ck boxes[bells[0]].rawAttr("data-ct-inbox-bell") == want.badge
+    # Never on a row, whatever the tabs do.
+    for i in rowEls: ck not boxes.descendsFrom(groups[0], i)
+  if setting.placement == sbpPanel:
+    # In the docked list's head.
+    ck groups.len == 1 and boxes[groups[0]].fact("sb-group") == "head"
+    let heads = boxes.withFact("head", "sessions")
+    ck heads.len == 1
+    if groups.len == 1 and heads.len == 1: ck boxes.descendsFrom(groups[0], heads[0])
+    ck root.fact("sb-group-room") == "0"
+  else:
+    ck groups.len == 1 and boxes[groups[0]].fact("sb-group") == "line"
+    ck root.fact("sb-group-width") == $gw
+    ck root.fact("sb-group-room") == $(if gw > 0: gw + m.frame.sessions.tabGap else: 0)
   if setting.placement == sbpPanel:
     # No tabs in either bar; the sessions are the docked list on the
     # body's left.
@@ -268,8 +355,20 @@ proc checkFrame(fixture, size: string; w, h: int; mode: DesignMode) =
     ck line.inside(status)
     ck line.x >= statusWordsEnd()
     ck line.x == wordsEnd
-  # The fit is what is drawn.
-  let fit = frameFitOf(m.frame.sessions, setting.overflow, g.line.w, g.rowWidth)
+  # The group last on the line, right-aligned to its end, its controls'
+  # height, inside the line.
+  let room = if gw > 0: gw + m.frame.sessions.tabGap else: 0
+  if groups.len == 1:
+    let gb = boxes[groups[0]]
+    ck gb.parent == lines[0]
+    ck gb.x + gb.w == line.x + line.w
+    ck gb.w == gw and gb.h == window_top_bar.InboxControlHPx
+    ck gb.inside(line)
+    # Every tab on the line, and the chip, end before the group and its gap.
+    for i in tabs & chips:
+      if boxes[i].parent == lines[0]: ck boxes[i].x + boxes[i].w <= gb.x - m.frame.sessions.tabGap
+  # The fit is what is drawn: the line's room less the group's.
+  let fit = frameFitOf(m.frame.sessions, setting.overflow, g.line.w - room, g.rowWidth)
   ck root.fact("sb-mode") == $fit.mode
   ck nRows == fit.rows.len
   ck parseInt(root.fact("sb-popup")) == fit.popup.len
@@ -326,7 +425,17 @@ proc checkFrame(fixture, size: string; w, h: int; mode: DesignMode) =
       ck fit.mode == sfInline and fit.chip and fit.chipRow < 0
     ck active == n - 2
   else:
-    ck fit.mode == sfInline and not fit.chip and nRows == 0
+    # A few sessions, every one drawn and none behind a chip: on the line
+    # when they fit what the inbox group leaves it (the active tab at its
+    # drawn width, the others at their narrowest); otherwise, under `rows`,
+    # on one row, the line keeping the group.
+    let vm = m.frame.sessions
+    let need = vm.tabMinWidth + vm.activeTabExtra + (n - 1) * (vm.tabMinWidth + vm.tabGap)
+    if need <= g.line.w - room:
+      ck fit.mode == sfInline and not fit.chip and nRows == 0
+    else:
+      ck setting.overflow == sboRows
+      ck fit.mode == sfRows and not fit.chip and nRows == 1
     ck drawn.len == n
 
 suite "the sessions bar's GPUI frame":
@@ -386,7 +495,12 @@ suite "the sessions bar's GPUI frame":
       let boxes = m.boxesOf
       let root = boxes[0]
       let g = sessionsBarFrameGeometry(m.frame.story.setting, 0, w, 900)
-      let fit = frameFitOf(m.frame.sessions, m.frame.story.setting.overflow, g.line.w, g.rowWidth)
+      # The line's room less the inbox group's, which the frame takes first.
+      let gw = lineGroupWidth(expectedGroupOf(m.frame.story), g.line.w, m.frame.sessions.tabGap,
+                              m.frame.sessions.tabMinWidth)  # `top-popup`: the tabs stay on the line
+      let room = if gw > 0: gw + m.frame.sessions.tabGap else: 0
+      let fit = frameFitOf(m.frame.sessions, m.frame.story.setting.overflow,
+                           g.line.w - room, g.rowWidth)
       seen.incl fit.activeRegime
       check root.fact("sb-active-regime") == $fit.activeRegime
       let lines = boxes.withFact("sb-line")
@@ -395,8 +509,8 @@ suite "the sessions bar's GPUI frame":
       var activeBox = -1
       for i in boxes.withFact("sb-index"):
         let b = boxes[i]
-        # Nothing ends past the line.
-        check b.x + b.w <= line.x + line.w
+        # Nothing ends past the line, nor over the group at its end.
+        check b.x + b.w <= line.x + line.w - room
         if b.fact("active") == "true": activeBox = i
       check activeBox >= 0
       if activeBox >= 0:
@@ -404,7 +518,7 @@ suite "the sessions bar's GPUI frame":
         check (boxes[activeBox].fact("sb-opens-menu") == "true") == fit.popupFromActive
       let chips = boxes.withFact("sb-chip")
       check chips.len == (if fit.chip: 1 else: 0)
-      for i in chips: check boxes[i].x + boxes[i].w <= line.x + line.w
+      for i in chips: check boxes[i].x + boxes[i].w <= line.x + line.w - room
       if fit.popupFromActive:
         # The tab opens the menu, and it hangs from the tab.
         m.frame.sessions.toggleOverflow()

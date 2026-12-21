@@ -436,8 +436,14 @@ proc drawElsewhereItem(c: var AhCanvas; menu: AhNode; entry: ElsewhereSession;
                    c.p.textCaption, alignRight = true)
   height
 
-proc drawInitiativeTabBar*(c: var AhCanvas; vm: InitiativeTabStripVM; row, col, width: int) =
+proc drawInitiativeTabBar*(c: var AhCanvas; vm: InitiativeTabStripVM; row, col, width: int;
+                           inboxToolbar = true) =
+  ## The initiative tab bar at (`row`, `col`), `width` cells. `inboxToolbar`
+  ## draws its own Previous / Next and auto-switch controls at its right
+  ## end; a window whose sessions bar carries the inbox group passes false,
+  ## so the window has one Previous / Next pair, the group's.
   let ready = vm.state.val == asReady
+  let inboxShown = inboxToolbar and vm.state.val in {asReady, asError}
   let tabs = vm.tabs
   let host = c.node(nil, row, col, width, if vm.stacked: 2 else: 1,
                     [("surface", "agent-harbor-initiative-tabs"),
@@ -448,7 +454,7 @@ proc drawInitiativeTabBar*(c: var AhCanvas; vm: InitiativeTabStripVM; row, col, 
   # The right-hand group is measured first and never shrinks; the tabs get
   # what remains. On a stacked bar it is the second line, from the left edge.
   var controlsW = 0
-  if vm.state.val in {asReady, asError}: controlsW += inboxCells(vm)
+  if inboxShown: controlsW += inboxCells(vm)
   if ready and vm.elsewhereCount > 0: controlsW += elsewhereCells(vm) + 1
   let controlsCol = if vm.stacked: col else: col + width - 1 - controlsW
   # The first row under the whole bar: menus and the popup open there, not
@@ -502,7 +508,7 @@ proc drawInitiativeTabBar*(c: var AhCanvas; vm: InitiativeTabStripVM; row, col, 
   if ready and vm.elsewhereCount > 0:
     c.drawElsewhere(controls, vm, controlsRow, cc)
     cc += elsewhereCells(vm) + 1
-  if vm.state.val in {asReady, asError}: c.drawInbox(controls, vm, controlsRow, cc)
+  if inboxShown: c.drawInbox(controls, vm, controlsRow, cc)
   if ready and popupCol >= 0:
     let popupW = popupCells(vm.popupOf(vm.popupId.val), width)
     let left = min(popupCol, max(col, col + width - popupW))

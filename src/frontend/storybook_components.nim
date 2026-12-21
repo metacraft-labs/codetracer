@@ -158,6 +158,7 @@ import viewmodel/views/isonim_agent_harbor_sessions_bar_view
 import stories/agent_harbor_tests_stories
 import viewmodel/views/[isonim_agent_harbor_tests_view, agent_harbor_trace_links_view]
 from viewmodel/input/dom_pane_presses import installBaseElementRouting
+import viewmodel/viewmodels/agent_harbor_sessions_bar_words
 import viewmodel/views/[isonim_agent_harbor_changes_view, isonim_agent_harbor_inbox_view]
 import ../ct_test/contracts as ct_test_contracts
 
@@ -1429,7 +1430,8 @@ var shownCenter: ControlCenterVM
   ## its presses and keys act on it (`stories/dom_control_center_presses`).
 
 proc mountControlCenterIn(container: isonim_dom.Element; fixture: string;
-                          options = ""): DisposeProc =
+                          options = "";
+                          initiativesHeaderSlot: isonim_dom.Element = nil): DisposeProc =
   ## The control center over the viewmodel `createControlCenterStoryVM`
   ## builds for `fixture`, filling `container`. Its presses and keys are
   ## routed: the control center's own, and its launch form's (the
@@ -1444,7 +1446,7 @@ proc mountControlCenterIn(container: isonim_dom.Element; fixture: string;
       shownCenter = createControlCenterStoryVM(fixture, pb)
       shownCenter,
     proc(host: isonim_dom.Element; vm: ControlCenterVM) =
-      mountAgentHarborControlCenter(host, vm), pb, options)
+      mountAgentHarborControlCenter(host, vm, initiativesHeaderSlot), pb, options)
   return proc() =
     shownCenter = nil
     dispose()
@@ -2013,6 +2015,61 @@ type
     status: isonim_dom.Element
       ## The status bar `#status`: the bottom rows band goes after it.
 
+proc barInboxGroupRecordOf(inbox: InboxVM): InboxGroupRecord =
+  ## Tracked: the inbox group's record for a story window, from every
+  ## front-end's state and words of it (`agent_harbor_sessions_bar_words`),
+  ## as the desktop app's caption bar builds its own
+  ## (`headless_app/agent_harbor_tab_records.inboxGroupRecord`, which the
+  ## StoryBook bundle cannot import: its module reaches the app's embedded
+  ## shell). A window receives keys, so the chords are named.
+  if inbox.isNil or inbox.state.val != asReady: return
+  let s = inboxGroupStateOf(inbox)
+  InboxGroupRecord(shown: s.bellShown, muted: s.muted, badge: s.badge,
+    badgeRole: s.badgeRole, prevEnabled: s.prevEnabled,
+    nextEnabled: s.nextEnabled, autoOn: s.autoSwitchOn,
+    bellTitle: bellTitle(inbox, chordsAvailable = true),
+    prevTitle: prevTitle(InboxPreviousChord, available = true),
+    nextTitle: nextTitle(InboxNextChord, available = true))
+
+proc mountBarInboxGroup(r: WebRenderer; inbox: InboxVM;
+                        onOpen: proc(sessionId: string) = nil): isonim_dom.Element =
+  ## The window's inbox group as the caption bar draws it (`renderInboxGroup`
+  ## over `barInboxGroupRecordOf`): the bell with the count, Previous, Next and
+  ## the auto-switch mark, in a holder (`.ah-sb-group`) the sessions bar
+  ## places on its line, or a pane puts in its head. Drawn again whenever
+  ## the inbox moves. Previous and Next step the inbox; when a step asks for
+  ## an item's session (`InboxVM.requests`), `onOpen` is given it, as the
+  ## Inbox panel's host shows the session asked for. Call inside a reactive
+  ## root.
+  result = isonim_dom.createElement(isonim_dom.document, cstring"div")
+  isonim_dom.setAttribute(result, cstring"class", cstring"ah-sb-group")
+  let holder = result
+  let target = inbox
+  # A session is opened for the requests a press made: a story's own
+  # Nexts, taken before it is shown, and their answers arriving after it is
+  # drawn, open nothing.
+  var pressed = false
+  let callbacks = SessionTabsCallbacks(
+    onInboxNext: proc() =
+      pressed = true
+      discard target.next(),
+    onInboxPrevious: proc() =
+      pressed = true
+      discard target.prev())
+  createRenderEffect proc() =
+    let record = barInboxGroupRecordOf(target)
+    r.clearChildren(holder)
+    if record.shown:
+      discard isonim_dom.appendChild(isonim_dom.Node(holder), isonim_dom.Node(
+        renderInboxGroup[WebRenderer, isonim_dom.Element](r, record, callbacks)))
+    isonim_dom.setAttribute(holder, cstring"data-ah-sb-group",
+                            cstring(if record.shown: "shown" else: "pending"))
+  if onOpen != nil:
+    let before = untrack(proc(): int = target.requests.val)
+    createRenderEffect proc() =
+      if target.requests.val > before and pressed:
+        onOpen(untrack(proc(): string = target.requestedSession.val))
+
 proc placeSessionsBar(host: SessionsBarHost; setting: SessionsBarSetting;
                       line, rows: isonim_dom.Element) =
   ## Puts the sessions bar's line and its rows band where `setting` says:
@@ -2044,10 +2101,19 @@ proc placeSessionsBar(host: SessionsBarHost; setting: SessionsBarSetting;
                                    isonim_dom.Node(rows))
 
 proc measureSessionsBar(line, rows: isonim_dom.Element;
-                        area, rowWidth: Signal[int]): proc() =
+                        area, rowWidth: Signal[int];
+                        group: isonim_dom.Element = nil;
+                        groupWidth: Signal[int] = nil): proc() =
   ## Tells the bar the room it has where it was put: its line's width, and
-  ## an extra row's (the band's width less the row's inset at either end).
+  ## an extra row's (the band's width less the row's inset at either end);
+  ## and, with a `group`, the inbox group's drawn width
+  ## (`inboxGroupWidthPx`), which the fit takes off the line's room.
   result = proc() =
+    if not group.isNil and not groupWidth.isNil:
+      # Its width as drawn; while a line too narrow for it hides it, the
+      # width it was last drawn at.
+      let gw = inboxGroupWidthPx(group)
+      if gw > 0 and gw != groupWidth.val: groupWidth.val = gw
     let w = elementWidth(line)
     if w != area.val: area.val = w
     let rw = max(0, elementWidth(rows) - 2 * SessionsBarRowInsetPx)
@@ -2110,6 +2176,10 @@ proc mountAgentHarborSessionsBar(container: isonim_dom.Element;
   ## - `panel`: no tabs in either bar; the sessions are the docked list on
   ##   the window's left.
   ##
+  ## The bar's inbox group (`mountBarInboxGroup`, over the story's inbox) is
+  ## last on the bar's line, right-aligned, and stays there when the tabs
+  ## wrap; under `panel` it is in the docked list's head.
+  ##
   ## As in the app, the caption bar is fixed at the window's top and the
   ## status line at its bottom; the rows band lies beyond each, so top rows
   ## move the caption bar down and bottom rows move the status line up, and
@@ -2144,18 +2214,23 @@ proc mountAgentHarborSessionsBar(container: isonim_dom.Element;
   createRoot proc(dispose: proc()) =
     rootDisposer = dispose
     vms = createSessionsBarStoryVMs(fixture)
+    let sessions = vms.sessions
+    let group = mountBarInboxGroup(r, vms.inbox,
+                                   proc(id: string) = discard sessions.activate(id))
     if setting.placement == sbpPanel:
       let dock = createHost(body, "div", "ah-sb-dock")
       isonim_dom.setAttribute(dock, cstring"class", cstring"ah-sb-dock")
-      mountAgentHarborSessionList(dock, vms.sessions)
+      mountAgentHarborSessionList(dock, vms.sessions, headerSlot = group)
       return
     let area = createSignal(0)
     let rowWidth = createSignal(0)
+    let groupWidth = createSignal(0)
     let nodes = renderAgentHarborSessionsBar[WebRenderer, isonim_dom.Element](
-      r, vms.sessions, setting, area, rowWidth)
+      r, vms.sessions, setting, area, rowWidth, group = group, groupWidth = groupWidth)
     placeSessionsBar(host, setting, nodes.line, nodes.rows)
     rowsBand = nodes.rows
-    measureBar = measureSessionsBar(nodes.line, nodes.rows, area, rowWidth)
+    measureBar = measureSessionsBar(nodes.line, nodes.rows, area, rowWidth,
+                                    group, groupWidth)
   let follow = followSessionsBar(host, setting, rowsBand, measureBar)
   return proc() =
     follow()
@@ -2166,7 +2241,7 @@ proc mountAgentHarborSessionsBar(container: isonim_dom.Element;
 
 proc mountLayoutSessionsBar(container: isonim_dom.Element; window: StoryWindow;
                             status: isonim_dom.Element; moment: string;
-                            bar: LayoutBar;
+                            bar: LayoutBar; inbox: InboxVM;
                             prepare: proc(vm: InitiativeTabStripVM) = nil): DisposeProc =
   ## A layout window's sessions, as `bar` says: CodeTracer's own tabs in the
   ## caption bar, nothing in either bar, or the Agent Harbor sessions bar --
@@ -2177,7 +2252,10 @@ proc mountLayoutSessionsBar(container: isonim_dom.Element; window: StoryWindow;
   ## and its setting (`data-ah-sb-window`, `data-ah-sb-placement`,
   ## `data-ah-sb-overflow`), which the layouts' play check reads, and the
   ## bars' extents, which its stylesheet lays the window out from
-  ## (`agent_harbor_sessions_bar.styl`).
+  ## (`agent_harbor_sessions_bar.styl`). The sessions bar carries the
+  ## window's inbox group (`mountBarInboxGroup` over `inbox`), last on its
+  ## line; the initiative tab bar is drawn without its own Previous / Next
+  ## controls, so the window has one pair, the group's.
   for (k, v) in [("data-ah-sb-window", $bar.kind),
                  ("data-ah-sb-placement", $bar.setting.placement),
                  ("data-ah-sb-overflow", $bar.setting.overflow)]:
@@ -2204,10 +2282,16 @@ proc mountLayoutSessionsBar(container: isonim_dom.Element; window: StoryWindow;
   var measureBar: proc()
   var strip: isonim_dom.Element
   var setStripWidth: proc(w: int)
+  var group: isonim_dom.Element
+  var groupWidth: Signal[int]
   createRoot proc(disposeRoot: proc()) =
     rootDisposer = disposeRoot
     let area = createSignal(0)
     let rowWidth = createSignal(0)
+    groupWidth = createSignal(0)
+    var openSession: proc(id: string)
+    group = mountBarInboxGroup(r, inbox, proc(id: string) =
+      if openSession != nil: openSession(id))
     if bar.kind == lbSessions:
       let vm = newSessionTabStripVM(layoutSource(moment), tsmSingleLine,
                                     tabStripSessionPolicy())
@@ -2215,8 +2299,9 @@ proc mountLayoutSessionsBar(container: isonim_dom.Element; window: StoryWindow;
       # The session in view is the moment's (the conversation it shows).
       discard vm.activate(projectConversation(moment).sessionId)
       if moment == "top-bar-one-row": vm.overflowOpen.val = true
+      openSession = proc(id: string) = discard vm.activate(id)
       nodes = renderAgentHarborSessionsBar[WebRenderer, isonim_dom.Element](
-        r, vm, setting, area, rowWidth)
+        r, vm, setting, area, rowWidth, group = group, groupWidth = groupWidth)
       disposeVm = proc() = vm.dispose()
     else:
       let vm = newInitiativeTabStripVM(layoutSource(moment))
@@ -2225,9 +2310,11 @@ proc mountLayoutSessionsBar(container: isonim_dom.Element; window: StoryWindow;
         let recordings = projectRecordings(initiativeId, moment)
         vm.setRecordings(initiativeId, recordings, recordings[0].id)
       if prepare != nil: prepare(vm)
-      let tabBar = renderAgentHarborInitiativeTabBar[WebRenderer, isonim_dom.Element](r, vm)
+      openSession = proc(id: string) = discard vm.showSession(id)
+      let tabBar = renderAgentHarborInitiativeTabBar[WebRenderer, isonim_dom.Element](
+        r, vm, inboxToolbar = false)
       nodes = renderAgentHarborInitiativeSessionsBar[WebRenderer, isonim_dom.Element](
-        r, vm, setting, area, rowWidth, tabBar)
+        r, vm, setting, area, rowWidth, tabBar, group = group, groupWidth = groupWidth)
       # The initiative bar has the caption's session tab bar's id; at the
       # bottom the caption keeps its own empty bar (so the omnibox stays
       # centred), without the id.
@@ -2239,7 +2326,8 @@ proc mountLayoutSessionsBar(container: isonim_dom.Element; window: StoryWindow;
         if w != vm.stripWidth.val: vm.stripWidth.val = w
       disposeVm = proc() = vm.dispose()
     placeSessionsBar(host, setting, nodes.line, nodes.rows)
-    measureBar = measureSessionsBar(nodes.line, nodes.rows, area, rowWidth)
+    measureBar = measureSessionsBar(nodes.line, nodes.rows, area, rowWidth,
+                                    group, groupWidth)
   # The initiative bar decides which of its tabs fit from its own width,
   # wherever the fit put it: told again whenever its box changes.
   var stripObserver: JsObject
@@ -2256,7 +2344,7 @@ proc mountLayoutSessionsBar(container: isonim_dom.Element; window: StoryWindow;
     if rootDisposer != nil: rootDisposer()
 
 proc mountStoryWindow(container: isonim_dom.Element; moment: string;
-                      bar: LayoutBar; disposers: var seq[DisposeProc];
+                      bar: LayoutBar; inbox: InboxVM; disposers: var seq[DisposeProc];
                       prepare: proc(vm: InitiativeTabStripVM) = nil): StoryWindow =
   ## The window around the moment's panels: the caption bar (navigation
   ## menu, debug toolbar, omnibox), the panels area (answered:
@@ -2298,7 +2386,8 @@ proc mountStoryWindow(container: isonim_dom.Element; moment: string;
   isonim_dom.setAttribute(result.session, cstring"style", cstring(
     "flex: 1 1 auto; width: 100%; height: 100%; min-width: 0; min-height: 0"))
   let status = renderStoryStatusBar(r, rootContainer, false, replayReadyToast = false)
-  disposers.add mountLayoutSessionsBar(container, result, status, moment, bar, prepare)
+  disposers.add mountLayoutSessionsBar(container, result, status, moment, bar, inbox,
+                                       prepare)
 
 proc mountLayoutActivity(container: isonim_dom.Element; moment: string): DisposeProc =
   ## The Agent Activity pane on the session the moment has in view.
@@ -2361,7 +2450,8 @@ proc mountLayoutBuild(container: isonim_dom.Element): DisposeProc =
     return proc() = vm.dispose())
 
 proc mountLayoutSessionList(container: isonim_dom.Element; moment: string;
-                            mode = tsmSidebar): DisposeProc =
+                            mode = tsmSidebar;
+                            headerSlot: isonim_dom.Element = nil): DisposeProc =
   ## The sessions as a sidebar list, grouped by initiative (the initiatives
   ## tree: each initiative a node over its sessions), the moment's session in
   ## view.
@@ -2373,16 +2463,17 @@ proc mountLayoutSessionList(container: isonim_dom.Element; moment: string;
       result.load()
       discard result.activate(projectConversation(moment).sessionId),
     proc(host: isonim_dom.Element; vm: SessionTabStripVM) =
-      mountAgentHarborSessionList(host, vm))
+      mountAgentHarborSessionList(host, vm, headerSlot = headerSlot))
 
-proc mountLayoutInitiatives(container: isonim_dom.Element; moment: string): DisposeProc =
+proc mountLayoutInitiatives(container: isonim_dom.Element; moment: string;
+                            headerSlot: isonim_dom.Element = nil): DisposeProc =
   mountAgentHarborVM(container,
     proc(): InitiativesVM =
       result = newInitiativesVM(layoutSource(moment))
       result.load()
       result.select(ShieldInitiative),
     proc(host: isonim_dom.Element; vm: InitiativesVM) =
-      mountAgentHarborInitiativesPanel(host, vm))
+      mountAgentHarborInitiativesPanel(host, vm, headerSlot = headerSlot))
 
 proc mountLayoutProgress(container: isonim_dom.Element; moment, initiativeId: string): DisposeProc =
   mountAgentHarborVM(container,
@@ -2456,7 +2547,6 @@ proc mountAgenticWindow(container: isonim_dom.Element; fixture: string): Dispose
       # question, came into view inside its initiative's tab.
       discard vm.showSession(DrainedTestSession)
     of "inbox-next":
-      vm.autoSwitch.val = true
       discard vm.showSession(MacTimeoutSession)
     of "remote-test-runs", "remote-test-triage":
       discard vm.showSession(RemoteRunSession)
@@ -2464,7 +2554,22 @@ proc mountAgenticWindow(container: isonim_dom.Element; fixture: string): Dispose
         discard vm.selectRecording(RunnersInitiative, "rec-negative-macos")
     else:
       discard vm.showSession(ClampSession)
-  let window = mountStoryWindow(container, moment, bar, disposers, prepare)
+  # The window's inbox, which its inbox group reads: in the sessions bar,
+  # or in the head of the pane its sessions are (L4's and L7's Initiatives
+  # panel, L9's session list). L13 has auto-switch on, so its group shows
+  # the mark.
+  var inboxRoot: proc()
+  var inbox: InboxVM
+  createRoot proc(dispose: proc()) =
+    inboxRoot = dispose
+    inbox = sessionsBarInboxOf(autoSwitch = moment == "inbox-next")
+  disposers.add proc() = inboxRoot()
+  var paneGroup: isonim_dom.Element
+  if bar.kind in {lbNone, lbPlain}:
+    createRoot proc(dispose: proc()) =
+      disposers.add dispose
+      paneGroup = mountBarInboxGroup(WebRenderer(), inbox)
+  let window = mountStoryWindow(container, moment, bar, inbox, disposers, prepare)
   let row = storyStackRow(window.session)
   case moment
   of "debug-failing-test":
@@ -2490,7 +2595,8 @@ proc mountAgenticWindow(container: isonim_dom.Element; fixture: string): Dispose
     mountDebugPanels(row, disposers, VariablesSideFlex)
     disposers.add mountLayoutActivity(stack(row, "Agent Activity", "0 0 30%"), moment)
   of "harbor-arrangement":
-    disposers.add mountLayoutInitiatives(stack(row, "Initiatives", "0 0 22rem"), moment)
+    disposers.add mountLayoutInitiatives(stack(row, "Initiatives", "0 0 22rem"), moment,
+                                         headerSlot = paneGroup)
     disposers.add mountLayoutActivity(stack(row, "Agent Activity", "0 0 24%"), moment)
     disposers.add mountDeepReview(column(row, "1 1 0"), "populated", vcsFlex = "0 0 18rem")
   of "remote-test-runs":
@@ -2519,14 +2625,16 @@ proc mountAgenticWindow(container: isonim_dom.Element; fixture: string): Dispose
     # over the same moment of the project.
     let tab = createHost(row, "div", "ah-control-center-tab")
     isonim_dom.setAttribute(tab, cstring"class", cstring"ah-control-center-tab")
-    disposers.add mountControlCenterIn(tab, "populated")
+    disposers.add mountControlCenterIn(tab, "populated",
+                                       initiativesHeaderSlot = paneGroup)
   of "agent-delivers-review":
     disposers.add mountLayoutActivity(stack(row, "Agent Activity", "0 0 30%"), moment)
     let review = column(row, "1 1 0")
     disposers.add mountDeepReview(review, "populated", vcsFlex = "0 0 22rem")
     disposers.add mountLayoutTests(stack(review, "Test Results", "0 0 30%"), moment)
   of "session-sidebar":
-    disposers.add mountLayoutSessionList(stack(row, "Sessions", "0 0 19rem"), moment)
+    disposers.add mountLayoutSessionList(stack(row, "Sessions", "0 0 19rem"), moment,
+                                         headerSlot = paneGroup)
     mountDebugPanels(row, disposers)
   of "top-bar-one-row", "top-bar-rows", "omnibox-routing":
     mountDebugPanels(row, disposers, VariablesSideFlex)

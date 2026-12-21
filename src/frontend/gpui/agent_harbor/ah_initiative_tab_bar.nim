@@ -692,8 +692,14 @@ proc drawElsewhere(r: GpuiRenderer; p: AhPalette; vm: InitiativeTabStripVM): Gpu
                      proc() = target.elsewhereOpen.val = not target.elsewhereOpen.val)
 
 proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
-                           vm: InitiativeTabStripVM; p: AhPalette; widthPx: int) =
+                           vm: InitiativeTabStripVM; p: AhPalette; widthPx: int;
+                           inboxToolbar = true) =
+  ## The initiative tab bar into `host`. `inboxToolbar` draws its own
+  ## Previous / Next and auto-switch controls at its right end; a window
+  ## whose sessions bar carries the inbox group passes false, so the window
+  ## has one Previous / Next pair, the group's.
   r.clearChildren(host)
+  let inboxShown = inboxToolbar and vm.state.val in {asReady, asError}
   r.styles(host, [("position", "relative"),
                   ("background", p.pieGroundColour(GpuiStripPieGround)),
                   ("width", $widthPx & "px"), ("display", "flex"),
@@ -764,7 +770,7 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
     if overflow.len > 0:
       controlsPx += overflowChipExactWidth(hidden) + float(BarChipGapPx - AddMarginPx)
     if not vm.stacked:
-      controlsPx += inboxWidth(vm, exact = true)
+      if inboxShown: controlsPx += inboxWidth(vm, exact = true)
       if vm.elsewhereCount > 0:
         controlsPx += float(ControlsGapPx) + elsewhereWidth(vm, exact = true)
     # The tabs shrink to leave the controls their room (`flex: 0 1 auto`).
@@ -794,7 +800,7 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
       # margin, the controls' gap before the inbox): its menu hangs
       # right-aligned under it (`right: 0`), unless the bar is stacked.
       elsewhereRight = widthPx - 8 -
-        (if vm.state.val in {asReady, asError}: int(inboxWidth(vm)) + ControlsGapPx else: 0)
+        (if inboxShown: int(inboxWidth(vm)) + ControlsGapPx else: 0)
   # "+" right after the last tab, `AddMarginPx` beyond the bar's gap: drawn
   # without it, "+" sat 2px left of the web's after a tab (the chip's margin
   # had absorbed it after a `+N` chip, so only a bar with no overflow showed it).
@@ -806,7 +812,7 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
   r.tag(add, "bar-add", "+")
   r.appendChild(add, r.plusIcon(p))
   r.appendChild(line, add)
-  if vm.state.val in {asReady, asError}: r.appendChild(controls, r.drawInbox(p, vm))
+  if inboxShown: r.appendChild(controls, r.drawInbox(p, vm))
   if vm.stacked:
     r.appendChild(host, line)
     # Stacked, the controls take the second line's width (`.ah-bar-stacked
@@ -872,9 +878,10 @@ proc drawInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
     r.appendChild(host, menu)
 
 proc mountInitiativeTabBar*(r: GpuiRenderer; host: GpuiElement;
-                            vm: InitiativeTabStripVM; p: AhPalette; widthPx: int) =
+                            vm: InitiativeTabStripVM; p: AhPalette; widthPx: int;
+                            inboxToolbar = true) =
   ## Tells the viewmodel how wide the bar is, as the web mount does, and
-  ## redraws whenever it moves.
+  ## redraws whenever it moves. `inboxToolbar` as `drawInitiativeTabBar`'s.
   if widthPx > 0 and vm.stripWidth.val != widthPx: vm.stripWidth.val = widthPx
   createRenderEffect proc() =
-    drawInitiativeTabBar(r, host, vm, p, widthPx)
+    drawInitiativeTabBar(r, host, vm, p, widthPx, inboxToolbar)

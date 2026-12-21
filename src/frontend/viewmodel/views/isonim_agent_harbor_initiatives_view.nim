@@ -221,7 +221,11 @@ proc renderInitiativeRow[R](r: R; vm: InitiativesVM;
   node
 
 proc renderAgentHarborInitiativesPanel*[R, N](r: R; vm: InitiativesVM;
-    cb: AgentHarborInitiativesCallbacks = AgentHarborInitiativesCallbacks()): N =
+    cb: AgentHarborInitiativesCallbacks = AgentHarborInitiativesCallbacks();
+    headerSlot: N = default(N)): N =
+  ## The Initiatives panel. `headerSlot`, when given, is a node the host puts
+  ## in the section header after the title, right-aligned (a window whose
+  ## sessions are this panel draws its inbox group there).
   mixin clearChildren
   var body: N
   let panel = ui(r):
@@ -230,15 +234,21 @@ proc renderAgentHarborInitiativesPanel*[R, N](r: R; vm: InitiativesVM;
   createRenderEffect proc() =
     r.clearChildren(body)
     let summary = if vm.state.val == asReady: vm.summaryText else: ""
+    var header: N
     let head = ui(r):
       tdiv(class = "ah-fleet-head"):
-        tdiv(class = "ah-fleet-section-header"):
+        tdiv(ref = header, class = "ah-fleet-section-header"):
           span(class = "ah-fleet-title"):
             text "Initiatives"
-          span(`data-ah-cut` = "line", class = "ah-fleet-source", title = vm.sourceLabel):
-            text vm.sourceLabel
-          span(class = "ah-fleet-summary"):
-            text summary
+    if not headerSlot.isNil: r.appendRendered(header, headerSlot)
+    let words = ui(r):
+      span(`data-ah-cut` = "line", class = "ah-fleet-source", title = vm.sourceLabel):
+        text vm.sourceLabel
+    r.appendRendered(header, words)
+    let summaryNode = ui(r):
+      span(class = "ah-fleet-summary"):
+        text summary
+    r.appendRendered(header, summaryNode)
     r.appendRendered(body, head)
     let target = vm
     case vm.state.val
@@ -371,9 +381,11 @@ proc renderAgentHarborProgressPanel*[R, N](r: R; vm: InitiativeProgressVM;
 
 when defined(js):
   proc mountAgentHarborInitiativesPanel*(container: isonim_dom.Element;
-      vm: InitiativesVM; cb = AgentHarborInitiativesCallbacks()) =
+      vm: InitiativesVM; cb = AgentHarborInitiativesCallbacks();
+      headerSlot: isonim_dom.Element = nil) =
     discard isonim_dom.appendChild(isonim_dom.Node(container), isonim_dom.Node(
-      renderAgentHarborInitiativesPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm, cb)))
+      renderAgentHarborInitiativesPanel[WebRenderer, isonim_dom.Element](WebRenderer(), vm, cb,
+                                                                         headerSlot)))
 
   proc mountAgentHarborProgressPanel*(container: isonim_dom.Element;
                                       vm: InitiativeProgressVM) =

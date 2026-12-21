@@ -307,6 +307,22 @@ func groupsWidthPx(groups: seq[seq[BarItem]]): int =
   if result > 0:
     result += ControlRowTrailPx - ControlGapPx
 
+const
+  # The inbox group's own metrics, the web's (`session_tabs.styl`,
+  # `.session-tab-inbox-group`): its buttons are `height: 1.625em`,
+  # `min-width: 1.625em`, `padding: 0 0.375em`, and the group's flex `gap` is
+  # `0.125em`, at the bar's 16 px font. Measured in StoryBook's sessions-bar
+  # frames at 1440 px (2026-12-16), each control is 28 px wide and 26 px
+  # high, 2 px apart: the group is 88 px. They are the group's, not the
+  # caption bar's tool buttons' (`ControlPx`, `ControlGapPx`), which are a
+  # different web control (`ct-button-image-md`) and stay as they are.
+  InboxControlWPx* = 28
+    ## One control of the group (the bell, Previous, Next): its width.
+  InboxControlHPx* = 26
+    ## Its height, `1.625em`: the bar's content line (`BarContentPx`).
+  InboxGapPx* = 2
+    ## Between two parts of the group, `0.125em`.
+
 proc inboxGroupWidthPx*(g: GInboxGroup): int =
   ## The pixels the inbox group takes on a row: the bell, Previous and Next
   ## as three controls a gap apart, and while auto-switch is on a gap and
@@ -314,21 +330,23 @@ proc inboxGroupWidthPx*(g: GInboxGroup): int =
   ## this much before anything else gives way, and a story frame's fit
   ## reserves it the same way (`sessions_bar_fit`'s `groupWidth`).
   if not g.shown: return 0
-  ControlPx * 3 + ControlGapPx * 2 +
-    (if g.autoOn: ControlGapPx + titlePx(InboxAutoText) else: 0)
+  InboxControlWPx * 3 + InboxGapPx * 2 +
+    (if g.autoOn: InboxGapPx + titlePx(InboxAutoText) else: 0)
 
 proc inboxGroupSegs*(g: GInboxGroup; x, rowY: int): seq[GTopSeg] =
   ## Where each part of the inbox group goes when the group starts at `x`
   ## on a row whose content line is at `rowY`: the bell, Previous and Next
   ## as controls, then the `auto` mark while auto-switch is on. Empty when
   ## the group is not shown. The caption bar lays its group out with this,
-  ## and so does a story frame.
+  ## and so does a story frame. A control is as high as the row's content
+  ## line (`InboxControlHPx` = `BarContentPx`), so it fills that line.
   if not g.shown: return
   var gx = x
   for part in [gtInboxBell, gtInboxPrev, gtInboxNext]:
     result.add GTopSeg(part: part,
-                       rect: PxRect(x: gx, y: rowY - 1, w: ControlPx, h: ControlPx))
-    gx += ControlPx + ControlGapPx
+                       rect: PxRect(x: gx, y: rowY, w: InboxControlWPx,
+                                    h: InboxControlHPx))
+    gx += InboxControlWPx + InboxGapPx
   if g.autoOn:
     result.add GTopSeg(part: gtInboxAuto,
                        rect: PxRect(x: gx, y: rowY, w: titlePx(InboxAutoText),

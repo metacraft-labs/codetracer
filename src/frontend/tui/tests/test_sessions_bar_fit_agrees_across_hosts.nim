@@ -48,6 +48,16 @@
 ## that test fails), and every edge a region declares in `px` is within
 ## `PxTolerance` of the web record's.
 ##
+## The inbox group's width is taken off the line's room before the tabs are
+## fitted, so each host's reference fit is given the group's width as that
+## host drew it: the web's from its record (`sessions-bar-group`, the
+## group's box on the line, measured as the view measures it, to the whole
+## pixel above), GPUI's from the group it drew on the line. The web's and
+## GPUI's groups are compared too: each ends where its line ends, and their
+## widths are within the layout test's tolerance, so the room left for the
+## tabs is the same on both. (The terminal draws no group yet; its fit is
+## held to the reference with none.)
+##
 ## This suite is in `src/frontend/tui/tests/` (the `tui` lane) because it
 ## needs all three hosts in one process and the `tui` lane is the one that
 ## links both isonim-tui and isonim-gpui's shim (`ci/lib/test-lane-files.sh`,
@@ -107,6 +117,9 @@ type
       ## tabs on the line and on each row in the order drawn, `+N`.
     lineX, room, rowWidth: int
       ## Where its line starts and the room it gives the line and a row.
+    group, groupEnd: int
+      ## The inbox group's width on the line (0: none drawn), and where it
+      ## ends (-1: none).
     widths: Widths
     tabs, active, rowCap: int
     overflow: SessionsBarOverflow
@@ -121,7 +134,7 @@ proc referenceFit(f: HostFit): string =
     mins.add(if i == f.active: f.widths.active else: f.widths.tabMin)
     wraps.add(if i == f.active: max(f.widths.active, f.widths.tabWrap) else: f.widths.tabWrap)
   sessionsBarFitText(fitSessionsBar(SessionsBarFitInput(
-    area: f.room, rowWidth: f.rowWidth, groupWidth: 0, chipWidth: f.widths.chip,
+    area: f.room, rowWidth: f.rowWidth, groupWidth: f.group, chipWidth: f.widths.chip,
     gap: f.widths.gap, tabMins: mins, tabWraps: wraps, activeIndex: f.active,
     overflow: f.overflow, rowCap: f.rowCap, rowsAllowed: f.rowsAllowed,
     activeFloor: f.widths.floor)))
@@ -170,6 +183,7 @@ proc webFitOf(capture: JsonNode; fixture: string): tuple[fit: HostFit; problems:
                        rowCap: rowCapOf(terminal = false),
                        rowsAllowed: rowsAllowedOf(terminal = false, screenRows = 0),
                        rowWidth: viewportW - 2 * webBar.SessionsBarRowInsetPx)
+  result.fit.groupEnd = -1
   let (name, rowsName) = case facts.setting.placement
                          of sbpBottom: ("sessions-bar-line-bottom", "sessions-bar-rows-bottom")
                          of sbpTop: ("sessions-bar-line-top", "sessions-bar-rows-top")
@@ -195,6 +209,12 @@ proc webFitOf(capture: JsonNode; fixture: string): tuple[fit: HostFit; problems:
   else:
     result.problems.add "the web record has neither " & name & " nor " & rowsName
     return
+  let group = regions{"sessions-bar-group"}
+  if not group.isNil:
+    # The view reads the group's drawn width rounded up
+    # (`isonim_session_tabs_view.inboxGroupWidthPx`).
+    result.fit.group = int(ceil(group["w"].getFloat - 0.001))
+    result.fit.groupEnd = int(round(group["x"].getFloat + group["w"].getFloat))
   let active = regions{"active-tab"}
   if active.isNil:
     result.problems.add "the web record has no active tab"
@@ -248,7 +268,7 @@ proc gpuiFitOf(fixture: string; w, h: int; mode: DesignMode;
   ## GPUI's drawing of one frame: mounted, read off the plan, taken down.
   ## `plant` changes the drawn tree before it is read (the controls).
   let facts = storyFacts(fixture)
-  result = HostFit(host: "GPUI", tabs: facts.tabs, active: facts.active,
+  result = HostFit(host: "GPUI", tabs: facts.tabs, active: facts.active, groupEnd: -1,
                    overflow: facts.setting.overflow,
                    rowCap: rowCapOf(terminal = false),
                    rowsAllowed: rowsAllowedOf(terminal = false, screenRows = 0))
@@ -278,6 +298,10 @@ proc gpuiFitOf(fixture: string; w, h: int; mode: DesignMode;
   result.hasLine = true
   result.lineX = boxes[line].x
   result.room = boxes[line].w
+  for b in boxes:
+    if b.fact("sb-group") == "line" and b.parent == line:
+      result.group = b.w
+      result.groupEnd = b.x + b.w
   proc tabsOf(strip: int): seq[int] =
     var placed: seq[(int, int)]
     for b in boxes:
@@ -311,7 +335,7 @@ proc terminalFitOf(fixture: string; cols, rows: int; mode: DesignMode;
   if plant != nil: plant(m)
   let setting = m.sessionsBar.setting
   let vm = m.sessions
-  result = HostFit(host: "terminal", tabs: vm.tabs.len, active: vm.activeIndex,
+  result = HostFit(host: "terminal", tabs: vm.tabs.len, active: vm.activeIndex, groupEnd: -1,
                    overflow: setting.overflow, rowCap: rowCapOf(terminal = true),
                    rowsAllowed: rowsAllowedOf(terminal = true, screenRows = rows),
                    rowWidth: cols - 2 * SessionsBarRowInsetCells)
@@ -364,8 +388,19 @@ proc webAgainstGpui(web, gpui: HostFit; placement: SessionsBarPlacement;
   if not web.hasLine: return
   if web.drawn != gpui.drawn:
     result.add at & ": the web drew `" & web.drawn & "` and GPUI `" & gpui.drawn & "`"
+  # The inbox group, at the end of each line, about as wide on both: the
+  # room left for the tabs is the same.
+  let tolerance = int(PxTolerance)
+  for f in [web, gpui]:
+    if f.group <= 0:
+      result.add at & ": " & f.host & " draws no inbox group on the bar's line"
+    elif f.lineX >= 0 and abs(f.groupEnd - (f.lineX + f.room)) > 1:
+      result.add at & ": " & f.host & "'s inbox group ends at " & $f.groupEnd &
+                 ", not at its line's end " & $(f.lineX + f.room)
+  if web.group > 0 and gpui.group > 0 and abs(web.group - gpui.group) > tolerance:
+    result.add at & ": the inbox group is " & $web.group & "px on the web and " &
+               $gpui.group & "px in GPUI, more than " & $tolerance & "px apart"
   if placement == sbpBottom and web.lineX >= 0:
-    let tolerance = int(PxTolerance)
     if abs(web.lineX - gpui.lineX) > tolerance or abs(web.room - gpui.room) > tolerance:
       result.add at & ": the bottom line starts at " & $web.lineX & " on the web (room " &
                  $web.room & ") and at " & $gpui.lineX & " in GPUI (room " & $gpui.room &
@@ -402,7 +437,8 @@ proc acrossHosts(story: CodeTracerStory; record: JsonNode;
           (if term.hasLine: "draws" else: "does not draw") & " the bar's line and the web " &
           (if web.hasLine: "does" else: "does not")
       inc result.compared
-      echo "  ", id, ": web `", web.drawn, "` GPUI `", gpui.drawn, "` terminal `", term.drawn, "`"
+      echo "  ", id, ": web `", web.drawn, "` (group ", web.group, ") GPUI `", gpui.drawn,
+           "` (group ", gpui.group, ") terminal `", term.drawn, "`"
 
 let record = if fileExists(recordPath): parseJson(readFile(recordPath)){"captures"}
              else: newJObject()
@@ -410,7 +446,7 @@ let record = if fileExists(recordPath): parseJson(readFile(recordPath)){"capture
 suite "the sessions bar's fit agrees across the web, GPUI and the terminal":
   test "every frame story at a laptop's and a wide window's size, in both themes":
     let stories = frameStories()
-    check stories.len == 7
+    check stories.len == 9
     var problems: seq[string]
     var compared = 0
     for story in stories:
@@ -737,3 +773,17 @@ suite "the sessions bar's cross-host comparison can fail":
         gr.setStyle(find(root), "width", $(160 + int(PxTolerance) + 1) & "px"))
     check "region inactive-tab-first: w is 163.0px in GPUI, 160.0px on the web" in
       pixels.join(" ")
+
+  test "GPUI's inbox group not at its line's end, or narrower than the web's, is reported":
+    let (problems, _) = acrossHosts(storyOf("bottom"), record,
+      plantGpui = proc(root: GpuiElement) =
+        proc find(n: GpuiElement): GpuiElement =
+          if getAttribute(n, "data-ah-sb-group") == "line": return n
+          for i in 0 ..< childCount(n):
+            let f = find(nthChild(n, i))
+            if not f.isNil: return f
+        let group = find(root)
+        gr.setStyle(group, "width", "40px"))
+    let all = problems.join(" ")
+    check "inbox group ends at" in all
+    check "px on the web and" in all
