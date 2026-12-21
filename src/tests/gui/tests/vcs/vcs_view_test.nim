@@ -22,6 +22,7 @@ import viewmodels/vcs_vm
 import views/isonim_vcs_view
 import views/isonim_unified_diff_view
 from input/pane_presses import pressVcs
+import input/element_operations
 
 proc findByClass(node: MockNode; className: string): MockNode =
   if node.kind == mnkElement and
@@ -44,6 +45,18 @@ proc findAllByClass(node: MockNode; className: string;
 proc findAllByClass(node: MockNode; className: string): seq[MockNode] =
   result = @[]
   findAllByClass(node, className, result)
+
+proc chooseTraceContext(panel: MockNode; id: string): bool =
+  ## Picks context `id` the way a user does: opens the header's Dropdown
+  ## (D-88) and chooses its row.  False when either is missing.
+  let triggers = findAllByClass(panel, "ah-dropdown-trigger")
+  if triggers.len != 1 or
+     not runBoundOperation(triggers[0], "dropdown.toggle", PressInfo()):
+    return false
+  for row in findAllByClass(panel, "ah-dropdown-item"):
+    if row.attributes.getOrDefault("data-ah-dropdown-item", "") == id:
+      return runBoundOperation(row, "dropdown.choose", PressInfo())
+  false
 
 proc findAllByTag(node: MockNode; tag: string; acc: var seq[MockNode]) =
   if node.kind == mnkElement and node.tag == tag:
@@ -194,20 +207,26 @@ suite "VCS panel — trace-context selector in the header (DR-R2)":
 
       let selector = findByClass(panel, "vcs-review-trace-selector")
       check selector != nil
-      let selects = findAllByTag(panel, "select")
-      check selects.len == 1
-      if selects.len == 1:
-        let options = findAllByTag(selects[0], "option")
-        check options.len == 2
-        check options[0].textContent == "latest passing run"
-        check options[1].textContent == "previous run"
-        check options[0].attributes.getOrDefault("value", "") == "0"
-        check options[1].attributes.getOrDefault("value", "") == "1"
-        # The selected context is the one marked, and only that one: an
-        # attribute that is merely present marks an option selected in a real
-        # browser, so an empty `selected=""` on the others would select all.
-        check not options[0].attributes.hasKey("selected")
-        check options[1].attributes.getOrDefault("selected", "") == "selected"
+      # The design system's Dropdown, never a native <select> (D-88): its
+      # trigger shows the selected context; open, its rows are the contexts,
+      # the selected one marked chosen, and only that one.
+      check findAllByTag(panel, "select").len == 0
+      let triggers = findAllByClass(panel, "ah-dropdown-trigger")
+      check triggers.len == 1
+      if triggers.len == 1:
+        check "vcs-review-trace-select" in triggers[0].attributes.getOrDefault("class", "")
+      if triggers.len == 1:
+        check "previous run" in triggers[0].textContent
+        check runBoundOperation(triggers[0], "dropdown.toggle", PressInfo())
+        let rows = findAllByClass(panel, "ah-dropdown-item")
+        check rows.len == 2
+        if rows.len == 2:
+          check rows[0].textContent == "latest passing run"
+          check rows[1].textContent == "previous run"
+          check rows[0].attributes.getOrDefault("data-ah-dropdown-item", "") == "0"
+          check rows[1].attributes.getOrDefault("data-ah-dropdown-item", "") == "1"
+          check "ct-menu-item--chosen" notin rows[0].attributes.getOrDefault("class", "")
+          check "ct-menu-item--chosen" in rows[1].attributes.getOrDefault("class", "")
 
       # It sits in the header, alongside the session title, not in the file
       # list (§2's "The VCS panel header").
@@ -250,18 +269,20 @@ suite "VCS panel — trace-context selector in the header (DR-R2)":
       populateReviewPanelWithContexts(vm)
       check vm.selectedTraceContextId.val == 1
 
-      let selects = findAllByTag(panel, "select")
-      check selects.len == 1
-      if selects.len == 1:
-        r.setInputValue(selects[0], "0")
-        selects[0].fireEvent("change")
-        check vm.selectedTraceContextId.val == 0
+      check chooseTraceContext(panel, "0")
+      check vm.selectedTraceContextId.val == 0
 
-        # ...and the re-render marks the newly chosen option.
-        let options = findAllByTag(panel, "option")
-        check options.len == 2
-        check options[0].attributes.getOrDefault("selected", "") == "selected"
-        check not options[1].attributes.hasKey("selected")
+      # ...and the re-render shows the newly chosen context, marked chosen.
+      let triggers = findAllByClass(panel, "ah-dropdown-trigger")
+      check triggers.len == 1
+      if triggers.len == 1:
+        check "latest passing run" in triggers[0].textContent
+        check runBoundOperation(triggers[0], "dropdown.toggle", PressInfo())
+        let rows = findAllByClass(panel, "ah-dropdown-item")
+        check rows.len == 2
+        if rows.len == 2:
+          check "ct-menu-item--chosen" in rows[0].attributes.getOrDefault("class", "")
+          check "ct-menu-item--chosen" notin rows[1].attributes.getOrDefault("class", "")
 
       dispose()
 
@@ -279,12 +300,7 @@ suite "VCS panel — trace-context selector in the header (DR-R2)":
 
       populateReviewPanelWithContexts(vm)
 
-      let selects = findAllByTag(panel, "select")
-      check selects.len == 1
-      if selects.len == 1:
-        r.setInputValue(selects[0], "0")
-        selects[0].fireEvent("change")
-
+      check chooseTraceContext(panel, "0")
       check reported == 0
       # The host owns the write-back; the view must not have guessed it.
       check vm.selectedTraceContextId.val == 1

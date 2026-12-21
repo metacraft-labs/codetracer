@@ -18,6 +18,7 @@ when defined(js):
 
 import ../viewmodels/frame_viewer_vm
 import ../viewmodels/video_player_vm
+import ./agent_harbor_dropdown_view
 import ../viewmodels/visual_replay_client
 
 # The generic procs expand the DSL at their instantiation site.
@@ -379,6 +380,11 @@ proc modeBadgeDisplay(vm: VideoPlayerVM): string =
 proc liveEdgeBtnDisplay(vm: VideoPlayerVM): string =
   if vm.liveSessionAvailable.val: "inline-flex" else: "none"
 
+const LiveFpsChoices = [
+  ("0", "Paused"), ("0.5", "0.5 FPS"), ("1", "1 FPS"),
+  ("2", "2 FPS"), ("5", "5 FPS"), ("15", "15 FPS")]
+  ## The live preview rates the picker offers: (value, label).
+
 proc fpsOptionValueStr(fps: float): string =
   if fps <= 0.0: "0"
   elif abs(fps - 0.5) < 0.05: "0.5"
@@ -486,22 +492,11 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
               discard
             span(class = "ct-vp-mode-text"):
               text modeBadgeLabel(vm)
-          span(class = "ct-vp-fps"):
-            select(class = "ct-vp-fps-select",
-                   title = "Live preview refresh rate (per session, 1 FPS default)",
-                   ref = fpsSelectEl):
-              option(value = "0"):
-                text "Paused"
-              option(value = "0.5"):
-                text "0.5 FPS"
-              option(value = "1", selected = "selected"):
-                text "1 FPS"
-              option(value = "2"):
-                text "2 FPS"
-              option(value = "5"):
-                text "5 FPS"
-              option(value = "15"):
-                text "15 FPS"
+          # The live preview rate: the design system's Dropdown, never a
+          # native <select>, whose open list the OS draws (D-88). Filled by
+          # the effect below.
+          span(class = "ct-vp-fps", ref = fpsSelectEl):
+            discard
           span(class = "ct-vp-native-res",
                title = "Target native framebuffer resolution (unchanged by panel resize)"):
             text nativeResText(vm)
@@ -772,7 +767,6 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
   markVpIcon[R, N](r, precIcon, "precision")
 
   # Semantic role & accessibility attributes for all 3 scrubbers & viewport
-  r.setAttribute(fpsSelectEl, "aria-label", "Live preview frame rate")
   r.setAttribute(coarseWrap, "role", "slider")
   r.setAttribute(coarseWrap, "data-scrubber-role", "coarse")
   r.setAttribute(coarseWrap, "aria-label", "Coarse visual replay timeline scrubber")
@@ -793,13 +787,32 @@ proc renderVideoPlayerPanelBody[R, N](r: R; vm: VideoPlayerVM): N =
     r.setAttribute(stageEl, "data-viewport-mode", modeStr)
     r.setAttribute(stageEl, "data-viewport-tool", toolStr)
     r.setAttribute(stageEl, "data-spatial-zoom", vm.spatialZoomLabel())
-    r.setAttribute(fpsSelectEl, "value", fpsVal)
     r.setAttribute(fpsSelectEl, "data-live-fps", fpsVal)
-    when defined(js):
-      when N is isonim_dom.Element:
-        proc syncSelectValue(el: isonim_dom.Element; val: cstring) {.importjs: """
-          (function(el, v) { if (el && el.value !== v) el.value = v; })(#, #)""".}
-        syncSelectValue(fpsSelectEl, cstring(fpsVal))
+
+  # The live preview rate picker, redrawn only when the rate changes (a
+  # redraw replaces the trigger the keyboard just returned to).
+  var drawnFps = ""
+  createEffect proc() =
+    let fpsVal = fpsOptionValueStr(vm.livePreviewFps.val)
+    if fpsVal == drawnFps:
+      return
+    drawnFps = fpsVal
+    var shown = ""
+    var choices: seq[DropdownChoice]
+    for (id, label) in LiveFpsChoices:
+      choices.add DropdownChoice(id: id, label: label)
+      if id == fpsVal:
+        shown = label
+    let capturedVm = vm
+    let pick = proc(id: string) =
+      try:
+        capturedVm.setLivePreviewFps(parseFloat(id))
+      except ValueError:
+        discard
+    r.clearChildren(fpsSelectEl)
+    r.appendChild(fpsSelectEl, renderAgentHarborDropdown[R, N](
+      r, shown, choices, fpsVal, pick, cls = "ct-vp-fps-select",
+      title = "Live preview refresh rate (per session, 1 FPS default)"))
 
   # `disabled` is a boolean attribute: present at all, even empty, it
   # disables the slider, so it is set while the player has errored and
@@ -1216,17 +1229,6 @@ when defined(js):
       report();
     })(#, #)""".}
 
-  proc wireFpsSelect(el: isonim_dom.Element;
-                     onChange: proc(fps: float)) {.importjs: """
-    (function(el, onChange) {
-      if (!el || el.__ctVpFpsBound) return;
-      el.__ctVpFpsBound = true;
-      el.addEventListener('change', function() {
-        var v = parseFloat(el.value);
-        if (!isNaN(v)) onChange(v);
-      });
-    })(#, #)""".}
-
   proc syncImageNaturalSize(img: isonim_dom.Element;
                             onSize: proc(w, h: int)) {.importjs: """
     (function(img, onSize) {
@@ -1347,11 +1349,6 @@ when defined(js):
 
     let stageLayoutRev = createSignal(0)
     let capturedVm = vm
-
-    let fpsSel = querySelector(panel, cstring".ct-vp-fps-select")
-    if not isNilElement(fpsSel):
-      wireFpsSelect(fpsSel, proc(fps: float) =
-        capturedVm.setLivePreviewFps(fps))
 
     # FRAMES SIZED (Viewport-Driven-Loading, Decided Q5) + aspect-ratio-preserving
     # Fit/100%/Zoom layout inside the black stage.

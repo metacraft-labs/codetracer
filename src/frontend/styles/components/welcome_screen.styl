@@ -661,6 +661,52 @@ welcome-heading-type()
           font-style: italic;
           color: colors-ui-text-error-primary;
 
+        // The recording backend picker: the design system's Dropdown (D-88),
+        // as wide as the fields around it and dressed like them: the form
+        // field's size, fill and border (`.ct-input-form`), its 14px text, the
+        // field's action border while open.
+        .record-backend-picker
+          position: relative
+          width: 100%
+          margin-bottom: 1em
+
+          .ah-dropdown
+            display: grid
+            width: 100%
+            grid-template-columns: minmax(0, 1fr)
+
+          .ah-dropdown-menu-host
+            right: 0
+
+          .ah-dropdown-menu
+            min-width: 100%
+            box-sizing: border-box
+
+          // The form's 14px, as the fields'.
+          .ah-dropdown-item
+            font-size: 0.875rem
+
+        .record-backend-select
+          width: 100%
+          justify-content: space-between
+          // The fields' own inset (`input`, input.styl: 0.75em of 14px), so
+          // the value lines up with their text.
+          font-size: 0.875rem
+          padding: 0 0.75em
+          font-family: FONT_UI
+          color: colors-ui-text-primary-label
+          cursor: pointer
+
+          .ah-dropdown-arrow
+            background-color: colors-ui-icon-primary-subtle
+
+          &:hover
+            color: colors-ui-text-primary-body
+
+          &[aria-expanded="true"]
+            border-color: colors-ui-border-action
+            color: colors-ui-text-primary-body
+
         .new-record-input-row
           position: relative
           width: 100%

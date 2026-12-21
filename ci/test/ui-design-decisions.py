@@ -168,6 +168,27 @@ def origin_kind_icons(stylesheet):
             if ORIGIN_KIND_ICON.search(LINE_COMMENT.sub("", line))]
 
 
+VIEW_DIRS = (Path("src/frontend/ui"), Path("src/frontend/viewmodel/views"))
+NATIVE_SELECT = re.compile(
+    r"^\s*select\(|createElement\((?:cstring)?\"select\"\)|<select[\s>]"
+)
+NIM_COMMENT = re.compile(r"#.*")
+
+
+def native_selects(source):
+    """The (line number, line) pairs of a Nim view that draws a browser
+    `<select>`: the DSL's `select(`, `createElement("select")` or markup.
+    D-88: the OS draws its open list, so every drop-down is the design
+    system's.  Comments and doc comments may still name one.
+    """
+    found = []
+    for number, line in enumerate(source.splitlines(), 1):
+        code = NIM_COMMENT.sub("", line)
+        if NATIVE_SELECT.search(code):
+            found.append((number, line.strip()))
+    return found
+
+
 def raw_colour_increases(counts, baseline):
     """(path, count, allowed) for every file above its baseline (new files: 0)."""
     return [(path, n, baseline.get(path, 0))
@@ -295,6 +316,15 @@ def run_controls():
     assert unstyled == ["cell-empty", "panel-absence", "seq-empty"], f"control: unstyled {unstyled}"
 
 
+    selects = native_selects(
+        "  ui(r):\n    select(class = \"a\"):\n      option(value = \"1\")\n"
+        "  ## a native <select> in a doc comment\n"
+        "  let s = r.createElement(\"select\")  # select( in a comment\n"
+        "  vm.selectConfig(id)\n  let html = \"<select class='x'>\"\n"
+    )
+    assert [n for n, _ in selects] == [2, 5, 7], f"control: selects on lines {[n for n, _ in selects]}"
+
+
 def main():
     run_controls()
 
@@ -385,6 +415,23 @@ def main():
         print(f"\nAdd it to {EMPTY_STATES_SHEET}: the shared look, and centring in the"
               "\nspace under the panel's header rows. Check it with the panel open"
               f"\nand empty; see D-78 in {DECISIONS_DOC}.")
+        return 1
+
+
+    selects = [
+        (path, number, line)
+        for folder in VIEW_DIRS
+        for path in sorted(folder.rglob("*.nim"))
+        for number, line in native_selects(path.read_text(encoding="utf-8"))
+    ]
+    if selects:
+        print("FAILED: a view draws a browser <select>, whose open list the OS"
+              "\ndraws in its own style (D-88).\n")
+        for path, number, line in selects:
+            print(f"  {path}:{number}: {line}")
+        print("\nUse the design system's Dropdown (`renderAgentHarborDropdown`,"
+              "\nviews/agent_harbor_dropdown_view.nim) with `select-trigger()`"
+              f"\n(button.styl); see D-88 in {DECISIONS_DOC}.")
         return 1
 
     baseline = {}

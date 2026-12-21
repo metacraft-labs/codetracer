@@ -151,6 +151,9 @@ proc findLoadedEdgeByPos(vm: SequenceDiagramVM; position: int): Option[SequenceE
       return some(e)
   none(SequenceEdgeItem)
 
+const CounterDot = "● "
+  ## Leading severity dot: the only coloured part of a counter pill at rest.
+
 proc counterPillText(c: SequenceHeaderCounterItem): string =
   result = c.label & ": " & $c.count
   if c.currentMatchPos.isSome and c.count > 0:
@@ -175,7 +178,7 @@ proc sequenceDiagramLayout*(vm: SequenceDiagramVM; body: PxRect): SequenceDiagra
     result.counterBar = PxRect(x: inner.x, y: y, w: inner.w, h: SeqCounterBarPx)
     var cx = inner.x
     for c in counters:
-      let textW = px(table_overflow.runeMeasure(counterPillText(c))) + 2 * SeqPadPx
+      let textW = px(table_overflow.runeMeasure(CounterDot & counterPillText(c))) + 2 * SeqPadPx
       let stepperW = if c.showStepper: 2 * SeqStepperPx + 4 else: 0
       let totalW = textW + stepperW
       if cx + totalW > inner.x + inner.w and result.counterPills.len > 0:
@@ -307,7 +310,8 @@ proc pillBox(r: GpuiRenderer; rect: PxRect; ground, colour, text: string;
   r.setStyle(result, "overflow", "hidden")
   if attr.len > 0:
     r.setAttribute(result, attr, value)
-  r.appendChild(result, r.createTextNode(text))
+  if text.len > 0:
+    r.appendChild(result, r.createTextNode(text))
 
 proc participantLabel(parts: seq[SequenceParticipantItem]; idx: int): string =
   for p in parts:
@@ -414,14 +418,21 @@ proc drawSequenceDiagram*(r: GpuiRenderer; pane: GpuiElement;
       for c in counters:
         if c.id != pill.counterId:
           continue
+        # Rest: grey pill, only the dot carries the severity colour.
+        # Active (its filter is on): the full severity colours.
+        let (sevFg, sevBg) = severityColours(c.severity)
+        let active = vm.activeCounterId.val == c.id
         let (fg, bg) =
-          if c.count > 0: severityColours(c.severity)
+          if active: (sevFg, sevBg)
+          elif c.count > 0: (SeqTextColour, SeqRaisedGround)
           else: (SeqMutedColour, SeqRaisedGround)
-        let activeBg = if vm.activeCounterId.val == c.id: SeqSelectedGround else: bg
-        let chip = pillBox(r, pill.pillRect, activeBg, fg, counterPillText(c),
+        let chip = pillBox(r, pill.pillRect, bg, fg, "",
                            SeqCounterAttribute, c.id)
+        r.appendChild(chip, textRun(r, CounterDot, sevFg))
+        r.appendChild(chip, textRun(r, counterPillText(c), fg))
         r.setAttribute(chip, "data-ct-seq-counter-count", $c.count)
         r.setAttribute(chip, "data-ct-seq-counter-severity", c.severity)
+        r.setAttribute(chip, "data-ct-seq-counter-active", if active: "true" else: "false")
         r.appendChild(bar, chip)
         if c.showStepper:
           let prevBtn = pillBox(r, pill.prevRect, SeqFieldGround, fg, "◀",

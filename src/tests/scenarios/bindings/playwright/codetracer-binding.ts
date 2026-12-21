@@ -3380,14 +3380,17 @@ function readSurfacePw5Review(root: any): void {
     root.children.push(m);
   }
 
-  // the trace-context selector of the VCS panel's header
-  const tc = all(document, ".vcs-container .vcs-review-trace-select").find((e) => vis(e)) as HTMLSelectElement | undefined;
+  // the trace-context selector of the VCS panel's header: the design
+  // system's Dropdown (D-88), whose wrapper names every choice, open or closed
+  const tc = all(document, ".vcs-container .vcs-review-trace-select").find((e) => vis(e)) as HTMLElement | undefined;
   if (tc) {
-    const opts = Array.from(tc.options);
+    const box = tc.closest(".ah-dropdown");
+    let options: string[] = [];
+    try { options = JSON.parse(box?.getAttribute("data-ah-dropdown-choices") ?? "[]"); } catch { options = []; }
     root.children.push(node("trace-context", tc, {
-      options: opts.map((o) => text(o)),
-      value: text(opts[tc.selectedIndex] ?? null),
-      focused: tc === active,
+      options,
+      value: text(tc.querySelector(".ah-dropdown-value")),
+      focused: !!active && !!box && box.contains(active),
     }));
   }
 

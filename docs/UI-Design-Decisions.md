@@ -2513,6 +2513,44 @@ work.
 14. **Real controls first.** Use native buttons and links where possible. Custom ones
     must behave the same way.
 
+### D-88: Every drop-down is the design system's, never the browser's select box
+
+A browser select box (`<select>`) draws only its closed box in the app's look;
+its open list is drawn by the operating system, in the system font, with the
+system's blue highlight and tick (seen in the Sequence Diagram's preset picker,
+macOS). So no panel or screen uses one. Every pick-one-of-a-list control is the
+design system's Dropdown, `renderAgentHarborDropdown`
+(`views/agent_harbor_dropdown_view.nim`): a button showing the chosen value and
+the Design System chevron (D-57), and, while open, a menu of `.ct-menu-item`
+rows on the shared menu frame (D-61), the chosen row marked `--chosen` (D-18).
+
+- **Look:** every trigger takes `select-trigger()` (button.styl): the panel
+  button look (`control-button()`), the active line while open (D-66), the
+  chevron in `icon/primary/subtle`; size is the caller's. The Welcome screen's
+  backend picker is dressed as the form fields beside it (`.ct-input-form`).
+- **Behaviour:** it opens on the chosen row; Up, Down, Home and End move;
+  Enter or Space picks; Escape closes it and returns to the button; a press
+  outside or focus leaving closes it (`keyboard_focus`, where `.ah-dropdown`
+  is registered).
+- **Converted:** the Sequence Diagram's preset picker, the VCS review's trace
+  context, the Welcome screen's recording backend and the Video Player's live
+  frame rate. The check fails on a new `<select>` in `src/frontend/ui` or
+  `src/frontend/viewmodel/views`. (Nikolay, 2026-12-21.)
+
+```guard
+src/frontend/styles/components/button.styl :: select-trigger()
+src/frontend/styles/components/sequence_diagram.styl :: select-trigger()
+src/frontend/styles/components/vcs.styl :: select-trigger()
+src/frontend/styles/components/video_player.styl :: select-trigger()
+src/frontend/viewmodel/views/keyboard_focus.nim :: { open: '.ah-dropdown-menu', box: '.ah-dropdown', trigger: '.ah-dropdown-trigger' }
+src/frontend/viewmodel/views/agent_harbor_dropdown_view.nim :: ct-menu-item--chosen
+src/frontend/viewmodel/views/agent_harbor_dropdown_view.nim :: # ir1-gate: outside press
+src/frontend/viewmodel/views/isonim_sequence_diagram_view.nim :: renderAgentHarborDropdown
+src/frontend/viewmodel/views/isonim_vcs_view.nim :: renderAgentHarborDropdown
+src/frontend/viewmodel/views/isonim_welcome_screen_view.nim :: renderAgentHarborDropdown
+src/frontend/viewmodel/views/isonim_video_player_view.nim :: renderAgentHarborDropdown
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have
@@ -2542,6 +2580,8 @@ no guard. Reviewers and agents apply them by hand.
   a filled triangle or a typed "▶" / "▾" (D-57).
 - **Drop-downs:** every menu opens inside the app's window, never past its edge.
   Give a new one the shared `dropdown-surface()` look and it does (D-63).
+- **Select boxes:** never a browser `<select>`; use the design system's
+  Dropdown (`renderAgentHarborDropdown`) with `select-trigger()`. Checked (D-88).
 
 ## Open questions
 

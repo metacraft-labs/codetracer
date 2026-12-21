@@ -23,6 +23,7 @@ when defined(js):
   import isonim/web/dom_api as isonim_dom
 
 import ../viewmodels/sequence_diagram_vm
+import ./agent_harbor_dropdown_view
 
 export signals, computation, components
 
@@ -703,46 +704,41 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
   let toolbar = r.createElement("div")
   r.setAttribute(toolbar, "class", "ct-seq-toolbar")
 
-  # Config selector dropdown (visible when `.codetracer/sequence-diagrams/*.toml` exist)
-  let configSelect = r.createElement("select")
-  r.setAttribute(configSelect, "class", "ct-seq-config-select")
-  r.setAttribute(configSelect, "aria-label", "Sequence diagram configuration preset")
-  when N is MockNode:
-    let captureConfig = configSelect
-    r.addEventListener(configSelect, "change", proc() =
-      vm.selectConfig(captureConfig.attributes.getOrDefault("value", "")))
-  when defined(js):
-    when N is isonim_dom.Element:
-      let cfgNode = isonim_dom.Node(configSelect)
-      isonim_dom.addEventListener(cfgNode, cstring"change", proc(ev: isonim_dom.Event) =
-        vm.selectConfig($cfgNode.seqInputValue()))
+  # Config preset dropdown (visible when `.codetracer/sequence-diagrams/*.toml`
+  # exist): the design system's Dropdown (`agent_harbor_dropdown_view`), not a
+  # native <select>, whose open list the OS draws in its own style (D-61, D-63).
+  let configHost = r.createElement("span")
+  r.setAttribute(configHost, "class", "ct-seq-config")
+  r.setAttribute(configHost, "aria-label", "Sequence diagram configuration preset")
+  # The tooltip (the preset's description) is the host's, kept apart: it
+  # arrives after a pick, and a redraw would take the focus off the trigger.
+  createEffect proc() =
+    let desc = vm.activeConfigDescription.val
+    r.setAttribute(configHost, "title",
+      if desc.len > 0: desc else: "Select sequence diagram SLA & layout config")
+  # Redrawn only when what it shows changes: every reload sets the configs
+  # again, and a redraw replaces the trigger the keyboard just returned to.
+  var drawnConfig: tuple[configs: seq[string]; active: string]
+  var drawnOnce = false
   createEffect proc() =
     let configs = vm.availableConfigs.val
     let activeCfg = vm.activeConfig.val
-    let desc = vm.activeConfigDescription.val
-    r.setAttribute(configSelect, "style", if configs.len > 0: "" else: "display:none;")
-    if desc.len > 0:
-      r.setAttribute(configSelect, "title", desc)
-    else:
-      r.setAttribute(configSelect, "title", "Select sequence diagram SLA & layout config")
-    r.clearChildren(configSelect)
-    let defOpt = r.createElement("option")
-    r.setAttribute(defOpt, "value", "")
-    if activeCfg.len == 0:
-      r.setAttribute(defOpt, "selected", "selected")
-    r.appendChild(defOpt, r.createTextNode("Default"))
-    r.appendChild(configSelect, defOpt)
+    if drawnOnce and drawnConfig == (configs, activeCfg):
+      return
+    drawnOnce = true
+    drawnConfig = (configs, activeCfg)
+    r.setAttribute(configHost, "style", if configs.len > 0: "" else: "display:none;")
+    r.clearChildren(configHost)
+    if configs.len == 0:
+      return
+    var choices = @[DropdownChoice(id: "", label: "Default")]
     for cfgName in configs:
-      let opt = r.createElement("option")
-      r.setAttribute(opt, "value", cfgName)
-      if cfgName == activeCfg:
-        r.setAttribute(opt, "selected", "selected")
-      r.appendChild(opt, r.createTextNode(cfgName))
-      r.appendChild(configSelect, opt)
-    when defined(js):
-      when N is isonim_dom.Element:
-        setSeqInputValue(isonim_dom.Node(configSelect), cstring(activeCfg))
-  r.appendChild(toolbar, configSelect)
+      choices.add DropdownChoice(id: cfgName, label: cfgName)
+    let shown = if activeCfg.len > 0: activeCfg else: "Default"
+    let pick = proc(id: string) = vm.selectConfig(id)
+    r.appendChild(configHost, renderAgentHarborDropdown[R, N](
+      r, shown, choices, activeCfg, pick, cls = "ct-seq-config-select"))
+  r.appendChild(toolbar, configHost)
 
   let searchInput = r.createElement("input")
   r.setAttribute(searchInput, "type", "search")
