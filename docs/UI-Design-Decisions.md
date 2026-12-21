@@ -2626,6 +2626,26 @@ src/frontend/styles/components/button.styl :: background-color: colors-ui-surfac
 src/frontend/styles/components/button.styl :: border: BUTTON_BORDER_WIDTH solid colors-ui-border-disabled !important
 ```
 
+### D-91: A back tab's pin and × are the colour of its name
+
+On a panel tab at the back of its group, the pin and the × are painted in the
+same colour as the tab's name: #727272 in the dark theme
+(`text/primary/disabled`), `text/primary/label-subtle` in the light theme.
+When the pointer is over the tab, the name brightens to the label colour and
+the icons with it; an icon under the pointer brightens to the icon hover
+colour. The active tab is unchanged: name and icons in the label / icon colour
+(#C8C8C8 in dark). This replaces D-86's #C8C8C8 at rest for these two icons
+only, and the light theme's 40% opacity on them. (Nikolay, 2026-12-21)
+
+How it is built. `TAB_TITLE_IDLE_COLOR` in `golden_layout.styl` is the back
+tab's name colour (the same tokens `.lm_title` uses, D-78), painted on the pin
+and × of `.lm_tab:not(.lm_active)`.
+
+```guard
+src/frontend/styles/components/golden_layout.styl :: TAB_TITLE_IDLE_COLOR = by-mode(colors-ui-text-primary-disabled, colors-ui-text-primary-label-subtle)
+src/frontend/styles/components/golden_layout.styl :: background-color: TAB_TITLE_IDLE_COLOR
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have

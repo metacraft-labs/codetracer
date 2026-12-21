@@ -208,6 +208,10 @@ pane-tab-title()
 .lm_splitter.lm_dragging .lm_drag_handle
   background-color: colors-ui-border-action
 
+// The title colour of a tab at the back of its group (`.lm_title` below, D-78).
+// Its pin and × take the same colour (D-91, below).
+TAB_TITLE_IDLE_COLOR = by-mode(colors-ui-text-primary-disabled, colors-ui-text-primary-label-subtle)
+
 .lm_title
   // A tab at the back of its group is clickable, not disabled.  In dark the
   // disabled tier still clears AA on the panel; in light it came to 3.08:1
@@ -366,23 +370,33 @@ pane-tab-title()
   margin-right: 0.125rem
   flex-shrink: 0
 
-// On a tab at the BACK of its group, both icons rest at 40% and come up to full
-// strength under the pointer; on the active tab they stay at full strength.
-// Light theme only since 2026-12-19: in the dark theme every icon rests at the
-// icon colour, #C8C8C8, at full strength (D-86).
+// D-91 (Nikolay, 2026-12-21): on a tab at the BACK of its group, the pin and ×
+// are the colour of the tab's name, in both themes; the active tab keeps the
+// icon colour.  They used to rest at the icon colour (#C8C8C8 in dark, D-86;
+// 40% opacity in light), which made them brighter than the name beside them.
+// Hovering the tab brightens the name to the label colour, and the icons with
+// it; hovering an icon brightens it to the icon hover colour, as before.
 //
-// This is the close icon's existing behaviour, but it was never ours: it comes
-// from GoldenLayout's bundled theme (goldenlayout-light-theme.css), which dims
-// `.lm_close_tab` only.  The pin was left at full strength beside a dimmed
-// close, so the two icons of one tab looked unrelated.  Stated here for both,
-// so they cannot drift and neither depends on that sheet loading after ours.
+// `opacity: 1` also overrides GoldenLayout's bundled light theme
+// (goldenlayout-light-theme.css), which dims `.lm_close_tab`.  Colour only:
+// no layout cost.
 .lm_header .lm_tab:not(.lm_active)
   .lm_close_tab,
   .lm_pin_tab
-    opacity: by-mode(1, 0.4)
+    background-color: TAB_TITLE_IDLE_COLOR
+    opacity: 1
+    transition: background-color 150ms ease
 
-    &:hover
-      opacity: 1
+    @media (prefers-reduced-motion: reduce)
+      transition: none
+
+  &:hover
+    .lm_close_tab,
+    .lm_pin_tab
+      background-color: colors-ui-text-primary-label
+
+      &:hover
+        background-color: TAB_ICON_COLOR_HOVER
 
 // 24px tab, centred in the 32px header: 4px + 24px + 4px.
 //
