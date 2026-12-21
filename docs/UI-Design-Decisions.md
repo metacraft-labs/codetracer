@@ -1979,7 +1979,64 @@ the same fix (Nikolay, 2026-12-17): the body text dims to 60 % (was 50 %,
 4.47:1; now about 5.8:1), and coloured words (green 2.4:1, yellow 2.88:1)
 show in that dimmed body colour until printed.
 
+**Standing rule, now checked (Nikolay, 2026-12-19).** Every panel's empty
+message sits in the middle of the panel: centred across, and centred down the
+space the panel's header rows (toolbar, search, column headings) leave above
+any footer. It also takes the shared look above. This holds for every panel,
+including new ones and panels that are rebuilt. A panel's message goes in
+`empty_states.styl` and nowhere else, and is checked with the panel open and
+empty.
+
+It was a written rule only, and six panels still showed their message at the
+top (found 2026-12-19 from a screenshot of the Event Log):
+
+- Event Log: rebuilt on its own scroller (HSF-D6), it pinned the message 2em
+  from the top, and the DataTables centring above no longer reached it. The
+  message now covers the list under the column headings and centres in it.
+- Agent Workspace: the message's slot was only as tall as the text.
+- Verification: the pane and the counterexample were only as tall as their
+  text, so the note and "No counterexample is open." sat under "not run".
+- Cell History: never in the shared rule (12px, a raw grey); its empty list
+  took the spare height.
+- Sequence Diagram: the message is drawn inside the diagram's scrolling area,
+  in a slot one row tall, under the participant header (and was 12px in the
+  label colour).
+- Extensions: never in the shared rule; both columns (the list, and the
+  detail of the chosen extension) now centre their own message.
+
+CI had the same gap ("No CI runs match the current filter.", and a CI log
+tab's "Virtual log closed.") and takes the rule too.
+
+Two checks keep it:
+
+- `ci/test/ui-design-decisions.py` (source, seconds): every empty-message
+  class a panel's view gives an element (`*-empty`, `*-empty-overlay`,
+  `*-empty-state`, `*-absence`, `*-no-repo-message`, `empty-overlay`) is named
+  in `empty_states.styl`, or is in `EMPTY_MESSAGE_EXEMPT` with its reason:
+  Agent Harbor's own views, the command palette's drop-down, lines inside a
+  dialog's or pop-over's list, Test Results' note under its headline, and the
+  Chronology view, which no panel mounts.
+- `src/tests/gui/tests/empty-states/empty-state-centring-guard.spec.ts`
+  (browser, with the built stylesheet, both themes, in
+  `just test-css-contrast-guards`): lays out each fixed panel's empty markup,
+  as its view emits it, and measures that the message's text is within 6px of
+  the centre of its space. It also puts each panel's old layout back and
+  checks that it is reported.
+
+To check a panel by hand, open it on a trace where it has nothing to show (the
+all-variables test trace has no events, so the Event Log, after a search that
+matches nothing, is empty).
+
 ```guard
+src/frontend/styles/components/empty_states.styl :: .agent-workspace-container > div:has(> .agent-workspace-empty)
+src/frontend/styles/components/empty_states.styl :: .ct-verification-pane:has(.ct-counterexample-closed)
+src/frontend/styles/components/empty_states.styl :: .isonim-cell-history.cell-history-component > .cell-history-empty
+src/frontend/styles/components/empty_states.styl :: .ct-seq-viewport > .ct-seq-spacer:has(.ct-seq-empty)
+src/frontend/styles/components/empty_states.styl :: .ct-extensions-page .ct-ext-body .ct-ext-empty
+src/frontend/styles/components/empty_states.styl :: .ci-panel > .ci-empty-state:not(.hidden),
+src/frontend/styles/components/event_log.styl :: top: 1.75rem
+ci/test/ui-design-decisions.py :: def unstyled_empty_messages(
+justfile :: tests/empty-states/empty-state-centring-guard.spec.ts
 src/frontend/styles/components/empty_states.styl :: .repl-msg-wrapper,
 src/frontend/styles/components/empty_states.styl :: .test-results-empty:not(.hidden),
 src/frontend/styles/components/repl.styl :: empty_states.styl (D-78).
