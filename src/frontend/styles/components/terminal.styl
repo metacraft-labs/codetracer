@@ -221,6 +221,14 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
     box-sizing: border-box
     text-align: center
 
+  // The cell picked for Cell History (part 43): a 1px outline in the action
+  // colour, drawn inside the cell so it never covers its neighbours. It was a
+  // fixed indigo outline with an 8px glow and a tinted fill, set inline.
+  .terminal-cell-selected
+    outline: 0.0625rem solid colors-ui-border-action
+    outline-offset: -0.0625rem
+    border-radius: 0.125rem
+
   // --- The Raw view (a layout's saved `raw` view) ----------------------------
   .terminal-raw
     flex-direction: column

@@ -517,6 +517,11 @@ proc styledSpan[R](r: R; text: string; style: TermAttrs): auto =
     r.setAttribute(result, "class", ansi)
   r.appendChild(result, r.createTextNode(text))
 
+proc withAnsiClasses(base: string; attrs: TermAttrs): string =
+  ## `base` plus the run's `ansi-fg-N` / `ansi-bg-N` classes, if any.
+  let ansi = ansiClassOf(attrs)
+  if ansi.len > 0: base & " " & ansi else: base
+
 proc styleToolbarBtn[R, N](r: R; btn: N; baseClass: string; active: bool) =
   ## The Raw view's filter and Hex buttons: their look is terminal.styl's
   ## (D-77); only the pressed state is set here.
@@ -536,7 +541,10 @@ proc emitAsciiChunk[R, N](r: R; rowNode: N; text: string; attrs: TermAttrs;
   if text.len == 0 or cellCount <= 0:
     return
   let span = styledSpan(r, text, attrs)
-  r.setAttribute(span, "class", "terminal-screen-run")
+  # Keep `styledSpan`'s `ansi-fg-N` / `ansi-bg-N`: the theme repaints the
+  # sixteen colours through them (ansi_palette.styl). Setting the class alone
+  # dropped them, so the Screen view kept the dark palette in the light theme.
+  r.setAttribute(span, "class", withAnsiClasses("terminal-screen-run", attrs))
   r.setAttribute(span, "data-col-start", $startCol)
   r.setAttribute(span, "data-col-end", $(startCol + cellCount))
   r.setAttribute(span, "data-cell-count", $cellCount)
@@ -548,17 +556,12 @@ proc emitSingleCellGlyph[R, N](r: R; rowNode: N; glyphText: string;
                                selected: bool) =
   mixin setAttribute, setStyle, appendChild
   let span = styledSpan(r, glyphText, attrs)
-  r.setAttribute(span, "class",
+  r.setAttribute(span, "class", withAnsiClasses(
     if selected: "terminal-cell-glyph terminal-cell-selected"
-    else: "terminal-cell-glyph")
+    else: "terminal-cell-glyph", attrs))
   r.setAttribute(span, "data-col", $col)
   r.setAttribute(span, "data-cell-width", $cellW)
   r.setStyle(span, "width", cellWidthCss(cellW))
-  if selected:
-    r.setStyle(span, "outline", "1.5px solid #818cf8")
-    r.setStyle(span, "box-shadow", "0 0 8px rgba(129,140,248,0.85)")
-    r.setStyle(span, "background-color", "rgba(99,102,241,0.34)")
-    r.setStyle(span, "border-radius", "2px")
   r.appendChild(rowNode, span)
 
 proc renderScreenRows[R, N](r: R; grid: N; screen: TermScreen;

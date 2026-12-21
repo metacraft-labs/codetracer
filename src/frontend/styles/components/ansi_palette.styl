@@ -33,3 +33,20 @@ if COLOR_MODE is defined and COLOR_MODE == "Light"
       color: c !important
     .ansi-bg-{i}
       background-color: alpha(c, 0.16) !important
+
+// The dark themes' sixteen (part 43, Nikolay 2026-12-20: the old palette's
+// pure 187/255 primaries are not the Design System's). The same roles as the
+// light set, in the editor's dark code colours (Dracula): red = error,
+// green = function, yellow = string, blue = number, magenta = keyword,
+// cyan = type. Black is the tertiary code grey, so it still reads on the dark
+// panel (pure black did not); white the secondary grey; bright black the
+// comment colour; bright white the primary code colour. Backgrounds are tints,
+// as in the light theme.
+else
+  ANSI_DARK = colors-editor-syntax-tertiary colors-editor-syntax-error colors-editor-syntax-function colors-editor-syntax-string colors-editor-syntax-number colors-editor-syntax-keyword colors-editor-syntax-type colors-editor-syntax-secondary colors-editor-syntax-comment colors-editor-syntax-error colors-editor-syntax-function colors-editor-syntax-string colors-editor-syntax-number colors-editor-syntax-keyword colors-editor-syntax-type colors-editor-syntax-primary
+
+  for c, i in ANSI_DARK
+    .ansi-fg-{i}
+      color: c !important
+    .ansi-bg-{i}
+      background-color: alpha(c, 0.16) !important
