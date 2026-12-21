@@ -2555,6 +2555,17 @@ src/frontend/viewmodel/views/isonim_welcome_screen_view.nim :: renderAgentHarbor
 src/frontend/viewmodel/views/isonim_video_player_view.nim :: renderAgentHarborDropdown
 ```
 
+### D-89: No line above the status bar
+
+The status bar has no border, outline or inset shadow on its top edge. Its own
+background and the gap above it already set it apart from the panels, as at
+every other edge of the layout. A 1px inset hairline (`divider-subtle`) drawn
+there read as a stray border, so it was removed. (Nikolay, 2026-12-21.)
+
+```guard
+src/frontend/styles/components/status_bar.styl :: box-shadow: none
+```
+
 ### D-90: Four button heights; a button is a box, a pill is a capsule
 
 Buttons and labels were easy to confuse: the smallest button (20px, 4px
