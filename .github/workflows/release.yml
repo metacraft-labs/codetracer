@@ -313,11 +313,52 @@ jobs:
             [ -s "dist/$f" ] || { echo "::error::dist/$f is empty"; exit 1; }
           done
 
-      - name: Import the release signing key
-        uses: crazy-max/ghaction-import-gpg@e89d40939c28e39f97cf32126055eeae86ba74ec # v6.3.0
-        with:
-          gpg_private_key: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
-          passphrase: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
+      - name: "Import the release signing key"
+        # A first-party import: the key and its passphrase are read from this
+        # step's environment only and are fed to gpg on standard input, never on a
+        # command line or to a third-party action. They are moved into shell
+        # variables and unexported before anything is started, so neither gpg nor
+        # the gpg-agent it launches inherits them. The keyring is a fresh 0700
+        # directory under RUNNER_TEMP, exported to the later steps as GNUPGHOME,
+        # and the last step of this job removes it. The agent is configured the
+        # way the previous import action configured it: the passphrase is preset
+        # for every key grip, so `gpg --detach-sign` needs no pinentry.
+        shell: bash
+        env:
+          RELEASE_GPG_KEY: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
+          RELEASE_GPG_PASSPHRASE: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
+        run: |
+          set -euo pipefail
+          key=$RELEASE_GPG_KEY
+          pass=$RELEASE_GPG_PASSPHRASE
+          unset RELEASE_GPG_KEY RELEASE_GPG_PASSPHRASE
+          [ -n "$key" ] || { echo "::error::the release signing key is not available to this job"; exit 1; }
+          umask 077
+          GNUPGHOME="$(mktemp -d "$RUNNER_TEMP/gnupg.XXXXXX")"
+          chmod 700 "$GNUPGHOME"
+          export GNUPGHOME
+          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
+          printf '%s\n' 'default-cache-ttl 21600' 'max-cache-ttl 31536000' 'allow-preset-passphrase' \
+            > "$GNUPGHOME/gpg-agent.conf"
+          gpgconf --launch gpg-agent
+          case "$key" in
+            *'-----BEGIN PGP PRIVATE KEY BLOCK-----'*) printf '%s\n' "$key" ;;
+            *) printf '%s' "$key" | base64 -d ;;
+          esac | gpg --batch --yes --import
+          key=
+          if [ -n "$pass" ]; then
+            hex="$(printf '%s' "$pass" | od -An -v -tx1 | tr -d ' \n' | tr 'abcdef' 'ABCDEF')"
+            pass=
+            grips="$(gpg --batch --with-colons --with-keygrip --list-secret-keys | awk -F: '$1 == "grp" { print $10 }')"
+            [ -n "$grips" ] || { echo "::error::no secret key was imported"; exit 1; }
+            replies="$(for grip in $grips; do printf 'PRESET_PASSPHRASE %s -1 %s\n' "$grip" "$hex"; done | gpg-connect-agent)"
+            hex=
+            if printf '%s\n' "$replies" | grep -q '^ERR'; then
+              echo "::error::gpg-agent refused the passphrase preset"
+              exit 1
+            fi
+          fi
+          gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print "imported key " $10; exit }'
 
       # Each asset gets a detached signature, SHA256SUMS lists every asset, and
       # SHA256SUMS is itself signed (package-distribution.md §7.1). The key is
@@ -452,3 +493,16 @@ jobs:
             -f "client_payload[repository]=${GITHUB_REPOSITORY}" \
             -f "client_payload[tag]=${TAG}"
           echo "::notice::Asked metacraft-labs/metacraft-desktop-packages to add ${TAG}'s packages to deb.metacraft-labs.com and rpm.metacraft-labs.com. Follow it at https://github.com/metacraft-labs/metacraft-desktop-packages/actions/workflows/publish-release.yaml"
+
+      - name: "Remove the release signing key"
+        # Runs whatever happened before it, including a cancelled job: stop the
+        # agent that holds the preset passphrase and delete the keyring.
+        if: always()
+        shell: bash
+        run: |
+          case "${GNUPGHOME:-}" in
+            "$RUNNER_TEMP"/gnupg.*)
+              gpgconf --kill gpg-agent || true
+              rm -rf -- "$GNUPGHOME"
+              ;;
+          esac
