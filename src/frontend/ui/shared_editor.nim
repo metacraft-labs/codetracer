@@ -287,6 +287,12 @@ type
       ## Monaco's `ViewLines._maxLineWidth`: the widest line drawn since the
       ## editor was laid out, which decides whether its horizontal scrollbar
       ## shows.
+    vbarHiddenByOption: bool
+      ## The scrollbar setting is `never` only because Monaco's
+      ## `scrollbar.vertical: "hidden"` said so, which is about the VERTICAL
+      ## bar: the horizontal one still shows while a line is longer than the
+      ## view (a whole-commit Unified Diff's sections, which leave their
+      ## up-and-down scroll to the document; Nikolay, 2026-12-21).
     zones: seq[ZoneRec]
     nextZoneId: int
     widgets: seq[WidgetRec]
@@ -1409,6 +1415,7 @@ proc applyChromeFromOptions*(ed: SharedEditor; opts: JsObject) =
     if not isNilOrUndef(sb) and not isNilOrUndef(sb["vertical"]):
       applyChromeEntry(ed.chromeSettings, "scrollbar.visibility",
                        $jsStr(sb["vertical"]), probs)
+      ed.vbarHiddenByOption = $jsStr(sb["vertical"]) == "hidden"
   let ctGut = opts["ctGutter"]
   if not isNilOrUndef(ctGut):
     for key in ["style", "showGitChanges", "showDiagnostics",
@@ -1423,6 +1430,7 @@ proc applyChromeFromOptions*(ed: SharedEditor; opts: JsObject) =
 
 proc setChromeSettings*(ed: SharedEditor; settings: EditorChromeSettings) =
   ed.chromeSettings = settings.normalized
+  ed.vbarHiddenByOption = false
   ed.requestRender()
 
 proc setGitDiffLines*(ed: SharedEditor; lines: Table[int, OverviewMarkerKind]) =
@@ -2132,7 +2140,10 @@ proc render*(ed: SharedEditor) =
   let hbarPx = ed.horizontalScrollbarPx
   let maxLeft = ed.maxScrollLeft
   if not ed.hbar.isNil:
-    if hbarPx > 0 and maxLeft > 0 and sbVis != svNever:
+    # `never` from `scrollbar.vertical: "hidden"` hides only the vertical
+    # bar, as in Monaco; `scrollbar.horizontal: "hidden"` is
+    # `horizontalScrollbarPx`'s to answer.
+    if hbarPx > 0 and maxLeft > 0 and (sbVis != svNever or ed.vbarHiddenByOption):
       let trackW = max(0, ed.width - ed.contentLeftPx -
                           (if showVbar: ScrollbarPx else: 0))
       let viewW = max(1, ed.textViewportWidth)
@@ -2153,6 +2164,10 @@ proc render*(ed: SharedEditor) =
   ed.linesContent.setStyle("height", cstring($max(1, lay.contentHeight) & "px"))
   ed.scheduleTextarea()
   ed.root.setAttr("data-ct-scrollbar-visibility", cstring($sbVis))
+  # The rule below that hides the horizontal bar under `never` lets it be
+  # while only the vertical one was hidden (`vbarHiddenByOption`).
+  if ed.vbarHiddenByOption: ed.root.setAttr("data-ct-vbar-only-hidden", "1")
+  else: discard ed.root.removeAttribute(cstring"data-ct-vbar-only-hidden")
   ed.root.setAttr("data-ct-overview-ruler",
     cstring(if ed.chromeSettings.scrollbar.overviewRuler.enabled: "true" else: "false"))
   ed.root.setAttr("data-ct-overview-lanes",
@@ -2739,6 +2754,8 @@ proc nearestSharedEditorRoot(ev: JsObject): JsObject {.importjs:
   ## press handler redraws its lines, which detaches the pressed span, so the
   ## target's ancestors no longer lead to it by the time the event bubbles on.
 
+proc hbarPinOf(bar: JsObject): JsObject {.importjs: "(#.__ctPinY || 0)".}
+
 proc setScrollbarNear(ed: SharedEditor; nearV, nearH: bool) =
   ## Only a change touches the DOM: a class on the root, which the handles'
   ## transform follows (text_editor.styl).
@@ -2759,7 +2776,11 @@ proc trackScrollbarProximity(ed: SharedEditor; ev: JsObject) =
   ## document scrolls.
   let r = rectOf(ed.root)
   let toRight = jsNum(r.right) - jsNum(ev.clientX)
-  let toBottom = jsNum(r.bottom) - jsNum(ev.clientY)
+  # A whole-commit diff section's horizontal bar may be pinned up to the
+  # pane's bottom edge (`__ctPinY`, isonim_unified_diff_view.pinSectionHBars):
+  # the edge it is near is where the bar is drawn.
+  let pinY = if ed.hbar.isNil: 0.0 else: jsNum(hbarPinOf(ed.hbar))
+  let toBottom = jsNum(r.bottom) + pinY - jsNum(ev.clientY)
   ed.setScrollbarNear(toRight >= 0.0 and toRight <= float(ScrollbarNearPx),
                       toBottom >= 0.0 and toBottom <= float(ScrollbarNearPx))
 
@@ -3557,7 +3578,7 @@ proc installSharedEditorStyles() =
 .ct-shared-editor .scrollbar.horizontal.dragging .slider,
 .ct-shared-editor .scrollbar.horizontal .slider:active {
   bottom: 2px; height: 6px; opacity: 0.68; }
-.ct-shared-editor[data-ct-scrollbar-visibility="never"] .scrollbar.horizontal { display: none !important; }
+.ct-shared-editor[data-ct-scrollbar-visibility="never"]:not([data-ct-vbar-only-hidden]) .scrollbar.horizontal { display: none !important; }
 .ct-shared-editor .ct-find-widget { background: var(--vscode-editorWidget-background, #252526);
   border: 1px solid var(--vscode-widget-border, #454545); padding: 4px; gap: 4px; }
 .ct-shared-editor .ct-find-widget .ct-find-input,

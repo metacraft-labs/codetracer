@@ -6,6 +6,7 @@ PANEL_SCROLLBAR_SIZE ?= 0.5rem
 SCROLLBAR_NEAR_SCALE ?= 2
 SCROLLBAR_NEAR_OPACITY ?= 0.4
 SCROLLBAR_NEAR_DURATION ?= 0.15s
+SCROLLBAR_THUMB_BRIGHT ?= by-mode(colors-neutral-cold-300, colors-neutral-stone-550)
 // PLAT-51: A LIST PANE'S SCROLLBAR IS A SCRUBBER over the pane's whole
 // population (Scrollbar-Scrubbers.md): the Event Log, the Call Trace and the
 // Terminal Output's line view. The container's own scrollbar is hidden — its
@@ -50,7 +51,6 @@ SCROLLBAR_NEAR_DURATION ?= 0.15s
   background: colors-ui-surface-primary-tertiary
   transition: transform SCROLLBAR_NEAR_DURATION ease-out, opacity SCROLLBAR_NEAR_DURATION ease-out, background-color SCROLLBAR_NEAR_DURATION ease-out
 
-  &:hover,
   .ct-list-scrubber.ct-scrolling &
     background: colors-ui-surface-primary-tertiary-hover
 
@@ -58,7 +58,13 @@ SCROLLBAR_NEAR_DURATION ?= 0.15s
   .ct-list-scrubber:active &
     transform: scaleX(SCROLLBAR_NEAR_SCALE)
     opacity: SCROLLBAR_NEAR_OPACITY
-    background: colors-ui-surface-primary-tertiary-hover
+    background: SCROLLBAR_THUMB_BRIGHT
+
+  // Under the pointer or held: bright and solid (shared_widgets.styl).
+  .ct-list-scrubber &:hover,
+  .ct-list-scrubber:active &
+    opacity: 1
+    background: SCROLLBAR_THUMB_BRIGHT
 
 .ct-list-scrubber-mark
   position: absolute
@@ -101,7 +107,6 @@ SCROLLBAR_NEAR_DURATION ?= 0.15s
   background: colors-ui-surface-primary-tertiary
   transition: transform SCROLLBAR_NEAR_DURATION ease-out, opacity SCROLLBAR_NEAR_DURATION ease-out, background-color SCROLLBAR_NEAR_DURATION ease-out
 
-  &:hover,
   .ct-hscrubber.ct-scrolling &
     background: colors-ui-surface-primary-tertiary-hover
 
@@ -109,4 +114,9 @@ SCROLLBAR_NEAR_DURATION ?= 0.15s
   .ct-hscrubber:active &
     transform: scaleY(SCROLLBAR_NEAR_SCALE)
     opacity: SCROLLBAR_NEAR_OPACITY
-    background: colors-ui-surface-primary-tertiary-hover
+    background: SCROLLBAR_THUMB_BRIGHT
+
+  .ct-hscrubber &:hover,
+  .ct-hscrubber:active &
+    opacity: 1
+    background: SCROLLBAR_THUMB_BRIGHT

@@ -1175,6 +1175,16 @@ motion); it shrinks back as the pointer moves away, and stays 16px while it
 is dragged. It is a transform, so it costs no layout, and the width drawn is
 the width that can be grabbed. (Nikolay, 2026-12-18)
 
+**Bright under the pointer and while held.** Every scrollbar's thumb (the
+browser's bar, the drawn bars of the code editor, every pane and the list
+scrubbers, and Monaco's) is much brighter while the pointer is on it and
+while it is pressed or dragged: `SCROLLBAR_THUMB_BRIGHT` (shared_widgets.styl),
+grey 300 #919191 on dark and stone 550 #959189 on light, where the thumb rests
+at #333333 / stone 250, and drawn solid (a held thumb was drawn at 40%). The
+pointer only near the edge shows that colour at 40%; lit while the wheel
+scrolls keeps the quieter hover colour. The tracepoint trace table keeps its
+own, already brighter, colour (#C8C8C8). (Nikolay, 2026-12-21)
+
 **Rows run on under the bar.** A row's background (the current line, the
 stop's row, every whole-row mark) continues under the vertical bar to the
 pane's edge, through its transparent strip (`ct-vbar-rows`, drawn with the
@@ -1193,6 +1203,25 @@ Menus, dropdowns, popovers, text fields and areas under 48px keep the
 browser's bar. Areas are found by one observer per pane that looks only at
 what was added; it measured about 0.1% of the work while stepping.
 (Nikolay, 2026-12-18)
+
+**Sideways bars too.** A list whose vertical bar is a scrubber (the Call
+Trace) still gets the editor's horizontal bar when its rows are wider than
+the pane; it stops short of the scrubber's track. An area is checked again
+when its classes, its inline `overflow` or its size change, so a view that
+turns sideways scrolling on later (the Call Trace's fit, the Variables, the
+Terminal Output's Screen view) gets the bar with it, and a view that renders
+its class list anew no longer lets the browser's bar show beside the drawn
+one. Before, the Call Trace and the Terminal Output's Screen view showed the
+browser's 8px bar. The whole-commit Unified Diff's files hide only their
+VERTICAL bar (the document scrolls them up and down), so each file whose
+lines are longer than the pane has its own horizontal bar under its last
+line; hiding the vertical bar used to hide that one too, and a long line
+could be reached only by a sideways swipe. That bar stays on screen while
+any of its file is: a file that runs past the bottom of the pane has its bar
+drawn at the pane's bottom edge (never above the file's own top), and it
+goes back under the file's last line once that line is in view. It is moved
+by a transform, at most once a frame (about 0.02ms a frame while
+scrolling). (Nikolay, 2026-12-21)
 
 **Row backgrounds.** A background that covers a whole row (the stop's grey
 row, the current line) reaches the editor's right edge at every sideways

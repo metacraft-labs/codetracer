@@ -1,5 +1,9 @@
 @import "../generated/index"
 @import "font_stacks"
+// Every scrollbar's bright thumb (shared_widgets.styl), for sheets compiled
+// without it.
+SCROLLBAR_THUMB_BRIGHT ?= by-mode(colors-neutral-cold-300, colors-neutral-stone-550)
+
 // The omnibox as the composer for agent instructions
 // (isonim_agent_harbor_composer_view.nim, CTF-P2c). A file of its own, as
 // agent_harbor_activity.styl is, so the composer's rules stay apart from
@@ -165,11 +169,14 @@ AH_COMPOSER_MORE_LINE = 2.0625rem
     background: colors-ui-border-primary
     border-radius: 0.25rem
 
-  // Hover and drag share one lighter colour, as every scrollbar does.
-  &::-webkit-scrollbar-thumb:hover,
-  &::-webkit-scrollbar-thumb:active,
+  // Lit while scrolling: a lighter colour.
   &.ct-scrolling::-webkit-scrollbar-thumb
     background: colors-ui-border-primary-hover
+
+  // On the thumb, or held: every scrollbar's bright colour (shared_widgets.styl).
+  &::-webkit-scrollbar-thumb:hover,
+  &::-webkit-scrollbar-thumb:active
+    background: SCROLLBAR_THUMB_BRIGHT
 
   // While the body is scrolled past its start: the matching quiet line
   // pinned to its top edge, its hairline under it, so a scrolled body is

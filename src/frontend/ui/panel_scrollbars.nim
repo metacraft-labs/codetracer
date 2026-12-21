@@ -73,6 +73,35 @@ proc observeAdded(target: JsObject; cb: proc(added: JsObject))
       cb(added);
     }).observe(t, {childList: true, subtree: true});
   })(#, #)""".}
+proc observeScrollSwitch(target: JsObject; cb: proc())
+  {.importjs: """(function(t, cb) {
+    // A class change that is not the scroll light (`ct-scrolling`, toggled
+    // at each scroll's start and end) or this module's own class, or a
+    // change to the inline `overflow` (the Call Trace turns its sideways
+    // scroll on only while a row is wider than the pane, table_fit_dom).
+    // Other inline styles change often (the Terminal Output's spacers) and
+    // are let by.
+    var classKey = function(c) {
+      return (' ' + (c || '') + ' ').replace(/ ct-scrolling | ct-panel-scrolled /g, ' ')
+        .trim().split(/ +/).sort().join(' ');
+    };
+    var styleKey = function(st) {
+      return ((st || '').match(/overflow[^;]*/g) || []).join(';');
+    };
+    new MutationObserver(function(records) {
+      for (var i = 0; i < records.length; i++) {
+        var r = records[i];
+        var changed = r.attributeName === 'class'
+          ? (!t.classList.contains('ct-panel-scrolled') ||
+             classKey(r.oldValue) !== classKey(t.className))
+          : styleKey(r.oldValue) !== styleKey(t.getAttribute('style'));
+        if (changed) { cb(); return; }
+      }
+    }).observe(t, {attributes: true, attributeFilter: ['class', 'style'], attributeOldValue: true});
+  })(#, #)""".}
+  ## Calls `cb` when the area may have started or stopped scrolling on an
+  ## axis, or lost `ct-panel-scrolled` to a view that renders its class
+  ## list anew.
 proc setStyle(e: JsObject; name, value: cstring)
   {.importjs: "#.style.setProperty(#, #)".}
 proc addClass(e: JsObject; name: cstring) {.importjs: "#.classList.add(#)".}
@@ -122,9 +151,23 @@ type
     queued, active: bool
     right, bottom: float
       ## The area's right and bottom edges on screen; NaN until read.
+    scrubbedV: bool
+      ## A list scrubber draws this area's vertical track (`.ct-scrubbed`):
+      ## only the horizontal bar is drawn here, and it stops short of that
+      ## track as it does of this host's own vertical one.
+    axes: int
+      ## Which axes the area scrolls by CSS (`scrollAxes`), read when it is
+      ## found and again after its classes, its inline `overflow` or its
+      ## size change: a view can turn its sideways scroll on after it was
+      ## first seen (the Call Trace, the Variables, the Terminal Output's
+      ## Screen view), and the bar comes with it.
+    axesStale: bool
   ScrubberWatch = ref object
     scroller: JsObject
     right, bottom: float
+
+proc newBar(p: PanelScrollbar; axis: Axis): Bar
+proc addBars(p: PanelScrollbar)
 
 proc strip(a: Axis): int =
   if a == axV: ScrollbarPx else: HScrollbarPx
@@ -138,21 +181,33 @@ proc place(p: PanelScrollbar) =
     for b in p.bars:
       if not b.isNil: b.track.setStyle("display", "none")
     return
+  if p.axesStale:
+    p.axesStale = false
+    p.axes = p.scroller.scrollAxes
+    p.addBars()
   let cw = jsNum(p.scroller.clientWidth)
   let chh = jsNum(p.scroller.clientHeight)
   let big = cw >= MinAreaPx and chh >= MinAreaPx
   if big != p.active:
     p.active = big
-    if big: p.scroller.addClass("ct-panel-scrolled")
-    else: p.scroller.removeClass("ct-panel-scrolled")
+    if not big: p.scroller.removeClass("ct-panel-scrolled")
+  # Put back after a view renders its class list anew, which dropped it and
+  # let the browser's bar show beside this one (the Terminal Output's Screen
+  # view, 2026-12-21).
+  if big and not p.scroller.hasClass("ct-panel-scrolled"):
+    p.scroller.addClass("ct-panel-scrolled")
   let sr = rectOf(p.scroller)
   let lr = rectOf(p.layer)
   let left = jsNum(sr.left) - jsNum(lr.left)
   let top = jsNum(sr.top) - jsNum(lr.top)
-  let showV = big and not p.bars[axV].isNil and
+  let showV = big and not p.bars[axV].isNil and (p.axes and 1) != 0 and
               jsNum(p.scroller.scrollHeight) > chh + 1.0
-  let showH = big and not p.bars[axH].isNil and
+  # An area that has since got a horizontal scrubber of its own
+  # (`.ct-hscrubbed`, the Terminal Output's lines) is drawn by it alone.
+  let showH = big and not p.bars[axH].isNil and (p.axes and 2) != 0 and
+              not p.scroller.hasClass("ct-hscrubbed") and
               jsNum(p.scroller.scrollWidth) > cw + 1.0
+  let vTrack = showV or (p.scrubbedV and jsNum(p.scroller.scrollHeight) > chh + 1.0)
   if not p.bars[axV].isNil:
     let b = p.bars[axV]
     if not showV:
@@ -176,7 +231,7 @@ proc place(p: PanelScrollbar) =
     else:
       let view = cw
       let total = jsNum(p.scroller.scrollWidth)
-      let trackW = view - (if showV: float(ScrollbarPx) else: 0.0)
+      let trackW = view - (if vTrack: float(ScrollbarPx) else: 0.0)
       let thumbW = min(trackW, max(MinThumbPx, trackW * view / total))
       let thumbLeft = (trackW - thumbW) * jsNum(p.scroller.scrollLeft) / (total - view)
       b.track.setStyle("display", "block")
@@ -268,13 +323,25 @@ proc newBar(p: PanelScrollbar; axis: Axis): Bar =
     if not p.scroller.contains(ev.relatedTarget): bar.setNear(false))
   b
 
-proc attach(scroller, layer: JsObject; v, h: bool) =
-  let p = PanelScrollbar(scroller: scroller, layer: layer, right: NaN, bottom: NaN)
-  if v: p.bars[axV] = p.newBar(axV)
-  if h: p.bars[axH] = p.newBar(axH)
+proc addBars(p: PanelScrollbar) =
+  ## A bar for each axis the area scrolls by CSS, made the first time it
+  ## does; the vertical one is the list scrubber's where there is one.
+  if (p.axes and 1) != 0 and not p.scrubbedV and p.bars[axV].isNil:
+    p.bars[axV] = p.newBar(axV)
+  if (p.axes and 2) != 0 and p.bars[axH].isNil:
+    p.bars[axH] = p.newBar(axH)
+
+proc attach(scroller, layer: JsObject; axes: int; scrubbedV = false) =
+  let p = PanelScrollbar(scroller: scroller, layer: layer, right: NaN, bottom: NaN,
+                         scrubbedV: scrubbedV, axes: axes)
+  p.addBars()
   scroller.listenPassive("scroll", proc(ev: JsObject) = p.schedule())
+  scroller.observeScrollSwitch(proc() =
+    p.axesStale = true
+    p.schedule())
   let resized = newResizeObserver(proc() =
     p.right = NaN
+    p.axesStale = true
     p.schedule())
   resized.observeSize(scroller)
   resized.observeSize(layer)
@@ -325,10 +392,17 @@ proc consider(el, pane: JsObject) =
   let v = (axes and 1) != 0
   let h = (axes and 2) != 0
   if not (v or h) or el.isExcluded: return
-  if el.hasClass("ct-scrubbed") or el.hasClass("ct-hscrubbed"):
+  let scrubbedV = el.hasClass("ct-scrubbed")
+  let scrubbedH = el.hasClass("ct-hscrubbed")
+  if scrubbedV or scrubbedH:
     watchScrubber(el)
-    return
-  attach(el, pane, v, h)
+    # Both bars are a list scrubber's (the Terminal Output's lines).
+    if scrubbedV and scrubbedH: return
+  # A list scrubber that draws only the vertical track (the Call Trace's
+  # long argument lists scroll sideways) left the horizontal bar to the
+  # browser: it is drawn as the editor's here too, so every bar in a pane
+  # is the same (Nikolay, 2026-12-19, 2026-12-21).
+  attach(el, pane, axes, scrubbedV = scrubbedV)
 
 proc scanAdded(pane, added: JsObject) =
   for i in 0 ..< added.jsLen:
