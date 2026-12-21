@@ -193,6 +193,14 @@
   font-size: 0.8125rem
   text-align: left
 
+  // No lighter band behind the counts and filters: the header sits on the
+  // panel's own background (Nikolay, 2026-12-18). Problems keeps its band.
+  // Without the band the row is an ordinary control row, so it gets the
+  // usual 8px above it (PANEL_INSET, button.styl) instead of Problems' 6px.
+  .notification-history-header
+    background: transparent
+    padding-top: PANEL_INSET
+
   .notification-history-list
     flex: 1 1 auto
     min-height: 0
