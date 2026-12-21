@@ -253,8 +253,8 @@ vp-divider()
     white-space: nowrap
     pointer-events: none
 
-  // "Starting player…" (spec §Status Indicators): a raised box (D-61) with a
-  // spinning ring. The ring is the only thing that moves: a transform, cheap.
+  // "Starting player…" (spec §Status Indicators): a raised box (D-61) with the
+  // one loading indicator (D-87). It only fades and scales: cheap.
   .video-player-startup
     position: absolute
     top: 50%
@@ -274,17 +274,7 @@ vp-divider()
   .video-player-startup-spinner
     width: 1.5rem
     height: 1.5rem
-    box-sizing: border-box
-    border-radius: 50%
-    border: 0.125rem solid colors-ui-border-primary
-    border-top-color: colors-editor-action-primary
-    animation: video-player-startup-spin 0.9s linear infinite
-
-  @keyframes video-player-startup-spin
-    from
-      transform: rotate(0deg)
-    to
-      transform: rotate(360deg)
+    ct-loading(1.5rem)
 
   // Player error (spec §Status Indicators): a raised box with the error
   // outline and the Design System alert icon, bottom left over the frame.
@@ -492,8 +482,7 @@ vp-divider()
       opacity: 0.35
 
   @media (prefers-reduced-motion: reduce)
-    .video-player-buffering,
-    .video-player-startup-spinner
+    .video-player-buffering
       animation: none
 
   // --- Timeline dock: two rows, three sliders ---------------------------

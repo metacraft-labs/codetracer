@@ -284,9 +284,8 @@ SITS_ON = {
         ".video-player-component .video-player-stage",
     ".video-player-component .video-player-startup":
         ".video-player-component .video-player-stage",
-    # The spinner and its label are children of the startup chip.
-    ".video-player-component .video-player-startup-spinner":
-        ".video-player-component .video-player-startup",
+    # The label is a child of the startup chip. (The spinner beside it is the
+    # loading indicator, D-87: its robot is ink, not a foreground graded here.)
     ".video-player-component .video-player-startup-label":
         ".video-player-component .video-player-startup",
     # The loupe is a child of the stage; its canvas's ring is drawn on it.

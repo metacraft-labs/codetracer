@@ -165,32 +165,19 @@
   display inline-block
   line-height 1
 
+// A sub-tab whose trace is still loading: the one loading indicator (D-87).
 .session-subtab-spinner
   display inline-block
-  width 0.625rem
-  height 0.625rem
-  border-radius 50%
-  border 0.125rem solid by-mode(rgba(255, 255, 255, 0.18), rgba(79, 70, 229, 0.18))
-  border-top-color by-mode(colors-brand-300, colors-brand-700)
-  border-right-color by-mode(colors-brand-300, colors-brand-700)
-  box-sizing border-box
+  width 0.75rem
+  height 0.75rem
   flex-shrink 0
-  animation ct-subtab-spin 750ms linear infinite
-
-  @media (prefers-reduced-motion: reduce)
-    animation none
+  ct-loading(0.75rem)
 
 .session-subtab-mark
   display inline-block
   font-size 0.75rem
   line-height 1
   font-weight 700
-
-@keyframes ct-subtab-spin
-  from
-    transform rotate(0deg)
-  to
-    transform rotate(360deg)
 
 // Adaptive sub-tab labels (Multi-Window-Tab-Management.md §"Same-workspace
 // trace sub-tabs"): expanded pills show descriptive trace/test/macro names

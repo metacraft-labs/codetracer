@@ -1,0 +1,89 @@
+// The one loading indicator (UI-Design-Decisions D-87): the pulsing robot.
+//
+// Every "busy, wait" mark in the web front end is this one: the design
+// system's robot head (`icons-lg=agent`, the file the agent model picker
+// shows: public/resources/agent/agent_model.svg), painted in the icon colour
+// (`icon/primary/default`) through the file as a mask, so it follows the
+// theme like every other icon. It pulses: it fades to 45 % and shrinks to
+// 85 % and back, 1.2s a breath (Nikolay, 2026-12-20).
+//
+// Only `opacity` and `scale` change, which the graphics chip animates on its
+// own, without redrawing the icon each frame.
+//
+// Usage: `ct-loading(size)` on the element that shows it. The element keeps
+// its box; the robot is drawn by its ::before, centred in that box, so the
+// element may hold text (the text does not pulse).
+// Pass `anchor = false` when the element is already positioned (absolute),
+// and `bare = false` when it is a control whose own fill, border and corners
+// stay (a button): then only its old picture and animation are cleared.
+// Under "reduce motion" the robot stands still, at full strength.
+
+// The design tokens, before anything here reads one: this sheet is imported
+// first, ahead of button.styl, which would otherwise be the first to load
+// them, and `.ct-loading` below is compiled on the spot. (Emits no CSS.)
+@import "generated/index"
+
+CT_LOADING_ROBOT = url("../../public/resources/agent/agent_model.svg")
+CT_LOADING_PULSE = 1.2s
+
+ct-loading(size = 1rem, anchor = true, bare = true)
+  if anchor
+    position: relative
+  if bare
+    background: none
+    border: 0
+    border-radius: 0
+    box-shadow: none
+  else
+    background-image: none
+  mask: none
+  animation: none
+
+  &::before
+    content: ""
+    position: absolute
+    top: 50%
+    left: 50%
+    width: size
+    height: size
+    margin: (size / -2) 0 0 (size / -2)
+    box-sizing: border-box
+    border: 0
+    border-radius: 0
+    background: colors-ui-icon-primary-default
+    mask: CT_LOADING_ROBOT center / contain no-repeat
+    pointer-events: none
+    animation: ct-loading-pulse CT_LOADING_PULSE ease-in-out infinite
+
+  @media (prefers-reduced-motion: reduce)
+    &::before
+      animation: none
+
+@keyframes ct-loading-pulse
+  0%, 100%
+    opacity: 1
+    scale: 1
+  50%
+    opacity: 0.45
+    scale: 0.85
+
+// For new markup: `span.ct-loading` (1rem) or `.ct-loading.ct-loading-sm`
+// (0.75rem) / `.ct-loading-lg` (1.5rem). Give it role="status" or an
+// aria-label where nothing else says what is loading.
+.ct-loading
+  display: inline-block
+  flex-shrink: 0
+  vertical-align: middle
+  width: 1rem
+  height: 1rem
+  ct-loading(1rem)
+
+  &.ct-loading-sm
+    width: 0.75rem
+    height: 0.75rem
+    ct-loading(0.75rem)
+
+  &.ct-loading-lg
+    width: 1.5rem
+    height: 1.5rem
+    ct-loading(1.5rem)

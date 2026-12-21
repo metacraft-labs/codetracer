@@ -640,8 +640,9 @@ is invisible on a light surface. Each one keeps its dark value through
 track and hover take `surface/primary/tertiary` / `tertiary-hover` (one step
 darker than the panel) and the knob `surface/on-color/default` (near-white), so
 an off switch is visible in light. (Changed with D-44: `surface/base/raised`
-became the lightest surface, so the knob vanished on it.) The video player's spinner and loupe keep
-white: they sit on the video, which is dark in both themes. (2026-11-18)
+became the lightest surface, so the knob vanished on it.) The video player's loupe keeps
+white: it sits on the video, which is dark in both themes. (Its start-up spinner is now the
+loading indicator, D-87.) (2026-11-18)
 
 ```guard
 src/frontend/styles/components/toggle.styl :: --ct-toggle-track: by-mode(rgba(255, 255, 255, 0.12), colors-ui-surface-primary-tertiary)
@@ -2419,6 +2420,53 @@ src/frontend/styles/components/button.styl :: background: var(--ct-icon-color, v
 src/frontend/styles/components/button.styl :: dark-icon(img, size = contain, layer = '&::before')
 src/frontend/styles/generated/mapped.styl :: colors-ui-icon-primary-default = colors-neutral-cold-150
 src/public/resources/calltrace/collapse-call-calltrace-dark.svg :: stroke="#C8C8C8"
+```
+
+
+### D-87: One loading indicator everywhere: the pulsing robot
+
+Everything in the app that says "busy, wait" with a moving mark uses one
+loading indicator: the design system's robot head (`icons-lg=agent`, the
+icon the agent model picker shows, `src/public/resources/agent/agent_model.svg`),
+pulsing. It fades to 45 % and shrinks to 85 % and back, one breath every
+1.2s. It is painted in the icon colour (`icon/primary/default`) through the
+icon as a mask, so it follows the theme like every other icon.
+
+- **Where.** The shell's running command (16px, 20px on hover), the welcome
+  screen's loading veil (32px) and a recording in progress (18px), the
+  agent's "thinking" / "working" mark and its "starting a new agent" button,
+  Agent Harbor's busy `Launch` (12px), a session sub-tab whose trace is
+  loading (12px), the video player's "Starting player…" box (24px), and the
+  gutter's running test (the play icon's size). New markup uses
+  `span.ct-loading` (16px; `ct-loading-sm` 12px, `ct-loading-lg` 24px); a
+  stylesheet calls the `ct-loading(size)` mixin (`styles/loading_indicator.styl`).
+- **How it moves.** Only `opacity` and `scale` change, which the graphics
+  chip animates without redrawing the icon. Under "reduce motion" it stands
+  still at full strength.
+- **Retired.** The "step and beat" disc tried first the same day, the dotted
+  ring (`loading_sign_dots_*`), the bouncing dots (`agent_loading_animation*`),
+  the bars (`rerecord_animation*`) and the coloured spinning rings.
+- **Not covered.** Placeholders that keep a place while content loads (the
+  Find in Files shimmer rows, the Call Trace hairline sweep, a busy panel
+  tab's breathing title, the video's buffering dot, the Build shimmer) are
+  not loaders. Neither is the terminal UI (TUI) or the native GPUI front end:
+  they cannot draw it. (Nikolay, 2026-12-20)
+
+```guard
+src/frontend/styles/codetracer.styl :: @import "loading_indicator"
+src/frontend/styles/editor_pane.styl :: @import "loading_indicator"
+src/frontend/styles/loading_indicator.styl :: CT_LOADING_ROBOT = url("../../public/resources/agent/agent_model.svg")
+src/frontend/styles/loading_indicator.styl :: background: colors-ui-icon-primary-default
+src/frontend/styles/loading_indicator.styl :: mask: CT_LOADING_ROBOT center / contain no-repeat
+src/frontend/styles/loading_indicator.styl :: animation: ct-loading-pulse CT_LOADING_PULSE ease-in-out infinite
+src/frontend/styles/components/shell.styl :: ct-loading(1rem, false)
+src/frontend/styles/components/welcome_screen.styl :: ct-loading(2em)
+src/frontend/styles/components/welcome_screen.styl :: ct-loading(1.125em, false)
+src/frontend/styles/components/agent_activity.styl :: ct-loading(1em, true, false)
+src/frontend/styles/components/agent_harbor_control_center.styl :: ct-loading(0.75rem)
+src/frontend/styles/components/session_tabs.styl :: ct-loading(0.75rem)
+src/frontend/styles/components/video_player.styl :: ct-loading(1.5rem)
+src/frontend/styles/components/text_editor.styl :: ct-loading(1em, false)
 ```
 
 ## Focus rules
