@@ -245,7 +245,7 @@ proc renderExtensionsPage*[R, E](
   r.appendChild(titleRow, banner)
 
   let refreshBtn = r.createElement("button")
-  r.setAttribute(refreshBtn, "class", "ct-ext-btn ct-ext-btn-secondary")
+  r.setAttribute(refreshBtn, "class", "ct-button-md-secondary")
   r.setAttribute(refreshBtn, "data-testid", "extensions-refresh-btn")
   r.appendChild(refreshBtn, r.createTextNode("Refresh"))
   r.addEventListener(refreshBtn, "click", proc() =
@@ -260,7 +260,7 @@ proc renderExtensionsPage*[R, E](
 
   let searchInput = r.createElement("input")
   r.setAttribute(searchInput, "type", "text")
-  r.setAttribute(searchInput, "class", "ct-ext-search-input")
+  r.setAttribute(searchInput, "class", "ct-input-panel ct-input-search-image ct-ext-search-input")
   r.setAttribute(searchInput, "data-testid", "extensions-search-input")
   r.setAttribute(searchInput, "placeholder", "Search extensions by name, capability, or tag...")
   createEffect proc() =
@@ -356,10 +356,17 @@ proc renderExtensionsPage*[R, E](
 
       let metaLine = r.createElement("div")
       r.setAttribute(metaLine, "class", "ct-ext-card-meta")
-      let pubText = item.publisher & (if item.verifiedPublisher: " ✓" else: "")
       let pubEl = r.createElement("span")
       r.setAttribute(pubEl, "class", "ct-ext-publisher")
-      r.appendChild(pubEl, r.createTextNode(pubText))
+      r.appendChild(pubEl, r.createTextNode(item.publisher))
+      if item.verifiedPublisher:
+        # The design system's success icon, not a typed check mark (D-57).
+        let vEl = r.createElement("span")
+        r.setAttribute(vEl, "class", "ct-ext-verified")
+        r.setAttribute(vEl, "role", "img")
+        r.setAttribute(vEl, "aria-label", "Verified publisher")
+        r.setAttribute(vEl, "title", "Verified publisher")
+        r.appendChild(pubEl, vEl)
       r.appendChild(metaLine, pubEl)
 
       if item.downloads > 0:
@@ -430,7 +437,7 @@ proc renderExtensionsPage*[R, E](
 
     let sub = r.createElement("div")
     r.setAttribute(sub, "class", "ct-ext-detail-sub")
-    let verifiedTag = if d.verifiedPublisher: " (Verified Publisher)" else: ""
+    let verifiedTag = if d.verifiedPublisher: " (verified publisher)" else: ""
     let signedTag = if d.signed: " • SHA-256 & Signed" else: " • SHA-256 Verified"
     r.appendChild(sub, r.createTextNode(
       d.id & " • " & d.publisher & verifiedTag & " • v" & d.latestVersion & signedTag
@@ -447,7 +454,7 @@ proc renderExtensionsPage*[R, E](
     r.setAttribute(actions, "class", "ct-ext-actions")
     if not d.installed:
       let instBtn = r.createElement("button")
-      r.setAttribute(instBtn, "class", "ct-ext-btn ct-ext-btn-primary")
+      r.setAttribute(instBtn, "class", "ct-button-md-primary")
       r.setAttribute(instBtn, "data-testid", "ext-install-btn")
       r.appendChild(instBtn, r.createTextNode("Install"))
       r.addEventListener(instBtn, "click", proc() =
@@ -457,7 +464,7 @@ proc renderExtensionsPage*[R, E](
     else:
       if d.updateAvailable:
         let updBtn = r.createElement("button")
-        r.setAttribute(updBtn, "class", "ct-ext-btn ct-ext-btn-primary")
+        r.setAttribute(updBtn, "class", "ct-button-md-primary")
         r.setAttribute(updBtn, "data-testid", "ext-update-btn")
         r.appendChild(updBtn, r.createTextNode("Update to v" & d.latestVersion))
         r.addEventListener(updBtn, "click", proc() =
@@ -466,7 +473,7 @@ proc renderExtensionsPage*[R, E](
         r.appendChild(actions, updBtn)
 
       let togBtn = r.createElement("button")
-      r.setAttribute(togBtn, "class", "ct-ext-btn ct-ext-btn-secondary")
+      r.setAttribute(togBtn, "class", "ct-button-md-secondary")
       r.setAttribute(togBtn, "data-testid", "ext-toggle-btn")
       r.appendChild(togBtn, r.createTextNode(if d.enabled: "Disable" else: "Enable"))
       r.addEventListener(togBtn, "click", proc() =
@@ -475,7 +482,7 @@ proc renderExtensionsPage*[R, E](
       r.appendChild(actions, togBtn)
 
       let unBtn = r.createElement("button")
-      r.setAttribute(unBtn, "class", "ct-ext-btn ct-ext-btn-danger")
+      r.setAttribute(unBtn, "class", "ct-button-md-secondary")
       r.setAttribute(unBtn, "data-testid", "ext-uninstall-btn")
       r.appendChild(unBtn, r.createTextNode("Uninstall"))
       r.addEventListener(unBtn, "click", proc() =
@@ -564,7 +571,7 @@ proc renderExtensionsPage*[R, E](
             ))
             r.appendChild(row, pLabel)
             let gBtn = r.createElement("button")
-            r.setAttribute(gBtn, "class", "ct-ext-btn ct-ext-btn-secondary")
+            r.setAttribute(gBtn, "class", "ct-button-sm-secondary")
             r.setAttribute(gBtn, "data-testid", "ext-perm-toggle-" & perm.capability)
             let willGrant = perm.grantState != "granted"
             r.appendChild(gBtn, r.createTextNode(if willGrant: "Grant" else: "Revoke"))
@@ -585,7 +592,7 @@ proc renderExtensionsPage*[R, E](
         r.appendChild(vRow, vText)
 
         let ivBtn = r.createElement("button")
-        r.setAttribute(ivBtn, "class", "ct-ext-btn ct-ext-btn-secondary")
+        r.setAttribute(ivBtn, "class", "ct-button-sm-secondary")
         r.appendChild(ivBtn, r.createTextNode("Install v" & v.version))
         r.addEventListener(ivBtn, "click", makeInstallVersionHandler(vm, capturedId, v.version))
         r.appendChild(vRow, ivBtn)
