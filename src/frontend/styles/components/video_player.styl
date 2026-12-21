@@ -73,6 +73,13 @@ vp-divider()
     border-bottom: VP_LINE
     overflow: hidden
 
+    // While the rate picker's menu is open it hangs below the bar, over the
+    // frame: the bar lets it out and stands above the stage (D-88).
+    &:has(.ah-dropdown-menu)
+      overflow: visible
+      position: relative
+      z-index: 5
+
   .ct-vp-live-group,
   .ct-vp-spatial-group
     display: inline-flex
@@ -104,48 +111,20 @@ vp-divider()
         border-color: colors-ui-border-primary-hover
         color: colors-ui-text-primary-body
 
-  // The live preview's frame rate: a field with the shared button look and
-  // the Design System chevron (D-57); the list is the system's own.
+  // The live preview's frame rate: the design system's Dropdown (D-88), the
+  // shared trigger look (`select-trigger()`, button.styl), small size.
   .ct-vp-fps
-    position: relative
     display: inline-flex
     flex: 0 0 auto
 
-    &::after
-      content: ""
-      position: absolute
-      right: 0.25rem
-      top: 50%
-      margin-top: -0.5rem
-      mask-icon(ICON_CHEVRON_DOWN)
-      background: colors-ui-icon-primary-subtle
-      pointer-events: none
-
   .ct-vp-fps-select
-    -webkit-appearance: none
-    appearance: none
-    control-button()
+    select-trigger()
     height: CONTROL_HEIGHT_SM
-    padding: 0 1.5rem 0 0.5rem !important
-    border-radius: CONTROL_RADIUS !important
-    // `!important`: input.styl gives every field with a value a field fill and
-    // an action border (D-43); this is a button-looking picker.
-    border: BUTTON_BORDER_WIDTH solid BUTTON_BORDER_COLOR !important
-    background-color: by-mode(transparent, colors-ui-surface-primary-default) !important
-    font-family: FONT_UI
-    font-size: 0.75rem
+    padding: 0 0.375rem 0 0.5rem
+    gap: 0.375rem
     font-weight: by-mode(300, 400)
     font-variant-numeric: tabular-nums
     line-height: 1
-    cursor: pointer
-    outline: none
-
-    &:hover
-      control-button-hover()
-      background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-primary-default-hover) !important
-
-    &:focus-visible
-      key-focus()
 
   .ct-vp-native-res
     flex: 0 1 auto
@@ -253,8 +232,8 @@ vp-divider()
     white-space: nowrap
     pointer-events: none
 
-  // "Starting player…" (spec §Status Indicators): a raised box (D-61) with a
-  // spinning ring. The ring is the only thing that moves: a transform, cheap.
+  // "Starting player…" (spec §Status Indicators): a raised box (D-61) with the
+  // one loading indicator (D-87). It only fades and scales: cheap.
   .video-player-startup
     position: absolute
     top: 50%
@@ -274,17 +253,7 @@ vp-divider()
   .video-player-startup-spinner
     width: 1.5rem
     height: 1.5rem
-    box-sizing: border-box
-    border-radius: 50%
-    border: 0.125rem solid colors-ui-border-primary
-    border-top-color: colors-editor-action-primary
-    animation: video-player-startup-spin 0.9s linear infinite
-
-  @keyframes video-player-startup-spin
-    from
-      transform: rotate(0deg)
-    to
-      transform: rotate(360deg)
+    ct-loading(1.5rem)
 
   // Player error (spec §Status Indicators): a raised box with the error
   // outline and the Design System alert icon, bottom left over the frame.
@@ -492,8 +461,7 @@ vp-divider()
       opacity: 0.35
 
   @media (prefers-reduced-motion: reduce)
-    .video-player-buffering,
-    .video-player-startup-spinner
+    .video-player-buffering
       animation: none
 
   // --- Timeline dock: two rows, three sliders ---------------------------

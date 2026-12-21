@@ -112,8 +112,6 @@ file public/resources/welcome/Play_50_dark.svg
 file public/resources/welcome/Play_50_white.svg
 file public/resources/welcome/done_sign_128.svg
 file public/resources/welcome/error_sign_128.svg
-file public/resources/welcome/loading_sign_dots_128.svg
-file public/resources/welcome/loading_sign_dots_32.svg
 file public/resources/welcome/run-to-entry_16.svg
 file public/resources/welcome/transaction_action_button_dark.svg
 file public/resources/welcome/welcome_screen_copy_button_dark.svg
@@ -222,8 +220,6 @@ file public/resources/menu/view_24_white.svg
 file public/resources/shared/add_file.svg
 file public/resources/shared/add_file_white.svg
 file public/resources/shared/add_to_scratchpad_button_dark.svg
-file public/resources/shared/agent_loading_animation.svg
-file public/resources/shared/agent_loading_animation_white.svg
 file public/resources/shared/arrows_expand_vertical_diamond_dark.svg
 file public/resources/shared/build_chevron_down.svg
 file public/resources/shared/build_close.svg
@@ -250,8 +246,6 @@ file public/resources/shared/noUiSlider_handle_icon_dark.svg
 file public/resources/shared/noir_logo_dark_theme.svg
 file public/resources/shared/omniscience_backward_dark.svg
 file public/resources/shared/omniscience_forward_dark.svg
-file public/resources/shared/rerecord_animation.svg
-file public/resources/shared/rerecord_animation_white.svg
 file public/resources/shared/run_test_img.svg
 file public/resources/shared/run_test_img_white.svg
 file public/resources/shared/send_msg.svg
@@ -270,11 +264,6 @@ file public/resources/shell/done_sign_32.svg
 file public/resources/shell/error_sign_16.svg
 file public/resources/shell/error_sign_256.svg
 file public/resources/shell/error_sign_32.svg
-file public/resources/shell/loading_sign_16.svg
-file public/resources/shell/loading_sign_256.svg
-file public/resources/shell/loading_sign_dots_10.svg
-file public/resources/shell/loading_sign_dots_16.svg
-file public/resources/shell/loading_sign_dots_20.svg
 file public/resources/tracepoints/run_tracepoints_dark.svg
 file public/resources/tracepoints/run_tracepoints_white.svg
 file public/resources/tracepoints/trace_hamburger_dark.svg

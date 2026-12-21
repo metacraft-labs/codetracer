@@ -27,6 +27,7 @@ import ../../store/[replay_data_store, types]
 import ../../session_vm
 import ../../viewmodels/[sequence_diagram_vm, event_log_vm]
 import ../../views/isonim_sequence_diagram_view
+import ../../input/element_operations
 
 proc drain() =
   drainPlatformCallbacks()
@@ -706,9 +707,21 @@ suite "SequenceDiagramVM & Strictly Virtualized View":
     check vm.activeConfig.val == "eth-honest-validator"
     check "display:none" notin cfgSelects[0].attributes.getOrDefault("style", "")
 
-    # Selecting another config passes `config` in `ct/sequence-diagram-load`
-    vm.selectConfig("engine-latency")
+    # The preset picker is the design system's Dropdown, never a native
+    # <select> (whose open list the OS draws): its trigger opens a menu of
+    # `ct-menu-item` rows, Default plus each config, the chosen one marked.
+    check cfgSelects[0].tag != "select"
+    check runBoundOperation(cfgSelects[0], "dropdown.toggle", PressInfo())
+    let rows = findAllByClass(root, "ah-dropdown-item")
+    check rows.len == 3
+    check textContent(rows[0]) == "Default"
+    check "ct-menu-item--chosen" in rows[1].attributes.getOrDefault("class", "")
+
+    # Choosing a row passes `config` in `ct/sequence-diagram-load`
+    check runBoundOperation(rows[2], "dropdown.choose", PressInfo())
     drain()
+    check mock.receivedCommands[^1].command == "ct/sequence-diagram-load"
+    check mock.receivedCommands[^1].args{"config"}.getStr("") == "engine-latency"
     check mock.receivedCommands[^1].command == "ct/sequence-diagram-load"
     check mock.receivedCommands[^1].args{"config"}.getStr("") == "engine-latency"
 

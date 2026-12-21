@@ -64,6 +64,7 @@ import
   ui/formatted_source_view,
   ui/word_wrap,
   ui/code_font,
+  ui/theme_menu,
   ui/about_dialog,
   # THE CONTAINER DEPLOYMENT'S CLIENT — WD1b. `container_boot` performs §6.3's
   # handshake over the socket `startIPC` opens below and installs the platform
@@ -315,6 +316,7 @@ import ui/panel_host   # the panes it mounts render their tab's ViewModels
 import ui/pointer_stamp
 # Every drop-down stays inside the window (D-63).
 import ui/keep_in_window
+import ui/panel_scrollbars   # every pane's scrollbar drawn as the editor's
 import ui/project_visualisers   # the checkout's per-type visualisers
 from viewmodel/keymap/editing_keymap import BaseKeymap, bkCua, bkEmacs, bkVim,
   bkKakoune
@@ -951,8 +953,9 @@ proc webTechMenu(data: Data, program: cstring): MenuNode =
     # silently never appear in the OS menu bar.
     appendLanguageSpecificViewItems(result, data)
 
-  # View > Fonts ticks the code face in force (D-81).
+  # View > Fonts ticks the code face in force (D-81), View > Theme the theme.
   markCodeFontChecked(result, currentCodeFont())
+  markThemeChecked(result, data.config.theme)
 
   # Register the (possibly mutated) menu with the macOS native menu
   # bar.  Previously `defineMenu`'s macro expansion did this BEFORE
@@ -2611,6 +2614,8 @@ proc onReady(event: dom.Event) =
         }, { capture: true, passive: true });
       })();
     """.}
+    # Every pane's scrollbar drawn as the code editor's (D-59).
+    startPanelScrollbars()
 
     # jqueryFind("body").toJs.on(cstring"click", onGlobalClick)
 
@@ -6318,6 +6323,14 @@ proc remeasureMonacoFonts() {.importjs: """
     } catch (_) {}
   })()""".}
 
+proc selectTheme(data: Data; index: int) =
+  ## View > Theme: load theme `index` and tick it in the menu, as View >
+  ## Fonts does (`ui/theme_menu`; every menu's chosen row has the check).
+  loadThemeForIndex(index)
+  if not data.ui.menuNode.isNil:
+    markThemeChecked(data.ui.menuNode, data.config.theme)
+    registerMenu(data.ui.menuNode)
+
 proc selectCodeFont(data: Data; index: int) =
   ## View > Fonts (D-81): make choice `index` the code face. The stylesheets
   ## follow at once (`--ct-code-font`); the open editors are told once the
@@ -7162,10 +7175,10 @@ var actions*: array[ClientAction, ClientActionHandler] = [
   aNotifications: nil,
   aStartWindow: nil,
   aFullScreen: nil,
-  aTheme0: proc(actionData: JsObject) = loadThemeForIndex(0), aTheme1: # aTheme0
-  proc(actionData: JsObject) = loadThemeForIndex(1), aTheme2: # aTheme1
-  proc(actionData: JsObject) = loadThemeForIndex(2), aTheme3: # aTheme2
-  proc(actionData: JsObject) = loadThemeForIndex(3), aMonacoTheme0: # aTheme3
+  aTheme0: proc(actionData: JsObject) = data.selectTheme(0), aTheme1: # aTheme0
+  proc(actionData: JsObject) = data.selectTheme(1), aTheme2: # aTheme1
+  proc(actionData: JsObject) = data.selectTheme(2), aTheme3: # aTheme2
+  proc(actionData: JsObject) = data.selectTheme(3), aMonacoTheme0: # aTheme3
   nil,
   aMultiline: nil,
   aSingleLine: nil,

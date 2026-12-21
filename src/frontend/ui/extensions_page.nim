@@ -99,75 +99,9 @@ when defined(js):
     })(#, #)
   """.}
 
-  proc jsInjectStyleSheet(id, css: cstring) {.importjs: """
-    (function(id, css) {
-      if (typeof document === 'undefined' || document.getElementById(id)) return;
-      var s = document.createElement('style');
-      s.id = id;
-      s.textContent = css;
-      document.head.appendChild(s);
-    })(#, #)
-  """.}
-
-  const ExtensionsPageCss = """
-.ct-extensions-page{display:flex;flex-direction:column;height:100%;overflow:hidden;color:var(--ct-fg,#e5e7eb);background:var(--ct-bg,#111827);font-family:var(--ct-font-sans,system-ui,sans-serif);}
-.ct-ext-header{padding:16px 20px 12px;border-bottom:1px solid rgba(148,163,184,0.18);display:flex;flex-direction:column;gap:10px;}
-.ct-ext-title-row{display:flex;align-items:center;gap:12px;}
-.ct-ext-title{margin:0;font-size:18px;font-weight:650;}
-.ct-ext-url-badge{font-size:12px;opacity:0.75;background:rgba(148,163,184,0.12);padding:3px 9px;border-radius:999px;font-family:monospace;}
-.ct-ext-search-input{width:100%;box-sizing:border-box;padding:9px 12px;border-radius:8px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.55);color:inherit;font-size:13.5px;}
-.ct-ext-categories{display:flex;flex-wrap:wrap;gap:6px;}
-.ct-ext-cat-pill{border:1px solid rgba(148,163,184,0.25);background:transparent;color:inherit;border-radius:999px;padding:4px 11px;font-size:12px;cursor:pointer;}
-.ct-ext-cat-pill.active{background:#3b82f6;border-color:#3b82f6;color:#fff;font-weight:600;}
-.ct-ext-banner{padding:4px 10px;border-radius:999px;font-size:12px;margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:440px;}
-.ct-ext-banner-hidden{visibility:hidden;margin-left:auto;padding:4px 0;}
-.ct-ext-banner-ok{background:rgba(16,185,129,0.16);color:#6ee7b7;border:1px solid rgba(16,185,129,0.35);}
-.ct-ext-banner-error{background:rgba(239,68,68,0.16);color:#fca5a5;border:1px solid rgba(239,68,68,0.35);}
-.ct-ext-body{display:grid;grid-template-columns:minmax(290px,36%) 1fr;flex:1;min-height:0;overflow:hidden;}
-.ct-ext-list{border-right:1px solid rgba(148,163,184,0.18);overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:8px;}
-.ct-ext-card{display:flex;gap:12px;padding:12px;border-radius:10px;cursor:pointer;border:1px solid transparent;background:rgba(148,163,184,0.06);}
-.ct-ext-card.selected{border-color:#3b82f6;background:rgba(59,130,246,0.14);}
-.ct-ext-monogram{width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff;flex-shrink:0;font-size:14px;}
-.ct-ext-monogram-lg{width:56px;height:56px;font-size:20px;border-radius:14px;}
-.ct-ext-card-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:4px;}
-.ct-ext-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;}
-.ct-ext-card-name{font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.ct-ext-ver-pill{font-size:11px;opacity:0.75;font-family:monospace;}
-.ct-ext-card-summary{font-size:12px;opacity:0.8;line-height:1.35;}
-.ct-ext-card-meta{display:flex;align-items:center;gap:8px;font-size:11.5px;opacity:0.78;flex-wrap:wrap;}
-.ct-ext-badge{padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600;}
-.ct-ext-badge-installed{background:rgba(16,185,129,0.2);color:#6ee7b7;}
-.ct-ext-badge-update{background:rgba(245,158,11,0.2);color:#fcd34d;}
-.ct-ext-badge-disabled{background:rgba(148,163,184,0.2);color:#cbd5e1;}
-.ct-ext-detail{overflow-y:auto;padding:20px 24px;display:flex;flex-direction:column;gap:16px;}
-.ct-ext-detail-hero{display:flex;gap:16px;align-items:flex-start;}
-.ct-ext-detail-title{margin:0 0 4px;font-size:20px;font-weight:700;}
-.ct-ext-detail-sub{font-size:12.5px;opacity:0.78;margin-bottom:8px;}
-.ct-ext-detail-summary{margin:0 0 12px;font-size:13.5px;line-height:1.45;}
-.ct-ext-actions{display:flex;gap:8px;flex-wrap:wrap;}
-.ct-ext-btn{border:none;border-radius:7px;padding:7px 14px;font-size:12.5px;font-weight:600;cursor:pointer;}
-.ct-ext-btn-primary{background:#3b82f6;color:#fff;}
-.ct-ext-btn-secondary{background:rgba(148,163,184,0.18);color:inherit;}
-.ct-ext-btn-danger{background:rgba(239,68,68,0.22);color:#fca5a5;}
-.ct-ext-tabs{display:flex;gap:4px;border-bottom:1px solid rgba(148,163,184,0.2);}
-.ct-ext-tab{background:transparent;border:none;border-bottom:2px solid transparent;color:inherit;opacity:0.75;padding:8px 14px;cursor:pointer;font-size:13px;font-weight:500;}
-.ct-ext-tab.active{opacity:1;border-bottom-color:#3b82f6;font-weight:650;}
-.ct-ext-readme{font-family:var(--ct-font-sans,system-ui,sans-serif);font-size:13px;line-height:1.6;background:rgba(15,23,42,0.45);padding:16px 18px;border-radius:10px;border:1px solid rgba(148,163,184,0.15);display:flex;flex-direction:column;gap:8px;}
-.ct-ext-md-h1{margin:0 0 2px;font-size:16px;font-weight:700;color:#f8fafc;}
-.ct-ext-md-h2{margin:8px 0 2px;font-size:13.5px;font-weight:650;color:#e2e8f0;}
-.ct-ext-md-h3{margin:6px 0 2px;font-size:12.5px;font-weight:600;color:#cbd5e1;}
-.ct-ext-md-p{margin:0;color:#cbd5e1;}
-.ct-ext-md-ul{margin:2px 0 4px;padding-left:20px;display:flex;flex-direction:column;gap:4px;color:#cbd5e1;}
-.ct-ext-md-inline-code{font-family:var(--ct-font-mono,monospace);font-size:12px;background:rgba(148,163,184,0.16);padding:1px 5px;border-radius:4px;color:#93c5fd;}
-.ct-ext-md-code{margin:4px 0;padding:10px 12px;border-radius:6px;background:rgba(2,6,23,0.65);font-family:var(--ct-font-mono,monospace);font-size:12px;overflow-x:auto;}
-.ct-ext-perm-pill{padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:600;background:rgba(59,130,246,0.16);color:#93c5fd;border:1px solid rgba(59,130,246,0.3);white-space:nowrap;}
-.ct-ext-digest-box{font-family:monospace;font-size:12px;padding:10px 12px;border-radius:8px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.25);margin-bottom:10px;word-break:break-all;}
-.ct-ext-perm-row,.ct-ext-version-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:8px;border:1px solid rgba(148,163,184,0.16);margin-bottom:8px;font-size:12.5px;}
-.ct-ext-empty{padding:28px;text-align:center;opacity:0.7;font-size:13px;}
-"""
-
-  proc jsEnsureExtensionsStyles() =
-    jsInjectStyleSheet(cstring("ct-ext-page-styles"), cstring(ExtensionsPageCss))
+  # The page's look is `styles/components/extensions_page.styl`, built on the
+  # design system's tokens and shared pieces like every other panel. It used to
+  # inject its own stylesheet from here (navy Tailwind greys, system font, px).
 
   proc createWebExtensionsPort*(marketplaceUrl = ""): ExtensionsPort =
     let baseUrl = (if marketplaceUrl.len > 0: marketplaceUrl else: $jsResolveMarketplaceUrl()).strip(leading = false, chars = {'/'})
@@ -344,7 +278,6 @@ when defined(js):
     )
 
   setPanelDecorator(Content.ExtensionsPage, proc(host: isonim_dom.Element; session: SessionViewModel) =
-    jsEnsureExtensionsStyles()
     if session.isNil or session.extensionsPageVM.isNil:
       return
     let vm = session.extensionsPageVM

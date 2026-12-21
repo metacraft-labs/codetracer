@@ -36,6 +36,7 @@
 .frame-viewer-empty,
 .frame-viewer-draw-calls-empty,
 .pixel-history-empty,
+.cell-history-empty,
 .shader-debug-empty,
 .shader-debug-values-empty,
 .video-player-empty,
@@ -47,8 +48,13 @@
 .low-level-code-empty,
 .build-empty,
 .request-panel-empty,
+.ct-ext-empty,
 .ct-counterexample-closed,
-.ct-counterexample:has(> .ct-counterexample-closed) > .ct-counterexample-provenance
+.ct-counterexample:has(> .ct-counterexample-closed) > .ct-counterexample-provenance,
+.cell-history-empty,
+.ct-seq-empty,
+.ct-ext-empty,
+.ci-empty-state
   font-family: FONT_UI
   font-size: 0.875rem
   // Upright, always.  A panel's own stylesheet set the Problems message in
@@ -95,11 +101,18 @@
 .frame-viewer-component .frame-viewer-empty,
 .frame-viewer-component .frame-viewer-draw-calls-empty,
 .pixel-history-component .pixel-history-empty,
+.cell-history-component .cell-history-empty,
 .shader-debug-component .shader-debug-empty,
 .shader-debug-component .shader-debug-values-empty,
 .video-player-component .video-player-empty,
 .repl-msg-wrapper .repl-disabled-msg,
-.build-panel .build-empty
+.build-panel .build-empty,
+.ct-seq-window > .ct-seq-empty,
+// Cell History and Extensions put their stylesheet into the page when the
+// panel first opens, after this one, so two classes would not be enough:
+// these carry three.
+.isonim-cell-history.cell-history-component > .cell-history-empty,
+.ct-extensions-page .ct-ext-body .ct-ext-empty
   font-family: FONT_UI
   font-size: 0.875rem
   font-style: normal
@@ -247,3 +260,112 @@ table:has(> tbody > tr > .dataTables_empty)
   place-items: center
   width: 100%
   height: 100%
+
+// Five more panels whose message sat at the top (Nikolay, 2026-12-19), each
+// for its own reason.  The rule (D-78) is the same for all of them: the
+// message centres in the space the panel's header rows leave.
+//
+// - Agent Workspace: the message's slot was only as tall as the text.
+.agent-workspace-container > div:has(> .agent-workspace-empty)
+  flex: 1 1 0
+  min-height: 0
+  display: flex
+  flex-direction: column
+
+.agent-workspace-container > div > .agent-workspace-empty
+  flex: 1 1 auto
+  height: auto
+  // agent_workspace.styl pads it 1.5rem all round; the side gap is the
+  // shared one above, and padding above or below would move it off centre.
+  padding-top: 0
+  padding-bottom: 0
+
+// - Verification: the pane, and the counterexample under the run's line, were
+//   only as tall as their text, so the counterexample's own centring (below)
+//   had no room to work in.  `min-height`, not `height`, and `flex-shrink: 0`,
+//   so a long run report above still pushes the message down rather than
+//   overlapping it.
+.ct-verification-pane:has(.ct-counterexample-closed)
+  display: flex
+  flex-direction: column
+  min-height: 100%
+
+.ct-verification-pane:has(.ct-counterexample-closed) > .ct-counterexample-host
+  flex: 1 0 auto
+  display: flex
+  flex-direction: column
+
+.ct-verification-pane > .ct-counterexample-host > .ct-counterexample:has(> .ct-counterexample-closed)
+  flex: 1 0 auto
+  height: auto
+
+// - Cell History: never had the shared rule.  Its (empty) list took the
+//   spare height under the message; while the message shows, the list gives
+//   it up.  `display` is written inline, so the message centres the block way.
+.isonim-cell-history.cell-history-component > .cell-history-empty
+  flex: 1 1 0
+  min-height: 0
+  align-content: center
+  padding-top: 0
+  padding-bottom: 0
+
+.isonim-cell-history.cell-history-component:has(> .cell-history-empty:not([style*="none"])) > .cell-history-list
+  flex: 0 0 0
+
+// - Sequence Diagram: the message is drawn inside the diagram's scrolling
+//   area, in a slot one row tall under the participant header.  While it
+//   shows, that slot (`.ct-seq-spacer`, whose inline height is one row) takes
+//   the rest of the scrolling area, and the message fills it.
+.ct-seq-viewport:has(.ct-seq-empty)
+  display: flex
+  flex-direction: column
+
+.ct-seq-viewport > .ct-seq-spacer:has(.ct-seq-empty)
+  flex: 1 0 auto
+  display: flex
+  flex-direction: column
+
+.ct-seq-spacer > .ct-seq-window:has(> .ct-seq-empty)
+  flex: 1 0 auto
+  display: flex
+  flex-direction: column
+
+.ct-seq-window > .ct-seq-empty
+  flex: 1 0 auto
+  display: flex
+  justify-content: center
+  align-items: center
+  padding-top: 0
+  padding-bottom: 0
+
+// - Extensions: never had the shared rule.  Each of its two columns (the
+//   list, and the detail of the chosen extension) centres its own message.
+.ct-extensions-page .ct-ext-body .ct-ext-empty
+  // Its own stylesheet sets 70% in both themes.
+  opacity: by-mode(0.6, 0.7)
+  flex: 1 1 auto
+  display: flex
+  justify-content: center
+  align-items: center
+  padding-top: 0
+  padding-bottom: 0
+
+// - CI: never had the shared rule ("No CI runs match the current filter.",
+//   and a CI log tab's "Virtual log closed.").  The panel's (empty) run list
+//   took the spare height; while the message shows, the list gives it up.
+//   In a log tab the message replaces the lines, in the lines' own area.
+.ci-panel > .ci-empty-state:not(.hidden),
+.ci-virtual-log-lines > .ci-empty-state
+  flex: 1 1 auto
+  display: flex
+  justify-content: center
+  align-items: center
+  padding-top: 0
+  padding-bottom: 0
+
+.ci-panel:has(> .ci-empty-state:not(.hidden)) > .ci-panel-list
+  flex: 0 0 0
+
+.ci-virtual-log-lines:has(> .ci-empty-state)
+  display: flex
+  flex-direction: column

@@ -4,17 +4,15 @@
 ##
 ## Spec: `codetracer-specs/spec/GUI/Core-Panes/Terminal-Output-Pane.md` §§5-6.
 ##
-## Aligned 1-to-1 with CodeTracer's native side-panel design system
-## (`pixel_history.styl`, `state.styl`, `design_tokens.nim`):
-##   * full-bleed header strip (`colors-ui-surface-primary-tertiary`) with
-##     `"Event <e> · Cell (<col>, <row>)"` + compact glyph/fg/bg swatch
-##   * full-bleed flat list rows separated by `colors-ui-border-secondary`
-##     hairlines with native `colors-ui-surface-primary-secondary-hover` hover
-##     and subtle `colors-ui-border-action` active rail (zero boxy cards!)
-##   * clickable `.cell-history-entry` rows (`CellHistoryVM.activateEntry`)
-##     jumping to Level 2 Originating Call Moment (falling back to Level 1)
-##   * compact `CONTROL_HEIGHT_XS` inline actions (`Jump to flush (L1)` +
-##     `Show value origin`).
+## Its look is `styles/components/cell_history.styl`, on the theme tokens
+## (UI design improvements, part 43), following Pixel History (D-75):
+##   * a 40px title bar with `"Event <e> · Cell (<col>, <row>)"` and the
+##     cell's current glyph and colours
+##   * flat rows split by `border/secondary` lines, the shared hover (D-64)
+##     and selected fill; a click jumps to the write's Level 2 origin
+##     (`CellHistoryVM.activateEntry`), falling back to the Level 1 flush
+##   * the write kind as the Design System badge (D-73), and the
+##     `L1 flush` / `Origin` actions as the shared 20px secondary button.
 
 import std/[options, strutils]
 
@@ -74,261 +72,6 @@ proc originLineOf(entry: CellWriteRef): int =
   else:
     entry.attribution.flushLocation.line
 
-when defined(js):
-  const CellHistoryCss = """
-.cell-history-component {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  width: 100%;
-  min-height: 0;
-  box-sizing: border-box;
-  overflow: hidden;
-  color: #f3f3f3;
-  background: #282828;
-  font-family: "SpaceGrotesk", sans-serif;
-  font-size: 12.5px;
-  line-height: 1.35;
-}
-
-.cell-history-component .cell-history-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  flex: 0 0 auto;
-  background: #303030;
-  border-bottom: 1px solid #3a3a3a;
-}
-
-.cell-history-component .cell-history-header-left {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.cell-history-component .cell-history-title {
-  font-weight: 600;
-  font-size: 12px;
-  color: #f3f3f3;
-  white-space: nowrap;
-}
-
-.cell-history-component .cell-history-cell {
-  font-family: var(--ct-code-font, "SpaceMono"), "FiraMono", monospace;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: #b4b4b4;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.cell-history-component .cell-history-live-swatch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-}
-
-.cell-history-component .cell-history-color-label {
-  font-family: var(--ct-code-font, "SpaceMono"), "FiraMono", monospace;
-  font-size: 10px;
-  color: #919191;
-  white-space: nowrap;
-}
-
-.cell-history-component .cell-history-empty {
-  padding: 12px 10px;
-  color: #919191;
-  font-size: 12px;
-}
-
-.cell-history-component .cell-history-list {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-
-.cell-history-component .cell-history-entry {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 100%;
-  padding: 5px 10px 5px 10px;
-  box-sizing: border-box;
-  border: 0;
-  border-bottom: 1px solid #3a3a3a;
-  border-left: 2px solid transparent;
-  background: transparent;
-  color: #f3f3f3;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 100ms ease, border-left-color 100ms ease;
-}
-
-.cell-history-component .cell-history-entry:hover {
-  background: #333333;
-}
-
-.cell-history-component .cell-history-entry.selected {
-  background: #333333;
-  border-left-color: #6366f1;
-}
-
-.cell-history-component .cell-history-entry-main {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.cell-history-component .cell-history-event-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.cell-history-component .cell-history-event {
-  font-family: var(--ct-code-font, "SpaceMono"), "FiraMono", monospace;
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: #e2e2e2;
-  white-space: nowrap;
-}
-
-.cell-history-component .cell-history-kind-chip {
-  display: inline-flex;
-  align-items: center;
-  height: 16px;
-  padding: 0 5px;
-  border-radius: 3px;
-  background: #242424;
-  border: 1px solid #3a3a3a;
-  font-family: "SpaceGrotesk", sans-serif;
-  font-size: 10px;
-  font-weight: 500;
-  color: #b4b4b4;
-  white-space: nowrap;
-}
-
-.cell-history-component .cell-history-attribution {
-  font-family: var(--ct-code-font, "SpaceMono"), "FiraMono", monospace;
-  font-size: 11px;
-  color: #93c5fd;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.cell-history-component .cell-history-attribution.is-flush {
-  color: #b4b4b4;
-}
-
-.cell-history-component .cell-history-transition {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.cell-history-component .cell-history-swatch {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: 2px;
-  border: 1px solid #484848;
-  font-family: var(--ct-code-font, "SpaceMono"), "FiraMono", monospace;
-  font-size: 11px;
-  line-height: 1;
-  box-sizing: border-box;
-}
-
-.cell-history-component .cell-history-arrow {
-  color: #727272;
-  font-size: 11px;
-}
-
-.cell-history-component .cell-history-location {
-  font-family: var(--ct-code-font, "SpaceMono"), "FiraMono", monospace;
-  font-size: 10.5px;
-  color: #919191;
-  margin-left: auto;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.cell-history-component .cell-history-graphics-badge {
-  font-family: var(--ct-code-font, "SpaceMono"), "FiraMono", monospace;
-  font-size: 10.5px;
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: rgba(34, 211, 238, 0.14);
-  border: 1px solid rgba(34, 211, 238, 0.35);
-  color: #67e8f9;
-}
-
-.cell-history-component .cell-history-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 6px;
-  flex: 0 0 auto;
-}
-
-.cell-history-component .cell-history-flush-btn,
-.cell-history-component .cell-history-origin-btn {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 3px;
-  border: 1px solid #3a3a3a;
-  background: #242424;
-  color: #c8c8c8;
-  font-family: "SpaceGrotesk", sans-serif;
-  font-size: 10px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 100ms ease, border-color 100ms ease, color 100ms ease;
-}
-
-.cell-history-component .cell-history-flush-btn:hover,
-.cell-history-component .cell-history-origin-btn:hover {
-  background: #3a3a3a;
-  border-color: #818181;
-  color: #f3f3f3;
-}
-"""
-
-  proc ensureCellHistoryStyles(css: cstring) {.importjs: """
-    (function(css) {
-      if (typeof document === 'undefined' || !document.head) return;
-      var existing = document.getElementById('ct-cell-history-v2-css');
-      if (existing) {
-        if (existing.textContent !== css) existing.textContent = css;
-        return;
-      }
-      var st = document.createElement('style');
-      st.id = 'ct-cell-history-v2-css';
-      st.textContent = css;
-      document.head.appendChild(st);
-    })(#)""".}
-
 proc stopClickProp[R, N](r: R; node: N; cb: proc()) =
   mixin addEventListener
   when defined(js):
@@ -345,16 +88,17 @@ proc stopClickProp[R, N](r: R; node: N; cb: proc()) =
 proc renderSwatch[R, N](r: R; glyph: string; attrs: TermAttrs;
                         titleText: string): N =
   mixin setAttribute, setStyle, appendChild, createTextNode
-  let box = el(r, "span", "cell-history-swatch")
-  let fg = colorCssOf(attrs.fg, "#f3f3f3")
-  let bg = colorCssOf(attrs.bg, "#1b1b1b")
+  # Drawn as the terminal draws the cell (`styledSpan` in the Terminal Output
+  # view): the recording's colours inline, plus the `ansi-fg-N` / `ansi-bg-N`
+  # classes the light theme repaints (ansi_palette.styl, D-79). A default
+  # colour is left to cell_history.styl: the terminal's text on the panel.
+  let ansi = ansiClassOf(attrs)
+  let box = el(r, "span",
+    if ansi.len > 0: "cell-history-swatch " & ansi else: "cell-history-swatch")
+  let css = cssOf(attrs)
+  if css.len > 0:
+    r.setAttribute(box, "style", css)
   r.setAttribute(box, "title", titleText)
-  r.setStyle(box, "color", fg)
-  r.setStyle(box, "background-color", bg)
-  if attrs.bold:
-    r.setStyle(box, "font-weight", "bold")
-  if attrs.italic:
-    r.setStyle(box, "font-style", "italic")
   r.appendChild(box, r.createTextNode(if glyph == " ": "\u00A0" else: glyph))
   box
 
@@ -365,9 +109,7 @@ proc renderCellHistoryPanel*[R, N](
   ## WebRenderer). Reactively tracks `selectedCell`, `entries`, `selectedEntry`.
   mixin createElement, setAttribute, clearChildren, appendChild,
         createTextNode, setStyle, addEventListener
-  when defined(js):
-    when N is isonim_dom.Element:
-      ensureCellHistoryStyles(cstring(CellHistoryCss))
+  # The look is all in cell_history.styl, on the theme tokens (part 43).
 
   let panel = el(r, "div", "cell-history-component isonim-cell-history")
 
@@ -504,7 +246,7 @@ proc renderCellHistoryPanel*[R, N](
 
       let actions = el(r, "div", "cell-history-actions")
       if entry.attribution.hasOrigin:
-        let flushBtn = el(r, "button", "cell-history-flush-btn")
+        let flushBtn = el(r, "button", "ct-button-xs-secondary cell-history-flush-btn")
         r.setAttribute(flushBtn, "type", "button")
         r.setAttribute(flushBtn, "data-cell-history-emission", $idx)
         r.setAttribute(flushBtn, "title", "Jump to Level 1 flush/emission syscall")
@@ -513,7 +255,7 @@ proc renderCellHistoryPanel*[R, N](
           discard vm.activateEmissionEntry(idx))
         r.appendChild(actions, flushBtn)
 
-      let originBtn = el(r, "button", "cell-history-origin-btn")
+      let originBtn = el(r, "button", "ct-button-xs-secondary cell-history-origin-btn")
       r.setAttribute(originBtn, "type", "button")
       r.setAttribute(originBtn, "data-cell-history-origin", $idx)
       r.setAttribute(originBtn, "title", ShowValueOriginLabel)

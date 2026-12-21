@@ -16,6 +16,24 @@ PANEL_SCROLLBAR_THUMB_HOVER = by-mode(rgba(180, 180, 180, 0.18), rgba(29, 28, 26
 // lighter step for both, so grabbing the bar does not jump to a third tone.
 PANEL_SCROLLBAR_THUMB_ACTIVE = PANEL_SCROLLBAR_THUMB_HOVER
 
+// EVERY scrollbar's thumb under the pointer and while pressed or dragged:
+// much brighter than at rest, and solid (Nikolay, 2026-12-21: "make
+// absolutely all scroll bars much brighter on hover and active mode"). The
+// browser's bar here, the drawn bars (text_editor.styl: the code editor's and
+// every pane's; list_scrubber.styl: the list scrubbers) and Monaco's. Lit
+// while the wheel scrolls (`ct-scrolling`) keeps the quieter hover colour;
+// near the edge (`ct-near`) the drawn bars show this colour at 40%.
+// One value to tune: grey 300 #919191 on dark, stone 550 #959189 on light.
+SCROLLBAR_THUMB_BRIGHT = by-mode(colors-neutral-cold-300, colors-neutral-stone-550)
+
+// The code editor's scrollbar, which every pane's takes too (D-59;
+// text_editor.styl, list_scrubber.styl, ui/panel_scrollbars.nim): within
+// 32px of its edge, or while dragged, the 8px thumb doubles, fades to 40% and
+// takes its hover colour, over 0.15s.
+SCROLLBAR_NEAR_SCALE = 2
+SCROLLBAR_NEAR_OPACITY = 0.4
+SCROLLBAR_NEAR_DURATION = 0.15s
+
 if !IS_EXTENSION
   ::-webkit-scrollbar
     width: PANEL_SCROLLBAR_SIZE
@@ -34,15 +52,15 @@ if !IS_EXTENSION
 
   // Also while the pane is scrolled by the wheel, trackpad or keyboard
   // (`ct-scrolling`, set by ui_js.nim's scroll listener).
-  ::-webkit-scrollbar-thumb:vertical:hover,
-  ::-webkit-scrollbar-thumb:horizontal:hover,
   .ct-scrolling::-webkit-scrollbar-thumb:vertical,
   .ct-scrolling::-webkit-scrollbar-thumb:horizontal
     background-color: PANEL_SCROLLBAR_THUMB_HOVER
 
+  ::-webkit-scrollbar-thumb:vertical:hover,
+  ::-webkit-scrollbar-thumb:horizontal:hover,
   ::-webkit-scrollbar-thumb:vertical:active,
   ::-webkit-scrollbar-thumb:horizontal:active
-    background-color: PANEL_SCROLLBAR_THUMB_ACTIVE
+    background-color: SCROLLBAR_THUMB_BRIGHT
 
 if IS_EXTENSION
   .component-container-html
@@ -958,11 +976,16 @@ input:checked ~ .checkmark:after
   &.ct-picker-trigger--open
     control-button-active()
 
+  // The trigger is a `div`: its chevron brightens under the pointer (D-86).
+  icon-hover()
+
 .ct-picker-chevron
   display: flex
   align-items: center
   flex-shrink: 0
-  opacity: 0.6
+  // Dark: the icon colour at full strength (D-86).
+  opacity: by-mode(1, 0.6)
+  color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
 
 .ct-picker-label
   flex: 1
@@ -1035,7 +1058,7 @@ details > summary::before
   flex: 0 0 auto
   width: 0.5rem
   height: 0.5rem
-  background-color: currentColor
+  background-color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
   -webkit-mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
   mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
 

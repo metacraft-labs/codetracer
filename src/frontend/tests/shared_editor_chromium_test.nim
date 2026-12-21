@@ -1297,8 +1297,9 @@ proc caseContentHeightAsMonaco() {.async.} =
   # without it — the horizontal scrollbar while it shows, which is while the
   # widest line DRAWN so far (`ViewLines._maxLineWidth`, which only grows),
   # `scrollBeyondLastColumn` characters (4) and the vertical scrollbar (14 px)
-  # are wider than the text area. The scrollbar is 12 px
-  # (`horizontalScrollbarSize`). The desktop's source editors turn
+  # are wider than the text area. The scrollbar is 14 px
+  # (`HScrollbarPx`; Monaco's default `horizontalScrollbarSize` is 12). The
+  # desktop's source editors turn
   # `scrollBeyondLastLine` off, so a jump to a stop near the end of a file
   # with a long line rests where Monaco's does only with this term.
   var lines: seq[string] = @[]
@@ -1313,13 +1314,13 @@ proc caseContentHeightAsMonaco() {.async.} =
   ed.options[cstring"scrollBeyondLastLine"] = false
   ed.render()
   await settle()
-  ck num(f.getContentHeight()) == float(100 * lh + 12),
+  ck num(f.getContentHeight()) == float(100 * lh + HScrollbarPx),
     "a drawn line wider than the view: the horizontal scrollbar below the last line"
   discard f.setScrollTop(100_000)
   await settle()
-  ck ed.scrollTop == 100 * lh + 12 - vh,
+  ck ed.scrollTop == 100 * lh + HScrollbarPx - vh,
     "the last line stops above the scrollbar (" & $ed.scrollTop & ")"
-  ck num(f.getContentHeight()) == float(100 * lh + 12),
+  ck num(f.getContentHeight()) == float(100 * lh + HScrollbarPx),
     "the wide line scrolled away still counts: the widest drawn line only grows"
   ed.options[cstring"scrollbar"] = js{horizontal: cstring"hidden"}
   ed.render()
@@ -2197,8 +2198,8 @@ proc caseRefinedGutterAndDiscreetScrollbar() {.async.} =
   let scrollable = ed.root.querySelector(cstring".monaco-scrollable-element")
   let vbar = ed.root.querySelector(cstring".scrollbar.vertical")
   let vslider = ed.root.querySelector(cstring".scrollbar.vertical .slider")
-  ck ScrollbarPx == 10 and GutterTextGapPx == 10, "compact 10px lane and 10px gutter-to-code gap"
-  ck abs(num(rectOf(vbar).width) - 10.0) < 0.5, "vertical scrollbar hit lane is 10px"
+  ck ScrollbarPx == 12 and GutterTextGapPx == 10, "12px scrollbar lane and 10px gutter-to-code gap"
+  ck abs(num(rectOf(vbar).width) - 12.0) < 0.5, "vertical scrollbar hit lane is 12px"
   ck $styleOf(vbar, "background-color") in ["rgba(0, 0, 0, 0)", "transparent"],
     "discreet scrollbar track is transparent (" & $styleOf(vbar, "background-color") & ")"
   ck abs(num(rectOf(vslider).width) - 4.0) < 0.5,

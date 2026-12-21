@@ -321,8 +321,9 @@
 // !important is needed and the editor component's own defaults stay as they
 // are for other hosts.
 //
-// The bar itself stays as wide as the editor reserves for it (10px vertical,
-// 12px horizontal); only the handle inside changes.  The handle is now solid,
+// The bar itself stays as wide as the editor reserves for it (12px vertical,
+// 14px horizontal: ScrollbarPx / HScrollbarPx in shared_editor.nim); only the
+// handle inside changes.  The handle is now solid,
 // so the overview marks (current line, cursor, breakpoints, search hits),
 // which share the vertical bar, are lifted above it or the handle would hide
 // them.
@@ -330,13 +331,32 @@
 // shared_widgets.styl (editor_pane.styl).
 PANEL_SCROLLBAR_SIZE ?= 0.5rem
 
+// Near the edge, twice as thick (Nikolay, 2026-12-18): while the pointer is
+// within 32px of the editor's right or bottom edge (ScrollbarNearPx,
+// shared_editor.nim, which puts `ct-near-vbar` / `ct-near-hbar` on the root),
+// and while the handle is dragged, the handle on that edge grows from 8px to
+// 16px, from the edge inwards, over the text's edge.  A transform, so it costs
+// no layout and the drawn width and the width that can be grabbed stay one.
+// While enlarged it is drawn at 40% opacity (Nikolay, 2026-12-18), so the
+// text it reaches over shows through, and in its hover colour
+// (`tertiary-hover`), as under the pointer: the pointer near the edge counts
+// as over the handle (Nikolay, 2026-12-18).
+// Defined in shared_widgets.styl; here too for sheets that import this file
+// without it (editor_pane.styl).
+SCROLLBAR_NEAR_SCALE ?= 2
+SCROLLBAR_NEAR_OPACITY ?= 0.4
+SCROLLBAR_NEAR_DURATION ?= 0.15s
+SCROLLBAR_THUMB_BRIGHT ?= by-mode(colors-neutral-cold-300, colors-neutral-stone-550)
+
 .monaco-editor.ct-shared-editor .overflow-guard
   > .scrollbar.vertical > .slider
     right: 0
     width: PANEL_SCROLLBAR_SIZE
+    transform-origin: right center
   > .scrollbar.horizontal > .slider
     bottom: 0
     height: PANEL_SCROLLBAR_SIZE
+    transform-origin: center bottom
   // Both orientations named: the injected theme colour,
   // `.ct-shared-editor.vs .scrollbar.vertical .slider`, is as specific as a
   // bare `.scrollbar` here and comes later, so it would win.
@@ -344,14 +364,81 @@ PANEL_SCROLLBAR_SIZE ?= 0.5rem
   > .scrollbar.horizontal > .slider
     border-radius: 0
     opacity: 1
-    transition: none
+    // The growth, its fade and its colour ease together.
+    transition: transform SCROLLBAR_NEAR_DURATION ease-out, opacity SCROLLBAR_NEAR_DURATION ease-out, background-color SCROLLBAR_NEAR_DURATION ease-out
     background: colors-ui-surface-primary-tertiary
-    &:hover,
-    &:active
-      background: colors-ui-surface-primary-tertiary-hover
-  > .scrollbar.vertical.dragging > .slider,
+  > .scrollbar.vertical.dragging > .slider
+    transform: scaleX(SCROLLBAR_NEAR_SCALE)
+    opacity: SCROLLBAR_NEAR_OPACITY
   > .scrollbar.horizontal.dragging > .slider
+    transform: scaleY(SCROLLBAR_NEAR_SCALE)
+    opacity: SCROLLBAR_NEAR_OPACITY
+
+.monaco-editor.ct-shared-editor.ct-near-vbar .overflow-guard > .scrollbar.vertical > .slider
+  transform: scaleX(SCROLLBAR_NEAR_SCALE)
+  opacity: SCROLLBAR_NEAR_OPACITY
+  background: SCROLLBAR_THUMB_BRIGHT
+.monaco-editor.ct-shared-editor.ct-near-hbar .overflow-guard > .scrollbar.horizontal > .slider
+  transform: scaleY(SCROLLBAR_NEAR_SCALE)
+  opacity: SCROLLBAR_NEAR_OPACITY
+  background: SCROLLBAR_THUMB_BRIGHT
+
+// Every pane's scrollbar, drawn as the editor's (ui/panel_scrollbars.nim):
+// the area's own bar is hidden and the track is drawn over its edge, inside
+// the pane, so a selected row runs on under it to the pane's edge.
+.ct-panel-scrolled
+  &::-webkit-scrollbar
+    width: 0
+    height: 0
+
+.ct-panel-scrollbar
+  position: absolute
+  // Above the pane's content and its stuck headers, as a list scrubber.
+  z-index: 30
+  background: transparent
+  cursor: default
+
+.ct-panel-scrollbar-thumb
+  position: absolute
+  background: colors-ui-surface-primary-tertiary
+  transition: transform SCROLLBAR_NEAR_DURATION ease-out, opacity SCROLLBAR_NEAR_DURATION ease-out, background-color SCROLLBAR_NEAR_DURATION ease-out
+  .ct-panel-scrollbar.vertical > &
+    right: 0
+    width: PANEL_SCROLLBAR_SIZE
+    transform-origin: right center
+  .ct-panel-scrollbar.horizontal > &
+    bottom: 0
+    height: PANEL_SCROLLBAR_SIZE
+    transform-origin: center bottom
+  .ct-panel-scrollbar.ct-scrolling > &
     background: colors-ui-surface-primary-tertiary-hover
+  .ct-panel-scrollbar.vertical.ct-near > &,
+  .ct-panel-scrollbar.vertical.dragging > &
+    transform: scaleX(SCROLLBAR_NEAR_SCALE)
+    opacity: SCROLLBAR_NEAR_OPACITY
+    background: SCROLLBAR_THUMB_BRIGHT
+  .ct-panel-scrollbar.horizontal.ct-near > &,
+  .ct-panel-scrollbar.horizontal.dragging > &
+    transform: scaleY(SCROLLBAR_NEAR_SCALE)
+    opacity: SCROLLBAR_NEAR_OPACITY
+    background: SCROLLBAR_THUMB_BRIGHT
+  // Under the pointer or held: bright and solid (SCROLLBAR_THUMB_BRIGHT).
+  .ct-panel-scrollbar.vertical > &:hover,
+  .ct-panel-scrollbar.horizontal > &:hover,
+  .ct-panel-scrollbar.vertical.dragging > &,
+  .ct-panel-scrollbar.horizontal.dragging > &
+    opacity: 1
+    background: SCROLLBAR_THUMB_BRIGHT
+
+@media (prefers-reduced-motion: reduce)
+  .monaco-editor.ct-shared-editor .overflow-guard
+    > .scrollbar.vertical > .slider,
+    > .scrollbar.horizontal > .slider
+      transition: none
+  .ct-panel-scrollbar-thumb,
+  .ct-list-scrubber-thumb,
+  .ct-hscrubber-thumb
+    transition: none
 
 // Lit too while the wheel or trackpad scrolls it (`ct-scrolling`, set by
 // ui_js.nim's scroll listener), as every scrollbar is.
@@ -361,6 +448,24 @@ PANEL_SCROLLBAR_SIZE ?= 0.5rem
     background: colors-ui-surface-primary-tertiary-hover
   > .scrollbar.vertical > .ct-overview-ruler
     z-index: 3
+
+// Under the pointer or held: bright and solid (SCROLLBAR_THUMB_BRIGHT,
+// Nikolay, 2026-12-21). After the near-edge and lit-while-scrolling rules,
+// which are as specific, so this wins over both.
+.monaco-editor.ct-shared-editor .overflow-guard
+  > .scrollbar.vertical > .slider:hover,
+  > .scrollbar.horizontal > .slider:hover,
+  > .scrollbar.vertical > .slider:active,
+  > .scrollbar.horizontal > .slider:active,
+  > .scrollbar.vertical.dragging > .slider,
+  > .scrollbar.horizontal.dragging > .slider
+    opacity: 1
+    background: SCROLLBAR_THUMB_BRIGHT
+
+// Monaco's own bars (a Monaco editor or list, when the shared editor is off).
+.monaco-scrollable-element > .scrollbar > .slider:hover,
+.monaco-scrollable-element > .scrollbar > .slider.active
+  background: SCROLLBAR_THUMB_BRIGHT !important
 
 // The "show on hover" setting still hides the handle until the pointer is over
 // the editor.
@@ -1189,19 +1294,10 @@ line-number-type()
 // is not one. This is also what the settle path clears: the class comes from
 // `trace.gutterRunningTest`, so a repaint is what removes it, and
 // `restoreEditorTestButton` is what causes the repaint.
+// The status is the one loading indicator (D-87), the play icon's size.
 .gutter-runtest.running
   opacity: 1
-
-  &:before
-    content: "\25cf"
-    color: colors-ui-text-primary-active
-    animation: ct-gutter-runtest-pulse 1s ease-in-out infinite
-
-@keyframes ct-gutter-runtest-pulse
-  0%, 100%
-    opacity: 0.35
-  50%
-    opacity: 1
+  ct-loading(1em, false)
 
 // The desktop and native execution marks share the theme block's colour.
 // Mask the existing SVG so Light can use legible ink without a second asset.

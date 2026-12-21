@@ -175,9 +175,13 @@ proc renderCiPanel*[R, N](r: R; vm: CiPanelVM): N =
           text ""
         span(ref = liveBadgeNode, class = "ci-live-indicator hidden"):
           text "LIVE"
+        # Design-system icon (extended-icon-set: arrows-synchronize), not a
+        # typed ⟳ (D-38).  The label gives it a name and a tooltip.
         button(class = "ci-refresh-btn",
+               `aria-label` = "Refresh", title = "Refresh",
                onclick = proc() = vm.triggerRefresh()):
-          text "⟳"
+          span(class = "ci-refresh-icon", `aria-hidden` = "true"):
+            discard
       tdiv(ref = filtersHost, class = "ci-panel-filters"):
         discard
       tdiv(ref = authCardNode, class = "ci-auth-card hidden"):

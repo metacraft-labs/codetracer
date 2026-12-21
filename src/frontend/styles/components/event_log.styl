@@ -266,13 +266,22 @@ table.dataTable tbody tr:not(.active):hover
     border-radius: CONTROL_RADIUS
 
   // Enable/disable toggle — pushed to the far right
+  //
+  // The switch is the same as the Agent Activity settings' "Network access"
+  // (agent_activity.styl, Nikolay 2026-12-19): the shared small switch at the
+  // root size, 32 × 18px with a 14px knob, on whole pixels.  At this menu's
+  // 14px it was 28 × 15.75px with a 12.25px knob.  The gap and the inset are
+  // in rem for the same reason; the switch ends 8px from the menu's edge, as
+  // the tabs start 8px from the other one (it was 11.5px).
   .toggle-enabled-wrapper
     grid-row: 1
     grid-column: 4
     display: flex
     align-items: center
-    gap: 0.375em
-    padding-right: 0.25em
+    gap: 0.375rem
+
+    .ct-toggle
+      font-size: 1rem
 
   .ct-tab
     grid-row: 1
@@ -693,12 +702,24 @@ label
     overflow-y: auto
     overflow-x: hidden
 
-  // The empty log's text sits over the list rather than taking its height.
+  // The empty log's text sits over the list rather than taking its height,
+  // and is centred in it, under the column headings (D-78).  It covers the
+  // list from the headings (`.eventLog-column-header`, 1.75rem) to the
+  // table's bottom.  It was pinned 2em from the top, and the shared
+  // `.dt-empty` rule's `height: 100%` then ran it past the panel's bottom
+  // (Nikolay, 2026-12-19).  `display` is written inline (`emptyDisplay`), so
+  // it is centred the block way, with `align-content`.
   > .eventLog-dense-table > .dt-empty
     position: absolute
-    top: 2em
+    top: 1.75rem
+    bottom: 0
     left: 0
     right: 0
+    height: auto
+    // `.dt-empty` below adds 1em above the text, which would put it 8px
+    // under the centre.
+    padding-top: 0
+    align-content: center
     pointer-events: none
 
   .eventLog-scroll-space

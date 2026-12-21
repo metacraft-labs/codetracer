@@ -23,6 +23,7 @@ when defined(js):
   import isonim/web/dom_api as isonim_dom
 
 import ../viewmodels/sequence_diagram_vm
+import ./agent_harbor_dropdown_view
 
 export signals, computation, components
 
@@ -162,6 +163,16 @@ func totalCanvasWidth*(participantCount: int; colWidth: int = SequenceColWidthPx
                        viewportWidthPx: int = 0): int =
   let minTotal = max(1, participantCount) * colWidth
   if viewportWidthPx > minTotal: viewportWidthPx else: minTotal
+
+func edgeDeliveryWords*(state: SequenceDeliveryState): string =
+  ## The words a label's delivery tag shows, in sentence case (part 48).
+  ## `edgeDeliveryBadge` stays the class-name spelling.
+  case state
+  of sdsPending: "Pending"
+  of sdsDelivered: "Delivered"
+  of sdsUndelivered: "Undelivered"
+  of sdsInFlightAtTraceEnd: "In flight"
+  of sdsExternal: "External"
 
 func edgeDeliveryBadge*(state: SequenceDeliveryState): string =
   case state
@@ -626,7 +637,7 @@ proc buildEdgeRow[R, N](r: R; vm: SequenceDiagramVM; edge: SequenceEdgeItem;
     let stSpan = r.createElement("span")
     r.setAttribute(stSpan, "class", "ct-seq-state-pill ct-seq-state-pill-" &
       edgeDeliveryBadge(edge.deliveryState))
-    r.appendChild(stSpan, r.createTextNode(edgeDeliveryBadge(edge.deliveryState)))
+    r.appendChild(stSpan, r.createTextNode(edgeDeliveryWords(edge.deliveryState)))
     r.appendChild(labelBtn, stSpan)
 
   if edge.slaBadge.len > 0:
@@ -703,46 +714,41 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
   let toolbar = r.createElement("div")
   r.setAttribute(toolbar, "class", "ct-seq-toolbar")
 
-  # Config selector dropdown (visible when `.codetracer/sequence-diagrams/*.toml` exist)
-  let configSelect = r.createElement("select")
-  r.setAttribute(configSelect, "class", "ct-seq-config-select")
-  r.setAttribute(configSelect, "aria-label", "Sequence diagram configuration preset")
-  when N is MockNode:
-    let captureConfig = configSelect
-    r.addEventListener(configSelect, "change", proc() =
-      vm.selectConfig(captureConfig.attributes.getOrDefault("value", "")))
-  when defined(js):
-    when N is isonim_dom.Element:
-      let cfgNode = isonim_dom.Node(configSelect)
-      isonim_dom.addEventListener(cfgNode, cstring"change", proc(ev: isonim_dom.Event) =
-        vm.selectConfig($cfgNode.seqInputValue()))
+  # Config preset dropdown (visible when `.codetracer/sequence-diagrams/*.toml`
+  # exist): the design system's Dropdown (`agent_harbor_dropdown_view`), not a
+  # native <select>, whose open list the OS draws in its own style (D-61, D-63).
+  let configHost = r.createElement("span")
+  r.setAttribute(configHost, "class", "ct-seq-config")
+  r.setAttribute(configHost, "aria-label", "Sequence diagram configuration preset")
+  # The tooltip (the preset's description) is the host's, kept apart: it
+  # arrives after a pick, and a redraw would take the focus off the trigger.
+  createEffect proc() =
+    let desc = vm.activeConfigDescription.val
+    r.setAttribute(configHost, "title",
+      if desc.len > 0: desc else: "Select sequence diagram SLA & layout config")
+  # Redrawn only when what it shows changes: every reload sets the configs
+  # again, and a redraw replaces the trigger the keyboard just returned to.
+  var drawnConfig: tuple[configs: seq[string]; active: string]
+  var drawnOnce = false
   createEffect proc() =
     let configs = vm.availableConfigs.val
     let activeCfg = vm.activeConfig.val
-    let desc = vm.activeConfigDescription.val
-    r.setAttribute(configSelect, "style", if configs.len > 0: "" else: "display:none;")
-    if desc.len > 0:
-      r.setAttribute(configSelect, "title", desc)
-    else:
-      r.setAttribute(configSelect, "title", "Select sequence diagram SLA & layout config")
-    r.clearChildren(configSelect)
-    let defOpt = r.createElement("option")
-    r.setAttribute(defOpt, "value", "")
-    if activeCfg.len == 0:
-      r.setAttribute(defOpt, "selected", "selected")
-    r.appendChild(defOpt, r.createTextNode("Default"))
-    r.appendChild(configSelect, defOpt)
+    if drawnOnce and drawnConfig == (configs, activeCfg):
+      return
+    drawnOnce = true
+    drawnConfig = (configs, activeCfg)
+    r.setAttribute(configHost, "style", if configs.len > 0: "" else: "display:none;")
+    r.clearChildren(configHost)
+    if configs.len == 0:
+      return
+    var choices = @[DropdownChoice(id: "", label: "Default")]
     for cfgName in configs:
-      let opt = r.createElement("option")
-      r.setAttribute(opt, "value", cfgName)
-      if cfgName == activeCfg:
-        r.setAttribute(opt, "selected", "selected")
-      r.appendChild(opt, r.createTextNode(cfgName))
-      r.appendChild(configSelect, opt)
-    when defined(js):
-      when N is isonim_dom.Element:
-        setSeqInputValue(isonim_dom.Node(configSelect), cstring(activeCfg))
-  r.appendChild(toolbar, configSelect)
+      choices.add DropdownChoice(id: cfgName, label: cfgName)
+    let shown = if activeCfg.len > 0: activeCfg else: "Default"
+    let pick = proc(id: string) = vm.selectConfig(id)
+    r.appendChild(configHost, renderAgentHarborDropdown[R, N](
+      r, shown, choices, activeCfg, pick, cls = "ct-seq-config-select"))
+  r.appendChild(toolbar, configHost)
 
   let searchInput = r.createElement("input")
   r.setAttribute(searchInput, "type", "search")
@@ -820,13 +826,13 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
     r.setAttribute(liveBadge, "data-live", if live: "true" else: "false")
     r.clearChildren(liveBadge)
     if live:
-      r.appendChild(liveBadge, r.createTextNode("LIVE"))
+      r.appendChild(liveBadge, r.createTextNode("Live"))
   r.appendChild(controls, liveBadge)
 
   r.appendChild(toolbar, controls)
   r.appendChild(root, toolbar)
 
-  # -- 1b. Header Quick-Jump Anomaly Counter Chips (`Undelivered: 2 ◀ ▶`, ...)
+  # -- 1b. Header Quick-Jump Anomaly Counter Chips (`Undelivered 2 ‹ ›`, ...)
   let counterBar = r.createElement("div")
   r.setAttribute(counterBar, "class", "ct-seq-counters")
   r.setAttribute(counterBar, "role", "toolbar")
@@ -867,7 +873,7 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
 
       let nameSpan = r.createElement("span")
       r.setAttribute(nameSpan, "class", "ct-seq-counter-name")
-      r.appendChild(nameSpan, r.createTextNode(c.label & ":"))
+      r.appendChild(nameSpan, r.createTextNode(c.label))
       r.appendChild(labelBtn, nameSpan)
 
       let cntSpan = r.createElement("span")
@@ -890,7 +896,8 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
         r.setAttribute(prevBtn, "title", "Jump to previous " & c.label)
         r.setAttribute(prevBtn, "aria-label", "Previous " & c.label)
         r.addEventListener(prevBtn, "click", makeCounterStepHandler(vm, c.id, false))
-        r.appendChild(prevBtn, r.createTextNode("◀"))
+        # No text: the Design System chevron is drawn by the stylesheet
+        # (part 48, D-57); `aria-label` names it.
         r.appendChild(chip, prevBtn)
 
         let nextBtn = r.createElement("button")
@@ -901,7 +908,6 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
         r.setAttribute(nextBtn, "title", "Jump to next " & c.label)
         r.setAttribute(nextBtn, "aria-label", "Next " & c.label)
         r.addEventListener(nextBtn, "click", makeCounterStepHandler(vm, c.id, true))
-        r.appendChild(nextBtn, r.createTextNode("▶"))
         r.appendChild(chip, nextBtn)
 
       r.appendChild(counterBar, chip)
@@ -1096,11 +1102,16 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
 
     let summary = r.createElement("span")
     r.setAttribute(summary, "class", "ct-seq-footer-summary")
+    # Plain words (part 48): "3 processes · 13 messages", and only when the
+    # panel holds part of the list, which part ("messages 1–60 of 240").
+    let processes = $pCount & (if pCount == 1: " process" else: " processes")
     let text =
       if total == 0:
-        $pCount & " participants · 0 messages"
+        processes & " · no messages"
+      elif shown >= total:
+        processes & " · " & $total & (if total == 1: " message" else: " messages")
       else:
-        $pCount & " participants · window " & $(startIdx + 1) & "–" &
+        processes & " · messages " & $(startIdx + 1) & "–" &
         $(startIdx + shown) & " of " & $total
     r.appendChild(summary, r.createTextNode(text))
     r.appendChild(footer, summary)
@@ -1108,12 +1119,12 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
     let legend = r.createElement("span")
     r.setAttribute(legend, "class", "ct-seq-footer-legend")
     const LegendItems = [
-      ("ct-seq-swatch-matched", "1:1"),
-      ("ct-seq-swatch-multicast", "1:N"),
+      ("ct-seq-swatch-matched", "Message"),
+      ("ct-seq-swatch-multicast", "To several"),
       ("ct-seq-swatch-span", "Span"),
-      ("ct-seq-swatch-milestone", "Slot"),
+      ("ct-seq-swatch-milestone", "Milestone"),
       ("ct-seq-swatch-slow", "Slow"),
-      ("ct-seq-swatch-late", "Late/Drop"),
+      ("ct-seq-swatch-late", "Late or lost"),
     ]
     for (cls, label) in LegendItems:
       let item = r.createElement("span")

@@ -315,12 +315,16 @@ pane-tab-title()
 
 .lm_maximise
   background-image: LAYOUT_MAXIMIZE_ICON_PATH !important
+  dark-icon(LAYOUT_MAXIMIZE_ICON_PATH, 1em 1em)  // D-86
+  icon-hover()
 
 .lm_popout
   display: none !important
 
 .lm_close
   background-image: LAYOUT_CLOSE_ICON_PATH !important
+  dark-icon(LAYOUT_CLOSE_ICON_PATH, 1em 1em)  // D-86
+  icon-hover()
 
 /* based on https://codepen.io/sosuke/pen/Pjoqqp : CSS filter generator to convert from black to target hex color
     Barrett Sonntag  found from
@@ -364,6 +368,8 @@ pane-tab-title()
 
 // On a tab at the BACK of its group, both icons rest at 40% and come up to full
 // strength under the pointer; on the active tab they stay at full strength.
+// Light theme only since 2026-12-19: in the dark theme every icon rests at the
+// icon colour, #C8C8C8, at full strength (D-86).
 //
 // This is the close icon's existing behaviour, but it was never ours: it comes
 // from GoldenLayout's bundled theme (goldenlayout-light-theme.css), which dims
@@ -373,7 +379,7 @@ pane-tab-title()
 .lm_header .lm_tab:not(.lm_active)
   .lm_close_tab,
   .lm_pin_tab
-    opacity: 0.4
+    opacity: by-mode(1, 0.4)
 
     &:hover
       opacity: 1

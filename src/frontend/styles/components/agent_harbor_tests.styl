@@ -580,7 +580,7 @@ AH_TESTS_SUB_INSET_NARROW = "calc(%s + %s)" % (PANEL_INSET AH_TESTS_SUB_INDENT_N
     content: ""
     width: 0.75rem
     height: 0.75rem
-    background-color: currentColor
+    background-color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
     mask: center / contain no-repeat
 
   &:hover:not(:disabled)

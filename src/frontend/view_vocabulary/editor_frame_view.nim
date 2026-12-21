@@ -75,7 +75,10 @@ const
   FoldingPx* = 19
   GutterPointerPadPx* = 10
   GutterTextGapPx* = 10
-  ScrollbarPx* = 10
+  ScrollbarPx* = 12
+    ## The vertical scrollbar's strip, right of the text (Nikolay, 2026-12-18;
+    ## was 10). The handle inside stays PANEL_SCROLLBAR_SIZE (8px,
+    ## text_editor.styl), flush with the edge. Same as shared_editor.nim.
   SharedEditorAttribute* = "data-ct-shared-editor"
     ## On the editor's root: present on the shared editor, never on Monaco's.
   FoldedEllipsis* = " ⋯ "

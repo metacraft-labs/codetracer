@@ -116,20 +116,10 @@
       text-indent: 1.25rem
       font-weight: bold
 
-      @keyframes loading {
-        from {
-          transform: rotate(0deg)
-        }
-        to {
-          transform: rotate(360deg)
-        }
-      }
-
+      // A command still running: the one loading indicator (D-87), the size
+      // of the done / error marks beside it.
       &.working
-        background-image: url("../../public/resources/shell/loading_sign_dots_10.svg")
-        animation: infinite linear
-        animation-name: loading
-        animation-duration: 1.5s
+        ct-loading(1rem, false)
 
       &.error
         background-image: url("../../public/resources/shell/error_sign_16.svg")
@@ -154,7 +144,7 @@
         transition: top 0.5s, left 0.5s
 
         &.working
-          background-image: url("../../public/resources/shell/loading_sign_dots_20.svg")
+          ct-loading(1.25rem, false)
         &.error
           background-image: url("../../public/resources/shell/error_sign_32.svg")
         &.done

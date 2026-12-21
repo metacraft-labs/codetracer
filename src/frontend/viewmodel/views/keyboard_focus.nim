@@ -5,8 +5,8 @@
 ## set of tabs or dropdown is one Tab stop. This module holds that behaviour for:
 ##
 ##   * dropdowns (a trigger that opens a list): the Requests filters, the VCS
-##     branch picker, the agent's add-context menu and the Event Log's Columns
-##     menu. Opening moves to the chosen row, else the first; Up, Down, Home and
+##     branch picker, the agent's add-context menu, the Event Log's Columns
+##     menu and the design system's shared Dropdown (`.ah-dropdown`). Opening moves to the chosen row, else the first; Up, Down, Home and
 ##     End move; Escape closes; closing returns to the trigger; focus leaving
 ##     closes it, without moving the focus from where it went;
 ##   * roving composites: the Variables tabs and list controls, the strip tabs,
@@ -25,7 +25,8 @@ when defined(js):
     DropdownListSelector* =
       ".ct-picker-dropdown, .vcs-branch-dropdown, .agent-add-context-dropdown, .eventLog-columns-menu, " &
       ".marker-counterpart-menu, " &
-      ".agent-model-dropdown, .agent-branch-dropdown, .agent-settings-dropdown-list"
+      ".agent-model-dropdown, .agent-branch-dropdown, .agent-settings-dropdown-list, " &
+      ".ah-dropdown-menu"
     CompositeItemSelector* =
       ".state-tabs button, #auto-hide-bottom-strip .auto-hide-strip-tab, " &
       "#auto-hide-bottom-strip .auto-hide-strip-tab-hide, " &
@@ -54,10 +55,12 @@ when defined(js):
       globalThis.__ctKeyboardFocus = true;
       var CONTAINER = '.ct-picker, .vcs-branch-picker, .agent-add-context-wrapper, ' +
         '.marker-boundary-chip-wrapper, ' +
-        '.agent-model-wrapper, .agent-branch-wrapper, .agent-settings-select-wrapper';
+        '.agent-model-wrapper, .agent-branch-wrapper, .agent-settings-select-wrapper' +
+        ', .ah-dropdown';
       var TRIGGER = '.ct-picker-trigger, .vcs-branch-current, .agent-add-context-button, .eventLog-columns-button, ' +
         '.marker-boundary-chip, ' +
-        '.agent-model-select, .agent-branch-button, .agent-settings-select-trigger';
+        '.agent-model-select, .agent-branch-button, .agent-settings-select-trigger' +
+        ', .ah-dropdown-trigger';
       var COLUMNS = '.eventLog-columns-menu';
       var COLUMN_ITEM = '.eventLog-column-check, .eventLog-column-handle';
       var STRIP_ITEM = '.auto-hide-strip-tab, .auto-hide-strip-tab-hide';
@@ -88,6 +91,8 @@ when defined(js):
         { open: '.agent-branch-dropdown', box: '.agent-branch-wrapper', trigger: '.agent-branch-button' },
         { open: '.agent-add-context-dropdown', box: '.agent-add-context-wrapper', trigger: '.agent-add-context-button' },
         { open: '.ct-picker-dropdown', box: '.ct-picker', trigger: '.ct-picker-trigger' },
+        // The design system's shared Dropdown (agent_harbor_dropdown_view.nim).
+        { open: '.ah-dropdown-menu', box: '.ah-dropdown', trigger: '.ah-dropdown-trigger' },
         { open: '.vcs-branch-dropdown', box: '.vcs-branch-picker', trigger: '.vcs-branch-current' },
         { open: '.eventLog-columns-menu', box: '.eventLog', trigger: '.eventLog-columns-button' },
         { open: '.marker-counterpart-menu', box: '.marker-boundary-chip-wrapper', trigger: '.marker-boundary-chip' },

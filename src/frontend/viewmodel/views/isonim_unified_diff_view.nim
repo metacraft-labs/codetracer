@@ -249,6 +249,57 @@ when defined(js):
       }
     })(#, #)""".}
 
+when defined(js):
+  proc pinSectionHBars(sections: isonim_dom.Element)
+    {.importjs: """(function(doc) {
+      if (doc.__ctPinHBars) return;
+      doc.__ctPinHBars = true;
+      var queued = false;
+      function pass() {
+        queued = false;
+        if (!doc.isConnected) return;
+        var dr = doc.getBoundingClientRect();
+        if (dr.height <= 0) return;
+        var bars = doc.querySelectorAll('.ct-shared-editor > .overflow-guard > .scrollbar.horizontal');
+        for (var i = 0; i < bars.length; i++) {
+          var bar = bars[i];
+          var y = 0;
+          if (bar.style.display !== 'none' && bar.classList.contains('visible')) {
+            var rr = bar.closest('.ct-shared-editor').getBoundingClientRect();
+            // The bar's place without the pin: the guard fills the editor.
+            var top = rr.top + bar.offsetTop;
+            var bottom = top + bar.offsetHeight;
+            if (rr.width > 0 && bottom > dr.bottom)
+              y = Math.max(dr.bottom - bottom, Math.max(rr.top, dr.top) - top);
+          }
+          if (bar.__ctPinY !== y) {
+            bar.__ctPinY = y;
+            bar.style.transform = y ? 'translateY(' + y + 'px)' : '';
+          }
+        }
+      }
+      function schedule() {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(pass);
+      }
+      doc.addEventListener('scroll', schedule, {passive: true});
+      if (typeof ResizeObserver === 'function') new ResizeObserver(schedule).observe(doc);
+      // A bar shows or hides by its class (the editor's render), and a
+      // section grows when a region is expanded: both reach the class or
+      // the children of something under the column.
+      new MutationObserver(schedule).observe(doc,
+        {subtree: true, childList: true, attributes: true, attributeFilter: ['class']});
+      schedule();
+    })(#)""".}
+    ## Every file's horizontal bar stays on screen while any of the file is
+    ## (Nikolay, 2026-12-21): a section that runs past the bottom of the
+    ## pane has its bar drawn at the pane's bottom edge, never above the
+    ## section's own top, and back under its last line once that line is in
+    ## view. The bar is moved by a transform, so the pass costs no layout
+    ## write; it runs at most once a frame, on the column's scroll, its
+    ## resize and a bar's class change.
+
 proc scrollToSection*[N](document: N; path: string) =
   ## Bring `path`'s section of `document` to the top (browser only; other
   ## renderers do not scroll). A path with no section scrolls nowhere.
@@ -289,4 +340,7 @@ proc renderUnifiedDiffDocument*[R, N](
     let request = vm.documentScroll.val
     r.setAttribute(document, "data-scrolled-to", request.path)
     scrollToSection(document, request.path)
+  when defined(js):
+    when N is isonim_dom.Element:
+      pinSectionHBars(sections)
   document

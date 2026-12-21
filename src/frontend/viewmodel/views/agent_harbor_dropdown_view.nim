@@ -31,10 +31,22 @@
 ## the pointer keymap and runs the bound procedure, so a user's row for the
 ## press takes it over.
 
+import std/json
+
 import isonim/core/[signals, computation]
 import isonim/dsl/[ui, components]
 
 import ../input/element_operations
+
+when defined(js):
+  import isonim/web/dom_api as isonim_dom
+  from isonim/core/owner import onCleanup
+
+  proc dropdownEventInside(host: isonim_dom.Element; ev: isonim_dom.Event): bool
+    {.importjs: "#.contains(#.target)".}
+
+template isDropdownDomElement(N: typedesc): bool =
+  when defined(js): N is isonim_dom.Element else: false
 
 export signals, computation, components
 
@@ -66,13 +78,13 @@ proc renderAgentHarborDropdown*[R, N](r: R; shown: string; choices: seq[Dropdown
   ## A dropdown showing `shown`; open, its menu lists `choices`, `current`
   ## marked active. `cls` goes on the trigger (`ah-changes-select` and the
   ## control's own class), `title` is the trigger's tooltip.
-  mixin clearChildren, setAttribute, appendChild
+  mixin clearChildren, setAttribute, removeAttribute, appendChild
   let open = createSignal(false)
-  var trigger, menuHost: N
+  var wrapper, trigger, menuHost: N
   result = ui(r):
-    span(class = "ah-dropdown"):
+    span(ref = wrapper, class = "ah-dropdown"):
       button(ref = trigger, class = "ah-dropdown-trigger " & cls, title = title,
-             `aria-haspopup` = "listbox", `data-ah-dropdown` = shown):
+             `aria-haspopup` = "true", `data-ah-dropdown` = shown):
         # Cut, where its row is narrower than it, by the views' one rule
         # (`ah_cut_text`, `data-ah-cut`), never by CSS's ellipsis.
         span(`data-ah-cut` = "line", class = "ah-dropdown-value", title = shown):
@@ -80,6 +92,15 @@ proc renderAgentHarborDropdown*[R, N](r: R; shown: string; choices: seq[Dropdown
         span(class = "ah-dropdown-arrow", `aria-hidden` = "true"):
           text DropdownArrow
       span(ref = menuHost, class = "ah-dropdown-menu-host")
+  # No title of its own: the host's tooltip shows instead of an empty one.
+  if title.len == 0:
+    r.removeAttribute(trigger, "title")
+  # Its choices' words, closed as open (a closed menu has no rows): what a
+  # native <select>'s options told a test or an assistive reader.
+  var labels = newJArray()
+  for choice in choices:
+    labels.add newJString(choice.label)
+  r.setAttribute(wrapper, "data-ah-dropdown-choices", $labels)
   r.bindOperation(trigger, DropdownToggleOperation,
                   proc(press: PressInfo) = open.val = not open.val)
   createRenderEffect proc() =
@@ -89,9 +110,24 @@ proc renderAgentHarborDropdown*[R, N](r: R; shown: string; choices: seq[Dropdown
     if not isOpen: return
     var menu: N
     let m = ui(r):
-      tdiv(ref = menu, class = "ah-dropdown-menu", role = "listbox")
+      tdiv(ref = menu, class = "ah-dropdown-menu")
     r.appendChild(menuHost, m)
+    when isDropdownDomElement(N):
+      # Open, the menu closes as a native select's list does on a press
+      # outside the dropdown; owned only while it is open. The keyboard
+      # (open on the chosen row, Up / Down / Home / End, Escape back to the
+      # trigger, focus leaving closes it) is `keyboard_focus`'s, where
+      # `.ah-dropdown` is one of the registered dropdowns.
+      let outside: isonim_dom.EventHandler = proc(ev: isonim_dom.Event) =
+        if not dropdownEventInside(wrapper, ev):
+          open.val = false
+      let doc = isonim_dom.Node(isonim_dom.document)
+      isonim_dom.addEventListener(doc, cstring"pointerdown", outside)  # ir1-gate: outside press
+      onCleanup proc() =
+        isonim_dom.removeEventListener(doc, cstring"pointerdown", outside)
     for choice in choices:
+      # The current value is `--chosen` (a saved value), never `--active`,
+      # which is where the keyboard is (D-18).
       # Plain values and the row's procedure made before the DSL (a closure
       # may not capture the loop's borrowed item).
       let id = choice.id
@@ -99,8 +135,12 @@ proc renderAgentHarborDropdown*[R, N](r: R; shown: string; choices: seq[Dropdown
       let on = id == current
       let press = pickPress(open, pick, id)
       let row = ui(r):
-        tdiv(class = "ah-dropdown-item ct-menu-item" & (if on: " ct-menu-item--active" else: ""),
-             role = "option", `aria-selected` = (if on: "true" else: "false"),
+        tdiv(class = "ah-dropdown-item ct-menu-item" & (if on: " ct-menu-item--chosen" else: ""),
+             # A focusable button row (as the VCS branch menu's), so the
+             # keyboard reaches it and Enter or Space picks it
+             # (`isonim_activation`).
+             role = "button", tabindex = "-1",
+             `aria-current` = (if on: "true" else: "false"),
              `data-ah-dropdown-item` = id):
           span(class = "ct-menu-item-label"):
             text label

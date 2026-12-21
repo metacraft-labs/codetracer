@@ -345,10 +345,15 @@ shadows on anything focused. The active tab's shadow is what fills the gap to it
 panel, so each strip keeps it on a focused tab. Without it the strip shows through as
 a dark bar. (2026-11-02)
 
+The shadow is drawn in STRIP_TAB_FILL, the tab's own fill (the panel colour
+unless something over the panel tints it, such as the Agent settings sheet's
+veil, D-84), so a focused tab and its bridge always stay one colour.
+(2026-12-18)
+
 ```guard
-src/frontend/styles/components/auto_hide.styl :: box-shadow: 0em -0.48em 0em 0em colors-ui-surface-base-panel !important
-src/frontend/styles/components/auto_hide.styl :: box-shadow: 0.48em 0em 0em 0em colors-ui-surface-base-panel !important
-src/frontend/styles/components/auto_hide.styl :: box-shadow: -0.48em 0em 0em 0em colors-ui-surface-base-panel !important
+src/frontend/styles/components/auto_hide.styl :: box-shadow: 0em -0.48em 0em 0em STRIP_TAB_FILL !important
+src/frontend/styles/components/auto_hide.styl :: box-shadow: 0.48em 0em 0em 0em STRIP_TAB_FILL !important
+src/frontend/styles/components/auto_hide.styl :: box-shadow: -0.48em 0em 0em 0em STRIP_TAB_FILL !important
 ```
 
 ### D-26: Every dropdown row's text is 14px
@@ -489,10 +494,12 @@ from the Design System icons page (`icons-lg=chevron-down`), shown at 18px, not 
 character. It is painted through a mask in the button's text colour. The button looks
 and behaves like the "+" beside it: a 26px square with the controls' 4px corners
 (`CONTROL_RADIUS`, as the search field beside them; both were circles until
-2026-12-17), filled with `colors/ui/surface/primary/tertiary`, its mark at 70% at rest,
-and the "+"'s hover and press. While its list is open, the chevron turns to point up and
-the button is the hover
-colour (`colors/ui/surface/primary/tertiary-hover`) at 35% opacity. Inactive session tabs
+2026-12-17), no outline, filled with `colors/ui/surface/base/panel` at rest and
+`colors/ui/surface/primary/tertiary` under the pointer, its mark at full strength in
+#dddddd (dark) / #353430 (light). That is the Agent Activity panel's "Add context"
+button (D-83): the "+" uses the same 16px picture (`AGENT_ADD_CONTEXT_IMG`), and leaves
+the caption bar's own button colours (D-47) for it (2026-12-19). While its list is open,
+the chevron turns to point up and the button keeps the hover fill. Inactive session tabs
 are filled with that hover colour at 25% on screen. The session tabs, the overflow
 button and the "+" are all 6px apart. (2026-11-03)
 
@@ -500,7 +507,8 @@ button and the "+" are all 6px apart. (2026-11-03)
 src/frontend/styles/components/session_tabs.styl :: mask-image url('../../public/resources/shared/build_chevron_down.svg')
 src/frontend/styles/components/session_tabs.styl :: flex 0 0 CONTROL_HEIGHT_MD
 src/frontend/styles/components/session_tabs.styl :: controls (CONTROL_GAP, D-32).  Was 0.25em (4px)
-src/frontend/styles/components/session_tabs.styl :: background-color rgba(colors-ui-surface-primary-tertiary-hover, 0.35)
+src/frontend/styles/components/session_tabs.styl :: #menu button.session-tab-add.session-tab-add
+src/frontend/styles/components/session_tabs.styl :: background-image AGENT_ADD_CONTEXT_IMG !important
 src/frontend/styles/components/session_tabs.styl :: background-color rgba(colors-ui-surface-primary-tertiary-hover, (0.25 / 0.7))
 ```
 
@@ -632,8 +640,9 @@ is invisible on a light surface. Each one keeps its dark value through
 track and hover take `surface/primary/tertiary` / `tertiary-hover` (one step
 darker than the panel) and the knob `surface/on-color/default` (near-white), so
 an off switch is visible in light. (Changed with D-44: `surface/base/raised`
-became the lightest surface, so the knob vanished on it.) The video player's spinner and loupe keep
-white: they sit on the video, which is dark in both themes. (2026-11-18)
+became the lightest surface, so the knob vanished on it.) The video player's loupe keeps
+white: it sits on the video, which is dark in both themes. (Its start-up spinner is now the
+loading indicator, D-87.) (2026-11-18)
 
 ```guard
 src/frontend/styles/components/toggle.styl :: --ct-toggle-track: by-mode(rgba(255, 255, 255, 0.12), colors-ui-surface-primary-tertiary)
@@ -773,7 +782,7 @@ same token. (Nikolay, 2026-11-19)
 ```guard
 src/frontend/styles/generated/mapped.styl :: colors-ui-icon-on-action-primary = colors-neutral-cold-50
 src/frontend/styles/generated/mapped-light.styl :: colors-ui-icon-on-action-primary = colors-neutral-stone-50
-src/frontend/styles/components/button.styl :: background: var(--ct-icon-color, currentColor)
+src/frontend/styles/components/button.styl :: background: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
 src/frontend/styles/components/button.styl :: --ct-icon-color: colors-ui-icon-on-action-primary
 src/frontend/styles/components/agent_activity.styl :: button-icon(COMMAND_PALETTE_START_MSG_IMG, 1em)
 ```
@@ -802,15 +811,16 @@ src/frontend/styles/components/status_bar.styl :: background-color: by-mode(colo
 ### D-47: The caption bar's buttons take the frame's colours
 
 The buttons in the caption bar (back / forward, the step and continue controls,
-run tests, stop, the + for a new session) sit on the frame (D-46), so: at rest
+run tests, stop) sit on the frame (D-46), so: at rest
 their fill is `surface/base/canvas`, the frame itself; on hover, and while open
 or switched on, it is `surface/base/panel`; switched on also carries the
 `border/action` outline in Figma; disabled stays on the canvas with the icon in
 `icon/primary/disabled` (D-20). Figma's ❖ Button / `main-menu-buttons`
 (type=primary) holds the same states. The logo (Linux and Windows, where it is
 shown) takes the same hover and open fill: it opens the application menu, so it
-answers the pointer like the buttons beside it.
-(Nikolay, 2026-11-19; logo hover 2026-12-11)
+answers the pointer like the buttons beside it. The + for a new session tab
+is the exception: it looks like the Agent Activity panel's "Add context" button
+(D-33). (Nikolay, 2026-11-19; logo hover 2026-12-11; + 2026-12-19)
 
 ```guard
 src/frontend/styles/components/menu_bar.styl :: #menu button[class*="ct-button-image-"]:not(:where(#menu-root *))
@@ -1160,6 +1170,68 @@ while dragged; drag the thumb, or press the track to jump there. It sits in
 the room the editor already kept below the last line for it. Before, nothing
 was drawn there, so only a sideways wheel or Shift + wheel could scroll, and
 nothing showed that a line went on. (Nikolay, 2026-12-14)
+
+**Scrollbar sizes.** The code editor keeps a 12px strip on the right for the
+vertical scrollbar and a 14px strip along the bottom for the horizontal one;
+the thumb inside each is 8px, as in the panels, flush with the edge. The diff
+views use the same sizes. Before, the strips were 10px and 12px, and 10px at
+the bottom of the diff views. (Nikolay, 2026-12-18)
+
+**Near the edge, the thumb doubles.** When the pointer comes within 32px of
+the editor's right or bottom edge, the thumb on that edge grows from 8px to
+16px, from the edge inwards over the text, and is drawn at 40% opacity in its
+hover colour, as if the pointer were on it, over 0.15s (at once with reduced
+motion); it shrinks back as the pointer moves away, and stays 16px while it
+is dragged. It is a transform, so it costs no layout, and the width drawn is
+the width that can be grabbed. (Nikolay, 2026-12-18)
+
+**Bright under the pointer and while held.** Every scrollbar's thumb (the
+browser's bar, the drawn bars of the code editor, every pane and the list
+scrubbers, and Monaco's) is much brighter while the pointer is on it and
+while it is pressed or dragged: `SCROLLBAR_THUMB_BRIGHT` (shared_widgets.styl),
+grey 300 #919191 on dark and stone 550 #959189 on light, where the thumb rests
+at #333333 / stone 250, and drawn solid (a held thumb was drawn at 40%). The
+pointer only near the edge shows that colour at 40%; lit while the wheel
+scrolls keeps the quieter hover colour. The tracepoint trace table keeps its
+own, already brighter, colour (#C8C8C8). (Nikolay, 2026-12-21)
+
+**Rows run on under the bar.** A row's background (the current line, the
+stop's row, every whole-row mark) continues under the vertical bar to the
+pane's edge, through its transparent strip (`ct-vbar-rows`, drawn with the
+rows). The text and the Flow values still stop at the bar. (Nikolay,
+2026-12-18)
+
+**Every pane's scrollbar is the editor's.** Every area that scrolls inside a
+pane (a docked pane or a drawer) has the same bar: the 12px and 14px strips,
+the 8px thumb that doubles near the edge, drag or press to jump
+(`ui/panel_scrollbars.nim`). It is drawn over the area's edge, so a selected
+row runs on under it, as in the editor; the area's own browser bar is
+hidden. The diff views, the whole-commit Unified Diff included, are panes
+like the rest. The list panes' scrubbers (Event Log, Call Trace, Terminal
+Output) keep their tracks and marks and take the same strip and thumb.
+Menus, dropdowns, popovers, text fields and areas under 48px keep the
+browser's bar. Areas are found by one observer per pane that looks only at
+what was added; it measured about 0.1% of the work while stepping.
+(Nikolay, 2026-12-18)
+
+**Sideways bars too.** A list whose vertical bar is a scrubber (the Call
+Trace) still gets the editor's horizontal bar when its rows are wider than
+the pane; it stops short of the scrubber's track. An area is checked again
+when its classes, its inline `overflow` or its size change, so a view that
+turns sideways scrolling on later (the Call Trace's fit, the Variables, the
+Terminal Output's Screen view) gets the bar with it, and a view that renders
+its class list anew no longer lets the browser's bar show beside the drawn
+one. Before, the Call Trace and the Terminal Output's Screen view showed the
+browser's 8px bar. The whole-commit Unified Diff's files hide only their
+VERTICAL bar (the document scrolls them up and down), so each file whose
+lines are longer than the pane has its own horizontal bar under its last
+line; hiding the vertical bar used to hide that one too, and a long line
+could be reached only by a sideways swipe. That bar stays on screen while
+any of its file is: a file that runs past the bottom of the pane has its bar
+drawn at the pane's bottom edge (never above the file's own top), and it
+goes back under the file's last line once that line is in view. It is moved
+by a transform, at most once a frame (about 0.02ms a frame while
+scrolling). (Nikolay, 2026-12-21)
 
 **Row backgrounds.** A background that covers a whole row (the stop's grey
 row, the current line) reaches the editor's right edge at every sideways
@@ -1912,7 +1984,64 @@ the same fix (Nikolay, 2026-12-17): the body text dims to 60 % (was 50 %,
 4.47:1; now about 5.8:1), and coloured words (green 2.4:1, yellow 2.88:1)
 show in that dimmed body colour until printed.
 
+**Standing rule, now checked (Nikolay, 2026-12-19).** Every panel's empty
+message sits in the middle of the panel: centred across, and centred down the
+space the panel's header rows (toolbar, search, column headings) leave above
+any footer. It also takes the shared look above. This holds for every panel,
+including new ones and panels that are rebuilt. A panel's message goes in
+`empty_states.styl` and nowhere else, and is checked with the panel open and
+empty.
+
+It was a written rule only, and six panels still showed their message at the
+top (found 2026-12-19 from a screenshot of the Event Log):
+
+- Event Log: rebuilt on its own scroller (HSF-D6), it pinned the message 2em
+  from the top, and the DataTables centring above no longer reached it. The
+  message now covers the list under the column headings and centres in it.
+- Agent Workspace: the message's slot was only as tall as the text.
+- Verification: the pane and the counterexample were only as tall as their
+  text, so the note and "No counterexample is open." sat under "not run".
+- Cell History: never in the shared rule (12px, a raw grey); its empty list
+  took the spare height.
+- Sequence Diagram: the message is drawn inside the diagram's scrolling area,
+  in a slot one row tall, under the participant header (and was 12px in the
+  label colour).
+- Extensions: never in the shared rule; both columns (the list, and the
+  detail of the chosen extension) now centre their own message.
+
+CI had the same gap ("No CI runs match the current filter.", and a CI log
+tab's "Virtual log closed.") and takes the rule too.
+
+Two checks keep it:
+
+- `ci/test/ui-design-decisions.py` (source, seconds): every empty-message
+  class a panel's view gives an element (`*-empty`, `*-empty-overlay`,
+  `*-empty-state`, `*-absence`, `*-no-repo-message`, `empty-overlay`) is named
+  in `empty_states.styl`, or is in `EMPTY_MESSAGE_EXEMPT` with its reason:
+  Agent Harbor's own views, the command palette's drop-down, lines inside a
+  dialog's or pop-over's list, Test Results' note under its headline, and the
+  Chronology view, which no panel mounts.
+- `src/tests/gui/tests/empty-states/empty-state-centring-guard.spec.ts`
+  (browser, with the built stylesheet, both themes, in
+  `just test-css-contrast-guards`): lays out each fixed panel's empty markup,
+  as its view emits it, and measures that the message's text is within 6px of
+  the centre of its space. It also puts each panel's old layout back and
+  checks that it is reported.
+
+To check a panel by hand, open it on a trace where it has nothing to show (the
+all-variables test trace has no events, so the Event Log, after a search that
+matches nothing, is empty).
+
 ```guard
+src/frontend/styles/components/empty_states.styl :: .agent-workspace-container > div:has(> .agent-workspace-empty)
+src/frontend/styles/components/empty_states.styl :: .ct-verification-pane:has(.ct-counterexample-closed)
+src/frontend/styles/components/empty_states.styl :: .isonim-cell-history.cell-history-component > .cell-history-empty
+src/frontend/styles/components/empty_states.styl :: .ct-seq-viewport > .ct-seq-spacer:has(.ct-seq-empty)
+src/frontend/styles/components/empty_states.styl :: .ct-extensions-page .ct-ext-body .ct-ext-empty
+src/frontend/styles/components/empty_states.styl :: .ci-panel > .ci-empty-state:not(.hidden),
+src/frontend/styles/components/event_log.styl :: top: 1.75rem
+ci/test/ui-design-decisions.py :: def unstyled_empty_messages(
+justfile :: tests/empty-states/empty-state-centring-guard.spec.ts
 src/frontend/styles/components/empty_states.styl :: .repl-msg-wrapper,
 src/frontend/styles/components/empty_states.styl :: .test-results-empty:not(.hidden),
 src/frontend/styles/components/repl.styl :: empty_states.styl (D-78).
@@ -2138,6 +2267,208 @@ src/frontend/styles/components/point_list.styl :: grid-template-columns: subgrid
 src/frontend/styles/components/point_list.styl :: background-image: by-mode(POINT_MARK_TRACEPOINT_DARK, POINT_MARK_TRACEPOINT_LIGHT)
 ```
 
+### D-83: The Agent Activity feed: calm states, one 6px corner, quiet buttons
+
+Nikolay's redesign of the Agent Activity panel (Figma
+`Ytr6Ux4bYZYRUBpgNsSVml`, page "Agent Activity", board "Agent Activity ·
+Process screens", 2026-12-18):
+
+- **States without outlines.** A tool call's status pill has no outline; its dot
+  and its 10px label carry the state. "Changes accepted" / "Changes discarded"
+  are coloured text on the tertiary pill, no outline. A debugger call and the
+  current call look like every other row: one 1px `border/secondary` edge, no
+  indigo line.
+- **One 6px corner** for the user's message, the prompt tray, the permission
+  prompt, code blocks, tables and the changes bar; 8px for the password prompt.
+  The `ct test` and review cards are square, and their verdict line is 1px.
+- **Quieter surfaces.** The user's message and the suggestion chips sit on
+  `surface/primary/tertiary`. A tool call's open drawer is `surface/base/panel`
+  with its input and output on `surface/base/card`. Every line of a table is
+  `border/secondary`.
+- **Smaller secondary text:** "Thought for …" and "Agent is working" 12px; a
+  test run's summary, a test's duration and a review's file count 14px.
+- **Quiet buttons, in this panel only.** The buttons in the feed (Unified diff,
+  Accept Changes, Discard, Open recording, Open review, Show evidence) are the
+  shared md button with the panel's fill and no outline. Accept Changes is not
+  the indigo primary any more: it has the darkest neutral fill. Every other
+  panel keeps the shared look of D-37 (Nikolay chose "Agent panel only").
+- **The prompt box's toolbar** (+ add context, branch, model, settings) is the
+  same: the panel's fill, no outline. Hover lightens it to
+  `surface/primary/tertiary`, because the shared hover is the prompt box's own
+  fill and the button would sink into it. Send and Stop keep their own fills.
+- **Attachments.** The remove × on a pasted image and on a file chip is the
+  Design System's circled × (`extended-icon-set` delete-circle), 20px, in
+  `icon/primary/subtle`; the file chip is a pill.
+- **The user's mark** beside "… min. ago" is the Design System's circled
+  person (`extended-icon-set` user-circle), 16px, in `text/primary/label`: one
+  icon for both themes instead of a picture per theme.
+
+```guard
+src/frontend/styles/components/agent_activity.styl :: AGENT_CARD_RADIUS = 0.375rem
+src/frontend/styles/components/agent_activity.styl :: mask-icon(ICON_DELETE_CIRCLE, 1.25rem)
+src/frontend/styles/components/agent_activity.styl :: mask-icon(ICON_USER_CIRCLE, 1rem)
+src/frontend/styles/components/agent_activity.styl :: .agent-diff-actions > button[class*="ct-button-md-"]
+src/frontend/styles/components/agent_activity.styl :: .agent-idle-chip.agent-idle-chip
+src/frontend/styles/components/agent_activity.styl :: .agent-buttons-container .agent-button.agent-button
+src/frontend/styles/components/agent_activity.styl :: border-left: 0.0625em solid colors-ui-border-information
+src/frontend/viewmodel/views/isonim_agent_activity_view.nim :: button(class = "ct-button-md-secondary agent-diff-accept-btn",
+```
+
+
+### D-84: The agent settings open as a raised sheet from the bottom
+
+The Agent panel's settings (the toolbar's settings button) no longer replace
+the whole panel. They rise from the bottom edge as a sheet, and the panel
+behind them is dimmed slightly (Nikolay, 2026-12-18):
+
+- **The sheet** is anchored to the bottom, as wide as the panel, and as tall as
+  its content, up to the panel's height less 48px, so a strip of the dimmed
+  feed stays visible above it. Top corners 8px, bottom square. It is on
+  `surface/base/panel` and casts the slide-in panels' raised shadow (D-44),
+  upwards.
+- **The veil** behind it is black at 32% in dark, ink (`#1D1C1A`) at 16% in light.
+  It covers the panel's whole body, edge to edge: it is drawn on the panel's
+  frame (`.lm_content` when docked, the slide-in pane's content area when
+  pinned), not inside the panel, whose top margins (8px docked, 16px pinned)
+  otherwise stayed light and, with the side tab, drew a light hook around the
+  darkened area.
+- **The panel's tab takes the veil too** (Nikolay, 2026-12-18: "make the tab
+  behave as the other part of the panel, react uniformly"). Pinned to an edge,
+  the panel and its strip tab are one shape, so the tab dims exactly as the
+  panel does: its fill and the bridge and curves joining it to the panel
+  (`#282828` → `#1B1B1B` in dark, `#EFEEEC` → `#CDCCCA` in light), its label
+  and its ×, all on the veil's 0.2s in and out. The colours are worked out
+  from the veil's own value, so the two cannot drift. Left, right and bottom
+  edges, slid in or docked. A docked panel's title bar is a row of tabs in
+  the layout, not the panel's own shape, and is left as it is. (This replaces
+  the first version's rule that the tab stays light to name the panel; the
+  light tab on a dimmed panel broke the shape in two.)
+- **Motion:** the sheet slides up and the veil fades in together, 0.2s, ease-out;
+  closing plays it backwards, 0.2s, ease-in, and the sheet is removed after.
+  Only `transform` and `opacity` move; with reduced motion it opens and closes
+  at once.
+- **Closing:** Done, or a click anywhere outside the sheet (the darkened panel
+  or elsewhere in the window). Choosing from one of the sheet's own dropdowns
+  does not close it.
+
+```guard
+src/frontend/styles/components/agent_activity.styl :: animation: agent-sheet-rise AGENT_SHEET_SLIDE both
+src/frontend/styles/components/agent_activity.styl :: AGENT_SHEET_VEIL = by-mode(rgba(0, 0, 0, 0.32), rgba(29, 28, 26, 0.16))
+src/frontend/styles/components/agent_activity.styl :: max-height: calc(100% - 3rem)
+src/frontend/styles/components/agent_activity.styl :: #auto-hide-overlay-content:has(.agent-settings-host:not(:empty))
+src/frontend/styles/components/agent_activity.styl :: .lm_content:has(.agent-settings-host:not(:empty))
+src/frontend/styles/components/agent_activity.styl :: animation: agent-sheet-fall AGENT_SHEET_SLIDE_OUT both
+src/frontend/viewmodel/views/isonim_agent_activity_view.nim :: onCleanup(setupClickOutsideHandler(panelRef,
+src/frontend/styles/components/agent_activity.styl :: --ct-strip-tab-fill: sheet-veiled(colors-ui-surface-base-panel)
+src/frontend/styles/components/auto_hide.styl :: STRIP_TAB_FILL = unquote("var(--ct-strip-tab-fill, %s)" % colors-ui-surface-base-panel)
+```
+
+
+### D-85: A pinned panel's text has the same colour as a docked one
+
+Pinned panels (the left, right and bottom side panels, the slide-in pane and
+the bottom drawers) are drawn outside `#ROOT`, the docked layout's container,
+which is where the panels' text colour, `text/primary/body`, is set. Text that
+does not set its own colour fell through to the page's `body` colour,
+Bootstrap's near-black `#212529`, so it all but vanished on the dark panel as
+soon as a panel was pinned: the user's messages in Agent Activity, for one
+(Nikolay, 2026-12-18). Every pinned-panel container now gets the same text
+colour as `#ROOT`, in both themes.
+
+```guard
+src/frontend/styles/components/auto_hide.styl :: // D-85: every place a pinned panel is drawn gets the text colour the docked
+src/frontend/styles/components/auto_hide.styl :: #auto-hide-standalone-host
+```
+
+
+### D-86: One icon colour: #C8C8C8 at rest, #F3F3F3 under the pointer (dark theme)
+
+In the dark theme every plain icon — in a button, a tab, a row, a menu, the
+caption bar, the panels — is `icon/primary/default` (#C8C8C8, `grey/150`) at
+rest and `icon/primary/default-hover` (#F3F3F3, `grey/50`) while the control
+it sits in is under the pointer. `icon/primary/subtle` is the same #C8C8C8
+(hover #F3F3F3), so there is no dimmer resting icon. An icon at rest is at
+full strength: no opacity below 1 on it in the dark theme (the panel tabs'
+40% close and pin icons, the VCS copy at 60%, unpin at 70% and the like now
+rest at #C8C8C8). A disabled control keeps its disabled look (D-20).
+(Nikolay, 2026-12-19)
+
+How it is built. One custom property, `--ct-ui-icon`, set on `:root` in the
+dark theme and switched to the hover colour by any hovered control
+(`ICON_CONTROLS` in `button.styl`: buttons, `role` button / menu item / option
+/ tab / tree item / switch, links, `summary`); a disabled one hands the icon
+back its own colour. Every icon reads it: `mask-icon()` and `button-icon()`,
+hand-written masks, `currentColor` SVGs inside a control, the caption bar's
+marks. A picture with its grey baked in is redrawn by `dark-icon()` — the dark
+twin of `light-icon()` (D-42) — as a mask in the icon colour. A clickable
+`div` or `span` takes `icon-hover()`. The light theme sets none of it, so its
+icons are unchanged.
+
+Not covered, on purpose: status icons (error, warning, success, information —
+they set `--ct-icon-color: currentColor` beside their colour), the logo,
+icons on a primary button (on-action, D-45), the editor gutter's execution
+and problem marks, the current call's yellow box in the call trace, a copied
+tick, the welcome screen's large Record / Play options (they turn blue on
+hover), and loading animations. The call trace's +/− boxes are two colours,
+so they stay pictures: their line is #C8C8C8 in the file, with an #F3F3F3
+twin for the pointer.
+
+```guard
+src/frontend/styles/components/button.styl :: --ct-ui-icon: colors-ui-icon-primary-default
+src/frontend/styles/components/button.styl :: --ct-ui-icon: colors-ui-icon-primary-default-hover
+src/frontend/styles/components/button.styl :: background: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
+src/frontend/styles/components/button.styl :: dark-icon(img, size = contain, layer = '&::before')
+src/frontend/styles/generated/mapped.styl :: colors-ui-icon-primary-default = colors-neutral-cold-150
+src/public/resources/calltrace/collapse-call-calltrace-dark.svg :: stroke="#C8C8C8"
+```
+
+
+### D-87: One loading indicator everywhere: the pulsing robot
+
+Everything in the app that says "busy, wait" with a moving mark uses one
+loading indicator: the design system's robot head (`icons-lg=agent`, the
+icon the agent model picker shows, `src/public/resources/agent/agent_model.svg`),
+pulsing. It fades to 45 % and shrinks to 85 % and back, one breath every
+1.2s. It is painted in the icon colour (`icon/primary/default`) through the
+icon as a mask, so it follows the theme like every other icon.
+
+- **Where.** The shell's running command (16px, 20px on hover), the welcome
+  screen's loading veil (32px) and a recording in progress (18px), the
+  agent's "thinking" / "working" mark and its "starting a new agent" button,
+  Agent Harbor's busy `Launch` (12px), a session sub-tab whose trace is
+  loading (12px), the video player's "Starting player…" box (24px), and the
+  gutter's running test (the play icon's size). New markup uses
+  `span.ct-loading` (16px; `ct-loading-sm` 12px, `ct-loading-lg` 24px); a
+  stylesheet calls the `ct-loading(size)` mixin (`styles/loading_indicator.styl`).
+- **How it moves.** Only `opacity` and `scale` change, which the graphics
+  chip animates without redrawing the icon. Under "reduce motion" it stands
+  still at full strength.
+- **Retired.** The "step and beat" disc tried first the same day, the dotted
+  ring (`loading_sign_dots_*`), the bouncing dots (`agent_loading_animation*`),
+  the bars (`rerecord_animation*`) and the coloured spinning rings.
+- **Not covered.** Placeholders that keep a place while content loads (the
+  Find in Files shimmer rows, the Call Trace hairline sweep, a busy panel
+  tab's breathing title, the video's buffering dot, the Build shimmer) are
+  not loaders. Neither is the terminal UI (TUI) or the native GPUI front end:
+  they cannot draw it. (Nikolay, 2026-12-20)
+
+```guard
+src/frontend/styles/codetracer.styl :: @import "loading_indicator"
+src/frontend/styles/editor_pane.styl :: @import "loading_indicator"
+src/frontend/styles/loading_indicator.styl :: CT_LOADING_ROBOT = url("../../public/resources/agent/agent_model.svg")
+src/frontend/styles/loading_indicator.styl :: background: colors-ui-icon-primary-default
+src/frontend/styles/loading_indicator.styl :: mask: CT_LOADING_ROBOT center / contain no-repeat
+src/frontend/styles/loading_indicator.styl :: animation: ct-loading-pulse CT_LOADING_PULSE ease-in-out infinite
+src/frontend/styles/components/shell.styl :: ct-loading(1rem, false)
+src/frontend/styles/components/welcome_screen.styl :: ct-loading(2em)
+src/frontend/styles/components/welcome_screen.styl :: ct-loading(1.125em, false)
+src/frontend/styles/components/agent_activity.styl :: ct-loading(1em, true, false)
+src/frontend/styles/components/agent_harbor_control_center.styl :: ct-loading(0.75rem)
+src/frontend/styles/components/session_tabs.styl :: ct-loading(0.75rem)
+src/frontend/styles/components/video_player.styl :: ct-loading(1.5rem)
+src/frontend/styles/components/text_editor.styl :: ct-loading(1em, false)
+```
+
 ## Focus rules
 
 Agreed by Nikolay on 2026-11-02, from
@@ -2182,6 +2513,44 @@ work.
 14. **Real controls first.** Use native buttons and links where possible. Custom ones
     must behave the same way.
 
+### D-88: Every drop-down is the design system's, never the browser's select box
+
+A browser select box (`<select>`) draws only its closed box in the app's look;
+its open list is drawn by the operating system, in the system font, with the
+system's blue highlight and tick (seen in the Sequence Diagram's preset picker,
+macOS). So no panel or screen uses one. Every pick-one-of-a-list control is the
+design system's Dropdown, `renderAgentHarborDropdown`
+(`views/agent_harbor_dropdown_view.nim`): a button showing the chosen value and
+the Design System chevron (D-57), and, while open, a menu of `.ct-menu-item`
+rows on the shared menu frame (D-61), the chosen row marked `--chosen` (D-18).
+
+- **Look:** every trigger takes `select-trigger()` (button.styl): the panel
+  button look (`control-button()`), the active line while open (D-66), the
+  chevron in `icon/primary/subtle`; size is the caller's. The Welcome screen's
+  backend picker is dressed as the form fields beside it (`.ct-input-form`).
+- **Behaviour:** it opens on the chosen row; Up, Down, Home and End move;
+  Enter or Space picks; Escape closes it and returns to the button; a press
+  outside or focus leaving closes it (`keyboard_focus`, where `.ah-dropdown`
+  is registered).
+- **Converted:** the Sequence Diagram's preset picker, the VCS review's trace
+  context, the Welcome screen's recording backend and the Video Player's live
+  frame rate. The check fails on a new `<select>` in `src/frontend/ui` or
+  `src/frontend/viewmodel/views`. (Nikolay, 2026-12-21.)
+
+```guard
+src/frontend/styles/components/button.styl :: select-trigger()
+src/frontend/styles/components/sequence_diagram.styl :: select-trigger()
+src/frontend/styles/components/vcs.styl :: select-trigger()
+src/frontend/styles/components/video_player.styl :: select-trigger()
+src/frontend/viewmodel/views/keyboard_focus.nim :: { open: '.ah-dropdown-menu', box: '.ah-dropdown', trigger: '.ah-dropdown-trigger' }
+src/frontend/viewmodel/views/agent_harbor_dropdown_view.nim :: ct-menu-item--chosen
+src/frontend/viewmodel/views/agent_harbor_dropdown_view.nim :: # ir1-gate: outside press
+src/frontend/viewmodel/views/isonim_sequence_diagram_view.nim :: renderAgentHarborDropdown
+src/frontend/viewmodel/views/isonim_vcs_view.nim :: renderAgentHarborDropdown
+src/frontend/viewmodel/views/isonim_welcome_screen_view.nim :: renderAgentHarborDropdown
+src/frontend/viewmodel/views/isonim_video_player_view.nim :: renderAgentHarborDropdown
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have
@@ -2211,6 +2580,8 @@ no guard. Reviewers and agents apply them by hand.
   a filled triangle or a typed "▶" / "▾" (D-57).
 - **Drop-downs:** every menu opens inside the app's window, never past its edge.
   Give a new one the shared `dropdown-surface()` look and it does (D-63).
+- **Select boxes:** never a browser `<select>`; use the design system's
+  Dropdown (`renderAgentHarborDropdown`) with `select-trigger()`. Checked (D-88).
 
 ## Open questions
 

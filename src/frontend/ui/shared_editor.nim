@@ -181,7 +181,17 @@ const
   FoldingPx = 19
   GutterPointerPadPx = 10
   GutterTextGapPx* = 10
-  ScrollbarPx* = 10
+  ScrollbarPx* = 12
+    ## The vertical scrollbar's strip, right of the text (Nikolay, 2026-12-18;
+    ## was 10). The handle inside stays PANEL_SCROLLBAR_SIZE (8px,
+    ## text_editor.styl), flush with the edge.
+  HScrollbarPx* = 14
+    ## The horizontal scrollbar's strip, under the text (Nikolay, 2026-12-18;
+    ## was 12, Monaco's `horizontalScrollbarSize` default). Handle as above.
+  ScrollbarNearPx* = 32
+    ## How close to the right or bottom edge the pointer comes before the
+    ## scrollbar's handle on that edge doubles in thickness (Nikolay,
+    ## 2026-12-18): a 16px handle and 16px more of approach.
   # Exact Microsoft VS Code Codicon `chevron-right` (U+EAB6) and `chevron-down`
   # (U+EAB4) filled vector outlines extracted from Monaco's embedded codicon.ttf
   # (`viewBox="0 0 16 16"`), so SharedEditor fold/unfold chevrons match Monaco
@@ -234,7 +244,7 @@ type
       scrollable, linesContent, overlays, zonesLayer, fullWidthZonesLayer,
       linesLayer, widgetsLayer, cursorsLayer,
       textarea*, vbar, overviewRuler, vslider, hbar, hslider, overlayWidgetsLayer,
-      measureSpan: JsObject
+      measureSpan, vbarRows: JsObject
     drawnLines: Table[(int, int), tuple[sig: string, node: JsObject]]
     drawnLineInputs: Table[int, tuple[key: string, rows: int]]
       ## Per drawn line, everything its rows are drawn from (`render`): when
@@ -277,6 +287,12 @@ type
       ## Monaco's `ViewLines._maxLineWidth`: the widest line drawn since the
       ## editor was laid out, which decides whether its horizontal scrollbar
       ## shows.
+    vbarHiddenByOption: bool
+      ## The scrollbar setting is `never` only because Monaco's
+      ## `scrollbar.vertical: "hidden"` said so, which is about the VERTICAL
+      ## bar: the horizontal one still shows while a line is longer than the
+      ## view (a whole-commit Unified Diff's sections, which leave their
+      ## up-and-down scroll to the document; Nikolay, 2026-12-21).
     zones: seq[ZoneRec]
     nextZoneId: int
     widgets: seq[WidgetRec]
@@ -339,6 +355,10 @@ type
     pointer*: EditorPointerState
     scrollbarDragging: bool
     hScrollbarDragging: bool
+    nearVbar, nearHbar: bool
+      ## The pointer is within `ScrollbarNearPx` of the right / bottom edge:
+      ## the root carries `ct-near-vbar` / `ct-near-hbar`, and the handle on
+      ## that edge is drawn twice as thick (text_editor.styl).
     focused*: bool
     composing*: bool
     renderQueued: bool
@@ -890,7 +910,7 @@ proc horizontalScrollbarPx(ed: SharedEditor): int =
   if $jsStr(ed.optionOr("scrollbar", "horizontal", toJs(cstring"auto"))) == "hidden":
     return 0
   if float(max(0, ed.width - ed.contentLeftPx)) >= ed.scrollWidthPx: return 0
-  int(jsNum(ed.optionOr("scrollbar", "horizontalScrollbarSize", toJs(12))))
+  int(jsNum(ed.optionOr("scrollbar", "horizontalScrollbarSize", toJs(HScrollbarPx))))
 
 proc contentHeight*(ed: SharedEditor): int =
   ## Monaco's `getContentHeight` (`ViewLayout._getContentHeight`): the lines
@@ -1395,6 +1415,7 @@ proc applyChromeFromOptions*(ed: SharedEditor; opts: JsObject) =
     if not isNilOrUndef(sb) and not isNilOrUndef(sb["vertical"]):
       applyChromeEntry(ed.chromeSettings, "scrollbar.visibility",
                        $jsStr(sb["vertical"]), probs)
+      ed.vbarHiddenByOption = $jsStr(sb["vertical"]) == "hidden"
   let ctGut = opts["ctGutter"]
   if not isNilOrUndef(ctGut):
     for key in ["style", "showGitChanges", "showDiagnostics",
@@ -1409,6 +1430,7 @@ proc applyChromeFromOptions*(ed: SharedEditor; opts: JsObject) =
 
 proc setChromeSettings*(ed: SharedEditor; settings: EditorChromeSettings) =
   ed.chromeSettings = settings.normalized
+  ed.vbarHiddenByOption = false
   ed.requestRender()
 
 proc setGitDiffLines*(ed: SharedEditor; lines: Table[int, OverviewMarkerKind]) =
@@ -1648,6 +1670,7 @@ proc render*(ed: SharedEditor) =
   ed.zonesLayer.setStyle("width", layerW)
   ed.glyphLayer.clearChildren()
   ed.overlays.clearChildren()
+  if not ed.vbarRows.isNil: ed.vbarRows.clearChildren()
   var overlayRows = initTable[(int, int), JsObject]()
     ## keyed `(line1, row)`
   var lineRowsOf = initTable[int, seq[DisplayRow]]()
@@ -1788,7 +1811,8 @@ proc render*(ed: SharedEditor) =
         cd.setStyle("width", "100%")
         cd.setStyle("height", "100%")
         ov.appendChild(cd)
-      if line0 in caretLines0 and not hasSelection and highlightCurrent:
+      let currentRow = line0 in caretLines0 and not hasSelection and highlightCurrent
+      if currentRow:
         let cl = createEl("div")
         cl.setClass("current-line")
         cl.setStyle("position", "absolute")
@@ -1796,6 +1820,34 @@ proc render*(ed: SharedEditor) =
         cl.setStyle("width", "100%")
         cl.setStyle("height", "100%")
         ov.appendChild(cl)
+      # The row's background on under the vertical bar, to the panel's edge
+      # (Nikolay, 2026-12-18): the text and the Flow values stop at the bar,
+      # but the current line, the stop's row and every whole-row mark go on
+      # through its transparent strip (`ct-vbar-rows`).
+      if not ed.vbarRows.isNil and (currentRow or deco.lineClasses.len > 0):
+        let sr = createEl("div")
+        sr.setStyle("position", "absolute")
+        sr.setStyle("left", "0px")
+        sr.setStyle("top", cstring($(top + k * ed.lineHeight - ed.scrollTop) & "px"))
+        sr.setStyle("width", "100%")
+        sr.setStyle("height", cstring($ed.lineHeight & "px"))
+        for c in deco.lineClasses:
+          let cd = createEl("div")
+          cd.setClass(cstring("cdr " & c))
+          cd.setStyle("position", "absolute")
+          cd.setStyle("left", "0px")
+          cd.setStyle("width", "100%")
+          cd.setStyle("height", "100%")
+          sr.appendChild(cd)
+        if currentRow:
+          let cl = createEl("div")
+          cl.setClass("current-line")
+          cl.setStyle("position", "absolute")
+          cl.setStyle("left", "0px")
+          cl.setStyle("width", "100%")
+          cl.setStyle("height", "100%")
+          sr.appendChild(cl)
+        ed.vbarRows.appendChild(sr)
       # Vertical indentation guides (matching Monaco's `.core-guide.core-guide-indent.vertical`
       # in `text_editor.styl`) so code lines and inserted ViewZones draw one continuous guide grid.
       if k == 0:
@@ -2088,7 +2140,10 @@ proc render*(ed: SharedEditor) =
   let hbarPx = ed.horizontalScrollbarPx
   let maxLeft = ed.maxScrollLeft
   if not ed.hbar.isNil:
-    if hbarPx > 0 and maxLeft > 0 and sbVis != svNever:
+    # `never` from `scrollbar.vertical: "hidden"` hides only the vertical
+    # bar, as in Monaco; `scrollbar.horizontal: "hidden"` is
+    # `horizontalScrollbarPx`'s to answer.
+    if hbarPx > 0 and maxLeft > 0 and (sbVis != svNever or ed.vbarHiddenByOption):
       let trackW = max(0, ed.width - ed.contentLeftPx -
                           (if showVbar: ScrollbarPx else: 0))
       let viewW = max(1, ed.textViewportWidth)
@@ -2109,6 +2164,10 @@ proc render*(ed: SharedEditor) =
   ed.linesContent.setStyle("height", cstring($max(1, lay.contentHeight) & "px"))
   ed.scheduleTextarea()
   ed.root.setAttr("data-ct-scrollbar-visibility", cstring($sbVis))
+  # The rule below that hides the horizontal bar under `never` lets it be
+  # while only the vertical one was hidden (`vbarHiddenByOption`).
+  if ed.vbarHiddenByOption: ed.root.setAttr("data-ct-vbar-only-hidden", "1")
+  else: discard ed.root.removeAttribute(cstring"data-ct-vbar-only-hidden")
   ed.root.setAttr("data-ct-overview-ruler",
     cstring(if ed.chromeSettings.scrollbar.overviewRuler.enabled: "true" else: "false"))
   ed.root.setAttr("data-ct-overview-lanes",
@@ -2694,6 +2753,36 @@ proc nearestSharedEditorRoot(ev: JsObject): JsObject {.importjs:
   ## path the browser fixed when it dispatched it: a nested editor's own
   ## press handler redraws its lines, which detaches the pressed span, so the
   ## target's ancestors no longer lead to it by the time the event bubbles on.
+
+proc hbarPinOf(bar: JsObject): JsObject {.importjs: "(#.__ctPinY || 0)".}
+
+proc setScrollbarNear(ed: SharedEditor; nearV, nearH: bool) =
+  ## Only a change touches the DOM: a class on the root, which the handles'
+  ## transform follows (text_editor.styl).
+  if nearV != ed.nearVbar:
+    ed.nearVbar = nearV
+    if nearV: discard ed.root.classList.add(cstring"ct-near-vbar")
+    else: discard ed.root.classList.remove(cstring"ct-near-vbar")
+  if nearH != ed.nearHbar:
+    ed.nearHbar = nearH
+    if nearH: discard ed.root.classList.add(cstring"ct-near-hbar")
+    else: discard ed.root.classList.remove(cstring"ct-near-hbar")
+
+proc trackScrollbarProximity(ed: SharedEditor; ev: JsObject) =
+  ## The pointer's distance to the right and bottom edges, on every move over
+  ## the editor. The root's box is read here as `hitAt` reads it for the same
+  ## move, so it costs no layout of its own; it is read each time, not kept,
+  ## because a unified diff's editors move under a still pointer as the
+  ## document scrolls.
+  let r = rectOf(ed.root)
+  let toRight = jsNum(r.right) - jsNum(ev.clientX)
+  # A whole-commit diff section's horizontal bar may be pinned up to the
+  # pane's bottom edge (`__ctPinY`, isonim_unified_diff_view.pinSectionHBars):
+  # the edge it is near is where the bar is drawn.
+  let pinY = if ed.hbar.isNil: 0.0 else: jsNum(hbarPinOf(ed.hbar))
+  let toBottom = jsNum(r.bottom) + pinY - jsNum(ev.clientY)
+  ed.setScrollbarNear(toRight >= 0.0 and toRight <= float(ScrollbarNearPx),
+                      toBottom >= 0.0 and toBottom <= float(ScrollbarNearPx))
 
 proc ownsPointer(ed: SharedEditor; ev: JsObject): bool =
   ## Whether a pointer event on this editor's root is this editor's: not one
@@ -3489,7 +3578,7 @@ proc installSharedEditorStyles() =
 .ct-shared-editor .scrollbar.horizontal.dragging .slider,
 .ct-shared-editor .scrollbar.horizontal .slider:active {
   bottom: 2px; height: 6px; opacity: 0.68; }
-.ct-shared-editor[data-ct-scrollbar-visibility="never"] .scrollbar.horizontal { display: none !important; }
+.ct-shared-editor[data-ct-scrollbar-visibility="never"]:not([data-ct-vbar-only-hidden]) .scrollbar.horizontal { display: none !important; }
 .ct-shared-editor .ct-find-widget { background: var(--vscode-editorWidget-background, #252526);
   border: 1px solid var(--vscode-widget-border, #454545); padding: 4px; gap: 4px; }
 .ct-shared-editor .ct-find-widget .ct-find-input,
@@ -3728,6 +3817,16 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   vbar.styleBox([("position", "absolute"), ("right", "0"), ("top", "0"),
                  ("width", $ScrollbarPx & "px"), ("height", "100%"),
                  ("z-index", "10")])
+  # The rows' backgrounds under the bar, below its marks and its thumb; the
+  # `view-overlays` class gives them the overlay rows' colours.
+  let vrows = createEl("div")
+  vrows.setClass("view-overlays ct-vbar-rows")
+  vrows.setAttr("role", "presentation")
+  vrows.styleBox([("position", "absolute"), ("left", "0"), ("top", "0"),
+                  ("width", "100%"), ("height", "100%"), ("overflow", "hidden"),
+                  ("pointer-events", "none")])
+  vbar.appendChild(vrows)
+  ed.vbarRows = vrows
   let ovr = createEl("div")
   ovr.setClass("ct-overview-ruler")
   ovr.setAttr("role", "presentation")
@@ -3876,6 +3975,7 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   root.addListener("mousedown", proc(ev: JsObject) =  # ir1-gate: hit test (onMouseDown: editor_pointer)
     if ed.ownsPointer(ev): ed.onMouseDown(ev))
   root.addListener("mousemove", proc(ev: JsObject) =
+    ed.trackScrollbarProximity(ev)
     if ed.ownsPointer(ev): ed.onMouseMove(ev))
   root.addListener("mouseup", proc(ev: JsObject) =
     if ed.ownsPointer(ev): ed.onMouseUp(ev))
@@ -3883,6 +3983,7 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
     if ed.ownsPointer(ev): ed.onContextMenu(ev))
   root.addListener("wheel", proc(ev: JsObject) = ed.onWheel(ev))
   root.addListener("mouseleave", proc(ev: JsObject) =
+    ed.setScrollbarNear(false, false)
     let e = jsNew()
     e["event"] = jsNew()
     e["target"] = nil

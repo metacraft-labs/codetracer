@@ -495,6 +495,18 @@
       &.active
         background-image: url(CALLTRACE_ACTIVE_EXPAND_IMG) !important
 
+    // D-86: the boxes are two colours (a dark fill under the grey line), so
+    // they stay pictures: the line is #C8C8C8 in the file, and its #F3F3F3
+    // twin is shown while the pointer is on the toggle.  Dark theme only; the
+    // light theme has no hover twin.  The current call's yellow box keeps its
+    // colour.
+    if not (COLOR_MODE is defined and COLOR_MODE == "Light")
+      &:hover .collapse-call-img:not(.active)
+        background-image: url(CALLTRACE_COLLAPSE_HOVER_IMG)
+
+      &:hover .expand-call-img:not(.active)
+        background-image: url(CALLTRACE_EXPAND_HOVER_IMG)
+
     // D-70: a status dot is at least 6px (was 4px).
     .dot-call-img
       width: 0.375em
@@ -502,9 +514,15 @@
       background-image: url(CALLTRACE_DOT_IMG);
       background-size: cover;
       background-position: center;
+      // D-86: the dot in the icon colour.
+      dark-icon(url(CALLTRACE_DOT_IMG), cover)
 
+      // The current call's dot keeps its yellow picture.
       &.active
         background-image: url(CALLTRACE_ACTIVE_DOT_IMG) !important
+
+        &::before
+          content: none
 
     .end-of-program-img
       width: 0.25em
@@ -966,10 +984,16 @@
     font-variant-numeric: tabular-nums
     color: colors-ui-text-primary-label
 
+  // The Design System chevron, not the typed ▾ (D-57); it turns while the
+  // menu is open, as every dropdown's does.
   .calltrace-process-picker-caret
-    flex: 0 0 auto
-    font-size: 0.6875rem
-    color: colors-ui-text-primary-body-subtle
+    mask-icon(ICON_CHEVRON_DOWN, 1rem)
+    font-size: 0
+    color: colors-ui-icon-primary-default
+    transition: transform 0.15s ease
+
+  .calltrace-process-picker-trigger[aria-expanded="true"] .calltrace-process-picker-caret
+    transform: rotate(180deg)
 
   .calltrace-process-picker-menu
     position: absolute
@@ -993,7 +1017,6 @@
     width: 100%
     padding: 0.3125rem 0.5rem
     border: 0
-    border-left: 0.125rem solid transparent
     border-radius: CONTROL_RADIUS
     background: transparent
     color: colors-ui-text-primary-body
@@ -1007,11 +1030,17 @@
       background: LIST_HOVER_BG
       color: colors-ui-text-primary-headings
 
+    // The process on show: the chosen-row look of every dropdown, a grey
+    // fill and the Design System check at the right edge (D-18; Nikolay,
+    // 2026-12-21: one logic for every menu), not an accent bar and bold.
     &.active
-      border-left-color: colors-ui-border-action
-      background: colors-ui-surface-primary-secondary-hover
+      background: colors-ui-surface-primary-tertiary
       color: colors-ui-text-primary-headings
-      font-weight: 600
+
+      &::after
+        content: ""
+        mask-icon(CHECKMARK_CHECK_16)
+        color: colors-ui-text-primary-body
 
   .calltrace-process-picker-option-name
     flex: 1 1 auto

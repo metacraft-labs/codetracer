@@ -29,6 +29,7 @@ import viewmodels/build_output_model
 import viewmodels/state_vm
 import viewmodels/calltrace_vm
 import input/pane_presses
+import input/element_operations
 import keymap/[base_keymaps, context_keys, editing_keymap, keymap_router,
                scope_path]
 import viewmodels/product_mode
@@ -10863,6 +10864,42 @@ suite "IsoNim Welcome Screen — structure":
 
       let options = findAllByClass(panel, "start-option")
       check options.len == 2
+
+      dispose()
+
+  test "the record form's backend picker is the design system's Dropdown (D-88)":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createWelcomeScreenVM(store)
+      let r = MockRenderer()
+      vm.showNewRecord()
+      vm.setRecordExecutable("/tmp/main.c")
+      vm.setRecordBackendAvailability(RecordBackendAvailability(
+        nativeBackendInstalled: true, hostPlatform: rhpLinux))
+      check vm.showRecordBackendChoice.val
+
+      let panel = renderWelcomeScreenPanel[MockRenderer, MockNode](r, vm)
+      check findAllByTag(panel, "select").len == 0
+      let host = findByClass(panel, "record-backend-picker")
+      check host != nil
+      let triggers = findAllByClass(panel, "record-backend-select")
+      check triggers.len == 1
+      if host != nil and triggers.len == 1:
+        let chosen = host.attributes.getOrDefault("data-value", "")
+        check chosen.len > 0
+        check runBoundOperation(triggers[0], "dropdown.toggle", PressInfo())
+        let rows = findAllByClass(panel, "ah-dropdown-item")
+        check rows.len == vm.recordBackendOptions.val.len
+        var other = ""
+        for row in rows:
+          let id = row.attributes.getOrDefault("data-ah-dropdown-item", "")
+          let marked = "ct-menu-item--chosen" in row.attributes.getOrDefault("class", "")
+          check marked == (id == chosen)
+          if id != chosen and other.len == 0:
+            other = id
+            check runBoundOperation(row, "dropdown.choose", PressInfo())
+        check other.len > 0
+        check recordBackendWireName(vm.newRecord.val.backendChoice) == other
 
       dispose()
 

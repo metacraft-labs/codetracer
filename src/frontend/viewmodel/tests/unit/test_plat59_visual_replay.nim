@@ -57,7 +57,7 @@ template ck(condition: untyped) =
   inc asserted
   check condition
 
-const ExpectedAssertions = 251
+const ExpectedAssertions = 252
 
 proc drain() = drainPlatformCallbacks()
 
@@ -788,8 +788,11 @@ suite "live preview (1 FPS default), spatial viewport math, and multi-session st
     ck findAllByClass(panel, "ct-vp-viewport-bar").len == 1
     let badge = findAllByClass(panel, "ct-vp-mode-badge")
     ck badge.len == 1 and "Live" in collectText(badge[0])
+    # The rate picker is the design system's Dropdown, not a native <select>.
     let fpsSel = findAllByClass(panel, "ct-vp-fps-select")
-    ck fpsSel.len == 1 and fpsSel[0].attributes.getOrDefault("data-live-fps", "") == "1"
+    ck fpsSel.len == 1 and fpsSel[0].tag == "button" and "1 FPS" in collectText(fpsSel[0])
+    let fpsHost = findAllByClass(panel, "ct-vp-fps")
+    ck fpsHost.len == 1 and fpsHost[0].attributes.getOrDefault("data-live-fps", "") == "1"
     ck findAllByClass(panel, "ct-vp-spatial-fit").len == 1
     ck findAllByClass(panel, "ct-vp-spatial-100").len == 1
     ck findAllByClass(panel, "ct-vp-spatial-out").len == 1
