@@ -2682,6 +2682,56 @@ src/frontend/viewmodel/viewmodels/verification_vm.nim :: "No verification yet â€
 src/frontend/styles/components/empty_states.styl :: .ct-verification-pane > .ct-counterexample-host:has(> .ct-counterexample > .ct-counterexample-closed)
 ```
 
+### D-93: Icons on icon buttons are as big as icons on text buttons
+
+In the Agent Activity prompt toolbar, the "+" and settings icon buttons stretched
+their pictures to 16px. Those two files have no empty margin, while the branch
+and agent icons on the text buttons beside them are drawn inside a 16px frame,
+so the "+" and settings shapes looked larger (and the settings lines thicker).
+They are now drawn at the size their files were made, "+" 12px and settings
+13px, in both themes, so all four shapes read the same size. (Nikolay,
+2026-12-21)
+
+```guard
+src/frontend/styles/components/agent_activity.styl :: AGENT_ADD_CONTEXT_ICON_SIZE = 0.75rem 0.75rem
+src/frontend/styles/components/agent_activity.styl :: AGENT_SETTINGS_ICON_SIZE = 0.8125rem 0.8125rem
+```
+
+### D-94: The Agent prompt toolbar is 28px, like the menu bar
+
+The toolbar under the Agent Activity prompt (the "+", branch, agent and
+settings buttons and the round send / stop button) uses the large 28px button,
+the size of the caption bar and menu bar, not the panels' 24px (Nikolay,
+2026-12-21). D-90 had brought it from 26px down to 24px with the rest of the
+panel toolbars; the prompt is where the user works with the agent, so it keeps
+the larger size. It follows the Figma `button` component's 28px spec: 12px
+sides, 8px between icon and text, 14px text, 4px corners; the icon buttons are
+28px squares and send / stop a 28px circle. Icons stay at their D-93 sizes.
+
+A narrow panel still turns the branch and agent buttons into icon squares when
+their names would show fewer than about eight characters: at 14px text that is
+a 140px button floor and a 25rem (400px) toolbar.
+
+```guard
+src/frontend/styles/components/agent_activity.styl :: AGENT_TOOLBAR_CONTROL_SIZE = CONTROL_HEIGHT_LG
+src/frontend/styles/components/agent_activity.styl :: AGENT_TOOLBAR_BUTTON_TEXT = 0.875rem
+src/frontend/styles/components/agent_activity.styl :: @container agent-toolbar (max-width: 25rem)
+```
+
+### D-95: The Agent Activity scrollbar sits on the panel's edge
+
+Every pane's scrollbar is drawn on the right edge of the area that scrolls
+(D-59). In Agent Activity that area, the message feed, sat inside the panel's
+0.5em padding, so its bar stood about 7px in from the panel's right edge and
+started 7px below its top, unlike every other pane. The feed now reaches to the
+panel's right and top edges and keeps the 0.5em as its own inner padding, so
+the bar is flush with the edge while the messages stay where they were.
+(Nikolay, 2026-12-21)
+
+```guard
+src/frontend/styles/components/agent_activity.styl :: .agent-ha-container > &
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have
