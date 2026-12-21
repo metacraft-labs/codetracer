@@ -2597,18 +2597,25 @@ html[data-ct-if-cond-style="underline"]
   gap: 0.45rem
   min-width: 0
 
-.ct-omni-ctx-check,
-.ct-menu-item-check
-  display: inline-flex
-  align-items: center
-  justify-content: center
-  width: 0.9rem
-  flex: 0 0 0.9rem
-  font-size: 0.72rem
-  color: colors-ui-text-primary-body-subtle
+// The typed ✓ / ● column is gone: a ticked row carries the Design System
+// check at its right edge instead, as every menu's chosen row does (Nikolay,
+// 2026-12-21; `.ct-menu-item-check` in menu_item.styl).  The row's role and
+// aria-checked are on the button, so the empty column can go entirely.
+.ct-omni-ctx-check
+  display: none
 
-  &.is-checked
-    color: colors-editor-action-primary
+.ct-omni-ctx-item
+  // The label takes the free space, so the hint and the check sit at the end
+  // (with `space-between` a third item pulled the hint into the middle).
+  justify-content: flex-start
+
+  .ct-omni-ctx-left
+    flex: 1 1 auto
+
+  &[aria-checked="true"]::after
+    content: ""
+    mask-icon(CHECKMARK_CHECK_16)
+    color: colors-ui-text-primary-body
 
 .ct-omni-ctx-hint
   font-size: 0.6875rem

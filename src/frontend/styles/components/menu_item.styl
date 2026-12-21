@@ -66,12 +66,34 @@
     justify-content: center
     color: colors-ui-icon-primary-default
 
-  // A toggle item's check column (View > Word Wrap): one glyph wide whether
-  // it is ticked or not, so the label does not move when it is.
+  // A toggle or radio row's check (View > Word Wrap, View > Fonts, the
+  // editor's context-menu toggles, Follow in the live-session menu): the same
+  // Design System check, at the row's right edge, as a chosen dropdown row
+  // below (Nikolay, 2026-12-21: one logic for every menu).  The span stays in
+  // the row, since it carries the menu shell's role and aria-checked, but
+  // `order` moves it to the end.  The typed ✓ ● ○ inside it are hidden
+  // (font-size 0), and an unticked row's span takes no room: its negative
+  // margin gives back the row's gap.
   .ct-menu-item-check
-    flex: 0 0 1em
-    width: 1em
+    order: 1
+    flex: 0 0 0
+    width: 0
+    margin-left: -0.5em
+    overflow: hidden
+    font-size: 0
     color: colors-ui-text-primary-body
+
+  .ct-menu-item-check.ct-menu-item-checked,
+  .ct-menu-item-check.is-checked
+    mask-icon(CHECKMARK_CHECK_16)
+    margin-left: auto
+
+  // After a shortcut, which already took the free space.
+  &:has(.ct-menu-item-sublabel) .ct-menu-item-check.ct-menu-item-checked
+    margin-left: 0
+
+  &:has(.ct-menu-item-sublabel) .ct-menu-item-check.is-checked
+    margin-left: 0
 
   .ct-menu-item-label
     font-size: inherit
@@ -122,6 +144,28 @@
   // is, so never key-focus (D-18).
   &.ct-menu-item--chosen:not(.ct-menu-item--disabled)
     background: colors-ui-surface-primary-tertiary
+
+  // ...and it carries the Design System check at its right edge, in the
+  // row's text colour: the checkbox's own check (checkmark.styl), as the
+  // Agent panel's settings menus first drew it (D-37).  One rule for every
+  // dropdown whose chosen row is `ct-menu-item--chosen` (Nikolay,
+  // 2026-12-21: "on all drop-down menus a selected row should contain a
+  // check icon").  Not the command palette's marked row: that is the row
+  // Enter runs, not a saved value (D-28).
+  &.ct-menu-item--chosen:not(.command-selected)::after
+    content: ""
+    mask-icon(CHECKMARK_CHECK_16)
+    margin-left: auto
+    color: colors-ui-text-primary-body
+
+  // A row with its own right-hand part (a shortcut, a ›) keeps it there; the
+  // check sits after it.
+  // (Two rules: Stylus splits a comma inside `:has()` into two selectors.)
+  &.ct-menu-item--chosen:has(.ct-menu-item-sublabel)::after
+    margin-left: 0
+
+  &.ct-menu-item--chosen:has(.ct-menu-item-trailing)::after
+    margin-left: 0
 
   // ── Disabled ──────────────────────────────────────────────
 
