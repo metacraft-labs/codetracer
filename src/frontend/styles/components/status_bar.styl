@@ -871,9 +871,12 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     overflow: visible   // allow tab curve pseudo-elements to bleed above the bar
     padding-top: STATUS_BAR_VERTICAL_PADDING    // curves visible above the tabs
     padding-bottom: STATUS_BAR_VERTICAL_PADDING // mirrors side-strip padding
-    // Inset 1px top hairline: visually anchors the status bar without adding
-    // to its outer height (preserving NOTIFICATION_STACK_BOTTOM clearance).
-    box-shadow: inset 0 0.0625rem 0 0 colors-ui-divider-subtle
+    // NO top line. The bar is set apart from the panels above by its own
+    // background and the gap between them, as every other edge of the
+    // layout is; a 1px inset hairline here read as a stray border
+    // (Nikolay, 2026-12-21, D-89). Do not add a border, outline or inset
+    // shadow back on this edge.
+    box-shadow: none
 
     &.ct-status-compact
       height: 1.5rem
