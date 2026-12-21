@@ -4,14 +4,23 @@
 // Every control in the prompt toolbar — icon buttons, the branch and model
 // buttons, send — is this tall, with these corners (see "Prompt toolbar: one
 // size, one corner" at the end of this file); the menus, the message field and
-// the prompt area share the corners.  26px, 6px: the medium control size every
-// panel control uses, CONTROL_HEIGHT_MD in button.styl (Nikolay, 2026-11-03:
-// 28px → 26px, the same size as the Event Log's filter button), and the app's
-// control radius, CONTROL_RADIUS (Nikolay, 2026-10-11: 8px → 6px).
-AGENT_TOOLBAR_CONTROL_SIZE = CONTROL_HEIGHT_MD
+// the prompt area share the corners.  D-94: 28px, the large control size the
+// caption bar and menu bar use (CONTROL_HEIGHT_LG, button.styl; Nikolay,
+// 2026-12-21: D-90 had brought it down to the panels' 24px), with the Figma
+// `button` component's 28px spacing: 12px sides, 8px between icon and text,
+// 14px text.  Corners 4px, every button's (D-90).
+AGENT_TOOLBAR_CONTROL_SIZE = CONTROL_HEIGHT_LG
 AGENT_TOOLBAR_CONTROL_RADIUS = 0.25rem
+AGENT_TOOLBAR_BUTTON_SIDE = 0.75rem
+AGENT_TOOLBAR_BUTTON_GAP = 0.5rem
+AGENT_TOOLBAR_BUTTON_TEXT = 0.875rem
 // Text of the panel's text buttons, in rem so it lands on a whole pixel.
 AGENT_BUTTON_TEXT = 0.75rem
+// D-93: the toolbar's icon-only buttons draw their pictures at the size the
+// files were made ("+" 12px, settings 13px), so their shapes match the branch
+// and agent icons on the text buttons (12-14px shapes in a 16px frame).
+AGENT_ADD_CONTEXT_ICON_SIZE = 0.75rem 0.75rem
+AGENT_SETTINGS_ICON_SIZE = 0.8125rem 0.8125rem
 // D-83 (Nikolay's Agent Activity redesign, Figma "Agent Activity · Process
 // screens", 2026-12-18): the feed's containers — the user's message, the
 // prompt tray, the permission prompt, code blocks, tables and the changes
@@ -263,14 +272,15 @@ agent-remove-icon()
 
   .agent-button
     align-items: center
-    gap: 0.375em
+    gap: AGENT_TOOLBAR_BUTTON_GAP
     min-width: 0
     white-space: nowrap
     overflow: visible
     flex: 0 1 max-content !important
-    padding: 0 0.5em !important
-    // D-90: the toolbar's control height, like the pickers beside it.
+    padding: 0 AGENT_TOOLBAR_BUTTON_SIDE !important
+    // D-94: the toolbar's control height and text (28px, 14px).
     height: AGENT_TOOLBAR_CONTROL_SIZE !important
+    font-size: AGENT_TOOLBAR_BUTTON_TEXT !important
 
     .add-file-img
       background-image: COMMAND_PALETTE_ADD_FILE_IMG
@@ -302,9 +312,14 @@ agent-remove-icon()
     display: flex
     flex: 0 0 auto
 
+  // D-93: "+" and settings are drawn at the size of their files (12px,
+  // 13px), not stretched to 16px. Their files have no empty margin, while the
+  // branch and agent icons sit inside a 16px frame, so at 16px these two
+  // looked larger than the icons on the text buttons beside them.
   .agent-add-context-button
     background-image: AGENT_ADD_CONTEXT_IMG
-    dark-icon(AGENT_ADD_CONTEXT_IMG, auto 1rem)  // D-86
+    background-size: AGENT_ADD_CONTEXT_ICON_SIZE !important
+    dark-icon(AGENT_ADD_CONTEXT_IMG, AGENT_ADD_CONTEXT_ICON_SIZE)  // D-86
     flex: 0 0 auto !important
     padding: 0 !important
 
@@ -317,7 +332,7 @@ agent-remove-icon()
     min-width: 0 !important
     // Same start as the branch button (`.agent-branch-button`), now that both
     // open with an icon.
-    padding-left: 0.5em !important
+    padding-left: AGENT_TOOLBAR_BUTTON_SIDE !important
 
     .agent-model-img
       margin-left: auto
@@ -325,7 +340,8 @@ agent-remove-icon()
 
   .agent-settings-button
     background-image: AGENT_SETTINGS_IMG
-    dark-icon(AGENT_SETTINGS_IMG, auto 1rem)  // D-86
+    background-size: AGENT_SETTINGS_ICON_SIZE !important
+    dark-icon(AGENT_SETTINGS_IMG, AGENT_SETTINGS_ICON_SIZE)  // D-86, D-93
     flex: 0 0 auto !important
     padding: 0 !important
 
@@ -366,12 +382,22 @@ agent-remove-icon()
 .agent-model-img
   mask-icon(ICON_CHEVRON_DOWN)
 
+// D-95: the feed's scrollbar sits on the panel's right edge, as every pane's
+// does (D-59).  The bar is drawn on the edge of the box that scrolls, and the
+// feed sat inside the panel's 0.5em padding, so the bar stood 0.5em in from
+// the edge.  The feed now reaches through that padding to the edge (and to the
+// top) and takes the same 0.5em back inside, so the messages do not move.
 .agent-com
   flex: 1 1 auto
   min-height: 0
   overflow-y: auto
   overflow-x: hidden
   margin-bottom: 0.5em
+
+  // Only in the panel; the command palette's feed has no such padding.
+  .agent-ha-container > &
+    margin: -0.5em -0.5em 0.5em 0
+    padding: 0.5em 0.5em 0 0
 
 // D-83: the user's mark beside "… min. ago" is the Design System's circled
 // person (`extended-icon-set` user-circle), a mask in the label colour, so one
@@ -1753,7 +1779,7 @@ agent-toolbar-menu()
 .agent-branch-button
   flex: 1 1 auto !important
   min-width: 0 !important
-  padding-left: 0.5em !important
+  padding-left: AGENT_TOOLBAR_BUTTON_SIDE !important
 
   .agent-model-img
     margin-left: auto
@@ -1762,7 +1788,7 @@ agent-toolbar-menu()
 .agent-branch-label
   display: flex
   align-items: center
-  gap: 0.375em
+  gap: AGENT_TOOLBAR_BUTTON_GAP
   min-width: 0
   overflow: hidden
 
@@ -1796,7 +1822,7 @@ agent-toolbar-icon(img)
 .agent-model-label
   display: flex
   align-items: center
-  gap: 0.375em
+  gap: AGENT_TOOLBAR_BUTTON_GAP
   min-width: 0
   overflow: hidden
 
@@ -2308,36 +2334,39 @@ for edge in left right bottom
 // Squeezed, the two buttons cut their names down to a letter or two and then to
 // nothing, leaving a chevron no one can read (Nikolay, 2026-10-11).  Below the
 // width where each name still shows about eight characters, they drop the name
-// and the chevron and become 26px squares like the toolbar's other icon
+// and the chevron and become 28px squares like the toolbar's other icon
 // buttons (`.agent-add-context-button`, `.agent-settings-button`).  The full
 // name stays on hover (`title`), and the dropdowns open as before.
 //
-// 23rem (368px) is the toolbar width that gives each button 8px padding, the
-// 16px icon, a 6px gap, ~64px of name (≈8 characters, the "…" included), the
-// 24px chevron and 8px padding (128px), beside the three 26px icon buttons and
-// four 6px gaps (102px): 128 + 128 + 102 = 358, rounded up.  At ~48px of name
-// (tried first) the "…" left "ui-de…" and "Cod…" — too little to recognise.
+// 25rem (400px) is the toolbar width that gives each button (D-94, 28px) 12px
+// padding, the 16px icon, an 8px gap, ~66px of name (≈8 characters at 14px,
+// the "…" included), an 8px gap, the 16px chevron and 12px padding (140px),
+// beside the three 28px icon buttons and four 6px gaps (108px):
+// 140 + 140 + 108 = 388, rounded up.  At 12px text it was 128px and 23rem.
+// At ~48px of name (tried first) the "…" left "ui-de…" and "Cod…" — too
+// little to recognise.
 // ---------------------------------------------------------------------------
 // Above that width, neither button is squeezed below those 128px, so a name
 // never gets fewer than ~8 characters.  Without this floor the toolbar shrank
 // the buttons in proportion to their full width, and the short model name was
-// cut to one letter while the long branch name still had plenty.
+// cut to one letter while the long branch name still had plenty.  140px since
+// D-94 (8.75rem; 128px / 8rem at the old 12px text).
 //
 // The floor is never wider than the button's own content, so a short name
-// ("main") keeps the button hugging it (Nikolay, 2026-11-03).  A flat 8rem left
+// ("main") keeps the button hugging it (Nikolay, 2026-11-03).  A flat floor left
 // the button narrower than its wrapper, and the empty rest of the wrapper read
 // as a ~29px gap beside the toolbar's 6px ones.  `calc-size()` is Chromium 129+;
-// a browser without it keeps the flat 8rem.  Quoted, or Stylus evaluates the
-// inner `min()` itself and emits a flat 8rem.
+// a browser without it keeps the flat floor.  Quoted, or Stylus evaluates the
+// inner `min()` itself and emits a flat floor.
 .agent-buttons-container
   .agent-branch-wrapper,
   .agent-model-wrapper
-    min-width: 8rem
-    min-width: unquote("calc-size(max-content, min(size, 8rem))")
+    min-width: 8.75rem
+    min-width: unquote("calc-size(max-content, min(size, 8.75rem))")
 
 // (Written out in the query: Stylus does not substitute variables inside
 // `@container`.)
-@container agent-toolbar (max-width: 23rem)
+@container agent-toolbar (max-width: 25rem)
   .agent-buttons-container
     .agent-branch-wrapper,
     .agent-model-wrapper
@@ -2384,9 +2413,9 @@ for edge in left right bottom
 .agent-interaction .agent-buttons-container
   margin-top: 0.875rem
 
-// Every control 26px tall with 6px corners.  The icon buttons are 26px squares.
-// The send button stays a circle — its shape is what marks it as the action —
-// but at the same 26px.
+// Every control 28px tall with 4px corners (D-94).  The icon buttons are 28px
+// squares.  The send button stays a circle — its shape is what marks it as the
+// action — but at the same 28px.
 .agent-buttons-container
   .agent-button,
   [class*="ct-button-image-"][class*="ct-button-image-"]
