@@ -1981,6 +1981,11 @@ agent-toolbar-icon(img)
   mask-icon(CHECKMARK_CHECK_16)
   margin-left: auto
 
+// It is the same check every chosen dropdown row now carries (menu_item.styl);
+// this row draws its own, so the shared one is not drawn twice.
+.ct-menu-item--chosen:has(> .agent-settings-check-icon)::after
+  content: none
+
 .agent-settings-two-col
   display: flex
   gap: 0.5em

@@ -6,6 +6,7 @@ import
 import ../viewmodel/viewmodels/menu_vm
 import ./word_wrap
 from ./code_font import isCodeFontAction, isCodeFontChecked
+from ./theme_menu import isThemeAction, isThemeChecked
 
 # NS1 / Noir-Studio.md §1a.2. Three decisions below used to be build checks
 # (`defined(ctmacos)`, `electron_lib.inElectron`); they are now capability
@@ -368,6 +369,7 @@ when defined(js):
     ## the active editor's file (`ui/word_wrap`).
     if node.action == aToggleWordWrap: activeWraps(data)
     elif isCodeFontAction(node): isCodeFontChecked(node)
+    elif isThemeAction(node): isThemeChecked(node, data.config.theme)
     else: node.checked
 
   proc menuItemOf(node: MenuNode): MenuItem =

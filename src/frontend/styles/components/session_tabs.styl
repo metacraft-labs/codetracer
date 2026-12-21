@@ -440,10 +440,17 @@
   white-space nowrap
   overflow hidden
   text-overflow ellipsis
-  // The active session, in its tab's colours.
+  column-gap 0.5rem
+  // The active session: the chosen-row look of every dropdown, a grey fill
+  // and the Design System check at the right edge (D-18; Nikolay,
+  // 2026-12-21: one logic for every menu).
   &.active
-    background-color by-mode(#3c3c3c, colors-ui-surface-primary-tertiary)
-    color by-mode(#ffffff, colors-ui-text-primary-body)
+    background-color colors-ui-surface-primary-tertiary
+    color colors-ui-text-primary-body
+    &::after
+      content ""
+      mask-icon(CHECKMARK_CHECK_16)
+      margin-left auto
   // The dropdown hover (DROPDOWN_HOVER_BG, button.styl): background only, square.
   &:hover
     background-color DROPDOWN_HOVER_BG

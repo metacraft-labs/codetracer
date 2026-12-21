@@ -966,10 +966,16 @@
     font-variant-numeric: tabular-nums
     color: colors-ui-text-primary-label
 
+  // The Design System chevron, not the typed ▾ (D-57); it turns while the
+  // menu is open, as every dropdown's does.
   .calltrace-process-picker-caret
-    flex: 0 0 auto
-    font-size: 0.6875rem
-    color: colors-ui-text-primary-body-subtle
+    mask-icon(ICON_CHEVRON_DOWN, 1rem)
+    font-size: 0
+    color: colors-ui-icon-primary-default
+    transition: transform 0.15s ease
+
+  .calltrace-process-picker-trigger[aria-expanded="true"] .calltrace-process-picker-caret
+    transform: rotate(180deg)
 
   .calltrace-process-picker-menu
     position: absolute
@@ -993,7 +999,6 @@
     width: 100%
     padding: 0.3125rem 0.5rem
     border: 0
-    border-left: 0.125rem solid transparent
     border-radius: CONTROL_RADIUS
     background: transparent
     color: colors-ui-text-primary-body
@@ -1007,11 +1012,17 @@
       background: LIST_HOVER_BG
       color: colors-ui-text-primary-headings
 
+    // The process on show: the chosen-row look of every dropdown, a grey
+    // fill and the Design System check at the right edge (D-18; Nikolay,
+    // 2026-12-21: one logic for every menu), not an accent bar and bold.
     &.active
-      border-left-color: colors-ui-border-action
-      background: colors-ui-surface-primary-secondary-hover
+      background: colors-ui-surface-primary-tertiary
       color: colors-ui-text-primary-headings
-      font-weight: 600
+
+      &::after
+        content: ""
+        mask-icon(CHECKMARK_CHECK_16)
+        color: colors-ui-text-primary-body
 
   .calltrace-process-picker-option-name
     flex: 1 1 auto

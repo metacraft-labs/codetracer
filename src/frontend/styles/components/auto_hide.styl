@@ -1604,11 +1604,22 @@ CLOSE_SM_ICON_PATH = url('../../public/resources/shared/close_sm.svg')
     margin-left: auto
     tab-icon(CLOSE_SM_ICON_PATH, 1rem 1rem)
 
-  // The tab whose panel is showing.  On the label as well: `ct-menu-item`
-  // gives the label its own colour, which beat the row's.
-  &.active,
-  &.active .ct-menu-item-label
-    color: colors-ui-text-primary-active
+  // The tab whose panel is showing: the chosen-row look of every dropdown,
+  // a grey fill and the Design System check (D-18; Nikolay, 2026-12-21: one
+  // logic for every menu).  The check comes before the ×, which stays last.
+  &.active
+    background: colors-ui-surface-primary-tertiary
+
+    &::after
+      content: ""
+      order: 1
+      mask-icon(CHECKMARK_CHECK_16)
+      margin-left: auto
+      color: colors-ui-text-primary-body
+
+    .auto-hide-tablist-close
+      order: 2
+      margin-left: 0
 
 // Layout-Gestures §6.3: zooming to the whole window hides the dock strips
 // (`ui/layout_gestures_gl`, `layout.zoom-window`).
