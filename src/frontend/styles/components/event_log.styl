@@ -693,12 +693,24 @@ label
     overflow-y: auto
     overflow-x: hidden
 
-  // The empty log's text sits over the list rather than taking its height.
+  // The empty log's text sits over the list rather than taking its height,
+  // and is centred in it, under the column headings (D-78).  It covers the
+  // list from the headings (`.eventLog-column-header`, 1.75rem) to the
+  // table's bottom.  It was pinned 2em from the top, and the shared
+  // `.dt-empty` rule's `height: 100%` then ran it past the panel's bottom
+  // (Nikolay, 2026-12-19).  `display` is written inline (`emptyDisplay`), so
+  // it is centred the block way, with `align-content`.
   > .eventLog-dense-table > .dt-empty
     position: absolute
-    top: 2em
+    top: 1.75rem
+    bottom: 0
     left: 0
     right: 0
+    height: auto
+    // `.dt-empty` below adds 1em above the text, which would put it 8px
+    // under the centre.
+    padding-top: 0
+    align-content: center
     pointer-events: none
 
   .eventLog-scroll-space

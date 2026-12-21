@@ -1728,7 +1728,8 @@ test-css-contrast-guards *args:
   cd src/tests/gui && \
     npx playwright test tests/status-bar/footer-visibility-css-guard.spec.ts \
                         tests/status-bar/footer-contrast-guard.spec.ts \
-                        tests/build/build-panel-contrast-guard.spec.ts {{args}}
+                        tests/build/build-panel-contrast-guard.spec.ts \
+                        tests/empty-states/empty-state-centring-guard.spec.ts {{args}}
 
 # Run the MCR visual replay regression gate used by CI.
 test-visual-replay-gate:

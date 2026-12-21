@@ -15,8 +15,10 @@ WHAT THIS CHECKS
 in seconds and can be a required status check, unlike the wider suites.
 
 It also enforces the standing rules a source check can judge: no stylesheet
-under `src/frontend/styles` sizes anything in px, and every `ct-images-*`
-icon variable a component uses is defined in both theme files (D-38).
+under `src/frontend/styles` sizes anything in px, every `ct-images-*`
+icon variable a component uses is defined in both theme files (D-38), and
+every panel's empty message is one `empty_states.styl` styles and centres
+(D-78).
 
 Raw colours (hex, `rgb()`/`rgba()`, `hsl()`) in component stylesheets are held
 by a ratchet: `ci/test/raw-colour-baseline.json` records how many each file had
@@ -172,6 +174,51 @@ def raw_colour_increases(counts, baseline):
             for path, n in sorted(counts.items()) if n > baseline.get(path, 0)]
 
 
+EMPTY_STATES_SHEET = Path("src/frontend/styles/components/empty_states.styl")
+# Where the desktop's panels are written. GPUI, the TUI, stories and tests
+# draw their own way and are not styled by the theme stylesheets.
+PANEL_SOURCES = ("src/frontend/*.nim", "src/frontend/ui/**/*.nim",
+                 "src/frontend/viewmodel/views/**/*.nim",
+                 "src/frontend/viewmodel/collab/**/*.nim")
+CLASS_STRING = re.compile(
+    r'class\s*=\s*"([^"\n]*)"'           # Karax / IsoNim: class = "..."
+    r'|"class",\s*"([^"\n]*)"'             # setAttribute(node, "class", "...")
+    r'|\bel\(\s*r\s*,\s*"\w+"\s*,\s*"([^"\n]*)"'  # el(r, "div", "...")
+    r"|class=\"([^\"\n]*)\""              # raw HTML in a Nim string
+)
+EMPTY_MESSAGE_CLASS = re.compile(
+    r"^[a-z0-9]+(?:-[a-z0-9]+)*(?:-empty|-empty-overlay|-empty-state|-absence|-no-repo-message)$"
+    r"|^empty-overlay$"
+)
+# Message classes the rule does not cover, each with the reason. A new entry
+# needs one as good: "it is a panel, but it looks fine at the top" is not one.
+EMPTY_MESSAGE_EXEMPT = {
+    "ah-cc-empty": "Agent Harbor's own view; its design is its own (P2c study)",
+    "ah-fleet-col-empty": "Agent Harbor: a line in one column of the fleet board",
+    "ah-results-empty": "Agent Harbor: a line among the provider groups (P2c study D60)",
+    "command-empty-overlay": "the command palette is a drop-down, not a panel",
+    "ct-chron-empty": "the Chronology view is mounted in no panel (mountChronologyPresetInto)",
+    "kb-empty": "a line in the keyboard-shortcut dialog's list",
+    "ct-collab-empty": "a line in the collaboration pop-over's list of peers",
+    "test-results-absence": "a note under Test Results' headline, beside its message",
+}
+
+
+def empty_message_classes(source):
+    """The empty-message class names a panel's source gives its elements."""
+    found = set()
+    for match in CLASS_STRING.finditer(source):
+        value = next(group for group in match.groups() if group is not None)
+        found.update(name for name in value.split() if EMPTY_MESSAGE_CLASS.match(name))
+    return found
+
+
+def unstyled_empty_messages(used, shared_sheet, exempt):
+    """The used classes the shared empty-state sheet does not name (D-78)."""
+    return sorted(name for name in used - set(exempt)
+                  if not re.search(r"\." + re.escape(name) + r"(?![\w-])", shared_sheet))
+
+
 def run_controls():
     """A scan that matches nothing, or everything, must not look clean."""
     document = (
@@ -233,6 +280,19 @@ def run_controls():
         "  mask-image: ICON_ORIGIN\n"
     )
     assert [n for n, _ in kinds] == [2], f"control: origin icons on lines {[n for n, _ in kinds]}"
+
+    used = empty_message_classes(
+        'tdiv(class = "panel-empty hidden"):\n'
+        'r.setAttribute(e, "class", "seq-empty")\n'
+        'let n = el(r, "div", "cell-empty")\n'
+        "'<div class=\"peer-empty\">'\n"
+        'tdiv(class = "strip--empty row-empty-note panel-absence empty-overlay"):\n'
+    )
+    assert used == {"panel-empty", "seq-empty", "cell-empty", "peer-empty",
+                    "panel-absence", "empty-overlay"}, f"control: empty classes {used}"
+    unstyled = unstyled_empty_messages(
+        used, ".panel-empty,\n.seq-empty-slot\n.empty-overlay\n  x: y\n", {"peer-empty": "why"})
+    assert unstyled == ["cell-empty", "panel-absence", "seq-empty"], f"control: unstyled {unstyled}"
 
 
 def main():
@@ -311,6 +371,22 @@ def main():
               f"\nsee D-68 in {DECISIONS_DOC}.")
         return 1
 
+    shared_sheet = EMPTY_STATES_SHEET.read_text(encoding="utf-8")
+    used = set()
+    for pattern in PANEL_SOURCES:
+        for path in sorted(Path().glob(pattern)):
+            used |= empty_message_classes(path.read_text(encoding="utf-8"))
+    unstyled = unstyled_empty_messages(used, shared_sheet, EMPTY_MESSAGE_EXEMPT)
+    if unstyled:
+        print("FAILED: a panel's empty message is not in the shared empty-state"
+              "\nrule, so it can sit at the top of the panel in its own look (D-78).\n")
+        for name in unstyled:
+            print(f"  .{name}")
+        print(f"\nAdd it to {EMPTY_STATES_SHEET}: the shared look, and centring in the"
+              "\nspace under the panel's header rows. Check it with the panel open"
+              f"\nand empty; see D-78 in {DECISIONS_DOC}.")
+        return 1
+
     baseline = {}
     if RAW_COLOUR_BASELINE.is_file():
         import json
@@ -336,6 +412,7 @@ def main():
     print(f"OK: {len(guards)} guards across {len(headed)} UI design decisions;"
           " no px in the stylesheets; every theme icon is defined in both themes;"
           " no per-kind origin icons;"
+          f" {len(used)} empty-message classes, each in the shared rule or exempt;"
           f" {sum(counts.values())} raw colours in components, none new.")
     if lowered:
         print(f"Fewer raw colours than {RAW_COLOUR_BASELINE} allows; lower it:")
