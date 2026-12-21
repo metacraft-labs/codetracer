@@ -303,6 +303,7 @@ when defined(js):
   proc classListRemove(el: isonim_dom.Element; cls: cstring) {.importjs: "#.classList.remove(#)".}
   proc classListToggle(el: isonim_dom.Element; cls: cstring) {.importjs: "#.classList.toggle(#)".}
   proc jsQuerySelector(sel: cstring): isonim_dom.Element {.importjs: "document.querySelector(#)".}
+  proc prefersReducedMotion(): bool {.importjs: "(window.matchMedia('(prefers-reduced-motion: reduce)').matches)".}
   proc flipDropdownIfNeeded(el: isonim_dom.Element) {.importjs: """
     (function(el) {
       if (!el) return;
@@ -1137,7 +1138,7 @@ proc renderMessage[R](r: R; vm: AgentActivityVM; componentId: int;
                   text AgentUnifiedDiffLabel
                 case diffState
                 of adrPending:
-                  button(class = "ct-button-md-primary agent-diff-accept-btn",
+                  button(class = "ct-button-md-secondary agent-diff-accept-btn",
                          `type` = "button",
                          "data-ct-operation" = AgentAcceptChangesOperation,
                          "data-message-id" = msgId):
@@ -1698,6 +1699,10 @@ proc renderSettingsDropdown[R](r: R; vm: AgentActivityVM; dropdownId: string;
             vm.settingsActiveDropdown.val = ""))
   panel
 
+const AgentSettingsSheetCloseMs* = 200
+  ## The settings sheet's slide-down (D-84); the same 0.2s as
+  ## `AGENT_SHEET_SLIDE` in agent_activity.styl.
+
 proc renderSettingsPanel[R](r: R; vm: AgentActivityVM;
                             callbacks: AgentActivityCallbacks): auto =
   mixin createElement
@@ -1709,9 +1714,36 @@ proc renderSettingsPanel[R](r: R; vm: AgentActivityVM;
   var sDelRef: typeof(r.createElement("div"))
   var sPermRef: typeof(r.createElement("div"))
   var twocolRef: typeof(r.createElement("div"))
+  var panelRef: typeof(r.createElement("div"))
+
+  # D-84: closing slides the sheet back down before it is removed.  Done and a
+  # click anywhere outside the sheet both close it this way.  The sheet gets
+  # `agent-settings-panel--closing` (the slide-down, and the veil fading out),
+  # and `settingsOpen` turns false once that has played, which removes it.
+  # Elsewhere — and for anything else that closes the settings — it goes at
+  # once, as before.
+  var closing = false
+  proc closeSettings() =
+    if closing:
+      return
+    closing = true
+    proc finish() =
+      vm.settingsActiveDropdown.val = ""
+      vm.settingsOpen.val = false
+    when defined(js):
+      when R is WebRenderer:
+        if prefersReducedMotion():
+          finish()
+        else:
+          classListAdd(panelRef, cstring"agent-settings-panel--closing")
+          jsSetTimeout(finish, AgentSettingsSheetCloseMs)
+      else:
+        finish()
+    else:
+      finish()
 
   let fullPanel = ui(r):
-    tdiv(class = "agent-settings-panel"):
+    tdiv(ref = panelRef, class = "agent-settings-panel"):
       tdiv(ref = sEnvRef, class = "agent-settings-section"):
         span(class = "agent-settings-section-header"): text "ENVIRONMENT"
         span(class = "agent-settings-label"): text "Runtime"
@@ -1749,9 +1781,7 @@ proc renderSettingsPanel[R](r: R; vm: AgentActivityVM;
                onclick = proc() = vm.resetSettingsToDefaults()):
           text "Reset to defaults"
         button(class = "ct-button-md-primary agent-settings-done", `type` = "button",
-               onclick = proc() =
-                 vm.settingsActiveDropdown.val = ""
-                 vm.settingsOpen.val = false):
+               onclick = proc() = closeSettings()):
           text "Done"
 
   # Build the CPU/Memory two-column wrapper and append into twocolRef
@@ -1799,6 +1829,15 @@ proc renderSettingsPanel[R](r: R; vm: AgentActivityVM;
       proc(): string = vm.settingsPermissions.val,
       staticOptions(SettingsPermissionsOptions),
       proc(v: string) = vm.settingsPermissions.val = v))
+
+  # A click anywhere outside the sheet — on the darkened panel behind it, or
+  # elsewhere in the window — closes it (D-84).  The settings' own dropdown
+  # lists sit inside the sheet, so choosing from one does not.  The listener
+  # belongs to the effect that built the sheet, so it goes when the sheet does.
+  when defined(js):
+    when R is WebRenderer:
+      onCleanup(setupClickOutsideHandler(panelRef,
+        proc() = closeSettings()))
 
   fullPanel
 

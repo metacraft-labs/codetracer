@@ -12,6 +12,30 @@ AGENT_TOOLBAR_CONTROL_SIZE = CONTROL_HEIGHT_MD
 AGENT_TOOLBAR_CONTROL_RADIUS = 0.25rem
 // Text of the panel's text buttons, in rem so it lands on a whole pixel.
 AGENT_BUTTON_TEXT = 0.75rem
+// D-83 (Nikolay's Agent Activity redesign, Figma "Agent Activity · Process
+// screens", 2026-12-18): the feed's containers — the user's message, the
+// prompt tray, the permission prompt, code blocks, tables and the changes
+// bar — share one 6px corner.  The password prompt takes 8px; the `ct test`
+// and review cards are square with a 1px verdict line.
+AGENT_CARD_RADIUS = 0.375rem
+AGENT_PROMPT_RADIUS = 0.5rem
+// Secondary text in the feed: the "Thought for …" line and "Agent is working".
+AGENT_META_TEXT = 0.75rem
+
+// The remove × on a pasted image and on a context chip (D-83): the Design
+// System's circled ×, 20px, in the subtle icon colour, brighter on hover.
+// The element still holds the "×" character for the accessibility tree; it is
+// hidden with font-size 0 and the mask paints the icon in its place.
+agent-remove-icon()
+  mask-icon(ICON_DELETE_CIRCLE, 1.25rem)
+  color: colors-ui-icon-primary-subtle
+  font-size: 0
+  cursor: pointer
+  user-select: none
+  transition: color BUTTON_TRANSITION_TIMING
+
+  &:hover
+    color: colors-ui-icon-primary-subtle-hover
 
 .log-item
     border-top: 0.0625em solid #4a4a4a
@@ -97,24 +121,15 @@ AGENT_BUTTON_TEXT = 0.75rem
       object-fit: cover
       display: block
 
+    // D-83: the Design System's circled × (extended-icon-set
+    // delete-circle), 20px, in the thumbnail's top-right corner.  The "×"
+    // character the view writes is hidden (font-size 0); the mask draws the
+    // icon in the text colour.
     .agent-paste-remove
       position: absolute
-      top: 0.2em
-      right: 0.2em
-      width: 1.1em
-      height: 1.1em
-      border-radius: 50%
-      background: rgba(0, 0, 0, 0.65)
-      display: flex
-      align-items: center
-      justify-content: center
-      font-size: 0.7em
-      color: #fff
-      line-height: 1
-      user-select: none
-
-      &:hover
-        background: rgba(0, 0, 0, 0.85)
+      top: 0
+      right: 0
+      agent-remove-icon()
 
   .agent-paste-shimmer
     width: 100%
@@ -132,12 +147,13 @@ AGENT_BUTTON_TEXT = 0.75rem
     100%
       background-position: -200% 0
 
+  // D-83: a pill, with the circled × at its end.
   .agent-context-path-chip
     display: flex
     align-items: center
-    gap: 0.35em
-    padding: 0.25em 0.5em
-    border-radius: calc(max(0rem, 0.375em - 0.125rem))
+    gap: 0.375rem
+    padding: 0.25rem 0.375rem 0.25rem 0.5rem
+    border-radius: 999rem
     background: colors-ui-surface-primary-default
     // `colors-ui-border-default` is not a design token (the generator emits
     // border-primary/-secondary/-tertiary), so this edge was dropped. The
@@ -157,21 +173,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 
     .agent-paste-remove
       position: static
-      width: 1.1em
-      height: 1.1em
-      border-radius: 50%
-      background: rgba(0, 0, 0, 0.45)
-      display: flex
-      align-items: center
-      justify-content: center
-      font-size: 0.7em
-      color: #fff
-      line-height: 1
-      user-select: none
-      flex-shrink: 0
-
-      &:hover
-        background: rgba(0, 0, 0, 0.7)
+      agent-remove-icon()
 
   .agent-input-highlight
     position: absolute
@@ -368,14 +370,13 @@ AGENT_BUTTON_TEXT = 0.75rem
   overflow-x: hidden
   margin-bottom: 0.5em
 
+// D-83: the user's mark beside "… min. ago" is the Design System's circled
+// person (`extended-icon-set` user-circle), a mask in the label colour, so one
+// file serves both themes.
 .user-img
-  height: 1rem
-  width: 1rem
+  mask-icon(ICON_USER_CIRCLE, 1rem)
   min-width: 1rem
-  background-image: AGENT_USER_AVATAR_IMG
-  background-size: contain
-  background-position: center
-  background-repeat: no-repeat
+  color: colors-ui-text-primary-label
 
 .header-wrapper
   display: flex
@@ -429,7 +430,7 @@ AGENT_BUTTON_TEXT = 0.75rem
       transform: rotate(-90deg)
 
   .agent-thought-label
-    font-size: 0.8125rem
+    font-size: AGENT_META_TEXT
     color: colors-ui-text-primary-label
 
   .agent-thought-timestamp
@@ -495,8 +496,9 @@ AGENT_BUTTON_TEXT = 0.75rem
 .agent-table
   display: table
   border-collapse: collapse
-  border: 0.0625rem solid colors-ui-border-primary
-  border-radius: calc(max(0rem, 0.375em - 0.125rem))
+  // D-83: every line of the table is the quiet structural border.
+  border: 0.0625rem solid colors-ui-border-secondary
+  border-radius: AGENT_CARD_RADIUS
   overflow: hidden
   min-width: 100%
 
@@ -507,8 +509,8 @@ AGENT_BUTTON_TEXT = 0.75rem
 .agent-table-header-cell
   display: table-cell
   padding: 0.5em 1em
-  border-bottom: 0.0625rem solid colors-ui-border-primary
-  border-right: 0.0625rem solid colors-ui-border-primary
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
+  border-right: 0.0625rem solid colors-ui-border-secondary
   font-weight: 600
   font-size: 0.875rem
   white-space: nowrap
@@ -518,7 +520,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 
 .agent-table-row
   display: table-row
-  border-bottom: 0.0625rem solid colors-ui-border-primary
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
   &:last-child
     border-bottom: none
   // LIST_HOVER_BG, the hover of every list and table row (button.styl).
@@ -529,7 +531,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 .agent-table-cell
   display: table-cell
   padding: 0.5em 1em
-  border-right: 0.0625rem solid colors-ui-border-primary
+  border-right: 0.0625rem solid colors-ui-border-secondary
   font-size: 0.875rem
   color: colors-ui-text-primary-label
   vertical-align: top
@@ -553,7 +555,7 @@ AGENT_BUTTON_TEXT = 0.75rem
   display: block
   background: colors-ui-surface-primary-secondary
   border: 0.0625rem solid colors-ui-border-primary
-  border-radius: calc(max(0rem, 0.25em - 0.125rem))
+  border-radius: AGENT_CARD_RADIUS
   margin: 0.5em 0
   overflow: hidden
 
@@ -609,9 +611,10 @@ AGENT_BUTTON_TEXT = 0.75rem
 // it is a left rule carrying the run's verdict — the only piece of colour, so
 // a reviewer scanning a long session finds the failed run without reading.
 .agent-test-run
+  // D-83: square, and the verdict line is 1px like the rest of the edge.
   border: 0.0625em solid colors-ui-surface-primary-secondary
-  border-left: 0.1875em solid colors-ui-border-information
-  border-radius: calc(max(0rem, 0.25em - 0.125rem))
+  border-left: 0.0625em solid colors-ui-border-information
+  border-radius: 0
   background: colors-ui-surface-input-default
   margin-bottom: 0.5em
 
@@ -652,6 +655,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 
 .agent-test-run-status
   flex: 0 0 auto
+  font-size: 0.875rem
   color: colors-ui-text-primary-caption
 
 .agent-test-run-body
@@ -712,6 +716,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 
 .agent-test-row-duration
   flex: 0 0 auto
+  font-size: 0.875rem
   color: colors-ui-text-primary-caption
 
 // The drill-down into the recording of this test.  Present only where the
@@ -741,7 +746,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 // Recording failed before a trace existed.  The panel says so and offers
 // nothing to open: "a broken trace tab is worse than none" (§2.1.2).
 .agent-test-row-recording-failed
-  border-left: 0.1875em solid colors-ui-border-error
+  border-left: 0.0625em solid colors-ui-border-error
   padding: 0.25em 0.5em
   margin-bottom: 0.25em
   color: colors-ui-text-primary-body
@@ -756,9 +761,10 @@ AGENT_BUTTON_TEXT = 0.75rem
 // so a reviewer scanning a session that iterated finds the handoff that still
 // has a dataset without reading any of them.
 .agent-evidence
+  // D-83: as the `ct test` card — square, 1px verdict line.
   border: 0.0625em solid colors-ui-surface-primary-secondary
-  border-left: 0.1875em solid colors-ui-border-information
-  border-radius: calc(max(0rem, 0.25em - 0.125rem))
+  border-left: 0.0625em solid colors-ui-border-information
+  border-radius: 0
   background: colors-ui-surface-input-default
   margin-bottom: 0.5em
   padding: 0.5em 0.75em
@@ -792,6 +798,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 // this never renders an invented shape.
 .agent-evidence-shape
   flex: 0 0 auto
+  font-size: 0.875rem
   color: colors-ui-text-primary-caption
 
 // The dataset path, and the command that produced it.  Both are frequently
@@ -832,10 +839,9 @@ AGENT_BUTTON_TEXT = 0.75rem
   max-height: 16em
 
 .user-wrapper
-  background: colors-ui-surface-primary-default !important
-  // The token is a bare number (4); without a unit the browser dropped the
-  // declaration and the bubble had square corners.  As session_tabs.styl does.
-  border-radius: unit(border-border-radius-2xs / 16, 'rem') !important
+  // D-83: the user's message sits on the lighter tertiary surface, 6px corners.
+  background: colors-ui-surface-primary-tertiary !important
+  border-radius: AGENT_CARD_RADIUS !important
   padding-top: 0.5em !important
   padding-bottom: 0.5em !important
 
@@ -938,7 +944,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 
 .agent-diff-section
   margin: 0.5em 0 0.25em 0
-  border-radius: calc(max(0rem, 0.375em - 0.125rem))
+  border-radius: AGENT_CARD_RADIUS
   overflow: hidden
 
 .agent-diff-header
@@ -979,15 +985,14 @@ AGENT_BUTTON_TEXT = 0.75rem
   font-weight: 500
   white-space: nowrap
 
+// D-83: the decision reads by its colour alone, no outline.
 .agent-diff-decision-accepted
   background: colors-ui-surface-primary-tertiary
   color: colors-ui-text-success-primary
-  border: 0.0625rem solid colors-ui-border-success
 
 .agent-diff-decision-discarded
   background: colors-ui-surface-primary-tertiary
   color: colors-ui-text-error-primary
-  border: 0.0625rem solid colors-ui-border-error
 
 
 .agent-diff-file-row
@@ -1117,16 +1122,11 @@ AGENT_BUTTON_TEXT = 0.75rem
   cursor: pointer
   user-select: none
 
+// D-83: a debugger call and the current call look like every other row —
+// one 1px border/secondary edge, no indigo line (Nikolay, 2026-12-18).  The
+// classes stay on the markup for tests and for the row's state.
 .agent-tc-pill-debugger
-  border-color: by-mode(colors-brand-500, colors-brand-600)
-  border-left-width: 0.1875rem
   background: colors-ui-surface-base-card
-
-.agent-tc-row-current
-  border-color: colors-ui-border-primary
-
-  &.agent-tc-pill-debugger
-    border-color: by-mode(colors-brand-400, colors-brand-600)
 
 // Expandable details drawer inside a tool-call row
 .agent-tc-details
@@ -1135,7 +1135,8 @@ AGENT_BUTTON_TEXT = 0.75rem
   gap: 0.25rem
   padding: 0.35rem 0.5rem 0.45rem
   border-top: 0.0625rem solid colors-ui-border-secondary
-  background: colors-ui-surface-primary-secondary
+  // D-83: the drawer is the panel's own colour; its blocks are cards on it.
+  background: colors-ui-surface-base-panel
   min-width: 0
   max-width: 100%
   box-sizing: border-box
@@ -1169,7 +1170,7 @@ AGENT_BUTTON_TEXT = 0.75rem
   margin: 0
   padding: 0.25rem 0.4rem
   border-radius: 0.25rem
-  background: colors-editor-surface-primary
+  background: colors-ui-surface-base-card
   border: 0.0625rem solid colors-ui-border-secondary
   font-family: FONT_CODE
   font-size: 0.66rem
@@ -1267,34 +1268,25 @@ AGENT_BUTTON_TEXT = 0.75rem
   flex-shrink: 0
   padding: 0.125rem 0.5rem
   border-radius: 999rem
+  // D-83: no outline; the dot and the label carry the state.
   background: colors-ui-surface-primary-tertiary
-  border: 0.0625rem solid colors-ui-border-secondary
   box-sizing: border-box
 
 .agent-tc-status-label
   font-family: "SpaceGrotesk", sans-serif
-  font-size: 0.6875rem
+  font-size: 0.625rem
   line-height: 1rem
   color: colors-ui-text-primary-body-subtle
   white-space: nowrap
 
-.agent-tc-state-running .agent-tc-status
-  border-color: colors-ui-border-warning
+.agent-tc-state-running .agent-tc-status-label
+  color: colors-ui-text-warning-primary
 
-  .agent-tc-status-label
-    color: colors-ui-text-warning-primary
+.agent-tc-state-done .agent-tc-status-label
+  color: colors-ui-text-success-primary
 
-.agent-tc-state-done .agent-tc-status
-  border-color: colors-ui-border-success
-
-  .agent-tc-status-label
-    color: colors-ui-text-success-primary
-
-.agent-tc-state-failed .agent-tc-status
-  border-color: colors-ui-border-error
-
-  .agent-tc-status-label
-    color: colors-ui-text-error-primary
+.agent-tc-state-failed .agent-tc-status-label
+  color: colors-ui-text-error-primary
 
 // Status dot inside status pill
 .agent-tc-dot
@@ -1430,7 +1422,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 .agent-interaction
   // D-43: the whole prompt tray reads as one field in light (Nikolay, 2026-11-19).
   background: by-mode(colors-ui-surface-base-canvas, colors-ui-surface-input-default)
-  border-radius: AGENT_TOOLBAR_CONTROL_RADIUS
+  border-radius: AGENT_CARD_RADIUS
   padding: 0.5em
   flex: 0 0 auto
 
@@ -1457,7 +1449,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 
 .prompt-wrapper
   background: colors-ui-surface-base-canvas
-  border-radius: calc(max(0rem, 0.375em - 0.125rem))
+  border-radius: AGENT_PROMPT_RADIUS
   display: flex
   flex-direction: column
   margin-top: 0.5em
@@ -1499,7 +1491,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 .permission-prompt
   background: colors-ui-surface-primary-default
   border: 0.0625rem solid colors-ui-border-error
-  border-radius: calc(max(0rem, 0.25em - 0.125rem))
+  border-radius: AGENT_CARD_RADIUS
   display: flex
   flex-direction: column
   gap: 0.5em
@@ -1584,7 +1576,7 @@ AGENT_BUTTON_TEXT = 0.75rem
   gap: 0.25em
   padding: 0.375em 0.5em 0.25em
   color: colors-ui-text-primary-body-subtle
-  font-size: 0.8125rem
+  font-size: AGENT_META_TEXT
 
   .ai-status
     width: 1.25em
@@ -1657,6 +1649,54 @@ AGENT_BUTTON_TEXT = 0.75rem
   font-family: inherit
   padding: 0 1rem
   white-space: nowrap
+
+// D-83: the suggestion chips sit on the lighter tertiary surface (doubled
+// class: it must outrank the shared secondary rule, button.styl).
+.agent-idle-chip.agent-idle-chip
+  background-color: colors-ui-surface-primary-tertiary
+
+  &:hover:not(:disabled)
+    background-color: colors-ui-surface-primary-tertiary-hover
+
+// D-83: the buttons inside the feed — the changes bar's Unified diff, Accept
+// and Discard, a test's Open recording, a review's Open review, a tool call's
+// Show evidence — are the shared md button with the panel's own fill and no
+// outline (Nikolay, Figma "Agent Activity · Process screens", 2026-12-18).
+// Only this panel; every other panel keeps the shared look (D-37).  The
+// border stays as a transparent hairline, so the size does not change and the
+// shared hover, pressed (`control-button-active`), key-focus and disabled
+// states still apply on top.
+.agent-diff-actions > button[class*="ct-button-md-"]
+.agent-test-row-actions > button[class*="ct-button-md-"]
+.agent-evidence-actions > button[class*="ct-button-md-"]
+.agent-tc-detail-actions > button[class*="ct-button-md-"]
+  background-color: colors-ui-surface-base-panel
+  border-color: transparent
+
+// Accept is no longer the indigo primary: the darkest neutral fill marks it
+// as the main action of the bar without a second accent in the feed.
+.agent-diff-actions > button.agent-diff-accept-btn
+  background-color: colors-ui-surface-primary-default
+
+  &:hover:not(:disabled)
+    background-color: colors-ui-surface-primary-default-hover
+
+// D-83: the prompt box's toolbar — + (add context), branch, model and
+// settings — likewise: the panel fill, no outline.  Hover goes to the lighter
+// tertiary fill, not the shared hover: that is the prompt box's own fill
+// (`surface/primary/default`), so a hovered button would sink into the box.
+// Send / Stop keep their own fills.  The icon buttons' outline is
+// `!important` (button.styl), so this is too — but only while the button is
+// closed: open (`aria-expanded`, `.open`, `.active`) it keeps the shared
+// active line.
+.agent-buttons-container .agent-button.agent-button
+  background-color: colors-ui-surface-base-panel
+
+  &:not([aria-expanded="true"]):not(.open):not(.active)
+    border-color: transparent !important
+
+  &:hover:not(:disabled)
+    background-color: colors-ui-surface-primary-tertiary
 
 // Model selector button wrapper.  Not `position: relative`: its menu is placed
 // against the toolbar (`agent-toolbar-menu()` below).  The anchor name lets the
@@ -1886,24 +1926,204 @@ agent-toolbar-icon(img)
 
 // ── Settings overlay panel ──────────────────────────────────────────────────
 
+// D-84: the settings open as a raised sheet that slides up from the bottom of
+// the Agent panel, over a slightly darker veil (Nikolay, 2026-12-18).  The
+// panel is built when it opens and removed when it closes (#861), so the
+// slide is a CSS animation that runs when the sheet is inserted; closing is
+// instant.  Only `transform` and `opacity` move, so the GPU just composites
+// two layers; with reduced motion both appear at once.
+AGENT_SHEET_SLIDE = 0.2s cubic-bezier(0.2, 0, 0, 1)
+// Leaving accelerates away (ease-in), over the same 0.2s.
+AGENT_SHEET_SLIDE_OUT = 0.2s cubic-bezier(0.4, 0, 1, 1)
+AGENT_SHEET_VEIL = by-mode(rgba(0, 0, 0, 0.32), rgba(29, 28, 26, 0.16))
+// The slide-in panels' raised shadow (auto_hide.styl, D-44), cast upwards.
+AGENT_SHEET_SHADOW_DARK = 0 -0.5rem 2rem rgba(0, 0, 0, 0.55), 0 -0.125rem 0.5rem rgba(0, 0, 0, 0.45)
+AGENT_SHEET_SHADOW_LIGHT = 0 0 0 0.0625rem rgba(29, 28, 26, 0.08), 0 -0.5rem 1.5rem rgba(29, 28, 26, 0.1), 0 -0.125rem 0.25rem rgba(29, 28, 26, 0.06)
+AGENT_SHEET_SHADOW = by-mode(AGENT_SHEET_SHADOW_DARK, AGENT_SHEET_SHADOW_LIGHT)
+
+agent-sheet-veil()
+  content: ""
+  position: absolute
+  inset: 0
+  background: AGENT_SHEET_VEIL
+  animation: agent-sheet-veil AGENT_SHEET_SLIDE both
+
+  @media (prefers-reduced-motion: reduce)
+    animation: none
+
+agent-sheet-veil-closing()
+  animation: agent-sheet-veil-out AGENT_SHEET_SLIDE_OUT both
+
+  @media (prefers-reduced-motion: reduce)
+    animation: none
+
+@keyframes agent-sheet-rise
+  from
+    transform: translateY(100%)
+  to
+    transform: none
+
+@keyframes agent-sheet-veil
+  from
+    opacity: 0
+  to
+    opacity: 1
+
+@keyframes agent-sheet-fall
+  from
+    transform: none
+  to
+    transform: translateY(100%)
+
+@keyframes agent-sheet-veil-out
+  from
+    opacity: 1
+  to
+    opacity: 0
+
 .agent-settings-host
   position: absolute
   inset: 0
   z-index: 20
   pointer-events: none  // transparent when empty
+  overflow: hidden  // the sheet starts below the panel's bottom edge
 
-  // When the settings panel is rendered inside, restore pointer events
+  // When the settings panel is rendered inside, restore pointer events, and
+  // darken what is behind the sheet.
   &:not(:empty)
     pointer-events: all
 
+    &::before
+      agent-sheet-veil()
+
+  // Closing (D-84): the sheet is marked `--closing`, slides back down and the
+  // veil fades, and the code removes it once that has played
+  // (`AgentSettingsSheetCloseMs`).  The sheet ignores the pointer meanwhile.
+  &:has(.agent-settings-panel--closing)
+    pointer-events: none
+
+    &::before
+      agent-sheet-veil-closing()
+
+// The veil covers the panel's WHOLE body, edge to edge (D-84).  The host above
+// starts inside the panel's frame, below its top margins (8px docked, 16px in
+// the slide-in pane), and those margins stayed light: with the side tab they
+// drew a light hook around the darkened area (Nikolay, 2026-12-18).  So where
+// the panel sits in a known frame, the veil is drawn on that frame instead —
+// the docked frame (`.lm_content`, 4px corners), or the slide-in pane's content
+// area, which starts at the pane's top edge and is clipped to its corners —
+// and the host's own veil is turned off.  Anywhere else (a story, a bare
+// mount) the host's own veil remains.  It sits below the host (z 20), so the
+// sheet stays above it.  A click on it is outside the sheet, so it closes it.
+.lm_content:has(.agent-settings-host:not(:empty))
+#auto-hide-overlay-content:has(.agent-settings-host:not(:empty))
+  &::after
+    agent-sheet-veil()
+    z-index: 19
+    border-radius: inherit
+
+.lm_content:has(.agent-settings-panel--closing)
+#auto-hide-overlay-content:has(.agent-settings-panel--closing)
+  &::after
+    agent-sheet-veil-closing()
+
+// One veil at a time: the slide-in pane's wins over the frame inside it, and
+// either wins over the host's.
+#auto-hide-overlay-content .lm_content::after
+  content: none
+
+.lm_content .agent-settings-host::before
+#auto-hide-overlay-content .agent-settings-host::before
+  content: none
+
+// The panel's tab is part of the panel, so the veil takes it too (Nikolay,
+// 2026-12-18: "make the tab behave as the other part of the panel, react
+// uniformally").  It had stayed light — a #282828 tab on a #1B1B1B panel —
+// and the tab and its panel stopped reading as one shape.  Pinned to an edge,
+// the panel's strip tab gets exactly the colours the veil gives the panel —
+// its fill and the bridge and curves that join it to the panel
+// (`--ct-strip-tab-fill`, STRIP_TAB_FILL in auto_hide.styl), its label, its ×
+// and the ×'s hover — and they change with the veil: the same 0.2s and curve
+// in, and out.  Colours, not a layer over the tab: the curves are box-shadows
+// that reach outside the tab, and the tab keeps working (its × still closes
+// the panel).  Only colours change, on one small element, so it costs a
+// repaint of the tab and nothing more.  A docked panel's title bar is left as
+// it is: it is a whole row of tabs, not this panel's own shape.
+
+// What the veil makes of a colour: its ink laid over it at its strength —
+// black at 32% in dark, ink at 16% in light — read off AGENT_SHEET_VEIL so the
+// two cannot drift apart.
+AGENT_SHEET_VEIL_INK = rgba(AGENT_SHEET_VEIL, 1)
+AGENT_SHEET_VEIL_STRENGTH = alpha(AGENT_SHEET_VEIL) * 100%
+
+sheet-veiled(c)
+  mix(AGENT_SHEET_VEIL_INK, c, AGENT_SHEET_VEIL_STRENGTH)
+
+// The tab's colours with the veil on (`veiled`) or off, changing over `timing`.
+agent-sheet-strip-tab(veiled, timing)
+  if veiled
+    --ct-strip-tab-fill: sheet-veiled(colors-ui-surface-base-panel)
+    color: sheet-veiled(colors-ui-text-primary-label)
+  else
+    --ct-strip-tab-fill: colors-ui-surface-base-panel
+    color: colors-ui-text-primary-label
+  transition: color timing, background-color timing, box-shadow timing
+
+  &::before
+  &::after
+    transition: box-shadow timing
+
+  .auto-hide-strip-tab-hide
+    background-color: veiled ? sheet-veiled(TAB_ICON_COLOR) : TAB_ICON_COLOR
+    transition: background-color timing
+
+    &:hover
+      background-color: veiled ? sheet-veiled(TAB_ICON_COLOR_HOVER) : TAB_ICON_COLOR_HOVER
+
+  @media (prefers-reduced-motion: reduce)
+    transition: none
+
+    &::before
+    &::after
+    .auto-hide-strip-tab-hide
+      transition: none
+
+// The tab belongs to the panel when the panel is open from the same edge:
+// slid in over the layout (the overlay, while `.visible`) or docked beside it.
+// The closing rules come second and are as specific, so they win while the
+// sheet slides away.
+for edge in left right bottom
+  strip = edge == bottom ? '#auto-hide-bottom-strip' : '#auto-hide-strip-' + edge
+
+  body:has(#auto-hide-overlay.auto-hide-overlay-{edge}.visible .agent-settings-host:not(:empty)) {strip} .auto-hide-strip-tab.active
+  body:has(#auto-hide-docked-{edge}.docked-open .agent-settings-host:not(:empty)) {strip} .auto-hide-strip-tab.active
+    agent-sheet-strip-tab(true, AGENT_SHEET_SLIDE)
+
+  body:has(#auto-hide-overlay.auto-hide-overlay-{edge}.visible .agent-settings-host .agent-settings-panel--closing) {strip} .auto-hide-strip-tab.active
+  body:has(#auto-hide-docked-{edge}.docked-open .agent-settings-host .agent-settings-panel--closing) {strip} .auto-hide-strip-tab.active
+    agent-sheet-strip-tab(false, AGENT_SHEET_SLIDE_OUT)
+
 .agent-settings-panel
   position: absolute
-  inset: 0
+  left: 0
+  right: 0
+  bottom: 0
+  // A strip of the darkened feed stays visible above the sheet, so it reads
+  // as lifted over the panel, not as a new page.
+  max-height: calc(100% - 3rem)
   background: colors-ui-surface-base-panel
   overflow-y: auto
   display: flex
   flex-direction: column
-  border-radius: inherit
+  border-radius: AGENT_PROMPT_RADIUS AGENT_PROMPT_RADIUS 0 0
+  box-shadow: AGENT_SHEET_SHADOW
+  animation: agent-sheet-rise AGENT_SHEET_SLIDE both
+
+  @media (prefers-reduced-motion: reduce)
+    animation: none
+
+  &.agent-settings-panel--closing
+    animation: agent-sheet-fall AGENT_SHEET_SLIDE_OUT both
 
   // The scrollbar sits INSIDE the panel, not on its border and outline
   // (Nikolay, 2026-10-16): the bar is 4px wider than the thumb, and that 4px
