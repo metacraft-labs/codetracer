@@ -160,7 +160,7 @@
   .jstree-open > .jstree-ocl,
   .jstree-closed > .jstree-ocl
     background-image: none
-    background-color: currentColor
+    background-color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
     -webkit-mask: ICON_CHEVRON_DOWN center / 1rem no-repeat
     mask: ICON_CHEVRON_DOWN center / 1rem no-repeat
 
@@ -170,7 +170,7 @@
 
   .jstree-themeicon:not(.jstree-themeicon-custom)
     background-image: none
-    background-color: currentColor
+    background-color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
     -webkit-mask: ICON_FOLDER center / 1rem no-repeat
     mask: ICON_FOLDER center / 1rem no-repeat
 

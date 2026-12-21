@@ -489,10 +489,12 @@ from the Design System icons page (`icons-lg=chevron-down`), shown at 18px, not 
 character. It is painted through a mask in the button's text colour. The button looks
 and behaves like the "+" beside it: a 26px square with the controls' 4px corners
 (`CONTROL_RADIUS`, as the search field beside them; both were circles until
-2026-12-17), filled with `colors/ui/surface/primary/tertiary`, its mark at 70% at rest,
-and the "+"'s hover and press. While its list is open, the chevron turns to point up and
-the button is the hover
-colour (`colors/ui/surface/primary/tertiary-hover`) at 35% opacity. Inactive session tabs
+2026-12-17), no outline, filled with `colors/ui/surface/base/panel` at rest and
+`colors/ui/surface/primary/tertiary` under the pointer, its mark at full strength in
+#dddddd (dark) / #353430 (light). That is the Agent Activity panel's "Add context"
+button (D-83): the "+" uses the same 16px picture (`AGENT_ADD_CONTEXT_IMG`), and leaves
+the caption bar's own button colours (D-47) for it (2026-12-19). While its list is open,
+the chevron turns to point up and the button keeps the hover fill. Inactive session tabs
 are filled with that hover colour at 25% on screen. The session tabs, the overflow
 button and the "+" are all 6px apart. (2026-11-03)
 
@@ -500,7 +502,8 @@ button and the "+" are all 6px apart. (2026-11-03)
 src/frontend/styles/components/session_tabs.styl :: mask-image url('../../public/resources/shared/build_chevron_down.svg')
 src/frontend/styles/components/session_tabs.styl :: flex 0 0 CONTROL_HEIGHT_MD
 src/frontend/styles/components/session_tabs.styl :: controls (CONTROL_GAP, D-32).  Was 0.25em (4px)
-src/frontend/styles/components/session_tabs.styl :: background-color rgba(colors-ui-surface-primary-tertiary-hover, 0.35)
+src/frontend/styles/components/session_tabs.styl :: #menu button.session-tab-add.session-tab-add
+src/frontend/styles/components/session_tabs.styl :: background-image AGENT_ADD_CONTEXT_IMG !important
 src/frontend/styles/components/session_tabs.styl :: background-color rgba(colors-ui-surface-primary-tertiary-hover, (0.25 / 0.7))
 ```
 
@@ -773,7 +776,7 @@ same token. (Nikolay, 2026-11-19)
 ```guard
 src/frontend/styles/generated/mapped.styl :: colors-ui-icon-on-action-primary = colors-neutral-cold-50
 src/frontend/styles/generated/mapped-light.styl :: colors-ui-icon-on-action-primary = colors-neutral-stone-50
-src/frontend/styles/components/button.styl :: background: var(--ct-icon-color, currentColor)
+src/frontend/styles/components/button.styl :: background: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
 src/frontend/styles/components/button.styl :: --ct-icon-color: colors-ui-icon-on-action-primary
 src/frontend/styles/components/agent_activity.styl :: button-icon(COMMAND_PALETTE_START_MSG_IMG, 1em)
 ```
@@ -802,15 +805,16 @@ src/frontend/styles/components/status_bar.styl :: background-color: by-mode(colo
 ### D-47: The caption bar's buttons take the frame's colours
 
 The buttons in the caption bar (back / forward, the step and continue controls,
-run tests, stop, the + for a new session) sit on the frame (D-46), so: at rest
+run tests, stop) sit on the frame (D-46), so: at rest
 their fill is `surface/base/canvas`, the frame itself; on hover, and while open
 or switched on, it is `surface/base/panel`; switched on also carries the
 `border/action` outline in Figma; disabled stays on the canvas with the icon in
 `icon/primary/disabled` (D-20). Figma's ❖ Button / `main-menu-buttons`
 (type=primary) holds the same states. The logo (Linux and Windows, where it is
 shown) takes the same hover and open fill: it opens the application menu, so it
-answers the pointer like the buttons beside it.
-(Nikolay, 2026-11-19; logo hover 2026-12-11)
+answers the pointer like the buttons beside it. The + for a new session tab
+is the exception: it looks like the Agent Activity panel's "Add context" button
+(D-33). (Nikolay, 2026-11-19; logo hover 2026-12-11; + 2026-12-19)
 
 ```guard
 src/frontend/styles/components/menu_bar.styl :: #menu button[class*="ct-button-image-"]:not(:where(#menu-root *))
@@ -2136,6 +2140,47 @@ src/frontend/viewmodel/views/isonim_point_list_view.nim :: "point-list-kind poin
 src/frontend/styles/components/point_list.styl :: grid-template-columns: 0.375rem 1rem 0.5rem minmax(6em, max-content) 0.5rem minmax(8em, 1fr) 0.375rem
 src/frontend/styles/components/point_list.styl :: grid-template-columns: subgrid
 src/frontend/styles/components/point_list.styl :: background-image: by-mode(POINT_MARK_TRACEPOINT_DARK, POINT_MARK_TRACEPOINT_LIGHT)
+```
+
+### D-86: One icon colour: #C8C8C8 at rest, #F3F3F3 under the pointer (dark theme)
+
+In the dark theme every plain icon — in a button, a tab, a row, a menu, the
+caption bar, the panels — is `icon/primary/default` (#C8C8C8, `grey/150`) at
+rest and `icon/primary/default-hover` (#F3F3F3, `grey/50`) while the control
+it sits in is under the pointer. `icon/primary/subtle` is the same #C8C8C8
+(hover #F3F3F3), so there is no dimmer resting icon. An icon at rest is at
+full strength: no opacity below 1 on it in the dark theme (the panel tabs'
+40% close and pin icons, the VCS copy at 60%, unpin at 70% and the like now
+rest at #C8C8C8). A disabled control keeps its disabled look (D-20).
+(Nikolay, 2026-12-19)
+
+How it is built. One custom property, `--ct-ui-icon`, set on `:root` in the
+dark theme and switched to the hover colour by any hovered control
+(`ICON_CONTROLS` in `button.styl`: buttons, `role` button / menu item / option
+/ tab / tree item / switch, links, `summary`); a disabled one hands the icon
+back its own colour. Every icon reads it: `mask-icon()` and `button-icon()`,
+hand-written masks, `currentColor` SVGs inside a control, the caption bar's
+marks. A picture with its grey baked in is redrawn by `dark-icon()` — the dark
+twin of `light-icon()` (D-42) — as a mask in the icon colour. A clickable
+`div` or `span` takes `icon-hover()`. The light theme sets none of it, so its
+icons are unchanged.
+
+Not covered, on purpose: status icons (error, warning, success, information —
+they set `--ct-icon-color: currentColor` beside their colour), the logo,
+icons on a primary button (on-action, D-45), the editor gutter's execution
+and problem marks, the current call's yellow box in the call trace, a copied
+tick, the welcome screen's large Record / Play options (they turn blue on
+hover), and loading animations. The call trace's +/− boxes are two colours,
+so they stay pictures: their line is #C8C8C8 in the file, with an #F3F3F3
+twin for the pointer.
+
+```guard
+src/frontend/styles/components/button.styl :: --ct-ui-icon: colors-ui-icon-primary-default
+src/frontend/styles/components/button.styl :: --ct-ui-icon: colors-ui-icon-primary-default-hover
+src/frontend/styles/components/button.styl :: background: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
+src/frontend/styles/components/button.styl :: dark-icon(img, size = contain, layer = '&::before')
+src/frontend/styles/generated/mapped.styl :: colors-ui-icon-primary-default = colors-neutral-cold-150
+src/public/resources/calltrace/collapse-call-calltrace-dark.svg :: stroke="#C8C8C8"
 ```
 
 ## Focus rules

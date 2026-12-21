@@ -952,6 +952,8 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
   background-image: LAYOUT_TAB_CLOSE_ICON_PATH
   background-size: 0.6em 0.6em
   light-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.6em 0.6em, colors-ui-icon-primary-subtle)
+  dark-icon(LAYOUT_TAB_CLOSE_ICON_PATH, 0.6em 0.6em)  // D-86
+  icon-hover()
   width: 0.6em
   height: 0.6em
 
@@ -961,9 +963,12 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
   background-image: url('../../public/resources/shared/sidebar_unpin.svg')
   background-size: 0.85em 0.85em
   light-icon(url('../../public/resources/shared/sidebar_unpin.svg'), 0.85em 0.85em, colors-ui-icon-primary-subtle) // D-42
+  dark-icon(url('../../public/resources/shared/sidebar_unpin.svg'), 0.85em 0.85em)  // D-86
+  icon-hover()
   width: 0.85em
   height: 0.85em
-  opacity: 0.7
+  // Dark: full strength, the icon colour is the rest state (D-86).
+  opacity: by-mode(1, 0.7)
 
   &:hover
     opacity: 1
@@ -1313,6 +1318,12 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
     background-size: contain
     background-repeat: no-repeat
     background-position: center
+    // D-86: dark theme, the same mark as a mask in the icon colour.
+    if not BUTTON_IS_LIGHT
+      background-image: none
+      background-color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
+      -webkit-mask: url('../../public/resources/shared/sidebar_unpin.svg') center / contain no-repeat
+      mask: url('../../public/resources/shared/sidebar_unpin.svg') center / contain no-repeat
     // D-42: a #919191 file; the light theme paints the shape in a token.
     if COLOR_MODE is defined and COLOR_MODE == "Light"
       background-image: none

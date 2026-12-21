@@ -192,16 +192,49 @@ light-icon(img, size = contain, color = colors-ui-icon-primary-default)
       -webkit-mask: img center / size no-repeat
       mask: img center / size no-repeat
 
-// The icon is painted in the text colour unless its button names an icon
-// colour in `--ct-icon-color`.  A primary button does (D-45, below): its icons
-// take `icon/on-action/primary`.  Everywhere else nothing sets it, so every
-// other icon looks exactly as it did.
+// D-86: for the dark theme only, the twin of `light-icon()` above.  A picture
+// with its grey baked in is redrawn as a mask on a layer over the element, in
+// the icon colour (`--ct-ui-icon`), so it is #C8C8C8 at rest and #F3F3F3 when
+// its control is under the pointer.  The light theme's output is unchanged.
+// `size` is what the picture was drawn at; `layer` is the pseudo-element to
+// draw on, `&::after` where the element already uses `::before`.
+dark-icon(img, size = contain, layer = '&::before')
+  if not (COLOR_MODE is defined and COLOR_MODE == "Light")
+    position: relative
+    background-image: none !important
+
+    {layer}
+      content: ""
+      position: absolute
+      inset: 0
+      pointer-events: none
+      // The token as the last fallback, not `currentColor`: it is what
+      // `--ct-ui-icon` holds at rest, and a colour the checks can read.
+      background-color: var(--ct-icon-color, var(--ct-ui-icon, colors-ui-icon-primary-default))
+      -webkit-mask: img center / size no-repeat
+      mask: img center / size no-repeat
+
+// D-86: hover for a control that is not a button (a `div` or `span` that is
+// clicked): its icon brightens to #F3F3F3 under the pointer, as a button's
+// does through ICON_CONTROLS.  Dark theme only.
+icon-hover()
+  if not (COLOR_MODE is defined and COLOR_MODE == "Light")
+    &:hover
+      --ct-ui-icon: colors-ui-icon-primary-default-hover
+
+// The icon is painted in `--ct-icon-color` when its button names one: a
+// primary button does (D-45, below), its icons take `icon/on-action/primary`.
+// Otherwise, in the dark theme, in the one icon colour `--ct-ui-icon` (D-86,
+// below): #C8C8C8, #F3F3F3 while its control is under the pointer.  The light
+// theme does not set `--ct-ui-icon`, so there the icon keeps the text colour.
+// A status icon (error, warning, success, information) keeps its own colour by
+// setting `--ct-icon-color: currentColor` beside its `color`.
 mask-icon(img, size = 1rem)
   display: inline-block
   flex: 0 0 auto
   width: size
   height: size
-  background: var(--ct-icon-color, currentColor)
+  background: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
   -webkit-mask-image: img
   mask-image: img
   -webkit-mask-repeat: no-repeat
@@ -237,6 +270,40 @@ mask-icon(img, size = 1rem)
 BUTTON_BORDER_WIDTH = 0.03125rem
 BUTTON_BORDER_COLOR = colors-ui-border-primary
 BUTTON_IS_LIGHT = COLOR_MODE is defined and COLOR_MODE == "Light"
+
+// D-86: ONE ICON COLOUR (dark theme).  Every plain icon — not a status icon,
+// not the logo, not an icon on a primary button — is `icon/primary/default`
+// (#C8C8C8) at rest and `icon/primary/default-hover` (#F3F3F3) while the
+// control it sits in is under the pointer (Nikolay, 2026-12-19).
+//
+// It is a custom property, not a colour per icon, so that one rule here does
+// the hover for every icon: the hovered control sets it and every icon inside
+// inherits it, whether the icon is a mask (`mask-icon()`), a `currentColor`
+// SVG or a font glyph.  A disabled control hands the icon back its own
+// colour (`currentColor`), so each disabled look (D-20) stays as it was.
+// The light theme sets nothing: its icons keep their colours.
+ICON_CONTROLS = 'button, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="tab"], [role="treeitem"], [role="switch"], a, summary, .ct-icon-control'
+// Written as strings and interpolated: Stylus splits a selector at its commas,
+// even inside `:is()`, which left the list unclosed and the whole sheet unread.
+ICON_CONTROLS_OFF = ':disabled, [aria-disabled="true"], .disabled'
+if not BUTTON_IS_LIGHT
+  :root
+    --ct-ui-icon: colors-ui-icon-primary-default
+
+  :is({ICON_CONTROLS}):hover:not(:disabled):not([aria-disabled="true"])
+    --ct-ui-icon: colors-ui-icon-primary-default-hover
+
+  :is({ICON_CONTROLS}):is({ICON_CONTROLS_OFF})
+    --ct-ui-icon: currentColor
+
+  // An inline SVG icon drawn in `currentColor` takes the icon colour when it
+  // sits in a control, as the control's own child or one wrapper down (an
+  // icon slot).  Not the editor gutter's marks (`.ct-gutter-svg`: execution
+  // and problem marks, coloured on purpose) nor the call trace's tree lines.
+  // `--ct-icon-color` still wins: a primary button's icons stay on-action.
+  :is({ICON_CONTROLS}) > svg:not(.ct-gutter-svg):not(.calltrace-svg-line),
+  :is({ICON_CONTROLS}) > :not(svg) > svg:not(.ct-gutter-svg):not(.calltrace-svg-line)
+    color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
 
 control-button()
   border: BUTTON_BORDER_WIDTH solid BUTTON_BORDER_COLOR
@@ -536,6 +603,8 @@ button
 // are `currentColor` on the paths themselves, and a CSS `fill` would override
 // the `fill="none"` that the stroked marks need on their arrow.
 .ct-control-mark
+  // D-86: the icon colour.  The paths are `currentColor`, so this is it.
+  color: var(--ct-ui-icon, currentColor)
   // `background-size: auto 1em` is what sized the assets this replaces: it
   // fixed the HEIGHT at 1em and let the width follow the artwork's aspect
   // ratio. So does this. `height` alone is deliberate — an SVG with a
@@ -742,7 +811,7 @@ dialog-close-button()
     flex: 0 0 auto
     width: 1rem
     height: 1rem
-    background-color: currentColor
+    background-color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
     -webkit-mask: var(--trace-button-icon) center / contain no-repeat
     mask: var(--trace-button-icon) center / contain no-repeat
 

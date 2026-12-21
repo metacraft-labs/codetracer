@@ -958,11 +958,16 @@ input:checked ~ .checkmark:after
   &.ct-picker-trigger--open
     control-button-active()
 
+  // The trigger is a `div`: its chevron brightens under the pointer (D-86).
+  icon-hover()
+
 .ct-picker-chevron
   display: flex
   align-items: center
   flex-shrink: 0
-  opacity: 0.6
+  // Dark: the icon colour at full strength (D-86).
+  opacity: by-mode(1, 0.6)
+  color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
 
 .ct-picker-label
   flex: 1
@@ -1035,7 +1040,7 @@ details > summary::before
   flex: 0 0 auto
   width: 0.5rem
   height: 0.5rem
-  background-color: currentColor
+  background-color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
   -webkit-mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
   mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
 

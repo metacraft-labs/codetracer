@@ -1258,14 +1258,18 @@ proc renderTestRun[R](r: R; vm: AgentActivityVM; entry: AgentTestRunEntry;
   let summary = entry.summary
   let anchorId = entry.anchorId
   let expanded = vm.isTestRunExpanded(anchorId)
+  let toggleClass =
+    if expanded: "agent-test-run-toggle agent-test-run-toggle-open"
+    else: "agent-test-run-toggle"
   mixin createElement
   var body: typeof(r.createElement("div"))
   let card = ui(r):
     tdiv(class = testRunStateClass(summary), id = testRunId(anchorId)):
       tdiv(class = "agent-test-run-header", role = "button", tabindex = "0",
            onclick = proc() = vm.toggleTestRun(anchorId)):
-        span(class = "agent-test-run-toggle"):
-          text expansionGlyph(expanded)
+        # The Design System chevron (D-57), painted by the stylesheet: right
+        # while folded, down while open.  It was a typed "▸" / "▾".
+        span(class = toggleClass)
         span(class = "agent-test-run-title"):
           text testRunTitle(summary)
         span(class = "agent-test-run-status"):

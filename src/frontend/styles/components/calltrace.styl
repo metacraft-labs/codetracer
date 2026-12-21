@@ -495,6 +495,18 @@
       &.active
         background-image: url(CALLTRACE_ACTIVE_EXPAND_IMG) !important
 
+    // D-86: the boxes are two colours (a dark fill under the grey line), so
+    // they stay pictures: the line is #C8C8C8 in the file, and its #F3F3F3
+    // twin is shown while the pointer is on the toggle.  Dark theme only; the
+    // light theme has no hover twin.  The current call's yellow box keeps its
+    // colour.
+    if not (COLOR_MODE is defined and COLOR_MODE == "Light")
+      &:hover .collapse-call-img:not(.active)
+        background-image: url(CALLTRACE_COLLAPSE_HOVER_IMG)
+
+      &:hover .expand-call-img:not(.active)
+        background-image: url(CALLTRACE_EXPAND_HOVER_IMG)
+
     // D-70: a status dot is at least 6px (was 4px).
     .dot-call-img
       width: 0.375em
@@ -502,9 +514,15 @@
       background-image: url(CALLTRACE_DOT_IMG);
       background-size: cover;
       background-position: center;
+      // D-86: the dot in the icon colour.
+      dark-icon(url(CALLTRACE_DOT_IMG), cover)
 
+      // The current call's dot keeps its yellow picture.
       &.active
         background-image: url(CALLTRACE_ACTIVE_DOT_IMG) !important
+
+        &::before
+          content: none
 
     .end-of-program-img
       width: 0.25em

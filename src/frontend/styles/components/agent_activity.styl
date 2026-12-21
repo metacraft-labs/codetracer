@@ -272,6 +272,7 @@ AGENT_BUTTON_TEXT = 0.75rem
     .add-file-img
       background-image: COMMAND_PALETTE_ADD_FILE_IMG
       background-size: 0.625em 1em
+      dark-icon(COMMAND_PALETTE_ADD_FILE_IMG, 0.625em 1em)  // D-86
       background-position: center
       background-repeat: no-repeat
       width: 1em
@@ -281,6 +282,7 @@ AGENT_BUTTON_TEXT = 0.75rem
   .new-agent-instance
     background-image: RERECORD_AGENT_IMAGE
     background-size: 0.875em 0.5em
+    dark-icon(RERECORD_AGENT_IMAGE, 0.875em 0.5em)  // D-86
     background-position: center
     background-repeat: no-repeat
 
@@ -301,6 +303,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 
   .agent-add-context-button
     background-image: AGENT_ADD_CONTEXT_IMG
+    dark-icon(AGENT_ADD_CONTEXT_IMG, auto 1rem)  // D-86
     flex: 0 0 auto !important
     padding: 0 !important
 
@@ -321,6 +324,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 
   .agent-settings-button
     background-image: AGENT_SETTINGS_IMG
+    dark-icon(AGENT_SETTINGS_IMG, auto 1rem)  // D-86
     flex: 0 0 auto !important
     padding: 0 !important
 
@@ -374,6 +378,7 @@ AGENT_BUTTON_TEXT = 0.75rem
   min-width: 1rem
   background-image: AGENT_USER_AVATAR_IMG
   background-size: contain
+  dark-icon(AGENT_USER_AVATAR_IMG)  // D-86
   background-position: center
   background-repeat: no-repeat
 
@@ -634,10 +639,23 @@ AGENT_BUTTON_TEXT = 0.75rem
   &:hover
     background: LIST_HOVER_BG
 
+// The Design System chevron (D-57), the same as a tool-call row's
+// (`.agent-tc-icon`): right while folded, turning down when the run opens.
 .agent-test-run-toggle
-  color: colors-ui-text-primary-caption
-  width: 1em
+  mask-icon(ICON_CHEVRON_DOWN)
+  color: colors-ui-text-primary-body-subtle
+  transform: rotate(-90deg)
+  transition: transform 0.15s ease, color BUTTON_TRANSITION_TIMING
   flex: 0 0 auto
+
+  @media (prefers-reduced-motion: reduce)
+    transition: none
+
+  &.agent-test-run-toggle-open
+    transform: none
+
+.agent-test-run-header:hover .agent-test-run-toggle
+  color: colors-ui-text-primary-body
 
 .agent-test-run-title
   // The runner's own command line, which is frequently longer than the
@@ -841,6 +859,8 @@ AGENT_BUTTON_TEXT = 0.75rem
 
 .agent-user-copy-button
   background-image: AGENT_USER_COPY_IMG
+  // D-86.  The picture sat inside the 2px padding (content-box).
+  dark-icon(AGENT_USER_COPY_IMG, calc(100% - 0.25rem) calc(100% - 0.25rem))
   background-origin: content-box
   background-size: contain
   background-position: center
@@ -852,6 +872,7 @@ AGENT_BUTTON_TEXT = 0.75rem
   flex: 0 0 auto
   &.copied
     background-image: AGENT_USER_COPY_SUCCESS_IMG
+    dark-icon(AGENT_USER_COPY_SUCCESS_IMG, calc(100% - 0.25rem) calc(100% - 0.25rem))
 
 .user-name
   margin-left: 0.25em
@@ -906,6 +927,7 @@ AGENT_BUTTON_TEXT = 0.75rem
 .command-palette-copy-button
   background-image: COMMAND_PALETTE_COPY_IMG
   background-size: 1.0625em 1.0625em
+  dark-icon(COMMAND_PALETTE_COPY_IMG, 1.0625em 1.0625em)  // D-86
   background-position: center
   background-repeat: no-repeat
   flex: 0 0 auto !important
@@ -913,18 +935,21 @@ AGENT_BUTTON_TEXT = 0.75rem
 .command-palette-upload-button
   background-image: COMMAND_PALETTE_UPLOAD_IMG
   background-size: 1.0625em 1em
+  dark-icon(COMMAND_PALETTE_UPLOAD_IMG, 1.0625em 1em)  // D-86
   background-position: center
   background-repeat: no-repeat
 
 .command-palette-redo-button
   background-image: COMMAND_PALETTE_REDO_IMG
   background-size: 1.0625em 0.9375em
+  dark-icon(COMMAND_PALETTE_REDO_IMG, 1.0625em 0.9375em)  // D-86
   background-position: center
   background-repeat: no-repeat
 
 .command-palette-edit-button
   background-image: COMMAND_PALETTE_EDIT_IMG
   background-size: 1.0625em 1.0625em
+  dark-icon(COMMAND_PALETTE_EDIT_IMG, 1.0625em 1.0625em)  // D-86
   background-position: center
   background-repeat: no-repeat
 
@@ -1745,6 +1770,7 @@ agent-toolbar-menu()
 agent-toolbar-icon(img)
   background-image: img
   background-size: 1rem 1rem
+  dark-icon(img, 1rem 1rem)  // D-86
   background-position: center
   background-repeat: no-repeat
   width: 1rem

@@ -190,10 +190,14 @@ FLOW_TOGGLE_ICON_SIZE = unquote("calc(1em + 0.125rem)")
 .flow-hide-content
   background-image: FLOW_HIDE_ICON !important
   light-icon(FLOW_HIDE_ICON, FLOW_TOGGLE_ICON_SIZE) // D-42
+  dark-icon(FLOW_HIDE_ICON, FLOW_TOGGLE_ICON_SIZE)  // D-86
+  icon-hover()
 
 .flow-show-content
   background-image: FLOW_SHOW_ICON !important
   light-icon(FLOW_SHOW_ICON, FLOW_TOGGLE_ICON_SIZE) // D-42
+  dark-icon(FLOW_SHOW_ICON, FLOW_TOGGLE_ICON_SIZE)  // D-86
+  icon-hover()
 
 // The gap between a chip's icon buttons and its text: the eye to the name and
 // the value to the origin badge.  4px, tighter than CONTROL_GAP's 6px between
@@ -827,6 +831,8 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
     background-image: ADD_TO_SCRATCHPAD_BUTTON_IMAGE
     background-size: 1.25em 1.25em
     light-icon(ADD_TO_SCRATCHPAD_BUTTON_IMAGE, 1.25em 1.25em) // D-42
+    dark-icon(ADD_TO_SCRATCHPAD_BUTTON_IMAGE, 1.25em 1.25em)  // D-86
+    icon-hover()
     background-position: center
     background-repeat: no-repeat
     // No sideways shift: it starts at the box's 8px, under the header.  It
