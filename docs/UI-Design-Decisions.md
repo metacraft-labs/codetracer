@@ -345,10 +345,15 @@ shadows on anything focused. The active tab's shadow is what fills the gap to it
 panel, so each strip keeps it on a focused tab. Without it the strip shows through as
 a dark bar. (2026-11-02)
 
+The shadow is drawn in STRIP_TAB_FILL, the tab's own fill (the panel colour
+unless something over the panel tints it, such as the Agent settings sheet's
+veil, D-84), so a focused tab and its bridge always stay one colour.
+(2026-12-18)
+
 ```guard
-src/frontend/styles/components/auto_hide.styl :: box-shadow: 0em -0.48em 0em 0em colors-ui-surface-base-panel !important
-src/frontend/styles/components/auto_hide.styl :: box-shadow: 0.48em 0em 0em 0em colors-ui-surface-base-panel !important
-src/frontend/styles/components/auto_hide.styl :: box-shadow: -0.48em 0em 0em 0em colors-ui-surface-base-panel !important
+src/frontend/styles/components/auto_hide.styl :: box-shadow: 0em -0.48em 0em 0em STRIP_TAB_FILL !important
+src/frontend/styles/components/auto_hide.styl :: box-shadow: 0.48em 0em 0em 0em STRIP_TAB_FILL !important
+src/frontend/styles/components/auto_hide.styl :: box-shadow: -0.48em 0em 0em 0em STRIP_TAB_FILL !important
 ```
 
 ### D-26: Every dropdown row's text is 14px
@@ -2136,6 +2141,119 @@ src/frontend/viewmodel/views/isonim_point_list_view.nim :: "point-list-kind poin
 src/frontend/styles/components/point_list.styl :: grid-template-columns: 0.375rem 1rem 0.5rem minmax(6em, max-content) 0.5rem minmax(8em, 1fr) 0.375rem
 src/frontend/styles/components/point_list.styl :: grid-template-columns: subgrid
 src/frontend/styles/components/point_list.styl :: background-image: by-mode(POINT_MARK_TRACEPOINT_DARK, POINT_MARK_TRACEPOINT_LIGHT)
+```
+
+### D-83: The Agent Activity feed: calm states, one 6px corner, quiet buttons
+
+Nikolay's redesign of the Agent Activity panel (Figma
+`Ytr6Ux4bYZYRUBpgNsSVml`, page "Agent Activity", board "Agent Activity ·
+Process screens", 2026-12-18):
+
+- **States without outlines.** A tool call's status pill has no outline; its dot
+  and its 10px label carry the state. "Changes accepted" / "Changes discarded"
+  are coloured text on the tertiary pill, no outline. A debugger call and the
+  current call look like every other row: one 1px `border/secondary` edge, no
+  indigo line.
+- **One 6px corner** for the user's message, the prompt tray, the permission
+  prompt, code blocks, tables and the changes bar; 8px for the password prompt.
+  The `ct test` and review cards are square, and their verdict line is 1px.
+- **Quieter surfaces.** The user's message and the suggestion chips sit on
+  `surface/primary/tertiary`. A tool call's open drawer is `surface/base/panel`
+  with its input and output on `surface/base/card`. Every line of a table is
+  `border/secondary`.
+- **Smaller secondary text:** "Thought for …" and "Agent is working" 12px; a
+  test run's summary, a test's duration and a review's file count 14px.
+- **Quiet buttons, in this panel only.** The buttons in the feed (Unified diff,
+  Accept Changes, Discard, Open recording, Open review, Show evidence) are the
+  shared md button with the panel's fill and no outline. Accept Changes is not
+  the indigo primary any more: it has the darkest neutral fill. Every other
+  panel keeps the shared look of D-37 (Nikolay chose "Agent panel only").
+- **The prompt box's toolbar** (+ add context, branch, model, settings) is the
+  same: the panel's fill, no outline. Hover lightens it to
+  `surface/primary/tertiary`, because the shared hover is the prompt box's own
+  fill and the button would sink into it. Send and Stop keep their own fills.
+- **Attachments.** The remove × on a pasted image and on a file chip is the
+  Design System's circled × (`extended-icon-set` delete-circle), 20px, in
+  `icon/primary/subtle`; the file chip is a pill.
+- **The user's mark** beside "… min. ago" is the Design System's circled
+  person (`extended-icon-set` user-circle), 16px, in `text/primary/label`: one
+  icon for both themes instead of a picture per theme.
+
+```guard
+src/frontend/styles/components/agent_activity.styl :: AGENT_CARD_RADIUS = 0.375rem
+src/frontend/styles/components/agent_activity.styl :: mask-icon(ICON_DELETE_CIRCLE, 1.25rem)
+src/frontend/styles/components/agent_activity.styl :: mask-icon(ICON_USER_CIRCLE, 1rem)
+src/frontend/styles/components/agent_activity.styl :: .agent-diff-actions > button[class*="ct-button-md-"]
+src/frontend/styles/components/agent_activity.styl :: .agent-idle-chip.agent-idle-chip
+src/frontend/styles/components/agent_activity.styl :: .agent-buttons-container .agent-button.agent-button
+src/frontend/styles/components/agent_activity.styl :: border-left: 0.0625em solid colors-ui-border-information
+src/frontend/viewmodel/views/isonim_agent_activity_view.nim :: button(class = "ct-button-md-secondary agent-diff-accept-btn",
+```
+
+
+### D-84: The agent settings open as a raised sheet from the bottom
+
+The Agent panel's settings (the toolbar's settings button) no longer replace
+the whole panel. They rise from the bottom edge as a sheet, and the panel
+behind them is dimmed slightly (Nikolay, 2026-12-18):
+
+- **The sheet** is anchored to the bottom, as wide as the panel, and as tall as
+  its content, up to the panel's height less 48px, so a strip of the dimmed
+  feed stays visible above it. Top corners 8px, bottom square. It is on
+  `surface/base/panel` and casts the slide-in panels' raised shadow (D-44),
+  upwards.
+- **The veil** behind it is black at 32% in dark, ink (`#1D1C1A`) at 16% in light.
+  It covers the panel's whole body, edge to edge: it is drawn on the panel's
+  frame (`.lm_content` when docked, the slide-in pane's content area when
+  pinned), not inside the panel, whose top margins (8px docked, 16px pinned)
+  otherwise stayed light and, with the side tab, drew a light hook around the
+  darkened area.
+- **The panel's tab takes the veil too** (Nikolay, 2026-12-18: "make the tab
+  behave as the other part of the panel, react uniformly"). Pinned to an edge,
+  the panel and its strip tab are one shape, so the tab dims exactly as the
+  panel does: its fill and the bridge and curves joining it to the panel
+  (`#282828` → `#1B1B1B` in dark, `#EFEEEC` → `#CDCCCA` in light), its label
+  and its ×, all on the veil's 0.2s in and out. The colours are worked out
+  from the veil's own value, so the two cannot drift. Left, right and bottom
+  edges, slid in or docked. A docked panel's title bar is a row of tabs in
+  the layout, not the panel's own shape, and is left as it is. (This replaces
+  the first version's rule that the tab stays light to name the panel; the
+  light tab on a dimmed panel broke the shape in two.)
+- **Motion:** the sheet slides up and the veil fades in together, 0.2s, ease-out;
+  closing plays it backwards, 0.2s, ease-in, and the sheet is removed after.
+  Only `transform` and `opacity` move; with reduced motion it opens and closes
+  at once.
+- **Closing:** Done, or a click anywhere outside the sheet (the darkened panel
+  or elsewhere in the window). Choosing from one of the sheet's own dropdowns
+  does not close it.
+
+```guard
+src/frontend/styles/components/agent_activity.styl :: animation: agent-sheet-rise AGENT_SHEET_SLIDE both
+src/frontend/styles/components/agent_activity.styl :: AGENT_SHEET_VEIL = by-mode(rgba(0, 0, 0, 0.32), rgba(29, 28, 26, 0.16))
+src/frontend/styles/components/agent_activity.styl :: max-height: calc(100% - 3rem)
+src/frontend/styles/components/agent_activity.styl :: #auto-hide-overlay-content:has(.agent-settings-host:not(:empty))
+src/frontend/styles/components/agent_activity.styl :: .lm_content:has(.agent-settings-host:not(:empty))
+src/frontend/styles/components/agent_activity.styl :: animation: agent-sheet-fall AGENT_SHEET_SLIDE_OUT both
+src/frontend/viewmodel/views/isonim_agent_activity_view.nim :: onCleanup(setupClickOutsideHandler(panelRef,
+src/frontend/styles/components/agent_activity.styl :: --ct-strip-tab-fill: sheet-veiled(colors-ui-surface-base-panel)
+src/frontend/styles/components/auto_hide.styl :: STRIP_TAB_FILL = unquote("var(--ct-strip-tab-fill, %s)" % colors-ui-surface-base-panel)
+```
+
+
+### D-85: A pinned panel's text has the same colour as a docked one
+
+Pinned panels (the left, right and bottom side panels, the slide-in pane and
+the bottom drawers) are drawn outside `#ROOT`, the docked layout's container,
+which is where the panels' text colour, `text/primary/body`, is set. Text that
+does not set its own colour fell through to the page's `body` colour,
+Bootstrap's near-black `#212529`, so it all but vanished on the dark panel as
+soon as a panel was pinned: the user's messages in Agent Activity, for one
+(Nikolay, 2026-12-18). Every pinned-panel container now gets the same text
+colour as `#ROOT`, in both themes.
+
+```guard
+src/frontend/styles/components/auto_hide.styl :: // D-85: every place a pinned panel is drawn gets the text colour the docked
+src/frontend/styles/components/auto_hide.styl :: #auto-hide-standalone-host
 ```
 
 ## Focus rules

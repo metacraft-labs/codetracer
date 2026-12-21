@@ -63,6 +63,13 @@ OVERLAY_ELEVATION_SHADOW_DARK = 0 0.75rem 2rem rgba(0, 0, 0, 0.55), 0 0.125rem 0
 OVERLAY_ELEVATION_SHADOW_LIGHT = 0 0 0 0.0625rem rgba(29, 28, 26, 0.08), 0 0.5rem 1.5rem rgba(29, 28, 26, 0.1), 0 0.125rem 0.25rem rgba(29, 28, 26, 0.06)
 OVERLAY_ELEVATION_SHADOW = by-mode(OVERLAY_ELEVATION_SHADOW_DARK, OVERLAY_ELEVATION_SHADOW_LIGHT)
 
+// A strip tab's fill — the tab itself and, on the active tab, the bridge and the
+// two curves that join it to its open panel.  One custom property, so whatever
+// lies over the panel can lie over its tab in the same stroke: the Agent
+// panel's settings sheet dims both with its veil (D-84, agent_activity.styl).
+// Unset, it is the panel colour.
+STRIP_TAB_FILL = unquote("var(--ct-strip-tab-fill, %s)" % colors-ui-surface-base-panel)
+
 #auto-hide-layout-row
   display: flex
   flex-direction: row
@@ -637,13 +644,13 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
     color: colors-ui-text-primary-label
     border-radius: TAB_CORNER_RADIUS
     // Shadow bridges the gap between the strip top edge and the docked panel.
-    box-shadow: 0em -0.48em 0em 0em colors-ui-surface-base-panel
+    box-shadow: 0em -0.48em 0em 0em STRIP_TAB_FILL
     overflow: visible
     z-index: 1
 
     // Kept when focused, as on the side strips below (D-25).
     &:focus
-      box-shadow: 0em -0.48em 0em 0em colors-ui-surface-base-panel !important
+      box-shadow: 0em -0.48em 0em 0em STRIP_TAB_FILL !important
 
     // LEFT curve — to the left of the active tab.
     &::before
@@ -658,7 +665,7 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
       z-index: 1
       border-radius: 0 LAYOUT_TAB_CONNECTOR_RADIUS 0 0
       opacity: 1
-      box-shadow: 0.625em -0.34em 0 -0.25em colors-ui-surface-base-panel
+      box-shadow: 0.625em -0.34em 0 -0.25em STRIP_TAB_FILL
       transform: translate(0em, -0.25625em)
 
     // RIGHT curve — to the right of the active tab.
@@ -674,7 +681,7 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
       z-index: 1
       border-radius: LAYOUT_TAB_CONNECTOR_RADIUS 0 0 0
       opacity: 1
-      box-shadow: -0.625em -0.34em 0 -0.25em colors-ui-surface-base-panel
+      box-shadow: -0.625em -0.34em 0 -0.25em STRIP_TAB_FILL
       transform: translate(0em, -0.25625em)
 
 // Label: no writing-mode rotation for horizontal tabs.
@@ -739,7 +746,7 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
   // `colors-ui-text-primary-label` (grey-150, 8.81:1), and the state cue is
   // the GAP between the two, which a brighter idle value would close.
   color: colors-ui-text-primary-label-subtle
-  background-color: colors-ui-surface-base-panel
+  background-color: STRIP_TAB_FILL
   border-radius: TAB_CORNER_RADIUS
   // No horizontal padding — the tab is only 2em wide and removing horizontal
   // padding gives the rotated label enough block-size to render without clipping.
@@ -780,7 +787,7 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
     // the overlay area. The overlay (z-index: 101) renders above the strip (100)
     // and covers the overlap with its own panel-color background — seamless join,
     // no GL content exposed since the overlay covers ROOT at that position.
-    box-shadow: 0.48em 0em 0em 0em colors-ui-surface-base-panel
+    box-shadow: 0.48em 0em 0em 0em STRIP_TAB_FILL
     overflow: visible
     z-index: 1
 
@@ -788,7 +795,7 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
     // on a mouse click" rule in shared_widgets.styl clears `box-shadow` on anything
     // focused, and without this the strip shows through as a dark bar.
     &:focus
-      box-shadow: 0.48em 0em 0em 0em colors-ui-surface-base-panel !important
+      box-shadow: 0.48em 0em 0em 0em STRIP_TAB_FILL !important
 
     // TOP curve — above the active tab (same geometry as lm_tabs ::before rotated).
     &::before
@@ -803,7 +810,7 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
       z-index: 1
       border-radius: 0 0 LAYOUT_TAB_CONNECTOR_RADIUS 0
       opacity: 1
-      box-shadow: 0.34em 0.625em 0 -0.25em colors-ui-surface-base-panel
+      box-shadow: 0.34em 0.625em 0 -0.25em STRIP_TAB_FILL
       transform: translate(0.25625em, 0em)
 
     // BOTTOM curve — below the active tab (same geometry as lm_tabs ::after rotated).
@@ -819,7 +826,7 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
       z-index: 1
       border-radius: 0 LAYOUT_TAB_CONNECTOR_RADIUS 0 0
       opacity: 1
-      box-shadow: 0.34em -0.625em 0 -0.25em colors-ui-surface-base-panel
+      box-shadow: 0.34em -0.625em 0 -0.25em STRIP_TAB_FILL
       transform: translate(0.25625em, 0em)
 
 // -------------------------------------------------------------------------
@@ -834,24 +841,24 @@ DOCK_BOTTOM_HANDLE_SIZE = 0.25rem
   border-bottom-right-radius: TAB_CORNER_RADIUS
   // Shadow bridges the 0.25em gap to the strip left edge; overlay (z-index: 101)
   // renders above and covers the slight overlap with its panel-color background.
-  box-shadow: -0.48em 0em 0em 0em colors-ui-surface-base-panel
+  box-shadow: -0.48em 0em 0em 0em STRIP_TAB_FILL
 
   // Kept when focused, as on the left strip above (D-25).
   &:focus
-    box-shadow: -0.48em 0em 0em 0em colors-ui-surface-base-panel !important
+    box-shadow: -0.48em 0em 0em 0em STRIP_TAB_FILL !important
 
   &::before  // TOP curve — anchored to LEFT side of tab
     left: 0em
     right: auto
     border-radius: 0 0 0 LAYOUT_TAB_CONNECTOR_RADIUS  // BL rounded
-    box-shadow: -0.34em 0.625em 0 -0.25em colors-ui-surface-base-panel
+    box-shadow: -0.34em 0.625em 0 -0.25em STRIP_TAB_FILL
     transform: translate(-0.25625em, 0em)
 
   &::after  // BOTTOM curve — anchored to LEFT side of tab
     left: 0em
     right: auto
     border-radius: LAYOUT_TAB_CONNECTOR_RADIUS 0 0 0  // TL rounded
-    box-shadow: -0.34em -0.625em 0 -0.25em colors-ui-surface-base-panel
+    box-shadow: -0.34em -0.625em 0 -0.25em STRIP_TAB_FILL
     transform: translate(-0.25625em, 0em)
 
 // First active tab has no top curve (nothing above it to connect to).
@@ -1032,6 +1039,19 @@ body:has(#auto-hide-strip-right .auto-hide-strip-tab.active:first-child)
 
 #auto-hide-overlay.visible ~ #auto-hide-backdrop
   display: block
+
+// D-85: every place a pinned panel is drawn gets the text colour the docked
+// layout has (`#ROOT`, shared_widgets.styl).  These hosts sit outside #ROOT,
+// so text that does not set its own colour — a user's message in Agent
+// Activity, a panel's plain labels — fell through to the page's `body`
+// colour, Bootstrap's near-black #212529, and all but vanished on the dark
+// panel the moment the panel was pinned to a side.
+#auto-hide-docked-left
+#auto-hide-docked-right
+#auto-hide-docked-bottom
+#auto-hide-overlay
+#auto-hide-standalone-host
+  color: colors-ui-text-primary-body
 
 // ---------------------------------------------------------------------------
 // Overlay — the slide-in panel that appears when a strip tab is clicked.
