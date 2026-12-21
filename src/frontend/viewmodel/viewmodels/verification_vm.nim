@@ -187,9 +187,19 @@ proc formatElapsed*(elapsedMs: int): string =
     return $seconds & "s"
   $(seconds div 60) & "m " & $(seconds mod 60) & "s"
 
+const
+  NoVerificationYetText* = "No verification yet"
+    ## Before any run, when the host can start one: the Run control beside it
+    ## says how.
+  NoVerificationHereText* =
+    "No verification yet — Verno checks Noir projects that declare a Verno task"
+    ## Before any run, when nothing here can start one: what the pane is for
+    ## and what it needs, instead of a bare "not run" (Nikolay, 2026-12-21).
+
 proc phaseStatusText(phase: VerificationPhase; label: string; elapsedMs: int;
                      lastLine, failure: string;
-                     report: Option[VerificationReport]): string =
+                     report: Option[VerificationReport];
+                     runnable = ""): string =
   ## One line naming the state, always renderable.
   ##
   ## A running proof attempt never renders as a bare spinner: it says what it
@@ -197,7 +207,8 @@ proc phaseStatusText(phase: VerificationPhase; label: string; elapsedMs: int;
   ## indistinguishable, and a solver is entitled to think for minutes.
   case phase
   of vpIdle:
-    if label.len > 0: label & " — not run" else: "not run"
+    if label.len > 0 or runnable.len > 0: NoVerificationYetText
+    else: NoVerificationHereText
   of vpStarting:
     "Starting " & label & "…"
   of vpRunning:
@@ -253,7 +264,8 @@ proc createVerificationVM*(): VerificationVM =
 
     let statusText = createMemo[string] proc(): string =
       phaseStatusText(phase.val, actionLabel.val, elapsedMs.val,
-                      lastOutputLine.val, startFailure.val, report.val)
+                      lastOutputLine.val, startFailure.val, report.val,
+                      runnableLabel.val)
 
     let outcomeText = createMemo[string] proc(): string =
       if report.val.isSome: outcomeLabel(report.val.get.outcome) else: ""

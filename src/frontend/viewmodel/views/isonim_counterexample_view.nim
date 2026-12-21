@@ -101,46 +101,53 @@ proc renderCounterexampleSessionTree[R, N](r: R; mdl: CounterexampleSessionModel
            `data-ct-counterexample-provenance` = "solver-derived"):
         text mdl.provenance
       if mdl.isOpen:
-        tdiv(class = "ct-counterexample-title",
-             `data-ct-counterexample-obligation-kind` = mdl.obligationKindLabel):
-          text mdl.title
-        tdiv(class = "ct-counterexample-obligation-position",
-             `data-ct-counterexample-obligation-position-known` =
-               $mdl.obligationPosition.isKnown):
-          text mdl.obligationPositionText
-        tdiv(class = "ct-counterexample-model-status",
-             `data-ct-counterexample-model-status` = mdl.modelStatusLabel):
-          text mdl.modelStatusLabel
-        if mdl.modelAbsentReason.len > 0:
-          tdiv(class = "ct-counterexample-model-absent-reason"):
-            text mdl.modelAbsentReason
-        tdiv(class = "ct-counterexample-position-summary",
-             `data-ct-counterexample-position-summary` = "true"):
-          text positionSummary(mdl)
+        # One header line, as the verdict bar above it: what failed and
+        # where, how complete the prover's values are (a badge), and on the
+        # right the debugger's controls.
+        tdiv(class = "ct-counterexample-head"):
+          tdiv(class = "ct-counterexample-title",
+               `data-ct-counterexample-obligation-kind` = mdl.obligationKindLabel):
+            text mdl.title
+          tdiv(class = "ct-counterexample-obligation-position",
+               `data-ct-counterexample-obligation-position-known` =
+                 $mdl.obligationPosition.isKnown):
+            text mdl.obligationPositionText
+          tdiv(class = "ct-counterexample-model-status",
+               `data-ct-counterexample-model-status` = mdl.modelStatusLabel):
+            text mdl.modelStatusLabel
 
-        # The debugger's ordinary controls, spelled as `debug_controls_vm`
-        # spells them. A disabled arrow is still an arrow: the end stops are
-        # reported rather than the controls being removed, because a control
-        # that disappears at the end of a trace reads as a broken panel.
-        tdiv(class = "ct-counterexample-controls",
-             `data-ct-counterexample-controls` = "true"):
-          button(class = "ct-button-md-secondary ct-counterexample-step-backward",
-                 `data-ct-counterexample-action` = "step-backward",
-                 `data-ct-counterexample-enabled` = $mdl.canStepBackward,
-                 onclick = handler(hnd.onStepBackward),
-                 `aria-label` = "Previous step of this counterexample"):
-            text "Step back"
-          button(class = "ct-button-md-secondary ct-counterexample-step-forward",
-                 `data-ct-counterexample-action` = "step-forward",
-                 `data-ct-counterexample-enabled` = $mdl.canStepForward,
-                 onclick = handler(hnd.onStepForward),
-                 `aria-label` = "Next step of this counterexample"):
-            text "Step"
-          button(class = "ct-button-md-secondary ct-counterexample-continue",
-                 `data-ct-counterexample-action` = "continue",
-                 onclick = handler(hnd.onContinue),
-                 `aria-label` = "Run to the violated obligation"):
-            text "Continue to the violation"
+          # The debugger's ordinary controls, spelled as `debug_controls_vm`
+          # spells them. A disabled arrow is still an arrow: the end stops are
+          # reported rather than the controls being removed, because a control
+          # that disappears at the end of a trace reads as a broken panel.
+          tdiv(class = "ct-counterexample-controls",
+               `data-ct-counterexample-controls` = "true"):
+            button(class = "ct-button-md-secondary ct-counterexample-step-backward",
+                   `data-ct-counterexample-action` = "step-backward",
+                   `data-ct-counterexample-enabled` = $mdl.canStepBackward,
+                   onclick = handler(hnd.onStepBackward),
+                   `aria-label` = "Previous step of this counterexample"):
+              text "Step back"
+            button(class = "ct-button-md-secondary ct-counterexample-step-forward",
+                   `data-ct-counterexample-action` = "step-forward",
+                   `data-ct-counterexample-enabled` = $mdl.canStepForward,
+                   onclick = handler(hnd.onStepForward),
+                   `aria-label` = "Next step of this counterexample"):
+              text "Step"
+            button(class = "ct-button-md-secondary ct-counterexample-continue",
+                   `data-ct-counterexample-action` = "continue",
+                   onclick = handler(hnd.onContinue),
+                   `aria-label` = "Run to the violated obligation"):
+              text "Continue to the violation"
+
+        # What the values cannot say, in the caption colour under the header.
+        tdiv(class = "ct-counterexample-notes"):
+          if mdl.modelAbsentReason.len > 0:
+            tdiv(class = "ct-counterexample-model-absent-reason"):
+              text mdl.modelAbsentReason
+          tdiv(class = "ct-counterexample-position-summary",
+               `data-ct-counterexample-position-summary` = "true"):
+            text positionSummary(mdl)
 
         # Deliverable 4. Rendered only when the mdl actually contains an
         # unrolled loop, which no producer emits yet — so this is absent from

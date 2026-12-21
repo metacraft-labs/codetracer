@@ -3,7 +3,8 @@ name: verification/bare-project-offers-no-run
 pack: codetracer
 summary: >-
   A Noir crate that declares no Verno action: the Verification pane says
-  "not run" and offers no Run and no Stop.
+  "No verification yet — Verno checks Noir projects that declare a Verno
+  task" and offers no Run and no Stop.
 
 stage:
   - use: project-fixture
@@ -19,4 +20,4 @@ steps:
   - wait: { until: { at: omnibox, assert: "offers(command, Verification)" }, timeout: 15s }
   - key: Enter
   - wait: { until: { at: verification-panel, present: true }, timeout: 30s }
-  - expect: { at: verification-panel, phase: idle, run: "", stop: false, status: not run }
+  - expect: { at: verification-panel, phase: idle, run: "", stop: false, status: "No verification yet — Verno checks Noir projects that declare a Verno task" }

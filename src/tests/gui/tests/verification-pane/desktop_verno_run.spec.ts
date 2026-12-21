@@ -235,6 +235,8 @@ test.describe("a project that declares no Verno action", () => {
     expect(pane!.phase).toBe("idle");
     expect(pane!.run, "a project that declares no Verno action is offered no Run").toBe("");
     expect(pane!.stop).toBe(false);
-    expect(pane!.status).toBe("not run");
+    // NoVerificationHereText (verification_vm.nim): with nothing to run, the
+    // pane's one message says why.
+    expect(pane!.status).toBe("No verification yet — Verno checks Noir projects that declare a Verno task");
   });
 });
