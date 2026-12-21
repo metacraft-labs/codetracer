@@ -266,13 +266,22 @@ table.dataTable tbody tr:not(.active):hover
     border-radius: CONTROL_RADIUS
 
   // Enable/disable toggle — pushed to the far right
+  //
+  // The switch is the same as the Agent Activity settings' "Network access"
+  // (agent_activity.styl, Nikolay 2026-12-19): the shared small switch at the
+  // root size, 32 × 18px with a 14px knob, on whole pixels.  At this menu's
+  // 14px it was 28 × 15.75px with a 12.25px knob.  The gap and the inset are
+  // in rem for the same reason; the switch ends 8px from the menu's edge, as
+  // the tabs start 8px from the other one (it was 11.5px).
   .toggle-enabled-wrapper
     grid-row: 1
     grid-column: 4
     display: flex
     align-items: center
-    gap: 0.375em
-    padding-right: 0.25em
+    gap: 0.375rem
+
+    .ct-toggle
+      font-size: 1rem
 
   .ct-tab
     grid-row: 1
