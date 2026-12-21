@@ -39,6 +39,11 @@ permissions:
   contents: read
   id-token: write
 
+# The CodeTracer release key. Every signing job checks its signatures against
+# this fingerprint, and the committed public key must carry it.
+env:
+  RELEASE_KEY_FINGERPRINT: 03894920AC595EDF9B795B0DA9417A0B6297F790
+
 # Every job below carries an explicit `timeout-minutes`, each derived from that
 # job's own measured durations and quoted on it; the rule, its traps and the
 # worst-case path through `needs:` are in docs/ci-server.md, "The codetracer
@@ -1535,78 +1540,30 @@ jobs:
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
-      # The key signs release files (`gpg --detach-sign`) and nothing else, so
-      # nothing is written to git's configuration. With git_config_global the
-      # action wrote user.signingkey and commit.gpgsign into the runner
-      # account's global git config; a persistent self-hosted runner kept
-      # them after the job, and later jobs' commits then failed to sign
-      # ("gpg: signing failed: No secret key").
-      - name: "Import the release signing key"
-        # A first-party import: the key and its passphrase are read from this
-        # step's environment only and are fed to gpg on standard input, never on a
-        # command line or to a third-party action. They are moved into shell
-        # variables and unexported before anything is started, so neither gpg nor
-        # the gpg-agent it launches inherits them. The keyring is a fresh 0700
-        # directory under RUNNER_TEMP, exported to the later steps as GNUPGHOME,
-        # and the last step of this job removes it. The agent is configured the
-        # way the previous import action configured it: the passphrase is preset
-        # for every key grip, so `gpg --detach-sign` needs no pinentry.
+      - name: Check the committed release public key
+        # downloads.codetracer.com serves the COMMITTED key, never one exported from
+        # the secret key: this job holds no signing secret at all. The file must be
+        # exactly one public key, carrying the release key's fingerprint.
         shell: bash
-        env:
-          RELEASE_GPG_KEY: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
-          RELEASE_GPG_PASSPHRASE: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
         run: |
           set -euo pipefail
-          key=$RELEASE_GPG_KEY
-          pass=$RELEASE_GPG_PASSPHRASE
-          unset RELEASE_GPG_KEY RELEASE_GPG_PASSPHRASE
-          [ -n "$key" ] || { echo "::error::the release signing key is not available to this job"; exit 1; }
-          umask 077
-          GNUPGHOME="$(mktemp -d "$RUNNER_TEMP/gnupg.XXXXXX")"
-          chmod 700 "$GNUPGHOME"
-          export GNUPGHOME
-          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
-          printf '%s\n' 'default-cache-ttl 21600' 'max-cache-ttl 31536000' 'allow-preset-passphrase' \
-            > "$GNUPGHOME/gpg-agent.conf"
-          gpgconf --launch gpg-agent
-          case "$key" in
-            *'-----BEGIN PGP PRIVATE KEY BLOCK-----'*) printf '%s\n' "$key" ;;
-            *) printf '%s' "$key" | base64 -d ;;
-          esac | gpg --batch --yes --import
-          key=
-          if [ -n "$pass" ]; then
-            hex="$(printf '%s' "$pass" | od -An -v -tx1 | tr -d ' \n' | tr 'abcdef' 'ABCDEF')"
-            pass=
-            grips="$(gpg --batch --with-colons --with-keygrip --list-secret-keys | awk -F: '$1 == "grp" { print $10 }')"
-            [ -n "$grips" ] || { echo "::error::no secret key was imported"; exit 1; }
-            replies="$(for grip in $grips; do printf 'PRESET_PASSPHRASE %s -1 %s\n' "$grip" "$hex"; done | gpg-connect-agent)"
-            hex=
-            if printf '%s\n' "$replies" | grep -q '^ERR'; then
-              echo "::error::gpg-agent refused the passphrase preset"
-              exit 1
-            fi
-          fi
-          gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print "imported key " $10; exit }'
+          key=.github/release-signing/CodeTracer.pub.asc
+          if grep -q 'PRIVATE KEY' "$key"; then echo "::error::$key holds private key material"; exit 1; fi
+          home="$(mktemp -d "$RUNNER_TEMP/pubring.XXXXXX")"
+          fprs="$(gpg --homedir "$home" --batch --with-colons --show-keys "$key" | awk -F: '$1 == "pub" { p = 1; next } p && $1 == "fpr" { print $10; p = 0 }')"
+          gpgconf --homedir "$home" --kill all > /dev/null 2>&1 || true
+          rm -rf -- "$home"
+          [ "$fprs" = "$RELEASE_KEY_FINGERPRINT" ] || { echo "::error::$key carries '$fprs', not the release key $RELEASE_KEY_FINGERPRINT"; exit 1; }
+
       - name: "Upload public key"
+        # Only from a push to a signing branch: a pull request can change the
+        # committed file, and must not publish it.
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') }}
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY }}
         run: |
-          nix develop .#devShells.x86_64-linux.default --command gpg --armor --export > CodeTracer.pub.asc
-          nix develop .#devShells.x86_64-linux.default --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp CodeTracer.pub.asc s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer.pub.asc
-
-      - name: "Remove the release signing key"
-        # Runs whatever happened before it, including a cancelled job: stop the
-        # agent that holds the preset passphrase and delete the keyring.
-        if: always()
-        shell: bash
-        run: |
-          case "${GNUPGHOME:-}" in
-            "$RUNNER_TEMP"/gnupg.*)
-              gpgconf --kill gpg-agent || true
-              rm -rf -- "$GNUPGHOME"
-              ;;
-          esac
+          nix develop .#devShells.x86_64-linux.default --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp .github/release-signing/CodeTracer.pub.asc s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer.pub.asc
 
   push-install-script:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-install-script']) }}
@@ -1850,6 +1807,8 @@ jobs:
       - lint-nix
       - lint-rust
 
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
       - name: Mint installation token for cross-repo sibling access
         # GitHub free plan restricts org-level secrets with visibility
@@ -1919,59 +1878,6 @@ jobs:
             direnv exec "${{ github.workspace }}/../codetracer-native-recorder" \
               bash -c 'cd "${{ github.workspace }}/../codetracer-native-recorder/ct_emulator" && nimble install --depsOnly -y'
 
-      # The key signs release files (`gpg --detach-sign`) and nothing else, so
-      # nothing is written to git's configuration. With git_config_global the
-      # action wrote user.signingkey and commit.gpgsign into the runner
-      # account's global git config; a persistent self-hosted runner kept
-      # them after the job, and later jobs' commits then failed to sign
-      # ("gpg: signing failed: No secret key").
-      - name: "Import the release signing key"
-        # A first-party import: the key and its passphrase are read from this
-        # step's environment only and are fed to gpg on standard input, never on a
-        # command line or to a third-party action. They are moved into shell
-        # variables and unexported before anything is started, so neither gpg nor
-        # the gpg-agent it launches inherits them. The keyring is a fresh 0700
-        # directory under RUNNER_TEMP, exported to the later steps as GNUPGHOME,
-        # and the last step of this job removes it. The agent is configured the
-        # way the previous import action configured it: the passphrase is preset
-        # for every key grip, so `gpg --detach-sign` needs no pinentry.
-        shell: bash
-        env:
-          RELEASE_GPG_KEY: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
-          RELEASE_GPG_PASSPHRASE: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
-        run: |
-          set -euo pipefail
-          key=$RELEASE_GPG_KEY
-          pass=$RELEASE_GPG_PASSPHRASE
-          unset RELEASE_GPG_KEY RELEASE_GPG_PASSPHRASE
-          [ -n "$key" ] || { echo "::error::the release signing key is not available to this job"; exit 1; }
-          umask 077
-          GNUPGHOME="$(mktemp -d "$RUNNER_TEMP/gnupg.XXXXXX")"
-          chmod 700 "$GNUPGHOME"
-          export GNUPGHOME
-          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
-          printf '%s\n' 'default-cache-ttl 21600' 'max-cache-ttl 31536000' 'allow-preset-passphrase' \
-            > "$GNUPGHOME/gpg-agent.conf"
-          gpgconf --launch gpg-agent
-          case "$key" in
-            *'-----BEGIN PGP PRIVATE KEY BLOCK-----'*) printf '%s\n' "$key" ;;
-            *) printf '%s' "$key" | base64 -d ;;
-          esac | gpg --batch --yes --import
-          key=
-          if [ -n "$pass" ]; then
-            hex="$(printf '%s' "$pass" | od -An -v -tx1 | tr -d ' \n' | tr 'abcdef' 'ABCDEF')"
-            pass=
-            grips="$(gpg --batch --with-colons --with-keygrip --list-secret-keys | awk -F: '$1 == "grp" { print $10 }')"
-            [ -n "$grips" ] || { echo "::error::no secret key was imported"; exit 1; }
-            replies="$(for grip in $grips; do printf 'PRESET_PASSPHRASE %s -1 %s\n' "$grip" "$hex"; done | gpg-connect-agent)"
-            hex=
-            if printf '%s\n' "$replies" | grep -q '^ERR'; then
-              echo "::error::gpg-agent refused the passphrase preset"
-              exit 1
-            fi
-          fi
-          gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print "imported key " $10; exit }'
-
       # ``CT_EMULATOR_EXTRA_NIM_PATHS`` injects codetracer's pinned nim-stew /
       # nim-result submodules so build_native_api.sh's ``--path:`` flags resolve
       # ``stew/endians2`` (not a declared ct_emulator.nimble dep) -- same
@@ -1981,27 +1887,168 @@ jobs:
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
         run: "nix develop .#devShells.x86_64-linux.default --command ./ci/build/appimage.sh"
 
-      - name: Upload artifact
+      - name: Record the AppImage's digest for the signing job
+        id: digest
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sum="$(sha256sum CodeTracer.AppImage)"
+          echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the AppImage to the signing job
+        # sign-appimage signs it on a fresh runner; this job never sees the key.
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: codetracer-appimage
+          path: CodeTracer.AppImage
+          if-no-files-found: error
+          retention-days: 3
+
+  sign-appimage:
+    # Signs the AppImage with the release key in a job of its own, on a fresh
+    # GitHub-hosted runner that checks out no code and runs no build step before
+    # the signing: the build job hands over the file and its sha256, and this
+    # job checks one against the other first. The key lives in the
+    # `release-signing` environment, and the job runs only on a push to dev or
+    # stable (or main, should it be created and admitted), so no pull request or
+    # dispatch build is ever signed. Uploads come after the key is gone.
+    needs: [select, appimage-build]
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-24.04
+    # Download, check, sign and upload: minutes, not a build.
+    timeout-minutes: 20
+    environment: release-signing
+    permissions:
+      contents: read
+    steps:
+      - name: Download the AppImage
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: codetracer-appimage
+          path: .
+
+      - name: Check the AppImage against the build job's digest
+        shell: bash --noprofile --norc -p -eo pipefail {0}
+        env:
+          EXPECTED_SHA256: ${{ needs.appimage-build.outputs.sha256 }}
+          SIGN_FILES: CodeTracer.AppImage
+        run: |
+          set +x
+          set -euo pipefail
+          set -f
+          case "$EXPECTED_SHA256" in '' | *[!0-9a-f]*) echo "::error::the build job reported no sha256 for $SIGN_FILES"; exit 1 ;; esac
+          [ "${#EXPECTED_SHA256}" -eq 64 ] || { echo "::error::malformed sha256 '$EXPECTED_SHA256'"; exit 1; }
+          case "$SIGN_FILES" in '' | /* | -* | *..* | *' '*) echo "::error::refusing '$SIGN_FILES'"; exit 1 ;; esac
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$SIGN_FILES" | sha256sum --check --strict -
+
+      - name: "Sign with the release key"
+        # Import, sign and remove the key in ONE step. Only the runner's bash and
+        # gpg run while it is loaded: no action, no nix shell and no repository
+        # code. The key and passphrase leave the environment before any program
+        # starts and reach gpg on standard input only; the passphrase goes through
+        # loopback pinentry, so the agent is never preset and nothing is written to
+        # GITHUB_ENV. `bash -p` ignores BASH_ENV, SHELLOPTS and imported functions an
+        # earlier step could have planted. The EXIT trap removes the keyring and
+        # stops its gpg daemons on success and on failure.
+        shell: bash --noprofile --norc -p -eo pipefail {0}
+        env:
+          RELEASE_GPG_KEY: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
+          RELEASE_GPG_PASSPHRASE: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
+          SIGN_DIR: .
+          SIGN_FILES: CodeTracer.AppImage
+          WRITE_SHA256SUMS: "false"
+        run: |
+          set +x
+          set -euo pipefail
+          set -f
+          umask 077
+          key=$RELEASE_GPG_KEY
+          pass=$RELEASE_GPG_PASSPHRASE
+          unset RELEASE_GPG_KEY RELEASE_GPG_PASSPHRASE
+          # A secret pasted into the settings page can end in a newline. Drop trailing
+          # CR, LF and spaces, as the previous import action's input trim did.
+          while :; do case $key in *$'\r' | *$'\n' | *' ') key=${key%?} ;; *) break ;; esac; done
+          while :; do case $pass in *$'\r' | *$'\n' | *' ') pass=${pass%?} ;; *) break ;; esac; done
+          [ -n "$key" ] || { echo "::error::the release signing key is not available to this job"; exit 1; }
+          case "${RUNNER_TEMP:-}" in /*) ;; *) echo "::error::RUNNER_TEMP is not an absolute path"; exit 1 ;; esac
+          case "$RUNNER_TEMP" in *..*) echo "::error::RUNNER_TEMP contains '..'"; exit 1 ;; esac
+          # Without /run/user/<uid>, gpg-agent puts its sockets in the keyring, and a
+          # socket path may be at most 104 bytes on macOS and 108 on Linux.
+          if [ "${#RUNNER_TEMP}" -gt 70 ]; then
+            echo "::error::RUNNER_TEMP is ${#RUNNER_TEMP} characters long; the gpg-agent socket under it needs at most 70"
+            exit 1
+          fi
+          cd -- "$SIGN_DIR"
+          for f in $SIGN_FILES; do
+            case "$f" in '' | /* | -* | *..*) echo "::error::refusing to sign '$f'"; exit 1 ;; esac
+            [ -f "$f" ] && [ ! -L "$f" ] || { echo "::error::$f is not a regular file"; exit 1; }
+          done
+          home="$(mktemp -d "$RUNNER_TEMP/gnupg.XXXXXX")"
+          remove_keyring() {
+            case "$home" in *..*) return 0 ;; "$RUNNER_TEMP"/gnupg.*) ;; *) return 0 ;; esac
+            [ -d "$home" ] && [ ! -L "$home" ] || return 0
+            gpgconf --homedir "$home" --kill all > /dev/null 2>&1 || true
+            gpgconf --homedir "$home" --remove-socketdir > /dev/null 2>&1 || true
+            rm -rf -- "$home"
+          }
+          trap remove_keyring EXIT
+          trap 'exit 1' HUP INT TERM
+          export GNUPGHOME="$home"
+          case "$key" in
+            *'-----BEGIN PGP PRIVATE KEY BLOCK-----'*) printf '%s\n' "$key" ;;
+            *) printf '%s' "$key" | tr -d '\r\n\t ' | base64 -d ;;
+          esac | gpg --batch --yes --import
+          key=
+          files=$SIGN_FILES
+          if [ "$WRITE_SHA256SUMS" = true ]; then
+            # shellcheck disable=SC2086 # a word list, split on purpose (globbing is off)
+            sha256sum -- $SIGN_FILES > SHA256SUMS
+            files="$files SHA256SUMS"
+          fi
+          for f in $files; do
+            printf '%s' "$pass" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --armor --detach-sign -- "$f"
+          done
+          pass=
+          for f in $files; do
+            fpr="$(gpg --batch --status-fd 1 --verify -- "$f.asc" "$f" 2> /dev/null | awk '$2 == "VALIDSIG" { print $12 }')"
+            [ "$fpr" = "$RELEASE_KEY_FINGERPRINT" ] || { echo "::error::$f was signed by '$fpr', not the release key $RELEASE_KEY_FINGERPRINT"; exit 1; }
+          done
+          remove_keyring
+          trap - EXIT
+          [ ! -e "$home" ] || { echo "::error::the signing keyring was not removed"; exit 1; }
+          echo "signed with $RELEASE_KEY_FINGERPRINT: $files"
+
+      - name: "Remove the release signing key"
+        # Safety net for a signing step killed before its EXIT trap ran.
+        if: always()
+        shell: bash --noprofile --norc -p -eo pipefail {0}
+        run: |
+          set +x
+          set -euo pipefail
+          case "${RUNNER_TEMP:-}" in /*) ;; *) exit 0 ;; esac
+          case "$RUNNER_TEMP" in *..*) exit 0 ;; esac
+          for home in "$RUNNER_TEMP"/gnupg.*; do
+            case "$home" in *..* | *'*') continue ;; esac
+            [ -d "$home" ] && [ ! -L "$home" ] || continue
+            gpgconf --homedir "$home" --kill all > /dev/null 2>&1 || true
+            gpgconf --homedir "$home" --remove-socketdir > /dev/null 2>&1 || true
+            rm -rf -- "$home"
+          done
+
+      - name: Upload the signed AppImage
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY }}
+          ENDPOINT: ${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }}
+          BUCKET: ${{ vars.R2_CODETRACER_BUCKET_NAME }}
+          REF_NAME: ${{ github.ref_name }}
+        # The runner image's aws CLI.
         run: |
-          nix develop .#devShells.x86_64-linux.default --command gpg --armor --detach-sign CodeTracer.AppImage
-          nix develop .#devShells.x86_64-linux.default --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp CodeTracer.AppImage s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer-${{ github.ref_name }}-amd64.AppImage
-          nix develop .#devShells.x86_64-linux.default --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp CodeTracer.AppImage.asc s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer-${{ github.ref_name }}-amd64.AppImage.asc
-
-      - name: "Remove the release signing key"
-        # Runs whatever happened before it, including a cancelled job: stop the
-        # agent that holds the preset passphrase and delete the keyring.
-        if: always()
-        shell: bash
-        run: |
-          case "${GNUPGHOME:-}" in
-            "$RUNNER_TEMP"/gnupg.*)
-              gpgconf --kill gpg-agent || true
-              rm -rf -- "$GNUPGHOME"
-              ;;
-          esac
+          set -euo pipefail
+          aws --endpoint-url="$ENDPOINT" s3 cp CodeTracer.AppImage "s3://$BUCKET/CodeTracer-$REF_NAME-amd64.AppImage"
+          aws --endpoint-url="$ENDPOINT" s3 cp CodeTracer.AppImage.asc "s3://$BUCKET/CodeTracer-$REF_NAME-amd64.AppImage.asc"
 
   dmg-build:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['dmg-build']) }}
@@ -2028,6 +2075,8 @@ jobs:
       - lint-nix
       - lint-rust
 
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
       - name: Mint installation token for cross-repo sibling access
         # GitHub free plan restricts org-level secrets with visibility
@@ -2061,59 +2110,6 @@ jobs:
           attic-token: ${{ secrets.ATTIC_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
-
-      # The key signs release files (`gpg --detach-sign`) and nothing else, so
-      # nothing is written to git's configuration. With git_config_global the
-      # action wrote user.signingkey and commit.gpgsign into the runner
-      # account's global git config; a persistent self-hosted runner kept
-      # them after the job, and later jobs' commits then failed to sign
-      # ("gpg: signing failed: No secret key").
-      - name: "Import the release signing key"
-        # A first-party import: the key and its passphrase are read from this
-        # step's environment only and are fed to gpg on standard input, never on a
-        # command line or to a third-party action. They are moved into shell
-        # variables and unexported before anything is started, so neither gpg nor
-        # the gpg-agent it launches inherits them. The keyring is a fresh 0700
-        # directory under RUNNER_TEMP, exported to the later steps as GNUPGHOME,
-        # and the last step of this job removes it. The agent is configured the
-        # way the previous import action configured it: the passphrase is preset
-        # for every key grip, so `gpg --detach-sign` needs no pinentry.
-        shell: bash
-        env:
-          RELEASE_GPG_KEY: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
-          RELEASE_GPG_PASSPHRASE: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
-        run: |
-          set -euo pipefail
-          key=$RELEASE_GPG_KEY
-          pass=$RELEASE_GPG_PASSPHRASE
-          unset RELEASE_GPG_KEY RELEASE_GPG_PASSPHRASE
-          [ -n "$key" ] || { echo "::error::the release signing key is not available to this job"; exit 1; }
-          umask 077
-          GNUPGHOME="$(mktemp -d "$RUNNER_TEMP/gnupg.XXXXXX")"
-          chmod 700 "$GNUPGHOME"
-          export GNUPGHOME
-          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
-          printf '%s\n' 'default-cache-ttl 21600' 'max-cache-ttl 31536000' 'allow-preset-passphrase' \
-            > "$GNUPGHOME/gpg-agent.conf"
-          gpgconf --launch gpg-agent
-          case "$key" in
-            *'-----BEGIN PGP PRIVATE KEY BLOCK-----'*) printf '%s\n' "$key" ;;
-            *) printf '%s' "$key" | base64 -d ;;
-          esac | gpg --batch --yes --import
-          key=
-          if [ -n "$pass" ]; then
-            hex="$(printf '%s' "$pass" | od -An -v -tx1 | tr -d ' \n' | tr 'abcdef' 'ABCDEF')"
-            pass=
-            grips="$(gpg --batch --with-colons --with-keygrip --list-secret-keys | awk -F: '$1 == "grp" { print $10 }')"
-            [ -n "$grips" ] || { echo "::error::no secret key was imported"; exit 1; }
-            replies="$(for grip in $grips; do printf 'PRESET_PASSPHRASE %s -1 %s\n' "$grip" "$hex"; done | gpg-connect-agent)"
-            hex=
-            if printf '%s\n' "$replies" | grep -q '^ERR'; then
-              echo "::error::gpg-agent refused the passphrase preset"
-              exit 1
-            fi
-          fi
-          gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print "imported key " $10; exit }'
 
       - name: Build CodeTracer.app via reprobuild
         # Toolchain-free reprobuild macOS build of the *app bundle*: starts
@@ -2212,29 +2208,170 @@ jobs:
               "$staging"
           '
 
-      - name: Upload artifact
+      - name: Record the dmg's digest for the signing job
+        id: digest
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sum="$(nix develop . --command sha256sum non-nix-build/CodeTracer.dmg)"
+          echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the dmg to the signing job
+        # sign-dmg signs it on a fresh runner; this job never sees the key.
+        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: codetracer-dmg
+          path: non-nix-build/CodeTracer.dmg
+          if-no-files-found: error
+          retention-days: 3
+
+  sign-dmg:
+    # Signs the dmg with the release key in a job of its own, on a fresh
+    # GitHub-hosted runner that checks out no code and runs no build step before
+    # the signing: the build job hands over the file and its sha256, and this
+    # job checks one against the other first. The key lives in the
+    # `release-signing` environment, and the job runs only on a push to dev or
+    # stable (or main, should it be created and admitted), so no pull request or
+    # dispatch build is ever signed. Uploads come after the key is gone.
+    needs: [select, dmg-build]
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-24.04
+    # Download, check, sign and upload: minutes, not a build.
+    timeout-minutes: 20
+    environment: release-signing
+    permissions:
+      contents: read
+    steps:
+      - name: Download the dmg
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: codetracer-dmg
+          path: .
+
+      - name: Check the dmg against the build job's digest
+        shell: bash --noprofile --norc -p -eo pipefail {0}
+        env:
+          EXPECTED_SHA256: ${{ needs.dmg-build.outputs.sha256 }}
+          SIGN_FILES: CodeTracer.dmg
+        run: |
+          set +x
+          set -euo pipefail
+          set -f
+          case "$EXPECTED_SHA256" in '' | *[!0-9a-f]*) echo "::error::the build job reported no sha256 for $SIGN_FILES"; exit 1 ;; esac
+          [ "${#EXPECTED_SHA256}" -eq 64 ] || { echo "::error::malformed sha256 '$EXPECTED_SHA256'"; exit 1; }
+          case "$SIGN_FILES" in '' | /* | -* | *..* | *' '*) echo "::error::refusing '$SIGN_FILES'"; exit 1 ;; esac
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$SIGN_FILES" | sha256sum --check --strict -
+
+      - name: "Sign with the release key"
+        # Import, sign and remove the key in ONE step. Only the runner's bash and
+        # gpg run while it is loaded: no action, no nix shell and no repository
+        # code. The key and passphrase leave the environment before any program
+        # starts and reach gpg on standard input only; the passphrase goes through
+        # loopback pinentry, so the agent is never preset and nothing is written to
+        # GITHUB_ENV. `bash -p` ignores BASH_ENV, SHELLOPTS and imported functions an
+        # earlier step could have planted. The EXIT trap removes the keyring and
+        # stops its gpg daemons on success and on failure.
+        shell: bash --noprofile --norc -p -eo pipefail {0}
+        env:
+          RELEASE_GPG_KEY: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
+          RELEASE_GPG_PASSPHRASE: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
+          SIGN_DIR: .
+          SIGN_FILES: CodeTracer.dmg
+          WRITE_SHA256SUMS: "false"
+        run: |
+          set +x
+          set -euo pipefail
+          set -f
+          umask 077
+          key=$RELEASE_GPG_KEY
+          pass=$RELEASE_GPG_PASSPHRASE
+          unset RELEASE_GPG_KEY RELEASE_GPG_PASSPHRASE
+          # A secret pasted into the settings page can end in a newline. Drop trailing
+          # CR, LF and spaces, as the previous import action's input trim did.
+          while :; do case $key in *$'\r' | *$'\n' | *' ') key=${key%?} ;; *) break ;; esac; done
+          while :; do case $pass in *$'\r' | *$'\n' | *' ') pass=${pass%?} ;; *) break ;; esac; done
+          [ -n "$key" ] || { echo "::error::the release signing key is not available to this job"; exit 1; }
+          case "${RUNNER_TEMP:-}" in /*) ;; *) echo "::error::RUNNER_TEMP is not an absolute path"; exit 1 ;; esac
+          case "$RUNNER_TEMP" in *..*) echo "::error::RUNNER_TEMP contains '..'"; exit 1 ;; esac
+          # Without /run/user/<uid>, gpg-agent puts its sockets in the keyring, and a
+          # socket path may be at most 104 bytes on macOS and 108 on Linux.
+          if [ "${#RUNNER_TEMP}" -gt 70 ]; then
+            echo "::error::RUNNER_TEMP is ${#RUNNER_TEMP} characters long; the gpg-agent socket under it needs at most 70"
+            exit 1
+          fi
+          cd -- "$SIGN_DIR"
+          for f in $SIGN_FILES; do
+            case "$f" in '' | /* | -* | *..*) echo "::error::refusing to sign '$f'"; exit 1 ;; esac
+            [ -f "$f" ] && [ ! -L "$f" ] || { echo "::error::$f is not a regular file"; exit 1; }
+          done
+          home="$(mktemp -d "$RUNNER_TEMP/gnupg.XXXXXX")"
+          remove_keyring() {
+            case "$home" in *..*) return 0 ;; "$RUNNER_TEMP"/gnupg.*) ;; *) return 0 ;; esac
+            [ -d "$home" ] && [ ! -L "$home" ] || return 0
+            gpgconf --homedir "$home" --kill all > /dev/null 2>&1 || true
+            gpgconf --homedir "$home" --remove-socketdir > /dev/null 2>&1 || true
+            rm -rf -- "$home"
+          }
+          trap remove_keyring EXIT
+          trap 'exit 1' HUP INT TERM
+          export GNUPGHOME="$home"
+          case "$key" in
+            *'-----BEGIN PGP PRIVATE KEY BLOCK-----'*) printf '%s\n' "$key" ;;
+            *) printf '%s' "$key" | tr -d '\r\n\t ' | base64 -d ;;
+          esac | gpg --batch --yes --import
+          key=
+          files=$SIGN_FILES
+          if [ "$WRITE_SHA256SUMS" = true ]; then
+            # shellcheck disable=SC2086 # a word list, split on purpose (globbing is off)
+            sha256sum -- $SIGN_FILES > SHA256SUMS
+            files="$files SHA256SUMS"
+          fi
+          for f in $files; do
+            printf '%s' "$pass" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --armor --detach-sign -- "$f"
+          done
+          pass=
+          for f in $files; do
+            fpr="$(gpg --batch --status-fd 1 --verify -- "$f.asc" "$f" 2> /dev/null | awk '$2 == "VALIDSIG" { print $12 }')"
+            [ "$fpr" = "$RELEASE_KEY_FINGERPRINT" ] || { echo "::error::$f was signed by '$fpr', not the release key $RELEASE_KEY_FINGERPRINT"; exit 1; }
+          done
+          remove_keyring
+          trap - EXIT
+          [ ! -e "$home" ] || { echo "::error::the signing keyring was not removed"; exit 1; }
+          echo "signed with $RELEASE_KEY_FINGERPRINT: $files"
+
+      - name: "Remove the release signing key"
+        # Safety net for a signing step killed before its EXIT trap ran.
+        if: always()
+        shell: bash --noprofile --norc -p -eo pipefail {0}
+        run: |
+          set +x
+          set -euo pipefail
+          case "${RUNNER_TEMP:-}" in /*) ;; *) exit 0 ;; esac
+          case "$RUNNER_TEMP" in *..*) exit 0 ;; esac
+          for home in "$RUNNER_TEMP"/gnupg.*; do
+            case "$home" in *..* | *'*') continue ;; esac
+            [ -d "$home" ] && [ ! -L "$home" ] || continue
+            gpgconf --homedir "$home" --kill all > /dev/null 2>&1 || true
+            gpgconf --homedir "$home" --remove-socketdir > /dev/null 2>&1 || true
+            rm -rf -- "$home"
+          done
+
+      - name: Upload the signed dmg
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY }}
+          ENDPOINT: ${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }}
+          BUCKET: ${{ vars.R2_CODETRACER_BUCKET_NAME }}
+          REF_NAME: ${{ github.ref_name }}
+        # The runner image's aws CLI.
         run: |
-          gpg --armor --detach-sign non-nix-build/CodeTracer.dmg
-          # for now apply workaround from https://community.cloudflare.com/t/an-error-occurred-internalerror-when-calling-the-putobject-operation/764905/11:
-          #   adding `--checksum-algorithm CRC32`
-          nix shell nixpkgs#awscli2 --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp ./non-nix-build/CodeTracer.dmg s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer-${{ github.ref_name }}-arm64.dmg --checksum-algorithm CRC32
-          nix shell nixpkgs#awscli2 --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp ./non-nix-build/CodeTracer.dmg.asc s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer-${{ github.ref_name }}-arm64.dmg.asc --checksum-algorithm CRC32
-
-      - name: "Remove the release signing key"
-        # Runs whatever happened before it, including a cancelled job: stop the
-        # agent that holds the preset passphrase and delete the keyring.
-        if: always()
-        shell: bash
-        run: |
-          case "${GNUPGHOME:-}" in
-            "$RUNNER_TEMP"/gnupg.*)
-              gpgconf --kill gpg-agent || true
-              rm -rf -- "$GNUPGHOME"
-              ;;
-          esac
+          set -euo pipefail
+          # --checksum-algorithm CRC32: the R2 PutObject workaround from
+          # https://community.cloudflare.com/t/an-error-occurred-internalerror-when-calling-the-putobject-operation/764905/11
+          aws --endpoint-url="$ENDPOINT" s3 cp CodeTracer.dmg "s3://$BUCKET/CodeTracer-$REF_NAME-arm64.dmg" --checksum-algorithm CRC32
+          aws --endpoint-url="$ENDPOINT" s3 cp CodeTracer.dmg.asc "s3://$BUCKET/CodeTracer-$REF_NAME-arm64.dmg.asc" --checksum-algorithm CRC32
 
   windows-installer-build:
     needs: select
@@ -2269,6 +2406,8 @@ jobs:
     # release decision, so the gate is left in place and reported rather than
     # flipped here.
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['windows-installer-build']) && (github.ref == 'refs/heads/main') }}
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
     steps:
       # See the eph-win-x64 note at the top of this file: actions/checkout needs
       # a real git for `submodules: recursive`, provisioned by this bootstrap.
@@ -2387,8 +2526,16 @@ jobs:
           test -f non-nix-build/CodeTracer-Setup.exe \
             || { echo "non-nix-build/CodeTracer-Setup.exe was not produced" >&2; exit 1; }
 
+      - name: Record the installer's digest for the signing job
+        id: digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          sum="$(sha256sum non-nix-build/CodeTracer-Setup.exe)"
+          echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
+
       - name: Upload installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: codetracer-setup-exe
           path: non-nix-build/CodeTracer-Setup.exe
@@ -2396,114 +2543,157 @@ jobs:
           retention-days: 7
 
   windows-installer-publish:
-    # Signs the Windows installer with the release key and publishes it to R2 as
-    # CodeTracer-main-win-x64.exe(.asc), the per-`main`-build key that
-    # create-release promotes to `-latest-`/`-<tag>-` — the exact shape as the
-    # AppImage/dmg (CodeTracer-main-amd64.AppImage etc.). Runs on Linux so gpg,
-    # aws and the imported release key all come from the proven nix path.
-    runs-on: [self-hosted, linux, x64]  # CIP-5: nix job (self-hosted nixos) -> eph-linux-x64
-    # Bounded for the same reason as windows-installer-build above, and with the
-    # same dead `refs/heads/main` gate. This leg is signing + upload only, so it
-    # needs far less headroom than the build.
-    timeout-minutes: 30
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['windows-installer-publish']) && (github.ref == 'refs/heads/main') }}
+    # Publishes the Windows installer to R2 as CodeTracer-main-win-x64.exe(.asc),
+    # the per-`main`-build key that create-release promotes to `-latest-` /
+    # `-<tag>-`, the same shape as the AppImage and dmg. Same dead
+    # `refs/heads/main` gate as windows-installer-build above.
+    #
+    # Signs the Windows installer with the release key in a job of its own, on a
+    # fresh GitHub-hosted runner that checks out no code and runs no build step
+    # before the signing: the build job hands over the file and its sha256, and
+    # this job checks one against the other first. The key lives in the
+    # `release-signing` environment, and the job runs only on a push to main
+    # (which does not exist today), so no pull request or dispatch build is ever
+    # signed. Uploads come after the key is gone.
     needs: [select, windows-installer-build]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    # Download, check, sign and upload: minutes, not a build.
+    timeout-minutes: 30
+    environment: release-signing
+    permissions:
+      contents: read
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
-      - name: Checkout
-        uses: actions/checkout@v5
-        with:
-          token: ${{ steps.ci_token.outputs.token }}
-
-      - name: Install Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
-          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
-
-      # The key signs release files (`gpg --detach-sign`) and nothing else, so
-      # nothing is written to git's configuration. With git_config_global the
-      # action wrote user.signingkey and commit.gpgsign into the runner
-      # account's global git config; a persistent self-hosted runner kept
-      # them after the job, and later jobs' commits then failed to sign
-      # ("gpg: signing failed: No secret key").
-      - name: "Import the release signing key"
-        # A first-party import: the key and its passphrase are read from this
-        # step's environment only and are fed to gpg on standard input, never on a
-        # command line or to a third-party action. They are moved into shell
-        # variables and unexported before anything is started, so neither gpg nor
-        # the gpg-agent it launches inherits them. The keyring is a fresh 0700
-        # directory under RUNNER_TEMP, exported to the later steps as GNUPGHOME,
-        # and the last step of this job removes it. The agent is configured the
-        # way the previous import action configured it: the passphrase is preset
-        # for every key grip, so `gpg --detach-sign` needs no pinentry.
-        shell: bash
-        env:
-          RELEASE_GPG_KEY: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
-          RELEASE_GPG_PASSPHRASE: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
-        run: |
-          set -euo pipefail
-          key=$RELEASE_GPG_KEY
-          pass=$RELEASE_GPG_PASSPHRASE
-          unset RELEASE_GPG_KEY RELEASE_GPG_PASSPHRASE
-          [ -n "$key" ] || { echo "::error::the release signing key is not available to this job"; exit 1; }
-          umask 077
-          GNUPGHOME="$(mktemp -d "$RUNNER_TEMP/gnupg.XXXXXX")"
-          chmod 700 "$GNUPGHOME"
-          export GNUPGHOME
-          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
-          printf '%s\n' 'default-cache-ttl 21600' 'max-cache-ttl 31536000' 'allow-preset-passphrase' \
-            > "$GNUPGHOME/gpg-agent.conf"
-          gpgconf --launch gpg-agent
-          case "$key" in
-            *'-----BEGIN PGP PRIVATE KEY BLOCK-----'*) printf '%s\n' "$key" ;;
-            *) printf '%s' "$key" | base64 -d ;;
-          esac | gpg --batch --yes --import
-          key=
-          if [ -n "$pass" ]; then
-            hex="$(printf '%s' "$pass" | od -An -v -tx1 | tr -d ' \n' | tr 'abcdef' 'ABCDEF')"
-            pass=
-            grips="$(gpg --batch --with-colons --with-keygrip --list-secret-keys | awk -F: '$1 == "grp" { print $10 }')"
-            [ -n "$grips" ] || { echo "::error::no secret key was imported"; exit 1; }
-            replies="$(for grip in $grips; do printf 'PRESET_PASSPHRASE %s -1 %s\n' "$grip" "$hex"; done | gpg-connect-agent)"
-            hex=
-            if printf '%s\n' "$replies" | grep -q '^ERR'; then
-              echo "::error::gpg-agent refused the passphrase preset"
-              exit 1
-            fi
-          fi
-          gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print "imported key " $10; exit }'
-
-      - name: Download installer artifact
-        uses: actions/download-artifact@v4
+      - name: Download the installer
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: codetracer-setup-exe
           path: .
 
-      - name: Sign and upload
+      - name: Check the installer against the build job's digest
+        shell: bash --noprofile --norc -p -eo pipefail {0}
+        env:
+          EXPECTED_SHA256: ${{ needs.windows-installer-build.outputs.sha256 }}
+          SIGN_FILES: CodeTracer-Setup.exe
+        run: |
+          set +x
+          set -euo pipefail
+          set -f
+          case "$EXPECTED_SHA256" in '' | *[!0-9a-f]*) echo "::error::the build job reported no sha256 for $SIGN_FILES"; exit 1 ;; esac
+          [ "${#EXPECTED_SHA256}" -eq 64 ] || { echo "::error::malformed sha256 '$EXPECTED_SHA256'"; exit 1; }
+          case "$SIGN_FILES" in '' | /* | -* | *..* | *' '*) echo "::error::refusing '$SIGN_FILES'"; exit 1 ;; esac
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$SIGN_FILES" | sha256sum --check --strict -
+
+      - name: "Sign with the release key"
+        # Import, sign and remove the key in ONE step. Only the runner's bash and
+        # gpg run while it is loaded: no action, no nix shell and no repository
+        # code. The key and passphrase leave the environment before any program
+        # starts and reach gpg on standard input only; the passphrase goes through
+        # loopback pinentry, so the agent is never preset and nothing is written to
+        # GITHUB_ENV. `bash -p` ignores BASH_ENV, SHELLOPTS and imported functions an
+        # earlier step could have planted. The EXIT trap removes the keyring and
+        # stops its gpg daemons on success and on failure.
+        shell: bash --noprofile --norc -p -eo pipefail {0}
+        env:
+          RELEASE_GPG_KEY: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
+          RELEASE_GPG_PASSPHRASE: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
+          SIGN_DIR: .
+          SIGN_FILES: CodeTracer-Setup.exe
+          WRITE_SHA256SUMS: "false"
+        run: |
+          set +x
+          set -euo pipefail
+          set -f
+          umask 077
+          key=$RELEASE_GPG_KEY
+          pass=$RELEASE_GPG_PASSPHRASE
+          unset RELEASE_GPG_KEY RELEASE_GPG_PASSPHRASE
+          # A secret pasted into the settings page can end in a newline. Drop trailing
+          # CR, LF and spaces, as the previous import action's input trim did.
+          while :; do case $key in *$'\r' | *$'\n' | *' ') key=${key%?} ;; *) break ;; esac; done
+          while :; do case $pass in *$'\r' | *$'\n' | *' ') pass=${pass%?} ;; *) break ;; esac; done
+          [ -n "$key" ] || { echo "::error::the release signing key is not available to this job"; exit 1; }
+          case "${RUNNER_TEMP:-}" in /*) ;; *) echo "::error::RUNNER_TEMP is not an absolute path"; exit 1 ;; esac
+          case "$RUNNER_TEMP" in *..*) echo "::error::RUNNER_TEMP contains '..'"; exit 1 ;; esac
+          # Without /run/user/<uid>, gpg-agent puts its sockets in the keyring, and a
+          # socket path may be at most 104 bytes on macOS and 108 on Linux.
+          if [ "${#RUNNER_TEMP}" -gt 70 ]; then
+            echo "::error::RUNNER_TEMP is ${#RUNNER_TEMP} characters long; the gpg-agent socket under it needs at most 70"
+            exit 1
+          fi
+          cd -- "$SIGN_DIR"
+          for f in $SIGN_FILES; do
+            case "$f" in '' | /* | -* | *..*) echo "::error::refusing to sign '$f'"; exit 1 ;; esac
+            [ -f "$f" ] && [ ! -L "$f" ] || { echo "::error::$f is not a regular file"; exit 1; }
+          done
+          home="$(mktemp -d "$RUNNER_TEMP/gnupg.XXXXXX")"
+          remove_keyring() {
+            case "$home" in *..*) return 0 ;; "$RUNNER_TEMP"/gnupg.*) ;; *) return 0 ;; esac
+            [ -d "$home" ] && [ ! -L "$home" ] || return 0
+            gpgconf --homedir "$home" --kill all > /dev/null 2>&1 || true
+            gpgconf --homedir "$home" --remove-socketdir > /dev/null 2>&1 || true
+            rm -rf -- "$home"
+          }
+          trap remove_keyring EXIT
+          trap 'exit 1' HUP INT TERM
+          export GNUPGHOME="$home"
+          case "$key" in
+            *'-----BEGIN PGP PRIVATE KEY BLOCK-----'*) printf '%s\n' "$key" ;;
+            *) printf '%s' "$key" | tr -d '\r\n\t ' | base64 -d ;;
+          esac | gpg --batch --yes --import
+          key=
+          files=$SIGN_FILES
+          if [ "$WRITE_SHA256SUMS" = true ]; then
+            # shellcheck disable=SC2086 # a word list, split on purpose (globbing is off)
+            sha256sum -- $SIGN_FILES > SHA256SUMS
+            files="$files SHA256SUMS"
+          fi
+          for f in $files; do
+            printf '%s' "$pass" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --armor --detach-sign -- "$f"
+          done
+          pass=
+          for f in $files; do
+            fpr="$(gpg --batch --status-fd 1 --verify -- "$f.asc" "$f" 2> /dev/null | awk '$2 == "VALIDSIG" { print $12 }')"
+            [ "$fpr" = "$RELEASE_KEY_FINGERPRINT" ] || { echo "::error::$f was signed by '$fpr', not the release key $RELEASE_KEY_FINGERPRINT"; exit 1; }
+          done
+          remove_keyring
+          trap - EXIT
+          [ ! -e "$home" ] || { echo "::error::the signing keyring was not removed"; exit 1; }
+          echo "signed with $RELEASE_KEY_FINGERPRINT: $files"
+
+      - name: "Remove the release signing key"
+        # Safety net for a signing step killed before its EXIT trap ran.
+        if: always()
+        shell: bash --noprofile --norc -p -eo pipefail {0}
+        run: |
+          set +x
+          set -euo pipefail
+          case "${RUNNER_TEMP:-}" in /*) ;; *) exit 0 ;; esac
+          case "$RUNNER_TEMP" in *..*) exit 0 ;; esac
+          for home in "$RUNNER_TEMP"/gnupg.*; do
+            case "$home" in *..* | *'*') continue ;; esac
+            [ -d "$home" ] && [ ! -L "$home" ] || continue
+            gpgconf --homedir "$home" --kill all > /dev/null 2>&1 || true
+            gpgconf --homedir "$home" --remove-socketdir > /dev/null 2>&1 || true
+            rm -rf -- "$home"
+          done
+
+      - name: Checkout (for the version only, after the key is gone)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: source
+          persist-credentials: false
+
+      - name: Upload the signed Windows installer
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY }}
           ENDPOINT: ${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }}
           BUCKET: ${{ vars.R2_CODETRACER_BUCKET_NAME }}
+          REF_NAME: ${{ github.ref_name }}
+        # The runner image's aws CLI.
         run: |
           set -euo pipefail
-          aws_cmd() {
-            nix develop .#devShells.x86_64-linux.default --command \
-              aws --endpoint-url="$ENDPOINT" "$@"
-          }
-          nix develop .#devShells.x86_64-linux.default --command \
-            gpg --armor --detach-sign CodeTracer-Setup.exe
-
           # SELF-PROMOTION: this leg publishes the win installer to the
           # per-`main`-build key AND to the `-<version>-` / `-latest-` release
           # keys itself, rather than leaving the latter to create-release.
@@ -2520,30 +2710,17 @@ jobs:
           # get.codetracer.com/pwsh (which downloads CodeTracer-latest-win-x64.exe)
           # resolves in the same release. Every push to `main` is a release, so
           # advancing `-latest-` here matches the release model.
-          YEAR=$(grep 'CodeTracerYear\*' src/ct/version.nim | sed 's/.*= //' | tr -d '[:space:]')
-          MONTH=$(printf '%02d' "$(grep 'CodeTracerMonth\*' src/ct/version.nim | sed 's/.*= //' | tr -d '[:space:]')")
-          BUILD=$(grep 'CodeTracerBuild\*' src/ct/version.nim | sed 's/.*= //' | tr -d '[:space:]')
+          YEAR=$(grep 'CodeTracerYear\*' source/src/ct/version.nim | sed 's/.*= //' | tr -d '[:space:]')
+          MONTH=$(printf '%02d' "$(grep 'CodeTracerMonth\*' source/src/ct/version.nim | sed 's/.*= //' | tr -d '[:space:]')")
+          BUILD=$(grep 'CodeTracerBuild\*' source/src/ct/version.nim | sed 's/.*= //' | tr -d '[:space:]')
           VERSION="$YEAR.$MONTH.$BUILD"
 
-          for slot in "${{ github.ref_name }}" "$VERSION" latest; do
-            aws_cmd s3 cp CodeTracer-Setup.exe \
+          for slot in "$REF_NAME" "$VERSION" latest; do
+            aws --endpoint-url="$ENDPOINT" s3 cp CodeTracer-Setup.exe \
               "s3://$BUCKET/CodeTracer-$slot-win-x64.exe" --checksum-algorithm CRC32
-            aws_cmd s3 cp CodeTracer-Setup.exe.asc \
+            aws --endpoint-url="$ENDPOINT" s3 cp CodeTracer-Setup.exe.asc \
               "s3://$BUCKET/CodeTracer-$slot-win-x64.exe.asc" --checksum-algorithm CRC32
           done
-
-      - name: "Remove the release signing key"
-        # Runs whatever happened before it, including a cancelled job: stop the
-        # agent that holds the preset passphrase and delete the keyring.
-        if: always()
-        shell: bash
-        run: |
-          case "${GNUPGHOME:-}" in
-            "$RUNNER_TEMP"/gnupg.*)
-              gpgconf --kill gpg-agent || true
-              rm -rf -- "$GNUPGHOME"
-              ;;
-          esac
 
   dmg-lib-check:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['dmg-lib-check']) }}
@@ -4644,6 +4821,180 @@ jobs:
           git tag -a "$YEAR.$MONTH.$BUILD" -m "Release $YEAR.$MONTH.$BUILD" || echo "Tag already exists"
           (git push origin "$YEAR.$MONTH.$BUILD" && echo "tag=$YEAR.$MONTH.$BUILD" >> $GITHUB_OUTPUT) || echo "Tag already exists"
 
+  release-resources:
+    # Packs resources/ for the release and hands it to sign-release-resources.
+    # It waits for the signed AppImage and dmg, which create-release promotes.
+    needs: [select, push-tag, sign-appimage, sign-dmg]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-tag.outputs.tag != '' }}
+    runs-on: ubuntu-24.04
+    # A checkout and one tar: a few minutes.
+    timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Pack the resource tarball
+        id: digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar cfJ resources.tar.xz resources/
+          sum="$(sha256sum resources.tar.xz)"
+          echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the tarball to the signing job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: codetracer-resources
+          path: resources.tar.xz
+          if-no-files-found: error
+          retention-days: 3
+
+  sign-release-resources:
+    # Signs the release's resources.tar.xz with the release key in a job of its
+    # own, on a fresh GitHub-hosted runner that checks out no code and runs no
+    # build step before the signing: the build job hands over the file and its
+    # sha256, and this job checks one against the other first. The key lives in
+    # the `release-signing` environment, and the job runs only on a push to main
+    # (which does not exist today), so no pull request or dispatch build is ever
+    # signed. Uploads come after the key is gone.
+    needs: [push-tag, release-resources]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-tag.outputs.tag != '' }}
+    runs-on: ubuntu-24.04
+    # Download, check, sign and upload: minutes, not a build.
+    timeout-minutes: 15
+    environment: release-signing
+    permissions:
+      contents: read
+    steps:
+      - name: Download the resource tarball
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: codetracer-resources
+          path: .
+
+      - name: Check the resource tarball against the build job's digest
+        shell: bash --noprofile --norc -p -eo pipefail {0}
+        env:
+          EXPECTED_SHA256: ${{ needs.release-resources.outputs.sha256 }}
+          SIGN_FILES: resources.tar.xz
+        run: |
+          set +x
+          set -euo pipefail
+          set -f
+          case "$EXPECTED_SHA256" in '' | *[!0-9a-f]*) echo "::error::the build job reported no sha256 for $SIGN_FILES"; exit 1 ;; esac
+          [ "${#EXPECTED_SHA256}" -eq 64 ] || { echo "::error::malformed sha256 '$EXPECTED_SHA256'"; exit 1; }
+          case "$SIGN_FILES" in '' | /* | -* | *..* | *' '*) echo "::error::refusing '$SIGN_FILES'"; exit 1 ;; esac
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$SIGN_FILES" | sha256sum --check --strict -
+
+      - name: "Sign with the release key"
+        # Import, sign and remove the key in ONE step. Only the runner's bash and
+        # gpg run while it is loaded: no action, no nix shell and no repository
+        # code. The key and passphrase leave the environment before any program
+        # starts and reach gpg on standard input only; the passphrase goes through
+        # loopback pinentry, so the agent is never preset and nothing is written to
+        # GITHUB_ENV. `bash -p` ignores BASH_ENV, SHELLOPTS and imported functions an
+        # earlier step could have planted. The EXIT trap removes the keyring and
+        # stops its gpg daemons on success and on failure.
+        shell: bash --noprofile --norc -p -eo pipefail {0}
+        env:
+          RELEASE_GPG_KEY: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
+          RELEASE_GPG_PASSPHRASE: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
+          SIGN_DIR: .
+          SIGN_FILES: resources.tar.xz
+          WRITE_SHA256SUMS: "false"
+        run: |
+          set +x
+          set -euo pipefail
+          set -f
+          umask 077
+          key=$RELEASE_GPG_KEY
+          pass=$RELEASE_GPG_PASSPHRASE
+          unset RELEASE_GPG_KEY RELEASE_GPG_PASSPHRASE
+          # A secret pasted into the settings page can end in a newline. Drop trailing
+          # CR, LF and spaces, as the previous import action's input trim did.
+          while :; do case $key in *$'\r' | *$'\n' | *' ') key=${key%?} ;; *) break ;; esac; done
+          while :; do case $pass in *$'\r' | *$'\n' | *' ') pass=${pass%?} ;; *) break ;; esac; done
+          [ -n "$key" ] || { echo "::error::the release signing key is not available to this job"; exit 1; }
+          case "${RUNNER_TEMP:-}" in /*) ;; *) echo "::error::RUNNER_TEMP is not an absolute path"; exit 1 ;; esac
+          case "$RUNNER_TEMP" in *..*) echo "::error::RUNNER_TEMP contains '..'"; exit 1 ;; esac
+          # Without /run/user/<uid>, gpg-agent puts its sockets in the keyring, and a
+          # socket path may be at most 104 bytes on macOS and 108 on Linux.
+          if [ "${#RUNNER_TEMP}" -gt 70 ]; then
+            echo "::error::RUNNER_TEMP is ${#RUNNER_TEMP} characters long; the gpg-agent socket under it needs at most 70"
+            exit 1
+          fi
+          cd -- "$SIGN_DIR"
+          for f in $SIGN_FILES; do
+            case "$f" in '' | /* | -* | *..*) echo "::error::refusing to sign '$f'"; exit 1 ;; esac
+            [ -f "$f" ] && [ ! -L "$f" ] || { echo "::error::$f is not a regular file"; exit 1; }
+          done
+          home="$(mktemp -d "$RUNNER_TEMP/gnupg.XXXXXX")"
+          remove_keyring() {
+            case "$home" in *..*) return 0 ;; "$RUNNER_TEMP"/gnupg.*) ;; *) return 0 ;; esac
+            [ -d "$home" ] && [ ! -L "$home" ] || return 0
+            gpgconf --homedir "$home" --kill all > /dev/null 2>&1 || true
+            gpgconf --homedir "$home" --remove-socketdir > /dev/null 2>&1 || true
+            rm -rf -- "$home"
+          }
+          trap remove_keyring EXIT
+          trap 'exit 1' HUP INT TERM
+          export GNUPGHOME="$home"
+          case "$key" in
+            *'-----BEGIN PGP PRIVATE KEY BLOCK-----'*) printf '%s\n' "$key" ;;
+            *) printf '%s' "$key" | tr -d '\r\n\t ' | base64 -d ;;
+          esac | gpg --batch --yes --import
+          key=
+          files=$SIGN_FILES
+          if [ "$WRITE_SHA256SUMS" = true ]; then
+            # shellcheck disable=SC2086 # a word list, split on purpose (globbing is off)
+            sha256sum -- $SIGN_FILES > SHA256SUMS
+            files="$files SHA256SUMS"
+          fi
+          for f in $files; do
+            printf '%s' "$pass" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --armor --detach-sign -- "$f"
+          done
+          pass=
+          for f in $files; do
+            fpr="$(gpg --batch --status-fd 1 --verify -- "$f.asc" "$f" 2> /dev/null | awk '$2 == "VALIDSIG" { print $12 }')"
+            [ "$fpr" = "$RELEASE_KEY_FINGERPRINT" ] || { echo "::error::$f was signed by '$fpr', not the release key $RELEASE_KEY_FINGERPRINT"; exit 1; }
+          done
+          remove_keyring
+          trap - EXIT
+          [ ! -e "$home" ] || { echo "::error::the signing keyring was not removed"; exit 1; }
+          echo "signed with $RELEASE_KEY_FINGERPRINT: $files"
+
+      - name: "Remove the release signing key"
+        # Safety net for a signing step killed before its EXIT trap ran.
+        if: always()
+        shell: bash --noprofile --norc -p -eo pipefail {0}
+        run: |
+          set +x
+          set -euo pipefail
+          case "${RUNNER_TEMP:-}" in /*) ;; *) exit 0 ;; esac
+          case "$RUNNER_TEMP" in *..*) exit 0 ;; esac
+          for home in "$RUNNER_TEMP"/gnupg.*; do
+            case "$home" in *..* | *'*') continue ;; esac
+            [ -d "$home" ] && [ ! -L "$home" ] || continue
+            gpgconf --homedir "$home" --kill all > /dev/null 2>&1 || true
+            gpgconf --homedir "$home" --remove-socketdir > /dev/null 2>&1 || true
+            rm -rf -- "$home"
+          done
+
+      - name: Hand the signed tarball to create-release
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: codetracer-resources-signed
+          path: |
+            resources.tar.xz
+            resources.tar.xz.asc
+          if-no-files-found: error
+          retention-days: 3
+
   create-release:
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # NO SAMPLE OF ANY KIND: 0 success, 0 failure, 7 zero-length cancellations --
@@ -4651,8 +5002,10 @@ jobs:
     # measured: `gh release create` plus upload of the artefacts `push-tag`'s
     # ancestors already built.
     timeout-minutes: 30
-    needs: [select, push-tag]
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['create-release']) && (((startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')) || needs.push-tag.outputs.tag != '') && !github.event['codetracer-ci']) }}
+    needs: [select, push-tag, sign-release-resources]
+    # Signing runs only on a push to main (sign-release-resources), so a
+    # dispatch on a tag ref no longer creates a release.
+    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['create-release']) && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-tag.outputs.tag != '' && !github.event['codetracer-ci'] }}
     permissions:
       contents: "write"
     steps:
@@ -4670,9 +5023,10 @@ jobs:
           owner: metacraft-labs
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           token: ${{ steps.ci_token.outputs.token }}
+
       - name: Install Nix and configure private repository authentication
         # The shared action keeps the Git credential in job-scoped headers,
         # scoped to our organization, and removes stale token-bearing rewrites
@@ -4685,62 +5039,23 @@ jobs:
           attic-token: ${{ secrets.ATTIC_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
 
-      # The key signs release files (`gpg --detach-sign`) and nothing else, so
-      # nothing is written to git's configuration. With git_config_global the
-      # action wrote user.signingkey and commit.gpgsign into the runner
-      # account's global git config; a persistent self-hosted runner kept
-      # them after the job, and later jobs' commits then failed to sign
-      # ("gpg: signing failed: No secret key").
-      - name: "Import the release signing key"
-        # A first-party import: the key and its passphrase are read from this
-        # step's environment only and are fed to gpg on standard input, never on a
-        # command line or to a third-party action. They are moved into shell
-        # variables and unexported before anything is started, so neither gpg nor
-        # the gpg-agent it launches inherits them. The keyring is a fresh 0700
-        # directory under RUNNER_TEMP, exported to the later steps as GNUPGHOME,
-        # and the last step of this job removes it. The agent is configured the
-        # way the previous import action configured it: the passphrase is preset
-        # for every key grip, so `gpg --detach-sign` needs no pinentry.
+      - name: Download the signed resource tarball
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: codetracer-resources-signed
+          path: .
+
+      - name: Load the release public key for verification
+        # The committed public key, in a keyring that holds no secret: the promotion
+        # below checks the artifacts' signatures against it.
         shell: bash
-        env:
-          RELEASE_GPG_KEY: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY }}
-          RELEASE_GPG_PASSPHRASE: ${{ secrets.CODETRACER_AUR_GPG_PRIVATE_KEY_PASS }}
         run: |
           set -euo pipefail
-          key=$RELEASE_GPG_KEY
-          pass=$RELEASE_GPG_PASSPHRASE
-          unset RELEASE_GPG_KEY RELEASE_GPG_PASSPHRASE
-          [ -n "$key" ] || { echo "::error::the release signing key is not available to this job"; exit 1; }
-          umask 077
-          GNUPGHOME="$(mktemp -d "$RUNNER_TEMP/gnupg.XXXXXX")"
-          chmod 700 "$GNUPGHOME"
+          GNUPGHOME="$(mktemp -d "$RUNNER_TEMP/pubring.XXXXXX")"
           export GNUPGHOME
           echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
-          printf '%s\n' 'default-cache-ttl 21600' 'max-cache-ttl 31536000' 'allow-preset-passphrase' \
-            > "$GNUPGHOME/gpg-agent.conf"
-          gpgconf --launch gpg-agent
-          case "$key" in
-            *'-----BEGIN PGP PRIVATE KEY BLOCK-----'*) printf '%s\n' "$key" ;;
-            *) printf '%s' "$key" | base64 -d ;;
-          esac | gpg --batch --yes --import
-          key=
-          if [ -n "$pass" ]; then
-            hex="$(printf '%s' "$pass" | od -An -v -tx1 | tr -d ' \n' | tr 'abcdef' 'ABCDEF')"
-            pass=
-            grips="$(gpg --batch --with-colons --with-keygrip --list-secret-keys | awk -F: '$1 == "grp" { print $10 }')"
-            [ -n "$grips" ] || { echo "::error::no secret key was imported"; exit 1; }
-            replies="$(for grip in $grips; do printf 'PRESET_PASSPHRASE %s -1 %s\n' "$grip" "$hex"; done | gpg-connect-agent)"
-            hex=
-            if printf '%s\n' "$replies" | grep -q '^ERR'; then
-              echo "::error::gpg-agent refused the passphrase preset"
-              exit 1
-            fi
-          fi
-          gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print "imported key " $10; exit }'
-      - name: Create resource tarball
-        run: |
-          nix develop .#devShells.x86_64-linux.default --command bash -c "tar cfJ resources.tar.xz resources/"
-          nix develop .#devShells.x86_64-linux.default --command bash -c "gpg --detach-sign resources.tar.xz"
+          gpg --batch --import .github/release-signing/CodeTracer.pub.asc
+
       - name: Promote the just-built artifacts to the release tag
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY_ID }}
@@ -4770,8 +5085,8 @@ jobs:
             aws_cmd s3 cp "s3://$BUCKET/$f" "$f"
           done
 
-          # A tag artifact must be the SIGNED artifact. The release GPG key was
-          # imported above (import-gpg), so its public half is in the keyring;
+          # A tag artifact must be the SIGNED artifact. The release key's public
+          # half was loaded above, from the committed key, so
           # verify each detached signature against the bytes we are about to
           # publish before we publish them. A bad or missing signature fails the
           # release rather than shipping unverifiable bytes under a version tag.
@@ -4837,7 +5152,7 @@ jobs:
           [![Download PGP Key](https://img.shields.io/badge/Download-PGP%20key-blue?style=for-the-badge)](https://downloads.codetracer.com/CodeTracer.pub.asc)" >> release_changelog.md
 
       - name: Create Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           body_path: "release_changelog.md"
           draft: true
@@ -4848,17 +5163,13 @@ jobs:
           generate_release_notes: false
           tag_name: "${{ needs.push-tag.outputs.tag }}"
 
-      - name: "Remove the release signing key"
-        # Runs whatever happened before it, including a cancelled job: stop the
-        # agent that holds the preset passphrase and delete the keyring.
+      - name: Stop the verification keyring's gpg daemons
+        # The keyring holds only the public key; this stops the daemons gpg started for it.
         if: always()
         shell: bash
         run: |
           case "${GNUPGHOME:-}" in
-            "$RUNNER_TEMP"/gnupg.*)
-              gpgconf --kill gpg-agent || true
-              rm -rf -- "$GNUPGHOME"
-              ;;
+            "$RUNNER_TEMP"/pubring.*) gpgconf --kill all || true ;;
           esac
 
   queue-watchdog:
