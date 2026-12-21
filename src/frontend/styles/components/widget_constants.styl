@@ -13,6 +13,17 @@
 // there; keep the two definitions identical.
 CONTROL_GAP = unit(gap-control / 16, 'rem')
 
+// Control heights (D-90): the four button heights, 32 / 28 / 24 / 20, with `md`
+// kept as a name for 24.  button.styl defines them again, identically, because
+// D-90's guard reads them there; keep the two definitions identical.  Here for
+// the sheets the editor pane builds without button.styl (flow, tracepoint, the
+// low-level editor), which otherwise left the names unresolved in its CSS.
+CONTROL_HEIGHT_XL = 2rem
+CONTROL_HEIGHT_LG = 1.75rem
+CONTROL_HEIGHT_MD = 1.5rem
+CONTROL_HEIGHT_SM = 1.5rem
+CONTROL_HEIGHT_XS = 1.25rem
+
 // List hover — ONE hover for every row of a list, table or tree in a panel: the
 // row's background becomes LIST_HOVER_BG (below), across the whole row, with
 // square corners, and nothing else changes — not the text colour, not a border.

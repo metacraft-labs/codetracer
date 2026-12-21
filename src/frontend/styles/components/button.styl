@@ -4,22 +4,27 @@
 
 // Control heights — ONE scale for buttons, icon buttons and inputs, so a button
 // beside a field is the same height as the field and the size of a control says
-// where it belongs:
+// where it belongs.  FOUR heights, 4px apart (Nikolay, 2026-12-21, D-90: there
+// were about 22 in the app and the Figma library together):
 //
-//   extra large  34px  the welcome screens: their form fields and buttons
-//   large        28px  the caption bar: the command prompt and its controls
-//   medium       26px  controls inside a panel: search and filter fields, and
-//                      the buttons beside them
-//   small        24px  compact controls
+//   extra large  32px  the welcome screens: their form fields and buttons
+//   large        28px  the caption bar and the menu bar
+//   small        24px  controls inside a panel: toolbars, search and filter
+//                      fields, the buttons beside them
 //   extra small  20px  inline controls inside rows, e.g. the event log's Rows
+//
+// A control takes the height of WHERE it sits, not the nearest number.
+// `medium` is kept as a name only, so the markup does not have to change: it is
+// the panel size, 24px, the same as `small` (it was 26px).  Nothing may set a
+// button's height to a value off this scale.
 //
 // Defined here because this file is imported first (codetracer.styl), so every
 // component sees it; input.styl's INPUT_HEIGHT_* are these same values.  `rem`
 // so each step is a whole pixel at the 16px root wherever the control sits —
 // the icon-button sizes below were `em` and resolved differently per container.
-CONTROL_HEIGHT_XL = 2.125rem
+CONTROL_HEIGHT_XL = 2rem
 CONTROL_HEIGHT_LG = 1.75rem
-CONTROL_HEIGHT_MD = 1.625rem
+CONTROL_HEIGHT_MD = 1.5rem
 CONTROL_HEIGHT_SM = 1.5rem
 CONTROL_HEIGHT_XS = 1.25rem
 
@@ -90,6 +95,20 @@ key-focus()
   outline: KEY_FOCUS_WIDTH solid KEY_FOCUS_COLOR !important
   outline-offset: -(KEY_FOCUS_WIDTH) !important
   box-shadow: none !important
+
+// D-90: a BUTTON's keyboard focus is the Figma `button` / `icon-button`
+// "focused" ring (Nikolay, 2026-12-21): 2px of `border/focus` drawn 2px OUTSIDE
+// the button, so a clear gap separates it from the button's own outline or
+// fill.  Only design-system buttons (`ct-button-*`); every other control keeps
+// key-focus() above (D-16).  An outline, so it follows the 4px corners and
+// takes no layout; a button inside a container that clips its overflow can
+// lose part of the ring.
+BUTTON_FOCUS_WIDTH = 0.125rem
+BUTTON_FOCUS_GAP = 0.125rem
+
+button-focus-ring()
+  outline: BUTTON_FOCUS_WIDTH solid colors-ui-border-focus !important
+  outline-offset: BUTTON_FOCUS_GAP !important
 
 BUTTON_TRANSITION_TIMING = 100ms ease
 BUTTON_TRANSITION = background-color BUTTON_TRANSITION_TIMING, color BUTTON_TRANSITION_TIMING, border-color BUTTON_TRANSITION_TIMING
@@ -441,6 +460,12 @@ button
     key-focus()
     color: colors-ui-text-primary-body
 
+// D-90: the design-system buttons' ring (button-focus-ring, above) instead of
+// key-focus.  Keyboard mode only, as the catch-all in shared_widgets.styl,
+// which leaves these buttons out.
+html:not([data-focus-mode="mouse"]) [class*="ct-button-"]:focus-visible:not(:disabled)
+  button-focus-ring()
+
   &:disabled
     // `colors-ui-text-disabled-default` was never a token. The generated set
     // spells it `colors-ui-text-primary-disabled` (`generated/mapped.styl`),
@@ -475,40 +500,50 @@ button
 //
 // A set height, not vertical padding: padding made the height whatever the
 // label's line box came to (about 31px for `md`), off every other control.
-// The horizontal padding is unchanged; `align-items` centres the label.
-// xl keeps lg's side padding: it gains height, not width.  At 1em the welcome
-// screen's five start options overran their row by 7px.
+//
+// D-90 (Nikolay, 2026-12-21): the Figma library's `button` component is the
+// source of truth for every size — height, side padding, the space between an
+// icon and the label, the type size and the 4px corners:
+//
+//   size  height  side  icon gap  type
+//   xl    32px    14px  8px       14px (body/body-md)   welcome screens
+//   lg    28px    12px  8px       14px (body/body-md)   caption bar, menu bar
+//   md    24px     8px  6px       12px (body/body-sm)   panels (= sm)
+//   sm    24px     8px  6px       12px (body/body-sm)   panels
+//   xs    20px     6px  6px       12px (body/body-sm)   rows, inline
+//
+// In rem, not em: the padding was a share of the type size, so the same button
+// came out a pixel wider or narrower depending on the panel it sat in.  The
+// corners override the 0.5em-based radius on `button` above, which gave a
+// 14px label 5px corners.
+button-size(height, side, gap, type-size, type-line)
+  height: height
+  padding: 0 side
+  column-gap: gap
+  align-items: center
+  font-size: type-size
+  line-height: type-line
+  border-radius: CONTROL_RADIUS !important
+
 [class*="ct-button-xl-"]
 [class*="ct-button-text-xl-"]
-  height: CONTROL_HEIGHT_XL
-  padding: 0 0.875em
-  align-items: center
-  // The xl form fields' 6px (`.ct-input-form`), so the two match side by side.
-  border-radius: 0.25rem !important
+  button-size(CONTROL_HEIGHT_XL, 0.875rem, 0.5rem, 0.875rem, 1.25rem)
 
 [class*="ct-button-lg-"]
 [class*="ct-button-text-lg-"]
-  height: CONTROL_HEIGHT_LG
-  padding: 0 0.875em
-  align-items: center
+  button-size(CONTROL_HEIGHT_LG, 0.75rem, 0.5rem, 0.875rem, 1.25rem)
 
 [class*="ct-button-md-"]
 [class*="ct-button-text-md-"]
-  height: CONTROL_HEIGHT_MD
-  padding: 0 0.75em
-  align-items: center
+  button-size(CONTROL_HEIGHT_MD, 0.5rem, 0.375rem, 0.75rem, 1rem)
 
 [class*="ct-button-sm-"]
 [class*="ct-button-text-sm-"]
-  height: CONTROL_HEIGHT_SM
-  padding: 0 0.625em
-  align-items: center
+  button-size(CONTROL_HEIGHT_SM, 0.5rem, 0.375rem, 0.75rem, 1rem)
 
 [class*="ct-button-xs-"]
 [class*="ct-button-text-xs-"]
-  height: CONTROL_HEIGHT_XS
-  padding: 0 0.5em
-  align-items: center
+  button-size(CONTROL_HEIGHT_XS, 0.375rem, 0.375rem, 0.75rem, 1rem)
 
 // TODO: For now restrict to button class -
 // later on maybe combine the three styles?
@@ -538,12 +573,30 @@ button
     background-color: colors-ui-surface-action-primary-hover !important
     color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-action-primary-hover)
 
+  // D-90: on, open or pressed — the Figma `button` primary "selected" state —
+  // keeps the hover's darker fill, so a primary toggle shows it is on.
+  &.open
+  &.active
+  &[aria-expanded="true"]
+  &[aria-pressed="true"]
+    background-color: colors-ui-surface-action-primary-hover !important
+
   // The fill stays (D-20), so the grey disabled text would all but vanish on it
   // (#727272 on #6366F1 is 1.1:1).  Its own text colour, dimmed, stays readable.
   // Light keeps more of it (0.7, 3.4:1 on brand/600), so it still reads (D-44).
+  // D-90: a disabled primary button turns grey — `surface/primary/disabled`
+  // behind `text/primary/disabled`, the Figma `button` primary "disabled"
+  // state (Nikolay, 2026-12-21).  This replaces D-20's "keep the fill" for
+  // primary buttons only; the other buttons still change only text and border.
+  // The grey fill is the panel's own colour (#282828), so on a panel the box
+  // vanished and left grey words: a 0.5px `border/disabled` outline, the other
+  // disabled buttons' line, keeps its shape (Nikolay, 2026-12-21).
+  // `box-sizing: border-box` (on `button`) keeps the size.
   &:disabled
-    color: rgba(colors-ui-text-on-action-primary, by-mode(0.5, 0.7)) !important
-    // The icon dims with the label (D-20): back to the label's colour.
+    background-color: colors-ui-surface-primary-disabled !important
+    color: colors-ui-text-primary-disabled !important
+    border: BUTTON_BORDER_WIDTH solid colors-ui-border-disabled !important
+    // The icon follows the label: back to its colour.
     --ct-icon-color: currentColor
 
 // Secondary and tertiary are one look now: the button look (top of this file).
@@ -568,13 +621,15 @@ button
 
 // -- Icon-buttons --
 //
-// Square, one step of the control scale each: xl 34, lg 28, md 26, sm 24,
-// xs 20.
+// Square, one step of the control scale each: xl 32, lg 28, md = sm 24,
+// xs 20 (D-90).
 [class*="ct-button-image-"]
   background-position: center
   background-size: auto 1em !important
   background-repeat: no-repeat
-  border-radius: calc(max(0rem, 0.375em - 0.125rem)) !important
+  // D-90: 4px corners at every size, as the Figma `icon-button` (it was
+  // 0.375em - 2px, which followed the type size of the panel).
+  border-radius: CONTROL_RADIUS !important
   padding: 0
   // `button` is already `display: inline-flex`; these two centre an inline
   // SVG mark the way `background-position: center` centred the images that

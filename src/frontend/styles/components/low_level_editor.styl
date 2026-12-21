@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "widget_constants"
 @import "font_stacks"
 // Every scrollbar's bright thumb (shared_widgets.styl), for sheets compiled
 // without it.
@@ -564,7 +565,7 @@ SCROLLBAR_THUMB_BRIGHT ?= by-mode(colors-neutral-cold-300, colors-neutral-stone-
   align-items: center
   justify-content: center
   flex: 0 0 auto
-  height: 1.1875rem
+  height: CONTROL_HEIGHT_XS // D-90 (was 19px)
   padding: 0 0.4375rem
   margin: 0 0.25rem 0 0.5rem
   border: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.18), colors-ui-border-secondary)

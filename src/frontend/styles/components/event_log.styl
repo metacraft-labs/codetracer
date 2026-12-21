@@ -879,8 +879,9 @@ if COLOR_MODE is defined and COLOR_MODE == "Light"
 
   .eventLog-toolbar .eventLog-filter-button,
   .eventLog-toolbar .eventLog-columns-button
-    width: 1.625rem
-    min-width: 1.625rem
+    // D-90: square at the panel control height.
+    width: CONTROL_HEIGHT_MD
+    min-width: CONTROL_HEIGHT_MD
     padding: 0
 
 // 22rem: the Messages header keeps its chevron and count; its word goes, the

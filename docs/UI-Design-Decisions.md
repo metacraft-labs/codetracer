@@ -225,6 +225,8 @@ only required at WCAG's AAA level, and an outer ring would crowd these dense pan
 in place of a filled row; the command palette follows D-28. Do not give a control its own focus ring, and do not
 remove one. Text fields show it only when reached with Tab. (2026-11-02)
 
+Buttons (`ct-button-*`) take a ring outside instead since 2026-12-21 (D-90).
+
 ```guard
 src/frontend/styles/components/button.styl :: KEY_FOCUS_WIDTH = 0.09375rem
 src/frontend/styles/components/button.styl :: by-mode(colors-blue-500, colors-blue-600)
@@ -279,6 +281,8 @@ Disabled changes only the text, the icon or the border, depending on the kind of
 button. The fill stays as it is on an enabled button, at rest and on hover, and the
 whole button is never faded with `opacity`. Applies to every kind of button,
 including primary ones and the welcome screens' own look (D-14). (2026-11-02)
+
+Primary buttons turn grey when disabled since 2026-12-21 (D-90).
 
 ```guard
 src/frontend/styles/components/button.styl :: Disabled changes only the text, the icon or the border, never the fill
@@ -2549,6 +2553,77 @@ src/frontend/viewmodel/views/isonim_sequence_diagram_view.nim :: renderAgentHarb
 src/frontend/viewmodel/views/isonim_vcs_view.nim :: renderAgentHarborDropdown
 src/frontend/viewmodel/views/isonim_welcome_screen_view.nim :: renderAgentHarborDropdown
 src/frontend/viewmodel/views/isonim_video_player_view.nim :: renderAgentHarborDropdown
+```
+
+### D-90: Four button heights; a button is a box, a pill is a capsule
+
+Buttons and labels were easy to confuse: the smallest button (20px, 4px
+corners, thin outline) and the design-system badge (20px, 4px corners, thin
+outline) were the same box, and there were about 22 different button heights
+between the app and the Figma library (audit: Figma "CodeTracer Design System",
+page "Buttons & Pills"). Two rules now keep them apart (Nikolay, 2026-12-21).
+
+- **Four button heights, 4px apart, chosen by where the button sits — not by
+  the nearest number:** 20px in rows and inline (`xs`), 24px in panels and their
+  toolbars (`sm`; `md` is kept as a name only and is the same 24px — it was
+  26px), 28px in the caption bar and menu bar (`lg`), 32px on the welcome
+  screens (`xl`, was 34px). Text fields use the same scale (`INPUT_HEIGHT_*`),
+  so a field beside a button still matches it. The one-off heights (13, 16, 18,
+  19, 21, 22, 25, 30px …) were moved onto the scale; the caption bar's
+  edit-mode toolbar is 28px like the rest of the bar.
+- **The pill (`ds-badge()`, shared_widgets.styl) says something and is never
+  clicked:** 18px — shorter than the smallest button — fully round, no outline,
+  the neutral `surface/primary/tertiary` fill; its type (neutral, info,
+  success, warning, error) colours only the dot and the 10px label. The
+  Sequence Diagram's `seq-tag()` is the same pill.
+- **The Figma `button` component is the source of truth for every size**
+  (Nikolay, 2026-12-21): 32px = 14px sides, 8px icon gap, 14px type; 28px =
+  12px sides, 8px gap, 14px type; 24px = 8px sides, 6px gap, 12px type; 20px =
+  6px sides, 6px gap, 12px type; 4px corners on every text and icon button.
+  Written in rem (`button-size()`, button.styl), so a button no longer grows or
+  shrinks with the type size of the panel it sits in. A primary button that is
+  on, open or pressed keeps the hover's darker fill. A panel that sets its own
+  type size on its toolbar (the Event Log, the build header: 14px) keeps it.
+- **A button's keyboard focus is a ring outside it** (Nikolay, 2026-12-21,
+  from the Figma `button` and `icon-button` "focused" state): 2px of
+  `border/focus` 2px outside the button, with a gap between (`button-focus-ring()`,
+  button.styl). Only design-system buttons (`ct-button-*`); every other control
+  keeps D-16's line inside its edge.
+- **A disabled primary button turns grey** (Nikolay, 2026-12-21, from Figma):
+  `surface/primary/disabled` behind `text/primary/disabled`, with the 0.5px
+  `border/disabled` outline of the other disabled buttons (the grey is the
+  panel's own colour, so without it the box vanished). This replaces
+  D-20's "keep the fill" for primary buttons; other buttons still change only
+  their text and border.
+- **A control that only looked like a badge is a button:** the Video Player's
+  live mode and a Sequence milestone take `ds-badge-button()` — the 20px box,
+  4px corners and the shared button look — keeping their dot.
+- **Every other label is round too:** the panels' own tags and counts (Agent
+  Harbor's change chips, origin and activity badges, the tests chip; the agent
+  workspace's coverage and flow tags; Chronology's process pill and badges; the
+  Network request method; Find in Files counts; CI trace tags; the Value
+  origin's process name on a hop; the status bar's mode label) take fully
+  round corners (`999rem`). Their size and colour stay as they were. A chip you
+  can click keeps the 4px box — the Event Log's process marker, the
+  Chronology and CI filter chips, the composer and breadcrumb chips, the
+  Sequence labels and notes, the terminal's raw toggle.
+
+```guard
+src/frontend/styles/components/button.styl :: CONTROL_HEIGHT_XL = 2rem
+src/frontend/styles/components/button.styl :: CONTROL_HEIGHT_MD = 1.5rem
+src/frontend/styles/components/shared_widgets.styl :: BADGE_HEIGHT = 1.125rem
+src/frontend/styles/components/shared_widgets.styl :: ds-badge-button()
+src/frontend/styles/components/video_player.styl :: ds-badge-button()
+src/frontend/styles/components/sequence_diagram.styl :: ds-badge-button()
+src/frontend/styles/components/custom_components.styl :: height: CONTROL_HEIGHT_LG
+src/frontend/styles/components/chronology.styl :: border-radius: 999rem // D-90
+src/frontend/styles/components/button.styl :: button-size(CONTROL_HEIGHT_SM, 0.5rem, 0.375rem, 0.75rem, 1rem)
+src/frontend/styles/components/button.styl :: button-size(CONTROL_HEIGHT_XS, 0.375rem, 0.375rem, 0.75rem, 1rem)
+src/frontend/styles/components/button.styl :: outline-offset: BUTTON_FOCUS_GAP !important
+src/frontend/styles/components/button.styl :: html:not([data-focus-mode="mouse"]) [class*="ct-button-"]:focus-visible:not(:disabled)
+src/frontend/styles/components/shared_widgets.styl :: :not(.eventLog-column-check):not([class*="ct-button-"])
+src/frontend/styles/components/button.styl :: background-color: colors-ui-surface-primary-disabled !important
+src/frontend/styles/components/button.styl :: border: BUTTON_BORDER_WIDTH solid colors-ui-border-disabled !important
 ```
 
 ## Standing rules

@@ -465,9 +465,9 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
     // surface, 2.2:1 in the light theme, which takes the icon token
     // (`by-mode`, defaults.styl).
     color: by-mode(BORDER_COLOR, colors-ui-icon-primary-default);
-    height: 1.5rem;
+    height: CONTROL_HEIGHT_SM;
     background: colors-ui-surface-primary-tertiary;
-    width: 1.5rem;
+    width: CONTROL_HEIGHT_SM;
     position: relative;
     z-index: TRACE_LOG_EDITOR_Z_INDEX + 7
     display: flex
@@ -553,7 +553,7 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
     .dropdown
       border-radius: 0.8125rem
       color:#434f6a
-      height: 1.875rem
+      height: CONTROL_HEIGHT_SM // D-90: the panel height (was 30px)
       margin-top: 0.625rem
       background-color: colors-ui-surface-input-default
       padding-top: 0.125rem
@@ -685,7 +685,7 @@ RESIZING_BORDER_SIZE = 0.25rem
 
 .select-view-kind-button
   text-align: center
-  height: 1.5625rem
+  height: CONTROL_HEIGHT_SM // D-90: the panel height (was 25px)
   width: 6.25rem
   background-color: colors-ui-surface-primary-tertiary
   color: colors-ui-text-primary-body
