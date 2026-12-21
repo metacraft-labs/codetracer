@@ -221,7 +221,7 @@ suite "a frame's first write":
       lineHeight: 20, fontSize: 14))
     ck layers.scrollable.styles["z-index"] == "1"
     ck layers.vbar.styles["z-index"] == "10"
-    ck ScrollbarPx == 10 and GutterTextGapPx == 10
+    ck ScrollbarPx == 12 and GutterTextGapPx == 10
     ck not layers.vslider.styles.hasKey("width")
     let clipped = frameOf(Source, decos, 0, height = 60)
     discard renderEditorFrame[MockRenderer, MockNode](r, layers, clipped)

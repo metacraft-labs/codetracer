@@ -1,5 +1,9 @@
 @import "../generated/index"
 @import "font_stacks"
+// Every scrollbar's bright thumb (shared_widgets.styl), for sheets compiled
+// without it.
+SCROLLBAR_THUMB_BRIGHT ?= by-mode(colors-neutral-cold-300, colors-neutral-stone-550)
+
 // Assembly inspection and editing
 .low-level-editor-0
   flex-basis: 75%
@@ -247,11 +251,15 @@
     border: 0.125rem solid transparent
     background-clip: content-box
 
-  // Hover and drag share one lighter colour, as every scrollbar does.
+  // Over the area, or lit while scrolling: a lighter colour.
   &:hover::-webkit-scrollbar-thumb,
-  &::-webkit-scrollbar-thumb:active,
   &.ct-scrolling::-webkit-scrollbar-thumb
     background-color: unquote("color-mix(in srgb, %s 88%, transparent)" % colors-ui-border-primary-hover)
+
+  // On the thumb, or held: every scrollbar's bright colour (shared_widgets.styl).
+  &::-webkit-scrollbar-thumb:hover,
+  &::-webkit-scrollbar-thumb:active
+    background-color: SCROLLBAR_THUMB_BRIGHT
 
 // Full-bleed SharedEditor host for Generated C (`CT-UI-AREQ7`).
 .low-level-code-editor-host

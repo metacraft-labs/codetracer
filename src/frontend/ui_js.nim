@@ -315,6 +315,7 @@ import ui/panel_host   # the panes it mounts render their tab's ViewModels
 import ui/pointer_stamp
 # Every drop-down stays inside the window (D-63).
 import ui/keep_in_window
+import ui/panel_scrollbars   # every pane's scrollbar drawn as the editor's
 import ui/project_visualisers   # the checkout's per-type visualisers
 from viewmodel/keymap/editing_keymap import BaseKeymap, bkCua, bkEmacs, bkVim,
   bkKakoune
@@ -2611,6 +2612,8 @@ proc onReady(event: dom.Event) =
         }, { capture: true, passive: true });
       })();
     """.}
+    # Every pane's scrollbar drawn as the code editor's (D-59).
+    startPanelScrollbars()
 
     # jqueryFind("body").toJs.on(cstring"click", onGlobalClick)
 
