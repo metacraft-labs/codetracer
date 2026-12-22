@@ -2704,18 +2704,22 @@ settings buttons and the round send / stop button) uses the large 28px button,
 the size of the caption bar and menu bar, not the panels' 24px (Nikolay,
 2026-12-21). D-90 had brought it from 26px down to 24px with the rest of the
 panel toolbars; the prompt is where the user works with the agent, so it keeps
-the larger size. It follows the Figma `button` component's 28px spec: 12px
-sides, 8px between icon and text, 14px text, 4px corners; the icon buttons are
+the larger size. It follows the Figma `button` component's 28px spec (8px
+between icon and text, 14px text, 4px corners), with one change on the branch
+and agent buttons: 12px on the left and 8px on the right (Nikolay, 2026-12-21).
+The chevron's 16px frame holds an 8px shape, so with 12px the right side read
+about 16px against about 14px on the left; with 8px both read about 14px; the icon buttons are
 28px squares and send / stop a 28px circle. Icons stay at their D-93 sizes.
 
 A narrow panel still turns the branch and agent buttons into icon squares when
 their names would show fewer than about eight characters: at 14px text that is
-a 140px button floor and a 25rem (400px) toolbar.
+a 134px button floor and a 24rem (384px) toolbar.
 
 ```guard
 src/frontend/styles/components/agent_activity.styl :: AGENT_TOOLBAR_CONTROL_SIZE = CONTROL_HEIGHT_LG
 src/frontend/styles/components/agent_activity.styl :: AGENT_TOOLBAR_BUTTON_TEXT = 0.875rem
-src/frontend/styles/components/agent_activity.styl :: @container agent-toolbar (max-width: 25rem)
+src/frontend/styles/components/agent_activity.styl :: @container agent-toolbar (max-width: 24rem)
+src/frontend/styles/components/agent_activity.styl :: AGENT_TOOLBAR_BUTTON_SIDE_END = 0.5rem
 ```
 
 ### D-95: The Agent Activity scrollbar sits on the panel's edge
