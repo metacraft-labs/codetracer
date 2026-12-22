@@ -17,7 +17,7 @@
   "K3": "twice.len == 0",
   "M1": "d.state.mode == emVisualLine",
   "N1": "Unhandled exception: never saw 'Ctrl+Alt+I': in the menu's chord is the user's when they rebind it",
-  "N2": "Unhandled exception: never saw '<click left of the line number>': in the menu's inline entry, and its Remove",
+  "N2": "Unhandled exception: never saw 'Click gutter': in the menu's inline entry, and its Remove",
   "O1": "d.selected == \"snake_case_name = other.attr(x)\\n\"",
   "O2": "d.selected == \"other\"",
   "O3": "d.selected == \"one\\nabcde\"",

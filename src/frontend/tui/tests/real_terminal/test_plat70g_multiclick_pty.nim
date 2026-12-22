@@ -476,7 +476,7 @@ suite "Debug mode, a real recording":
     sess.press(r, at, Right)
     let (ra, ca) = sess.waitFor("Add Inline Breakpoint")
     discard sess.waitFor("Shift+F9")
-    let hint = sess.waitFor("<click left of the line number>")
+    let hint = sess.waitFor("Click gutter")
     ck hint[0] != ra
     sess.press(ra, ca + 2)
     discard sess.waitFor("inline breakpoint toggled at line 31")

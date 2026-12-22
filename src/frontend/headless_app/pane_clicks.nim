@@ -277,25 +277,25 @@ func editorTextContextMenu*(path: string; line: int; lineText = "";
     entry("Copy", caCopy),
     entry("Find", caFind),
     entry("Jump to line", caJumpToLine,
-          hint = "<Middle click on line>, CTRL+<click on line>"),
-    entry("Run to Cursor", caRunToCursor, hint = "CTRL+F10"),
+          hint = "Ctrl+Click"),
+    entry("Run to Cursor", caRunToCursor, hint = "Ctrl+F10"),
     entry("Jump backward to line", caJumpBackwardToLine),
     entry("Jump to call", caJumpToCall,
-          hint = "CTRL+ALT+<click function name>"),
+          hint = "Ctrl+Alt+Click"),
     entry("Jump forward to call", caJumpForwardToCall),
     entry("Jump backward to call", caJumpBackwardToCall)]
   case breakpoint
   of lbNone:
     result.entries.add entry("Add breakpoint", caAddBreakpoint,
-                             hint = "<click left of the line number>")
+                             hint = "Click gutter")
   of lbEnabled:
     result.entries.add entry("Disable breakpoint", caDisableBreakpoint)
     result.entries.add entry("Delete breakpoint", caDeleteBreakpoint,
-                             hint = "<click on the red dot>")
+                             hint = "Click dot")
   of lbDisabled:
     result.entries.add entry("Enable breakpoint", caEnableBreakpoint)
     result.entries.add entry("Delete breakpoint", caDeleteBreakpoint,
-                             hint = "<click on the red dot>")
+                             hint = "Click dot")
   # Editor-Pane.md § Inline breakpoints: directly after the line breakpoint's
   # entries, at the press (a right press places the caret first). Its hint is
   # the active base's chord, read from the keymap by the caller.
@@ -309,7 +309,7 @@ func editorTextContextMenu*(path: string; line: int; lineText = "";
   if anyBreakpoints:
     result.entries.add entry("Delete ALL breakpoints", caDeleteAllBreakpoints)
   result.entries.add entry("Add tracepoint", caAddTracepoint,
-                           hint = "Enter<on line>")
+                           hint = "Enter")
   # The Nim trace entries close the menu, as on the desktop.
   result.addNimTraceEntries(nimTrace)
   # Editor-Hosted-Front-Ends §E15, after them: the caller offers it on a Nim

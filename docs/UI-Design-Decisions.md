@@ -3229,6 +3229,62 @@ src/frontend/styles/components/event_log.styl :: inset-icon-color()
 src/frontend/styles/components/search_results.styl :: button-icon(ICON_DELETE_CIRCLE)
 ```
 
+### D-109: The Unified Diff's right-click menu is the code editor's menu
+
+The Flow display modes (Default / Inline / Timeline, Before / After, label
+position, Set as Default) sit in the right-click menu of two places, and each
+drew its own menu. The code editor uses the app's menu (`#context-menu-container`,
+14px text, 36px rows, as wide as its rows); the Unified Diff drew a smaller
+copy (`.ct-omni-context-menu`: 12px text, 31px rows, 232–304px wide, lighter
+background with a large shadow, a "This editor only · Esc or click outside to
+close" note at the bottom). Its shortcut names were the short ones
+("Ctrl+Click"); the editor's were long ("<Middle click on line>,
+CTRL+<click on line>").
+
+One menu now, taking from each what Nikolay chose:
+
+- **Look: the app menu's.** The diff menu's rows, section headers and dividers
+  carry the shared classes (`ct-menu-item`, `ct-menu-item-label`,
+  `ct-menu-item-sublabel`, `ct-menu-section-header`, `ct-menu-separator`), so
+  the same rules draw both: 14px text, 36px rows, the dropdown hover. Its frame
+  is the shared menu surface (`dropdown-surface()`): the menu background, the
+  hairline edge, no shadow, the 4px inset. It is as wide as its longest row.
+- **No note at the bottom.**
+- **No grey band under a section name.** The rows paint their own colour
+  (`colors-ui-surface-base-raised`); the section names (OMNISCIENCE · THIS
+  EDITOR, VALUES) and the space around each divider had none, so the menu's
+  background showed through them as a grey band. They take the rows' colour
+  now; a divider is one painted box (its 1px line, 4px in from the rows'
+  sides, with 4px of row colour above and below).
+- **Shortcut names: the short ones, everywhere the menu is printed** — the
+  desktop editor (`ui/editor.nim`), the diff (`ui/flow_display_modes_editor.nim`)
+  and the menu model the terminal and other front ends share
+  (`headless_app/pane_clicks.nim`):
+
+  | Row | Was | Now |
+  |---|---|---|
+  | Jump to line | `<Middle click on line>, CTRL+<click on line>` | `Ctrl+Click` |
+  | Run to Cursor | `CTRL+F10` | `Ctrl+F10` |
+  | Jump to call (and forward / backward) | `CTRL+ALT+<click function name>` | `Ctrl+Alt+Click` |
+  | Add breakpoint | `<click left of the line number>` | `Click gutter` |
+  | Delete breakpoint | `<click on the red dot>` | `Click dot` |
+  | Add tracepoint | `Enter<on line>` | `Enter` |
+  | Copy (diff only) | `Ctrl+C` | none, as in the editor |
+
+- **The Flow part is unchanged** in both: OMNISCIENCE · THIS EDITOR, VALUES,
+  Align labels in column / After code, Set as Default.
+
+Each place keeps its own list of actions. (Nikolay, 2026-12-22)
+
+```guard
+src/frontend/ui/flow_display_modes_editor.nim :: "ct-omni-ctx-item ct-menu-item is-editor-action"
+src/frontend/ui/flow_display_modes_editor.nim :: "ct-omni-ctx-hint ct-menu-item-sublabel"
+src/frontend/styles/components/flow.styl :: ONE MENU (D-109)
+src/frontend/ui/editor.nim :: hint: "Click gutter",
+src/frontend/headless_app/pane_clicks.nim :: hint = "Ctrl+Click"),
+src/frontend/styles/components/flow.styl :: background-image: linear-gradient(colors-ui-border-secondary, colors-ui-border-secondary)
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have

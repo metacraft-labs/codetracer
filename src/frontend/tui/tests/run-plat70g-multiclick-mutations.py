@@ -166,7 +166,7 @@ ARMS = [
     # ---- the menu ---------------------------------------------------------------------
     ("N1", [(RUNTIME, "  rt.chordOfOperation(\"editor.toggle-inline-breakpoint\")", "  \"Shift+F9\"")],
      [(PTY, PTY_REBIND)], "the inline entry's hint a literal, not the active base's chord"),
-    ("N2", [(CLICKS, "hint = \"<click left of the line number>\")", "hint = \"<click line number gutter>\")")],
+    ("N2", [(CLICKS, "hint = \"Click gutter\")", "hint = \"Click line number\")")],
      [(PTY, PTY_MENU)], "the old hint restored"),
     # ---- the front-ends ---------------------------------------------------------------
     ("T1", [(RUNTIME, "    if isMouse and event.shift:", "    if false and isMouse and event.shift:")],

@@ -188,7 +188,7 @@ test("Shift+F9 and the menu entry; the hints", async ({ ctPage: page }) => {
   await expect(menu).toBeVisible({ timeout: 10_000 });
   await expect(menu).toContainText("Add Inline Breakpoint");
   await expect(menu).toContainText("Shift+F9");
-  await expect(menu).toContainText("<click left of the line number>");
+  await expect(menu).toContainText("Click gutter");
   await menu.locator(".context-menu-item", { hasText: "Add Inline Breakpoint" }).click();
   await expect.poll(held, { timeout: 10_000 }).toHaveLength(1);
   await page.mouse.click(p.x, p.y, { button: "right" });
