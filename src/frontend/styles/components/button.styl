@@ -335,8 +335,17 @@ control-button()
   color: colors-ui-text-primary-body-subtle
   transition: BUTTON_TRANSITION
 
+// Hover.  Dark: a see-through LIGHTENING (white at 8 %, the status bar's own
+// hover step), so a button lifts toward the pointer instead of sinking.  It
+// was the solid `surface/primary/default` (#1b1b1b), a dark hole on the #333
+// toolbars, then black at 20 % (Nikolay, 2026-12-22, D-103: "lighter, not
+// darker").  See-through, so it is the same gentle step on every ground:
+// #333 → #434343, the #282828 panel → #393939.
+// Light keeps `surface/primary/default-hover`.
+CONTROL_HOVER_FILL = by-mode(alpha(colors-base-white, 0.08), colors-ui-surface-primary-default-hover)
+
 control-button-hover()
-  background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-primary-default-hover)
+  background-color: CONTROL_HOVER_FILL
   color: colors-ui-text-primary-body
 
 // The ACTIVE LINE of a button — on, open, pressed — in every button, icon
@@ -360,11 +369,54 @@ button-active-line(important = false)
   if BUTTON_IS_LIGHT
     box-shadow: inset 0 0 0 BUTTON_BORDER_WIDTH BUTTON_ACTIVE_COLOR !important
 
-control-button-active()
+// The active line alone, on the hover ground: what every button showed when
+// on before D-103.  It stays for the controls that are not buttons — dropdown
+// fields (`select-trigger()`, `.ct-picker-trigger`), chips, the fold-out
+// header of the Event Log's messages, the value-origin button in code, and the
+// caption bar's menu button (D-47).
+control-active-line()
   button-active-line()
   color: colors-ui-text-primary-body
   if not BUTTON_IS_LIGHT
     background-color: colors-ui-surface-primary-default
+
+// D-103: every text button and outlined icon button that is ON (pressed,
+// open, active) shows the brand tint — a see-through brand fill, a brand
+// outline and brand text and icon — the look Sync Scroll had in raw indigo,
+// now from the brand scale:
+//   dark   brand-500 18 % fill, brand-400 65 % line, brand-200 text and icon
+//   light  brand-600 12 % fill, brand-600 50 % line, brand-800 text and icon
+// Under the pointer an on button keeps the tint and its fill grows stronger
+// (26 % dark, 18 % light), so it still answers the hover.  Only the fill's
+// colour is set, never `background`: many icon buttons paint their icon as a
+// background picture.  `important` for the buttons whose resting border or
+// fill is itself `!important` (icon buttons).
+ON_TINT_FILL = by-mode(alpha(colors-brand-500, 0.18), alpha(colors-brand-600, 0.12))
+ON_TINT_FILL_HOVER = by-mode(alpha(colors-brand-500, 0.26), alpha(colors-brand-600, 0.18))
+ON_TINT_LINE = by-mode(alpha(colors-brand-400, 0.65), alpha(colors-brand-600, 0.5))
+ON_TINT_TEXT = by-mode(colors-brand-200, colors-brand-800)
+
+control-button-on-tint(important = false)
+  if important
+    background-color: ON_TINT_FILL !important
+    border-color: ON_TINT_LINE !important
+  else
+    background-color: ON_TINT_FILL
+    border-color: ON_TINT_LINE
+  color: ON_TINT_TEXT
+  --ct-ui-icon: ON_TINT_TEXT
+
+  &:hover:not(:disabled)
+    if important
+      background-color: ON_TINT_FILL_HOVER !important
+    else
+      background-color: ON_TINT_FILL_HOVER
+    color: ON_TINT_TEXT
+    --ct-ui-icon: ON_TINT_TEXT
+
+// A button that is on: the brand tint (D-103).
+control-button-active(important = false)
+  control-button-on-tint(important)
 
 // D-88: the trigger of every design-system dropdown that stands where a
 // native <select> was (`agent_harbor_dropdown_view`'s `.ah-dropdown-trigger`):
@@ -386,7 +438,7 @@ select-trigger()
     control-button-hover()
 
   &[aria-expanded="true"]
-    control-button-active()
+    control-active-line()
 
 // D-55: every icon button INSIDE THE CODE EDITOR — the Flow chip's "Show the
 // full value" eye and "Find where this value came from" badge, the find bar's
@@ -805,8 +857,9 @@ button:focus-visible:not(:disabled) > .ct-control-mark .ct-control-mark-highligh
   // in every state and the centred icon does not move.
   border: BUTTON_BORDER_WIDTH solid BUTTON_BORDER_COLOR !important
 
+  // On (menu open): the brand tint (D-103).
   &.open
-    button-active-line(true)
+    control-button-active(true)
 
 #close-element
   // The same × as the strip tabs and the tab list (D-01).
@@ -819,8 +872,8 @@ button:focus-visible:not(:disabled) > .ct-control-mark .ct-control-mark-highligh
 // (`ct-button-image-sm-secondary`); that class is left out of the icon-button
 // outline further down.  The × on a panel's tab is tab chrome, not panel
 // content, and keeps its own look.  Its hover is every button's hover fill
-// (`control-button-hover`: the dark fill in the dark theme, Nikolay,
-// 2026-12-14).  This rule went missing when part 11 was merged, and the ×
+// (CONTROL_HOVER_FILL, D-103; Nikolay, 2026-12-14 and
+// 2026-12-22).  This rule went missing when part 11 was merged, and the ×
 // took the outlined, filled secondary look; it is back as it was written.
 panel-close-button()
   button-icon(ICON_CLOSE_SM)
@@ -829,7 +882,7 @@ panel-close-button()
   color: colors-ui-icon-primary-default
 
   &:hover:not(:disabled)
-    background-color: by-mode(colors-ui-surface-primary-default, colors-ui-surface-primary-default-hover) !important
+    background-color: CONTROL_HOVER_FILL !important
 
 .ct-panel-close
   panel-close-button()
@@ -930,8 +983,7 @@ dialog-close-button()
 // `button-active-line(true)` as on every icon button: their outline is set
 // `!important` (the icon-button rule below), which the plain line loses to.
 .hamburger-dropdown-container:has(> .dropdown-list:not(.hidden)) > #hamburger-dropdown
-  control-button-active()
-  button-active-line(true)
+  control-button-active(true)
 
   &::before
     transform: rotate(180deg)
@@ -1145,7 +1197,7 @@ tooltip-look()
     control-button-hover()
 
   &[aria-expanded="true"]
-    control-button-active()
+    control-active-line()
 
   &:disabled
     border-color: colors-ui-border-disabled
@@ -1235,4 +1287,4 @@ tooltip-look()
   &.open
   &.active
   &[aria-expanded="true"]
-    button-active-line(true)
+    control-button-active(true)
