@@ -25,6 +25,9 @@ export signals, computation, components
 const CiPanelContainerClass* = "component-container ci-panel"
 
 proc statusBadgeClass*(role: string): string =
+  ## The status mark: a Design System icon painted by CSS (`ci_panel.styl`,
+  ## `.ci-status--<role>`), not the model's typed glyph (D-38, D-57). The
+  ## glyph stays in the model for the terminal front-end.
   "ci-status-badge ci-status--" & role
 
 proc rowClass*(row: CiSidebarRow): string =
@@ -35,66 +38,110 @@ proc rowClass*(row: CiSidebarRow): string =
     cls.add(" expanded")
   cls
 
-proc renderCiSidebarRow[R, N](r: R; vm: CiPanelVM; row: CiSidebarRow): N =
+proc statusWord(role: string): string =
+  ## The status in words, for the icon's accessible name and tooltip.
+  case role
+  of "running": "Running"
+  of "passed": "Passed"
+  of "failed": "Failed"
+  of "canceled": "Cancelled"
+  of "queued": "Queued"
+  else: ""
+
+proc badgeWords(text: string): string =
+  ## The model writes "● 2 traces" for the terminal; the badge draws no dot.
+  result = text
+  if result.startsWith("● "):
+    result = result[("● ").len .. ^1]
+
+proc statusIcon[R, N](r: R; role: string): N =
   mixin setAttribute
+  result = ui(r):
+    span(class = statusBadgeClass(role)):
+      discard
+  let word = statusWord(role)
+  if word.len > 0:
+    r.setAttribute(result, "role", "img")
+    r.setAttribute(result, "aria-label", word)
+    r.setAttribute(result, "title", word)
+  else:
+    r.setAttribute(result, "aria-hidden", "true")
+
+proc kindIcon[R, N](r: R; cls: string): N =
+  ## A row's kind mark (log, recording): a Design System icon, no status.
+  mixin setAttribute
+  result = ui(r):
+    span(class = "ci-kind-icon " & cls):
+      discard
+  r.setAttribute(result, "aria-hidden", "true")
+
+proc renderCiSidebarRow[R, N](r: R; vm: CiPanelVM; row: CiSidebarRow): N =
+  mixin setAttribute, appendChild
   case row.kind
   of csrkRun:
     let runId = row.runId
-    let chev = if row.expanded: "▾" else: "▸"
     let traceIdOpt = row.traceId
+    var markHost: N
     let node = ui(r):
       tdiv(class = rowClass(row),
            onclick = proc() = vm.toggleRunExpanded(runId)):
-        tdiv(class = "ci-row-line1"):
-          span(class = "ci-row-chevron"):
-            text chev
-          span(class = statusBadgeClass(row.statusRole)):
-            text row.statusGlyph
-          span(class = "ci-row-title"):
-            text row.primaryLabel
-          span(class = "ci-row-duration"):
-            text row.durationText
+        tdiv(ref = markHost, class = "ci-row-line1"):
+          # D-57: a chevron, right when folded, down when open.
+          span(class = (if row.expanded: "ci-row-chevron open" else: "ci-row-chevron")):
+            discard
         tdiv(class = "ci-row-line2"):
           span(class = "ci-row-meta"):
             text row.secondaryMeta
           if row.badgeText.len > 0:
             span(class = "ci-trace-pill"):
-              text row.badgeText
+              text badgeWords(row.badgeText)
           span(class = "ci-row-actions"):
-            button(class = "ci-action-btn ci-open-log-btn",
+            button(class = "ct-button-xs-secondary ci-action-btn ci-open-log-btn",
                    onclick = proc() = discard vm.openRunLog(runId)):
               text "Log"
             if row.hasTrace and traceIdOpt.isSome:
               let tid = traceIdOpt.get()
-              button(class = "ci-action-btn ci-open-trace-btn",
+              button(class = "ct-button-xs-secondary ci-action-btn ci-open-trace-btn",
                      onclick = proc() = vm.triggerOpenTrace(runId, tid)):
                 text "Trace"
             if row.canCancel:
-              button(class = "ci-action-btn ci-cancel-btn",
+              button(class = "ct-button-xs-secondary ci-action-btn ci-cancel-btn",
                      onclick = proc() = vm.triggerCancelRun(runId)):
-                text "×"
+                text "Cancel"
             elif row.canRetry:
-              button(class = "ci-action-btn ci-retry-btn",
+              button(class = "ct-button-xs-secondary ci-action-btn ci-retry-btn",
                      onclick = proc() = vm.triggerRetryRun(runId)):
-                text "⟳"
+                text "Retry"
+    r.appendChild(markHost, statusIcon[R, N](r, row.statusRole))
+    let rest = ui(r):
+      span(class = "ci-row-title"):
+        text row.primaryLabel
+    r.appendChild(markHost, rest)
+    let dur = ui(r):
+      span(class = "ci-row-duration"):
+        text row.durationText
+    r.appendChild(markHost, dur)
     r.setAttribute(node, "title", row.fullTooltip)
+    r.setAttribute(node, "aria-expanded", if row.expanded: "true" else: "false")
     r.setAttribute(node, "data-ct-ci-run-id", row.runId)
     r.setAttribute(node, "data-ct-ci-status", $row.statusKind)
     return node
 
   of csrkOpenLogAction:
     let runId = row.runId
+    var line: N
     let node = ui(r):
       tdiv(class = rowClass(row),
            onclick = proc() = discard vm.openRunLog(runId)):
-        tdiv(class = "ci-row-line1"):
-          span(class = "ci-status-badge ci-status--muted"):
-            text row.statusGlyph
-          span(class = "ci-row-title"):
-            text row.primaryLabel
-          span(class = "ci-row-duration ci-pill-ro"):
-            text row.durationText
+        tdiv(ref = line, class = "ci-row-line1"):
+          discard
+    r.appendChild(line, kindIcon[R, N](r, "ci-kind--log"))
+    let title = ui(r):
+      span(class = "ci-row-title"):
+        text row.primaryLabel
+    r.appendChild(line, title)
     r.setAttribute(node, "title", row.fullTooltip)
+    r.setAttribute(node, "role", "button")
     r.setAttribute(node, "data-ct-ci-open-log", row.runId)
     return node
 
@@ -102,24 +149,30 @@ proc renderCiSidebarRow[R, N](r: R; vm: CiPanelVM; row: CiSidebarRow): N =
     let runId = row.runId
     let pid = row.pid.get(0)
     let traceIdOpt = row.traceId
+    var line: N
     let node = ui(r):
       tdiv(class = rowClass(row),
            onclick = proc() = discard vm.openProcessLog(runId, pid)):
-        tdiv(class = "ci-row-line1"):
-          span(class = statusBadgeClass(row.statusRole)):
-            text row.statusGlyph
-          span(class = "ci-row-title ci-mono"):
-            text row.primaryLabel
-          span(class = "ci-row-duration"):
-            text row.durationText
+        tdiv(ref = line, class = "ci-row-line1"):
+          discard
         if row.hasTrace and traceIdOpt.isSome:
           let tid = traceIdOpt.get()
           tdiv(class = "ci-row-line2"):
             span(class = "ci-row-meta ci-mono"):
               text row.secondaryMeta
-            button(class = "ci-action-btn ci-open-trace-btn",
-                   onclick = proc() = vm.triggerOpenTrace(runId, tid)):
-              text "Trace"
+            span(class = "ci-row-actions"):
+              button(class = "ct-button-xs-secondary ci-action-btn ci-open-trace-btn",
+                     onclick = proc() = vm.triggerOpenTrace(runId, tid)):
+                text "Trace"
+    r.appendChild(line, statusIcon[R, N](r, row.statusRole))
+    let title = ui(r):
+      span(class = "ci-row-title ci-mono"):
+        text row.primaryLabel
+    r.appendChild(line, title)
+    let dur = ui(r):
+      span(class = "ci-row-duration"):
+        text row.durationText
+    r.appendChild(line, dur)
     r.setAttribute(node, "title", row.fullTooltip)
     r.setAttribute(node, "data-ct-ci-pid", $pid)
     return node
@@ -127,26 +180,31 @@ proc renderCiSidebarRow[R, N](r: R; vm: CiPanelVM; row: CiSidebarRow): N =
   of csrkTrace:
     let runId = row.runId
     let tid = row.traceId.get("")
+    var line: N
     let node = ui(r):
       tdiv(class = rowClass(row),
            onclick = proc() = vm.triggerOpenTrace(runId, tid)):
-        tdiv(class = "ci-row-line1"):
-          span(class = statusBadgeClass(row.statusRole)):
-            text row.statusGlyph
-          span(class = "ci-row-title ci-mono"):
-            text row.primaryLabel
-          span(class = "ci-row-duration"):
-            text row.durationText
+        tdiv(ref = line, class = "ci-row-line1"):
+          discard
         tdiv(class = "ci-row-line2"):
           span(class = "ci-row-meta"):
             text row.secondaryMeta
           span(class = "ci-row-actions"):
-            button(class = "ci-action-btn ci-open-trace-btn",
+            button(class = "ct-button-xs-secondary ci-action-btn ci-open-trace-btn",
                    onclick = proc() = vm.triggerOpenTrace(runId, tid)):
               text "Open"
-            button(class = "ci-action-btn ci-download-trace-btn",
+            button(class = "ct-button-xs-secondary ci-action-btn ci-download-trace-btn",
                    onclick = proc() = vm.triggerDownloadTrace(runId, tid)):
-              text "↓"
+              text "Download"
+    r.appendChild(line, kindIcon[R, N](r, "ci-kind--trace"))
+    let title = ui(r):
+      span(class = "ci-row-title ci-mono"):
+        text row.primaryLabel
+    r.appendChild(line, title)
+    let dur = ui(r):
+      span(class = "ci-row-duration"):
+        text row.durationText
+    r.appendChild(line, dur)
     r.setAttribute(node, "title", row.fullTooltip)
     r.setAttribute(node, "data-ct-ci-trace-id", tid)
     return node
@@ -157,6 +215,7 @@ proc renderFilterChip[R, N](r: R; vm: CiPanelVM; chipStatus, label: string; chos
   mixin setAttribute
   let chip = ui(r):
     button(class = (if chosen: "ci-filter-chip active" else: "ci-filter-chip"),
+           `aria-pressed` = (if chosen: "true" else: "false"),
            onclick = proc() = vm.setStatusFilter(chipStatus)):
       text label
   r.setAttribute(chip, "data-ct-ci-filter-status", label)
@@ -174,7 +233,7 @@ proc renderCiPanel*[R, N](r: R; vm: CiPanelVM): N =
         tdiv(ref = headlineNode, class = "ci-panel-headline"):
           text ""
         span(ref = liveBadgeNode, class = "ci-live-indicator hidden"):
-          text "LIVE"
+          text "Live"
         # Design-system icon (extended-icon-set: arrows-synchronize), not a
         # typed ⟳ (D-38).  The label gives it a name and a tooltip.
         button(class = "ci-refresh-btn",
@@ -229,18 +288,18 @@ proc renderCiPanel*[R, N](r: R; vm: CiPanelVM): N =
       let card = ui(r):
         tdiv(class = "ci-auth-card-inner"):
           tdiv(class = "ci-auth-title"):
-            text "CodeTracer CI Sign-In"
+            text "Sign in to CodeTracer CI"
           tdiv(class = "ci-auth-message"):
             text msg
           tdiv(class = "ci-auth-cmd ci-mono"):
             text "mcl auth login"
           tdiv(class = "ci-auth-hint"):
             text remedy
-          button(class = "ci-auth-recheck-btn",
+          button(class = "ct-button-md-secondary ci-auth-recheck-btn",
                  onclick = proc() =
                    let cb = vm.onCheckAuth.val
                    if cb != nil: cb()):
-            text "Recheck mcl session"
+            text "Check again"
       r.appendChild(authCardNode, card)
     else:
       r.setAttribute(authCardNode, "class", "ci-auth-card hidden")

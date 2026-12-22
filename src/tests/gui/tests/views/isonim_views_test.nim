@@ -6614,7 +6614,7 @@ suite "IsoNim No-Source Panel — structure":
 
       dispose()
 
-  test "renders the Whoops! header and the content wrapper":
+  test "renders the title and the content wrapper":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createNoSourceVM(store)
@@ -6624,7 +6624,7 @@ suite "IsoNim No-Source Panel — structure":
 
       let header = findByClass(panel, "unknown-location-header")
       check header != nil
-      check "Whoops" in header.textContent
+      check "No source code" in header.textContent
 
       let content = findByClass(panel, "unknown-location-content")
       check content != nil
@@ -6639,9 +6639,9 @@ suite "IsoNim No-Source Panel — structure":
 
       let panel = renderNoSourcePanel[MockRenderer, MockNode](r, vm)
 
-      let borders = findAllByClass(panel, "unknown-border")
-      # Only the location border (no message border, no history blocks).
-      check borders.len == 1
+      # Only the (empty) details lists: no message, no history line.
+      check findAllByClass(panel, "unknown-location-details").len == 2
+      check findByClassOrNil(panel, "unknown-location-history") == nil
 
       let messageNode = findByClassOrNil(panel, "unknown-location-message")
       check messageNode == nil
@@ -6687,9 +6687,9 @@ suite "IsoNim No-Source Panel — content":
         line: 42,
       ))
 
-      check "Function: 'main'" in panel.textContent
-      check "Path: 'src/example.nim'" in panel.textContent
-      check "Line: '42'" in panel.textContent
+      check "Functionmain" in panel.textContent
+      check "Filesrc/example.nim" in panel.textContent
+      check "Line42" in panel.textContent
 
       dispose()
 
@@ -6707,9 +6707,9 @@ suite "IsoNim No-Source Panel — content":
         line: 42,
       ))
 
-      check "Function: 'main'" in panel.textContent
-      check "Path:" notin panel.textContent
-      check "Line: '42'" in panel.textContent
+      check "Functionmain" in panel.textContent
+      check "Filesrc" notin panel.textContent
+      check "Line42" in panel.textContent
 
       dispose()
 
@@ -6727,9 +6727,9 @@ suite "IsoNim No-Source Panel — content":
         line: -1,
       ))
 
-      check "Function: 'main'" in panel.textContent
-      check "Path: 'src/example.nim'" in panel.textContent
-      check "Line:" notin panel.textContent
+      check "Functionmain" in panel.textContent
+      check "Filesrc/example.nim" in panel.textContent
+      check "Line4" notin panel.textContent
 
       dispose()
 
@@ -6745,7 +6745,7 @@ suite "IsoNim No-Source Panel — content":
 
       let addressNode = findByClass(panel, "unknown-location-address")
       check addressNode != nil
-      check "Originating address: 0xdeadbeef" in addressNode.textContent
+      check "Address0xdeadbeef" in addressNode.textContent
 
       dispose()
 
@@ -6761,7 +6761,7 @@ suite "IsoNim No-Source Panel — content":
 
       let signalNode = findByClass(panel, "unknown-location-signal")
       check signalNode != nil
-      check "Signal received: SIGSEGV" in signalNode.textContent
+      check "SignalSIGSEGV" in signalNode.textContent
 
       dispose()
 
@@ -6785,8 +6785,8 @@ suite "IsoNim No-Source Panel — history":
         action: "step",
       ))
 
-      check "We were in 'src/main.nim'" in panel.textContent
-      check "operation: 'step'" in panel.textContent
+      check "from main.nim" in panel.textContent
+      check "with \"step\"" in panel.textContent
 
       let buttonNode = findByClass(panel, "jump-back-button")
       check buttonNode != nil
@@ -6813,7 +6813,7 @@ suite "IsoNim No-Source Panel — history":
       # Then clear.
       vm.setHistory(NoSourceHistoryInfo())
       check findByClassOrNil(panel, "jump-back-button") == nil
-      check "We were in" notin panel.textContent
+      check "You came here" notin panel.textContent
 
       dispose()
 
@@ -6834,7 +6834,7 @@ suite "IsoNim No-Source Panel — history":
       ))
 
       check findByClassOrNil(panel, "jump-back-button") == nil
-      check "We were in" notin panel.textContent
+      check "You came here" notin panel.textContent
 
       dispose()
 
@@ -7153,7 +7153,8 @@ suite "IsoNim Step List Panel — row rendering":
       check findByClassOrNil(panel, "step-line-location") != nil
       check findByClassOrNil(panel, "step-line-source-code") != nil
       check "-2" in panel.textContent
-      check "example.nim:42[main]" in panel.textContent
+      check "example.nim:42" in panel.textContent
+      check findByClassOrNil(panel, "step-line-function") != nil
       check "echo 1" in panel.textContent
 
       dispose()

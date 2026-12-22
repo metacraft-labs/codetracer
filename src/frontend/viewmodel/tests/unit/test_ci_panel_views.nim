@@ -153,6 +153,9 @@ suite "CI Panel & Virtual-File Log IsoNim views (CIP-AREQ2..4)":
         parseAnsiLogLine(2, "\x1b[31mFAIL\x1b[0m test_concurrent_writes: assertion failed",
                          timestamp = "2026-12-17T09:50:02Z",
                          stream = "stderr", pid = some(1239)),
+        parseAnsiLogLine(3, "\x1b[33mwarning:\x1b[0m pool is slow",
+                         timestamp = "2026-12-17T09:50:03Z",
+                         stream = "stderr", pid = some(1239)),
       ], isFinal = false)
 
       let tab = vm.openRunLog("run-46")
@@ -164,12 +167,15 @@ suite "CI Panel & Virtual-File Log IsoNim views (CIP-AREQ2..4)":
       let dom = renderCiLogTab[MockRenderer, MockNode](r, editor, uri)
       let txt = collectText(dom)
       check "ct-ci://run/run-46/log" in txt
-      check "READ-ONLY" in txt
+      check "Read-only" in txt
       check "Building" in txt
       check "test_concurrent_writes" in txt
       check hasClassInTree(dom, "ansi-green")
       check hasClassInTree(dom, "ansi-red")
       check hasClassInTree(dom, "ci-log-line--error")
+      # A warning on stderr takes the quieter warning row, not the error one.
+      check hasClassInTree(dom, "ci-log-line--warning")
+      check "Next error (1)" in txt
       check hasClassInTree(dom, "ci-open-trace-btn")
       check hasClassInTree(dom, "ci-log-lineno")
     if not dispose.isNil:

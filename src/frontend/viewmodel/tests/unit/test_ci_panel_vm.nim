@@ -339,3 +339,34 @@ suite "CiPanelVM & Virtual-File Logs (CTFEAT-M4)":
     check updatedLive.lines.len == 3
     check updatedLive.isLiveStreaming == false
     check editor.cursorLine.val == 3
+
+  test "a warning is not an error, on stderr or not; an error word still wins":
+    # Nikolay, 2026-12-21: warnings get their own quieter look, not the
+    # error row, and "Next error" does not stop on them.
+    let onStderr = parseAnsiLogLine(1, "\x1b[33mwarning:\x1b[0m VASE-03: wanted 3, only 2 left",
+                                    stream = "stderr", pid = some(4133))
+    check onStderr.isWarning
+    check not onStderr.isError
+
+    for text in ["main.c:4:2: warning: unused variable 'x'", "[WARN] cache is cold",
+                 "  Warning - slow test", "DEPRECATION: --foo is going away",
+                 "warn: retrying in 2s"]:
+      let line = parseAnsiLogLine(1, text, stream = "stdout")
+      check line.isWarning
+      check not line.isError
+
+    # Error words win over "warning", and stderr without either is an error.
+    let both = parseAnsiLogLine(1, "warning: treated as error: unused import", stream = "stderr")
+    check both.isError
+    check not both.isWarning
+    let plainStderr = parseAnsiLogLine(1, "Expected: 160.98", stream = "stderr")
+    check plainStderr.isError
+    check not plainStderr.isWarning
+    let plainStdout = parseAnsiLogLine(1, "orders 5 parcels 9", stream = "stdout")
+    check not plainStdout.isError
+    check not plainStdout.isWarning
+
+    # Only error lines are "Next error" stops.
+    var tab = VirtualFileTab(lines: @[plainStdout, onStderr, plainStderr])
+    tab.recomputeErrorIndices()
+    check tab.errorLineIndices == @[2]

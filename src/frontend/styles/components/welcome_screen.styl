@@ -30,6 +30,23 @@ RECENT_LIST_SCROLLBAR_GAP = 0.375rem
 // Space between that scrollbar and the card's right edge.  1px.
 RECENT_LIST_SCROLLBAR_EDGE = 0.0625rem
 
+// RESPONSIVE (Nikolay, 2026-12-21). The window's edge is never touched: the
+// cards keep 24px from it at any size. Their inner padding is 48px in a
+// normal window and comes down to 24px in a small one (4% of the window's
+// width in between, so it shrinks smoothly). The app's own window is at
+// least 1050 x 600 (window_policy.nim), but a smaller display and the
+// browser version can be narrower, and long recent lists can make the card
+// taller than a 600px window.
+WELCOME_EDGE = 1.5rem
+WELCOME_CARD_PADDING = unquote("clamp(1.5rem, 4vw, 3rem)")
+WELCOME_CARD_PADDING_BOTTOM = unquote("clamp(1.5rem, 5vw, 3.75rem)")
+// Below this window width the two recent lists stack.
+WELCOME_STACK_BELOW = 48rem
+// Below this one (phones, a very narrow browser window) the title steps down
+// to the design system's Title / sm (28px on a 36px line) and the logo to
+// 48px, so "Welcome to CodeTracer" takes two lines, not three.
+WELCOME_SMALL_BELOW = 30rem
+
 #welcomeScreen
   position: fixed
   top: CAPTION_BAR_HEIGHT  // flush below the caption bar (shared_widgets.styl)
@@ -147,6 +164,11 @@ welcome-heading-type()
   line-height: 2.5rem
   color: colors-ui-text-primary-body
 
+  // A phone-narrow window: Title / sm, 28px on a 36px line (WELCOME_SMALL_BELOW).
+  @media (max-width: WELCOME_SMALL_BELOW)
+    font-size: 1.75rem
+    line-height: 2.25rem
+
 .welcome-screen-wrapper
   color: colors-ui-text-primary-body;
   background-color: colors-ui-surface-input-default;
@@ -156,8 +178,13 @@ welcome-heading-type()
   width: 100%;
   z-index: 50
   display: flex;
-  justify-content: center;
-  align-items: center
+  // `safe`: a card wider or taller than the window starts at the edge (and
+  // the window scrolls to the rest) instead of being centred off both edges,
+  // where its top and left could not be scrolled to.
+  justify-content: safe center;
+  align-items: safe center
+  box-sizing: border-box
+  padding: WELCOME_EDGE
   border-radius: 0
   pointer-events: auto
 
@@ -167,17 +194,19 @@ welcome-heading-type()
   // to its widest row (`fit-content`); only the title and the start options
   // count towards that, because `.welcome-content` opts out (see there), so a
   // long recent-trace name cannot stretch the card.  Never wider than the
-  // window — below that, the start options wrap instead.
+  // window — below that, the start options wrap instead.  (The 900px minimum
+  // is `min()`-ed with the room there is: a plain `min-width` beat
+  // `max-width` and pushed the card past both edges of a narrow window.)
   .welcome-screen
     position: relative
     height: fit-content
     background-color: gradien
     width: fit-content
-    min-width: 56.25em
+    min-width: unquote("min(56.25em, 100%)")
     max-width: 100%
     box-sizing: border-box
-    padding: 3em
-    padding-bottom: 3.75em
+    padding: WELCOME_CARD_PADDING
+    padding-bottom: WELCOME_CARD_PADDING_BOTTOM
     background: colors-ui-surface-input-default
     display: flex
     flex-direction: column
@@ -205,6 +234,10 @@ welcome-heading-type()
       display: flex
       align-items: baseline
       justify-content: space-between
+      // In a narrow window the version drops under the title.
+      flex-wrap: wrap
+      column-gap: 1.5rem
+      row-gap: 0.5rem
       color: colors-ui-text-primary-body
       width: -moz-available
       width: -webkit-fill-available
@@ -214,10 +247,19 @@ welcome-heading-type()
         display: flex
         align-items: baseline
         welcome-heading-type()
-        // As wide as the one-line title needs.  It was a fixed 19em that
-        // wrapped the title onto two lines.
-        white-space: nowrap
-        flex-shrink: 0
+        // One line whenever it fits (the card is as wide as this line needs;
+        // it was a fixed 19em that wrapped the title onto two lines), and
+        // free to wrap only when the window is narrower than the title.
+        min-width: 0
+        flex-shrink: 1
+
+        // The title's own step down is in welcome-heading-type(); the logo
+        // beside it comes down to 48px.
+        @media (max-width: WELCOME_SMALL_BELOW)
+          .welcome-logo
+            min-width: 3rem
+            min-height: 3rem
+            background-size: 3rem 3rem
 
         // The markup has "Welcome to" and the product name as two block
         // elements, one per line.  Inline, they run on as one line; the
@@ -259,6 +301,19 @@ welcome-heading-type()
       gap: 1em
       width: 0
       min-width: 100%
+
+      // A narrow window: Recent folders above Recent traces, full width,
+      // instead of two columns too thin for a path. The 16px gap between
+      // them stands in for their 48px margins (stacked, those made a 96px
+      // hole); the outer two stay.
+      @media (max-width: WELCOME_STACK_BELOW)
+        flex-direction: column
+
+        .recent-folders
+          margin-bottom: 0
+
+        .recent-traces
+          margin-top: 0
 
     .welcome-left-panel
       flex: 1
@@ -303,6 +358,12 @@ welcome-heading-type()
         display: flex
         justify-content: center
         font-family: FONT_UI
+        // The words of the app's largest buttons (34px): 16px, `body-lg`
+        // (Nikolay, 2026-12-21) — every other button is 14px or 12px
+        // (button.styl). The markup's `ct-button-sm-tertiary` would make them
+        // 12px; before, no rule set a size and they took the browser's
+        // 13.33px. D-14 (their own fill, border and hover) is unchanged.
+        font-size: unit(type-ui-size-body-lg / 16, 'rem')
 
         &.hovered
           opacity: 1
@@ -611,18 +672,27 @@ welcome-heading-type()
     align-items: center
     justify-content: center
     z-index: 50
+    // Shrinks with the window rather than holding the card's width.
+    min-width: 0
+    max-width: 100%
 
     hr
       border-color: colors-ui-surface-primary-tertiary
 
+    // 700px of content in a normal window, as before (the width now counts
+    // the 48px padding and the 1px border on each side: 700 + 96 + 2 = 798px),
+    // and never wider than the window — the wrapper keeps WELCOME_EDGE from
+    // it — with the padding coming down to 24px in a small one.
     .new-record-screen-content
       position: relative
-      width: 43.75em
+      box-sizing: border-box
+      width: 49.875em
+      max-width: 100%
       background: colors-ui-surface-input-default
       border: 0.0625em solid colors-ui-border-secondary
       border-radius: calc(max(0rem, 0.75em - 0.125rem))
-      padding: 3em
-      padding-bottom: 3.75em
+      padding: WELCOME_CARD_PADDING
+      padding-bottom: WELCOME_CARD_PADDING_BOTTOM
 
       .welcome-logo
         min-width: 2.5em

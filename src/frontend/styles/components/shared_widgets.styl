@@ -251,7 +251,9 @@ segmented-tab()
   border-radius: 0.1875rem !important
   background-color: transparent
   font-family: FONT_UI
-  font-weight: 400
+  // The dark theme's 300, light's 400 (typography.md; Nikolay, 2026-12-21 —
+  // it was 400 in both, thicker than the words around every tab switcher).
+  font-weight: by-mode(300, 400)
   font-size: 0.75rem
   // 16px, so the 20px tab splits evenly around it: 2px above, 2px below.
   line-height: 1rem

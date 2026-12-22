@@ -16,7 +16,9 @@
 ##       div.step-lines
 ##         div.step-line[.active-step-line]               Line rows
 ##           span.step-line-column.step-line-delta        text "<delta>"
-##           span.step-line-column.step-line-location     text "<file>:<line>[<fn>]"
+##           span.step-line-column.step-line-location   (display: contents)
+##             span.step-line-file      text "<file>:<line>"
+##             span.step-line-function  text "<fn>" (empty when none)
 ##           span.step-line-column.step-line-source-code
 ##             pre.step-line-pre[.active-step-line-pre|.inactive-step-line-pre]
 ##               code   text "<source>"
@@ -82,95 +84,135 @@ export signals, computation, components
 # ---------------------------------------------------------------------------
 
 proc deltaText(line: StepLine): string =
-  ## Mirrors the legacy ``text $lineStep.delta`` rendering inside the
-  ## ``.step-line-delta`` span.
-  $line.delta
+  ## Steps from the current position: "+2" ahead, "-3" behind, "0" here.
+  if line.delta > 0: "+" & $line.delta else: $line.delta
 
-proc locationText(loc: StepLineLocation): string =
-  ## Mirrors the legacy ``"{filename}:{line}[{functionName}]"`` label
-  ## (``filename = path.extractFilename``) rendered inside the
-  ## ``.step-line-location`` span.
-  let filename = loc.path.extractFilename()
-  filename & ":" & $loc.line & "[" & loc.functionName & "]"
+proc fileLineText(loc: StepLineLocation): string =
+  loc.path.extractFilename() & ":" & $loc.line
 
 proc preClasses(isCurrent: bool): string =
-  ## ``active-step-line-pre`` vs. ``inactive-step-line-pre`` — same
-  ## branching the legacy view used for the ``<pre>`` wrapping the
-  ## source-code text.
   if isCurrent: "active-step-line-pre step-line-pre"
   else: "inactive-step-line-pre step-line-pre"
 
 proc rowClass(isCurrent: bool): string =
-  ## Outer ``.step-line`` modifier applied to Line rows.  The legacy
-  ## view added ``"active-step-line"`` (note the leading space) when
-  ## the row is current.  We mirror that exactly so any CSS rule keyed
-  ## on either class still applies.
   if isCurrent: "step-line active-step-line"
   else: "step-line"
 
 proc onLineClick(vm: StepListVM; line: StepLine): proc() =
-  ## Closure factory so each row captures its own ``StepLine`` value.
-  ## Without this the loop variable would be shared across all click
-  ## handlers (same DSL closure-sharing concern as the search-results
-  ## and errors views).
   let captured = line
   result = proc() = vm.jumpToStepLine(captured)
 
+proc renderDeltaAndLocation[R, N](r: R; row: N; line: StepLine) =
+  ## Every row starts with the same two columns, so a call or a return lines
+  ## up with the code lines around it: the step count, then where it is —
+  ## the file and line in the code font, the function after it, quieter.
+  mixin appendChild, setAttribute
+  let delta = ui(r):
+    span(class = "step-line-column step-line-delta"):
+      text deltaText(line)
+  r.appendChild(row, delta)
+  let loc = ui(r):
+    span(class = "step-line-column step-line-location"):
+      span(class = "step-line-file"):
+        text fileLineText(line.location)
+      # Always there, empty when the step has no function: the file and the
+      # function are two columns of the list's grid (step_list.styl), so a
+      # row without one must still fill the slot or its code would move left.
+      span(class = "step-line-function"):
+        text line.location.functionName
+  r.setAttribute(loc, "title",
+    line.location.path & ":" & $line.location.line &
+      (if line.location.functionName.len > 0: " · " & line.location.functionName else: ""))
+  r.appendChild(row, loc)
+
 proc renderLineRow[R, N](r: R; vm: StepListVM; line: StepLine;
                          isCurrent: bool): N =
-  ui(r):
+  mixin appendChild
+  var body: N
+  result = ui(r):
     tdiv(role = "button", tabindex = "0", class = rowClass(isCurrent),
          onclick = onLineClick(vm, line)):
-      span(class = "step-line-column step-line-delta"):
-        text deltaText(line)
-      span(class = "step-line-column step-line-location"):
-        text locationText(line.location)
-      span(class = "step-line-column step-line-source-code"):
-        pre(class = preClasses(isCurrent)):
-          code:
-            text line.sourceLine
-      span(class = "step-line-column step-line-flow-values"):
-        for valueIndex in 0 ..< line.values.len:
-          let fv = line.values[valueIndex]
-          span(class = "step-line-flow-value"):
-            span(class = "step-line-flow-value-expression"):
-              text fv.expression
-            span(class = "step-line-flow-value-repr"):
-              text fv.value
+      discard
+  renderDeltaAndLocation[R, N](r, result, line)
+  body = ui(r):
+    span(class = "step-line-column step-line-source-code"):
+      pre(class = preClasses(isCurrent)):
+        code:
+          text line.sourceLine
+  r.appendChild(result, body)
+  let values = ui(r):
+    span(class = "step-line-column step-line-flow-values"):
+      for valueIndex in 0 ..< line.values.len:
+        let fv = line.values[valueIndex]
+        span(class = "step-line-flow-value"):
+          span(class = "step-line-flow-value-expression"):
+            text fv.expression
+          span(class = "step-line-flow-value-repr"):
+            text fv.value
+  r.appendChild(result, values)
 
 proc renderCallRow[R, N](r: R; line: StepLine): N =
-  ui(r):
+  ## A call: the "call" badge and the function, then its arguments.
+  mixin appendChild
+  result = ui(r):
     tdiv(class = "step-line step-line-call"):
-      span(class = "step-line-description step-line-call-description"):
+      discard
+  renderDeltaAndLocation[R, N](r, result, line)
+  let body = ui(r):
+    span(class = "step-line-column step-line-description step-line-call-description"):
+      span(class = "step-line-kind"):
+        text "call"
+      span(class = "step-line-kind-name"):
         text line.sourceLine
-      span(class = "step-line-args"):
-        for valueIndex in 0 ..< line.values.len:
-          let arg = line.values[valueIndex]
-          span(class = "step-line-value"):
-            span(class = "step-line-value-expression"):
-              text arg.expression
-            span(class = "step-line-value-repr"):
-              text arg.value
+  r.appendChild(result, body)
+  let args = ui(r):
+    span(class = "step-line-column step-line-args"):
+      for valueIndex in 0 ..< line.values.len:
+        let arg = line.values[valueIndex]
+        span(class = "step-line-value"):
+          span(class = "step-line-value-expression"):
+            text arg.expression
+          span(class = "step-line-value-repr"):
+            text arg.value
+  r.appendChild(result, args)
 
 proc renderReturnRow[R, N](r: R; line: StepLine): N =
-  ui(r):
+  ## A return: the "return" badge and the function, then the value it gave.
+  mixin appendChild
+  result = ui(r):
     tdiv(class = "step-line step-line-return"):
-      span(class = "step-line-description step-line-return-description"):
+      discard
+  renderDeltaAndLocation[R, N](r, result, line)
+  let body = ui(r):
+    span(class = "step-line-column step-line-description step-line-return-description"):
+      span(class = "step-line-kind"):
+        text "return"
+      span(class = "step-line-kind-name"):
         text line.sourceLine
-      if line.values.len > 0:
-        let arg = line.values[0]
-        span(class = "step-line-return-value"):
-          span(class = "step-line-return-value-expression"):
-            text arg.expression
-          span(class = "step-line-return-value-repr"):
-            text arg.value
+  r.appendChild(result, body)
+  let valueCol = ui(r):
+    span(class = "step-line-column step-line-args"):
+      discard
+  if line.values.len > 0:
+    let arg = line.values[0]
+    let v = ui(r):
+      span(class = "step-line-return-value"):
+        span(class = "step-line-return-value-expression"):
+          text arg.expression
+        span(class = "step-line-return-value-repr"):
+          text arg.value
+    r.appendChild(valueCol, v)
+  r.appendChild(result, valueCol)
 
-proc renderStepListShell[R, N](r: R; linesContainer: var N): N =
+proc renderStepListShell[R, N](r: R; linesContainer, emptyNode: var N): N =
   ui(r):
     tdiv(class = "step-list"):
       tdiv(class = "step-list-lines-box"):
         tdiv(ref = linesContainer, class = "step-lines"):
           discard
+      # D-78: the shared empty message while there is no step to show.
+      tdiv(ref = emptyNode, class = "step-list-empty"):
+        text "No steps around this point yet."
 
 # ---------------------------------------------------------------------------
 # The panel
@@ -181,14 +223,16 @@ proc renderStepListPanel*[R, N](r: R; vm: StepListVM): N =
   ## mounted on the desktop by `ui/panel_host`. The rows are rebuilt from
   ## `vm.lineSteps` whenever it or the current location changes.
   # Bound where instantiated: on JS this module also sees WebRenderer's.
-  mixin clearChildren, appendChild
-  var linesContainer: N
-  let panel = renderStepListShell[R, N](r, linesContainer)
+  mixin clearChildren, appendChild, setAttribute
+  var linesContainer, emptyNode: N
+  let panel = renderStepListShell[R, N](r, linesContainer, emptyNode)
 
   createRenderEffect proc() =
     let lines = vm.lineSteps.val
     let loc = vm.currentLocation.val
     r.clearChildren(linesContainer)
+    r.setAttribute(emptyNode, "class",
+      if lines.len == 0: "step-list-empty" else: "step-list-empty hidden")
     for lineIndex in 0 ..< lines.len:
       let line = lines[lineIndex]
       let row = case line.kind

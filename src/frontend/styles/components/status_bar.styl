@@ -702,6 +702,10 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
   display: flex
   flex-direction: column-reverse
   font-family: FONT_UI
+  // The body weight for every word in the bar: 300 in the dark theme, 400 in
+  // the light one (typography rule: no weight above 300 in dark). Without it
+  // the bar inherited the page's 400 in both themes (Nikolay, 2026-12-21).
+  font-weight: by-mode(300, 400)
 
   // Toasts stack above the bar and carry buttons; they must never become a
   // window handle if one ever overlaps the footer.
@@ -1012,7 +1016,8 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       border: 0.0625rem solid colors-ui-text-warning-primary
       border-radius: 0.25rem
       color: colors-ui-text-warning-primary
-      font-weight: 600
+      // The warning colour and outline carry it; 300 in dark, light keeps 600.
+      font-weight: by-mode(300, 600)
 
     #editor-cursor-status
       display: inline-flex
@@ -1101,7 +1106,9 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       align-items: center
       padding: 0 0.375rem
       border-radius: 999rem // D-90: a pill is fully round
-      font-weight: 500
+      // 300 in dark like the rest of the bar (the pill's fill sets it apart);
+      // light keeps its 500.
+      font-weight: by-mode(300, 500)
       letter-spacing: 0.02em
       white-space: nowrap
 
@@ -1354,7 +1361,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
         color: colors-ui-text-primary-label-subtle
         font-family: "SpaceGrotesk", -apple-system, BlinkMacSystemFont, sans-serif
         font-size: STATUS_BAR_TEXT_SIZE
-        font-weight: 400
+        font-weight: by-mode(300, 400)
         font-variant-numeric: tabular-nums
         line-height: 1
         white-space: nowrap
@@ -1403,6 +1410,9 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
         overflow: hidden
         font-family: "SpaceGrotesk", -apple-system, BlinkMacSystemFont, sans-serif
         font-size: 0.875rem
+        // Body weight: 300 dark, 400 light; the title keeps 500 in light only
+        // (no weight above 300 in dark; Nikolay, 2026-12-21).
+        font-weight: by-mode(300, 400)
         color: colors-ui-text-primary-body
         text-align: left
         white-space: normal
@@ -1429,13 +1439,13 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
 
         .ct-collab-pop-title
           font-size: 0.875rem
-          font-weight: 500
+          font-weight: by-mode(300, 500)
           color: colors-ui-text-primary-label
           white-space: nowrap
 
         .ct-collab-pop-count
           font-size: 0.8125rem
-          font-weight: 400
+          font-weight: by-mode(300, 400)
           font-variant-numeric: tabular-nums
           color: colors-ui-text-primary-label-subtle
           white-space: nowrap
@@ -1451,7 +1461,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
           control-button()
           font-family: "SpaceGrotesk", -apple-system, BlinkMacSystemFont, sans-serif
           font-size: 0.75rem
-          font-weight: 400
+          font-weight: by-mode(300, 400)
           line-height: 1
           cursor: pointer
           white-space: nowrap
@@ -1575,8 +1585,9 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
           border-radius: CONTROL_RADIUS !important
           control-button()
           font-family: "SpaceGrotesk", -apple-system, BlinkMacSystemFont, sans-serif
-          font-size: 0.8125rem
-          font-weight: 400
+          // A 24px button: D-90's 12px words (it was 13px).
+          font-size: unit(type-ui-size-label-md / 16, 'rem')
+          font-weight: by-mode(300, 400)
           cursor: pointer
 
           &:hover

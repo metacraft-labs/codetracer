@@ -92,9 +92,12 @@
   border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
   background: colors-ui-surface-base-raised
   color: colors-ui-text-primary-body-subtle
-  font-family: "SpaceGrotesk", sans-serif
-  font-size: 0.6875rem
-  font-weight: 500
+  font-family: FONT_UI
+  // 14px like its twin, the Event Log's Sync scroll, which takes that
+  // toolbar's own 14px (D-90 keeps a toolbar's type size); 300 dark / 400
+  // light. It was 11px at 500 (Nikolay, 2026-12-21).
+  font-size: unit(type-ui-size-label-lg / 16, 'rem')
+  font-weight: by-mode(300, 400)
   white-space: nowrap
   cursor: pointer
 
@@ -187,9 +190,11 @@
   border: 0.0625rem solid colors-ui-border-secondary
   background: colors-ui-surface-base-raised
   color: colors-ui-text-primary-body-subtle
-  font-family: "SpaceGrotesk", sans-serif
-  font-size: 0.6875rem
-  font-weight: 500
+  font-family: FONT_UI
+  // A 24px button's 12px words (D-90), 300 dark / 400 light; they were 11px
+  // at 500 (Nikolay, 2026-12-21).
+  font-size: unit(type-ui-size-label-md / 16, 'rem')
+  font-weight: by-mode(300, 400)
   line-height: 1
   white-space: nowrap
   cursor: pointer
@@ -544,7 +549,8 @@
   margin-left: auto
   height: auto !important
   padding: 0.125rem 0.5rem !important
-  font-size: 0.6875rem !important
+  // The small button's 12px words come from `ct-button-sm-secondary`
+  // (button.styl); it was forced to 11px (Nikolay, 2026-12-21).
   line-height: 1.35 !important
 
 .ct-chron-detail-fields

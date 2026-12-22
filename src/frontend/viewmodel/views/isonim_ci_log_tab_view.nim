@@ -72,16 +72,17 @@ proc renderCiLogTab*[R, N](r: R; vm: EditorVM; uri: string): N =
     let tab = tabOpt.get()
     let meta = ui(r):
       tdiv(class = "ci-virtual-log-meta-inner"):
+        # Design System badges (D-73), in sentence case.
         span(class = "ci-pill-ro"):
-          text "READ-ONLY"
+          text "Read-only"
         if tab.isLiveStreaming:
           span(class = "ci-live-indicator"):
-            text "LIVE"
-        span(class = "ci-virtual-log-uri ci-mono"):
-          text tab.uri
+            text "Live"
         if tab.subtitle.len > 0:
           span(class = "ci-virtual-log-subtitle"):
             text tab.subtitle
+        span(class = "ci-virtual-log-uri ci-mono"):
+          text tab.uri
     r.appendChild(headerInfoNode, meta)
 
     let matchCountText =
@@ -90,28 +91,34 @@ proc renderCiLogTab*[R, N](r: R; vm: EditorVM; uri: string): N =
       else: $(tab.activeMatchIdx + 1) & "/" & $tab.searchMatches.len
 
     let errCount = tab.errorLineIndices.len
+    # Labelled shared buttons, as BUILD's bar (D-71): no typed arrows,
+    # ticks or play marks. Search steps are chevron icon buttons (D-57).
     let controls = ui(r):
       tdiv(class = "ci-virtual-log-controls-inner"):
         if tab.searchQuery.len > 0:
           span(class = "ci-search-badge"):
             text ("Find: " & tab.searchQuery & " (" & matchCountText & ")")
-          button(class = "ci-action-btn",
+          button(class = "ct-button-image-sm-secondary ci-search-prev-btn",
+                 `aria-label` = "Previous match", title = "Previous match",
                  onclick = proc() = discard vm.prevVirtualSearchMatch(uri)):
-            text "↑"
-          button(class = "ci-action-btn",
+            discard
+          button(class = "ct-button-image-sm-secondary ci-search-next-btn",
+                 `aria-label` = "Next match", title = "Next match",
                  onclick = proc() = discard vm.nextVirtualSearchMatch(uri)):
-            text "↓"
+            discard
         if errCount > 0:
-          button(class = "ci-action-btn ci-error-jump-btn",
+          button(class = "ct-button-md-secondary ci-action-btn ci-error-jump-btn",
                  onclick = proc() = discard vm.jumpToNextVirtualError(uri)):
-            text ("Errors (" & $errCount & ") ↓")
-        button(class = (if tab.autoTail: "ci-action-btn active" else: "ci-action-btn"),
+            text ("Next error (" & $errCount & ")")
+        button(class = (if tab.autoTail: "ct-button-md-secondary ci-action-btn ci-autotail-btn active"
+                        else: "ct-button-md-secondary ci-action-btn ci-autotail-btn"),
+               `aria-pressed` = (if tab.autoTail: "true" else: "false"),
                onclick = proc() = vm.toggleVirtualAutoTail(uri)):
-          text (if tab.autoTail: "Auto-tail ✓" else: "Auto-tail")
+          text "Follow output"
         if tab.traceId.isSome and tab.traceId.get().len > 0:
-          button(class = "ci-action-btn ci-open-trace-btn",
+          button(class = "ct-button-md-secondary ci-action-btn ci-open-trace-btn",
                  onclick = proc() = discard vm.openTraceFromVirtualFile(uri)):
-            text "Open Trace ▶"
+            text "Open trace"
     r.appendChild(controlsHost, controls)
 
     let activeMatchLineIdx =
@@ -121,24 +128,31 @@ proc renderCiLogTab*[R, N](r: R; vm: EditorVM; uri: string): N =
 
     for idx, line in tab.lines:
       var lineCls = "ci-log-line"
-      if line.stream == vlsStderr or line.isError:
+      # An error row (faint red) or a warning row (quieter, its own look);
+      # the model makes the two exclusive (virtual_file_model.nim).
+      if line.isError:
         lineCls.add(" ci-log-line--error")
+      elif line.isWarning:
+        lineCls.add(" ci-log-line--warning")
       if idx == activeMatchLineIdx:
         lineCls.add(" ci-log-line--active-match")
       elif idx in tab.searchMatches:
         lineCls.add(" ci-log-line--match")
 
-      var contentNode: N
+      var contentNode, numNode: N
       let rowNode = ui(r):
         tdiv(class = lineCls):
-          span(class = "ci-log-lineno"):
-            text $line.lineNumber
+          span(ref = numNode, class = "ci-log-lineno"):
+            discard
           if line.pid.isSome:
             span(class = "ci-log-pid"):
               text ("[" & $line.pid.get() & "]")
           span(ref = contentNode, class = "ci-log-text"):
             discard
       r.setAttribute(rowNode, "data-ct-line", $line.lineNumber)
+      # The number is drawn by CSS from `data-line` (BUILD's gutter, D-71),
+      # so a copied line is the log's text alone.
+      r.setAttribute(numNode, "data-line", $line.lineNumber)
       for sp in line.spans:
         r.appendChild(contentNode, renderLogSpan[R, N](r, sp))
       r.appendChild(linesHost, rowNode)

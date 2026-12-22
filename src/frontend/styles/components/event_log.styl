@@ -1097,9 +1097,12 @@ html:not([data-focus-mode="mouse"]) .eventLog-column-option:has(> .eventLog-colu
       background: LIST_HOVER_BG
       color: colors-ui-text-primary-headings
 
+  // The toolbar's own 14px words, as Filter and Columns beside it (every text
+  // in the toolbar one size, Nikolay 2026-12-14; D-90 keeps a toolbar's type
+  // size over the 24px button's 12px). It was 11px (Nikolay, 2026-12-21).
   .eventLog-sync-scroll-btn
+    font-size: 0.875rem
     white-space: nowrap
-    font-size: 0.6875rem
 
     &[data-active="true"]
       background: by-mode(rgba(99, 102, 241, 0.18), rgba(79, 70, 229, 0.12))
