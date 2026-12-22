@@ -2538,30 +2538,38 @@ html[data-ct-if-cond-style="underline"]
 // Per-Editor Multi-Modification Omniscience Right-Click Context Menu (D-61)
 // ---------------------------------------------------------------------------
 
+// ONE MENU (D-109): the Unified Diff's right-click menu is the code editor's.
+// Its rows are `.ct-menu-item`s (menu_item.styl: 14px text, 36px rows, the
+// dropdown hover), and its frame is the same menu surface as
+// `#context-menu-container` (text_editor.styl): the shared background, the
+// hairline edge, no shadow, the 4px inset.  As wide as its longest row.  What
+// is left here is only what the shared menu has no word for: the frame's
+// place over the diff, and the right-edge check of a ticked row.
 .ct-omni-context-menu
   position: absolute
   z-index: 80
-  min-width: 14.5rem
-  max-width: 19rem
+  width: max-content
+  max-width: calc(100% - 1rem)
   max-height: calc(100% - 1rem)
+  dropdown-surface()
   overflow-y: auto
-  padding: 0.25rem
-  border-radius: 0.375rem
-  border: 0.03125rem solid colors-ui-border-primary
-  background: colors-ui-surface-base-panel
-  color: colors-ui-text-primary-body
-  box-shadow: 0 0.5rem 1.5rem by-mode(alpha-tint(black, 55%), alpha-tint(colors-slate-900, 18%))
+  padding: DROPDOWN_INSET
   box-sizing: border-box
   font-family: FONT_UI
-  font-size: 0.75rem
+  font-size: 0.875rem
   user-select: none
 
   &[hidden]
     display: none
 
+// A section name and a divider sit on the rows' own colour
+// (`colors-ui-surface-base-raised`, `.ct-menu-item` in menu_item.styl), not on
+// the menu's: left without one, the menu's background showed through them as a
+// grey band across the menu (Nikolay, 2026-12-22, D-109).
 .ct-omni-ctx-header,
 .ct-menu-section-header
   padding: 0.25rem 0.5rem 0.1875rem
+  background: colors-ui-surface-base-raised
   font-family: FONT_UI
   font-size: 0.65rem
   font-weight: 600
@@ -2569,41 +2577,22 @@ html[data-ct-if-cond-style="underline"]
   text-transform: uppercase
   color: colors-ui-text-primary-body-subtle
 
+// The 1px line, 4px in from the rows' sides, with 4px of row colour above
+// and below it: one painted box, so no gap shows the menu through.
 .ct-omni-ctx-sep,
 .ct-menu-separator
-  height: 0.0625rem
-  margin: 0.25rem 0.25rem
-  background: colors-ui-border-secondary
-
-.ct-omni-ctx-item
-  display: flex
-  align-items: center
-  justify-content: space-between
-  gap: 0.5rem
-  width: 100%
-  padding: 0.22rem 0.5rem
-  border: 0
-  border-radius: 0.25rem
-  background: transparent
-  color: colors-ui-text-primary-body
-  font-family: FONT_UI
-  font-size: 0.75rem
-  text-align: left
-  cursor: pointer
-  box-sizing: border-box
-
-  &:hover:not(:disabled)
-    background: colors-ui-surface-primary-secondary-hover
-
-  &:disabled,
-  &.is-disabled
-    opacity: 0.78
-    cursor: default
+  height: 0.5625rem
+  margin: 0
+  background-color: colors-ui-surface-base-raised
+  background-image: linear-gradient(colors-ui-border-secondary, colors-ui-border-secondary)
+  background-size: calc(100% - 0.5rem) 0.0625rem
+  background-position: center
+  background-repeat: no-repeat
 
 .ct-omni-ctx-left
   display: inline-flex
   align-items: center
-  gap: 0.45rem
+  gap: 0.5em
   min-width: 0
 
 // The typed ✓ / ● column is gone: a ticked row carries the Design System
@@ -2614,10 +2603,12 @@ html[data-ct-if-cond-style="underline"]
   display: none
 
 .ct-omni-ctx-item
-  // The label takes the free space, so the hint and the check sit at the end
-  // (with `space-between` a third item pulled the hint into the middle).
-  justify-content: flex-start
+  // A <button>: the shared row draws it, this only lines its text up at the
+  // start as the shared rows' do.
+  text-align: start
 
+  // The label takes the free space, so the shortcut and the check sit at the
+  // end.
   .ct-omni-ctx-left
     flex: 1 1 auto
 
@@ -2625,18 +2616,6 @@ html[data-ct-if-cond-style="underline"]
     content: ""
     mask-icon(CHECKMARK_CHECK_16)
     color: colors-ui-text-primary-body
-
-.ct-omni-ctx-hint
-  font-size: 0.6875rem
-  color: colors-ui-text-primary-body-subtle
-  white-space: nowrap
-
-.ct-omni-ctx-footer
-  padding: 0.25rem 0.5rem 0.125rem
-  margin-top: 0.125rem
-  border-top: 0.0625rem solid colors-ui-border-secondary
-  font-size: 0.65rem
-  color: colors-ui-text-primary-body-subtle
 
 // ---------------------------------------------------------------------------
 // LiveDiff Harmonious Surfaces Over Added (Green) / Removed (Red) Diff Lines

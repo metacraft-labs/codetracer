@@ -231,7 +231,7 @@ suite "Shift+F9 and the menu":
     let text = $menu
     ck text.contains("Add Inline Breakpoint")
     ck text.contains("Shift+F9")
-    ck text.contains("<click left of the line number>")
+    ck text.contains("Click gutter")
 
   whenEveryTestRan "the assertion count":
     check CHECKS == ExpectedAssertions

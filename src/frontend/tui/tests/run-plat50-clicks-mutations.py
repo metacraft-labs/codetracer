@@ -416,7 +416,7 @@ ARMS = [
         '      entry(DesktopTabMenuLabels[1], caPinBottom),\n      entry(DesktopTabMenuLabels[0], caPinLeft),\n',
         V_TAB, "the tab menu's pins out of the desktop's order"),
     Arm("PC2", PANECLICKS,
-        'entry("Run to Cursor", caRunToCursor, hint = "CTRL+F10"),',
+        'entry("Run to Cursor", caRunToCursor, hint = "Ctrl+F10"),',
         'entry("Run to Cursor", caRunToCursor),',
         V_PLAIN, "Run to Cursor loses the desktop's key hint"),
     Arm("PC3", PANECLICKS,

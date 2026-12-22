@@ -170,14 +170,14 @@ suite "PLAT-50: the context menus are the desktop's":
     ck m.target.text == "    return left + right"
     for e in m.entries:
       ck e.enabled
-    ck m.entries[3].hint == "CTRL+F10"
+    ck m.entries[3].hint == "Ctrl+F10"
     ck m.entries[3].action == caRunToCursor
     ck m.entries[4].action == caJumpBackwardToLine
     ck m.entries[5].action == caJumpToCall
     ck m.entries[8].action == caAddBreakpoint
     ck m.entries[9].action == caToggleInlineBreakpoint
     ck m.entries[9].hint == "Shift+F9"
-    ck m.entries[8].hint == "<click left of the line number>"
+    ck m.entries[8].hint == "Click gutter"
     ck m.entries[10].action == caAddTracepoint
 
   test "the editor's menu on a breakpoint's line":

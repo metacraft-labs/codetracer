@@ -1906,7 +1906,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
       # Source Line Jump Menu Item
       let sourceLine = ContextMenuItem(
         name: "Jump to line",
-        hint: "<Middle click on line>, CTRL+<click on line>",
+        hint: "Ctrl+Click",
         handler: proc(e: Event) =
           self.editorLineJump(line, SmartJump)
       )
@@ -1921,7 +1921,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
       # did, which is how the capability came to look present and be absent.
       let sourceLineForward = ContextMenuItem(
         name: "Run to Cursor",
-        hint: "CTRL+F10",
+        hint: "Ctrl+F10",
         handler: proc(e: Event) =
           self.editorLineJump(line, ForwardJump)
       )
@@ -1987,7 +1987,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
       if targetToken != "":
         callLine = ContextMenuItem(
           name: "Jump to call",
-          hint: "CTRL+ALT+<click function name>",
+          hint: "Ctrl+Alt+Click",
           handler: proc(e: Event) =
             self.sourceCallJump(self.name, line, targetToken, SmartJump)
         )
@@ -2008,7 +2008,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
 
         callLine = ContextMenuItem(
           name: "Jump to call",
-          hint: "CTRL+ALT+<click function name>",
+          hint: "Ctrl+Alt+Click",
           handler: handler
         )
         callLineForward = ContextMenuItem(
@@ -2025,7 +2025,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
 
       callLine = ContextMenuItem(
         name: "Jump to call",
-        hint: "CTRL+ALT+<click function name>",
+        hint: "Ctrl+Alt+Click",
         handler: handler
       )
       callLineForward = ContextMenuItem(
@@ -2063,7 +2063,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
     if held.isSome:
       toggleBreakpoint = ContextMenuItem(
         name: "Delete breakpoint",
-        hint: "<click on the red dot>",
+        hint: "Click dot",
         handler: proc(e: Event) =
           discard deleteBreakpoint(editorPointStore(), $path, line)
       )
@@ -2089,7 +2089,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
     else:
       toggleBreakpoint = ContextMenuItem(
         name: "Add breakpoint",
-        hint: "<click left of the line number>",
+        hint: "Click gutter",
         handler: proc(e: Event) =
           toggleBreakpoint(editorPointStore(), $path, line)
       )
@@ -2194,7 +2194,7 @@ proc createContextMenuItems(self: EditorViewComponent, ev: js): seq[ContextMenuI
       else:
         addDeleteTracepoint = ContextMenuItem(
           name: "Add tracepoint",
-          hint: "Enter<on line>",
+          hint: "Enter",
           handler: proc(e: Event) =
             self.toggleTrace(self.name, line)
         )

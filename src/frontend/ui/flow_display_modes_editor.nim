@@ -999,6 +999,13 @@ proc attachOmniscienceContextMenu*(
   ## open across multiple edits until the user clicks outside or presses `Esc`.
   ## Choosing `Set as Default` promotes this editor's current options to become
   ## the defaults for newly opened editors.
+  ##
+  ## ONE MENU (D-109): the rows, headers and dividers carry the app menu's own
+  ## classes (`ct-menu-item`, `ct-menu-item-label`, `ct-menu-item-sublabel`,
+  ## `ct-menu-section-header`, `ct-menu-separator`), so this menu and the code
+  ## editor's (`renderer.showContextMenu`) are drawn by the same rules: 14px
+  ## text, 36px rows, the shared menu surface. The shortcut wording is the
+  ## short one in both (`ui/editor.nim`, `headless_app/pane_clicks.nim`).
   let menuEl = fdmCreateEl("div", "ct-omni-context-menu")
   menuEl.setAttribute(cstring"role", cstring"menu")
   menuEl.setAttribute(cstring"data-omni-context-menu", cstring"true")
@@ -1035,7 +1042,7 @@ proc attachOmniscienceContextMenu*(
     # multi-modification Omniscience section integrated cleanly beneath them.
     const EditorActionGroups = [
       @[
-        ("copy", "Copy", "Ctrl+C"),
+        ("copy", "Copy", ""),
         ("jump-line", "Jump to line", "Ctrl+Click"),
         ("run-to-cursor", "Run to Cursor", "Ctrl+F10"),
         ("jump-backward", "Jump backward to line", ""),
@@ -1048,32 +1055,30 @@ proc attachOmniscienceContextMenu*(
         ("add-scratchpad", "Add value to scratchpad", ""),
       ],
     ]
-    for grpIdx, grp in EditorActionGroups:
-      if grpIdx > 0:
-        let sep = fdmCreateEl("div", "ct-omni-ctx-sep")
-        sep.setAttribute(cstring"role", cstring"separator")
-        menuEl.appendChild(sep)
+    # No divider between the two groups: the code editor's menu has none there
+    # (D-109, one menu).
+    for grp in EditorActionGroups:
       for entry in grp:
         let (actId, actLabel, actHint) = entry
-        let btn = fdmCreateEl("button", "ct-omni-ctx-item is-editor-action")
+        let btn = fdmCreateEl("button", "ct-omni-ctx-item ct-menu-item is-editor-action")
         btn.setAttribute(cstring"type", cstring"button")
         btn.setAttribute(cstring"role", cstring"menuitem")
         btn.setAttribute(cstring"data-editor-action", cstring(actId))
         let left = fdmCreateEl("span", "ct-omni-ctx-left")
         let spacer = fdmCreateEl("span", "ct-omni-ctx-check")
         left.appendChild(spacer)
-        let lbl = fdmCreateEl("span", "")
+        let lbl = fdmCreateEl("span", "ct-menu-item-label")
         fdmText(lbl, actLabel)
         left.appendChild(lbl)
         btn.appendChild(left)
         if actHint.len > 0:
-          let hEl = fdmCreateEl("span", "ct-omni-ctx-hint")
+          let hEl = fdmCreateEl("span", "ct-omni-ctx-hint ct-menu-item-sublabel")
           fdmText(hEl, actHint)
           btn.appendChild(hEl)
         fdmBindClick(btn, proc() = closeMenu())
         menuEl.appendChild(btn)
 
-    let omniTopSep = fdmCreateEl("div", "ct-omni-ctx-sep")
+    let omniTopSep = fdmCreateEl("div", "ct-omni-ctx-sep ct-menu-separator")
     omniTopSep.setAttribute(cstring"role", cstring"separator")
     menuEl.appendChild(omniTopSep)
 
@@ -1085,17 +1090,18 @@ proc attachOmniscienceContextMenu*(
     for sp in specs:
       case sp.kind
       of omaHeader:
-        let hdr = fdmCreateEl("div", "ct-omni-ctx-header")
+        let hdr = fdmCreateEl("div", "ct-omni-ctx-header ct-menu-section-header")
         hdr.setAttribute(cstring"role", cstring"presentation")
         fdmText(hdr, sp.label)
         menuEl.appendChild(hdr)
       of omaSeparator:
-        let sep = fdmCreateEl("div", "ct-omni-ctx-sep")
+        let sep = fdmCreateEl("div", "ct-omni-ctx-sep ct-menu-separator")
         sep.setAttribute(cstring"role", cstring"separator")
         menuEl.appendChild(sep)
       of omaSetDisplayMode, omaSetValueFilter, omaToggleLabelAlignment, omaSetAsDefault:
         let btn = fdmCreateEl("button",
-          "ct-omni-ctx-item" & (if sp.disabled: " is-disabled" else: ""))
+          "ct-omni-ctx-item ct-menu-item" &
+            (if sp.disabled: " is-disabled ct-menu-item--disabled" else: ""))
         btn.setAttribute(cstring"type", cstring"button")
         btn.setAttribute(cstring"role",
           cstring(if sp.isRadio: "menuitemradio" else: "menuitemcheckbox"))
@@ -1113,23 +1119,19 @@ proc attachOmniscienceContextMenu*(
         if sp.checked:
           fdmText(chk, if sp.isRadio: "●" else: "✓")
         left.appendChild(chk)
-        let lbl = fdmCreateEl("span", "")
+        let lbl = fdmCreateEl("span", "ct-menu-item-label")
         fdmText(lbl, sp.label)
         left.appendChild(lbl)
         btn.appendChild(left)
 
         if sp.hint.len > 0:
-          let hEl = fdmCreateEl("span", "ct-omni-ctx-hint")
+          let hEl = fdmCreateEl("span", "ct-omni-ctx-hint ct-menu-item-sublabel")
           fdmText(hEl, sp.hint)
           btn.appendChild(hEl)
 
         if not sp.disabled:
           bindCtxMenuAction(btn, sp, handleAction)
         menuEl.appendChild(btn)
-
-    let footer = fdmCreateEl("div", "ct-omni-ctx-footer")
-    fdmText(footer, "This editor only · Esc or click outside to close")
-    menuEl.appendChild(footer)
 
   proc openMenu(x, y: float; isLocal: bool) =
     justSavedDefault = false
