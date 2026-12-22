@@ -2793,6 +2793,21 @@ src/frontend/styles/components/state.styl :: margin-left: CONTROL_GAP !important
 src/frontend/viewmodel/views/isonim_state_view.nim :: button#value-history.value-history-button (always shown; D-97)
 ```
 
+### D-98: The process picker's language is the library pill
+
+The Call Trace process picker labelled each process's language (JS, WASM,
+Nim …) with a pill of its own: 10px Space Mono at weight 600, a tinted fill
+and an outline in a colour per language, and no fixed height. It is now the
+design system's pill, the Figma `badge` with its dot off (`ds-badge(false)`,
+neutral): 18px, fully round, no outline, the grey `surface/primary/tertiary`
+fill, the 10px UI label. It names the language and says no state, so it
+takes the neutral type and no colour (D-90: a pill's colour says a state).
+(Nikolay, 2026-12-22)
+
+```guard
+src/frontend/styles/components/calltrace.styl :: ds-badge(false)
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have

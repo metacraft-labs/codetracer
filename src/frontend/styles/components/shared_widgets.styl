@@ -1087,7 +1087,9 @@ details[open] > summary::before
 // the same box as the 20px button.  `dot` is the element that draws the dot;
 // without one a `::before` draws it.  A control that only LOOKED like a badge
 // (the Video Player's live mode, a Sequence milestone) is a button: it takes
-// `ds-badge-button()` below.
+// `ds-badge-button()` below.  `ds-badge(false)` draws no dot: the Figma
+// `badge` with `dot` off, for a label that names a thing rather than a state
+// (the Call Trace process picker's language, D-98).
 BADGE_HEIGHT = 1.125rem
 
 ds-badge(dot = '&::before')
@@ -1110,16 +1112,17 @@ ds-badge(dot = '&::before')
   text-transform: none
   letter-spacing: normal
 
-  {dot}
-    if dot == '&::before'
-      content: ""
-    display: block
-    flex: 0 0 auto
-    width: 0.375rem
-    height: 0.375rem
-    border-radius: 50%
-    background: currentColor
-    box-shadow: none
+  if dot
+    {dot}
+      if dot == '&::before'
+        content: ""
+      display: block
+      flex: 0 0 auto
+      width: 0.375rem
+      height: 0.375rem
+      border-radius: 50%
+      background: currentColor
+      box-shadow: none
 
 // The pill's type: neutral (the default above), info, success, warning, error.
 // It colours the label and the dot; the fill stays neutral.
