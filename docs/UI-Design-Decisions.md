@@ -501,15 +501,17 @@ and behaves like the "+" beside it: a 26px square with the controls' 4px corners
 2026-12-17), no outline, filled with `colors/ui/surface/base/panel` at rest and
 `colors/ui/surface/primary/tertiary` under the pointer, its mark at full strength in
 #dddddd (dark) / #353430 (light). That is the Agent Activity panel's "Add context"
-button (D-83): the "+" uses the same 16px picture (`AGENT_ADD_CONTEXT_IMG`), and leaves
-the caption bar's own button colours (D-47) for it (2026-12-19). While its list is open,
+button (D-83): the "+" uses the same picture (`AGENT_ADD_CONTEXT_IMG`), and leaves
+the caption bar's own button colours (D-47) for it (2026-12-19). Since D-106 the "+" is
+drawn at the Agent button's 12px, not 16px, the button is 28px like the command
+prompt beside it, and it takes the shared button hover. While its list is open,
 the chevron turns to point up and the button keeps the hover fill. Inactive session tabs
 are filled with that hover colour at 25% on screen. The session tabs, the overflow
 button and the "+" are all 6px apart. (2026-11-03)
 
 ```guard
 src/frontend/styles/components/session_tabs.styl :: mask-image url('../../public/resources/shared/build_chevron_down.svg')
-src/frontend/styles/components/session_tabs.styl :: flex 0 0 CONTROL_HEIGHT_MD
+src/frontend/styles/components/session_tabs.styl :: flex 0 0 CONTROL_HEIGHT_LG
 src/frontend/styles/components/session_tabs.styl :: controls (CONTROL_GAP, D-32).  Was 0.25em (4px)
 src/frontend/styles/components/session_tabs.styl :: #menu button.session-tab-add.session-tab-add
 src/frontend/styles/components/session_tabs.styl :: background-image AGENT_ADD_CONTEXT_IMG !important
@@ -3139,6 +3141,34 @@ src/frontend/styles/components/command-palette.styl :: border-color: FIELD_ACTIV
 src/frontend/styles/components/agent_activity.styl :: outline: SELECTED_PANEL_BORDER solid FIELD_ACTIVE_BORDER
 src/frontend/styles/components/widget_constants.styl :: SEGMENTED_TRACK_BORDER = by-mode(CONTROL_BORDER_COLOR, colors-ui-border-primary)
 src/frontend/styles/components/toggle.styl :: box-shadow: inset 0 0 0 0.0625rem var(--ct-toggle-line-on)
+```
+
+### D-106: The new-tab "+" is the Agent prompt's "+"
+
+The "+" beside the command prompt in the caption bar, which opens a new trace
+tab, already copied the Agent Activity prompt's "Add context" button (fill,
+corners, picture). Two things had drifted since, and it now copies them too:
+
+- its "+" is drawn at the 12px the file was made, through the Agent panel's
+  own `AGENT_ADD_CONTEXT_ICON_SIZE` (D-93), not stretched to 16px, so the two
+  can't drift apart again;
+- under the pointer it takes the shared button hover (`control-button-hover()`,
+  D-103), as the Agent "+" does, in place of the lighter tertiary grey.
+
+It is a 28px square (`CONTROL_HEIGHT_LG`), the height of the command prompt
+(⌘P) box beside it, so the two stand level; it was 24px. The "+" itself stays
+12px, and its corners are the box's 4px: the tab bar that holds it, which
+clips what overflows it, is 28px too (1px past the caption bar's row at top and
+bottom, as the command prompt is), so it no longer shaves the "+" flat. The
+tab-overflow button beside it, which copies the "+", takes the same size and
+hover.
+(Nikolay, 2026-12-22)
+
+```guard
+src/frontend/styles/components/session_tabs.styl :: background-size AGENT_ADD_CONTEXT_ICON_SIZE !important
+src/frontend/styles/components/session_tabs.styl :: background-color CONTROL_HOVER_FILL !important
+src/frontend/styles/components/session_tabs.styl :: width CONTROL_HEIGHT_LG !important
+src/frontend/styles/components/session_tabs.styl :: margin-top -0.0625rem
 ```
 
 ### D-108: An icon button inside another control is a grey icon, lighter on hover
