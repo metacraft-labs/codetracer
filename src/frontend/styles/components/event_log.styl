@@ -240,7 +240,7 @@ table.dataTable tbody tr:not(.active):hover
 .toggle-buttons
   display: grid
   grid-template-columns: max-content max-content 1fr max-content
-  column-gap: 0.125rem
+  column-gap: SEGMENTED_INSET
   padding: 0 0.5rem
   background: colors-ui-surface-base-canvas
   align-items: center
@@ -251,18 +251,19 @@ table.dataTable tbody tr:not(.active):hover
   min-height: 2.3125rem
   border-bottom: 0.0625rem solid colors-ui-border-tertiary
 
-  // The track: the MEDIUM control size, 26px — 1px border, 2px inset, a 20px
-  // (extra small) tab, 2px, 1px — with the same surface, border and 6px
-  // corners as the State panel's.
+  // The track: 26px — 1px border, 2px inset, a 20px (extra small) tab, 2px,
+  // 1px — with the same surface, border and corners as `segmented-tabs()`.
+  // D-105: SEGMENTED_TRACK_HEIGHT, not CONTROL_HEIGHT_MD: that became 24px
+  // (D-90) and left the tabs only 1px from the track's top and bottom.
   &::before
     content: ""
     grid-row: 1
     grid-column: 1 / 3
-    height: CONTROL_HEIGHT_MD
+    height: SEGMENTED_TRACK_HEIGHT
     box-sizing: border-box
     // Recessed track, as `segmented-tabs()` (shared_widgets.styl, D-44).
     background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-primary-tertiary)
-    border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
+    border: CONTROL_BORDER_WIDTH solid SEGMENTED_TRACK_BORDER
     border-radius: CONTROL_RADIUS
 
   // Enable/disable toggle — pushed to the far right
@@ -294,11 +295,11 @@ table.dataTable tbody tr:not(.active):hover
     // border + 2px inset); the 2px between them is the column gap.
     &:nth-of-type(1)
       grid-column: 1
-      margin-left: 0.1875rem
+      margin-left: CONTROL_BORDER_WIDTH + SEGMENTED_INSET
 
     &:nth-of-type(2)
       grid-column: 2
-      margin-right: 0.1875rem
+      margin-right: CONTROL_BORDER_WIDTH + SEGMENTED_INSET
 
     // No hover, as on the State tabs: the shared `.ct-tab` hover wash and
     // underline would give these a state the State tabs do not have.
@@ -307,8 +308,7 @@ table.dataTable tbody tr:not(.active):hover
       color: colors-ui-text-primary-body-subtle
 
     &[data-selected="true"]
-      background: colors-ui-surface-base-card
-      color: colors-ui-text-primary-headings
+      segmented-tab-on()
 
 .eventLog
   font-family: Arial, Helvetica, sans-serif
@@ -374,7 +374,7 @@ table.dataTable tbody tr:not(.active):hover
       box-sizing: border-box
 
       &:hover
-        border-color: colors-ui-border-primary-hover
+        border-color: FIELD_HOVER_BORDER
         background: field-fill(colors-ui-surface-input-secondary)
 
       // Border and ring come from the shared active state (input.styl);

@@ -994,7 +994,7 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
     box-shadow: none !important
 
     &:focus
-      border-color: colors-ui-border-action !important
+      border-color: FIELD_ACTIVE_BORDER !important
 
 // The loop iteration control sits directly under the invocation selector for
 // the same function, so it is dimmed slightly to read as the narrower choice.
@@ -1614,7 +1614,9 @@ html[data-ct-if-cond-style="underline"]
   padding: 0.125rem
   border-radius: 0.3125rem
   background: colors-ui-surface-primary-tertiary
-  border: 0.0625rem solid colors-ui-border-secondary
+  // D-105: the segmented track's outline (shared_widgets.styl), which shows in
+  // light; `border/secondary` there is the track's own colour.
+  border: 0.0625rem solid SEGMENTED_TRACK_BORDER
 
 .ct-flow-switcher-btn
   flex: 0 0 auto !important
@@ -1628,7 +1630,9 @@ html[data-ct-if-cond-style="underline"]
   color: colors-ui-text-primary-body-subtle
   font-family: FONT_UI
   font-size: 0.72rem
-  font-weight: 500
+  // D-105: the segmented tab's weight — 300 dark, 400 light (typography.md);
+  // it was 500, and 600 when selected.
+  font-weight: by-mode(300, 400)
   cursor: pointer
   white-space: nowrap
 
@@ -1636,10 +1640,11 @@ html[data-ct-if-cond-style="underline"]
     color: colors-ui-text-primary-body
     background: colors-ui-surface-primary-secondary-hover
 
-  &.active
-    background: by-mode(alpha-tint(colors-blue-500, 24%), alpha-tint(colors-blue-600, 14%))
-    color: by-mode(colors-blue-100, colors-blue-700)
-    font-weight: 600
+  // D-105: the selected tab is the shared segmented tab's (shared_widgets.styl),
+  // the brand tint, not a blue of its own.
+  &.active,
+  &.active:hover
+    segmented-tab-on()
 
 .ct-flow-monaco-wrap
   flex: 1 1 auto
@@ -1973,7 +1978,7 @@ html[data-ct-if-cond-style="underline"]
     box-sizing: content-box
 
     &:focus
-      border-color: colors-ui-border-action
+      border-color: FIELD_ACTIVE_BORDER
 
 // Whitespace hover-zone directly before the slider (`[ctrlRight .. tableStartPx - 8px]`):
 // reveals `< N% >` ONLY when the mouse is over this whitespace area (never when over the

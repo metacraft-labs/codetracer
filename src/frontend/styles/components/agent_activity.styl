@@ -1446,8 +1446,9 @@ agent-remove-icon()
 
   // While a field in the prompt has the caret — the message, or the branch
   // menu's search — the whole prompt area carries the selected-panel line: the same 1px
-  // (SELECTED_PANEL_BORDER, golden_layout.styl), in CodeTracer's active colour
-  // brand/600 #4F46E5 (Nikolay, 2026-10-11).  `outline`, not `border`: it takes
+  // (SELECTED_PANEL_BORDER, golden_layout.styl), in an active field's colour,
+  // FIELD_ACTIVE_BORDER (input.styl, D-105; it was solid brand/600 #4F46E5,
+  // Nikolay, 2026-10-11).  `outline`, not `border`: it takes
   // no space, so nothing shifts by a pixel on focus, and it follows the
   // corners.
   //
@@ -1457,7 +1458,7 @@ agent-remove-icon()
   // selector commas.
   &:has(textarea:focus),
   &:has(input:focus)
-    outline: SELECTED_PANEL_BORDER solid colors-brand-600
+    outline: SELECTED_PANEL_BORDER solid FIELD_ACTIVE_BORDER
     outline-offset: 0
 
   // The prompt box itself; a button inside it shows its own key-focus, and only

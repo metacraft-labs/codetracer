@@ -28,6 +28,20 @@ INPUT_HEIGHT_XS = CONTROL_HEIGHT_XS
 field-fill(dark)
   by-mode(dark, colors-ui-surface-input-default)
 
+// D-105: an active field's border — while it has the caret, or holds text — is
+// the outline of a button that is on (D-103, ON_TINT_LINE in button.styl):
+// brand-400 at 65 % dark, brand-600 at 50 % light.  Only the outline: a field
+// takes none of the button's tint fill or brand text.  It was the solid
+// `border/action` indigo.  Every field that draws its own active border uses
+// this, never `border/action`.
+FIELD_ACTIVE_BORDER = ON_TINT_LINE
+
+// D-105: a field's border under the pointer: `border/primary` (#565656 dark,
+// #a8a49c light), one step above its resting `border/secondary` and the same
+// grey as a button's outline at rest.  It was the brighter `border/primary-
+// hover` (#818181 dark).  Every field's own hover uses this.
+FIELD_HOVER_BORDER = colors-ui-border-primary
+
 input
   font-family: FONT_UI !important
   font-size: 0.875rem !important
@@ -38,10 +52,10 @@ input
   &:hover
     color: colors-ui-text-primary-body !important
 
-  // Active — the field has focus.  The same state as the Event Log filter
+  // Active — the field has focus.  The same outline as the Event Log filter
   // button while its menu is open (`#category-image.open`, button.styl): a
-  // 1px `border/action` border and nothing else, so the 2px inset ring this
-  // used to draw is gone.  `:focus` as well as `:focus-visible`, because a
+  // 1px FIELD_ACTIVE_BORDER (D-105) and nothing else, so the 2px inset ring
+  // this used to draw is gone.  `:focus` as well as `:focus-visible`, because a
   // field is active however it was entered.  `!important` so hovering an
   // active field keeps it indigo, as the button does: every field variant sets
   // its hover grey at a higher specificity than this.
@@ -49,11 +63,11 @@ input
   &:focus-visible
     outline: none !important
     box-shadow: none !important
-    border-color: colors-ui-border-action !important
+    border-color: FIELD_ACTIVE_BORDER !important
     color: colors-ui-text-primary-body !important
 
   &:not(:placeholder-shown):not(:disabled)
-    border-color: colors-ui-border-action
+    border-color: FIELD_ACTIVE_BORDER
     background: field-fill(colors-ui-surface-input-secondary)
     color: colors-ui-text-primary-body !important
 
@@ -135,7 +149,7 @@ search-icon(color)
   border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
 
   &:hover
-    border-color: colors-ui-border-primary-hover
+    border-color: FIELD_HOVER_BORDER
 
 
 .ct-input-com-pal
@@ -152,7 +166,7 @@ search-icon(color)
   background: field-fill(colors-ui-surface-primary-secondary)
 
   &:hover
-    border-color: colors-ui-border-primary-hover
+    border-color: FIELD_HOVER_BORDER
     color: colors-ui-text-primary-body
 
 
@@ -163,7 +177,7 @@ search-icon(color)
 
   &:hover
     border: 0.0625rem solid colors-ui-surface-primary-default
-    border-color: colors-ui-border-primary-hover
+    border-color: FIELD_HOVER_BORDER
     color: colors-ui-text-primary-body
 
 
