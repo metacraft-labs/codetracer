@@ -6034,11 +6034,11 @@
     "isonim-tui": {
       "flake": false,
       "locked": {
-        "lastModified": 1797720859,
-        "narHash": "sha256-ZWzbcApGe464CN/iczMrnO3FMoxwDhflPT2nQXGKGAk=",
+        "lastModified": 1797964688,
+        "narHash": "sha256-QOj86x8BsEczFsBJ0COnc0GcODqZCqabLNX4OyoIsTc=",
         "owner": "metacraft-labs",
         "repo": "isonim-tui",
-        "rev": "2b289e316bfe8e2f2d877427fe60503801f7b24b",
+        "rev": "f0a5a4cc4b5402dd52b4b7d184dab9b3173cc05f",
         "type": "github"
       },
       "original": {
