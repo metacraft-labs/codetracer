@@ -2933,6 +2933,24 @@ src/frontend/viewmodel/views/isonim_low_level_code_view.nim :: button(class = sy
 src/frontend/viewmodel/views/isonim_low_level_code_view.nim :: text crossRefLabel(row.crossRef)
 ```
 
+### D-102: An extension's page opens with its icon above its name
+
+On the Extensions page, the selected extension's header stacked the name, the
+details line, the summary and the buttons beside its 48px icon, so they started
+64px in from the tabs and README below. Now the icon sits on its own line above
+the name, 12px apart, and everything in the header starts at the pane's left
+edge (Nikolay, 2026-12-22).
+
+The header's buttons — Install, Update, Enable / Disable, Uninstall — are the
+28px `lg` button (14px text), one step up from the 24px panel button of D-90:
+they are the page's main action. Other buttons on the page (Refresh, a
+version's Install) stay 24px.
+
+```guard
+src/frontend/styles/components/extensions_page.styl :: D-102
+src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: "ct-button-lg-primary"
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have

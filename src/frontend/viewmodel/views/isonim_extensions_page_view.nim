@@ -454,7 +454,7 @@ proc renderExtensionsPage*[R, E](
     r.setAttribute(actions, "class", "ct-ext-actions")
     if not d.installed:
       let instBtn = r.createElement("button")
-      r.setAttribute(instBtn, "class", "ct-button-md-primary")
+      r.setAttribute(instBtn, "class", "ct-button-lg-primary")
       r.setAttribute(instBtn, "data-testid", "ext-install-btn")
       r.appendChild(instBtn, r.createTextNode("Install"))
       r.addEventListener(instBtn, "click", proc() =
@@ -464,7 +464,7 @@ proc renderExtensionsPage*[R, E](
     else:
       if d.updateAvailable:
         let updBtn = r.createElement("button")
-        r.setAttribute(updBtn, "class", "ct-button-md-primary")
+        r.setAttribute(updBtn, "class", "ct-button-lg-primary")
         r.setAttribute(updBtn, "data-testid", "ext-update-btn")
         r.appendChild(updBtn, r.createTextNode("Update to v" & d.latestVersion))
         r.addEventListener(updBtn, "click", proc() =
@@ -473,7 +473,7 @@ proc renderExtensionsPage*[R, E](
         r.appendChild(actions, updBtn)
 
       let togBtn = r.createElement("button")
-      r.setAttribute(togBtn, "class", "ct-button-md-secondary")
+      r.setAttribute(togBtn, "class", "ct-button-lg-secondary")
       r.setAttribute(togBtn, "data-testid", "ext-toggle-btn")
       r.appendChild(togBtn, r.createTextNode(if d.enabled: "Disable" else: "Enable"))
       r.addEventListener(togBtn, "click", proc() =
@@ -482,7 +482,7 @@ proc renderExtensionsPage*[R, E](
       r.appendChild(actions, togBtn)
 
       let unBtn = r.createElement("button")
-      r.setAttribute(unBtn, "class", "ct-button-md-secondary")
+      r.setAttribute(unBtn, "class", "ct-button-lg-secondary")
       r.setAttribute(unBtn, "data-testid", "ext-uninstall-btn")
       r.appendChild(unBtn, r.createTextNode("Uninstall"))
       r.addEventListener(unBtn, "click", proc() =
