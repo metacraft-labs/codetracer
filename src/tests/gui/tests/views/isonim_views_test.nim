@@ -8226,8 +8226,11 @@ suite "IsoNim Low Level Code Panel — instruction list":
       let rows = instructionRowsOf(listContainer)
       let firstRow = rows[0]
       let secondRow = rows[1]
-      check findByClass(firstRow, "low-level-code-instruction-source")
-        .textContent == "src/main.nim:12"
+      # Part 59 (D-101): the row shows the file's name and line; the full
+      # `path:line` is its tooltip.
+      let sourceCell = findByClass(firstRow, "low-level-code-instruction-source")
+      check sourceCell.textContent == "main.nim:12"
+      check r.getAttribute(sourceCell, "title") == "src/main.nim:12"
       check findByClassOrNil(secondRow, "low-level-code-instruction-source") == nil
 
       dispose()

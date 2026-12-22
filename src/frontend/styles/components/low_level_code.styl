@@ -1,0 +1,398 @@
+@import "../generated/index"
+@import "widget_constants"
+@import "font_stacks"
+
+// Low Level Code — the assembly / IR listing of the function the debugger is
+// in, grouped under the source lines it came from
+// (viewmodel/views/isonim_low_level_code_view.nim; the tab's Sync toggle is
+// ui/low_level_code_host.nim).
+//
+// Put on the Design System in UI design improvements, part 59 (D-101). It
+// lived in low_level_editor.styl and had never had a design review. Before:
+// the rows touched the panel's left edge (6px) and stopped 10px from the
+// right; the code was whatever the panel inherited (16px) beside a 13.6px
+// italic badge and a 13px header; the Sync toggle was an 11px, weight-500
+// tinted chip; the panel drew the browser's own scrollbar under the shared
+// drawn one (two bars at the bottom); and each row ended in the full path of
+// its source file, so a one-word listing was 1343px wide in a 522px panel and
+// always scrolled sideways.
+//
+// Now, as the Step List (D-96), its closest sibling: rows 24px tall, their
+// content 8px in from both edges (PANEL_INSET); the code at the editor's body
+// size, the secondary program data (address, source line number, file:line,
+// run count) at the editor's small size, the words around them at the
+// interface's 12px; the row hover and the chosen fill the lists share; the
+// mapping word ("unmapped", "exact") is the round pill (`ds-badge()`, D-90);
+// the Sync toggle is a 20px button whose "on" is the shared active outline.
+
+// The code at the editor's body size (14px); the address, line numbers and
+// file:line at the editor's small size (12px); the header's words at the
+// interface caption size (12px).
+LL_CODE = unit(type-editor-size-body-md / 16, 'rem')
+LL_CODE_SMALL = unit(type-editor-size-body-sm / 16, 'rem')
+LL_SMALL = unit(type-ui-size-caption-md / 16, 'rem')
+LL_ROW_HEIGHT = 1.5rem
+LL_COLUMN_GAP = 0.75rem
+// The quiet rule after the address column, and under the header.
+LL_DIVIDER = colors-ui-divider-primary
+// A row linked to the source line the editor's cursor is on: a tint of the
+// editor's accent over the listing's ground (was a raw indigo at 12 % / 9 %).
+LL_CROSS_REF_BG = mix-ink(colors-ui-surface-base-panel, colors-editor-action-primary, by-mode(12, 9))
+
+// The panel's ground is every panel's (the editor and the terminals sit on it
+// too). It used to be `colors-editor-surface-primary`, a darker grey no other
+// panel shows, so this one panel looked like a sunken well (part 59).
+.low-level-code
+  background-color: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  display: flex
+  flex-direction: column
+  flex: 1 1 auto
+  min-height: 0
+  min-width: 0
+  height: 100%
+  width: 100%
+  overflow: auto
+  font-family: FONT_UI
+  font-size: LL_SMALL
+  line-height: 1.25rem
+  // No scrollbar of its own: the shared drawn bars (ui/panel_scrollbars.nim,
+  // D-59) are this panel's, as every panel's. Its own `::-webkit-scrollbar`
+  // rules came after `.ct-panel-scrolled`'s and won, so the browser's 8px bar
+  // was drawn under the drawn one.
+
+// Full-bleed SharedEditor host for Generated C (`CT-UI-AREQ7`).
+.low-level-code-editor-host
+  display: none
+  flex: 1 1 auto
+  min-height: 0
+  width: 100%
+  height: 100%
+  position: relative
+
+.low-level-code.low-level-code--editor-active
+  overflow: hidden
+  padding: 0
+
+  // The header row stays: it holds the Sync toggle, in the same place as for
+  // a disassembly (part 59, D-101). Before, the toggle sat in the tab and the
+  // editor filled the whole panel.
+  > .low-level-code-empty-slot,
+  > .low-level-code-instructions
+    display: none
+
+  > .low-level-code-editor-host
+    display: block
+
+// The header: the load address, what a step does, why the listing is not kept
+// in step, and the Sync toggle at the right end. One row of 12px interface
+// words, 8px in from the edges as every panel's toolbar. (The toggle used to
+// sit in the GoldenLayout tab beside the pin, with a hidden copy here.)
+.low-level-code-header
+  // It stays in view while the listing scrolls under it, down and sideways
+  // (the VS Code theme's sheet asked for this, default_dark_theme_extension;
+  // the desktop never had it, so "steps by line" scrolled away).
+  position: sticky
+  top: 0
+  left: 0
+  z-index: 1
+  flex: 0 0 auto
+  display: flex
+  align-items: center
+  flex-wrap: wrap
+  column-gap: LL_COLUMN_GAP
+  row-gap: 0.25rem
+  min-height: 2rem
+  box-sizing: border-box
+  padding: 0.25rem PANEL_INSET
+  border-bottom: 0.0625rem solid LL_DIVIDER
+  background-color: colors-ui-surface-base-panel
+  font-family: FONT_UI
+  font-size: LL_SMALL
+  // Here, not on the panel: `.component-container` (400) comes later and
+  // would win there.
+  font-weight: by-mode(300, 400)
+  line-height: 1.25rem
+  color: colors-ui-text-primary-caption
+
+  &:empty
+    display: none
+
+.low-level-code-address-slot,
+.low-level-code-error-slot
+  display: contents
+
+// The load address is program data: the code face, at the small size.
+.low-level-code-address
+  font-family: FONT_CODE
+  font-size: LL_CODE_SMALL
+  font-variant-numeric: tabular-nums
+  color: colors-ui-text-primary-label
+
+.low-level-code-stepping
+  color: colors-ui-text-primary-caption
+
+.low-level-code-instructions
+  min-width: 100%
+  box-sizing: border-box
+  padding: 0.25rem 0
+
+// Share one column track grid across all disassembly rows so `unmapped` /
+// source columns stay vertically aligned even when one row carries a long
+// annotation (`nimFrame at 0x...`). Scoped to `.low-level-code` so the
+// Constraints pane (`.constraints-opcodes.low-level-code-instructions`) keeps
+// its own flex layout.
+.low-level-code > .low-level-code-instructions
+  display: grid
+  width: max-content
+  min-width: 100%
+  grid-template-columns: max-content max-content max-content max-content auto auto 1fr
+  column-gap: LL_COLUMN_GAP
+
+  > .low-level-code-instruction:not(.generated-source-row)
+    grid-column: 1 / -1
+    grid-template-columns: subgrid
+
+  > .low-level-code-source-line
+    grid-column: 1 / -1
+
+.low-level-code-instruction
+  display: grid
+  position: relative
+  // Seven columns. `max-content` tracks keep 64-bit native addresses
+  // (`0x5b3ed1086d9b`), mnemonics, operands and frame annotations at their
+  // text width when the pane is narrow; `.low-level-code` scrolls sideways
+  // instead (`CT-UI-AREQ7`).
+  grid-template-columns: max-content max-content max-content max-content auto auto 1fr
+  column-gap: LL_COLUMN_GAP
+  white-space: nowrap
+
+// The listing's own rows (the Constraints pane borrows the classes and keeps
+// its look, ns9_panes.styl).
+.low-level-code .low-level-code-instruction
+  align-items: center
+  min-height: LL_ROW_HEIGHT
+  box-sizing: border-box
+  padding: 0 PANEL_INSET
+  font-family: FONT_CODE
+  font-size: LL_CODE
+  line-height: LL_ROW_HEIGHT
+  color: colors-ui-text-primary-body
+
+  // D-64: the shared row hover, quieter than the chosen row.
+  &:hover
+    background-color: LIST_HOVER_BG
+
+  &:focus-visible
+    key-focus()
+
+  // Rows generated from the debugger's line: the chosen fill (Step List's
+  // current step).
+  &.active-instruction
+    background-color: colors-ui-surface-primary-secondary-hover
+
+  &.cross-referenced
+    background-color: LL_CROSS_REF_BG
+
+  &.execution-pointer
+    background-color: editor-theme-execution-line
+
+    > .low-level-code-instruction-offset
+      color: editor-theme-execution-pointer
+
+      // The editor's current-line arrow (text_editor.styl,
+      // `.gutter-highlight-active:before`), drawn from the same icon at the
+      // size it paints there: 7px wide, 10px tall, centred on the row. Same
+      // mark as the State panel's `.code-state-arrow`; it was a typed "▸".
+      &::before
+        content: ""
+        position: absolute
+        left: 0
+        top: 50%
+        width: 0.4375rem
+        height: 0.625rem
+        margin-top: -0.3125rem
+        editor-execution-pointer()
+
+.low-level-code-instruction.generated-source-row
+  grid-template-columns: minmax(3.25em, max-content) minmax(max-content, 1fr) auto auto 7em auto auto
+  white-space: pre
+
+  > .low-level-code-instruction-offset
+    text-align: right
+    font-variant-numeric: tabular-nums
+    padding-right: 1.15em
+
+// A source line heading the instructions generated from it: its number at the
+// small code size in the caption colour, then its text at the code size.
+.low-level-code-source-line
+  display: flex
+  align-items: center
+  gap: LL_COLUMN_GAP
+  min-height: LL_ROW_HEIGHT
+  box-sizing: border-box
+  padding: 0 PANEL_INSET
+  font-family: FONT_CODE
+  font-size: LL_CODE
+  line-height: LL_ROW_HEIGHT
+  color: colors-ui-text-primary-label
+  white-space: pre
+
+  &.active-source-line
+    color: colors-ui-text-primary-body
+
+.low-level-code-source-line-number
+  min-width: 2.5rem
+  font-size: LL_CODE_SMALL
+  font-variant-numeric: tabular-nums
+  color: colors-ui-text-primary-caption
+
+// The address (or step id): secondary program data, right-aligned so the
+// digits line up, then a quiet rule before the mnemonic. The room on its
+// left holds the execution pointer's mark. The shared grid sizes the column
+// to the widest address, so it reserves no fixed width (it held 7.5em, 120px,
+// for a three-digit step id).
+.low-level-code-instruction-offset
+  position: relative
+  box-sizing: border-box
+  padding-left: 1rem
+  text-align: right
+  font-size: LL_CODE_SMALL
+  color: colors-ui-text-primary-caption
+  font-variant-numeric: tabular-nums
+
+.low-level-code .low-level-code-instruction:not(.constraints-opcode) > .low-level-code-instruction-offset
+  padding-right: 0.5rem
+  border-right: 0.0625rem solid LL_DIVIDER
+
+.low-level-code-instruction-name
+  min-width: 4.5em
+  color: colors-ui-text-primary-body
+
+.low-level-code-instruction-args
+.low-level-code-instruction-other
+  white-space: pre
+
+// Shared design-system syntax tokens (`colors-editor-syntax-*`) for C,
+// disassembly, and circuit opcode spans inside `.low-level-code`.
+.low-level-code
+  .ll-tok-muted
+    opacity: 0.52
+
+  .ll-tok-tcKeyword
+    color: colors-editor-syntax-keyword
+  .ll-tok-tcKeywordType
+    color: colors-editor-syntax-type
+  .ll-tok-tcType
+    color: colors-editor-syntax-type
+  .ll-tok-tcTypeIdentifier
+    color: colors-editor-syntax-function
+  .ll-tok-tcString
+    color: colors-editor-syntax-string
+  .ll-tok-tcStringEscape
+    color: colors-editor-syntax-parameter
+  .ll-tok-tcNumber
+    color: colors-editor-syntax-number
+  .ll-tok-tcComment
+    color: colors-editor-syntax-comment
+  .ll-tok-tcCommentDoc
+    color: colors-editor-syntax-comment
+  .ll-tok-tcOperator
+    color: colors-editor-syntax-punctuation
+  .ll-tok-tcPunctuation
+    color: colors-editor-syntax-punctuation
+  .ll-tok-tcBracket
+    color: colors-editor-syntax-secondary
+  .ll-tok-tcTag
+    color: colors-editor-syntax-keyword
+  .ll-tok-tcRegexp
+    color: colors-editor-syntax-error
+  .ll-tok-tcVariable
+    color: colors-editor-syntax-plain
+  .ll-tok-tcNamespace
+    color: colors-editor-syntax-parameter
+  .ll-tok-tcAttributeName
+    color: colors-editor-syntax-function
+  .ll-tok-tcMetatag
+    color: colors-editor-syntax-parameter
+
+// The row's source, `file:line` (the full path is its tooltip): secondary
+// program data, cut with "…" rather than widening the listing.
+.low-level-code-instruction-source
+  max-width: 24rem
+  overflow: hidden
+  text-overflow: ellipsis
+  min-width: 0
+  font-size: LL_CODE_SMALL
+  color: colors-ui-text-primary-caption
+
+// The fidelity ladder (`exact`, `coarse`, `merged`, `compiler-generated`,
+// `unmapped`) is a label, so it is the round pill (D-90), neutral and with no
+// dot: `unmapped` is not an error, only "nothing is known here", and the word
+// already says which rung it is. Before: 13.6px italic text faded to 40–80 %.
+.low-level-code-instruction-fidelity
+  ds-badge(false)
+  justify-self: end
+
+  &:empty
+    display: none
+
+// `×1024` vs `≈×1024`: the run count, secondary program data.
+.low-level-code-instruction-count
+  text-align: right
+  font-size: LL_CODE_SMALL
+  font-variant-numeric: tabular-nums
+  color: colors-ui-text-primary-caption
+
+// The Sync toggle (§3; its state is shown on both settings, not only when
+// off): a button, so the 20px button with 4px corners (D-90), 12px interface
+// words, and the shared active outline while sync is on. Before: an 11px,
+// weight-500 indigo-tinted chip in the tab, a 1px-cornered box in the header,
+// and "sync off" faded to 55 % and set in italics.
+ll-sync-toggle()
+  display: inline-flex
+  align-items: center
+  justify-content: center
+  flex: 0 0 auto
+  height: CONTROL_HEIGHT_XS
+  padding: 0 0.375rem
+  box-sizing: border-box
+  border-radius: CONTROL_RADIUS
+  control-button()
+  font-family: FONT_UI
+  font-size: 0.75rem
+  font-weight: by-mode(300, 400)
+  font-style: normal
+  line-height: 1
+  white-space: nowrap
+  user-select: none
+
+  &:hover
+    control-button-hover()
+
+  &:focus-visible
+    key-focus()
+
+  &.sync-on
+    control-button-active()
+
+// The last item of the header row, pushed to its right end.
+.low-level-code-sync
+  ll-sync-toggle()
+  margin-left: auto
+
+// Three causes, three appearances. §4: a suspension the user cannot see is
+// indistinguishable from drift — and "you turned it off", "the mapping ran
+// out" and "the producer's mapping was refused" are three different things.
+// Colour, not opacity or weight (dark text stays at 300).
+.low-level-code-notice
+  display: inline-block
+
+  &.hidden
+    display: none
+  &.notice-disabled
+    color: colors-ui-text-primary-caption
+  &.notice-suspended
+    color: colors-ui-text-primary-label
+  &.notice-refused
+    color: colors-ui-text-warning-primary

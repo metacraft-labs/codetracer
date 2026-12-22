@@ -2870,6 +2870,69 @@ src/frontend/styles/loader.styl :: loader.styl holds no loader (D-100)
 src/frontend/styles/README.md :: Empty on purpose (D-100)
 ```
 
+### D-101: Low Level Code in the shared look
+
+The Low Level Code panel (the assembly / IR listing, `main (asm)`) had never
+had a design review. Its rows touched the panel's left edge (6px in, 10px on
+the right); the code was 16px beside a 13.6px italic "unmapped" faded to 40 %
+and a 13px header; the Sync toggle was an 11px weight-500 indigo chip; the
+panel drew the browser's own scrollbar under the shared drawn one, so two bars
+showed at the bottom; and each row ended in the full path of its source file,
+so a listing of one-word rows was 1343px wide in a 522px panel and always
+scrolled sideways.
+
+Now it follows the Step List (D-96), its closest sibling:
+
+- **Spacing.** Rows are 24px, their content 8px in from both edges
+  (`PANEL_INSET`); the header is one 32px row, 8px in, and stays in view while
+  the listing scrolls under it, down and sideways.
+- **Type.** The code is 14px Space Mono; the address or step id, a source
+  line's number, `file:line` and the run count are 12px Space Mono in the
+  caption colour; the header's words are 12px Space Grotesk at 300 in the dark
+  theme. Colour, not opacity or italics, makes a word quieter.
+- **Pill.** The mapping word (`exact`, `coarse`, `merged`,
+  `compiler-generated`, `unmapped`) is the round pill (`ds-badge()`, D-90),
+  neutral, with no dot.
+- **Sync toggle.** It is a button: 20px, 4px corners, 12px words, the shared
+  button look, and the shared active outline while sync is on. "sync off" is
+  the resting button, no longer faded or italic. It sits at the right end of
+  the panel's own header row, for a disassembly and for Generated C alike, not
+  in the tab beside the pin: the tab keeps only title, pin and ×, like every
+  other tab (Nikolay, 2026-12-22). Generated C keeps the header row above its
+  editor for it.
+- **Rows.** The shared row hover (D-64); the debugger's line takes the chosen
+  fill. The line after the address column and under the header is
+  `divider/primary`. A refused mapping's notice is in the warning text colour,
+  not bold.
+- **Ground.** The panel sits on the shared panel grey
+  (`colors-ui-surface-base-panel`), like the editor and the terminals. It
+  had the darker `colors-editor-surface-primary`, which no other panel shows.
+- **Current-line arrow.** The debugger's row is marked with the editor's own
+  arrow icon at the editor's size (7×10px, like the State panel's), level with
+  the 8px inset, not a typed "▸".
+- **Sideways scroll.** A row's source shows the file's name and line
+  (`main.rb:115`); the full `path:line` is its tooltip. Columns hold no fixed
+  widths (the address column reserved 120px, empty operands 140px); the shared
+  grid sizes each to its widest entry. The listing scrolls sideways only when
+  its instructions really are wider than the panel, with the shared drawn bar
+  (D-59) only. (Nikolay, 2026-12-22)
+
+The look lives in `styles/components/low_level_code.styl` (moved out of
+`low_level_editor.styl`).
+
+```guard
+src/frontend/styles/codetracer.styl :: @import "components/low_level_code"
+src/frontend/styles/components/low_level_code.styl :: padding: 0 PANEL_INSET
+src/frontend/styles/components/low_level_code.styl :: LL_CODE = unit(type-editor-size-body-md / 16, 'rem')
+src/frontend/styles/components/low_level_code.styl :: ds-badge(false)
+src/frontend/styles/components/low_level_code.styl :: height: CONTROL_HEIGHT_XS
+src/frontend/styles/components/low_level_code.styl :: control-button-active()
+src/frontend/styles/components/low_level_code.styl :: editor-execution-pointer()
+src/frontend/styles/components/low_level_code.styl :: background-color: colors-ui-surface-base-panel
+src/frontend/viewmodel/views/isonim_low_level_code_view.nim :: button(class = syncToggleClass(vm.syncSettings.val.enabled),
+src/frontend/viewmodel/views/isonim_low_level_code_view.nim :: text crossRefLabel(row.crossRef)
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have

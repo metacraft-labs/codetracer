@@ -21,7 +21,7 @@ import ../viewmodel/session_vm
 import ../viewmodel/viewmodels/[low_level_code_vm, nim_c_producer]
 import ../viewmodel/views/isonim_low_level_code_view
 import ../ui/low_level_code_host
-import ../viewmodel/input/[dom_pointer, element_press]
+import ../viewmodel/input/[dom_pointer, element_press, dom_pane_presses]
 import ../viewmodel/keymap/[context_keys, editing_keymap, keymap_router]
 import ../viewmodel/viewmodels/product_mode
 from ../../common/key_names import kpNative
@@ -64,7 +64,7 @@ suite "the Low Level Code pane sets source lines as text":
       ck not markupRan()
       dispose()
 
-  test "Generated C mounts SharedEditor with .c tab title and tab-title Sync toggle, Disassembly shows module title and hex addresses":
+  test "Generated C mounts SharedEditor with .c tab title and the header Sync toggle, Disassembly shows module title and hex addresses":
     createRoot proc(dispose: proc()) =
       let mock = newMockBackendService(autoRespond = true)
       let store = createReplayDataStore(mock.toBackendService())
@@ -83,7 +83,7 @@ suite "the Low Level Code pane sets source lines as text":
           '<div class="lm_pin_tab"></div><div class="lm_close_tab"></div>' +
           '</li></ul></div>' +
           '<div class="lm_items"><div class="lm_item_container">' +
-          '<div class="lm_content"><div class="pane-host"></div></div>' +
+          '<div class="lm_content"><div class="pane-host" data-scope-kind="pane" data-scope-id="lowLevelCode"></div></div>' +
           '</div></div>';
         document.body.appendChild(stack);
         `stackJs` = stack;
@@ -113,19 +113,25 @@ suite "the Low Level Code pane sets source lines as text":
       let titles = tabEl.queryAll(cstring".lm_title")
       ck titles.len == 1 and $titles[0].textOf == "@mframecodec.nim.c"
 
-      # Tab-title Sync toggle sits inside `.lm_tab` and toggles `vm.syncSettings`.
-      let syncBtns = tabEl.queryAll(cstring".lm-tab-sync-toggle")
+      # The Sync toggle is not in the tab (part 59, D-101): it is the panel
+      # header's own button, shown for Generated C too, and toggles
+      # `vm.syncSettings`.
+      ck tabEl.queryAll(cstring".lm-tab-sync-toggle").len == 0
+      let syncBtns = panel.queryAll(cstring".low-level-code-header > button.low-level-code-sync")
       ck syncBtns.len == 1
       ck $syncBtns[0].textOf == "sync on"
       var btnJs = cast[JsObject](syncBtns[0])
       # CONTROL: the button holds no click handler of its own. Its press is
-      # the pointer router's (`data-ct-operation`), so before the router's
-      # listener is installed a click toggles nothing.
+      # the pointer router's (`data-ct-low-level-sync`), so before the
+      # router's listener is installed a click toggles nothing.
       {.emit: "`btnJs`.click();".}
       ck vm.syncSettings.val.enabled
       ck $syncBtns[0].textOf == "sync on"
       # The desktop's router (`ui/key_router` installs it), over the shipped
-      # CUA base keymap.
+      # CUA base keymap, and the panes' press procedures over this session
+      # (the host above is marked as the Low Level Code pane, as GoldenLayout
+      # marks the real one).
+      installSessionPanePresses(proc(): SessionViewModel = session)
       installDomPointerRouting(routerResolver(
         initKeymapRouter(bkCua, KeyDelivery(frontEnd: feDesktop,
                                             platform: pkLinux,

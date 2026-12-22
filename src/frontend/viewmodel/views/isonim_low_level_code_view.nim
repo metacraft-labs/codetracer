@@ -16,9 +16,9 @@
 ##     div.low-level-code-header
 ##       div.low-level-code-error-slot > div.low-level-code-error     (only when errorMessage != "")
 ##       div.low-level-code-address-slot > div.low-level-code-address (only when address > 0)
-##       div.low-level-code-sync.sync-{on|off}                        click = toggle sync
 ##       div.low-level-code-stepping                                  text "steps by line" / "steps by instruction"
 ##       div.low-level-code-notice[.notice-…|.hidden]
+##       button.low-level-code-sync.sync-{on|off}                     click = toggle sync (right end)
 ##     div.low-level-code-empty-slot > div.low-level-code-empty       (only when nothing is listed)
 ##     div.low-level-code-instructions                                one keyed row per item:
 ##       div.low-level-code-source-line[.active-source-line][.cross-referenced]
@@ -80,6 +80,7 @@ import ../viewmodels/low_level_code_vm
 # every reader of this view keeps finding them here.
 export low_level_code_vm.LowLevelRowKind, low_level_code_vm.LowLevelRowView,
   low_level_code_vm.addressText, low_level_code_vm.sourceCrossRef,
+  low_level_code_vm.crossRefLabel,
   low_level_code_vm.syncToggleLabel, low_level_code_vm.mappingNotice
 
 # A generic view is instantiated where it is called, and the `ui` macro's
@@ -258,7 +259,7 @@ proc renderLowLevelRow*[R, N](r: R; vm: LowLevelCodeVM;
       let crossSpan = ui(r):
         span(class = "low-level-code-instruction-source",
              title = row.crossRef):
-          text row.crossRef
+          text crossRefLabel(row.crossRef)
       r.appendChild(item, crossSpan)
     if row.countText.len > 0:
       let countSpan = ui(r):
@@ -280,13 +281,19 @@ proc renderLowLevelCodePanel*[R, N](r: R; vm: LowLevelCodeVM): N =
           discard
         tdiv(ref = addressSlot, class = "low-level-code-address-slot"):
           discard
-        tdiv(class = syncToggleClass(vm.syncSettings.val.enabled),
-             `data-ct-low-level-sync` = "true"):
-          text syncToggleLabel(vm.syncSettings.val.enabled)
         tdiv(class = "low-level-code-stepping"):
           text steppingText(vm)
         tdiv(class = noticeClass(vm)):
           text mappingNotice(vm)
+        # The Sync toggle: the header row's last item, at its right end. It
+        # used to be added to the GoldenLayout tab beside the pin; Nikolay
+        # moved it here (part 59, D-101). A button, as D-90 asks of anything
+        # clickable.
+        button(class = syncToggleClass(vm.syncSettings.val.enabled),
+               `data-ct-low-level-sync` = "true",
+               `aria-pressed` = (if vm.syncSettings.val.enabled: "true" else: "false"),
+               title = "Keep this listing in step with the editor"):
+          text syncToggleLabel(vm.syncSettings.val.enabled)
       tdiv(ref = emptySlot, class = "low-level-code-empty-slot"):
         discard
       tdiv(ref = listContainer, class = "low-level-code-instructions"):
