@@ -463,12 +463,6 @@ button
     key-focus()
     color: colors-ui-text-primary-body
 
-// D-90: the design-system buttons' ring (button-focus-ring, above) instead of
-// key-focus.  Keyboard mode only, as the catch-all in shared_widgets.styl,
-// which leaves these buttons out.
-html:not([data-focus-mode="mouse"]) [class*="ct-button-"]:focus-visible:not(:disabled)
-  button-focus-ring()
-
   &:disabled
     // `colors-ui-text-disabled-default` was never a token. The generated set
     // spells it `colors-ui-text-primary-disabled` (`generated/mapped.styl`),
@@ -492,6 +486,14 @@ html:not([data-focus-mode="mouse"]) [class*="ct-button-"]:focus-visible:not(:dis
     > .ct-control-mark
     > .edit-toolbar-mark
       opacity: 0.5
+
+// D-90: the design-system buttons' ring (button-focus-ring, above) instead of
+// key-focus.  Keyboard mode only, as the catch-all in shared_widgets.styl,
+// which leaves these buttons out.  It stands AFTER the `button` block: written
+// inside it, Stylus nested the block's `&:disabled` under this selector, and
+// disabled buttons lost their grey text.
+html:not([data-focus-mode="mouse"]) [class*="ct-button-"]:focus-visible:not(:disabled)
+  button-focus-ring()
 
 // Sizes — text buttons, on the control scale above.
 //
@@ -644,6 +646,9 @@ button-size(height, side, gap, type-size, type-line)
   justify-content: center
 
 [class*="ct-button-image-xl-"]
+  // `button` sets `flex: 0 0 1.75em !important` (28px), which wins over the
+  // width in a flex row: the 32px icon button came out 28px wide.
+  flex: 0 0 CONTROL_HEIGHT_XL !important
   width: CONTROL_HEIGHT_XL
   max-width: CONTROL_HEIGHT_XL
   height: CONTROL_HEIGHT_XL

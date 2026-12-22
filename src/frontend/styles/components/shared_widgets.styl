@@ -1095,10 +1095,11 @@ BADGE_HEIGHT = 1.125rem
 ds-badge(dot = '&::before')
   display: inline-flex
   align-items: center
-  gap: 0.25rem
+  // The Figma `badge`: 6px sides, 6px between the dot and the word (D-90).
+  gap: 0.375rem
   flex: 0 0 auto
   height: BADGE_HEIGHT
-  padding: 0 0.5rem
+  padding: 0 0.375rem
   box-sizing: border-box
   border: none
   border-radius: 999rem
