@@ -685,7 +685,7 @@ proc renderVariableRow*[R, N](r: R; vm: StateVM;
   ## exists (see the GOTCHA above `renderOriginChainLine`).
   ##
   ## DOM structure (matches legacy `value-component`, with type moved to tooltip
-  ## and hover-revealed history button so values get full horizontal width):
+  ## so values get the horizontal room; history + origin buttons always shown):
   ##   div.value-expanded.value-expanded-name.border-value-{depth}[data-variable-type]
   ##     div.value-expanded-{atom|compound}-parent
   ##       div.value-name-container
@@ -695,7 +695,7 @@ proc renderVariableRow*[R, N](r: R; vm: StateVM;
   ##       div
   ##         span.value-view
   ##           span.value-expanded-text[title="Type: {typeName}..."] : "{value}"
-  ##           button#value-history.value-history-button (hover/focus/expanded reveal)
+  ##           button#value-history.value-history-button (always shown; D-97)
   ##           button.value-load-more[display: when moreElements and expanded]
   ##           button.ct-origin-badge[.{terminator-icon}|.ct-origin-badge-placeholder]
   ##             span.ct-origin-badge-icon
