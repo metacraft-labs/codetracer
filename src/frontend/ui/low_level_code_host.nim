@@ -1,7 +1,7 @@
 ## ui/low_level_code_host.nim — Desktop/web host decorator for the Low Level
 ## Code GoldenLayout pane (`CT-UI-AREQ7`, `Generated-Code-Listing.md`).
 ##
-## Owns three browser-host behaviours registered via `setPanelDecorator`:
+## Owns two browser-host behaviours registered via `setPanelDecorator`:
 ##   1. Generated C (`llkGeneratedC`): mounts a regular read-only `SharedEditor`
 ##      inside `.low-level-code-editor-host` matching the active source editor's
 ##      font family/size, line height, compact gutter, vertical separator,
@@ -11,10 +11,9 @@
 ##      `LowLevelCodeVM.lowLevelTabTitle()` (generated C filename such as
 ##      `@mframecodec.nim.c`, or disassembly module name such as
 ##      `framecodec (asm)`).
-##   3. Tab-title Sync toggle: places a compact reactive `Sync: on` / `Sync: off`
-##      button directly in `.lm_tab` next to `.lm_title` (before pin/close),
-##      keeping both the Generated C editor body and the Disassembly header
-##      uncluttered.
+##   3. The Sync toggle is not this file's any more: it is the panel header's
+##      own button, at the row's right end, for Generated C and Disassembly
+##      alike (part 59, D-101). It used to be placed in `.lm_tab` by the pin.
 
 when defined(js):
   import std/jsffi
@@ -27,17 +26,6 @@ when defined(js):
   import ../view_vocabulary/[editor_dom_frame, editor_replay_classes]
   import ./[panel_host, shared_editor, editor_chrome]
   import ../viewmodel/input/dom_pointer
-
-  const LowLevelSyncOperation* = "low-level-code.toggle-sync"
-    ## The operation the tab's sync toggle carries (`data-ct-operation`).
-
-  proc runTabSyncToggle(press: ElementPress): bool =
-    ## Its procedure: the toggle `ensureTabSyncButton` installed on the button.
-    var ran = false
-    {.emit: [ran, " = (function(b) { if (b && typeof b.__ctToggleSync === 'function') { b.__ctToggleSync(); return true; } return false; })(", press.element, ");"].}
-    ran
-
-  registerElementOperation(LowLevelSyncOperation, runTabSyncToggle)
 
   type
     LowLevelEditorStyle* = object
@@ -157,56 +145,15 @@ when defined(js):
       t.setAttribute('title', txt);
     })(#, #)""".}
 
-  proc ensureTabSyncButton(tabEl: JsObject; onToggle: proc()): JsObject {.importjs: """
-    (function(t, onToggle) {
-      if (!t || !t.querySelector) return null;
-      var btn = t.querySelector('.lm-tab-sync-toggle');
-      if (!btn) {
-        btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'low-level-code-sync lm-tab-sync-toggle sync-on';
-        btn.setAttribute('data-ct-low-level-sync', 'true');
-        btn.setAttribute('title', 'Toggle source synchronization');
-        btn.addEventListener('mousedown', function(e) {  // ir1-gate: propagation
-          e.stopPropagation();
-        });
-        // Its press is the pointer router's (`dom_pointer`): the button
-        // carries the operation, and `LowLevelSyncOperation`'s procedure
-        // runs the toggle installed below.
-        btn.setAttribute('data-ct-operation', 'low-level-code.toggle-sync');
-        var pin = t.querySelector('.lm_pin_tab');
-        var closeBtn = t.querySelector('.lm_close_tab');
-        var anchor = pin || closeBtn || null;
-        if (anchor) {
-          t.insertBefore(btn, anchor);
-        } else {
-          t.appendChild(btn);
-        }
-      }
-      btn.__ctToggleSync = onToggle;
-      return btn;
-    })(#, #)""".}
-
-  proc updateSyncButton(btn: JsObject; enabled: bool; label: cstring) {.importjs: """
-    (function(b, on, txt) {
-      if (!b) return;
-      b.textContent = txt;
-      b.classList.toggle('sync-on', on);
-      b.classList.toggle('sync-off', !on);
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
-    })(#, #, #)""".}
-
   proc syncLowLevelTabChrome*(tabEl: JsObject; vm: LowLevelCodeVM) =
-    ## Synchronize the GoldenLayout tab title and tab-title Sync toggle button
-    ## to `vm`'s current state. Safe to call repeatedly (idempotent).
+    ## Synchronize the GoldenLayout tab title to `vm`'s current state. Safe to
+    ## call repeatedly (idempotent). The Sync toggle is no longer added to the
+    ## tab: it is the panel header's own button, at the row's right end
+    ## (part 59, D-101).
     if jsNullish(tabEl) or vm.isNil:
       return
     let title = vm.lowLevelTabTitle()
     updateTabTitleText(tabEl, cstring(title))
-    let btn = ensureTabSyncButton(tabEl, proc() =
-      vm.setSyncEnabled(not vm.syncSettings.val.enabled))
-    let enabled = vm.syncSettings.val.enabled
-    updateSyncButton(btn, enabled, cstring(syncToggleLabel(enabled)))
 
   proc extractCursorLine(ev: JsObject): int {.importjs: """
     (function(e) {
@@ -228,7 +175,7 @@ when defined(js):
   proc decorateLowLevelCode*(host: dom_api.Element; session: SessionViewModel) =
     ## PanelDecorator for `Content.LowLevelCode`:
     ## - mounts a regular read-only `SharedEditor` for Generated C listings;
-    ## - keeps the GoldenLayout tab title and tab-title Sync toggle synced.
+    ## - keeps the GoldenLayout tab title synced.
     if session.isNil or session.lowLevelCodeVM.isNil:
       return
     let vm = session.lowLevelCodeVM
@@ -256,14 +203,13 @@ when defined(js):
       let tabEl = findLowLevelTabForHost(hostJs)
       if not jsNullish(tabEl):
         syncLowLevelTabChrome(tabEl, vm)
-        toggleClassJs(panelEl, cstring"low-level-code--tab-sync", true)
 
     # GoldenLayout's `tab` event can run right after the component mounts, so
     # retry once on the next macrotask if the `.lm_tab` is not attached yet.
     syncTabNow()
     jsSetTimeout(proc() = syncTabNow(), 0)
 
-    # Reactive GoldenLayout tab title + Sync toggle effect.
+    # Reactive GoldenLayout tab title effect.
     createEffect proc() =
       discard vm.listingKind.val
       discard vm.cSourcePath.val

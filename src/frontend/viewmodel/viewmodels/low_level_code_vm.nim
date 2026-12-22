@@ -814,6 +814,15 @@ proc sourceCrossRef*(instr: LowLevelInstruction): string =
   else:
     instr.highLevelPath & ":" & $instr.highLevelLine
 
+proc crossRefLabel*(crossRef: string): string =
+  ## The row's `file:line` as the desktop listing shows it: the source file's
+  ## name without its folders (part 59, D-101). The full `path:line` stays the
+  ## row's tooltip. A recording's absolute paths
+  ## (`/Users/.../kitchen-sink/main.rb:115`) made the listing many times the
+  ## panel's width, so it always scrolled sideways.
+  let cut = max(crossRef.rfind('/'), crossRef.rfind('\\'))
+  if cut < 0: crossRef else: crossRef[cut + 1 .. ^1]
+
 proc hasSourceLine*(instr: LowLevelInstruction): bool =
   instr.highLevelPath.len > 0 and instr.highLevelLine > 0
 
