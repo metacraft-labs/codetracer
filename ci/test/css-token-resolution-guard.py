@@ -150,10 +150,18 @@ from typing import Dict, Iterable, List, NamedTuple, Set, Tuple
 # variables and no rules.  An entry here must say why, and is itself checked:
 # if the named stylesheet ever emits declarations, this guard fails until the
 # entry is removed.
-# Empty on purpose: the build ships no palette-only entry point (the retired tup
-# build shipped default_white_theme.css, which compiled to zero bytes and which
-# nothing read). An entry here needs the reason it emits nothing.
-PALETTE_ONLY: Dict[str, str] = {}
+# The build ships no palette-only entry point (the retired tup build shipped
+# default_white_theme.css, which compiled to zero bytes and which nothing
+# read). The one entry is a stylesheet kept empty on purpose. An entry here
+# needs the reason it emits nothing.
+PALETTE_ONLY: Dict[str, str] = {
+    "loader.css": (
+        "Empty on purpose (D-100, docs/UI-Design-Decisions.md): its unused "
+        "Newton's-cradle loader was deleted, but the file is still built on "
+        "its own, linked first by src/frontend/index.html, and is the probe "
+        "file the hot-reload test (hmr_views_and_styles.spec.ts) writes into."
+    ),
+}
 
 # A bare hyphenated identifier. The lookbehind keeps us out of hex colours
 # (#fff-ish), class fragments in url() targets (…svg#dot-call-…) and the tails

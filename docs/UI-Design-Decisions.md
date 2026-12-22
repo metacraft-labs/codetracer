@@ -2843,6 +2843,29 @@ src/frontend/styles/components/build_hcr_marker.styl :: mask-icon(ICON_ALERT_SUC
 src/frontend/styles/components/build_hcr_marker.styl :: mask-icon(ICON_ALERT_ERROR_SM, HCR_MARKER_SIZE)
 ```
 
+### D-100: No old loading screens left behind
+
+D-87 made the pulsing robot the app's one loading indicator. Two older
+loaders were still in the stylesheets, though nothing in the app drew them:
+
+- `components/loading.styl`, a full-screen "loading tips" page (purple
+  `#b8f` ground, blue `#00f` 72px title, tip videos) whose screen was removed
+  long ago. Deleted, with its `LOADING_COLOR_BG` / `LOADING_TEXT_COLOR_FG`
+  colours in every theme file.
+- `loader.styl`, a third-party "Newton's cradle" of bouncing balls (Load
+  Awesome). Its rules and animations are deleted. The file stays, empty
+  except for a note: it is built on its own on every platform, linked first
+  by `index.html`, and is the probe file of the hot-reload test.
+
+A new loader is never added to `loader.styl` or as a new stylesheet: it uses
+`ct-loading` (D-87). The compiled app styles lose only these dead rules; no
+screen changes. (Nikolay, 2026-12-22)
+
+```guard
+src/frontend/styles/loader.styl :: loader.styl holds no loader (D-100)
+src/frontend/styles/README.md :: Empty on purpose (D-100)
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have
