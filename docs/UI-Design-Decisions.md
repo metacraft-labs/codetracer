@@ -3099,7 +3099,7 @@ outline, `border/secondary`, is #cfccc7 there, the track's own colour, so the
 track had no visible edge. Dark keeps `border/secondary`.
 
 A text field that is active — it has the caret, or holds text — shows the on
-button's outline (`FIELD_ACTIVE_BORDER` = `ON_TINT_LINE`, `input.styl`:
+button's outline (`FIELD_ACTIVE_BORDER` = `ON_TINT_LINE`, `widget_constants.styl`:
 `brand-400` at 65 % dark, `brand-600` at 50 % light) instead of the solid
 `border/action` indigo. Only the outline: no tint fill, and the text keeps its
 colour. That covers every `input` (the shared rule), the command prompt, Flow's
@@ -3111,7 +3111,7 @@ buttons and rows is not a field's active state and is unchanged. A field that
 draws its own active border uses `FIELD_ACTIVE_BORDER`. (Nikolay, 2026-12-22)
 
 Under the pointer a field's border is subtler: `border/primary` (#565656 dark,
-#a8a49c light; `FIELD_HOVER_BORDER`, `input.styl`), one step above its resting
+#a8a49c light; `FIELD_HOVER_BORDER`, `widget_constants.styl`), one step above its resting
 `border/secondary`, instead of the brighter `border/primary-hover` (#818181
 dark, #959189 light). That covers the three shared field sizes, the command
 prompt, the Event Log's Rows field, the Sequence Diagram's search, the
@@ -3132,12 +3132,12 @@ src/frontend/styles/components/toggle.styl :: --ct-toggle-line: BUTTON_BORDER_CO
 src/frontend/styles/components/shared_widgets.styl :: segmented-tab-on()
 src/frontend/styles/components/event_log.styl :: height: SEGMENTED_TRACK_HEIGHT
 src/frontend/styles/components/flow.styl :: segmented-tab-on()
-src/frontend/styles/components/input.styl :: FIELD_ACTIVE_BORDER = ON_TINT_LINE
-src/frontend/styles/components/input.styl :: FIELD_HOVER_BORDER = colors-ui-border-primary
+src/frontend/styles/components/widget_constants.styl :: FIELD_ACTIVE_BORDER = ON_TINT_LINE
+src/frontend/styles/components/widget_constants.styl :: FIELD_HOVER_BORDER = colors-ui-border-primary
 src/frontend/styles/components/input.styl :: border-color: FIELD_ACTIVE_BORDER !important
 src/frontend/styles/components/command-palette.styl :: border-color: FIELD_ACTIVE_BORDER
 src/frontend/styles/components/agent_activity.styl :: outline: SELECTED_PANEL_BORDER solid FIELD_ACTIVE_BORDER
-src/frontend/styles/components/shared_widgets.styl :: SEGMENTED_TRACK_BORDER = by-mode(CONTROL_BORDER_COLOR, colors-ui-border-primary)
+src/frontend/styles/components/widget_constants.styl :: SEGMENTED_TRACK_BORDER = by-mode(CONTROL_BORDER_COLOR, colors-ui-border-primary)
 src/frontend/styles/components/toggle.styl :: box-shadow: inset 0 0 0 0.0625rem var(--ct-toggle-line-on)
 ```
 
