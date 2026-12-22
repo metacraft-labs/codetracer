@@ -1396,8 +1396,9 @@ src/frontend/styles/components/status_bar.styl :: background-color: colors-ui-ic
 
 ### D-66: Every button that is on or open has the same active line
 
-> Since D-103 (2026-12-22) a button that is on shows the brand tint instead;
-> this line stays for dropdown fields, chips and fold-out headers.
+> Since D-103 (2026-12-22) a button that is on, or a dropdown button that is
+> open, shows the brand tint instead; this line stays for chips and fold-out
+> headers.
 
 A button that is switched on, open (its menu or box showing) or pressed shows
 it with one line, the same in every panel: the Event Log toolbar's look.
@@ -2979,10 +2980,13 @@ hole on the #333 toolbars. #333 becomes #434343; the #282828 panel becomes
 hover is unchanged. (Nikolay, 2026-12-22: "make all buttons hover lighter, not
 darker".)
 
-This replaces D-66's active line for buttons. The line alone
-(`control-active-line()`) stays for controls that are not buttons: dropdown
-fields (`select-trigger()`, `.ct-picker-trigger`), the Sequence Diagram's chips,
-the Event Log's Messages fold-out header, and the value-origin button in code.
+This replaces D-66's active line for buttons, dropdown buttons included: the
+Requests panel's Method / Status pickers (`.ct-picker-trigger`, where the
+button look was first taken from) and every design-system dropdown
+(`select-trigger()`) take the tint while their list is open. The line alone
+(`control-active-line()`) stays for controls that are not buttons: the
+Sequence Diagram's chips, the Event Log's Messages fold-out header, and the
+value-origin button in code.
 Also unchanged: primary buttons, tabs, segmented switches, the caption bar
 (D-47), the in-code icon buttons (D-55), and the Agent recorder's Record button.
 
@@ -3000,6 +3004,78 @@ src/frontend/styles/components/event_log.styl :: control-button-active(true)
 src/frontend/styles/components/chronology.styl :: control-button-active()
 src/frontend/styles/components/agent_harbor_composer.styl :: control-button-active()
 src/frontend/styles/components/button.styl :: CONTROL_HOVER_FILL = by-mode(alpha(colors-base-white, 0.08)
+```
+
+### D-104: Buttons that drew their own hover use the shared one
+
+Thirteen buttons answered the pointer with a hover of their own — a lighter
+grey, a darker grey, a raised ground, or (the diff's "Expand lines") indigo.
+They now use one of the two shared hovers:
+
+- **Panel buttons: the shared button hover** (`control-button-hover()`,
+  D-103: white at 8 % over the ground in the dark theme,
+  `surface/primary/default-hover` in the light): Agent Activity's prompt
+  toolbar buttons and its diff Accept button, the Agent initiatives' "+N more",
+  the Agent tests' Run and Record icons, Chronology's row arrow, Find in
+  Files' Aa / ab / .* toggles, Test Results' open control,
+  and the Flow value popover's Copy and ×.
+- **Buttons in the code: the editor icon button's hover** (`editor-control-hover()`,
+  D-55: the `surface/primary/default-hover` fill and the full text colour),
+  a solid step that reads the same on every editor line: a Flow loop's arrows, Fit, zoom − / + and its value, and the
+  diff's "Expand lines".
+
+Only the hover changed, except on two buttons whose own fill at rest hid the
+new hover (Nikolay chose to drop the fill, 2026-12-22): Agent Activity's
+"Accept changes" loses its darkest-neutral fill and looks like Discard and
+the other buttons of its row; the diff's "Expand lines" loses its own white film and
+takes the panels' button look (`control-button()`) in both themes, as it
+already had in the light one. Every other button keeps its look at rest. Not
+moved: two
+text-only fold-out toggles (Agent Activity's tool calls, the Agent tests'
+legend), which have no box; VCS's Discard, which already has the in-code
+hover; the session tabs' inbox, part of the caption bar (D-47); and the Agent
+recorder's Record. Two rules no screen drew were deleted: `.fif-icon-btn`
+and the tracepoint's `.run-trace-button` (a tracepoint's Run is
+`#trace-run-button`, already the design system's tertiary icon button).
+
+Three of these buttons also took the design system's shape (Nikolay,
+2026-12-22): Chronology's row arrow is the xs icon button (20px, 4px
+corners) with the design system's chevron — right when folded, down when open
+(D-57) — in place of a typed ▸ / ▾; Find in Files' clear × is the xs icon
+button with the design system's circled × (D-108); its Aa / ab / .* toggles
+are 20px tall with 4px corners and, when on, show the brand tint (D-103).
+A new button takes one of these two hovers, never its own colours.
+(Nikolay, 2026-12-22)
+
+```guard
+src/frontend/styles/components/button.styl :: editor-control-hover(important = false)
+src/frontend/styles/components/unified_diff.styl :: editor-control-hover()
+src/frontend/styles/components/chronology.styl :: The shared button hover (D-104).
+src/frontend/styles/components/chronology.styl :: mask-icon(ICON_CHEVRON_RIGHT)
+src/frontend/styles/components/search_results.styl :: .fif-option.fif-option-on
+```
+
+### D-108: An icon button inside another control is a grey icon, lighter on hover
+
+An icon button that sits inside another control — the remove ⊗ on an Agent
+Activity context chip or pasted image, the clear button inside the Chronology,
+Event Log and Find in Files search fields — is only its icon: no outline, no
+fill. The icon is grey at rest and lighter under the pointer
+(`inset-icon-color()`, button.styl): in the dark theme `text/primary/label-subtle`
+(#919191) → `icon/primary/default-hover` (#f3f3f3); in the light theme
+`icon/primary/subtle` → `icon/primary/subtle-hover`. Every one draws the
+Design System's circled × (`ICON_DELETE_CIRCLE`), 20px on a chip, 16px in a
+20px box in a field. The search clears were a raised, outlined circle around a
+typed "×" (Chronology, Event Log) and a plain × with a hover fill (Find in
+Files). A new remove or clear button inside a control takes
+`inset-icon-color()`. (Nikolay, 2026-12-22)
+
+```guard
+src/frontend/styles/components/button.styl :: INSET_ICON_COLOR = by-mode(colors-ui-text-primary-label-subtle, colors-ui-icon-primary-subtle)
+src/frontend/styles/components/agent_activity.styl :: inset-icon-color()
+src/frontend/styles/components/chronology.styl :: button-icon(ICON_DELETE_CIRCLE)
+src/frontend/styles/components/event_log.styl :: inset-icon-color()
+src/frontend/styles/components/search_results.styl :: button-icon(ICON_DELETE_CIRCLE)
 ```
 
 ## Standing rules

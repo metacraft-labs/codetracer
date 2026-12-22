@@ -793,35 +793,30 @@
   // D-70: 20px tall, the dense floor (was 19px).
   height 1.25rem
   padding 0 0.4375rem
-  border 0.0625rem solid by-mode(rgba(255, 255, 255, 0.09), rgba(0, 0, 0, 0.10))
   border-radius 0.25rem
-  background-color by-mode(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.65))
-  color by-mode(rgba(228, 228, 231, 0.92), rgba(38, 37, 35, 0.88))
+  // The panels' button look (`control-button()`, button.styl), both themes
+  // (D-104): it was its own white film, which the in-code hover matched.
+  control-button()
   font-family FONT_UI
   font-size 0.7rem
   font-weight 500
   cursor pointer
   white-space nowrap
-  transition background-color 0.1s ease-out, border-color 0.1s ease-out, color 0.1s ease-out
 
   svg
     flex-shrink 0
     opacity 0.82
     pointer-events none
 
+  // In the code: the editor icon button's hover (D-104), not its own indigo.
   &:hover
-    background-color by-mode(rgba(129, 140, 248, 0.18), rgba(79, 70, 229, 0.12))
-    border-color by-mode(rgba(165, 180, 252, 0.36), rgba(79, 70, 229, 0.32))
-    color by-mode(#FFFFFF, #1E1B4B)
+    editor-control-hover()
 
     svg
       opacity 1
 
   &:active
     transform translateY(0.5px)
-
-  &.is-expand-all
-    background-color by-mode(rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.82))
 
 // D-86: the arrows are icons, so in the dark theme they take the icon colour,
 // #C8C8C8 / #F3F3F3 under the pointer, at full strength.  Also under the
@@ -832,27 +827,23 @@ if not BUTTON_IS_LIGHT
     color var(--ct-ui-icon, currentColor)
     opacity 1
 
-// Light: the panels' button look (`control-button()`, button.styl) — the
-// design system's fill, hairline and ink, the app's hover fill, no indigo.
-// Under the band's own selector, because the band's `.center *` rule
-// (`color: inherit`, above) outranks a bare `.ct-diff-expand-btn`: the
-// buttons never had their own text colour, only the band's — and Monaco's
-// band colour is the dark theme's #E8E8E8 whenever the diff was opened
-// dark, so the labels read near-white on the light band (Nikolay,
-// 2026-12-17). Dark keeps its look.
-if BUTTON_IS_LIGHT
-  .monaco-editor .diff-hidden-lines .center .ct-diff-expand-btn
-    control-button()
+// The panels' button look (`control-button()`, button.styl) — the design
+// system's fill, hairline and ink — and the in-code hover (D-104), in both
+// themes (light since 2026-12-17, dark since D-104).  Under the band's own
+// selector, because the band's `.center *` rule (`color: inherit`, above)
+// outranks a bare `.ct-diff-expand-btn`: the buttons never had their own text
+// colour, only the band's — and Monaco's band colour is the dark theme's
+// #E8E8E8 whenever the diff was opened dark, so the labels read near-white on
+// the light band (Nikolay, 2026-12-17).
+.monaco-editor .diff-hidden-lines .center .ct-diff-expand-btn
+  control-button()
 
-    &.is-expand-all
-      background-color colors-ui-surface-primary-default
+  &:hover
+    editor-control-hover()
+    border-color BUTTON_BORDER_COLOR
 
-    &:hover
-      control-button-hover()
-      border-color BUTTON_BORDER_COLOR
-
-    &:focus-visible
-      key-focus()
+  &:focus-visible
+    key-focus()
 
 .ct-diff-expand-drag-hint
   margin-left auto

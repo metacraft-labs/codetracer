@@ -882,10 +882,6 @@ input:checked ~ .checkmark:after
 .hamburger-dropdown + .dropdown-list.active
   width: fit-content
 
-.run-trace-button
-  .custom-tooltip
-    right: 0
-
 .eventLog-medium-control-button
   .custom-tooltip
     overflow-wrap: normal
@@ -977,8 +973,9 @@ input:checked ~ .checkmark:after
   &:hover
     control-button-hover()
 
+  // Open: the brand tint of every button that is on (D-103).
   &.ct-picker-trigger--open
-    control-active-line()
+    control-button-active()
 
   // The trigger is a `div`: its chevron brightens under the pointer (D-86).
   icon-hover()
