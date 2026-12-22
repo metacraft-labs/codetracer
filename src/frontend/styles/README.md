@@ -33,7 +33,8 @@ the `Tupfile` builds can load.
 | `components/shared_widgets.styl` | Dropdown surface and rows, segmented tabs, tab icons, the key-focus catch-all |
 | `components/checkmark.styl` | The design-system checkbox `.ct-checkmark` |
 | `components/legacy.styl` | Old CSS of unknown use, still imported. Don't add to it or copy from it |
-| `subwindow.styl`, `loader.styl` | The installer/sub-window and the loading spinner, built separately |
+| `subwindow.styl` | The installer/sub-window, built separately |
+| `loader.styl` | Empty on purpose (D-100): built separately and linked first, the hot-reload test's probe file. The loading indicator is `loading_indicator.styl` (D-87) |
 | `contrast_floors.nim` | Minimum contrast numbers the terminal and GPUI front-ends' chrome is graded against |
 
 ## Rules the checks enforce
