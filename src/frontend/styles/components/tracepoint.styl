@@ -459,24 +459,6 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
       // light theme, so there the icon token (`by-mode`, defaults.styl).
       color: by-mode(colors-ui-surface-input-default, colors-ui-icon-primary-default)
 
-  .run-trace-button
-    border-radius: 0.25rem;
-    // The run glyph: white (BORDER_COLOR is DEFAULT, white) on the tertiary
-    // surface, 2.2:1 in the light theme, which takes the icon token
-    // (`by-mode`, defaults.styl).
-    color: by-mode(BORDER_COLOR, colors-ui-icon-primary-default);
-    height: CONTROL_HEIGHT_SM;
-    background: colors-ui-surface-primary-tertiary;
-    width: CONTROL_HEIGHT_SM;
-    position: relative;
-    z-index: TRACE_LOG_EDITOR_Z_INDEX + 7
-    display: flex
-    justify-content: center
-    align-items: center
-
-    &:hover
-      background: colors-ui-surface-base-panel
-
   .trace-search
     width: -moz-available
     width: -webkit-fill-available

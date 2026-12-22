@@ -65,23 +65,25 @@
 
 .ct-chronology-search-clear
   appearance: none
-  flex: 0 0 auto
+  // 20px, `!important` over the global `button` basis (1.75em), which
+  // with the hidden glyph's font-size 0 shrank the box to its icon.
+  flex: 0 0 CONTROL_HEIGHT_XS !important
   align-items: center
   justify-content: center
-  width: 1.25rem
-  height: 1.25rem
+  // D-108: an icon button inside the field — the Design System's circled ×
+  // (as on the Agent context chips) in a 20px box, no outline, no fill, grey
+  // at rest and lighter on hover.  It was a raised, outlined circle around a
+  // typed "×", which stays the button's text, set at no size.
+  width: CONTROL_HEIGHT_XS
+  height: CONTROL_HEIGHT_XS
   padding: 0
-  border-radius: 999rem
-  border: 0.0625rem solid colors-ui-border-secondary
-  background: colors-ui-surface-base-raised
-  color: colors-ui-text-primary-body-subtle
-  font-size: 0.75rem
-  line-height: 1
-  cursor: pointer
-
-  &:hover
-    background: LIST_HOVER_BG
-    color: colors-ui-text-primary-headings
+  border: 0
+  border-radius: CONTROL_RADIUS
+  background: transparent
+  font-size: 0
+  line-height: 0
+  button-icon(ICON_DELETE_CIRCLE)
+  inset-icon-color()
 
 .ct-chron-sync-scroll-btn
   appearance: none
@@ -289,21 +291,32 @@
   border: 0
   background: transparent
   color: colors-ui-text-primary-label
-  flex: 0 0 1.25rem !important
-  width: 1.25rem
-  height: 1.25rem
+  flex: 0 0 CONTROL_HEIGHT_XS !important
+  width: CONTROL_HEIGHT_XS
+  height: CONTROL_HEIGHT_XS
   padding: 0
   display: inline-flex
   align-items: center
   justify-content: center
-  font-size: 0.75rem
-  line-height: 1
   cursor: pointer
-  border-radius: 0.1875rem !important
+  // D-104: the design system's xs icon button (20px, 4px corners) with its
+  // chevron (D-57): right while the details are folded, down while open.  The
+  // typed ▸ / ▾ stays the button's text, set at no size.
+  border-radius: CONTROL_RADIUS !important
+  font-size: 0
+  line-height: 0
 
+  &::before
+    content: ""
+    mask-icon(ICON_CHEVRON_RIGHT)
+
+  &[aria-expanded="true"]::before
+    -webkit-mask-image: ICON_CHEVRON_DOWN
+    mask-image: ICON_CHEVRON_DOWN
+
+  // The shared button hover (D-104).
   &:hover
-    background: colors-ui-surface-base-raised
-    color: colors-ui-text-primary-body
+    control-button-hover()
 
 .ct-chron-row-main
   flex: 1 1 0

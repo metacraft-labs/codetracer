@@ -584,9 +584,10 @@ AH_TESTS_SUB_INSET_NARROW = "calc(%s + %s)" % (PANEL_INSET AH_TESTS_SUB_INDENT_N
     background-color: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
     mask: center / contain no-repeat
 
+  // The shared button hover (D-104), at full strength.
   &:hover:not(:disabled)
     opacity: 1
-    background: colors-ui-surface-primary-secondary-hover
+    control-button-hover()
 
   &:disabled
     color: colors-ui-text-primary-disabled

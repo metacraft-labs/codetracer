@@ -37,19 +37,15 @@ AGENT_PROMPT_RADIUS = 0.5rem
 AGENT_META_TEXT = 0.75rem
 
 // The remove × on a pasted image and on a context chip (D-83): the Design
-// System's circled ×, 20px, in the subtle icon colour, brighter on hover.
+// System's circled ×, 20px, grey at rest and lighter on hover, as every icon
+// button inside another control (D-108, `inset-icon-color()`).
 // The element still holds the "×" character for the accessibility tree; it is
 // hidden with font-size 0 and the mask paints the icon in its place.
 agent-remove-icon()
   mask-icon(ICON_DELETE_CIRCLE, 1.25rem)
-  color: colors-ui-icon-primary-subtle
   font-size: 0
-  cursor: pointer
   user-select: none
-  transition: color BUTTON_TRANSITION_TIMING
-
-  &:hover
-    color: colors-ui-icon-primary-subtle-hover
+  inset-icon-color()
 
 .log-item
     border-top: 0.0625em solid #4a4a4a
@@ -1697,13 +1693,11 @@ agent-remove-icon()
   background-color: colors-ui-surface-base-panel
   border-color: transparent
 
-// Accept is no longer the indigo primary: the darkest neutral fill marks it
-// as the main action of the bar without a second accent in the feed.
-.agent-diff-actions > button.agent-diff-accept-btn
-  background-color: colors-ui-surface-primary-default
-
-  &:hover:not(:disabled)
-    background-color: colors-ui-surface-primary-default-hover
+// Accept looks like the other buttons of its row (Discard: the panel's colour,
+// no outline, rule above) and takes the shared hover.  Its own darkest-neutral
+// fill is gone
+// (D-104): the hover darkens the ground behind the button, which on that fill
+// all but vanished (Nikolay, 2026-12-22).
 
 // D-83: the prompt box's toolbar — + (add context), branch, model and
 // settings — likewise: the panel fill, no outline.  Hover goes to the lighter
@@ -1719,8 +1713,7 @@ agent-remove-icon()
   &:not([aria-expanded="true"]):not(.open):not(.active)
     border-color: transparent !important
 
-  &:hover:not(:disabled)
-    background-color: colors-ui-surface-primary-tertiary
+  // Hover: the shared button hover (`ct-button-image-md-secondary`, D-104).
 
 // Model selector button wrapper.  Not `position: relative`: its menu is placed
 // against the toolbar (`agent-toolbar-menu()` below).  The anchor name lets the

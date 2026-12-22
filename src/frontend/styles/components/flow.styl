@@ -1934,8 +1934,9 @@ html[data-ct-if-cond-style="underline"]
     max-height: 1.45em !important
     max-width: 1.45em !important
 
+    // In the code: the editor icon button's hover (D-104).
     &:hover:not(:disabled)
-      background-color: colors-ui-surface-primary-secondary-hover !important
+      editor-control-hover(true)
 
   .ct-omniscience-loop
     display: inline-flex
@@ -2013,9 +2014,9 @@ html[data-ct-if-cond-style="underline"]
   cursor: pointer
   line-height: 1
 
+  // In the code: the editor icon button's hover (D-104).
   &:hover
-    color: colors-ui-text-primary-body !important
-    background: colors-ui-surface-primary-secondary-hover !important
+    editor-control-hover(true)
 
   &.is-focused-fit
     background: by-mode(alpha-tint(colors-blue-500, 22%), alpha-tint(colors-blue-600, 14%)) !important
@@ -2058,9 +2059,9 @@ html[data-ct-if-cond-style="underline"]
   cursor: pointer
   line-height: 1
 
+  // In the code: the editor icon button's hover (D-104).
   &:hover
-    color: colors-ui-text-primary-body !important
-    background: colors-ui-surface-primary-secondary-hover !important
+    editor-control-hover(true)
 
 .ct-flow-loop-zoom-hover > button.ct-flow-zoom-scrub-val
   flex: 0 0 auto !important
@@ -2083,8 +2084,9 @@ html[data-ct-if-cond-style="underline"]
   user-select: none
   line-height: 1
 
+  // In the code: the editor icon button's hover (D-104).
   &:hover
-    background: colors-ui-surface-primary-secondary-hover !important
+    editor-control-hover(true)
 
   &.is-at-fit
     color: by-mode(colors-blue-300, colors-blue-700) !important
@@ -2462,8 +2464,9 @@ html[data-ct-if-cond-style="underline"]
   font-size: 0.6875rem
   cursor: pointer
 
+  // The shared button hover (D-104).
   &:hover
-    background: colors-ui-surface-primary-secondary-hover
+    control-button-hover()
 
 .ct-flow-popover-sub
   color: colors-ui-text-primary-body-subtle

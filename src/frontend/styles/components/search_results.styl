@@ -56,21 +56,6 @@
   align-items: center
   gap: 0.25rem
 
-.fif-icon-btn
-  display: flex
-  align-items: center
-  justify-content: center
-  width: 1.375rem
-  height: 1.375rem
-  border-radius: 0.125rem
-  color: colors-ui-text-primary-body-subtle
-  font-size: 0.875rem
-  line-height: 1
-
-  &:hover
-    background-color: colors-ui-surface-primary-secondary-hover
-    color: colors-ui-text-primary-body
-
 .fif-close
   font-size: 1rem
 
@@ -164,17 +149,22 @@ FIF_BADGE_GAP = 0.5rem
   transform: translateY(-50%)
   align-items: center
   justify-content: center
-  width: 1.25rem
-  height: 1.25rem
-  border-radius: 0.125rem
-  font-size: 0.875rem
-  line-height: 1
-  color: colors-ui-text-primary-body-subtle
+  // D-108: an icon button inside the field, as the Chronology and Event Log
+  // search clears and the Agent context chips' remove: the Design System's
+  // circled × in a 20px box (CONTROL_HEIGHT_XS), no outline, no fill, grey at
+  // rest and lighter on hover.  The typed "×" stays the button's text, set
+  // at no size, as Test Results' marks do.
+  width: CONTROL_HEIGHT_XS
+  height: CONTROL_HEIGHT_XS
+  padding: 0
+  border: 0
+  border-radius: CONTROL_RADIUS
+  background-color: transparent
+  font-size: 0
+  line-height: 0
   user-select: none
-
-  &:hover
-    background-color: colors-ui-surface-primary-secondary-hover
-    color: colors-ui-text-primary-body
+  button-icon(ICON_DELETE_CIRCLE)
+  inset-icon-color()
 
 // The pane's options, inside the field at its right edge, left of the clear
 // button: Match Case (`Aa`), Match Whole Word (`ab`) and Use Regular
@@ -188,18 +178,20 @@ FIF_BADGE_GAP = 0.5rem
   display: flex
   align-items: center
   justify-content: center
+  // D-104: the design system's xs button — 20px tall, 4px corners, the
+  // button's hairline (no colour at rest) — the shared hover, and the brand
+  // tint while the option is set (D-103).
   width: 1.375rem
-  height: 1.25rem
-  border-radius: 0.125rem
+  height: CONTROL_HEIGHT_XS
+  border-radius: CONTROL_RADIUS
   font-size: 0.75rem
   line-height: 1
   color: colors-ui-text-primary-body-subtle
   user-select: none
-  border: 0.0625rem solid transparent
+  border: BUTTON_BORDER_WIDTH solid transparent
 
   &:hover
-    background-color: colors-ui-surface-primary-secondary-hover
-    color: colors-ui-text-primary-body
+    control-button-hover()
 
 .fif-option-case
   right: 4.75rem
@@ -210,10 +202,8 @@ FIF_BADGE_GAP = 0.5rem
 .fif-option-regex
   right: 1.75rem
 
-.fif-option-on
-  color: colors-ui-text-primary-body
-  background-color: colors-ui-surface-primary-secondary-hover
-  border-color: colors-ui-border-secondary
+.fif-option.fif-option-on
+  control-button-active()
 
 // ---------------------------------------------------------------------------
 // Body: scrollable results area

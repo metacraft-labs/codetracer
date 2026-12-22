@@ -344,9 +344,53 @@ control-button()
 // Light keeps `surface/primary/default-hover`.
 CONTROL_HOVER_FILL = by-mode(alpha(colors-base-white, 0.08), colors-ui-surface-primary-default-hover)
 
-control-button-hover()
-  background-color: CONTROL_HOVER_FILL
-  color: colors-ui-text-primary-body
+// `important` for a button whose resting fill or text is itself `!important`.
+control-button-hover(important = false)
+  if important
+    background-color: CONTROL_HOVER_FILL !important
+    color: colors-ui-text-primary-body !important
+  else
+    background-color: CONTROL_HOVER_FILL
+    color: colors-ui-text-primary-body
+
+// D-104: the hover of a button that sits IN the code — a Flow loop's arrows,
+// zoom and fit, a diff's "Expand lines" — is the editor icon button's (D-55,
+// `editor-icon-button()` below): the `surface/primary/default-hover` fill and
+// the full text colour, a solid step that reads the same on every editor
+// line, highlighted or not.
+EDITOR_HOVER_FILL = colors-ui-surface-primary-default-hover
+
+editor-control-hover(important = false)
+  if important
+    background-color: EDITOR_HOVER_FILL !important
+    color: colors-ui-text-primary-body !important
+  else
+    background-color: EDITOR_HOVER_FILL
+    color: colors-ui-text-primary-body
+
+// D-108: an icon button INSIDE another control — the remove ⊗ on an Agent
+// context chip or pasted image, the clear ⊗ inside a search field — is only
+// its icon: no outline, no fill, the icon grey at rest and lighter under the
+// pointer (Nikolay, 2026-12-22: "subtler (grey) and lighter on hover").
+// Dark: `text/primary/label-subtle` (#919191) → `icon/primary/default-hover`
+// (#f3f3f3).  The icon tokens can't give the grey: the dark theme's
+// `icon/primary/subtle` is the default icon's #c8c8c8.  Light: `icon/primary/
+// subtle` → `subtle-hover`, the stronger step a light theme reads as a hover.
+// Set on `--ct-icon-color`, which `mask-icon()` paints first, so the one
+// icon colour of D-86 (`--ct-ui-icon`) does not override it; and on `color`,
+// for the light theme and any typed glyph.
+INSET_ICON_COLOR = by-mode(colors-ui-text-primary-label-subtle, colors-ui-icon-primary-subtle)
+INSET_ICON_COLOR_HOVER = by-mode(colors-ui-icon-primary-default-hover, colors-ui-icon-primary-subtle-hover)
+
+inset-icon-color()
+  --ct-icon-color: INSET_ICON_COLOR
+  color: INSET_ICON_COLOR
+  cursor: pointer
+
+  &:hover,
+  &:focus-visible
+    --ct-icon-color: INSET_ICON_COLOR_HOVER
+    color: INSET_ICON_COLOR_HOVER
 
 // The ACTIVE LINE of a button — on, open, pressed — in every button, icon
 // buttons included.  Dark: the 0.5px border in `border/action` (brand/500).
@@ -370,10 +414,10 @@ button-active-line(important = false)
     box-shadow: inset 0 0 0 BUTTON_BORDER_WIDTH BUTTON_ACTIVE_COLOR !important
 
 // The active line alone, on the hover ground: what every button showed when
-// on before D-103.  It stays for the controls that are not buttons — dropdown
-// fields (`select-trigger()`, `.ct-picker-trigger`), chips, the fold-out
-// header of the Event Log's messages, the value-origin button in code, and the
-// caption bar's menu button (D-47).
+// on before D-103.  It stays for the controls that are not buttons — chips,
+// the fold-out header of the Event Log's messages and the value-origin button
+// in code.  Dropdown triggers (`select-trigger()`, `.ct-picker-trigger`) are
+// buttons: they take the tint.
 control-active-line()
   button-active-line()
   color: colors-ui-text-primary-body
@@ -437,8 +481,9 @@ select-trigger()
   &:hover
     control-button-hover()
 
+  // Open: the brand tint of every button that is on (D-103).
   &[aria-expanded="true"]
-    control-active-line()
+    control-button-active()
 
 // D-55: every icon button INSIDE THE CODE EDITOR — the Flow chip's "Show the
 // full value" eye and "Find where this value came from" badge, the find bar's
