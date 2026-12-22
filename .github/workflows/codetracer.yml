@@ -5487,6 +5487,14 @@ jobs:
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: python3 ci/test/late-clone-token-test.py
 
+      - name: Every pin of the release key names the committed key
+        # The committed public key, RELEASE_KEY_FINGERPRINT in this workflow and
+        # in release.yml, the release notes and install-on-distributions.sh must
+        # name one key, so a key rotation that misses one of them fails here
+        # rather than at the next release. python3 and PyYAML.
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 ci/test/release-key-consistency-test.py
+
       - name: Jobs that run a native rr-recording suite set rr up and build ct-native-replay first
         # `tui-tests` ran PLAT-60's terminal Low Level Code suite, which records
         # a native program under rr and replays it through `ct-native-replay`,
