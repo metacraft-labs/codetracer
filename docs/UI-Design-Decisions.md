@@ -1396,6 +1396,9 @@ src/frontend/styles/components/status_bar.styl :: background-color: colors-ui-ic
 
 ### D-66: Every button that is on or open has the same active line
 
+> Since D-103 (2026-12-22) a button that is on shows the brand tint instead;
+> this line stays for dropdown fields, chips and fold-out headers.
+
 A button that is switched on, open (its menu or box showing) or pressed shows
 it with one line, the same in every panel: the Event Log toolbar's look.
 
@@ -2949,6 +2952,54 @@ version's Install) stay 24px.
 ```guard
 src/frontend/styles/components/extensions_page.styl :: D-102
 src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: "ct-button-lg-primary"
+```
+
+### D-103: Every button that is on shows the brand tint
+
+A text button or an outlined icon button that is on — pressed, switched on, or
+open with its menu showing — shows the brand tint: a see-through brand fill, a
+brand outline, and its words and icon in brand colour. It was the look of the
+Sync Scroll buttons alone, typed in raw indigo; it is now every button's, from
+the brand scale, through one shared style (`control-button-on-tint()`, which
+`control-button-active()` now draws, in `button.styl`):
+
+- dark: `brand-500` fill at 18 %, `brand-400` outline at 65 %, `brand-200`
+  text and icon
+- light: `brand-600` fill at 12 %, `brand-600` outline at 50 %, `brand-800`
+  text and icon
+
+Under the pointer an on button keeps the tint and its fill grows a little
+stronger (26 % dark, 18 % light), so it still answers the hover.
+
+Hover on a button that is off (`control-button-hover()`) LIGHTENS in the dark
+theme: white at 8 % over whatever is behind the button (the status bar's hover
+step), not the solid `surface/primary/default` (#1b1b1b), which read as a dark
+hole on the #333 toolbars. #333 becomes #434343; the #282828 panel becomes
+#393939. A panel's close × (D-54) takes the same hover. The light theme's
+hover is unchanged. (Nikolay, 2026-12-22: "make all buttons hover lighter, not
+darker".)
+
+This replaces D-66's active line for buttons. The line alone
+(`control-active-line()`) stays for controls that are not buttons: dropdown
+fields (`select-trigger()`, `.ct-picker-trigger`), the Sequence Diagram's chips,
+the Event Log's Messages fold-out header, and the value-origin button in code.
+Also unchanged: primary buttons, tabs, segmented switches, the caption bar
+(D-47), the in-code icon buttons (D-55), and the Agent recorder's Record button.
+
+Buttons that drew their own "on" look now use the shared one: the Sync Scroll
+buttons (Event Log, Chronology, Sequence Diagram — Chronology's also takes the
+shared button look at rest and on hover, as its Event Log twin), the Agent
+composer's toggles, the async-flow toggles and Flow's raw-value toggle. A new
+button that can be on uses `control-button-active()`, never typed colour
+values. (Nikolay, 2026-12-22)
+
+```guard
+src/frontend/styles/components/button.styl :: control-button-on-tint(important)
+src/frontend/styles/components/button.styl :: control-active-line()
+src/frontend/styles/components/event_log.styl :: control-button-active(true)
+src/frontend/styles/components/chronology.styl :: control-button-active()
+src/frontend/styles/components/agent_harbor_composer.styl :: control-button-active()
+src/frontend/styles/components/button.styl :: CONTROL_HOVER_FILL = by-mode(alpha(colors-base-white, 0.08)
 ```
 
 ## Standing rules

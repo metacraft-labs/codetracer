@@ -842,15 +842,19 @@ label
 // the shared `border/action` (brand/500, #6366f1), which reads faint on the
 // light ground (Nikolay, 2026-12-14).  `!important` because Filter's open
 // outline is itself `!important` (`#category-image.open`, button.styl).
+// D-103: Filter's and Columns' open menu take the brand tint of every button
+// that is on (`control-button-active`, button.styl); only the Messages header,
+// a fold-out and not a button, keeps this line.
 if COLOR_MODE is defined and COLOR_MODE == "Light"
-  .eventLog .eventLog-toolbar .event-log-messages-header[data-open="true"],
+  .eventLog .eventLog-toolbar .event-log-messages-header[data-open="true"]
+    // 1px, not the buttons' 0.5px hairline (Nikolay, 2026-12-14).  The
+    // Messages header (`data-open`) is not one of the shared button states,
+    // so it is named here.
+    button-active-line(true)
+
   .eventLog .eventLog-toolbar .eventLog-columns-button.open,
   .eventLog .eventLog-toolbar #category-image.open
-    // 1px, not the buttons' 0.5px hairline (Nikolay, 2026-12-14).  This
-    // look is now every button's active line (`button-active-line`,
-    // button.styl); the Messages header (`data-open`) is not one of the
-    // shared button states, so it is named here.
-    button-active-line(true)
+    control-button-active(true)
 
 // The narrow faces: `icons-lg=tab-menu` (the "…") and `icons-lg=plus-sm` (a
 // 16px box with an 8px plus), in the button's text colour.  Hidden while the
@@ -1104,7 +1108,6 @@ html:not([data-focus-mode="mouse"]) .eventLog-column-option:has(> .eventLog-colu
     font-size: 0.875rem
     white-space: nowrap
 
+    // On: the brand tint of every button that is on (D-103).
     &[data-active="true"]
-      background: by-mode(rgba(99, 102, 241, 0.18), rgba(79, 70, 229, 0.12))
-      border-color: by-mode(rgba(129, 140, 248, 0.65), rgba(79, 70, 229, 0.5))
-      color: by-mode(#c7d2fe, #3730a3)
+      control-button-active()

@@ -535,11 +535,9 @@ AH_COMPOSER_MORE_LINE = 2.0625rem
   font-size: ah-rem(type-ui-size-label-md)
   color: colors-ui-text-primary-label
 
-  // The chosen option: the action border alone, as the VCS mode toggle, so
-  // it never reads as a cited chip (which has the hover ground).
+  // The chosen option: the brand tint of every button that is on (D-103).
   &.active
-    border-color: colors-ui-border-action
-    color: colors-ui-text-primary-body
+    control-button-active()
 
 .ah-composer-schedule
   grid-column: 1 / -1

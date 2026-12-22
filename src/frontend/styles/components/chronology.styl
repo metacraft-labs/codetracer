@@ -89,9 +89,9 @@
   height: CONTROL_HEIGHT_MD
   padding: 0 0.5rem
   border-radius: CONTROL_RADIUS
-  border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
-  background: colors-ui-surface-base-raised
-  color: colors-ui-text-primary-body-subtle
+  // The shared button look, at rest, under the pointer and on, as its twin in
+  // the Event Log (D-103).
+  control-button()
   font-family: FONT_UI
   // 14px like its twin, the Event Log's Sync scroll, which takes that
   // toolbar's own 14px (D-90 keeps a toolbar's type size); 300 dark / 400
@@ -101,14 +101,11 @@
   white-space: nowrap
   cursor: pointer
 
-  &:hover
-    background: LIST_HOVER_BG
-    color: colors-ui-text-primary-headings
+  &:hover:not(:disabled)
+    control-button-hover()
 
   &[data-active="true"]
-    background: by-mode(rgba(99, 102, 241, 0.18), rgba(79, 70, 229, 0.12))
-    border-color: by-mode(rgba(129, 140, 248, 0.65), rgba(79, 70, 229, 0.5))
-    color: by-mode(#c7d2fe, #3730a3)
+    control-button-active()
 
 .ct-chron-toolbar-controls
   display: flex
