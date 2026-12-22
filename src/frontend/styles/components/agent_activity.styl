@@ -12,6 +12,11 @@
 AGENT_TOOLBAR_CONTROL_SIZE = CONTROL_HEIGHT_LG
 AGENT_TOOLBAR_CONTROL_RADIUS = 0.25rem
 AGENT_TOOLBAR_BUTTON_SIDE = 0.75rem
+// The right side of the branch and agent buttons is 8px, not 12px (Nikolay,
+// 2026-12-21): the chevron's 16px frame holds an 8px shape, so its 4px of
+// empty frame plus 8px gives about 12px + 2px seen, the same as the left,
+// where the branch and agent icons have 1-2px of empty frame.
+AGENT_TOOLBAR_BUTTON_SIDE_END = 0.5rem
 AGENT_TOOLBAR_BUTTON_GAP = 0.5rem
 AGENT_TOOLBAR_BUTTON_TEXT = 0.875rem
 // Text of the panel's text buttons, in rem so it lands on a whole pixel.
@@ -277,7 +282,7 @@ agent-remove-icon()
     white-space: nowrap
     overflow: visible
     flex: 0 1 max-content !important
-    padding: 0 AGENT_TOOLBAR_BUTTON_SIDE !important
+    padding: 0 AGENT_TOOLBAR_BUTTON_SIDE_END 0 AGENT_TOOLBAR_BUTTON_SIDE !important
     // D-94: the toolbar's control height and text (28px, 14px).
     height: AGENT_TOOLBAR_CONTROL_SIZE !important
     font-size: AGENT_TOOLBAR_BUTTON_TEXT !important
@@ -2338,19 +2343,19 @@ for edge in left right bottom
 // buttons (`.agent-add-context-button`, `.agent-settings-button`).  The full
 // name stays on hover (`title`), and the dropdowns open as before.
 //
-// 25rem (400px) is the toolbar width that gives each button (D-94, 28px) 12px
+// 24rem (384px) is the toolbar width that gives each button (D-94, 28px) 12px
 // padding, the 16px icon, an 8px gap, ~66px of name (≈8 characters at 14px,
-// the "…" included), an 8px gap, the 16px chevron and 12px padding (140px),
+// the "…" included), an 8px gap, the 16px chevron and 8px padding (134px),
 // beside the three 28px icon buttons and four 6px gaps (108px):
-// 140 + 140 + 108 = 388, rounded up.  At 12px text it was 128px and 23rem.
+// 134 + 134 + 108 = 376, rounded up.  At 12px text it was 128px and 23rem.
 // At ~48px of name (tried first) the "…" left "ui-de…" and "Cod…" — too
 // little to recognise.
 // ---------------------------------------------------------------------------
 // Above that width, neither button is squeezed below those 128px, so a name
 // never gets fewer than ~8 characters.  Without this floor the toolbar shrank
 // the buttons in proportion to their full width, and the short model name was
-// cut to one letter while the long branch name still had plenty.  140px since
-// D-94 (8.75rem; 128px / 8rem at the old 12px text).
+// cut to one letter while the long branch name still had plenty.  134px since
+// D-94 (8.375rem; 128px / 8rem at the old 12px text).
 //
 // The floor is never wider than the button's own content, so a short name
 // ("main") keeps the button hugging it (Nikolay, 2026-11-03).  A flat floor left
@@ -2361,12 +2366,12 @@ for edge in left right bottom
 .agent-buttons-container
   .agent-branch-wrapper,
   .agent-model-wrapper
-    min-width: 8.75rem
-    min-width: unquote("calc-size(max-content, min(size, 8.75rem))")
+    min-width: 8.375rem
+    min-width: unquote("calc-size(max-content, min(size, 8.375rem))")
 
 // (Written out in the query: Stylus does not substitute variables inside
 // `@container`.)
-@container agent-toolbar (max-width: 25rem)
+@container agent-toolbar (max-width: 24rem)
   .agent-buttons-container
     .agent-branch-wrapper,
     .agent-model-wrapper
