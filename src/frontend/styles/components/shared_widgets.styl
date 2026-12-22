@@ -242,11 +242,8 @@ dropdown-scrollbar()
 SEGMENTED_INSET = 0.125rem
 // The track around one row of tabs: 1px + 2px + a 20px tab + 2px + 1px = 26px.
 SEGMENTED_TRACK_HEIGHT = CONTROL_HEIGHT_XS + SEGMENTED_INSET * 2 + CONTROL_BORDER_WIDTH * 2
-// The track's outline.  Dark keeps the shared control outline (`border/
-// secondary`).  In light that is #cfccc7, the track's own colour (`surface/
-// primary/tertiary`), so the outline vanished; light takes `border/primary`,
-// the outline of a button that is off (D-105).
-SEGMENTED_TRACK_BORDER = by-mode(CONTROL_BORDER_COLOR, colors-ui-border-primary)
+// SEGMENTED_TRACK_BORDER, the track's outline (D-105), lives in
+// widget_constants.styl.
 
 segmented-tab-on()
   background-color: ON_TINT_FILL
