@@ -49,6 +49,7 @@ from ./plugin_panes import mountPluginPane
 from ./layout_renderer_flag import layoutRendererNative
 from ./layout_bench_pane import isLayoutBenchPane, mountLayoutBenchPane
 import ./native_dock
+from ./panel_menu import requestPanelTicks
 from dom import Element, getAttribute, Node, preventDefault, document,
                 getElementById, querySelectorAll, querySelector
 
@@ -3103,6 +3104,8 @@ proc initLayout*(initialLayout: GoldenLayoutResolvedConfig,
 
   autoHideState.onChanged = proc() =
     auto_hide.autoHideRenderStrips()
+    # A strip panel expanded or collapsed: View's panel ticks (D-107).
+    requestPanelTicks()
     # Persist here rather than only from the `stateChanged` handler below.
     # Pinning is a REPARENT, and `itemDestroyed` deliberately returns early
     # while `data.ui.isReparenting` is set, so a pin can complete without
