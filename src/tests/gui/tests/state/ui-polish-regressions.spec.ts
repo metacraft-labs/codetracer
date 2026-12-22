@@ -9,9 +9,9 @@
  *      - negative `animation-delay` seamlessly continues mid-flight DOM redraws.
  *   2. Variables panel clutter reduction:
  *      - no inline `.value-type` badges; type surfaces in tooltips,
- *      - `.value-history-button` is hidden at rest (0px idle flex footprint)
- *        and reveals cleanly on row hover, `:focus-within`, or expanded state
- *        with zero value-text reflow.
+ *      - `.value-history-button` is always shown, in the row's flow right
+ *        after the value (D-97: no hover-only buttons), and hovering a row
+ *        does not reflow the value text.
  *   3. Status bar `.test-movement` overlap fix:
  *      - stays in DOM with live text and non-zero box for harness compatibility,
  *        but never visually renders or collides with `#auto-hide-bottom-strip`
@@ -165,7 +165,7 @@ for (const theme of THEMES) {
       expect(rgbDist(endName, restName)).toBe(0);
     });
 
-    test("variables panel hides value-history button at rest (0px flex width), reveals on hover/focus/expanded without reflow, and omits inline .value-type", async ({
+    test("variables panel always shows the value-history button beside its value (D-97), without reflow on hover, and omits inline .value-type", async ({
       page,
     }) => {
       await page.setViewportSize({ width: 420, height: 480 });
@@ -230,72 +230,47 @@ for (const theme of THEMES) {
       // No inline .value-type badges
       expect(await page.locator(".isonim-state .value-type").count()).toBe(0);
 
-      // Wait for initial CSS opacity transition (if any) to settle after addStyleTag
-      await expect
-        .poll(() =>
-          page.evaluate(
-            () => getComputedStyle(document.querySelector("#row-short .value-history-button")!).opacity,
-          ),
-        )
-        .toBe("0");
-
-      // Idle state: history button is hidden on non-expanded rows and positioned out-of-flow (0px flex width)
-      const idleMetrics = await page.evaluate(() => {
-        const shortBtn = document.querySelector("#row-short .value-history-button")!;
-        const longVal = document.querySelector("#row-long .value-expanded-text")!;
-        const longView = document.querySelector("#row-long .value-view")!;
-        const expBtn = document.querySelector("#row-expanded .value-history-button")!;
-        return {
-          shortOpacity: getComputedStyle(shortBtn).opacity,
-          shortPointer: getComputedStyle(shortBtn).pointerEvents,
-          shortPosition: getComputedStyle(shortBtn).position,
-          longValWidth: longVal.getBoundingClientRect().width,
-          longViewWidth: longView.getBoundingClientRect().width,
-          expOpacity: getComputedStyle(expBtn).opacity,
-          expPointer: getComputedStyle(expBtn).pointerEvents,
-        };
-      });
-
-      expect(idleMetrics.shortOpacity).toBe("0");
-      expect(idleMetrics.shortPointer).toBe("none");
-      expect(idleMetrics.shortPosition).toBe("absolute");
-      // Long value expands across nearly the full value-view width (no button eating 28px of idle width!)
-      expect(idleMetrics.longValWidth).toBeGreaterThanOrEqual(
-        idleMetrics.longViewWidth - 2,
+      // D-97: every history button is shown at rest, in the row's flow, right
+      // after its value -- never hidden until hover, never pinned to the edge.
+      const restMetrics = await page.evaluate(() =>
+        ["row-short", "row-long", "row-expanded"].map((id) => {
+          const btn = document.querySelector(`#${id} .value-history-button`)!;
+          const val = document.querySelector(`#${id} .value-expanded-text`)!;
+          const view = document.querySelector(`#${id} .value-view`)!;
+          const b = btn.getBoundingClientRect();
+          const v = val.getBoundingClientRect();
+          const w = view.getBoundingClientRect();
+          return {
+            id,
+            opacity: getComputedStyle(btn).opacity,
+            pointer: getComputedStyle(btn).pointerEvents,
+            position: getComputedStyle(btn).position,
+            btnWidth: b.width,
+            gap: b.left - v.right,
+            btnInsideView: b.left >= w.left - 0.5 && b.right <= w.right + 0.5,
+            valWidth: v.width,
+          };
+        }),
       );
-      // Expanded history row keeps its button visible even when not hovered
-      expect(idleMetrics.expOpacity).toBe("1");
-      expect(idleMetrics.expPointer).toBe("auto");
+      for (const m of restMetrics) {
+        expect(m.opacity, m.id).toBe("1");
+        expect(m.pointer, m.id).toBe("auto");
+        expect(m.position, m.id).not.toBe("absolute");
+        expect(m.btnWidth, m.id).toBeGreaterThan(0);
+        // CONTROL_GAP (6px) after the value; the button never covers the value.
+        expect(m.gap, m.id).toBeGreaterThanOrEqual(5.5);
+        expect(m.gap, m.id).toBeLessThanOrEqual(6.5);
+        expect(m.btnInsideView, m.id).toBe(true);
+      }
 
-      // Hovering #row-long reveals its history button with ZERO reflow of .value-expanded-text
+      // Hovering a row does not move or resize its value (no reflow).
+      const longRest = restMetrics.find((m) => m.id === "row-long")!;
       await page.locator("#row-long").hover();
       await page.waitForTimeout(150);
-      const hoverMetrics = await page.evaluate(() => {
-        const longBtn = document.querySelector("#row-long .value-history-button")!;
-        const longVal = document.querySelector("#row-long .value-expanded-text")!;
-        return {
-          opacity: getComputedStyle(longBtn).opacity,
-          pointer: getComputedStyle(longBtn).pointerEvents,
-          valWidth: longVal.getBoundingClientRect().width,
-        };
-      });
-      expect(hoverMetrics.opacity).toBe("1");
-      expect(hoverMetrics.pointer).toBe("auto");
-      expect(hoverMetrics.valWidth).toBe(idleMetrics.longValWidth);
-
-      // Moving mouse away and focusing #row-short's button via keyboard reveals it via :focus-within
-      await page.mouse.move(5, 5);
-      await page.locator("#row-short .value-history-button").focus();
-      await page.waitForTimeout(150);
-      const focusMetrics = await page.evaluate(() => {
-        const shortBtn = document.querySelector("#row-short .value-history-button")!;
-        return {
-          opacity: getComputedStyle(shortBtn).opacity,
-          pointer: getComputedStyle(shortBtn).pointerEvents,
-        };
-      });
-      expect(focusMetrics.opacity).toBe("1");
-      expect(focusMetrics.pointer).toBe("auto");
+      const longHoverWidth = await page.evaluate(
+        () => document.querySelector("#row-long .value-expanded-text")!.getBoundingClientRect().width,
+      );
+      expect(longHoverWidth).toBe(longRest.valWidth);
     });
 
     test("status bar .test-movement never visually renders or overlaps #auto-hide-bottom-strip at split-screen width (1376px)", async ({

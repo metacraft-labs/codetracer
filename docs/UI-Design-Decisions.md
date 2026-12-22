@@ -2775,6 +2775,24 @@ src/frontend/styles/components/welcome_screen.styl :: WELCOME_STACK_BELOW = 48re
 src/frontend/styles/components/welcome_screen.styl :: font-size: unit(type-ui-size-body-lg / 16, 'rem')
 ```
 
+### D-97: A variable's history button is always shown, beside its origin button
+
+In the Variables pane each row shows its value, then the value-history button,
+then the value-origin button, 6px apart. Both buttons are always visible. The
+order matches the two boxes they open under the row: history above, origin
+below (Nikolay, 2026-12-11). A long value is cut short with `…` before the
+buttons, so they never cover it.
+
+For a while the history button was pinned to the row's right edge and appeared
+only when the row was hovered (d04ddba3a). That hid an action until hover
+(buttons are never hover-only), and in a wide pane it put the button far from
+its value and from the origin button. (Nikolay, 2026-12-22)
+
+```guard
+src/frontend/styles/components/state.styl :: margin-left: CONTROL_GAP !important
+src/frontend/viewmodel/views/isonim_state_view.nim :: button#value-history.value-history-button (always shown; D-97)
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have
