@@ -2808,6 +2808,41 @@ takes the neutral type and no colour (D-90: a pill's colour says a state).
 src/frontend/styles/components/calltrace.styl :: ds-badge(false)
 ```
 
+### D-99: The BUILD tab's hot-reload marker is the BUILD pane's status icon
+
+While a hot-reload (HCR) build runs, finishes or fails, the BUILD tab says so.
+It used to say it with its own look, injected from `ui/build.nim`: an amber
+fill with a pulsing glow and a light band sweeping across it forever while
+compiling, a green fill and glow once reloaded, a red one on failure, all in
+raw colours outside the design system. The looping glow and sweep also kept
+the graphics chip busy for as long as a build ran, and the sweep took the
+`::after` that draws the bottom tab's corner curves.
+
+Now the tab shows the BUILD pane's own status icon (D-71), 12px, 6px before
+the name: **info** while compiling, **success** once reloaded, **error** when
+it failed, each in its status icon token, so the light theme re-colours it.
+While compiling, the info icon breathes the app's loading breath (the robot's
+`ct-loading-pulse`: to 45 % and 85 % and back, 1.2 s; only opacity and scale,
+so the graphics chip runs it without repainting; still under reduced motion).
+Nothing else on the tab changes: no fill, no glow, no sweep. The icon sits
+before the name, so the tab grows by the icon and its gap (18px) while a
+marker shows and the centred strip shifts 9px; Nikolay chose this over a
+fixed-size corner dot. The tooltip says it in words ("Hot reload: compiling
+main.rb…", "Hot reload: run_depot reloaded (generation 3)", "Hot reload
+failed: main.rb"). The look lives in `styles/components/build_hcr_marker.styl`;
+`ui/build.nim` only sets `data-reprobuild-state` and the tooltip on each BUILD
+tab. Its status-file check starts only when `REPRO_HCR_STATUS_FILE` is set,
+skips hidden windows, and reads the file only when it has changed.
+(Nikolay, 2026-12-22)
+
+```guard
+src/frontend/styles/codetracer.styl :: @import "components/build_hcr_marker"
+src/frontend/styles/components/build_hcr_marker.styl :: mask-icon(ICON_ALERT_INFO, HCR_MARKER_SIZE)
+src/frontend/styles/components/build_hcr_marker.styl :: animation: ct-loading-pulse CT_LOADING_PULSE ease-in-out infinite
+src/frontend/styles/components/build_hcr_marker.styl :: mask-icon(ICON_ALERT_SUCCESS, HCR_MARKER_SIZE)
+src/frontend/styles/components/build_hcr_marker.styl :: mask-icon(ICON_ALERT_ERROR_SM, HCR_MARKER_SIZE)
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have

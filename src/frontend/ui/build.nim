@@ -808,7 +808,10 @@ method onBuildCode*(self: BuildComponent, response: BuildCode) {.async.} =
 # the panel host.
 
 # ---------------------------------------------------------------------------
-# Zero-resize Build-tab HCR visual indicator (WITHOUT expanding or widening BUILD tab!)
+# The BUILD tab's hot-reload (HCR) marker (D-99). This code only sets
+# `data-reprobuild-state` and a tooltip on each BUILD tab; the look (the
+# BUILD pane's 12px status icon before the name) is in
+# styles/components/build_hcr_marker.styl.
 # ---------------------------------------------------------------------------
 
 var onReprobuildHcrReloaded*: proc(generation: int; symbol: string) {.closure.}
@@ -816,82 +819,11 @@ var onReprobuildHcrReloaded*: proc(generation: int; symbol: string) {.closure.}
   ## crisp HCR marker directly on the Terminal Output scrubber track.
 
 when defined(js):
-  const ReprobuildTabBadgeCss = """
-@keyframes ct-build-hcr-shimmer {
-  0% { background-position: -180% 0; }
-  100% { background-position: 180% 0; }
-}
-@keyframes ct-build-hcr-amber-pulse {
-  0%, 100% {
-    box-shadow: inset 0 0 0 1px rgba(250, 204, 21, 0.82), inset 0 0 8px rgba(250, 204, 21, 0.22);
-    color: #fde047;
-  }
-  50% {
-    box-shadow: inset 0 0 0 1px rgba(250, 204, 21, 0.38), inset 0 0 3px rgba(250, 204, 21, 0.08);
-    color: #fef08a;
-  }
-}
-@keyframes ct-build-hcr-emerald-flash {
-  0% {
-    box-shadow: inset 0 0 0 1.5px rgba(74, 222, 128, 0.95), inset 0 0 12px rgba(74, 222, 128, 0.34);
-    background-color: #2f4b3a;
-  }
-  100% {
-    box-shadow: inset 0 0 0 1px rgba(74, 222, 128, 0.72), inset 0 0 6px rgba(74, 222, 128, 0.14);
-    background-color: #2a3c31;
-  }
-}
-.ct-build-hcr-indicator {
-  position: relative !important;
-  overflow: hidden !important;
-}
-.ct-build-hcr-indicator.ct-build-hcr-compiling {
-  background-color: #3d3726 !important;
-  color: #fde047 !important;
-  animation: ct-build-hcr-amber-pulse 1.15s ease-in-out infinite !important;
-}
-.ct-build-hcr-indicator.ct-build-hcr-compiling::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1;
-  background: linear-gradient(105deg, transparent 25%, rgba(250, 204, 21, 0.22) 50%, transparent 75%);
-  background-size: 220% 100%;
-  animation: ct-build-hcr-shimmer 1.25s linear infinite;
-}
-.ct-build-hcr-indicator.ct-build-hcr-reloaded {
-  background-color: #2a3c31 !important;
-  box-shadow: inset 0 0 0 1px rgba(74, 222, 128, 0.72), inset 0 0 6px rgba(74, 222, 128, 0.14) !important;
-  color: #bbf7d0 !important;
-  animation: ct-build-hcr-emerald-flash 0.55s ease-out 1 !important;
-}
-.ct-build-hcr-indicator.ct-build-hcr-error {
-  background-color: #3f2b2b !important;
-  box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.80), inset 0 0 6px rgba(248, 113, 113, 0.18) !important;
-  color: #fecaca !important;
-}
-"""
-
   var reproHcrWatcherStarted = false
   var lastReproHcrGen = 0
   var lastReproState = ""
   var lastReproFile = ""
   var lastReproSymbol = ""
-
-  proc ensureReprobuildTabStyles(css: cstring) {.importjs: """
-    (function(css) {
-      if (typeof document === 'undefined' || !document.head) return;
-      var existing = document.getElementById('ct-reprobuild-tab-pill-css');
-      if (existing) {
-        if (existing.textContent !== css) existing.textContent = css;
-        return;
-      }
-      var st = document.createElement('style');
-      st.id = 'ct-reprobuild-tab-pill-css';
-      st.textContent = css;
-      document.head.appendChild(st);
-    })(#)""".}
 
   proc applyReprobuildTabIndicatorDom(state, file, symbol: cstring; generation: int) {.importjs: """
     (function(state, file, symbol, gen) {
@@ -927,27 +859,21 @@ when defined(js):
         var oldPill = host.querySelector('.ct-reprobuild-tab-pill');
         if (oldPill && oldPill.parentNode) oldPill.parentNode.removeChild(oldPill);
 
-        host.classList.remove(
-          'ct-build-hcr-indicator',
-          'ct-build-hcr-compiling',
-          'ct-build-hcr-reloaded',
-          'ct-build-hcr-error'
-        );
         if (state === 'idle' || !state) {
+          if (host.hasAttribute('data-reprobuild-state')) host.removeAttribute('title');
           host.removeAttribute('data-reprobuild-state');
           host.removeAttribute('data-hcr-gen');
           host.removeAttribute('data-hcr-symbol');
-          host.removeAttribute('title');
           return;
         }
-        var cls = (state === 'compiling') ? 'ct-build-hcr-compiling'
-                : (state === 'reloaded') ? 'ct-build-hcr-reloaded'
-                : 'ct-build-hcr-error';
-        host.classList.add('ct-build-hcr-indicator', cls);
-        host.setAttribute('data-reprobuild-state', state);
+        var shown = (state === 'compiling' || state === 'reloaded') ? state : 'error';
+        host.setAttribute('data-reprobuild-state', shown);
         host.setAttribute('data-hcr-gen', String(gen));
         if (symbol) host.setAttribute('data-hcr-symbol', symbol);
-        var tip = 'Build ' + state + (file ? ': ' + file : '') + (symbol ? ' (' + symbol + ')' : '') + (gen > 0 ? ' [HCR gen ' + gen + ']' : '');
+        var what = symbol || file;
+        var tip = (shown === 'compiling') ? 'Hot reload: compiling' + (file ? ' ' + file : '') + '…'
+                : (shown === 'reloaded') ? 'Hot reload: ' + (what ? what + ' ' : '') + 'reloaded' + (gen > 0 ? ' (generation ' + gen + ')' : '')
+                : 'Hot reload failed' + (file ? ': ' + file : '');
         host.setAttribute('title', tip);
       });
     })(#, #, #, #)""".}
@@ -959,7 +885,6 @@ when defined(js):
     lastReproState = state
     lastReproFile = file
     lastReproSymbol = symbol
-    ensureReprobuildTabStyles(cstring(ReprobuildTabBadgeCss))
     applyReprobuildTabIndicatorDom(cstring(state), cstring(file),
                                    cstring(symbol), generation)
     if state == "reloaded" and generation > lastReproHcrGen:
@@ -984,19 +909,30 @@ when defined(js):
         var d = (ev && ev.detail) || {};
         onUpdate(String(d.state || ''), String(d.file || ''), String(d.symbol || ''), Number(d.generation || 0) | 0);
       });
-      // Poll real REPRO_HCR_STATUS_FILE written by hcr_watch_driver / reprobuild
+      // Poll the REPRO_HCR_STATUS_FILE written by hcr_watch_driver /
+      // reprobuild. Only when that file is named (the variable does not
+      // change while the app runs), never in a hidden window, and the file
+      // is read only when its time stamp moves (or a redraw dropped the
+      // marker), so an idle window does almost nothing.
+      var hcrPath = (typeof process !== 'undefined' && process.env) ? process.env.REPRO_HCR_STATUS_FILE : '';
+      if (!hcrPath) return;
+      var fs = require('fs');
       var lastRaw = '';
+      var lastMtime = -1;
+      var lastState = '';
       function pollFile() {
         try {
-          if (typeof process === 'undefined' || !process.env) return;
-          var p = process.env.REPRO_HCR_STATUS_FILE;
-          if (!p) return;
-          var fs = require('fs');
-          if (!fs.existsSync(p)) return;
-          var raw = fs.readFileSync(p, 'utf8');
-          if (raw && (raw !== lastRaw || document.querySelectorAll('[data-reprobuild-state]').length === 0)) {
+          if (document.hidden) return;
+          var st = fs.statSync(hcrPath, { throwIfNoEntry: false });
+          if (!st) return;
+          var lost = lastState !== '' && lastState !== 'idle' && document.querySelectorAll('[data-reprobuild-state]').length === 0;
+          if (st.mtimeMs === lastMtime && !lost) return;
+          lastMtime = st.mtimeMs;
+          var raw = fs.readFileSync(hcrPath, 'utf8');
+          if (raw && (raw !== lastRaw || lost)) {
             lastRaw = raw;
             var obj = JSON.parse(raw);
+            lastState = String(obj.state || '');
             onUpdate(
               String(obj.state || ''),
               String(obj.file || ''),
@@ -1006,7 +942,7 @@ when defined(js):
           }
         } catch (e) {}
       }
-      setInterval(pollFile, 220);
+      setInterval(pollFile, 250);
       setTimeout(pollFile, 120);
     })(#)""".}
 
@@ -1014,7 +950,6 @@ when defined(js):
     if reproHcrWatcherStarted:
       return
     reproHcrWatcherStarted = true
-    ensureReprobuildTabStyles(cstring(ReprobuildTabBadgeCss))
     startReprobuildHcrWatcherJs(proc(state, file, symbol: cstring; generation: int) =
       reportReprobuildHcrStatus($state, $file, $symbol, generation))
 else:

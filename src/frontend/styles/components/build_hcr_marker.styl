@@ -1,0 +1,52 @@
+// D-99: the BUILD tab's hot-reload marker is the BUILD pane's status icon.
+//
+// While a hot-reload (HCR) build runs, finishes or fails, `ui/build.nim`
+// sets `data-reprobuild-state` (compiling / reloaded / error) on every BUILD
+// tab: the auto-hide strip tab and a docked BUILD tab. The tab shows the
+// same 12px status icon the BUILD pane's verdict bar uses (D-71: info while
+// it runs, success, error), before its name, in the status icon tokens so
+// the light theme re-colours it. While compiling, the icon breathes the
+// app's loading breath (loading_indicator.styl: opacity + scale only, so the
+// graphics chip animates it without repainting; still under reduced
+// motion). Nothing else on the tab changes: no fill, no glow, no shimmer. The icon is the label's `::before`, not
+// the tab's: the strip tab's own `::before`/`::after` draw its corner curves.
+
+HCR_MARKER_SIZE = 0.75rem   // 12px, the small alert icon
+HCR_MARKER_GAP = 0.375rem   // 6px, the control gap
+
+// The icon box: 12px, 6px before the name, on the text's middle.
+.auto-hide-strip-tab[data-reprobuild-state] .auto-hide-strip-tab-label::before,
+.lm_tab[data-reprobuild-state] .lm_title::before
+  content: ""
+  margin-right: HCR_MARKER_GAP
+  vertical-align: -0.0625rem
+
+// One icon per state, the BUILD pane's (D-71), in its status token.
+.auto-hide-strip-tab[data-reprobuild-state="compiling"] .auto-hide-strip-tab-label::before,
+.lm_tab[data-reprobuild-state="compiling"] .lm_title::before
+  mask-icon(ICON_ALERT_INFO, HCR_MARKER_SIZE)
+  background: colors-ui-icon-information-primary
+  animation: ct-loading-pulse CT_LOADING_PULSE ease-in-out infinite
+
+  @media (prefers-reduced-motion: reduce)
+    animation: none
+
+.auto-hide-strip-tab[data-reprobuild-state="reloaded"] .auto-hide-strip-tab-label::before,
+.lm_tab[data-reprobuild-state="reloaded"] .lm_title::before
+  mask-icon(ICON_ALERT_SUCCESS, HCR_MARKER_SIZE)
+  background: colors-ui-icon-success-primary
+
+.auto-hide-strip-tab[data-reprobuild-state="error"] .auto-hide-strip-tab-label::before,
+.lm_tab[data-reprobuild-state="error"] .lm_title::before
+  mask-icon(ICON_ALERT_ERROR_SM, HCR_MARKER_SIZE)
+  background: colors-ui-icon-error-primary
+
+// Side strips write the name top-to-bottom: the icon comes first, above it.
+#auto-hide-strip-left .auto-hide-strip-tab[data-reprobuild-state] .auto-hide-strip-tab-label::before,
+#auto-hide-strip-right .auto-hide-strip-tab[data-reprobuild-state] .auto-hide-strip-tab-label::before
+  margin-right: 0
+  margin-bottom: HCR_MARKER_GAP
+
+// The right strip turns its label half a turn; turn the icon back upright.
+#auto-hide-strip-right .auto-hide-strip-tab[data-reprobuild-state] .auto-hide-strip-tab-label::before
+  transform: rotate(180deg)
