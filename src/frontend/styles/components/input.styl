@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "widget_constants"
 @import "font_stacks"
 
 // Input heights — the shared control scale (CONTROL_HEIGHT_*, button.styl), so a
@@ -28,19 +29,9 @@ INPUT_HEIGHT_XS = CONTROL_HEIGHT_XS
 field-fill(dark)
   by-mode(dark, colors-ui-surface-input-default)
 
-// D-105: an active field's border — while it has the caret, or holds text — is
-// the outline of a button that is on (D-103, ON_TINT_LINE in button.styl):
-// brand-400 at 65 % dark, brand-600 at 50 % light.  Only the outline: a field
-// takes none of the button's tint fill or brand text.  It was the solid
-// `border/action` indigo.  Every field that draws its own active border uses
-// this, never `border/action`.
-FIELD_ACTIVE_BORDER = ON_TINT_LINE
+// FIELD_ACTIVE_BORDER (D-105) lives in widget_constants.styl.
 
-// D-105: a field's border under the pointer: `border/primary` (#565656 dark,
-// #a8a49c light), one step above its resting `border/secondary` and the same
-// grey as a button's outline at rest.  It was the brighter `border/primary-
-// hover` (#818181 dark).  Every field's own hover uses this.
-FIELD_HOVER_BORDER = colors-ui-border-primary
+// FIELD_HOVER_BORDER (D-105) lives in widget_constants.styl.
 
 input
   font-family: FONT_UI !important
