@@ -644,13 +644,14 @@ is invisible on a light surface. Each one keeps its dark value through
 track and hover take `surface/primary/tertiary` / `tertiary-hover` (one step
 darker than the panel) and the knob `surface/on-color/default` (near-white), so
 an off switch is visible in light. (Changed with D-44: `surface/base/raised`
-became the lightest surface, so the knob vanished on it.) The video player's loupe keeps
+became the lightest surface, so the knob vanished on it. Since D-105 the dark
+off knob is grey, `text/primary/label-subtle`, not white.) The video player's loupe keeps
 white: it sits on the video, which is dark in both themes. (Its start-up spinner is now the
 loading indicator, D-87.) (2026-11-18)
 
 ```guard
 src/frontend/styles/components/toggle.styl :: --ct-toggle-track: by-mode(rgba(255, 255, 255, 0.12), colors-ui-surface-primary-tertiary)
-src/frontend/styles/components/toggle.styl :: --ct-toggle-thumb-color: by-mode(#ffffff, colors-ui-surface-on-color-default)
+src/frontend/styles/components/toggle.styl :: --ct-toggle-thumb-color: by-mode(colors-ui-text-primary-label-subtle, colors-ui-surface-on-color-default)
 src/frontend/styles/components/status_bar.styl :: background-color: by-mode(rgba(255, 255, 255, 0.1), colors-ui-surface-primary-secondary-hover)
 src/frontend/styles/components/unified_diff.styl :: background-color by-mode(rgba(255, 255, 255, 0.045), colors-ui-surface-base-card)
 src/frontend/styles/components/problems.styl :: background: by-mode(rgba(255, 255, 255, 0.03), colors-ui-surface-base-card)
@@ -750,7 +751,7 @@ tooltip is an inverse dark chip; the code editor's ground follows the panel. The
 light palette (`default_white_theme.styl`) names these tokens, never a hex, so a
 change in Figma reaches the app by regenerating the tokens. Because `raised` is
 now the lightest surface, a segmented control's track is `surface/primary/tertiary`
-in light (its selected tab stays `card`), and hover panels and menus use a soft
+in light (its selected tab stays `card`; since D-105 the brand tint), and hover panels and menus use a soft
 ink shadow instead of the dark theme's heavy black one. Dark is unchanged.
 (Nikolay, 2026-11-18; both orders compared in the app, darker canvas kept,
 Nikolay, 2026-11-19)
@@ -1417,7 +1418,8 @@ the 1px brand/600 line. The colour is `BUTTON_ACTIVE_COLOR` and the line is
 them, and a new button does too. The Event Log Messages panel's send / receive
 filter chips are not covered: on and off show through the arrow, never the
 outline. Text fields' focus border, tab underlines and drag lines are not
-buttons and are not covered either. (Nikolay, 2026-12-14.)
+buttons and are not covered either. (Nikolay, 2026-12-14.) Since D-105 a text
+field's active border is the on button's outline colour, without the fill.
 
 ```guard
 src/frontend/styles/components/button.styl :: BUTTON_ACTIVE_COLOR = by-mode(colors-ui-border-action, colors-brand-600)
@@ -2987,7 +2989,8 @@ button look was first taken from) and every design-system dropdown
 (`control-active-line()`) stays for controls that are not buttons: the
 Sequence Diagram's chips, the Event Log's Messages fold-out header, and the
 value-origin button in code.
-Also unchanged: primary buttons, tabs, segmented switches, the caption bar
+Also unchanged: primary buttons, tabs, segmented switches (they took the tint
+in D-105), the caption bar
 (D-47), the in-code icon buttons (D-55), and the Agent recorder's Record button.
 
 Buttons that drew their own "on" look now use the shared one: the Sync Scroll
@@ -3053,6 +3056,89 @@ src/frontend/styles/components/unified_diff.styl :: editor-control-hover()
 src/frontend/styles/components/chronology.styl :: The shared button hover (D-104).
 src/frontend/styles/components/chronology.styl :: mask-icon(ICON_CHEVRON_RIGHT)
 src/frontend/styles/components/search_results.styl :: .fif-option.fif-option-on
+```
+
+### D-105: Switches, selected tabs and active fields follow the brand tint
+
+A switch (`.ct-toggle`, `toggle.styl`) that is on now looks like a button that
+is on (D-103) instead of the solid `surface/action/primary` indigo: its track
+takes the same see-through brand fill and brand outline, and its thumb takes
+the on button's text colour. The outline is drawn inside the track, so the
+switch keeps its size and the thumb its place.
+
+- dark: `brand-500` fill at 18 %, `brand-400` outline at 65 %, `brand-200`
+  thumb
+- light: `brand-600` fill at 12 %, `brand-600` outline at 50 %, `brand-800`
+  thumb
+
+Under the pointer the fill grows to 26 % / 18 %, as an on button's does. A
+switch that is off keeps its grey track (D-40), its knob in the dark theme turns
+from white to the subtle grey `text/primary/label-subtle` (#919191) so it no
+longer looks active (light keeps its near-white knob, which a grey track
+needs), and it gains the grey outline of a
+button that is off, drawn the same way: `border/primary` (#565656 dark,
+#a8a49c light). `border/secondary` was not used: in the light theme it is the
+off track's own colour, and in the dark all but. Every switch in the app is this one
+component — the Event Log filter's on/off, Agent settings' "Network access"
+and the Agent tests' platform switches — so all of them change together.
+A new switch uses `.ct-toggle`, never colours of its own. (Nikolay, 2026-12-22)
+
+The selected tab of every segmented tab set (`segmented-tab()`,
+`shared_widgets.styl`) takes the same tint (`segmented-tab-on()`): brand fill,
+a 1px brand outline drawn inside the 20px tab, brand text — instead of the
+raised `surface/base/card`. That covers Flow's Call / Line / Function, Search's
+modes, the CI panel's status filter, the Terminal's Screen / Lines and its raw
+All / stdout / stderr, the Extensions tabs and categories, and the Event Log
+filter's Trace events / Recorded events. Flow's editor switcher
+(`.ct-flow-switcher-btn`) drops its own blue for it too, and its words take
+the tabs' weight, 300 dark / 400 light (they were 500, 600 when selected).
+
+In the light theme every tab track's outline is `border/primary` (#a8a49c,
+SEGMENTED_TRACK_BORDER), the grey of a button that is off. The shared control
+outline, `border/secondary`, is #cfccc7 there, the track's own colour, so the
+track had no visible edge. Dark keeps `border/secondary`.
+
+A text field that is active — it has the caret, or holds text — shows the on
+button's outline (`FIELD_ACTIVE_BORDER` = `ON_TINT_LINE`, `widget_constants.styl`:
+`brand-400` at 65 % dark, `brand-600` at 50 % light) instead of the solid
+`border/action` indigo. Only the outline: no tint fill, and the text keeps its
+colour. That covers every `input` (the shared rule), the command prompt, Flow's
+invocation field and loop-number fields, the editor's loop-number fields, the
+bug-report box in the status bar, the Agent control centre's field, and the
+Agent prompt's whole-box line while one of its fields has the caret (it was
+solid `brand/600`). The blue keyboard-focus ring (`border/focus`, D-16) on
+buttons and rows is not a field's active state and is unchanged. A field that
+draws its own active border uses `FIELD_ACTIVE_BORDER`. (Nikolay, 2026-12-22)
+
+Under the pointer a field's border is subtler: `border/primary` (#565656 dark,
+#a8a49c light; `FIELD_HOVER_BORDER`, `widget_constants.styl`), one step above its resting
+`border/secondary`, instead of the brighter `border/primary-hover` (#818181
+dark, #959189 light). That covers the three shared field sizes, the command
+prompt, the Event Log's Rows field, the Sequence Diagram's search, the
+bug-report box and the Agent Changes text field. Buttons, pills, dropdowns
+and checkboxes keep their hovers. (Nikolay, 2026-12-22)
+
+Every tab sits 2px inside its track, on all four sides and between tabs
+(SEGMENTED_INSET): 1px outline + 2px + 20px tab + 2px + 1px = a 26px track
+(SEGMENTED_TRACK_HEIGHT). The Event Log filter draws its track itself and had
+followed CONTROL_HEIGHT_MD, which became 24px in D-90 and left its tabs only
+1px from the top and bottom; it now uses SEGMENTED_TRACK_HEIGHT.
+(Nikolay, 2026-12-22)
+
+```guard
+src/frontend/styles/components/toggle.styl :: --ct-toggle-track-on: ON_TINT_FILL
+src/frontend/styles/components/toggle.styl :: --ct-toggle-thumb-on: ON_TINT_TEXT
+src/frontend/styles/components/toggle.styl :: --ct-toggle-line: BUTTON_BORDER_COLOR
+src/frontend/styles/components/shared_widgets.styl :: segmented-tab-on()
+src/frontend/styles/components/event_log.styl :: height: SEGMENTED_TRACK_HEIGHT
+src/frontend/styles/components/flow.styl :: segmented-tab-on()
+src/frontend/styles/components/widget_constants.styl :: FIELD_ACTIVE_BORDER = ON_TINT_LINE
+src/frontend/styles/components/widget_constants.styl :: FIELD_HOVER_BORDER = colors-ui-border-primary
+src/frontend/styles/components/input.styl :: border-color: FIELD_ACTIVE_BORDER !important
+src/frontend/styles/components/command-palette.styl :: border-color: FIELD_ACTIVE_BORDER
+src/frontend/styles/components/agent_activity.styl :: outline: SELECTED_PANEL_BORDER solid FIELD_ACTIVE_BORDER
+src/frontend/styles/components/widget_constants.styl :: SEGMENTED_TRACK_BORDER = by-mode(CONTROL_BORDER_COLOR, colors-ui-border-primary)
+src/frontend/styles/components/toggle.styl :: box-shadow: inset 0 0 0 0.0625rem var(--ct-toggle-line-on)
 ```
 
 ### D-108: An icon button inside another control is a grey icon, lighter on hover

@@ -229,10 +229,27 @@ dropdown-scrollbar()
 // (Call / Line / Function).  The event-log filter menu draws the same track
 // with `::before` (event_log.styl) and uses `segmented-tab()` for its tabs.
 //
-// Sizes, on the control scale (CONTROL_HEIGHT_*, button.styl): the track is
-// the MEDIUM size, 26px, and each tab EXTRA SMALL, 20px, with 2px of track
-// around it: 1px border + 2px padding + 20 + 2px padding + 1px border = 26px.
+// Sizes, on the control scale (CONTROL_HEIGHT_*, button.styl): each tab is
+// EXTRA SMALL, 20px, with 2px of track around it: 1px border + 2px padding +
+// 20 + 2px padding + 1px border = 26px (SEGMENTED_TRACK_HEIGHT).
 // No hover on the tabs: selection is the only state they show.
+//
+// D-105: the selected tab shows the brand tint of a button that is on (D-103,
+// `ON_TINT_*` in button.styl) instead of the raised `surface/base/card`: the
+// see-through brand fill, the brand outline (drawn inside the tab, so it stays
+// 20px), and brand text.  Every tab track keeps 2px between its outline and
+// each tab, on all four sides and between tabs.
+SEGMENTED_INSET = 0.125rem
+// The track around one row of tabs: 1px + 2px + a 20px tab + 2px + 1px = 26px.
+SEGMENTED_TRACK_HEIGHT = CONTROL_HEIGHT_XS + SEGMENTED_INSET * 2 + CONTROL_BORDER_WIDTH * 2
+// SEGMENTED_TRACK_BORDER, the track's outline (D-105), lives in
+// widget_constants.styl.
+
+segmented-tab-on()
+  background-color: ON_TINT_FILL
+  box-shadow: inset 0 0 0 CONTROL_BORDER_WIDTH ON_TINT_LINE
+  color: ON_TINT_TEXT
+
 segmented-tab()
   display: flex
   align-items: center
@@ -262,22 +279,22 @@ segmented-tab()
 
   &.active,
   &[data-selected="true"]
-    background-color: colors-ui-surface-base-card
-    color: colors-ui-text-primary-headings
+    segmented-tab-on()
 
 segmented-tabs()
   display: flex
-  gap: 0.125rem
+  gap: SEGMENTED_INSET
   // The outline wraps the tabs instead of running the panel's width.
   width: fit-content
-  padding: 0.125rem
+  padding: SEGMENTED_INSET
   // The track is recessed: in dark `surface/base/raised` sits below the panel;
   // in light raised is the lightest surface (menus, D-44), the same as the
   // selected tab's `surface/base/card`, so the track takes `surface/primary/
   // tertiary`, one step darker than the panel, and the selected tab shows.
   background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-primary-tertiary)
-  // The shared control outline (button.styl) — this is where it started.
-  border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
+  // The shared control outline (button.styl) — this is where it started —
+  // with a darker grey in light, where that one is the track's own colour.
+  border: CONTROL_BORDER_WIDTH solid SEGMENTED_TRACK_BORDER
   border-radius: CONTROL_RADIUS
 
   > button

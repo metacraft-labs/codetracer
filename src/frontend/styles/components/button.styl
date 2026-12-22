@@ -33,9 +33,8 @@ CONTROL_HEIGHT_XS = 1.25rem
 // border first; fields and icon buttons took it on from there so the three read
 // as one family.  Hover lightens it to `border/primary/hover` and an active
 // control (a focused field, an open menu's trigger) turns it `border/action`.
-CONTROL_BORDER_WIDTH = 0.0625rem
-CONTROL_BORDER_COLOR = colors-ui-border-secondary
-CONTROL_RADIUS = 0.25rem
+// CONTROL_BORDER_WIDTH, CONTROL_BORDER_COLOR and CONTROL_RADIUS live in
+// widget_constants.styl, so the editor pane's sheets can read them too.
 // Every dialog window's corners: 16px (Nikolay, 2026-12-17, D-80). The
 // design system has no 16px radius token (its scale goes 14, 18), so the
 // value lives here once and every dialog's stylesheet names it. The two
@@ -435,10 +434,8 @@ control-active-line()
 // colour is set, never `background`: many icon buttons paint their icon as a
 // background picture.  `important` for the buttons whose resting border or
 // fill is itself `!important` (icon buttons).
-ON_TINT_FILL = by-mode(alpha(colors-brand-500, 0.18), alpha(colors-brand-600, 0.12))
-ON_TINT_FILL_HOVER = by-mode(alpha(colors-brand-500, 0.26), alpha(colors-brand-600, 0.18))
-ON_TINT_LINE = by-mode(alpha(colors-brand-400, 0.65), alpha(colors-brand-600, 0.5))
-ON_TINT_TEXT = by-mode(colors-brand-200, colors-brand-800)
+// The four ON_TINT_* colours live in widget_constants.styl, so the editor
+// pane's sheets (flow, text editor) can read them too.
 
 control-button-on-tint(important = false)
   if important

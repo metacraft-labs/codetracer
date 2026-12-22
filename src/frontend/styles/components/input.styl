@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "widget_constants"
 @import "font_stacks"
 
 // Input heights — the shared control scale (CONTROL_HEIGHT_*, button.styl), so a
@@ -28,6 +29,10 @@ INPUT_HEIGHT_XS = CONTROL_HEIGHT_XS
 field-fill(dark)
   by-mode(dark, colors-ui-surface-input-default)
 
+// FIELD_ACTIVE_BORDER (D-105) lives in widget_constants.styl.
+
+// FIELD_HOVER_BORDER (D-105) lives in widget_constants.styl.
+
 input
   font-family: FONT_UI !important
   font-size: 0.875rem !important
@@ -38,10 +43,10 @@ input
   &:hover
     color: colors-ui-text-primary-body !important
 
-  // Active — the field has focus.  The same state as the Event Log filter
+  // Active — the field has focus.  The same outline as the Event Log filter
   // button while its menu is open (`#category-image.open`, button.styl): a
-  // 1px `border/action` border and nothing else, so the 2px inset ring this
-  // used to draw is gone.  `:focus` as well as `:focus-visible`, because a
+  // 1px FIELD_ACTIVE_BORDER (D-105) and nothing else, so the 2px inset ring
+  // this used to draw is gone.  `:focus` as well as `:focus-visible`, because a
   // field is active however it was entered.  `!important` so hovering an
   // active field keeps it indigo, as the button does: every field variant sets
   // its hover grey at a higher specificity than this.
@@ -49,11 +54,11 @@ input
   &:focus-visible
     outline: none !important
     box-shadow: none !important
-    border-color: colors-ui-border-action !important
+    border-color: FIELD_ACTIVE_BORDER !important
     color: colors-ui-text-primary-body !important
 
   &:not(:placeholder-shown):not(:disabled)
-    border-color: colors-ui-border-action
+    border-color: FIELD_ACTIVE_BORDER
     background: field-fill(colors-ui-surface-input-secondary)
     color: colors-ui-text-primary-body !important
 
@@ -135,7 +140,7 @@ search-icon(color)
   border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
 
   &:hover
-    border-color: colors-ui-border-primary-hover
+    border-color: FIELD_HOVER_BORDER
 
 
 .ct-input-com-pal
@@ -152,7 +157,7 @@ search-icon(color)
   background: field-fill(colors-ui-surface-primary-secondary)
 
   &:hover
-    border-color: colors-ui-border-primary-hover
+    border-color: FIELD_HOVER_BORDER
     color: colors-ui-text-primary-body
 
 
@@ -163,7 +168,7 @@ search-icon(color)
 
   &:hover
     border: 0.0625rem solid colors-ui-surface-primary-default
-    border-color: colors-ui-border-primary-hover
+    border-color: FIELD_HOVER_BORDER
     color: colors-ui-text-primary-body
 
 

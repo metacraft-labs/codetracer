@@ -41,9 +41,23 @@
   // a near-white thumb on it vanished too.  Dark is unchanged.
   --ct-toggle-track: by-mode(rgba(255, 255, 255, 0.12), colors-ui-surface-primary-tertiary)
   --ct-toggle-track-hover: by-mode(rgba(255, 255, 255, 0.2), colors-ui-surface-primary-tertiary-hover)
-  --ct-toggle-track-on: colors-ui-surface-action-primary
-  --ct-toggle-track-on-hover: colors-ui-surface-action-primary-hover
-  --ct-toggle-thumb-color: by-mode(#ffffff, colors-ui-surface-on-color-default)
+  // D-105: off, the track carries the grey outline of a button that is off
+  // (`border/primary`, BUTTON_BORDER_COLOR in button.styl), drawn the way the
+  // on outline is.  `border/secondary` is the off track's own colour in the
+  // light theme and all but its colour in the dark, so it would not show.
+  --ct-toggle-line: BUTTON_BORDER_COLOR
+  // D-105: a switch that is on shows the brand tint of a button that is on
+  // (D-103, `ON_TINT_*` in button.styl): see-through brand fill, brand
+  // outline, and the thumb in the on button's text colour.  It was the solid
+  // `surface/action/primary` indigo.
+  --ct-toggle-track-on: ON_TINT_FILL
+  --ct-toggle-track-on-hover: ON_TINT_FILL_HOVER
+  --ct-toggle-line-on: ON_TINT_LINE
+  // D-105: off, the dark knob is the subtle grey `text/primary/label-subtle`
+  // (#919191), not white, so an off switch reads as off rather than active.
+  // Light keeps the near-white knob: a grey one would sink into its grey track.
+  --ct-toggle-thumb-color: by-mode(colors-ui-text-primary-label-subtle, colors-ui-surface-on-color-default)
+  --ct-toggle-thumb-on: ON_TINT_TEXT
 
   position: relative
   display: inline-flex
@@ -53,6 +67,7 @@
   height: var(--ct-toggle-height)
   border-radius: 999em
   background: var(--ct-toggle-track)
+  box-shadow: inset 0 0 0 0.0625rem var(--ct-toggle-line)
   user-select: none
   box-sizing: border-box
   vertical-align: middle
@@ -64,11 +79,14 @@
     --ct-toggle-height: 1.125em
     --ct-toggle-thumb-size: 0.875em
 
-  // On state — blue/indigo track
+  // On state — the brand tint (D-105).  The outline is drawn inside the
+  // track, so the switch keeps its size and the thumb its place.
   &[data-checked="true"]
     background: var(--ct-toggle-track-on)
+    box-shadow: inset 0 0 0 0.0625rem var(--ct-toggle-line-on)
 
     .ct-toggle-thumb
+      background: var(--ct-toggle-thumb-on)
       transform: translateX(
         calc(var(--ct-toggle-width) - var(--ct-toggle-thumb-size) - calc(var(--ct-toggle-thumb-gap) * 2))
       )

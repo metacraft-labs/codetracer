@@ -50,17 +50,17 @@ COMMAND_INPUT_BOTTOM = COMMAND_INPUT_HEIGHT
     // On the row rather than the field, because the row is what draws this
     // control's edge — the field inside it has no border of its own.
     &:hover
-      border-color: colors-ui-border-primary-hover
+      border-color: FIELD_HOVER_BORDER
 
       .command-input-placeholder
         opacity: 1
 
-    // Active while the field inside has focus: the same `border/action` border
-    // as every input field (input.styl) and the Event Log filter button's open
-    // state.  On the row for the same reason as the hover.  After `:hover`, at
+    // Active while the field inside has focus: the same FIELD_ACTIVE_BORDER
+    // as every input field (input.styl, D-105) and the Event Log filter
+    // button's open state.  On the row for the same reason as the hover.  After `:hover`, at
     // equal specificity, so an active prompt stays indigo under the pointer.
     &:focus-within
-      border-color: colors-ui-border-action
+      border-color: FIELD_ACTIVE_BORDER
 
   .command-input-field
     width: 100%
@@ -351,10 +351,10 @@ COMMAND_INPUT_BOTTOM = COMMAND_INPUT_HEIGHT
       // Restated here because the border above outranks the shared row's
       // `:hover` on specificity (this block is scoped by two ids).
       &:hover
-        border-color: colors-ui-border-primary-hover
+        border-color: FIELD_HOVER_BORDER
 
       &:focus-within
-        border-color: colors-ui-border-action
+        border-color: FIELD_ACTIVE_BORDER
 
     .command-input-field
       font-size: 0.75rem

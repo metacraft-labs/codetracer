@@ -62,3 +62,44 @@ TRACE_LOG_EDITOR_Z_INDEX = 50
 // containers from 12px to 16px, and an em radius drew a different curve in
 // each.
 DROPDOWN_RADIUS = 0.25rem
+
+// Colours the editor pane's sheets need too (flow, text editor): it builds
+// them without button.styl, input.styl or shared_widgets.styl, whose rules
+// would restyle its window, so values defined there reached its CSS as bare
+// names.  Defined here once; those sheets import this file.
+
+// Control outline — ONE border for fields, icon buttons and the segmented
+// tabs' track (see button.styl).
+CONTROL_BORDER_WIDTH = 0.0625rem
+CONTROL_BORDER_COLOR = colors-ui-border-secondary
+CONTROL_RADIUS = 0.25rem
+
+// D-103: the brand tint of a button that is on (see button.styl):
+//   dark   brand-500 18 % fill, brand-400 65 % line, brand-200 text and icon
+//   light  brand-600 12 % fill, brand-600 50 % line, brand-800 text and icon
+// Under the pointer the fill grows to 26 % dark, 18 % light.
+ON_TINT_FILL = by-mode(alpha(colors-brand-500, 0.18), alpha(colors-brand-600, 0.12))
+ON_TINT_FILL_HOVER = by-mode(alpha(colors-brand-500, 0.26), alpha(colors-brand-600, 0.18))
+ON_TINT_LINE = by-mode(alpha(colors-brand-400, 0.65), alpha(colors-brand-600, 0.5))
+ON_TINT_TEXT = by-mode(colors-brand-200, colors-brand-800)
+
+// D-105: an active field's border — while it has the caret, or holds text — is
+// the outline of a button that is on (D-103, ON_TINT_LINE above):
+// brand-400 at 65 % dark, brand-600 at 50 % light.  Only the outline: a field
+// takes none of the button's tint fill or brand text.  It was the solid
+// `border/action` indigo.  Every field that draws its own active border uses
+// this, never `border/action`.
+FIELD_ACTIVE_BORDER = ON_TINT_LINE
+
+// D-105: a field's border under the pointer: `border/primary` (#565656 dark,
+// #a8a49c light), one step above its resting `border/secondary` and the same
+// grey as a button's outline at rest.  It was the brighter `border/primary-
+// hover` (#818181 dark).  Every field's own hover uses this.
+FIELD_HOVER_BORDER = colors-ui-border-primary
+
+// D-105: the segmented tabs' track outline (shared_widgets.styl).
+// The track's outline.  Dark keeps the shared control outline (`border/
+// secondary`).  In light that is #cfccc7, the track's own colour (`surface/
+// primary/tertiary`), so the outline vanished; light takes `border/primary`,
+// the outline of a button that is off (D-105).
+SEGMENTED_TRACK_BORDER = by-mode(CONTROL_BORDER_COLOR, colors-ui-border-primary)
