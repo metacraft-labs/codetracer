@@ -3171,6 +3171,41 @@ src/frontend/styles/components/session_tabs.styl :: width CONTROL_HEIGHT_LG !imp
 src/frontend/styles/components/session_tabs.styl :: margin-top -0.0625rem
 ```
 
+### D-107: The View menu ticks the panels that are open
+
+The View menu's panel rows (Filesystem to Agent Activity) carry a tick while
+their panel is open, as View > Fonts and View > Theme tick the choice in force
+(D-81). "Open" means:
+
+- a panel in a tab group is open while it is there, also behind another tab;
+- a panel on an edge strip (the right sidebar's Notifications, anything pinned
+  to an edge) is open only while it is expanded by a click, docked or pinned
+  open. A strip tab alone is how one opens it, and a hover preview goes away
+  by itself, so neither ticks the row.
+
+A click on a row does what it did: it opens the panel, or brings it forward
+when it is already open; Notifications opens and closes. The ticks follow
+every open, close, pin, unpin, expand and collapse (`ct:layoutUpdated` and the
+auto-hide state's change hook, coalesced to one refresh per task, about
+0.05 ms). The native macOS menu is re-sent only when a tick changed; the
+in-page menu on Linux and Windows asks the same check each time it draws.
+Desktop only, like Theme: the shared tree (`product_menu`) keeps plain items,
+because the terminal and GPUI front ends do not tick panels. The rows and the
+panel each opens are `PanelMenuRows` in `ui/panel_menu.nim`.
+
+The same round fixes the macOS menu dropping `&` from labels ("Breakpoints
+Tracepoints"): Electron reads a single `&` as a mnemonic marker, so the native
+menu writes it as `&&`. (Nikolay, 2026-12-22)
+
+```guard
+src/frontend/ui/panel_menu.nim :: proc markPanelsChecked*(node: MenuNode; data: Data): bool =
+src/frontend/ui/panel_menu.nim :: if panel.content == content and isPanelPinnedOpen(panel):
+src/frontend/ui/menu.nim :: elif isPanelAction(node): isPanelChecked(data, node)
+src/frontend/ui/layout.nim :: requestPanelTicks()
+src/frontend/ui_js.nim :: discard markPanelsChecked(result, data)
+src/frontend/index/menu.nim :: cstring(($name).replace("&", "&&"))
+```
+
 ### D-108: An icon button inside another control is a grey icon, lighter on hover
 
 An icon button that sits inside another control — the remove ⊗ on an Agent

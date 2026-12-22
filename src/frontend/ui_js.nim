@@ -65,6 +65,7 @@ import
   ui/word_wrap,
   ui/code_font,
   ui/theme_menu,
+  ui/panel_menu,
   ui/about_dialog,
   # THE CONTAINER DEPLOYMENT'S CLIENT — WD1b. `container_boot` performs §6.3's
   # handshake over the socket `startIPC` opens below and installs the platform
@@ -956,6 +957,8 @@ proc webTechMenu(data: Data, program: cstring): MenuNode =
   # View > Fonts ticks the code face in force (D-81), View > Theme the theme.
   markCodeFontChecked(result, currentCodeFont())
   markThemeChecked(result, data.config.theme)
+  # View's panel rows tick the panels that are open (D-107, `ui/panel_menu`).
+  discard markPanelsChecked(result, data)
 
   # Register the (possibly mutated) menu with the macOS native menu
   # bar.  Previously `defineMenu`'s macro expansion did this BEFORE
@@ -1976,6 +1979,15 @@ proc configure(data: Data) =
       search_results.toggleSearchOption(operation))
   for operation in SearchOptionOperations:
     registerSearchToggle(operation)
+  # View's panel rows (D-107): the ticks follow the layout. Every open,
+  # close, pin and unpin announces itself as `ct:layoutUpdated`
+  # (`ui/layout`, `ui/auto_hide`); a strip panel's expand and collapse reach
+  # `requestPanelTicks` from `autoHideState.onChanged`. The native macOS menu
+  # is re-sent only when a tick changed.
+  onPanelTicks = proc() =
+    if not data.ui.menuNode.isNil and markPanelsChecked(data.ui.menuNode, data):
+      registerMenu(data.ui.menuNode)
+  listenForLayoutChanges()
   # View > Word Wrap's checkmark follows the active file's wrap.
   onWordWrapChanged = proc(path: string) =
     if not data.ui.menuNode.isNil:

@@ -20,6 +20,12 @@ when defined(ctmacos):
       frontEnd: feDesktop, platform: pkMac, keyProtocol: kpNative))
     lastMenu: MenuNode = nil
 
+  proc nativeLabel(name: cstring): cstring =
+    ## Electron reads a single `&` as a mnemonic marker and drops it, so
+    ## "Breakpoints & Tracepoints" showed as "Breakpoints  Tracepoints";
+    ## `&&` is its literal ampersand.
+    cstring(($name).replace("&", "&&"))
+
   proc menuNodeToItem(node: MenuNode): js =
     if node.kind == MenuFolder:
       var items: seq[js] = @[]
@@ -28,14 +34,14 @@ when defined(ctmacos):
           items.add(menuNodeToItem(child))
           if child.isBeforeNextSubGroup:
             items.add(js{type: cstring"separator"})
-      js{ label: node.name, enabled: node.enabled, submenu: cast[js](items), role: node.role }
+      js{ label: nativeLabel(node.name), enabled: node.enabled, submenu: cast[js](items), role: node.role }
     else:
       let accelerator = menuRouter.menuAccelerator($node.action)
       if node.role != "":
         js{ role: node.role }
       else:
         js{
-          label: node.name,
+          label: nativeLabel(node.name),
           enabled: node.enabled,
           # A toggle item (View > Word Wrap) is a native checkbox.
           `type`: (if node.checkable: cstring"checkbox" else: cstring"normal"),
