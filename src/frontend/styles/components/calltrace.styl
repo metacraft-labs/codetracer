@@ -826,51 +826,23 @@
     text-overflow: ellipsis
     white-space: nowrap
 
+  // D-98: the language label is the design-system pill (Figma `badge`,
+  // neutral, no dot): 18px, fully round, no outline, grey fill, 10px label.
+  // The per-language fills and outlines are gone; a pill's colour only ever
+  // says a state (D-90), never which language a process runs.
   .calltrace-process-picker-pill
-    display: inline-flex
-    align-items: center
-    flex: 0 0 auto
-    padding: 0.0625rem 0.375rem
-    border-radius: 999rem
-    font-family: FONT_CODE
-    font-size: 0.625rem
-    font-weight: 600
-    border: 0.0625rem solid transparent
+    ds-badge(false)
+    ds-badge-type('neutral')
 
-    &.ct-proc-lang-nim
-      background: by-mode(rgba(250, 204, 21, 0.14), rgba(202, 138, 4, 0.12))
-      border-color: by-mode(rgba(250, 204, 21, 0.35), rgba(202, 138, 4, 0.35))
-      color: by-mode(#fde047, #a16207)
-
-    &.ct-proc-lang-go
-      background: by-mode(rgba(56, 189, 248, 0.14), rgba(2, 132, 199, 0.12))
-      border-color: by-mode(rgba(56, 189, 248, 0.35), rgba(2, 132, 199, 0.35))
-      color: by-mode(#7dd3fc, #0369a1)
-
-    &.ct-proc-lang-rust
-      background: by-mode(rgba(251, 146, 60, 0.14), rgba(234, 88, 12, 0.12))
-      border-color: by-mode(rgba(251, 146, 60, 0.35), rgba(234, 88, 12, 0.35))
-      color: by-mode(#fdba74, #c2410c)
-
-    &.ct-proc-lang-ts
-      background: by-mode(rgba(96, 165, 250, 0.14), rgba(37, 99, 235, 0.12))
-      border-color: by-mode(rgba(96, 165, 250, 0.35), rgba(37, 99, 235, 0.35))
-      color: by-mode(#93c5fd, #1d4ed8)
-
-    &.ct-proc-lang-py
-      background: by-mode(rgba(52, 211, 153, 0.14), rgba(5, 150, 105, 0.12))
-      border-color: by-mode(rgba(52, 211, 153, 0.35), rgba(5, 150, 105, 0.35))
-      color: by-mode(#6ee7b7, #047857)
-
-    &.ct-proc-lang-vm
-      background: by-mode(rgba(192, 132, 252, 0.14), rgba(147, 51, 234, 0.12))
-      border-color: by-mode(rgba(192, 132, 252, 0.35), rgba(147, 51, 234, 0.35))
-      color: by-mode(#d8b4fe, #7e22ce)
-
-    &.ct-proc-lang-default
-      background: colors-ui-surface-base-raised
-      border-color: colors-ui-border-secondary
-      color: colors-ui-text-primary-label
+  // On a highlighted row or the open trigger the ground is the pill's own
+  // grey (tertiary) or next to it, and the pill vanished: it steps to the
+  // grey's hover shade there.
+  .calltrace-process-picker-trigger:hover,
+  .calltrace-process-picker[data-open="true"] .calltrace-process-picker-trigger,
+  .calltrace-process-picker-option:hover,
+  .calltrace-process-picker-option.active
+    .calltrace-process-picker-pill
+      background: colors-ui-surface-primary-tertiary-hover
 
   .calltrace-process-picker-count
     flex: 0 0 auto
