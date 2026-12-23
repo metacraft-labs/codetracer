@@ -41,6 +41,19 @@ if (!process.env.CODETRACER_ELECTRON_ARGS) {
     "CT_RR_EXE",
     "codetracer-native-backend/target/debug/rr",
   );
+  // The ctPage fixture (lib/fixtures.ts) gates RR-based language tests on
+  // CODETRACER_RR_BACKEND_PATH (the native-backend checkout directory) or
+  // CODETRACER_RR_BACKEND_PRESENT=1. Set both when the sibling is checked out
+  // and ct-native-replay has been built, so native-language tests run without
+  // manual env setup. detect-siblings.sh sets these the same way.
+  if (!process.env.CODETRACER_RR_BACKEND_PATH && !process.env.CODETRACER_RR_BACKEND_PRESENT) {
+    const rrBackendDir = path.join(workspaceRoot, "codetracer-native-backend");
+    const ctNativeReplayBin = path.join(rrBackendDir, "target/debug/ct-native-replay");
+    if (fs.existsSync(ctNativeReplayBin)) {
+      process.env.CODETRACER_RR_BACKEND_PATH = rrBackendDir;
+      process.env.CODETRACER_RR_BACKEND_PRESENT = "1";
+    }
+  }
   setIfMissing(
     "CODETRACER_JS_RECORDER_PATH",
     "codetracer-js-recorder/node_modules/.bin/codetracer-js-recorder",
