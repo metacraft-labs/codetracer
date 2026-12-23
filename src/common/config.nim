@@ -449,3 +449,18 @@ proc loadConfig*(folder: string, inTest: bool): Config =
       echo "  REPLACED with new up to date default config file"
     else:
       echo "ERROR: couldn't replace the config file: ", replaced.message
+    # Re-parse the (now-replaced) default config so we return a valid Config
+    # rather than nil. Config is a ref type; falling off without a return here
+    # returns nil, and the first field access in any caller is a SIGSEGV.
+    try:
+      var defaultRaw = readFile(file)
+      var c = parseConfig(defaultRaw)
+      if c.rrBackend.path == "":
+        let nativeReplayPath = findExe("ct-native-replay")
+        if nativeReplayPath != "":
+          c.rrBackend.enabled = true
+          c.rrBackend.path = nativeReplayPath
+      return c
+    except Exception as e2:
+      echo "ERROR: even the replaced default config fails to load: ", e2.msg
+      quit(1)
