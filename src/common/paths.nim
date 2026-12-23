@@ -404,9 +404,10 @@ lazyToolPath(evmRecorderExe, envOverride("CODETRACER_EVM_RECORDER_PATH")):
   when not defined(js): findTool("codetracer-evm-recorder")
   else: codetracerPrefix / "bin" / "codetracer-evm-recorder"
 
-# The Python recorder has no accessor here: it is a module of the user's
-# interpreter first and a file on `PATH` last, which one path cannot express.
-# `src/ct/trace/python_recorder.nim` resolves it.
+# Python recorder — pip-installed console script from the venv.
+lazyToolPath(pythonRecorderExe, envOverride("CODETRACER_PYTHON_RECORDER_PATH")):
+  when not defined(js): findTool("codetracer-python-recorder")
+  else: codetracerPrefix / "bin" / "codetracer-python-recorder"
 
 # Shell recorders — the launcher scripts are the entry points.
 # In the nix package they are installed as codetracer-bash-recorder / codetracer-zsh-recorder.

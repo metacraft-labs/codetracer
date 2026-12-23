@@ -260,6 +260,49 @@ export function javascriptSpecSkipReason(): string | null {
   return javascriptRecorderUnavailableReason();
 }
 
+export function beamRecorderUnavailableReason(): string | null {
+  const env = process.env.CODETRACER_BEAM_RECORDER_BIN;
+  if (env && fs.existsSync(env)) {
+    return null;
+  }
+  const sibling = path.resolve(__dirname, "../../../../..", "codetracer-beam-recorder");
+  const siblingBin = path.join(sibling, "scripts", "prepare-beam-fixtures.sh");
+  if (fs.existsSync(siblingBin)) {
+    return null;
+  }
+  return "codetracer-beam-recorder not found " +
+    "(set CODETRACER_BEAM_RECORDER_BIN or check out the sibling repo beside codetracer)";
+}
+
+export function beamSpecSkipReason(): string | null {
+  if (!isCtBinaryAvailable()) {
+    return "ct binary missing at " + ctBinaryPath() +
+      " — run `just build-once` to produce the Electron build the M5 specs drive";
+  }
+  return beamRecorderUnavailableReason();
+}
+
+export function phpRecorderUnavailableReason(): string | null {
+  const env = process.env.CODETRACER_PHP_RECORDER_PATH;
+  if (env && fs.existsSync(env)) {
+    return null;
+  }
+  const sibling = path.resolve(__dirname, "../../../../..", "codetracer-php-recorder");
+  if (fs.existsSync(sibling)) {
+    return null;
+  }
+  return "codetracer-php-recorder not found " +
+    "(set CODETRACER_PHP_RECORDER_PATH or check out the sibling repo beside codetracer)";
+}
+
+export function phpSpecSkipReason(): string | null {
+  if (!isCtBinaryAvailable()) {
+    return "ct binary missing at " + ctBinaryPath() +
+      " — run `just build-once` to produce the Electron build the M5 specs drive";
+  }
+  return phpRecorderUnavailableReason();
+}
+
 /**
  * M11 — RR-backed origin specs (Rust + C + C++ + Nim + Go).
  *

@@ -13,7 +13,7 @@ import { LayoutPage } from "../../page-objects/layout-page";
 import { assertEditorLoadsFile, assertEventLogPopulated } from "../../lib/language-smoke-test-helpers";
 import { rustRrSpecSkipReason } from "../../lib/value-origin-fixtures";
 
-test.use({ sourcePath: "rs_sudoku_solver", launchMode: "trace" });
+test.use({ sourcePath: "rs_sudoku_solver/main.rs", launchMode: "trace", recordBackend: "rr" });
 test.setTimeout(300_000);
 
 test.beforeAll(() => {

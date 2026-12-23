@@ -262,10 +262,9 @@ if (isWindows && !process.env.CODETRACER_PYTHON_INTERPRETER && !process.env.CODE
   }
 }
 
-// On Windows, `ct record` for Python traces runs the recorder as a module of
-// CODETRACER_PYTHON_INTERPRETER, or the `codetracer-python-recorder` console
-// script on PATH when no interpreter is named
-// (src/ct/trace/python_recorder.nim).  The recorder
+// On Windows, `ct record` for Python traces uses the `codetracer-python-recorder`
+// console script, which it discovers on PATH (src/common/paths.nim:
+// `pythonRecorderExe = findTool("codetracer-python-recorder")`).  The recorder
 // is a PyO3/maturin package installed into the codetracer-python-recorder
 // sibling repo's virtualenv.  When that venv is present, prepend its
 // Scripts/ directory to PATH so the recorder resolves, and point the
@@ -1192,6 +1191,8 @@ interface LaunchResult {
 type CoreStylesheetSpec = {
   name: string;
   selector: string;
+  // loader.css is intentionally empty (D-100); only the link tag's presence matters.
+  allowEmpty?: boolean;
 };
 
 const CORE_ELECTRON_STYLESHEETS: CoreStylesheetSpec[] = [
@@ -1202,6 +1203,7 @@ const CORE_ELECTRON_STYLESHEETS: CoreStylesheetSpec[] = [
   {
     name: "loader",
     selector: "link[rel='stylesheet'][href*='frontend/styles/loader.css']",
+    allowEmpty: true,
   },
 ];
 
@@ -1223,6 +1225,7 @@ async function coreStylesheetStatus(page: Page) {
   }, CORE_ELECTRON_STYLESHEETS);
 
   const links = browserStatus.links.map((link) => {
+    const spec = CORE_ELECTRON_STYLESHEETS.find((s) => s.name === link.name);
     let filePath = "";
     let exists = false;
     let size = 0;
@@ -1246,9 +1249,7 @@ async function coreStylesheetStatus(page: Page) {
       exists,
       size,
       fileError,
-      // `loader.styl` holds only comments, so a correct build writes an empty
-      // `loader.css`. An empty file of any other sheet is a broken build.
-      loaded: link.found && exists && (size > 0 || link.name === "loader"),
+      loaded: link.found && exists && (size > 0 || !!spec?.allowEmpty),
     };
   });
 
@@ -1551,6 +1552,9 @@ async function launchTraceElectron(
         executablePath: launchExe,
         cwd: codetracerInstallDir,
         args: launchArgs,
+        // ct does not accept --no-sandbox; we pass it to electron via
+        // CODETRACER_ELECTRON_ARGS instead (set by playwright.config.ts).
+        chromiumSandbox: true,
         env: makeCleanEnv({
           CODETRACER_CALLER_PID: process.pid.toString(),
           // M-REC-6: env-var renamed from CODETRACER_TRACE_ID.  Carries
@@ -1709,6 +1713,9 @@ async function launchTraceFolderElectron(traceFolderPath: string): Promise<Launc
         executablePath: launchExe,
         cwd: codetracerInstallDir,
         args: launchArgs,
+        // ct does not accept --no-sandbox; we pass it to electron via
+        // CODETRACER_ELECTRON_ARGS instead (set by playwright.config.ts).
+        chromiumSandbox: true,
         env: makeCleanEnv({
           CODETRACER_CALLER_PID: process.pid.toString(),
           // M-REC-6: env-var renamed from CODETRACER_TRACE_ID.  Carries
@@ -2055,6 +2062,8 @@ async function launchWelcomeScreen(
     executablePath: welcomeExe,
     cwd: codetracerInstallDir,
     args: welcomeArgs,
+    // ct does not accept --no-sandbox; passed to electron via CODETRACER_ELECTRON_ARGS.
+    chromiumSandbox: true,
     env: makeCleanEnv({
       CODETRACER_NEW_TRACE_POLICY: newTracePolicy,
       ...(testOpenFolderDialogPath
@@ -2106,6 +2115,8 @@ async function launchEditMode(
     executablePath: editExe,
     cwd: workingDirectory,
     args: editArgs,
+    // ct does not accept --no-sandbox; passed to electron via CODETRACER_ELECTRON_ARGS.
+    chromiumSandbox: true,
     env: makeCleanEnv({ CODETRACER_NEW_TRACE_POLICY: newTracePolicy }),
   });
 
@@ -2153,6 +2164,8 @@ async function launchDeepReview(jsonPath: string): Promise<LaunchResult> {
     executablePath: drExe,
     cwd: codetracerInstallDir,
     args: drArgs,
+    // ct does not accept --no-sandbox; passed to electron via CODETRACER_ELECTRON_ARGS.
+    chromiumSandbox: true,
     env: makeCleanEnv(),
   });
 
@@ -2572,13 +2585,13 @@ export const READY_ON_ENTRY_BUDGET_MS = 30_000;
  * the debugger's location in the editor and repaints its gutter;
  * `editorLineNumber` (`src/frontend/ui/trace.nim`) then marks the line the
  * replay is stopped on with `gutter-highlight-active`
- * (`lib/monaco_appearance.editorGutterLineHtml`), which the stylesheet draws as
- * the arrow left of the line number.  The marker div itself is 0px tall (the
- * arrow is its absolutely positioned `:before`), so the wait is on the gutter
- * cell that holds it, which has the line's box.
+ * (`shared_editor.nim`), appended to the `.line-numbers` cell that
+ * `shared_editor.nim` creates inside `.ct-gutter-exec-row` in
+ * Monaco's `.margin-view-overlays`.  The wait is on the `.line-numbers`
+ * cell that holds it, which has the line's box (22 px).
  */
 export const READY_ON_ENTRY_SELECTOR =
-  ".monaco-editor .gutter:has(> .gutter-highlight-active)";
+  ".monaco-editor .line-numbers:has(.gutter-highlight-active)";
 
 /** Wait until the session has reached its entry location.
  *
@@ -2777,7 +2790,7 @@ async function readinessDiagnosis(p: Page): Promise<string> {
           : (statusLocation.textContent ?? "").slice(0, 160),
         finished: document.querySelector("#status-base #location-status .finished") !== null,
         editors: Array.from(document.querySelectorAll(".monaco-editor")).map((editor) => {
-          const arrow = editor.querySelector(".gutter:has(> .gutter-highlight-active)");
+          const arrow = editor.querySelector(".line-numbers:has(.gutter-highlight-active)");
           // Monaco's `data-uri` is an `inmemory://model/N` id, not the file,
           // so the editor is named by its component host; the file it shows
           // is the active tab's title, listed below.
