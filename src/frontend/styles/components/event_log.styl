@@ -674,16 +674,29 @@ label
     .eventLog-cell.direct-location-rr-ticks
       overflow: visible !important
 
-    // The tick number on the other cells' 24px line, in a box that holds it:
-    // the shared 1.25em box with a 2em line ran the digits 8px down onto the
-    // bar (data_tables.styl).  The bar's strip is only as tall as the bar and
-    // rises 3px into the empty space under the digits, so the row stays 26px.
-    .rr-ticks-time-container
+    // The tick number and its bar (Nikolay, 2026-12-24): a 2px bar 6px under
+    // the digits.  It was a 3px bar 3px under them, close enough to read as
+    // underlining the number rather than measuring it.  The row stays 26px:
+    // the cell keeps its 1px top padding, the digits sit on a 22px line (1px
+    // higher than on the other cells' 24px line), then 1px, then the bar,
+    // which ends on the row's bottom edge — 1 + 22 + 1 + 2 = 26.  Top-aligned
+    // with no bottom padding, so the 25px of content does not centre on a
+    // half pixel.  The bar's own height is `data_tables.styl`'s 0.1875em
+    // `!important`, so it is overridden the same way.
+    .eventLog-cell.direct-location-rr-ticks
+      vertical-align: top !important
+      padding-top: 0.0625rem !important
+      padding-bottom: 0 !important
+    .rr-ticks-time-container,
+    .rr-ticks-time
       height: auto
-      line-height: 1.5em
+      line-height: 1.375rem
     .rr-ticks-line-container
-      height: 0.1875em
-      margin-top: -0.1875em
+      height: 0.125rem
+      margin-top: 0.0625rem
+      .rr-ticks-line,
+      .rr-ticks-empty-remaining
+        height: 0.125rem !important
 
 // The list (HSF-D6): the IsoNim view's own scroller, which replaced
 // DataTables' Scroller. The scroll area is as tall as the whole (filtered)
