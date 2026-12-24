@@ -69,6 +69,12 @@ ct replay --ui=tui --trace-folder=./my-trace
 
 The Terminal UI adapts automatically to your terminal's Unicode width tables, 24-bit colour, mouse reporting, clipboard (OSC 52), Kitty/Sixel/Unicode graphics tiers, and screen-reader mode (`--screen-reader=on` or `ACCESSIBLE=1`). Run `ct doctor terminal` or read [Setting up your terminal](/core_debugging/terminal_setup) to check or tune capabilities.
 
+## Agent Harbor sessions
+
+The terminal UI and the GPUI window show the coding-agent sessions of the Agent Harbor server CodeTracer follows: an item in the top bar opens the session list, and a session you choose opens as a tab. CodeTracer follows the server named by `CODETRACER_AGENT_HARBOR_URL` (with `CODETRACER_AGENT_HARBOR_API_KEY`), else the `agentHarbor.baseUrl` of your CodeTracer configuration, else the Agent Harbor server running on this machine. When none is found, nothing of Agent Harbor is shown.
+
+A window opened on a project folder (`ct edit <folder>`) contacts that server too, so you can manage sessions without opening a recording. The folder opens first, and the editor works while the server is being reached; closing a session's tab returns to the editor with your unsaved changes as they were.
+
 ## Served Web UI (`ct host` / `--ui=webui`)
 
 Serve a recording on a remote machine or local port and inspect it from any browser:
