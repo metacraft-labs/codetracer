@@ -1375,6 +1375,10 @@ test_lane_files() {
 		# place of another (Ctrl+R) does not show the replaced recording's
 		# source at its stops.
 		echo src/frontend/tests/source_revisions_across_recordings_test.nim
+		# `reload_from_disk_keeps_edits_dom_test.nim`: after an external write
+		# reloads an open file, the user's next edit dirties the tab Ctrl+S
+		# saves, also when the write's second watcher event changes nothing.
+		echo src/frontend/tests/reload_from_disk_keeps_edits_dom_test.nim
 		# `status_notifications_across_reload_test.nim`: a notice on screen when
 		# a trace load rebuilds the layout stays on the rebuilt status bar.
 		echo src/frontend/tests/status_notifications_across_reload_test.nim

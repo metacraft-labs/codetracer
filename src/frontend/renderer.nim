@@ -2130,6 +2130,9 @@ proc reloadOpenFileFromDisk(data: Data, targetPath: cstring) {.async.} =
 
       var refreshed = await data.services.editor.tabLoad(reloadLocation, editorView.editorView, tab.lang, forceReload = true)
       var newSource = refreshed.source
+      # `tabLoad(forceReload)` stored a fresh TabInfo under `name`; the
+      # mounted editor still edits `tab`. See `utils.keepLiveTab`.
+      data.services.editor.keepLiveTab(name, tab)
 
       # Always prefer the actual file contents on disk to avoid stale cache issues.
       try:
@@ -2139,18 +2142,17 @@ proc reloadOpenFileFromDisk(data: Data, targetPath: cstring) {.async.} =
       except:
         cwarn fmt"reload-file: fs read failed for {targetPath}: {getCurrentExceptionMsg()}"
 
-      tab.source = newSource
-      tab.lastSyncedSource = newSource
-      tab.sourceLines = newSource.split(jsNl)
-      tab.changed = false
-      tab.reloadChange = true
+      let editorBuffer =
+        if editorView.monacoEditor.isNil: cstring(nil)
+        else: editorView.monacoEditor.getValue()
+      # Arms the reload guard only when the buffer is replaced below. See
+      # `utils.applyDiskSource`.
+      let replaceBuffer = tab.applyDiskSource(newSource, editorBuffer)
 
       if not editorView.monacoEditor.isNil:
         # Keep the existing model to avoid Monaco "already exists" errors; just replace buffer contents.
-        let beforeValue = $editorView.monacoEditor.getValue()
-        let afterValue = $tab.source
-        clog fmt"reload-file: applying refreshed content to {name} ({tab.path}); len before={beforeValue.len}, len after={afterValue.len}, changed={beforeValue != afterValue}"
-        if beforeValue != afterValue:
+        clog fmt"reload-file: applying refreshed content to {name} ({tab.path}); len before={editorBuffer.len}, len after={newSource.len}, changed={replaceBuffer}"
+        if replaceBuffer:
           # Clear stale flow decorations and inline value widgets BEFORE
           # `setValue` replaces `(1,1)..(EOF,EOL)`, preventing Monaco from
           # stretching stale branch/skip decorations across the entire file
