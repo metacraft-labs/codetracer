@@ -65,7 +65,8 @@ when defined(js):
 
 import ../store/types
 import ../viewmodels/command_palette_vm
-from ../viewmodels/omnibar_vm import OmnibarPlaceholder
+from ../viewmodels/omnibar_vm import OmnibarPlaceholder, OmnibarMode,
+  classifyOmnibarQuery, omFile, omCommand, omSymbol
 
 const CommandPaletteContainerClass* = "component-container command-container"
   ## Verbatim string the legacy ``componentContainerClass(
@@ -95,6 +96,9 @@ const CommandPaletteResultRowClass* = "command-result"
   ## class string.
 
 const CommandPaletteEmptyStateText* = "No matching result found."
+  ## The no-results line when nothing names what was searched (and before
+  ## anything is typed). With a query, `emptyStateText` says what found
+  ## nothing (D-112).
   ## Placeholder copy rendered when the palette is open but has no
   ## matching results.  Kept as a constant so the view, the headless
   ## tests, and any future fixture builder share one source of truth.
@@ -174,22 +178,95 @@ proc resultRowClass*(entry: CommandPaletteResultEntry; index: int;
   let lvl = resultLevelClass(entry.level)
   if lvl.len > 0:
     parts.add lvl
+  if entry.note:
+    # A message, not a choice (D-112): no hover, no click, the arrows skip it.
+    parts.add "command-note"
   parts.add rowZebraClass(index)
-  if selected:
+  # A message row is never the row Enter runs, so it never takes the chosen
+  # fill or key-focus, even when it is the only row (D-112).
+  if selected and not entry.note:
     parts.add "command-selected"
     parts.add (if keyNavigation: "ct-menu-item--active" else: "ct-menu-item--chosen")
   parts.join(" ")
 
 proc rowSuffixText*(entry: CommandPaletteResultEntry): string =
-  ## Build the suffix label rendered after the row's primary value.
-  ## Symbol queries get a `": <symbolKind>"` tail (matching the
-  ## legacy ``commandResultView`` rendering); other kinds render
-  ## an empty suffix so the column lines up vertically without
-  ## planting a redundant element.
+  ## The dim detail drawn right after the row's name (D-113): a file's
+  ## folder, a command's menu, a build task's command; for a symbol, its kind
+  ## and where it is ("function · pricing.rb:18").
   if entry.kind == cprkSymbol and entry.symbolKind.len > 0:
-    ": " & entry.symbolKind
+    var at = entry.file
+    let slash = at.rfind('/')
+    if slash >= 0:
+      at = at[slash + 1 .. ^1]
+    if at.len > 0 and entry.line > 0:
+      at.add ":" & $entry.line
+    if at.len > 0: entry.symbolKind & " \u00B7 " & at else: entry.symbolKind
   else:
-    ""
+    entry.detail
+
+proc sectionCounts*(entries: openArray[CommandPaletteResultEntry]): seq[int] =
+  ## For each row, how many rows that can be chosen its section holds: the
+  ## count a heading shows (D-113). A section is a run of rows with the same
+  ## non-empty `section`.
+  result = newSeq[int](entries.len)
+  var i = 0
+  while i < entries.len:
+    var j = i
+    var n = 0
+    while j < entries.len and entries[j].section == entries[i].section:
+      if not entries[j].note:
+        inc n
+      inc j
+    for k in i ..< j:
+      result[k] = n
+    i = j
+
+proc startsSection*(entries: openArray[CommandPaletteResultEntry]; i: int): bool =
+  ## Whether row `i` is the first of a section, so its heading goes above it.
+  entries[i].section.len > 0 and
+    (i == 0 or entries[i - 1].section != entries[i].section)
+
+proc rowLabelText*(entry: CommandPaletteResultEntry): string =
+  ## What the row shows: its ``label`` (a file's name) or, without one, its
+  ## ``value``.
+  if entry.label.len > 0: entry.label else: entry.value
+
+proc labelRuns*(text: string; marks: openArray[int]): seq[(string, bool)] =
+  ## `text` cut into runs of letters the query matched (`true`) and letters
+  ## it did not (`false`), in order. The matched runs are drawn in the brand
+  ## text colour (D-112); the code found them all along and the row printed
+  ## the plain name. Marks outside the text, repeated or out of order are
+  ## ignored.
+  var matched = newSeq[bool](text.len)
+  for i in marks:
+    if i >= 0 and i < text.len:
+      matched[i] = true
+  var i = 0
+  while i < text.len:
+    let m = matched[i]
+    var j = i
+    while j < text.len and matched[j] == m:
+      inc j
+    result.add (text[i ..< j], m)
+    i = j
+
+proc emptyStateText*(query: string): string =
+  ## The no-results line, saying what found nothing (D-112).
+  if query.len == 0:
+    return CommandPaletteEmptyStateText
+  if query.strip == ":":
+    # `:` alone lists every command: nothing listed means there are none
+    # (the shared classification calls a bare `:` a file query).
+    return "No commands found"
+  let classified = classifyOmnibarQuery(query)
+  let needle = classified.needle
+  if needle.len == 0:
+    return CommandPaletteEmptyStateText
+  case classified.mode
+  of omFile: "No files match \u201C" & needle & "\u201D"
+  of omCommand: "No commands match \u201C" & needle & "\u201D"
+  of omSymbol: "No symbols match \u201C" & needle & "\u201D"
+  else: CommandPaletteEmptyStateText
 
 proc containerClass*(isActive: bool): string =
   ## Outer container class string — appends the ``hidden`` modifier
@@ -208,22 +285,82 @@ proc renderResultRow[R, N](r: R; vm: CommandPaletteVM;
                            entry: CommandPaletteResultEntry;
                            index: int; selected: bool;
                            keyNavigation: bool): N =
-  ## Render a single dropdown row.  Click handler invokes
-  ## ``vm.runResult`` — the run the bridge wires to the legacy
-  ## interpreter (``onResultRun``).
+  ## Render a single dropdown row (D-113): the design system's menu row with
+  ## no icon (Nikolay, 2026-12-24), the name (matched letters in the brand colour), the dim
+  ## detail right after it, and at the right the shortcut, a pill or the
+  ## submenu chevron. Click handler invokes ``vm.runResult`` — the run the
+  ## bridge wires to the legacy interpreter (``onResultRun``). A message row
+  ## (``note``) runs nothing.
+  mixin appendChild, setAttribute
   let cls = resultRowClass(entry, index, selected, keyNavigation)
   let suffix = rowSuffixText(entry)
-  let value = entry.value
   let rowIndex = index
+  let isNote = entry.note
+  let detailCls = "command-result-suffix command-result-detail" &
+    (if entry.detailIsCode: " command-result-detail-code" else: "")
+  var label: N
   let row = ui(r):
     tdiv(role = "button", tabindex = "0", class = cls,
          onclick = proc() =
-           vm.runResult(rowIndex)):
-      span(class = "command-result-value ct-menu-item-label"):
-        text value
-      span(class = "command-result-suffix ct-menu-item-sublabel"):
+           if not isNote:
+             vm.runResult(rowIndex)):
+      span(ref = label, class = "command-result-value ct-menu-item-label"):
+        discard
+      span(class = detailCls):
         text suffix
+  for (part, matched) in labelRuns(rowLabelText(entry), entry.marks):
+    let piece = part
+    let node =
+      if matched:
+        ui(r):
+          span(class = "command-result-match"):
+            text piece
+      else:
+        ui(r):
+          text piece
+    r.appendChild(label, node)
+  if entry.keys.len > 0:
+    # The shortcut, where every menu in the app prints it (D-109).
+    let keys = entry.keys
+    let keysNode = ui(r):
+      span(class = "command-result-keys ct-menu-item-sublabel"):
+        text keys
+    r.appendChild(row, keysNode)
+  if entry.tag.len > 0:
+    # A pill (D-90): a mode's prefix, or a build task's "default".
+    let tag = entry.tag
+    let tagCls = "command-result-tag" &
+      (if entry.tagIsCode: " command-result-tag-code" else: "")
+    let tagNode = ui(r):
+      span(class = tagCls):
+        text tag
+    r.appendChild(row, tagNode)
+  if entry.opensMenu:
+    # A menu folder: choosing it lists its items (`:View: `).
+    let trailing = ui(r):
+      span(class = "ct-menu-item-trailing"):
+        discard
+    r.appendChild(row, trailing)
+  if isNote:
+    r.setAttribute(row, "aria-disabled", "true")
   row
+
+proc renderSectionHeader[R, N](r: R; title: string; count: int;
+                               showCount: bool): N =
+  ## A section's heading (D-113): its name, quiet and in sentence case, and,
+  ## for search results, how many rows it holds.
+  mixin appendChild
+  let head = ui(r):
+    tdiv(class = "command-section-header", role = "presentation"):
+      span(class = "command-section-title"):
+        text title
+  if showCount:
+    let n = $count
+    let countNode = ui(r):
+      span(class = "command-section-count"):
+        text n
+    r.appendChild(head, countNode)
+  head
 
 proc renderCommandPalettePanel*[R, N](r: R; vm: CommandPaletteVM): N =
   ## The Command Palette panel, for every renderer.
@@ -275,9 +412,24 @@ proc renderCommandPalettePanel*[R, N](r: R; vm: CommandPaletteVM): N =
     r.clearChildren(placeholderSpan)
     if vm.inputPlaceholder.val.len > 0:
       let hint = vm.inputPlaceholder.val
-      let hintNode = ui(r):
-        text hint
-      r.appendChild(placeholderSpan, hintNode)
+      let typed = vm.inputValue.val
+      if typed.len > 0 and typed.len <= hint.len and hint.startsWith(typed):
+        # The typed letters are already drawn by the field: under them the
+        # hint keeps their place but is not painted, or every typed letter
+        # was drawn twice and read as bold (D-112).
+        let typedPart = typed
+        let rest = hint[typed.len .. ^1]
+        let typedNode = ui(r):
+          span(class = "command-input-placeholder-typed"):
+            text typedPart
+        let restNode = ui(r):
+          text rest
+        r.appendChild(placeholderSpan, typedNode)
+        r.appendChild(placeholderSpan, restNode)
+      else:
+        let hintNode = ui(r):
+          text hint
+        r.appendChild(placeholderSpan, hintNode)
 
     # -- Results --
     let entries = vm.results.val
@@ -290,12 +442,24 @@ proc renderCommandPalettePanel*[R, N](r: R; vm: CommandPaletteVM): N =
                        CommandPaletteHiddenModifier)
     else:
       r.setAttribute(resultsContainer, "class", CommandPaletteResultsClass)
+      let counts = sectionCounts(entries)
+      let searching = vm.inputValue.val.len > 0
       for i, entry in entries:
+        if startsSection(entries, i):
+          let head = renderSectionHeader[R, N](r, entry.section, counts[i],
+                                               searching)
+          r.appendChild(resultsContainer, head)
         let isSelected = (i == selectedIdx)
         let row = renderResultRow[R, N](r, vm, entry, i, isSelected, keyNavigation)
         r.appendChild(resultsContainer, row)
 
+
     # -- Empty-state overlay --
+    r.clearChildren(emptyContainer)
+    let emptyText = emptyStateText(vm.inputValue.val)
+    let emptyNode = ui(r):
+      text emptyText
+    r.appendChild(emptyContainer, emptyNode)
     if vm.isActive.val and entries.len == 0 and vm.inputValue.val.len > 0:
       r.setAttribute(emptyContainer, "class", "command-empty-overlay")
     else:

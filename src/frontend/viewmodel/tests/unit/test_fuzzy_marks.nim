@@ -10,7 +10,7 @@ import std/unittest
 
 import viewmodels/fuzzy_marks
 
-const ExpectedAssertions* = 7
+const ExpectedAssertions* = 13
 
 suite "markMatches":
   test "ascending indexes, one tag pair each":
@@ -34,3 +34,21 @@ suite "markMatches":
   test "no index: the target unchanged, and other tags":
     check markMatches("abc", []) == "abc"
     check markMatches("abc", [1], "[", "]") == "a[b]c"
+
+suite "matchPositions":
+  # The positions the desktop palette draws in the brand colour (D-112).
+  test "a word the target holds whole: one run, any capitals":
+    check matchPositions("main.rb", "main") == @[0, 1, 2, 3]
+    check matchPositions("Step Over", "step") == @[0, 1, 2, 3]
+
+  test "letters in order when the word is not whole":
+    check matchPositions("Calltrace", "clt") == @[0, 2, 4]
+
+  test "each word on its own":
+    check matchPositions("Reverse Step In", "step in") == @[8, 9, 10, 11, 13, 14]
+
+  test "a letter the target lacks marks nothing":
+    check matchPositions("abc", "axc") == @[0, 2]
+
+  test "an empty query marks nothing":
+    check matchPositions("abc", "").len == 0

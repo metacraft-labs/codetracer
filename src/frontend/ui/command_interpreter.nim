@@ -5,8 +5,8 @@ import
 from ../viewmodel/viewmodels/omnibar_vm import classifyOmnibarQuery,
   desktopKindOf, OmnibarMode, omCommand, omProgram, omSymbol, omAgent, omFile,
   omRecording, omBuildTask,
-  omTick
-from ../viewmodel/viewmodels/fuzzy_marks import markMatches
+  omTick, CommandPrefix
+from ../viewmodel/viewmodels/fuzzy_marks import markMatches, matchPositions
 
 let
   COMMAND_FUZZY_OPTIONS = FuzzyOptions(
@@ -20,6 +20,22 @@ let
     allowTypo: true,
     threshold: -10000,
     all: true
+  )
+  # Nothing typed after `:` lists every command, in the menu's order (D-112):
+  # `all` returns the whole collection for an empty query.
+  ALL_COMMANDS_OPTIONS = FuzzyOptions(
+    limit: 1000,
+    allowTypo: true,
+    threshold: -10000,
+    all: true
+  )
+  # File search matches the path inside the project, so the folders every file
+  # shares cannot match a query by themselves (D-112).
+  FILE_FUZZY_OPTIONS = FuzzyOptions(
+    limit: 20,
+    allowTypo: false,
+    threshold: -10000,
+    all: false
   )
 
 proc clearEmptyTokens(tokens: var seq[string]): seq[string] =
@@ -80,6 +96,11 @@ proc parseQuery*(self: CommandInterpreter, query: cstring): SearchQuery =
   ## construction of each mode's `SearchQuery` (the value is the query past
   ## its first character, as it always was). The desktop has no tick search:
   ## `desktopKindOf` keeps `#…` a file query here.
+  if $query == CommandPrefix:
+    # `:` alone: every command (D-112). The shared classification keeps a bare
+    # prefix a file query, as the terminal's omnibar still wants it.
+    return SearchQuery(kind: CommandQuery, value: cstring"", args: @[],
+                       expectArgs: false)
   let classified = classifyOmnibarQuery($query)
   case desktopKindOf(classified.mode)
   of omCommand, omRecording, omAttach, omAttachRecording, omBuildTask:
@@ -130,32 +151,87 @@ proc highlightResult(fuzzyResult: FuzzyResult, open: cstring = cstring("<b>"), c
   cstring(markMatches($fuzzyResult.target, fuzzyResult.`"_indexes"`,
                       $open, $close))
 
-proc prepareCommandPanelResults(self: CommandInterpreter, kind: QueryKind, results: seq[FuzzyResult]): seq[CommandPanelResult] =
+proc projectRoot(paths: seq[cstring]): string =
+  ## The folder every file path starts with: the part a file search shows
+  ## as the project, never matches against, and never repeats in a row.
+  if paths.len == 0:
+    return ""
+  var root = $paths[0]
+  for p in paths:
+    let path = $p
+    var n = 0
+    while n < root.len and n < path.len and root[n] == path[n]:
+      inc n
+    root = root[0 ..< n]
+  let slash = root.rfind('/')
+  if slash < 0: "" else: root[0 .. slash]
+
+proc relativeTo(path, root: string): string =
+  if root.len > 0 and path.startsWith(root): path[root.len .. ^1] else: path
+
+proc projectRootName(root: string): string =
+  let trimmed = root.strip(leading = false, chars = {'/'})
+  let i = trimmed.rfind('/')
+  if i < 0: trimmed else: trimmed[i + 1 .. ^1]
+
+proc fileResult*(self: CommandInterpreter; path: string; needle = "";
+                 section = "Files"): CommandPanelResult =
+  ## One file's row: its name, with the letters `needle` matched in it, and
+  ## its folder inside the project as the dim detail (D-112). `value` is the
+  ## path the file index knows, which is what choosing the row opens.
+  let root = projectRoot(self.files.keys.toSeq())
+  let relative = relativeTo(path, root)
+  let slash = relative.rfind('/')
+  let name = if slash < 0: relative else: relative[slash + 1 .. ^1]
+  let folder = if slash < 0: projectRootName(root) else: relative[0 ..< slash]
+  CommandPanelResult(
+    kind: FileQuery,
+    value: cstring(path),
+    valueHighlighted: cstring(path),
+    label: cstring(name),
+    marks: matchPositions(name, needle),
+    detail: cstring(folder),
+    section: cstring(section),
+    fullPath: if self.files.hasKey(cstring(path)): self.files[cstring(path)]
+              else: cstring(path))
+
+proc prepareCommandPanelResults(self: CommandInterpreter, kind: QueryKind, results: seq[FuzzyResult], needle: string; folder = ""): seq[CommandPanelResult] =
+  ## `needle`: the typed text the rows matched, whose letters each row marks.
+  ## `folder`: the menu folder whose items these are (`:View: `), if any.
   var queryResults: seq[CommandPanelResult] = @[]
 
   case kind:
   of CommandQuery:
     for result in results:
       let command = self.commands[result.target]
+      # The menu it lives in, dim after its name, and its shortcut at the
+      # right (D-113). A folder's own items are listed under the folder's
+      # name, so they do not repeat it.
+      let menu = if command.menu.isNil or folder.len > 0: cstring""
+                 else: command.menu
       let queryResult = CommandPanelResult(
         kind: kind,
         value: command.name,
-        valueHighlighted: highlightResult(result))
+        valueHighlighted: highlightResult(result),
+        marks: matchPositions($command.name, needle),
+        opensMenu: command.kind == ParentCommand,
+        detail: menu,
+        section: cstring(if folder.len > 0: folder else: "Commands"))
 
       if command.kind == ActionCommand:
         queryResult.action = command.action
         queryResult.shortcut = command.shortcut
+        if not command.shortcut.isNil:
+          queryResult.keys = command.shortcut
 
       queryResults.add(queryResult)
 
   of FileQuery:
+    let root = projectRoot(self.files.keys.toSeq())
     for result in results:
-      queryResults.add(
-        CommandPanelResult(
-          kind: kind,
-          value: result.target,
-          valueHighlighted: highlightResult(result),
-          fullPath: self.files[result.target]))
+      let r = self.fileResult(root & $result.target, needle)
+      r.valueHighlighted = highlightResult(result)
+      queryResults.add(r)
 
   of SymbolQuery:
     for result in results:
@@ -165,6 +241,8 @@ proc prepareCommandPanelResults(self: CommandInterpreter, kind: QueryKind, resul
             kind: kind,
             value: result.target,
             valueHighlighted: highlightResult(result),
+            marks: matchPositions($result.target, needle),
+            section: cstring"Symbols",
             file: symbol.path,
             line: symbol.line,
             symbolKind: symbol.kind))
@@ -187,11 +265,13 @@ proc autocompleteQuery*(self: CommandInterpreter, query: SearchQuery): seq[Comma
   of CommandQuery:
     if query.expectArgs:
       # prepare search query
+      # Nothing typed after `:View: `: every item of the folder (D-112).
+      # A blank space as the query matched none of them.
       let subcommandSearchQuery =
         if query.args.len > 0:
           query.args[0]
         else:
-          cstring(" ")
+          cstring("")
 
       # get command object from the interpreter register
       let inputCommand = self.commands[query.value]
@@ -204,6 +284,11 @@ proc autocompleteQuery*(self: CommandInterpreter, query: SearchQuery): seq[Comma
           subcommandSearchQuery,
           inputCommand.subcommands,
           SUBCOMMANDS_FUZZY_OPTIONS)
+    elif query.value.len == 0:
+      # `:` alone: every command, in the menu's order (D-112). The sort by
+      # score would shuffle a list whose scores are all equal.
+      let prepared = self.commands.keys.toSeq().mapIt(fuzzysort.prepare(it))
+      fuzzyResults = fuzzysort.go(cstring"", prepared, ALL_COMMANDS_OPTIONS)
     else:
       fuzzyResults =
         self.getSortedFuzzyResults(
@@ -211,12 +296,24 @@ proc autocompleteQuery*(self: CommandInterpreter, query: SearchQuery): seq[Comma
           self.commands.keys.toSeq())
 
   of FileQuery:
+    # Matched against the path inside the project (D-112): every absolute path
+    # shares the user's home folder, whose letters matched any query.
+    let root = projectRoot(self.files.keys.toSeq())
     fuzzyResults =
       self.getSortedFuzzyResults(
         query.value,
-        self.files.keys.toSeq())
+        self.files.keys.toSeq().mapIt(cstring(relativeTo($it, root))),
+        FILE_FUZZY_OPTIONS)
 
   of SymbolQuery:
+    if self.symbols.isNil or self.symbols.keys.toSeq().len == 0:
+      # Say why nothing comes, rather than "No matching result" (D-112).
+      return @[CommandPanelResult(
+        kind: SymbolQuery,
+        value: cstring"This recording has no symbol index yet",
+        valueHighlighted: cstring"This recording has no symbol index yet",
+        level: NotificationInfo,
+        note: true)]
     if query.value.len > 4:
       fuzzyResults =
         self.getSortedFuzzyResults(
@@ -236,7 +333,18 @@ proc autocompleteQuery*(self: CommandInterpreter, query: SearchQuery): seq[Comma
   of AgentQuery:
     discard
 
-  self.prepareCommandPanelResults(query.kind, fuzzyResults)
+  let needle =
+    case query.kind
+    of CommandQuery:
+      if query.expectArgs:
+        (if query.args.len > 0: $query.args[0] else: "")
+      else: $query.value
+    of SymbolQuery:
+      (if query.value.len > 4: ($query.value)[4 .. ^1] else: "")
+    else: $query.value
+  let folder =
+    if query.kind == CommandQuery and query.expectArgs: $query.value else: ""
+  self.prepareCommandPanelResults(query.kind, fuzzyResults, needle, folder)
 
 proc runQueryCommand*(self: CommandInterpreter, res: CommandPanelResult) =
   let command = self.commands[res.value]

@@ -373,6 +373,9 @@ type
 
   Command* = ref object
     name*: cstring
+    menu*: cstring
+      ## The menu it is listed in (View, Debug…), which the palette shows as
+      ## the row's dim detail (D-113). Empty at the top level.
     case kind*: CommandKind:
     of ParentCommand:
       subcommands*: seq[cstring]
@@ -424,6 +427,36 @@ type
     # if warn/error, only value used for now
     # as an warn/error message
     level*: NotificationKind
+    label*: cstring
+      ## What the row shows when it differs from `value` (a file's name, where
+      ## `value` is its path). Empty: the row shows `value`.
+    marks*: seq[int]
+      ## The positions in the shown text of the letters the query matched,
+      ## which the row draws in the brand text colour (D-112).
+    detail*: cstring
+      ## The row's dim second part: a file's folder, a build task's command.
+    note*: bool
+      ## A message, not a choice: Enter and a click pass it by, the arrow keys
+      ## skip it (D-112).
+    opensMenu*: bool
+      ## A menu folder: choosing it lists its items (`:View: `).
+    keys*: cstring
+      ## The command's keyboard shortcut, at the row's right (D-113).
+    tag*: cstring
+      ## A pill at the row's right: a mode's prefix (`:sym`) or a build
+      ## task's "default" (D-113).
+    tagIsCode*: bool
+      ## The tag is typed text (a prefix), drawn in the code font.
+    section*: cstring
+      ## The heading the row is listed under ("Recent files", "Commands"…);
+      ## the list draws it once above the first row of each run (D-113).
+    fill*: cstring
+      ## Choosing the row types this into the field instead of running
+      ## anything: a mode's prefix, or another search for the same text.
+    fillRuns*: bool
+      ## After typing `fill`, run it at once (`:grep …` searches).
+    detailIsCode*: bool
+      ## The detail is program text (a build task's command): code font.
     case kind*: QueryKind:
     of FileQuery:
       fullPath*: cstring

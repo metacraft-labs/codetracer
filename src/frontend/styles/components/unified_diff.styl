@@ -875,7 +875,8 @@ if not BUTTON_IS_LIGHT
   // The menus' inset on every side (DROPDOWN_INSET, shared_widgets.styl; D-51).
   // It was `0.25em 0`: space above and below the rows, none beside them.
   padding DROPDOWN_INSET
-  border-radius 0.125rem
+  // The menus' corners (DROPDOWN_RADIUS, 6px; D-61, D-114).  It was 2px.
+  border-radius DROPDOWN_RADIUS
   // A popup: the raised surface and the primary border in the light theme;
   // the dark theme keeps its colours (`by-mode`, defaults.styl).
   background-color by-mode(#252526, colors-ui-surface-base-raised)

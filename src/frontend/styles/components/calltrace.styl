@@ -876,6 +876,8 @@
     border-radius: DROPDOWN_RADIUS
     border: 0.0625rem solid colors-ui-border-secondary
     background: colors-ui-surface-base-canvas
+    // While it scrolls, the bar fills the strip beside the rows (D-114).
+    dropdown-scroll-lane()
     box-shadow: by-mode(0 0.75rem 1.75rem rgba(0, 0, 0, 0.36), 0 0.5rem 1.25rem rgba(29, 28, 26, 0.12))
 
   .calltrace-process-picker-option

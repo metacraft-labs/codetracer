@@ -121,10 +121,19 @@
     justify-content: center
     width: 0.5em
     height: 0.75em
-    background-image: url("data:image/svg+xml,%3Csvg width='5' height='9' viewBox='0 0 5 9' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0.353516 8.35352L4.35352 4.35352L0.353515 0.353516' stroke='%23DDDDDD' stroke-linejoin='round'/%3E%3C/svg%3E")
-    background-repeat: no-repeat
-    background-position: center
-    background-size: contain
+    // Painted in the one icon colour, as every Design System icon
+    // (mask-icon, D-86): #C8C8C8 in the dark theme, the row's text colour in
+    // the light one.  It was a fixed #DDDDDD drawing, which all but vanished
+    // on the light theme's rows (D-112).
+    background: var(--ct-icon-color, var(--ct-ui-icon, currentColor))
+    -webkit-mask-image: url("data:image/svg+xml,%3Csvg width='5' height='9' viewBox='0 0 5 9' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0.353516 8.35352L4.35352 4.35352L0.353515 0.353516' stroke='black' stroke-linejoin='round'/%3E%3C/svg%3E")
+    mask-image: url("data:image/svg+xml,%3Csvg width='5' height='9' viewBox='0 0 5 9' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0.353516 8.35352L4.35352 4.35352L0.353515 0.353516' stroke='black' stroke-linejoin='round'/%3E%3C/svg%3E")
+    -webkit-mask-repeat: no-repeat
+    mask-repeat: no-repeat
+    -webkit-mask-position: center
+    mask-position: center
+    -webkit-mask-size: contain
+    mask-size: contain
 
   // ── Hover ─────────────────────────────────────────────────
 

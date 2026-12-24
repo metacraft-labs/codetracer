@@ -10474,7 +10474,7 @@ suite "IsoNim Command Palette Panel — row rendering":
 
       dispose()
 
-  test "symbol rows append the ': <symbolKind>' suffix":
+  test "symbol rows show their kind as the dim detail (D-113)":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createCommandPaletteVM(store)
@@ -10488,7 +10488,7 @@ suite "IsoNim Command Palette Panel — row rendering":
 
       let suffixes = findAllByClass(panel, "command-result-suffix")
       check suffixes.len == 2
-      check suffixes[0].textContent == ": function"
+      check suffixes[0].textContent == "function"
       # Non-symbol rows render an empty suffix slot.
       check suffixes[1].textContent == ""
 
@@ -10720,13 +10720,142 @@ suite "IsoNim Command Palette Panel — vm":
     check rowZebraClass(2) == "command-even"
     check rowZebraClass(99) == "command-odd"
 
-  test "rowSuffixText emits ': <symbolKind>' only for symbol rows":
+  test "rowSuffixText gives a symbol's kind and where it is (D-113)":
     check rowSuffixText(makeCpEntry("Foo", kind = cprkSymbol,
                                     symbolKind = "function")) ==
-      ": function"
+      "function"
+    check rowSuffixText(makeCpEntry("Foo", kind = cprkSymbol,
+                                    file = "/p/lib/pricing.rb", line = 18,
+                                    symbolKind = "method")) ==
+      "method \u00B7 pricing.rb:18"
     # Symbol row without a populated symbolKind renders an empty suffix.
     check rowSuffixText(makeCpEntry("Foo", kind = cprkSymbol)) == ""
     check rowSuffixText(makeCpEntry("plain")) == ""
+
+  # D-112: the palette's quick fixes.
+  test "labelRuns cuts the shown name into matched and plain runs":
+    check labelRuns("main.rb", [0, 1, 2, 3]) == @[("main", true), (".rb", false)]
+    check labelRuns("Step In", [5]) == @[("Step ", false), ("I", true), ("n", false)]
+    check labelRuns("abc", []) == @[("abc", false)]
+    check labelRuns("abc", [-1, 9]) == @[("abc", false)]
+
+  test "emptyStateText says what found nothing":
+    check emptyStateText("") == CommandPaletteEmptyStateText
+    check emptyStateText("zzqx") == "No files match \u201Czzqx\u201D"
+    check emptyStateText(":zzqx") == "No commands match \u201Czzqx\u201D"
+    check emptyStateText(":") == "No commands found"
+
+  test "rowSuffixText shows a row's detail; a symbol keeps its kind":
+    var file = makeCpEntry("/p/lib/x.rb", kind = cprkFile)
+    file.detail = "lib"
+    check rowSuffixText(file) == "lib"
+    check rowSuffixText(makeCpEntry("Foo", kind = cprkSymbol,
+                                    symbolKind = "class")) == "class"
+
+  test "a message row is never chosen and runs nothing":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createCommandPaletteVM(store)
+      let r = MockRenderer()
+      var ran = -1
+      vm.onResultRun = proc(index: int) = ran = index
+      let panel = renderCommandPalettePanel[MockRenderer, MockNode](r, vm)
+      var note = makeCpEntry("This recording has no symbol index yet",
+                             kind = cprkSymbol)
+      note.note = true
+      vm.setResults([note])
+      let rows = findAllByClass(panel, "command-result")
+      check rows.len == 1
+      check "command-note" in rows[0].attributes["class"]
+      check "ct-menu-item--chosen" notin rows[0].attributes["class"]
+      check rows[0].attributes.getOrDefault("aria-disabled") == "true"
+      rows[0].fireEvent("click")
+      check ran == -1
+      dispose()
+
+  test "matched letters, the name for a file, the chevron for a folder":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createCommandPaletteVM(store)
+      let r = MockRenderer()
+      let panel = renderCommandPalettePanel[MockRenderer, MockNode](r, vm)
+      var file = makeCpEntry("/p/main.rb", kind = cprkFile)
+      file.label = "main.rb"
+      file.marks = @[0, 1, 2, 3]
+      var folder = makeCpEntry("View")
+      folder.opensMenu = true
+      vm.setResults([file, folder])
+      let labels = findAllByClass(panel, "command-result-value")
+      check labels[0].textContent == "main.rb"
+      let matches = findAllByClass(panel, "command-result-match")
+      check matches.len == 1
+      check matches[0].textContent == "main"
+      check findAllByClass(panel, "ct-menu-item-trailing").len == 1
+      dispose()
+
+  # D-113: the redesign.
+  test "sections: a heading above each run of rows, counting its choices":
+    var a1 = makeCpEntry("main.rb", kind = cprkFile)
+    a1.section = "Recent files"
+    var m1 = makeCpEntry("Commands")
+    m1.section = "Search for"
+    var m2 = makeCpEntry("Symbols")
+    m2.section = "Search for"
+    var n = makeCpEntry("a message")
+    n.note = true
+    n.section = "Search for"
+    let rows = @[a1, m1, m2, n]
+    check sectionCounts(rows) == @[1, 2, 2, 2]
+    check startsSection(rows, 0)
+    check startsSection(rows, 1)
+    check not startsSection(rows, 2)
+    check not startsSection(@[makeCpEntry("x")], 0)
+
+  test "start screen: headings without counts, no key hints, no icons":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createCommandPaletteVM(store)
+      let r = MockRenderer()
+      let panel = renderCommandPalettePanel[MockRenderer, MockNode](r, vm)
+      var recent = makeCpEntry("/p/main.rb", kind = cprkFile)
+      recent.label = "main.rb"
+      recent.section = "Recent files"
+      var mode = makeCpEntry("Symbols")
+      mode.tag = ":sym"
+      mode.tagIsCode = true
+      mode.section = "Search for"
+      vm.setResults([recent, mode])
+      let heads = findAllByClass(panel, "command-section-header")
+      check heads.len == 2
+      check findAllByClass(panel, "command-section-title")[0].textContent ==
+        "Recent files"
+      check findAllByClass(panel, "command-section-count").len == 0
+      check findAllByClass(panel, "command-hints").len == 0
+      check findAllByClass(panel, "command-icon").len == 0
+      check findAllByClass(panel, "ct-menu-item-icon").len == 0
+      let tags = findAllByClass(panel, "command-result-tag")
+      check tags.len == 1
+      check tags[0].textContent == ":sym"
+      check "command-result-tag-code" in tags[0].attributes["class"]
+      dispose()
+
+  test "search results: a heading with its count, and the shortcut":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createCommandPaletteVM(store)
+      let r = MockRenderer()
+      let panel = renderCommandPalettePanel[MockRenderer, MockNode](r, vm)
+      var step = makeCpEntry("Step Over")
+      step.detail = "Debug"
+      step.keys = "F10"
+      step.section = "Commands"
+      vm.setQuery(":step")
+      vm.setResults([step])
+      check findAllByClass(panel, "command-section-count")[0].textContent == "1"
+      check findAllByClass(panel, "command-hints").len == 0
+      check findAllByClass(panel, "command-result-keys")[0].textContent == "F10"
+      check findAllByClass(panel, "command-result-detail")[0].textContent == "Debug"
+      dispose()
 
   test "containerClass appends 'hidden' only when isActive is false":
     check isonim_command_palette_view.containerClass(true) ==

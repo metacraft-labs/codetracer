@@ -67,7 +67,7 @@ from ../viewmodel/viewmodels/command_palette_vm import
 when defined(js):
   from isonim/web/dom_api as isonim_dom_api import nil
   from ../viewmodel/views/isonim_command_palette_view import
-    CommandPaletteInputId
+    CommandPaletteInputId, emptyStateText
   import ./panel_host
   from ../viewmodel/session_vm import SessionViewModel
 
@@ -129,38 +129,47 @@ proc commandIsParent(self: CommandPaletteComponent, commandName: cstring): bool 
   else:
     return false
 
+var tabCompletion: cstring = cstring""
+  ## What Tab puts in the field: the first result that starts with what was
+  ## typed, in its own capitals (`:a` → `:Agent Activity`).
+
 proc changePlaceholder*(self: CommandPaletteComponent) =
+  ## The grey completion drawn behind the typed text, and what Tab completes
+  ## to. The grey text is drawn only when it continues the typed text letter
+  ## for letter: behind `:a` a completion in its own capitals read as
+  ## ":agent Activity", the typed `a` over the name's `A` (D-112). Tab still
+  ## completes regardless of capitals.
+  tabCompletion = cstring""
   if self.results.len == 0:
     self.inputPlaceholder = cstring("")
   else:
     case self.query.kind:
     of CommandQuery:
       if self.query.expectArgs:
-        self.inputPlaceholder = cstring(&"{commandPrefix}{self.query.value}: ")
+        tabCompletion = cstring(&"{commandPrefix}{self.query.value}: ")
         if self.query.args.len > 0:
           for result in self.results:
+            if result.note: continue
             if ($(result.value.toLowerCase())).startsWith($(self.query.args[0].toLowerCase())):
-              self.inputPlaceholder = cstring(&"{commandPrefix}{self.query.value}: {result.value}")
+              tabCompletion = cstring(&"{commandPrefix}{self.query.value}: {result.value}")
               break
-      else:
+      elif self.query.value.len > 0:
         for result in self.results:
+          if result.note: continue
           if ($(result.value.toLowerCase())).startsWith($(self.query.value.toLowerCase())):
-            # Since we are matching in case insensitive way, the found completion
-            # may have different casing than the query. Since we are rendering the
-            # completion behind the entered query, such difference would produce
-            # an ugly rendering mismatches. We fix this by prefixing the found
-            # completion with the precisely entered query:
-            let completion = self.query.value & result.value.slice(self.query.value.len)
-            if self.commandIsParent(result.value):
-              self.inputPlaceholder = cstring(&"{commandPrefix}{completion}: ")
-            else:
-              self.inputPlaceholder = cstring(&"{commandPrefix}{completion}")
+            tabCompletion =
+              if self.commandIsParent(result.value):
+                cstring(&"{commandPrefix}{result.value}: ")
+              else:
+                cstring(&"{commandPrefix}{result.value}")
             break
 
     of FileQuery:
       for result in self.results:
-        if ($(result.value.toLowerCase())).startsWith($(self.query.value.toLowerCase())):
-          self.inputPlaceholder = result.value
+        if result.note: continue
+        let name = if result.label.len > 0: result.label else: result.value
+        if ($(name.toLowerCase())).startsWith($(self.query.value.toLowerCase())):
+          tabCompletion = name
           break
 
     of ProgramQuery:
@@ -174,6 +183,19 @@ proc changePlaceholder*(self: CommandPaletteComponent) =
 
     of AgentQuery:
       discard
+    let typed = self.inputField.toJs.value.to(cstring)
+    self.inputPlaceholder =
+      if tabCompletion.len > typed.len and ($tabCompletion).startsWith($typed):
+        tabCompletion
+      else:
+        cstring""
+
+proc firstChoice(results: seq[CommandPanelResult]): int =
+  ## The first row that can be chosen: a message row is passed by (D-112).
+  for i, r in results:
+    if not r.note:
+      return i
+  0
 
 proc eventuallyClearPlaceholder(self: CommandPaletteComponent, value: cstring) =
   if self.inputPlaceholder != cstring("") and not ($(self.inputPlaceholder)).startsWith($value):
@@ -197,23 +219,118 @@ proc buildTaskResults(query: string): seq[CommandPanelResult] =
     buildTaskChoices.add OmnibarEntry(kind: omBuildTask, label: note)
     result.add CommandPanelResult(kind: CommandQuery, value: cstring(note),
                                   valueHighlighted: cstring(note),
-                                  level: NotificationWarning)
+                                  level: NotificationWarning, note: true)
   for r in rankOmnibar(buildTaskEntries(c), omBuildTask, needle, 0):
     buildTaskChoices.add r.entry
-    let shown = r.entry.label & (if r.entry.detail.len > 0:
-                                   "   " & r.entry.detail else: "")
+    # The task's name, its command dim after it in the code font, and
+    # "default" as a pill at the right (D-113). The task's other notes
+    # (group, matcher, folder) stay in the BUILD panel.
+    let isTask = r.entry.target.startsWith("task:")
+    var detail = r.entry.detail
+    var isDefault = false
+    if isTask:
+      let notesAt = detail.find("  (")
+      if notesAt >= 0:
+        isDefault = "default" in detail[notesAt .. ^1].split({'(', ',', ')'}).mapIt(it.strip)
+        detail = detail[0 ..< notesAt]
+    let shown = r.entry.label & (if detail.len > 0: "   " & detail else: "")
     result.add CommandPanelResult(kind: CommandQuery, value: cstring(shown),
-                                  valueHighlighted: cstring(shown))
+                                  valueHighlighted: cstring(shown),
+                                  label: cstring(r.entry.label),
+                                  marks: r.matched,
+                                  detail: cstring(detail),
+                                  detailIsCode: isTask,
+                                  tag: cstring(if isDefault: "default" else: ""),
+                                  section: cstring"Build tasks")
+
+const RecentFilesShown = 3
+  ## How many recent files the start screen lists (D-113).
+
+proc modeRow(label, tag, fill: string; section = "Search for";
+             fillRuns = false): CommandPanelResult =
+  ## A row that types `fill` into the field when chosen: one of the modes on
+  ## the start screen, or another search for the same text (D-113).
+  CommandPanelResult(kind: CommandQuery, value: cstring(label),
+                     valueHighlighted: cstring(label),
+                     tag: cstring(tag), tagIsCode: tag.len > 0,
+                     section: cstring(section), fill: cstring(fill),
+                     fillRuns: fillRuns)
+
+proc noteRow(text: string; level = NotificationInfo): CommandPanelResult =
+  CommandPanelResult(kind: CommandQuery, value: cstring(text),
+                     valueHighlighted: cstring(text), note: true,
+                     level: level)
+
+proc startScreenResults(self: CommandPaletteComponent): seq[CommandPanelResult] =
+  ## What the box lists the moment it opens (D-113): the files opened most
+  ## recently in this window (or, before any, the ones open in the editor),
+  ## then the modes, each with the prefix that starts it, so the prefixes
+  ## teach themselves.
+  let files = self.interpreter.files
+  var recent: seq[cstring]
+  for p in recentSourcePaths:
+    if recent.len < RecentFilesShown and files.hasKey(p) and p notin recent:
+      recent.add p
+  if recent.len < RecentFilesShown:
+    for name, _ in data.services.editor.open:
+      if recent.len < RecentFilesShown and files.hasKey(name) and name notin recent:
+        recent.add name
+  for p in recent:
+    result.add self.interpreter.fileResult($p, section = "Recent files")
+  result.add modeRow("Commands", ":", ":")
+  result.add modeRow("Symbols", ":sym", ":sym ")
+  result.add modeRow("Text in all files", ":grep", ":grep ")
+  result.add modeRow("Build tasks", ":build:", ":build: ")
+  result.add modeRow("Ask the agent", "/ai", "/ai ")
+
+proc grepOffer(needle: string; instead = false): CommandPanelResult =
+  modeRow("Search the text for \u201C" & needle & "\u201D" &
+            (if instead: " instead" else: ""),
+          ":grep", ":grep " & needle, section = "", fillRuns = true)
+
+proc noMatchResults(value: string): seq[CommandPanelResult] =
+  ## Nothing matched: say what found nothing, then offer the other searches
+  ## for the same text, so a search is never a dead end (D-113).
+  let classified = classifyOmnibarQuery(value)
+  let needle = classified.needle
+  if needle.len == 0:
+    return @[]
+  result.add noteRow(emptyStateText(value))
+  if ':' in needle:
+    return  # a menu folder's items (`:View: x`): nothing else to offer
+  let quoted = "\u201C" & needle & "\u201D"
+  case classified.mode
+  of omFile:
+    result.add modeRow("Search commands for " & quoted, ":", ":" & needle,
+                       section = "")
+    result.add grepOffer(needle)
+  of omCommand:
+    result.add modeRow("Search files for " & quoted, "", needle,
+                       section = "")
+    result.add grepOffer(needle)
+  of omSymbol:
+    result.add grepOffer(needle)
+  else:
+    discard
 
 proc showResults(self: CommandPaletteComponent) =
   let value = self.inputField.toJs.value.to(cstring)
   self.inputValue = value
+  if value.len == 0:
+    # Just opened, or the field emptied: the start screen (D-113).
+    self.query = nil
+    self.results = self.startScreenResults()
+    self.selected = firstChoice(self.results)
+    self.inputPlaceholder = cstring""
+    tabCompletion = cstring""
+    self.active = true
+    self.requestCommandPalettePanelRefresh()
+    return
   if classifyOmnibarQuery($value).mode == omBuildTask:
     self.results = buildTaskResults($value)
     # The default task (or the first match) is chosen: the warning row, when
     # there is one, is above it.
-    self.selected = (if self.results.len > 1 and
-                        buildTaskChoices[0].target.len == 0: 1 else: 0)
+    self.selected = firstChoice(self.results)
     self.inputPlaceholder = cstring""
     self.active = true
     self.requestCommandPalettePanelRefresh()
@@ -221,11 +338,37 @@ proc showResults(self: CommandPaletteComponent) =
   self.query = self.interpreter.parseQuery(value)
   if self.query.kind != ProgramQuery:
     self.results = self.interpreter.autocompleteQuery(self.query)
+    if self.results.len == 0:
+      self.results = noMatchResults($value)
+    elif self.query.kind == SymbolQuery and self.results.len == 1 and
+         self.results[0].note:
+      # No symbol index: offer the text search instead (D-113).
+      let needle = classifyOmnibarQuery($value).needle
+      if needle.len > 0:
+        self.results.add grepOffer(needle, instead = true)
+    self.selected = firstChoice(self.results)
     self.changePlaceholder()
     self.active = true
     self.requestCommandPalettePanelRefresh()
   else:
-    discard
+    # `:grep <text>`: the search runs in the Find in Files pane, so the list
+    # says that, as one row — not the commands the typing of `:grep` left
+    # behind, which a click would have run (D-112).
+    let pattern = $self.query.value
+    self.results =
+      if pattern.len == 0:
+        @[CommandPanelResult(kind: ProgramQuery,
+                             value: cstring"Type the text to find in all files",
+                             note: true)]
+      else:
+        @[CommandPanelResult(kind: ProgramQuery,
+                             value: cstring(&"Search all files for \u201C{pattern}\u201D"),
+                             detail: cstring"Find in Files")]
+    self.selected = 0
+    self.inputPlaceholder = cstring""
+    tabCompletion = cstring""
+    self.active = true
+    self.requestCommandPalettePanelRefresh()
 
 proc onInput(self: CommandPaletteComponent, value: cstring) =
   # Typing puts the keyboard's place back in the field (D-28).
@@ -237,11 +380,33 @@ proc onInput(self: CommandPaletteComponent, value: cstring) =
     self.inputValue = ""
     self.requestCommandPalettePanelRefresh()
 
+proc focusPaletteField(input: JsObject) {.importjs: """
+  ((el) => { if (!el) return; el.focus();
+    const n = el.value.length; el.setSelectionRange(n, n); })(#)""".}
+
 proc runQuery(self: CommandPaletteComponent) =
   clog "runQuery "
 
   let value = self.inputField.toJs.value.to(cstring)
   self.inputValue = value
+  # A row that types into the field (a mode on the start screen, another
+  # search for the same text): type it, and run it when it is a search
+  # (D-113).
+  if self.selected >= 0 and self.selected < self.results.len:
+    let chosen = self.results[self.selected]
+    if not chosen.note and not chosen.fill.isNil and chosen.fill.len > 0:
+      let typed = chosen.fill
+      self.keyNavigation = false
+      self.inputField.toJs.value = typed
+      self.onInput(typed)
+      if chosen.fillRuns:
+        self.runQuery()
+      else:
+        # Chosen with a click, the row took the keyboard: give it back to
+        # the field, with the caret after what was typed, so typing goes on
+        # and Esc closes the palette.
+        focusPaletteField(self.inputField.toJs)
+      return
   # Build-Output-Pane.md §3.12: the build's commands — the task picker's
   # choice (`:build: …`), `:build` (the default task) and `:build <command>`.
   if classifyOmnibarQuery($value).mode == omBuildTask:
@@ -284,18 +449,24 @@ proc runQuery(self: CommandPaletteComponent) =
       self.close()
       self.resetCommandPalette()
       return
-    if self.results.len == 0:
+    if self.results.len == 0 or self.selected >= self.results.len:
       return
 
     let selectedResult = self.results[self.selected]
+    if selectedResult.note or
+       not self.interpreter.commands.hasKey(selectedResult.value):
+      return
     let command = self.interpreter.commands[selectedResult.value]
 
     case command.kind:
     of ParentCommand:
+      # A menu folder lists its items (`:View: `) and the palette stays open
+      # (D-112). The field was filled and then emptied by a reset right after,
+      # which closed the palette.
       let inputValue = cstring(&"{commandPrefix}{selectedResult.value}: ")
       self.inputField.toJs.value = inputValue
       self.onInput(inputValue)
-      self.resetCommandPalette()
+      focusPaletteField(self.inputField.toJs)
     of ActionCommand:
       # NOT reset again after the action: `runChosen` already closed the
       # palette, and an action may open it anew — `Find Symbol` and `Find in
@@ -306,7 +477,8 @@ proc runQuery(self: CommandPaletteComponent) =
       self.runChosen(proc() = interpreter.runCommandPanelResult(selectedResult))
 
   of FileQuery:
-    if self.results.len == 0:
+    if self.results.len == 0 or self.selected >= self.results.len or
+       self.results[self.selected].note:
       return
 
     let chosen = self.results[self.selected]
@@ -318,6 +490,8 @@ proc runQuery(self: CommandPaletteComponent) =
     # pane's search, and the palette closes — the results are the pane's, and
     # nothing is opened (the user's OQ-F2: "Only open the results panel").
     # `resetCommandPalette` empties the field and closes the palette.
+    # `:grep` alone opens the pane's field on the selection, as Ctrl+Shift+F
+    # does (PLAT-70 Part D; search_service.searchProgram).
     self.interpreter.searchProgram(self.query.value)
     self.resetCommandPalette()
 
@@ -326,6 +500,9 @@ proc runQuery(self: CommandPaletteComponent) =
     discard
 
   of SymbolQuery:
+    if self.results.len == 0 or self.selected >= self.results.len or
+       self.results[self.selected].note:
+      return
     let selectedResult = self.results[self.selected]
     let interpreter = self.interpreter
     self.runChosen(proc() = interpreter.runCommandPanelResult(selectedResult))
@@ -340,9 +517,10 @@ proc runQuery(self: CommandPaletteComponent) =
   self.prevCommandValue = self.inputValue
 
 proc onTab(self: CommandPaletteComponent) =
-  if self.inputPlaceholder != "" and self.inputPlaceholder != self.inputValue:
-    self.inputField.toJs.value = self.inputPlaceholder
-    self.onInput(self.inputPlaceholder)
+  if tabCompletion != "" and tabCompletion != self.inputValue:
+    let completion = tabCompletion
+    self.inputField.toJs.value = completion
+    self.onInput(completion)
 
 method onProgramSearchResults*(self: CommandPaletteComponent, results: seq[CommandPanelResult]) {.async.} =
   clog "onProgramSearchResults commands"
@@ -415,6 +593,16 @@ proc legacyResultToVm(qr: CommandPanelResult): CommandPaletteResultEntry =
     line: 0,
     symbolKind: "",
     snippetSource: "",
+    label: safeStr(qr.label),
+    marks: qr.marks,
+    detail: safeStr(qr.detail),
+    note: qr.note,
+    opensMenu: qr.opensMenu,
+    keys: safeStr(qr.keys),
+    tag: safeStr(qr.tag),
+    tagIsCode: qr.tagIsCode,
+    section: safeStr(qr.section),
+    detailIsCode: qr.detailIsCode,
   )
   case qr.kind
   of ProgramQuery:
@@ -491,7 +679,17 @@ proc wireCommandPaletteResultRunner(self: CommandPaletteComponent) =
     return
   vm.onResultRun = proc(index: int) =
     if index >= 0 and index < self.results.len:
+      if self.results[index].note:
+        return
       self.selected = index
+      let fills = not self.results[index].fill.isNil and
+                  self.results[index].fill.len > 0
+      if self.results[index].kind == ProgramQuery or
+         self.results[index].opensMenu or fills:
+        # The `:grep` row and a menu folder: the same as Enter — the search
+        # into Find in Files, or the folder's items listed.
+        self.runQuery()
+        return
       let chosen = self.results[index]
       let interpreter = self.interpreter
       self.runChosen(proc() = interpreter.runCommandPanelResult(chosen))
@@ -533,31 +731,24 @@ when defined(js):
     ## Focus rule 3: a click on the search field shows no key-focus until a key
     ## is pressed (D-28). `data-focus-mode` cannot say so: it only changes on Tab,
     ## so it still reads "mouse" when a shortcut opens the palette after a click.
-  proc scrollResultsForNavigation(
-      resultsEl: kdom.Element; goingDown: bool; currentIdx: int) =
-    ## Pre-scroll synchronously BEFORE redrawAll — no timing race with
-    ## Karax's requestAnimationFrame.
-    ## Row positions are computed from the index and measured row height
-    ## (offsetHeight is element-intrinsic and not affected by viewport
-    ## coordinates, unlike getBoundingClientRect).
-    let anyRow = cast[kdom.Element](
-      resultsEl.toJs.querySelector(cstring ".ct-menu-item"))
-    if isNil(anyRow): return
-    let rowH      = cast[float](anyRow.toJs.offsetHeight)
-    if rowH <= 0.0: return
-    let clientH   = cast[float](resultsEl.toJs.clientHeight)
-    let scrollTop = cast[float](resultsEl.toJs.scrollTop)
-    if goingDown:
-      # bottom of the row one step ahead
-      let nextBottom = float(currentIdx + 2) * rowH
-      if nextBottom > scrollTop + clientH:
-        resultsEl.toJs.scrollTop = nextBottom - clientH
-    else:
-      if currentIdx > 0:
-        # top of the row one step back
-        let prevTop = float(currentIdx - 1) * rowH
-        if prevTop < scrollTop:
-          resultsEl.toJs.scrollTop = prevTop
+  proc scrollRowIntoView(resultsEl: kdom.Element; index: int) {.importjs: """
+    ((el, i) => {
+      const rows = el.querySelectorAll('.command-result');
+      const row = rows[i];
+      if (!row) return;
+      // A section's first row brings its heading into view with it (D-113).
+      const prev = row.previousElementSibling;
+      const top = (prev && prev.classList.contains('command-section-header'))
+        ? prev.offsetTop : row.offsetTop;
+      const bottom = row.offsetTop + row.offsetHeight;
+      const pad = parseFloat(getComputedStyle(el).paddingTop) || 0;
+      if (top - pad < el.scrollTop) el.scrollTop = top - pad;
+      else if (bottom + pad > el.scrollTop + el.clientHeight)
+        el.scrollTop = bottom + pad - el.clientHeight;
+    })(#, #)""".}
+    ## Scroll the list so row `index` (counting result rows only) shows. The
+    ## rows are not all one height since the list has section headings, so
+    ## a row's place is read from the row, not worked out from its index.
 
   proc wireLegacyCommandPaletteInput(self: CommandPaletteComponent) =
     ## The IsoNim view owns the DOM, but the mature command/search/agent
@@ -596,19 +787,19 @@ when defined(js):
       let fieldKey = fieldKeyOfCode(cast[int](ev.toJs.keyCode))
       if fieldKey == fkNext:
         ev.preventDefault()
+        commandSelectNext()
         let resultsElDown = kdom.document.querySelector(cstring ".command-results")
         if not resultsElDown.isNil:
-          scrollResultsForNavigation(resultsElDown, true, self.selected)
-        commandSelectNext()
+          scrollRowIntoView(resultsElDown, self.selected)
         discard setTimeout(proc() =
           let fresh = kdom.document.getElementById(cstring CommandPaletteInputId)
           if not fresh.isNil: fresh.focusElement(), 16)
       elif fieldKey == fkPrevious:
         ev.preventDefault()
+        commandSelectPrevious()
         let resultsElUp = kdom.document.querySelector(cstring ".command-results")
         if not resultsElUp.isNil:
-          scrollResultsForNavigation(resultsElUp, false, self.selected)
-        commandSelectPrevious()
+          scrollRowIntoView(resultsElUp, self.selected)
         discard setTimeout(proc() =
           let fresh = kdom.document.getElementById(cstring CommandPaletteInputId)
           if not fresh.isNil: fresh.focusElement(), 16)
@@ -617,7 +808,7 @@ when defined(js):
       elif fieldKey == fkCancel:
         self.resetCommandPalette()
       elif fieldKey == fkComplete:
-        if self.inputPlaceholder != "" and self.inputPlaceholder != self.inputValue:
+        if tabCompletion != "" and tabCompletion != self.inputValue:
           ev.preventDefault()
           self.onTab())
 

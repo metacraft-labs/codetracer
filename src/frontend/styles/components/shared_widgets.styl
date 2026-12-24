@@ -222,6 +222,48 @@ dropdown-scrollbar()
     width: DROPDOWN_SCROLLBAR_SIZE
     height: DROPDOWN_SCROLLBAR_SIZE
 
+// The scrollbar of a menu that scrolls fills the whole strip beside its rows
+// (D-114, Nikolay 2026-12-24: "make the scrollbar same width as the line for
+// the scroll").  The strip is the menu's 4px inset (DROPDOWN_INSET) plus the
+// 6px bar; the bar alone looked thinner than its own track, with an empty
+// 4px gap between it and the rows.  So while the menu scrolls its right inset
+// is dropped and its own bar is the strip's full 10px.  A menu that does not
+// scroll keeps its 4px on every side and shows no bar.
+//
+// "While it scrolls" needs no script: `ct-dropdown-lane` runs on the menu's
+// own scroll timeline, and a scroll timeline is only active while its box has
+// something to scroll (Chromium 115+; every build ships Electron 40 or newer).
+// The cost is one small style pass per frame while a menu is being scrolled,
+// no layout (measured on the command palette: 59 passes, 16ms in all, over 60
+// scroll steps).
+//
+// `reveal` puts the open animation in the same list: `animation` takes one
+// list per element, so the lane and the reveal must be declared together.
+DROPDOWN_LANE_WIDTH = DROPDOWN_INSET + DROPDOWN_SCROLLBAR_SIZE
+
+@keyframes ct-dropdown-lane
+  from
+    padding-right: 0
+  to
+    padding-right: 0
+
+dropdown-scroll-lane(reveal = false)
+  if reveal
+    animation: ct-dropdown-reveal 120ms ease-out, ct-dropdown-lane linear both
+    animation-timeline: auto, unquote("scroll(self block)")
+
+    // The reveal is motion and goes for anyone who asked for less; the lane is
+    // not motion and stays.
+    @media (prefers-reduced-motion: reduce)
+      animation: ct-dropdown-lane linear both
+      animation-timeline: unquote("scroll(self block)")
+  else
+    animation: ct-dropdown-lane linear both
+    animation-timeline: unquote("scroll(self block)")
+
+  &::-webkit-scrollbar
+    width: DROPDOWN_LANE_WIDTH
+
 // Segmented tabs — the design system's mode-switcher ("I2 · Mode switcher",
 // CodeTracer Design System node 4342:744): one outlined track, the selected tab
 // raised inside it.  For any control that switches a panel between modes or
@@ -339,6 +381,7 @@ dropdown-surface-chrome()
   box-shadow: none
 
   dropdown-scrollbar()
+  dropdown-scroll-lane()
 
 // The full dropdown behaviour: the chrome, plus a clip to the radius and a
 // reveal animation.
@@ -374,12 +417,10 @@ dropdown-surface-chrome()
 dropdown-surface()
   dropdown-surface-chrome()
   overflow: hidden
-  animation: ct-dropdown-reveal 120ms ease-out
-
-  // Motion is decoration here; the menu must still open instantly for anyone
-  // who has asked the system to reduce it.
-  @media (prefers-reduced-motion: reduce)
-    animation: none
+  // The reveal, with the scrollbar lane above (D-114).  Motion is decoration
+  // here; the menu must still open instantly for anyone who has asked the
+  // system to reduce it, so the mixin drops the reveal for them.
+  dropdown-scroll-lane(true)
 
 // One row inside that surface.  The row's colour, height and hover come from
 // the `ct-menu-item` component; this is only its text size and side padding.

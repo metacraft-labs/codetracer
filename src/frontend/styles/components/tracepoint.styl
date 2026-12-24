@@ -504,7 +504,8 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
       background: #b8c0cf !important
       position: absolute
       border: 0.0625rem solid
-      border-radius: 0.5rem
+      // The menus' corners (DROPDOWN_RADIUS, 6px; D-61, D-114).  It was 8px.
+      border-radius: DROPDOWN_RADIUS
       // A dropdown's outline: the primary border token in the light theme
       // (`by-mode`, defaults.styl).
       border-color: by-mode(darkgrey, colors-ui-border-primary)
@@ -569,7 +570,8 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
   background: #b8c0cf !important
   position: absolute
   border: 0.0625rem solid
-  border-radius: 0.5rem
+  // As `.trace-dropdown-menu` above (DROPDOWN_RADIUS; D-114).  It was 8px.
+  border-radius: DROPDOWN_RADIUS
   // As `.trace-dropdown-menu` above.
   border-color: by-mode(darkgrey, colors-ui-border-primary)
   padding-top: 0
