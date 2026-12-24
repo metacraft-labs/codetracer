@@ -4110,13 +4110,15 @@ test-lanes:
 # takes `loadConfig`'s schema-error path. It is one of `common-units`' files,
 # but that lane is not in any CI job, so the drift that added
 # `editor.gutter.style` to the default and not to the schema (c1dbc860) went
-# unseen. Each file runs through the lane runner with the lane's own flags.
+# unseen. `config_no_replace_test.nim` holds `loadConfig` to never moving,
+# writing or replacing a user's file that does not load. Each file runs
+# through the lane runner with the lane's own flags.
 test-config-schema:
   #!/usr/bin/env bash
   set -euo pipefail
   mkdir -p test-logs
   exec > >(tee test-logs/test-config-schema.log) 2>&1
-  for f in src/common/config_test.nim; do
+  for f in src/common/config_test.nim src/common/config_no_replace_test.nim; do
     bash ci/lib/run-nim-test-lane.sh common-units --file "$f"
   done
 
