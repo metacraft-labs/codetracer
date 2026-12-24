@@ -398,6 +398,10 @@ SCROLLBAR_THUMB_BRIGHT ?= by-mode(colors-neutral-cold-300, colors-neutral-stone-
   background: transparent
   cursor: default
 
+  // Hidden while its area slides in or out (panel_scrollbars.nim, `setMoving`).
+  &.ct-moving
+    visibility: hidden
+
 .ct-panel-scrollbar-thumb
   position: absolute
   background: colors-ui-surface-primary-tertiary

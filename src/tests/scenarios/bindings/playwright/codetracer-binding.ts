@@ -1243,12 +1243,13 @@ function readSurfacePw1(root: any): void {
       pane.children.push(card);
     }
     // the settings panel: each select is named by the label it sits under
+    // (a label and its select share an `.agent-settings-field` or a half column)
     const sp = aa.querySelector(".agent-settings-panel") as HTMLElement | null;
     if (sp && vis(sp)) {
       const st = node("agent-settings", sp, {
         "scroll-top": Math.round(sp.scrollTop), overflow: sp.scrollHeight - sp.clientHeight,
       });
-      for (const host of Array.from(sp.querySelectorAll(".agent-settings-section, .agent-settings-half-col")) as HTMLElement[]) {
+      for (const host of Array.from(sp.querySelectorAll(".agent-settings-section, .agent-settings-field, .agent-settings-half-col")) as HTMLElement[]) {
         const labels = (Array.from(host.children) as HTMLElement[]).filter((c) => has(c, "agent-settings-label"));
         const selects = (Array.from(host.children) as HTMLElement[]).filter((c) => has(c, "agent-settings-select-wrapper"));
         selects.forEach((w, i) => {
