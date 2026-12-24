@@ -170,14 +170,23 @@ proc tabCount(sess: var TuiTestSession; stems: openArray[string]): int =
         inc result
         break
 
+proc tabRegion(row: string): string =
+  ## The part of the top bar's row that holds the session tabs: what follows
+  ## the omnibar's closing edge (`▏`, the row's last). The controls left of
+  ## the omnibar draw their own `‹` (the top bar's Back button), so the
+  ## strip's overflow marker is looked for only here.
+  let edge = row.rfind("▏")
+  if edge < 0: row else: row[edge + "▏".len .. ^1]
+
 proc stripHoldsEveryTab(sess: var TuiTestSession; tabs: int): bool =
   ## Whether all `tabs` of the session strip are on the top bar's line: no
-  ## row of tabs above it, no tab behind a `+N` chip and no `‹` (ACI-AREQ9
-  ## replaced PLAT-70's scrolled strip with the shared fit, which shrinks
-  ## the line's tabs, cutting their titles, before any spills).
+  ## row of tabs above it, no tab behind a `+N` chip and no `‹` among the
+  ## tabs (ACI-AREQ9 replaced PLAT-70's scrolled strip with the shared fit,
+  ## which shrinks the line's tabs, cutting their titles, before any spills).
   let strip = sess.snap().text(0)
   checkpoint("strip: " & strip)
-  strip.count("×") == tabs and not strip.contains("‹")
+  let region = tabRegion(strip)
+  region.count("×") == tabs and not region.contains("‹")
 
 proc launch(p: NimProject; nimsuggest = ""; nim = ""): TuiTestSession =
   var b = newTuiTest(tuiBinary(), @["--theme=dark", p.recording])
