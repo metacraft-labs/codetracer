@@ -649,22 +649,20 @@ proc renderGraphLanes[R](r: R; cells: seq[VCSGraphCell];
   ## but may silently mishandle ``case`` inside DSL blocks.
   # Lane slots are 0.5em wide (CSS: flex: 0 0 0.5em).
   # The vertical lane line inside each slot is positioned by CSS as:
-  #   left: calc(50% - 0.05em);  width: 0.1em
-  # So within a 0.5em slot:
-  #   line left edge  = 0.20em  (= 0.25em - 0.05em)
-  #   line right edge = 0.30em  (= 0.25em + 0.05em)
-  #
-  # For lane N (counting from 0), measured from the graph left edge:
-  #   line left edge  = N * 0.5em + 0.20em
-  #   line right edge = N * 0.5em + 0.30em
+  #   left: calc(50% - var(--vcs-gc-stroke) / 2);  width: var(--vcs-gc-stroke)
+  # (--vcs-gc-stroke is set on .vcs-commit-graph in vcs.styl: 1px.)
+  # So for lane N (counting from 0), measured from the graph left edge:
+  #   line left edge  = N * 0.5em + 0.25em - stroke / 2
+  #   line right edge = N * 0.5em + 0.25em + stroke / 2
   #
   # A connector spanning leftLane→rightLane must start at the left edge of
   # the leftmost line and end at the right edge of the rightmost line:
-  #   left  = calc(leftLane  * 0.5em + 0.2em)
-  #   width = calc(diffLanes * 0.5em + 0.1em)
+  #   left  = calc(leftLane  * 0.5em + 0.25em - stroke / 2)
+  #   width = calc(diffLanes * 0.5em + stroke)
   #
-  # The 0.1em width absorbs the connector border (box-sizing: border-box)
-  # so the border-right / border-left lands exactly on the target lane line.
+  # The extra stroke in the width absorbs the connector border (box-sizing:
+  # border-box) so the border-right / border-left lands exactly on the target
+  # lane line.
   # Commits with branch-outs or merge-ins get a hollow ring dot; regular
   # commits with no connectors get the solid filled dot.
   let isHollowDot = connectors.len > 0
@@ -705,8 +703,8 @@ proc renderGraphLanes[R](r: R; cells: seq[VCSGraphCell];
         let leftLane  = min(conn.fromLane, conn.toLane)
         let diffLanes = max(conn.fromLane, conn.toLane) - leftLane
         # em-based position/size — tracks the CSS 0.5em slot width at any font size.
-        let leftStr  = "calc(" & $leftLane & " * 0.5em + 0.2em)"
-        let widthStr = "calc(" & $diffLanes & " * 0.5em + 0.1em)"
+        let leftStr  = "calc(" & $leftLane & " * 0.5em + 0.25em - var(--vcs-gc-stroke) / 2)"
+        let widthStr = "calc(" & $diffLanes & " * 0.5em + var(--vcs-gc-stroke))"
         let geom = "left:" & leftStr & ";width:" & widthStr & ";border-color:" & color
         if conn.isTop:
           # Top-half connector: side lane at row top curves into dot lane at centre.

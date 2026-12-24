@@ -372,6 +372,11 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 // left edge of the graph area.  overflow:hidden prevents connectors from
 // bleeding into the commit-message column.
 .vcs-commit-graph
+  // Stroke weight of every lane line and connector: a fixed 1px, not a share
+  // of the font size (it used to scale with the text, about 2px; Nikolay,
+  // 2026-12-24, part70). isonim_vcs_view.nim reads this variable for the
+  // connector geometry too.
+  --vcs-gc-stroke: 0.0625rem
   position: relative
   display: flex
   align-items: stretch
@@ -386,22 +391,22 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   max-width: 0.5em
 
 // Full-height vertical lane bar (gckLine and gckDot lanes).
-// Horizontally centred in the 1em slot.
+// Horizontally centred in the 0.5em slot.
 .vcs-gc-line
   position: absolute
-  left: calc(50% - 0.05em)
+  left: calc(50% - var(--vcs-gc-stroke) / 2)
   top: 0
   bottom: 0
-  width: 0.1em
+  width: var(--vcs-gc-stroke)
 
 // Bottom-half-only bar: used on the first (newest) commit so that no line
 // appears above the topmost dot.
 .vcs-gc-line-bot
   position: absolute
-  left: calc(50% - 0.05em)
+  left: calc(50% - var(--vcs-gc-stroke) / 2)
   top: 50%
   bottom: 0
-  width: 0.1em
+  width: var(--vcs-gc-stroke)
 
 // Dot centred on the row (gckDot lane).
 // outline instead of border so the ring sits outside the dot box and does
@@ -427,14 +432,14 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   border-width: 0.125em
   border-style: solid
 
-// Right-angle connectors — stroke weight matches the lane line (0.1em).
+// Right-angle connectors — stroke weight matches the lane line (--vcs-gc-stroke).
 // border-radius on the corner creates the smooth curve.
 .vcs-gc-conn-r
   position: absolute
   top: 50%
   height: 50%
-  border-right: 0.1em solid
-  border-top: 0.1em solid
+  border-right: var(--vcs-gc-stroke) solid
+  border-top: var(--vcs-gc-stroke) solid
   border-top-right-radius: calc(max(0rem, 0.5em - 0.125rem))
   background: none
   box-sizing: border-box
@@ -445,8 +450,8 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   position: absolute
   top: 50%
   height: 50%
-  border-left: 0.1em solid
-  border-top: 0.1em solid
+  border-left: var(--vcs-gc-stroke) solid
+  border-top: var(--vcs-gc-stroke) solid
   border-top-left-radius: calc(max(0rem, 0.5em - 0.125rem))
   background: none
   box-sizing: border-box
@@ -457,8 +462,8 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   position: absolute
   top: 0
   height: 50%
-  border-right: 0.1em solid
-  border-bottom: 0.1em solid
+  border-right: var(--vcs-gc-stroke) solid
+  border-bottom: var(--vcs-gc-stroke) solid
   border-bottom-right-radius: calc(max(0rem, 0.5em - 0.125rem))
   background: none
   box-sizing: border-box
@@ -469,8 +474,8 @@ VCS_BRANCH_PICKER_INSET = 0.25em
   position: absolute
   top: 0
   height: 50%
-  border-left: 0.1em solid
-  border-bottom: 0.1em solid
+  border-left: var(--vcs-gc-stroke) solid
+  border-bottom: var(--vcs-gc-stroke) solid
   border-bottom-left-radius: calc(max(0rem, 0.5em - 0.125rem))
   background: none
   box-sizing: border-box
