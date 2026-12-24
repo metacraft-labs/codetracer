@@ -68,21 +68,11 @@ doAssert scratchHome.len > 0 and userConfigDir.startsWith(scratchHome),
 const shippedDefault = staticRead("../config/default_config.yaml")
 
 proc withHarborUrl(url: string): string =
-  ## The shipped default with `agentHarbor.baseUrl` set to `url`.
-  ##
-  ## The `style: "rail"` and `showDiagnostics: true` lines are dropped:
-  ## the shipped file has `editor.gutter.style` but the native schema
-  ## (`EditorGutterConfigObj`) does not, and this suite is about WHICH file is
-  ## read, not about that drift.
+  ## The shipped default with `agentHarbor.baseUrl` set to `url`. The shipped
+  ## file parses as it is (`config_test.nim`), so nothing else is changed.
   const marker = "agentHarbor:\n  baseUrl: \"\""
   doAssert marker in shippedDefault, "the shipped default changed shape"
-  var lines: seq[string]
-  for line in shippedDefault.replace(marker,
-      "agentHarbor:\n  baseUrl: \"" & url & "\"").splitLines():
-    if line.strip() in ["style: \"rail\"", "showDiagnostics: true"]:
-      continue
-    lines.add line
-  lines.join("\n")
+  shippedDefault.replace(marker, "agentHarbor:\n  baseUrl: \"" & url & "\"")
 
 proc snapshot(dir: string): seq[(string, string, times.Time)] =
   ## Every file under `dir` with its bytes and modification time.

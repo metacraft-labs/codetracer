@@ -73,7 +73,11 @@ type
 
   EditorGutterConfigObj* = object
     ## Editor gutter indicators and controls.
+    style* {.defaultVal: "rail".}: string
+      ## rail | nested | ide-full | compact (`editor_chrome_settings.GutterStyle`;
+      ## the editor reads the word, this schema only has to accept it).
     showGitChanges* {.defaultVal: true.}: bool
+    showDiagnostics* {.defaultVal: true.}: bool
     showFoldControls* {.defaultVal: "mouseover".}: string
       ## mouseover | always | never
     highlightActiveLineNumber* {.defaultVal: true.}: bool
@@ -232,8 +236,8 @@ type
         )
       ),
       gutter: EditorGutterConfigObj(
-        showGitChanges: true, showFoldControls: "mouseover",
-        highlightActiveLineNumber: true
+        style: "rail", showGitChanges: true, showDiagnostics: true,
+        showFoldControls: "mouseover", highlightActiveLineNumber: true
       ),
       statusBar: EditorStatusBarConfigObj(
         visible: true, compact: false,
