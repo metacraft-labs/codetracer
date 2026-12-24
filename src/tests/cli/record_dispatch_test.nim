@@ -249,6 +249,38 @@ suite "ct record dispatch table":
         checkpoint("  expected argv fragment: " & fragment)
         check fragment in args
 
+  test "the Python recorder is started the way the caller resolved it":
+    # The three shapes `python_recorder.resolvePythonRecorder` can answer with
+    # differ only in what comes before the recorder's own arguments.
+    let s = sel(LangPythonDb)
+    let own = @["--out-dir", TraceFolder, Program]
+    let viaModule = RecorderCommand(
+      exe: "/venv/bin/python", args: @["-m", "codetracer_python_recorder"])
+    let viaExe = RecorderCommand(exe: "/opt/bin/codetracer-python-recorder")
+    for command in [viaModule, viaExe]:
+      checkpoint("command: " & command.exe)
+      let invocation = recorderInvocation(
+        s, Program, TraceFolder, RecorderOptions(pythonRecorder: command))
+      check invocation.exe == command.exe
+      check invocation.args == command.args & own
+      # The presence check sees the same command as the launch.
+      check missingArtifacts(s, command).len == 0
+      let artifact = recorderRequirements(s, command)[^1]
+      check artifact.path == command.exe
+      check artifact.args == command.args
+    check missingArtifacts(s).len == 1
+
+  test "a pytest run goes through the same command":
+    let command = RecorderCommand(
+      exe: "/venv/bin/python", args: @["-m", "codetracer_python_recorder"])
+    let invocation = recorderInvocation(
+      sel(LangPythonDb), "pytest", TraceFolder,
+      RecorderOptions(pythonRecorder: command, pythonTestFramework: "pytest",
+                      pythonTestArgs: @["t.py::test_a", "-v"]))
+    check invocation.exe == command.exe
+    check invocation.args == command.args &
+      @["--out-dir", TraceFolder, "--pytest", "t.py::test_a", "-v"]
+
   test "server support is declared per language":
     for row in DispatchRows:
       checkpoint("language: " & row.lang.toName)
@@ -1030,6 +1062,21 @@ suite "the refused-version message names the stale party (#909)":
     check "update ct" notin text
     check "CODETRACER_NOIR_EXE_PATH" in text
     check "Re-record" notin text
+
+  test "a recorder run as a module is named with its arguments, and PATH is not offered":
+    # PATH is not where that recorder came from, so changing PATH would not
+    # change which recorder runs.
+    let tool = recorderToolFor(sel(LangPythonDb))
+    let python = recorderArtifact(tool, "/venv/bin/python",
+                                  @["-m", "codetracer_python_recorder"])
+    let text = staleRecorderMessage("Python", python, "recorder 0.1",
+                                    "CTFS container", 4, @[5, 6],
+                                    tool.sibling, tool.installHint).join("\n")
+    checkpoint(text)
+    check "`/venv/bin/python -m codetracer_python_recorder --version` reports: recorder 0.1" in text
+    check "CODETRACER_PYTHON_RECORDER_PATH" in text
+    check "for `/venv/bin/python`" in text
+    check "on PATH" notin text
 
   test "a version above what ct reads: ct is out of date, and the advice is to update ct (#909 review)":
     # The recorder is NEWER than this `ct`.  Telling the user the recorder

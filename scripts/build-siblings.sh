@@ -1209,9 +1209,9 @@ sibling_entry \
 
 # Python recorder (PyO3 extension + `codetracer-python-recorder` console
 # script).  Unlike the other recorders this one is a Python package rather than
-# a standalone binary: the desktop core resolves it with
-# `findTool("codetracer-python-recorder")` (src/common/paths.nim), i.e. a plain
-# PATH search for the console script.  `just dev` is the recorder repo's own
+# a standalone binary: the desktop core runs it as a module of the user's
+# interpreter, or as this console script when CODETRACER_PYTHON_RECORDER_PATH
+# or PATH supplies it (src/ct/trace/python_recorder.nim).  `just dev` is the recorder repo's own
 # canonical dev build (`uv run ... maturin develop`), and it drops that console
 # script into the repo's `.venv/bin`, which is the artifact
 # ci/test/launcher-recorder-e2e.sh puts on PATH via the recorder's

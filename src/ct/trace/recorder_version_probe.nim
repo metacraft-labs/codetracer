@@ -33,20 +33,23 @@ const
     ## filling memory.
 
 proc recorderVersionLine*(exe: string,
-                          timeoutMs = RecorderVersionProbeTimeoutMs): string =
-  ## The first non-empty line, stripped, that ``<exe> --version`` prints
+                          timeoutMs = RecorderVersionProbeTimeoutMs,
+                          args: seq[string] = @[]): string =
+  ## The first non-empty line, stripped, that ``<exe> <args> --version`` prints
   ## when it exits 0 within ``timeoutMs``; "" otherwise -- when ``exe`` is
   ## not an executable file, cannot be started, does not answer in time
   ## (it is killed with its process group), is killed by a signal, or exits
   ## non-zero (what a failing ``--version`` prints is an error, not a
-  ## version), or prints nothing.  Never raises.
+  ## version), or prints nothing.  Never raises.  ``args`` selects the
+  ## recorder when ``exe`` is a language runtime (``-m <module>``); without
+  ## them the runtime would report its own version.
   if exe.len == 0 or not fileExists(exe):
     return ""
   try:
     if fpUserExec notin getFilePermissions(exe):
       return ""
     var child = launchProcess(commandSpec(
-      argv = [exe, "--version"],
+      argv = @[exe] & args & @["--version"],
       stdoutLimit = RecorderVersionCaptureLimit,
       stderrLimit = RecorderVersionCaptureLimit,
       createProcessGroup = true))

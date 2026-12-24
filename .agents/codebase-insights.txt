@@ -6981,8 +6981,8 @@ Two traps in the same area, both live:
   --lib` the Python recorder there, copy the `.so` over the package's
   `codetracer_python_recorder.cpython-312-*.so`, and point a fresh
   `--system-site-packages` venv at it with a `.pth` plus a
-  `codetracer-python-recorder` console script (`ct record` finds the recorder
-  ON PATH, `paths.pythonRecorderExe`). The JS recorder likewise
+  `codetracer-python-recorder` console script (`ct record` runs the recorder
+  as a module of the interpreter, `src/ct/trace/python_recorder.nim`). The JS recorder likewise
   (`npx napi build --release` for `crates/recorder_native/index.node`, then
   `npm run build`, with a COPY of the sibling's `node_modules` — its workspace
   links are relative). Nim readers: `CODETRACER_TRACE_FORMAT_NIM_SRC=<pinned>/src`

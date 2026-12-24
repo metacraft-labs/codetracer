@@ -1,7 +1,8 @@
-import std/[os, osproc, streams, strutils, sequtils, strtabs, strformat, json, options],
+import std/[os, osproc, streams, strutils, sequtils, strtabs, strformat, options],
   multitrace,
   native_backend_selection,
-  record_assessment, recorder_dispatch, portable_route, recorder_env,
+  record_assessment, recorder_dispatch, portable_route, python_recorder,
+  recorder_env,
   recorder_output, recorder_spawn, record_lang_forwarding,
   ../../common/[ lang, paths, types, trace_index, config, ct_logging,
                  ct_state_dir ],
@@ -10,173 +11,19 @@ import std/[os, osproc, streams, strutils, sequtils, strtabs, strformat, json, o
   ../online_sharing/upload,
   ../globals
 
-proc stripEnclosingQuotes(value: string): string =
-  ## Remove a single layer of matching quotes from ``value`` if present.
-  if value.len >= 2:
-    let first = value[0]
-    let last = value[^1]
-    if (first == '"' and last == '"') or (first == '\'' and last == '\''):
-      return value[1..^2]
-  value
-
-proc resolveInterpreterCandidate(candidate: string): string =
-  ## Best-effort resolution of an interpreter command or path to an absolute path.
-  var trimmed = candidate.strip()
-  if trimmed.len == 0:
-    return ""
-
-  trimmed = stripEnclosingQuotes(trimmed)
-  trimmed = expandTilde(trimmed)
-
-  let hasPathSeparator = trimmed.contains({'/', '\\'})
-  if hasPathSeparator or trimmed.startsWith("."):
-    try:
-      if fileExists(trimmed):
-        if trimmed.isAbsolute():
-          return trimmed
-        else:
-          return absolutePath(trimmed)
-    except CatchableError:
-      discard
-
-  let direct = findExe(trimmed, followSymlinks=false)
-  if direct.len > 0:
-    return direct
-
-  let wsIdx = trimmed.find({' ', '\t'})
-  if wsIdx != -1:
-    let head = trimmed[0 ..< wsIdx]
-    let headResolved = findExe(head, followSymlinks=false)
-    if headResolved.len > 0:
-      return headResolved
-
-  ""
-
-proc resolvePythonInterpreter(): tuple[path: string, error: string] =
-  ## Resolve the Python interpreter by inspecting common environment variables and PATH.
-  ## Authoritative overrides (env vars) must point to a valid interpreter; otherwise we surface the failure.
-  let envCandidates = @[
-    "CODETRACER_PYTHON_INTERPRETER",
-    "PYTHON_EXECUTABLE",
-    "PYTHONEXECUTABLE",
-    "PYTHON"
-  ]
-
-  for envName in envCandidates:
-    let value = getEnv(envName, "")
-    if value.len > 0:
-      let resolved = resolveInterpreterCandidate(value)
-      if resolved.len > 0:
-        return (resolved, "")
-      else:
-        let trimmedValue = value.strip()
-        let presentedValue = if trimmedValue.len > 0: trimmedValue else: value
-        return ("", fmt"{envName} is set to '{presentedValue}' but it does not resolve to a Python interpreter. Update the variable or unset it to fall back to PATH detection.")
-
-  for binary in ["python3", "python", "py"]:
-    let resolved = resolveInterpreterCandidate(binary)
-    if resolved.len > 0:
-      return (resolved, "")
-
-  ("", "")
-
-type PythonRecorderCheckStatus = enum
-  recorderPresent,
-  recorderMissing,
-  recorderError
-
-proc checkPythonRecorder(interpreter: string): tuple
-    [status: PythonRecorderCheckStatus, version: string, diagnostics: string] =
-  ## Run a short Python snippet to ensure codetracer_python_recorder is importable.
-  const checkPrefix = "CODETRACER_PYTHON_RECORDER_CHECK::"
-  let script = """
-import importlib, importlib.util, json, sys, traceback
-
-result = {"status": "ok", "version": ""}
-try:
-    spec = importlib.util.find_spec("codetracer_python_recorder")
-    if spec is None:
-        result["status"] = "missing"
-    else:
-        module = importlib.import_module("codetracer_python_recorder")
-        version = getattr(module, "__version__", "")
-        if isinstance(version, str):
-            result["version"] = version
-        else:
-            result["version"] = repr(version)
-except Exception as exc:
-    result["status"] = "error"
-    result["error"] = repr(exc)
-    result["traceback"] = traceback.format_exc()
-
-print("CODETRACER_PYTHON_RECORDER_CHECK::" + json.dumps(result))
-if result["status"] == "ok":
-    sys.exit(0)
-elif result["status"] == "missing":
-    sys.exit(3)
-else:
-    sys.exit(4)
-"""
-  let process = startProcess(
-    interpreter,
-    args = @["-c", script],
-    options = {poStdErrToStdOut})
-  let (lines, exitCode) = process.readLines
-
-  var payload = ""
-  for line in lines:
-    if line.startsWith(checkPrefix):
-      if line.len > checkPrefix.len:
-        payload = line[checkPrefix.len .. ^1]
-      else:
-        payload = ""
-
-  var status = recorderError
-  var version = ""
-  var diagnostics = ""
-
-  if payload.len > 0:
-    try:
-      let node = parseJson(payload)
-      if node.kind == JObject:
-        let statusStr = if node.hasKey("status") and node["status"].kind == JString:
-            node["status"].getStr()
-          else:
-            ""
-        case statusStr
-        of "ok":
-          status = recorderPresent
-        of "missing":
-          status = recorderMissing
-        else:
-          status = recorderError
-
-        if node.hasKey("version") and node["version"].kind == JString:
-          version = node["version"].getStr()
-
-        if node.hasKey("error") and node["error"].kind == JString:
-          diagnostics = node["error"].getStr()
-        if node.hasKey("traceback") and node["traceback"].kind == JString:
-          let tb = node["traceback"].getStr()
-          if diagnostics.len > 0:
-            diagnostics.add("\n")
-          diagnostics.add(tb)
-    except CatchableError as parseError:
-      diagnostics = "Failed to parse recorder check output: " & parseError.msg & "\nPayload: " & payload
-  else:
-    diagnostics = lines.join("\n")
-
-  if status == recorderPresent and exitCode == 0:
-    return (recorderPresent, version, diagnostics)
-  elif status == recorderMissing and exitCode == 3:
-    return (recorderMissing, version, diagnostics)
-  elif status == recorderError:
-    if diagnostics.len == 0:
-      diagnostics = lines.join("\n")
-    return (recorderError, version, diagnostics)
-  else:
-    let combined = if diagnostics.len > 0: diagnostics else: lines.join("\n")
-    return (recorderError, version, combined)
+proc pythonRecorderArgs(): seq[string] =
+  ## Check that a Python program can be recorded BEFORE anything is created or
+  ## started, and return what `db-backend-record` needs to reach the same
+  ## answer.  It resolves the recorder again, with the same proc and the
+  ## environment it inherits; only the interpreter is worth passing on, so that
+  ## it is not searched for twice.  ``recorder.note`` is left to that process.
+  let recorder = resolvePythonRecorder()
+  if not recorder.found:
+    for line in recorder.errorLines:
+      echo line
+    quit(1)
+  if recorder.interpreter.len > 0:
+    result = @["--python-interpreter", recorder.interpreter]
 
 proc storeTraceFolderInfoForPid(traceId: string, traceFolder: string, pid: int) =
   ## M-REC-2: ``traceId`` is now a UUIDv7 recording-id string.
@@ -478,36 +325,7 @@ proc record*(lang: string,
 
   if recorderSel.language == slPython and
      recorderSel.approach == raInstrumentedRuntime:
-    let (pythonInterpreter, resolverError) = resolvePythonInterpreter()
-    if resolverError.len > 0:
-      echo "error: " & resolverError
-      quit(1)
-    if pythonInterpreter.len == 0:
-      echo "error: Python interpreter not found. Set CODETRACER_PYTHON_INTERPRETER or ensure `python` is on PATH."
-      quit(1)
-
-    let checkResult = checkPythonRecorder(pythonInterpreter)
-    case checkResult.status
-    of recorderPresent:
-      discard
-    of recorderMissing:
-      echo "error: Python module `codetracer_python_recorder` is not installed for interpreter: " & pythonInterpreter
-      if checkResult.diagnostics.len > 0:
-        echo checkResult.diagnostics
-      echo "help: Install it in that environment with `python -m pip install codetracer_python_recorder`"
-      echo "help: Or point CodeTracer at a different interpreter via CODETRACER_PYTHON_INTERPRETER=/path/to/python"
-      quit(1)
-    of recorderError:
-      echo "error: Failed to import `codetracer_python_recorder` using interpreter: " & pythonInterpreter
-      if checkResult.diagnostics.len > 0:
-        echo checkResult.diagnostics
-      else:
-        echo "help: Inspect the interpreter output above for details."
-      echo "help: Ensure the package is installed and the environment activates correctly before running `ct record`."
-      quit(1)
-
-    pargs.add("--python-interpreter")
-    pargs.add(pythonInterpreter)
+    pargs.add(pythonRecorderArgs())
 
   if KindWasmCargoProject in assessment.kind.specific:
     # WASM Cargo project (the assessment read `wasm32` out of
@@ -722,29 +540,7 @@ proc recordTest*(testName: string, path: string, line: int, column: int, withDif
     quit(0)
   elif lang == LangPythonDb:
     # Python test recording using pytest
-    let (pythonInterpreter, resolverError) = resolvePythonInterpreter()
-    if resolverError.len > 0:
-      echo "error: " & resolverError
-      quit(1)
-    if pythonInterpreter.len == 0:
-      echo "error: Python interpreter not found. Set CODETRACER_PYTHON_INTERPRETER or ensure `python` is on PATH."
-      quit(1)
-
-    let checkResult = checkPythonRecorder(pythonInterpreter)
-    case checkResult.status
-    of recorderPresent:
-      discard
-    of recorderMissing:
-      echo "error: Python module `codetracer_python_recorder` is not installed for interpreter: " & pythonInterpreter
-      if checkResult.diagnostics.len > 0:
-        echo checkResult.diagnostics
-      echo "help: Install it in that environment with `python -m pip install codetracer_python_recorder`"
-      quit(1)
-    of recorderError:
-      echo "error: Failed to import `codetracer_python_recorder` using interpreter: " & pythonInterpreter
-      if checkResult.diagnostics.len > 0:
-        echo checkResult.diagnostics
-      quit(1)
+    let recorderArgs = pythonRecorderArgs()
 
     # Build pytest node ID: path::testName
     let pytestNodeId = fullPath & "::" & testName
@@ -754,8 +550,7 @@ proc recordTest*(testName: string, path: string, line: int, column: int, withDif
     var pargs: seq[string] = @[]
     pargs.add("--lang")
     pargs.add("python")
-    pargs.add("--python-interpreter")
-    pargs.add(pythonInterpreter)
+    pargs.add(recorderArgs)
     pargs.add("--trace-kind")
     pargs.add("db")
     # Pass pytest arguments: --pytest <node_id> (must be last, captures remaining args)

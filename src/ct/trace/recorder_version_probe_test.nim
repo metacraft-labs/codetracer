@@ -53,6 +53,16 @@ suite "recorder --version probe":
       "echo\necho '  tool version = 1.2.3  '\necho second line\n")
     check recorderVersionLine(exe) == "tool version = 1.2.3"
 
+  test "a recorder that is a runtime's module is asked through its arguments":
+    # `python -m <module> --version` is the recorder's version; `python
+    # --version` is Python's.
+    let dir = scratchDir("module")
+    let exe = writeScript(dir, "python",
+      "if [ \"$*\" = '-m the_recorder --version' ]; then echo recorder 4.5\n" &
+      "else echo Python 3.12; fi\n")
+    check recorderVersionLine(exe, args = @["-m", "the_recorder"]) == "recorder 4.5"
+    check recorderVersionLine(exe) == "Python 3.12"
+
   test "a --version that outlives the cap returns within the cap, and its wrapper's child does not survive (#909 review)":
     # The review's case: the direct child is a `/bin/sh` wrapper and the
     # process that holds the output pipe is ITS child.  Killing only the

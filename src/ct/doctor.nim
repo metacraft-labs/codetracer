@@ -16,9 +16,9 @@
 ## particular, it never raises and always exits 0 (the textual
 ## PASS/FAIL is what tests inspect).
 ##
-## We deliberately reuse the existing ``resolvePythonInterpreter`` /
-## ``checkPythonRecorder`` helpers from ``trace/record.nim`` so the
-## doctor stays in lock-step with the actual recording code path.
+## The Python probe follows the interpreter half of
+## ``trace/python_recorder.nim``, which is what `ct record` uses.  It does not
+## know ``CODETRACER_PYTHON_RECORDER_PATH`` or a recorder on ``PATH``.
 
 import
   std/[ os, osproc, strutils, strformat, json ]

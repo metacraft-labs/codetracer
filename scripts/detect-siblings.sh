@@ -818,10 +818,11 @@ unset _ct_flow_repo _ct_cadence_helper
 command -v ct-native-replay &>/dev/null && export CODETRACER_RR_BACKEND_PRESENT=1
 command -v wazero &>/dev/null && export CODETRACER_WASM_RECORDER_PRESENT=1
 
-# Note: Python interpreter detection was removed. The Python recorder is now
-# invoked as a standalone binary (codetracer-python-recorder) found via PATH,
-# just like every other recorder. The venv setup in the nix shell hook handles
-# installing the module and placing the binary on PATH.
+# Note: `ct` runs the Python recorder as a module of
+# CODETRACER_PYTHON_INTERPRETER (exported above), and falls back to a
+# codetracer-python-recorder on PATH only when no interpreter is named
+# (src/ct/trace/python_recorder.nim). The venv setup in the nix shell hook
+# handles installing the module.
 
 # ---------------------------------------------------------------------------
 # Print summary to stderr (unless DETECT_SIBLINGS_QUIET=1)

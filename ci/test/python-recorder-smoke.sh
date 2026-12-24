@@ -44,6 +44,8 @@ TRACE_DIR=$(mktemp -d -t codetracer-python-recorder-smoke-trace-XXXXXX)
 MISSING_VENV_DIR=""
 MISSING_TRACE_DIR=""
 MISSING_INTERP_TRACE_DIR=""
+EMPTY_PATH_DIR=""
+ONE_VAR_TRACE_DIRS=()
 
 cleanup() {
 	if type deactivate >/dev/null 2>&1; then
@@ -58,6 +60,9 @@ cleanup() {
 	fi
 	if [[ -n ${MISSING_INTERP_TRACE_DIR} ]]; then
 		rm -rf "${MISSING_INTERP_TRACE_DIR}"
+	fi
+	if [[ -n ${EMPTY_PATH_DIR} ]]; then
+		rm -rf "${EMPTY_PATH_DIR}" "${ONE_VAR_TRACE_DIRS[@]}"
 	fi
 }
 trap cleanup EXIT
@@ -107,6 +112,30 @@ if [[ ${#CT_FILES[@]} -ne 1 ]]; then
 fi
 
 echo '###############################################################################'
+echo "Recording with no recorder on PATH, one variable at a time"
+echo '###############################################################################'
+
+# An installed CodeTracer ships no Python recorder, so these two variables are
+# how a user without the recorder on PATH names one.  PATH is an empty
+# directory: whatever records was found through the variable alone.
+EMPTY_PATH_DIR=$(mktemp -d -t codetracer-python-recorder-empty-path-XXXXXX)
+CT_ABS="$(command -v "${CT_BIN}")"
+for variable in \
+	"CODETRACER_PYTHON_INTERPRETER=${VENV_DIR}/bin/python" \
+	"CODETRACER_PYTHON_RECORDER_PATH=${VENV_DIR}/bin/codetracer-python-recorder"; do
+	ONE_VAR_TRACE_DIR=$(mktemp -d -t codetracer-python-recorder-one-var-trace-XXXXXX)
+	ONE_VAR_TRACE_DIRS+=("${ONE_VAR_TRACE_DIR}")
+	env -u CODETRACER_PYTHON_INTERPRETER -u CODETRACER_PYTHON_RECORDER_PATH \
+		-u PYTHON_EXECUTABLE -u PYTHONEXECUTABLE -u PYTHON \
+		"${variable}" PATH="${EMPTY_PATH_DIR}" \
+		"${CT_ABS}" record -o="${ONE_VAR_TRACE_DIR}" "${TRACE_PROGRAM}"
+	if [[ -z $(find "${ONE_VAR_TRACE_DIR}" -maxdepth 1 -name '*.ct' -print -quit) ]]; then
+		echo "error: ct record with only ${variable%%=*} set wrote no .ct container"
+		exit 1
+	fi
+done
+
+echo '###############################################################################'
 echo "Verifying failure mode when recorder module is missing"
 echo '###############################################################################'
 
@@ -117,8 +146,12 @@ MISSING_VENV_DIR=$(mktemp -d -t codetracer-python-recorder-missing-venv-XXXXXX)
 
 MISSING_TRACE_DIR=$(mktemp -d -t codetracer-python-recorder-missing-trace-XXXXXX)
 
+# Without PYTHONPATH too: a dev shell exports one that reaches the recorder's
+# package, which would hand this venv the module exactly as
+# --system-site-packages would (see the venvs above), and `ct` would rightly
+# record with it.
 set +e
-MISSING_OUTPUT=$(CODETRACER_PYTHON_INTERPRETER="${MISSING_VENV_DIR}/bin/python" "${CT_BIN}" record -o="${MISSING_TRACE_DIR}" "${TRACE_PROGRAM}" 2>&1)
+MISSING_OUTPUT=$(env -u PYTHONPATH CODETRACER_PYTHON_INTERPRETER="${MISSING_VENV_DIR}/bin/python" "${CT_BIN}" record -o="${MISSING_TRACE_DIR}" "${TRACE_PROGRAM}" 2>&1)
 STATUS=$?
 set -e
 
@@ -134,7 +167,7 @@ if ! grep -q "codetracer_python_recorder" <<<"${MISSING_OUTPUT}"; then
 	exit 1
 fi
 
-if ! grep -q "pip install codetracer_python_recorder" <<<"${MISSING_OUTPUT}"; then
+if ! grep -q -e "-m pip install ./codetracer-python-recorder" <<<"${MISSING_OUTPUT}"; then
 	echo "error: failure output did not include installation guidance"
 	echo "${MISSING_OUTPUT}"
 	exit 1
@@ -188,14 +221,14 @@ PYTEST_TEST_FILE="${ROOT_DIR}/test-programs/py_pytest_example/test_calculator.py
 RECORD_TEST_OUTPUT=$("${CT_BIN}" record-test test_add_positive "${PYTEST_TEST_FILE}" 17 0 2>&1)
 echo "${RECORD_TEST_OUTPUT}"
 
-# Verify the output contains a traceId
-if ! grep -q "traceId:" <<<"${RECORD_TEST_OUTPUT}"; then
-	echo "error: ct record-test did not output traceId"
+# Verify the output contains a recordingId
+if ! grep -q "recordingId:" <<<"${RECORD_TEST_OUTPUT}"; then
+	echo "error: ct record-test did not output recordingId"
 	exit 1
 fi
 
 # Extract trace ID and verify the trace exists
-PYTEST_TRACE_ID=$(echo "${RECORD_TEST_OUTPUT}" | grep "traceId:" | tail -1 | sed 's/.*traceId://')
+PYTEST_TRACE_ID=$(echo "${RECORD_TEST_OUTPUT}" | grep "recordingId:" | tail -1 | sed 's/.*recordingId://')
 if [[ -z ${PYTEST_TRACE_ID} ]]; then
 	echo "error: could not extract trace ID from ct record-test output"
 	exit 1

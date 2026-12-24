@@ -261,9 +261,10 @@ if (isWindows && !process.env.CODETRACER_PYTHON_INTERPRETER && !process.env.CODE
   }
 }
 
-// On Windows, `ct record` for Python traces uses the `codetracer-python-recorder`
-// console script, which it discovers on PATH (src/common/paths.nim:
-// `pythonRecorderExe = findTool("codetracer-python-recorder")`).  The recorder
+// On Windows, `ct record` for Python traces runs the recorder as a module of
+// CODETRACER_PYTHON_INTERPRETER, or the `codetracer-python-recorder` console
+// script on PATH when no interpreter is named
+// (src/ct/trace/python_recorder.nim).  The recorder
 // is a PyO3/maturin package installed into the codetracer-python-recorder
 // sibling repo's virtualenv.  When that venv is present, prepend its
 // Scripts/ directory to PATH so the recorder resolves, and point the

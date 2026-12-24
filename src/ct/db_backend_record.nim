@@ -10,6 +10,7 @@ import std/[ options, os, osproc, strutils, strformat, sequtils, json ],
   trace/recorder_dispatch,
   trace/recorder_output,
   trace/nim_sources,
+  trace/python_recorder,
   trace/recorder_version_probe,
   trace/record_assessment,
   trace/shell
@@ -40,17 +41,19 @@ template importRecorderOutput(recorderName: string, recorder: RecorderArtifact,
   except TraceFormatVersionRefused as refusal:
     let artifact = recorder
     let reported =
-      if artifact.loaded: "" else: recorderVersionLine(artifact.path)
+      if artifact.loaded: ""
+      else: recorderVersionLine(artifact.path, args = artifact.args)
     for line in staleRecorderMessage(recorderName, artifact, reported,
                                      refusal.part, refusal.found,
                                      refusal.readable, sibling, installHint):
       errorMessage line
     quit(1)
 
-proc recorderArtifactOf(sel: RecorderSelector, exe: string): RecorderArtifact =
+proc recorderArtifactOf(sel: RecorderSelector, exe: string,
+                        pythonRecorder = RecorderCommand()): RecorderArtifact =
   ## The recorder half of ``sel``'s toolchain (label, override, resolved
   ## path), or -- for a selector the table has none for -- ``exe`` itself.
-  for artifact in recorderRequirements(sel):
+  for artifact in recorderRequirements(sel, pythonRecorder):
     if artifact.kind == raRecorder and artifact.path.len > 0:
       return artifact
   RecorderArtifact(kind: raRecorder, label: exe.extractFilename, path: exe)
@@ -351,7 +354,8 @@ proc recordNativeServer(
     importTrace(traceFolder, recordingId, recordPid, LangUnknown,
                 DB_SELF_CONTAINED_DEFAULT, traceKind = "rr")
 
-proc requireRecorder(sel: RecorderSelector) =
+proc requireRecorder(sel: RecorderSelector,
+                     pythonRecorder = RecorderCommand()) =
   ## Fail with a precise, actionable message when a target's recording
   ## toolchain is not installed — never fall through to a different backend
   ## and never spawn the empty string.
@@ -364,11 +368,10 @@ proc requireRecorder(sel: RecorderSelector) =
   ## and passed straight to ``startProcess``.  When the lookup failed the exe
   ## was ``""``, ``startProcess`` raised, ``record``'s ``except
   ## CatchableError`` swallowed it, and ``ct`` registered a trace for a
-  ## recording that never ran.  The Python arm in ``src/ct/trace/record.nim``
-  ## already modelled the right behaviour (``checkPythonRecorder`` → "install
-  ## it with …"); this brings every other language up to that bar, using the
-  ## per-language remedy table in ``trace/recorder_dispatch.nim``.
-  let missing = missingArtifacts(sel)
+  ## recording that never ran.  The remedies come from the per-language table
+  ## in ``trace/recorder_dispatch.nim``; Python's come from
+  ## ``trace/python_recorder.nim`` (``requirePythonRecorder``).
+  let missing = missingArtifacts(sel, pythonRecorder)
   let tool = recorderToolFor(sel)
   if tool.supported and missing.len == 0:
     return
@@ -376,13 +379,27 @@ proc requireRecorder(sel: RecorderSelector) =
     errorMessage line
   quit(1)
 
+proc requirePythonRecorder(pythonInterpreter: string): RecorderCommand =
+  ## The command that records a Python program, or a message and exit 1.  The
+  ## same resolution `ct record` has already done when it started this process;
+  ## `db-backend-record` can also be run directly.
+  let recorder = resolvePythonRecorder(pythonInterpreter)
+  if not recorder.found:
+    for line in recorder.errorLines:
+      errorMessage line
+    quit(1)
+  if recorder.note.len > 0:
+    errorMessage recorder.note
+  recorder.command
+
 proc recordDb(
     sel: RecorderSelector,
     lang: Lang,
     program: string, args: seq[string],
     backend: string, traceFolder: string, stylusTrace: string,
     # M-REC-3: UUIDv7 recording-id string; empty == NO_RECORDING_ID.
-    recordingId: string, pythonActivationPath: string = "",
+    recordingId: string, pythonInterpreter: string = "",
+    pythonActivationPath: string = "",
     pythonTestFramework: string = "", pythonTestArgs: seq[string] = @[],
     server: bool = false, noirTestName: string = ""): Trace =
   ## `sel` selects the recorder; `lang` is the summary the recording is
@@ -397,7 +414,12 @@ proc recordDb(
   ## here — `sel` does not carry it (no recorder is selected by a toolchain),
   ## and writing a guessed one is exactly what design Q1 forbids.
 
-  requireRecorder(sel)
+  let pythonRecorder =
+    if sel.language == slPython and sel.approach == raInstrumentedRuntime:
+      requirePythonRecorder(pythonInterpreter)
+    else:
+      RecorderCommand()
+  requireRecorder(sel, pythonRecorder)
   if sel.targetIsa == tiAcir and backend.len > 0 and backend != "plonky2":
     echo fmt"error: unsupported backend: {backend}"
     quit(1)
@@ -416,6 +438,7 @@ proc recordDb(
     RecorderOptions(
       backend: backend,
       stylusTrace: stylusTrace,
+      pythonRecorder: pythonRecorder,
       pythonActivationPath: pythonActivationPath,
       pythonTestFramework: pythonTestFramework,
       pythonTestArgs: pythonTestArgs,
@@ -466,7 +489,8 @@ proc recordDb(
 
   let tool = recorderToolFor(sel)
   result = importRecorderOutput(displayName(sel),
-                                recorderArtifactOf(sel, invocation.exe),
+                                recorderArtifactOf(sel, invocation.exe,
+                                                   pythonRecorder),
                                 tool.sibling, tool.installHint):
     importTrace(
       traceFolder, recordingId, recordPid, lang, DB_SELF_CONTAINED_DEFAULT,
@@ -638,6 +662,7 @@ proc record(
         outputFolder,
         stylusTrace,
         traceId,
+        pythonInterpreter = pythonInterpreter,
         pythonActivationPath = activationPathResolved,
         pythonTestFramework = pythonTestFramework,
         pythonTestArgs = pythonTestArgs,
