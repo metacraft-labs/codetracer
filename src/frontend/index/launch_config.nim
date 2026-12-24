@@ -51,6 +51,11 @@ type
     applyEditInterpreter*: cstring
       ## Optional executable used to run that command (a Python interpreter,
       ## typically, on hosts where the script is not directly executable).
+    applyOnSave*: bool
+      ## Whether saving a file of the project runs `applyEditCommand` on it
+      ## (`--edit-file <path>`) while the session is open. Off unless the
+      ## configuration says `true`, so a command that knows only `--edit` never
+      ## receives an argument it does not understand.
     sessionDir*: cstring
       ## Where the coordinator's session lives. Optional; defaults to a
       ## pid-keyed directory under CodeTracer's temp path. Worth setting
@@ -97,6 +102,8 @@ proc substituteVariables(value: cstring, workspaceFolder: cstring): cstring =
   res = res.replace("${workspaceFolderBasename}", ($workspaceFolder).splitPath().tail)
   # Add more variable substitutions as needed
   res.cstring
+
+proc isJsTrue(value: JsObject): bool {.importjs: "(# === true)".}
 
 proc parseLaunchJson*(launchJsonPath: cstring, workspaceFolder: cstring): seq[LaunchConfig] =
   ## Parse a VS Code launch.json file and return launch configurations
@@ -186,12 +193,15 @@ proc parseLaunchJson*(launchJsonPath: cstring, workspaceFolder: cstring): seq[La
             0
           else:
             cast[int](hcrObj[key])
+        proc hcrBool(key: cstring): bool =
+          isJsTrue(hcrObj[key])
         launchConfig.hcr = HcrLaunchSettings(
           platform: hcrString(cstring"platform"),
           coordinator: hcrString(cstring"coordinator"),
           targetSymbol: hcrString(cstring"targetSymbol"),
           applyEditCommand: hcrString(cstring"applyEditCommand"),
           applyEditInterpreter: hcrString(cstring"applyEditInterpreter"),
+          applyOnSave: hcrBool(cstring"applyOnSave"),
           sessionDir: hcrString(cstring"sessionDir"),
           agentSocketEnv: hcrString(cstring"agentSocketEnv"),
           agentDll: hcrString(cstring"agentDll"),

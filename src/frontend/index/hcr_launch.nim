@@ -146,6 +146,7 @@ type
     startupOrder: string
     applyEditCommand: string
     applyEditInterpreter: string
+    applyOnSave: bool
     coordinator: JsObject
     target: JsObject
     coordinatorPid: int
@@ -203,6 +204,11 @@ proc activeHcrApplyEditInterpreter*(): cstring =
     cstring""
   else:
     cstring(activeSession.applyEditInterpreter)
+
+proc activeHcrApplyOnSave*(): bool =
+  ## Whether a READY session opened by this process applies saved files.
+  not activeSession.isNil and activeSession.phase == hcrReady and
+    activeSession.applyOnSave
 
 proc sendSessionStatus(phase: HcrSessionPhase, status: cstring, message: cstring,
                        remedy: cstring = cstring"") =
@@ -495,6 +501,7 @@ proc launchUnderHcr(configName: string) {.async.} =
     startupOrder: startupOrder,
     applyEditCommand: $settings.applyEditCommand,
     applyEditInterpreter: $settings.applyEditInterpreter,
+    applyOnSave: settings.applyOnSave,
     coordinatorPid: 0,
     targetPid: 0,
     targetExitCode: -1,

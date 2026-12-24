@@ -5827,6 +5827,10 @@ proc onHcrApplyEditResult(sender: js, response: js) =
   if status == cstring"applied":
     text = cstring("Apply Edit & Hot-Reload: applied — " & $message)
     data.viewsApi.successMessage(text)
+  elif status == cstring"nothing-to-reload":
+    # A saved file that changes no running code is not a failure.
+    text = cstring("Apply Edit & Hot-Reload: nothing to reload — " & $message)
+    data.viewsApi.infoMessage(text)
   else:
     var head = "Apply Edit & Hot-Reload refused: " & $status
     if surfaceRow.len > 0:

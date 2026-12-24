@@ -412,7 +412,13 @@ var savesInFlight* = 0
   ## editors before it asks for the run (Edit-Mode-Toolbar.md EMT-D17), the
   ## messages arrive in that order, and the recording must see the writes.
 
-proc onSaveFile*(sender: js, response: jsobject(name=cstring, raw=cstring, saveAs=bool)) {.async.} =
+var afterFileWritten*: proc(path: cstring, request: JsObject) = nil
+  ## Called after `onSaveFile` has written a file and answered the renderer,
+  ## with the save request.
+
+proc onSaveFile*(sender: js, response: jsobject(name=cstring, raw=cstring, saveAs=bool, tab=JsObject)) {.async.} =
+  # `tab` is declared although only `answerFor` reads it: Nim copies the
+  # request field by field, and an undeclared field would be lost.
   inc savesInFlight
   defer: dec savesInFlight
   try:
@@ -429,6 +435,13 @@ proc onSaveFile*(sender: js, response: jsobject(name=cstring, raw=cstring, saveA
     errorPrint "save-file error: ", getCurrentExceptionMsg()
     mainWindow.webContents.send "CODETRACER::save-file-error",
       answerFor(response.toJs, js{name: response.name, error: cstring(getCurrentExceptionMsg())})
+    return
+  if not afterFileWritten.isNil:
+    # The save has succeeded: nothing that follows may turn it into a failure.
+    try:
+      afterFileWritten(response.name, response.toJs)
+    except:
+      errorPrint "after saving ", response.name, ": ", getCurrentExceptionMsg()
 
 proc untitledSaveSuggestion*(bufferName: string): string =
   ## The name to pre-fill the save dialog with, for a buffer that has no path.
