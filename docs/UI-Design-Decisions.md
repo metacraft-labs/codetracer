@@ -3335,6 +3335,157 @@ src/frontend/styles/components/welcome_screen.styl :: control-button-active()
 src/frontend/styles/components/agent_harbor_composer.styl :: control-button-active()
 ```
 
+### D-112: The ⌘P box finds what you typed and says what it found
+
+The ⌘P box (command palette) had small faults that made it look broken
+(review, 2026-12-23). Fixed together, keeping its current look:
+
+- **Files show the name, then the folder.** A file row was the whole path
+  from the disk's root. It is now the file name, with the folder inside the
+  project after it in the dim sublabel (the project's name for a file at its
+  top). Typing matches the path inside the project only, without typos, so
+  "main" no longer brings up a dozen near-misses.
+- **The letters that matched are in the brand colour**
+  (`colors-ui-text-primary-active`), in file, command and symbol rows.
+- **Typed text is not drawn twice.** The grey hint after the typed text
+  (Tab completes it) used to repaint the typed letters too, so they looked
+  bold. The hint now shows only when it starts with exactly what was typed;
+  Tab completes with the proper capitals (":vi" + Tab gives ":View: ").
+- **":" on its own lists every command**, in menu order. A menu folder
+  (CodeTracer, File, View…) has a chevron at its right; Enter or a click opens
+  its items in the box instead of closing it. macOS system menu items
+  (Select All, Hide Others…) are not listed: they do nothing here.
+- **Message rows are not results.** "Type the text to find in all files",
+  "This recording has no symbol index yet" and the build-task warning are drawn
+  in the subtle colour, are never chosen, are skipped by ↑ ↓, and do nothing on
+  Enter or a click.
+- **":grep" says what Enter will do**: one row, "Search all files for “X”",
+  with "Find in Files" after it. Enter shows the matches in Find in Files.
+- **Nothing found says what found nothing**: "No files match “x”", "No
+  commands match “x”", "No symbols match “x”". The message sits in the shared
+  dropdown frame (`dropdown-surface()`), at the gap every dropdown keeps below
+  its field, one row high, with no shadow or extra border.
+- **The list has room for whole rows** (36px each, plus the 4px inset), so a
+  short list has no stray scrollbar. (8 rows here; D-113 makes it ten rows
+  plus two section headings.)
+- **A menu's "›" is drawn in the icon colour** (D-86): #C8C8C8 in the dark
+  theme, the row's text colour in the light one. It was a fixed #DDDDDD
+  drawing that all but vanished on the light theme's rows. One rule in the
+  shared menu row, so every menu with a "›" changes with the palette.
+
+The bigger redesign (a start screen with recent files and the list of modes,
+section headers, key hints) is D-113. (Nikolay, 2026-12-23)
+
+```guard
+src/frontend/viewmodel/views/isonim_command_palette_view.nim :: parts.add "command-note"
+src/frontend/viewmodel/views/isonim_command_palette_view.nim :: span(class = "command-result-match"):
+src/frontend/viewmodel/views/isonim_command_palette_view.nim :: span(class = "ct-menu-item-trailing"):
+src/frontend/styles/components/command-palette.styl :: .command-input-placeholder-typed
+src/frontend/ui_js.nim :: if not node.role.isNil and node.role.len > 0:
+src/frontend/ui/command.nim :: Search all files for \u201C{pattern}\u201D
+src/frontend/viewmodel/viewmodels/fuzzy_marks.nim :: proc matchPositions*(target, query: string): seq[int] =
+src/frontend/styles/components/menu_item.styl :: stroke='black' stroke-linejoin='round'/%3E%3C/svg%3E")
+```
+
+### D-113: The ⌘P box opens on a start screen, with headed sections
+
+The redesign of the ⌘P box (command palette), on top of D-112's fixes, as the
+review proposed it and Nikolay chose (2026-12-23/24: recent files and the
+modes on the start screen; the list as wide as the box; the detail on the
+same line as the name; section headings; no key hints — first on the start
+screen only, then removed, 2026-12-24).
+The box, its size and its place stay as they are (D-106), and every row is
+still the design system's menu row (36px, 14px, the 4px inset).
+
+- **The start screen.** The box lists something the moment it opens; it was
+  empty until a key was typed. First "Recent files": up to three files opened
+  in this window, newest first (or, before any, the files open in the
+  editor). Then "Search for": Commands `:`, Symbols `:sym`, Text in all files
+  `:grep`, Build tasks `:build:`, Ask the agent `/ai`. Choosing a mode types
+  its prefix into the field, so the prefixes teach themselves. The recent
+  files last while the window is open; a restart starts the list afresh.
+- **Every row: name, dim detail, and its right side. No icon.** The rows
+  had a design-system icon on the left for a day; Nikolay had them removed
+  (2026-12-24: "remove the icons on the left"). A message row shows its kind
+  by its colour (D-112). The detail is right after the name, dim: a file's folder, the menu
+  a command is in, a build task's command (in the code font), a symbol's kind
+  and place. At the right: a command's shortcut (as every menu prints it,
+  D-109), a pill (D-90) with a mode's prefix or a build task's "default", or
+  a folder's chevron.
+- **Section headings**, quiet and in sentence case: Recent files, Search for,
+  Files, Commands (or the folder's name inside `:View: `), Symbols, Build
+  tasks. While searching, a heading also counts its rows.
+- **A search is never a dead end.** Nothing found says what found nothing,
+  then offers the other searches for the same text: "Search commands for “x”"
+  (types `:x`) and "Search the text for “x”" (runs `:grep x`). A recording
+  with no symbol index says so and offers "Search
+  the text for “x” instead".
+- **The list is as tall as ten rows and two headings**, so the start screen
+  never scrolls. The arrow keys keep the chosen row in view measuring the rows
+  themselves, since headings make them uneven. While it scrolls, its scrollbar
+  fills the whole strip beside the rows (the 4px inset and the 6px bar), not
+  6px of it; D-114 made that the rule for every menu.
+- **A click on a mode or a menu folder leaves the keyboard in the field**, so
+  typing goes on and Esc still closes the box.
+
+Not done here (engineering): remembering recent files across restarts,
+ranking recently used commands first, and a "Searching…" state for slow
+modes. The placeholder text is the omnibar's shared one (PLAT-49) and stays.
+
+```guard
+src/frontend/ui/command.nim :: proc startScreenResults(self: CommandPaletteComponent): seq[CommandPanelResult] =
+src/frontend/ui/command.nim :: proc noMatchResults(value: string): seq[CommandPanelResult] =
+src/frontend/ui/command.nim :: focusPaletteField(self.inputField.toJs)
+src/frontend/renderer.nim :: firePaletteInput(data.ui.commandPalette.inputField.toJs)
+src/frontend/utils.nim :: var recentSourcePaths*: seq[cstring]
+src/frontend/ui_js.nim :: menu: (if parent.isNil or depth < 2: cstring"" else: parent.name),
+src/frontend/viewmodel/views/isonim_command_palette_view.nim :: proc renderSectionHeader[R, N](r: R; title: string; count: int;
+src/frontend/styles/components/command-palette.styl :: COMMAND_RESULTS_ROWS = 10
+src/frontend/styles/components/command-palette.styl :: .command-result-tag
+```
+
+### D-114: Every menu has 6px corners, and its scrollbar fills its strip
+
+Nikolay, 2026-12-24, after D-113: "6px corners and full scrollbar on all
+dropdowns".
+
+- **Corners.** Every menu box has DROPDOWN_RADIUS, 6px (D-61). The command
+  palette's list still had 4px: `widget_constants.styl` kept the old
+  `DROPDOWN_RADIUS = 0.25rem`, and a sheet that imports it after
+  `shared_widgets.styl` takes that value. It is 6px now. The "show more lines"
+  menu in Unified Diff (2px) and the two old Tracepoint menus (8px) set their
+  own corners; they use DROPDOWN_RADIUS now.
+- **Scrollbar.** Beside a menu's rows is a 10px strip: the 4px inset
+  (DROPDOWN_INSET) and the 6px bar. The bar alone looked thinner than its own
+  track, with an empty 4px gap next to the rows. While a menu scrolls, its
+  right inset goes and its bar is the strip's full 10px (DROPDOWN_LANE_WIDTH).
+  A menu that does not scroll keeps 4px on every side.
+- **One rule, no script.** `dropdown-scroll-lane()` in `shared_widgets.styl`:
+  a scroll-driven animation (`ct-dropdown-lane`) on the menu's own scroll
+  timeline sets the right padding to 0, and a scroll timeline is only active
+  while its box has something to scroll. `dropdown-surface-chrome()` and
+  `dropdown-surface()` call it, so every menu built on them has it; the Call
+  Trace process picker, which paints its own surface, calls it directly. The
+  command palette's own script for this (D-113) is gone. `dropdown-surface()`
+  declares the reveal and the lane in one `animation` list; with reduced
+  motion the reveal goes and the lane stays.
+- **Cost.** One small style pass per frame while a menu is being scrolled, no
+  layout: 59 passes, 16ms in all, over 60 scroll steps on the palette.
+  Needs Chromium 115+; every build ships Electron 40 or newer.
+
+Not changed: the Agent Harbor inbox popover (a panel in a popover, 4px from
+the control radius token) and the collaborators list inside the status-bar
+popover (an inner list with no inset beside its bar).
+
+```guard
+src/frontend/styles/components/widget_constants.styl :: DROPDOWN_RADIUS = 0.375rem
+src/frontend/styles/components/shared_widgets.styl :: DROPDOWN_LANE_WIDTH = DROPDOWN_INSET + DROPDOWN_SCROLLBAR_SIZE
+src/frontend/styles/components/shared_widgets.styl :: animation: ct-dropdown-reveal 120ms ease-out, ct-dropdown-lane linear both
+src/frontend/styles/components/shared_widgets.styl :: dropdown-scroll-lane(true)
+src/frontend/styles/components/calltrace.styl :: dropdown-scroll-lane()
+src/frontend/styles/components/unified_diff.styl :: border-radius DROPDOWN_RADIUS
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have

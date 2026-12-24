@@ -16,8 +16,8 @@ steps:
   - chord: Ctrl+p
   - expect: { at: omnibox, focused: true }
   - type: main.nr
-  - wait: { until: { at: 'omnibox/option[label="src/main.nr"]', kind: file }, timeout: 10s }
-  - click: 'omnibox/option[label="src/main.nr"]'
+  - wait: { until: { at: 'omnibox/option[label="main.nr"]', kind: file }, timeout: 10s }
+  - click: 'omnibox/option[label="main.nr"]'
   - expect: { at: omnibox, absent: true }
   - expect: { at: 'editor[file="main.nr"]', active: true }
   - chord: Ctrl+p

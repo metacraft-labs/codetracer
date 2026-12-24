@@ -7,6 +7,20 @@
 // when the field was resized.
 COMMAND_INPUT_HEIGHT = INPUT_HEIGHT_LG
 COMMAND_INPUT_BOTTOM = COMMAND_INPUT_HEIGHT
+// The results list is as tall as ten 36px rows (menu_item.styl) and two
+// section headings, inside the 4px inset (D-51) above and below, so the start
+// screen (two headings, eight rows) never scrolls and a long list shows ten
+// rows (D-113).  It was `24em`, 287px at the prompt's
+// 12px, 9px short of eight rows, so eight results drew a scroll bar for 9px
+// (D-112).
+COMMAND_ROW_HEIGHT = 2.25rem
+COMMAND_RESULTS_ROWS = 10
+COMMAND_HEADER_HEIGHT = 1.75rem
+COMMAND_RESULTS_MAX_HEIGHT = "calc(%s * %s + 2 * %s + 2 * %s)" % (COMMAND_RESULTS_ROWS COMMAND_ROW_HEIGHT COMMAND_HEADER_HEIGHT DROPDOWN_INSET)
+// The no-results row: one row's height inside the inset, its text where a
+// row's label starts (the inset plus dropdown-surface-row()'s 0.5em at 14px).
+COMMAND_EMPTY_HEIGHT = "calc(%s + 2 * %s)" % (COMMAND_ROW_HEIGHT DROPDOWN_INSET)
+COMMAND_EMPTY_SIDE = "calc(%s + 0.4375rem)" % DROPDOWN_INSET
 
 #command-data
   height: 1.75rem
@@ -96,6 +110,12 @@ COMMAND_INPUT_BOTTOM = COMMAND_INPUT_HEIGHT
     overflow: hidden
     text-overflow: ellipsis
 
+    // The part of the hint the user has already typed: it holds its place, so
+    // the rest starts where the typing ends, but the field draws those
+    // letters — drawn twice they looked bold (D-112).
+    .command-input-placeholder-typed
+      color: transparent
+
   .command-results
     // Same surface as the layout menu beside the panel tabs — one definition,
     // in shared_widgets.styl, so the two cannot drift apart.  The rows are
@@ -106,7 +126,8 @@ COMMAND_INPUT_BOTTOM = COMMAND_INPUT_HEIGHT
     // The rows stand 4px inside the frame, as in every menu (D-51).
     padding: DROPDOWN_INSET
     width: 100%
-    max-height: 24em
+    max-height: COMMAND_RESULTS_MAX_HEIGHT
+    box-sizing: border-box
     overflow-y: auto
     // The gap below the command field.  0.25em resolved against this element's
     // 0.75rem font size, so it was 3px here and 4px in a 16px menu — the same
@@ -117,27 +138,28 @@ COMMAND_INPUT_BOTTOM = COMMAND_INPUT_HEIGHT
     &.hidden
       display: none
 
+    // While the list scrolls, its scrollbar fills the whole strip beside the
+    // rows: `dropdown-surface()` does that for every menu (D-114).
+
     .command-result
       dropdown-surface-row()
 
+  // "No files match …": one quiet row on the results list's own surface, at
+  // the same gap below the field (D-112).  It was a box of its own: flush
+  // against the field, a heavy shadow, a hard-coded grey border, and its text
+  // not centred once the caption bar's rule made it a block.
   .command-empty-overlay
+    dropdown-surface()
     display: flex
     align-items: center
     width: 100%
     box-sizing: border-box
-    height: 2.25rem
-    padding: 0 0.75rem
+    height: COMMAND_EMPTY_HEIGHT
+    margin-top: DROPDOWN_TRIGGER_GAP
+    padding: 0 COMMAND_EMPTY_SIDE
     color: colors-ui-text-primary-body-subtle
-    background: colors-ui-surface-base-raised
     font-family: FONT_UI
     font-size: 0.875rem
-    border: 0.0625em solid #4f4f4f
-    border-top: 0
-    // Bottom corners of the results stack, so the shared menu radius.  `0.5em`
-    // resolved to 6px in the caption bar and 8px in the full-screen palette —
-    // the same strip, two curves.
-    border-radius: 0 0 DROPDOWN_RADIUS DROPDOWN_RADIUS
-    box-shadow: 0 0.75em 2.5em rgba(0, 0, 0, 0.4)
 
     &.hidden
       display: none
@@ -167,51 +189,101 @@ COMMAND_INPUT_BOTTOM = COMMAND_INPUT_HEIGHT
     &::placeholder
       color: by-mode(#a5f3fc, colors-ui-text-information-primary)
 
-  #command-results
-    width: 100%
-    font-size: 0.875em
-    max-height: 18em
-    overflow-y: auto
-    overflow-x: hidden
-    background-color: colors-ui-surface-base-raised
-    border: 0.0625em solid colors-ui-border-tertiary
-    box-shadow: 0 0.75em 2.5em rgba(0, 0, 0, 0.4)
-    margin-top: 0.25rem
-    border-radius: calc(max(0rem, 0.75em - 0.125rem))
-    overflow: hidden
+  // A section's heading (D-113): quiet, sentence case, the count of its rows
+  // at the right while searching.  Painted in the rows' colour, so the list's
+  // own background never shows through as a band (D-109).
+  .command-section-header
+    display: flex
+    align-items: flex-end
+    gap: 0.5rem
+    height: COMMAND_HEADER_HEIGHT
+    // The rows' side padding: dropdown-surface-row()'s 0.5em at 14px, 7px, so
+    // a heading starts where the names under it start (the rows have no icon,
+    // Nikolay 2026-12-24).
+    padding: 0 0.4375rem 0.25rem
+    box-sizing: border-box
+    background: colors-ui-surface-base-raised
+    color: colors-ui-text-primary-body-subtle
+    font-family: FONT_UI
+    font-size: 0.75rem
+    font-weight: by-mode(300, 400)
+    line-height: 1rem
+    user-select: none
 
-    .command-result:last-child
-      border-bottom: none
-
-  .command-results-open
-    margin-top: 0
-
-  .command-result.empty
-      font-family: FONT_UI
+    .command-section-count
+      margin-left: auto
 
   .command-result
-    gap: 0.75em
+    gap: 0.5em
     position: relative
     overflow: hidden
 
-    &.empty
-      display: flex
-      justify-content: center
-      align-items: center
-      min-height: 2.75em
-      color: colors-ui-text-primary-body
+    // The name keeps its room; the dim detail right after it gives way first.
+    .ct-menu-item-label
+      flex: 0 1 auto
+      min-width: 0
 
-    b
+    .command-result-detail
+      flex: 0 100 auto
+      min-width: 0
+      overflow: hidden
+      white-space: nowrap
+      text-overflow: ellipsis
+      color: colors-ui-text-primary-body-subtle
+
+    // A build task's command is program text.
+    .command-result-detail-code
+      font-family: FONT_CODE
+      font-size: 0.75rem
+
+    .command-result-keys
+      margin-left: auto
+      padding-left: 0.5rem
+
+    // A pill (D-90): a mode's prefix, or "default".
+    .command-result-tag
+      ds-badge(false)
+      margin-left: auto
+
+    .command-result-tag-code
+      font-family: FONT_CODE
+      font-weight: 400
+
+    // On the chosen or hovered row the pill keeps its edge: its fill is the
+    // chosen row's grey, so there it takes the list's.
+    &.ct-menu-item--chosen .command-result-tag,
+    &:hover .command-result-tag
+      background: colors-ui-surface-base-raised
+
+    // The letters the query matched, in the brand text colour (D-112).  The
+    // old view drew them as `<b>` in this colour; the IsoNim view printed the
+    // plain name, so nothing showed what matched.  Colour only: the weight
+    // stays the row's.
+    .command-result-match
       color: colors-ui-text-primary-active
 
-  .no-results
-    display: none
+    // A message row (D-112) is read, not chosen: no hover, no pointer, and
+    // the arrow keys pass it by (renderer.nim commandSelectNext).
+    &.command-note
+      cursor: default
 
-  .command-even
-    // background-color: colors-ui-surface-base-panel
+      &:hover
+        background: transparent
 
-  .command-odd
-    // background-color: COMMAND_ODD_BACKGROUND_COLOR
+      .ct-menu-item-label
+        color: colors-ui-text-primary-body-subtle
+
+    // A warning, an error or a success says so in its colour; it looked like
+    // any other choice (the classes were set, no rule drew them).
+    &.command-warn .ct-menu-item-label
+      color: colors-ui-text-warning-primary
+
+    &.command-error .ct-menu-item-label
+      color: colors-ui-text-error-primary
+
+    &.command-success .ct-menu-item-label
+      color: colors-ui-text-success-primary
+
 
 
 
@@ -386,6 +458,7 @@ COMMAND_INPUT_BOTTOM = COMMAND_INPUT_HEIGHT
       top: COMMAND_INPUT_BOTTOM
 
     .command-empty-overlay:not(.hidden)
-      display: block
+      display: flex
       position: absolute
-      top: 1.75rem
+      // Where the field ends, then the same gap as the results list.
+      top: COMMAND_INPUT_BOTTOM

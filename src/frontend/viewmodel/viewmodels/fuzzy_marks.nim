@@ -10,7 +10,7 @@
 ##
 ## Plain Nim over `std/*`, compiled on both backends.
 
-import std/algorithm
+import std/[algorithm, strutils]
 
 proc markMatches*(target: string; indexes: openArray[int];
                   open = "<b>"; close = "</b>"): string =
@@ -35,3 +35,39 @@ proc markMatches*(target: string; indexes: openArray[int];
     result.add close
     last = i + 1
   result.add target[last ..< target.len]
+
+proc matchPositions*(target, query: string): seq[int] =
+  ## The positions in `target` of the letters `query` matched, ascending, for
+  ## drawing them (the palette's rows, D-112). Each word of the query is found
+  ## on its own: as one run of letters where the target holds it whole (any
+  ## capitals), else letter by letter in order. A letter the target lacks (a
+  ## typo the search let through) marks nothing.
+  ##
+  ## Worked out here rather than read from `fuzzysort`: its positions sit on
+  ## the JavaScript result, which the sort by score copies into Nim objects
+  ## without them.
+  proc lower(c: char): char =
+    if c in {'A'..'Z'}: char(ord(c) + 32) else: c
+  var low = newString(target.len)
+  for i, c in target:
+    low[i] = lower(c)
+  var taken = newSeq[bool](target.len)
+  for rawWord in query.splitWhitespace():
+    var word = newString(rawWord.len)
+    for i, c in rawWord:
+      word[i] = lower(c)
+    let at = low.find(word)
+    if at >= 0:
+      for i in at ..< at + word.len:
+        taken[i] = true
+      continue
+    var from0 = 0
+    for c in word:
+      let i = low.find(c, from0)
+      if i < 0:
+        continue
+      taken[i] = true
+      from0 = i + 1
+  for i, t in taken:
+    if t:
+      result.add i

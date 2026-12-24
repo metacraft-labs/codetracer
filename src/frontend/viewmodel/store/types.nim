@@ -1475,6 +1475,27 @@ type
     line*: int
     symbolKind*: string
     snippetSource*: string
+    label*: string
+      ## What the row shows when it differs from ``value`` (a file's name,
+      ## where ``value`` is its path); empty → ``value``.
+    marks*: seq[int]
+      ## Positions in the shown text of the letters the query matched (D-112).
+    detail*: string
+      ## The row's dim second part (a file's folder, a task's command).
+    note*: bool
+      ## A message row: not run by Enter or a click, skipped by the arrows.
+    opensMenu*: bool
+      ## A menu folder: the row ends in the submenu chevron.
+    keys*: string
+      ## A command's keyboard shortcut, at the row's right.
+    tag*: string
+      ## A pill at the row's right (a mode's prefix, "default").
+    tagIsCode*: bool
+      ## The tag is typed text, drawn in the code font.
+    section*: string
+      ## The heading this row is listed under; drawn once per run of rows.
+    detailIsCode*: bool
+      ## The detail is program text (a build command), in the code font.
 
   CommandPaletteMode* = enum
     ## Top-level mode the palette is operating in.  Mirrors the

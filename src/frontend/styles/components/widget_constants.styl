@@ -60,8 +60,10 @@ TRACE_LOG_EDITOR_Z_INDEX = 50
 // the rounding of a menu is a property of "menu", not of the panel it happens
 // to open from.  rem for the same reason as the gap — these menus sit in
 // containers from 12px to 16px, and an em radius drew a different curve in
-// each.
-DROPDOWN_RADIUS = 0.25rem
+// each.  6px (D-61).  Must equal shared_widgets.styl: a sheet that imports
+// this file after that one takes this value, and the command palette's list
+// kept 4px corners after every other menu had 6px (Nikolay, 2026-12-24).
+DROPDOWN_RADIUS = 0.375rem
 
 // Colours the editor pane's sheets need too (flow, text editor): it builds
 // them without button.styl, input.styl or shared_widgets.styl, whose rules

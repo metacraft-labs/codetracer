@@ -2233,6 +2233,22 @@ proc showTab*(data: Data, tab: cstring, noInfoMessage: cstring = cstring"", line
 #    eventually others
 #   the `editorView` is about the editor-specific content: source/target source/instructions/ast or others
 #   lang is .. not used for now actually
+var recentSourcePaths*: seq[cstring]
+  ## The source files opened in this window, most recent first, as `openTab`
+  ## was given them: the ⌘P box's "Recent files" (D-113). Kept while the window
+  ## is open; a restart starts it afresh.
+
+const RecentSourcePathsKept = 20
+
+proc noteRecentSource(name: cstring) =
+  if name.isNil or name.len == 0:
+    return
+  var kept = @[name]
+  for p in recentSourcePaths:
+    if p != name and kept.len < RecentSourcePathsKept:
+      kept.add p
+  recentSourcePaths = kept
+
 proc openTab*(
     data: Data,
     name: cstring,
@@ -2256,6 +2272,8 @@ proc openTab*(
           break
 
   cdebug "editor: openTab: " & $tabName & " " & $editorView
+  if editorView == EditorView.ViewSource:
+    noteRecentSource(tabName)
   # let tabName = if name != "unknown": name else: "NO SOURCE"
   # singleton no info page?
   if not data.services.editor.open.hasKey(tabName):

@@ -1753,6 +1753,11 @@ proc paletteModePrefix(mode: SearchMode): cstring =
   of SearchFindSymbol: cstring":sym "
   else: cstring""
 
+proc firePaletteInput(input: JsObject) {.importjs:
+  "(#)?.dispatchEvent(new Event('input'))".}
+  ## The palette's input handler (`command.onInput`) lists what the field
+  ## holds; a value set from code raises no `input` event of its own.
+
 proc search*(data: Data, mode: SearchMode, query: cstring = cstring"") =
   cdebug fmt"search: {query}"
   if not data.ui.commandPalette.active:
@@ -1780,6 +1785,10 @@ proc search*(data: Data, mode: SearchMode, query: cstring = cstring"") =
         if query.len == 0 and prefix.len > 0 and
            data.ui.commandPalette.inputField.toJs.value.to(cstring).len == 0:
           data.ui.commandPalette.inputField.toJs.value = prefix
+        # List what the field holds now: the start screen for an empty field,
+        # the mode's rows for a prefix (D-113). Nothing was listed until a key
+        # was typed.
+        firePaletteInput(data.ui.commandPalette.inputField.toJs)
     discard windowSetTimeout(focusPaletteInput, 200)
 
   else:
@@ -1795,6 +1804,7 @@ proc search*(data: Data, mode: SearchMode, query: cstring = cstring"") =
           let prefix = paletteModePrefix(mode)
           if prefix.len > 0:
             data.ui.commandPalette.inputField.toJs.value = prefix
+            firePaletteInput(data.ui.commandPalette.inputField.toJs)
         ,
         100
       )
@@ -2692,16 +2702,26 @@ proc restartSubsystem*(data: Data, name: cstring) =
     name
   )
 
+# The arrow keys pass a message row by (`CommandPanelResult.note`, D-112): it
+# is not something Enter can run.
 proc commandSelectPrevious* =
-  if data.ui.commandPalette.selected > 0:
-    data.ui.commandPalette.keyNavigation = true
-    data.ui.commandPalette.selected -= 1
+  let palette = data.ui.commandPalette
+  var i = palette.selected - 1
+  while i >= 0 and palette.results[i].note:
+    i -= 1
+  if i >= 0:
+    palette.keyNavigation = true
+    palette.selected = i
     redrawAll()
 
 proc commandSelectNext* =
-  if data.ui.commandPalette.selected < data.ui.commandPalette.results.len - 1:
-    data.ui.commandPalette.keyNavigation = true
-    data.ui.commandPalette.selected += 1
+  let palette = data.ui.commandPalette
+  var i = palette.selected + 1
+  while i < palette.results.len and palette.results[i].note:
+    i += 1
+  if i < palette.results.len:
+    palette.keyNavigation = true
+    palette.selected = i
     redrawAll()
 
 proc setOpen* =

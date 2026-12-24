@@ -2085,12 +2085,21 @@ proc menuNodeChildren(node: MenuNode): seq[MenuNode] =
   else:
     node.elements
 
-proc getCommand(node: MenuNode, names: var JsAssoc[cstring, Command], parent: Command = nil) =
+proc getCommand(node: MenuNode, names: var JsAssoc[cstring, Command], parent: Command = nil,
+                depth = 0) =
+  ## `depth`: 0 for the menu's root (named after the recording), 1 for the
+  ## menu bar's folders (CodeTracer, File, View…), 2 and more inside them.
   if node.isNil or not node.enabled:
     return
 
   let children = menuNodeChildren(node)
   if children.len == 0:
+    # A macOS system item (`selectAll`, `hideOthers`, `quit`…) is the
+    # operating system's, named by its role, with no action of ours behind
+    # it: the palette listed it under that internal name and could not run
+    # it (D-112).
+    if not node.role.isNil and node.role.len > 0:
+      return
 
     # add node as a subcommand to its parent if it  has one
     if not parent.isNil:
@@ -2102,20 +2111,24 @@ proc getCommand(node: MenuNode, names: var JsAssoc[cstring, Command], parent: Co
     if not names.hasKey(node.name):
       names[node.name] = Command(
         name: node.name,
+        # The folder it is in; not the root, which is the recording's name.
+        menu: (if parent.isNil or depth < 2: cstring"" else: parent.name),
         kind: ActionCommand,
         action: node.action,
         shortcut: displayedChord(node.action))
 
   else:
     # create a parent command from parent
+    let outerMenu = if parent.isNil or depth < 2: cstring"" else: parent.name
     let parent = Command(
       name: node.name,
+      menu: outerMenu,
       kind: ParentCommand,
       subcommands: @[])
 
     # get commands of parent children
     for node in children:
-      node.getCommand(names, parent)
+      node.getCommand(names, parent, depth + 1)
 
 proc getCommands(node: MenuNode): JsAssoc[cstring, Command] =
   var names = JsAssoc[cstring, Command]{}
