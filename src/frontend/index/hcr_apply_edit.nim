@@ -24,6 +24,8 @@ type
     args*: JsObject
     reportPath*: cstring
       ## The file that `args` tell the command to write its report to.
+    ownsReportDir*: bool
+      ## Whether the report's directory is removed once the report is read.
     timeoutMs*: int
       ## Ends a command that runs longer; 0 waits for ever.
 
@@ -123,6 +125,23 @@ proc sessionReportPath*(sessionDir: cstring): cstring =
   inc sessionRuns
   joinPath(sessionDir, cstring(&"apply-edit-{nodePid()}-{sessionRuns}.json"))
 
+proc newReportPath*(): cstring {.importjs: """
+  ((function () {
+    var path = require('path');
+    var dir = require('fs').mkdtempSync(path.join(require('os').tmpdir(), 'ct-hcr-report-'));
+    return path.join(dir, 'apply-edit.json');
+  })()@)
+""".}
+  ## A report file for a run without a session, in a new directory of its own.
+  ## Set `ownsReportDir` for the run.
+
+proc removeDirOf(path: cstring) {.importjs: """
+  (function (p) {
+    try { require('fs').rmSync(require('path').dirname(p), {recursive: true, force: true}); }
+    catch (e) {}
+  })(#)
+""".}
+
 proc startNext()
 
 proc finishRun(run: ApplyEditRun, err: JsObject, stdout, stderr: cstring) =
@@ -132,6 +151,8 @@ proc finishRun(run: ApplyEditRun, err: JsObject, stdout, stderr: cstring) =
   # report is the answer, and its absence is its own named outcome rather than
   # being folded into whichever of the three happened to be true.
   let report = readJsonReport(run.reportPath)
+  if run.ownsReportDir:
+    removeDirOf(run.reportPath)
   if not isJsNull(report):
     sendApplyEditResult(run.request, report.status, report.surfaceRow, report.message,
                         report.remedy)

@@ -29,6 +29,8 @@
 ##    The folder is opened through a link here, and the command gets the path as
 ##    it was saved.
 ## 8. A save that waited until the session ended is dropped.
+## 9. Without a session, a typed edit's report goes to a new directory (mode
+##    700), a different one each time, removed afterwards.
 ##
 ## Lane: `main-process` — `nim js -d:nodejs -d:ctIndex -d:server`, run under
 ## node. Linux and Windows only launch sessions; the scripts need a POSIX shell.
@@ -68,6 +70,8 @@ proc readText(path: cstring): cstring {.importjs:
   "(function (p) { try { return require('fs').readFileSync(p, 'utf8'); } catch (e) { return ''; } })(#)".}
 proc exists(path: cstring): bool {.importjs: "require('fs').existsSync(#)".}
 proc link(target, path: cstring) {.importjs: "require('fs').symlinkSync(#, #)".}
+proc parentPath(path: cstring): cstring {.importjs: "require('path').dirname(#)".}
+proc setEnv(name, value: cstring) {.importjs: "(process.env[#] = #)".}
 proc pause(ms: int): Future[void] {.importjs:
   "new Promise(function (done) { setTimeout(done, #); })".}
 proc savedTab(window: JsObject): int {.importjs: """
@@ -109,6 +113,7 @@ while [ $# -gt 0 ]; do
     --edit|--edit-file) flag=$1; value=$2;;
     --session-dir) dir=$2;;
     --json-out) report=$2;;
+    --driver|--socket|--platform) ;;
     *) echo "UNKNOWN $1" >> "$here/calls";;
   esac
   shift 2
@@ -123,11 +128,12 @@ sleep 0.4
 status=applied
 if [ "$text" = refuse ]; then status=edit-needs-constant; fi
 echo "$flag|$value|$dir|$text|$report" >> "$here/calls"
+stat -c '%a' "$(dirname "$report")" > "$here/mode"
 printf '{"status":"%s","surfaceRow":"","message":"m","remedy":""}' "$status" > "$report"
 rmdir "$here/busy"
 """
 
-const ExpectedChecks = 23
+const ExpectedChecks = 26
 
 proc runCases(dir: cstring) {.async.} =
   let
@@ -271,6 +277,25 @@ proc runCases(dir: cstring) {.async.} =
   ck window.answers.len == 9 and window.answers[^1] == cstring"applied/7",
     "and is not reported as anything: " & $window.answers
   ck $readText(source) == "v5", "and the file is saved"
+
+  # 9. Without a session.
+  setEnv(cstring"CODETRACER_HCR_APPLY_EDIT_CMD", bin & cstring"/command.sh")
+  setEnv(cstring"CODETRACER_HCR_DRIVER", bin & cstring"/coordinator.sh")
+  setEnv(cstring"CODETRACER_HCR_SOCKET", dir & cstring"/socket")
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"a=1", tab: 3})
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"a=2", tab: 3})
+  let oneShot = await settled(10)
+  ck oneShot.len == 10 and window.answers.len == 11 and
+      window.answers[^1] == cstring"applied/3",
+    "typed edits without a session are answered: " & $window.answers
+  if oneShot.len == 10:
+    let reports = [oneShot[8].split('|')[4], oneShot[9].split('|')[4]]
+    ck reports[0] != reports[1] and
+        ($readText(bin & cstring"/mode")).strip() == "700",
+      "each has its own report directory: " & $reports
+    ck not exists(parentPath(cstring(reports[0]))) and
+        not exists(parentPath(cstring(reports[1]))),
+      "and it is removed afterwards"
 
 proc main() {.async.} =
   if hostPlatform() != cstring"linux":

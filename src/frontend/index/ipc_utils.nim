@@ -213,26 +213,21 @@ proc onHcrApplyEdit*(sender: js, response: js) {.async.} =
     return
 
   # Where the command's JSON report is written. `CODETRACER_HCR_REPORT` exists
-  # so the report SURVIVES the run: without a session the default lands in
-  # `TMPDIR`, which a nix dev shell recreates per invocation and removes on
-  # exit, and a measurement whose artifact is gone by the time anyone looks is
-  # one nobody can check.
-  var reportPath = $nodeEnv(cstring"CODETRACER_HCR_REPORT")
-  if reportPath.len == 0 and sessionDir.len > 0:
-    reportPath = $sessionReportPath(sessionDir)
-  if reportPath.len == 0:
-    var tmpDir = $nodeEnv(cstring"TMPDIR")
-    if tmpDir.len == 0:
-      tmpDir = $nodeEnv(cstring"TEMP")
-    if tmpDir.len == 0:
-      tmpDir = "/tmp"
-    reportPath = tmpDir & "/ct-hcr-apply-edit-report.json"
+  # so the report SURVIVES the run: without a session the default is removed
+  # once it is read, and a measurement whose artifact is gone by the time
+  # anyone looks is one nobody can check.
+  let namedReport = nodeEnv(cstring"CODETRACER_HCR_REPORT")
+  let ownsReportDir = namedReport.len == 0 and sessionDir.len == 0
+  let reportPath =
+    if namedReport.len > 0: namedReport
+    elif ownsReportDir: newReportPath()
+    else: sessionReportPath(sessionDir)
   let args =
     if sessionDir.len > 0:
-      applyEditSessionArgs(edit, sessionDir, cstring(reportPath))
+      applyEditSessionArgs(edit, sessionDir, reportPath)
     else:
       applyEditArgs(
-        edit, socketPath, driver, cstring(reportPath),
+        edit, socketPath, driver, reportPath,
         nodeEnv(cstring"CODETRACER_HCR_WAIT_FOR"),
         nodeEnv(cstring"CODETRACER_HCR_MARKER"),
         nodeEnv(cstring"CODETRACER_HCR_MARKER_TIMEOUT_MS"),
@@ -249,7 +244,8 @@ proc onHcrApplyEdit*(sender: js, response: js) {.async.} =
     command: command,
     interpreter: interpreter,
     args: args,
-    reportPath: cstring(reportPath),
+    reportPath: reportPath,
+    ownsReportDir: ownsReportDir,
     timeoutMs: if sessionDir.len > 0: sessionRunTimeoutMs else: 0))
 
 var findInFilesRuns = newFindInFilesService()
