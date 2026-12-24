@@ -29,13 +29,32 @@
 ##
 ## No mocks: real files and the real `loadConfig`. Lane: common-units.
 
-import std / [os, osproc, posix, streams, strutils, times, unittest]
+import std / [os, osproc, posix, streams, strtabs, strutils, times, unittest]
 
 import config
 
 const
   userHarborUrl = "http://harbor.user-config.test:8080"
   ReportChild = "--no-replace-report-child"
+
+# `loadConfig` falls back to the shipped default at `config.configDir`, which
+# is `<CODETRACER_PREFIX>/config` and fixed when the process starts. Outside a
+# `ct` entrypoint nothing sets CODETRACER_PREFIX (the dev environment leaves
+# it out on purpose, and neither this suite's recipe nor its lane sets it), so
+# the default would be `<unknown>/config/default_config.yaml`. The suite then
+# runs itself once more with the prefix set to this tree's own `src`, which
+# holds `config/default_config.yaml`, as `config_user_only_test.nim` does for
+# the child it starts; a prefix that already holds a default is kept.
+const TreeSrc = currentSourcePath().parentDir().parentDir()
+if not fileExists(configDir / defaultConfigPath):
+  doAssert getEnv("CODETRACER_PREFIX") != TreeSrc,
+    "config_no_replace_test: " & TreeSrc & "/config holds no " & defaultConfigPath
+  var env = newStringTable(modeCaseSensitive)
+  for k, v in envPairs(): env[k] = v
+  env["CODETRACER_PREFIX"] = TreeSrc
+  let again = startProcess(getAppFilename(), args = commandLineParams(), env = env,
+                           options = {poParentStreams})
+  quit(again.waitForExit())
 
 if paramCount() >= 1 and paramStr(1) == ReportChild:
   # Claim 4's child: one `loadConfig`, printing the server the run was given.
