@@ -7,6 +7,8 @@
 ## - A command that runs too long is asked to stop, and killed when it does not.
 ##   Both reach every process it started, except one that moved itself to a
 ##   process group of its own.
+## - A command that still runs when this process exits is ended the same way.
+##   The exit does not wait for it.
 ## - Output is only for messages. What exceeds the limit is dropped, and the
 ##   command runs on.
 
@@ -33,6 +35,7 @@ proc runCommand*(command: cstring, args: JsObject, cwd: cstring,
     function finish() {
       if (finished) { return; }
       finished = true;
+      process.removeListener('exit', endAtExit);
       clearTimeout(limit); clearTimeout(drain); clearInterval(watch);
       child.stdout.destroy(); child.stderr.destroy();
       done(outcome);
@@ -51,10 +54,22 @@ proc runCommand*(command: cstring, args: JsObject, cwd: cstring,
           {windowsHide: true, stdio: 'ignore'}).on('error', function () { child.kill(); });
       }
     }
+    function endAtExit() {
+      if (child.pid === undefined) { return; }
+      signalAll('SIGTERM');
+      if (posix) {  // this process is gone before the time is up
+        childProcess.spawn('/bin/sh', ['-c',
+          'n=$$2; while kill -0 -- "-$$1" 2>/dev/null; do ' +
+          'if [ $$n -le 0 ]; then kill -9 -- "-$$1"; exit; fi; n=$$((n - 1)); sleep 0.1; done',
+          'sh', String(child.pid), String(Math.ceil(hardKillMs / 100))],
+          {detached: true, stdio: 'ignore'});
+      }
+    }
     function anyAlive() {
       if (!posix) { return child.exitCode === null && child.signalCode === null; }
       try { process.kill(-child.pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
     }
+    process.on('exit', endAtExit);
     collect('stdout'); collect('stderr');
     child.on('error', function (e) { outcome.error = e.message; finish(); });
     child.on('exit', function () {

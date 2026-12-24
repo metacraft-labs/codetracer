@@ -36,6 +36,8 @@
 ## 9. Without a session, a typed edit's report goes to a new directory (mode
 ##    700), a different one each time, removed afterwards. Neither a lot of
 ##    output nor a process that the command leaves behind holds it up.
+## 10. A command that still runs when CodeTracer quits is ended, with the
+##    process it started.
 ##
 ## Lane: `main-process` — `nim js -d:nodejs -d:ctIndex -d:server`, run under
 ## node. Linux and Windows only launch sessions; the scripts need a POSIX shell.
@@ -92,6 +94,10 @@ proc stop(pidFile: cstring) {.importjs: """(function (p) {
   try { process.kill(Number(require('fs').readFileSync(p, 'utf8')), 'SIGKILL'); }
   catch (e) {}
 })(#)""".}
+proc runSelf(dir: cstring): Future[void] {.importjs: """(new Promise(function (done) {
+  require('child_process').spawn(process.execPath, [process.argv[1]], {stdio: 'ignore',
+    env: Object.assign({}, process.env, {CT_TEST_QUIT_DURING_RUN: #})}).on('exit', done);
+}))""".}
 proc recordingWindow(): JsObject {.importjs: """(function () {
   var sent = [];
   return { sent: sent,
@@ -143,6 +149,8 @@ echo "$text" > "$here/started"
 pwd -P > "$here/cwd"
 case $value in
   chatty) yes | head -c 9000000;;
+  quit) trap 'echo > "$here/quit-asked"' TERM; echo $$ > "$here/quit-command"
+    sleep 300 & echo $! > "$here/quit-child"; while :; do sleep 0.05; done;;
   background) sleep 60 & echo $! > "$here/left";;  # it holds the output open
 esac
 sleep 0.1
@@ -155,7 +163,7 @@ printf '{"status":"%s","surfaceRow":"","message":"m","remedy":""}' "$status" > "
 rmdir "$here/busy"
 """
 
-const ExpectedChecks = 34
+const ExpectedChecks = 36
 
 proc runCases(dir: cstring) {.async.} =
   let
@@ -182,8 +190,8 @@ proc runCases(dir: cstring) {.async.} =
     for line in ($readText(bin & cstring"/calls")).splitLines:
       if line.len > 0: result.add line
 
-  proc waitUntil(what: proc(): bool): Future[bool] {.async.} =
-    for _ in 0 ..< 1200:
+  proc waitUntil(what: proc(): bool; tries = 1200): Future[bool] {.async.} =
+    for _ in 0 ..< tries:
       if what(): return true
       await pause(25)
     return false
@@ -372,7 +380,33 @@ proc runCases(dir: cstring) {.async.} =
     "a process that the command leaves behind holds nothing up: " & $left
   stop(bin & cstring"/left")
 
+  # 10. CodeTracer quits during a run.
+  await runSelf(dir)
+  ck exists(bin & cstring"/quit-child") and
+      await waitUntil(proc(): bool = not alive(bin & cstring"/quit-child") and
+        not alive(bin & cstring"/quit-command"), tries = 400),
+    "a command that still runs when CodeTracer quits is ended with its child"
+  ck exists(bin & cstring"/quit-asked"), "it was asked to stop before it was killed"
+  stop(bin & cstring"/quit-command")
+  stop(bin & cstring"/quit-child")
+
+proc quitDuringRun(dir: cstring) =
+  ## The other half of case 10, in a process of its own: it quits while the
+  ## command, its child and their refusal to stop are still there.
+  setEnv(cstring"CODETRACER_HCR_APPLY_EDIT_CMD", dir & cstring"/bin/command.sh")
+  setEnv(cstring"CODETRACER_HCR_DRIVER", dir & cstring"/bin/coordinator.sh")
+  setEnv(cstring"CODETRACER_HCR_SOCKET", dir & cstring"/socket")
+  hardKillDelayMs = 1000
+  discard onHcrApplyEdit(jsUndefined, js{edit: cstring"quit", tab: 1})
+
 proc main() {.async.} =
+  if nodeEnv(cstring"CT_TEST_QUIT_DURING_RUN").len > 0:
+    let dir = nodeEnv(cstring"CT_TEST_QUIT_DURING_RUN")
+    quitDuringRun(dir)
+    for _ in 0 ..< 1200:
+      if exists(dir & cstring"/bin/quit-child"): break
+      await pause(25)
+    exitProcess(0)
   if hostPlatform() != cstring"linux":
     echo "SKIP: the scripts of this suite need Linux"
     exitProcess(0)
