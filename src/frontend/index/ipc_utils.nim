@@ -246,7 +246,7 @@ proc onHcrApplyEdit*(sender: js, response: js) {.async.} =
     args: args,
     reportPath: reportPath,
     ownsReportDir: ownsReportDir,
-    timeoutMs: if sessionDir.len > 0: sessionRunTimeoutMs else: 0))
+    timeoutMs: if sessionDir.len > 0: sessionRunTimeoutMs else: oneShotRunTimeoutMs))
 
 var findInFilesRuns = newFindInFilesService()
   ## The main process's Find in Files runner: the run in flight, cancelled

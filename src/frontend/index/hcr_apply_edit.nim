@@ -10,7 +10,7 @@
 
 import
   std / [ jsffi, strformat ],
-  electron_vars, config, hcr_launch, tab_answers,
+  electron_vars, config, command_runner, hcr_launch, tab_answers,
   ../lib/[ jslib ],
   ../../common/[ ct_logging, trace_source_paths ]
 
@@ -27,7 +27,7 @@ type
     ownsReportDir*: bool
       ## Whether the report's directory is removed once the report is read.
     timeoutMs*: int
-      ## Ends a command that runs longer; 0 waits for ever.
+      ## Ends a command that runs longer.
 
   QueuedEdit = object
     request: JsObject
@@ -40,9 +40,12 @@ var
   # Variables only so that a test does not wait for minutes.
   sessionRunTimeoutMs* = 120_000
     ## A command that never ended would hold up every later edit.
+  oneShotRunTimeoutMs* = 600_000
+    ## The same without a session, where the command may first wait for a marker
+    ## of the running program (`CODETRACER_HCR_MARKER_TIMEOUT_MS`).
   hardKillDelayMs* = 5_000
     ## A command that is still there this long after it was told to stop is
-    ## killed.
+    ## killed, with every process it started.
 
 var
   waiting: seq[QueuedEdit] = @[]
@@ -58,26 +61,6 @@ proc realPath(path: cstring): cstring {.importjs: """
     try { return require('fs').realpathSync(p); } catch (e) { return ''; }
   })(#)""".}
   ## The path with every symbolic link resolved, or `""` when that fails.
-
-proc execFileJson(
-    command: cstring, args: JsObject, timeoutMs, hardKillMs: int,
-    callback: proc(err: JsObject, stdout: cstring, stderr: cstring)) {.importjs: """
-  (function (command, args, timeoutMs, hardKillMs, callback) {
-    var hardKill = null;
-    var child = require('child_process').execFile(command, args,
-      {maxBuffer: 8 * 1024 * 1024, timeout: timeoutMs},
-      function (err, stdout, stderr) {
-        clearTimeout(hardKill);
-        callback(err, stdout, stderr);
-      });
-    if (timeoutMs > 0 && child.pid !== undefined) {
-      hardKill = setTimeout(function () { child.kill('SIGKILL'); }, timeoutMs + hardKillMs);
-    }
-  })(#, #, #, #, #)""".}
-  ## Node's `timeout` asks the command to stop. One that ignores it is killed
-  ## `hardKillMs` later.
-
-proc wasTimedOut(err: JsObject): bool {.importjs: "(#?.killed === true)".}
 
 proc prependProcessArg(args: JsObject, value: cstring): JsObject {.
   importjs: "((function(a, v) { a.unshift(v); return a; })(#, #))".}
@@ -144,25 +127,25 @@ proc removeDirOf(path: cstring) {.importjs: """
 
 proc startNext()
 
-proc finishRun(run: ApplyEditRun, err: JsObject, stdout, stderr: cstring) =
+proc finishRun(run: ApplyEditRun, outcome: CommandOutcome) =
   # The command's EXIT CODE is not the answer and is not read here: 0 is
-  # applied, 2 is a refusal and 1 is the command itself failing, and all three
-  # arrive in `err` as "non-zero" with no way to tell them apart. The JSON
-  # report is the answer, and its absence is its own named outcome rather than
-  # being folded into whichever of the three happened to be true.
+  # applied, 2 is a refusal and 1 is the command itself failing. The JSON report
+  # is the answer, and its absence is its own named outcome.
   let report = readJsonReport(run.reportPath)
   if run.ownsReportDir:
     removeDirOf(run.reportPath)
   if not isJsNull(report):
     sendApplyEditResult(run.request, report.status, report.surfaceRow, report.message,
                         report.remedy)
-  elif wasTimedOut(err):
+  elif outcome.timedOut:
     refuseApplyEdit(run.request, cstring"command-failed",
       cstring(&"the apply-edit command did not finish within {run.timeoutMs div 1000} s"))
   else:
-    var detail = $stderr
+    var detail = $outcome.error
     if detail.len == 0:
-      detail = $stdout
+      detail = $outcome.stderr
+    if detail.len == 0:
+      detail = $outcome.stdout
     refuseApplyEdit(run.request, cstring"command-failed",
       cstring("the apply-edit command produced no report: " & detail))
 
@@ -172,10 +155,10 @@ proc start(run: ApplyEditRun) =
   let args =
     if run.interpreter.len > 0: prependProcessArg(run.args, run.command)
     else: run.args
-  execFileJson(executable, args, run.timeoutMs, hardKillDelayMs) do (
-      err: JsObject, stdout: cstring, stderr: cstring):
+  runCommand(executable, args, cstring"", run.timeoutMs, hardKillDelayMs) do (
+      outcome: CommandOutcome):
     try:
-      finishRun(run, err, stdout, stderr)
+      finishRun(run, outcome)
     except:
       errorPrint "apply-edit result: ", getCurrentExceptionMsg()
     running = false

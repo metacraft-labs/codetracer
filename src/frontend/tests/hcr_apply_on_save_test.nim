@@ -24,13 +24,15 @@
 ## 5. Three quick saves of one file: the command runs twice, never at the same
 ##    time, and the second run sees the last content.
 ## 6. A refusal reaches the window, and the file stays saved. A command that
-##    ignores the request to stop is killed, and later edits still run.
+##    ignores the request to stop is killed, with every process that a command
+##    started, and later edits still run.
 ## 7. A typed edit during a save's run waits, and each has its own report file.
 ##    The folder is opened through a link here, and the command gets the path as
 ##    it was saved.
 ## 8. A save that waited until the session ended is dropped.
 ## 9. Without a session, a typed edit's report goes to a new directory (mode
-##    700), a different one each time, removed afterwards.
+##    700), a different one each time, removed afterwards. Neither a lot of
+##    output nor a process that the command leaves behind holds it up.
 ##
 ## Lane: `main-process` — `nim js -d:nodejs -d:ctIndex -d:server`, run under
 ## node. Linux and Windows only launch sessions; the scripts need a POSIX shell.
@@ -78,6 +80,14 @@ proc savedTab(window: JsObject): int {.importjs: """
   (#.sent.filter(function (m) { return m.channel === 'CODETRACER::saved-file'; }).pop().payload.tab)""".}
 proc killTarget(record: cstring) {.importjs:
   "process.kill(JSON.parse(require('fs').readFileSync(#, 'utf8')).targetPid)".}
+proc alive(pidFile: cstring): bool {.importjs: """(function (p) {
+  try { process.kill(Number(require('fs').readFileSync(p, 'utf8')), 0); return true; }
+  catch (e) { return false; }
+})(#)""".}
+proc stop(pidFile: cstring) {.importjs: """(function (p) {
+  try { process.kill(Number(require('fs').readFileSync(p, 'utf8')), 'SIGKILL'); }
+  catch (e) {}
+})(#)""".}
 proc recordingWindow(): JsObject {.importjs: """(function () {
   var sent = [];
   return { sent: sent,
@@ -107,7 +117,6 @@ rm -f "$socket"
   # file when it starts and then takes a while, so that calls can overlap.
   Command = """#!/bin/sh
 here=$(dirname "$0")
-mkdir "$here/busy" 2>/dev/null || echo OVERLAP >> "$here/calls"
 while [ $# -gt 0 ]; do
   case $1 in
     --edit|--edit-file) flag=$1; value=$2;;
@@ -120,11 +129,19 @@ while [ $# -gt 0 ]; do
 done
 text=
 if [ "$flag" = --edit-file ]; then text=$(cat "$value"); fi
-if [ "$text" = stuck ]; then
-  rmdir "$here/busy"; trap '' TERM
-  while :; do sleep 0.05; done
-fi
-sleep 0.4
+case $text in
+  stuck) trap '' TERM; while :; do sleep 0.05; done;;
+  family)  # obeys, but its child does not
+    (trap '' TERM; while :; do sleep 0.05; done) & echo $! > "$here/child"; wait;;
+esac
+mkdir "$here/busy" 2>/dev/null || echo OVERLAP >> "$here/calls"
+echo "$text" > "$here/started"
+case $value in
+  chatty) yes | head -c 9000000;;
+  background) sleep 60 & echo $! > "$here/left";;  # it holds the output open
+esac
+sleep 0.1
+while [ -e "$here/hold" ]; do sleep 0.02; done
 status=applied
 if [ "$text" = refuse ]; then status=edit-needs-constant; fi
 echo "$flag|$value|$dir|$text|$report" >> "$here/calls"
@@ -133,7 +150,7 @@ printf '{"status":"%s","surfaceRow":"","message":"m","remedy":""}' "$status" > "
 rmdir "$here/busy"
 """
 
-const ExpectedChecks = 26
+const ExpectedChecks = 30
 
 proc runCases(dir: cstring) {.async.} =
   let
@@ -161,7 +178,7 @@ proc runCases(dir: cstring) {.async.} =
       if line.len > 0: result.add line
 
   proc waitUntil(what: proc(): bool): Future[bool] {.async.} =
-    for _ in 0 ..< 400:
+    for _ in 0 ..< 1200:
       if what(): return true
       await pause(25)
     return false
@@ -171,6 +188,19 @@ proc runCases(dir: cstring) {.async.} =
     discard await waitUntil(proc(): bool = calls().len >= count)
     await pause(700)
     return calls()
+
+  proc answered(count: int): Future[cstring] {.async.} =
+    ## The last answer once `count` have reached the window.
+    discard await waitUntil(proc(): bool = window.answers.len >= count)
+    return if window.answers.len == count: window.answers[^1]
+           else: cstring("not " & $count & " answers: " & $window.answers)
+
+  proc reading(text: string) {.async.} =
+    ## Wait until the command has read `text`. It goes on after `release`.
+    discard await waitUntil(proc(): bool =
+      ($readText(bin & cstring"/started")).strip() == text)
+
+  proc release() = removeDir(bin & cstring"/hold")
 
   proc save(path, text: cstring; tab = 7) {.async.} =
     await saveFile(jsUndefined, js{name: path, raw: text, saveAs: false, tab: tab})
@@ -225,28 +255,37 @@ proc runCases(dir: cstring) {.async.} =
   ck $readText(dir & cstring"/elsewhere.cpp") == "out2", "and is still saved"
 
   # 5. Quick saves.
+  writeText(bin & cstring"/hold", cstring"")
   await save(source, cstring"q1")
-  discard await waitUntil(proc(): bool = exists(bin & cstring"/busy"))
-  await pause(100)  # the command has read q1
+  await reading("q1")
   await save(source, cstring"q2")
   await save(source, cstring"q3")
+  release()
   let quick = await settled(4)
   ck quick.len == 4 and "|q1|" in quick[2] and "|q3|" in quick[3],
     "three quick saves are two runs, the last with the last content: " & $quick
 
   # 6. A refusal.
   await save(source, cstring"refuse")
-  discard await settled(5)
-  ck window.answers[^1] == cstring"edit-needs-constant/7",
-    "a refusal reaches the window: " & $window.answers[^1]
+  let refusal = await answered(5)
+  ck refusal == cstring"edit-needs-constant/7",
+    "a refusal reaches the window: " & $refusal
   ck $readText(source) == "refuse", "and the file stays saved"
 
   let limits = (sessionRunTimeoutMs, hardKillDelayMs)
   (sessionRunTimeoutMs, hardKillDelayMs) = (300, 300)
   await save(source, cstring"stuck")
-  discard await waitUntil(proc(): bool = window.answers.len == 6)
-  ck window.answers.len == 6 and window.answers[^1] == cstring"command-failed/7",
-    "a command that ignores the request to stop is ended: " & $window.answers[^1]
+  let stuck = await answered(6)
+  ck stuck == cstring"command-failed/7",
+    "a command that ignores the request to stop is ended: " & $stuck
+  sessionRunTimeoutMs = 4000  # time enough to start its child
+  await save(source, cstring"family")
+  let family = await answered(7)
+  ck family == cstring"command-failed/7" and exists(bin & cstring"/child"),
+    "a command that is told to stop is reported: " & $family
+  await pause(300)
+  ck not alive(bin & cstring"/child"), "and nothing that it started is still running"
+  stop(bin & cstring"/child")
   (sessionRunTimeoutMs, hardKillDelayMs) = limits
 
   # 7. A typed edit during a save's run.
@@ -266,15 +305,17 @@ proc runCases(dir: cstring) {.async.} =
   ck "OVERLAP" notin mixed, "no two runs overlapped"
 
   # 8. A save that outlived its session.
+  writeText(bin & cstring"/hold", cstring"")
   await save(source, cstring"v4")
-  discard await waitUntil(proc(): bool = exists(bin & cstring"/busy"))
+  await reading("v4")
   await save(source, cstring"v5")
   killTarget(session & cstring"/hcr-launch.json")
   discard await waitUntil(proc(): bool = activeHcrSessionDir().len == 0)
+  release()
   let ended = await settled(8)
   ck ended.len == 8 and "|v4|" in ended[7],
     "a save still waiting when the session ends is dropped: " & $ended
-  ck window.answers.len == 9 and window.answers[^1] == cstring"applied/7",
+  ck window.answers.len == 10 and window.answers[^1] == cstring"applied/7",
     "and is not reported as anything: " & $window.answers
   ck $readText(source) == "v5", "and the file is saved"
 
@@ -285,7 +326,7 @@ proc runCases(dir: cstring) {.async.} =
   await onHcrApplyEdit(jsUndefined, js{edit: cstring"a=1", tab: 3})
   await onHcrApplyEdit(jsUndefined, js{edit: cstring"a=2", tab: 3})
   let oneShot = await settled(10)
-  ck oneShot.len == 10 and window.answers.len == 11 and
+  ck oneShot.len == 10 and window.answers.len == 12 and
       window.answers[^1] == cstring"applied/3",
     "typed edits without a session are answered: " & $window.answers
   if oneShot.len == 10:
@@ -296,6 +337,15 @@ proc runCases(dir: cstring) {.async.} =
     ck not exists(parentPath(cstring(reports[0]))) and
         not exists(parentPath(cstring(reports[1]))),
       "and it is removed afterwards"
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"chatty", tab: 4})
+  let chatty = await answered(13)
+  ck chatty == cstring"applied/4",
+    "a command may print more than CodeTracer keeps: " & $chatty
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"background", tab: 5})
+  let left = await answered(14)
+  ck left == cstring"applied/5" and alive(bin & cstring"/left"),
+    "a process that the command leaves behind holds nothing up: " & $left
+  stop(bin & cstring"/left")
 
 proc main() {.async.} =
   if hostPlatform() != cstring"linux":
