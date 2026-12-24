@@ -18,17 +18,20 @@
 ## 3. With `applyOnSave`: one save is one call, with `--edit-file`, the
 ##    absolute path and the session directory, and the saving tab gets the
 ##    answer.
-## 4. A file outside the opened folder runs nothing: another folder, one whose
-##    name starts like the opened folder's, one reached through `..`, and
-##    two reached through symbolic links inside the opened folder.
+## 4. A file outside the project folder runs nothing: another folder, one whose
+##    name starts like the project folder's, one reached through `..`, two
+##    reached through symbolic links inside the project folder, and one beside
+##    it whose name has a backslash after the project folder's.
 ## 5. Three quick saves of one file: the command runs twice, never at the same
-##    time, and the second run sees the last content.
+##    time, and the second run sees the last content. A file that became a link
+##    out of the project folder while it waited is dropped.
 ## 6. A refusal reaches the window, and the file stays saved. A command that
 ##    ignores the request to stop is killed, with every process that a command
 ##    started, and later edits still run.
 ## 7. A typed edit during a save's run waits, and each has its own report file.
-##    The folder is opened through a link here, and the command gets the path as
-##    it was saved.
+##    The session was launched from a link to the project folder, and the
+##    command gets the path as it was saved. Another project is open by now: its
+##    saves run nothing, and the command still runs in the session's folder.
 ## 8. A save that waited until the session ended is dropped.
 ## 9. Without a session, a typed edit's report goes to a new directory (mode
 ##    700), a different one each time, removed afterwards. Neither a lot of
@@ -136,6 +139,7 @@ case $text in
 esac
 mkdir "$here/busy" 2>/dev/null || echo OVERLAP >> "$here/calls"
 echo "$text" > "$here/started"
+pwd -P > "$here/cwd"
 case $value in
   chatty) yes | head -c 9000000;;
   background) sleep 60 & echo $! > "$here/left";;  # it holds the output open
@@ -150,7 +154,7 @@ printf '{"status":"%s","surfaceRow":"","message":"m","remedy":""}' "$status" > "
 rmdir "$here/busy"
 """
 
-const ExpectedChecks = 30
+const ExpectedChecks = 33
 
 proc runCases(dir: cstring) {.async.} =
   let
@@ -230,6 +234,9 @@ proc runCases(dir: cstring) {.async.} =
     "the first session ends with its target"
   writeLaunchJson(""", "applyOnSave": true""")
   await pause(300)
+  let wsLink = dir & cstring"/proj-link"
+  link(ws, wsLink)
+  data.workspaceFolder = wsLink
   await onHcrLaunchTarget(jsUndefined, js{})
   ck $activeHcrSessionDir() == $session, "the second session is ready"
   await save(source, cstring"v2")
@@ -251,7 +258,8 @@ proc runCases(dir: cstring) {.async.} =
   await save(ws & cstring"/linked-file.cpp", cstring"out3")
   link(dir & cstring"/proj-other", ws & cstring"/linked-folder")
   await save(ws & cstring"/linked-folder/fire.cpp", cstring"out4")
-  ck (await settled(0)).len == 2, "a file outside the opened folder runs nothing"
+  await save(ws & cstring"\fire.cpp", cstring"out5")
+  ck (await settled(0)).len == 2, "a file outside the project folder runs nothing"
   ck $readText(dir & cstring"/elsewhere.cpp") == "out2", "and is still saved"
 
   # 5. Quick saves.
@@ -260,10 +268,15 @@ proc runCases(dir: cstring) {.async.} =
   await reading("q1")
   await save(source, cstring"q2")
   await save(source, cstring"q3")
+  let moving = ws & cstring"/moving.cpp"
+  await save(moving, cstring"q4")
+  removeDir(moving)
+  link(dir & cstring"/linked-file.cpp", moving)
   release()
   let quick = await settled(4)
   ck quick.len == 4 and "|q1|" in quick[2] and "|q3|" in quick[3],
     "three quick saves are two runs, the last with the last content: " & $quick
+  ck "moving.cpp" notin $quick, "a file that is a link out by its turn is dropped"
 
   # 6. A refusal.
   await save(source, cstring"refuse")
@@ -288,10 +301,11 @@ proc runCases(dir: cstring) {.async.} =
   stop(bin & cstring"/child")
   (sessionRunTimeoutMs, hardKillDelayMs) = limits
 
-  # 7. A typed edit during a save's run.
-  let wsLink = dir & cstring"/proj-link"
-  link(ws, wsLink)
-  data.workspaceFolder = wsLink
+  # 7. A typed edit during a save's run, with another project opened.
+  let other = dir & cstring"/other"
+  data.workspaceFolder = other
+  writeText(other & cstring"/x", cstring"")
+  await save(other & cstring"/fire.cpp", cstring"v3")
   await save(wsLink & cstring"/fire.cpp", cstring"v3")
   await onHcrApplyEdit(jsUndefined, js{edit: cstring"rise_speed=2", tab: 3})
   let mixed = await settled(7)
@@ -300,7 +314,11 @@ proc runCases(dir: cstring) {.async.} =
   ck mixed.len == 7 and mixed[5].split('|')[4] != mixed[6].split('|')[4],
     "each run has its own report file"
   ck mixed.len == 7 and mixed[5].startsWith("--edit-file|" & $wsLink & "/fire.cpp|"),
-    "a folder opened through a link applies too, with the path as saved"
+    "a project folder that is a link applies too, with the path as saved"
+  ck $readText(other & cstring"/fire.cpp") == "v3" and $other notin $mixed,
+    "a save in the other project is only a save"
+  ck ($readText(bin & cstring"/cwd")).strip() == $ws,
+    "the command runs in the session's project folder"
   data.workspaceFolder = ws
   ck "OVERLAP" notin mixed, "no two runs overlapped"
 

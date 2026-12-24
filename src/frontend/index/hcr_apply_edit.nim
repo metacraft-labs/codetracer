@@ -12,7 +12,7 @@ import
   std / [ jsffi, strformat ],
   electron_vars, config, command_runner, hcr_launch, tab_answers,
   ../lib/[ jslib ],
-  ../../common/[ ct_logging, trace_source_paths ]
+  ../../common/[ ct_logging ]
 
 type
   ApplyEditRun* = ref object
@@ -61,6 +61,11 @@ proc realPath(path: cstring): cstring {.importjs: """
     try { return require('fs').realpathSync(p); } catch (e) { return ''; }
   })(#)""".}
   ## The path with every symbolic link resolved, or `""` when that fails.
+proc isBelow(folder, path: cstring): bool {.importjs: """
+  (function (folder, path) {
+    var p = require('path'), rel = p.relative(folder, path);
+    return rel !== '' && rel !== '..' && !rel.startsWith('..' + p.sep) && !p.isAbsolute(rel);
+  })(#, #)""".}
 
 proc prependProcessArg(args: JsObject, value: cstring): JsObject {.
   importjs: "((function(a, v) { a.unshift(v); return a; })(#, #))".}
@@ -155,7 +160,11 @@ proc start(run: ApplyEditRun) =
   let args =
     if run.interpreter.len > 0: prependProcessArg(run.args, run.command)
     else: run.args
-  runCommand(executable, args, cstring"", run.timeoutMs, hardKillDelayMs) do (
+  # A session's command belongs to the project the session was launched from.
+  var folder = activeHcrFolder()
+  if folder.len == 0 and not data.workspaceFolder.isNil:
+    folder = data.workspaceFolder
+  runCommand(executable, args, folder, run.timeoutMs, hardKillDelayMs) do (
       outcome: CommandOutcome):
     try:
       finishRun(run, outcome)
@@ -190,9 +199,22 @@ proc enqueueApplyEdit*(run: ApplyEditRun) =
 proc savedFileArgs(file, sessionDir, reportPath: cstring): JsObject {.importjs:
   "(['--edit-file', #, '--session-dir', #, '--json-out', #])".}
 
-proc prepareSavedFile(file: string, request: JsObject): ApplyEditRun =
-  # Asked again when the turn comes: the session may have ended in between.
+proc isApplied(file: cstring): bool =
+  ## Whether the open session applies this file when it is saved: it asked for
+  ## that, and the file is inside the folder it was launched from.
+  ##
+  ## Inside means where the file really is, with every symbolic link resolved.
   if not activeHcrApplyOnSave():
+    return false
+  let
+    folder = realPath(activeHcrFolder())
+    real = realPath(file)
+  folder.len > 0 and real.len > 0 and isBelow(folder, real)
+
+proc prepareSavedFile(file: string, request: JsObject): ApplyEditRun =
+  # Asked again when the turn comes: the session may have ended in between, and
+  # the file may have become a link to somewhere else.
+  if not isApplied(cstring(file)):
     return nil
   let (command, interpreter) = applyEditCommand()
   if command.len == 0:
@@ -212,21 +234,12 @@ proc prepareSavedFile(file: string, request: JsObject): ApplyEditRun =
 proc applySavedFile*(path: cstring, request: JsObject) =
   ## Hand a file that was just written to the project's apply-edit command, when
   ## the live-edit session that CodeTracer launched asks for it
-  ## (`hcr.applyOnSave`) and the file is inside the opened folder. Returns
-  ## without waiting for the command.
-  ##
-  ## Inside means where the file really is, with every symbolic link resolved.
-  ## The command still gets the path as it was saved.
-  if not activeHcrApplyOnSave():
-    return
-  if data.workspaceFolder.isNil or data.workspaceFolder.len == 0:
+  ## (`hcr.applyOnSave`) and the file is inside that session's project folder.
+  ## Returns without waiting for the command, which gets the path as it was
+  ## saved.
+  if not isApplied(path):
     return
   let file = $resolvePath(path)
-  let
-    realRoot = $realPath(data.workspaceFolder)
-    realFile = $realPath(path)
-  if realFile.len == 0 or not isPathWithinRoot(realRoot, realFile):
-    return
   for index in 0 ..< waiting.len:
     if waiting[index].savedFile == file:
       waiting[index].request = request

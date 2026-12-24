@@ -135,6 +135,8 @@ type
     ## would be a second coordinator, and the product would have no way to say
     ## which of them owns a given edit.
     phase: HcrSessionPhase
+    folder: string
+      ## The project folder that the session was launched from.
     configName: string
     configSource: string
     program: string
@@ -191,6 +193,14 @@ proc activeHcrSessionDir*(): cstring =
     cstring""
   else:
     cstring(activeSession.sessionDir)
+
+proc activeHcrFolder*(): cstring =
+  ## The project folder of a READY session opened by this process, or `""`. The
+  ## opened folder may be another one by now.
+  if activeSession.isNil or activeSession.phase != hcrReady:
+    cstring""
+  else:
+    cstring(activeSession.folder)
 
 proc activeHcrApplyEditCommand*(): cstring =
   ## The apply-edit command the LAUNCH CONFIGURATION named, or `""`.
@@ -490,6 +500,7 @@ proc launchUnderHcr(configName: string) {.async.} =
   let session = HcrSession(
     phase: (if platform == "linux": hcrCoordinatorStarting
             else: hcrTargetLaunching),
+    folder: workspaceFolder,
     configName: $config.name,
     configSource: configSource,
     program: $config.program,
