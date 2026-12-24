@@ -114,6 +114,12 @@ proc mirrorScrolling(scroller, track: JsObject)
 proc scrubberTracks(scroller: JsObject): JsObject
   {.importjs: "((#.ctScrollMirrors || []).filter(function(t) { return t.classList.contains('ct-list-scrubber') || t.classList.contains('ct-hscrubber'); }))".}
 
+proc isOwnEvent(ev, el: JsObject): bool {.importjs: "(#.target === #)".}
+proc isSliding(el: JsObject): bool
+  {.importjs: "(function(e) { if (typeof e.getAnimations !== 'function') return false; return e.getAnimations().some(function(a) { var t = a.effect && a.effect.getComputedTiming(); return a.playState === 'running' && t && isFinite(t.endTime); }); })(#)".}
+  ## Whether the element's own animation (not its children's) is running and
+  ## ends: one that never ends would keep its bars hidden.
+
 proc scrollAxes(el: JsObject): int
   {.importjs: """(function(e) {
     var cs = getComputedStyle(e);
@@ -241,6 +247,18 @@ proc place(p: PanelScrollbar) =
       b.thumb.setStyle("width", cstring($thumbW & "px"))
       b.thumb.setStyle("left", cstring($thumbLeft & "px"))
 
+proc setMoving(p: PanelScrollbar; moving: bool) =
+  ## An area that slides in or out (the Agent settings sheet, D-84) is
+  ## measured mid-slide, and a bar placed from that stays where the area was
+  ## (2026-12-24: the sheet's bar sat ~490px low, only its top end showing
+  ## at the sheet's bottom). So its bars are hidden while the area's own
+  ## animation runs, and placed again when it ends. No work per frame: an
+  ## event at the start and one at the end.
+  for b in p.bars:
+    if b.isNil: continue
+    if moving: b.track.addClass("ct-moving")
+    else: b.track.removeClass("ct-moving")
+
 proc schedule(p: PanelScrollbar) =
   if p.queued: return
   p.queued = true
@@ -346,6 +364,17 @@ proc attach(scroller, layer: JsObject; axes: int; scrubbedV = false) =
   resized.observeSize(scroller)
   resized.observeSize(layer)
   scroller.observeAdded(proc(added: JsObject) = p.schedule())
+  scroller.listen("animationstart", proc(ev: JsObject) =
+    if ev.isOwnEvent(scroller) and scroller.isSliding: p.setMoving(true))
+  proc settled(ev: JsObject) =
+    if ev.isOwnEvent(scroller):
+      p.setMoving(false)
+      p.right = NaN
+      p.schedule()
+  scroller.listen("animationend", settled)
+  scroller.listen("animationcancel", settled)
+  # Found mid-slide: the slide's start came before these listeners.
+  if scroller.isSliding: p.setMoving(true)
   scroller.listen("mouseenter", proc(ev: JsObject) = p.right = NaN)
   scroller.listen("mousemove", proc(ev: JsObject) = p.trackNear(ev))
   scroller.listen("mouseleave", proc(ev: JsObject) =

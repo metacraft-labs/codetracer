@@ -311,6 +311,31 @@ when defined(js):
       if (r.top < 0) { el.classList.add('agent-add-context-dropdown--below'); }
     })(#)
   """.}
+  proc fitSettingsList(list: isonim_dom.Element) {.importjs: """
+    (function(list) {
+      // A settings list hangs inside the settings sheet, which scrolls, so the
+      // sheet's edge cuts off a list that runs past it (the Permission level
+      // list, at the bottom; Nikolay, 2026-12-24).  As D-63 does at the
+      // window's edge: when the list does not fit below its trigger inside
+      // the sheet (and the window) but fits above it, it opens above.  When
+      // it fits neither way, the sheet scrolls to show it.  Measured once, as
+      // the list opens.
+      if (!list || !list.isConnected) return;
+      var sheet = list.closest('.agent-settings-panel');
+      var trigger = list.parentElement && list.parentElement.firstElementChild;
+      if (!sheet || !trigger || trigger === list) return;
+      var M = 8, GAP = 6;   // PANEL_INSET, DROPDOWN_TRIGGER_GAP
+      var s = sheet.getBoundingClientRect(), t = trigger.getBoundingClientRect();
+      var top = Math.max(s.top, M), bottom = Math.min(s.bottom, window.innerHeight - M);
+      var h = list.offsetHeight;
+      if (t.bottom + GAP + h <= bottom) return;
+      if (t.top - GAP - h >= top) {
+        list.classList.add('agent-settings-dropdown-list--above');
+      } else {
+        list.scrollIntoView({block: 'nearest'});
+      }
+    })(#)
+  """.}
   proc showImageLightbox(src: cstring) {.importjs: """
     (function(src) {
       var ex = document.getElementById('ct-img-lightbox');
@@ -1698,6 +1723,7 @@ proc renderSettingsDropdown[R](r: R; vm: AgentActivityVM; dropdownId: string;
     onCleanup(proc() = r.removeChild(wrapperRef, list))
     when defined(js):
       when R is WebRenderer:
+        fitSettingsList(listRef)
         onCleanup(setupClickOutsideHandler(wrapperRef, proc() =
           if vm.settingsActiveDropdown.val == dropdownId:
             vm.settingsActiveDropdown.val = ""))
@@ -1714,10 +1740,15 @@ proc renderSettingsPanel[R](r: R; vm: AgentActivityVM;
   ## (it creates effects and memos, and must not subscribe its caller to
   ## anything); see the section comment above.
   # Ref vars for containers into which we append dynamic children
-  var sEnvRef: typeof(r.createElement("div"))
-  var sDelRef: typeof(r.createElement("div"))
-  var sPermRef: typeof(r.createElement("div"))
   var twocolRef: typeof(r.createElement("div"))
+  # Each select sits in a field with its label, so it shows right under that
+  # label: appended to the section, it came after everything else in it
+  # ("Runtime" at the top, its select under "Network access"; "Mode" and
+  # "Target branch" above both selects).
+  var runtimeFieldRef: typeof(r.createElement("div"))
+  var modeFieldRef: typeof(r.createElement("div"))
+  var branchFieldRef: typeof(r.createElement("div"))
+  var permFieldRef: typeof(r.createElement("div"))
   var panelRef: typeof(r.createElement("div"))
 
   # D-84: closing slides the sheet back down before it is removed.  Done and a
@@ -1748,9 +1779,10 @@ proc renderSettingsPanel[R](r: R; vm: AgentActivityVM;
 
   let fullPanel = ui(r):
     tdiv(ref = panelRef, class = "agent-settings-panel"):
-      tdiv(ref = sEnvRef, class = "agent-settings-section"):
+      tdiv(class = "agent-settings-section"):
         span(class = "agent-settings-section-header"): text "ENVIRONMENT"
-        span(class = "agent-settings-label"): text "Runtime"
+        tdiv(ref = runtimeFieldRef, class = "agent-settings-field"):
+          span(class = "agent-settings-label"): text "Runtime"
         tdiv(ref = twocolRef, class = "agent-settings-two-col")
         tdiv(class = "agent-settings-toggle-row"):
           span(class = "agent-settings-label"): text "Network access"
@@ -1764,10 +1796,12 @@ proc renderSettingsPanel[R](r: R; vm: AgentActivityVM;
             input(class = "ct-toggle-input", `type` = "checkbox", role = "switch",
                   `aria-label` = "Network access")
             span(class = "ct-toggle-thumb")
-      tdiv(ref = sDelRef, class = "agent-settings-section"):
+      tdiv(class = "agent-settings-section"):
         span(class = "agent-settings-section-header"): text "DELIVERY"
-        span(class = "agent-settings-label"): text "Mode"
-        span(class = "agent-settings-label"): text "Target branch"
+        tdiv(ref = modeFieldRef, class = "agent-settings-field"):
+          span(class = "agent-settings-label"): text "Mode"
+        tdiv(ref = branchFieldRef, class = "agent-settings-field"):
+          span(class = "agent-settings-label"): text "Target branch"
       tdiv(class = "agent-settings-section"):
         span(class = "agent-settings-section-header"): text "AGENTS"
         tdiv(class = "agent-settings-agents-row"):
@@ -1777,9 +1811,10 @@ proc renderSettingsPanel[R](r: R; vm: AgentActivityVM;
                  `type` = "button", title = "Add an agent"):
             span(class = "agent-settings-add-icon")
             text "Add"
-      tdiv(ref = sPermRef, class = "agent-settings-section agent-settings-section--last"):
+      tdiv(class = "agent-settings-section agent-settings-section--last"):
         span(class = "agent-settings-section-header"): text "PERMISSIONS"
-        span(class = "agent-settings-label"): text "Permission level"
+        tdiv(ref = permFieldRef, class = "agent-settings-field"):
+          span(class = "agent-settings-label"): text "Permission level"
       tdiv(class = "agent-settings-footer"):
         button(class = "agent-settings-reset", `type` = "button",
                onclick = proc() = vm.resetSettingsToDefaults()):
@@ -1808,27 +1843,25 @@ proc renderSettingsPanel[R](r: R; vm: AgentActivityVM;
   r.appendRenderedChild(twocolRef, cpuColRef)
   r.appendRenderedChild(twocolRef, memColRef)
 
-  # Runtime dropdown appended after the "Runtime" label in env section
-  r.appendRenderedChild(sEnvRef,
+  # Each select under its own label (see the field refs above)
+  r.appendRenderedChild(runtimeFieldRef,
     renderSettingsDropdown(r, vm, "runtime",
       proc(): string = vm.settingsRuntime.val,
       proc(): seq[string] = @SettingsRuntimeOptions & vm.settingsExtraRuntimes.val,
       proc(v: string) = vm.settingsRuntime.val = v))
 
-  # Delivery section dropdowns
-  r.appendRenderedChild(sDelRef,
+  r.appendRenderedChild(modeFieldRef,
     renderSettingsDropdown(r, vm, "deliveryMode",
       proc(): string = vm.settingsDeliveryMode.val,
       staticOptions(SettingsDeliveryModeOptions),
       proc(v: string) = vm.settingsDeliveryMode.val = v))
-  r.appendRenderedChild(sDelRef,
+  r.appendRenderedChild(branchFieldRef,
     renderSettingsDropdown(r, vm, "deliveryBranch",
       proc(): string = shownDeliveryBranch(vm),
       proc(): seq[string] = settingsBranchOptions(vm),
       proc(v: string) = vm.settingsDeliveryBranch.val = v))
 
-  # Permissions dropdown
-  r.appendRenderedChild(sPermRef,
+  r.appendRenderedChild(permFieldRef,
     renderSettingsDropdown(r, vm, "permissions",
       proc(): string = vm.settingsPermissions.val,
       staticOptions(SettingsPermissionsOptions),

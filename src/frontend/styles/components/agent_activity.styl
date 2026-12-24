@@ -2144,17 +2144,11 @@ for edge in left right bottom
   &.agent-settings-panel--closing
     animation: agent-sheet-fall AGENT_SHEET_SLIDE_OUT both
 
-  // The scrollbar sits INSIDE the panel, not on its border and outline
-  // (Nikolay, 2026-10-16): the bar is 4px wider than the thumb, and that 4px
-  // on the outer side is transparent border, so the thumb is drawn 4px in
-  // from the edge.  Top to bottom it spans the panel, as every scrollbar in
-  // the app does.
-  &::-webkit-scrollbar
-    width: calc(0.5em + 0.25rem)
-
-  &::-webkit-scrollbar-thumb:vertical
-    border-right: 0.25rem solid transparent
-    background-clip: padding-box
+  // No scrollbar of its own here: the sheet takes every pane's drawn bar
+  // (D-59, ui/panel_scrollbars.nim), which hides the browser's.  Its own
+  // `::-webkit-scrollbar` width (from before D-59) came later than that
+  // hiding rule and won, so the browser's bar showed beside the drawn one
+  // (Nikolay, 2026-12-24: "the scrolls are getting mixed").
 
 .agent-settings-section
   padding: 1em 1em 0.75em
@@ -2188,6 +2182,10 @@ for edge in left right bottom
 // rows, as the Requests pickers' (`.ct-picker`, shared_widgets.styl).  The
 // chosen row has the shared grey fill (D-18) and, here only, keeps a tick.
 .agent-settings-select-trigger.agent-settings-select-trigger
+  // A block, not the shared button's inline-flex: an inline box with no text
+  // (Target branch before a branch is known) sits on its bottom edge and
+  // dropped ~4px below its label.
+  display: flex
   width: 100%
   justify-content: space-between
   gap: 0.375rem
@@ -2214,8 +2212,20 @@ for edge in left right bottom
   z-index: 200
   padding: DROPDOWN_INSET
 
+  // No room below inside the sheet: it opens above its trigger (D-63's rule,
+  // applied at the sheet's edge; `fitSettingsList` in the view).
+  &.agent-settings-dropdown-list--above
+    top: auto
+    bottom: DROPDOWN_TRIGGER_OFFSET
+
 // The chosen row's tick is the shared one every dropdown draws
 // (`ct-menu-item--chosen`, menu_item.styl), not a second one of its own.
+
+// A label with its select under it, spaced as CPU and Memory are.
+.agent-settings-field
+  display: flex
+  flex-direction: column
+  gap: 0.25em
 
 .agent-settings-two-col
   display: flex
