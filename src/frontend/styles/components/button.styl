@@ -391,37 +391,13 @@ inset-icon-color()
     --ct-icon-color: INSET_ICON_COLOR_HOVER
     color: INSET_ICON_COLOR_HOVER
 
-// The ACTIVE LINE of a button — on, open, pressed — in every button, icon
-// buttons included.  Dark: the 0.5px border in `border/action` (brand/500).
-// Light: 1px of brand/600 (indigo-600, #4f46e5), because brand/500 at 0.5px
-// reads faint on the light ground — the Event Log toolbar's look, now every
-// button's (Nikolay, 2026-12-14).  The second 0.5px is drawn just inside the
-// border, so the box and everything in it stay where they are when the button
-// turns on.  `!important` on it: a button clicked open keeps the focus, and the
-// mouse-focus rule (`*:focus:not(:focus-visible)`, shared_widgets.styl) takes
-// every box-shadow away.  The keyboard focus ring is an outline, not this.
-// `important` also marks the border colour, for the buttons whose resting
-// border is itself `!important`.
+// D-66's active line (a brand border alone, on the hover ground) is gone:
+// since D-110 every control that is on, open or pressed — buttons, dropdown
+// triggers, fold-out headers, filter chips, the in-code icon toggles — takes
+// the brand tint below.  BUTTON_ACTIVE_COLOR stays for the few lines that
+// are not "on" controls: the "Running…" test button's border (a busy state),
+// the video picker's frame and the Sequence Diagram's filter underline.
 BUTTON_ACTIVE_COLOR = by-mode(colors-ui-border-action, colors-brand-600)
-
-button-active-line(important = false)
-  if important
-    border-color: BUTTON_ACTIVE_COLOR !important
-  else
-    border-color: BUTTON_ACTIVE_COLOR
-  if BUTTON_IS_LIGHT
-    box-shadow: inset 0 0 0 BUTTON_BORDER_WIDTH BUTTON_ACTIVE_COLOR !important
-
-// The active line alone, on the hover ground: what every button showed when
-// on before D-103.  It stays for the controls that are not buttons — chips,
-// the fold-out header of the Event Log's messages and the value-origin button
-// in code.  Dropdown triggers (`select-trigger()`, `.ct-picker-trigger`) are
-// buttons: they take the tint.
-control-active-line()
-  button-active-line()
-  color: colors-ui-text-primary-body
-  if not BUTTON_IS_LIGHT
-    background-color: colors-ui-surface-primary-default
 
 // D-103: every text button and outlined icon button that is ON (pressed,
 // open, active) shows the brand tint — a see-through brand fill, a brand
@@ -493,10 +469,9 @@ select-trigger()
 //   hover     `surface/primary/default-hover` fill in CONTROL_RADIUS corners,
 //   + focus   the mark in `icon/primary/default`; keyboard focus adds
 //             `key-focus`.
-//   pressed   a toggle that is on (`aria-pressed`/`aria-expanded`) keeps the
-//             hover look and draws the action colour as a hairline inside its
-//             edge — the "active draws the action border" of every other
-//             button (`control-button-active`), without taking layout.
+//   pressed   a toggle that is on (`aria-pressed`/`aria-expanded`) takes the
+//             brand tint of every button that is on (D-103, D-110): brand
+//             fill, a 1px brand line inside its edge, the mark in brand.
 //
 // `mark` is the selector of the element that paints the icon as a mask
 // (`'&::before'`, `'.ct-origin-badge-icon'`); its fill is the icon colour.
@@ -515,9 +490,7 @@ editor-icon-button(mark = null)
     color: colors-ui-icon-primary-subtle
 
   &:hover:not(:disabled),
-  &:focus-visible,
-  &[aria-pressed="true"],
-  &[aria-expanded="true"]
+  &:focus-visible
     background-color: colors-ui-surface-primary-default-hover
     if mark
       {mark}
@@ -525,11 +498,24 @@ editor-icon-button(mark = null)
     else
       color: colors-ui-icon-primary-default
 
-  // No border here, so the whole active line is drawn inside the edge: the
-  // dark hairline, or the light theme's 1px (`button-active-line`).
+  // D-110: on (`aria-pressed` / `aria-expanded`) it takes the brand tint of
+  // every button that is on (D-103): the see-through brand fill, the brand
+  // line and the brand icon.  No border here, so the line is drawn inside
+  // the edge, 1px like a selected segmented tab's (`segmented-tab-on()`).
+  // `!important` on the line: a button clicked on keeps the focus, and the
+  // mouse-focus rule takes every box-shadow away.
   &[aria-pressed="true"],
   &[aria-expanded="true"]
-    box-shadow: inset 0 0 0 by-mode(BUTTON_BORDER_WIDTH, 2 * BUTTON_BORDER_WIDTH) BUTTON_ACTIVE_COLOR !important
+    background-color: ON_TINT_FILL
+    box-shadow: inset 0 0 0 CONTROL_BORDER_WIDTH ON_TINT_LINE !important
+    if mark
+      {mark}
+        background-color: ON_TINT_TEXT
+    else
+      color: ON_TINT_TEXT
+
+    &:hover:not(:disabled)
+      background-color: ON_TINT_FILL_HOVER
 
   &:focus-visible
     key-focus()
@@ -1017,13 +1003,13 @@ dialog-close-button()
     @media (prefers-reduced-motion: reduce)
       transition: none
 
-// While the tracepoint options menu shows, its ⌄ button has the active line of
-// every open button (D-66; Nikolay, 2026-12-17).  `aria-expanded` (ui/trace.nim)
+// While the tracepoint options menu shows, its ⌄ button has the brand tint of
+// every open button (D-103; it was D-66's line, Nikolay, 2026-12-17).  `aria-expanded` (ui/trace.nim)
 // already reaches the shared `[aria-expanded="true"]` rule above; this follows
 // the menu itself — the selector `DROPDOWNS` (keyboard_focus.nim) treats as
 // "open" — so the line cannot outlast or miss the menu.
-// `button-active-line(true)` as on every icon button: their outline is set
-// `!important` (the icon-button rule below), which the plain line loses to.
+// `important` as on every icon button: their outline is set `!important`
+// (the icon-button rule below), which a plain colour loses to.
 .hamburger-dropdown-container:has(> .dropdown-list:not(.hidden)) > #hamburger-dropdown
   control-button-active(true)
 
@@ -1238,8 +1224,9 @@ tooltip-look()
   &:hover:not(:disabled)
     control-button-hover()
 
+  // D-110: open, the brand tint of every button that is on (D-103).
   &[aria-expanded="true"]
-    control-active-line()
+    control-button-active()
 
   &:disabled
     border-color: colors-ui-border-disabled

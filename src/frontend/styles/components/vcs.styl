@@ -111,12 +111,11 @@ VCS_BRANCH_PICKER_INSET = 0.25em
     border-color: colors-ui-border-primary-hover
     color: colors-ui-text-primary-body
 
-  // Open/active state: blue border (like lm_controls active dropdown)
-  // Already a 1px border, so only its colour: the buttons' active colour
-  // (`BUTTON_ACTIVE_COLOR`, button.styl — brand/600 in the light theme).
+  // D-110: open, the brand tint of every dropdown button that is open
+  // (D-103, control-button-active(), button.styl).  It was D-66's line
+  // alone, `BUTTON_ACTIVE_COLOR` on its 1px border.
   &.vcs-branch-current-open
-    border-color: BUTTON_ACTIVE_COLOR
-    color: colors-ui-text-primary-body
+    control-button-active()
 
 .vcs-branch-chevron
   display: flex

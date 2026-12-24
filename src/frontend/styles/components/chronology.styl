@@ -202,10 +202,11 @@
     background: LIST_HOVER_BG
     color: colors-ui-text-primary-body
 
+  // D-110: the chip whose filter is on takes the brand tint of every button
+  // that is on (control-button-active(), button.styl), as the Sequence
+  // Diagram's chips do.  It was the raised card fill and a grey border.
   &.ct-chron-chip--active
-    background: colors-ui-surface-base-card
-    border-color: colors-ui-border-primary
-    color: colors-ui-text-primary-headings
+    control-button-active()
 
 .ct-chron-chip-count
   font-family: FONT_CODE

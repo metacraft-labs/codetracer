@@ -247,8 +247,10 @@ seq-chevron-button(img)
     .ct-seq-counter-label-btn
       color: colors-ui-text-primary-label-subtle
 
+  // D-110: a chip whose filter is on takes the brand tint of every button
+  // that is on (control-button-active(), button.styl); it was D-66's line.
   &.is-active
-    control-active-line()
+    control-button-active()
 
   // The chip whose filter is on takes its full severity colour; at rest only
   // the dot is coloured (Nikolay, part 47).
@@ -381,8 +383,9 @@ seq-chevron-button(img)
   &:focus-visible
     key-focus()
 
+  // D-110: on, the brand tint of every button that is on (D-103).
   &.is-active
-    control-active-line()
+    control-button-active()
 
 .ct-seq-chip-clear
   font-family: FONT_UI

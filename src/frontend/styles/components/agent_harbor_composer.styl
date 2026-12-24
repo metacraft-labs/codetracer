@@ -296,8 +296,10 @@ AH_COMPOSER_MORE_LINE = 2.0625rem
     justify-content: center
     color: colors-ui-icon-primary-default
 
+    // D-110: its menu open, the brand tint of every button that is on
+    // (D-103, control-button-active(), button.styl); it was the hover fill.
     &.active
-      background: colors-ui-surface-primary-secondary-hover
+      control-button-active()
 
 .ah-composer-chip-text
   min-width: 0

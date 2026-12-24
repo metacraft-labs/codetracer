@@ -1402,8 +1402,9 @@ src/frontend/styles/components/status_bar.styl :: background-color: colors-ui-ic
 ### D-66: Every button that is on or open has the same active line
 
 > Since D-103 (2026-12-22) a button that is on, or a dropdown button that is
-> open, shows the brand tint instead; this line stays for chips and fold-out
-> headers.
+> open, shows the brand tint instead, and since D-110 (2026-12-23) so do chips,
+> fold-out headers and the in-code icon toggles. The line itself is gone;
+> `BUTTON_ACTIVE_COLOR` stays for the "Running…" test button's border.
 
 A button that is switched on, open (its menu or box showing) or pressed shows
 it with one line, the same in every panel: the Event Log toolbar's look.
@@ -1427,12 +1428,6 @@ field's active border is the on button's outline colour, without the fill.
 
 ```guard
 src/frontend/styles/components/button.styl :: BUTTON_ACTIVE_COLOR = by-mode(colors-ui-border-action, colors-brand-600)
-src/frontend/styles/components/button.styl :: button-active-line(important = false)
-src/frontend/styles/components/button.styl :: box-shadow: inset 0 0 0 BUTTON_BORDER_WIDTH BUTTON_ACTIVE_COLOR !important
-src/frontend/styles/components/button.styl :: box-shadow: inset 0 0 0 by-mode(BUTTON_BORDER_WIDTH, 2 * BUTTON_BORDER_WIDTH) BUTTON_ACTIVE_COLOR !important
-src/frontend/styles/components/button.styl :: button-active-line(true)
-src/frontend/styles/components/event_log.styl :: button-active-line(true)
-src/frontend/styles/components/vcs.styl :: border-color: BUTTON_ACTIVE_COLOR
 src/frontend/styles/components/editor_test_action.styl :: border-color: BUTTON_ACTIVE_COLOR
 ```
 
@@ -2990,12 +2985,13 @@ This replaces D-66's active line for buttons, dropdown buttons included: the
 Requests panel's Method / Status pickers (`.ct-picker-trigger`, where the
 button look was first taken from) and every design-system dropdown
 (`select-trigger()`) take the tint while their list is open. The line alone
-(`control-active-line()`) stays for controls that are not buttons: the
-Sequence Diagram's chips, the Event Log's Messages fold-out header, and the
-value-origin button in code.
+(`control-active-line()`) stayed for controls that were not counted as
+buttons — the Sequence Diagram's chips, the Event Log's Messages fold-out
+header, the value-origin button in code — until D-110 gave them the tint too.
 Also unchanged: primary buttons, tabs, segmented switches (they took the tint
 in D-105), the caption bar
-(D-47), the in-code icon buttons (D-55), and the Agent recorder's Record button.
+(D-47), and the Agent recorder's Record button. The in-code icon buttons
+(D-55) took it in D-110.
 
 Buttons that drew their own "on" look now use the shared one: the Sync Scroll
 buttons (Event Log, Chronology, Sequence Diagram — Chronology's also takes the
@@ -3006,7 +3002,6 @@ values. (Nikolay, 2026-12-22)
 
 ```guard
 src/frontend/styles/components/button.styl :: control-button-on-tint(important)
-src/frontend/styles/components/button.styl :: control-active-line()
 src/frontend/styles/components/event_log.styl :: control-button-active(true)
 src/frontend/styles/components/chronology.styl :: control-button-active()
 src/frontend/styles/components/agent_harbor_composer.styl :: control-button-active()
@@ -3285,6 +3280,59 @@ src/frontend/styles/components/flow.styl :: ONE MENU (D-109)
 src/frontend/ui/editor.nim :: hint: "Click gutter",
 src/frontend/headless_app/pane_clicks.nim :: hint = "Ctrl+Click"),
 src/frontend/styles/components/flow.styl :: background-image: linear-gradient(colors-ui-border-secondary, colors-ui-border-secondary)
+```
+
+### D-110: Fold-outs, filter chips and in-code toggles that are on take the brand tint
+
+The Event Log's **Messages** header, open, now looks like every other button
+that is on (D-103): the see-through brand fill, the brand outline, and its
+word, chevron and count in brand colour. It had kept D-66's brand outline
+alone, the last look from before D-103 in that toolbar, beside Filter and
+Columns that already had the tint (Nikolay, 2026-12-23: "doesn't adopt the
+new buttons style").
+
+A sweep of every on / open / selected state in the stylesheets found the
+other controls that still drew an older "on". They take the same tint
+(`control-button-active()`, button.styl):
+
+- the Sequence Diagram's severity counter chips and its filter chips, when
+  their filter is on (the error and warning chips keep their own red and
+  amber on top, as before)
+- the Chronology's filter chips (it was the raised card fill and a grey line)
+- the value-origin button in code, while its chain is open
+- the in-code icon toggles (`editor-icon-button()`, D-55): the code editor's
+  Find toggles (Aa, ab, .*) and Flow's value buttons. They have no border, so
+  the 1px brand line is drawn inside the edge, as on a selected segmented tab
+- the dropdown buttons that drew their own open look: the Call Trace's process
+  picker, the VCS panel's branch button and the new-recording form's recorder
+  dropdown
+- Variables' "Hide watches from other processes" toggle (it was the card fill)
+- the Agent prompt's "+" while its menu is open (it was the hover fill)
+
+`control-active-line()` and `button-active-line()` are removed: nothing uses
+them now. `BUTTON_ACTIVE_COLOR` stays only where a line is not an "on" state:
+the "Running…" test button (busy), the video picker's frame and the Sequence
+Diagram's participant underline.
+
+Left as they are, because they are a different kind of control, each to
+decide separately: list and tree rows that are selected (a row highlight, not
+a button), the session and panel tabs, the Request panel's underlined detail
+tabs, the numbered trace sub-tab pills (solid brand fill), the status bar's
+collaboration menu, the side strips' tab-list button and the Sequence
+Diagram's participant filter (an underline under a column head). A new
+control that can be on, open or pressed uses `control-button-active()`, never
+a colour of its own. (Nikolay, 2026-12-23)
+
+```guard
+src/frontend/styles/components/event_log_messages.styl :: control-button-active()
+src/frontend/styles/components/sequence_diagram.styl :: control-button-active()
+src/frontend/styles/components/chronology.styl :: .ct-chron-chip--active
+src/frontend/styles/components/button.styl :: box-shadow: inset 0 0 0 CONTROL_BORDER_WIDTH ON_TINT_LINE !important
+src/frontend/styles/components/calltrace.styl :: control-button-active()
+src/frontend/styles/components/vcs.styl :: control-button-active()
+src/frontend/styles/components/state.styl :: control-button-active()
+src/frontend/styles/components/welcome_screen.styl :: control-button-active()
+src/frontend/styles/components/agent_harbor_composer.styl :: control-button-active()
 ```
 
 ## Standing rules

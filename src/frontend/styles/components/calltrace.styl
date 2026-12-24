@@ -815,9 +815,11 @@
       background: LIST_HOVER_BG
       border-color: colors-ui-border-primary
 
+  // D-110: open, the brand tint of every dropdown button that is open
+  // (D-103, control-button-active(), button.styl); it was the action border
+  // on the hover fill.
   .calltrace-process-picker[data-open="true"] .calltrace-process-picker-trigger
-    border-color: colors-ui-border-action
-    background: colors-ui-surface-primary-secondary-hover
+    control-button-active()
 
   .calltrace-process-picker-name
     flex: 1 1 auto

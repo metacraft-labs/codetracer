@@ -34,12 +34,13 @@
   &:hover
     control-button-hover()
 
-  // Open, it is ACTIVE, as Filter and Columns are while their menu is open
-  // (Nikolay, 2026-12-14): the action outline and the full text colour
-  // (control-button-active(), button.styl); the dark fill in the dark theme
-  // comes with theirs (event_log.styl).
+  // Open, it is ON, as Filter and Columns are while their menu is open: the
+  // brand tint of every button that is on — brand fill, brand outline, brand
+  // words and chevron (control-button-active(), button.styl).  It kept D-66's
+  // outline alone until D-110 (Nikolay, 2026-12-23: "doesn't adopt the new
+  // buttons style").  The chevron follows through `currentColor` (below).
   &[data-open="true"]
-    control-active-line()
+    control-button-active()
 
 // The rows: a framed list under the toolbar row while open, 8px in from the
 // panel's sides (the toolbar's own inset) and 8px above the table.  The
@@ -104,9 +105,12 @@
   color: colors-ui-text-primary-label-subtle
 
 .event-log-messages-header:hover .event-log-messages-chevron,
-.event-log-messages-header[data-open="true"] .event-log-messages-chevron,
 .event-log-messages-toggle:focus-visible .event-log-messages-chevron
   color: colors-ui-text-primary-body
+
+// Open: the header's brand words' colour (D-110), on hover too.
+.event-log-messages-header[data-open="true"] .event-log-messages-chevron
+  color: currentColor
 
 .event-log-messages-header[data-open="true"] .event-log-messages-chevron
   -webkit-mask-image: ICON_CHEVRON_DOWN
