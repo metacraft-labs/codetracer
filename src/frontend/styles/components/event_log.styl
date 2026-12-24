@@ -852,21 +852,13 @@ label
 // That is the shared button look now (`control-button`, button.styl), so it
 // has no rule of its own here.
 
-// LIGHT THEME: the active outline of those three buttons (Messages open,
-// Filter's and Columns' menu open) is 1px of brand/600 (indigo-600, #4f46e5), not
-// the shared `border/action` (brand/500, #6366f1), which reads faint on the
-// light ground (Nikolay, 2026-12-14).  `!important` because Filter's open
-// outline is itself `!important` (`#category-image.open`, button.styl).
-// D-103: Filter's and Columns' open menu take the brand tint of every button
-// that is on (`control-button-active`, button.styl); only the Messages header,
-// a fold-out and not a button, keeps this line.
+// LIGHT THEME: Filter's and Columns' open menu take the brand tint of every
+// button that is on (D-103, `control-button-active`, button.styl), named here
+// with `!important` because Filter's open outline is itself `!important`
+// (`#category-image.open`, button.styl).  Since D-110 the Messages header
+// takes the same tint from its own sheet (event_log_messages.styl); it kept
+// D-66's 1px brand/600 line until then.
 if COLOR_MODE is defined and COLOR_MODE == "Light"
-  .eventLog .eventLog-toolbar .event-log-messages-header[data-open="true"]
-    // 1px, not the buttons' 0.5px hairline (Nikolay, 2026-12-14).  The
-    // Messages header (`data-open`) is not one of the shared button states,
-    // so it is named here.
-    button-active-line(true)
-
   .eventLog .eventLog-toolbar .eventLog-columns-button.open,
   .eventLog .eventLog-toolbar #category-image.open
     control-button-active(true)

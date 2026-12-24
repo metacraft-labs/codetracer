@@ -135,9 +135,10 @@
     white-space: nowrap
     color: colors-ui-text-primary-body-subtle
 
+    // D-110: on, the brand tint of every button that is on (D-103); it was
+    // the raised card fill.
     &.active
-      background-color: colors-ui-surface-base-card
-      color: colors-ui-text-primary-body
+      control-button-active()
 
   // A watch the stop cannot answer stays in the list, its value cell
   // carrying the reason in a muted colour; a watch still waiting for its

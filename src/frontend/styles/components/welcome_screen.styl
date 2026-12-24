@@ -773,9 +773,12 @@ welcome-heading-type()
           &:hover
             color: colors-ui-text-primary-body
 
+          // D-110: open, the brand tint of every dropdown button that is
+          // open (D-103, control-button-active(), button.styl), named here
+          // because this rule's own colours outrank the shared one.  It was
+          // the `border/action` line.
           &[aria-expanded="true"]
-            border-color: colors-ui-border-action
-            color: colors-ui-text-primary-body
+            control-button-active()
 
         .new-record-input-row
           position: relative
