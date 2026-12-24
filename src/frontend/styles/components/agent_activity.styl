@@ -2214,16 +2214,8 @@ for edge in left right bottom
   z-index: 200
   padding: DROPDOWN_INSET
 
-// The tick on the chosen row: the Design System checkbox's own check
-// (checkmark.styl), in the row's text colour.
-.agent-settings-check-icon
-  mask-icon(CHECKMARK_CHECK_16)
-  margin-left: auto
-
-// It is the same check every chosen dropdown row now carries (menu_item.styl);
-// this row draws its own, so the shared one is not drawn twice.
-.ct-menu-item--chosen:has(> .agent-settings-check-icon)::after
-  content: none
+// The chosen row's tick is the shared one every dropdown draws
+// (`ct-menu-item--chosen`, menu_item.styl), not a second one of its own.
 
 .agent-settings-two-col
   display: flex

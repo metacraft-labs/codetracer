@@ -1632,8 +1632,10 @@ proc renderSettingsDropdownItem[R](r: R; vm: AgentActivityVM; value: string;
   ## handler captures its own `value` (the JS backend shares a loop-local
   ## `let` between the closures created in a loop; see
   ## `makeToolRowClickHandler`).
-  # The shared dropdown row, with the chosen row's fill (D-18) and, in these
-  # menus only, a tick (Nikolay, 2026-11-05).
+  # The shared dropdown row, with the chosen row's fill (D-18).  Its tick is
+  # the one every chosen dropdown row carries (`ct-menu-item--chosen`,
+  # menu_item.styl); the row used to draw a second one of its own, and both
+  # showed (Nikolay, 2026-12-24).
   let cls = if isActive:
               "agent-settings-dropdown-item agent-settings-dropdown-item--active " &
               "ct-menu-item ct-menu-item--chosen"
@@ -1645,8 +1647,6 @@ proc renderSettingsDropdownItem[R](r: R; vm: AgentActivityVM; value: string;
            onSelect(value)):
       span(class = "ct-menu-item-label"):
         text value
-      if isActive:
-        span(class = "agent-settings-check-icon")
 
 proc renderSettingsDropdown[R](r: R; vm: AgentActivityVM; dropdownId: string;
                                currentValue: proc(): string;

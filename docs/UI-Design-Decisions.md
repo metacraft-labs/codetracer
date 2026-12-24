@@ -567,7 +567,8 @@ settings menus are the shared dropdown (`dropdown-surface()` with `ct-menu-item`
 rows): a 4px inset, 36px rows, no line between them, the quiet row hover and the
 grey chosen row, and the arrow keys work in them. The settings selects open from a
 26px shared button with the Design System chevron, and their chosen row also keeps
-a tick. "Network access" is the shared switch. Its buttons are the md size (26px)
+a tick: the shared one every dropdown draws, not one of their own (part71, 2026-12-24;
+the panel's own tick had made the row show two). "Network access" is the shared switch. Its buttons are the md size (26px)
 with 4px corners. The suggestion chips keep their pill shape but take the shared
 button's colours, hover and height. Stop stays red, with a darker red on hover. Its
 icons are Design System icons painted in the text colour. The prompt's indigo
@@ -577,7 +578,8 @@ toolbar button's key-focus. (2026-11-05)
 ```guard
 src/frontend/styles/components/agent_activity.styl :: agent-toolbar-menu()
 src/frontend/styles/components/agent_activity.styl :: .agent-settings-select-trigger.agent-settings-select-trigger
-src/frontend/styles/components/agent_activity.styl :: mask-icon(CHECKMARK_CHECK_16)
+src/frontend/viewmodel/views/isonim_agent_activity_view.nim :: "agent-settings-dropdown-item agent-settings-dropdown-item--active " &
+src/frontend/styles/components/menu_item.styl :: &.ct-menu-item--chosen:not(.command-selected)::after
 src/frontend/styles/components/agent_activity.styl :: &:has(textarea:focus),
 src/frontend/styles/components/agent_activity.styl :: background-color: colors-red-800 !important
 src/frontend/viewmodel/views/isonim_agent_activity_view.nim :: "agent-model-item ct-menu-item ct-menu-item--chosen"
