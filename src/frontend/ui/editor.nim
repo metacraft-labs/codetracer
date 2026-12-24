@@ -3996,7 +3996,7 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
       # excluded from the other. Two separate subscriptions could drift; this
       # cannot.
       if not editorSourceChangedHook.isNil:
-        editorSourceChangedHook(self.name)
+        editorSourceChangedHook(self.name))
 
   # THE CURSOR IS THE SUBJECT OF THE GENERATED-CODE OPERATION, and this is
   # where it is read. `Generated-Code-Listing.md` §2 (GCL-D10): the operation
