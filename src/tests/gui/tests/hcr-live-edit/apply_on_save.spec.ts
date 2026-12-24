@@ -14,6 +14,8 @@
  * `src/frontend/tests/hcr_apply_on_save_test.nim` covers the cases with no
  * window of their own: a file outside the folder, a save dropped with its
  * session, and the report files.
+ *
+ * CI runs this in the `test-ui-tests` job, on its Linux leg.
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -30,7 +32,7 @@ while [ ! -e "$dir/stop" ] && kill -0 $PPID 2>/dev/null; do sleep 0.1; done
 rm -f "$socket"
 `;
 const TARGET = "#!/bin/sh\nexec sleep 280\n";
-/** Records `<flag>|<value>|<first line of the file>`, and OVERLAP when two run at once. */
+/** Records `<flag>|<value>|<first line of the file>`, and OVERLAP when two run at once. Waits while `hold` exists. */
 const COMMAND = `#!/bin/sh
 here=$(dirname "$0")
 mkdir "$here/busy" 2>/dev/null || echo OVERLAP >> "$here/calls"
@@ -43,7 +45,8 @@ while [ $# -gt 0 ]; do
 done
 text=
 if [ "$flag" = --edit-file ]; then text=$(head -n 1 "$value"); fi
-sleep 1
+sleep 0.3
+while [ -e "$here/hold" ]; do sleep 0.05; done
 status=applied
 case $text in *refuse*) status=edit-needs-constant;; *same*) status=nothing-to-reload;; esac
 echo "$flag|$value|$text" >> "$here/calls"
@@ -55,6 +58,10 @@ interface Project {
   root: string;
   source: string;
   calls: () => string[];
+  /** Keeps the command from ending until the returned function is called. */
+  hold: () => () => void;
+  /** Whether a command is running. */
+  busy: () => boolean;
 }
 
 function makeProject(applyOnSave: boolean): Project {
@@ -98,6 +105,12 @@ function makeProject(applyOnSave: boolean): Project {
       if (!fs.existsSync(file)) return [];
       return fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
     },
+    hold: () => {
+      const file = path.join(bin, "hold");
+      fs.writeFileSync(file, "");
+      return () => fs.rmSync(file);
+    },
+    busy: () => fs.existsSync(path.join(bin, "busy")),
   };
 }
 
@@ -156,7 +169,7 @@ function endSession(project: Project): void {
   }
 }
 
-/** Time enough for a call that must not come: the command itself takes 1 s. */
+/** Time enough for a call that must not come: the command itself takes 0.3 s. */
 const QUIET_MS = 3_000;
 
 test.skip(process.platform !== "linux", "the stand-in programs open a Linux session");
@@ -187,19 +200,20 @@ test.describe("a project that applies on save", () => {
     await expect.poll(project.calls, { timeout: 30_000 }).toEqual(expected);
     await expect(status).toHaveText("applied", { timeout: 15_000 });
 
-    // Three saves within one run: the first runs, the last follows it.
-    for (const text of ["two", "three", "four"]) {
+    // Three saves within one run: the first runs, only the last follows it.
+    const release = project.hold();
+    await editAndSave(ctPage, "two");
+    await expect.poll(project.busy, { timeout: 30_000 }).toBe(true);
+    for (const text of ["three", "four"]) {
       await editAndSave(ctPage, text);
       await savedAs(project, text);
     }
+    release();
     await expect
       .poll(() => project.calls().at(-1), { timeout: 30_000 })
       .toBe(call("four"));
     await ctPage.waitForTimeout(QUIET_MS);
-    const quick = project.calls().slice(1);
-    expect(quick).not.toContain("OVERLAP");
-    expect(quick.length).toBeLessThanOrEqual(3);
-    expect(quick.filter((line) => line === call("four"))).toHaveLength(1);
+    expect(project.calls()).toEqual([call("one"), call("two"), call("four")]);
     const before = project.calls().length;
 
     // A refusal is shown, and the file stays saved.
@@ -212,6 +226,7 @@ test.describe("a project that applies on save", () => {
     await expect(status).toHaveText("nothing-to-reload", { timeout: 30_000 });
     const notice = ctPage.getByText("nothing to reload — from the command");
     await expect(notice.first()).toBeVisible({ timeout: 15_000 });
+    await expect(notice.first()).not.toContainText("refused");
 
     // The panel's typed edit still works.
     const input = ctPage.locator("[data-hcr-live-edit-input]");

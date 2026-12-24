@@ -13,7 +13,7 @@
 ## The cases:
 ##
 ## 1. No session: a save writes the file and runs nothing.
-## 2. A session without `applyOnSave`: a save runs nothing, and the panel's
+## 2. A session without `"applyOnSave": true`: a save runs nothing, and the panel's
 ##    typed edit still arrives as `--edit`.
 ## 3. With `applyOnSave`: one save is one call, with `--edit-file`, the
 ##    absolute path and the session directory, and the saving tab gets the
@@ -45,7 +45,8 @@ import std/[asyncjs, jsffi, strutils]
 
 import lib/src_relative_require
 import ../lib/jslib
-import ../index/[config, electron_vars, files, hcr_apply_edit, hcr_launch, ipc_utils]
+import ../index/[config, electron_vars, files, hcr_apply_edit, hcr_launch, ipc_utils,
+  launch_config]
 
 var checks = 0
 var failedChecks = 0
@@ -154,7 +155,7 @@ printf '{"status":"%s","surfaceRow":"","message":"m","remedy":""}' "$status" > "
 rmdir "$here/busy"
 """
 
-const ExpectedChecks = 33
+const ExpectedChecks = 34
 
 proc runCases(dir: cstring) {.async.} =
   let
@@ -216,6 +217,12 @@ proc runCases(dir: cstring) {.async.} =
     "without a session a save writes the file and runs nothing"
 
   # 2. A session that did not ask for it.
+  proc asksFor(value: string): bool =
+    writeLaunchJson(""", "applyOnSave": """ & value)
+    let configs = getLaunchConfigsForWorkspace(ws)
+    return configs.len == 1 and configs[0].hcr.applyOnSave
+  ck asksFor("true") and not asksFor("\"true\"") and not asksFor("1"),
+    "only `true` asks for it, not \"true\" or 1"
   writeLaunchJson("")
   await onHcrLaunchTarget(jsUndefined, js{})
   ck $activeHcrSessionDir() == $session, "the first session is ready"
