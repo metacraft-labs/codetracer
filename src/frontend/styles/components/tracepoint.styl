@@ -64,7 +64,11 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
     display: grid
     grid-template-columns: 7.5rem 10rem 11.25rem minmax(0, 1fr)
     min-height: 1.5rem
-    align-items: center
+    // Every cell runs the row's full height with its text on the cell's top
+    // line, so the rr-ticks bar below can sit on the row's bottom edge and
+    // still be 6px under the digits (see `.event-rr-ticks-line`).  Centred,
+    // the 20px line sat 1.5px down and the bar ran through the digits.
+    align-items: stretch
     border-top: 0.0625rem solid colors-ui-border-secondary
     color: colors-ui-text-primary-body
     padding: 0 0.5rem
@@ -88,11 +92,17 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
     position: relative
     padding-left: 0.25rem
 
+    // The tick number and its bar, as in the Event Log (part72, Nikolay
+    // 2026-12-24): a 2px bar 6px under the digits.  It was 4px above the
+    // cell's bottom, which put it across the digits' baseline.  The row is
+    // 24px (1px border, 23px of cell): the 20px line on top, then 1px, the
+    // 6px gap measured from the baseline 15px down the line, and the bar on
+    // the row's bottom edge.
     .event-rr-ticks-line
       position: absolute
       left: 0
       right: 0.75rem
-      bottom: 0.25rem
+      bottom: 0
       height: 0.125rem
       background: colors-ui-text-primary-active
 
