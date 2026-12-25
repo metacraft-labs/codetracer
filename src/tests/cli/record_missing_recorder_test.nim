@@ -3,10 +3,9 @@
 ## What `ct record` does when the recorder for the detected language is not
 ## installed — asserted through the real `ct` binary, at the level a user hits.
 ##
-## The Python path already modelled the right behaviour: `checkPythonRecorder`
-## in `src/ct/trace/record.nim` probes the interpreter and, when the module is
-## absent, prints a precise "install it with `python -m pip install
-## codetracer_python_recorder`" and exits non-zero.  No other language had
+## The Python path already modelled the right behaviour: it probes the
+## interpreter (now `src/ct/trace/python_recorder.nim`) and, when the module is
+## absent, says how to install it and exits non-zero.  No other language had
 ## anything.  Ruby, JavaScript, bash, zsh and the twelve blockchain recorders
 ## resolved their binary out of `paths.nim` and spawned it without checking
 ## the lookup had succeeded — with nothing on PATH the exe was the empty
@@ -36,10 +35,14 @@
 ## `db-backend-record` through `CODETRACER_PREFIX`, neither of which needs
 ## `PATH`.
 ##
-## Mocking justification (workspace policy on mock objects): none. There is no
-## mock object in this file. The "absent recorder" is produced by removing the
-## recorders from the child process's environment, which is a real
-## environment, not a test double.
+## Mocking justification (workspace policy on mock objects): the "absent
+## recorder" is produced by removing the recorders from the child process's
+## environment, which is a real environment, not a test double. The cases about
+## which recorder is CHOSEN, or about a recorder of the wrong version, use
+## `/bin/sh` stand-ins that write a container made by the real trace writer: no
+## real recorder can be asked to be stale, and telling two Python recorders
+## apart needs each to say that it ran. `ci/test/python-recorder-smoke.sh`
+## records through the real Python recorder.
 ##
 ## Compile and run:
 ##   nim c -r src/tests/cli/record_missing_recorder_test.nim
@@ -82,6 +85,19 @@ type
       ## substrings the diagnostic MUST contain: the sibling repo and the
       ## override variable are what make the message actionable.
 
+let
+  StandInCp = findExe("cp", followSymlinks = false)
+  StandInSleep = findExe("sleep", followSymlinks = false)
+    ## The stand-in recorders below run with ``PATH`` scrubbed, so they name
+    ## each tool by its absolute path, resolved here from the test's own
+    ## ``PATH`` before any case scrubs it. ``/bin/cp`` and ``/bin/sleep`` are
+    ## not there on every system: a NixOS host has ``/bin/sh`` and nothing
+    ## else in ``/bin``. The link itself, not its target: coreutils is one
+    ## program that acts as ``cp`` or ``sleep`` by the name it is run under.
+
+doAssert StandInCp.len > 0 and StandInSleep.len > 0,
+  "the stand-in recorders need cp and sleep on the test's PATH"
+
 const MissingCases = [
   MissingCase(
     lang: LangPhp, extension: "php", source: "<?php\necho \"hi\\n\";\n",
@@ -123,7 +139,7 @@ const ClearedOverrides = [
   "CODETRACER_BEAM_RECORDER_BIN", "CODETRACER_ELIXIR_RECORDER_BIN",
   "CODETRACER_ELIXIR_EXE_PATH", "CODETRACER_ESCRIPT_EXE_PATH",
   "CODETRACER_PYTHON_INTERPRETER", "PYTHON_EXECUTABLE", "PYTHONEXECUTABLE",
-  "PYTHON",
+  "PYTHON", "CODETRACER_PYTHON_RECORDER_PATH",
   "CODETRACER_NOIR_EXE_PATH", "CODETRACER_WASM_VM_PATH",
   "CODETRACER_CT_MCR_CMD", "CODETRACER_CT_MCR_PATH",
   "CODETRACER_NATIVE_SERVER_RECORDER_PATH",
@@ -135,13 +151,12 @@ const ClearedOverrides = [
   "CODETRACER_FLOW_RECORDER_PATH", "CODETRACER_EVM_RECORDER_PATH",
 ]
 
-proc runWithoutRecorders(ct, program, outDir, emptyDir: string;
-                         extra: seq[string] = @[];
-                         setVars: seq[(string, string)] = @[];
-                         timeoutSeconds = RecordTimeoutSeconds):
+proc runCtWithoutRecorders(ct: string; ctArgs: seq[string]; emptyDir: string;
+                           setVars: seq[(string, string)] = @[];
+                           timeoutSeconds = RecordTimeoutSeconds):
     tuple[output: string, exitCode: int] =
-  ## Run the real `ct record` in an environment where no recorder can be
-  ## found.  `env -i` is deliberately NOT used: `ct` needs HOME (for
+  ## Run the real `ct` with ``ctArgs`` in an environment where no recorder can
+  ## be found.  `env -i` is deliberately NOT used: `ct` needs HOME (for
   ## ~/.local/share/codetracer) and the loader variables the Nix-built
   ## binary was linked with, and the point of the test is the recorder
   ## lookup, not a hermetic environment.
@@ -158,11 +173,21 @@ proc runWithoutRecorders(ct, program, outDir, emptyDir: string;
   for (name, value) in setVars:
     cmd.add(" " & name & "=" & quoteShell(value))
   cmd.add(" PATH=" & quoteShell(emptyDir))
-  cmd.add(" " & quoteShell(ct) & " record -o " & quoteShell(outDir))
-  for arg in extra:
+  cmd.add(" " & quoteShell(ct))
+  for arg in ctArgs:
     cmd.add(" " & quoteShell(arg))
-  cmd.add(" " & quoteShell(program) & " 2>&1")
+  cmd.add(" 2>&1")
   execCmdEx(cmd)
+
+proc runWithoutRecorders(ct, program, outDir, emptyDir: string;
+                         extra: seq[string] = @[];
+                         setVars: seq[(string, string)] = @[];
+                         timeoutSeconds = RecordTimeoutSeconds):
+    tuple[output: string, exitCode: int] =
+  ## `ct record -o <outDir> <extra> <program>`, through
+  ## ``runCtWithoutRecorders``.
+  runCtWithoutRecorders(ct, @["record", "-o", outDir] & extra & @[program],
+                        emptyDir, setVars, timeoutSeconds)
 
 const
   StaleNargoVersion = "nargo version = 0.36.0-stale-fixture"
@@ -223,9 +248,59 @@ proc writeFakeNargo(root, container: string;
     "  if [ \"$1\" = \"--out-dir\" ]; then out=\"$2\"; fi\n" &
     "  shift\n" &
     "done\n" &
-    "/bin/cp " & quoteShell(container) & " \"$out/trace.ct\" || exit 3\n" &
+    quoteShell(StandInCp) & " " & quoteShell(container) &
+      " \"$out/trace.ct\" || exit 3\n" &
     "echo \"Saved trace to $out\"\n")
   setFilePermissions(result, {fpUserRead, fpUserWrite, fpUserExec})
+
+type
+  PythonFixture = object
+    ## A Python program and three stand-in recorders for it.  Each appends the
+    ## command line it was asked to RECORD with to ``log``, under its own name.
+    dir, home, program, log: string
+    interpreter: string   ## answers `ct`'s import check, records with `-m`
+    standalone: string    ## a recorder executable that is not on PATH
+    pathDir: string       ## a PATH holding `codetracer-python-recorder`
+
+proc pythonFixture(dir: string, staleVersion = 0): PythonFixture =
+  ## ``staleVersion`` != 0: the recorders write that container version.
+  removeDir(dir)
+  createDir(dir / "home")
+  result = PythonFixture(
+    dir: dir, home: dir / "home", program: dir / "program.py",
+    log: dir / "ran.log", interpreter: dir / "venv" / "python",
+    standalone: dir / "standalone" / "codetracer-python-recorder",
+    pathDir: dir / "on-path")
+  writeFile(result.program, "print('hi')\n")
+  # `writeContainerAtVersion` also leaves the writer's own container, unpatched.
+  let patched = writeContainerAtVersion(dir, staleVersion)
+  let container = if staleVersion == 0: dir / "fresh.ct" else: patched
+  for (name, exe) in [("interpreter", result.interpreter),
+                      ("override", result.standalone),
+                      ("path", result.pathDir / "codetracer-python-recorder")]:
+    createDir(exe.parentDir)
+    # The version is answered only through the arguments the real command
+    # needs, so an interpreter asked for its OWN version is told apart.
+    let prefix = if name == "interpreter": "-m codetracer_python_recorder " else: ""
+    writeFile(exe, "#!/bin/sh\n" &
+      "if [ \"$1\" = \"-c\" ]; then\n" &
+      "  echo 'CODETRACER_PYTHON_RECORDER_CHECK::{\"status\": \"ok\"}'; exit 0\n" &
+      "fi\n" &
+      "if [ \"$*\" = \"" & prefix & "--version\" ]; then echo '" & name &
+        "-recorder 9.9'; exit 0; fi\n" &
+      "if [ \"$1\" = \"--version\" ]; then echo 'Python 3.12'; exit 0; fi\n" &
+      "echo \"" & name & " $*\" >> " & quoteShell(result.log) & "\n" &
+      "out=\"\"\n" &
+      "while [ $# -gt 0 ]; do\n" &
+      "  if [ \"$1\" = \"--out-dir\" ]; then out=\"$2\"; fi\n" &
+      "  shift\n" &
+      "done\n" &
+      quoteShell(StandInCp) & " " & quoteShell(container) &
+        " \"$out/trace.ct\" || exit 3\n")
+    setFilePermissions(exe, {fpUserRead, fpUserWrite, fpUserExec})
+
+proc ranLines(fx: PythonFixture): seq[string] =
+  if fileExists(fx.log): readFile(fx.log).strip().splitLines() else: @[]
 
 proc traceIndexRows(home: string): int =
   ## The rows of the trace index ``ct`` keeps under ``CODETRACER_HOME``
@@ -460,7 +535,8 @@ suite "ct record missing-recorder diagnostics":
     removeDir(dir)
     createDir(dir)
     let nargo = writeFakeNargo(dir, writeContainerAtVersion(dir, 4),
-                               versionBody = "/bin/sleep 40; echo late; exit 0")
+                               versionBody = quoteShell(StandInSleep) &
+                                 " 40; echo late; exit 0")
     let pkg = writeNoirPackage(dir)
     let home = dir / "home"
     createDir(home)
@@ -505,6 +581,146 @@ suite "ct record missing-recorder diagnostics":
     check "Saved trace to" in output
     check "reported no version" in output
     check "unrecognized option" notin output
+
+  test "Python: each way of naming a recorder records, in order, with nothing else on PATH":
+    require fileExists(ct)
+    # The defect: `ct record app.py` accepted CODETRACER_PYTHON_INTERPRETER,
+    # then looked for the recorder on PATH only, and its error told the user
+    # to set the two variables it had just ignored.  Each row sets what a user
+    # would set and checks, from the stand-ins' own log, WHICH command ran.
+    let rows = [
+      # (interpreter variable, recorder variable, command on PATH, who runs)
+      (true, false, false, "interpreter"),
+      (false, true, false, "override"),
+      (true, true, true, "override"),
+      (true, false, true, "interpreter"),
+      (false, false, true, "path")]
+    for i, (useInterpreter, useOverride, usePath, expected) in rows:
+      checkpoint("row " & $i & ": expects " & expected)
+      let fx = pythonFixture(scratch / ("python-" & $i))
+      var vars = @[("CODETRACER_HOME", fx.home)]
+      if useInterpreter:
+        vars.add(("CODETRACER_PYTHON_INTERPRETER", fx.interpreter))
+      if useOverride:
+        vars.add(("CODETRACER_PYTHON_RECORDER_PATH", fx.standalone))
+      let (output, exitCode) = runWithoutRecorders(
+        ct, fx.program, fx.dir / "out",
+        (if usePath: fx.pathDir else: emptyDir), setVars = vars)
+      checkpoint("ct output:\n" & output)
+      check exitCode == 0
+      check "recordingId:" in output
+      check traceIndexRows(fx.home) == 1
+      let ran = fx.ranLines()
+      checkpoint("ran:\n" & ran.join("\n"))
+      check ran.len == 1
+      if ran.len == 1:
+        check ran[0].startsWith(expected & " ")
+        check "--out-dir" in ran[0]
+        check ("-m codetracer_python_recorder" in ran[0]) == (expected == "interpreter")
+
+  test "Python: a wrong CODETRACER_PYTHON_RECORDER_PATH is an error naming it, not a fall-through":
+    require fileExists(ct)
+    let fx = pythonFixture(scratch / "python-wrong-override")
+    let plainFile = fx.dir / "trace.py"
+    writeFile(plainFile, "pass\n")
+    # Both other ways would record (the rows above), so anything but an error
+    # here means the variable was passed over.
+    for value in [fx.dir / "absent", plainFile]:
+      checkpoint("override: " & value)
+      let (output, exitCode) = runWithoutRecorders(
+        ct, fx.program, fx.dir / "out", fx.pathDir,
+        setVars = @[("CODETRACER_HOME", fx.home),
+                    ("CODETRACER_PYTHON_INTERPRETER", fx.interpreter),
+                    ("CODETRACER_PYTHON_RECORDER_PATH", value)])
+      checkpoint("ct output:\n" & output)
+      check exitCode != 0
+      check "CODETRACER_PYTHON_RECORDER_PATH is set to" in output
+      check value in output
+      check "recordingId:" notin output
+      check fx.ranLines().len == 0
+
+  test "Python: a directory in CODETRACER_PYTHON_RECORDER_PATH is reported once, and the interpreter records":
+    require fileExists(ct)
+    # Test and CI tooling sets the variable to the recorder's repository.
+    let fx = pythonFixture(scratch / "python-directory-override")
+    const Reported = "CODETRACER_PYTHON_RECORDER_PATH names a directory, not a recorder executable"
+    let (output, exitCode) = runWithoutRecorders(
+      ct, fx.program, fx.dir / "out", emptyDir,
+      setVars = @[("CODETRACER_HOME", fx.home),
+                  ("CODETRACER_PYTHON_INTERPRETER", fx.interpreter),
+                  ("CODETRACER_PYTHON_RECORDER_PATH", fx.dir)])
+    checkpoint("ct output:\n" & output)
+    check exitCode == 0
+    check "recordingId:" in output
+    # Once, though `ct` and `db-backend-record` both resolve the recorder.
+    check output.count(Reported) == 1
+    check "using the interpreter instead" in output
+    let ran = fx.ranLines()
+    check ran.len == 1
+    if ran.len == 1:
+      check ran[0].startsWith("interpreter ")
+
+    # With nothing else to use it is an error, and the directory is in it.
+    let (failed, failedExit) = runWithoutRecorders(
+      ct, fx.program, fx.dir / "out-none", emptyDir,
+      setVars = @[("CODETRACER_HOME", fx.home),
+                  ("CODETRACER_PYTHON_RECORDER_PATH", fx.dir)])
+    checkpoint("ct output with nothing else:\n" & failed)
+    check failedExit != 0
+    check Reported in failed
+    check fx.dir in failed
+    check "recordingId:" notin failed
+
+  test "Python: with no recorder at all, the error names only remedies that work":
+    require fileExists(ct)
+    let fx = pythonFixture(scratch / "python-none")
+    let (output, exitCode) = runWithoutRecorders(
+      ct, fx.program, fx.dir / "out", emptyDir,
+      setVars = @[("CODETRACER_HOME", fx.home)])
+    checkpoint("ct output:\n" & output)
+    check exitCode != 0
+    check "recordingId:" notin output
+    # The two variables, which the first two rows above show do work...
+    check "CODETRACER_PYTHON_INTERPRETER=" in output
+    check "CODETRACER_PYTHON_RECORDER_PATH=" in output
+    # ...and not the PyPI release, whose recorder has no `--out-dir`.
+    check "pip install codetracer_python_recorder" notin output
+
+  test "Python: `ct record-test` on a pytest test uses the same command":
+    require fileExists(ct)
+    for viaOverride in [false, true]:
+      checkpoint("via the override: " & $viaOverride)
+      let fx = pythonFixture(scratch / ("python-pytest-" & $viaOverride))
+      let (output, exitCode) = runCtWithoutRecorders(
+        ct, @["record-test", "test_a", fx.program, "1", "0"], emptyDir,
+        setVars = @[("CODETRACER_HOME", fx.home),
+                    (if viaOverride: ("CODETRACER_PYTHON_RECORDER_PATH", fx.standalone)
+                     else: ("CODETRACER_PYTHON_INTERPRETER", fx.interpreter))])
+      checkpoint("ct output:\n" & output)
+      check exitCode == 0
+      check "recordingId:" in output
+      let ran = fx.ranLines()
+      checkpoint("ran:\n" & ran.join("\n"))
+      check ran.len == 1
+      if ran.len == 1:
+        check ran[0].startsWith(if viaOverride: "override " else: "interpreter ")
+        check ("--pytest " & fx.program & "::test_a") in ran[0]
+
+  test "Python: a stale recorder run as a module is named by the command that ran":
+    require fileExists(ct)
+    let fx = pythonFixture(scratch / "python-stale", staleVersion = 4)
+    let (output, exitCode) = runWithoutRecorders(
+      ct, fx.program, fx.dir / "out", emptyDir,
+      setVars = @[("CODETRACER_HOME", fx.home),
+                  ("CODETRACER_PYTHON_INTERPRETER", fx.interpreter)])
+    checkpoint("ct output:\n" & output)
+    check exitCode != 0
+    check "recordingId:" notin output
+    check "the recorder is out of date" in output
+    # The recorder's version, not the interpreter's.
+    check (fx.interpreter & " -m codetracer_python_recorder --version` reports: " &
+           "interpreter-recorder 9.9") in output
+    check "first on PATH" notin output
 
   test "no trace is registered for a recording that never happened":
     require fileExists(ct)

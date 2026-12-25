@@ -1109,7 +1109,10 @@ devshell_init() {
 
 	local uninit=0
 	if command -v git >/dev/null 2>&1; then
-		uninit="$(git -C "$REPO_ROOT" submodule status 2>/dev/null | grep -c '^-' | tr -d ' ')"
+		# Every submodule the build needs (scripts/lib/uninit-submodules.sh).
+		# shellcheck source=scripts/lib/uninit-submodules.sh
+		. "$REPO_ROOT/scripts/lib/uninit-submodules.sh"
+		uninit="$(ct_uninit_build_submodules "$REPO_ROOT")"
 		if [ "${uninit:-0}" -gt 0 ]; then
 			problems=$((problems + 1))
 			printf '  MISSING  %s uninitialised submodule(s)\n' "$uninit"

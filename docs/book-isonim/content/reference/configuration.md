@@ -95,6 +95,7 @@ See [Setting up your terminal](/core_debugging/terminal_setup) for all accepted 
 | `CODETRACER_UI` | `gui`, `electron`, `gpui`, `tui`, `webui` | Default front-end when `--ui` is omitted. |
 | `CODETRACER_PORTABLE` | `on` / `off` | Enable portable `--portable` recording by default for MCR and `rr`. |
 | `CODETRACER_PYTHON_INTERPRETER` | Path to Python executable | Override which Python interpreter `ct record` targets. |
+| `CODETRACER_PYTHON_RECORDER_PATH` | Path to `codetracer-python-recorder` | Record Python with this executable instead of the recorder installed for the interpreter. |
 | `CODETRACER_NATIVE_REPLAY_PATH` | Path to `ct-native-replay` | Override lookup path for the native replay collector used by `ct review`. |
 | `CT_RENAME_LIST` | `0` / `off` / `false` / `no` | Disable loading `renames.toml` variable rename lists. |
 

@@ -537,6 +537,9 @@ else
 	mkdir -p "$repo/scripts"
 	cp "$PREFLIGHT" "$repo/scripts/require-siblings.sh"
 	cp "$REPO_ROOT/scripts/toolchain-pins.sh" "$repo/scripts/toolchain-pins.sh" 2>/dev/null || true
+	# Both preflights source the shared submodule count.
+	mkdir -p "$repo/scripts/lib"
+	cp "$REPO_ROOT/scripts/lib/uninit-submodules.sh" "$repo/scripts/lib/uninit-submodules.sh"
 	# `.envrc` is what makes the dev-shell delegate FAIL: `toolchain-pins.sh
 	# --devshell-init` only looks for the generated `.pre-commit-config.yaml`
 	# when a `.envrc` is present, and without a failing delegate the branch
@@ -701,8 +704,9 @@ tier_fixture_root="$(mktemp -d)"
 trap 'rm -rf "${fixture:-}" "$tier_fixture_root"' EXIT
 make_tier_workspace() { # <label> <omit-name> ; echoes the workspace root
 	local ws_dir="$tier_fixture_root/$1" row name probe
-	mkdir -p "$ws_dir/codetracer/scripts"
+	mkdir -p "$ws_dir/codetracer/scripts/lib"
 	cp "$PREFLIGHT" "$ws_dir/codetracer/scripts/require-siblings.sh"
+	cp "$REPO_ROOT/scripts/lib/uninit-submodules.sh" "$ws_dir/codetracer/scripts/lib/uninit-submodules.sh"
 	while IFS= read -r row; do
 		[ -n "$row" ] || continue
 		IFS='|' read -r name probe <<<"$row"
@@ -805,6 +809,98 @@ for entry in "${CT_IMPORT_SIBLINGS[@]}"; do
 			"does not carry $var still fails on \`$module\`."
 	fi
 done
+
+# -----------------------------------------------------------------------------
+# 7. The submodule count leaves out exactly `examples/recordings`.
+#
+# Both preflights (`toolchain-pins.sh --devshell-init`, `require-siblings.sh`)
+# refuse a checkout with uninitialised submodules, through one shared count
+# (scripts/lib/uninit-submodules.sh). `examples/recordings` holds committed
+# recordings, not build input, so it alone is left out, by its full path; every
+# other uninitialised submodule still stops the build -- including one whose
+# path merely starts with the same words.
+#
+# The fixture is a real parent repo with three real submodules (local file
+# remotes), cloned without them, so `git submodule status` marks all three `-`.
+# -----------------------------------------------------------------------------
+echo
+echo "the submodule count leaves out exactly examples/recordings"
+
+if ! command -v git >/dev/null 2>&1; then
+	fail "exercise the submodule count" "git is unavailable, so this assertion cannot run"
+else
+	sm_root="$(mktemp -d)"
+	trap 'rm -rf "${fixture:-}" "$tier_fixture_root" "$sm_root"' EXIT
+	g() { git -c user.email=t@t -c user.name=t -c commit.gpgsign=false \
+		-c protocol.file.allow=always -c init.defaultBranch=main "$@"; }
+	g init -q "$sm_root/sub" && g -C "$sm_root/sub" commit -q --allow-empty -m s
+	g init -q "$sm_root/parent"
+	for p in libs/needed examples/recordings examples/recordings-more; do
+		g -C "$sm_root/parent" submodule add -q "$sm_root/sub" "$p" >/dev/null 2>&1
+	done
+	g -C "$sm_root/parent" commit -q -m p
+	g clone -q "$sm_root/parent" "$sm_root/checkout"
+	checkout="$sm_root/checkout"
+	mkdir -p "$checkout/scripts/lib"
+	cp "$REPO_ROOT/scripts/toolchain-pins.sh" "$checkout/scripts/toolchain-pins.sh"
+	cp "$REPO_ROOT/scripts/lib/uninit-submodules.sh" "$checkout/scripts/lib/uninit-submodules.sh"
+	# shellcheck source=scripts/lib/uninit-submodules.sh
+	. "$REPO_ROOT/scripts/lib/uninit-submodules.sh"
+
+	all_dash="$(git -C "$checkout" submodule status 2>/dev/null | grep -c '^-')" || all_dash=0
+	if [ "$all_dash" -ne 3 ]; then
+		fail "the fixture has three uninitialised submodules" \
+			"git submodule status marks $all_dash with '-'; every case below would be vacuous"
+	else
+		ok "the fixture has three uninitialised submodules"
+	fi
+
+	# Case 1: the needed one and the near-miss count; examples/recordings does not.
+	n="$(ct_uninit_build_submodules "$checkout")"
+	if [ "$n" = 2 ]; then
+		ok "all three uninitialised: the count is 2 (examples/recordings left out)"
+	else
+		fail "all three uninitialised: the count is 2" "it is '$n'"
+	fi
+	report="$(cd "$checkout" && bash scripts/toolchain-pins.sh --devshell-init 2>&1)"
+	if grep -qF 'MISSING  2 uninitialised submodule(s)' <<<"$report"; then
+		ok "toolchain-pins --devshell-init reports the 2"
+	else
+		fail "toolchain-pins --devshell-init reports the 2" "$(grep -F 'submodule' <<<"$report" | head -3)"
+	fi
+
+	# Case 2: only examples/recordings left uninitialised: nothing is missing.
+	g -C "$checkout" submodule update -q --init libs/needed examples/recordings-more >/dev/null 2>&1
+	left="$(git -C "$checkout" submodule status 2>/dev/null | awk '/^-/{print $2}')"
+	if [ "$left" != "examples/recordings" ]; then
+		fail "only examples/recordings is left uninitialised" "still uninitialised: '$left'"
+	else
+		ok "only examples/recordings is left uninitialised"
+	fi
+	n="$(ct_uninit_build_submodules "$checkout")"
+	if [ "$n" = 0 ]; then
+		ok "examples/recordings alone: the count is 0"
+	else
+		fail "examples/recordings alone: the count is 0" "it is '$n'"
+	fi
+	report="$(cd "$checkout" && bash scripts/toolchain-pins.sh --devshell-init 2>&1)"
+	if grep -qF 'all submodules are initialised' <<<"$report" &&
+		! grep -qF 'uninitialised submodule(s)' <<<"$report"; then
+		ok "toolchain-pins --devshell-init reports no missing submodule"
+	else
+		fail "toolchain-pins --devshell-init reports no missing submodule" \
+			"$(grep -F 'submodule' <<<"$report" | head -3)"
+	fi
+
+	# Case 3: any OTHER submodule uninitialised still counts.
+	g -C "$checkout" submodule deinit -q -f examples/recordings-more >/dev/null 2>&1
+	n="$(ct_uninit_build_submodules "$checkout")"
+	if [ "$n" = 1 ]; then
+		ok "examples/recordings-more uninitialised again: the count is 1"
+	else
+		fail "examples/recordings-more uninitialised again: the count is 1" "it is '$n'"
+	fi
+fi
 
 echo
 if [ "$failures" -eq 0 ]; then

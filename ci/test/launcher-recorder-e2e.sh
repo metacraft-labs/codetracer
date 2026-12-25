@@ -824,12 +824,13 @@ step_stage_component() {
 #     SOURCED rather than re-implemented, so the E2E and `ct-providers.sh` can
 #     never disagree about the discovery contract.
 #   * `discovery.method` from the contract fixture covers the remainder.  The
-#     python recorder is resolved by the core through a plain PATH search
-#     (`findTool("codetracer-python-recorder")`, src/common/paths.nim), and its
-#     built console script lives in the repo's venv, so the fixture asks for
-#     that directory to be prepended.  The assertion afterwards is what matters:
-#     the resolved binary must live INSIDE the recorder checkout, so the gate
-#     cannot silently pass against a packaged recorder from the dev shell.
+#     python recorder's built console script lives in the repo's venv, so the
+#     fixture asks for that directory to be prepended.  The assertion
+#     afterwards is what matters: the resolved binary must live INSIDE the
+#     recorder checkout, so the gate cannot silently pass against a packaged
+#     recorder from the dev shell.  For python PATH is only the core's last
+#     resort (src/ct/trace/python_recorder.nim), so the binary that passed the
+#     assertion is also named in CODETRACER_PYTHON_RECORDER_PATH.
 #   * `discovery.runtime` covers the OTHER half of a recorder's toolchain: the
 #     language runtime the desktop core spawns.  See resolve_runtimes() below.
 # ---------------------------------------------------------------------------
@@ -991,6 +992,12 @@ step_export_discovery() {
 		case "$RESOLVED_RECORDER" in
 		"$RECORDER_DIR"/*)
 			ok "the recorder on PATH is the one built from $RECORDER_REPO"
+			# An interpreter detect-siblings.sh exported would otherwise be
+			# preferred to PATH, and record with a recorder other than the
+			# one just asserted.
+			if [[ $FX_BINARY == codetracer-python-recorder ]]; then
+				export CODETRACER_PYTHON_RECORDER_PATH="$RESOLVED_RECORDER"
+			fi
 			;;
 		*)
 			bad "the recorder on PATH ($RESOLVED_RECORDER) is NOT inside $RECORDER_DIR — the sibling under test is not the one being exercised"

@@ -71,11 +71,19 @@ type
     raRuntime      ## the language runtime `ct` executes (php, ruby, elixir …)
     raRecorder     ## the CodeTracer recorder itself (binary, script or .so)
 
+  RecorderCommand* = object
+    ## How a recorder is started: a program, and the arguments that select the
+    ## recorder when the program is a language runtime (`python -m <module>`).
+    exe*: string                  ## "" == no recorder
+    args*: seq[string]            ## argv before the recorder's own arguments
+
   RecorderArtifact* = object
     kind*: RecorderArtifactKind
     label*: string      ## what the user should picture — a command or a file
     envVar*: string     ## the environment variable that overrides discovery
     path*: string       ## resolved absolute path, or "" when not found
+    args*: seq[string]
+      ## see ``RecorderCommand.args``; ``path`` is then the runtime
     loaded*: bool
       ## the recorder is a shared object the RUNTIME loads (PHP's
       ## ``codetracer.so``), not a program `ct` runs: there is no
@@ -110,6 +118,10 @@ type
     ## ``recorderInvocation`` has one signature instead of nine.
     backend*: string
     stylusTrace*: string
+    pythonRecorder*: RecorderCommand
+      ## how to start the Python recorder.  The caller resolves it
+      ## (``python_recorder.resolvePythonRecorder``), because that runs the
+      ## user's interpreter and this module starts no processes.
     pythonActivationPath*: string
     pythonTestFramework*: string
     pythonTestArgs*: seq[string]
@@ -335,7 +347,7 @@ proc instrumentedRuntimeTool(language: SourceLanguage): RecorderTool =
       recorderEnvVar: "CODETRACER_PYTHON_RECORDER_PATH",
       sibling: "codetracer-python-recorder",
       installHint: @[
-        "install it with `python -m pip install codetracer_python_recorder`,",
+        "in a checkout of it, `python3 -m pip install ./codetracer-python-recorder`,",
         "or point CodeTracer at an interpreter that has it via",
         "CODETRACER_PYTHON_INTERPRETER=/path/to/python"])
   of slJavaScript:
@@ -685,21 +697,26 @@ proc serverUnsupportedMessage*(sel: RecorderSelector): seq[string] =
   result.add("help: record the run without --server, or see " &
     "`just demo-request-panel` for the supported flows.")
 
-func recorderArtifact*(tool: RecorderTool, path: string): RecorderArtifact =
+func recorderArtifact*(tool: RecorderTool, path: string,
+                       args: seq[string] = @[]): RecorderArtifact =
   ## The recorder half of ``tool``, resolved to ``path`` ("" when not
   ## installed).  The ONE place a table row becomes an artifact, so
   ## ``recorderRequirements`` and a test that needs the artifact for a path
   ## of its own build it the same way.
   RecorderArtifact(kind: raRecorder, label: tool.recorderLabel,
-                   envVar: tool.recorderEnvVar, path: path,
+                   envVar: tool.recorderEnvVar, path: path, args: args,
                    loaded: tool.recorderLoaded)
 
-proc recorderRequirements*(sel: RecorderSelector): seq[RecorderArtifact] =
+proc recorderRequirements*(sel: RecorderSelector,
+                           pythonRecorder = RecorderCommand()):
+    seq[RecorderArtifact] =
   ## The same table, resolved against the environment.  A ``path`` of ""
   ## means "not installed", which is what the caller turns into the
   ## diagnostic.  Resolution order per artifact is the one
   ## ``scripts/detect-siblings.sh`` sets up: the ``CODETRACER_*`` override
-  ## first, then the PATH search an installed package gets.
+  ## first, then the PATH search an installed package gets.  The Python
+  ## recorder is not looked up here: ``pythonRecorder`` is what the caller
+  ## resolved (``RecorderOptions.pythonRecorder``).
   let tool = recorderToolFor(sel)
   if not tool.supported:
     return @[]
@@ -718,13 +735,16 @@ proc recorderRequirements*(sel: RecorderSelector): seq[RecorderArtifact] =
       envVar: tool.runtimeEnvVar, path: runtimePath))
 
   var recorderPath = ""
+  var recorderArgs: seq[string] = @[]
   case sel.approach
   of raInstrumentedRuntime:
     case sel.targetIsa
     of tiInterpreted:
       case sel.language
       of slRuby: recorderPath = rubyRecorderPath()
-      of slPython: recorderPath = pythonRecorderExe()
+      of slPython:
+        recorderPath = pythonRecorder.exe
+        recorderArgs = pythonRecorder.args
       of slJavaScript: recorderPath = jsRecorderExe()
       of slPhp:
         # The PHP recorder is a shared object, not an executable, so the
@@ -748,18 +768,20 @@ proc recorderRequirements*(sel: RecorderSelector): seq[RecorderArtifact] =
       recorderPath = mcrRecorderExe()
   of raRr, raTtd, raUnknown:
     discard
-  result.add(recorderArtifact(tool, recorderPath))
+  result.add(recorderArtifact(tool, recorderPath, recorderArgs))
 
-proc missingArtifacts*(sel: RecorderSelector): seq[RecorderArtifact] =
+proc missingArtifacts*(sel: RecorderSelector,
+                       pythonRecorder = RecorderCommand()):
+    seq[RecorderArtifact] =
   ## The artifacts of ``sel``'s toolchain that are NOT installed.
-  for artifact in recorderRequirements(sel):
+  for artifact in recorderRequirements(sel, pythonRecorder):
     if artifact.path.len == 0:
       result.add(artifact)
 
 proc missingRecorderMessage*(sel: RecorderSelector,
                              missing: seq[RecorderArtifact]): seq[string] =
   ## The message ``ct`` prints when a recording cannot even be attempted.
-  ## Modelled on the Python path's ``checkPythonRecorder`` diagnostic, which
+  ## Modelled on the Python diagnostic (``trace/python_recorder.nim``), which
   ## is the quality bar: name the language, name the artifact, and give the
   ## command that installs it — never fall through to another backend.
   let tool = recorderToolFor(sel)
@@ -833,7 +855,13 @@ proc recorderOverrideHint(recorder: RecorderArtifact, which: string): string =
       if recorder.path.len > 0: recorder.path.extractFilename
       else: recorder.label.split(' ')[0]
     return "set " & recorder.envVar & "=/path/to/" & file
-  let pathHint = "put " & which & " first on PATH"
+  # A recorder run as a runtime's module is not found on PATH, so PATH cannot
+  # replace it; the runtime's own copy can be.
+  let pathHint =
+    if recorder.args.len > 0:
+      "install " & which & " for `" & recorder.path & "`"
+    else:
+      "put " & which & " first on PATH"
   if recorder.envVar.len > 0:
     "set " & recorder.envVar & "=/path/to/" & recorder.label & ", or " &
       pathHint
@@ -867,7 +895,8 @@ proc staleRecorderMessage*(recorderName: string, recorder: RecorderArtifact,
   ## "a current recorder" would replace the one part that is current.
   ##
   ## PURE: the caller runs ``--version``; nothing here touches the machine.
-  let exe = if recorder.path.len > 0: recorder.path else: recorder.label
+  let exe = (@[if recorder.path.len > 0: recorder.path else: recorder.label] &
+             recorder.args).join(" ")
   let readableText = readableVersionsText(readable)
   let ctIsBehind = readable.len > 0 and found > max(readable)
   result.add("error: the " & recorderName & " recorder `" & exe &
@@ -935,7 +964,7 @@ proc recorderInvocation*(sel: RecorderSelector, program: string,
           exe: rubyExe(),
           args: @[rubyRecorderPath(), "--out-dir", traceFolder, program])
       of slPython:
-        var args = @["--out-dir", traceFolder]
+        var args = opts.pythonRecorder.args & @["--out-dir", traceFolder]
         if opts.pythonActivationPath.len > 0:
           args.add("--activation-path")
           args.add(opts.pythonActivationPath)
@@ -946,7 +975,7 @@ proc recorderInvocation*(sel: RecorderSelector, program: string,
           args = args & opts.pythonTestArgs
         else:
           args.add(program)
-        RecorderInvocation(exe: pythonRecorderExe(), args: args)
+        RecorderInvocation(exe: opts.pythonRecorder.exe, args: args)
       of slJavaScript:
         RecorderInvocation(
           exe: jsRecorderExe(),

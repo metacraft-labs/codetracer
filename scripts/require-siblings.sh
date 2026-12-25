@@ -615,13 +615,18 @@ if [ -f "$devshell_guard" ]; then
 		# the delegate's single exit code to mean the same thing forever.
 		uninit_submodules=0
 		if command -v git >/dev/null 2>&1; then
-			# `grep -c` PRINTS 0 and EXITS 1 when nothing matches -- the same
-			# trap ci/test/renderer-pane-parity.sh's `in_bundle` documents. Under
-			# this file's `set -euo pipefail` (line 62) `pipefail` propagates that
-			# 1 out of the pipeline and `-e` then kills the SCRIPT, at an
-			# assignment, before a single line of the report below is printed.
+			# The count must never kill this script. It used to be
+			# `submodule status | grep -c '^-'`, and `grep -c` PRINTS 0 and EXITS
+			# 1 when nothing matches -- the same trap
+			# ci/test/renderer-pane-parity.sh's `in_bundle` documents. Under this
+			# file's `set -euo pipefail` (line 62) `pipefail` propagated that 1
+			# out of the pipeline and `-e` then killed the SCRIPT, at an
+			# assignment, before a single line of the report below was printed.
+			# The shared count (`ct_uninit_build_submodules`) prints a number and
+			# exits 0 either way; the `|| true` and the empty-capture default
+			# below stay as the belt.
 			#
-			# That is not a hypothetical. It took out `launcher-recorder-e2e
+			# That was not a hypothetical. It took out `launcher-recorder-e2e
 			# (desktop edge)`: every arm reported only
 			#
 			#   bash scripts/build-once.sh
@@ -635,9 +640,10 @@ if [ -f "$devshell_guard" ]; then
 			# a guard that goes silent exactly when the thing it guards is
 			# healthy, while some OTHER precondition is the real failure.
 			#
-			# Capture, then default only if the capture is genuinely empty; a
-			# trailing `|| echo 0` would emit "0\n0" and break the comparison.
-			uninit_submodules="$(git -C "$repo_root" submodule status 2>/dev/null | grep -c '^-' | tr -d ' ')" || true
+			# Every submodule the build needs (scripts/lib/uninit-submodules.sh).
+			# shellcheck source=scripts/lib/uninit-submodules.sh
+			. "$(dirname "${BASH_SOURCE[0]}")/lib/uninit-submodules.sh"
+			uninit_submodules="$(ct_uninit_build_submodules "$repo_root")" || true
 			[ -n "$uninit_submodules" ] || uninit_submodules=0
 		fi
 		if [ "${uninit_submodules:-0}" -gt 0 ]; then
