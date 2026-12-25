@@ -35,11 +35,10 @@ CONTROL_HEIGHT_XS = 1.25rem
 // control (a focused field, an open menu's trigger) turns it `border/action`.
 // CONTROL_BORDER_WIDTH, CONTROL_BORDER_COLOR and CONTROL_RADIUS live in
 // widget_constants.styl, so the editor pane's sheets can read them too.
-// Every dialog window's corners: 16px (Nikolay, 2026-12-17, D-80). The
-// design system has no 16px radius token (its scale goes 14, 18), so the
-// value lives here once and every dialog's stylesheet names it. The two
-// dialogs styled inline in Nim (`ui/shortcuts.nim`, `ui/about_dialog.nim`)
-// write the same 16px.
+// Every dialog window's corners: 16px (D-80). The value lives in
+// widget_constants.styl, so the editor pane's sheets can read it too;
+// button.styl defines it again, identically, because D-80's guard reads it
+// here. Keep the two definitions identical.
 DIALOG_RADIUS = 1rem
 
 // Control gap — ONE space between neighbouring controls: button and button,
@@ -159,7 +158,8 @@ ICON_REFRESH = embedurl('../../../public/resources/shared/arrows_synchronize.svg
 ICON_ARROWS_VERTICAL_EXPAND = embedurl('../../../public/resources/shared/arrows_vertical_expand1.svg') // type=arrows-vertical-expand1 (extended-icon-set)
 // The Video Player's buttons (D-73, part 21): media transport, view tools and
 // zoom. ui-icons where the set has one, else extended-icon-set, theme=dark.
-ICON_PLAY = embedurl('../../../public/resources/shared/build_play.svg') // icons-lg=play
+// ICON_PLAY lives in widget_constants.styl, so the editor pane's play
+// buttons can read it too.
 ICON_PAUSE = embedurl('../../../public/resources/shared/pause.svg') // icons-lg=pause
 ICON_MINUS_SM = embedurl('../../../public/resources/shared/minus_sm.svg') // icons-lg=minus-sm
 ICON_TO_START = embedurl('../../../public/resources/shared/arrows_button_to_left.svg') // type=arrows-button-to-left (extended-icon-set)

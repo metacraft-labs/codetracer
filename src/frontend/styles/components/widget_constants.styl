@@ -110,3 +110,18 @@ FIELD_HOVER_BORDER = colors-ui-border-primary
 // primary/tertiary`), so the outline vanished; light takes `border/primary`,
 // the outline of a button that is off (D-105).
 SEGMENTED_TRACK_BORDER = by-mode(CONTROL_BORDER_COLOR, colors-ui-border-primary)
+
+// Every dialog window's corners: 16px (Nikolay, 2026-12-17, D-80). The
+// design system has no 16px radius token (its scale goes 14, 18), so the
+// value lives here once and every dialog's stylesheet names it. The two
+// dialogs styled inline in Nim (`ui/shortcuts.nim`, `ui/about_dialog.nim`)
+// write the same 16px. Here because the editor pane's sheets read it and
+// that bundle has no button.styl; button.styl defines it again, identically,
+// because D-80's guard reads it there. Keep the two definitions identical.
+DIALOG_RADIUS = 1rem
+
+// The Design System's play icon (icons-lg=play): every play button, the
+// Video Player's transport and the editor's run marks. Here, not in
+// button.styl, for the same reason. The path is relative to this directory,
+// as button.styl's icons are.
+ICON_PLAY = embedurl('../../../public/resources/shared/build_play.svg') // icons-lg=play
