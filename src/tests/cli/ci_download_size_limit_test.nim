@@ -91,9 +91,10 @@ type Received = object
   chunks: int
   largestChunk: int
 
-proc fetch(path: string, limit: int64, got: var Received): DownloadRefusal =
-  ## Streams `path` with `limit` and returns the refusal. Every URL below
-  ## passes the URL check, so `drUrl` stands for "no refusal".
+proc fetch(path: string, limit: int64, got: var Received): string =
+  ## Streams `path` with `limit` and returns "" when the whole body was
+  ## passed on, or the name of the refusal (`$drTooLarge`, ...). No refusal
+  ## stands for success, so a case cannot pass on a refusal it is not about.
   var r = Received()
   try:
     let n = streamDownload(fixtureUrl(path), limit, proc (chunk: string) =
@@ -101,9 +102,9 @@ proc fetch(path: string, limit: int64, got: var Received): DownloadRefusal =
       inc r.chunks
       r.largestChunk = max(r.largestChunk, chunk.len))
     doAssert n == r.bytes.len.int64
-    result = drUrl
+    result = ""
   except DownloadRefused as e:
-    result = e.refusal
+    result = $e.refusal
   got = r
 
 proc listTree(dir: string): seq[string] =
@@ -119,40 +120,50 @@ suite "streamDownload enforces its byte limit":
   for framing in ["cl", "chunked", "close"]:
     test framing & ": a body just under, at and over the limit":
       var got: Received
-      check fetch("/" & framing & "?n=100", 101, got) == drUrl
+      check fetch("/" & framing & "?n=100", 101, got) == ""
       check got.bytes == bodyOf(100)
-      check fetch("/" & framing & "?n=100", 100, got) == drUrl
+      check fetch("/" & framing & "?n=100", 100, got) == ""
       check got.bytes == bodyOf(100)
-      check fetch("/" & framing & "?n=100", 99, got) == drTooLarge
+      check fetch("/" & framing & "?n=100", 99, got) == $drTooLarge
       check got.bytes.len <= 99
-      check fetch("/" & framing & "?n=0", 0, got) == drUrl
+      check fetch("/" & framing & "?n=0", 0, got) == ""
       check got.bytes.len == 0
 
     test framing & ": a large body is passed on in bounded chunks and stopped at the limit":
       var got: Received
-      check fetch("/" & framing & "?n=" & $BigLen, BigLen.int64, got) == drUrl
+      check fetch("/" & framing & "?n=" & $BigLen, BigLen.int64, got) == ""
       check got.bytes == bodyOf(BigLen)
       check got.chunks > 1
       check got.largestChunk <= DownloadChunkBytes
-      check fetch("/" & framing & "?n=" & $BigLen, 1024 * 1024, got) == drTooLarge
+      check fetch("/" & framing & "?n=" & $BigLen, 1024 * 1024, got) == $drTooLarge
       check got.bytes.len <= 1024 * 1024
+
+  test "close: a body without a length is counted as it streams and stopped at the limit":
+    # No declared length and no chunk sizes: only the running total can stop
+    # it. The limit is not a multiple of the chunk size.
+    var got: Received
+    check fetch("/close?n=200000", 100_001, got) == $drTooLarge
+    check got.bytes.len <= 100_001
+    check got.bytes == bodyOf(200_000)[0 ..< got.bytes.len]
+    check fetch("/close?n=100001", 100_001, got) == ""
+    check got.bytes == bodyOf(100_001)
 
   test "a declared Content-Length over the limit is refused before the body is read":
     var got: Received
-    check fetch("/cl?n=" & $BigLen, 10, got) == drTooLarge
+    check fetch("/cl?n=" & $BigLen, 10, got) == $drTooLarge
     check got.bytes.len == 0
     check got.chunks == 0
 
   test "a body shorter than its Content-Length is refused":
     var got: Received
-    check fetch("/short?n=1000", 10_000, got) == drTruncated
+    check fetch("/short?n=1000", 10_000, got) == $drTruncated
 
   test "a malformed answer is refused, not a crash":
     var got: Received
-    check fetch("/status-700", 100, got) == drStatus
-    check fetch("/status-short", 100, got) == drProtocol
-    check fetch("/two-codings", 100, got) == drProtocol
-    check fetch("/two-lengths", 1000, got) == drProtocol
+    check fetch("/status-700", 100, got) == $drStatus
+    check fetch("/status-short", 100, got) == $drProtocol
+    check fetch("/two-codings", 100, got) == $drProtocol
+    check fetch("/two-lengths", 1000, got) == $drProtocol
     check got.bytes.len == 0
 
   test "a URL with whitespace, a control character or a bad port is refused unfetched":

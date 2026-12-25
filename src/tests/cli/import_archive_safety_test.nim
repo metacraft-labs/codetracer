@@ -7,8 +7,10 @@
 ## in a stored name is read as a separator first, as Windows versions wrote
 ## them; then every entry resolves inside the target folder (no absolute
 ## path, no `..`, no colon or control character), no entry is a symbolic link or
-## another special file, no name occurs twice or is both a file and a
-## directory, and the entry count and unpacked size stay within the limits. An
+## another special file, no entry is encrypted, no name occurs twice or is both
+## a file and a directory, and the entry count and unpacked size stay within the
+## limits. Each refusal is checked by its reason, so that a case refused by a
+## different rule does not pass for the rule it is about. An
 ## entry that unpacks to more than its declared size stops the extraction, and
 ## what was written is removed again.
 ##
@@ -45,10 +47,15 @@ type Planted = object
   name: string
   data: string
   mode: int        ## a Unix mode for the external attributes; 0 for none
-  declared: int    ## the uncompressed size to record; -1 for data.len
+  declared: int    ## the uncompressed size to record; -1 for data.len. An
+                   ## entry whose declared size is not its data's length is
+                   ## written deflated, so that it reaches the unpacking: for
+                   ## a stored entry the two sizes are one by definition, and
+                   ## libzip may refuse one where they differ.
+  flags: int       ## the general purpose bit flag (bit 0: encrypted)
 
-proc entry(name: string, data = "", mode = 0, declared = -1): Planted =
-  Planted(name: name, data: data, mode: mode, declared: declared)
+proc entry(name: string, data = "", mode = 0, declared = -1, flags = 0): Planted =
+  Planted(name: name, data: data, mode: mode, declared: declared, flags: flags)
 
 proc crc32(data: string): uint32 =
   var crc = 0xFFFF_FFFF'u32
@@ -62,25 +69,43 @@ proc put(s: var string, v: uint64, n: int) =
   for i in 0 ..< n:
     s.add char((v shr (8 * i)) and 0xFF)
 
+proc deflateStored(data: string): string =
+  ## `data` as a raw deflate stream of stored blocks (RFC 1951, 3.2.4).
+  var i = 0
+  while true:
+    let n = min(65535, data.len - i)
+    let last = i + n >= data.len
+    result.add char(if last: 1 else: 0)
+    result.put(uint64(n), 2)
+    result.put(uint64(n xor 0xFFFF), 2)
+    result.add data[i ..< i + n]
+    i += n
+    if last:
+      break
+
 proc plantZip(path: string, entries: openArray[Planted]) =
-  ## A ZIP with stored (uncompressed) entries, laid out per PKWARE
+  ## A ZIP with stored (uncompressed) entries, and deflated ones where an
+  ## entry's declared size is not its data's length, laid out per PKWARE
   ## APPNOTE.TXT 4.3.7 (local header), 4.3.12 (central directory header) and
   ## 4.3.16 (end of central directory record).
   var body, central: string
   for e in entries:
     let crc = crc32(e.data)
     let usize = uint64(if e.declared >= 0: e.declared else: e.data.len)
+    let deflated = e.declared >= 0 and e.declared != e.data.len
+    let packed = if deflated: deflateStored(e.data) else: e.data
+    let meth = if deflated: 8'u64 else: 0'u64
     let offset = uint64(body.len)
-    body.put(0x04034b50, 4); body.put(20, 2); body.put(0, 2); body.put(0, 2)
+    body.put(0x04034b50, 4); body.put(20, 2); body.put(uint64(e.flags), 2); body.put(meth, 2)
     body.put(0, 2); body.put(0x21, 2); body.put(crc, 4)
-    body.put(uint64(e.data.len), 4); body.put(usize, 4)
+    body.put(uint64(packed.len), 4); body.put(usize, 4)
     body.put(uint64(e.name.len), 2); body.put(0, 2)
     body.add e.name
-    body.add e.data
+    body.add packed
     let madeBy = if e.mode != 0: (3'u64 shl 8) or 20 else: 20'u64
     central.put(0x02014b50, 4); central.put(madeBy, 2); central.put(20, 2)
-    central.put(0, 2); central.put(0, 2); central.put(0, 2); central.put(0x21, 2)
-    central.put(crc, 4); central.put(uint64(e.data.len), 4); central.put(usize, 4)
+    central.put(uint64(e.flags), 2); central.put(meth, 2); central.put(0, 2); central.put(0x21, 2)
+    central.put(crc, 4); central.put(uint64(packed.len), 4); central.put(usize, 4)
     central.put(uint64(e.name.len), 2); central.put(0, 2); central.put(0, 2)
     central.put(0, 2); central.put(0, 2)
     central.put(uint64(e.mode) shl 16, 4); central.put(offset, 4)
@@ -152,15 +177,29 @@ suite "unzipIntoFolder refuses an archive that reaches outside its folder":
       check not fileExists(root / "escape.txt")
       check listTree(root) == @["planted.zip"]
 
-  test "a symbolic link entry is refused":
-    check refusal([entry("link", "/etc", mode = 0o120777),
-                   entry("link/passwd", "OVERWRITTEN")]).len > 0
+  test "a symbolic link entry is refused for being a link":
+    # A single entry, so that no other rule (a name that is both a file and a
+    # directory, say) can refuse it.
+    check "entry \"link\" is a symbolic link or another special file" in
+      refusal([entry("link", "/etc", mode = 0o120777)])
+    check "entry \"link\" is a symbolic link or another special file" in
+      refusal([entry("link", "/etc", mode = 0o120777), entry("link/passwd", "OVERWRITTEN")])
+    check not dirExists(root / "target")
+    check refusal([entry("link", "/etc", mode = 0o100644)]) == ""  # the same entry as a file
+
+  test "a device or FIFO entry is refused for being a special file":
+    check "entry \"fifo\" is a symbolic link or another special file" in
+      refusal([entry("fifo", "", mode = 0o010644)])
+    check "entry \"dev\" is a symbolic link or another special file" in
+      refusal([entry("dev", "", mode = 0o020644)])
     check not dirExists(root / "target")
 
-  test "a device or FIFO entry is refused":
-    check refusal([entry("fifo", "", mode = 0o010644)]).len > 0
-    check refusal([entry("dev", "", mode = 0o020644)]).len > 0
+  test "an encrypted entry is refused for being encrypted":
+    check "entry \"secret.bin\" is encrypted" in
+      refusal([entry("ok.txt", "OK"), entry("secret.bin", "XXXX", flags = 1)])
     check not dirExists(root / "target")
+    check listTree(root) == @["planted.zip"]
+    check refusal([entry("ok.txt", "OK"), entry("secret.bin", "XXXX")]) == ""  # the same, not encrypted
 
   test "an archive with backslash separators, as Windows versions wrote, unpacks into folders":
     check refusal([entry("trace.ct", "CT"), entry("sub\\file.txt", "F"),
@@ -170,20 +209,27 @@ suite "unzipIntoFolder refuses an archive that reaches outside its folder":
     check readFile(root / "target" / "sub" / "deep" / "x.bin") == "X"
 
   test "two entries that are one name once backslashes are read as separators are refused":
-    check refusal([entry("sub/a.txt", "1"), entry("sub\\a.txt", "2")]).len > 0
-    check refusal([entry("sub\\a.txt", "1"), entry("SUB/A.TXT", "2")]).len > 0
-    check refusal([entry("sub", "file"), entry("sub\\a.txt", "2")]).len > 0
+    check "entry \"sub/a.txt\" occurs twice" in
+      refusal([entry("sub/a.txt", "1"), entry("sub\\a.txt", "2")])
+    check "entry \"SUB/A.TXT\" occurs twice" in
+      refusal([entry("sub\\a.txt", "1"), entry("SUB/A.TXT", "2")])
+    check "the name \"sub\" is both a file and a directory" in
+      refusal([entry("sub", "file"), entry("sub\\a.txt", "2")])
     check not dirExists(root / "target")
 
   test "a name that occurs twice is refused, also when only its case differs":
-    check refusal([entry("a.txt", "1"), entry("a.txt", "2")]).len > 0
-    check refusal([entry("Trace.json", "1"), entry("trace.JSON", "2")]).len > 0
-    check refusal([entry("d/", mode = 0o040755), entry("d/", mode = 0o040755)]).len > 0
+    check "entry \"a.txt\" occurs twice" in refusal([entry("a.txt", "1"), entry("a.txt", "2")])
+    check "entry \"trace.JSON\" occurs twice" in
+      refusal([entry("Trace.json", "1"), entry("trace.JSON", "2")])
+    check "entry \"d/\" occurs twice" in
+      refusal([entry("d/", mode = 0o040755), entry("d/", mode = 0o040755)])
     check not dirExists(root / "target")
 
   test "a name used as both a file and a directory is refused":
-    check refusal([entry("a", "file"), entry("a/b.txt", "inside")]).len > 0
-    check refusal([entry("a/b.txt", "inside"), entry("A", "file")]).len > 0
+    check "the name \"a\" is both a file and a directory" in
+      refusal([entry("a", "file"), entry("a/b.txt", "inside")])
+    check "the name \"a\" is both a file and a directory" in
+      refusal([entry("a/b.txt", "inside"), entry("A", "file")])
     check not dirExists(root / "target")
 
   test "a symbolic link already in the target folder is replaced, not followed":
@@ -211,7 +257,8 @@ suite "unzipIntoFolder limits what an archive may unpack":
     let limits = ArchiveLimits(maxEntries: 3, maxUnpackedBytes: 1000)
     check refusal([entry("1"), entry("2"), entry("3")], limits) == ""
     removeDir(root / "target")
-    check refusal([entry("1"), entry("2"), entry("3"), entry("4")], limits).len > 0
+    check "it has 4 entries, more than 3" in
+      refusal([entry("1"), entry("2"), entry("3"), entry("4")], limits)
     check not dirExists(root / "target")
     # The count is checked before the central directory is read.
     plantZip(root / "count.zip", [entry("1"), entry("2"), entry("3"), entry("4")])
@@ -222,13 +269,14 @@ suite "unzipIntoFolder limits what an archive may unpack":
     let limits = ArchiveLimits(maxEntries: 10, maxUnpackedBytes: 100)
     check refusal([entry("a", 'a'.repeat(60)), entry("b", 'b'.repeat(40))], limits) == ""
     removeDir(root / "target")
-    check refusal([entry("a", 'a'.repeat(60)), entry("b", 'b'.repeat(41))], limits).len > 0
+    check "it unpacks to more than 100 bytes" in
+      refusal([entry("a", 'a'.repeat(60)), entry("b", 'b'.repeat(41))], limits)
     check not dirExists(root / "target")
 
   test "an entry that unpacks to more than it declares stops and leaves nothing":
-    # The directory claims 5 bytes; the data is 100000.
-    check refusal([entry("ok.txt", "OK"),
-                   entry("big.bin", 'x'.repeat(100_000), declared = 5)]).len > 0
+    # The directory claims 5 bytes; the deflated data unpacks to 100000.
+    check "entry \"big.bin\" unpacks to more than its declared size" in
+      refusal([entry("ok.txt", "OK"), entry("big.bin", 'x'.repeat(100_000), declared = 5)])
     check not dirExists(root / "target")
     check listTree(root) == @["planted.zip"]
 
