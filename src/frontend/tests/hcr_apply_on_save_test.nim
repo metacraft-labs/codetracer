@@ -167,7 +167,12 @@ proc panelMistakes(window: JsObject): seq[cstring] {.importjs: """
         running = m.payload.edit; break;
       case 'CODETRACER::hcr-apply-edit-ended':
         if ('tab' in m.payload) { wrong.push('the panel is told for a tab'); }
-        running = null; ended++; break;
+        ended++;
+        if (m.payload.ran) {
+          if (running === null) { wrong.push('an edit ended that was not running'); }
+          running = null;
+        } else if (m.payload.status === 'applied') { wrong.push('applied without running'); }
+        break;
       case 'CODETRACER::hcr-apply-edit-result': results++; break;
       }
     });
@@ -175,6 +180,14 @@ proc panelMistakes(window: JsObject): seq[cstring] {.importjs: """
     if (ended !== results) { wrong.push(ended + ' ended, ' + results + ' answered'); }
     return wrong;
   })(#.sent)""".}
+proc refusedMeanwhile(window: JsObject): bool {.importjs: """
+  (#.sent.some(function (m, i, sent) {
+    var news = sent.slice(0, i).filter(function (n) {
+      return n.channel === 'CODETRACER::hcr-apply-edit-started' || n.payload.ran; });
+    return m.payload.status === 'no-edit-given' && m.payload.ran === false &&
+           news.length > 0 && news[news.length - 1].channel.endsWith('-started');
+  }))""".}
+  ## Whether an edit without a text was refused while a command was running.
 proc answers(window: JsObject): seq[cstring] {.importjs: """
   (#.sent.filter(function (m) { return m.channel === 'CODETRACER::hcr-apply-edit-result'; })
     .map(function (m) { return m.payload.status + '/' + m.payload.tab; }))""".}
@@ -256,7 +269,7 @@ printf '{"status":"%s","surfaceRow":"","message":"m","remedy":""}' "$status" > "
 rmdir "$here/busy"
 """
 
-const ExpectedChecks = 58
+const ExpectedChecks = 60
 
 proc runCases(dir: cstring) {.async.} =
   let
@@ -673,6 +686,24 @@ proc runCases(dir: cstring) {.async.} =
   ck untitled == cstring"applied/9" and
       ("--edit-file|" & $ws & "/new.cpp|") in $calls(),
     "a new buffer that is saved into the project is applied: " & $untitled
+
+  # 15. An edit without a text, while another one's command runs.
+  writeText(bin & cstring"/hold", cstring"")
+  before = window.answers.len
+  await save(source, cstring"v15")
+  await reading("v15")
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"", tab: 3})
+  ck window.answers[^1] == cstring"no-edit-given/3" and window.refusedMeanwhile,
+    "it is refused at once, and the panel is told that it never ran: " &
+      $window.answers[^1]
+  release()
+  discard await answered(before + 2)
+  setEnv(cstring"CODETRACER_HCR_EDIT", cstring"env=1")
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"", tab: 3})
+  discard await answered(before + 3)
+  unsetEnv(cstring"CODETRACER_HCR_EDIT")
+  ck window.announced[^1] == cstring"env=1",
+    "an edit from the environment is shown with its text: " & $window.announced[^1]
   endTarget()
   discard await waitUntil(proc(): bool = activeHcrSessionDir().len == 0)
 

@@ -243,6 +243,7 @@ proc onHcrApplyEdit*(sender: js, response: js) {.async.} =
      else: " through a one-shot coordinator on " & $socketPath)
   enqueueApplyEdit(ApplyEditRun(
     request: response,
+    edit: edit,
     command: command,
     interpreter: interpreter,
     args: args,

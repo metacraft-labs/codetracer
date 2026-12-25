@@ -5800,7 +5800,7 @@ macro uiIpcHandlers*(namespace: static[string], messages: untyped): untyped =
 var hcrLiveEditOverlay: kdom.Element = nil
   ## The Scene-1 live-edit panel while it is open, or `nil`.
   ##
-  ## Declared here, above `onHcrApplyEditResult`, because that proc writes the
+  ## Declared here, above `onHcrApplyEditEnded`, because that proc writes the
   ## provider's answer into it and Nim needs the declaration first. The panel's
   ## own procs are below the result handler.
 var hcrLiveEditTimer: JsObject = nil
@@ -5825,7 +5825,7 @@ var hcrRunningEdit: cstring = nil
   ## The edit whose command runs now, or `nil`: a file's path or a typed text.
 
 proc onHcrApplyEditStarted(sender: js, response: js) =
-  ## The apply-edit command started. `onHcrApplyEditEnded` follows.
+  ## The apply-edit command started. `onHcrApplyEditEnded` with `ran` follows.
   hcrRunningEdit = if response.edit.isNil: cstring"" else: cast[cstring](response.edit)
   setHcrLiveEditStatus(hcrLiveEditOverlay, cstring"applying…", hcrRunningEdit)
 
@@ -5833,7 +5833,10 @@ proc onHcrApplyEditEnded(sender: js, response: js) =
   ## Show the answer in the panel, if it is open. The notifications of
   ## `onHcrApplyEditResult` go away by themselves; this stays until there is
   ## something newer. It names no tab, because the window has one panel.
-  hcrRunningEdit = nil
+  ##
+  ## An edit that never ran leaves the running one alone.
+  if cast[bool](response.ran):
+    hcrRunningEdit = nil
   let status = if response.status.isNil: cstring"" else: cast[cstring](response.status)
   let surfaceRow = if response.surfaceRow.isNil: cstring"" else: cast[cstring](response.surfaceRow)
   let message = if response.message.isNil: cstring"" else: cast[cstring](response.message)
