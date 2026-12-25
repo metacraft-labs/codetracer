@@ -5821,10 +5821,27 @@ proc applyEditAndReload*(actionData: JsObject) =
   data.viewsApi.infoMessage(cstring"Apply Edit & Hot-Reload: asking the HCR provider…")
   data.ipc.send "CODETRACER::hcr-apply-edit", js{edit: edit}
 
+var hcrRunningEdit: cstring = nil
+  ## The edit whose command runs now, or `nil`: a file's path or a typed text.
+
 proc onHcrApplyEditStarted(sender: js, response: js) =
-  ## The apply-edit command started on a saved file. Its answer follows.
-  let file = if response.file.isNil: cstring"" else: cast[cstring](response.file)
-  setHcrLiveEditStatus(hcrLiveEditOverlay, cstring"applying…", file)
+  ## The apply-edit command started. `onHcrApplyEditEnded` follows.
+  hcrRunningEdit = if response.edit.isNil: cstring"" else: cast[cstring](response.edit)
+  setHcrLiveEditStatus(hcrLiveEditOverlay, cstring"applying…", hcrRunningEdit)
+
+proc onHcrApplyEditEnded(sender: js, response: js) =
+  ## Show the answer in the panel, if it is open. The notifications of
+  ## `onHcrApplyEditResult` go away by themselves; this stays until there is
+  ## something newer. It names no tab, because the window has one panel.
+  hcrRunningEdit = nil
+  let status = if response.status.isNil: cstring"" else: cast[cstring](response.status)
+  let surfaceRow = if response.surfaceRow.isNil: cstring"" else: cast[cstring](response.surfaceRow)
+  let message = if response.message.isNil: cstring"" else: cast[cstring](response.message)
+  let remedy = if response.remedy.isNil: cstring"" else: cast[cstring](response.remedy)
+  setHcrLiveEditStatus(hcrLiveEditOverlay, status,
+    cstring(
+      (if surfaceRow.len > 0: "(" & $surfaceRow & ") " else: "") & $message &
+      (if remedy.len > 0: "  REMEDY: " & $remedy else: "")))
 
 proc onHcrApplyEditResult(sender: js, response: js) =
   ## Surface what the apply-edit command reported.
@@ -5857,14 +5874,6 @@ proc onHcrApplyEditResult(sender: js, response: js) =
     data.viewsApi.errorMessage(text)
   if remedy.len > 0:
     data.viewsApi.warnMessage(cstring("Apply Edit & Hot-Reload remedy: " & $remedy))
-  # And into the live-edit panel, if it is open. The notifications above are
-  # TRANSIENT — a status notification auto-dismisses, which is the trap H4's own
-  # GUI arm walked into and recorded as §21 — so a panel that publishes on every
-  # pause needs a place where the LAST answer stays put. This is that place.
-  setHcrLiveEditStatus(hcrLiveEditOverlay, status,
-    cstring(
-      (if surfaceRow.len > 0: "(" & $surfaceRow & ") " else: "") & $message &
-      (if remedy.len > 0: "  REMEDY: " & $remedy else: "")))
 
 # ---------------------------------------------------------------------------
 # THE SCENE-1 LIVE-EDIT PANEL (`ClientAction.aToggleLiveEditPanel`)
@@ -5881,6 +5890,14 @@ proc onHcrApplyEditResult(sender: js, response: js) =
 proc clearTimeoutJs(handle: JsObject) {.importjs: "clearTimeout(#)".}
 proc setTimeoutJs(callback: proc (), ms: int): JsObject {.importjs: "setTimeout(#, #)".}
 
+proc showHcrLiveEditIdle() =
+  ## What the panel shows with nothing typed: the edit that is running, if any.
+  if hcrRunningEdit.isNil:
+    setHcrLiveEditStatus(hcrLiveEditOverlay, cstring"waiting",
+      cstring"type a parameter edit, for example rise_speed=5.4")
+  else:
+    setHcrLiveEditStatus(hcrLiveEditOverlay, cstring"applying…", hcrRunningEdit)
+
 proc hcrLiveEditPublish() =
   ## Publish whatever is currently in the field.
   ##
@@ -5890,8 +5907,7 @@ proc hcrLiveEditPublish() =
   ## fill the panel with refusals every time the user cleared the box.
   let edit = hcrLiveEditValue(hcrLiveEditOverlay)
   if edit.len == 0:
-    setHcrLiveEditStatus(hcrLiveEditOverlay, cstring"waiting",
-      cstring"type a parameter edit, for example rise_speed=5.4")
+    showHcrLiveEditIdle()
     return
   setHcrLiveEditStatus(hcrLiveEditOverlay, cstring"applying…", edit)
   applyEditAndReload(js{edit: edit})
@@ -5953,8 +5969,7 @@ proc openHcrLiveEditPanel() =
     closeButton.addEventListener(cstring"click", proc (ev: JsObject) =
       closeHcrLiveEditPanel())
   kdom.document.body.appendChild(overlay)
-  setHcrLiveEditStatus(overlay, cstring"waiting",
-    cstring"type a parameter edit, for example rise_speed=5.4")
+  showHcrLiveEditIdle()
   if not input.isNil:
     input.focus()
 
@@ -6067,6 +6082,8 @@ proc stampAskingTab(data: Data) =
   ##   on disk, which concerns every tab that has the file open;
   ## * `hcr-session-status`: the main process runs ONE live-edit session
   ##   (`index/hcr_launch`), not one per tab;
+  ## * `hcr-apply-edit-started`, `hcr-apply-edit-ended`: one command runs at a
+  ##   time (`index/hcr_apply_edit`), and the window has one live-edit panel;
   ## * `replay-open-in`: a workspace's setting, written for the window's one
   ##   Test Results host (`Test-Results-Pane.md` §9.3);
   ## * `open-trace-in-tab-ready`, `open-edit-folder-in-tab-ready`: they ask
@@ -6103,6 +6120,7 @@ proc configureIPC(data: Data) =
     registerWindowListHandler()
   uiIpcHandlers("CODETRACER::"):
     "hcr-apply-edit-started"
+    "hcr-apply-edit-ended"
     "hcr-apply-edit-result"
     # H6 — where the live-edit SESSION is: launching, ready, or failed by name.
     "hcr-session-status"

@@ -114,16 +114,23 @@ proc isJsNull(value: JsObject): bool {.importjs: "(# == null)".}
 proc sendApplyEditResult(request, status, surfaceRow, message, remedy: JsObject) =
   if mainWindow.isNil:
     return
+  # Twice: the window's one live-edit panel shows every edit, so its message
+  # names no tab. The tab that asked gets the notification.
+  mainWindow.webContents.send "CODETRACER::hcr-apply-edit-ended", js{
+    status: status, surfaceRow: surfaceRow, message: message, remedy: remedy}
   mainWindow.webContents.send "CODETRACER::hcr-apply-edit-result", answerFor(request, js{
     status: status, surfaceRow: surfaceRow, message: message, remedy: remedy})
 
-proc sendApplyEditStarted(request: JsObject, file: cstring) =
-  ## A saved file's command starts, so an earlier answer is no longer the
-  ## current one. The renderer announces a typed edit itself.
+proc sendApplyEditStarted(next: QueuedEdit) =
+  ## Tell the panel which edit is being applied: a saved file's path, or the
+  ## typed text. `hcr-apply-edit-ended` always follows.
   if mainWindow.isNil:
     return
-  mainWindow.webContents.send "CODETRACER::hcr-apply-edit-started", answerFor(request, js{
-    file: file})
+  let edit =
+    if next.savedFile.len > 0: cstring(next.savedFile)
+    elif next.request.edit.isNil: cstring""
+    else: cast[cstring](next.request.edit)
+  mainWindow.webContents.send "CODETRACER::hcr-apply-edit-started", js{edit: edit}
 
 proc refuseApplyEdit*(request: JsObject, status, message: cstring) =
   ## Answer an edit that never reached the command.
@@ -259,9 +266,8 @@ proc startNext() =
       let run = next.prepare(next.request)
       if run.isNil:
         continue
-      if next.savedFile.len > 0:
-        sendApplyEditStarted(run.request, cstring(next.savedFile))
       running = true
+      sendApplyEditStarted(next)
       start(run)
     except:
       running = false
