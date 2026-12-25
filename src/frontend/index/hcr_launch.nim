@@ -135,6 +135,9 @@ type
     ## would be a second coordinator, and the product would have no way to say
     ## which of them owns a given edit.
     phase: HcrSessionPhase
+    number: int
+      ## Counts the sessions of this process. Two sessions may have the same
+      ## folder and the same session directory.
     folder: string
       ## The project folder that the session was launched from.
     configName: string
@@ -168,6 +171,7 @@ type
       ## Path of `hcr-launch.json`, the product's own account of this launch.
 
 var activeSession: HcrSession = nil
+var sessionsLaunched = 0
 
 const
   LaunchRecordName = "hcr-launch.json"
@@ -193,6 +197,11 @@ proc activeHcrSessionDir*(): cstring =
     cstring""
   else:
     cstring(activeSession.sessionDir)
+
+proc activeHcrSessionNumber*(): int =
+  ## Which READY session is open, or 0. No two sessions have the same number.
+  if activeSession.isNil or activeSession.phase != hcrReady: 0
+  else: activeSession.number
 
 proc activeHcrFolder*(): cstring =
   ## The project folder of a READY session opened by this process, or `""`. The
@@ -497,9 +506,11 @@ proc launchUnderHcr(configName: string) {.async.} =
     if platform == "linux": "coordinator-first"
     else: "target-first"
 
+  inc sessionsLaunched
   let session = HcrSession(
     phase: (if platform == "linux": hcrCoordinatorStarting
             else: hcrTargetLaunching),
+    number: sessionsLaunched,
     folder: workspaceFolder,
     configName: $config.name,
     configSource: configSource,

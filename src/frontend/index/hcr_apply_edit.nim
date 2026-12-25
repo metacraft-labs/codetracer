@@ -5,6 +5,11 @@
 ## and a file that is already waiting is not queued again: the command reads the
 ## file when it starts, so it sees the latest save.
 ##
+## An edit belongs to the session it was made in. When that one is over at its
+## turn, it does not run: a waiting save is dropped, and a waiting typed edit is
+## answered with `edit-dropped`. So is one whose project is no longer the opened
+## one.
+##
 ## Nothing here judges an edit. The command's JSON report is forwarded as it is,
 ## and a run without a report is its own named outcome, `command-failed`.
 
@@ -18,6 +23,8 @@ type
   ApplyEditRun* = ref object
     request*: JsObject
       ## The renderer message that asked: its tab gets the answer.
+    folder*: cstring
+      ## Where `command` runs: the project folder.
     command*: cstring
     interpreter*: cstring
       ## Optional executable that runs `command`.
@@ -33,6 +40,8 @@ type
     request: JsObject
     savedFile: string
       ## The absolute path of a saved file, or `""` for a typed edit.
+    session: int
+      ## The session the edit was made in, or 0.
     prepare: proc(request: JsObject): ApplyEditRun
       ## Called when the edit's turn comes. `nil` drops it.
 
@@ -46,6 +55,8 @@ var
   hardKillDelayMs* = 5_000
     ## A command that is still there this long after it was told to stop is
     ## killed, with every process it started.
+  posixShell*: cstring = "/bin/sh"
+    ## Runs the few lines that do this when CodeTracer itself has quit.
 
 var
   waiting: seq[QueuedEdit] = @[]
@@ -55,6 +66,14 @@ var
 proc nodeEnv*(name: cstring): cstring {.importjs: "(process.env[#] || '')".}
 proc nodePid(): int {.importjs: "(process.pid)@".}
 proc resolvePath(path: cstring): cstring {.importjs: "require('path').resolve(#)".}
+proc absoluteProgram(folder, program: cstring): cstring {.importjs: """
+  (function (folder, program) {
+    var path = require('path');
+    var byPath = program.includes('/') || program.includes(path.sep);
+    return byPath ? path.resolve(folder, program) : program;
+  })(#, #)""".}
+  ## A program named by a path, seen from `folder`. A bare name stays: it is
+  ## looked up in `PATH`.
 proc joinPath(a, b: cstring): cstring {.importjs: "require('path').join(#, #)".}
 proc realPath(path: cstring): cstring {.importjs: """
   (function (p) {
@@ -66,6 +85,9 @@ proc isBelow(folder, path: cstring): bool {.importjs: """
     var p = require('path'), rel = p.relative(folder, path);
     return rel !== '' && rel !== '..' && !rel.startsWith('..' + p.sep) && !p.isAbsolute(rel);
   })(#, #)""".}
+
+proc removeFile(path: cstring) {.importjs:
+  "(function (p) { try { require('fs').unlinkSync(p); } catch (e) {} })(#)".}
 
 proc prependProcessArg(args: JsObject, value: cstring): JsObject {.
   importjs: "((function(a, v) { a.unshift(v); return a; })(#, #))".}
@@ -97,16 +119,33 @@ proc refuseWithoutCommand*(request: JsObject) =
   refuseApplyEdit(request, cstring"not-configured",
     cstring"no apply-edit command is configured for this project; name it as `hcr.applyEditCommand` in the project's .vscode/launch.json, or set CODETRACER_HCR_APPLY_EDIT_CMD")
 
+proc nodeEnvPath*(name: cstring): cstring =
+  ## A path from the environment. A relative one is meant from where CodeTracer
+  ## was started, but the command runs in the project folder.
+  result = nodeEnv(name)
+  if result.len > 0:
+    result = resolvePath(result)
+
+proc nodeEnvProgram*(name: cstring): cstring =
+  ## The same for a program, which may also be a bare name.
+  absoluteProgram(cstring"", nodeEnv(name))
+
 proc applyEditCommand*(): tuple[command, interpreter: cstring] =
   ## The command and its interpreter. A session that this process launched
-  ## names its own; otherwise the environment does.
+  ## names its own, seen from its project folder; otherwise the environment
+  ## does.
   let launched = activeHcrApplyEditCommand()
   result.command =
-    if launched.len > 0: launched
-    else: nodeEnv(cstring"CODETRACER_HCR_APPLY_EDIT_CMD")
+    if launched.len > 0: absoluteProgram(activeHcrFolder(), launched)
+    else: nodeEnvProgram(cstring"CODETRACER_HCR_APPLY_EDIT_CMD")
   result.interpreter =
-    if activeHcrSessionDir().len > 0: activeHcrApplyEditInterpreter()
-    else: nodeEnv(cstring"CODETRACER_HCR_APPLY_EDIT_INTERPRETER")
+    if activeHcrSessionDir().len > 0:
+      absoluteProgram(activeHcrFolder(), activeHcrApplyEditInterpreter())
+    else: nodeEnvProgram(cstring"CODETRACER_HCR_APPLY_EDIT_INTERPRETER")
+
+proc openFolder(): cstring =
+  ## The project folder that is open now, or `""`.
+  if data.workspaceFolder.isNil: cstring"" else: data.workspaceFolder
 
 proc sessionReportPath*(sessionDir: cstring): cstring =
   ## A new report file for each run, so that no run can read another's answer.
@@ -135,7 +174,8 @@ proc startNext()
 proc finishRun(run: ApplyEditRun, outcome: CommandOutcome) =
   # The command's EXIT CODE is not the answer and is not read here: 0 is
   # applied, 2 is a refusal and 1 is the command itself failing. The JSON report
-  # is the answer, and its absence is its own named outcome.
+  # is the answer, and its absence is its own named outcome. A command that
+  # reported and then ran too long has still given its answer.
   let report = readJsonReport(run.reportPath)
   if run.ownsReportDir:
     removeDirOf(run.reportPath)
@@ -160,12 +200,11 @@ proc start(run: ApplyEditRun) =
   let args =
     if run.interpreter.len > 0: prependProcessArg(run.args, run.command)
     else: run.args
-  # A session's command belongs to the project the session was launched from.
-  var folder = activeHcrFolder()
-  if folder.len == 0 and not data.workspaceFolder.isNil:
-    folder = data.workspaceFolder
-  runCommand(executable, args, folder, run.timeoutMs, hardKillDelayMs) do (
-      outcome: CommandOutcome):
+  # A report that is kept (`CODETRACER_HCR_REPORT`) may still be there from the
+  # run before. It is not the answer to this one.
+  removeFile(run.reportPath)
+  runCommand(executable, args, run.folder, run.timeoutMs, hardKillDelayMs,
+      posixShell) do (outcome: CommandOutcome):
     try:
       finishRun(run, outcome)
     except:
@@ -189,11 +228,32 @@ proc startNext() =
         cstring("the apply-edit command could not be started: " &
           getCurrentExceptionMsg()))
 
+proc dropTypedEdit(run: ApplyEditRun, reason: cstring) =
+  if run.ownsReportDir:
+    removeDirOf(run.reportPath)
+  refuseApplyEdit(run.request, cstring"edit-dropped",
+    cstring("the edit was not applied: " & $reason))
+
 proc enqueueApplyEdit*(run: ApplyEditRun) =
-  ## Run a typed edit after the edits that came before it.
+  ## Run a typed edit after the edits that came before it. It runs in the
+  ## project it was typed in, or not at all.
+  let
+    session = activeHcrSessionNumber()
+    folder = openFolder()
+  # A session's command belongs to the project the session was launched from.
+  run.folder = if session != 0: activeHcrFolder() else: folder
   waiting.add QueuedEdit(
-    request: run.request, savedFile: "",
-    prepare: proc(request: JsObject): ApplyEditRun = run)
+    request: run.request, savedFile: "", session: session,
+    prepare: proc(request: JsObject): ApplyEditRun =
+      if session != 0 and activeHcrSessionNumber() != session:
+        dropTypedEdit(run,
+          cstring"the live-edit session it was typed in ended before its turn came")
+        return nil
+      if openFolder() != folder:
+        dropTypedEdit(run,
+          cstring"another project was opened before its turn came")
+        return nil
+      run)
   startNext()
 
 proc savedFileArgs(file, sessionDir, reportPath: cstring): JsObject {.importjs:
@@ -211,10 +271,11 @@ proc isApplied(file: cstring): bool =
     real = realPath(file)
   folder.len > 0 and real.len > 0 and isBelow(folder, real)
 
-proc prepareSavedFile(file: string, request: JsObject): ApplyEditRun =
-  # Asked again when the turn comes: the session may have ended in between, and
-  # the file may have become a link to somewhere else.
-  if not isApplied(cstring(file)):
+proc prepareSavedFile(file: string, session: int, request: JsObject): ApplyEditRun =
+  # Asked again when the turn comes: the session may have ended in between,
+  # another one may be open, and the file may have become a link to somewhere
+  # else.
+  if activeHcrSessionNumber() != session or not isApplied(cstring(file)):
     return nil
   let (command, interpreter) = applyEditCommand()
   if command.len == 0:
@@ -225,6 +286,7 @@ proc prepareSavedFile(file: string, request: JsObject): ApplyEditRun =
   infoPrint "index: running the apply-edit command for the saved file " & file
   ApplyEditRun(
     request: request,
+    folder: activeHcrFolder(),
     command: command,
     interpreter: interpreter,
     args: savedFileArgs(cstring(file), sessionDir, reportPath),
@@ -239,14 +301,17 @@ proc applySavedFile*(path: cstring, request: JsObject) =
   ## saved.
   if not isApplied(path):
     return
-  let file = $resolvePath(path)
+  let
+    file = $resolvePath(path)
+    session = activeHcrSessionNumber()
   for index in 0 ..< waiting.len:
-    if waiting[index].savedFile == file:
+    if waiting[index].savedFile == file and waiting[index].session == session:
       waiting[index].request = request
       return
   waiting.add QueuedEdit(
     request: request,
     savedFile: file,
+    session: session,
     prepare: proc(request: JsObject): ApplyEditRun =
-      prepareSavedFile(file, request))
+      prepareSavedFile(file, session, request))
   startNext()

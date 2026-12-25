@@ -37,11 +37,21 @@
 ##    700), a different one each time, removed afterwards. Neither a lot of
 ##    output nor a process that the command leaves behind holds it up.
 ## 10. A command that still runs when CodeTracer quits is ended, with the
-##    process it started.
+##    process it started, whichever shell `/bin/sh` is. A process that a finished
+##    command left behind is not.
+## 11. A report that is kept is not taken for the answer to a later run. Relative
+##    paths in the environment are seen from where CodeTracer was started.
+## 12. A typed edit that waits while another project is opened runs in neither,
+##    and says so. So does one whose session has ended, although the new project
+##    has a command of the same relative name.
+## 13. A save that waits while its session ends and the next one starts is not
+##    applied to the next one. A save made in the next one is.
+## 14. A new buffer that is saved into the project is applied like any file.
 ##
 ## Lane: `main-process` — `nim js -d:nodejs -d:ctIndex -d:server`, run under
 ## node. Linux and Windows only launch sessions; the scripts need a POSIX shell.
-## Writes only under one `mkdtemp` directory, which it removes.
+## Writes only under one `mkdtemp` directory, which it removes, except for the
+## session's socket, which the launch puts into the temporary directory.
 ##
 ## The suite sends no signal itself: every stand-in program ends by itself, at
 ## the latest when that directory is removed. A process is known by its number
@@ -106,10 +116,29 @@ proc ownProcess(): cstring {.importjs: """(function () {
   var stat = require('fs').readFileSync('/proc/self/stat', 'utf8');
   return process.pid + ' ' + stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] + '\n';
 })()""".}
-proc runSelf(dir: cstring): Future[void] {.importjs: """(new Promise(function (done) {
-  require('child_process').spawn(process.execPath, [process.argv[1]], {stdio: 'ignore',
-    env: Object.assign({}, process.env, {CT_TEST_QUIT_DURING_RUN: #})}).on('exit', done);
-}))""".}
+proc runSelf(dir, edit, shell: cstring): Future[void] {.importjs: """
+  (function (dir, edit, shell) { return new Promise(function (done) {
+    require('child_process').spawn(process.execPath, [process.argv[1]], {stdio: 'ignore',
+      env: Object.assign({}, process.env, {CT_TEST_QUIT_DURING_RUN: dir,
+        CT_TEST_QUIT_EDIT: edit, CT_TEST_QUIT_SHELL: shell})}).on('exit', done);
+  }); })(#, #, #)""".}
+proc findProgram(name: cstring): cstring {.importjs: """(function (name) {
+  var fs = require('fs'), path = require('path');
+  return (process.env.PATH || '').split(':').concat(['/bin', '/usr/bin'])
+    .filter(function (dir) { return dir; })
+    .map(function (dir) { return path.join(dir, name); })
+    .find(function (file) { try { fs.accessSync(file, fs.constants.X_OK); return true; }
+                            catch (e) { return false; } }) || '';
+})(#)""".}
+proc changeDir(dir: cstring) {.importjs: "process.chdir(#)".}
+proc currentDir(): cstring {.importjs: "(process.cwd())@".}
+proc unsetEnv(name: cstring) {.importjs: "(delete process.env[#])".}
+proc lastAnswer(window: JsObject): cstring {.importjs: """
+  (#.sent.filter(function (m) { return m.channel === 'CODETRACER::hcr-apply-edit-result'; })
+    .pop().payload.message)""".}
+proc saveDialogThatChooses(path: cstring): JsObject {.importjs: """
+  ({showSaveDialog: function () {
+    return Promise.resolve({canceled: false, filePath: #}); }})""".}
 proc recordingWindow(): JsObject {.importjs: """(function () {
   var sent = [];
   return { sent: sent,
@@ -120,8 +149,10 @@ proc answers(window: JsObject): seq[cstring] {.importjs: """
   (#.sent.filter(function (m) { return m.channel === 'CODETRACER::hcr-apply-edit-result'; })
     .map(function (m) { return m.payload.status + '/' + m.payload.tab; }))""".}
 
-# `onSaveFile`'s request type has no name outside its module.
+# The request types of these have no name outside their module.
 let saveFile = cast[proc(sender, request: JsObject): Future[void] {.nimcall.}](onSaveFile)
+let saveUntitled =
+  cast[proc(sender, request: JsObject): Future[void] {.nimcall.}](onSaveUntitled)
 
 const
   # Opens the session: its socket, then the file the launch waits for.
@@ -131,7 +162,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 : > "$socket"; sleep 0.2; : > "$dir/ready"
-while [ ! -e "$dir/stop" ]; do sleep 0.05; done
+while [ -d "$dir" ] && [ ! -e "$dir/stop" ]; do sleep 0.05; done
 rm -f "$socket"
 """
   Target = """#!/bin/sh
@@ -145,6 +176,10 @@ rm -f "$end"
 here=$(dirname "$0")
 linger() {
   n=0; while [ -e "$0" ] && [ $n -lt 2400 ]; do sleep 0.05; n=$((n + 1)); done
+}
+chatter() {  # the same, printing
+  n=0
+  while [ -e "$0" ] && [ $n -lt 2400 ]; do echo tick; sleep 0.05; n=$((n + 1)); done
 }
 record() {  # <pid> <name>: the file appears with its content
   stat=$(cat "/proc/$1/stat"); set -- "$1" "$2" ${stat##*) }
@@ -174,7 +209,9 @@ case $value in
   chatty) yes | head -c 9000000;;
   quit) trap 'echo > "$here/quit-asked"' TERM; record $$ quit-command
     linger & record $! quit-child; linger;;
-  background) linger & record $! left;;  # it holds the output open
+  background) chatter & record $! left;;  # it holds the output open
+  quit-late) linger & record $! late-child; record $$ late-command;;
+  crash) exit 3;;
 esac
 sleep 0.1
 while [ -e "$here/hold" ]; do sleep 0.02; done
@@ -186,7 +223,7 @@ printf '{"status":"%s","surfaceRow":"","message":"m","remedy":""}' "$status" > "
 rmdir "$here/busy"
 """
 
-const ExpectedChecks = 38
+const ExpectedChecks = 48
 
 proc runCases(dir: cstring) {.async.} =
   let
@@ -201,13 +238,13 @@ proc runCases(dir: cstring) {.async.} =
   writeText(bin & cstring"/target.sh", Target)
   writeText(bin & cstring"/command.sh", Command)
 
-  proc writeLaunchJson(extra: string) =
+  proc writeLaunchJson(extra: string; command = "BIN/command.sh") =
     writeText(ws & cstring"/.vscode/launch.json", cstring(
       """{"version": "0.2.0", "configurations": [{"name": "fire", "type": "x",
       "request": "launch", "program": "BIN/target.sh", "hcr": {
       "coordinator": "BIN/coordinator.sh", "targetSymbol": "f",
-      "applyEditCommand": "BIN/command.sh", "sessionDir": "SESSION" EXTRA}}]}"""
-      .multiReplace(("BIN", $bin), ("SESSION", $session), ("EXTRA", extra))))
+      "applyEditCommand": "COMMAND", "sessionDir": "SESSION" EXTRA}}]}"""
+      .replace("COMMAND", command).multiReplace(("BIN", $bin), ("SESSION", $session), ("EXTRA", extra))))
 
   proc calls(): seq[string] =
     for line in ($readText(bin & cstring"/calls")).splitLines:
@@ -417,23 +454,140 @@ proc runCases(dir: cstring) {.async.} =
   let left = await answered(14)
   ck left == cstring"applied/5" and alive(bin & cstring"/left"),
     "a process that the command leaves behind holds nothing up: " & $left
+  await pause(700)
+  ck alive(bin & cstring"/left"), "and it may go on printing"
 
   # 10. CodeTracer quits during a run.
-  await runSelf(dir)
-  ck started(bin & cstring"/quit-child") and started(bin & cstring"/quit-command") and
+  var shells: seq[string]
+  for name in ["sh", "dash", "bash", "busybox"]:
+    let program = findProgram(cstring(name))
+    if program.len == 0:
+      echo "  (no ", name, " on this machine)"
+      continue
+    # busybox is a shell only when it is called `sh`.
+    let shell = dir & cstring("/shell-" & name & "/sh")
+    writeText(dir & cstring("/shell-" & name & "/x"), cstring"")
+    link(program, shell)
+    for file in ["/quit-child", "/quit-command", "/quit-asked"]:
+      removeDir(bin & cstring(file))
+    await runSelf(dir, cstring"quit", shell)
+    let gone = started(bin & cstring"/quit-child") and
+      started(bin & cstring"/quit-command") and
       await waitUntil(proc(): bool = not alive(bin & cstring"/quit-child") and
-        not alive(bin & cstring"/quit-command"), tries = 400),
-    "a command that still runs when CodeTracer quits is ended with its child"
-  ck exists(bin & cstring"/quit-asked"), "it was asked to stop before it was killed"
+        not alive(bin & cstring"/quit-command"), tries = 200)
+    if not gone: shells.add name & " leaves it running"
+    if not exists(bin & cstring"/quit-asked"): shells.add name & " did not ask first"
+  ck shells.len == 0,
+    "a command that still runs when CodeTracer quits is asked to stop, then " &
+    "killed with its child, under every shell: " & $shells
+  removeDir(bin & cstring"/quit-child")  # else the quit comes at once
+  await runSelf(dir, cstring"quit-late", cstring"/bin/sh")
+  await pause(700)
+  ck started(bin & cstring"/late-command") and not alive(bin & cstring"/late-command") and
+      alive(bin & cstring"/late-child"),
+    "a process that a finished command left behind survives a quit right after it"
+
+  # 11. A kept report, and relative paths.
+  let startedIn = currentDir()
+  changeDir(dir)
+  setEnv(cstring"CODETRACER_HCR_APPLY_EDIT_CMD", cstring"bin/command.sh")
+  setEnv(cstring"CODETRACER_HCR_REPORT", cstring"kept.json")
+  proc typed2(edit: string): Future[cstring] {.async.} =
+    let before = window.answers.len
+    await onHcrApplyEdit(jsUndefined, js{edit: cstring(edit), tab: 6})
+    return await answered(before + 1)
+  let kept = await typed2("a=3")
+  ck kept == cstring"applied/6" and exists(dir & cstring"/kept.json"),
+    "relative paths are seen from where CodeTracer was started: " & $kept
+  let crashed = await typed2("crash")
+  ck crashed == cstring"command-failed/6",
+    "a command that crashes does not get the answer of the run before: " & $crashed
+  unsetEnv(cstring"CODETRACER_HCR_REPORT")
+  setEnv(cstring"CODETRACER_HCR_APPLY_EDIT_CMD", bin & cstring"/command.sh")
+  changeDir(startedIn)
+
+  # 12. A typed edit that waits while another project is opened.
+  proc ranFor(edit: string): bool = ("|" & edit & "|") in $calls()
+  writeText(bin & cstring"/hold", cstring"")
+  var before = window.answers.len
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"b=1", tab: 6})
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"b=2", tab: 6})
+  data.workspaceFolder = other
+  release()
+  let moved = await answered(before + 2)
+  ck moved == cstring"edit-dropped/6" and "another project" in $window.lastAnswer,
+    "an edit whose project is no longer open is reported as dropped: " & $moved
+  ck ranFor("b=1") and not ranFor("b=2"), "and does not run"
+  data.workspaceFolder = ws
+
+  # The same with a session, whose command has a relative name.
+  writeText(ws & cstring"/scripts/apply.sh", Command)
+  writeText(other & cstring"/scripts/apply.sh",
+    cstring("#!/bin/sh\n: > \"$(dirname \"$0\")/ran\"\n"))
+  writeLaunchJson(""", "applyOnSave": true""", command = "scripts/apply.sh")
+  await onHcrLaunchTarget(jsUndefined, js{})
+  writeText(ws & cstring"/scripts/hold", cstring"")
+  before = window.answers.len
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"c=1", tab: 6})
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"c=2", tab: 6})
+  endTarget()
+  discard await waitUntil(proc(): bool = activeHcrSessionDir().len == 0)
+  data.workspaceFolder = other
+  removeDir(ws & cstring"/scripts/hold")
+  let orphaned = await answered(before + 2)
+  ck orphaned == cstring"edit-dropped/6" and "session" in $window.lastAnswer,
+    "an edit whose session has ended is reported as dropped: " & $orphaned
+  await pause(300)
+  ck "|c=1|" in $readText(ws & cstring"/scripts/calls") and
+      "|c=2|" notin $readText(ws & cstring"/scripts/calls"),
+    "a relative command is the project's own, and the dropped edit does not run"
+  ck not exists(other & cstring"/scripts/ran"),
+    "the other project's command of the same name is not run"
+  data.workspaceFolder = ws
+
+  # 13. The next session of the same project.
+  writeLaunchJson(""", "applyOnSave": true""")
+  await onHcrLaunchTarget(jsUndefined, js{})
+  writeText(bin & cstring"/hold", cstring"")
+  let second = ws & cstring"/second.cpp"
+  await save(source, cstring"n1")
+  await reading("n1")
+  await save(source, cstring"n2")
+  await save(second, cstring"n3")
+  endTarget()
+  discard await waitUntil(proc(): bool = activeHcrSessionDir().len == 0)
+  await onHcrLaunchTarget(jsUndefined, js{})
+  let reopened = activeHcrSessionDir().len > 0
+  await save(source, cstring"n4")
+  release()
+  discard await waitUntil(proc(): bool = "|n4|" in $calls())
+  await pause(700)
+  let next = $calls()
+  ck reopened and "|n1|" in next and "|n3|" notin next and next.count("|n4|") == 1,
+    "only what was saved in the next session is applied to it: " & next
+
+  # 14. A new buffer.
+  electron.dialog = saveDialogThatChooses(ws & cstring"/new.cpp")
+  before = window.answers.len
+  await saveUntitled(jsUndefined, js{name: cstring"#untitled0", raw: cstring"u1",
+    saveAs: true, tab: 9})
+  let untitled = await answered(before + 1)
+  ck untitled == cstring"applied/9" and
+      ("--edit-file|" & $ws & "/new.cpp|") in $calls(),
+    "a new buffer that is saved into the project is applied: " & $untitled
+  endTarget()
+  discard await waitUntil(proc(): bool = activeHcrSessionDir().len == 0)
 
 proc quitDuringRun(dir: cstring) =
   ## The other half of case 10, in a process of its own: it quits while the
-  ## command, its child and their refusal to stop are still there.
+  ## command, its child and their refusal to stop are still there, or right
+  ## after the command has ended.
   setEnv(cstring"CODETRACER_HCR_APPLY_EDIT_CMD", dir & cstring"/bin/command.sh")
   setEnv(cstring"CODETRACER_HCR_DRIVER", dir & cstring"/bin/coordinator.sh")
   setEnv(cstring"CODETRACER_HCR_SOCKET", dir & cstring"/socket")
   hardKillDelayMs = 1000
-  discard onHcrApplyEdit(jsUndefined, js{edit: cstring"quit", tab: 1})
+  posixShell = nodeEnv(cstring"CT_TEST_QUIT_SHELL")
+  discard onHcrApplyEdit(jsUndefined, js{edit: nodeEnv(cstring"CT_TEST_QUIT_EDIT"), tab: 1})
 
 proc main() {.async.} =
   if nodeEnv(cstring"CT_TEST_QUIT_DURING_RUN").len > 0:
@@ -441,6 +595,8 @@ proc main() {.async.} =
     quitDuringRun(dir)
     for _ in 0 ..< 1200:
       if started(dir & cstring"/bin/quit-child"): break
+      if started(dir & cstring"/bin/late-command") and
+          not alive(dir & cstring"/bin/late-command"): break
       await pause(25)
     exitProcess(0)
   if hostPlatform() != cstring"linux":

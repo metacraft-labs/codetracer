@@ -3,7 +3,8 @@
 ## The callback always comes, and soon after the command is done:
 ##
 ## - A process that the command left behind may keep the command's output open.
-##   The callback does not wait for it, and it is not stopped.
+##   The callback does not wait for it, and it is not stopped: it may go on
+##   printing, and what it prints is dropped.
 ## - A command that runs too long is asked to stop, and killed when it does not.
 ##   Both reach every process it started, except one that moved itself to a
 ##   process group of its own.
@@ -21,9 +22,9 @@ type CommandOutcome* = ref object
   stdout*, stderr*: cstring
 
 proc runCommand*(command: cstring, args: JsObject, cwd: cstring,
-                 timeoutMs, hardKillMs: int,
+                 timeoutMs, hardKillMs: int, posixShell: cstring,
                  done: proc(outcome: CommandOutcome)) {.importjs: """
-  (function (command, args, cwd, timeoutMs, hardKillMs, done) {
+  (function (command, args, cwd, timeoutMs, hardKillMs, posixShell, done) {
     var childProcess = require('child_process');
     var posix = process.platform !== 'win32';
     var outcome = {timedOut: false, error: '', stdout: '', stderr: ''};
@@ -37,12 +38,19 @@ proc runCommand*(command: cstring, args: JsObject, cwd: cstring,
       finished = true;
       process.removeListener('exit', endAtExit);
       clearTimeout(limit); clearTimeout(drain); clearInterval(watch);
-      child.stdout.destroy(); child.stderr.destroy();
+      // Closing the output would end a process that was left behind, at the
+      // next line it prints. So it is read on, for nothing.
+      [child.stdout, child.stderr].forEach(function (stream) {
+        if (stream) { stream.resume(); stream.unref(); }
+      });
       done(outcome);
     }
     function collect(name) {
+      if (!child[name]) { return; }  // the command could not be started
       child[name].setEncoding('utf8');
+      child[name].on('error', function () {});
       child[name].on('data', function (text) {
+        if (finished) { return; }
         outcome[name] += text.slice(0, 65536 - outcome[name].length);
       });
     }
@@ -58,9 +66,10 @@ proc runCommand*(command: cstring, args: JsObject, cwd: cstring,
       if (child.pid === undefined) { return; }
       signalAll('SIGTERM');
       if (posix) {  // this process is gone before the time is up
-        childProcess.spawn('/bin/sh', ['-c',
-          'n=$$2; while kill -0 -- "-$$1" 2>/dev/null; do ' +
-          'if [ $$n -le 0 ]; then kill -9 -- "-$$1"; exit; fi; n=$$((n - 1)); sleep 0.1; done',
+        // No `--` before the group: dash and busybox do not take it.
+        childProcess.spawn(posixShell, ['-c',
+          'n=$$2; while kill -0 "-$$1" 2>/dev/null; do ' +
+          'if [ $$n -le 0 ]; then kill -9 "-$$1"; exit; fi; n=$$((n - 1)); sleep 0.1; done',
           'sh', String(child.pid), String(Math.ceil(hardKillMs / 100))],
           {detached: true, stdio: 'ignore'});
       }
@@ -74,6 +83,7 @@ proc runCommand*(command: cstring, args: JsObject, cwd: cstring,
     child.on('error', function (e) { outcome.error = e.message; finish(); });
     child.on('exit', function () {
       if (outcome.timedOut) { return; }
+      process.removeListener('exit', endAtExit);  // what is left may stay
       clearTimeout(limit);
       drain = setTimeout(finish, 500);
     });
@@ -88,4 +98,4 @@ proc runCommand*(command: cstring, args: JsObject, cwd: cstring,
         else if (late >= 0 && !killed) { killed = true; signalAll('SIGKILL'); }
       }, 50);
     }, timeoutMs);
-  })(#, #, #, #, #, #)""".}
+  })(#, #, #, #, #, #, #)""".}

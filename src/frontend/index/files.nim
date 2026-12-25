@@ -413,8 +413,17 @@ var savesInFlight* = 0
   ## messages arrive in that order, and the recording must see the writes.
 
 var afterFileWritten*: proc(path: cstring, request: JsObject) = nil
-  ## Called after `onSaveFile` has written a file and answered the renderer,
-  ## with the save request.
+  ## Called after a save has written a file and answered the renderer, with the
+  ## save request.
+
+proc notifyFileWritten(path: cstring, request: JsObject) =
+  ## The save has succeeded: nothing that follows may turn it into a failure.
+  if afterFileWritten.isNil:
+    return
+  try:
+    afterFileWritten(path, request)
+  except:
+    errorPrint "after saving ", path, ": ", getCurrentExceptionMsg()
 
 proc onSaveFile*(sender: js, response: jsobject(name=cstring, raw=cstring, saveAs=bool, tab=JsObject)) {.async.} =
   # `tab` is declared although only `answerFor` reads it: Nim copies the
@@ -436,12 +445,7 @@ proc onSaveFile*(sender: js, response: jsobject(name=cstring, raw=cstring, saveA
     mainWindow.webContents.send "CODETRACER::save-file-error",
       answerFor(response.toJs, js{name: response.name, error: cstring(getCurrentExceptionMsg())})
     return
-  if not afterFileWritten.isNil:
-    # The save has succeeded: nothing that follows may turn it into a failure.
-    try:
-      afterFileWritten(response.name, response.toJs)
-    except:
-      errorPrint "after saving ", response.name, ": ", getCurrentExceptionMsg()
+  notifyFileWritten(response.name, response.toJs)
 
 proc untitledSaveSuggestion*(bufferName: string): string =
   ## The name to pre-fill the save dialog with, for a buffer that has no path.
@@ -471,7 +475,7 @@ proc isUntitledBufferName*(name: string): bool =
   ## Whether a save target is a placeholder rather than a path on disk.
   name.len > 0 and name[0] == '#'
 
-proc onSaveUntitled*(sender: js, response: jsobject(name=cstring, raw=cstring, saveAs=bool)) {.async.} =
+proc onSaveUntitled*(sender: js, response: jsobject(name=cstring, raw=cstring, saveAs=bool, tab=JsObject)) {.async.} =
   ## Write an untitled buffer, ASKING WHERE FIRST.
   ##
   ## It used to write to `response.name` directly, and `response.name` is the
@@ -484,8 +488,8 @@ proc onSaveUntitled*(sender: js, response: jsobject(name=cstring, raw=cstring, s
   ## The reply sends `CODETRACER::saved-as` with both the original placeholder
   ## name and the chosen destination so `ui_js.onSavedAs` can rename the tab,
   ## clear the `untitled` flag, and update the Monaco language mode (issue #836).
+  var destination = response.name
   try:
-    var destination = response.name
     if isUntitledBufferName($response.name):
       let selection = await showSaveDialog(electron.dialog, requestingBrowserWindow(), js{
         title: cstring"Save file",
@@ -514,6 +518,8 @@ proc onSaveUntitled*(sender: js, response: jsobject(name=cstring, raw=cstring, s
     errorPrint "save-untitled error: ", getCurrentExceptionMsg()
     mainWindow.webContents.send "CODETRACER::save-file-error",
       answerFor(response.toJs, js{name: response.name, error: cstring(getCurrentExceptionMsg())})
+    return
+  notifyFileWritten(destination, response.toJs)
 
 proc onNoReloadFile*(sender: js, response: jsobject(path=cstring)) =
   if data.tabs.hasKey(response.path):

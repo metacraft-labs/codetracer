@@ -129,6 +129,8 @@ proc onHcrApplyEdit*(sender: js, response: js) {.async.} =
   ##   CODETRACER_HCR_MARKER_TIMEOUT_MS  how long it may wait
   ##   CODETRACER_HCR_REPORT          where to write the command's JSON report
   ##
+  ## A relative path in them is seen from where CodeTracer was started.
+  ##
   ## Every one of those being absent is REPORTED, with the name of the variable
   ## that is missing. A command that silently did nothing when it was not
   ## configured would be indistinguishable, from the screen, from one that ran
@@ -145,14 +147,14 @@ proc onHcrApplyEdit*(sender: js, response: js) {.async.} =
   let (command, interpreter) = applyEditCommand()
   let sessionDir =
     if launchedSessionDir.len > 0: launchedSessionDir
-    else: nodeEnv(cstring"CODETRACER_HCR_SESSION_DIR")
-  let socketPath = nodeEnv(cstring"CODETRACER_HCR_SOCKET")
-  let driver = nodeEnv(cstring"CODETRACER_HCR_DRIVER")
+    else: nodeEnvPath(cstring"CODETRACER_HCR_SESSION_DIR")
+  let socketPath = nodeEnvPath(cstring"CODETRACER_HCR_SOCKET")
+  let driver = nodeEnvProgram(cstring"CODETRACER_HCR_DRIVER")
   let platform = nodeEnv(cstring"CODETRACER_HCR_PLATFORM")
   let targetPid = nodeEnv(cstring"CODETRACER_HCR_PID")
-  let targetPidFile = nodeEnv(cstring"CODETRACER_HCR_PID_FILE")
-  let targetImage = nodeEnv(cstring"CODETRACER_HCR_TARGET_IMAGE")
-  let targetPdb = nodeEnv(cstring"CODETRACER_HCR_TARGET_PDB")
+  let targetPidFile = nodeEnvPath(cstring"CODETRACER_HCR_PID_FILE")
+  let targetImage = nodeEnvPath(cstring"CODETRACER_HCR_TARGET_IMAGE")
+  let targetPdb = nodeEnvPath(cstring"CODETRACER_HCR_TARGET_PDB")
   let firstInstructionLength =
     nodeEnv(cstring"CODETRACER_HCR_FIRST_INSTRUCTION_LENGTH")
   let windowsEndpoint = $platform == "windows"
@@ -216,7 +218,7 @@ proc onHcrApplyEdit*(sender: js, response: js) {.async.} =
   # so the report SURVIVES the run: without a session the default is removed
   # once it is read, and a measurement whose artifact is gone by the time
   # anyone looks is one nobody can check.
-  let namedReport = nodeEnv(cstring"CODETRACER_HCR_REPORT")
+  let namedReport = nodeEnvPath(cstring"CODETRACER_HCR_REPORT")
   let ownsReportDir = namedReport.len == 0 and sessionDir.len == 0
   let reportPath =
     if namedReport.len > 0: namedReport
@@ -228,12 +230,12 @@ proc onHcrApplyEdit*(sender: js, response: js) {.async.} =
     else:
       applyEditArgs(
         edit, socketPath, driver, reportPath,
-        nodeEnv(cstring"CODETRACER_HCR_WAIT_FOR"),
+        nodeEnvPath(cstring"CODETRACER_HCR_WAIT_FOR"),
         nodeEnv(cstring"CODETRACER_HCR_MARKER"),
         nodeEnv(cstring"CODETRACER_HCR_MARKER_TIMEOUT_MS"),
         platform, targetPid, targetPidFile, targetImage, targetPdb,
         firstInstructionLength,
-        nodeEnv(cstring"CODETRACER_HCR_RELEASE_FILE"))
+        nodeEnvPath(cstring"CODETRACER_HCR_RELEASE_FILE"))
   infoPrint "index: running the apply-edit command for edit " & $edit &
     (if sessionDir.len > 0: " into the live-edit session at " & $sessionDir
      elif windowsEndpoint:
