@@ -1128,8 +1128,24 @@ proc validateDownloadUrl*(downloadUrl: string) =
 proc fetchDownloadBytes*(client: ApiClient, downloadUrl: string): string =
   ## Fetches the bytes behind a trace download URL, after
   ## `validateDownloadUrl` passes.
+  ##
+  ## The request goes through a client of its own that follows no redirect:
+  ## `validateDownloadUrl` judges the URL the server named, and a redirect
+  ## would fetch from a URL nobody checked (another host, plain http). A 3xx
+  ## answer is refused with `download_redirect_refused`. No CI credential is
+  ## sent with the request.
   validateDownloadUrl(downloadUrl)
-  let resp = client.httpClient.request(downloadUrl, httpMethod = HttpGet)
+  var http = newHttpClient(
+    maxRedirects = 0,
+    sslContext = newContext(verifyMode = CVerifyPeer))
+  defer: http.close()
+  let resp = http.request(downloadUrl, httpMethod = HttpGet)
+  let code = resp.code.int
+  if code >= 300 and code < 400:
+    raise newClientSideError(
+      "Refusing to follow a redirect (HTTP " & $code & ") from the trace " &
+      "download URL: redirects are not followed.",
+      "download_redirect_refused")
   ensureCISuccess(resp, "downloadFromUrl")
   resp.body
 
