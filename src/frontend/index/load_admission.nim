@@ -38,7 +38,8 @@ proc isLoadOperation*(channel: string): bool =
     "CODETRACER::open-trace-dialog", "CODETRACER::record-from-launch",
     "CODETRACER::record-with-launch-config", "CODETRACER::init-edit-mode",
     "CODETRACER::new-file", "CODETRACER::new-record", "CODETRACER::run-test",
-    "CODETRACER::download-trace-file", "CODETRACER::restart-subsystem",
+    "CODETRACER::download-trace-file", "CODETRACER::ci-open-trace",
+    "CODETRACER::restart-subsystem",
     "CODETRACER::load-codetracer-shell"]
 
 proc sameTab(a, b: JsObject): bool {.importjs: "(# === #)".}

@@ -488,6 +488,10 @@ type
     testsAct*: proc(act: TestsAct): TestsActResult {.closure.}
       ## CTFEAT-M3: the HOST's answer to Test Results row context menu and
       ## keyboard row operations, through the window's `TestResultsVM`.
+    ciAct*: proc(act: CiAct): CiActResult {.closure.}
+      ## CTFEAT-M4: the HOST's answer to a press or a key on the CI pane,
+      ## through the window's `CiPanelVM` (`ci_host_source`). Nil when no
+      ## host owns the pane.
     requestsAct*: proc(act: RequestsAct): RequestsActResult {.closure.}
     shellAct*: proc(act: ShellAct): ShellActResult {.closure.}
       ## PLAT-61: the HOST's answer to an act on the Shell pane — a key, a

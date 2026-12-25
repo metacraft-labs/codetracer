@@ -55,6 +55,21 @@ type
     listTop*, listRows*: int
     painted*: seq[string]
 
+  CiActKind* = enum
+    ciaRefresh     ## the headline pressed: read the runs again
+    ciaActivate    ## a row pressed or Enter: by its kind (`index`, `rowId`)
+
+  CiAct* = object
+    ## What the reader did on the CI pane, handed to the host
+    ## (`TuiApp.ciAct`, answered by `host/ci_host_source`).
+    kind*: CiActKind
+    index*: int
+    rowId*: string
+
+  CiActResult* = object
+    note*: string
+      ## What the status line says (a trace downloading, why not, ...).
+
 const
   CiHeadlineStyle = CellStyle(role: srChromeMuted)
   CiNormalStyle = CellStyle(role: srChromeText)

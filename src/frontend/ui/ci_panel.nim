@@ -25,6 +25,7 @@ from ../viewmodel/viewmodels/editor_vm import EditorVM, createEditorVM
 from ../viewmodel/viewmodels/virtual_file_model import ciRunLogUri, ciProcessLogUri
 from ../viewmodel/viewmodels/ci_panel_vm import
   CiPanelVM, createCiPanelVM, attachEditorVM, setPanelWidth
+import ../viewmodel/viewmodels/ci_panel_bridge
 import ../viewmodel/views/isonim_ci_panel_view
 import ../viewmodel/views/isonim_ci_log_tab_view
 
@@ -73,11 +74,76 @@ proc installDefaultLogOpener(vm: CiPanelVM) =
       let uri = ciProcessLogUri(runId, pid)
       openCiLogEditorTab(uri, "CI PID " & $pid & " Log")
 
+# ---------------------------------------------------------------------------
+# Data bridge (CTFEAT-M4): `ct ci --json` through the main process
+# ---------------------------------------------------------------------------
+#
+# The panel's data comes from the real `ct ci` CLI run by the main process
+# (`index/ci_bridge.nim`) — the same command, credentials and CI server as the
+# terminal. Each request carries an id; one listener routes every
+# `CODETRACER::ci-command-result` back to the request's callback. A request
+# the main process never answers is settled as failed after `CiAnswerLimitMs`,
+# so none is kept for ever and the pane does not stay "Loading".
+
+let ciPendingRequests = newCiPendingRequests()
+var ciResultListening = false
+
+proc ensureCiResultListener() =
+  if ciResultListening or data.isNil or data.ipc.isNil:
+    return
+  ciResultListening = true
+  data.ipc.on(cstring"CODETRACER::ci-command-result",
+    proc(event, payload: JsObject) =
+      discard ciPendingRequests.settle(payload[cstring"requestId"].to(int),
+        CiCommandResult(
+          exitCode: payload[cstring"exitCode"].to(int),
+          stdout: $payload[cstring"stdout"].to(cstring),
+          error: $payload[cstring"error"].to(cstring))))
+
+proc ipcCiRunner(): CiCommandRunner =
+  result = proc(args: seq[string]; onDone: CiCommandDone) =
+    if data.isNil or data.ipc.isNil:
+      onDone(CiCommandResult(exitCode: -1,
+        error: "this CodeTracer window has no main process to run ct ci"))
+      return
+    ensureCiResultListener()
+    let id = ciPendingRequests.add(onDone)
+    var jsArgs: seq[cstring] = @[]
+    for a in args:
+      jsArgs.add cstring(a)
+    data.ipc.send(cstring"CODETRACER::ci-command",
+      js{requestId: id, args: jsArgs})
+    let expire = proc() =
+      discard ciPendingRequests.settle(id,
+        CiCommandResult(exitCode: -1, error: CiNoAnswerText))
+    discard windowSetTimeout(expire, CiAnswerLimitMs)
+
+proc ipcCiTraceOpener(): CiTraceOpener =
+  result = proc(runId, traceId: string) =
+    if data.isNil or data.ipc.isNil:
+      return
+    data.ipc.send(cstring"CODETRACER::ci-open-trace",
+      js{runId: cstring(runId), traceId: cstring(traceId)})
+
+var ciBridges: seq[CiPanelBridge]
+
+proc installDesktopCiBridge(vm: CiPanelVM) =
+  ## Feeds `vm` from `ct ci` and loads the runs once.
+  if vm.isNil:
+    return
+  for b in ciBridges:
+    if b.vm == vm:
+      return
+  let bridge = installCiPanelBridge(vm, ipcCiRunner(), ipcCiTraceOpener())
+  ciBridges.add bridge
+  bridge.refresh()
+
 proc applyHostInstallers(vm: CiPanelVM) =
   if vm.isNil or vm in installedVMs:
     return
   installedVMs.add vm
   installDefaultLogOpener(vm)
+  installDesktopCiBridge(vm)
   for install in hostInstallers:
     install(vm)
 
@@ -140,6 +206,11 @@ proc ciPanelVMForHost*(host: dom_api.Element; session: SessionViewModel = nil): 
     result = ciPanelVMInstance
     if not result.isNil and result.editorVM.isNil and not session.isNil and not session.editorVM.isNil:
       result.attachEditorVM(session.editorVM)
+  # The log tab's "Open Trace" goes through the bridge of whichever editor
+  # the panel now uses (it can be attached after the bridge was installed).
+  for b in ciBridges:
+    if b.vm == result:
+      b.bindEditorVM()
 
 proc editorVMForLogHost(host: dom_api.Element; session: SessionViewModel): EditorVM =
   let ciVm = ciPanelVMForHost(host, session)

@@ -1758,6 +1758,14 @@ test_lane_files() {
 		# removes.
 		echo src/frontend/tests/index_startup_state_test.nim
 		#
+		# `ci_bridge_main_process_test.nim` runs the CI panel's main-process
+		# side (`index/ci_bridge.nim`) over a stand-in `ct` started as a real
+		# child: a panel command, Open Trace from the request to the imported
+		# recording, that only https URLs are accepted, the private trace folder
+		# and the time limit. Writes only under one `mkdtemp` directory, which
+		# it removes.
+		echo src/frontend/tests/ci_bridge_main_process_test.nim
+		#
 		# `host_session_guard_test.nim` holds `ct host`'s admission rule to
 		# the cases one end-to-end run cannot reach: a supervisor's secret
 		# (used, removed from the environment, refused when weak without
@@ -2052,6 +2060,7 @@ test_lane_files() {
 				'/test_vcs_content_id\.nim$' \
 				'/test_agent_ui_mcp_config_native\.nim$' \
 				'/test_native_file_tree_operations\.nim$' \
+				'/test_native_ci_host\.nim$' \
 				'/test_agent_harbor_task_link_native\.nim$' |
 			_tlf_reject "${_TLF_VM_UNIT_JS_NOT_SHIPPED[@]}"
 		# The second rejection is a different kind of reason from the first:
@@ -2071,6 +2080,12 @@ test_lane_files() {
 		# process, `main-process`'s `file_tree_operations_test.nim`). Rejected
 		# rather than guarded for the vacuous-pass reason below; its
 		# backend-independent half, `test_files_node_menu`, runs here.
+		# `test_native_ci_host` (CTFEAT-M4) starts a REAL child process (a
+		# stand-in `ct` script) through `std/osproc` and reads its output file:
+		# its subject, `host/native_ci_host.nim`, is the native front-ends'
+		# `ct ci` runner. Rejected rather than guarded for the vacuous-pass
+		# reason below; its backend-independent half, `test_ci_panel_bridge`,
+		# runs here.
 		# `test_view_census` (HSF-D6) is a source scan of the same shape as the
 		# two below: it walks `src/frontend` with `std/os`, which the JS target
 		# lacks, and with the walk elided it would pass having read nothing.
@@ -2333,10 +2348,15 @@ test_lane_files() {
 				'/test_platform_desktop_native\.nim$' \
 				'/test_project_action_runner\.nim$' \
 				'/test_native_file_tree_operations\.nim$' \
+				'/test_native_ci_host\.nim$' \
 				'/test_agent_ui_mcp_config_native\.nim$' \
 				'/test_plugin_process_host\.nim$' \
 				'/test_ct_lens_plugins\.nim$' \
 				'/test_agent_harbor_task_link_native\.nim$'
+		# FIFTEEN entries since the native CI panel host (CTFEAT-M4):
+		# `test_native_ci_host` starts a stand-in `ct` as a child process
+		# through `std/osproc`, as the native front-ends' `ct ci` runner does.
+		# The portable cases stay in `test_ci_panel_bridge`, which runs here.
 		# FOURTEEN entries since the native host's UI-control MCP descriptor:
 		# `test_agent_ui_mcp_config_native` drives `host/native_agent_host`, whose
 		# live worker runs on a `Thread`, which this lane's `--threads:off` build

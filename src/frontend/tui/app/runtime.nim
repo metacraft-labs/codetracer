@@ -4624,6 +4624,48 @@ proc actOnConstraints*(rt: TuiRuntime; act: ConstraintsAct;
       rt.app.layoutBinding.focus = paneEditor
     discard rt.focus.focusPaneKind(paneEditor)
 
+proc ciPaneScreen*(rt: TuiRuntime): tuple[area: CellArea,
+                                         screen: CiPaneScreen] =
+  ## CTFEAT-M4: the CI pane below its strip, and where the painter put its
+  ## rows — the arithmetic a press is read back with.
+  let under = rt.paneAreaOf(paneCi)
+  result.area = CellArea(col: under.col, row: under.row + 1,
+                         width: under.width, height: max(0, under.height - 1))
+  if result.area.width <= 0:
+    return
+  var g = newStyledGrid(result.area.col + result.area.width,
+                        result.area.row + result.area.height)
+  result.screen = paintCiPane(g, result.area, rt.app.ci)
+
+proc ciTopOf(m: CiPaneModel; listRows: int): int =
+  ## The first row the painter shows (`paintCiPane`'s clamp).
+  max(0, min(m.scrollTop, max(0, m.rows.len - listRows)))
+
+proc keepCiSelected(rt: TuiRuntime) =
+  ## CTFEAT-M4: the selected CI row kept in view.
+  let (_, screen) = rt.ciPaneScreen()
+  let rows = max(1, screen.listRows)
+  let sel = rt.app.ci.selected
+  if sel < 0:
+    return
+  let top = ciTopOf(rt.app.ci, rows)
+  if sel < top:
+    rt.app.ci.scrollTop = sel
+  elif sel >= top + rows:
+    rt.app.ci.scrollTop = sel - rows + 1
+
+proc actOnCi*(rt: TuiRuntime; act: CiAct;
+              outcome: var RuntimeOutcome): CiActResult =
+  ## CTFEAT-M4: hand `act` to the host (`TuiApp.ciAct`), which does it through
+  ## the window's `CiPanelVM` and refreshes the pane.
+  outcome.repaint = true
+  if rt.app.ciAct.isNil:
+    rt.note("this window has no CI pane host")
+    return
+  result = rt.app.ciAct(act)
+  if result.note.len > 0:
+    rt.note(result.note)
+
 proc keepConstraintSelected(rt: TuiRuntime) =
   ## PLAT-62: the selected row kept in view.
   let (_, screen) = rt.constraintsPaneScreen()
@@ -6428,6 +6470,19 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     if event.button != mbLeft or not rt.app.ci.loaded:
       return false
     rt.app.layoutBinding.focus = paneCi
+    # CTFEAT-M4: the headline reads the runs again (GPUI's `⟳`); a row acts
+    # by its kind, as the Desktop panel's click does.
+    let (area, screen) = rt.ciPaneScreen()
+    if event.row == area.row:
+      discard rt.actOnCi(CiAct(kind: ciaRefresh), outcome)
+    elif rt.app.ci.authenticated and event.row >= screen.listTop and
+         event.row < screen.listTop + screen.listRows:
+      let idx = ciTopOf(rt.app.ci, screen.listRows) +
+                (event.row - screen.listTop)
+      if idx >= 0 and idx < rt.app.ci.rows.len:
+        rt.app.ci.selected = idx
+        discard rt.actOnCi(CiAct(kind: ciaActivate, index: idx,
+                                 rowId: rt.app.ci.rows[idx].id), outcome)
     return true
   of paneLowLevelCode:
     # PLAT-60 (K61 – K63): a press on an instruction goes to the source line
@@ -10381,6 +10436,45 @@ proc runConstraintsKeyOperation(rt: TuiRuntime; operation: string;
     true
   else: false
 
+proc runCiKeyOperation(rt: TuiRuntime; operation: string;
+                       outcome: var RuntimeOutcome): bool =
+  ## CTFEAT-M4 FROM THE KEYBOARD, while the CI pane has the focus: the
+  ## `list.*` moves select a row (kept in view); Enter acts on it by its kind
+  ## (a run expands, a log opens, a trace is downloaded and opened). Answers
+  ## whether `operation` was the pane's.
+  let n = rt.app.ci.rows.len
+  let sel = rt.app.ci.selected
+  case operation
+  of "list.focus-next", "list.focus-previous", "editor.scroll-line-down",
+     "editor.scroll-line-up", "list.focus-first", "list.focus-last",
+     "list.focus-page-down", "list.focus-page-up":
+    outcome.repaint = true
+    if n == 0:
+      rt.note("the CI pane lists no run")
+      return true
+    let page = max(1, rt.paneBodyRows(paneCi) - 2)
+    let next =
+      case operation
+      of "list.focus-first": 0
+      of "list.focus-last": n - 1
+      of "list.focus-page-down": (if sel < 0: 0 else: sel + page)
+      of "list.focus-page-up": (if sel < 0: 0 else: sel - page)
+      of "list.focus-next", "editor.scroll-line-down":
+        (if sel < 0: 0 else: sel + 1)
+      else: (if sel < 0: n - 1 else: sel - 1)
+    rt.app.ci.selected = clamp(next, 0, n - 1)
+    rt.keepCiSelected()
+    true
+  of "list.activate":
+    if sel < 0 or sel >= n:
+      rt.note("no row of the CI pane is selected")
+      outcome.repaint = true
+      return true
+    discard rt.actOnCi(CiAct(kind: ciaActivate, index: sel,
+                             rowId: rt.app.ci.rows[sel].id), outcome)
+    true
+  else: false
+
 proc runTestsKeyOperation(rt: TuiRuntime; operation: string;
                           outcome: var RuntimeOutcome): bool =
   ## PLAT-53 FROM THE KEYBOARD, while Test Results has the focus (§8.4): Up /
@@ -10737,6 +10831,13 @@ proc buildOperationTables(rt: TuiRuntime) =
                  "tests.delete-recording"],
                ask(rt.runTestsKeyOperation(c.name, outcome)))
   hub.add tests
+
+  # CTFEAT-M4: the CI pane's rows.
+  let ciTable = newOperationTable[ContextTarget, RuntimeOutcome]("pane:ci",
+    proc(): bool = focusedOn(paneCi) and rt.app.ci.loaded)
+  ciTable.onEach(ListMoveOperations & @["list.activate"],
+                 ask(rt.runCiKeyOperation(c.name, outcome)))
+  hub.add ciTable
 
   proc problemsTable(owner: string; active: proc(): bool {.closure.}) =
     let t = newOperationTable[ContextTarget, RuntimeOutcome](owner, active)

@@ -221,6 +221,7 @@ import ./search_results_leaf   # PLAT-57: Find in Files, drawn natively
 import ./test_results_leaf     # PLAT-53: Test Results, drawn natively
 import ./ci_panel_leaf         # CTFEAT-M4: CI panel, drawn natively
 import ../viewmodel/viewmodels/ci_panel_vm
+import ../viewmodel/host/native_ci_host   # CTFEAT-M4: `ct ci --json` behind it
 import ./problems_leaf         # PLAT-55: Problems, drawn natively
 import ./verification_leaf     # PLAT-63: Verification, drawn natively
 import ../viewmodel/host/native_verification_host   # PLAT-63: its host
@@ -1589,6 +1590,14 @@ var
   gCiVM: CiPanelVM = nil
     ## CTFEAT-M4 (CIP-AREQ2/3): narrow-sidebar CodeTracer CI ViewModel.
   gCiPane: GCiPane = initGCiPane()
+  gCiHost: NativeCiHost = nil
+    ## CTFEAT-M4: the host that runs `ct ci --json …` for `gCiVM`
+    ## (`viewmodel/host/native_ci_host`), created with it.
+  gCiStarted = false
+    ## CTFEAT-M4: the CI pane has been refreshed once (it was on screen).
+  gCiNoSessionTabs = false
+    ## CTFEAT-M4: the Edit window has no session tabs, so a CI trace is not
+    ## opened in it; the status line says where it is.
   gTestsHost: NativeTestHost = nil
     ## PLAT-53: the desktop's host over the native producers
     ## (`viewmodel/host/native_test_host`), installed on `gTestsVM`.
@@ -4113,13 +4122,25 @@ proc ciBody(): PxRect =
     return PxRect()
   n.body
 
+proc installCiHost()
+  ## CTFEAT-M4: forward-declared; defined beside the Test Results host.
+
 proc drawCiPane(r: GpuiRenderer) =
+  ## CTFEAT-M4: draw the CI pane from the window's ViewModel. The runs are
+  ## read (`ct ci whoami`, then `ct ci runs`) the first time the pane is on
+  ## screen, as the Constraints pane measures its project.
   let pane = gPanes.getOrDefault($paneCi)
   if pane.isNil:
     return
   if gCiVM.isNil:
-    gCiVM = createCiPanelVM()
-  if drawCiPanel(r, pane, gCiVM, gCiPane, ciBody()):
+    installCiHost()
+  let body = ciBody()
+  if body.w > 0 and not gCiHost.isNil and not gCiStarted:
+    gCiStarted = true
+    traceGesture("ci: refreshing")
+    gCiHost.refresh()
+    armRecordTick()
+  if drawCiPanel(r, pane, gCiVM, gCiPane, body):
     applyTextFaces(r, pane)
 
 proc drawTestsPane(r: GpuiRenderer) =
@@ -4226,6 +4247,8 @@ proc pressConstraints(r: GpuiRenderer; x, y: int; right = false): bool
   ## PLAT-62: forward-declared; defined beside the Constraints pane's host.
   ## PLAT-58: forward-declared; defined beside the Requests pane's host.
   ## PLAT-53: forward-declared; defined beside the Test Results host.
+proc pressCi(r: GpuiRenderer; x, y: int): bool
+  ## CTFEAT-M4: forward-declared; defined beside the Constraints pane's keys.
 proc pressAgent(r: GpuiRenderer; x, y: int): bool
 proc runAgentPrompt(r: GpuiRenderer; text: string)
 proc pressProblems(r: GpuiRenderer; x, y: int): bool
@@ -4823,6 +4846,10 @@ proc windowPointer(r0: GpuiRenderer; kind: GpuiEventKind; x, y: int;
               gConstraintsVM.rows.val[gConstraintsVM.selected.val].source.linked):
         focusWindowPane(r, $paneConstraints)
         discard drawArrangement(r)
+      return
+    # CTFEAT-M4: the CI pane's presses (`⟳`, a run, a log, a trace).
+    if pressCi(r, x, y):
+      gFocusShown = true
       return
     # PLAT-61: the Shell pane's presses (a recorded command's gutter, the
     # scrubber, the output — which focuses it, so the keys go to its shell).
@@ -9185,7 +9212,7 @@ proc armHoverTick() =
   # above, whose ticks pump it too (`pumpShellWindow`).
   if due < 0 and shellLive() and gRecordJob.isNil and gTestJob.isNil and
      not nimTraceRunning() and not nimCCompileRunning() and
-     not gTestsHost.running and (gBuild.isNil or
+     not gTestsHost.running and not gCiHost.running and (gBuild.isNil or
                                  gBuild.session.verdict != bvRunning):
     let want = (due: -7'i64, vcs: false)
     if gArmedTick != want:
@@ -9210,6 +9237,8 @@ proc armHoverTick() =
                   (not gTestJob.isNil and not gTestJob.done) or
                   # PLAT-53: a Test Results run, polled on the same tick.
                   gTestsHost.running or
+                  # CTFEAT-M4: a `ct ci` command, on the same tick.
+                  gCiHost.running or
                   # PLAT-62: the project's `nargo info`, on the same tick.
                   gConstraintsHost.running or
                   # PLAT-55: a `:build`, polled on the same tick.
@@ -9839,6 +9868,62 @@ proc stopTestsHost() =
   ## The window ends: a run still going ends with it (its process group).
   if not gTestsHost.isNil:
     gTestsHost.stop()
+
+# ---------------------------------------------------------------------------
+# CTFEAT-M4: the CI pane's host (`viewmodel/host/native_ci_host`)
+# ---------------------------------------------------------------------------
+
+proc openGpuiCiRecording(recordingId, folder: string): string =
+  ## A downloaded and imported CI trace opened in a new session tab, as a
+  ## test's recording is (`placeGpuiTestRecording`'s new tab). "" when it
+  ## opened, else why not.
+  if gCiNoSessionTabs:
+    return NoSessionTabsInEditText & folder
+  let problem = traceFolderProblem(folder)
+  if problem.len > 0:
+    return "could not open " & folder & ": " & problem
+  var rr: GpuiRenderer
+  let before = gSessionsOpened.len
+  openRecordingInTab(rr, folder)
+  if gSessionsOpened.len <= before:
+    return "could not open " & folder & " in a new tab"
+  traceGesture("ci: opened recording " & recordingId & " in a new tab")
+  ""
+
+proc installCiHost() =
+  ## The window's CI ViewModel and the host that feeds it from `ct ci`.
+  if not gCiVM.isNil:
+    return
+  gCiVM = createCiPanelVM()
+  gCiHost = newNativeCiHost(gCiVM,
+    ctBinary = proc(): string = nativeCtBinary(),
+    resolveFolder = proc(id: string): string = recordingFolderOf(id),
+    openFolder = proc(recordingId, folder: string): string =
+      openGpuiCiRecording(recordingId, folder))
+
+proc sayCiNote(r: GpuiRenderer) =
+  ## What the CI host has to say (a trace downloading, opened, or why not)
+  ## on the status line.
+  let note = gCiHost.takeNote()
+  if note.len > 0:
+    sayStatus("CI: " & note)
+    drawTopBar(r)
+
+proc pollCiHost(r: GpuiRenderer): bool =
+  ## CTFEAT-M4: `ct ci` commands that ended, settled into the pane.
+  if gCiHost.isNil:
+    return false
+  if not gCiHost.poll():
+    return false
+  sayCiNote(r)
+  traceGesture("ci settled: " & gCiVM.headline.val)
+  drawCiPane(r)
+  true
+
+proc stopCiHost() =
+  ## The window ends: a `ct ci` command still going ends with it.
+  if not gCiHost.isNil:
+    gCiHost.stop()
 
 proc killTestsRun() =
   ## `tests:kill` — the run in flight's whole process group, SIGKILLed from
@@ -11517,6 +11602,64 @@ proc pressConstraints(r: GpuiRenderer; x, y: int; right = false): bool =
     drawConstraintsPane(r)
   true
 
+proc activateCiRow(index: int; key: string) =
+  ## CTFEAT-M4: a CI row pressed, by its kind, as the Desktop panel does
+  ## (`isonim_ci_panel_view`): a run expands or collapses, "open log" and a
+  ## process open their `ct-ci://` log, a trace is downloaded and opened.
+  let rows = gCiVM.displayRows.val
+  var i = index
+  if i < 0 or i >= rows.len or (key.len > 0 and rows[i].key != key):
+    i = -1
+    for j, row in rows:
+      if row.key == key:
+        i = j
+        break
+  if i < 0:
+    return
+  let row = rows[i]
+  case row.kind
+  of csrkRun:
+    gCiVM.toggleRunExpanded(row.runId)
+    traceGesture("ci: toggled run " & row.runId)
+  of csrkOpenLogAction:
+    # GPUI does not show `ct-ci://` virtual log tabs yet: the log is
+    # recorded on the ViewModel (and its details loaded) only.
+    discard gCiVM.openRunLog(row.runId)
+    traceGesture("ci: log of run " & row.runId)
+  of csrkProcess:
+    if row.pid.isSome:
+      discard gCiVM.openProcessLog(row.runId, row.pid.get())
+      traceGesture("ci: log of pid " & $row.pid.get() & " of run " & row.runId)
+  of csrkTrace:
+    if row.traceId.isSome:
+      gCiVM.triggerOpenTrace(row.runId, row.traceId.get())
+      traceGesture("ci: trace " & row.traceId.get())
+
+proc pressCi(r: GpuiRenderer; x, y: int): bool =
+  ## CTFEAT-M4: a press on the CI pane — `⟳` refreshes, a row acts by its
+  ## kind, a trace row opens the trace. Every press on the pane is the pane's.
+  let body = ciBody()
+  if gCiVM.isNil or body.w <= 0 or not body.contains(x, y):
+    return false
+  let hit = hitCiPanel(gCiVM, gCiPane, body, x, y)
+  case hit.kind
+  of GCiHitKind.gcNone:
+    return true
+  of GCiHitKind.gcRefresh:
+    traceGesture("ci: refresh")
+    gCiVM.triggerRefresh()
+  of GCiHitKind.gcRow:
+    gCiPane.selected = hit.rowIndex
+    activateCiRow(hit.rowIndex, hit.rowId)
+  of GCiHitKind.gcTrace:
+    gCiPane.selected = hit.rowIndex
+    gCiVM.triggerOpenTrace(hit.runId, hit.traceId)
+    traceGesture("ci: trace " & hit.traceId)
+  sayCiNote(r)
+  drawCiPane(r)
+  armRecordTick()
+  true
+
 proc constraintsKey(r: GpuiRenderer; operation: string): bool =
   ## PLAT-62 from the keyboard, the pane focused: the `list.*` moves select a
   ## row, `list.activate` opens its source, `list.copy` copies its name.
@@ -11583,6 +11726,7 @@ proc recordTick() {.cdecl.} =
   discard pollGpuiNimCCompile(r)   # HSF-E11
   discard pollTestRun(r)
   discard pollTestsHost(r)
+  discard pollCiHost(r)   # CTFEAT-M4
   discard pollConstraintsHost(r)
   discard pollGpuiBuild(r)
   discard pollGpuiVerification(r)
@@ -17742,6 +17886,8 @@ proc runEdit(cmd: GpuiCommand): int =
   defer: gVerification.finishWait()   # PLAT-63: a Verno run still going
   # PLAT-62: and the project's `nargo info`.
   defer: stopConstraintsHost()
+  # CTFEAT-M4: and a `ct ci` command.
+  defer: stopCiHost()
   var shell = newGpuiShell(DockViewport(width: cmd.width, height: cmd.height))
   # EDIT MODE OPENS WHAT IT REMEMBERS (`gpui-layout-edit.json`), or the
   # shared Edit default — the arrangement the desktop's edit mode and the
@@ -17814,6 +17960,8 @@ proc runEdit(cmd: GpuiCommand): int =
     NoSessionTabsInEditText & folder)
   # §9: no session tabs in this window.
   gTestsVM.setSessionTabsShown(false)
+  # CTFEAT-M4: nor does a CI trace open here.
+  gCiNoSessionTabs = true
   gTestsVM.setCurrentTab(-1, false)
   attachTests(leafSet)
   # PLAT-55: Problems over this window's builds (`:build` runs in the
@@ -17948,6 +18096,8 @@ proc runOpen(cmd: GpuiCommand): int =
   defer: gVerification.finishWait()   # PLAT-63: a Verno run still going
   # PLAT-62: and the project's `nargo info`.
   defer: stopConstraintsHost()
+  # CTFEAT-M4: and a `ct ci` command.
+  defer: stopCiHost()
   # The shipped product default for the flow overlay — the same constant the
   # terminal host applies, pinned against `default_config.yaml` by a test.
   if not session.session.editorVM.isNil:

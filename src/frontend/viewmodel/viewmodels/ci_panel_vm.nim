@@ -759,6 +759,51 @@ proc applyLiveRunStatus*(vm: CiPanelVM; runId: string; status: CiRunStatusKind;
   vm.runs.val = runs
   vm.isStreaming.val = anyRunning
 
+proc refreshOpenLogTabs*(vm: CiPanelVM; runId: string) =
+  ## Re-fills every open virtual log tab of `runId` (the full run log and each
+  ## per-process log) from the logs, processes and traces now held for that
+  ## run, without focusing any of them or opening new ones. Used by a host
+  ## bridge when `ct ci logs` / `ct ci traces` answer after the user already
+  ## opened the tab, so the tab gains its lines and its "Open Trace" link.
+  if vm.editorVM.isNil:
+    return
+  let runOpt = vm.findRun(runId)
+  let allLines = vm.runLogs.val.getOrDefault(runId, @[])
+  let isFinal = vm.runLogFinal.val.getOrDefault(runId,
+    if runOpt.isSome: runOpt.get().status notin {crsQueued, crsRunning} else: true)
+  let lastSeq = vm.runLogSequences.val.getOrDefault(runId, 0)
+  for tab in vm.editorVM.virtualFiles.val:
+    if tab.runId != runId:
+      continue
+    if tab.pid.isNone:
+      let linked = vm.firstTraceForRun(runId)
+      discard vm.editorVM.replaceVirtualLogContent(tab.uri, allLines,
+        if linked.isSome: some(linked.get().id) else: none(string),
+        if linked.isSome: linked.get().fileName else: "",
+        lastSeq, isFinal)
+    else:
+      let pid = tab.pid.get()
+      var filtered: seq[VirtualLogLine] = @[]
+      var lineNo = 1
+      for ln in allLines:
+        if ln.pid == some(pid):
+          var copyLn = ln
+          copyLn.lineNumber = lineNo
+          inc lineNo
+          filtered.add(copyLn)
+      var traceId = none(string)
+      if vm.runProcesses.val.hasKey(runId):
+        for p in vm.runProcesses.val[runId]:
+          if p.pid == pid:
+            traceId = p.traceId
+            break
+      let linked = vm.firstTraceForRun(runId, some(pid))
+      if traceId.isNone and linked.isSome:
+        traceId = some(linked.get().id)
+      discard vm.editorVM.replaceVirtualLogContent(tab.uri, filtered, traceId,
+        if linked.isSome: linked.get().fileName else: "",
+        lastSeq, isFinal)
+
 proc triggerRefresh*(vm: CiPanelVM) =
   vm.isLoading.val = true
   let hook = vm.onRefresh.val

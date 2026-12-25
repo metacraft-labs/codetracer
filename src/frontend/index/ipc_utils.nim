@@ -2,6 +2,7 @@ import
   std / [ async, jsffi, strutils, sequtils, jsconsole, sugar, json, os, strformat ],
   electron_vars, traces, files, startup, install, menu, online_sharing, window, logging, config, debugger, server_config, host_clients, base_handlers, bootstrap_cache, lsp_bridge,
   review_dataset, keybindings, table_columns, replay_open_in, word_wrap_state,
+  ci_bridge,
   content_id_service, renderer_fs_watch, agent_harbor_follower,
   ns9_panes,
   shell_sessions,
@@ -485,6 +486,11 @@ proc configureIpcMain* =
 
     # Session lifecycle
     "close-replay-session"
+
+    # CTFEAT-M4: the CI sidebar panel's `ct ci --json` reads and actions,
+    # and opening a CI run's trace (`index/ci_bridge`).
+    "ci-command"
+    "ci-open-trace"
 
     # Upload/Download
     "upload-trace-file"

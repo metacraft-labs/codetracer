@@ -245,6 +245,39 @@ proc appendVirtualLogLines*(vm: EditorVM; uri: string;
     vm.cursorLine.val = tab.lines[^1].lineNumber
     vm.scrollTop.val = max(0, tab.lines.len - 1)
 
+proc replaceVirtualLogContent*(vm: EditorVM; uri: string;
+                               lines: seq[VirtualLogLine];
+                               traceId: Option[string];
+                               traceFileName: string;
+                               lastSequence: int;
+                               isFinal: bool): bool =
+  ## Replaces the lines and linked trace of an already-open virtual log tab,
+  ## keeping its search query, auto-tail choice and focus. Used when a log's
+  ## content arrives after its tab was opened (the CI panel opens the tab at
+  ## once and fills it when `ct ci logs` answers). False when `uri` is not
+  ## open, so the caller never opens a tab the user did not ask for.
+  var tabs = vm.virtualFiles.val
+  let idx = findVirtualFileIdx(tabs, uri)
+  if idx < 0:
+    return false
+  var tab = tabs[idx]
+  tab.lines = lines
+  if traceId.isSome and traceId.get().len > 0:
+    tab.traceId = traceId
+    tab.traceFileName = traceFileName
+  tab.lastSequence = max(tab.lastSequence, lastSequence)
+  tab.isLiveStreaming = not isFinal
+  if isFinal:
+    tab.autoTail = false
+  recomputeErrorIndices(tab)
+  recomputeSearchMatches(tab)
+  tabs[idx] = tab
+  vm.virtualFiles.val = tabs
+  if vm.activeVirtualUri.val == uri and tab.autoTail and tab.lines.len > 0:
+    vm.cursorLine.val = tab.lines[^1].lineNumber
+    vm.scrollTop.val = max(0, tab.lines.len - 1)
+  true
+
 proc setVirtualSearch*(vm: EditorVM; uri, query: string) =
   var tabs = vm.virtualFiles.val
   let idx = findVirtualFileIdx(tabs, uri)

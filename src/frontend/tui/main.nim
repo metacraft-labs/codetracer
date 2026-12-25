@@ -104,6 +104,7 @@ import ./host/test_results_source   # PLAT-53
 import ./host/problems_source       # PLAT-55
 import ./host/verification_source   # PLAT-63
 import ./host/constraints_source    # PLAT-62
+import ./host/ci_host_source        # CTFEAT-M4: the CI pane over `ct ci --json`
 import ./host/edit_search           # Find in Files over the project in Edit mode
 from ../viewmodel/viewmodels/test_results_vm import TraceOpenPolicy,
   TestTabPlacement, TestTabPlacementKind, placeTestRecording, testTabOf,
@@ -1601,6 +1602,20 @@ proc interactive(command: TuiCommand): int =
       else:
         session.showFileAt(rt, path, line, col))
   defer: constraints.close()
+  # CTFEAT-M4: the CI pane over `ct ci --json` (`host/ci_host_source`), read
+  # the first time the pane is on screen; a CI trace, downloaded and
+  # imported, opens in a new session tab as the welcome tab's recording does.
+  let ciSrc = newCiSource(rt,
+    ctBinary = proc(): string = nativeCtBinary(),
+    resolveFolder = proc(id: string): string = recordingFolderOf(id),
+    openFolder = proc(recordingId, folder: string): string =
+      let problem = traceFolderProblem(folder)
+      if problem.len > 0:
+        return "could not open " & folder & ": " & problem
+      if app.recordingOpener.isNil:
+        return "this terminal cannot open a recording; it is at " & folder
+      app.recordingOpener(folder))
+  defer: ciSrc.close()
   # PLAT-56: the Build Output pane over the same reader — the window's
   # `BuildVM`, the desktop BUILD panel's ViewModel; a located line opens as a
   # Problems row does, and Run builds the shown command again.
@@ -1952,6 +1967,8 @@ proc interactive(command: TuiCommand): int =
       let verified = verification.tick(rt)
       # PLAT-62: the circuit's measurement, as it lands.
       let constraintsChanged = constraints.tick(rt)
+      # CTFEAT-M4: the `ct ci` commands that ended.
+      let ciChanged = ciSrc.tick(rt)
       # PLAT-57: the search in flight, a bounded step per tick.
       let searched = session.pumpFindInFiles(rt)
       # PLAT-54: what a live agent sent since the last tick.
@@ -2038,7 +2055,8 @@ proc interactive(command: TuiCommand): int =
          hoverChanged or frameOwed or recorded or keysChanged or searched or
          barsChanged or testsChanged or agentChanged or problemsChanged or
          requestsChanged or verified or constraintsChanged or shellChanged or visualChanged or
-         definitionsChanged or pluginsChanged or harborChanged or hcrReloaded or collabChanged:
+         definitionsChanged or pluginsChanged or harborChanged or hcrReloaded or collabChanged or
+         ciChanged:
         paint(driver, rt)
         frameOwed = false
     of dekResize:
@@ -2519,6 +2537,14 @@ proc editInteractive(command: TuiCommand): int =
     proc(path: string; line, col: int): string =
       rt.openWorkingFileAt(path, line, col))
   defer: constraints.close()
+  # CTFEAT-M4: the CI pane over `ct ci --json`. This loop has no session
+  # tabs, so a CI trace is not opened here: the status line says where it is.
+  let ciSrc = newCiSource(rt,
+    ctBinary = proc(): string = nativeCtBinary(),
+    resolveFolder = proc(id: string): string = recordingFolderOf(id),
+    openFolder = proc(recordingId, folder: string): string =
+      NoSessionTabsText & folder)
+  defer: ciSrc.close()
 
   # PLAT-56: the Build Output pane over the same reader — the window's
   # `BuildVM`, the desktop BUILD panel's ViewModel; a located line opens as a
@@ -2596,6 +2622,7 @@ proc editInteractive(command: TuiCommand): int =
       let problemsChanged = buildOut.tick(rt) or problemsTicked
       let verified = verification.tick(rt)
       let constraintsChanged = constraints.tick(rt)
+      let ciChanged = ciSrc.tick(rt)   # CTFEAT-M4
       let hoverChanged = rt.tickAutoHide(nowMs()) or
                          rt.tickCellHover(nowMs()) or
                          rt.tickPendingPrefix(nowMs()) or
@@ -2608,7 +2635,7 @@ proc editInteractive(command: TuiCommand): int =
       if drainHighlights(rt, highlights, files) or built or vcsChanged or
          hoverChanged or keysChanged or barsChanged or testsChanged or
          problemsChanged or searched or verified or constraintsChanged or
-         harborChanged or hcrReloaded:
+         harborChanged or hcrReloaded or ciChanged:
         paint(driver, rt)
     of dekResize:
       size = ev.size
