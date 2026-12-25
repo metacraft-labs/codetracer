@@ -3578,6 +3578,39 @@ src/frontend/styles/components/state.styl :: padding-left: VALUE_CHEVRON_COLUMN
 src/frontend/styles/components/state.styl :: margin-left: (0 - VALUE_CHEVRON_COLUMN)
 ```
 
+### D-118: A value pinned from the code opens, and a narrow Scratchpad cuts names too
+
+Nikolay, 2026-12-25, after checking part76 on Linux, where the Scratchpad is
+narrow.
+
+- **Pinned from the code, it opens.** "Add value to scratchpad" in the code's
+  right-click menu pins the value as Variables holds it: its type and its
+  parts, so a list, hash or object opens in the Scratchpad as it does in
+  Variables. It used to pin the text only, so such a value had no chevron.
+  It is the VS Code host's "Add to scratchpad" rule (a local or a watch of
+  that name, as the State pane shows it).
+- **Narrow panel: the value gives way first, then the name.** The rule of the
+  value chips in the code (D-59): the value shortens with "…" first, down to
+  its floor, then the name shortens with "…", down to its own. A floor is
+  the whole text when it is short (a value of 8 characters or fewer, a name
+  of 4 or fewer), else about three characters and "…". The value never
+  disappears. Before, the name kept its whole width, so a long name pushed
+  the value out of a narrow panel and was itself clipped with no "…"
+  ("initial_shie", no value). The view sets the floors per row
+  (`--sp-name-floor`, `--sp-value-floor`); the full name and value stay in
+  the row's tooltip.
+
+Variables still never cuts a name (only its value shortens), so in a very
+narrow Variables panel a long name can still push the value out; not changed
+here.
+
+```guard
+src/frontend/ui/editor_points.nim :: entry.children = v.children
+src/frontend/viewmodel/views/isonim_scratchpad_view.nim :: style = cutFloor("--sp-name-floor", row.expression, 4)):
+src/frontend/viewmodel/views/isonim_scratchpad_view.nim :: style = cutFloor("--sp-value-floor", cell, 8)):
+src/frontend/styles/components/scratchpad.styl :: min-width: calc(var(--sp-value-floor, 0ch) + 0.625em)
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have
