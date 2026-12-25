@@ -14,7 +14,12 @@
 ## 3. Only https URLs are accepted.
 ## 4. The trace folder is this user's alone: a symbolic link or a folder
 ##    others can use is refused and nothing is started.
+##    So is a cache whose parent others can write to, and one whose link
+##    leads to a folder others can write to; a parent like `/tmp` and a link
+##    to a folder of this user's are allowed.
 ## 5. A command that does not end is stopped and answered.
+## 6. What `ct` or the CI service says is logged escaped, on one short line,
+##    after the window was told.
 ##
 ## What stands in for the real thing: `ct` is a shell script, started as a real
 ## child process, which refuses every subcommand and flag `ct`'s own
@@ -60,7 +65,7 @@ proc failUnlessFinished() {.importjs: "(process.exitCode = 1)".}
 proc setHome(dir: cstring) {.importjs: "(process.env.CODETRACER_HOME = #)".}
 proc makeTempDir(): cstring {.importjs: """(function () {
   var os = require('os'), path = require('path'), fs = require('fs');
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'ct-ci-bridge-'));
+  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ct-ci-bridge-')));
 })()""".}
 proc removeTree(path: cstring) {.importjs:
   "require('fs').rmSync(#, {recursive: true, force: true})".}
@@ -71,10 +76,45 @@ proc makeDir(path: cstring) {.importjs:
 proc setMode(path: cstring; mode: int) {.importjs: "require('fs').chmodSync(#, #)".}
 proc modeOf(path: cstring): int {.importjs:
   "(require('fs').lstatSync(#).mode & 0o777)".}
+proc gidOf(path: cstring): int {.importjs: "(require('fs').lstatSync(#).gid)".}
+proc loginGid(): int {.importjs:
+  "(function () { try { return require('os').userInfo().gid; } catch (e) { return -1; } })()".}
+proc withoutLoginEntry() {.importjs: """(function () {
+  var os = require('os');
+  os.userInfoBefore = os.userInfo;
+  os.userInfo = function () { throw new Error('no such account'); };
+})()""".}
+  ## As on a system whose password database does not have this account.
+proc withLoginEntry() {.importjs: """(function () {
+  var os = require('os');
+  os.userInfo = os.userInfoBefore;
+  delete os.userInfoBefore;
+})()""".}
+proc myUid(): int {.importjs: "(process.geteuid())".}
 proc makeSymlink(target, path: cstring) {.importjs: "require('fs').symlinkSync(#, #)".}
 proc readText(path: cstring): cstring {.importjs:
   "(function (p) { try { return require('fs').readFileSync(p, 'utf8'); } catch (e) { return ''; } })(#)".}
 proc entryCount(path: cstring): int {.importjs: "require('fs').readdirSync(#).length".}
+proc captureLog(lines: JsObject) {.importjs: """(function (to) {
+  var print = console.log;
+  console.log = function () {
+    to.push(Array.prototype.join.call(arguments, ' '));
+    print.apply(console, arguments);
+  };
+})(#)""".}
+  ## From here on, `to` also gets every line this process logs.
+proc newLines(): JsObject {.importjs: "([])".}
+proc breakLog() {.importjs: """(function () {
+  var print = console.log;
+  console.log = function () {
+    if (Array.prototype.join.call(arguments, ' ').indexOf('Could not import') < 0) {
+      return print.apply(console, arguments);
+    }
+    console.log = print;
+    throw new Error('the log is broken');
+  };
+})()""".}
+  ## The next failed import this process logs raises an error instead.
 proc isMissing(value: JsObject): bool {.importjs: "(# == null)".}
 
 type Stage = ref object
@@ -82,14 +122,15 @@ type Stage = ref object
   sent: seq[(string, JsObject)]
   opened: seq[string]
 
-proc fakeCt(log, address, downloaded, store: string): string =
+proc fakeCt(log, address, downloaded, store, imported: string): string =
   ## `address` and `downloaded` are what the two `ct ci --json download` calls
-  ## print; `store` is the shell text that puts the download at `$out`.
+  ## print; `store` is the shell text that puts the download at `$out`,
+  ## and `imported` the shell text that answers `ct import`.
   "#!/bin/sh\n" &
   "echo \"$*\" >> '" & log & "'\n" &
   "if [ \"$1\" = import ]; then\n" &
   "  [ -f \"$2\" ] && mkdir \"$3\" || exit 1\n" &
-  "  echo 'recorded with id " & RecordingId & "'\n" &
+  "  " & imported & "\n" &
   "  exit 0\n" &
   "fi\n" &
   shellCtCiCheck() &
@@ -110,13 +151,16 @@ proc fakeCt(log, address, downloaded, store: string): string =
 
 proc newStage(root: string; name: string; address = HttpsAnswer;
               downloaded = HttpsAnswer;
-              store = "echo bundle > \"$out\""): Stage =
+              store = "echo bundle > \"$out\"";
+              imported = "echo 'recorded with id " & RecordingId & "'"): Stage =
   ## A fresh `CODETRACER_HOME`, a stand-in `ct` and a window.
   let stage = Stage(dir: root & "/" & name)
   makeDir(cstring(stage.dir & "/home"))
+  setMode(cstring(stage.dir), 0o755)
+  setMode(cstring(stage.dir & "/home"), 0o755)
   setHome(cstring(stage.dir & "/home"))
   let ct = stage.dir & "/fake-ct"
-  writeScript(cstring(ct), cstring(fakeCt(stage.dir & "/argv.log", address, downloaded, store)))
+  writeScript(cstring(ct), cstring(fakeCt(stage.dir & "/argv.log", address, downloaded, store, imported)))
   ciCtBinary = proc(): string = ct
   ciOpenRecording = proc(recordingId: cstring): Future[void] {.async.} =
     stage.opened.add $recordingId
@@ -241,6 +285,7 @@ proc privateFolder(root: string) {.async.} =
   makeDir(cstring(elsewhere))
   setMode(cstring(elsewhere), 0o700)
   makeDir(cstring(ctCacheDir()))
+  setMode(cstring(ctCacheDir()), 0o755)
   makeSymlink(cstring(elsewhere), cstring(traceRoot()))
   await openTrace()
   ck linked.loadErrors().len == 1 and "symbolic link" in linked.loadErrors()[0],
@@ -249,12 +294,119 @@ proc privateFolder(root: string) {.async.} =
     "and nothing is started or written"
   let shared = newStage(root, "shared")
   makeDir(cstring(traceRoot()))
+  setMode(cstring(ctCacheDir()), 0o755)
   setMode(cstring(traceRoot()), 0o777)
   await openTrace()
   ck shared.loadErrors().len == 1 and "other users" in shared.loadErrors()[0],
     "a trace folder others can use is refused"
   ck shared.started().len == 0 and modeOf(cstring(traceRoot())) == 0o777,
     "and nothing is started, nor the folder changed"
+
+proc foldersOnTheWay(root: string) {.async.} =
+  let sticky = newStage(root, "sticky")
+  setMode(cstring(sticky.dir), 0o1777)
+  await openTrace()
+  ck sticky.opened == @[RecordingId], "a home in a sticky shared folder is allowed"
+  let open = newStage(root, "open-parent")
+  setMode(cstring(open.dir), 0o777)
+  await openTrace()
+  ck open.loadErrors().len == 1 and
+      open.loadErrors()[0].startsWith("The folder " & open.dir & " cannot be used for "),
+    "a parent others can write to is refused by name"
+  ck open.started().len == 0 and entryCount(cstring(open.dir & "/home")) == 0,
+    "and nothing is started or made"
+  # Whether the account that runs this has a private group decides.
+  let group = newStage(root, "group-parent")
+  setMode(cstring(group.dir), 0o775)
+  await openTrace()
+  if ciGroupIsOurs(gidOf(cstring(group.dir)), loginGid(), myUid()):
+    ck group.opened == @[RecordingId] and group.loadErrors().len == 0,
+      "a parent a group can write to is judged by that group"
+  else:
+    ck group.loadErrors().len == 1 and group.opened.len == 0 and
+        group.loadErrors()[0].startsWith("The folder " & group.dir & " cannot be used for "),
+      "a parent a group can write to is judged by that group"
+  let nobody = newStage(root, "no-login-entry")
+  withoutLoginEntry()
+  await openTrace()
+  ck nobody.opened == @[RecordingId], "an account without a login entry can open a trace"
+  setMode(cstring(nobody.dir), 0o775)
+  await openTrace()
+  withLoginEntry()
+  ck nobody.loadErrors().len == 1 and nobody.opened.len == 1 and
+      nobody.loadErrors()[0].startsWith("The folder " & nobody.dir & " cannot be used for "),
+    "and has no private group"
+  let long = newStage(root, "long-name")
+  let name = long.dir & "/" & 'n'.repeat(300)
+  setHome(cstring(name))
+  await openTrace()
+  ck long.loadErrors().len == 1 and long.started().len == 0 and
+      ("lstat '" & name & "'") in long.loadErrors()[0],
+    "an error on the way names the folder it is about"
+
+proc linksToTheCache(root: string) {.async.} =
+  # In the cache's own place, and a folder above it.
+  for (stageName, above) in [("linked-cache", false), ("linked-home", true)]:
+    let linked = newStage(root, stageName)
+    let elsewhere = linked.dir & "/elsewhere"
+    makeDir(cstring(elsewhere))
+    setMode(cstring(elsewhere), 0o755)
+    if above:
+      setHome(cstring(linked.dir & "/link"))
+      makeSymlink(cstring"elsewhere", cstring(linked.dir & "/link"))
+    else:
+      makeSymlink(cstring(elsewhere), cstring(ctCacheDir()))
+    await openTrace()
+    ck linked.opened == @[RecordingId] and linked.loadErrors().len == 0,
+      stageName & ": a link to a folder of this user's is allowed"
+    let made = elsewhere & (if above: "/cache/" else: "/") & CiTraceCacheDirName
+    ck modeOf(cstring(made)) == 0o700, "and the trace folder is made where it leads"
+  for (stageName, mode) in [("linked-open", 0o777), ("linked-sticky", 0o1777)]:
+    let linked = newStage(root, stageName)
+    let elsewhere = linked.dir & "/elsewhere"
+    makeDir(cstring(elsewhere))
+    setMode(cstring(elsewhere), mode)
+    makeSymlink(cstring(elsewhere), cstring(ctCacheDir()))
+    await openTrace()
+    ck linked.loadErrors().len == 1 and
+        linked.loadErrors()[0].startsWith("The folder " & elsewhere & " cannot be used for "),
+      stageName & ": a link to a folder others can write to is refused by name"
+    ck linked.started().len == 0 and entryCount(cstring(elsewhere)) == 0,
+      "and nothing is started, nor made where it leads"
+
+proc loggedErrors(root: string) {.async.} =
+  let stage = newStage(root, "log",
+    imported = "printf 'first\\nsecond \\033[31mred'; exit 1")
+  let lines = newLines()
+  captureLog(lines)
+  await openTrace()
+  let shown = stage.loadErrors()
+  ck shown.len == 1 and "first\nsecond" in shown[0],
+    "the window is told what the import printed"
+  var logged: seq[string] = @[]
+  for i in 0 ..< lines[cstring"length"].to(int):
+    let line = $lines[i].to(cstring)
+    if "Could not import the CI trace" in line: logged.add line
+  ck logged.len == 1 and '\n' notin logged[0] and '\e' notin logged[0] and
+      "first\\x0Asecond \\x1B[31mred" in logged[0],
+    "the log gets it escaped, on one line"
+  let odd = newStage(root, "log-id", imported = "printf 'recorded with id a\\033[31mb\\n'")
+  await openTrace()
+  var named: seq[string] = @[]
+  for i in 0 ..< lines[cstring"length"].to(int):
+    let line = $lines[i].to(cstring)
+    # Logged at the default level, INFO.
+    if "imported as recording" in line: named.add line
+  ck odd.opened.len == 1 and named.len == 1 and '\e' notin named[0] and
+      "a\\x1B[31mb" in named[0],
+    "so is the id of an imported recording"
+  let broken = newStage(root, "log-broken", imported = "echo no; exit 1")
+  breakLog()
+  var raised = false
+  try: await openTrace()
+  except: raised = true
+  ck raised and broken.loadErrors().len == 1,
+    "the window is told before the log is written"
 
 proc timeLimit(root: string) {.async.} =
   let stage = newStage(root, "slow")
@@ -276,7 +428,10 @@ proc main() {.async.} =
     await opensTraces($dir)
     await httpsOnly($dir)
     await privateFolder($dir)
+    await foldersOnTheWay($dir)
+    await linksToTheCache($dir)
     await timeLimit($dir)
+    await loggedErrors($dir)
   except:
     inc failedChecks
     echo "  [FAILED] the suite raised: ", getCurrentExceptionMsg()

@@ -52,23 +52,40 @@ proc jsTypeOf(value: JsObject): cstring {.importjs: "(typeof #)".}
 proc jsIsTrue(value: JsObject): bool {.importjs: "(# === true)".}
 proc pathJoin(a, b: cstring): cstring {.importjs: "require('path').join(#, #)".}
 
+proc hasFolderOwners(): bool {.importjs: "(typeof process.geteuid === 'function')".}
+  ## Windows has no owner or mode to read.
+
+proc makeFolders(path: cstring) {.importjs:
+  "require('fs').mkdirSync(#, {recursive: true})".}
+
 proc mkdirPrivate(path: cstring) {.importjs: """(function (p) {
-  var fs = require('fs');
-  fs.mkdirSync(require('path').dirname(p), {recursive: true});
-  try { fs.mkdirSync(p, 0o700); }
+  try { require('fs').mkdirSync(p, 0o700); }
   catch (e) { if (e.code !== 'EEXIST') { throw e; } }
 })(#)""".}
   ## Makes `path`, for this user only, unless something is there already.
 
 proc entryFacts(path: cstring): JsObject {.importjs: """(function (p) {
-  var st = require('fs').lstatSync(p);
-  var me = process.geteuid ? process.geteuid() : null;
-  return {link: st.isSymbolicLink(), dir: st.isDirectory(),
-          ours: me === null || st.uid === me,
-          mode: me === null ? 0 : (st.mode & 0o777)};
+  var fs = require('fs'), st;
+  try { st = fs.lstatSync(p); }
+  catch (e) { if (e.code === 'ENOENT') { return {found: false}; } throw e; }
+  return {found: true, link: st.isSymbolicLink(), dir: st.isDirectory(),
+          uid: st.uid, gid: st.gid, mode: st.mode & 0o7777,
+          target: st.isSymbolicLink() ? fs.readlinkSync(p) : ''};
 })(#)""".}
-  ## What is at `path` itself: a link is not followed. Windows has no owner
-  ## or mode to read here.
+  ## What is at `path` itself: a link is not followed.
+
+proc effectiveUid(): int {.importjs: "process.geteuid()".}
+
+proc loginGid(): int {.importjs: """(function () {
+  try { return require('os').userInfo().gid; }
+  catch (e) { return -1; }
+})()""".}
+  ## The group the password database gives this account, or -1 without an entry.
+
+proc uidMap(): cstring {.importjs: """(function () {
+  try { return require('fs').readFileSync('/proc/self/uid_map', 'utf8'); }
+  catch (e) { return ''; }
+})()""".}
 
 proc removeQuietly(path: cstring) {.importjs: """(function (p) {
   try { require('fs').rmSync(p, {recursive: true, force: true}); }
@@ -82,17 +99,35 @@ proc deleteFile(path: cstring): cstring {.importjs: """(function (p) {
   ## Deletes the one file at `path`, never a folder. "" once nothing is there,
   ## else why it could not be deleted.
 
-proc privateDirProblem(path: string): string =
-  ## Makes `path` a folder only this user can use. "" when it is one, else
-  ## why not.
+proc privateDirProblem(root, name: string): string =
+  ## Makes `root`/`name` a folder only this user can use. "" when it is one,
+  ## else why not.
+  let path = $pathJoin(cstring(root), cstring(name))
   try:
-    mkdirPrivate(cstring(path))
-    let facts = entryFacts(cstring(path))
-    ciPrivateDirRefusal(path,
-      isLink = facts[cstring"link"].to(bool),
-      isDir = facts[cstring"dir"].to(bool),
-      ours = facts[cstring"ours"].to(bool),
-      mode = facts[cstring"mode"].to(int))
+    if hasFolderOwners():
+      let me = effectiveUid()
+      let myGroup = loginGid()
+      let map = $uidMap()
+      proc look(at: string): CiFolderFacts =
+        let facts = entryFacts(cstring(at))
+        if not facts[cstring"found"].to(bool):
+          return CiFolderFacts()
+        CiFolderFacts(found: true,
+          isLink: facts[cstring"link"].to(bool),
+          isDir: facts[cstring"dir"].to(bool),
+          owner: ciFolderOwner(facts[cstring"uid"].to(int), me, map),
+          groupIsOurs: ciGroupIsOurs(facts[cstring"gid"].to(int), myGroup, me),
+          mode: facts[cstring"mode"].to(int),
+          target: $facts[cstring"target"].to(cstring))
+      proc make(at: string) = mkdirPrivate(cstring(at))
+      ciPrivateDirProblem(root, name, look, make)
+    else:
+      makeFolders(cstring(root))
+      mkdirPrivate(cstring(path))
+      let facts = entryFacts(cstring(path))
+      ciPrivateDirRefusal(path,
+        isLink = facts[cstring"link"].to(bool),
+        isDir = facts[cstring"dir"].to(bool), ours = true, mode = 0)
   except:
     # Bare `except:`: Node throws its own `Error` here, which no Nim exception
     # type matches.
@@ -160,10 +195,12 @@ proc onCiCommand*(sender: js, request: js) {.async.} =
       error: cstring(answer.error)}))
 
 proc ciTraceLoadError(message: string) =
-  errorPrint "ci panel: ", message
+  # The window is told first, whatever becomes of the log.
   if not mainWindow.isNil:
     mainWindow.webContents.send "CODETRACER::trace-load-error",
       forLoadTab(js{error: cstring(message)})
+  # The message may quote `ct` or the CI service.
+  errorPrint "ci panel: ", ciLoggableText(message)
 
 proc failureText(r: CtRun): string =
   ## Why `ct ci download` gave no answer, or "" when it did.
@@ -219,11 +256,11 @@ proc onCiOpenTrace*(sender: js, request: js) {.async.} =
   if not validateCiTraceRef(runId, traceId):
     ciTraceLoadError("Not a CodeTracer CI trace reference.")
     return
-  let traceRoot = $pathJoin(cstring(ctCacheDir()), cstring(CiTraceCacheDirName))
-  let problem = privateDirProblem(traceRoot)
+  let problem = privateDirProblem(ctCacheDir(), CiTraceCacheDirName)
   if problem.len > 0:
     ciTraceLoadError(problem)
     return
+  let traceRoot = $pathJoin(cstring(ctCacheDir()), cstring(CiTraceCacheDirName))
   inc ciOpenSerial
   let name = ciTraceScratchName(traceId, nodeProcess.pid.to(int), ciOpenSerial)
   let bundle = $pathJoin(cstring(traceRoot), cstring(name & ".zip"))
@@ -234,5 +271,6 @@ proc onCiOpenTrace*(sender: js, request: js) {.async.} =
   removeQuietly(cstring(folder))
   if recordingId.len == 0:
     return
-  infoPrint "ci panel: CI trace ", traceId, " imported as recording ", recordingId
+  infoPrint "ci panel: CI trace ", traceId, " imported as recording ",
+    ciLoggableText(recordingId)
   await ciOpenRecording(cstring(recordingId))

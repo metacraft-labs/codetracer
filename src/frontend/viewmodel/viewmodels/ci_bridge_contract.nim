@@ -38,8 +38,23 @@ const
   CiNotHttpsText* = "Only https URLs are accepted."
   CiNoAnswerText* = "ct ci did not answer in time"
   CiArgvLogLimit = 300
+  CiMaxFolderLinks = 40
+    ## How many links a folder's path may lead through.
 
 type
+  CiFolderOwner* = enum
+    cfoUs, cfoRoot
+    cfoUnknown  ## The system does not say; see `ciFolderOwner`.
+    cfoOther
+
+  CiFolderFacts* = object
+    ## What a path names itself: a link is not followed.
+    found*, isLink*, isDir*: bool
+    owner*: CiFolderOwner
+    groupIsOurs*: bool  ## `ciGroupIsOurs`
+    mode*: int      ## The permission bits, `0o7777`.
+    target*: string ## Where a link leads.
+
   CiCommandResult* = object
     exitCode*: int
     stdout*: string
@@ -106,9 +121,15 @@ proc ciLoggableArgv*(args: seq[string]): string =
   for a in args:
     if result.len > 0:
       result.add ' '
-    result.add escape(a)
+    # Cut first: escaping makes a text up to four times as long.
+    result.add escape(a[0 ..< min(a.len, CiArgvLogLimit)])
     if result.len > CiArgvLogLimit:
       return result[0 ..< CiArgvLogLimit] & "..."
+
+proc ciLoggableText*(text: string): string =
+  ## Text from `ct` or the CI service, for a log: quoted and escaped, on one
+  ## line, of bounded length.
+  ciLoggableArgv(@[text])
 
 proc ciTooSlowText*(limitMs: int): string =
   "ct did not finish within " & $(limitMs div 1000) & " s and was stopped"
@@ -181,6 +202,159 @@ proc ciPrivateDirRefusal*(path: string; isLink, isDir, ours: bool;
     else: return ""
   "The folder " & path & " is not private: " & what &
     ". Remove it and try again."
+
+proc ciFolderOwner*(uid, me: int; uidMap: string): CiFolderOwner =
+  ## Whose a folder is, for a process running as `me`. `uidMap` is what
+  ## `/proc/self/uid_map` holds, "" on a system without one. In a user
+  ## namespace that maps only some accounts (a sandbox, a container), those
+  ## left out all show as 65534. That is `cfoUnknown`, also for a process that
+  ## runs as 65534 itself. A namespace that maps none has an empty `uidMap`, and
+  ## is not told apart from a system without one.
+  const
+    unmappedUid = 65534
+    everyAccount = ["0", "0", "4294967295"]
+  if uid == unmappedUid:
+    let map = uidMap.splitWhitespace()
+    if map.len > 0 and map != @everyAccount: return cfoUnknown
+  if uid == me: cfoUs
+  elif uid == 0: cfoRoot
+  else: cfoOther
+
+proc ciGroupIsOurs*(gid, loginGid, uid: int): bool =
+  ## Whether a folder's group is this user's private one: the group the
+  ## password database gives our account, with our account's number, as systems
+  ## number the group they make for each user. `loginGid` is -1 for an account
+  ## without an entry, which has no private group. The numbers are those this
+  ## process sees: a user namespace that gives the account and a shared group
+  ## one new number makes that group look private.
+  gid == loginGid and gid == uid
+
+proc ciPrivateDirProblem*(root, name: string;
+                          look: proc(path: string): CiFolderFacts;
+                          make: proc(path: string)): string =
+  ## Makes `root`/`name` a folder only this user can use, whose place on the
+  ## disk no other account can change. "" when it is one, else why not, with
+  ## the name of the folder that is in the way.
+  ##
+  ## The path is walked from `/`, and a folder is looked at before anything
+  ## below it is made:
+  ##
+  ## * on the way to `root`, each folder must belong to this user or to root,
+  ##   and must not be writable by others unless it is sticky. A link must
+  ##   belong to this user or to root, and the folders it leads through are
+  ##   held to the same rule;
+  ## * the folder `root` leads to, itself or through links, must be this
+  ##   user's, and not writable by others, sticky or not;
+  ## * `name` in it must satisfy `ciPrivateDirRefusal`: a link is refused.
+  ##
+  ## Write access for a group counts as access for others, unless the group is
+  ## this user's private one (`ciGroupIsOurs`). An access list that lets another
+  ## account write shows in the mode as group write at most, so it is not seen
+  ## on a folder of the private group.
+  ##
+  ## A folder of unknown owner counts as root's only until the path has passed
+  ## a folder others can write to. `look` and `make` (for this user only; no
+  ## error when something is there) are the host's.
+  let whole = root & "/" & name
+  var at = "/"
+  var shared = false
+  var links = 0
+
+  proc refusal(path, what: string): string =
+    "The folder " & path & " cannot be used for " & whole & ": " & what & "."
+
+  proc writeRefusal(path: string; facts: CiFolderFacts): string =
+    ## Says what to do about it, but not for a sticky folder: that one is
+    ## shared on purpose.
+    result = refusal(path, "other users can write to it")
+    if (facts.mode and 0o1000) == 0:
+      result.add " Its owner can change that with chmod go-w."
+
+  proc lookOrMake(path: string): CiFolderFacts =
+    result = look(path)
+    if not result.found:
+      make(path)
+      result = look(path)
+
+  proc othersCanWrite(facts: CiFolderFacts): bool =
+    (facts.mode and 0o002) != 0 or
+      ((facts.mode and 0o020) != 0 and not facts.groupIsOurs)
+
+  proc parentRefusal(path: string; facts: CiFolderFacts): string =
+    if not facts.found:
+      return refusal(path, "it could not be made")
+    if facts.owner == cfoOther or (facts.owner == cfoUnknown and shared):
+      return refusal(path, "it belongs to another user")
+    if facts.isLink:
+      return ""
+    if not facts.isDir:
+      return refusal(path, "it is not a directory")
+    if othersCanWrite(facts):
+      if (facts.mode and 0o1000) == 0:
+        return writeRefusal(path, facts)
+      shared = true
+    ""
+
+  proc child(part: string): string =
+    if at == "/": "/" & part else: at & "/" & part
+
+  if not root.startsWith("/"):
+    return refusal(root, "its path is not absolute")
+  var parts: seq[string] = @[]
+  for part in root.split('/'):
+    if part.len > 0 and part != ".":
+      parts.add part
+  if parts.len == 0 or parts[^1] == "..":
+    return refusal(root, "its path does not end in its name")
+
+  # The next part of the path is the last of `todo`.
+  var todo: seq[string] = @[]
+  proc push(parts: seq[string]) =
+    for i in countdown(parts.high, 0):
+      todo.add parts[i]
+  push(parts)
+
+  result = parentRefusal(at, look(at))
+  if result.len > 0:
+    return
+  while todo.len > 0:
+    let part = todo.pop()
+    if part.len == 0 or part == ".":
+      continue
+    if part == "..":
+      # `at` holds no link, so its parent is the folder before it.
+      let slash = at.rfind('/')
+      at = if slash <= 0: "/" else: at[0 ..< slash]
+      continue
+    let next = child(part)
+    let facts = lookOrMake(next)
+    result = parentRefusal(next, facts)
+    if result.len > 0:
+      return
+    if facts.isLink:
+      inc links
+      if links > CiMaxFolderLinks:
+        return refusal(next, "its path has too many links")
+      if facts.target.startsWith("/"):
+        # From the top again: the shared folders passed so far are not on this
+        # way, and only this user or root can have made the link.
+        at = "/"
+        shared = false
+      push(facts.target.split('/'))
+    else:
+      at = next
+
+  # `at` is now the folder `root` leads to.
+  let top = look(at)
+  if not top.isDir: return refusal(at, "it is not a directory")
+  if top.owner != cfoUs: return refusal(at, "it belongs to another user")
+  if othersCanWrite(top): return writeRefusal(at, top)
+
+  at = child(name)
+  let own = lookOrMake(at)
+  if not own.found: return refusal(at, "it could not be made")
+  result = ciPrivateDirRefusal(at, isLink = own.isLink, isDir = own.isDir,
+                               ours = own.owner == cfoUs, mode = own.mode and 0o777)
 
 # ---------------------------------------------------------------------------
 # Reading `ct ci --json` output

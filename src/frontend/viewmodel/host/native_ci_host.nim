@@ -27,8 +27,8 @@
 
 import std/[monotimes, os, osproc, strutils, times]
 when defined(posix):
-  from std/posix import Stat, Mode, lstat, mkdir, geteuid, S_ISLNK, S_ISDIR,
-    errno, EEXIST, strerror
+  from std/posix import Stat, Mode, lstat, mkdir, geteuid, getpwuid, S_ISLNK, S_ISDIR,
+    errno, EEXIST, ENOENT, strerror
 
 import ../viewmodels/ci_panel_vm
 import ../viewmodels/ci_panel_bridge
@@ -100,20 +100,45 @@ proc deleteFile(path: string): string =
   except CatchableError as e:
     e.msg.replace("\n", " ")
 
-proc privateDirProblem(path: string): string =
-  ## Makes `path` a folder only this user can use. "" when it is one, else
-  ## why not.
+when defined(posix):
+  proc loginGid(): int =
+    ## The group the password database gives this account, or -1 without an
+    ## entry.
+    let entry = getpwuid(geteuid())
+    if entry.isNil: -1 else: int(entry.pw_gid)
+
+  proc folderError(path: string): ref OSError =
+    ## What the last call on `path` failed with.
+    newException(OSError, path & ": " & $strerror(errno))
+
+  proc folderFacts(path: string; uidMap: string; myGroup: int): CiFolderFacts =
+    ## What is at `path` itself: a link is not followed.
+    var st: Stat
+    if lstat(path.cstring, st) != 0:
+      if errno == ENOENT:
+        return CiFolderFacts()
+      raise folderError(path)
+    result = CiFolderFacts(found: true, isLink: S_ISLNK(st.st_mode),
+      isDir: S_ISDIR(st.st_mode),
+      owner: ciFolderOwner(int(st.st_uid), int(geteuid()), uidMap),
+      groupIsOurs: ciGroupIsOurs(int(st.st_gid), myGroup, int(geteuid())),
+      mode: int(st.st_mode) and 0o7777)
+    if result.isLink:
+      result.target = expandSymlink(path)
+
+proc privateDirProblem(root, name: string): string =
+  ## Makes `root`/`name` a folder only this user can use. "" when it is one,
+  ## else why not.
+  let path = root / name
   try:
-    createDir(path.parentDir)
     when defined(posix):
-      if mkdir(path.cstring, Mode(0o700)) != 0 and errno != EEXIST:
-        return "Could not make the folder " & path & ": " & $strerror(errno)
-      var st: Stat
-      if lstat(path.cstring, st) != 0:
-        return "Could not read the folder " & path & ": " & $strerror(errno)
-      result = ciPrivateDirRefusal(path,
-        isLink = S_ISLNK(st.st_mode), isDir = S_ISDIR(st.st_mode),
-        ours = st.st_uid == geteuid(), mode = int(st.st_mode) and 0o777)
+      let uidMap = readQuietly("/proc/self/uid_map")
+      let myGroup = loginGid()
+      proc look(at: string): CiFolderFacts = folderFacts(at, uidMap, myGroup)
+      proc make(at: string) =
+        if mkdir(at.cstring, Mode(0o700)) != 0 and errno != EEXIST:
+          raise folderError(at)
+      result = ciPrivateDirProblem(root, name, look, make)
     else:
       # Windows has no owner or mode to read here.
       createDir(path)
@@ -133,7 +158,7 @@ proc startCt(h: NativeCiHost; argv: seq[string]; limitMs: int;
     return
   inc h.serial
   let dir = ctCacheDir() / CiJobsDirName
-  let problem = privateDirProblem(dir)   # the files hold CI logs
+  let problem = privateDirProblem(ctCacheDir(), CiJobsDirName)   # the files hold CI logs
   if problem.len > 0:
     onDone(CiCommandResult(exitCode: -1, error: problem))
     return
@@ -224,7 +249,7 @@ proc openCiTrace*(h: NativeCiHost; runId, traceId: string) =
       h.note = "CI trace " & traceId[0 .. 7] & " is already being opened"
       return
   let traceRoot = ctCacheDir() / CiTraceCacheDirName
-  let problem = privateDirProblem(traceRoot)
+  let problem = privateDirProblem(ctCacheDir(), CiTraceCacheDirName)
   if problem.len > 0:
     h.note = problem
     return

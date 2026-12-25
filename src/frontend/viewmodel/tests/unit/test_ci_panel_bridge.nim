@@ -141,6 +141,32 @@ proc lateRunsAnswers(): seq[CiCommandResult] =
   @[CiCommandResult(exitCode: 0, stdout: RunsJson),
     CiCommandResult(exitCode: 1, stdout: "{\"message\": \"late failure\"}")]
 
+type Disk = ref object
+  ## A file system with nothing but folders and links, for the folder rule.
+  at: Table[string, CiFolderFacts]
+  made: seq[string]
+
+proc folder(owner = cfoUs; mode = 0o700): CiFolderFacts =
+  CiFolderFacts(found: true, isDir: true, owner: owner, mode: mode)
+
+proc link(target: string; owner = cfoUs): CiFolderFacts =
+  CiFolderFacts(found: true, isLink: true, owner: owner, mode: 0o777, target: target)
+
+proc newDisk(system = cfoRoot): Disk =
+  ## A home, and the shared folder for temporary files.
+  result = Disk()
+  result.at["/"] = folder(system, 0o755)
+  result.at["/base"] = folder(system, 0o755)
+  result.at["/base/u"] = folder(mode = 0o755)
+  result.at["/tmp"] = folder(system, 0o1777)
+
+proc problem(d: Disk; root: string): string =
+  proc look(path: string): CiFolderFacts = d.at.getOrDefault(path)
+  proc make(path: string) =
+    d.at[path] = folder()
+    d.made.add path
+  ciPrivateDirProblem(root, "ci-traces", look, make)
+
 suite "ci_panel_bridge argv contract":
   test "builders produce argv the validator accepts":
     for args in [ciWhoamiArgs(), ciRunsArgs(), ciRunsArgs(TenantId),
@@ -217,6 +243,229 @@ suite "ci_panel_bridge argv contract":
     for mode in [0o777, 0o755, 0o710, 0o701, 0o702, 0o720]:
       check "other users" in refusal(mode = mode)
     check "/c/ci-traces" in refusal(ours = false)
+
+  test "text for a log is escaped, on one short line":
+    check ciLoggableText("one\ntwo \e[31mred") == "\"one\\x0Atwo \\x1B[31mred\""
+    let long = ciLoggableText("x\n".repeat(5000))
+    check long.len == 303
+    check long.endsWith("...")
+    check '\n' notin long
+    # The text is cut before it is escaped; what is logged is the same.
+    for part in ["x", "\e", "\"", "\xC3\xA9"]:
+      for count in [0, 1, 149, 150, 151, 297, 298, 299, 300, 301, 302]:
+        checkpoint(escape(part) & " " & $count)
+        let whole = escape(part.repeat(count))
+        check ciLoggableText(part.repeat(count)) ==
+          (if whole.len > 300: whole[0 ..< 300] & "..." else: whole)
+    when defined(js):
+      # Escaped whole, this is longer than an array can be there.
+      check ciLoggableText("\xFF".repeat(34_000_000)).len == 303
+
+  test "whose a folder is":
+    const
+      WithRoot = "         0          0 4294967295\n"
+      WithoutRoot = "      1000       1000          1\n"
+      OwnRoot = "         0       1000          1\n"
+      Container = "         0       1000          1\n         1     100000      65536\n"
+      AsNobody = "     65534       1000          1\n"
+    check ciFolderOwner(1000, 1000, WithRoot) == cfoUs
+    check ciFolderOwner(0, 0, WithRoot) == cfoUs
+    check ciFolderOwner(0, 1000, WithRoot) == cfoRoot
+    check ciFolderOwner(1001, 1000, WithRoot) == cfoOther
+    check ciFolderOwner(65534, 1000, WithRoot) == cfoOther
+    check ciFolderOwner(65534, 1000, "") == cfoOther
+    check ciFolderOwner(65534, 1000, WithoutRoot) == cfoUnknown
+    check ciFolderOwner(1001, 1000, WithoutRoot) == cfoOther
+    # A namespace whose root is this user: the system's root is left out.
+    for map in [OwnRoot, Container]:
+      check ciFolderOwner(0, 0, map) == cfoUs
+      check ciFolderOwner(65534, 0, map) == cfoUnknown
+    # Running as the number that everyone left out shows as.
+    check ciFolderOwner(65534, 65534, AsNobody) == cfoUnknown
+    check ciFolderOwner(65534, 65534, WithRoot) == cfoUs
+    check ciFolderOwner(65534, 65534, "") == cfoUs
+
+  test "a group is ours when it is this user's private one":
+    check ciGroupIsOurs(gid = 1000, loginGid = 1000, uid = 1000)
+    # A group several accounts share, ours or not.
+    check not ciGroupIsOurs(gid = 100, loginGid = 100, uid = 1000)
+    check not ciGroupIsOurs(gid = 100, loginGid = 1000, uid = 1000)
+    # Another group that happens to have our account's number.
+    check not ciGroupIsOurs(gid = 1000, loginGid = 100, uid = 1000)
+    # An account the password database does not have.
+    check not ciGroupIsOurs(gid = 1000, loginGid = -1, uid = 1000)
+
+  test "write access for the private group is allowed, for others it is not":
+    for place in ["/srv", "/srv/cache"]:
+      for (gid, mode, allowed) in [(1000, 0o775, true), (1000, 0o770, true),
+                                   (100, 0o775, false), (100, 0o770, false),
+                                   (1000, 0o777, false), (1000, 0o757, false)]:
+        checkpoint(place & " gid " & $gid & " mode " & $mode)
+        let d = newDisk()
+        d.at["/srv"] = folder()
+        d.at["/srv/cache"] = folder()
+        var facts = folder(mode = mode)
+        facts.groupIsOurs = ciGroupIsOurs(gid, loginGid = gid, uid = 1000)
+        d.at[place] = facts
+        let problem = d.problem("/srv/cache")
+        if allowed:
+          check problem == ""
+        else:
+          check problem.startsWith("The folder " & place & " cannot be used for ")
+          check problem.endsWith("other users can write to it. " &
+                                 "Its owner can change that with chmod go-w.")
+    # The host's own folder is closed to every group.
+    let d = newDisk()
+    d.at["/srv"] = folder()
+    d.at["/srv/cache"] = folder()
+    var own = folder(mode = 0o770)
+    own.groupIsOurs = true
+    d.at["/srv/cache/ci-traces"] = own
+    check "other users have access to it" in d.problem("/srv/cache")
+
+  test "a normal home's cache folder is made private":
+    let d = newDisk()
+    check d.problem("/base/u/.cache/codetracer") == ""
+    check d.made == @["/base/u/.cache", "/base/u/.cache/codetracer",
+                      "/base/u/.cache/codetracer/ci-traces"]
+    # The same folders are accepted when they are there already.
+    d.made = @[]
+    d.at["/base/u/.cache/codetracer"] = folder(mode = 0o755)
+    check d.problem("/base/u/.cache/codetracer") == ""
+    check d.made.len == 0
+
+  test "a cache root in a sticky shared folder is allowed":
+    let d = newDisk()
+    check d.problem("/tmp/mine/cache") == ""
+    # What another account made there is not.
+    d.at["/tmp/theirs"] = folder(cfoOther)
+    check d.problem("/tmp/theirs/cache").startsWith("The folder /tmp/theirs cannot be used")
+
+  test "every folder on the way is checked, before anything is made below it":
+    for (facts, why) in [(folder(mode = 0o777), "other users can write to it"),
+                         (folder(mode = 0o775), "other users can write to it"),
+                         (folder(cfoOther), "it belongs to another user"),
+                         (CiFolderFacts(found: true, owner: cfoUs, mode: 0o600),
+                          "it is not a directory")]:
+      for place in ["/srv", "/srv/a", "/srv/a/b", "/srv/a/b/cache"]:
+        checkpoint(place & ": " & why)
+        let d = newDisk()
+        for p in ["/srv", "/srv/a", "/srv/a/b"]:
+          d.at[p] = folder()
+        d.at[place] = facts
+        let problem = d.problem("/srv/a/b/cache")
+        check problem.startsWith("The folder " & place & " cannot be used for " &
+                                 "/srv/a/b/cache/ci-traces: ")
+        check why in problem
+        # What to do about it is said only where it would help.
+        check ("chmod" in problem) == ("can write" in why)
+        check d.made.len == 0
+
+  test "the cache root itself must be this user's":
+    let d = newDisk()
+    d.at["/srv"] = folder(cfoRoot)
+    check d.problem("/srv/cache") == ""
+    d.at["/srv/cache"] = folder(cfoRoot)
+    check "belongs to another user" in d.problem("/srv/cache")
+    # Sticky does for a folder on the way, not for this one.
+    d.at["/srv/cache"] = folder(mode = 0o1777)
+    check d.problem("/srv/cache").startsWith("The folder /srv/cache cannot be used")
+    check d.problem("/srv/cache").endsWith("other users can write to it.")
+    check d.problem("/srv/cache/below") == ""
+
+  test "a link in the cache root's own place":
+    let d = newDisk()
+    d.at["/data"] = folder(cfoRoot)
+    d.at["/data/u"] = folder(mode = 0o755)
+    d.at["/base/u/cache"] = link("/data/u")
+    check d.problem("/base/u/cache") == ""
+    check d.made == @["/data/u/ci-traces"]
+    # Root's link, a link to a link, and one to a folder that is not there yet.
+    d.at["/data/by-root"] = link("u", cfoRoot)
+    d.at["/base/u/twice"] = link("/data/by-root")
+    d.at["/base/u/new"] = link("/data/u/new/")
+    check d.problem("/base/u/twice") == ""
+    check d.problem("/base/u/new") == ""
+    check d.made == @["/data/u/ci-traces", "/data/u/new", "/data/u/new/ci-traces"]
+    # Another account's link.
+    d.made = @[]
+    d.at["/tmp/theirs"] = link("/data/u", cfoOther)
+    check d.problem("/tmp/theirs").startsWith("The folder /tmp/theirs cannot be used")
+    # The folder it ends at has to do as a cache root.
+    d.at["/data/open"] = folder(mode = 0o777)
+    d.at["/data/open/u"] = folder()
+    d.at["/data/sticky"] = folder(mode = 0o1777)
+    d.at["/data/root"] = folder(cfoRoot)
+    d.at["/data/file"] = CiFolderFacts(found: true, owner: cfoUs, mode: 0o600)
+    for (target, named, why) in [
+        ("/data/open", "/data/open", "other users can write to it"),
+        ("/data/open/u", "/data/open", "other users can write to it"),
+        ("/data/sticky", "/data/sticky", "other users can write to it"),
+        ("/data/root", "/data/root", "it belongs to another user"),
+        ("/", "/", "it belongs to another user"),
+        ("/data/file", "/data/file", "it is not a directory")]:
+      checkpoint(target)
+      d.at["/base/u/link"] = link(target)
+      let problem = d.problem("/base/u/link")
+      check problem.startsWith("The folder " & named & " cannot be used for " &
+                               "/base/u/link/ci-traces: ")
+      check why in problem
+    check d.made.len == 0
+    # A link in the place of the host's own folder is refused.
+    d.at["/data/u/ci-traces"] = link("/data/root")
+    check "symbolic link" in d.problem("/base/u/cache")
+
+  test "a link on the way":
+    let d = newDisk()
+    d.at["/data"] = folder(cfoRoot)
+    d.at["/data/u"] = folder()
+    d.at["/open"] = folder(mode = 0o777)
+    d.at["/open/u"] = folder()
+    # To a folder that would do itself, relative or absolute.
+    d.at["/base/u/abs"] = link("/data/u")
+    d.at["/base/u/rel"] = link("../../data/./u")
+    check d.problem("/base/u/abs/cache") == ""
+    check d.problem("/base/u/rel/cache") == ""
+    check "/data/u/cache/ci-traces" in d.made
+    # Through a folder others can write to.
+    d.made = @[]
+    d.at["/base/u/through"] = link("/open/u")
+    check d.problem("/base/u/through/cache").startsWith("The folder /open cannot be used")
+    # Another account's.
+    d.at["/tmp/link"] = link("/data/u", cfoOther)
+    check "belongs to another user" in d.problem("/tmp/link/cache")
+    # In the place of the host's own folder.
+    d.at["/base/u/root"] = folder()
+    d.at["/base/u/root/ci-traces"] = link("/data/u")
+    check "symbolic link" in d.problem("/base/u/root")
+    # To itself.
+    d.at["/base/u/loop"] = link("loop")
+    check "too many links" in d.problem("/base/u/loop/cache")
+    check d.made.len == 0
+
+  test "a folder of unknown owner counts as root's until a shared one":
+    let d = newDisk(system = cfoUnknown)
+    check d.problem("/base/u/.cache/codetracer") == ""
+    check d.problem("/tmp/mine/cache") == ""
+    d.at["/tmp/unknown"] = folder(cfoUnknown)
+    check "belongs to another user" in d.problem("/tmp/unknown/cache")
+    # This user's link there starts a new way when it leads to a full path, and
+    # that way is held to the same rule. A link of unknown owner is refused.
+    d.at["/tmp/mine/real"] = folder()
+    d.at["/tmp/mine/link"] = link("/tmp/mine/real")
+    check d.problem("/tmp/mine/link") == ""
+    check d.problem("/tmp/mine/link/cache") == ""
+    d.at["/tmp/mine/link"] = link("/tmp/unknown/x")
+    check d.problem("/tmp/mine/link").startsWith("The folder /tmp/unknown cannot be used")
+    d.at["/tmp/link"] = link("/base/u", cfoUnknown)
+    check d.problem("/tmp/link/cache").startsWith("The folder /tmp/link cannot be used")
+
+  test "a cache root must be an absolute path that ends in a name":
+    let d = newDisk()
+    for root in ["", "cache", "./cache", "/", "/base/u/.."]:
+      checkpoint(root)
+      check d.problem(root).len > 0
+    check d.made.len == 0
 
   test "a pending request is answered once and then forgotten":
     let p = newCiPendingRequests()

@@ -137,8 +137,11 @@ when defined(posix) and not defined(js):
   proc newFixture(address = HttpsAnswer; downloaded = HttpsAnswer;
                   whoami = heredoc(WhoamiJson);
                   store = "echo bundle > \"$out\""): Fixture =
-    result = Fixture(dir: createTempDir("ct-native-ci-host-", ""),
+    # Without links: a refusal names a folder by its real path.
+    result = Fixture(dir: expandFilename(createTempDir("ct-native-ci-host-", "")),
                      homeBefore: getEnv("CODETRACER_HOME"))
+    # Whatever the umask is, the folder all of this is in is this user's alone.
+    doAssert posix.chmod(result.dir.cstring, posix.Mode(0o700)) == 0
     # The host's job files and traces live under `ctCacheDir()`; keep them in
     # this test's own directory.
     putEnv("CODETRACER_HOME", result.dir / "home")
@@ -166,6 +169,11 @@ when defined(posix) and not defined(js):
   proc cache(f: Fixture; name: string): string =
     ## A folder of the host's: `ctCacheDir()` is `$CODETRACER_HOME/cache`.
     f.dir / "home" / "cache" / name
+
+  proc makeFolder(f: Fixture; path: string; mode: int) =
+    ## With exactly `mode`, whatever the umask.
+    createDir(path)
+    doAssert posix.chmod(path.cstring, posix.Mode(mode)) == 0
 
   proc entries(dir: string): seq[string] =
     for (kind, path) in walkDir(dir): result.add path
@@ -377,7 +385,8 @@ when defined(posix) and not defined(js):
           let elsewhere = f.dir / "elsewhere"
           createDir(elsewhere)
           setFilePermissions(elsewhere, {fpUserRead, fpUserWrite, fpUserExec})
-          createDir(f.cache(""))
+          f.makeFolder(f.dir / "home", 0o755)
+          f.makeFolder(f.cache(""), 0o755)
           if asLink:
             createSymlink(elsewhere, f.cache(name))
           else:
@@ -398,6 +407,99 @@ when defined(posix) and not defined(js):
             check not h.running
             check vm.authState.val == casError
             check " is not private: " in vm.authError.val
+
+    test "every folder on the way to the cache is checked":
+      type Way = enum
+        home, stickyParent, openParent, openGrandparent, openCache, linkedCache,
+        linkedCacheOpen, linkedCacheSticky, linkToFolder, linkThroughOpen, groupParent, groupCache
+      for way in Way:
+        checkpoint($way)
+        let f = newFixture()
+        defer: f.close()
+        let place = f.dir / "place"
+        let real = f.dir / "real"
+        var named = ""   # the folder a refusal has to name; "" when allowed
+        f.makeFolder(real, 0o755)
+        if way in {linkToFolder, linkThroughOpen}:
+          if way == linkThroughOpen:
+            f.makeFolder(real, 0o777)
+            named = real
+          f.makeFolder(real / "inner", 0o755)
+          createSymlink(real / "inner", place)
+        else:
+          f.makeFolder(place, 0o755)
+        let codetracerHome = place / "home"
+        let cache = codetracerHome / "cache"
+        f.makeFolder(codetracerHome, 0o755)
+        case way
+        of home, linkToFolder, linkThroughOpen: discard
+        of stickyParent: f.makeFolder(place, 0o1777)
+        of openParent:
+          f.makeFolder(codetracerHome, 0o777)
+          named = codetracerHome
+        of openGrandparent:
+          f.makeFolder(place, 0o777)
+          named = place
+        of openCache:
+          f.makeFolder(cache, 0o777)
+          named = cache
+        of groupParent, groupCache:
+          # Whether the account that runs this has a private group decides.
+          let shared = if way == groupParent: place else: cache
+          f.makeFolder(shared, 0o775)
+          var st: posix.Stat
+          doAssert posix.stat(shared.cstring, st) == 0
+          let entry = posix.getpwuid(posix.geteuid())
+          let loginGid = if entry.isNil: -1 else: int(entry.pw_gid)
+          if not ciGroupIsOurs(int(st.st_gid), loginGid, int(posix.geteuid())):
+            named = shared
+        of linkedCache:
+          createSymlink(real, cache)
+        of linkedCacheOpen, linkedCacheSticky:
+          # Where the link ends, sticky is not enough.
+          f.makeFolder(real, if way == linkedCacheOpen: 0o777 else: 0o1777)
+          createSymlink(real, cache)
+          named = real
+        putEnv("CODETRACER_HOME", codetracerHome)
+        let vm = createCiPanelVM()
+        let h = f.newHost(vm)
+        h.openCiTrace(RunId, TraceId)
+        proc ended(): bool = not h.running
+        check h.pumpUntil(ended)
+        if named.len == 0:
+          check f.opened.len == 1
+          check getFilePermissions(cache / CiTraceCacheDirName) ==
+            {fpUserRead, fpUserWrite, fpUserExec}
+        else:
+          check h.takeNote().startsWith("The folder " & named & " cannot be used for ")
+          # Nothing was started, and nothing made in a folder that will not do.
+          check f.loggedArgv().len == 0
+          check not dirExists(cache / CiTraceCacheDirName)
+          check not dirExists(cache / CiJobsDirName)
+          if way in {openParent, openGrandparent}:
+            check not dirExists(cache)
+          # The commands' own folder is held to the same rule.
+          h.refresh()
+          check not h.running
+          check ("The folder " & named & " cannot be used for ") in vm.authError.val
+
+    test "an error on the way names the folder it is about":
+      let f = newFixture()
+      defer: f.close()
+      # Refused by the system for every account, root included.
+      var bad = @[(f.dir / 'n'.repeat(300), f.dir / 'n'.repeat(300))]
+      when defined(linux):
+        bad.add(("/proc/ct-none", "/proc/ct-none"))
+      for (codetracerHome, named) in bad:
+        checkpoint(named)
+        putEnv("CODETRACER_HOME", codetracerHome)
+        let h = f.newHost(createCiPanelVM())
+        h.openCiTrace(RunId, TraceId)
+        check not h.running
+        let why = h.takeNote()
+        check why.startsWith("Could not make the folder " &
+          codetracerHome / "cache" / CiTraceCacheDirName & ": " & named & ": ")
+        check f.loggedArgv().len == 0
 
     test "a command that does not end is killed and answered":
       let f = newFixture(whoami = "    exec sleep 60\n")
