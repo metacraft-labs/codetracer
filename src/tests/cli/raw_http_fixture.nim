@@ -7,8 +7,8 @@
 ## produce those answers.
 ##
 ## The server runs in a background thread on 127.0.0.1 and an ephemeral port.
-## Every connection carries one request: the server reads the request line and
-## headers, asks `fixtureRoute` for the complete raw response (status line,
+## Every connection carries one request: the server reads the request line,
+## the headers and any `Content-Length` body, asks `fixtureRoute` for the complete raw response (status line,
 ## headers and body), writes it and closes the connection. A test configures
 ## `fixtureRoute` before `startFixture`, and reads `fixtureHits(path)` to see
 ## whether a URL was ever requested.
@@ -65,10 +65,20 @@ proc resetFixtureHits*() =
 proc handle(client: AsyncSocket) {.async.} =
   try:
     let requestLine = await client.recvLine()
+    var bodyLen = 0
     while true:
       let line = await client.recvLine()
       if line.len == 0 or line == "\r\n":
         break
+      let colon = line.find(':')
+      if colon > 0 and line[0 ..< colon].strip().toLowerAscii() == "content-length":
+        bodyLen = min(parseInt(line[colon + 1 .. ^1].strip()), 16 * 1024 * 1024)
+    # Read a request body before answering, so that closing the connection
+    # does not reset it while the client is still sending.
+    while bodyLen > 0:
+      let got = await client.recv(min(bodyLen, 65536))
+      if got.len == 0: break
+      bodyLen -= got.len
     let parts = requestLine.split(' ')
     let path = if parts.len >= 2: parts[1] else: ""
     withLock gHitsLock:

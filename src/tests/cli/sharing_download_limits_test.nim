@@ -1,0 +1,178 @@
+## src/tests/cli/sharing_download_limits_test.nim
+##
+## The sharing transfer (`file_transfer`, used by `artifact_store` for
+## `ct upload` and `ct download`) and its API client follow the same rules as
+## `ct ci download`:
+##
+## * a presigned URL is used only when it is `https://`, or `http://` to a
+##   loopback host (`bounded_http.downloadUrlProblem`);
+## * no redirect is followed, by the transfer or by the bearer-token API
+##   client;
+## * a download is streamed into a new temporary file beside its destination,
+##   is limited in size, and is moved into place only once complete; and
+## * `ct download` keeps the archive in a folder of its own with a name
+##   nobody can guess (`bounded_http.newPrivateTempDir`).
+##
+## Every case runs against a real loopback server (raw_http_fixture.nim).
+
+import std/[algorithm, os, strutils, unittest]
+
+import ../../ct/online_sharing/[api_client, file_transfer]
+import ../../ct/utilities/bounded_http
+import raw_http_fixture
+
+const BigLen = 3 * 1024 * 1024 + 5
+
+proc bodyOf(n: int): string =
+  result = newString(n)
+  for i in 0 ..< n:
+    result[i] = char(ord('a') + (i mod 26))
+
+proc route(path: string): string {.nimcall, gcsafe.} =
+  {.cast(gcsafe).}:
+    let base = "http://127.0.0.1:" & $fixturePort()
+    let q = path.find("?n=")
+    let n = if q < 0: 0 else: parseInt(path[q + 3 .. ^1])
+    if path.startsWith("/cl?"):
+      return rawResponse("200 OK", [("Content-Length", $n)], bodyOf(n))
+    if path.startsWith("/close?"):
+      return rawResponse("200 OK", [("Connection", "close")], bodyOf(n))
+    case path
+    of "/blob":
+      return rawResponse("200 OK", [("Content-Length", "4")], "BLOB")
+    of "/to-blob":
+      return rawResponse("302 Found", [("Location", base & "/blob"),
+                                       ("Content-Length", "0")], "")
+    of "/to-file":
+      return rawResponse("302 Found", [("Location", "file:///etc/passwd"),
+                                       ("Content-Length", "0")], "")
+    of "/put-ok":
+      return rawResponse("200 OK", [("ETag", "\"etag-1\""),
+                                    ("Content-Length", "0")], "")
+    of "/put-redirect":
+      return rawResponse("307 Temporary Redirect",
+                         [("Location", base & "/put-ok"), ("Content-Length", "0")], "")
+    of "/api/v1/tenants":
+      return rawResponse("302 Found", [("Location", base & "/elsewhere/tenants"),
+                                       ("Content-Length", "0")], "")
+    else:
+      return rawResponse("404 Not Found", [("Content-Length", "0")], "")
+
+proc listTree(dir: string): seq[string] =
+  for p in walkDirRec(dir, yieldFilter = {pcFile, pcLinkToFile, pcDir, pcLinkToDir},
+                      relative = true):
+    result.add(p)
+  result.sort()
+
+let root = getTempDir() / "ct_sharing_download_limits_" & $getCurrentProcessId()
+fixtureRoute = route
+startFixture()
+
+proc refused(url: string, maxBytes = DefaultMaxDownloadBytes): string =
+  ## The message `downloadToFile` raises for `url`, or "" when it saved.
+  try:
+    downloadToFile(url, root / "dl" / "artifact.zip", maxBytes)
+    ""
+  except IOError as e:
+    e.msg
+  except CatchableError as e:
+    "not an IOError: " & e.msg
+
+suite "downloadToFile":
+  setup:
+    removeDir(root)
+    createDir(root / "dl")
+    resetFixtureHits()
+
+  teardown:
+    removeDir(root)
+
+  test "a direct download is saved (the fixture serves the body)":
+    check refused(fixtureUrl("/blob")) == ""
+    check readFile(root / "dl" / "artifact.zip") == "BLOB"
+    check listTree(root / "dl") == @["artifact.zip"]
+
+  test "a redirect is not followed and nothing is saved":
+    check refused(fixtureUrl("/to-blob")).len > 0
+    check refused(fixtureUrl("/to-file")).len > 0
+    check fixtureHits("/blob") == 0
+    check listTree(root / "dl").len == 0
+
+  test "a URL that is not https (http only for loopback) is refused unfetched":
+    check "https" in refused("http://example.com/artifact.zip")
+    check refused("file:///etc/passwd").len > 0
+    check refused("ftp://127.0.0.1/artifact.zip").len > 0
+    check listTree(root / "dl").len == 0
+
+  test "just under and at the limit is saved, over it leaves no file":
+    check refused(fixtureUrl("/cl?n=100"), 101) == ""
+    check refused(fixtureUrl("/cl?n=100"), 100) == ""
+    check getFileSize(root / "dl" / "artifact.zip") == 100
+    removeFile(root / "dl" / "artifact.zip")
+    check refused(fixtureUrl("/cl?n=100"), 99).len > 0
+    check listTree(root / "dl").len == 0
+
+  test "a large body without a length stops at the limit and leaves no file":
+    check refused(fixtureUrl("/close?n=" & $BigLen), 1024 * 1024).len > 0
+    check listTree(root / "dl").len == 0
+    check refused(fixtureUrl("/close?n=" & $BigLen), BigLen.int64) == ""
+    check getFileSize(root / "dl" / "artifact.zip") == BigLen
+
+  test "a refused download leaves a file already at the destination alone":
+    writeFile(root / "dl" / "artifact.zip", "OLD")
+    check refused(fixtureUrl("/cl?n=100"), 50).len > 0
+    check refused(fixtureUrl("/to-blob")).len > 0
+    check readFile(root / "dl" / "artifact.zip") == "OLD"
+    check listTree(root / "dl") == @["artifact.zip"]
+
+suite "putBytes":
+  setup:
+    resetFixtureHits()
+
+  test "an upload to a checked URL returns the ETag":
+    check putBytes(fixtureUrl("/put-ok"), "PART") == "etag-1"
+
+  test "a redirect is not followed":
+    expect IOError:
+      discard putBytes(fixtureUrl("/put-redirect"), "PART")
+    check fixtureHits("/put-ok") == 0
+
+  test "a URL that is not https (http only for loopback) is refused unsent":
+    expect IOError:
+      discard putBytes("http://example.com/part", "PART")
+    expect IOError:
+      discard putBytes("file:///tmp/part", "PART")
+
+suite "the sharing API client":
+  setup:
+    resetFixtureHits()
+
+  test "follows no redirect, so the bearer token goes nowhere else":
+    var client = initApiClient(fixtureUrl(""))
+    defer: client.close()
+    expect CatchableError:
+      discard getTenants(client, "bearer-token-for-the-test")
+    check fixtureHits("/api/v1/tenants") == 1
+    check fixtureHits("/elsewhere/tenants") == 0
+
+suite "newPrivateTempDir":
+  test "makes a new folder only its owner can enter, with an unguessable name":
+    let a = newPrivateTempDir("ct-download-")
+    let b = newPrivateTempDir("ct-download-")
+    defer:
+      removeDir(a)
+      removeDir(b)
+    check a != b
+    check dirExists(a) and dirExists(b)
+    check a.parentDir == getTempDir().strip(leading = false, chars = {'/'})
+    let c = newPrivateTempDir("ct-x-", root / "made" / "here")
+    check c.parentDir == root / "made" / "here"
+    removeDir(root)
+    check a.extractFilename.startsWith("ct-download-")
+    check a.extractFilename.len > "ct-download-".len + 5
+    when defined(posix):
+      check getFilePermissions(a) == {fpUserRead, fpUserWrite, fpUserExec}
+    check listTree(a).len == 0
+
+  test "shut down the fixture server":
+    stopFixture()

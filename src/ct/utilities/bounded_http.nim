@@ -19,7 +19,11 @@
 ## limit. So the response head comes from `std/httpclient` (with `getBody`
 ## off) and the body is read here, from the client's own socket.
 
-import std/[httpclient, importutils, net, strutils, uri]
+import std/[httpclient, importutils, net, os, strutils, uri]
+when defined(posix):
+  import std/posix
+else:
+  import std/tempfiles
 
 type
   DownloadRefusal* = enum
@@ -79,6 +83,20 @@ proc downloadUrlProblem*(url: string): string =
     return ""
   "download URLs must use https (http only for loopback), not '" &
     (if scheme.len > 0: scheme else: "<none>") & "://" & u.hostname & "'"
+
+proc newPrivateTempDir*(prefix: string, parent = getTempDir()): string =
+  ## A new, empty directory in `parent` (by default the system temporary
+  ## folder) whose name cannot be guessed and that only the current user can
+  ## enter (mode 0700 on POSIX, made by `mkdtemp`). `parent` is created if
+  ## missing. The caller removes the directory.
+  createDir(parent)
+  when defined(posix):
+    var path = parent / (prefix & "XXXXXX")
+    if mkdtemp(path.cstring).isNil:
+      raiseOSError(osLastError(), path)
+    path
+  else:
+    createTempDir(prefix, "", parent)
 
 proc newDownloadClient*(timeoutMs = DownloadReadTimeoutMs): HttpClient =
   ## An HTTP client that follows no redirect and verifies TLS peers. It

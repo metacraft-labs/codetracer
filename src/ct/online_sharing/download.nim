@@ -20,8 +20,8 @@
 ## ``artifact_crypto.nim``, reached through the store, and an import here would
 ## once again make this file read as the place where it happens.
 import std/[ terminal, options, strutils, strformat, os ]
-import ../../common/[ config, trace_index, paths, lang, types ]
-import ../utilities/[ types, zip, language_detection ]
+import ../../common/[ config, trace_index, paths, lang, types, ct_home ]
+import ../utilities/[ types, zip, language_detection, bounded_http ]
 import ../trace/storage_and_import, ../globals
 import remote_config, api_client, artifact_store, artifact_sharing,
   collab_native_session, tenant_resolver
@@ -98,14 +98,21 @@ proc downloadArtifact*(url: string,
   # Validate the user has access to this organization's tenant.
   discard resolveTenantId(client, orgSlug, bearerToken)
 
-  let archivePath = codetracerTmpPath /
-    fmt"downloaded-artifact-{artifactId}.zip"
+  # A folder of its own (see `bounded_http.newPrivateTempDir`): nobody else
+  # can place or swap the archive between the download and the unpacking. It
+  # is made in the per-run tmp area when CODETRACER_HOME relocates it, else
+  # in the system temporary folder (whose sticky bit keeps the folder ours).
+  let archiveDir = newPrivateTempDir("ct-download-",
+    if codetracerHome().len > 0: codetracerTmpPath else: getTempDir())
+  let archivePath = archiveDir / "artifact.zip"
   let fetched = client.fetchArtifact(
     artifactId, bearerToken, archivePath,
     secret = secret, onProgress = onProgress)
   if fetched.error.len > 0:
+    removeDir(archiveDir)
     return DownloadedArtifact(error: "error: " & fetched.error)
   if fetched.kind.isNone:
+    removeDir(archiveDir)
     # Unreachable through `fetchArtifact`, which pairs a `none` kind with an
     # error.  Diagnosed rather than defaulted so a future change that breaks
     # that pairing fails loudly instead of downloading bytes as a recording.
@@ -122,6 +129,21 @@ proc downloadArtifact*(url: string,
     protection: fetched.protection,
     wasDecrypted: fetched.wasDecrypted,
     sealedForArtifactId: fetched.sealedForArtifactId)
+
+proc discardArchive(downloaded: DownloadedArtifact) =
+  ## Removes the downloaded archive and the private folder it was saved in.
+  removeDir(downloaded.archivePath.parentDir)
+
+proc unpackOrQuit(downloaded: DownloadedArtifact, destination: string) =
+  ## Unpacks the downloaded archive into `destination`, then removes it. An
+  ## archive that `unzipIntoFolder` refuses ends the command with its reason.
+  try:
+    unzipIntoFolder(downloaded.archivePath, destination)
+  except ArchiveRefused as e:
+    discardArchive(downloaded)
+    echo "error: ", e.msg
+    quit(1)
+  discardArchive(downloaded)
 
 proc importDownloadedRecording(downloaded: DownloadedArtifact,
     sourceUrl: string): string =
@@ -141,8 +163,7 @@ proc importDownloadedRecording(downloaded: DownloadedArtifact,
   # M-REC-7: downloads land at ``<traces>/<recording_id>/`` — the bare
   # UUIDv7 — to match the on-disk layout for locally recorded traces.
   let unzippedLocation = paths.recordingFolder(codetracerTraceDir, recordingId)
-  unzipIntoFolder(downloaded.archivePath, unzippedLocation)
-  removeFile(downloaded.archivePath)
+  unpackOrQuit(downloaded, unzippedLocation)
 
   # Materialized traces are CTFS-only: the downloaded zip must contain a
   # `.ct` container (legacy JSON sidecar bundles are no longer accepted;
@@ -205,6 +226,7 @@ proc downloadTrace*(url: string,
     echo downloaded.error
     quit(1)
   if downloaded.kind != akRecording:
+    discardArchive(downloaded)
     echo "error: '" & url & "' names a " &
       kindSpec(downloaded.kind).wireToken & ", not a recording."
     quit(1)
@@ -214,8 +236,7 @@ proc unpackDownloadedReviewDataset(downloaded: DownloadedArtifact): string =
   ## Unpack a downloaded review dataset and return the directory holding it.
   let destination = paths.reviewDatasetFolder(
     codetracerTraceDir, downloaded.artifactId)
-  unzipIntoFolder(downloaded.archivePath, destination)
-  removeFile(downloaded.archivePath)
+  unpackOrQuit(downloaded, destination)
   destination
 
 proc receivedArtifact(downloaded: DownloadedArtifact): Artifact =

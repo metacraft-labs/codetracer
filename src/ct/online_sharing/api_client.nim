@@ -150,9 +150,14 @@ type
 proc initApiClient*(baseRemoteAddress: string): ApiClient =
   ## Creates an API client pointing at ``baseRemoteAddress``.
   ## The ``/api/v1/`` suffix is appended automatically.
+  ##
+  ## The client follows no redirect: its requests carry the user's bearer
+  ## token, and a redirect would send them to a URL the user never chose. A
+  ## 3xx answer is reported like any other non-2xx status.
   let baseUrl = baseRemoteAddress.strip(chars = {'/'})
   result.baseApiUrl = baseUrl & "/api/v1/"
   result.httpClient = newHttpClient(
+    maxRedirects = 0,
     sslContext = newContext(verifyMode = CVerifyPeer))
 
 proc close*(client: var ApiClient) =
