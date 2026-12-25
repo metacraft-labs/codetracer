@@ -186,7 +186,8 @@ from ./host/agent_harbor_window import AgentHarborWindow,
   windowOpenInAgentHarbor
 from ./agent_harbor/ah_inbox_popover import drawInboxPopover
 from ../headless_app/agent_harbor_host import chooseConfiguredServer,
-  newAgentHarborSource
+  newAgentHarborSource, listedCount, AgentHarborServerChoice, soEnvironment,
+  AgentHarborSource
 from ./agent_harbor/ah_agent_session_tab import drawAgentSessionTab, footPxOf
 from ../viewmodel/views/agent_harbor_changes_inbox_words import
   AgentHarborInboxContext, AgentHarborInboxItemContext
@@ -281,6 +282,14 @@ OPTIONS:
                     hover label, exactly as a window draws them — over a
                     detached root, apply `--window-ops`, print that root's
                     render plan and exit 0. No window, no compositor.
+  --follow-agent-harbor
+                    FOR TESTS. CTF-M3, with `--report-window-plan`: follow
+                    the Agent Harbor server the caller names, and only it
+                    (CODETRACER_AGENT_HARBOR_URL, with
+                    CODETRACER_AGENT_HARBOR_API_KEY); never the user's
+                    configuration or the local daemon. With no server named
+                    the run is refused. Without it a plan run contacts no
+                    server; a window follows the one it finds.
   --window-ops=<spec>
                     PLAT-48, with `--report-window-plan`. A comma-separated
                     list of window events, dispatched through the window's
@@ -292,6 +301,12 @@ OPTIONS:
                     and the same events aimed at a part of the window by
                     name, read off the window's geometry:
                       menu:<title>  control:<id> (the pointer rests on it)
+                      ah:wait:<n>[:<ms>] (CTF-M3: the window's Agent
+                        Harbor source ticked, as its loop ticks it, until
+                        the server lists <n> sessions; needs
+                        --follow-agent-harbor)
+                      ah:item (CTF-M3: the caption bar's Agent Harbor
+                        item pressed; it opens the session list)
                       divider:<i>[:<d>] (the i-th divider pressed and
                         released, or dragged d px along its axis first)
                       menuitem:<label> (an item of the open menu, pressed)
@@ -625,6 +640,10 @@ type
       ## detached root, `windowOps` applied, the root's plan printed.
     windowOps: seq[string]
       ## PLAT-48. `--window-ops`: window events for `--report-window-plan`.
+    followAgentHarbor: bool
+      ## CTF-M3, for tests. `--follow-agent-harbor`: a plan run follows the
+      ## Agent Harbor server its caller names (`followAgentHarbor`), and no
+      ## other, so no plan suite contacts a server it did not start.
     width: int
     height: int
     widthGiven, heightGiven: bool
@@ -745,6 +764,8 @@ func parseGpuiCommand*(argv: openArray[string]): GpuiCommand =
       result.reportPlan = true
     elif arg == "--report-window-plan":
       result.reportWindowPlan = true
+    elif arg == "--follow-agent-harbor":
+      result.followAgentHarbor = true
     elif arg.startsWith("--window-ops="):
       let spec = arg["--window-ops=".len .. ^1]
       if spec.len == 0:
@@ -806,7 +827,10 @@ func parseGpuiCommand*(argv: openArray[string]): GpuiCommand =
                        # Build-Output-Pane.md §3.8, §3.9: a pane docked to
                        # the footer; the pointer resting on an editor
                        # character.
-                       "dock", "hover-code"]:
+                       "dock", "hover-code",
+                       # CTF-M3: the window's Agent Harbor source (a run
+                       # with --follow-agent-harbor).
+                       "ah"]:
           return GpuiCommand(kind: gckUsageError,
             message: "codetracer-gpui: --window-ops: unknown event '" & op &
                      "'")
@@ -1775,6 +1799,19 @@ proc gEditorSettings(): EditorSettings =
 
 proc mainShell(): GpuiShell =
   if gMainShell.isNil: gShell else: gMainShell
+
+proc stripEditorTitle(): string =
+  ## CTF-M3 (manager decision D91): in an Edit window, the title of the
+  ## editor's own tab, which starts the strip while an Agent Harbor tab is
+  ## open (`stripTabsOf`'s `editorTitle`), so the editor stays one press
+  ## away: the open file's name, or `Editor` with none. "" in a replay
+  ## window, whose strip has no editor's tab. The strip is drawn and its
+  ## presses resolved (`stripTabAt`) with the same title, so a strip index
+  ## means the same tab in both.
+  if gEditWindowShell.isNil:
+    return ""
+  if openArm.isNil or openArm.path.len == 0: "Editor"
+  else: extractFilename(openArm.path)
 
 proc drawListScrubbers(r: GpuiRenderer)
   ## PLAT-51: forward-declared for the window's redraws.
@@ -6196,7 +6233,8 @@ proc drawTopBar(r: GpuiRenderer) =
     wireClicks(r)
     return
   let tabs = if gShell.isNil: @[]
-             else: mainShell().app.stripTabsOf(gWelcomeTabs)
+             else: mainShell().app.stripTabsOf(gWelcomeTabs,
+                                               editorTitle = stripEditorTitle())
   gTopInbox = gAgentHarbor.inboxGroup
   gTopLayout = gpuiTopBarLayout(gMenu, gOmnibar, tabs, pendingViewportWidth,
                                 canAddTab = gSessionsOpened.len > 0,
@@ -7447,6 +7485,15 @@ proc showWelcomeTab(r: GpuiRenderer; index: int) =
   leaveFolder(r)
   gWelcomeTabs.active = index
   traceGesture("welcome tab " & $index)
+  discard drawArrangement(r)
+  drawTopBar(r)
+
+proc showEditorTab(r: GpuiRenderer) =
+  ## CTF-M3 (D91): the Edit window's own tab chosen: no welcome or Agent
+  ## Harbor tab is shown, so the window shows its editor, with its open file
+  ## and any unsaved edits as they were (the edit arm is never replaced).
+  gWelcomeTabs.active = -1
+  traceGesture("editor tab")
   discard drawArrangement(r)
   drawTopBar(r)
 
@@ -12625,7 +12672,10 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
                    caTraceMacro, caTraceStaticBlock, caTraceConstant,
                    caTraceEval,
                    # K76 answers (or refuses) from the graphics alone.
-                   caPixelShowValueOrigin}:
+                   caPixelShowValueOrigin,
+                   # CTF-M3: the Agent Harbor session list is the window's,
+                   # with or without a recording.
+                   caOpenAgentHarborSession}:
     return
   case action
   of caNone: discard
@@ -14390,14 +14440,18 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
   onTarget("session-tabs.activate"):
     # PLAT-51: a welcome tab (or the folder it became) is shown the same way
     # a session tab is.
-    let at = mainShell().app.stripTabAt(gWelcomeTabs, int(c.target.index))
-    if at.isWelcome: showWelcomeTab(r, at.welcomeIndex)
+    let at = mainShell().app.stripTabAt(gWelcomeTabs, int(c.target.index),
+                                        editorTitle = stripEditorTitle())
+    if at.isEditor: showEditorTab(r)
+    elif at.isWelcome: showWelcomeTab(r, at.welcomeIndex)
     else: showSessionTab(r, at.sessionIndex)
   onTarget("session-tabs.close-tab"):
     # PLAT-49 part B: the desktop's `.session-tab-close` — closing a tab
     # stops its session (Multi-Window-Tab-Management.md, rule 4).
-    let at = mainShell().app.stripTabAt(gWelcomeTabs, int(c.target.index))
-    if at.isWelcome: closeWelcomeTabAt(r, at.welcomeIndex)
+    let at = mainShell().app.stripTabAt(gWelcomeTabs, int(c.target.index),
+                                        editorTitle = stripEditorTitle())
+    if at.isEditor: discard   # the editor's own tab is never closed (D91)
+    elif at.isWelcome: closeWelcomeTabAt(r, at.welcomeIndex)
     else:
       leaveFolder(r)
       closeSessionTab(r, at.sessionIndex)
@@ -16860,6 +16914,38 @@ proc runWindowOp(r: GpuiRenderer; op: string; release = true): string =
           windowPointer(r, gekPointerMove, x, y)
           return ""
       return "no control '" & parts[1] & "' in the band"
+    of "ah":
+      # CTF-M3: the window's Agent Harbor source, for the suites that start
+      # their own server (`--follow-agent-harbor`).
+      if gAgentHarbor.isNil or gAgentHarbor.source.isNil:
+        return "the window follows no Agent Harbor server"
+      case parts[1]
+      of "wait":
+        # `ah:wait:<n>[:<ms>]`: what the source read delivered as the
+        # window's loop delivers it (`pumpAgentHarborWindow`), until the
+        # server lists `n` sessions.
+        let want = at(2)
+        let budget = if parts.len > 3: at(3) else: 30_000
+        let deadline = epochTime() + float(budget) / 1000.0
+        while gAgentHarbor.source.listedCount < want and epochTime() < deadline:
+          discard pumpAgentHarborWindow(r)
+          sleep(20)
+        discard pumpAgentHarborWindow(r)
+        if gAgentHarbor.source.listedCount < want:
+          return "the server listed " & $gAgentHarbor.source.listedCount &
+                 " session(s), not " & $want & ", within " & $budget & " ms"
+        return ""
+      of "item":
+        # The caption bar's item, pressed where the band drew it.
+        let sg = gTopLayout.segOf(gtAgentHarbor)
+        if sg.rect.w <= 0:
+          return "no Agent Harbor item in the band"
+        let (x, y) = centreOf(sg.rect)
+        windowPointer(r, gekPointerMove, x, y)
+        pressAt(x, y)
+        return ""
+      else:
+        return "unknown Agent Harbor event '" & op & "'"
     of "tab-add", "tab", "tab-close":
       # PLAT-49 part B: the session strip's "+", tab `n` or its close
       # control, pressed where the band drew it.
@@ -17347,6 +17433,45 @@ proc opensWindow(cmd: GpuiCommand): bool =
   ## Whether this run opens a window (and not a plan, or an off-screen frame).
   not cmd.reportPlan and not cmd.reportWindowPlan and cmd.pixelsOut.len == 0
 
+const FollowNamesNoServer =
+  "codetracer-gpui: --follow-agent-harbor: no server is named " &
+  "(set CODETRACER_AGENT_HARBOR_URL); a plan run follows only the server " &
+  "its caller names"
+
+proc followAgentHarbor(cmd: GpuiCommand): string =
+  ## CTF-M3: the Agent Harbor server this window follows, chosen as the
+  ## terminal chooses it (`CODETRACER_AGENT_HARBOR_URL`, the configuration's
+  ## `agentHarbor.baseUrl`, the local daemon's published endpoint), sending
+  ## only what CodeTracer's own surfaces set (OPERATOR DIRECTION 2026-11-27).
+  ## None found: nothing of Agent Harbor is drawn. The same for a window on a
+  ## recording (`runOpen`) and one on a folder (`runEdit`): following a
+  ## server needs no recording. The source reads on its own threads, so the
+  ## window is drawn, and can be edited in, without waiting for the server.
+  ##
+  ## Only a window that opens follows a server it finds. A plan run follows
+  ## none, unless a test names one with `--follow-agent-harbor`; it then
+  ## follows exactly that one, never the configuration's or the local
+  ## daemon's, and with none named the run is refused: the answer is why
+  ## (`FollowNamesNoServer`), "" otherwise. Pair with
+  ## `stopFollowingAgentHarbor`.
+  var source: AgentHarborSource = nil
+  if opensWindow(cmd):
+    source = newAgentHarborSource(chooseConfiguredServer())
+  elif cmd.followAgentHarbor:
+    let url = getEnv("CODETRACER_AGENT_HARBOR_URL")
+    if url.len == 0:
+      return FollowNamesNoServer
+    source = newAgentHarborSource(AgentHarborServerChoice(found: true,
+      baseUrl: url, apiKey: getEnv("CODETRACER_AGENT_HARBOR_API_KEY"),
+      origin: soEnvironment))
+  if not source.isNil:
+    gAgentHarbor = newAgentHarborWindow(source)
+
+proc stopFollowingAgentHarbor() =
+  ## The window's Agent Harbor source closed, its workers stopped.
+  gAgentHarbor.close()
+  gAgentHarbor = nil
+
 proc applyWindowPolicy(cmd: var GpuiCommand) =
   ## PLAT-69 (C5): THE WINDOW OPENS AS THE USER CONFIGURED IT — the
   ## `window:` entry of the configuration file the desktop reads, found the
@@ -17756,6 +17881,13 @@ proc runEdit(cmd: GpuiCommand): int =
       return 1
     echo leafPlanJson(r, drawn)
     return 0
+  # CTF-M3: an Edit window follows the Agent Harbor server too: its item,
+  # session list, inbox controls and session tabs, with no recording open.
+  let unfollowed = followAgentHarbor(cmd)
+  if unfollowed.len > 0:
+    stderr.writeLine(unfollowed)
+    return 2
+  defer: stopFollowingAgentHarbor()
   let editDock = shell.projectionFor(windowId)
   # PLAT-69 (C4): the desktop's Edit window is called `CodeTracer`.
   launchWindow(cmd, windowTitleFor(nil), drawn,
@@ -18213,18 +18345,12 @@ proc runOpen(cmd: GpuiCommand): int =
   # the index the terminal builds for the same recording.
   gMenu = newMenuVM(nativeFrontEndMenu("CodeTracer"))
   refreshGpuiMenuAvailability()
-  # CTF-M3: the Agent Harbor server this window follows, chosen as the
-  # terminal chooses it (`CODETRACER_AGENT_HARBOR_URL`, the configuration's
-  # `agentHarbor.baseUrl`, the local daemon's published endpoint), sending
-  # only what CodeTracer's own surfaces set (OPERATOR DIRECTION 2026-11-27).
-  # None found: nothing of Agent Harbor is drawn.
-  if opensWindow(cmd):
-    let source = newAgentHarborSource(chooseConfiguredServer())
-    if not source.isNil:
-      gAgentHarbor = newAgentHarborWindow(source)
-  defer:
-    gAgentHarbor.close()
-    gAgentHarbor = nil
+  # CTF-M3: the Agent Harbor server this window follows.
+  let unfollowed = followAgentHarbor(cmd)
+  if unfollowed.len > 0:
+    stderr.writeLine(unfollowed)
+    return 2
+  defer: stopFollowingAgentHarbor()
   # PLAT-68: the window's keys resolve through the one router, under the
   # base this session starts with and the user's `keybindings.json`; the
   # menu shows the chords it resolves (`refreshMenuShortcuts`).
