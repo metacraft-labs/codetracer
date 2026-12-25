@@ -9,6 +9,14 @@
 ##     whole-response (stdio, worker, mock) and the body-only (`DapApi`)
 ##     envelope;
 ##   * an answer that lands after the debugger moved is dropped (PLAT-29);
+##   * a refusal or a dropped answer to an older locals request, landing
+##     after a newer one with another key was sent, does not mark the locals
+##     idle or failed while the newer request is loading; an older answer
+##     asked at the stop still on screen is applied, and its rows mark the
+##     locals loaded, as before;
+##   * when a locals load whose key the loader holds at a stop is refused or
+##     fails, the rows loaded at another tick are cleared, and rows loaded at
+##     that stop kept;
 ##   * a failed load is retried at the same stop, a successful one is not;
 ##   * a `DebuggerSession` in `slmFollow` loads by itself, one in
 ##     `slmHostDriven` only when asked, and in both `StateVM`'s own
@@ -517,6 +525,171 @@ suite "HSF-S1: an answer is applied to the stop it was asked at":
     drainPlatformCallbacks()
     check loader.status[spLocals].val == plsDropped
     check session.store.locals.locals.val.len == 0
+
+suite "a locals request a newer one superseded":
+  # A refusal or a dropped answer writes the locals' loading state only for a
+  # `ct/load-locals` whose key the loader still holds: one to an older request
+  # that lands after a newer one with another key was sent must not mark the
+  # locals idle or failed while the newer one loads. An older answer asked at
+  # the stop still on screen is applied, and its rows mark the locals loaded, as
+  # before.
+
+  proc twoRequests(mock: MockBackendService; session: SessionViewModel;
+                   loader: StopLoader; moveFirst: bool) =
+    ## Send one locals request at the current stop, then a newer one: at a
+    ## new stop (`moveFirst`) or at the same stop with a new watch list.
+    ## Only the two locals requests are deferred; the other panels' effects
+    ## answer the move at once.
+    mock.deferResponses = true
+    loader.loadStop()
+    mock.deferResponses = false
+    if moveFirst:
+      session.store.moveTo(21, 2)
+    else:
+      session.stateVM.watchExpressions.val = @["n"]
+    mock.deferResponses = true
+    loader.loadStop()
+    doAssert mock.pendingDeferredCount == 2
+
+  test "an older answer about a stop since left leaves the newer request loading":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spLocals})
+    twoRequests(mock, session, loader, moveFirst = true)
+    check session.store.locals.loadingState.val == lsLoading
+    mock.settleDeferred(localsAnswer("stale"))
+    check session.store.locals.loadingState.val == lsLoading
+    check session.store.locals.locals.val.len == 0
+    check loader.status[spLocals].val == plsInFlight
+    mock.settleDeferred(localsAnswer("fresh"))
+    check session.store.locals.loadingState.val == lsIdle
+    check session.store.locals.loadedForRRTicks.val == 21
+    check loader.status[spLocals].val == plsApplied
+
+  test "an older answer at the same stop is still applied":
+    # The older answer is about the stop on screen, so its rows are written;
+    # writing rows marks them loaded (`updateLocals`, the store's one row
+    # writer), so the loading state here is the row writer's.
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spLocals})
+    twoRequests(mock, session, loader, moveFirst = false)
+    mock.settleDeferred(localsAnswer("older"))
+    check session.store.locals.loadingState.val == lsIdle
+    check session.store.locals.locals.val.len == 1
+    check session.store.locals.loadedForRRTicks.val == 20
+    check loader.status[spLocals].val == plsInFlight
+    mock.settleDeferred(localsAnswer("x", "y"))
+    check session.store.locals.loadingState.val == lsIdle
+    check session.store.locals.locals.val.len == 2
+    check loader.status[spLocals].val == plsApplied
+
+  test "an older refusal leaves the newer request loading; the newest one's fails it":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spLocals})
+    twoRequests(mock, session, loader, moveFirst = true)
+    mock.settleDeferred(%*{"success": false, "message": "busy"})
+    check session.store.locals.loadingState.val == lsLoading
+    check loader.status[spLocals].val == plsInFlight
+    mock.settleDeferred(%*{"success": false, "message": "busy"})
+    check session.store.locals.loadingState.val == lsError
+    check loader.status[spLocals].val == plsFailed
+
+  test "an older refusal keeps the rows on screen; the newest one's clears them":
+    # The rows on screen belong to no stop the loader has loaded, so the
+    # newest request's refusal clears them (the next suite). An older
+    # refusal is no answer about the stop on screen and leaves them.
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    session.store.updateLocals(@[Variable(name: "kept", value: "1")])
+    let loader = createStopLoader(session, {spLocals})
+    twoRequests(mock, session, loader, moveFirst = true)
+    mock.settleDeferred(%*{"success": false, "message": "busy"})
+    check session.store.locals.locals.val.len == 1
+    check session.store.locals.loadingState.val == lsLoading
+    mock.settleDeferred(%*{"success": false, "message": "busy"})
+    check session.store.locals.locals.val.len == 0
+    check session.store.locals.loadingState.val == lsError
+
+proc failingLocalsSession(mock: MockBackendService;
+                          failLocals: ref bool): SessionViewModel =
+  ## `newLoaderSession`, over a transport whose `ct/load-locals` fails (the
+  ## future itself, not a refusal in the answer) while `failLocals[]` is set.
+  let svc = mock.toBackendService()
+  let mockSend = svc.sendProc
+  svc.sendProc = proc(command: string; args: JsonNode): BackendFuture[JsonNode] =
+    if failLocals[] and command == "ct/load-locals":
+      mock.receivedCommands.add((command, args))
+      return newFailedFuture[JsonNode]("backend down")
+    mockSend(command, args)
+  result = createSessionVM(svc)
+  result.store.claimLocalsLoading()
+  result.initializePanelViewModels()
+
+suite "a locals load that fails at a stop not yet loaded":
+  # When a request whose key the loader still holds at a stop is refused or
+  # fails, and the rows on screen were loaded at another tick, it clears them,
+  # so the pane does not show the last stop's values as this stop's. This is the
+  # stop loader's rule, not the store's: the answer rule the loader adopts
+  # through (`adoptLocalsAnswer`) and the store's own `requestLocals` both leave
+  # the rows as they are on a refusal (test_locals_store_decode).
+
+  test "a refused answer at a new stop clears the last stop's rows":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(30, 1)
+    let loader = createStopLoader(session, {spLocals})
+    mock.expect("ct/load-locals", localsAnswer("x", "y"))
+    loader.loadStop()
+    drainPlatformCallbacks()
+    check session.store.locals.locals.val.len == 2
+    check session.store.locals.loadedForRRTicks.val == 30
+    session.store.moveTo(31, 2)
+    mock.expect("ct/load-locals", %*{"success": false, "message": "busy"})
+    loader.loadStop()
+    drainPlatformCallbacks()
+    check session.store.locals.locals.val.len == 0
+    check session.store.locals.loadingState.val == lsError
+    check loader.status[spLocals].val == plsFailed
+
+  test "a failed request at a new stop clears the last stop's rows":
+    let mock = newMockBackendService(autoRespond = true)
+    let failLocals = new bool
+    let session = failingLocalsSession(mock, failLocals)
+    session.store.moveTo(32, 1)
+    let loader = createStopLoader(session, {spLocals})
+    mock.expect("ct/load-locals", localsAnswer("x", "y"))
+    loader.loadStop()
+    drainPlatformCallbacks()
+    check session.store.locals.locals.val.len == 2
+    failLocals[] = true
+    session.store.moveTo(33, 2)
+    loader.loadStop()
+    drainPlatformCallbacks()
+    check session.store.locals.locals.val.len == 0
+    check session.store.locals.loadingState.val == lsError
+    check loader.status[spLocals].val == plsFailed
+
+  test "a refused reload at the stop already loaded keeps its rows":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(34, 1)
+    let loader = createStopLoader(session, {spLocals})
+    mock.expect("ct/load-locals", localsAnswer("x", "y"))
+    loader.loadStop()
+    drainPlatformCallbacks()
+    mock.expect("ct/load-locals", %*{"success": false, "message": "busy"})
+    loader.reload(spLocals)
+    drainPlatformCallbacks()
+    check mock.sent("ct/load-locals") == 2
+    check session.store.locals.locals.val.len == 2
+    check session.store.locals.loadingState.val == lsError
+    check loader.status[spLocals].val == plsFailed
 
 proc watchRows(store: ReplayDataStore): seq[string] =
   ## The watch answers the Variables pane lists after the variables
