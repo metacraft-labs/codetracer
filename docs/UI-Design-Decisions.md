@@ -3486,6 +3486,98 @@ src/frontend/styles/components/calltrace.styl :: dropdown-scroll-lane()
 src/frontend/styles/components/unified_diff.styl :: border-radius DROPDOWN_RADIUS
 ```
 
+### D-115: A Scratchpad row looks like Variables and says where and when it was taken
+
+Nikolay, 2026-12-25, after the Scratchpad review of 2026-12-24 ("Proceed with
+the proposed redesign of the Scratchpad").
+
+- **The row is a Variables row.** Chevron column (20px, on every row, empty
+  when there is nothing to open), the name in the identifier colour with no
+  colon (D-27), the value in the value colour, cut with "…", and the × at the
+  line's right end (D-54). Code and program data are 16px on a 24px line
+  (D-58). The type left the row: it is in the tooltip, "name = value (Type)",
+  in the code face (`ct-tooltip--code`, Space Mono 400). A list, tuple or
+  object opens in place, its children 16px in per level.
+- **Where and when.** Under each value, a 14px grey note (D-58's size for
+  notes beside code): `main.rb:109 · tick 998`, the file and line it was
+  pinned at and the recording's tick, as the Event Log numbers moments. A
+  pinned value is a snapshot, and the panel now says of what. Only a sender
+  that knows the moment gives one: the code's menu and Ctrl+click (the stop),
+  a flow value (its step), a local added by name (the stop). A Call Trace
+  argument, a Trace Log row or a Value History entry was read elsewhere and
+  comes with no moment, so it gets no note rather than the stop's.
+- **Readings in time order.** Pinning the same name again adds a reading to
+  its row (as before), but readings are sorted by tick, not by the order they
+  were pinned: `1002, 1004, 1005`, with the note `main.rb:128 · 3 readings`.
+  The row opens into one line per reading: its loop pass ("pass 2", numbered
+  as the flow's loop counter numbers passes) or its place ("#2"), its value,
+  and its tick at the right end. Double-clicking a reading goes back to that
+  moment. Rows keep no hover (D-64): the menu below offers the same.
+- **Right-click menu.** The shared menu (D-30, D-114): Copy value, Copy name
+  and value, Go to where it was taken (hint: the place; "Go to the last
+  reading" on a row with several; greyed with a reason when the moment is not
+  known), then Remove ("Remove this reading" on a reading) and Remove all.
+- **Panel bar.** While anything is pinned, a 24px bar at the top: the count
+  ("10 values") and the spec's "Clear" text button
+  (`ct-button-text-xs-tertiary`).
+- **Words.** The empty panel is the spec's sentence, verbatim: "Right-click
+  on values in the Call Trace, Flow, or State panes to add them here for
+  comparison." Comparing two chains reads "Comparing a and b" and a chain's
+  last hop "ends at X", not "↔" and "[terminator] X". Comparison text is 14px
+  (was 12px).
+
+All of it follows Zahary's spec, codetracer-specs
+`GUI/Core-Panes/Scratchpad-Pane.md`: one row per expression with its name,
+value and ×, a "Clear" button, several readings as a comma-separated list
+"to compare how a value changes over time" (so in time order), the empty
+text, and complex values that open in place ("Proposed Enhancements").
+
+Values stay in the value colour (orange in dark), as in Variables: there, blue
+marks only a value that changed on the last step, which a snapshot cannot
+have. The dead `#scratchpad` rules and the old history toggle went from
+`scratchpad.styl`.
+
+Not changed: lists that the backend sends with only their first four items, and
+"Add value to scratchpad" missing from Variables' right-click menu (the spec
+lists it as a way to add a value; an issue, not part of this change).
+
+```guard
+src/frontend/viewmodel/views/isonim_scratchpad_view.nim :: "Right-click on values in the Call Trace, Flow, or State panes to add " &
+src/frontend/viewmodel/views/isonim_scratchpad_view.nim :: tdiv(class = "scratchpad-value-note"):
+src/frontend/viewmodel/views/isonim_scratchpad_view.nim :: `data-ct-tooltip-code` = "1"):
+src/frontend/viewmodel/views/isonim_scratchpad_view.nim :: tdiv(ref = barContainer, class = "scratchpad-bar hidden"):
+src/frontend/viewmodel/viewmodels/scratchpad_vm.nim :: merged.readings.sort(readingOrder)
+src/frontend/viewmodel/input/dom_pointer.nim :: ("scratchpad", "[data-scratchpad-entry]", "value"),
+src/frontend/styles/components/scratchpad.styl :: SP_CHEVRON = VALUE_CHEVRON_COLUMN
+src/frontend/styles/components/tooltip.styl :: .ct-tooltip--code
+```
+
+### D-116: Variables and Scratchpad rows start at the same place
+
+Nikolay, 2026-12-25, comparing the two panels side by side: "a lack of
+consistency".
+
+- **One inset.** Scratchpad's rows and its bar ("10 values", "Clear") start
+  8px from the panel edge, the panel inset every panel has (D-11), and the ×
+  ends 8px from the right edge, where Variables ends its rows. They used to
+  add 8px of their own on each side, left over from when pinned values were
+  cards, so Scratchpad started 16px in and Variables 8px. A pinned chain's
+  card keeps its own 8px padding, so its × sits 8px inside the card.
+- **One chevron column.** Both panels keep a 20px column for the chevron on
+  every row (the D-70 floor for a click target), empty when there is nothing
+  to open, so every name starts 28px from the panel edge. Variables used to
+  give the chevron 15px, and only on rows that open, so a plain value's name
+  started where its neighbour's chevron did and names zigzagged between 8px
+  and 23px. The column is one value, `VALUE_CHEVRON_COLUMN`, that both sheets
+  read. Only Variables changed; Flow, Call Trace and the value pop-up keep
+  their own rows.
+
+```guard
+src/frontend/styles/components/widget_constants.styl :: VALUE_CHEVRON_COLUMN = 1.25rem
+src/frontend/styles/components/state.styl :: padding-left: VALUE_CHEVRON_COLUMN
+src/frontend/styles/components/state.styl :: margin-left: (0 - VALUE_CHEVRON_COLUMN)
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have

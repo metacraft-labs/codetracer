@@ -151,6 +151,17 @@ type
   ValueWithExpression* = ref object
     expression*: cstring
     value*: Value
+    # Where and when the value was read, for a sender that knows (a flow
+    # value box: its step).  The Scratchpad shows it under the pinned value
+    # and can go back to it (D-115); without it the Scratchpad takes the
+    # debugger's current stop.
+    hasMoment*: bool
+    path*: cstring
+    line*: int
+    rrTicks*: int
+    iteration*: int
+      ## The loop pass the value was read on, counted from 0; -1 outside a
+      ## loop.
 
   SourceLine* = object
     path*:                  cstring

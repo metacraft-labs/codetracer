@@ -20,3 +20,11 @@
   width: 20rem
   padding: 0.375rem 0.5rem
   border-radius: 0.375rem
+
+// A tooltip whose text is code or a program's value is in the code face
+// (D-115): its source carries `data-ct-tooltip-code` (a Scratchpad row,
+// isonim_scratchpad_view.nim).  Space Mono has no 300 cut, so it keeps its
+// 400 floor in the dark theme too.
+.ct-tooltip--code
+  font-family: FONT_CODE
+  font-weight: 400

@@ -42,6 +42,32 @@
 
   .value-name-container
     margin-right: 0.375rem
+    // D-116: the chevron's 20px column on every row, empty when there is
+    // nothing to open, so every name starts at the same place — as in
+    // Scratchpad (D-115).  A row with parts puts its chevron in the column
+    // (the negative margin below); one without keeps the column empty.  The
+    // chevron used to take 15px only on rows with parts, so a plain value's
+    // name started where its neighbour's chevron did.
+    padding-left: VALUE_CHEVRON_COLUMN
+
+    .value-expand-button
+      display: inline-flex
+      align-items: center
+      justify-content: center
+      flex: 0 0 VALUE_CHEVRON_COLUMN
+      float: none
+      width: VALUE_CHEVRON_COLUMN
+      min-width: VALUE_CHEVRON_COLUMN
+      max-width: VALUE_CHEVRON_COLUMN
+      height: 1.375rem
+      margin-left: (0 - VALUE_CHEVRON_COLUMN)
+
+      // The click area is now the column itself, the row's height (D-70).
+      &::after
+        top: 0
+        bottom: 0
+        left: 0
+        right: 0
 
   .value-expanded:hover > .value-expanded-atom-parent,
   .value-expanded:hover > .value-expanded-compound-parent

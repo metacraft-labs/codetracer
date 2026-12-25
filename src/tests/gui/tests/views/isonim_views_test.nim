@@ -4156,13 +4156,14 @@ suite "IsoNim Scratchpad Panel — structure":
 
       dispose()
 
-  test "empty-overlay carries the legacy invitation copy verbatim":
-    # The exact wording is part of the user-facing contract — the
-    # tooltip / docs describe the same flow.  A regression here would
-    # be a UX change masquerading as a refactor.
-    check ScratchpadEmptyStateText.startsWith(
-      "You can add values from other components by right clicking")
-    check "Add value to scratchpad" in ScratchpadEmptyStateText
+  test "empty-overlay carries the spec's invitation copy verbatim":
+    # The exact wording is part of the user-facing contract: it is the
+    # spec's (codetracer-specs GUI/Core-Panes/Scratchpad-Pane.md, "Empty
+    # State").  A regression here would be a UX change masquerading as a
+    # refactor.
+    check ScratchpadEmptyStateText ==
+      "Right-click on values in the Call Trace, Flow, or State panes to " &
+      "add them here for comparison."
 
 # ---------------------------------------------------------------------------
 # Row rendering
@@ -4196,8 +4197,11 @@ suite "IsoNim Scratchpad Panel — row rendering":
       let panel = renderScratchpadPanel[MockRenderer, MockNode](r, vm)
       vm.addValue(makeScratchpadEntry("x", "99"))
 
+      # D-115: each pinned value is a group (its line, then its readings
+      # when it is open); the row is the group's first child.
       let list = findByClass(panel, "value-components-container")
-      let row = list.children[0]
+      check "scratchpad-value-group" in list.children[0].attributes["class"]
+      let row = list.children[0].children[0]
       check "scratchpad-value-view" in row.attributes["class"]
 
       let btn = findByClass(row, "ct-button-image-sm-secondary")
@@ -4223,7 +4227,8 @@ suite "IsoNim Scratchpad Panel — row rendering":
 
       let name = findByClass(panel, "value-name")
       check name != nil
-      check name.textContent == "board[1][2]: "
+      # D-115: no colon after the name, as in Variables.
+      check name.textContent == "board[1][2]"
 
       let textNode = findByClass(panel, "value-expanded-text")
       check textNode != nil
@@ -4274,7 +4279,7 @@ suite "IsoNim Scratchpad Panel — row rendering":
       vm.addValue(makeScratchpadEntry("crash", "<error: boom>", isError = true))
 
       let list = findByClass(panel, "value-components-container")
-      let row = list.children[0]
+      let row = list.children[0].children[0]
       check "scratchpad-value-error" in row.attributes["class"]
 
       let errorText = findByClass(panel, "value-error")
@@ -4298,18 +4303,92 @@ suite "IsoNim Scratchpad Panel — row rendering":
       let list = findByClass(panel, "value-components-container")
       check list.children.len == 3
       check findByClass(list.children[0],
-                        "value-name").textContent == "z: "
+                        "value-name").textContent == "z"
       check findByClass(list.children[0],
                         "value-expanded-text").textContent == "26"
       check findByClass(list.children[1],
-                        "value-name").textContent == "a: "
+                        "value-name").textContent == "a"
       check findByClass(list.children[1],
                         "value-expanded-text").textContent == "1"
       check findByClass(list.children[2],
-                        "value-name").textContent == "m: "
+                        "value-name").textContent == "m"
       check findByClass(list.children[2],
                         "value-expanded-text").textContent == "13"
 
+      dispose()
+
+# ---------------------------------------------------------------------------
+# D-115: where and when, readings, the panel bar
+# ---------------------------------------------------------------------------
+
+proc scratchpadReading(text: string; ticks: int64;
+                       iteration = -1): ScratchpadReading =
+  ScratchpadReading(valueText: text, known: true, path: "/src/main.rb",
+                    line: 128, ticks: ticks, iteration: iteration)
+
+proc pinnedAt(expression: string; r: ScratchpadReading): ScratchpadValueEntry =
+  result = makeScratchpadEntry(expression, r.valueText)
+  result.readings = @[r]
+
+suite "IsoNim Scratchpad Panel — where and when (D-115)":
+
+  test "a pinned value shows where and when it was taken under its line":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      let r = MockRenderer()
+      let panel = renderScratchpadPanel[MockRenderer, MockNode](r, vm)
+      vm.addValue(pinnedAt("huge", scratchpadReading("12", 998)))
+      let note = findByClass(panel, "scratchpad-value-note")
+      check note.textContent == "main.rb:128 · tick 998"
+      check findAllByClass(panel, "value-type").len == 0
+      dispose()
+
+  test "a value read three times says so, and opens into its readings":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      let r = MockRenderer()
+      let panel = renderScratchpadPanel[MockRenderer, MockNode](r, vm)
+      vm.addValue(pinnedAt("counter", scratchpadReading("1005", 689, 3)))
+      vm.addValue(pinnedAt("counter", scratchpadReading("1002", 433, 1)))
+      vm.addValue(pinnedAt("counter", scratchpadReading("1004", 587, 2)))
+      check findByClass(panel, "value-expanded-text").textContent ==
+        "1002, 1004, 1005"
+      check findByClass(panel, "scratchpad-value-note").textContent ==
+        "main.rb:128 · 3 readings"
+      check findAllByClass(panel, "scratchpad-value-reading").len == 0
+
+      vm.toggleExpand("0")
+      let readings = findAllByClass(panel, "scratchpad-value-reading")
+      check readings.len == 3
+      check findByClass(readings[0], "value-name").textContent == "pass 1"
+      check findByClass(readings[0], "scratchpad-reading-tick").textContent ==
+        "tick 433"
+      check findByClass(readings[2], "value-expanded-text").textContent == "1005"
+      # A reading carries the attributes the shared right-click menu reads.
+      check readings[1].attributes["data-scratchpad-entry"] == "0"
+      check readings[1].attributes["data-scratchpad-reading"] == "1"
+      dispose()
+
+  test "the bar counts the pinned values and hides when there are none":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      let r = MockRenderer()
+      let panel = renderScratchpadPanel[MockRenderer, MockNode](r, vm)
+      let bar = findByClass(panel, "scratchpad-bar")
+      check "hidden" in bar.attributes["class"]
+      vm.addValue(makeScratchpadEntry("a", "1"))
+      check "hidden" notin bar.attributes["class"]
+      check pinnedCountText(vm) == "1 value"
+      vm.addValue(makeScratchpadEntry("b", "2"))
+      check pinnedCountText(vm) == "2 values"
+      let clear = findByClass(bar, "scratchpad-clear-all")
+      check clear.tag == "button"
+      check clear.textContent == "Clear"      # the spec's [Clear]
+      vm.clearAll()
+      check "hidden" in bar.attributes["class"]
       dispose()
 
 # ---------------------------------------------------------------------------

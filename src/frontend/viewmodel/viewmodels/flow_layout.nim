@@ -2887,3 +2887,39 @@ func formatAdaptiveLoopCellValue*(
     if headLen + tailLen < s.len:
       return s[0 ..< headLen] & "…" & s[s.len - tailLen .. ^1]
   s[0 ..< max(1, maxChars - 1)] & "…"
+
+proc passOfStep*(window: FlowLayoutWindow; step: FlowLayoutStep): int =
+  ## The loop pass `step` ran on, counted from 0 as the loop counter counts
+  ## them, or -1 outside any loop.  A step that names its loop
+  ## (`loopIndex` > 0) says so itself; one that does not (the body of a Ruby
+  ## block, recorded as its own frame) is looked up in the passes of the
+  ## innermost loop whose lines hold it (`iterationSteps`).  `loops[0]` is
+  ## the window outside any real loop, so it is skipped.
+  if step.loopIndex > 0:
+    return step.iteration
+  result = -1
+  var narrowest = high(int)
+  for l in 1 ..< window.loops.len:
+    let loop = window.loops[l]
+    if step.line < loop.first or step.line > loop.last or
+        loop.last - loop.first >= narrowest:
+      continue
+    for i, pass in loop.iterationSteps:
+      for entry in pass:
+        if entry.stepCount == step.stepCount:
+          result = i
+          narrowest = loop.last - loop.first
+
+proc passAtTick*(window: FlowLayoutWindow; ticks: int): int =
+  ## The loop pass the recording is on at ``ticks``: the pass of the last
+  ## step the window holds at or before it (``passOfStep``), -1 when that
+  ## step is outside any loop or the window holds none.
+  result = -1
+  var latest = -1
+  for i, step in window.steps:
+    if step.rrTicks <= ticks and
+        (latest < 0 or step.rrTicks >= window.steps[latest].rrTicks):
+      latest = i
+  if latest >= 0:
+    result = passOfStep(window, window.steps[latest])
+

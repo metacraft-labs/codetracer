@@ -123,6 +123,9 @@ const
     ("vcs", "[data-ct-vcs-commit-toggle]", "toggle"),
     # Find in Files (K35).
     ("search", "[data-search-result-index]", "row"),
+    # The Scratchpad (D-115): a pinned value, or one of its readings — a
+    # right press opens its menu.
+    ("scratchpad", "[data-scratchpad-entry]", "value"),
     # Requests (K58).
     ("requests", "[data-request-index]", "row"),
     # Low Level Code (K61, K63).

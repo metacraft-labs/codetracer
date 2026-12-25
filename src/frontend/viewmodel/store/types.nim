@@ -1240,6 +1240,15 @@ type
     ##                  string (the legacy view rendered such values as
     ##                  bare text without the ``name=`` prefix); reserved
     ##                  for the rich-rendering follow-up.
+    ## ``readings``   — every capture of the value, in the order they
+    ##                  happened in the recording (D-115).  One reading
+    ##                  per pin; a repeat pin of a plain value adds a
+    ##                  reading to the same row.  ``valueText`` is their
+    ##                  texts joined with ``", "`` in that order, so a
+    ##                  reader that only knows ``valueText`` (the terminal,
+    ##                  GPUI, the tests) still sees the whole list.  Empty
+    ##                  on an entry a caller builds by hand:
+    ##                  ``ScratchpadVM.addValue`` fills it.
     expression*: string
     valueText*: string
     isError*: bool
@@ -1247,6 +1256,26 @@ type
     typeName*: string
     hasChildren*: bool
     children*: seq[Variable]
+    readings*: seq[ScratchpadReading]
+
+  ScratchpadReading* = object
+    ## One capture of a pinned value: its text and where and when in the
+    ## recording it was taken (D-115), so the Scratchpad can say so under
+    ## the row and go back to that moment.
+    ##
+    ## ``known``     — false when nothing told the capture its moment (a
+    ##                 headless test, a host with no debugger state); the
+    ##                 other place fields are then unset.
+    ## ``ticks``     — the recording's tick the value was read at
+    ##                 (``ct/goto-ticks`` goes back to it).
+    ## ``iteration`` — the loop pass it was read on, counted from 0 as the
+    ##                 flow's loop counter counts them; -1 outside a loop.
+    valueText*: string
+    known*: bool
+    path*: string
+    line*: int
+    ticks*: int64
+    iteration*: int
 
   LaunchConfigState* = object
     ## Reactive launch-config state.
