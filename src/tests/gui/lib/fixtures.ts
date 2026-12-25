@@ -1244,7 +1244,9 @@ async function coreStylesheetStatus(page: Page) {
       exists,
       size,
       fileError,
-      loaded: link.found && exists && size > 0,
+      // `loader.styl` holds only comments, so a correct build writes an empty
+      // `loader.css`. An empty file of any other sheet is a broken build.
+      loaded: link.found && exists && (size > 0 || link.name === "loader"),
     };
   });
 

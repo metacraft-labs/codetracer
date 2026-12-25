@@ -4561,6 +4561,8 @@ proc onNoTrace(
                       if seqIsNil(response.filenames): @[]
                       else: response.filenames)
     else: LangUnknown
+  # The menu ticks the theme in force, so it needs the configuration.
+  data.config = response.config
   data.ui.menuNode = data.webTechMenu(baseName(response.path))
 
   # A NEW PROJECT ASKS FOR LSP AGAIN.
@@ -4614,7 +4616,6 @@ proc onNoTrace(
   data.ui.editorAreaPercent =
     max(0, unclaimedTopLevelPercent(cast[js](response.layout)))
   data.ui.resolvedConfig = cast[GoldenLayoutResolvedConfig](response.layout)
-  data.config = response.config
   data.config.flow.realFlowUI = loadFlowUI(data.config.flow.ui)
   data.save = response.save
   data.save.fileMap = JsAssoc[cstring, int]{}
@@ -5839,6 +5840,10 @@ proc onHcrApplyEditResult(sender: js, response: js) =
   if status == cstring"applied":
     text = cstring("Apply Edit & Hot-Reload: applied — " & $message)
     data.viewsApi.successMessage(text)
+  elif status == cstring"nothing-to-reload":
+    # A saved file that changes no running code is not a failure.
+    text = cstring("Apply Edit & Hot-Reload: nothing to reload — " & $message)
+    data.viewsApi.infoMessage(text)
   else:
     var head = "Apply Edit & Hot-Reload refused: " & $status
     if surfaceRow.len > 0:
