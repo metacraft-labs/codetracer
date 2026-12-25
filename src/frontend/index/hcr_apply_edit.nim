@@ -23,6 +23,9 @@ type
   ApplyEditRun* = ref object
     request*: JsObject
       ## The renderer message that asked: its tab gets the answer.
+    edit*: cstring
+      ## What the panel shows while it runs: a saved file's path, or the typed
+      ## text.
     folder*: cstring
       ## Where `command` runs: the project folder.
     command*: cstring
@@ -61,6 +64,8 @@ var
 var
   waiting: seq[QueuedEdit] = @[]
   running = false
+  announced: JsObject = nil
+    ## The request whose command the panel was told has started.
   sessionRuns = 0
 
 proc nodeEnv*(name: cstring): cstring {.importjs: "(process.env[#] || '')".}
@@ -114,8 +119,25 @@ proc isJsNull(value: JsObject): bool {.importjs: "(# == null)".}
 proc sendApplyEditResult(request, status, surfaceRow, message, remedy: JsObject) =
   if mainWindow.isNil:
     return
+  # Twice: the window's one live-edit panel shows every edit, so its message
+  # names no tab. The tab that asked gets the notification. An edit that is
+  # refused at once can be answered while the command of another still runs, so
+  # the panel is told whether this one ran.
+  let ran = not announced.isNil and announced == request
+  if ran:
+    announced = nil
+  mainWindow.webContents.send "CODETRACER::hcr-apply-edit-ended", js{
+    ran: ran, status: status, surfaceRow: surfaceRow, message: message, remedy: remedy}
   mainWindow.webContents.send "CODETRACER::hcr-apply-edit-result", answerFor(request, js{
     status: status, surfaceRow: surfaceRow, message: message, remedy: remedy})
+
+proc sendApplyEditStarted(run: ApplyEditRun) =
+  ## Tell the panel which edit is being applied. `hcr-apply-edit-ended` with
+  ## `ran` always follows.
+  if mainWindow.isNil:
+    return
+  announced = run.request
+  mainWindow.webContents.send "CODETRACER::hcr-apply-edit-started", js{edit: run.edit}
 
 proc refuseApplyEdit*(request: JsObject, status, message: cstring) =
   ## Answer an edit that never reached the command.
@@ -252,6 +274,7 @@ proc startNext() =
       if run.isNil:
         continue
       running = true
+      sendApplyEditStarted(run)
       start(run)
     except:
       running = false
@@ -317,6 +340,7 @@ proc prepareSavedFile(file: string, session: int, request: JsObject): ApplyEditR
   infoPrint "index: running the apply-edit command for the saved file " & file
   ApplyEditRun(
     request: request,
+    edit: cstring(file),
     folder: activeHcrFolder(),
     command: command,
     interpreter: interpreter,

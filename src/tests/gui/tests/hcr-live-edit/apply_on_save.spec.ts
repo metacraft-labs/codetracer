@@ -135,16 +135,21 @@ async function savedAs(project: Project, text: string): Promise<void> {
     .toBe(`// ${text}`);
 }
 
-async function launchSession(page: any): Promise<void> {
+/** Runs a command from the command palette. */
+async function runCommand(page: any, query: string, name: string): Promise<void> {
   await page.keyboard.press("Control+KeyP");
   const box = page.locator("#command-query-text");
   await expect(box).toBeVisible({ timeout: 30_000 });
-  await box.fill(":Launch Under");
+  await box.fill(query);
   await page
     .locator(".command-results .command-result.command-command")
-    .filter({ hasText: "Launch Under Live Edit (HCR)…" })
+    .filter({ hasText: name })
     .first()
     .click();
+}
+
+async function launchSession(page: any): Promise<void> {
+  await runCommand(page, ":Launch Under", "Launch Under Live Edit (HCR)…");
   await expect(page.locator("[data-hcr-live-edit-status]")).toHaveText(
     "session-ready",
     { timeout: 60_000 },
@@ -200,6 +205,14 @@ test.describe("a project that applies on save", () => {
     const release = project.hold();
     await editAndSave(ctPage, "two");
     await expect.poll(project.busy, { timeout: 30_000 }).toBe(true);
+    // The panel no longer shows the first save's answer.
+    await expect(status).toHaveText("applying…");
+    await expect(ctPage.locator("[data-hcr-live-edit-detail]")).toHaveText(project.source);
+    // A panel that is opened during the run shows it too.
+    await ctPage.locator(".hcr-live-edit-close").click();
+    await expect(status).toHaveCount(0);
+    await runCommand(ctPage, ":Live Edit", "Live Edit (HCR)…");
+    await expect(status).toHaveText("applying…");
     for (const text of ["three", "four"]) {
       await editAndSave(ctPage, text);
       await savedAs(project, text);

@@ -149,6 +149,45 @@ proc recordingWindow(): JsObject {.importjs: """(function () {
            webContents: { send: function (channel, payload) {
              sent.push({ channel: channel, payload: payload }); } } };
 })()""".}
+proc announced(window: JsObject): seq[cstring] {.importjs: """
+  (#.sent.filter(function (m) { return m.channel === 'CODETRACER::hcr-apply-edit-started'; })
+    .map(function (m) { return m.payload.edit + ('tab' in m.payload ? ' names a tab' : ''); }))""".}
+proc isLastStarted(window: JsObject): bool {.importjs: """
+  (#.sent.filter(function (m) { return m.channel.startsWith('CODETRACER::hcr-apply-edit-'); })
+    .pop().channel.endsWith('-started'))""".}
+  ## Whether the latest news of an edit is that its command started.
+proc panelMistakes(window: JsObject): seq[cstring] {.importjs: """
+  (function (sent) {
+    // What the panel shows: an edit from its start until its own answer.
+    var running = null, wrong = [], ended = 0, results = 0;
+    sent.forEach(function (m) {
+      switch (m.channel) {
+      case 'CODETRACER::hcr-apply-edit-started':
+        if (running !== null) { wrong.push(running + ' was not answered'); }
+        running = m.payload.edit; break;
+      case 'CODETRACER::hcr-apply-edit-ended':
+        if ('tab' in m.payload) { wrong.push('the panel is told for a tab'); }
+        ended++;
+        if (m.payload.ran) {
+          if (running === null) { wrong.push('an edit ended that was not running'); }
+          running = null;
+        } else if (m.payload.status === 'applied') { wrong.push('applied without running'); }
+        break;
+      case 'CODETRACER::hcr-apply-edit-result': results++; break;
+      }
+    });
+    if (running !== null) { wrong.push(running + ' never ended'); }
+    if (ended !== results) { wrong.push(ended + ' ended, ' + results + ' answered'); }
+    return wrong;
+  })(#.sent)""".}
+proc refusedMeanwhile(window: JsObject): bool {.importjs: """
+  (#.sent.some(function (m, i, sent) {
+    var news = sent.slice(0, i).filter(function (n) {
+      return n.channel === 'CODETRACER::hcr-apply-edit-started' || n.payload.ran; });
+    return m.payload.status === 'no-edit-given' && m.payload.ran === false &&
+           news.length > 0 && news[news.length - 1].channel.endsWith('-started');
+  }))""".}
+  ## Whether an edit without a text was refused while a command was running.
 proc answers(window: JsObject): seq[cstring] {.importjs: """
   (#.sent.filter(function (m) { return m.channel === 'CODETRACER::hcr-apply-edit-result'; })
     .map(function (m) { return m.payload.status + '/' + m.payload.tab; }))""".}
@@ -230,7 +269,7 @@ printf '{"status":"%s","surfaceRow":"","message":"m","remedy":""}' "$status" > "
 rmdir "$here/busy"
 """
 
-const ExpectedChecks = 54
+const ExpectedChecks = 60
 
 proc runCases(dir: cstring) {.async.} =
   let
@@ -326,6 +365,8 @@ proc runCases(dir: cstring) {.async.} =
     "a typed edit arrives as --edit: " & $typed
   ck window.answers == @[cstring"applied/3"],
     "the panel's tab gets the answer: " & $window.answers
+  ck window.announced == @[cstring"rise_speed=5.4"],
+    "and is told that the edit is being applied: " & $window.announced
 
   # 3. A session that asked for it.
   endTarget()
@@ -346,6 +387,8 @@ proc runCases(dir: cstring) {.async.} =
     "one save is one call with the file, the session and a report in it: " & $one
   ck window.answers == @[cstring"applied/3", cstring"applied/7"],
     "the saving tab gets the answer: " & $window.answers
+  ck window.announced == @[cstring"rise_speed=5.4", source] and not window.isLastStarted,
+    "and it was told first that the command had started: " & $window.announced
 
   # 4. Outside the opened folder.
   writeText(dir & cstring"/proj-other/x", cstring"")
@@ -365,6 +408,7 @@ proc runCases(dir: cstring) {.async.} =
   writeText(bin & cstring"/hold", cstring"")
   await save(source, cstring"q1")
   await reading("q1")
+  ck window.isLastStarted, "while the command runs, the last answer is out of date"
   await save(source, cstring"q2")
   await save(source, cstring"q3")
   let moving = ws & cstring"/moving.cpp"
@@ -642,8 +686,30 @@ proc runCases(dir: cstring) {.async.} =
   ck untitled == cstring"applied/9" and
       ("--edit-file|" & $ws & "/new.cpp|") in $calls(),
     "a new buffer that is saved into the project is applied: " & $untitled
+
+  # 15. An edit without a text, while another one's command runs.
+  writeText(bin & cstring"/hold", cstring"")
+  before = window.answers.len
+  await save(source, cstring"v15")
+  await reading("v15")
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"", tab: 3})
+  ck window.answers[^1] == cstring"no-edit-given/3" and window.refusedMeanwhile,
+    "it is refused at once, and the panel is told that it never ran: " &
+      $window.answers[^1]
+  release()
+  discard await answered(before + 2)
+  setEnv(cstring"CODETRACER_HCR_EDIT", cstring"env=1")
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"", tab: 3})
+  discard await answered(before + 3)
+  unsetEnv(cstring"CODETRACER_HCR_EDIT")
+  ck window.announced[^1] == cstring"env=1",
+    "an edit from the environment is shown with its text: " & $window.announced[^1]
   endTarget()
   discard await waitUntil(proc(): bool = activeHcrSessionDir().len == 0)
+
+  let mistakes = window.panelMistakes
+  ck mistakes.len == 0,
+    "through all of this the panel shows each edit until its own answer: " & $mistakes
 
 proc quitDuringRun(dir: cstring) =
   ## The other half of case 10, in a process of its own: it quits while the
