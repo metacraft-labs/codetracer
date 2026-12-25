@@ -73,6 +73,14 @@ lint_step "test-lane runner: recipe-owned lanes are refused, by name" \
 lint_step "test-lane platform eligibility: selection and reporting" \
 	bash ci/test/lane-platform-test.sh
 
+# A batched lane (the TUI tiers) compiles each directory of its shard as one
+# program, so the module graph is analysed once rather than once per file, and
+# still scores, isolates and fails every file on its own; a batch that does not
+# compile or dies part-way falls back to one program per file. Real compiler
+# over small fixtures, about a minute.
+lint_step "test-lane runner: a batched lane compiles a directory once and scores each file" \
+	bash ci/test/nim-test-lane-batch-test.sh
+
 # A suite that embeds the compiled theme finds it through the dev shell's
 # build directory on every platform. This compiles the real suite, because a
 # fixed path only fails on the hosts that build elsewhere. The stage's plain

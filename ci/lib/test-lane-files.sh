@@ -707,6 +707,86 @@ test_lane_parallel_safe() {
 	esac
 }
 
+# test_lane_is_batched ID — "1" when the runner compiles the lane's files in
+# BATCHES: the files of one directory (within the shard being run) become one
+# program, so the module graph they share is analysed by Nim's front end once
+# per batch instead of once per file. "0" otherwise.
+#
+# WHY. A TUI test file cost 1.5 to 6 minutes, nearly all of it the front end
+# (semantic analysis and code generation of the whole TUI/ViewModel/isonim
+# graph), and a shared nimcache did not help: it saves the C compile, which is
+# not the cost — 3386 s against 3434 s on shard 3/8, both caches cold
+# (codetracer-pm issues/2026-11-17-tui-nim-test-files-each-recompile-the-whole-
+# module-graph.md). The governing expectation is CodeTracer-TUI.md §7.1.6a: a
+# Tier-1 or Tier-2 file costs seconds of compilation beyond its own code.
+#
+# What a batch keeps from the one-program-per-file path, and how, is in
+# `src/frontend/test_support/lane_batch.nim` (the per-file roots, the
+# per-file verdict and `programResult`) and in the runner's `lane_run_batch`
+# (the known-failure ledger per file; a batch that does not compile is
+# compiled again one file at a time, and the files a batch that ended inside
+# a file never reached are compiled as a new batch). A file that must be its
+# own program says why through `test_lane_file_own_process_reason` below. `CT_LANE_BATCH=0` switches
+# batching off for one run, e.g. to attribute a user-state write to a file.
+#
+# Only for the native C backend: the runner ignores this on the others.
+# `ci/test/nim-test-lane-batch-test.sh` holds the property to account.
+test_lane_is_batched() {
+	case "$1" in
+	tui | tui-native | tui-real-terminal) echo 1 ;;
+	*) echo 0 ;;
+	esac
+}
+
+# test_lane_file_own_process_reason FILE — why FILE cannot share a batch
+# program with other files (one line), or nothing when it can.
+#
+# Detected from the file rather than listed, so a new suite that needs its own
+# program cannot be batched by somebody forgetting to list it. The reasons are
+# the things that differ when the PROGRAM is not the file:
+#
+#   * it reads its own command line or executable (`paramStr`, `paramCount`,
+#     `commandLineParams`, `getAppFilename`): such suites re-execute
+#     themselves as a helper (`test_stdio_diagnostics.nim` serves DAP when
+#     started with `dap-server`) or locate files beside their binary;
+#   * it reads its own compilation (`std/compilesettings`, `querySetting`):
+#     `test_editor_front_end_observed.nim` rebuilds itself from the parent's
+#     command line and asserts that the main module is itself;
+#   * it ends the process (a bare `quit(…)` / `quit QuitFailure`, not a
+#     method of that name such as a session's `sess.quit()`, and not in a
+#     file that declares its own `quit`): every file after it would not run.
+#     A `quit` this misses is still caught at run time: the batch ends inside
+#     that file, and the files it never reached are compiled as a new batch;
+#   * it carries a per-file configuration (`<file>.nims`, `<file>.nim.cfg`),
+#     which only applies when it is the main module;
+#   * it branches on `isMainModule`, which a file imported into a batch
+#     program is not: its cases would compile away;
+#   * it says so: a line `## ct-lane: own-process — <reason>` in the file, for
+#     a reason no pattern can see.
+#
+# A match inside a comment errs towards a program of its own, which costs time
+# and never correctness.
+test_lane_file_own_process_reason() {
+	local file="$1" base="${1%.nim}" declared
+	declared="$(grep -m1 -oE '^##[[:space:]]*ct-lane:[[:space:]]*own-process.*' "${file}" 2>/dev/null)"
+	if [ -n "${declared}" ]; then
+		printf '%s\n' "declared: ${declared#*own-process}"
+	elif [ -e "${base}.nims" ] || [ -e "${file}.cfg" ] || [ -e "${base}.nim.cfg" ]; then
+		echo "has a per-file configuration"
+	elif grep -qE '\b(paramStr|paramCount|commandLineParams|getAppFilename|getAppDir)\b' "${file}" 2>/dev/null; then
+		echo "reads its own command line or executable"
+	elif grep -qE '\b(querySetting|querySettingSeq)\b|compilesettings' "${file}" 2>/dev/null; then
+		echo "reads its own compilation settings"
+	elif grep -qE '\bisMainModule\b' "${file}" 2>/dev/null; then
+		echo "runs only as the main module (isMainModule)"
+	elif ! grep -qE '\b(proc|func|template|method)[[:space:]]+quit\b' "${file}" 2>/dev/null &&
+		grep -vE '^[[:space:]]*#' "${file}" 2>/dev/null |
+		grep -qE '(^|[^.[:alnum:]_])quit([[:space:]]*\(|[[:space:]]+(Quit|[0-9]))'; then
+		echo "ends the process (quit)"
+	fi
+	return 0
+}
+
 # test_lane_parity_partner ID — the lane that deliberately compiles the SAME
 # files on the other backend, or empty.
 #

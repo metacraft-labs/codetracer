@@ -1395,15 +1395,15 @@ src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/frontend/gpui/
 src/frontend/tui/tests/plat70f-pointer-mutation-control.sha256	src/db-backend/src/db.rs	37cc3dc51b42b9745be8ffc2da6028de505943411ccd6ae95cf21afb5361ff37	390b7f76e4fdfcbd1486a45de90a32991e59cad51d1d1c44d85761305718918a
 src/frontend/viewmodel/tests/unit/plat12-visualiser-mutation-control.sha256	src/common/value_presentation/presenter.nim	745dc7a5faa621ffcaf03869511f81b45474c96b1b7e52f5110fc378f67c6f16	63bad3fc7824dd0afbc2a54868a4e90809aebfa36808b1900f4ba20f5c3523c5
 src/frontend/viewmodel/tests/unit/plat12-visualiser-mutation-control.sha256	src/common/value_presentation/vocabulary.nim	36af0e461faddf27584de41ec4f134d2b2b08c0883725411b4f06888935e4134	5e99039fd1e82b59844939ddad2ba8034a41100a30e60e23b091362e5db0ed04
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466	26ae334d234f6d66d0eedcb3e8310c89d95b0e270d5fd9a8e2ca6018d88a8de1
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466	52d50b186677f3186aa8b17fba4d816eea2f3a5466467216db7330050bd77a69
 src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	justfile	2297e6bc7f88464e6eea0f63a22874be03d711666d1faa42473df03a42aabe0c	f920a414bd37507370f6469f6c225fc240464ba49570de3808421a5771000f5a
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/tui/app/syntax/highlight_producer.nim	54b33221843fd34a7035fae495ae7ae99ce9d9503cd9e8c2ad0ba0b1119110d4	478cc855e3a8e895bc920d957f49b23ecd380053260cfaa50fbddfbc3c740a6b
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/editor/reconcile.nim	78c9b5fca17be52c3a17750d01034086ab9a2fda983a1b8c7189438468edabe4	c21f89e7e976af362cee7b184156fec73fba65e1b429e238d71c5e92f2ca1ab5
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	e40540a6fec27bf9ea5824c6e0c38840f127955a332b692f51ca670197d39518	2468512453f9f6633c8c3e90a139193b612404ab3d06fdadc12c27d0b1638e8d
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_async_examples.nim	6597bb3855b4c8b2615ed078d00550f7217ad8c2e9ee78a73294b7c6e65f74c4	89347bfd93bdd904fbf0cd8a0a9b624f14bbb7cfd24e59890e569674d9b88964
 src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_editor_async_laws.nim	e1997f1637ec54f615456571903246d1f0d82e1b853d1768265c4affe11b1f1e	37888a55ecde67b18c4ef8aaac3cfc60f1cf6541c7b22271cd0fa3850c84f479
-src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466	26ae334d234f6d66d0eedcb3e8310c89d95b0e270d5fd9a8e2ca6018d88a8de1
-src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466	26ae334d234f6d66d0eedcb3e8310c89d95b0e270d5fd9a8e2ca6018d88a8de1
+src/frontend/viewmodel/tests/unit/plat33-collab-mutation-control.sha256	ci/lib/test-lane-files.sh	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466	52d50b186677f3186aa8b17fba4d816eea2f3a5466467216db7330050bd77a69
+src/frontend/viewmodel/tests/unit/plat34-front-end-mutation-control.sha256	ci/lib/test-lane-files.sh	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466	52d50b186677f3186aa8b17fba4d816eea2f3a5466467216db7330050bd77a69
 src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/ui/menu.nim	d59409d694246a873ace51793bc145f53d926ff984ff6dccfd6d88d184ee9bce	8878222a760bd963b5a63165cb48927a092992fb6dd69416bf1ff3f1d2d20364
 # 2026-12-17, D-79 (a program's terminal colours read on the light theme): each
 # coloured run also carries its ansi-fg-N / ansi-bg-N class (terminal_output_model
@@ -1414,9 +1414,11 @@ src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/frontend/viewmod
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/tests/gui/tests/agent-activity-deepreview/plat54-agent-activity-capture.spec.ts	e9457cda7711161d9e5a545f283a646e16a63b10b3b205528bf2542ea15012ae	bd0fc37b152767aa141ddc688393dae17e8ae29ce616b0fa9144dbc4ace71361
 # 2026-12-25, failed cases in the lane runner's summary: run-nim-test-lane.sh hands each
 # file's failed-case count to the lane's total. plat17 and plat70e owe a re-grade for
-# those bytes.
-src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	0a805b940ad82fbe092b38c9fc36aaa242f86b53c967becb5fa00a0bea747646
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	0a805b940ad82fbe092b38c9fc36aaa242f86b53c967becb5fa00a0bea747646
+# those bytes. 2026-12-28, batched TUI lanes: run-nim-test-lane.sh and
+# test-lane-files.sh moved again (one program per lane directory); these lines and
+# the test-lane-files.sh lines above were updated in place.
+src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	0e09dd773f89832db3c5837ea5a6ab2b26292bb09d8d92dfbb2092cf8aae0408
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	0e09dd773f89832db3c5837ea5a6ab2b26292bb09d8d92dfbb2092cf8aae0408
 # Re-grades owed for the entries below.
 src/frontend/tui/tests/plat41-pane-mutation-control.sha256	src/common/trace_source_paths.nim	fb67e65c46297b36f3227a2c896785a2d0cd2effa2e699f575f6443fd0c8b669	589e335e0af56fc34f851363d0a97b791a230344047c8c16b9c4dbd4a9536e83
 src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/index/traces.nim	0edbc074907e16de563028961bc116c9a1718f4ac9480d1ded33ca94ad8adb20	501d901f882962862e0f7c3664effed5710ad276c6d3b599298554691959c316
