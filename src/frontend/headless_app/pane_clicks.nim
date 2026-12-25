@@ -45,6 +45,11 @@ from codetracer_embed import AgentAddContextItem, label,
 # The editor's Nim trace entries (`viewmodels/nim_tracing_vm`).
 from codetracer_embed import NimTraceAction, nimTraceLabelOf,
   nimTraceOperationOf
+# A call-trace row's menu (D-117): the ViewModel's one model of it.
+from codetracer_embed import CallLine, CallArg, CallRow, CallMenuAction,
+  callRowMenuOf, ReturnArgName, Location, crtLeaf, crtExpanded,
+  cmJumpToDefinition, cmJumpToCallSite, cmExpandAllChildren, cmCollapse,
+  cmAddArgumentsToScratchpad, cmCopyFunctionName
 
 type
   ClickGesture* = enum
@@ -96,8 +101,6 @@ const
     ## measured desktop labels above intact: the desktop has no Top entry.
   MaximiseLabel* = "Maximise container"
   MinimiseLabel* = "Minimise container"
-  ExpandCallChildrenLabel* = "Expand Call Children"
-  CollapseCallChildrenLabel* = "Collapse Call Children"
   AddToScratchpadLabel* = "Add to scratchpad"
     ## PLAT-51: the desktop's history-row entry (`ui/value.nim`'s spelling).
   AddValueToScratchpadLabel* = "Add value to scratchpad"
@@ -333,22 +336,64 @@ func editorEditContextMenu*(path: string; line: int; lineText = "";
                           column: column, text: lineText))
   result.addNimTraceEntries(nimTrace)
 
-func callTraceContextMenu*(index: int64; hasChildren,
-                           expanded: bool): ContextMenuModel =
-  ## A call-trace row's right-click menu — `isonim_calltrace_view.
-  ## calltraceRowContextItems`: expand or collapse the call's children.
-  ## (The desktop's "Expand Full Callstack" was removed: it unfolds the
-  ## engine's auto-collapsed calls, `ct/expand-calls` with
-  ## `CallstackInternal`, and no front-end asks the engine to auto-collapse,
-  ## so it changed nothing — measured on the real desktop.)
-  ContextMenuModel(
-    kind: cmkCallTraceRow,
-    target: ContextTarget(pane: paneCalltrace, index: index),
-    entries: @[
-      entry((if hasChildren and expanded: CollapseCallChildrenLabel
-             else: ExpandCallChildrenLabel), caToggleCallChildren,
-            enabled = hasChildren,
-            reason = (if hasChildren: "" else: "the call made no calls"))])
+func contextActionOf*(action: CallMenuAction): ContextAction =
+  ## The native menu's action for an entry of a call-trace row's menu.
+  case action
+  of cmJumpToDefinition: caCallJumpToDefinition
+  of cmJumpToCallSite: caCallJumpToCallSite
+  of cmExpandAllChildren: caCallExpandAllChildren
+  of cmCollapse: caCallCollapse
+  of cmAddArgumentsToScratchpad: caCallAddArgumentsToScratchpad
+  of cmCopyFunctionName: caCallCopyFunctionName
+
+func callMenuActionOf*(action: ContextAction):
+    tuple[ok: bool, action: CallMenuAction] =
+  ## The call-trace row menu's entry a native action names; `ok` false for
+  ## any other action.
+  case action
+  of caCallJumpToDefinition: (true, cmJumpToDefinition)
+  of caCallJumpToCallSite: (true, cmJumpToCallSite)
+  of caCallExpandAllChildren: (true, cmExpandAllChildren)
+  of caCallCollapse: (true, cmCollapse)
+  of caCallAddArgumentsToScratchpad: (true, cmAddArgumentsToScratchpad)
+  of caCallCopyFunctionName: (true, cmCopyFunctionName)
+  else: (false, cmCopyFunctionName)
+
+func callTraceContextMenu*(line: CallLine;
+                           args: openArray[CallArg]): ContextMenuModel =
+  ## A call-trace row's right-click menu — the desktop's
+  ## (`isonim_calltrace_view.calltraceRowContextItems`), both read off
+  ## `CalltraceVM.callRowMenuOf` (D-117, the spec's six entries: an entry
+  ## that does not apply is absent, Collapse on a folded call disabled with
+  ## its reason). The target carries what the entries act on: the call
+  ## (`index`), its function's file and line (`path`, `line`), its name
+  ## (`text`) and its arguments (`values`).
+  var target = ContextTarget(pane: paneCalltrace, index: line.index,
+                             path: line.location.file,
+                             line: line.location.line,
+                             text: (if line.displayName.len > 0:
+                                      line.displayName
+                                    else: line.name))
+  for a in args:
+    if a.name != ReturnArgName:
+      target.values.add (a.name, a.text)
+  result = ContextMenuModel(kind: cmkCallTraceRow, target: target)
+  for e in callRowMenuOf(line, args):
+    result.entries.add entry(e.label, contextActionOf(e.action),
+                             enabled = e.enabled, reason = e.reason)
+
+func callTraceContextMenu*(row: CallRow): ContextMenuModel =
+  ## The same menu for a drawn row (`calltrace_vm.callRowOf`), which keeps
+  ## what the menu needs of its call.
+  let line = CallLine(index: row.index, depth: row.depth, name: row.callee,
+                      hasChildren: row.toggle != crtLeaf,
+                      isExpanded: row.toggle == crtExpanded,
+                      location: Location(file: row.file, line: row.line),
+                      rrTicks: row.rrTicks)
+  var args: seq[CallArg] = @[]
+  for a in row.args:
+    args.add CallArg(name: a.name, text: a.value)
+  callTraceContextMenu(line, args)
 
 func callArgumentContextMenu*(index: int64; name,
                               value: string): ContextMenuModel =
@@ -732,9 +777,11 @@ const ClickInventory*: array[78, ClickBehaviour] = [
   k("K21", "Call trace: toggle", {cgClick}, "expand / collapse children",
     "ct/expand-calls", nsExisting, nsExisting, "PLAT-49 part B"),
   k("K22", "Call trace: row", {cgRightClick},
-    "menu: Expand / Collapse Call Children",
+    "menu: Jump to Definition, Jump to Call Site, Expand All Children, " &
+      "Collapse, Add Arguments to Scratchpad, Copy Function Name",
     "callTraceContextMenu", nsDone, nsDone,
-    "the desktop's \"Expand Full Callstack\" could change nothing and was " &
+    "the spec's six entries (D-117, `CalltraceVM.callRowMenuOf`); the " &
+      "desktop's \"Expand Full Callstack\" could change nothing and was " &
       "removed by PLAT-50"),
   k("K23", "Call trace: argument", {cgRightClick},
     "menu: Add value to scratchpad", "addToScratchpad", nsDone, nsDone),

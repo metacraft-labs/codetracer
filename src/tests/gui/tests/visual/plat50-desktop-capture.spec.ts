@@ -450,7 +450,16 @@ test("PLAT-50: the desktop's caption bar, strips, menu surface and click behavio
   expect(menus.filesNode).toEqual(["Create", "Rename", "Delete", "Edit"]);
   const sort = clicks.eventLogSort as { ascending: unknown; descending: unknown };
   expect(sort.ascending).not.toEqual(sort.descending);
-  expect(menus.callTraceWithChildren).toEqual(["Collapse Call Children"]);
+  // D-117: the spec's entries that apply — all six on `apply_op` (a call
+  // with calls and arguments, made by another), four on the leaf `add`.
+  expect(menus.callTraceWithChildren).toEqual([
+    "Jump to Definition", "Jump to Call Site", "Expand All Children",
+    "Collapse", "Add Arguments to Scratchpad", "Copy Function Name",
+  ]);
+  expect(menus.callTraceLeaf).toEqual([
+    "Jump to Definition", "Jump to Call Site", "Add Arguments to Scratchpad",
+    "Copy Function Name",
+  ]);
   expect(clicks.gutterRightClickMenu).toBe(false);
   expect(menus.editorTextOnBreakpointFirst).toContain("Enable breakpoint");
   expect(menus.editorTextOnBreakpoint).toContain("Enable breakpoint");

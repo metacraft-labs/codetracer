@@ -538,6 +538,26 @@ proc stateMenuEntry(entry: OriginContextMenuEntry): MenuEntry =
       if not action.isNil: action()
       "")
 
+proc callMenuRun(vm: CalltraceVM; lineIndex: int64;
+                 action: CallMenuAction): proc(): string =
+  ## One call-menu entry: the ViewModel's part now, the shell's as
+  ## `{"copy"}`, `{"scratchpadValues": [{"name", "text"}]}` or
+  ## `{"openSource": {"path", "line"}}` (`ui/panel_host.shellAction`). A
+  ## factory, so each entry keeps its own action.
+  result = proc(): string =
+    let o = vm.runCallRowMenu(lineIndex, action)
+    var j = newJObject()
+    if o.copied.len > 0:
+      j["copy"] = %o.copied
+    if o.scratchpad.len > 0:
+      var values = newJArray()
+      for v in o.scratchpad:
+        values.add %*{"name": v.name, "text": v.text}
+      j["scratchpadValues"] = values
+    if o.openPath.len > 0:
+      j["openSource"] = %*{"path": o.openPath, "line": o.openLine}
+    if j.len == 0: "" else: $j
+
 proc menuEntries(pane: string; attr: proc(name: string): string): seq[MenuEntry] =
   let s = session.session
   case pane
@@ -555,13 +575,12 @@ proc menuEntries(pane: string; attr: proc(name: string): string): seq[MenuEntry]
     let index = try: parseInt(attr("data-call-index")) except ValueError: -1
     let line = vm.callLineAt(index)
     if line.index >= 0:
-      let label = if line.hasChildren and line.isExpanded: "Collapse Call Children"
-                  else: "Expand Call Children"
-      let lineIndex = line.index
-      result.add MenuEntry(label: label, enabled: true,
-        run: proc(): string =
-          vm.toggleExpandCallChildren(lineIndex)
-          "")
+      # The spec's menu, as the ViewModel decides it for the row (D-117,
+      # `CalltraceVM.callRowMenu`); what only the shell can do — the
+      # clipboard, the Scratchpad, the editor — goes back to it as JSON.
+      for e in vm.callRowMenu(line.index):
+        result.add MenuEntry(label: e.label, hint: e.reason,
+          enabled: e.enabled, run: callMenuRun(vm, line.index, e.action))
   of "state":
     let vm = s.stateVM
     let path = attr("data-variable-path")

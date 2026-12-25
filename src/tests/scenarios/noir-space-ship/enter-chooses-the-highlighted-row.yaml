@@ -3,8 +3,9 @@ name: noir-space-ship/enter-chooses-the-highlighted-row
 pack: codetracer
 summary: >-
   In an expanded call's context menu, Enter with no row highlighted chooses
-  nothing; Down then Enter chooses Collapse Call Children, which closes the
-  menu and collapses the call.
+  nothing; End, Up, Up then Enter chooses Collapse (the third entry from the
+  end of the spec's menu, D-117), which closes the menu and collapses the
+  call.
 
 stage:
   - use: record-program
@@ -20,8 +21,12 @@ steps:
   - wait: { until: { at: context-menu, present: true }, timeout: 30s }
   - key: Enter
   - expect: { at: context-menu, present: true }
-  - key: Down
-  - expect: { at: context-menu, assert: 'highlights("Collapse Call Children")' }
+  - key: End
+  - expect: { at: context-menu, assert: 'highlights("Copy Function Name")' }
+  - key: Up
+  - expect: { at: context-menu, assert: 'highlights("Add Arguments to Scratchpad")' }
+  - key: Up
+  - expect: { at: context-menu, assert: 'highlights("Collapse")' }
   - key: Enter
   - wait: { until: { at: context-menu, absent: true }, timeout: 10s }
   - wait: { until: { at: 'call-trace/call[name="main"]', expanded: false }, timeout: 30s }

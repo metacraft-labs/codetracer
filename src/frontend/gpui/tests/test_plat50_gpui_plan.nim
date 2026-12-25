@@ -21,7 +21,7 @@
 ##   * K12 / K13 — the code: Ctrl+click and a middle click go to the line; a
 ##     right click opens the desktop's editor menu, and its Run to Cursor
 ##     runs there;
-##   * K22 — a call's menu, and Collapse Call Children collapses it;
+##   * K22 — a call's menu (the spec's entries), and Collapse collapses it;
 ##   * K7 — a tab's menu, and Close removes the tab;
 ##   * K27 / K28 — a value expands; a variable's menu;
 ##   * (K30, the timeline's track, went with the Timeline panel — PLAT-51;)
@@ -325,18 +325,21 @@ suite "PLAT-50 GPUI: the event log, the editor and the timeline":
 
 suite "PLAT-50 GPUI: the call trace, a tab and the variables":
 
-  test "a call's menu: Collapse Call Children collapses it":
-    let applyOp = callIndexOf("apply_op", "left=2")
+  test "a call's menu: the spec's entries, and Collapse collapses it":
+    let applyOp = callIndexOf("apply_op", "left: 2")
     ck applyOp.len > 0
     let plan = windowPlan("click:call:" & applyOp & ":right")
     var labels: seq[string] = @[]
     for (l, _) in plan.menuEntries: labels.add l
-    ck labels == @["Collapse Call Children"]
-    ck plan.menuEntries[0][1] == "true"
+    # D-117: the spec's six entries, all of which apply to `apply_op`.
+    ck labels == @["Jump to Definition", "Jump to Call Site",
+                   "Expand All Children", "Collapse",
+                   "Add Arguments to Scratchpad", "Copy Function Name"]
+    ck plan.menuEntries[3][1] == "true"
     var trace = ""
-    let done = windowPlan("click:call:" & applyOp & ":right,ctx:Collapse Call Children",
+    let done = windowPlan("click:call:" & applyOp & ":right,ctx:Collapse",
                           trace = trace)
-    ck trace.contains("context action toggle-call-children")
+    ck trace.contains("context action call-collapse")
     # The call (apply_op) is collapsed: its toggle says so, its child is gone
     # from the rows (the rows renumber, so the toggle is what is read).
     var toggle = ""
@@ -549,7 +552,7 @@ suite "PLAT-50 GPUI: Files brings a closed editor back (M102, #877)":
 suite "PLAT-50 GPUI: the sweep's other rows":
 
   test "an argument pinned to the scratchpad; its close button removes it":
-    let add = callIndexOf("add", "left=2, right=3")
+    let add = callIndexOf("add", "left: 2, right: 3")
     let plan = windowPlan("click:arg:" & add & "/0:right,ctx:Add value to scratchpad," &
                           "click:tab:scratchpad:left")
     ck plan.viewText("scratchpad").contains("left2")

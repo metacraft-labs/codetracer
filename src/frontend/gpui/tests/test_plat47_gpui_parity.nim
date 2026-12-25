@@ -200,7 +200,7 @@ suite "PLAT-47: the GPUI window at desktop parity":
     var at = 0
     var matched = 0
     for c in calls[0 ..< min(10, calls.len)]:
-      # A row reads "<toggle> callee #index(args) => return"; the desktop's
+      # A row reads "<toggle> callee #index(args) → return"; the desktop's
       # `.call-text` is the callee and index, right before the arguments.
       while at < trace.len and not trace[at].contains(c & "("):
         inc at

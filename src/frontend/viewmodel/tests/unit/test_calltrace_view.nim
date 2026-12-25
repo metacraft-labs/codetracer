@@ -20,7 +20,7 @@ import isonim/testing/mock_dom
 import backend/[backend_service, mock_backend]
 import store/[replay_data_store, types]
 import session_vm
-import viewmodels/calltrace_vm
+import viewmodels/[calltrace_vm, calltrace_navigation]
 import views/isonim_calltrace_view
 import input/[element_press, pane_presses]
 import keymap/[base_keymaps, context_keys, editing_keymap, keymap_router,
@@ -145,8 +145,9 @@ suite "the Call Trace panel":
       if rows.len == 3:
         let ta = rows[0].attributes.getOrDefault("title")
         let tb = rows[1].attributes.getOrDefault("title")
-        check "/lib/poseidon2.nr:42" in ta
-        check "/lib/sha256.nr:7" in tb
+        # D-117 (G11): the file's last two path parts, not the whole path.
+        check "lib/poseidon2.nr:42" in ta
+        check "lib/sha256.nr:7" in tb
         # Two calls of one name are told apart on hover, not only by script.
         check ta != tb
         check "hash" in ta and "hash" in tb
@@ -158,7 +159,7 @@ suite "the Call Trace panel":
       store.updateCalltraceSection(@[d], 0'i64, 1'u64)
       let again = panel.allByClass("calltrace-call-line")
       check again.len == 1 and
-        "/src/other.py:3" in again[0].attributes.getOrDefault("title")
+        "src/other.py:3" in again[0].attributes.getOrDefault("title")
       dispose()
 
   test "the search results follow the engine's answer":
@@ -336,3 +337,78 @@ suite "the call trace's search answer":
 
       session.dispose()
       disposeRoot()
+
+suite "D-117: the Call Trace pane as its spec draws it":
+  ## codetracer-specs GUI/Core-Panes/Call-Trace-Pane.md: the row's search,
+  ## the right-click menu, Jump to Call Site's last step, the tooltip's path,
+  ## and Left on an open call.
+
+  test "a row matches the search by its name, an argument value or its result":
+    let r = callRowOf(line(3, "connect", 1),
+                      @[CallArg(name: "a", text: "\"Depot\""),
+                        CallArg(name: "b", text: "\"Ashford\""),
+                        CallArg(name: ReturnArgName, text: "12")])
+    check r.callRowMatches("conn")
+    check r.callRowMatches("ASHFORD")        # case is ignored
+    check r.callRowMatches("12")             # the result
+    check not r.callRowMatches("a:")         # argument NAMES are not searched
+    check not r.callRowMatches("zzzz")
+    check r.callRowMatches("")               # no query: every row
+
+  test "the menu is the spec's, an entry that doesn't apply left out":
+    proc labels(es: seq[CallMenuEntry]): seq[string] =
+      for e in es: result.add e.label
+    var parent = line(4, "pack", 1, children = true)
+    parent.isExpanded = true
+    let args = @[CallArg(name: "order", text: "1")]
+    check parent.callRowMenuOf(args).labels == @["Jump to Definition",
+      "Jump to Call Site", "Expand All Children", "Collapse",
+      "Add Arguments to Scratchpad", "Copy Function Name"]
+    # A folded call: Collapse stays, greyed, and says why.
+    parent.isExpanded = false
+    let folded = parent.callRowMenuOf(args)
+    check folded.len == 6
+    for e in folded:
+      if e.action == cmCollapse:
+        check not e.enabled
+        check e.reason == "Its calls are already hidden"
+      else:
+        check e.enabled
+    # A root call with no calls, no arguments and no file: only the copy.
+    var root = line(0, "<top-level>", 0)
+    root.location = Location(file: "", line: 0)
+    check root.callRowMenuOf(@[CallArg(name: ReturnArgName, text: "0")]).labels ==
+      @["Copy Function Name"]
+
+  test "a step out that stops on the call's def line is one step short":
+    let site = CallSiteJump(stage: cssSteppingOut, file: "/lib/models.rb",
+                            line: 35, rrTicks: 239'u64)
+    let defLine = DebuggerState(location: Location(file: "/lib/models.rb",
+                                                   line: 34), rrTicks: 238'u64)
+    check isDefinitionStep(defLine, site)
+    # The caller's line, in another file or at another time, is the site.
+    check not isDefinitionStep(DebuggerState(location: Location(
+      file: "/lib/routing.rb", line: 69), rrTicks: 238'u64), site)
+    check not isDefinitionStep(DebuggerState(location: Location(
+      file: "/lib/models.rb", line: 34), rrTicks: 200'u64), site)
+
+  test "the tooltip names the file by its last two path parts":
+    check shortCallPath("/Users/a/project/lib/pricing.rb") == "lib/pricing.rb"
+    check shortCallPath("main.rb") == "main.rb"
+    check shortCallPath("") == ""
+
+  test "Left folds an open call before it moves to the caller":
+    createRoot proc(dispose: proc()) =
+      let (store, vm, mock) = setup()
+      var a = line(0, "main", 0, children = true)
+      a.isExpanded = true
+      let b = line(1, "helper", 1)
+      store.updateCalltraceSection(@[a, b], 0'i64, 2'u64)
+      vm.selectEntry(some(1'i64))
+      vm.selectParent()                         # a leaf: to its caller
+      check vm.selectedEntry.val == some(0'i64)
+      mock.clearReceivedCommands()
+      vm.selectParent()                         # open: fold it, stay
+      check mock.findCommand("ct/collapse-calls").isSome
+      check vm.selectedEntry.val == some(0'i64)
+      dispose()

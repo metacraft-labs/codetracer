@@ -185,6 +185,10 @@ proc applyAction*(session: SessionViewModel; msg: JsonNode): bool =
     of "toggleExpandCallChildren":
       v.toggleExpandCallChildren(a.arg("lineIndex", 0'i64))
     of "doubleClickEntry": v.doubleClickEntry(a.arg("lineIndex", 0'i64))
+    of "expandAllCallChildren":
+      v.expandAllCallChildren(a.arg("lineIndex", 0'i64))
+    of "collapseCall": v.collapseCall(a.arg("lineIndex", 0'i64))
+    of "jumpToCallSite": v.jumpToCallSite(a.arg("lineIndex", 0'i64))
     of "setSearchQuery": v.setSearchQuery(a.arg("query", ""))
     of "setRawIgnorePatterns": v.setRawIgnorePatterns(a.arg("patterns", ""))
     of "selectCall": v.selectCall(a.arg("callKey", ""))

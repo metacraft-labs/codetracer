@@ -39,6 +39,7 @@ from ../communication import emit
 from ../../common/ct_event import InternalAddToScratchpad
 import ../viewmodel/session_vm
 from ../viewmodel/viewmodels/calltrace_vm import followDebuggerCall
+from ../viewmodel/store/types as call_site_types import StepDirection
 from ../viewmodel/viewmodels/state_vm import StateVM
 from ../viewmodel/viewmodels/low_level_code_vm import setShown
 from ../viewmodel/store/replay_data_store import nil
@@ -117,6 +118,10 @@ var shownSession: SessionViewModel
   ## what the panes' key handlers act on (`panelSession`).
 var resolveSession: proc(host: dom_api.Element): SessionViewModel
   ## Which session a host's pane shows (`setPanelSessionResolver`).
+var desktopCallSiteStep*: proc(direction: StepDirection)
+  ## The desktop's toolbar steps (`ui/calltrace` installs them): what a Call
+  ## Trace's "Jump to Call Site" steps with (`CalltraceVM.hostStep`, D-117).
+  ## Nil on a host without them.
 var waiting: seq[PanelMount]
   ## Mounts whose container exists but whose session did not yet.
 var live: seq[PanelMount]
@@ -472,6 +477,10 @@ proc prepare(session: SessionViewModel) =
     const eventLogHere = true
   if calltraceHere and not session.calltraceVM.isNil:
     session.calltraceVM.followDebuggerCall()
+    # "Jump to Call Site" steps out with the toolbar's own step, the one
+    # that moves the desktop's editor (D-117).
+    if not desktopCallSiteStep.isNil:
+      session.calltraceVM.hostStep = desktopCallSiteStep
   # The Event Log marks the current event, and asks for it after a move, as
   # the terminal's and GPUI's do (HSF-D6).
   if eventLogHere and not session.eventLogVM.isNil:
@@ -569,6 +578,9 @@ addToScratchpadHook = proc(name, text: string) =
                         value: rawScratchpadValue(text)))
 
 when defined(ctWasmPanes):
+  proc writeShellClipboard(text: cstring)
+    {.importjs: "(navigator.clipboard ? navigator.clipboard.writeText(#).catch(function(){}) : null)".}
+
   proc shellAction(json: cstring; sessionObj: JsObject) =
     ## What a tab's WebAssembly core asks of the page
     ## (`web_core/web_core_panels.js`'s `onAction`): the parts of a pane's
@@ -598,6 +610,15 @@ when defined(ctWasmPanes):
     if j.hasKey("scratchpad"):
       let v = j["scratchpad"]
       addToScratchpadHook(v{"name"}.getStr, v{"text"}.getStr)
+    # A call's menu (D-117, `web_core.callMenuRun`): its arguments for the
+    # Scratchpad, its name for the clipboard, its source for an editor tab.
+    for v in j{"scratchpadValues"}.getElems:
+      addToScratchpadHook(v{"name"}.getStr, v{"text"}.getStr)
+    if j.hasKey("copy"):
+      writeShellClipboard(cstring(j["copy"].getStr))
+    if j.hasKey("openSource") and not openCallSourceHook.isNil:
+      let src = j["openSource"]
+      openCallSourceHook(src{"path"}.getStr, src{"line"}.getInt)
     if j.hasKey("eventLogColumns") and not session.isNil and
         not session.eventLogVM.isNil:
       # The core's pane changed its columns (a column shown or hidden from

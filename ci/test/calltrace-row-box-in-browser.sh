@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # calltrace-row-box-in-browser.sh — every Call Trace row is exactly its row
-# box, 1.5625em, at every zoom, whatever the row shows.
+# box, 1.5em, at every zoom, whatever the row shows.
 #
 # WHAT THIS ASSERTS
 # -----------------
@@ -12,8 +12,8 @@
 # design-system`), at root font sizes 16, 20, 13 and 12 px set on
 # `documentElement.style.fontSize` as the desktop's zoom sets them:
 #
-#   * every row's toggle is 1.5625 x root — the row box `calltrace.styl`
-#     declares (`.toggle-call` `height: 1.5625em`);
+#   * every row's toggle is 1.5 x root — the row box `calltrace.styl`
+#     declares (`.toggle-call` `height: 1.5em`);
 #   * every row's height equals that box, rows with a return value included;
 #   * the advance from each row's top to the next row's top equals that box,
 #     for every adjacent pair;
@@ -229,7 +229,7 @@ analyse() {
 
 		for size in d["sizes"]:
 		    root, rows = size["root"], size["rows"]
-		    box = 1.5625 * root
+		    box = 1.5 * root
 		    tag = f"{root}px root, box {fmt(box)} px"
 		    ret = [r for r in rows if r["returnText"]]
 		    plain = [r for r in rows if not r["returnText"]]
@@ -344,7 +344,9 @@ css = open(src, encoding="utf-8").read()
 # Each rule names its brand font first and then the stand-in fonts of
 # components/font_stacks.styl (FONT_CODE, FONT_UI), so the rest of the list is
 # matched without being spelled out.
-STRUT = re.compile(r'\.calltrace-view \.return\s*\{\s*font-family:\s*"SpaceMono"[^;}]*;?\s*\}')
+# FONT_CODE is the user's code font when one is set: `var(--ct-code-font,
+# "SpaceMono")`, then the stand-ins.
+STRUT = re.compile(r'\.calltrace-view \.return\s*\{\s*font-family:\s*(?:var\(--ct-code-font,\s*)?"SpaceMono"[^;}]*;?\s*\}')
 ARROW = re.compile(r'(\.calltrace-view \.return-arrow\s*\{\s*font-family:\s*"SpaceGrotesk"[^;}]*;)'
                    r'\s*line-height:\s*1;?(\s*\})')
 def sub(pat, repl):
@@ -382,7 +384,7 @@ run_arm V arm-baseline "vertical-align: top on the arrow and value instead of th
 
 echo "${checks} check(s), ${failures} failure(s)"
 if [ "${failures}" -eq 0 ]; then
-	echo "RESULT: OK — every call-trace row is its 1.5625em box at every zoom, return value or not"
+	echo "RESULT: OK — every call-trace row is its 1.5em box at every zoom, return value or not"
 	exit 0
 fi
 echo "RESULT: FAILED — ${failures} check(s)"

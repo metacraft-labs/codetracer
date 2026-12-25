@@ -104,6 +104,9 @@ import ../../host/native_host
 from ../../viewmodel/sdk/stop_loader import reload, spLowLevelCode
 import ../../host/project_definitions_host   # the checkout's .codetracer/, per session
 import ../../host/session_driver
+from headless_app/context_menu_model import ContextAction, caNone,
+  caCallJumpToDefinition, caCallJumpToCallSite, caCallExpandAllChildren,
+  caCallCollapse   # D-117
 import ./collab_ws_client
 
 export native_host, collab_ws_client
@@ -2589,6 +2592,33 @@ proc applyPaneClick(s: TuiSession; rt: TuiRuntime; c: PaneClickRequest) =
     rt.app.notification = "deleted the breakpoints " &
       (if c.path.len == 0: "in every file" else: "in " & c.path)
     s.refresh(rt)
+  of pcCallMenu:
+    # D-117: a call-trace row menu's entry that needs the session — the
+    # performers GPUI's menu calls too (`session_driver`).
+    let action = parseEnum[ContextAction](c.text, caNone)
+    case action
+    of caCallJumpToDefinition:
+      # The function's source at its line; the recording does not move.
+      let why = s.showFileAt(rt, c.path, max(1, c.line), 1)
+      rt.app.notification =
+        if why.len > 0: why else: "opened " & c.path & ":" & $c.line
+    of caCallJumpToCallSite:
+      let why = session.jumpToCallSite(c.index)
+      if why.len > 0:
+        rt.app.notification = why
+      session.afterMove()
+      rt.app.viewedFile = ""
+      s.refresh(rt)
+      if why.len == 0:
+        s.noteWhere(rt)
+    of caCallExpandAllChildren, caCallCollapse:
+      let why = if action == caCallCollapse: session.collapseCall(c.index)
+                else: session.expandAllCallChildren(c.index)
+      if why.len > 0:
+        rt.app.notification = why
+      else:
+        rt.app.callTrace = s.callTraceModelOf(rt)
+    else: discard
   of pcPointMenu:
     # M76 (codetracer#843): the program menu's breakpoint and tracepoint
     # items, at the editor caret's line — the performer GPUI's menu calls

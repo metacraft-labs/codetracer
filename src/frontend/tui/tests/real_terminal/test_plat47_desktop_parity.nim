@@ -298,7 +298,7 @@ suite "PLAT-47: the terminal shows what the desktop shows":
         let g = glyph(sess, r, c)
         if g in DividerGlyphs: break
         text.add(if g.len == 0 or g == "\0": " " else: g)
-      # PLAT-49 part B: a row is "<toggle> callee #index(args) => return";
+      # PLAT-49 part B: a row is "<toggle> callee #index(args) → return";
       # the desktop's entry is its callee and index.
       var entry = text.strip(chars = {' ', '>'})
       for g in ["▾ ", "▸ ", "· "]:

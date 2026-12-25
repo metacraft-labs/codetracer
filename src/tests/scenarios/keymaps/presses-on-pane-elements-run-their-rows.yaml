@@ -17,7 +17,7 @@ steps:
   - wait: { until: replay-idle, timeout: 180s }
   - wait: { until: call-trace.loaded, timeout: 120s }
   - expect: { at: 'editor[file="main.py"]', assert: "stopped-at(1)" }
-  - click: { at: 'call-trace/call[name="add", arguments="(left=2, right=3)"]', anchor: name }
+  - click: { at: 'call-trace/call[name="add", arguments="(left: 2, right: 3)"]', anchor: name }
     settle: false
   - wait: { until: { at: 'editor[file="main.py"]', assert: "stopped-within(29, 31)" }, timeout: 60s }
   - wait: { until: replay-idle, timeout: 60s }

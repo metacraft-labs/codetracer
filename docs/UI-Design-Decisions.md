@@ -3578,6 +3578,99 @@ src/frontend/styles/components/state.styl :: padding-left: VALUE_CHEVRON_COLUMN
 src/frontend/styles/components/state.styl :: margin-left: (0 - VALUE_CHEVRON_COLUMN)
 ```
 
+### D-117: The Call Trace follows its spec: chevrons, `name: value`, the spec's menu
+
+Nikolay, 2026-12-25, after the Call Trace review (part77): "go with your
+suggestions and follow Zahary's spec". The spec is codetracer-specs
+`GUI/Core-Panes/Call-Trace-Pane.md`; its wording is used as written.
+
+- **Rows.** A row is 24px tall and each level of calls is 20px further in
+  (the spec's sizes; it used to be 8px). The row reads
+  `name #N(arg: value, …) → result`: a colon and a space after each argument
+  name, and an arrow before the result. The text is built once
+  (`callRowSegments`), so the desktop, the terminal and the GPUI app read the
+  same row. The call number (#N) and `self` stay.
+- **No false `…`.** A row whose text fits shows no `…`. The check that
+  decides used to count the row's characters in the interface font, which
+  is wider than the code font the row is drawn in, so rows that fit got a
+  `…` once they came near the edge. The row's box now has the code font,
+  so the check measures what is drawn.
+- **Colours.** Argument names, brackets and the arrow are the label grey.
+  Argument values and the result are the orange Variables uses for values
+  (`colors-ui-text-warning-primary`). This replaces the green arguments and
+  blue results the row had (`CALLTRACE_ARGS_COLOR`,
+  `CALLTRACE_RETURN_COLOR`). Those constants stay defined for D-78's guard
+  but the row no longer reads them.
+- **Chevrons.** The ⊟ / ⊞ boxes are the design system's chevrons (D-57):
+  pointing right when the call is folded, down when it is open, in the icon
+  grey. The chevron's line is 1px. It sits in a 14px square with a 1px
+  outline and 2px corners, in the same colour as the chevron (Nikolay,
+  2026-12-25), so a call that has calls reads as a button. The call the
+  debugger is in has a yellow chevron and square. The tree's guide lines are
+  1px too (were 0.5px), in the border grey, drawn on whole screen pixels.
+  The square is filled with the panel's background (the row's hover or
+  selected fill on those rows), so the guide line does not show through it. The click target is still
+  20px wide (D-70). This replaces the two-colour box pictures for the rows.
+  D-86's picture files stay.
+- **Selection.** The selected row is no longer bold. In the light theme it
+  takes the list's selected fill, so it no longer looks like a hovered row.
+  There are no alternating row colours.
+- **Menu.** A right-click on a row offers the spec's six entries, in its
+  order and wording: Jump to Definition, Jump to Call Site, Expand All
+  Children, Collapse, Add Arguments to Scratchpad, Copy Function Name. An
+  entry that doesn't apply to the call is left out: a top-level call has no
+  call site, a call that made no calls has nothing to expand, a call with no
+  arguments has nothing to add. Collapse on a call whose children are already
+  hidden stays in the menu but greyed, saying "Its calls are already hidden".
+  - Jump to Definition opens the function's file at its line and doesn't move
+    the debugger.
+  - Jump to Call Site goes to the line in the caller that made the call: to
+    the call, then one step out backwards.
+  - The model is `callRowMenuOf`; the desktop and the WebAssembly panes both
+    read it. A right-click on an argument keeps its own menu (Add value to
+    scratchpad).
+- **Search.** As the spec says, "matching entries are highlighted while
+  non-matching entries are dimmed". A row matches when its name, an argument
+  value or its result contains the text. Its name gets the editor's
+  find-match fill, and every other row drops to 40 % opacity. The line under
+  the field counts the matches ("9 matching calls"). The engine only searches
+  names, so when it finds none but a shown row has the text in a value, the
+  line says so ("No call names match “Ashford” · 12 calls here have it in a
+  value"). Otherwise it says "No calls match “…”".
+- **Click and keys.** One click on a row selects it and goes to that call.
+  Once a click or Tab puts the focus in the pane, the arrow keys work:
+  - ↑ ↓ move the selection.
+  - → opens a folded call, then moves to its first child.
+  - ← folds an open call, then moves to its caller.
+- **Tooltip.** The row's tooltip ends with the file's last two path parts
+  and the line ("Module#shipping_for — lib/pricing.rb:17"), not the full
+  path.
+- **Spacing.** The pane's top inset is 8px, like every panel (D-11). It used
+  to add its own padding on top of that.
+
+```guard
+src/frontend/viewmodel/viewmodels/calltrace_vm.nim :: CallRowIndentPx* = 20
+src/frontend/viewmodel/viewmodels/calltrace_vm.nim :: result.add CallSegment(kind: csPunct, text: ": ", arg: i + 1)
+src/frontend/viewmodel/viewmodels/calltrace_vm.nim :: result.add CallSegment(kind: csReturnArrow, text: " → ")
+src/frontend/viewmodel/viewmodels/calltrace_vm.nim :: cmJumpToDefinition = "Jump to Definition"
+src/frontend/viewmodel/viewmodels/calltrace_vm.nim :: cmJumpToCallSite = "Jump to Call Site"
+src/frontend/viewmodel/viewmodels/calltrace_vm.nim :: cmExpandAllChildren = "Expand All Children"
+src/frontend/viewmodel/viewmodels/calltrace_vm.nim :: cmCollapse = "Collapse"
+src/frontend/viewmodel/viewmodels/calltrace_vm.nim :: cmAddArgumentsToScratchpad = "Add Arguments to Scratchpad"
+src/frontend/viewmodel/viewmodels/calltrace_vm.nim :: cmCopyFunctionName = "Copy Function Name"
+src/frontend/styles/components/calltrace.styl :: mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
+src/frontend/styles/components/calltrace.styl :: mask-image: ICON_CHEVRON_DOWN
+src/frontend/styles/components/calltrace.styl :: color: colors-ui-icon-highlight-primary
+src/frontend/styles/components/calltrace.styl :: border: 0.0625rem solid currentColor
+src/frontend/styles/components/calltrace.styl :: shape-rendering: crispEdges
+src/frontend/styles/components/calltrace.styl :: background-color: colors-ui-surface-base-panel
+src/frontend/viewmodel/views/isonim_calltrace_view.nim :: r.setAttribute(line, "stroke-width", "1")
+src/frontend/styles/components/calltrace.styl :: .calltrace-row.search-dim
+src/frontend/styles/components/calltrace.styl :: background-color: colors-editor-surface-find-match
+src/frontend/styles/components/calltrace.styl :: background: by-mode(colors-editor-surface-select, colors-ui-surface-primary-secondary-hover) !important
+src/frontend/viewmodel/viewmodels/calltrace_navigation.nim :: if here.get.hasChildren and here.get.isExpanded:
+```
+
 ### D-118: A value pinned from the code opens, and a narrow Scratchpad cuts names too
 
 Nikolay, 2026-12-25, after checking part76 on Linux, where the Scratchpad is

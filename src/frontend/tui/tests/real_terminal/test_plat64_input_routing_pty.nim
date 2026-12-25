@@ -153,7 +153,7 @@ suite "PLAT-64 on a real terminal":
     ck afterCtrl != afterChord
     # The plain press on `sub` (10 - 4), elsewhere than where the debugger is
     # now (inside the first `add`): the element's own operation goes there.
-    let (r1, c1) = sess.callRow("sub #", "(left=10, right=4)")
+    let (r1, c1) = sess.callRow("sub #", "(left: 10, right: 4)")
     sess.press(r1, c1 + 2)
     let afterPress = sess.settled
     ck r1 >= 0

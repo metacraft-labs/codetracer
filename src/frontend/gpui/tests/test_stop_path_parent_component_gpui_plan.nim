@@ -171,9 +171,9 @@ suite "a stop path with a `..` component, in the GPUI window":
   var geom = newJNull()
   let start = if mr.len > 0: windowPlan("", mr, geom) else: newJNull()
   let body = if mr.len > 0: geom.calltraceBody else: @[]
-  let addRow = if mr.len > 0: start.callRowOf("add", "left=2, right=3") else: nil
+  let addRow = if mr.len > 0: start.callRowOf("add", "left: 2, right: 3") else: nil
   let scaleRow =
-    if mr.len > 0: start.callRowOf("scale", "value=5, factor=4") else: nil
+    if mr.len > 0: start.callRowOf("scale", "value: 5, factor: 4") else: nil
 
   test "clicking `add` in the call trace shows helpers.py's source":
     ck mr.len > 0

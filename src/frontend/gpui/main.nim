@@ -12798,6 +12798,32 @@ proc runContextAction(r: GpuiRenderer; action: ContextAction;
     if why.len > 0:
       traceGesture("calltrace toggle failed: " & why)
     redrawCalltrace(r)
+  of caCallJumpToDefinition:
+    # D-117: the function's source at its line; the recording does not move.
+    let why = openProblemFile(r, target.path, max(1, target.line), 1)
+    traceGesture("calltrace: " &
+                 (if why.len > 0: why
+                  else: "opened " & target.path & ":" & $target.line))
+  of caCallJumpToCallSite:
+    # D-117: to the call, then one step out backwards (`session_driver`).
+    let why = gSession.jumpToCallSite(target.index)
+    if why.len > 0:
+      traceGesture("calltrace jump to call site failed: " & why)
+    afterMove(r)
+  of caCallExpandAllChildren, caCallCollapse:
+    let why = if action == caCallCollapse: gSession.collapseCall(target.index)
+              else: gSession.expandAllCallChildren(target.index)
+    if why.len > 0:
+      traceGesture("calltrace " & $action & " failed: " & why)
+    redrawCalltrace(r)
+  of caCallAddArgumentsToScratchpad:
+    for (name, value) in target.values:
+      gSession.addToScratchpad(name, value)
+    traceGesture("scratchpad " &
+                 $gSession.session.scratchpadVM.entries.val.len & " value(s)")
+    redrawPaneOf(r, paneScratchpad)
+  of caCallCopyFunctionName:
+    copyToClipboard(target.text, "the function name")
   of caToggleValueHistory:
     showValueHistory(r, target.path)
   of caShowValueOrigin:
@@ -15187,8 +15213,8 @@ proc onPaneClick(c: GPaneClick) =
     let line = lines[local.int]
     runElementGesture(r, gestureOfClick(c), paneCalltrace, ekRow,
                       ContextTarget(pane: paneCalltrace, index: c.index),
-                      menu = callTraceContextMenu(c.index, line.hasChildren,
-                                                  line.isExpanded),
+                      menu = callTraceContextMenu(line,
+                        store.calltrace.args.val.getOrDefault(line.callKey)),
                       x = c.x, y = c.y)
   of gcpCallArg:
     # K23: an argument's menu (a left press is the row's, `clickCalltrace`).

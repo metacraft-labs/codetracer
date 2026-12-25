@@ -1162,7 +1162,7 @@ proc readCallTrace(ctx: GuiContext; f: Frame; t: var Tree; b: PaneBox) =
       if not ok: continue
       name = parsed
     if name.len == 0: continue
-    # the arguments as drawn, with the return after them (`(left=2, right=3) => 5`)
+    # the arguments as drawn, with the return after them (`(left: 2, right: 3) → 5`)
     var args = ""
     let o = r.text.find('(')
     if o >= 0: args = r.text[o .. ^1].strip

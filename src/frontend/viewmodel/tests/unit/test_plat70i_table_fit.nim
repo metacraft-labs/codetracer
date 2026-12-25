@@ -160,7 +160,7 @@ suite "PLAT-70 Part I: fit or scroll (§5.5.2)":
 suite "PLAT-70 Part I: composite columns (§5.5.3)":
 
   test "the Call Trace's floor: the deepest indent + name + …":
-    let shallow = callFitRow(2, 4, 60)            # `main #1(a=…, …)`
+    let shallow = callFitRow(2, 4, 60)            # `main #1(a: …, …)`
     let deep = callFitRow(40, 10, 14)
     ck shallow.floorUnits == 2 + 4 + 1
     ck shallow.wholeUnits == 62

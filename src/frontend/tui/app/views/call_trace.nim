@@ -228,7 +228,7 @@ proc callOf*(r: CallTraceRow): CallRow =
 proc rowText*(r: CallTraceRow): string =
   ## The row as the terminal draws it: indented by depth, the toggle, the
   ## desktop's `.call-text` (`evaluate #3`), its `.call-args`
-  ## (`(expression=2 + 3)`) and its `.return` (` => 5`).
+  ## (`(expression: 2 + 3)`) and its `.return` (` → 5`).
   for seg in callRowSegments(r.callOf):
     result.add seg.text
 

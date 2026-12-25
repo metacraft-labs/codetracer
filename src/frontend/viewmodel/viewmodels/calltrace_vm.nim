@@ -59,6 +59,26 @@ const
   CALLTRACE_BUFFER* = LeadRows
 
 type
+  CallSiteStage* = enum
+    cssIdle
+    cssJumping
+      ## The jump to the call was sent; its landing is awaited.
+    cssSteppingOut
+      ## The step out of the call, backwards, was sent; its landing is
+      ## awaited.
+
+  CallSiteJump* = object
+    stage*: CallSiteStage
+    file*: string
+      ## The call's file, where its first steps are.
+    line*: int
+    rrTicks*: uint64
+      ## The call's row: its first body line and the tick it starts at.
+    fromTicks*: uint64
+    fromLine*: int
+      ## Where the debugger was when the stage began: a move is told by
+      ## leaving it.
+
   CalltraceSearchResult* = object
     ## One match of the backend's full-trace call search
     ## (`ct/search-calltrace`), as the search-results list draws and jumps to
@@ -187,6 +207,17 @@ type
     backendSearchTotal*: Signal[int]
       ## How many calls match in the whole trace — more than
       ## `backendSearchResults` holds when the window cut the answer short.
+    backendSearchQuery*: Signal[string]
+      ## The query `backendSearchResults` answers: "" until an answer lands.
+      ## The pane says "No calls match" only for a query that WAS answered
+      ## with none, not while one is in flight (D-117).
+    hostStep*: proc(direction: StepDirection)
+      ## How "Jump to Call Site" steps once its jump has landed
+      ## (`jumpToCallSite`). Nil: the store's own step (`requestStep`). The
+      ## desktop sets it to its toolbar's steps, the ones that move its
+      ## editor (`ui/panel_host`).
+    callSite: CallSiteJump
+      ## A "Jump to Call Site" under way (the effect in `createCalltraceVM`).
     followsDebuggerCall*: bool
       ## Whether the selection follows the call the debugger is in after
       ## every move (`followDebuggerCall`). The desktop and the web turn it
@@ -336,10 +367,12 @@ const
     ## decoders now fill from the call's `returnValue`.
   CallRowIndentCells* = 2
     ## A text medium's indent per depth level.
-  CallRowIndentPx* = 8
-    ## A pixel medium's indent per depth level — the desktop's `.call-depth`
-    ## offset (measured 8 px a level, 2026-10-17), which GPUI draws too. The
-    ## web view and GPUI both take it from here, and a pane's reporter divides
+  CallRowIndentPx* = 20
+    ## A pixel medium's indent per depth level: 20 px, the spec's
+    ## `CALL_OFFSET_WIDTH_PX` (codetracer-specs GUI/Core-Panes/Call-Trace-Pane.md,
+    ## "Visual Design"; D-117 — it was 8 px, less than the toggle, so a
+    ## child's toggle overlapped its parent's). GPUI draws it too. The web
+    ## view and GPUI both take it from here, and a pane's reporter divides
     ## its width by it to say how many levels fit (`pane_viewport`).
   CallToggleGlyphs*: array[CallRowToggle, string] = ["·", "▾", "▸"]
     ## A text medium's toggles: the desktop's dot, collapse and expand icons.
@@ -371,7 +404,10 @@ func callRowOf*(line: CallLine; args: seq[CallArg];
 func callRowSegments*(r: CallRow; indent = true): seq[CallSegment] =
   ## The row's parts in order: indent, toggle, callee, index, the argument
   ## list (always, `()` for none — the desktop's `.call-args` draws the
-  ## parentheses for every row), and ` => value` when the call returned one.
+  ## parentheses for every row), and ` → value` when the call returned one.
+  ## The spec's form, `name(arg: value, …) → result` (codetracer-specs
+  ## GUI/Core-Panes/Call-Trace-Pane.md, "Node Display"; D-117), with the
+  ## call's `#index` after its name.
   if indent and r.depth > 0:
     result.add CallSegment(kind: csIndent,
                            text: repeat(" ", r.depth * CallRowIndentCells))
@@ -384,11 +420,11 @@ func callRowSegments*(r: CallRow; indent = true): seq[CallSegment] =
     if i > 0:
       result.add CallSegment(kind: csPunct, text: ", ")
     result.add CallSegment(kind: csArgName, text: a.name, arg: i + 1)
-    result.add CallSegment(kind: csPunct, text: "=", arg: i + 1)
+    result.add CallSegment(kind: csPunct, text: ": ", arg: i + 1)
     result.add CallSegment(kind: csArgValue, text: a.value, arg: i + 1)
   result.add CallSegment(kind: csPunct, text: ")")
   if r.hasReturn:
-    result.add CallSegment(kind: csReturnArrow, text: " => ")
+    result.add CallSegment(kind: csReturnArrow, text: " → ")
     result.add CallSegment(kind: csReturnValue, text: r.returnValue)
 
 func callRowText*(r: CallRow; indent = false): string =
@@ -398,6 +434,24 @@ func callRowText*(r: CallRow; indent = false): string =
     if seg.kind notin {csToggle}:
       result.add seg.text
   result = result.strip(leading = true, trailing = false)
+
+func callRowMatches*(r: CallRow; query: string): bool =
+  ## Whether the row matches the pane's search: `query` occurs, ignoring
+  ## case, in the call's name, one of its argument values or its return
+  ## value — the three the spec's filter box searches (codetracer-specs
+  ## GUI/Core-Panes/Call-Trace-Pane.md § Search). An empty query matches
+  ## every row. Rows that match are highlighted and the others dimmed
+  ## (D-117); the engine's `ct/search-calltrace` still answers the results
+  ## list over the whole trace, by name.
+  let q = query.strip.toLowerAscii
+  if q.len == 0:
+    return true
+  if q in r.callee.toLowerAscii:
+    return true
+  for a in r.args:
+    if q in a.value.toLowerAscii:
+      return true
+  r.hasReturn and q in r.returnValue.toLowerAscii
 
 # ---------------------------------------------------------------------------
 # Actions
@@ -635,18 +689,23 @@ proc toggleExpand*(vm: CalltraceVM; lineIndex: int64) =
     nodes.incl(lineIndex)
   vm.expandedNodes.val = nodes
 
-proc toggleExpandCallChildren*(vm: CalltraceVM; lineIndex: int64) =
-  ## Send an expand or collapse request to the backend for the calltrace
-  ## entry at `lineIndex`. Looks up the line in the store to determine
-  ## its current expand state and call key, then sends the appropriate
-  ## DAP command ("ct/expand-calls" or "ct/collapse-calls").
-  ##
-  ## After changing the expand state, sends a calltrace section reload
-  ## request so the backend returns the updated line data. This matches
-  ## the legacy Karax pattern: toggleCalls() + loadLines().
-  if vm.actionSink.forwards("calltrace", "toggleExpandCallChildren",
-      %*{"lineIndex": lineIndex}):
-    return
+proc lineAtIndex(vm: CalltraceVM; lineIndex: int64): Option[CallLine] =
+  ## The held row whose trace index is `lineIndex`, or none when the store's
+  ## section does not hold it.
+  let lines = vm.store.calltrace.lines.val
+  let offset = lineIndex - vm.store.calltrace.startLineIndex.val
+  if offset >= 0 and offset < lines.len.int64:
+    some(lines[offset.int])
+  else:
+    none(CallLine)
+
+proc showCallChildren(vm: CalltraceVM; lineIndex: int64; show: bool) =
+  ## Send `ct/expand-calls` (`show`) or `ct/collapse-calls` for the call at
+  ## `lineIndex`, then reload the section. The engine's expand opens EVERY
+  ## call under this one (`Calltrace::change_expand_state` sets each
+  ## descendant expanded), which is what the spec's "Expand All Children"
+  ## asks (codetracer-specs GUI/Core-Panes/Call-Trace-Pane.md § Context
+  ## Menu); its collapse hides them all.
   let lines = vm.store.calltrace.lines.val
   let startIdx = vm.store.calltrace.startLineIndex.val
   let offset = lineIndex - startIdx
@@ -654,7 +713,7 @@ proc toggleExpandCallChildren*(vm: CalltraceVM; lineIndex: int64) =
     let line = lines[offset.int]
     if not line.hasChildren:
       return
-    let command = if line.isExpanded: "ct/collapse-calls" else: "ct/expand-calls"
+    let command = if show: "ct/expand-calls" else: "ct/collapse-calls"
     # "Expanding or collapsing a row is not activating it" (Click-
     # Navigation.md §3.3), and an expansion change keeps a row's identity,
     # not its index (Scrollbar-Scrubbers.md §3 item 6). The reload below
@@ -681,6 +740,35 @@ proc toggleExpandCallChildren*(vm: CalltraceVM; lineIndex: int64) =
     # re-ask of an identical request.
     vm.store.requestTracker.forget("load-calltrace")
     vm.requestWindow(force = true)
+
+
+proc toggleExpandCallChildren*(vm: CalltraceVM; lineIndex: int64) =
+  ## Expand or collapse the children of the calltrace entry at `lineIndex`,
+  ## whichever it is not now (the row's chevron, `→` / `←`).
+  if vm.actionSink.forwards("calltrace", "toggleExpandCallChildren",
+      %*{"lineIndex": lineIndex}):
+    return
+  let line = vm.lineAtIndex(lineIndex)
+  if line.isSome:
+    vm.showCallChildren(lineIndex, show = not line.get.isExpanded)
+
+proc expandAllCallChildren*(vm: CalltraceVM; lineIndex: int64) =
+  ## The menu's "Expand All Children": open every call under this one, also
+  ## when the call itself is open and only some descendants are folded.
+  if vm.actionSink.forwards("calltrace", "expandAllCallChildren",
+      %*{"lineIndex": lineIndex}):
+    return
+  vm.showCallChildren(lineIndex, show = true)
+
+proc collapseCall*(vm: CalltraceVM; lineIndex: int64) =
+  ## The menu's "Collapse": fold this call's children. A call already folded
+  ## is left as it is.
+  if vm.actionSink.forwards("calltrace", "collapseCall",
+      %*{"lineIndex": lineIndex}):
+    return
+  let line = vm.lineAtIndex(lineIndex)
+  if line.isSome and line.get.isExpanded:
+    vm.showCallChildren(lineIndex, show = false)
 
 proc calltraceJumpArgs*(location: Location; rrTicks: uint64;
                         codeGeneration: int): JsonNode =
@@ -734,6 +822,184 @@ proc doubleClickEntry*(vm: CalltraceVM; lineIndex: int64) =
     vm.store.requestHistoricalNavigation("ct/calltrace-jump",
       calltraceJumpArgs(line.location, line.rrTicks, line.codeGeneration))
 
+func hasCallSite*(line: CallLine): bool =
+  ## Whether the call was made by another recorded call, so there is a line
+  ## that made it: every call but a root (depth 0).
+  line.depth > 0
+
+proc stepCallSite(vm: CalltraceVM; direction: StepDirection) =
+  if not vm.hostStep.isNil:
+    vm.hostStep(direction)
+  else:
+    vm.store.requestStep(direction)
+
+func isDefinitionStep*(landing: DebuggerState; site: CallSiteJump): bool =
+  ## Whether a step out of the call, backwards, stopped on the call's own
+  ## `def` line rather than on the line that made the call. Some recorders
+  ## (Ruby's) record the function's first line as a step of the CALLER, so
+  ## the engine's step out ends there: in the call's file, above its first
+  ## body line, at the tick right before the call's. One more step back is
+  ## then the call site.
+  landing.location.file == site.file and
+    landing.location.line < site.line and
+    landing.rrTicks + 1'u64 == site.rrTicks
+
+proc jumpToCallSite*(vm: CalltraceVM; lineIndex: int64) =
+  ## The menu's "Jump to Call Site": go to where the call at `lineIndex` was
+  ## made (codetracer-specs GUI/Core-Panes/Call-Trace-Pane.md § Context
+  ## Menu). The engine names no call site of its own, so this goes to the
+  ## call (`ct/calltrace-jump`, the row's own jump), then steps out of it
+  ## BACKWARDS, which stops on the caller's line at the moment of the call
+  ## (and, after a recorder's definition step, one step further back:
+  ## `isDefinitionStep`).
+  ##
+  ## Each step waits for the move before it to LAND — the debugger's first
+  ## move away from where it stood — not for an answer: the desktop routes
+  ## the answers past the store, so they never arrive here. Sent at once, a
+  ## step would start from the stop before the jump. A jump that lands in
+  ## another file (it went wrong) ends the sequence.
+  if vm.actionSink.forwards("calltrace", "jumpToCallSite",
+      %*{"lineIndex": lineIndex}):
+    return
+  let line = vm.lineAtIndex(lineIndex)
+  if line.isNone or not line.get.hasCallSite:
+    return
+  let l = line.get
+  let dbg = vm.store.debugger.val
+  vm.callSite = CallSiteJump(stage: cssJumping, file: l.location.file,
+    line: l.location.line, rrTicks: l.rrTicks,
+    fromTicks: dbg.rrTicks, fromLine: dbg.location.line)
+  if dbg.rrTicks == l.rrTicks and dbg.location.file == l.location.file and
+      dbg.location.line == l.location.line:
+    # Already at the call: nothing would move, so nothing would land.
+    vm.callSite.stage = cssSteppingOut
+    vm.stepCallSite(sdReverseStepOut)
+    return
+  vm.store.requestHistoricalNavigation("ct/calltrace-jump",
+    calltraceJumpArgs(l.location, l.rrTicks, l.codeGeneration))
+
+proc landCallSiteJump(vm: CalltraceVM; dbg: DebuggerState) =
+  ## A debugger move during a "Jump to Call Site": the next step of it.
+  if vm.callSite.stage == cssIdle:
+    return
+  if dbg.rrTicks == vm.callSite.fromTicks and
+      dbg.location.line == vm.callSite.fromLine:
+    return   # not moved yet (a status change on the same stop)
+  case vm.callSite.stage
+  of cssIdle:
+    discard
+  of cssJumping:
+    if dbg.location.file != vm.callSite.file:
+      vm.callSite.stage = cssIdle
+      return
+    vm.callSite.stage = cssSteppingOut
+    vm.callSite.fromTicks = dbg.rrTicks
+    vm.callSite.fromLine = dbg.location.line
+    vm.stepCallSite(sdReverseStepOut)
+  of cssSteppingOut:
+    vm.callSite.stage = cssIdle
+    if dbg.isDefinitionStep(vm.callSite):
+      vm.stepCallSite(sdBackward)
+
+# ---------------------------------------------------------------------------
+# A call row's right-click menu
+# ---------------------------------------------------------------------------
+#
+# The spec's six entries, in its order and words (codetracer-specs
+# GUI/Core-Panes/Call-Trace-Pane.md § Context Menu; D-117). An entry that does
+# not apply to the row is ABSENT; one that applies but cannot run now is
+# disabled with its reason on the row (`context_menu_item.disabled`).
+
+type
+  CallMenuAction* = enum
+    cmJumpToDefinition = "Jump to Definition"
+      ## Open the call's source, where its function starts, without moving
+      ## the debugger. The host opens the file (`CallMenuOutcome.openPath`).
+    cmJumpToCallSite = "Jump to Call Site"
+      ## Go to where the call was made (`jumpToCallSite`).
+    cmExpandAllChildren = "Expand All Children"
+      ## Open every call under this one (`expandAllCallChildren`).
+    cmCollapse = "Collapse"
+      ## Fold this call's children (`collapseCall`).
+    cmAddArgumentsToScratchpad = "Add Arguments to Scratchpad"
+      ## Each argument becomes a Scratchpad entry
+      ## (`CallMenuOutcome.scratchpad`, which the host sends).
+    cmCopyFunctionName = "Copy Function Name"
+      ## The host writes `CallMenuOutcome.copied` to the clipboard.
+
+  CallMenuEntry* = object
+    action*: CallMenuAction
+    label*: string
+    enabled*: bool
+    reason*: string
+      ## Why a disabled entry cannot run, shown on its row.
+
+  CallMenuOutcome* = object
+    ## What a menu entry leaves for the host to do: what only a host can.
+    copied*: string
+    scratchpad*: seq[tuple[name, text: string]]
+    openPath*: string
+    openLine*: int
+
+func callRowMenuOf*(line: CallLine; args: openArray[CallArg]): seq[CallMenuEntry] =
+  ## The menu of the row `line`, whose call has the arguments `args` (its
+  ## `__return` is not one). Pure, so every front-end shows the same entries.
+  proc entry(a: CallMenuAction; enabled = true; reason = ""): CallMenuEntry =
+    CallMenuEntry(action: a, label: $a, enabled: enabled, reason: reason)
+  if line.location.file.len > 0:
+    result.add entry(cmJumpToDefinition)
+  if line.hasCallSite:
+    result.add entry(cmJumpToCallSite)
+  if line.hasChildren:
+    result.add entry(cmExpandAllChildren)
+    result.add entry(cmCollapse, enabled = line.isExpanded,
+                     reason = (if line.isExpanded: ""
+                               else: "Its calls are already hidden"))
+  var hasArgs = false
+  for a in args:
+    if a.name != ReturnArgName:
+      hasArgs = true
+  if hasArgs:
+    result.add entry(cmAddArgumentsToScratchpad)
+  result.add entry(cmCopyFunctionName)
+
+proc callArgsOf(vm: CalltraceVM; line: CallLine): seq[CallArg] =
+  let argsTable = vm.store.calltrace.args.val
+  if line.callKey.len > 0 and line.callKey in argsTable:
+    result = argsTable[line.callKey]
+
+proc callRowMenu*(vm: CalltraceVM; lineIndex: int64): seq[CallMenuEntry] =
+  ## The menu of the held row at trace index `lineIndex` (`callRowMenuOf`);
+  ## empty when the store does not hold it.
+  let line = vm.lineAtIndex(lineIndex)
+  if line.isSome:
+    result = callRowMenuOf(line.get, vm.callArgsOf(line.get))
+
+proc runCallRowMenu*(vm: CalltraceVM; lineIndex: int64;
+                     action: CallMenuAction): CallMenuOutcome =
+  ## Do `action` on the held row at `lineIndex`: the ViewModel's part here,
+  ## the host's part in the outcome.
+  let found = vm.lineAtIndex(lineIndex)
+  if found.isNone:
+    return
+  let line = found.get
+  case action
+  of cmJumpToDefinition:
+    result.openPath = line.location.file
+    result.openLine = line.location.line
+  of cmJumpToCallSite:
+    vm.jumpToCallSite(lineIndex)
+  of cmExpandAllChildren:
+    vm.expandAllCallChildren(lineIndex)
+  of cmCollapse:
+    vm.collapseCall(lineIndex)
+  of cmAddArgumentsToScratchpad:
+    for a in vm.callArgsOf(line):
+      if a.name != ReturnArgName:
+        result.scratchpad.add (a.name, a.text)
+  of cmCopyFunctionName:
+    result.copied = if line.displayName.len > 0: line.displayName else: line.name
+
 proc applySearchAnswer*(vm: CalltraceVM; body: JsonNode) =
   ## Apply the body of a `ct/search-calltrace` answer (`{"calls": [...],
   ## "total"}`, the replay server's `CallSearchResponseBody`). Each call is
@@ -782,11 +1048,13 @@ proc setSearchQuery*(vm: CalltraceVM; query: string) =
     async_compat.onComplete(vm.store.backend.send("ct/search-calltrace", args),
       proc(response: JsonNode) =
         if theVm.searchQuery.val == query and responseSucceeded(response):
-          theVm.applySearchAnswer(responseBody(response)),
+          theVm.applySearchAnswer(responseBody(response))
+          theVm.backendSearchQuery.val = query,
       proc(message: string) = discard)
   else:
     vm.backendSearchResults.val = @[]
     vm.backendSearchTotal.val = 0
+    vm.backendSearchQuery.val = ""
 
 proc setBackendSearchResults*(vm: CalltraceVM;
     results: seq[CalltraceSearchResult]) =
@@ -794,6 +1062,7 @@ proc setBackendSearchResults*(vm: CalltraceVM;
   ## component, and fixtures.
   vm.backendSearchResults.val = results
   vm.backendSearchTotal.val = results.len
+  vm.backendSearchQuery.val = vm.searchQuery.val
 
 proc revealRow(vm: CalltraceVM; row: int64) =
   ## Scroll the pane so `row` is in the middle of the rows it shows: the
@@ -1203,6 +1472,7 @@ proc createCalltraceVM*(store: ReplayDataStore;
       backendSearchResults: backendSearchResults,
       revealScroll: revealScroll,
       backendSearchTotal: createSignal(0),
+      backendSearchQuery: createSignal(""),
       rowHeightPx: rowHeightPx,
       fallbackStack: fallbackStack,
       processEntries: processEntries,
@@ -1310,6 +1580,12 @@ proc createCalltraceVM*(store: ReplayDataStore;
           return
         followedStop = stop
         vm.selectCall(lines[at.int].callKey))
+
+    # "Jump to Call Site" (`jumpToCallSite`): the step out follows the jump's
+    # landing. Inert unless one is pending.
+    createEffect proc() =
+      let dbg = store.debugger.val
+      untrack(proc() = vm.landCallSiteJump(dbg))
 
     # Search-result reveal (codetracer#860): each change to the section held,
     # to where the engine says the current call is, or to the debugger's

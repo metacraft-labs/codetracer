@@ -2138,10 +2138,10 @@ suite "IsoNim Calltrace Panel — call lines":
       let rows = findAllByClass(container, "calltrace-call-line")
       check rows.len == 2
 
-      # The depth offset is the row's first child, 8px a level:
-      # depth 0 => "0px", depth 3 => "24px".
+      # The depth offset is the row's first child, 20px a level (D-117, the
+      # spec's indent): depth 0 => "0px", depth 3 => "60px".
       check rows[0].children[0].styles["min-width"] == "0px"
-      check rows[1].children[0].styles["min-width"] == "24px"
+      check rows[1].children[0].styles["min-width"] == "60px"
 
       dispose()
 
@@ -2554,8 +2554,8 @@ suite "IsoNim Calltrace Panel — call arguments":
 
       let mainNames = findAllByClass(rows[0], "call-arg-name")
       check mainNames.len == 2
-      check mainNames[0].textContent == "argc="
-      check mainNames[1].textContent == "argv="
+      check mainNames[0].textContent == "argc: "
+      check mainNames[1].textContent == "argv: "
 
       let mainTexts = findAllByClass(rows[0], "call-arg-text")
       check mainTexts.len == 2
@@ -2570,7 +2570,7 @@ suite "IsoNim Calltrace Panel — call arguments":
 
       let solveNames = findAllByClass(rows[1], "call-arg-name")
       check solveNames.len == 1
-      check solveNames[0].textContent == "board="
+      check solveNames[0].textContent == "board: "
 
       let solveTexts = findAllByClass(rows[1], "call-arg-text")
       check solveTexts.len == 1
@@ -2638,7 +2638,7 @@ suite "IsoNim Calltrace Panel — call arguments":
       check argsAfter.len == 1
       let nameEl = findByClass(argsAfter[0], "call-arg-name")
       check nameEl != nil
-      check nameEl.textContent == "x="
+      check nameEl.textContent == "x: "
       let textEl = findByClass(argsAfter[0], "call-arg-text")
       check textEl != nil
       check textEl.textContent == "42"
@@ -2665,11 +2665,11 @@ suite "IsoNim Calltrace Panel — guide-line geometry":
     # Rows 1-2: top to bottom, then a connector. Row 3: top to centre.
     check segs == @[
       (x1: 13.0, y1: 15.0, x2: 13.0, y2: 30.0),
-      (x1: 13.0, y1: 30.0, x2: 21.0, y2: 30.0),
-      (x1: 21.0, y1: 30.0, x2: 21.0, y2: 60.0),
-      (x1: 21.0, y1: 60.0, x2: 21.0, y2: 60.0),
-      (x1: 21.0, y1: 60.0, x2: 21.0, y2: 90.0),
-      (x1: 21.0, y1: 90.0, x2: 13.0, y2: 90.0),
+      (x1: 13.0, y1: 30.0, x2: 33.0, y2: 30.0),
+      (x1: 33.0, y1: 30.0, x2: 33.0, y2: 60.0),
+      (x1: 33.0, y1: 60.0, x2: 33.0, y2: 60.0),
+      (x1: 33.0, y1: 60.0, x2: 33.0, y2: 90.0),
+      (x1: 33.0, y1: 90.0, x2: 13.0, y2: 90.0),
       (x1: 13.0, y1: 90.0, x2: 13.0, y2: 105.0),
     ]
 

@@ -240,12 +240,12 @@ suite "PLAT-49 part B: the GPUI window's call trace":
     let plan = windowPlan("")
     let rows = plan.callRows
     ck rows.len >= 10
-    let r2 = plan.callRowOf("evaluate", "(expression=\"2 + 3\")")
+    let r2 = plan.callRowOf("evaluate", "(expression: \"2 + 3\")")
     let ev = r2.indexOf
     ck ev > 0
     # The desktop's row: no glyph (the toggle is an SVG), `callee #i`, the
     # arguments, and `=>` with the value — spaced by padding, not by text.
-    ck r2.textOf == "evaluate #" & $ev & "(expression=\"2 + 3\")=>5"
+    ck r2.textOf == "evaluate #" & $ev & "(expression: \"2 + 3\")→5"
     ck r2.part("argName")[0].textOf == "expression"
     ck r2.part("argValue")[0].textOf == "\"2 + 3\""
     ck r2.part("argValue")[0].style("text_color").toLowerAscii ==
@@ -255,13 +255,13 @@ suite "PLAT-49 part B: the GPUI window's call trace":
        ReturnColour.toLowerAscii
     ck r2.attr("data-call-toggle") == "expanded" and
        r2.toggleIcon == "call-collapse"
-    let add = plan.callRowOf("add", "(left=2, right=3)")
+    let add = plan.callRowOf("add", "(left: 2, right: 3)")
     ck add.indexOf > ev
     ck add.attr("data-call-toggle") == "leaf" and add.toggleIcon == "call-dot"
-    ck add.textOf.startsWith("add #" & $add.indexOf & "(left=2, right=3)")
+    ck add.textOf.startsWith("add #" & $add.indexOf & "(left: 2, right: 3)")
     let main = plan.callRowOf("main", "()")
     ck main.indexOf >= 0 and main.indexOf < ev
-    ck main.textOf == "main #" & $main.indexOf & "()=>@[5, 7, 42, 17, 2]"
+    ck main.textOf == "main #" & $main.indexOf & "()→@[5, 7, 42, 17, 2]"
     # The trace's root is the first row, and it is a frame the recorder wraps
     # the program in — not a call the program made.
     ck plan.callRow(0).textOf.startsWith("<")
@@ -303,8 +303,8 @@ suite "PLAT-49 part B: the GPUI window's call trace":
     # trace's first descent — every row above them is an ancestor, opened —
     # so a row's place on screen and its depth are both its index.
     let opened = windowPlan("")
-    let addAt = opened.callRowOf("add", "(left=2, right=3)").indexOf
-    let opAt = opened.callRowOf("apply_op", "(symbol=\"+\", left=2, right=3)").indexOf
+    let addAt = opened.callRowOf("add", "(left: 2, right: 3)").indexOf
+    let opAt = opened.callRowOf("apply_op", "(symbol: \"+\", left: 2, right: 3)").indexOf
     ck opAt > 0
     ck addAt == opAt + 1
     # `add`: its name, right of its toggle (14 px) and the 8 px gap.
@@ -328,12 +328,12 @@ suite "PLAT-49 part B: the GPUI window's call trace":
     # count to the pane's height).
     var stillDrawn: seq[string] = @[]
     for r in collapsed.callRows:
-      if r.textOf.contains("add #" & $addAt & "(left=2, right=3)"):
+      if r.textOf.contains("add #" & $addAt & "(left: 2, right: 3)"):
         stillDrawn.add r.textOf
     checkpoint("the collapsed child still drawn: " & $stillDrawn)
     ck stillDrawn.len == 0
     ck collapsed.callRow(addAt).textOf.startsWith("evaluate #" & $addAt &
-                                                  "(expression=\"10 - 4 + 1\")")
+                                                  "(expression: \"10 - 4 + 1\")")
 
 suite "PLAT-49 part B: the GPUI window's event log columns":
 
@@ -674,8 +674,8 @@ suite "PLAT-49 part B review: the GPUI band's + opens a recording in a new tab":
     # The first tab: calc's panes again.
     let back = windowPlan("tab-add" & toPages & ",key:enter,tab:0")
     ck back.callRows.len == one.callRows.len
-    let backEv = back.callRowOf("evaluate", "(expression=\"2 + 3\")")
-    ck backEv.textOf == "evaluate #" & $backEv.indexOf & "(expression=\"2 + 3\")=>5"
+    let backEv = back.callRowOf("evaluate", "(expression: \"2 + 3\")")
+    ck backEv.textOf == "evaluate #" & $backEv.indexOf & "(expression: \"2 + 3\")→5"
     # Closing the second tab: one session, no tabs, the "+" stays.
     let closed = windowPlan("tab-add" & toPages & ",key:enter,tab-close:1")
     ck closed.nodesWith("data-ct-session-tab").len == 0

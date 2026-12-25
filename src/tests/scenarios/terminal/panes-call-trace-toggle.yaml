@@ -23,9 +23,9 @@ steps:
   # wait on `call[#6]` keeps the instance it first located, and once the
   # call is collapsed that instance is the next `add` down the trace, which
   # never reads `evaluate`.
-  - wait: { until: { at: 'pane[title="Call Trace"]', assert: 'lacks-row("(left=2, right=3)")' }, timeout: 30s }
+  - wait: { until: { at: 'pane[title="Call Trace"]', assert: 'lacks-row("(left: 2, right: 3)")' }, timeout: 30s }
   - expect: { at: 'call-trace/call[#6]', name: evaluate }
   - click: { at: 'call-trace/call[#5]', anchor: expander }
-  - wait: { until: { at: 'pane[title="Call Trace"]', assert: 'has-row("(left=2, right=3)")' }, timeout: 30s }
+  - wait: { until: { at: 'pane[title="Call Trace"]', assert: 'has-row("(left: 2, right: 3)")' }, timeout: 30s }
   - expect: { at: 'call-trace/call[#6]', name: add }
-  - expect: { at: 'call-trace/call[#6]', arguments: { contains: "(left=2, right=3)" } }
+  - expect: { at: 'call-trace/call[#6]', arguments: { contains: "(left: 2, right: 3)" } }

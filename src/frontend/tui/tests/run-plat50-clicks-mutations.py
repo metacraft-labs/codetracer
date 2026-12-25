@@ -294,8 +294,8 @@ K_TEXTMENU = ("a right click in the text: the desktop's menu, and Run to "
               "Cursor runs there")
 K_BPMENU = "the menu on a breakpoint's line: disable, delete, and delete them all"
 K_EVENT = "a click on an event goes to it; a right click shows its whole content"
-K_CALL = ("right-click a call: Collapse Call Children, and choosing it "
-          "collapses")
+K_CALL = ("right-click a call: the spec's entries, and Collapse collapses "
+          "it")
 K_TAB = "right-click a tab: pin, close, maximise; Close removes it"
 K_VALUE = ("a click on a value expands it; a right click offers history and "
            "origin")
@@ -325,7 +325,7 @@ G_EVENT = "an event row goes to the event; a right click shows its content"
 G_GUTTER = "the gutter sets a breakpoint; a right click disables it"
 G_CTRL = "Ctrl+click and a middle click go to the line"
 G_TEXTMENU = "the editor's menu is the desktop's, and Run to Cursor runs there"
-G_CALL = "a call's menu: Collapse Call Children collapses it"
+G_CALL = "a call's menu: the spec's entries, and Collapse collapses it"
 G_TAB = "a tab's menu: Close removes the tab"
 G_VALUE = "a value expands; a variable's menu"
 G_FILES = "a file opens in the editor; a folder collapses; a node's menu"
@@ -475,9 +475,11 @@ ARMS = [
         "    of gmBreakpoint: lbNone\n",
         K_BPMENU, "a breakpoint's line gets the plain line's menu"),
     # RT8 RE-AIMED 2026-11-09: `e91f95ce8` moved the code; same defect.
-    Arm("RT8", RUNTIME,
-        "                                                     call.toggle != crtLeaf,\n",
-        "                                                     call.toggle == crtLeaf,\n",
+    # RE-AIMED 2026-12-25 (D-117): the drawn row's menu is built in
+    # `pane_clicks.callTraceContextMenu(row)`.
+    Arm("RT8", PANECLICKS,
+        "                      hasChildren: row.toggle != crtLeaf,\n",
+        "                      hasChildren: row.toggle == crtLeaf,\n",
         K_CALL, "a leaf call's menu offers expanding, a parent's does not"),
     # RT9 RE-AIMED 2026-11-09: `e91f95ce8` runs the right press as the named
     # operation `event-log.show-content`; it now jumps instead of showing.
@@ -670,9 +672,9 @@ ARMS = [
     # GRADED: `test_plat50_gpui_plan.nim` is red unmutated at `e353dcb7b`
     # (GPUI's call trace draws only its toplevel row; codetracer-pm `issues/`).
     Arm("GM5", SESSDRIVER,
-        '  let command = if collapse: "ct/collapse-calls" else: "ct/expand-calls"\n',
-        '  let command = if collapse: "ct/expand-calls" else: "ct/collapse-calls"\n',
-        G_CALL, "GPUI's Collapse Call Children sends expand"),
+        '  let command = if show: "ct/expand-calls" else: "ct/collapse-calls"\n',
+        '  let command = if show: "ct/collapse-calls" else: "ct/expand-calls"\n',
+        G_CALL, "GPUI's Collapse sends expand"),
     Arm("GM6", GPUIMAIN,
         "  of caClosePane:\n    applyGestureCommand(r, cmdRemovePane(target.pane))\n",
         "  of caClosePane:\n    discard target\n",

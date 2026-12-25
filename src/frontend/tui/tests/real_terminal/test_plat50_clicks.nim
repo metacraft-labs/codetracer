@@ -37,8 +37,9 @@ import ./screen_tick
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 119
-  ## Two checks cover Top in the tab and dock-label menus.
+const ExpectedAssertions = 122
+  ## Two checks cover Top in the tab and dock-label menus; three more the
+  ## call menu's spec entries (D-117).
   ## K19: 108 -> 116 — a Files node opens the Files pane's menu (its four
   ## rows, the reason on three, a disabled entry inert, Edit opening the
   ## file) where the case asserted no menu (6).
@@ -449,27 +450,34 @@ suite "PLAT-50 on a real terminal: the event log (K24, K25)":
 
 suite "PLAT-50 on a real terminal: the call trace's menu (K22)":
 
-  test "right-click a call: Collapse Call Children, and choosing it collapses":
+  test "right-click a call: the spec's entries, and Collapse collapses it":
     var sess = open()
-    # A leaf's menu offers expanding, disabled (it made no calls).
-    let (rl, cl) = sess.waitForCall("· add #", "(left=2, right=3)")
+    # D-117: the spec's entries that apply. A leaf made no calls, so its menu
+    # has nothing to expand or collapse.
+    let (rl, cl) = sess.waitForCall("· add #", "(left: 2, right: 3)")
     ck rl > 0
     sess.press(rl, cl + 4, RightButton)
-    let (rx, cx) = sess.waitFor("Expand Call Children")
-    ck caItalic in sess.snap()[rx][cx].attrs
+    discard sess.waitFor("Copy Function Name")
+    let leaf = sess.snap()
+    ck leaf.findRow("Expand All Children")[0] < 0
+    ck leaf.findRow("Jump to Call Site")[0] >= 0
+    ck leaf.findRow("Add Arguments to Scratchpad")[0] >= 0
     sess.send("\x1b")
-    discard sess.waitFor("Expand Call Children", present = false)
-    let (ra, ca) = sess.waitForCall("▾ apply_op #", "(symbol=\"+\", left=2")
+    discard sess.waitFor("Copy Function Name", present = false)
+    let (ra, ca) = sess.waitForCall("▾ apply_op #", "(symbol: \"+\", left: 2")
     sess.press(ra, ca + 4, RightButton)
-    let (rc, cc) = sess.waitFor("Collapse Call Children")
+    let (rx, cx) = sess.waitFor("Expand All Children")
     let s = sess.snap()
-    # The desktop's menu: the one entry ("Expand Full Callstack" was
-    # removed — it could change nothing), enabled.
+    # "Expand Full Callstack" was removed — it could change nothing.
     ck s.findRow("Expand Full Callstack")[0] < 0
+    # Collapse, right below Expand All Children, is enabled: the call is open.
+    let rc = rx + 1
+    let cc = s.text(rc).cellFind("Collapse")
+    ck cc == cx
     ck caItalic notin s[rc][cc].attrs
     sess.press(rc, cc + 2)
-    discard sess.waitForCall("▸ apply_op #", "(symbol=\"+\", left=2")
-    discard sess.waitForCall("· add #", "(left=2, right=3)", present = false)
+    discard sess.waitForCall("▸ apply_op #", "(symbol: \"+\", left: 2")
+    discard sess.waitForCall("· add #", "(left: 2, right: 3)", present = false)
     sess.quit()
 
 suite "PLAT-50 on a real terminal: a tab's menu (K7)":
@@ -591,7 +599,7 @@ suite "PLAT-50 on a real terminal: the call-trace click's status (F2)":
 
   test "after a click moves the debugger the status line says where it landed":
     var sess = open()
-    let (ra, ca) = sess.waitForCall("· add #", "(left=2, right=3)")
+    let (ra, ca) = sess.waitForCall("· add #", "(left: 2, right: 3)")
     ck sess.rowText(StatusRow).contains("main.py:1 ")
     # The entry's tick, read rather than assumed: the program's first step
     # comes after the trace format's `<toplevel>` entry step.
@@ -727,12 +735,12 @@ suite "PLAT-50 on a real terminal: the scratchpad (K23, K33, K36)":
 
   test "an argument and an inline value pinned; a close button removes one":
     var sess = open()
-    let (ra, ca) = sess.waitForCall("· add #", "(left=2, right=3)")
-    let argAt = sess.snap().text(ra).cellFind("left=2")
+    let (ra, ca) = sess.waitForCall("· add #", "(left: 2, right: 3)")
+    let argAt = sess.snap().text(ra).cellFind("left: 2")
     ck argAt > ca
     # On the argument's VALUE: the desktop's `.call-arg` is the name, the
-    # `=` and the value together.
-    sess.press(ra, argAt + "left=".len, RightButton)
+    # `: ` and the value together.
+    sess.press(ra, argAt + "left: ".len, RightButton)
     let (rm, cm) = sess.waitFor("Add value to scratchpad")
     sess.press(rm, cm + 2)
     discard sess.waitFor("added left to the scratchpad")
