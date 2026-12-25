@@ -1089,7 +1089,9 @@ fi
 # aggregates lanes into a TEST-COUNTS report (ci/test/php-recorder-consumers.sh).
 # `case-failed` counts [FAILED] markers, so a file that crashed or failed to
 # compile shows in `files-failed` and may print no case marker at all; a caller
-# must read both.
+# must read both. A failure registered in ci/lib/known-test-failures.tsv is
+# counted in `case-failed` too, although its file passes and the lane stays
+# green.
 echo "NIM-LANE-COUNTS: lane=${lane} files=${files} files-failed=${failed}" \
 	"case-ok=${total_oks} case-failed=${total_fails} case-skipped=${total_skips}" \
 	"files-platform-skipped=${platform_skipped}"
