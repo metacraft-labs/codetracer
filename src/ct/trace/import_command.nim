@@ -8,7 +8,13 @@ import
 proc importTraceInPreparedFolder(traceZipPath: string, outputFolderFullPath: string) =
 #   let res = execProcess(unzipExe(), args = @[traceZipPath, "-d", outputFolderFullPath], options={})
 #   echo "unzip: ", res
-  zip.unzipIntoFolder(traceZipPath, outputFolderFullPath)
+  try:
+    zip.unzipIntoFolder(traceZipPath, outputFolderFullPath)
+  except ArchiveRefused as e:
+    # The folder was made empty for this import; leave nothing behind.
+    try: removeDir(outputFolderFullPath) except CatchableError: discard
+    echo "error: ", e.msg
+    quit(1)
   # M-REC-1.5: bundles must carry a CTFS `.ct` container; metadata comes
   # from its `meta.dat`.  Materialized DB traces and RR/TTD replay
   # traces alike now go through the same importTrace path.
