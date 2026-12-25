@@ -1417,3 +1417,8 @@ src/frontend/tui/tests/plat48-topbar-mutation-control.sha256	src/frontend/ui/men
 src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/frontend/viewmodel/views/isonim_shell_view.nim	ff3f362e3020900271b57ac8c580981bd63da1fce7eaf495ce0fa1479c92e5a6	a7afbaed0ceabd9a4239238d594d275174b0252d8dcf079d1951cd3c1a6cf448
 # 2026-12-15: fix(review): SEC-850 review_session. These re-grades are owed.
 src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/tests/gui/tests/agent-activity-deepreview/plat54-agent-activity-capture.spec.ts	e9457cda7711161d9e5a545f283a646e16a63b10b3b205528bf2542ea15012ae	bd0fc37b152767aa141ddc688393dae17e8ae29ce616b0fa9144dbc4ace71361
+# 2026-12-25, failed cases in the lane runner's summary: run-nim-test-lane.sh hands each
+# file's failed-case count to the lane's total. plat17 and plat70e owe a re-grade for
+# those bytes.
+src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	baced85e5842706b2dd3973ba4ecd392bf99110fd87a0820de7b9a0a7f95750b
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	baced85e5842706b2dd3973ba4ecd392bf99110fd87a0820de7b9a0a7f95750b

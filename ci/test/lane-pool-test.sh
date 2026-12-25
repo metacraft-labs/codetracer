@@ -178,10 +178,11 @@ fi
 
 # 3. The failing file fails the lane, with the serial run's totals.
 if [ "${rc_par}" = 1 ] && [ "${rc_ser}" = 1 ] &&
-	grep -qF 'pool: 5 file(s) passed, 1 failed, 12 case(s)' "${scratch}/par.out"; then
-	t_pass "the failing file fails the lane: 5 passed, 1 failed, 12 cases"
+	grep -qF 'pool: 5 file(s) passed, 1 failed, 12 case(s)' "${scratch}/par.out" &&
+	grep -qE '^NIM-LANE-COUNTS: .* files-failed=1 case-ok=12 case-failed=1 ' "${scratch}/par.out"; then
+	t_pass "the failing file fails the lane: 5 passed, 1 failed, 12 cases, 1 failed case"
 else
-	t_fail "rc parallel=${rc_par} serial=${rc_ser}; summary: $(grep '^pool:' "${scratch}/par.out" | head -1)"
+	t_fail "rc parallel=${rc_par} serial=${rc_ser}; summary: $(grep '^pool:' "${scratch}/par.out" | head -1); $(grep '^NIM-LANE-COUNTS:' "${scratch}/par.out" | head -1)"
 fi
 
 # 4. Its whole output, past the excerpt.

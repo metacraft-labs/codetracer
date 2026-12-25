@@ -544,14 +544,14 @@ lane_full_output() {
 lane_file_body() {
 	# Not `local`: the EXIT trap reads them after the function has returned.
 	idx="$1" f="$2"
-	files=0 failed=0 passed=0 total_oks=0 total_skips=0 total_checks=0
+	files=0 failed=0 passed=0 total_oks=0 total_skips=0 total_fails=0 total_checks=0
 	declared_files=0 undeclared_files=0 platform_skipped=0
 	_ct_started="$(_ct_now)"
 	_ct_compiled=""
 	_ct_ended=""
 	trap '_ct_ended="$(_ct_now)"
-printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
-	"${files}" "${passed}" "${failed}" "${total_oks}" "${total_skips}" \
+printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
+	"${files}" "${passed}" "${failed}" "${total_oks}" "${total_skips}" "${total_fails}" \
 	"${total_checks}" "${declared_files}" "${undeclared_files}" "${platform_skipped}" \
 	"${_ct_started}" "${_ct_compiled:-${_ct_ended}}" "${_ct_ended}" \
 	>"${_ct_pool_dir}/${idx}.res.tmp" && mv -f "${_ct_pool_dir}/${idx}.res.tmp" "${_ct_pool_dir}/${idx}.res"' EXIT
@@ -1004,19 +1004,20 @@ lane_one_file() {
 # tallies to the lane's.
 _ct_next=0
 lane_flush() {
-	local r res_files res_passed res_failed res_oks res_skips res_checks
+	local r res_files res_passed res_failed res_oks res_skips res_fails res_checks
 	local res_declared res_undeclared res_platform t0 t1 t2 outcome
 	while [ "${_ct_next}" -lt "${_ct_count}" ] && [ -f "${_ct_pool_dir}/${_ct_next}.res" ]; do
 		r="${_ct_pool_dir}/${_ct_next}"
 		cat "${r}.out"
 		cat "${r}.err" >&2
-		IFS=$'\t' read -r res_files res_passed res_failed res_oks res_skips res_checks \
+		IFS=$'\t' read -r res_files res_passed res_failed res_oks res_skips res_fails res_checks \
 			res_declared res_undeclared res_platform t0 t1 t2 <"${r}.res"
 		files=$((files + res_files))
 		passed=$((passed + res_passed))
 		failed=$((failed + res_failed))
 		total_oks=$((total_oks + res_oks))
 		total_skips=$((total_skips + res_skips))
+		total_fails=$((total_fails + res_fails))
 		total_checks=$((total_checks + res_checks))
 		declared_files=$((declared_files + res_declared))
 		undeclared_files=$((undeclared_files + res_undeclared))
