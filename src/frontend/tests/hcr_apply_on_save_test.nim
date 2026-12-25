@@ -120,7 +120,7 @@ proc runSelf(dir, edit, shell: cstring): Future[void] {.importjs: """
   (function (dir, edit, shell) { return new Promise(function (done) {
     require('child_process').spawn(process.execPath, [process.argv[1]], {stdio: 'ignore',
       env: Object.assign({}, process.env, {CT_TEST_QUIT_DURING_RUN: dir,
-        CT_TEST_QUIT_EDIT: edit, CT_TEST_QUIT_SHELL: shell})}).on('exit', done);
+        TMPDIR: dir + '/tmp', CT_TEST_QUIT_EDIT: edit, CT_TEST_QUIT_SHELL: shell})}).on('exit', done);
   }); })(#, #, #)""".}
 proc findProgram(name: cstring): cstring {.importjs: """(function (name) {
   var fs = require('fs'), path = require('path');
@@ -130,6 +130,10 @@ proc findProgram(name: cstring): cstring {.importjs: """(function (name) {
     .find(function (file) { try { fs.accessSync(file, fs.constants.X_OK); return true; }
                             catch (e) { return false; } }) || '';
 })(#)""".}
+proc countIn(dir: cstring): int {.importjs: "require('fs').readdirSync(#).length".}
+proc protect(dir: cstring; mode: int) {.importjs: "require('fs').chmodSync(#, #)".}
+proc isLink(path: cstring): bool {.importjs:
+  "require('fs').lstatSync(#).isSymbolicLink()".}
 proc changeDir(dir: cstring) {.importjs: "process.chdir(#)".}
 proc currentDir(): cstring {.importjs: "(process.cwd())@".}
 proc unsetEnv(name: cstring) {.importjs: "(delete process.env[#])".}
@@ -162,7 +166,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 : > "$socket"; sleep 0.2; : > "$dir/ready"
-while [ -d "$dir" ] && [ ! -e "$dir/stop" ]; do sleep 0.05; done
+n=0
+while [ -d "$dir" ] && [ ! -e "$dir/stop" ] && [ $n -lt 2400 ]; do
+  sleep 0.05; n=$((n + 1))
+done
 rm -f "$socket"
 """
   Target = """#!/bin/sh
@@ -223,7 +230,7 @@ printf '{"status":"%s","surfaceRow":"","message":"m","remedy":""}' "$status" > "
 rmdir "$here/busy"
 """
 
-const ExpectedChecks = 48
+const ExpectedChecks = 53
 
 proc runCases(dir: cstring) {.async.} =
   let
@@ -459,6 +466,9 @@ proc runCases(dir: cstring) {.async.} =
 
   # 10. CodeTracer quits during a run.
   var shells: seq[string]
+  let quitTmp = dir & cstring"/tmp/quit"
+  writeText(quitTmp, cstring"")
+  removeDir(quitTmp)
   for name in ["sh", "dash", "bash", "busybox"]:
     let program = findProgram(cstring(name))
     if program.len == 0:
@@ -486,6 +496,7 @@ proc runCases(dir: cstring) {.async.} =
   ck started(bin & cstring"/late-command") and not alive(bin & cstring"/late-command") and
       alive(bin & cstring"/late-child"),
     "a process that a finished command left behind survives a quit right after it"
+  ck countIn(dir & cstring"/tmp") == 0, "a quit leaves no report directory behind"
 
   # 11. A kept report, and relative paths.
   let startedIn = currentDir()
@@ -502,7 +513,25 @@ proc runCases(dir: cstring) {.async.} =
   let crashed = await typed2("crash")
   ck crashed == cstring"command-failed/6",
     "a command that crashes does not get the answer of the run before: " & $crashed
+  writeText(dir & cstring"/reports/real.json", cstring"")
+  link(dir & cstring"/reports/real.json", dir & cstring"/reports/link.json")
+  setEnv(cstring"CODETRACER_HCR_REPORT", cstring"reports/link.json")
+  let linked = await typed2("a=4")
+  protect(dir & cstring"/reports", 0o555)
+  let crashedAgain = await typed2("crash")
+  protect(dir & cstring"/reports", 0o755)
+  ck linked == cstring"applied/6" and crashedAgain == cstring"command-failed/6" and
+      isLink(dir & cstring"/reports/link.json"),
+    "nor when its directory is read-only, and a link to the report stays: " &
+    $linked & " " & $crashedAgain
   unsetEnv(cstring"CODETRACER_HCR_REPORT")
+  changeDir(bin)
+  setEnv(cstring"CODETRACER_HCR_APPLY_EDIT_CMD", cstring"command.sh")
+  setEnv(cstring"CODETRACER_HCR_APPLY_EDIT_INTERPRETER", cstring"sh")
+  let interpreted = await typed2("a=5")
+  ck interpreted == cstring"applied/6",
+    "an interpreter gets its script from there too: " & $interpreted
+  unsetEnv(cstring"CODETRACER_HCR_APPLY_EDIT_INTERPRETER")
   setEnv(cstring"CODETRACER_HCR_APPLY_EDIT_CMD", bin & cstring"/command.sh")
   changeDir(startedIn)
 
@@ -526,6 +555,29 @@ proc runCases(dir: cstring) {.async.} =
     cstring("#!/bin/sh\n: > \"$(dirname \"$0\")/ran\"\n"))
   writeLaunchJson(""", "applyOnSave": true""", command = "scripts/apply.sh")
   await onHcrLaunchTarget(jsUndefined, js{})
+  # In a session that goes on, too, unless its own project is open again.
+  writeText(ws & cstring"/scripts/hold", cstring"")
+  before = window.answers.len
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"d=1", tab: 6})
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"d=2", tab: 6})
+  data.workspaceFolder = other
+  removeDir(ws & cstring"/scripts/hold")
+  let left2 = await answered(before + 2)
+  ck left2 == cstring"edit-dropped/6" and "another project" in $window.lastAnswer and
+      "|d=2|" notin $readText(ws & cstring"/scripts/calls"),
+    "nor does it run when its session goes on: " & $left2
+  writeText(ws & cstring"/scripts/hold", cstring"")
+  data.workspaceFolder = ws
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"d=3", tab: 6})
+  data.workspaceFolder = other
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"d=4", tab: 6})
+  data.workspaceFolder = ws
+  removeDir(ws & cstring"/scripts/hold")
+  let returned = await answered(before + 4)
+  ck returned == cstring"applied/6" and
+      "|d=4|" in $readText(ws & cstring"/scripts/calls"),
+    "one typed for the session runs once its project is open again: " & $returned
+
   writeText(ws & cstring"/scripts/hold", cstring"")
   before = window.answers.len
   await onHcrApplyEdit(jsUndefined, js{edit: cstring"c=1", tab: 6})
@@ -596,7 +648,9 @@ proc main() {.async.} =
     for _ in 0 ..< 1200:
       if started(dir & cstring"/bin/quit-child"): break
       if started(dir & cstring"/bin/late-command") and
-          not alive(dir & cstring"/bin/late-command"): break
+          not alive(dir & cstring"/bin/late-command"):
+        await pause(100)  # until node knows it too, still well before 500 ms
+        break
       await pause(25)
     exitProcess(0)
   if hostPlatform() != cstring"linux":

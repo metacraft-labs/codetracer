@@ -86,8 +86,14 @@ proc isBelow(folder, path: cstring): bool {.importjs: """
     return rel !== '' && rel !== '..' && !rel.startsWith('..' + p.sep) && !p.isAbsolute(rel);
   })(#, #)""".}
 
-proc removeFile(path: cstring) {.importjs:
-  "(function (p) { try { require('fs').unlinkSync(p); } catch (e) {} })(#)".}
+proc clearFile(path: cstring): bool {.importjs: """
+  (function (p) {
+    var fs = require('fs');
+    try { fs.truncateSync(p); return true; }
+    catch (e) { if (e.code === 'ENOENT') { return true; } }
+    try { fs.unlinkSync(p); return true; } catch (e) { return false; }
+  })(#)""".}
+  ## Whether no old content is left. A link stays, and so does what it leads to.
 
 proc prependProcessArg(args: JsObject, value: cstring): JsObject {.
   importjs: "((function(a, v) { a.unshift(v); return a; })(#, #))".}
@@ -135,13 +141,16 @@ proc applyEditCommand*(): tuple[command, interpreter: cstring] =
   ## names its own, seen from its project folder; otherwise the environment
   ## does.
   let launched = activeHcrApplyEditCommand()
-  result.command =
-    if launched.len > 0: absoluteProgram(activeHcrFolder(), launched)
-    else: nodeEnvProgram(cstring"CODETRACER_HCR_APPLY_EDIT_CMD")
   result.interpreter =
     if activeHcrSessionDir().len > 0:
       absoluteProgram(activeHcrFolder(), activeHcrApplyEditInterpreter())
     else: nodeEnvProgram(cstring"CODETRACER_HCR_APPLY_EDIT_INTERPRETER")
+  result.command =
+    if launched.len > 0: absoluteProgram(activeHcrFolder(), launched)
+    elif result.interpreter.len > 0:
+      # An interpreter does not look its script up in `PATH`.
+      nodeEnvPath(cstring"CODETRACER_HCR_APPLY_EDIT_CMD")
+    else: nodeEnvProgram(cstring"CODETRACER_HCR_APPLY_EDIT_CMD")
 
 proc openFolder(): cstring =
   ## The project folder that is open now, or `""`.
@@ -152,15 +161,12 @@ proc sessionReportPath*(sessionDir: cstring): cstring =
   inc sessionRuns
   joinPath(sessionDir, cstring(&"apply-edit-{nodePid()}-{sessionRuns}.json"))
 
-proc newReportPath*(): cstring {.importjs: """
+proc makeReportDir(): cstring {.importjs: """
   ((function () {
     var path = require('path');
-    var dir = require('fs').mkdtempSync(path.join(require('os').tmpdir(), 'ct-hcr-report-'));
-    return path.join(dir, 'apply-edit.json');
+    return require('fs').mkdtempSync(path.join(require('os').tmpdir(), 'ct-hcr-report-'));
   })()@)
 """.}
-  ## A report file for a run without a session, in a new directory of its own.
-  ## Set `ownsReportDir` for the run.
 
 proc removeDirOf(path: cstring) {.importjs: """
   (function (p) {
@@ -168,6 +174,30 @@ proc removeDirOf(path: cstring) {.importjs: """
     catch (e) {}
   })(#)
 """.}
+
+proc atProcessExit(action: proc()) {.importjs: "process.on('exit', #)".}
+
+var
+  ownedReports: seq[cstring] = @[]
+    ## The reports whose directories are still to be removed.
+  removesAtExit = false
+
+proc newReportPath*(): cstring =
+  ## A report file for a run without a session, in a new directory of its own.
+  ## Set `ownsReportDir` for the run: the directory goes when the run is over,
+  ## or when CodeTracer quits before that.
+  result = joinPath(makeReportDir(), cstring"apply-edit.json")
+  ownedReports.add result
+  if not removesAtExit:
+    removesAtExit = true
+    atProcessExit(proc() =
+      for report in ownedReports: removeDirOf(report))
+
+proc releaseReport(run: ApplyEditRun) =
+  if run.ownsReportDir:
+    removeDirOf(run.reportPath)
+    let index = ownedReports.find(run.reportPath)
+    if index >= 0: ownedReports.delete(index)
 
 proc startNext()
 
@@ -177,8 +207,7 @@ proc finishRun(run: ApplyEditRun, outcome: CommandOutcome) =
   # is the answer, and its absence is its own named outcome. A command that
   # reported and then ran too long has still given its answer.
   let report = readJsonReport(run.reportPath)
-  if run.ownsReportDir:
-    removeDirOf(run.reportPath)
+  releaseReport(run)
   if not isJsNull(report):
     sendApplyEditResult(run.request, report.status, report.surfaceRow, report.message,
                         report.remedy)
@@ -202,7 +231,9 @@ proc start(run: ApplyEditRun) =
     else: run.args
   # A report that is kept (`CODETRACER_HCR_REPORT`) may still be there from the
   # run before. It is not the answer to this one.
-  removeFile(run.reportPath)
+  if not clearFile(run.reportPath):
+    raise newException(IOError, "the report of an earlier run cannot be removed: " &
+      $run.reportPath)
   runCommand(executable, args, run.folder, run.timeoutMs, hardKillDelayMs,
       posixShell) do (outcome: CommandOutcome):
     try:
@@ -229,8 +260,7 @@ proc startNext() =
           getCurrentExceptionMsg()))
 
 proc dropTypedEdit(run: ApplyEditRun, reason: cstring) =
-  if run.ownsReportDir:
-    removeDirOf(run.reportPath)
+  releaseReport(run)
   refuseApplyEdit(run.request, cstring"edit-dropped",
     cstring("the edit was not applied: " & $reason))
 
@@ -249,7 +279,8 @@ proc enqueueApplyEdit*(run: ApplyEditRun) =
         dropTypedEdit(run,
           cstring"the live-edit session it was typed in ended before its turn came")
         return nil
-      if openFolder() != folder:
+      # Back in the session's own project is as good as never having left it.
+      if openFolder() != folder and openFolder() != run.folder:
         dropTypedEdit(run,
           cstring"another project was opened before its turn came")
         return nil

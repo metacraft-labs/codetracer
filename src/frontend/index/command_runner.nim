@@ -4,7 +4,7 @@
 ##
 ## - A process that the command left behind may keep the command's output open.
 ##   The callback does not wait for it, and it is not stopped: it may go on
-##   printing, and what it prints is dropped.
+##   printing for as long as this process runs, and what it prints is dropped.
 ## - A command that runs too long is asked to stop, and killed when it does not.
 ##   Both reach every process it started, except one that moved itself to a
 ##   process group of its own.

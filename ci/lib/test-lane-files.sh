@@ -1741,9 +1741,9 @@ test_lane_files() {
 		# `hcr_apply_on_save_test.nim` saves files while a live-edit session is
 		# open and checks how the project's apply-edit command is called
 		# (`index/hcr_apply_edit.nim`): only when the project asked for it, only
-		# for files of the session's project folder, one run at a time. Real shell scripts
-		# stand for the project's programs. Writes only under one `mkdtemp`
-		# directory, which it removes.
+		# for files of the session's project folder, one run at a time. Real
+		# shell scripts stand for the project's programs. Writes only under one
+		# `mkdtemp` directory, which it removes, except for the session's socket.
 		echo src/frontend/tests/hcr_apply_on_save_test.nim
 		#
 		# `index_startup_state_test.nim` runs the real `startup.init` (an edit
