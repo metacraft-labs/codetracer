@@ -38,7 +38,7 @@
 ##   static shell, imperative renderer ops inside the effect handle
 ##   the row list).
 
-import std/sets
+import std/[sets, unicode]
 when defined(ctWasmCore):
   # The command-frame renderer the WebAssembly core draws through
   # (`src/frontend/web_core`), imported before the generic procs below.
@@ -261,6 +261,15 @@ proc cellText*(entry: ScratchpadValueEntry): string =
 
 proc cellText*(row: ScratchpadRowView): string =
   row.valueText
+
+proc cutFloor*(prop, text: string; wholeUpTo: int): string =
+  ## How narrow a name or a value may be cut on a narrow panel (D-118, the
+  ## code's value chips' floor, D-59): whole when it has `wholeUpTo`
+  ## characters or fewer, else about three characters and "…" (4ch; the
+  ## Scratchpad's text is monospace, so a `ch` is one character).  Set as
+  ## the CSS variable `prop` and read by scratchpad.styl.
+  let n = text.runeLen
+  prop & ": " & $(if n <= wholeUpTo: n else: 4) & "ch"
 
 proc valueExpandedClass*(): string =
   "value-expanded border-value-0 value-expanded-name"
@@ -490,7 +499,8 @@ proc renderRow[R, N](r: R; vm: ScratchpadVM; row: ScratchpadRowView;
            title = rowTooltip(row),
            `data-ct-tooltip-code` = "1"):
         tdiv(class = atomOrCompoundClass(row)):
-          tdiv(class = "value-name-container"):
+          tdiv(class = "value-name-container",
+               style = cutFloor("--sp-name-floor", row.expression, 4)):
             if row.hasChildren:
               span(class = expandButtonClass(row),
                    title = "Show or hide the value's parts",
@@ -503,7 +513,8 @@ proc renderRow[R, N](r: R; vm: ScratchpadVM; row: ScratchpadRowView;
             span(class = (if isReading: "value-name scratchpad-reading-label"
                           else: "value-name")):
               text row.expression
-          tdiv(class = "scratchpad-value-text"):
+          tdiv(class = "scratchpad-value-text",
+               style = cutFloor("--sp-value-floor", cell, 8)):
             span(class = "value-view"):
               if row.isError:
                 tdiv(class = valueAtomClass(row, index)):

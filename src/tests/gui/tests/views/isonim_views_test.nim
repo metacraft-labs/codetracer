@@ -4391,6 +4391,31 @@ suite "IsoNim Scratchpad Panel — where and when (D-115)":
       check "hidden" in bar.attributes["class"]
       dispose()
 
+suite "IsoNim Scratchpad Panel — narrow panel (D-118)":
+
+  test "cut floors: short names and values stay whole, long ones keep 3 characters and …":
+    check cutFloor("--sp-name-floor", "e", 4) == "--sp-name-floor: 1ch"
+    check cutFloor("--sp-name-floor", "huge", 4) == "--sp-name-floor: 4ch"
+    check cutFloor("--sp-name-floor", "unique_tiers", 4) == "--sp-name-floor: 4ch"
+    check cutFloor("--sp-value-floor", "10000", 8) == "--sp-value-floor: 5ch"
+    check cutFloor("--sp-value-floor", "@[1, 2, 3, 4, …]", 8) ==
+      "--sp-value-floor: 4ch"
+    # Characters, not bytes: "Zürich" is 6 characters.
+    check cutFloor("--sp-value-floor", "Zürich", 8) == "--sp-value-floor: 6ch"
+
+  test "a row tells the stylesheet its name's and value's floors":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createScratchpadVM(store)
+      let r = MockRenderer()
+      let panel = renderScratchpadPanel[MockRenderer, MockNode](r, vm)
+      vm.addValue(makeScratchpadEntry("initial_shield", "10000"))
+      check findByClass(panel, "value-name-container").attributes["style"] ==
+        "--sp-name-floor: 4ch"
+      check findByClass(panel, "scratchpad-value-text").attributes["style"] ==
+        "--sp-value-floor: 5ch"
+      dispose()
+
 # ---------------------------------------------------------------------------
 # Interactions
 # ---------------------------------------------------------------------------

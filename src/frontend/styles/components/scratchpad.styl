@@ -88,10 +88,20 @@ SP_TIGHT = 0.25rem
     max-width: 100%
     height: 1.5rem
 
+  // Narrow panel (D-118): the value gives up width first, then the name,
+  // each down to its floor (`--sp-name-floor`, `--sp-value-floor`, set by
+  // the view: whole when short, else about three characters and "…"), the
+  // rule of the code's value chips (D-59).  The name used to keep its whole width, so a long name
+  // pushed the value out of a narrow panel and was itself clipped with no
+  // "…" ("initial_shie", no value).
   .value-name-container
     display: flex
     align-items: center
-    flex: 0 0 auto
+    // Its floor: the chevron's column, the name's floor and the gap after
+    // it.  Stated, because its own `min-width: auto` would be the whole
+    // name (a name does not wrap), so it could not shrink at all.
+    flex: 0 1 auto
+    min-width: "calc(%s + var(--sp-name-floor, 0ch) + %s)" % (SP_CHEVRON PANEL_INSET)
     margin: 0
     padding: 0
 
@@ -115,19 +125,30 @@ SP_TIGHT = 0.25rem
       cursor: default
 
   .value-name
+    flex: 0 1 auto
+    min-width: var(--sp-name-floor, 0)
     margin-right: PANEL_INSET
+    overflow: hidden
     color: colors-editor-syntax-plain
     white-space: nowrap
+    text-overflow: ellipsis
 
   // One line, cut to the panel's width and ended with "…" (Nikolay,
   // 2026-12-14: a long value used to run on under the panel's edge with no
-  // sign that it went on).  The name keeps its width; the value takes what
-  // is left and shrinks.  Its parts are made inline so the "…" can be drawn
-  // on the box that holds them.  The full text is the row's tooltip
-  // (`rowTooltip`, isonim_scratchpad_view.nim).
+  // sign that it went on).  Basis 0: the value takes only the room the
+  // name leaves, so a narrow line shortens the value first, down to its
+  // floor (a short value stays whole), and then the name (D-118, above).
+  // Its parts are made inline so the "…" can be drawn on the box that
+  // holds them.  The full text is the row's tooltip (`rowTooltip`,
+  // isonim_scratchpad_view.nim).
   .scratchpad-value-text
-    flex: 1 1 auto
-    min-width: 0
+    flex: 1 1 0
+    // The 10px before the value that the shared value rule puts on the
+    // atom (calltrace.styl, `.value-expanded-atom`), moved here and added to
+    // the floor (boxes are sized with their padding), so the floor is
+    // whole characters; the gap is unchanged.
+    padding-left: 0.625em
+    min-width: calc(var(--sp-value-floor, 0ch) + 0.625em)
     overflow: hidden
     white-space: nowrap
     text-overflow: ellipsis
@@ -140,6 +161,7 @@ SP_TIGHT = 0.25rem
       position: static
       width: auto
       margin: 0
+      padding-left: 0
 
   &.scratchpad-value-error .value-error
     color: colors-ui-text-error-primary
