@@ -18,7 +18,15 @@ const
     ## Extended flag bit 0 (global bit 16) — the execution stream may
     ## contain step-event tag ``0x08`` (``TagSourceReload``).
 
-  KnownExtFlags* = FlagExtHasSourceReload
+  FlagExtMcrOrderedAtomicEvents* = 2'u32
+    ## Extended flag bit 1 (global bit 17) — a capability declared at open:
+    ## an MCR recording's per-thread event streams may contain
+    ## ``evSyncOrderedAtomic`` (type 141).  This reader walks no MCR
+    ## per-thread stream, so it lists the bit as known, as
+    ## ``internal-files.md`` §"Extended flags (``flags_ext``)" requires of a
+    ## reader that ships no MCR stream walker.
+
+  KnownExtFlags* = FlagExtHasSourceReload or FlagExtMcrOrderedAtomicEvents
     ## Every ``flags_ext`` bit this reader understands.  A header carrying
     ## a bit outside it is refused, the same strict-rejection contract the
     ## u16's known-bits mask enforces elsewhere.
@@ -689,7 +697,8 @@ proc parseCtfsMetaDat(data: string): CtfsMetaDat =
   if unknownExt != 0:
     raise newException(ValueError,
       "meta.dat: unknown extended flag bits set: 0x" &
-      toHex(BiggestInt(unknownExt), 8))
+      toHex(BiggestInt(unknownExt), 8) & "; this reader implements 0x" &
+      toHex(BiggestInt(KnownExtFlags), 8))
   let bodyStart = 12
 
   var pos = bodyStart

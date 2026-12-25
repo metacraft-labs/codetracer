@@ -463,6 +463,26 @@ suite "CTFS meta.dat version gate":
     check refusal(writeContainerWithMetaDat(root, "badext.ct", 7,
       extFlags = unknownBit)).contains("unknown extended flag")
 
+    # Bit 1 declares MCR ordered-atomic events; this reader walks no MCR
+    # stream, so it reads a container declaring it, alone and beside bit 0.
+    for ext in [FlagExtMcrOrderedAtomicEvents,
+                FlagExtHasSourceReload or FlagExtMcrOrderedAtomicEvents]:
+      let declared = writeContainerWithMetaDat(root,
+        "mcr-ordered-atomic-" & $ext & ".ct", 7, extFlags = ext)
+      check refusal(declared) == ""
+
+    # Bit 2 is reserved: refused, naming the bit found and the bits
+    # implemented; beside bit 1, only the unknown bit is named.
+    let bit2 = refusal(writeContainerWithMetaDat(root, "bit2.ct", 7,
+      extFlags = 0x4'u32))
+    check bit2.contains("set: 0x00000004")
+    check bit2.contains("implements 0x00000003")
+    let bit2and1 = refusal(writeContainerWithMetaDat(root, "bit2and1.ct", 7,
+      extFlags = 0x6'u32))
+    check bit2and1.contains("set: 0x00000004")
+    check bit2and1.contains("implements 0x00000003")
+    check not bit2and1.contains("00000006")
+
     let short = root / "short.ct"
     writeMinimalCtfs(short, @[("meta.dat", buildMetaDat(7)[0 ..< 11])])
     check refusal(short).len > 0
