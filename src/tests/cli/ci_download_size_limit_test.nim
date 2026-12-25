@@ -13,7 +13,7 @@
 ## Every case runs against a real loopback server (raw_http_fixture.nim) that
 ## sends the exact framing under test.
 
-import std/[algorithm, json, options, os, strutils, unittest]
+import std/[algorithm, json, options, os, strutils, times, unittest]
 
 import ../../ct/online_sharing/api_client
 import ../../ct/utilities/bounded_http
@@ -55,6 +55,10 @@ proc route(path: string): string {.nimcall, gcsafe.} =
       return rawResponse("200 OK", [("Transfer-Encoding", "chunked")], chunkedBody(parts))
     if path.startsWith("/close?"):        # ends when the connection closes
       return rawResponse("200 OK", [("Connection", "close")], bodyOf(n))
+    if path.startsWith("/drip?"):         # n bytes, one every 20 ms
+      return dripped(rawResponse("200 OK", [("Content-Length", $n)], bodyOf(n)), 20)
+    if path.startsWith("/drip-close?"):   # the same, ending when the connection closes
+      return dripped(rawResponse("200 OK", [("Connection", "close")], bodyOf(n)), 20)
     if path.startsWith("/short?"):        # declares n, sends n div 2
       return rawResponse("200 OK", [("Content-Length", $n)], bodyOf(n div 2))
     if path == "/status-700":
@@ -153,6 +157,28 @@ suite "streamDownload enforces its byte limit":
     check fetch("/cl?n=" & $BigLen, 10, got) == $drTooLarge
     check got.bytes.len == 0
     check got.chunks == 0
+
+  test "a body still coming at the download's deadline is refused, however steadily it comes":
+    # 1000 bytes at one per 20 ms take 20 s, well within the 120 s read
+    # timeout: only the deadline (400 ms) can stop them before they end.
+    for path in ["/drip?n=1000", "/drip-close?n=1000"]:
+      var got = ""
+      var refusal = ""
+      let t0 = epochTime()
+      let sink = proc (chunk: string) = got.add(chunk)
+      try:
+        discard streamDownload(fixtureUrl(path), 10_000, sink, deadlineMs = 400)
+      except DownloadRefused as e:
+        refusal = $e.refusal
+      check refusal == $drTimeout
+      check epochTime() - t0 < 5.0
+      check got.len < 1000
+    # The same slow body with time to spare is passed on whole.
+    var whole = ""
+    let sink = proc (chunk: string) = whole.add(chunk)
+    discard streamDownload(fixtureUrl("/drip?n=5"), 100, sink, deadlineMs = 10_000)
+    check whole == bodyOf(5)
+    check DefaultDownloadDeadlineMs == 2 * 60 * 60 * 1000
 
   test "a body shorter than its Content-Length is refused":
     var got: Received

@@ -1,8 +1,10 @@
-import streams, std/[os, sets, strutils]
+import streams, std/[algorithm, os, sets, strutils]
+from std/unicode import nil
 import zip/[zipfiles, libzip]
 when defined(posix):
   import std/posix
   var O_NOFOLLOW_ZIP {.importc: "O_NOFOLLOW", header: "<fcntl.h>".}: cint
+  proc c_rename(source, dest: cstring): cint {.importc: "rename", header: "<stdio.h>".}
 else:
   import std/tempfiles
 
@@ -235,13 +237,20 @@ proc zipFolder*(source, output: string,
 #   name, at most `MaxEntryNameBytes` long, whose segments are not empty, `.`
 #   or `..`, are at most `MaxSegmentBytes` long, do not end in `.` or a space,
 #   and hold no colon or control character (on Windows, no segment is a
-#   reserved device name either);
+#   reserved device name or holds a character Windows does not allow in a
+#   name either: `windowsSegmentProblem`);
 # * no entry is a symbolic link or any other special file (the Unix mode a
 #   Unix-made entry carries), and no entry is encrypted;
 # * no two entries share a name (after the conversion, and also when compared
-#   case-insensitively) and no file name is also used as a directory;
+#   case-insensitively) and no file name is also used as a directory. Case is
+#   compared with the Unicode simple lower-case mapping (`std/unicode`'s
+#   `toLower`), without normalisation: two names that differ only in their
+#   Unicode normal form (NFC and NFD, as macOS writes names) or only under full
+#   case folding (`ß` and `ss`) count as two names;
 # * the number of entries, the size of the central directory and the sum of
-#   the entries' declared sizes stay within `ArchiveLimits`.
+#   the entries' declared sizes stay within `ArchiveLimits`. The unpacked size
+#   is limited to `DefaultMaxUnpackedBytes` (8 GiB) unless
+#   `$CODETRACER_MAX_UNPACKED_BYTES` names another number of bytes.
 #
 # The names, sizes and types come from the archive's central directory, read
 # here (ZIP64 included) rather than from libzip, whose `zip_stat` layout the
@@ -252,11 +261,14 @@ proc zipFolder*(source, output: string,
 # more than its declared size, or a total past the limit, stops the
 # extraction.
 #
-# Everything is unpacked into a new private folder beside the target folder
-# first. Only when every entry is complete are the unpacked top-level entries
-# moved into the target folder (replacing what is there under the same name);
-# on any failure the private folder is removed and the target folder is as it
-# was. Every failure is reported as `ArchiveRefused`.
+# Everything is unpacked into a new private folder first: inside the target
+# folder when it exists, beside it when it does not, so that every move after
+# it is a rename on one file system. Only when every entry is complete are the
+# unpacked top-level entries moved into the target folder, all or none
+# (`moveIntoPlace`), replacing what is there under the same name; on any
+# failure the private folder is removed and the target folder is as it was. Every failure is reported as
+# `ArchiveRefused`; when even putting the target folder back as it was fails,
+# as `UnpackIncomplete`, whose message names what is where.
 #
 # Format reference: PKWARE APPNOTE.TXT 6.3.10, sections 4.3.12 (central
 # directory header), 4.3.14-4.3.16 (ZIP64 and end of central directory) and
@@ -266,7 +278,13 @@ proc zipFolder*(source, output: string,
 type
   ArchiveRefused* = object of IOError
     ## The archive was refused, or could not be unpacked; nothing of it was
-    ## kept.
+    ## kept, unless it is an `UnpackIncomplete`.
+
+  UnpackIncomplete* = object of ArchiveRefused
+    ## Moving the unpacked entries into an existing folder failed partway,
+    ## and the folder could not be put back as it was either. The message
+    ## names the archive's entries left in it and the folder that keeps its
+    ## earlier entries.
 
   ArchiveLimits* = object
     maxEntries*: int
@@ -280,7 +298,13 @@ type
 
 const
   DefaultMaxArchiveEntries* = 200_000
-  DefaultMaxUnpackedBytes* = 64'i64 * 1024 * 1024 * 1024
+  DefaultMaxUnpackedBytes* = 8'i64 * 1024 * 1024 * 1024
+    ## 8 GiB: the most an archive may unpack to, unless
+    ## `MaxUnpackedBytesSetting` names another limit.
+  MaxUnpackedBytesSetting* = "CODETRACER_MAX_UNPACKED_BYTES"
+    ## The environment variable that sets `defaultArchiveLimits`'s unpacked-size
+    ## limit: a whole number of bytes, at least 1 (for a larger trace, a
+    ## larger number).
   MaxEntryNameBytes* = 4096
   MaxSegmentBytes* = 255
   CentralHeaderBytes = 46
@@ -295,17 +319,44 @@ const
   ModeDirectory = 0o040000
   ZipFlEncRaw = 64'i32    ## libzip's ZIP_FL_ENC_RAW: the name's bytes as stored
   ExtractChunk = 64 * 1024
-  WindowsReservedNames = ["con", "prn", "aux", "nul",
-    "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
-    "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"]
-
-proc defaultArchiveLimits*(): ArchiveLimits =
-  ArchiveLimits(maxEntries: DefaultMaxArchiveEntries,
-                maxUnpackedBytes: DefaultMaxUnpackedBytes)
+  WindowsReservedNames = ["con", "prn", "aux", "nul", "conin$", "conout$", "clock$",
+    "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+    "com¹", "com²", "com³",
+    "lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    "lpt¹", "lpt²", "lpt³"]
+    ## Lower case. The device names of
+    ## https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
+    ## (COM and LPT with the digits 0-9 and the superscripts 1-3), and the
+    ## console's CONIN$ and CONOUT$ and the old CLOCK$.
+  WindowsForbiddenChars = {'<', '>', '"', '|', '?', '*'}
+    ## Not allowed in a Windows file name (the colon, the separators and the
+    ## control characters are refused on every system).
 
 proc refuseArchive(path, why: string) {.noreturn.} =
   raise newException(ArchiveRefused,
     "Refusing to unpack " & path & ": " & why & "; nothing was written.")
+
+proc defaultArchiveLimits*(): ArchiveLimits =
+  ## The limits `ct import` and `ct download` unpack with: at most
+  ## `DefaultMaxArchiveEntries` entries, and at most `DefaultMaxUnpackedBytes`
+  ## bytes or the number of bytes `$CODETRACER_MAX_UNPACKED_BYTES` names.
+  ## Raises `ArchiveRefused` when that variable is set to anything but a whole
+  ## number of bytes of at least 1.
+  result = ArchiveLimits(maxEntries: DefaultMaxArchiveEntries,
+                         maxUnpackedBytes: DefaultMaxUnpackedBytes)
+  let setting = getEnv(MaxUnpackedBytesSetting).strip()
+  if setting.len > 0:
+    if setting.len > 18 or not setting.allCharsInSet(Digits) or
+       parseBiggestInt(setting) < 1:
+      raise newException(ArchiveRefused, "Refusing to unpack: $" &
+        MaxUnpackedBytesSetting & " must be a whole number of bytes, at least 1, not " &
+        setting.escape & "; nothing was written.")
+    result.maxUnpackedBytes = parseBiggestInt(setting).int64
+
+proc unpackedLimitText(limits: ArchiveLimits): string =
+  ## Why an archive is refused for its unpacked size, naming the limit.
+  "it unpacks to more than its limit of " & $limits.maxUnpackedBytes &
+    " bytes ($" & MaxUnpackedBytesSetting & " sets another limit)"
 
 type DirectoryDamaged = object of CatchableError
 
@@ -442,6 +493,19 @@ proc readArchiveEntries*(zipPath: string,
   except IOError as e:
     refuseArchive(zipPath, "it cannot be read (" & e.msg & ")")
 
+proc windowsSegmentProblem*(seg: string): string =
+  ## Empty when Windows can make a file or folder named `seg`, one path
+  ## segment; otherwise why not: a reserved device name, also with an
+  ## extension or spaces before it (`CON.txt`, `nul .log`, `COM¹`), or a
+  ## character Windows does not allow in a name. `entryNameProblem` asks it
+  ## on Windows; it is exported so that its lists are tested on every system.
+  for c in seg:
+    if c in WindowsForbiddenChars:
+      return "a character Windows does not allow in a name (" & ($c).escape & ")"
+  if seg.split('.')[0].strip(leading = false).toLowerAscii() in WindowsReservedNames:
+    return "a reserved device name"
+  ""
+
 proc entryNameProblem*(name: string): string =
   ## Empty when `name`, a `/`-separated entry name as `readArchiveEntries`
   ## returns it (backslashes already read as `/`), is a safe relative path
@@ -467,8 +531,9 @@ proc entryNameProblem*(name: string): string =
     if seg[^1] in {'.', ' '}:
       return "a path segment that ends in a dot or a space"
     when defined(windows):
-      if seg.split('.')[0].strip(leading = false).toLowerAscii() in WindowsReservedNames:
-        return "a reserved device name"
+      let windows = windowsSegmentProblem(seg)
+      if windows.len > 0:
+        return windows
   ""
 
 proc checkArchive*(zipPath: string, entries: seq[ArchiveEntry],
@@ -486,7 +551,10 @@ proc checkArchive*(zipPath: string, entries: seq[ArchiveEntry],
     let problem = entryNameProblem(e.name)
     if problem.len > 0:
       refuseArchive(zipPath, "entry " & e.name.escape & " has " & problem)
-    let key = (if e.isDir: e.name[0 ..< ^1] else: e.name).toLowerAscii()
+    # Unicode simple lower case, without normalisation (see the notes above
+    # `ArchiveRefused`). A byte that is not UTF-8 is read as the code point of
+    # its value, which can only make two names one, never one name two.
+    let key = unicode.toLower(if e.isDir: e.name[0 ..< ^1] else: e.name)
     if key in seen:
       refuseArchive(zipPath, "entry " & e.name.escape & " occurs twice")
     seen.incl key
@@ -497,17 +565,18 @@ proc checkArchive*(zipPath: string, entries: seq[ArchiveEntry],
       dirsNeeded.incl key[0 ..< slash]
       slash = key.rfind('/', last = slash - 1)
     if e.uncompressedSize > limits.maxUnpackedBytes - total:
-      refuseArchive(zipPath, "it unpacks to more than " &
-        $limits.maxUnpackedBytes & " bytes")
+      refuseArchive(zipPath, unpackedLimitText(limits))
     total += e.uncompressedSize
   for d in dirsNeeded:
     if d in files:
       refuseArchive(zipPath, "the name " & d.escape & " is both a file and a directory")
 
 proc newStagingDir(targetDir: string): string =
-  ## A new folder, only the current user can enter, beside `targetDir`, so
-  ## its entries can be renamed into `targetDir` on the same file system.
-  let parent = parentDir(absolutePath(targetDir))
+  ## A new folder, only the current user can enter, on the file system of
+  ## `targetDir`'s entries: inside `targetDir` when it is a folder (or a link
+  ## to one), else beside it, where `targetDir` will be made.
+  let parent = if dirExists(targetDir): absolutePath(targetDir)
+               else: parentDir(absolutePath(targetDir))
   createDir(parent)
   let prefix = "." & extractFilename(absolutePath(targetDir)) & ".unpack-"
   when defined(posix):
@@ -532,6 +601,14 @@ proc createEntryFile(path: string): File =
     if fileExists(path) or not result.open(path, fmWrite):
       raise newException(IOError, "cannot create " & path)
 
+proc checkLibzipName*(zipPath: string, index: int, entry: ArchiveEntry,
+                      libzipName: cstring) =
+  ## Raises `ArchiveRefused` unless libzip names entry `index` (`libzipName`,
+  ## the name as stored) exactly as this reader's central directory does
+  ## (`entry.rawName`): the two must read the same archive.
+  if libzipName.isNil or $libzipName != entry.rawName:
+    refuseArchive(zipPath, "libzip names entry " & $index & " differently")
+
 proc extractInto(zipPath, staging: string, entries: seq[ArchiveEntry],
                  limits: ArchiveLimits) =
   var err: int32 = 0
@@ -544,9 +621,7 @@ proc extractInto(zipPath, staging: string, entries: seq[ArchiveEntry],
   var total = 0'i64
   var buf = newString(ExtractChunk)
   for i, e in entries:
-    let raw = zip_get_name(z, int32(i), ZipFlEncRaw)
-    if raw.isNil or $raw != e.rawName:
-      refuseArchive(zipPath, "libzip names entry " & $i & " differently")
+    checkLibzipName(zipPath, i, e, zip_get_name(z, int32(i), ZipFlEncRaw))
     let rel = if e.isDir: e.name[0 ..< ^1] else: e.name
     let parts = rel.split('/')
     var dir = staging
@@ -571,9 +646,11 @@ proc extractInto(zipPath, staging: string, entries: seq[ArchiveEntry],
           break
         written += int64(n)
         total += int64(n)
-        if written > e.uncompressedSize or total > limits.maxUnpackedBytes:
+        if written > e.uncompressedSize:
           refuseArchive(zipPath, "entry " & e.name.escape &
             " unpacks to more than its declared size")
+        if total > limits.maxUnpackedBytes:
+          refuseArchive(zipPath, unpackedLimitText(limits))
         if outF.writeBuffer(addr buf[0], n) != n:
           raise newException(IOError, "short write to " & dest)
     finally:
@@ -583,27 +660,98 @@ proc extractInto(zipPath, staging: string, entries: seq[ArchiveEntry],
       refuseArchive(zipPath, "entry " & e.name.escape &
         " unpacks to less than its declared size")
 
-proc moveIntoPlace(staging, targetDir: string) =
-  ## Moves each top-level entry of `staging` into `targetDir`, replacing an
-  ## entry of the same name (a symbolic link there is replaced, not
-  ## followed).
+type EntryRename* = proc (source, dest: string) {.closure.}
+  ## Moves one file, folder or symbolic link from `source` to `dest` on the
+  ## same file system; raises on failure.
+
+proc renameEntry*(source, dest: string) =
+  ## Moves the entry itself (a symbolic link, not what it points to). On
+  ## POSIX it is a rename: whole or not at all, nothing is copied, and between
+  ## two file systems it fails (`newStagingDir` keeps the moves on one).
+  ## Elsewhere it is `moveDir` or `moveFile`, which may copy between volumes
+  ## instead of failing.
+  when defined(posix):
+    if c_rename(source.cstring, dest.cstring) != 0:
+      raiseOSError(osLastError(), source & " -> " & dest)
+  else:
+    if dirExists(source) and not symlinkExists(source): moveDir(source, dest)
+    else: moveFile(source, dest)
+
+proc nameList(names: seq[string]): string =
+  var sortedNames = names
+  sortedNames.sort()
+  for i, n in sortedNames:
+    if i > 0: result.add ", "
+    result.add n.escape
+
+proc moveIntoPlace*(staging, targetDir: string, rename: EntryRename = renameEntry) =
+  ## Moves the top-level entries of `staging` into `targetDir`, all or none.
+  ##
+  ## When `targetDir` does not exist, `staging` itself becomes it. Otherwise
+  ## each entry of `targetDir` with the name of a new entry (a symbolic link
+  ## there is moved, not followed) is first moved into a new private folder
+  ## inside `targetDir`, and then the new entries are moved in, in name order.
+  ## If a move fails, the new entries moved so far go back into `staging` and
+  ## the earlier entries back into `targetDir`, which is then as it was, and
+  ## the error is raised. If one of those moves back fails too, the folder is
+  ## not as it was: `UnpackIncomplete` is raised, naming the new entries left
+  ## in `targetDir` and the folder that keeps the earlier entries not put
+  ## back. After success the folder with the replaced entries is removed.
+  ## `rename` makes each move (a parameter so that a test can make one of
+  ## them fail).
   if not dirExists(targetDir) and not symlinkExists(targetDir):
-    moveDir(staging, targetDir)
+    rename(staging, targetDir)
     return
-  for kind, path in walkDir(staging, relative = true):
-    let dest = targetDir / path
-    if symlinkExists(dest) or fileExists(dest):
-      removeFile(dest)
-    elif dirExists(dest):
-      removeDir(dest)
-    if kind == pcDir: moveDir(staging / path, dest)
-    else: moveFile(staging / path, dest)
+  var names: seq[string]
+  for _, name in walkDir(staging, relative = true):
+    names.add name
+  names.sort()
+  let aside = newStagingDir(targetDir)
+  var replaced, placed: seq[string]
+  try:
+    for name in names:
+      let dest = targetDir / name
+      if symlinkExists(dest) or fileExists(dest) or dirExists(dest):
+        rename(dest, aside / name)
+        replaced.add name
+    for name in names:
+      rename(staging / name, targetDir / name)
+      placed.add name
+  except CatchableError as e:
+    var stray, kept: seq[string]
+    for i in countdown(placed.high, 0):
+      try: rename(targetDir / placed[i], staging / placed[i])
+      except CatchableError: stray.add placed[i]
+    for i in countdown(replaced.high, 0):
+      try:
+        rename(aside / replaced[i], targetDir / replaced[i])
+        # A file put back over a new one left in place replaces it.
+        let at = stray.find(replaced[i])
+        if at >= 0: stray.delete(at)
+      except CatchableError: kept.add replaced[i]
+    if kept.len == 0:
+      try: removeDir(aside) except CatchableError: discard
+    if stray.len == 0 and kept.len == 0:
+      raise e
+    var msg = "Could not finish moving the unpacked entries into " & targetDir &
+      " (" & e.msg & "), nor put it back as it was:"
+    if stray.len > 0:
+      msg.add " the archive's " & nameList(stray) & " stayed in it"
+      if kept.len > 0: msg.add ";"
+    if kept.len > 0:
+      msg.add " its earlier " & nameList(kept) &
+        (if kept.len == 1: " is" else: " are") & " kept in " & aside
+    raise newException(UnpackIncomplete, msg & ".")
+  # The new content is in place; the replaced entries go. A failure to remove
+  # them leaves a hidden folder in the target, not a failed unpack.
+  try: removeDir(aside) except CatchableError: discard
 
 proc unzipIntoFolder*(zipPath, targetDir: string,
                       limits = defaultArchiveLimits()) {.raises: [IOError, OSError, Exception].} =
   ## Unpacks `zipPath` into `targetDir` (created if missing), after checking
   ## the whole archive first: see the notes above `ArchiveRefused`. Any
-  ## failure raises `ArchiveRefused` and leaves `targetDir` as it was.
+  ## failure raises `ArchiveRefused` and leaves `targetDir` as it was, unless
+  ## even putting it back failed (`UnpackIncomplete`, see `moveIntoPlace`).
   let entries = readArchiveEntries(zipPath, limits)
   checkArchive(zipPath, entries, limits)
   var staging = ""

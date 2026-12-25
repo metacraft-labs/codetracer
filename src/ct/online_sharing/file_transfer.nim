@@ -7,13 +7,17 @@
 ## (``bounded_http.downloadUrlProblem``: https, or http only to a loopback
 ## host) and follow no redirect, which would lead to a URL nobody checked.
 
-import std/[httpclient, net, os, strutils, tempfiles]
+import std/[httpclient, importutils, net, os, strutils, tempfiles]
 import ../utilities/bounded_http
 
 proc putBytes*(url: string, fileData: string): string =
   ## Uploads ``fileData`` to the presigned ``url`` via HTTP PUT.
   ## Returns the ETag header value from the response (needed for upload
-  ## confirmation). Raises on HTTP error or missing ETag.
+  ## confirmation). Raises ``IOError`` on a status other than 2xx (any
+  ## status line the server sends, read by ``bounded_http.statusCodeOf``)
+  ## or a missing ETag. Only the answer's status line and headers are read,
+  ## never its body, so a server cannot make the upload wait on or hold an
+  ## answer of any size.
   ##
   ## AS-3 replaced the previous path-taking ``putFile`` with this.  A protected
   ## part's bytes are the *sealed* bytes, which exist only in memory: writing
@@ -42,9 +46,14 @@ proc putBytes*(url: string, fileData: string): string =
     "Content-Type": "application/octet-stream",
     "Content-Length": $fileSize,
   })
+  privateAccess(HttpClientBase)
+  client.getBody = false
 
   let response = client.request(url, httpMethod = HttpPut, body = fileData)
-  let code = response.code.int
+  let code = statusCodeOf(response)
+  if code == 0:
+    raise newException(IOError,
+      "Upload failed: the server sent an invalid status line " & response.status.escape)
   if code < 200 or code >= 300:
     raise newException(IOError,
       "Upload failed with status " & response.status)
@@ -61,13 +70,15 @@ proc putBytes*(url: string, fileData: string): string =
       "Upload succeeded but no ETag was returned in response headers.")
 
 proc downloadToFile*(url: string, filePath: string,
-                     maxBytes = DefaultMaxDownloadBytes) =
+                     maxBytes = DefaultMaxDownloadBytes,
+                     deadlineMs = DefaultDownloadDeadlineMs) =
   ## Downloads the file at presigned ``url`` and saves it to ``filePath``,
   ## replacing a file already there. Creates parent directories if needed.
   ##
   ## The body is streamed (``bounded_http.streamDownload``) into a new
   ## temporary file beside ``filePath``, created exclusively, and moved into
-  ## place only once it is complete. A body larger than ``maxBytes``, a
+  ## place only once it is complete. A body larger than ``maxBytes``, a body
+  ## still coming ``deadlineMs`` after the request, a
   ## redirect, a URL that fails the check or a non-2xx answer raises
   ## ``IOError``; network and TLS errors propagate as they are. On any
   ## failure the temporary file is removed and ``filePath`` is left as it
@@ -81,8 +92,8 @@ proc downloadToFile*(url: string, filePath: string,
   var isOpen = true
   var done = false
   try:
-    discard streamDownload(url, maxBytes, proc (chunk: string) =
-      tmp.write(chunk))
+    let sink = proc (chunk: string) = tmp.write(chunk)
+    discard streamDownload(url, maxBytes, sink, deadlineMs = deadlineMs)
     tmp.close()
     isOpen = false
     moveFile(tmpPath, filePath)

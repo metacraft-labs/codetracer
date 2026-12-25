@@ -9,9 +9,13 @@
 ## * no redirect is followed, by the transfer or by the bearer-token API
 ##   client;
 ## * a download is streamed into a new temporary file beside its destination,
-##   is limited in size, and is moved into place only once complete; and
+##   is limited in size, and is moved into place only once complete;
+## * an upload reads only the status line and headers of the answer; a
+##   status other than 2xx, also one of 600 or more, and a status line that
+##   holds no status are a failed upload; and
 ## * `ct download` keeps the archive in a folder of its own with a name
-##   nobody can guess (`bounded_http.newPrivateTempDir`).
+##   nobody can guess (`bounded_http.newPrivateTempDir`), which is removed
+##   when the work in it raises (`bounded_http.removingOnRaise`).
 ##
 ## Every case runs against a real loopback server (raw_http_fixture.nim).
 
@@ -49,6 +53,15 @@ proc route(path: string): string {.nimcall, gcsafe.} =
     of "/put-ok":
       return rawResponse("200 OK", [("ETag", "\"etag-1\""),
                                     ("Content-Length", "0")], "")
+    of "/put-700":
+      return "HTTP/1.1 700 Unheard Of\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    of "/put-garbled":
+      return "HTTP/1.1 2x0 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    of "/put-huge":
+      # Declares 3 GiB and sends 4 bytes: an upload that read the body would
+      # wait for the rest and fail when the connection closes.
+      return rawResponse("200 OK", [("ETag", "\"etag-2\""),
+                                    ("Content-Length", "3221225472")], "ONLY")
     of "/put-redirect":
       return rawResponse("307 Temporary Redirect",
                          [("Location", base & "/put-ok"), ("Content-Length", "0")], "")
@@ -152,6 +165,15 @@ suite "putBytes":
     check "Refusing to upload" in putRefused("http://example.com/part")
     check "Refusing to upload" in putRefused("file:///tmp/part")
 
+  test "a status of 600 or more, or a garbled status line, is a failed upload":
+    check putRefused(fixtureUrl("/put-700")) == "Upload failed with status 700 Unheard Of"
+    check "Upload failed: the server sent an invalid status line" in
+      putRefused(fixtureUrl("/put-garbled"))
+
+  test "the answer's body is not read, so its size does not matter":
+    check putBytes(fixtureUrl("/put-huge"), "PART") == "etag-2"
+    check fixtureHits("/put-huge") == 1
+
 suite "the sharing API client":
   setup:
     resetFixtureHits()
@@ -186,6 +208,23 @@ suite "newPrivateTempDir":
     when defined(posix):
       check getFilePermissions(a) == {fpUserRead, fpUserWrite, fpUserExec}
     check listTree(a).len == 0
+
+  test "removingOnRaise removes the folder when the work in it raises, and only then":
+    let failed = newPrivateTempDir("ct-download-", root)
+    var msg = ""
+    try:
+      removingOnRaise(failed):
+        writeFile(failed / "artifact.zip", "PART")
+        raise newException(IOError, "the download broke off")
+    except IOError as e:
+      msg = e.msg
+    check msg == "the download broke off"
+    check not dirExists(failed)
+    let kept = newPrivateTempDir("ct-download-", root)
+    removingOnRaise(kept):
+      writeFile(kept / "artifact.zip", "WHOLE")
+    check readFile(kept / "artifact.zip") == "WHOLE"
+    removeDir(root)
 
   test "shut down the fixture server":
     stopFixture()

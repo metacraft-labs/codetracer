@@ -13,7 +13,8 @@
 ## closes the connection. Answers built with `rawResponse` say so with
 ## `Connection: close`; `std/httpclient` closes its connection after reading
 ## the body of such an answer, so a request that follows it, such as a
-## redirect, goes out on a new connection. A test configures
+## redirect, goes out on a new connection. An answer wrapped in `dripped` is
+## sent slowly: its head at once, then its body one byte at a time. A test configures
 ## `fixtureRoute` before `startFixture`, and reads `fixtureHits(path)` to see
 ## whether a URL was ever requested.
 
@@ -50,6 +51,14 @@ proc rawResponse*(status: string, headers: openArray[(string, string)],
     result.add("Connection: close\r\n")
   result.add("\r\n")
   result.add(body)
+
+const DripMark = "\0drip:"
+
+proc dripped*(response: string, everyMs: int): string =
+  ## `response` (a complete raw answer, as `rawResponse` builds it) marked so
+  ## that the server sends its head at once and then its body one byte every
+  ## `everyMs` milliseconds, without holding up other connections.
+  DripMark & $everyMs & "\n" & response
 
 proc chunkedBody*(parts: openArray[string]): string =
   ## `parts` in HTTP/1.1 chunked transfer coding, with the final empty chunk.
@@ -99,7 +108,20 @@ proc handle(client: AsyncSocket) {.async.} =
     let response =
       if route.isNil: rawResponse("500 No Route", [("Content-Length", "0")], "")
       else: route(path)
-    await client.send(response)
+    if response.startsWith(DripMark):
+      let rest = response[DripMark.len .. ^1]
+      let nl = rest.find('\n')
+      let everyMs = parseInt(rest[0 ..< nl])
+      let raw = rest[nl + 1 .. ^1]
+      let bodyAt = raw.find("\r\n\r\n") + 4
+      await client.send(raw[0 ..< bodyAt])
+      for i in bodyAt ..< raw.len:
+        if gStop.load():
+          break
+        await sleepAsync(everyMs)
+        await client.send(raw[i .. i])
+    else:
+      await client.send(response)
   except CatchableError:
     # The client may close early, e.g. after refusing a declared size.
     discard

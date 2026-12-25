@@ -1161,6 +1161,7 @@ const
     drTooLarge: "download_too_large",
     drTruncated: "download_truncated",
     drProtocol: "download_failed",
+    drTimeout: "download_timed_out",
   ]
 
 proc downloadFromUrl*(client: ApiClient, downloadUrl, outputPath,

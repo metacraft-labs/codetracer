@@ -102,48 +102,55 @@ proc downloadArtifact*(url: string,
   # can place or swap the archive between the download and the unpacking. It
   # is made in the per-run tmp area when CODETRACER_HOME relocates it, else
   # in the system temporary folder (whose sticky bit keeps the folder ours).
+  # When the fetch raises, the folder and what was written into it are
+  # removed (`removingOnRaise`); a refused fetch removes it below.
   let archiveDir = newPrivateTempDir("ct-download-",
     if codetracerHome().len > 0: codetracerTmpPath else: getTempDir())
-  let archivePath = archiveDir / "artifact.zip"
-  let fetched = client.fetchArtifact(
-    artifactId, bearerToken, archivePath,
-    secret = secret, onProgress = onProgress)
-  if fetched.error.len > 0:
-    removeDir(archiveDir)
-    return DownloadedArtifact(error: "error: " & fetched.error)
-  if fetched.kind.isNone:
-    removeDir(archiveDir)
-    # Unreachable through `fetchArtifact`, which pairs a `none` kind with an
-    # error.  Diagnosed rather than defaulted so a future change that breaks
-    # that pairing fails loudly instead of downloading bytes as a recording.
-    return DownloadedArtifact(error:
-      "error: the service did not say what kind of artifact '" & artifactId &
-      "' is, so CodeTracer will not guess.")
+  removingOnRaise(archiveDir):
+    let archivePath = archiveDir / "artifact.zip"
+    let fetched = client.fetchArtifact(
+      artifactId, bearerToken, archivePath,
+      secret = secret, onProgress = onProgress)
+    if fetched.error.len > 0:
+      removeDir(archiveDir)
+      return DownloadedArtifact(error: "error: " & fetched.error)
+    if fetched.kind.isNone:
+      removeDir(archiveDir)
+      # Unreachable through `fetchArtifact`, which pairs a `none` kind with an
+      # error.  Diagnosed rather than defaulted so a future change that breaks
+      # that pairing fails loudly instead of downloading bytes as a recording.
+      return DownloadedArtifact(error:
+        "error: the service did not say what kind of artifact '" & artifactId &
+        "' is, so CodeTracer will not guess.")
 
-  DownloadedArtifact(
-    kind: fetched.kind.get,
-    artifactId: artifactId,
-    archivePath: archivePath,
-    record: fetched.record,
-    hasRecord: fetched.hasRecord,
-    protection: fetched.protection,
-    wasDecrypted: fetched.wasDecrypted,
-    sealedForArtifactId: fetched.sealedForArtifactId)
+    return DownloadedArtifact(
+      kind: fetched.kind.get,
+      artifactId: artifactId,
+      archivePath: archivePath,
+      record: fetched.record,
+      hasRecord: fetched.hasRecord,
+      protection: fetched.protection,
+      wasDecrypted: fetched.wasDecrypted,
+      sealedForArtifactId: fetched.sealedForArtifactId)
 
 proc discardArchive(downloaded: DownloadedArtifact) =
   ## Removes the downloaded archive and the private folder it was saved in.
   removeDir(downloaded.archivePath.parentDir)
 
 proc unpackOrQuit(downloaded: DownloadedArtifact, destination: string) =
-  ## Unpacks the downloaded archive into `destination`, then removes it. An
-  ## archive that `unzipIntoFolder` refuses ends the command with its reason.
+  ## Unpacks the downloaded archive into `destination`, then removes it,
+  ## whatever the unpacking raised. An archive that `unzipIntoFolder` refuses
+  ## ends the command with its reason.
+  var refusal = ""
   try:
     unzipIntoFolder(downloaded.archivePath, destination)
   except ArchiveRefused as e:
+    refusal = e.msg
+  finally:
     discardArchive(downloaded)
-    echo "error: ", e.msg
+  if refusal.len > 0:
+    echo "error: ", refusal
     quit(1)
-  discardArchive(downloaded)
 
 proc importDownloadedRecording(downloaded: DownloadedArtifact,
     sourceUrl: string): string =

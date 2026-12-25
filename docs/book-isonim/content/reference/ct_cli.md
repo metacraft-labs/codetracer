@@ -749,6 +749,7 @@ for the full surface.
 | `CODETRACER_WASM_VM_PATH`       | Path to the WASM VM binary (wazero)                                     |
 | `CODETRACER_RECORDING`          | Set to `1` during recording                                             |
 | `CODETRACER_PORTABLE`           | `on`/`off`: default for `ct record --portable` (the flag wins)          |
+| `CODETRACER_MAX_UNPACKED_BYTES` | Most bytes one archive may unpack to in `ct import` and `ct download`: a whole number of bytes, at least 1 (default 8 GiB) |
 | `CODETRACER_NATIVE_REPLAY_PATH` | Path to the `ct-native-replay` binary used by native `ct review collect` / `ct review inspect` |
 | `CODETRACER_AGENT_SESSION_ID`   | Agent session `ct agent evidence` and `ct review collect` attribute a review to |
 | `CODETRACER_AGENT_TASK_ID`      | Task the agent session is working on                                    |

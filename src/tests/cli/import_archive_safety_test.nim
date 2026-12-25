@@ -217,6 +217,14 @@ suite "unzipIntoFolder refuses an archive that reaches outside its folder":
       refusal([entry("sub", "file"), entry("sub\\a.txt", "2")])
     check not dirExists(root / "target")
 
+  test "case is compared beyond ASCII: names that differ only in a letter's case are one name":
+    # (`escape` writes the names' non-ASCII bytes as \xHH in the message.)
+    check "occurs twice" in refusal([entry("ärger/b.txt", "1"), entry("Ärger/b.txt", "2")])
+    check "occurs twice" in refusal([entry("σοφια.txt", "1"), entry("ΣΟΦΙΑ.txt", "2")])
+    check not dirExists(root / "target")
+    # Two different letters stay two names.
+    check refusal([entry("ärger.txt", "1"), entry("arger.txt", "2")]) == ""
+
   test "a name that occurs twice is refused, also when only its case differs":
     check "entry \"a.txt\" occurs twice" in refusal([entry("a.txt", "1"), entry("a.txt", "2")])
     check "entry \"trace.JSON\" occurs twice" in
@@ -245,6 +253,37 @@ suite "unzipIntoFolder refuses an archive that reaches outside its folder":
     check readFile(root / "target" / "sub" / "x.txt") == "IN"
     check readFile(root / "target" / "f.txt") == "IN"
 
+suite "names Windows cannot make (checked on Windows, tested everywhere)":
+  test "reserved device names, with or without an extension, are refused":
+    for name in ["CON", "con", "Prn.txt", "aux", "NUL.tar.gz", "nul ", "COM0", "com9.log",
+                 "COM¹", "com².txt", "LPT³", "lpt0", "LPT9", "CONIN$", "conout$", "CLOCK$"]:
+      check windowsSegmentProblem(name) == "a reserved device name"
+  test "characters Windows does not allow in a name are refused":
+    for name in ["a<b", "a>b", "say\"hi\"", "a|b", "what?", "*.txt"]:
+      check "a character Windows does not allow in a name" in windowsSegmentProblem(name)
+  test "ordinary names pass":
+    for name in ["console.txt", "com10", "lpt", "auxiliary", "nul-device", "COM1x", "trace.ct",
+                 "ärger.txt", "data_001.bin"]:
+      check windowsSegmentProblem(name) == ""
+
+suite "libzip must name each entry as the central directory does":
+  test "a name libzip reads differently, or not at all, is refused":
+    let e = ArchiveEntry(name: "a.txt", rawName: "a.txt", isDir: false, uncompressedSize: 1)
+    checkLibzipName("x.zip", 0, e, cstring"a.txt")   # the same name: no refusal
+    for other in [cstring"b.txt", cstring"A.TXT", cstring"a.txt ", cstring""]:
+      var msg = ""
+      try:
+        checkLibzipName("x.zip", 3, e, other)
+      except ArchiveRefused as err:
+        msg = err.msg
+      check "libzip names entry 3 differently" in msg
+    var msg = ""
+    try:
+      checkLibzipName("x.zip", 3, e, nil)
+    except ArchiveRefused as err:
+      msg = err.msg
+    check "libzip names entry 3 differently" in msg
+
 suite "unzipIntoFolder limits what an archive may unpack":
   setup:
     removeDir(root)
@@ -269,9 +308,36 @@ suite "unzipIntoFolder limits what an archive may unpack":
     let limits = ArchiveLimits(maxEntries: 10, maxUnpackedBytes: 100)
     check refusal([entry("a", 'a'.repeat(60)), entry("b", 'b'.repeat(40))], limits) == ""
     removeDir(root / "target")
-    check "it unpacks to more than 100 bytes" in
+    check "it unpacks to more than its limit of 100 bytes ($CODETRACER_MAX_UNPACKED_BYTES" in
       refusal([entry("a", 'a'.repeat(60)), entry("b", 'b'.repeat(41))], limits)
     check not dirExists(root / "target")
+
+  test "the default unpacked-size limit is 8 GiB; CODETRACER_MAX_UNPACKED_BYTES sets another":
+    let saved = getEnv(MaxUnpackedBytesSetting)
+    defer:
+      if saved.len > 0: putEnv(MaxUnpackedBytesSetting, saved)
+      else: delEnv(MaxUnpackedBytesSetting)
+    delEnv(MaxUnpackedBytesSetting)
+    check DefaultMaxUnpackedBytes == 8'i64 * 1024 * 1024 * 1024
+    check defaultArchiveLimits().maxUnpackedBytes == DefaultMaxUnpackedBytes
+    putEnv(MaxUnpackedBytesSetting, "100")
+    check defaultArchiveLimits().maxUnpackedBytes == 100
+    # unzipIntoFolder's default limits read the setting, and the refusal
+    # names the limit and the setting.
+    check "it unpacks to more than its limit of 100 bytes ($CODETRACER_MAX_UNPACKED_BYTES sets another limit)" in
+      refusal([entry("a", 'a'.repeat(101))])
+    check not dirExists(root / "target")
+    check refusal([entry("a", 'a'.repeat(100))]) == ""
+    putEnv(MaxUnpackedBytesSetting, " 20000000000 ")
+    check defaultArchiveLimits().maxUnpackedBytes == 20_000_000_000'i64
+    for bad in ["0", "-1", "8G", "1e9", "12 x", "1234567890123456789"]:
+      putEnv(MaxUnpackedBytesSetting, bad)
+      var msg = ""
+      try:
+        discard defaultArchiveLimits()
+      except ArchiveRefused as e:
+        msg = e.msg
+      check "CODETRACER_MAX_UNPACKED_BYTES must be a whole number of bytes, at least 1" in msg
 
   test "an entry that unpacks to more than it declares stops and leaves nothing":
     # The directory claims 5 bytes; the deflated data unpacks to 100000.
@@ -299,6 +365,127 @@ suite "unzipIntoFolder limits what an archive may unpack":
     check readFile(root / "target" / "keep.txt") == "KEEP"
     check readFile(root / "target" / "new.txt") == "NEW"
     check listTree(root / "target" / "d") == @["x.txt"]
+    # No folder of replaced or unpacked entries is left in or beside the target.
+    check listTree(root) == @["planted.zip", "target", "target/d", "target/d/x.txt",
+                              "target/keep.txt", "target/new.txt"]
+
+  test "a move into an existing folder that fails halfway leaves the folder as it was":
+    let target = root / "target"
+    let staging = root / "staging"
+    createDir(target / "d")
+    writeFile(target / "a.txt", "OLD-A")
+    writeFile(target / "d" / "old.txt", "OLD-D")
+    writeFile(target / "keep.txt", "KEEP")
+    createDir(staging / "d")
+    writeFile(staging / "a.txt", "NEW-A")
+    writeFile(staging / "d" / "new.txt", "NEW-D")
+    writeFile(staging / "z.txt", "NEW-Z")
+    var moves: seq[string]
+    let failing = proc (source, dest: string) =
+      moves.add source.relativePath(root)
+      if source == staging / "z.txt":
+        raise newException(OSError, "the test refuses this move")
+      renameEntry(source, dest)
+    var failed = ""
+    try:
+      moveIntoPlace(staging, target, failing)
+    except OSError as e:
+      failed = e.msg
+    check failed == "the test refuses this move"
+    # The two earlier entries were moved aside and the two new ones in before
+    # the third new entry failed: the failure came halfway.
+    check moves.len >= 5
+    check moves[0 .. 4] == @["target/a.txt", "target/d", "staging/a.txt", "staging/d",
+                             "staging/z.txt"]
+    check listTree(target) == @["a.txt", "d", "d/old.txt", "keep.txt"]
+    check readFile(target / "a.txt") == "OLD-A"
+    check readFile(target / "d" / "old.txt") == "OLD-D"
+    check listTree(staging) == @["a.txt", "d", "d/new.txt", "z.txt"]
+    check listTree(root) == @["staging", "staging/a.txt", "staging/d", "staging/d/new.txt",
+                              "staging/z.txt", "target", "target/a.txt", "target/d",
+                              "target/d/old.txt", "target/keep.txt"]
+    # The same move without the failure replaces a.txt and d, adds z.txt and
+    # keeps keep.txt.
+    moveIntoPlace(staging, target)
+    check listTree(target) == @["a.txt", "d", "d/new.txt", "keep.txt", "z.txt"]
+    check readFile(target / "a.txt") == "NEW-A"
+    check listTree(staging).len == 0
+    check listTree(root) == @["staging", "target", "target/a.txt", "target/d", "target/d/new.txt",
+                              "target/keep.txt", "target/z.txt"]
+
+  proc plantHalfway(target, staging: string) =
+    ## The layout of the test above: a.txt and d in both, keep.txt only in
+    ## the target, z.txt only in staging.
+    createDir(target / "d")
+    writeFile(target / "a.txt", "OLD-A")
+    writeFile(target / "d" / "old.txt", "OLD-D")
+    writeFile(target / "keep.txt", "KEEP")
+    createDir(staging / "d")
+    writeFile(staging / "a.txt", "NEW-A")
+    writeFile(staging / "d" / "new.txt", "NEW-D")
+    writeFile(staging / "z.txt", "NEW-Z")
+
+  test "a new folder that cannot be moved back is named, with the folder that keeps the old one":
+    let target = root / "target"
+    let staging = root / "staging"
+    plantHalfway(target, staging)
+    let failing = proc (source, dest: string) =
+      if source == staging / "z.txt" or (source == target / "d" and dest == staging / "d"):
+        raise newException(OSError, "the test refuses this move")
+      renameEntry(source, dest)
+    var failed = ""
+    var incomplete = false
+    try:
+      moveIntoPlace(staging, target, failing)
+    except UnpackIncomplete as e:
+      incomplete = true
+      failed = e.msg
+    except CatchableError as e:
+      failed = e.msg
+    check incomplete
+    # The folder of replaced entries is made inside the target.
+    var aside = ""
+    for _, path in walkDir(target):
+      if extractFilename(path).startsWith(".target.unpack-"):
+        aside = path
+    check aside.len > 0
+    check failed == "Could not finish moving the unpacked entries into " & target &
+      " (the test refuses this move), nor put it back as it was: the archive's \"d\" stayed" &
+      " in it; its earlier \"d\" is kept in " & aside & "."
+    # a.txt was put back; the new d stayed, and the old d is in the named folder.
+    let an = extractFilename(aside)
+    check listTree(target) == sorted(@[an, an & "/d", an & "/d/old.txt",
+                                       "a.txt", "d", "d/new.txt", "keep.txt"])
+    check readFile(target / "a.txt") == "OLD-A"
+    check listTree(aside) == @["d", "d/old.txt"]
+    check readFile(aside / "d" / "old.txt") == "OLD-D"
+
+  test "a new file that cannot be moved back is replaced when the old one is put back":
+    let target = root / "target"
+    let staging = root / "staging"
+    plantHalfway(target, staging)
+    let failing = proc (source, dest: string) =
+      if source == staging / "z.txt" or (source == target / "a.txt" and dest == staging / "a.txt"):
+        raise newException(OSError, "the test refuses this move")
+      renameEntry(source, dest)
+    var failed = ""
+    var incomplete = false
+    try:
+      moveIntoPlace(staging, target, failing)
+    except UnpackIncomplete as e:
+      incomplete = true
+      failed = e.msg
+    except CatchableError as e:
+      failed = e.msg
+    check not incomplete
+    check failed == "the test refuses this move"
+    check listTree(target) == @["a.txt", "d", "d/old.txt", "keep.txt"]
+    check readFile(target / "a.txt") == "OLD-A"
+    check readFile(target / "d" / "old.txt") == "OLD-D"
+    # No folder of replaced entries is left in or beside the target.
+    check listTree(root) == @["staging", "staging/d", "staging/d/new.txt", "staging/z.txt",
+                              "target", "target/a.txt", "target/d", "target/d/old.txt",
+                              "target/keep.txt"]
 
 suite "ct import":
   let home = root / "ct-home"
