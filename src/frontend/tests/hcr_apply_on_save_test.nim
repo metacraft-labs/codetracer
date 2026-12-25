@@ -230,7 +230,7 @@ printf '{"status":"%s","surfaceRow":"","message":"m","remedy":""}' "$status" > "
 rmdir "$here/busy"
 """
 
-const ExpectedChecks = 53
+const ExpectedChecks = 54
 
 proc runCases(dir: cstring) {.async.} =
   let
@@ -524,7 +524,22 @@ proc runCases(dir: cstring) {.async.} =
       isLink(dir & cstring"/reports/link.json"),
     "nor when its directory is read-only, and a link to the report stays: " &
     $linked & " " & $crashedAgain
+  # A directory cannot be emptied or removed like a file, not even by root.
+  writeText(bin & cstring"/hold", cstring"")
+  let asked = window.answers.len
+  setEnv(cstring"CODETRACER_HCR_REPORT", cstring"kept.json")
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"e=1", tab: 6})
+  setEnv(cstring"CODETRACER_HCR_REPORT", cstring"reports")
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"e=2", tab: 6})
   unsetEnv(cstring"CODETRACER_HCR_REPORT")
+  await onHcrApplyEdit(jsUndefined, js{edit: cstring"e=3", tab: 6})
+  release()
+  discard await answered(asked + 3)
+  let refused = window.answers[asked .. ^1]
+  ck refused == @[cstring"applied/6", cstring"command-failed/6", cstring"applied/6"] and
+      "|e=2|" notin $calls() and "|e=3|" in $calls(),
+    "when it cannot be emptied the edit does not run, and the next one does: " &
+    $refused
   changeDir(bin)
   setEnv(cstring"CODETRACER_HCR_APPLY_EDIT_CMD", cstring"command.sh")
   setEnv(cstring"CODETRACER_HCR_APPLY_EDIT_INTERPRETER", cstring"sh")
