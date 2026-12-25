@@ -42,6 +42,10 @@
 ## Lane: `main-process` — `nim js -d:nodejs -d:ctIndex -d:server`, run under
 ## node. Linux and Windows only launch sessions; the scripts need a POSIX shell.
 ## Writes only under one `mkdtemp` directory, which it removes.
+##
+## The suite sends no signal itself: every stand-in program ends by itself, at
+## the latest when that directory is removed. A process is known by its number
+## and its start time, which it left in a file.
 
 import std/[asyncjs, jsffi, strutils]
 
@@ -84,16 +88,24 @@ proc pause(ms: int): Future[void] {.importjs:
   "new Promise(function (done) { setTimeout(done, #); })".}
 proc savedTab(window: JsObject): int {.importjs: """
   (#.sent.filter(function (m) { return m.channel === 'CODETRACER::saved-file'; }).pop().payload.tab)""".}
-proc killTarget(record: cstring) {.importjs:
-  "process.kill(JSON.parse(require('fs').readFileSync(#, 'utf8')).targetPid)".}
-proc alive(pidFile: cstring): bool {.importjs: """(function (p) {
-  try { process.kill(Number(require('fs').readFileSync(p, 'utf8')), 0); return true; }
-  catch (e) { return false; }
+proc processState(pidFile: cstring): cstring {.importjs: """(function (p) {
+  // 'not started' until the file holds a number above 1 and a start time.
+  var fs = require('fs'), text = '';
+  try { text = fs.readFileSync(p, 'utf8'); } catch (e) {}
+  var known = /^([1-9][0-9]*) ([0-9]+)\n$$/.exec(text);
+  if (!known || Number(known[1]) <= 1) { return 'not started'; }
+  try {
+    var stat = fs.readFileSync('/proc/' + known[1] + '/stat', 'utf8');
+    var fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');  // from field 3 on
+    return fields[19] === known[2] && fields[0] !== 'Z' ? 'alive' : 'ended';
+  } catch (e) { return 'ended'; }
 })(#)""".}
-proc stop(pidFile: cstring) {.importjs: """(function (p) {
-  try { process.kill(Number(require('fs').readFileSync(p, 'utf8')), 'SIGKILL'); }
-  catch (e) {}
-})(#)""".}
+proc started(pidFile: cstring): bool = processState(pidFile) != cstring"not started"
+proc alive(pidFile: cstring): bool = processState(pidFile) == cstring"alive"
+proc ownProcess(): cstring {.importjs: """(function () {
+  var stat = require('fs').readFileSync('/proc/self/stat', 'utf8');
+  return process.pid + ' ' + stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19] + '\n';
+})()""".}
 proc runSelf(dir: cstring): Future[void] {.importjs: """(new Promise(function (done) {
   require('child_process').spawn(process.execPath, [process.argv[1]], {stdio: 'ignore',
     env: Object.assign({}, process.env, {CT_TEST_QUIT_DURING_RUN: #})}).on('exit', done);
@@ -122,11 +134,22 @@ done
 while [ ! -e "$dir/stop" ]; do sleep 0.05; done
 rm -f "$socket"
 """
-  Target = "#!/bin/sh\nexec sleep 120\n"
+  Target = """#!/bin/sh
+end=$(dirname "$0")/end-target; n=0
+while [ ! -e "$end" ] && [ -e "$0" ] && [ $n -lt 2400 ]; do sleep 0.05; n=$((n + 1)); done
+rm -f "$end"
+"""
   # Records `<flag>|<value>|<session>|<file content>|<report>`. It reads the
   # file when it starts and then takes a while, so that calls can overlap.
   Command = """#!/bin/sh
 here=$(dirname "$0")
+linger() {
+  n=0; while [ -e "$0" ] && [ $n -lt 2400 ]; do sleep 0.05; n=$((n + 1)); done
+}
+record() {  # <pid> <name>: the file appears with its content
+  stat=$(cat "/proc/$1/stat"); set -- "$1" "$2" ${stat##*) }
+  echo "$1 ${22}" > "$here/$2.new"; mv "$here/$2.new" "$here/$2"
+}
 while [ $# -gt 0 ]; do
   case $1 in
     --edit|--edit-file) flag=$1; value=$2;;
@@ -140,18 +163,18 @@ done
 text=
 if [ "$flag" = --edit-file ]; then text=$(cat "$value"); fi
 case $text in
-  stuck) trap '' TERM; while :; do sleep 0.05; done;;
+  stuck) trap '' TERM; linger;;
   family)  # obeys, but its child does not
-    (trap '' TERM; while :; do sleep 0.05; done) & echo $! > "$here/child"; wait;;
+    (trap '' TERM; linger) & record $! child; wait;;
 esac
 mkdir "$here/busy" 2>/dev/null || echo OVERLAP >> "$here/calls"
 echo "$text" > "$here/started"
 pwd -P > "$here/cwd"
 case $value in
   chatty) yes | head -c 9000000;;
-  quit) trap 'echo > "$here/quit-asked"' TERM; echo $$ > "$here/quit-command"
-    sleep 300 & echo $! > "$here/quit-child"; while :; do sleep 0.05; done;;
-  background) sleep 60 & echo $! > "$here/left";;  # it holds the output open
+  quit) trap 'echo > "$here/quit-asked"' TERM; record $$ quit-command
+    linger & record $! quit-child; linger;;
+  background) linger & record $! left;;  # it holds the output open
 esac
 sleep 0.1
 while [ -e "$here/hold" ]; do sleep 0.02; done
@@ -163,7 +186,7 @@ printf '{"status":"%s","surfaceRow":"","message":"m","remedy":""}' "$status" > "
 rmdir "$here/busy"
 """
 
-const ExpectedChecks = 36
+const ExpectedChecks = 38
 
 proc runCases(dir: cstring) {.async.} =
   let
@@ -218,6 +241,23 @@ proc runCases(dir: cstring) {.async.} =
   proc save(path, text: cstring; tab = 7) {.async.} =
     await saveFile(jsUndefined, js{name: path, raw: text, saveAs: false, tab: tab})
 
+  proc endTarget() = writeText(bin & cstring"/end-target", cstring"")
+
+  # The suite's own look at a process.
+  block:
+    let file = dir & cstring"/pid"
+    var wrong: seq[string]
+    for text in ["", "\n", "0 5\n", "1 5\n", "-1 5\n", "text\n", "42\n", "42 5"]:
+      writeText(file, cstring(text))
+      if processState(file) != cstring"not started": wrong.add escape(text)
+    ck wrong.len == 0 and not started(dir & cstring"/none"),
+      "a file without a whole record names no process: " & $wrong
+    writeText(file, ownProcess())
+    let own = processState(file)
+    writeText(file, cstring(($ownProcess()).split(' ')[0] & " 5\n"))
+    ck own == cstring"alive" and processState(file) == cstring"ended",
+      "a number that another process has by now is not taken for it: " & $own
+
   # 1. No session.
   writeLaunchJson(""", "applyOnSave": true""")
   await save(source, cstring"v0")
@@ -244,7 +284,7 @@ proc runCases(dir: cstring) {.async.} =
     "the panel's tab gets the answer: " & $window.answers
 
   # 3. A session that asked for it.
-  killTarget(session & cstring"/hcr-launch.json")
+  endTarget()
   ck await waitUntil(proc(): bool = activeHcrSessionDir().len == 0),
     "the first session ends with its target"
   writeLaunchJson(""", "applyOnSave": true""")
@@ -309,11 +349,10 @@ proc runCases(dir: cstring) {.async.} =
   sessionRunTimeoutMs = 4000  # time enough to start its child
   await save(source, cstring"family")
   let family = await answered(7)
-  ck family == cstring"command-failed/7" and exists(bin & cstring"/child"),
+  ck family == cstring"command-failed/7" and started(bin & cstring"/child"),
     "a command that is told to stop is reported: " & $family
   await pause(300)
   ck not alive(bin & cstring"/child"), "and nothing that it started is still running"
-  stop(bin & cstring"/child")
   (sessionRunTimeoutMs, hardKillDelayMs) = limits
 
   # 7. A typed edit during a save's run, with another project opened.
@@ -342,7 +381,7 @@ proc runCases(dir: cstring) {.async.} =
   await save(source, cstring"v4")
   await reading("v4")
   await save(source, cstring"v5")
-  killTarget(session & cstring"/hcr-launch.json")
+  endTarget()
   discard await waitUntil(proc(): bool = activeHcrSessionDir().len == 0)
   release()
   let ended = await settled(8)
@@ -378,17 +417,14 @@ proc runCases(dir: cstring) {.async.} =
   let left = await answered(14)
   ck left == cstring"applied/5" and alive(bin & cstring"/left"),
     "a process that the command leaves behind holds nothing up: " & $left
-  stop(bin & cstring"/left")
 
   # 10. CodeTracer quits during a run.
   await runSelf(dir)
-  ck exists(bin & cstring"/quit-child") and
+  ck started(bin & cstring"/quit-child") and started(bin & cstring"/quit-command") and
       await waitUntil(proc(): bool = not alive(bin & cstring"/quit-child") and
         not alive(bin & cstring"/quit-command"), tries = 400),
     "a command that still runs when CodeTracer quits is ended with its child"
   ck exists(bin & cstring"/quit-asked"), "it was asked to stop before it was killed"
-  stop(bin & cstring"/quit-command")
-  stop(bin & cstring"/quit-child")
 
 proc quitDuringRun(dir: cstring) =
   ## The other half of case 10, in a process of its own: it quits while the
@@ -404,7 +440,7 @@ proc main() {.async.} =
     let dir = nodeEnv(cstring"CT_TEST_QUIT_DURING_RUN")
     quitDuringRun(dir)
     for _ in 0 ..< 1200:
-      if exists(dir & cstring"/bin/quit-child"): break
+      if started(dir & cstring"/bin/quit-child"): break
       await pause(25)
     exitProcess(0)
   if hostPlatform() != cstring"linux":

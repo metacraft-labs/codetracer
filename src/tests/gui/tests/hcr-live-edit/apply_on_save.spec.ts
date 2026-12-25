@@ -31,7 +31,11 @@ done
 while [ ! -e "$dir/stop" ] && kill -0 $PPID 2>/dev/null; do sleep 0.1; done
 rm -f "$socket"
 `;
-const TARGET = "#!/bin/sh\nexec sleep 280\n";
+/** Ends with the session, or after a while. */
+const TARGET = `#!/bin/sh
+stop=$(dirname "$0")/../session/stop; n=0
+while [ ! -e "$stop" ] && [ $n -lt 2800 ]; do sleep 0.1; n=$((n + 1)); done
+`;
 /** Records `<flag>|<value>|<first line of the file>`, and OVERLAP when two run at once. Waits while `hold` exists. */
 const COMMAND = `#!/bin/sh
 here=$(dirname "$0")
@@ -158,15 +162,7 @@ async function openedEditor(page: any): Promise<void> {
 /** Ends the coordinator and the target this project's session started. */
 function endSession(project: Project): void {
   const session = path.join(project.root, "session");
-  try {
-    fs.writeFileSync(path.join(session, "stop"), "");
-    const record = JSON.parse(
-      fs.readFileSync(path.join(session, "hcr-launch.json"), "utf8"),
-    );
-    process.kill(record.targetPid);
-  } catch {
-    // No session was opened, or it has already ended.
-  }
+  if (fs.existsSync(session)) fs.writeFileSync(path.join(session, "stop"), "");
 }
 
 /** Time enough for a call that must not come: the command itself takes 0.3 s. */
