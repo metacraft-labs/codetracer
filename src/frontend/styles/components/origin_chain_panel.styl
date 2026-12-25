@@ -6,62 +6,28 @@
 #ct-origin-chain-side-panel
   font-family: FONT_UI
 
-// Origin Chain side panel (spec
-// GUI/Debugging-Features/Value-Origin-Tracking.md §3.2.2 "a side panel
-// that opens/closes from the editor zone").
+// THE VALUE ORIGIN PANE (D-119, Nikolay, 2026-12-25).
 //
-// The host element is created in `ui/state.nim::ensureOriginSidePanelHost`
-// and appended to `document.body` rather than docked into GoldenLayout,
-// so without these rules it renders as an unpositioned block at the very
-// top of the document — overlapping the menu bar, which both looks wrong
-// and makes its own buttons unclickable because the toolbar sits on top.
-
-// The room the layout gives up at the right while the panel is open: the
-// panel itself plus the frame beside it (below).
-ORIGIN_PANEL_WIDTH = unquote("min(24rem, 40vw)")
-
-// Open, the panel takes its own room at the right: the layout narrows by the
-// panel's width and its panes re-fit (ui/state.nim adds the body class and
-// tells GoldenLayout to re-measure).  It used to lie over the right-hand
-// panes and hide them (Nikolay, 2026-12-13).
-body.ct-origin-panel-open #root-container
-  padding-right: ORIGIN_PANEL_WIDTH
-
-// ONE LOOK FOR EVERY PANEL (D-58, Nikolay, 2026-12-13).  This panel is not a
-// GoldenLayout pane (it is fixed to the window's right edge), so nothing gave
-// it the panes' look and it had grown one of its own: a flat title bar with a
-// rule under it, a heavier title, a different ×, a line down its left side,
-// square corners, and code two sizes smaller than in any pane.  It is drawn
-// as a pane now, from the panes' own values (golden_layout.styl, "A panel
-// outside the layout"), so the two cannot drift apart.  The Processes panel
-// (process_tree.styl) is drawn the same way.
+// On the desktop the chain of `Value-Origin-Tracking.md` §3.2.2 is a pane of
+// the layout (`Content.ValueOrigin`, drawn by `ui/state.nim` through the panel
+// host): GoldenLayout draws its frame, its tab, its title and its ×, opens it
+// beside Variables, and lets it be moved, docked, resized and closed like any
+// pane.  This element is the pane's body.
 //
-//   frame    4px of the frame colour round it, the layout's splitter colour
-//   tab      LAYOUT_TAB_TOP below the top, 24px tall, TAB_CORNER_RADIUS
-//            corners, the panel's colour, joined to the body with no rule
-//   title    `.lm_title`: 14px, 400, the tab's letter spacing, label colour
-//   ×        `.lm_close_tab`: the tab's 10px ×, 8px from the tab's end
-//   body     the panel's colour, first row PANEL_INSET below the tab's join,
-//            TAB_CORNER_RADIUS bottom corners
-//   text     code and program data 16px on a 24px line, as the rows of
-//            Variables, Calltrace and the Event Log; notes 14px
+// It used to be fixed to the window's right edge, with a tab and a × of its
+// own drawn to look like a pane's (D-58), and the whole layout narrowed by its
+// width while it was open (Nikolay, 2026-12-13).  He did not like the layout
+// being pushed: it is a pane now, so it takes room only where it is docked.
 #ct-origin-chain-side-panel
-  position: fixed
-  // The layout's own top and bottom (#root-container, shared_widgets.styl),
-  // so the panel's edges line up with the panes beside it.
-  top: CAPTION_BAR_HEIGHT
-  right: 0
-  bottom: 2rem
-  width: ORIGIN_PANEL_WIDTH
+  display: block
   box-sizing: border-box
-  // The frame: the layout already ends 4px short of its own right edge, which
-  // is the 4px between the last pane and this panel; the same 4px stands
-  // between this panel and the window.  Same colour as the splitters (D-46).
-  padding: 0 PANE_FRAME 0 0
-  background-color: PANE_FRAME_COLOR
-  // The body below scrolls, not the panel: the tab stays where it is.
-  overflow: hidden
-  z-index: 200
+  width: 100%
+  height: 100%
+  margin: 0
+  // The body scrolls; the first row sits PANEL_INSET below the tab (D-11).
+  padding: PANEL_INSET
+  overflow-y: auto
+  background-color: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
   // The panes' text: 16px on a 24px line.
   font-size: 1rem
@@ -70,6 +36,34 @@ body.ct-origin-panel-open #root-container
 
   &:focus
     outline: none
+
+  > section
+    margin: 0
+
+  // Nothing asked yet (a pane restored with the layout): the shared empty
+  // message, centred across and down the pane (D-78, empty_states.styl).
+  &:has(> .ct-origin-side-empty)
+    display: flex
+    align-items: center
+    justify-content: center
+
+// THE VS CODE PANEL.  The extension's webview has no layout: its panel is
+// this element appended to the page itself (`entries/vscode_panel.nim`), as
+// wide as the webview, with the title row and × the view draws there.  It
+// keeps the look D-58 gave it.
+body > #ct-origin-chain-side-panel
+  position: fixed
+  top: CAPTION_BAR_HEIGHT
+  right: 0
+  bottom: 2rem
+  width: unquote("min(24rem, 40vw)")
+  height: auto
+  // The frame: the same 4px of the splitters' colour round it (D-46).
+  padding: 0 PANE_FRAME 0 0
+  background-color: PANE_FRAME_COLOR
+  // The body below scrolls, not the panel: the tab stays where it is.
+  overflow: hidden
+  z-index: 200
 
   // The tab: "Value origin" and its × (Esc closes too).  One tab as wide as
   // the panel, as a pane with a single tab has.  28px: the 24px tab and the
@@ -131,6 +125,7 @@ body.ct-origin-panel-open #root-container
     border-radius: 0 0 TAB_CORNER_RADIUS TAB_CORNER_RADIUS
     background-color: colors-ui-surface-base-panel
 
+#ct-origin-chain-side-panel
   // The questions asked, newest last; the one shown is filled.
   nav
     display: flex
@@ -262,9 +257,9 @@ body.ct-origin-panel-open #root-container
     font-size: unit(type-ui-size-label-md / 16, 'rem')
     line-height: "calc(%s - 2 * %s)" % (CONTROL_HEIGHT_XS BUTTON_BORDER_WIDTH)
 
-  // "Nothing here yet" and "no origin for this": the panes' empty-state text
-  // (empty_states.styl), 14px on a 20px line.
-  .ct-origin-side-empty,
+  // "No origin for this": the panes' empty-state text (empty_states.styl),
+  // 14px on a 20px line.  "Nothing asked yet" is the shared empty message
+  // itself (D-78).
   .ct-origin-refusal
     font-size: 0.875rem
     line-height: 1.25rem

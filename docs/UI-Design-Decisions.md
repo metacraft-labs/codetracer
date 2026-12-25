@@ -1105,8 +1105,11 @@ src/public/resources/shared/build_chevron_down.svg :: d="M4 6L8 10L12 6" stroke=
 
 ### D-58: A panel outside the layout is drawn as a pane
 
-Two panels are not layout panes: Value origin, fixed to the window's right
-edge, and Processes, which stands before the layout on the left. The layout
+Two panels were not layout panes: Value origin, fixed to the window's right
+edge, and Processes, which stands before the layout on the left. (Since D-119
+Value origin is a layout pane on the desktop, so GoldenLayout draws its frame,
+tab and ×; the drawn look below is kept for the VS Code extension's panel,
+which has no layout. Processes still stands outside it.) The layout
 makes room for them. They still look like panes, in every part, and take each
 value from the panes' own rules (`golden_layout.styl`, "A panel outside the
 layout") instead of holding a copy:
@@ -3702,6 +3705,49 @@ src/frontend/ui/editor_points.nim :: entry.children = v.children
 src/frontend/viewmodel/views/isonim_scratchpad_view.nim :: style = cutFloor("--sp-name-floor", row.expression, 4)):
 src/frontend/viewmodel/views/isonim_scratchpad_view.nim :: style = cutFloor("--sp-value-floor", cell, 8)):
 src/frontend/styles/components/scratchpad.styl :: min-width: calc(var(--sp-value-floor, 0ch) + 0.625em)
+```
+
+### D-119: Value origin is a pane of the layout
+
+Nikolay, 2026-12-25: he did not like how the Value origin panel pushed the
+other panes. It was fixed to the window's right edge, and while it was open
+the whole layout narrowed by its width (384px, or 40% of a small window), so
+every pane from Files to the Event Log was squeezed. It was kept out of the
+layout only to spare a saved-layout migration, which a new pane kind does not
+need.
+
+Value origin is now a pane of the layout (`Content.ValueOrigin`), with the
+same logic and behaviour as every other pane:
+
+- **Where it opens.** The first time, as a pane of its own right after the
+  stack that holds Variables: beside Variables, not as a tab over it, so the
+  variables stay in view while a hop is followed (a press on a hop moves the
+  replay there, and Variables shows the values at that step). It takes its
+  room from the panes of that row only, as GoldenLayout sizes any pane added
+  to a row; the rest of the window keeps its widths.
+- **Once open, an ordinary pane.** Its tab, title and × are GoldenLayout's.
+  It can be dragged to another place, docked into another stack, resized and
+  pinned like any pane. While it is open, a new "Show value origin" fills it
+  where it is and brings it to the front of its stack; it does not open a
+  second one.
+- **Closing.** Its tab's × closes it, and so does Esc inside it (spec §13.0,
+  "Esc dismisses the chain"). Either one dismisses the chain, so the next
+  "Show value origin" opens the pane again.
+- **Kept with the layout.** Like any pane, it is saved with the layout. A
+  pane restored with nothing asked yet shows the shared empty message (D-78),
+  centred: "Select a value to see its origin."
+
+Its contents keep D-58's text sizes. The VS Code extension's panel has no
+layout and keeps its drawn tab and × (D-58).
+
+```guard
+src/common/common_types/codetracer_features/frontend.nim :: ValueOrigin = 56
+src/frontend/utils.nim :: elif content == Content.ValueOrigin:
+src/frontend/ui/state.nim :: setPanelRenderer(Content.ValueOrigin,
+src/frontend/ui/state.nim :: renderPanelDom(pane, vm, originSidePanelState, withTitle = false)
+src/frontend/ui/state.nim :: method unregister*(self: ValueOriginComponent) =
+src/frontend/styles/components/origin_chain_panel.styl :: body > #ct-origin-chain-side-panel
+src/frontend/styles/components/empty_states.styl :: #ct-origin-chain-side-panel .ct-origin-side-empty
 ```
 
 ## Standing rules

@@ -1961,6 +1961,8 @@ proc mountPaneForState(state: GoldenItemState; host: Element = nil) =
       Content.CellHistory,
       Content.ShaderDebug,
       Content.VideoPlayer,
+      # Value origin (D-119): drawn by `ui/state` through the panel host.
+      Content.ValueOrigin,
       # The notification history: drawn by the status component, which
       # owns the notices (`status.renderNotificationPanel`).
       Content.Notifications,

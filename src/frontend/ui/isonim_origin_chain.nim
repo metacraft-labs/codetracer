@@ -433,14 +433,20 @@ when defined(js):
 
   proc renderPanelDom*(parent: Node;
                        vm: OriginChainVM;
-                       panel: var OriginChainPanel) {.discardable.} =
+                       panel: var OriginChainPanel;
+                       withTitle = true) {.discardable.} =
     ## Render the side panel into `parent`. Walks the active chain
     ## from `OriginChainVM.activeChain` and emits the semantic HTML
     ## described in the module docstring; a refused question
     ## (`OriginChainVM.refusal`) is drawn as its refusal instead.
+    ##
+    ## `withTitle` draws the panel's own title row and ×. The desktop's Value
+    ## origin pane (`ui/state`, D-119) passes false: it is a layout pane, so
+    ## its tab is GoldenLayout's. A host with no tab of its own keeps it.
     while not parent.firstChild.isNil:
       parent.removeChild(parent.firstChild)
-    appendPanelHeader(parent, vm)
+    if withTitle:
+      appendPanelHeader(parent, vm)
     if vm.refusalText().len > 0:
       renderRefusalDom(parent, vm)
       return
