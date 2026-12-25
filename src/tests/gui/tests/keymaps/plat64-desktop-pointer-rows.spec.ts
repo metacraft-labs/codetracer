@@ -147,7 +147,8 @@ test.describe("the desktop's presses are the pointer keymap's rows", () => {
     await (await otherCall(ctPage)).click({ button: "right" });
     const menu = ctPage.locator("#context-menu-container");
     await expect(menu).toBeVisible({ timeout: 30_000 });
-    await expect(menu).toContainText(/Call Children/);
+    // D-117: every call's menu ends with the spec's "Copy Function Name".
+    await expect(menu).toContainText(/Copy Function Name/);
     expect(await keyTrace(ctPage)).toEqual(["context-menu.open"]);
     await ctPage.keyboard.press("Escape");
     await expect(menu).toBeHidden({ timeout: 30_000 });

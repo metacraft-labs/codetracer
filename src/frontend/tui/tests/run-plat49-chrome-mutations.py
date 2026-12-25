@@ -741,9 +741,11 @@ ARMS = [
         "a click on a call-trace row goes nowhere"),
     # CT9 RE-AIMED 2026-10-23: `ad7805dbd` moved the terminal's toggle into
     # the hosts' shared driver (`session_driver.toggleCallChildren`).
+    # RE-AIMED 2026-12-25 (D-117): the toggle and the menu's Expand All
+    # Children / Collapse share `session_driver.showCallChildren`.
     Arm("CT9", SESSDRIVER,
-        "  let command = if collapse: \"ct/collapse-calls\" else: \"ct/expand-calls\"\n",
-        "  let command = if collapse: \"ct/expand-calls\" else: \"ct/collapse-calls\"\n",
+        "  let command = if show: \"ct/expand-calls\" else: \"ct/collapse-calls\"\n",
+        "  let command = if show: \"ct/collapse-calls\" else: \"ct/expand-calls\"\n",
         P2_JUMP,
         "the terminal's toggle expands an expanded call instead of collapsing it"),
     Arm("CT10", GPUILEAVES,

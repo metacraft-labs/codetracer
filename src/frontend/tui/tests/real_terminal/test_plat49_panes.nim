@@ -5,8 +5,8 @@
 ## terminal sends — keys, SGR-1006 presses and `?1003` motion reports.
 ##
 ##   8. CALL TRACE — the rows carry the desktop's parts: arguments with their
-##      values (`evaluate #2(expression="2 + 3")`), the return value
-##      (` => 5`), the toggle (expanded / collapsed / leaf); the call the
+##      values (`evaluate #2(expression: "2 + 3")`), the return value
+##      (` → 5`), the toggle (expanded / collapsed / leaf); the call the
 ##      debugger is in, bold on the active-row ground; a click on a row GOES there
 ##      (the tick moves); a click on a toggle collapses that call's children
 ##      and a second one expands them again.
@@ -147,7 +147,7 @@ proc findRow(s: Snapshot; needle: string; below = Rows): (int, int) =
 proc findCall(s: Snapshot; head, args: string; below = Rows):
     tuple[row, col, index: int] =
   ## The call-trace row that reads `head`, a number, then `args` — e.g.
-  ## `findCall(s, "▾ evaluate #", "(expression=\"2 +")` — its row, the column
+  ## `findCall(s, "▾ evaluate #", "(expression: \"2 +")` — its row, the column
   ## `head` starts at, and the call's number. Found by WHAT the call is, not
   ## by its number: the number depends on the frames the recorder wraps the
   ## program in (the Python recorder roots the trace in `<toplevel>` above the
@@ -227,12 +227,12 @@ suite "PLAT-49 part B on a real terminal: the call trace's rows":
 
   test "the rows carry arguments, returns and toggles; the current call selected":
     var sess = open()
-    let ev = sess.waitForCall("▾ evaluate #", "(expression=\"2 +")
+    let ev = sess.waitForCall("▾ evaluate #", "(expression: \"2 +")
     ck ev.row > 0
     let s = sess.snap()
-    let main = s.findCall("▾ main #", "() => @[5, 7, 42")
-    let op = s.findCall("▾ apply_op #", "(symbol=\"+\", l")
-    let add = s.findCall("· add #", "(left=2, right=3)")
+    let main = s.findCall("▾ main #", "() → @[5, 7, 42")
+    let op = s.findCall("▾ apply_op #", "(symbol: \"+\", l")
+    let add = s.findCall("· add #", "(left: 2, right: 3)")
     ck main.row > 0
     ck op.row > 0
     ck add.row > 0
@@ -268,8 +268,8 @@ suite "PLAT-49 part B on a real terminal: the call trace's rows":
 
   test "a click on a row goes to that call; a toggle collapses and expands":
     var sess = open()
-    let add = sess.waitForCall("· add #", "(left=2, right=3)")
-    let addText = "add #" & $add.index & "(left=2, right=3)"
+    let add = sess.waitForCall("· add #", "(left: 2, right: 3)")
+    let addText = "add #" & $add.index & "(left: 2, right: 3)"
     # The entry stop's tick (the program's first step, after the trace
     # format's `<toplevel>` entry step): read, so the jump below is measured
     # from it.
@@ -512,7 +512,7 @@ suite "PLAT-49 part B review on a real terminal: the strip's +":
     # Its own tab, its own engine, its own panes.
     discard sess.waitFor(pages & " ×",
                          below = 1)
-    discard sess.waitForCall("step #", "(i=0)")
+    discard sess.waitForCall("step #", "(i: 0)")
     ck sess.rowText(0).contains("calc-")
     # The new tab is the active one: drawn bold, as the desktop's active
     # session tab is (no session header names it since 2026-11-29).
@@ -522,9 +522,9 @@ suite "PLAT-49 part B review on a real terminal: the strip's +":
     let (_, c0) = sess.snap().findRow("calc-2f0")
     ck c0 > 0
     sess.click(0, c0 + 2)
-    discard sess.waitForCall("evaluate #", "(expression=")
+    discard sess.waitForCall("evaluate #", "(expression: ")
     ck sess.tabIsActive("calc-2f0")
-    ck sess.snap().findCall("step #", "(i=0)").row < 0
+    ck sess.snap().findCall("step #", "(i: 0)").row < 0
     # Close the second: its engine stops; one session, the "+" alone.
     let line = sess.rowText(0)
     let at = line.cellFind(pages & " ×")

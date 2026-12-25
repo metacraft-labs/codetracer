@@ -419,7 +419,7 @@ suite "PLAT-70 Part B on a real terminal: the table panes":
     let rightEdge = calls.left + calls.width - 2
     let long = s.cells(emit3, at3, rightEdge - at3 + 1).strip(leading = false)
     ck long.endsWith(Ellipsis)
-    ck fitCell("emit #3(text=\"" & output & "\")", rightEdge - at3 + 1).text ==
+    ck fitCell("emit #3(text: \"" & output & "\")", rightEdge - at3 + 1).text ==
        long
     # A call that fits is drawn whole, no mark.
     let short = s.cells(main2, at2, rightEdge - at2 + 1).strip(leading = false)

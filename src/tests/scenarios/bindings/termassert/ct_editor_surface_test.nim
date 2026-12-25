@@ -61,9 +61,9 @@ const NvimLayout = """{"mode": "debug", "sessions": 1, "windows": [
 let EmacsRows = @[
   "File Edit Options Buffers Tools Python Help",
   pad("|CodeTracer 1: calc-x| +", 43) & "↶  ↷  ⇣  ↓  ⇡  ↑  ⏴  ⏵  ⏮  ■",
-  beside("   38 def mul(left, right):", " ▾ <toplevel> #0() => 0", 38, "| "),
-  beside("   39     \"\"\"Integer multiplication.\"\"\"", " ▾ main #2() => @[5, 7, 42, 17, 2]", 38, "| "),
-  beside("▶  41     return left * right", "   · mul #13(left=6, right=7) => 42", 38, "| "),
+  beside("   38 def mul(left, right):", " ▾ <toplevel> #0() → 0", 38, "| "),
+  beside("   39     \"\"\"Integer multiplication.\"\"\"", " ▾ main #2() → @[5, 7, 42, 17, 2]", 38, "| "),
+  beside("▶  41     return left * right", "   · mul #13(left: 6, right: 7) → 42", 38, "| "),
   beside("-UUU:---  F1  main.py", "-UUU:%*-D  F1  ct://1/calltrace", 40, "")]
 
 const EmacsLayout = """{"mode": "debug", "sessions": 2, "windows": [
@@ -109,7 +109,7 @@ suite "the editor surface":
     var names: seq[string]
     for c in calls: names.add c.props["name"].getStr
     check names == @["<toplevel>", "main", "mul"]
-    check calls[2].props["arguments"].getStr.contains("left=6, right=7")
+    check calls[2].props["arguments"].getStr.contains("left: 6, right: 7")
     check t.find("toolbar-button")[0].props["label"].getStr == "Reverse next"
     check int(t.find("toolbar-button")[0].y) == 1
     check t.find("session-strip")[0].props["count"].getInt == 2

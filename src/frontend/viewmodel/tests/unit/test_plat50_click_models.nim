@@ -34,6 +34,8 @@ import ct_docking_layout/layout_model
 import headless_app/codetracer_panes
 import headless_app/pane_clicks
 import viewmodels/event_log_vm
+import store/types as store_types   # D-117: a call row's menu
+from viewmodels/calltrace_vm import callRowOf, ReturnArgName
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
@@ -48,7 +50,8 @@ import viewmodels/event_log_vm
 # 273 -> 283: K76, a Pixel History entry's menu (+10).
 # 283 -> 284 (CTF-M3): K77, the top bar's Agent Harbor item (+1, its row).
 # 284 -> 285 (CTF-M7): K78, the top bar's inbox group (+1, its row).
-const ExpectedAssertions = 285
+# 285 -> 307 (D-117): K22, the call row's menu is the spec's six entries (+22).
+const ExpectedAssertions = 307
 
 var countedAssertions = 0
 
@@ -61,6 +64,18 @@ func rowsWith(state: NativeState; gpui = false): seq[string] =
   for b in ClickInventory:
     if (if gpui: b.gpui else: b.terminal) == state:
       result.add b.id
+
+
+const AllDisabled = ContextMenuModel(entries: @[
+  ContextMenuEntry(label: "x", action: caCopy, enabled: false)])
+  ## A menu with nothing to choose.
+
+func callLine(index: int64; depth = 1; children = false; expanded = false;
+              file = "/src/calc.py"): CallLine =
+  ## A call-trace row's call: `apply_op` at `file`:12.
+  CallLine(index: index, depth: depth, name: "apply_op",
+           hasChildren: children, isExpanded: expanded,
+           location: Location(file: file, line: 12))
 
 suite "PLAT-50: the click inventory":
 
@@ -203,17 +218,47 @@ suite "PLAT-50: the context menus are the desktop's":
                                       "Delete ALL breakpoints",
                                       "Add tracepoint"]
 
-  test "a call's menu: its children":
-    let expanded = callTraceContextMenu(3, hasChildren = true,
-                                        expanded = true)
-    ck expanded.labels == @[CollapseCallChildrenLabel]
-    ck expanded.entries[0].enabled
-    ck expanded.entries[0].action == caToggleCallChildren
-    ck expanded.target.index == 3
-    ck callTraceContextMenu(3, true, false).labels == @[ExpandCallChildrenLabel]
-    let leaf = callTraceContextMenu(4, false, false)
-    ck not leaf.entries[0].enabled and leaf.entries[0].reason.len > 0
-    ck leaf.labels == @[ExpandCallChildrenLabel]
+  test "a call's menu: the spec's entries, the ones that apply":
+    # D-117: `CalltraceVM.callRowMenuOf`'s entries, as the desktop shows them.
+    let args = @[CallArg(name: "left", text: "2"),
+                 CallArg(name: "right", text: "3"),
+                 CallArg(name: ReturnArgName, text: "5")]
+    let openMenu = callTraceContextMenu(callLine(3, children = true,
+                                             expanded = true), args)
+    ck openMenu.labels == @["Jump to Definition", "Jump to Call Site",
+                        "Expand All Children", "Collapse",
+                        "Add Arguments to Scratchpad", "Copy Function Name"]
+    ck openMenu.entries[0].action == caCallJumpToDefinition
+    ck openMenu.entries[1].action == caCallJumpToCallSite
+    ck openMenu.entries[2].action == caCallExpandAllChildren
+    ck openMenu.entries[3].action == caCallCollapse
+    ck openMenu.entries[4].action == caCallAddArgumentsToScratchpad
+    ck openMenu.entries[5].action == caCallCopyFunctionName
+    for e in openMenu.entries: ck e.enabled
+    # What the entries act on travels with the menu.
+    ck openMenu.target.index == 3 and openMenu.target.pane == paneCalltrace
+    ck openMenu.target.path == "/src/calc.py" and openMenu.target.line == 12
+    ck openMenu.target.text == "apply_op"
+    ck openMenu.target.values == @[("left", "2"), ("right", "3")]
+    # Folded: Collapse is there, disabled, with its reason.
+    let folded = callTraceContextMenu(callLine(3, children = true), args)
+    ck folded.entries[3].action == caCallCollapse
+    ck not folded.entries[3].enabled
+    ck folded.entries[3].reason == "Its calls are already hidden"
+    # A top-level leaf with no file and no arguments: only the copy.
+    let bare = callTraceContextMenu(callLine(0, depth = 0, file = ""),
+                                    @[CallArg(name: ReturnArgName, text: "0")])
+    ck bare.labels == @["Copy Function Name"]
+    # The drawn row's menu is the same one.
+    ck callTraceContextMenu(callRowOf(callLine(3, children = true,
+                                               expanded = true), args)).labels ==
+       openMenu.labels
+    for a in [caCallJumpToDefinition, caCallJumpToCallSite,
+              caCallExpandAllChildren, caCallCollapse,
+              caCallAddArgumentsToScratchpad, caCallCopyFunctionName]:
+      let (ok, back) = callMenuActionOf(a)
+      ck ok and contextActionOf(back) == a
+    ck not callMenuActionOf(caToggleCallChildren).ok
 
   test "an argument's, a variable's and an inline value's menus":
     let a = callArgumentContextMenu(4, "left", "2")
@@ -277,7 +322,7 @@ suite "PLAT-50: an open menu":
     mixed.move(1)
     ck mixed.selected == 1                    # wraps, skipping "a"
     var leaf: ContextMenuState
-    leaf.openAt(callTraceContextMenu(4, false, false), 0, 0)
+    leaf.openAt(AllDisabled, 0, 0)
     ck leaf.selected == -1                    # nothing enabled
 
   test "Home and End: the first and the last ENABLED entry, at every size":
@@ -310,7 +355,7 @@ suite "PLAT-50: an open menu":
     mixed.moveToEnd(last = false)
     ck mixed.selected == 1
     var leaf: ContextMenuState
-    leaf.openAt(callTraceContextMenu(4, false, false), 0, 0)
+    leaf.openAt(AllDisabled, 0, 0)
     leaf.moveToEnd(last = true)
     ck leaf.selected == -1
     var closed: ContextMenuState
@@ -319,17 +364,20 @@ suite "PLAT-50: an open menu":
 
   test "choosing: a disabled entry keeps the menu, an enabled one closes it":
     var s: ContextMenuState
-    s.openAt(callTraceContextMenu(7, false, false), 3, 4)
+    s.openAt(ContextMenuModel(target: ContextTarget(pane: paneCalltrace,
+                                                    index: 7),
+                              entries: AllDisabled.entries), 3, 4)
     s.hover(0)
     ck s.selected == 0
     let none = s.choose(-1)
     ck not none.chosen and s.open
     ck none.target.index == 7
-    ck not s.choose(0).chosen and s.open      # the disabled toggle
-    s.openAt(callTraceContextMenu(7, true, true), 3, 4)
-    let toggle = s.choose(0)
-    ck toggle.chosen and toggle.action == caToggleCallChildren
-    ck toggle.target.index == 7 and toggle.target.pane == paneCalltrace
+    ck not s.choose(0).chosen and s.open      # the disabled entry
+    s.openAt(callTraceContextMenu(callLine(7, children = true,
+                                           expanded = true), @[]), 3, 4)
+    let expand = s.choose(2)
+    ck expand.chosen and expand.action == caCallExpandAllChildren
+    ck expand.target.index == 7 and expand.target.pane == paneCalltrace
     ck not s.open and s.selected == -1
     ck not s.choose(0).chosen               # closed: nothing to choose
     s.openAt(tabContextMenu(paneState, false), 1, 1)

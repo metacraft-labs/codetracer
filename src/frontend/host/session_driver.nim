@@ -27,7 +27,8 @@ import native_host
 from backend/stdio_backend import sendDapRequestNoResponse, drainEvents,
   waitForEvent
 import store/types as store_types   # `CallLine`
-from viewmodels/calltrace_vm import reloadWindow
+from viewmodels/calltrace_vm import reloadWindow, hasCallSite, isDefinitionStep,
+  CallSiteJump
 from viewmodels/origin_chain_types import OriginEventName
   # From the ViewModel, NOT from `../app/origin_binding`: that terminal module
   # re-exports `views/styled_row` and through it all of `isonim_tui`, and the
@@ -245,18 +246,14 @@ proc jumpToCall*(s: HeadlessDebugSession; index: int64): string =
   except CatchableError as e:
     "could not go to the call: " & e.msg
 
-proc toggleCallChildren*(s: HeadlessDebugSession; index: int64): string =
-  ## Expand or collapse the children of the call at trace `index` — the
-  ## desktop's toggle (`CalltraceVM.toggleExpandCallChildren`: `ct/expand-calls`
-  ## or `ct/collapse-calls` for the call's key) — then have the call trace's
-  ## ViewModel read the window its pane reported again
-  ## (`CalltraceVM.reloadWindow`). Returns "" on success (or when the call has
-  ## no children to toggle), else why not.
-  var line: CallLine
-  if not s.heldCallLine(index, line) or not line.hasChildren:
-    return ""
-  let collapse = line.isExpanded
-  let command = if collapse: "ct/collapse-calls" else: "ct/expand-calls"
+proc showCallChildren(s: HeadlessDebugSession; line: CallLine;
+                      show: bool): string =
+  ## Send `ct/expand-calls` (`show`) or `ct/collapse-calls` for `line`'s call
+  ## — the desktop's `CalltraceVM.showCallChildren` — then have the call
+  ## trace's ViewModel read the window its pane reported again
+  ## (`CalltraceVM.reloadWindow`). The engine's expand opens every call under
+  ## this one; its collapse hides them. Returns "" on success, else why not.
+  let command = if show: "ct/expand-calls" else: "ct/collapse-calls"
   try:
     # FIRE AND FORGET, as the desktop's `backend.send` is: what this toggle
     # is for is the changed section the next load reads. The engine does
@@ -271,8 +268,58 @@ proc toggleCallChildren*(s: HeadlessDebugSession; index: int64): string =
     s.settle()
     ""
   except CatchableError as e:
-    "could not " & (if collapse: "collapse" else: "expand") &
+    "could not " & (if show: "expand" else: "collapse") &
       " the call: " & e.msg
+
+proc toggleCallChildren*(s: HeadlessDebugSession; index: int64): string =
+  ## Expand or collapse the children of the call at trace `index` — the
+  ## desktop's toggle (`CalltraceVM.toggleExpandCallChildren`). Returns "" on
+  ## success (or when the call has no children to toggle), else why not.
+  var line: CallLine
+  if not s.heldCallLine(index, line) or not line.hasChildren:
+    return ""
+  s.showCallChildren(line, show = not line.isExpanded)
+
+proc expandAllCallChildren*(s: HeadlessDebugSession; index: int64): string =
+  ## The row menu's "Expand All Children" (D-117,
+  ## `CalltraceVM.expandAllCallChildren`): every call under this one shown,
+  ## also when the call is open and only some descendants are folded.
+  var line: CallLine
+  if not s.heldCallLine(index, line) or not line.hasChildren:
+    return ""
+  s.showCallChildren(line, show = true)
+
+proc collapseCall*(s: HeadlessDebugSession; index: int64): string =
+  ## The row menu's "Collapse" (D-117, `CalltraceVM.collapseCall`): the
+  ## call's children hidden; a call already folded is left as it is.
+  var line: CallLine
+  if not s.heldCallLine(index, line) or not line.isExpanded:
+    return ""
+  s.showCallChildren(line, show = false)
+
+proc jumpToCallSite*(s: HeadlessDebugSession; index: int64): string =
+  ## The row menu's "Jump to Call Site" (D-117, `CalltraceVM.jumpToCallSite`):
+  ## to the call, then one step out of it BACKWARDS, which stops on the
+  ## caller's line at the moment of the call — and, where the recorder filed
+  ## the function's own first line as a step of the caller
+  ## (`isDefinitionStep`), one step further back. Each move is settled before
+  ## the next is sent. Returns "" on success, else why not; the host loads
+  ## the stop's panes (`afterMove`) either way.
+  var line: CallLine
+  if not s.heldCallLine(index, line):
+    return "the call is not in the section held"
+  if not line.hasCallSite:
+    return "a top-level call has no call site"
+  let why = s.jumpToCall(index)
+  if why.len > 0:
+    return why
+  if not s.runDebugControl("reverse-step-out"):
+    return "could not step out of the call"
+  let site = CallSiteJump(file: line.location.file, line: line.location.line,
+                          rrTicks: line.rrTicks)
+  if isDefinitionStep(s.session.store.debugger.val, site):
+    discard s.runDebugControl("reverse-next")
+  ""
 
 proc awaitOriginEvent*(s: HeadlessDebugSession;
                        timeoutMs = OriginWaitMs): JsonNode =

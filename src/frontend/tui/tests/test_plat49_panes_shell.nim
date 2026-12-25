@@ -545,10 +545,10 @@ suite "PLAT-49 part B: the call trace's rows are their semantic parts":
     let area = CellArea(col: 0, row: 0, width: 80, height: 6)
     ck paintCallTrace(g, area, m) == 4
     let text = g.rowText(3)
-    ck text.contains("evaluate #2(expression=\"2 + 3\") => 5")
+    ck text.contains("evaluate #2(expression: \"2 + 3\") → 5")
     ck text.startsWith("    " & CallToggleGlyphs[crtCollapsed])
     ck g.rowText(1).startsWith(CallToggleGlyphs[crtExpanded] & " <__main__> #0()")
-    ck g.rowText(4).contains("add #3(left=2, right=3)")
+    ck g.rowText(4).contains("add #3(left: 2, right: 3)")
     ck g.rowText(4).contains(CallToggleGlyphs[crtLeaf])
     var roles: HashSet[SemanticRole]
     for s in g.rowSpans(3): roles.incl s.style.role

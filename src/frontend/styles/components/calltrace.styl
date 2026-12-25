@@ -4,10 +4,11 @@
 .local-calltrace-view
   flex-grow: 1
   overflow: auto
-  padding-top: 0.5em
   // 8px between the search field and the list under it (Nikolay,
   // 2026-10-16): the scroll area — and the scrubber track drawn over its
   // right edge, which is placed from it — no longer touches the field.
+  // D-117: 8px in all, PANEL_INSET as in every panel; an 8px padding on top
+  // of this margin made it 16px.
   margin-top: 0.5rem
 
 // A 2px hairline along the pane's top edge, not a headline across its middle.
@@ -97,125 +98,25 @@
     z-index: 1
     pointer-events: none
 
+  // D-117: the guides in the border token, a step under the text, so the
+  // tree's lines don't compete with the calls (was #E8E8E8 in dark).
+  // 1px, the chevron square's outline (Nikolay, 2026-12-25; was 0.5px, which
+  // an ordinary screen smears into a faint pixel). crispEdges keeps the line
+  // on one screen pixel instead of half-greying two.
   line
-    stroke: CALLTRACE_TRACE_LINE_COLOR
-
-  // parent : overflow: scroll
-
-  .call-offsets
-    display: inline-flex
-
-  .empty-offset
-    width: 0.625em
-    margin: 0
-
-    &-bottom-border
-      border-bottom: 0.0625em solid CALLTRACE_TRACE_LINE_COLOR
-
-    &-top-border
-      border-top: 0.0625em solid CALLTRACE_TRACE_LINE_COLOR
-
-    &-right-border
-      width: 0.6875em
-      border-right: 0.0625em solid CALLTRACE_TRACE_LINE_COLOR
-
-  .offset-top-border
-    width: 0.625em
-    border-top: 0.0625em solid CALLTRACE_TRACE_LINE_COLOR
-
-  .offset-top-and-bottom-border
-    width: 0.625em
-    border-top: 0.0625em solid CALLTRACE_TRACE_LINE_COLOR
-    border-bottom: 0.0625em solid CALLTRACE_TRACE_LINE_COLOR
-
-  .call-offset
-    background-size: 1.25em
-    white-space: pre
-    float: left
-    background-image: linear-gradient(to right, rgba(0, 0, 0, 0.2), 0.0625em, transparent 0.0625em, transparent)
-    //border-left: 0.09375em solid #3A4049
-    width: 0.625em
-    height: 1.625em
-
-  .call-offset-icon
-    background-color: colors-ui-surface-base-panel
-    width: 0.625em
-    height: 1.625em
-    position: relative
-
-
-  .call-offset-icon-1
-    width: 0.3125em
-    height: 0.3125em
-    position: absolute
-    background-color: CALLTRACE_TRACE_LINE_COLOR
-    content: ""
-    left: 0.1875em
-    top: 0.625em
-    border-radius: calc(max(0rem, 0.09375em - 0.125rem))
-
-
-  .call-offset-icon-2
-    width: 0.0625em
-    height: 100%
-    position: absolute
-    background-color: CALLTRACE_TRACE_LINE_COLOR
-    content: ""
-    left: 0
-    top: 0
-
-
-  .call-offset-icon-3
-    width: 0.125em
-    height: 0.0625em
-    position: absolute
-    background-color: CALLTRACE_TRACE_LINE_COLOR
-    content: ""
-    left: 0.0625em
-    top: 0.75em
-
-  .call-offset-icon-4
-    width: 0.3125em
-    height: 0.625em
-    position: absolute
-    background-color: CALLTRACE_NEXT_CALL_POINTER_COLOR
-    border-radius: calc(max(0rem, 0.125em - 0.125rem))
-    content: ""
-    left: -0.125em
-    top: 0
-
-  .call-offset-icon-5
-    width: 0.3125em
-    height: 0.3125em
-    position: absolute
-    background-color: CALLTRACE_NEXT_CALL_POINTER_COLOR
-    border-radius: calc(max(0rem, 0.09375em - 0.125rem))
-    content: ""
-    left: 0.1875em
-    top: 0.625em
-
-  .call-offset-icon-6
-    width: 0.0625em
-    height: 50%
-    position: absolute
-    background-color: CALLTRACE_TRACE_LINE_COLOR
-    content: ""
-    left: 0
-    top: 0
-
-  .calltrace-filter
-    margin-bottom: 0.625em
-    color: colors-ui-text-primary-body
+    stroke: colors-ui-border-primary
+    shape-rendering: crispEdges
 
   .calltrace-row
     padding-left: 0.3125em
-    // 25px, a whole pixel: 1.55em came to 24.8px, so every row after the
-    // first started a fraction of a pixel off.
-    min-height: 1.5625rem
-    line-height: 1.5625rem
+    // D-117: 24px, the code-data row of Variables and the Event Log (the
+    // spec's row height, codetracer-specs GUI/Core-Panes/Call-Trace-Pane.md).
+    // A whole pixel: 1.55em came to 24.8px, so every row after the first
+    // started a fraction of a pixel off.
+    min-height: 1.5rem
+    line-height: 1.5rem
 
   .calltrace-row
-  .call-name
     // No hand on the whole call: only its text and its toggle answer a click
     // (each a `role="button"`, `isonim_calltrace_view.renderCallLineRow`),
     // and a pointer cursor is a promise that the element under it does.
@@ -235,77 +136,11 @@
     display: inline
     z-index: 2
 
-  .end-of-program-text
-    color: CALLTRACE_END_OF_PROGRAM_TEXT
-
-  .end-of-program-error
-    color: colors-ui-text-error-primary
-
+  // The call the debugger is in. D-117: no bold — a weight above 300 in the
+  // dark theme (D-96), and one Space Mono has no cut for, so it never showed.
+  // The yellow chevron and the selected fill mark it.
   .call-current
     color: colors-ui-text-primary-body
-    font-weight: BOLD_WEIGHT
-    // font-size: 1em
-
-  .call-expanded-value
-    width: 100%
-    display: flex
-    overflow: visible
-    position: relative
-    background-color: colors-ui-surface-input-default
-    border-radius: calc(max(0rem, 0.625em - 0.125rem))
-    padding-left: 0.9375em
-    padding-bottom: 0.15625em
-    padding-right: 0.3125em
-    margin-left: 0.625em
-    margin-right: 0.625em
-    margin-bottom: 0.1875em
-
-    .view-active
-      border-radius: calc(max(0rem, 0.625em - 0.125rem))
-      padding-left: 0
-      position: relative
-
-      .value-expanded-text
-        background-color: colors-ui-surface-base-panel !important
-
-      .value-expanded-default
-        background-color: colors-ui-surface-base-panel !important
-
-    // A return value's name: orange for the dark ground; the editor's
-    // parameter colour, its orange, on the light one (`by-mode`, defaults.styl).
-    &.return-value .value-expanded-name-text
-      color: by-mode(#e48e59, colors-editor-syntax-parameter)
-
-  .value-expanded-name
-    color: CALLTRACE_ARGS_COLOR
-
-  .value-expanded-view
-    background-color: colors-ui-surface-input-default !important
-    font-size: 1em
-
-  .value-expanded-text
-    background-color: colors-ui-surface-input-default !important
-
-  // .value-expanded-default
-  //   background-color: colors-ui-surface-input-default !important
-
-  .remove-expanded-value
-    padding-right: 0.3125em
-    font-size: 1em
-    font-weight: bold
-    color: colors-ui-text-primary-body
-
-  .call-previous
-    color: colors-ui-text-primary-body // CALLTRACE_COLOR_PREVIOUS
-  // background-color: #fff
-
-  .call-next
-    color: colors-ui-text-primary-body // CALLTRACE_COLOR_NEXT
-  // background-color: #fff
-  // border: 0.0625em solid colors-ui-text-primary-body
-
-  .macro-expansion
-    color: green
 
   .call-tooltip
     display: block
@@ -326,9 +161,13 @@
     .toggle-value-history
       display: none
 
+  // D-117 (Nikolay's Q2, 2026-12-25): an argument reads as Variables reads a
+  // variable — its name in the label grey, its value in the Variables value
+  // colour (`colors-ui-text-warning-primary`, the orange of `.value-expanded-
+  // text`) — and the brackets and commas in the label grey too. It was all
+  // one pale green (#BBF7D0), so `a="Depot", b="Ashford"` read as one string.
   .call-args
-    // font-size: 1em
-    color: CALLTRACE_ARGS_COLOR
+    color: colors-ui-text-primary-label
     position: relative
     display: inline
     margin-left: 0.3125em
@@ -338,15 +177,22 @@
     // &:hover .call-tooltip
     //   display: inline
 
+    // No space inside the brackets: the spec's `name(arg: value, …)`
+    // (D-117; was 5px each side).
     &-list
       list-style: none
-      padding: 0.3125em
+      padding: 0
       margin: 0
 
   .call-arg
     display: inline-flex
     flex-direction: column
-    color: CALLTRACE_ARGS_COLOR
+
+    // `pre`: the space after the colon is the name's last character, and a
+    // flex item drops trailing white space otherwise.
+    .call-arg-name
+      color: colors-ui-text-primary-label
+      white-space: pre
 
     .call-arg-header
       display: flex
@@ -358,6 +204,7 @@
 
 
   .call-arg-text
+    color: colors-ui-text-warning-primary
     text-overflow: ellipsis
     overflow: hidden
     // for now commented out so
@@ -368,16 +215,17 @@
   .return
     z-index: 2
 
+  // The return value in the same value colour after a grey `→` (D-117; it was
+  // pale blue, #BFDBFE).
   .return-arrow
-    color: CALLTRACE_RETURN_COLOR
-
+    color: colors-ui-text-primary-label
 
   .return-text
-    color: CALLTRACE_RETURN_COLOR
+    color: colors-ui-text-warning-primary
 
   // A ROW THAT SHOWS A RETURN VALUE MUST NOT BE TALLER THAN ONE THAT DOESN'T.
   //
-  // The row box is the toggle's `height: 1.5625em` (`.toggle-call` below);
+  // The row box is the toggle's `height: 1.5em` (1.5625em before D-117) (`.toggle-call` below);
   // the text line inside it is `line-height: 1.55em` (`.calltrace-row`), a
   // little shorter, so normally no text sets the row's height. `.return` was
   // the exception. It is a flex item of `.call-child-box`, so it is a block
@@ -397,7 +245,7 @@
   // SpaceMono, the value's own face, and the arrow keeps SpaceGrotesk but
   // with `line-height: 1`, a box well inside the strut's. The line box is
   // then exactly the strut, `line-height` tall, and the toggle sets the row
-  // again: every row is 1.5625em at every zoom. And because nothing leaves
+  // again: every row is 1.5em at every zoom. And because nothing leaves
   // the baseline, the arrow, the value and the call's name (`.call-text`, a
   // SpaceMono block of the same `line-height`) all sit on one baseline.
   // (`vertical-align: top` on the two spans also fixes the height, but sets
@@ -412,50 +260,23 @@
     font-family: FONT_UI
     line-height: 1
 
-  .hidden-calls-button
-    background-color: colors-ui-surface-input-default
-    border-radius: calc(max(0rem, 0.625em - 0.125rem))
-    padding-left: 0.625em
-    padding-right: 0.625em
-
-  .expanded-call-args
-    display: flex
-
-  .summary-graph
-    background-color: CALLTRACE_SUMMARY_BG
-
-
-  .expand-callstack, .expand-summary
-    color: colors-ui-text-primary-body
-    font-size: 0.75em
-    text-decoration: underline
-    margin-left: 1.25em
-
-
-  .collapse-callstack
-    color: colors-ui-text-primary-body
-
   .call-child-box
     display: flex
     align-items: center
     z-index: 2
     min-width: max-content
-
-  .collapse-call
-    z-index: 2
-    background-color: CALLTRACE_COLLAPSED_CALL
-    padding-left: 0.3125em
-    padding-right: 0.3125em
-    font-size: 0.875em
-    line-height: 1.125em
-    padding-top: 0.125em
-    border-radius: calc(max(0rem, 0.25em - 0.125rem))
+    // D-117: the box's own font is the code font its text is drawn in. The
+    // cut check (`table_overflow_dom.fitPass`) counts the row's characters
+    // in the BOX's font; in the panel's SpaceGrotesk (10.26px a `0` at 16px,
+    // against SpaceMono's 9.6px) it took a row that fits for one ~4 % longer
+    // and drew a `…` on it. The arrow keeps FONT_UI (`.return-arrow`).
+    font-family: FONT_CODE
 
   .toggle-call
     // keep it a bit in left, so we can actually see the function name for same depth
     // on the same level for both no-collapse button and collapse button lines
     width: 0.875em
-    height: 1.5625em
+    height: 1.5em
     display: flex
     align-items: center
     justify-content: center
@@ -475,37 +296,53 @@
       left: 0
       right: -0.375rem
 
-    .collapse-call-img
-      width: 0.875em
-      height: 0.875em
-      background-image: url(CALLTRACE_COLLAPSE_IMG);
-      background-size: cover;
-      background-position: center;
-
-      &.active
-        background-image: url(CALLTRACE_ACTIVE_COLLAPSE_IMG) !important
-
+    // D-117 (Nikolay's Q1, 2026-12-25): the fold-out is the design-system
+    // chevron (D-57) — right while folded, down while open — as in
+    // Variables, VCS and Files, drawn as a mask in the icon colour, so it
+    // follows the theme and its hover with no second picture. The boxed ⊟ / ⊞
+    // pictures (D-86, kept in `public/resources/calltrace/`) are retired here.
+    // The 16px artwork is centred in the 14px box; its chevron is 8px, so
+    // nothing is cut off. The class names stay: the page objects and the
+    // native front-ends read them.
+    // Nikolay, 2026-12-25: a 1px square outline round the chevron, in the
+    // same icon colour, so a call that has calls reads as a button. The
+    // square is the box's border; the chevron is a mask on `::before`, so
+    // the mask does not cut the border away. Both take `color`, so the
+    // yellow and the hover colour the square and the chevron together.
+    .collapse-call-img,
     .expand-call-img
       width: 0.875em
       height: 0.875em
-      background-image: url(CALLTRACE_EXPAND_IMG);
-      background-size: cover;
-      background-position: center;
+      box-sizing: border-box
+      position: relative
+      color: var(--ct-icon-color, var(--ct-ui-icon, colors-ui-icon-primary-default))
+      border: 0.0625rem solid currentColor
+      border-radius: 0.125rem
+      // Filled with the panel's own ground (Nikolay, 2026-12-25), so the
+      // tree's guide line that runs into the square is hidden under it. The
+      // fill follows the row: hover and selection below.
+      background-color: colors-ui-surface-base-panel
 
+      &::before
+        content: ""
+        position: absolute
+        inset: -0.0625rem
+        background-color: currentColor
+        -webkit-mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
+        mask: ICON_CHEVRON_RIGHT center / 1rem no-repeat
+
+      // The call the debugger is in: the debugger's yellow (D-69's
+      // `icon/highlight/primary`, the editor's execution arrow).
       &.active
-        background-image: url(CALLTRACE_ACTIVE_EXPAND_IMG) !important
+        color: colors-ui-icon-highlight-primary
 
-    // D-86: the boxes are two colours (a dark fill under the grey line), so
-    // they stay pictures: the line is #C8C8C8 in the file, and its #F3F3F3
-    // twin is shown while the pointer is on the toggle.  Dark theme only; the
-    // light theme has no hover twin.  The current call's yellow box keeps its
-    // colour.
-    if not (COLOR_MODE is defined and COLOR_MODE == "Light")
-      &:hover .collapse-call-img:not(.active)
-        background-image: url(CALLTRACE_COLLAPSE_HOVER_IMG)
+    .collapse-call-img::before
+      -webkit-mask-image: ICON_CHEVRON_DOWN
+      mask-image: ICON_CHEVRON_DOWN
 
-      &:hover .expand-call-img:not(.active)
-        background-image: url(CALLTRACE_EXPAND_HOVER_IMG)
+    &:hover .collapse-call-img:not(.active),
+    &:hover .expand-call-img:not(.active)
+      color: colors-ui-icon-primary-default-hover
 
     // D-70: a status dot is at least 6px (was 4px).
     .dot-call-img
@@ -534,24 +371,6 @@
     .end-of-program-error
       background-image: url(CALLTRACE_EOP_ERROR_IMG);
       light-icon(url(CALLTRACE_EOP_ERROR_IMG), cover, colors-ui-icon-warning-primary) // D-42
-
-  .call-space
-    width: 0.125em
-    float: left
-
-  .collapsed-callstack
-    color: CALLTRACE_COLOR_PREVIOUS
-
-  .duration
-    margin-left: 1.25em
-    padding-left: 0.25em
-    padding-right: 0.125em
-    padding-top: 0.125em
-    font-size: 0.75em
-    height: 1em
-
-  .code-duration
-    display: inline-flex
 
 .calltrace-view
   // font-size: 0.875em
@@ -746,6 +565,40 @@
 .event-selected
   background: colors-editor-surface-select !important
 
+// D-117 (review B5): in the light theme the selection token (#E4E2DF) is the
+// list hover's own grey (#E6E4E1), so a selected call looked hovered. The
+// Call Trace's selected row takes the list's selected fill there,
+// `surface/primary/secondary-hover` (1.25:1 on the panel, over the hover's
+// 1.10:1 — D-64); the dark theme keeps the selection token, already a step
+// above its hover.
+.calltrace-view .event-selected
+  background: by-mode(colors-editor-surface-select, colors-ui-surface-primary-secondary-hover) !important
+
+// D-117: the spec's search — "matching entries are highlighted while
+// non-matching entries are dimmed" (codetracer-specs GUI/Core-Panes/
+// Call-Trace-Pane.md § Search). A row the query matches (name, an argument
+// value or the return value; `CalltraceVM.callRowMatches`) marks its name in
+// the editor's find-match fill, as the editor marks a search hit; every other
+// row is dimmed. Opacity only, so no layout or paint work beyond the rows.
+.calltrace-view
+  .calltrace-row.search-dim
+    opacity: 0.4
+
+  .calltrace-row.search-match .call-text
+    background-color: colors-editor-surface-find-match
+    border-radius: 0.1875rem
+
+// The chevron square's fill takes the row's ground, so it hides the guide line
+// without a dark patch on a hovered or selected row.
+.calltrace-view
+  .calltrace-row:hover .collapse-call-img,
+  .calltrace-row:hover .expand-call-img
+    background-color: LIST_HOVER_BG
+
+  .calltrace-row.event-selected .collapse-call-img,
+  .calltrace-row.event-selected .expand-call-img
+    background-color: by-mode(colors-editor-surface-select, colors-ui-surface-primary-secondary-hover)
+
 .call-search-results
   max-height: 5.5em
   overflow: auto
@@ -806,7 +659,9 @@
     color: colors-ui-text-primary-headings
     font-family: FONT_UI
     font-size: 0.75rem
-    font-weight: 600
+    // D-117 (review G13): 300 in the dark theme like all dark text (D-96), not
+    // 600; the light theme's 400.
+    font-weight: by-mode(300, 400)
     cursor: pointer
     text-align: left
     box-sizing: border-box
@@ -849,7 +704,8 @@
   .calltrace-process-picker-count
     flex: 0 0 auto
     font-family: FONT_CODE
-    font-size: 0.6875rem
+    // 12px, the smallest note anywhere else (D-117; was 11px).
+    font-size: 0.75rem
     font-variant-numeric: tabular-nums
     color: colors-ui-text-primary-label
 
@@ -923,7 +779,8 @@
   .calltrace-process-picker-option-meta
     flex: 0 0 auto
     font-family: FONT_CODE
-    font-size: 0.625rem
+    // 12px (D-117; was 10px).
+    font-size: 0.75rem
     color: colors-ui-text-primary-body-subtle
 
   // D-11: the search field sits PANEL_INSET (8px) in from both sides, like the
@@ -933,6 +790,14 @@
   .calltrace-search
     padding-left: PANEL_INSET
     padding-right: PANEL_INSET
+
+  // D-117 (review G9 / B4): the count under the field — how many calls
+  // matched, or that none did — in the caption grey at the note size.
+  .call-search-summary
+    padding-top: 0.25rem
+    font-family: FONT_UI
+    font-size: 0.75rem
+    color: colors-ui-text-primary-caption
 
   // Row-level padding so the selection highlight spans the full panel
   // width while the collapse/expand toggle is inset by 0.5em (8px) — matching

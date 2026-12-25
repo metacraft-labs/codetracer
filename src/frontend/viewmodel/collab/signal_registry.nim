@@ -236,7 +236,8 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
   entries.addMany("CalltraceVM", ["searchQuery", "rawIgnorePatterns"],
     vscSharedSessionViewState,
     "Calltrace filter/search settings are logical shared view state.")
-  entries.addMany("CalltraceVM", ["backendSearchResults", "backendSearchTotal"],
+  entries.addMany("CalltraceVM", ["backendSearchResults", "backendSearchTotal",
+                                  "backendSearchQuery"],
     vscBackendAuthoritative,
     "Search result payloads and the whole-trace match count come from " &
     "the ct/search-calltrace answer.")

@@ -320,6 +320,11 @@ type
       ## PLAT-51: the frame viewer's own scrubber — show frame `index`
       ## (`behaviour` "drag" while held, "release" where it is let go:
       ## Visual-Replay.md's Scrub Slider, whose release settles there).
+    pcCallMenu
+      ## D-117: a call-trace row menu's entry that needs the session — Jump
+      ## to Definition (`path:line` shown, the debugger stays), Jump to Call
+      ## Site, Expand All Children and Collapse on the call at `index`;
+      ## `text` is the entry's `ContextAction` name.
     pcPointMenu
       ## M76: the program menu's breakpoint or tracepoint item whose
       ## `ClientAction` is `text` (`point_menu_ops`), at `path:line` — the
@@ -6172,9 +6177,7 @@ proc routePaneClick(rt: TuiRuntime; geometry: LayoutGeometry;
     return rt.runPointer(event, paneCalltrace, ekRow,
                          ContextTarget(pane: paneCalltrace, index: hit.index),
                          outcome,
-                         menu = callTraceContextMenu(hit.index,
-                                                     call.toggle != crtLeaf,
-                                                     call.toggle == crtExpanded))
+                         menu = callTraceContextMenu(call))
   of paneEventLog:
     if event.button notin {mbLeft, mbRight}:
       return false
@@ -6739,6 +6742,18 @@ proc runContextAction(rt: TuiRuntime; action: ContextAction;
   of caToggleCallChildren:
     outcome.togglesCall = true
     outcome.callIndex = target.index
+  of caCallJumpToDefinition, caCallJumpToCallSite, caCallExpandAllChildren,
+     caCallCollapse:
+    # D-117: the row menu's entries that need the session.
+    outcome.requestClick(PaneClickRequest(kind: pcCallMenu, index: target.index,
+                                          path: target.path, line: target.line,
+                                          text: $action))
+  of caCallAddArgumentsToScratchpad:
+    outcome.requestClick(PaneClickRequest(kind: pcScratchpadAdd,
+                                          values: target.values))
+  of caCallCopyFunctionName:
+    rt.copyToClipboard(target.text, "the function name")
+    outcome.repaint = true
   of caToggleValueHistory:
     outcome.requestClick(PaneClickRequest(kind: pcValueHistory,
                                           path: target.path))

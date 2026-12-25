@@ -91,7 +91,8 @@ suite "PLAT-49 part B: a call-trace row is data the desktop's row is drawn from"
     ck kinds == @[csIndent, csToggle, csPunct, csCallee, csIndex, csPunct,
                   csArgName, csPunct, csArgValue, csPunct, csArgName, csPunct,
                   csArgValue, csPunct, csReturnArrow, csReturnValue]
-    ck r.callRowText() == "apply_op #3(left=2, right=3) => 5"
+    # D-117: the spec's `name: value` and `→ result`.
+    ck r.callRowText() == "apply_op #3(left: 2, right: 3) → 5"
     # A call with no arguments still draws its parentheses, as `.call-args`
     # does; with no return, no arrow.
     ck callRowOf(line(0, "<__main__>", 0), @[]).callRowText() ==

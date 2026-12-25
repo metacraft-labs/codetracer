@@ -33,6 +33,7 @@ import ../../../common/assertion_tally
 import ct_docking_layout/layout_model
 import headless_app/codetracer_panes
 import headless_app/pane_clicks
+import store/types as store_types   # D-117: a call row's menu
 import ../app/theme/roles
 import ../app/views/top_bar
 
@@ -74,10 +75,17 @@ suite "PLAT-50: the desktop's right-click menus are the shared models'":
     ck dockLabels.count(TopPinLabel) == 1
     ck labelsOf("tab") == tabLabels.filterIt(it != TopPinLabel)
     ck labelsOf("dockLabelBottom") == dockLabels.filterIt(it != TopPinLabel)
+    # D-117: calc's `apply_op` (its calls shown, made by `evaluate`, with
+    # arguments) and the leaf `add` under it, as `callRowMenuOf` decides.
+    let args = @[CallArg(name: "left", text: "2"),
+                 CallArg(name: "right", text: "3")]
     ck labelsOf("callTraceWithChildren") ==
-       callTraceContextMenu(3, hasChildren = true, expanded = true).labels
+       callTraceContextMenu(CallLine(index: 3, depth: 2, name: "apply_op",
+         hasChildren: true, isExpanded: true,
+         location: Location(file: "/calc/main.py", line: 12)), args).labels
     ck labelsOf("callTraceLeaf") ==
-       callTraceContextMenu(4, hasChildren = false, expanded = false).labels
+       callTraceContextMenu(CallLine(index: 4, depth: 3, name: "add",
+         location: Location(file: "/calc/main.py", line: 3)), args).labels
     ck labelsOf("callArgument") ==
        callArgumentContextMenu(4, "left", "2").labels
     # The desktop's Files node opens the Files pane's own menu, all four

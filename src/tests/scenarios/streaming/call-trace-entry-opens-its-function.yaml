@@ -15,6 +15,6 @@ steps:
   - wait: { until: replay-idle, timeout: 180s }
   - click: 'pane-tab[label="CALLTRACE"]'
   - wait: { until: { at: call-trace, assert: 'has-call-with(burst_activity, phase1)' }, timeout: 60s }
-  - click: { at: 'call-trace/call[name="burst_activity", arguments="(label=\"phase1\", count=3)"]', anchor: name }
+  - click: { at: 'call-trace/call[name="burst_activity", arguments="(label: \"phase1\", count: 3)"]', anchor: name }
     settle: false
   - wait: { until: { at: 'editor[file="main.py"]', assert: 'stopped-within(19, 27)' }, timeout: 60s }

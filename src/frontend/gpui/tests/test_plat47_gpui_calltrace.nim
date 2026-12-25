@@ -85,7 +85,7 @@ suite "PLAT-47 B3: GPUI's call trace scrolls and pages":
     let atEnd = labels(session)
     checkpoint($atEnd)
     ck atEnd.len == Rows
-    # The row is "callee #index(args) => return"; its head names the call.
+    # The row is "callee #index(args) → return"; its head names the call.
     ck atEnd[^1].split('(')[0] == "leaf #602"
     # Back to the top: the head is read again.
     for _ in 0 ..< 100:

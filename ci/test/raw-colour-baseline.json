@@ -9,7 +9,7 @@
     "src/frontend/styles/components/async_flow.styl": 2,
     "src/frontend/styles/components/auto_hide.styl": 7,
     "src/frontend/styles/components/button.styl": 2,
-    "src/frontend/styles/components/calltrace.styl": 5,
+    "src/frontend/styles/components/calltrace.styl": 1,
     "src/frontend/styles/components/caption_bar_progress.styl": 12,
     "src/frontend/styles/components/command-palette.styl": 8,
     "src/frontend/styles/components/event_log.styl": 1,

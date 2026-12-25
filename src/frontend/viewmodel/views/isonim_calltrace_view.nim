@@ -32,7 +32,7 @@
 ## scrollbar scrubber and the tab's busy mark — is attached afterwards on the
 ## web renderer, as leaves over elements captured with `ref = …`.
 
-import std/[json, options, tables]
+import std/[json, options, strutils, tables]
 import ./field_keys
 
 import isonim/core/[signals, computation]
@@ -153,7 +153,9 @@ proc returnTooltipForRow(vm: CalltraceVM; item: proc(): CallLine): string =
   ""
 
 proc returnArrowForRow(vm: CalltraceVM; item: proc(): CallLine): string =
-  if returnValueForRow(vm, item).len > 0: " => " else: ""
+  ## The spec's `→` before a return value (codetracer-specs
+  ## GUI/Core-Panes/Call-Trace-Pane.md, "Node Display"; D-117).
+  if returnValueForRow(vm, item).len > 0: " → " else: ""
 
 # ---------------------------------------------------------------------------
 # Guide-line geometry
@@ -282,7 +284,7 @@ proc attachNativeCallGuides[R, N](r: R; linesContainer: N; vm: CalltraceVM) =
       r.setAttribute(line, "y1", $seg.y1)
       r.setAttribute(line, "x2", $seg.x2)
       r.setAttribute(line, "y2", $seg.y2)
-      r.setAttribute(line, "stroke-width", "0.5")
+      r.setAttribute(line, "stroke-width", "1")
       r.appendChild(svg, line)
 
 when defined(js):
@@ -418,11 +420,12 @@ when defined(js):
     isonim_dom.setAttribute(line, cstring"y1", cstring($y1))
     isonim_dom.setAttribute(line, cstring"x2", cstring($x2))
     isonim_dom.setAttribute(line, cstring"y2", cstring($y2))
-    isonim_dom.setAttribute(line, cstring"stroke-width", cstring"0.5")
+    isonim_dom.setAttribute(line, cstring"stroke-width", cstring"1")
     isonim_dom.appendChild(isonim_dom.Node(svg), isonim_dom.Node(line))
 
   var addToScratchpadHook*: proc(name, text: string)
-    ## Where "Add value to scratchpad" on a call argument goes. The host that
+    ## Where "Add value to scratchpad" on a call argument, and "Add Arguments
+    ## to Scratchpad" on a call, go. The host that
     ## mounts the view installs it: the desktop sends the value over its event
     ## bus (`ui/panel_host`), a VS Code webview to its mirror's
     ## `ScratchpadVM.addValue` (`entries/vscode_panel`). A page with no
@@ -434,25 +437,41 @@ when defined(js):
     if not addToScratchpadHook.isNil:
       addToScratchpadHook(name, text)
 
+  var openCallSourceHook*: proc(path: string; line: int)
+    ## Where "Jump to Definition" opens a call's source: installed by the host
+    ## that mounts the view (the desktop's `ui/calltrace` opens an editor tab
+    ## at the line, without moving the debugger). Unset, the entry is not
+    ## offered: a page with no editor has nowhere to open it.
+
+  proc writeCalltraceClipboard(text: cstring)
+    {.importjs: "(navigator.clipboard ? navigator.clipboard.writeText(#).catch(function(){}) : null)".}
+
+  proc callMenuHandler(vm: CalltraceVM; lineIndex: int64;
+                       action: CallMenuAction): proc(ev: kdom.Event) =
+    ## One entry of a call row's menu: the ViewModel does its part
+    ## (`runCallRowMenu`) and this does the host's — the clipboard, the
+    ## Scratchpad, the editor. A factory, so each entry keeps its own action
+    ## (closures made in a loop share its variables).
+    result = proc(ev: kdom.Event) =
+      let outcome = vm.runCallRowMenu(lineIndex, action)
+      if outcome.copied.len > 0:
+        writeCalltraceClipboard(cstring(outcome.copied))
+      for value in outcome.scratchpad:
+        addCallArgToScratchpad(value.name, value.text)
+      if outcome.openPath.len > 0 and not openCallSourceHook.isNil:
+        openCallSourceHook(outcome.openPath, outcome.openLine)
+
   proc calltraceRowContextItems*(vm: CalltraceVM; item: proc(): CallLine):
       seq[ContextMenuItem] =
-    let line = item()
-    let toggleName =
-      if line.hasChildren and line.isExpanded:
-        cstring"Collapse Call Children"
-      else:
-        cstring"Expand Call Children"
-    let lineIndex = line.index
-    result.add(ContextMenuItem(
-      name: toggleName,
-      hint: cstring"",
-      handler: proc(ev: kdom.Event) =
-        vm.toggleExpandCallChildren(lineIndex)))
-    # PLAT-50: no "Expand Full Callstack". Its handler was empty here; what
-    # the original sent (`ct/expand-calls` with `CallstackInternal`) unfolds
-    # the calls the engine AUTO-collapses, and no view asks the engine to
-    # auto-collapse (`autoCollapsing` is false on every load), so the entry
-    # could change nothing — measured on this desktop, deep in a recording.
+    ## A call row's right-click menu: the spec's entries, as the ViewModel
+    ## decides them for this row (`CalltraceVM.callRowMenu`, D-117).
+    let lineIndex = item().index
+    for e in vm.callRowMenu(lineIndex):
+      if e.action == cmJumpToDefinition and openCallSourceHook.isNil:
+        continue
+      result.add ContextMenuItem(name: cstring(e.label), hint: cstring"",
+        disabled: not e.enabled, disabledReason: cstring(e.reason),
+        handler: callMenuHandler(vm, lineIndex, e.action))
 
   proc callArgContextItems*(argName, argText: string):
       seq[ContextMenuItem] =
@@ -622,12 +641,34 @@ when defined(js):
 # `indexEach` reuses a row's element as the section shifts, so everything
 # derived from the line — ids included — reads `item()` reactively.
 
+proc rowArgsWithReturn(vm: CalltraceVM; item: proc(): CallLine): seq[CallArg] =
+  ## The call's arguments AND its `__return`: what `callRowOf` needs to make
+  ## the whole row. (`argsForRow` leaves the return out, because the row
+  ## draws it in its own span; given to `callRowOf` that way the cut row's
+  ## full text lost its `→ value`.)
+  let line = item()
+  let argsTable = vm.store.calltrace.args.val
+  if line.callKey.len > 0 and line.callKey in argsTable:
+    result = argsTable[line.callKey]
+
+proc callRowFor(vm: CalltraceVM; item: proc(): CallLine): CallRow =
+  callRowOf(item(), rowArgsWithReturn(vm, item))
+
 proc rowClass(vm: CalltraceVM; item: proc(): CallLine): string =
+  ## The row's classes. While the pane holds a search query, a row that
+  ## matches it (`callRowMatches`: name, an argument value or the return
+  ## value) is `search-match` and every other row `search-dim` — the spec's
+  ## "matching entries are highlighted while non-matching entries are
+  ## dimmed" (codetracer-specs GUI/Core-Panes/Call-Trace-Pane.md § Search;
+  ## D-117).
+  result = "calltrace-call-line calltrace-row"
   let sel = vm.selectedEntry.val
   if sel.isSome and sel.get == item().index:
-    "calltrace-call-line calltrace-row event-selected"
-  else:
-    "calltrace-call-line calltrace-row"
+    result.add " event-selected"
+  let query = vm.searchQuery.val
+  if query.strip.len > 0:
+    result.add(if callRowMatches(callRowFor(vm, item), query): " search-match"
+               else: " search-dim")
 
 proc callCellKey(item: proc(): CallLine): string =
   ## PLAT-70 Part I: the row's call box is a TABLE CELL of the Call Trace —
@@ -639,7 +680,7 @@ proc callFullText(vm: CalltraceVM; item: proc(): CallLine): string =
   ## The row's whole text — the shared `callRowText` over the ViewModel's
   ## row (name, `#index`, arguments, return), the text the terminal and GPUI
   ## fit and show in full.
-  callRowText(callRowOf(item(), argsForRow(vm, item)))
+  callRowText(callRowFor(vm, item))
 
 proc childBoxClass(vm: CalltraceVM; item: proc(): CallLine): string =
   let sel = vm.selectedEntry.val
@@ -667,7 +708,7 @@ proc renderCallArg[R, N](r: R; line: proc(): CallLine;
              id = "call-arg-header-" & $line().index & "-" & arg().name):
           tdiv(class = "call-arg-name",
                id = "call-arg-name-" & $line().index & "-" & arg().name):
-            text arg().name & "="
+            text arg().name & ": "
           tdiv(class = "call-arg-text",
                id = "call-arg-text-" & $line().index & "-" & arg().name,
                title = arg().tooltip):
@@ -723,6 +764,20 @@ proc renderCallText[R, N](r: R; vm: CalltraceVM; item: proc(): CallLine;
     bindLinkAttributes[R, N](r, el, proc(): string =
       callTextLink(vm, links, row), asButtonWhenUnlinked = true)
 
+func shortCallPath*(file: string): string =
+  ## The last two parts of `file` — its folder and its name — or the whole of
+  ## a path with fewer. Either separator: a Windows recording's paths use
+  ## `\\`.
+  var cut = 0
+  var seen = 0
+  for i in countdown(file.high, 0):
+    if file[i] in {'/', '\\'}:
+      inc seen
+      if seen == 2:
+        cut = i + 1
+        break
+  file[cut .. ^1]
+
 proc rowTitle*(item: proc(): CallLine): string =
   ## The row's hover text: the call's name and WHERE it is — its path, and
   ## its line when the trace records one — or nothing for a call with no
@@ -735,10 +790,15 @@ proc rowTitle*(item: proc(): CallLine): string =
   ## already on the row as `data-path`, where only scripts can see it.
   ## A control inside the row keeps its own title, which the browser shows
   ## over the control in preference to the row's.
+  ##
+  ## The path is SHORT — its folder and file, `lib/inventory.rb:9` — not the
+  ## whole path from the disk's root, which filled the tooltip with the same
+  ## `/Users/…` on every row (D-117, review G11).
   let line = item()
   let file = line.location.file
   if file.len == 0: return ""
-  let at = if line.location.line > 0: file & ":" & $line.location.line else: file
+  let short = shortCallPath(file)
+  let at = if line.location.line > 0: short & ":" & $line.location.line else: short
   callDisplayName(line) & " — " & at
 
 proc renderCallLineRow*[R, N](r: R; vm: CalltraceVM;
@@ -816,13 +876,49 @@ proc searchResultsClass(vm: CalltraceVM): string =
   if vm.backendSearchResults.val.len == 0: "call-search-results hidden"
   else: "call-search-results"
 
+proc searchAnswered(vm: CalltraceVM): bool =
+  ## Whether the held results answer the query the pane holds now: only then
+  ## may the pane say how many calls matched, or that none did (an answer
+  ## still in flight says neither).
+  let q = vm.searchQuery.val
+  q.strip.len > 0 and vm.backendSearchQuery.val == q
+
 proc searchSummaryDisplay(vm: CalltraceVM): string =
-  if vm.backendSearchTotal.val > vm.backendSearchResults.val.len: "block"
-  else: "none"
+  if vm.searchAnswered: "block" else: "none"
 
 proc searchSummaryText(vm: CalltraceVM): string =
-  "Showing " & $vm.backendSearchResults.val.len & " of " &
-    $vm.backendSearchTotal.val & " matching calls"
+  ## The count under the search field (D-117, review G9 / B4): how many calls
+  ## matched, "Showing N of M" when the window held fewer than the trace has
+  ## (HSF-V1), and a message when none did — the results list used to stay
+  ## empty and say nothing. The engine's search looks at call names (its
+  ## `ct/search-calltrace`), so the message says so.
+  let shown = vm.backendSearchResults.val.len
+  let total = vm.backendSearchTotal.val
+  if shown == 0:
+    # The tree also matches argument and return values (`callRowMatches`),
+    # which the engine's search does not: say how many of the rows held do,
+    # so "no match" never sits over highlighted rows.
+    let q = vm.searchQuery.val.strip
+    let argsTable = vm.store.calltrace.args.val
+    var inValues = 0
+    for line in vm.store.calltrace.lines.val:
+      let args = if line.callKey in argsTable: argsTable[line.callKey]
+                 else: @[]
+      if callRowMatches(callRowOf(line, args), q):
+        inc inValues
+    if inValues == 0:
+      "No calls match “" & q & "”"
+    elif inValues == 1:
+      "No call names match “" & q & "” · 1 call here has it in a value"
+    else:
+      "No call names match “" & q & "” · " & $inValues &
+        " calls here have it in a value"
+  elif total > shown:
+    "Showing " & $shown & " of " & $total & " matching calls"
+  elif shown == 1:
+    "1 matching call"
+  else:
+    $shown & " matching calls"
 
 proc searchResultJumpHandler(vm: CalltraceVM; index: int): proc() =
   ## A search result row's Enter (`wireResultKeys`; its press is routed, see
@@ -877,7 +973,7 @@ when defined(ctWasmCore):
       $width & "\" height=\"" & $height & "\" viewBox=\"0 0 " & $width & " " & $height & "\">"
     for seg in callGuideSegments(depths, pitch, a):
       result.add "<line x1=\"" & $seg.x1 & "\" y1=\"" & $seg.y1 & "\" x2=\"" & $seg.x2 &
-        "\" y2=\"" & $seg.y2 & "\" stroke-width=\"0.5\"></line>"
+        "\" y2=\"" & $seg.y2 & "\" stroke-width=\"1\"></line>"
     result.add "</svg>"
 
   proc decorateCalltraceFrame[R, N](r: R; formEl, inputEl, scrollContainer,

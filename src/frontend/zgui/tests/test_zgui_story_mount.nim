@@ -233,7 +233,7 @@ suite "a panel story mounted through ZguiRenderer":
       ck not guides.isNil and guides.getAttribute("id") == "svg-content-0"
       ck not lines.isNil and ZguiRenderer().parentNode(guides) == lines
       ck guides.childCount > 1
-      ck guides.nthChild(0).getAttribute("stroke-width") == "0.5"
+      ck guides.nthChild(0).getAttribute("stroke-width") == "1"
     finally:
       dispose()
       closeHeadless()

@@ -87,10 +87,18 @@
    "Maximise container"
   ],
   "callTraceWithChildren": [
-   "Collapse Call Children"
+   "Jump to Definition",
+   "Jump to Call Site",
+   "Expand All Children",
+   "Collapse",
+   "Add Arguments to Scratchpad",
+   "Copy Function Name"
   ],
   "callTraceLeaf": [
-   "Expand Call Children"
+   "Jump to Definition",
+   "Jump to Call Site",
+   "Add Arguments to Scratchpad",
+   "Copy Function Name"
   ],
   "filesNode": [
    "Create",

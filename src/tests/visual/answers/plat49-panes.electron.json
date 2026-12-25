@@ -36,7 +36,7 @@
   {
    "toggle": "expanded",
    "text": "evaluate #3",
-   "args": "(expression=\"2 + 3\")",
+   "args": "(expression: \"2 + 3\")",
    "returnText": "5",
    "selected": false,
    "argColour": "rgb(187, 247, 208)",
@@ -45,7 +45,7 @@
   {
    "toggle": "expanded",
    "text": "apply_op #4",
-   "args": "(symbol=\"+\", left=2, right=3)",
+   "args": "(symbol: \"+\", left: 2, right: 3)",
    "returnText": "5",
    "selected": false,
    "argColour": "rgb(187, 247, 208)",
@@ -54,7 +54,7 @@
   {
    "toggle": "leaf",
    "text": "add #5",
-   "args": "(left=2, right=3)",
+   "args": "(left: 2, right: 3)",
    "returnText": "5",
    "selected": false,
    "argColour": "rgb(187, 247, 208)",
@@ -63,7 +63,7 @@
   {
    "toggle": "expanded",
    "text": "evaluate #6",
-   "args": "(expression=\"10 - 4 + 1\")",
+   "args": "(expression: \"10 - 4 + 1\")",
    "returnText": "7",
    "selected": false,
    "argColour": "rgb(187, 247, 208)",
@@ -72,7 +72,7 @@
   {
    "toggle": "expanded",
    "text": "apply_op #7",
-   "args": "(symbol=\"-\", left=10, right=4)",
+   "args": "(symbol: \"-\", left: 10, right: 4)",
    "returnText": "6",
    "selected": false,
    "argColour": "rgb(187, 247, 208)",
@@ -81,7 +81,7 @@
   {
    "toggle": "leaf",
    "text": "sub #8",
-   "args": "(left=10, right=4)",
+   "args": "(left: 10, right: 4)",
    "returnText": "6",
    "selected": false,
    "argColour": "rgb(187, 247, 208)",
@@ -90,7 +90,7 @@
   {
    "toggle": "expanded",
    "text": "apply_op #9",
-   "args": "(symbol=\"+\", left=6, right=1)",
+   "args": "(symbol: \"+\", left: 6, right: 1)",
    "returnText": "7",
    "selected": false,
    "argColour": "rgb(187, 247, 208)",
@@ -99,7 +99,7 @@
   {
    "toggle": "leaf",
    "text": "add #10",
-   "args": "(left=6, right=1)",
+   "args": "(left: 6, right: 1)",
    "returnText": "7",
    "selected": false,
    "argColour": "rgb(187, 247, 208)",
@@ -108,7 +108,7 @@
   {
    "toggle": "expanded",
    "text": "evaluate #11",
-   "args": "(expression=\"6 * 7\")",
+   "args": "(expression: \"6 * 7\")",
    "returnText": "42",
    "selected": false,
    "argColour": "rgb(187, 247, 208)",

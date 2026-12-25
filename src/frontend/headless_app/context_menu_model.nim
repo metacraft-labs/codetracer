@@ -42,6 +42,17 @@ type
     caDeleteAllBreakpoints = "delete-all-breakpoints"
     caAddTracepoint = "add-tracepoint"
     caToggleCallChildren = "toggle-call-children"
+    caCallJumpToDefinition = "call-jump-to-definition"
+      ## D-117: a call-trace row's menu, the spec's six entries
+      ## (codetracer-specs GUI/Core-Panes/Call-Trace-Pane.md § Context Menu)
+      ## as `CalltraceVM.callRowMenuOf` decides them, in its order. The call
+      ## is `ContextTarget.index`; its function's file and line are `path`
+      ## and `line`, its name `text`, its arguments `values`.
+    caCallJumpToCallSite = "call-jump-to-call-site"
+    caCallExpandAllChildren = "call-expand-all-children"
+    caCallCollapse = "call-collapse"
+    caCallAddArgumentsToScratchpad = "call-add-arguments-to-scratchpad"
+    caCallCopyFunctionName = "call-copy-function-name"
     caToggleValueHistory = "toggle-value-history"
     caShowValueOrigin = "show-value-origin"
     caAddValueToScratchpad = "add-value-to-scratchpad"
@@ -245,6 +256,12 @@ const ContextActionOperations*: array[ContextAction, string] = [
     caDeleteAllBreakpoints: "editor.delete-all-breakpoints",
     caAddTracepoint: "editor.toggle-tracepoint",
     caToggleCallChildren: "calltrace.toggle-call",
+    caCallJumpToDefinition: "calltrace.jump-to-definition",
+    caCallJumpToCallSite: "calltrace.jump-to-call-site",
+    caCallExpandAllChildren: "calltrace.expand-all-children",
+    caCallCollapse: "calltrace.collapse-call",
+    caCallAddArgumentsToScratchpad: "calltrace.add-arguments-to-scratchpad",
+    caCallCopyFunctionName: "calltrace.copy-function-name",
     caToggleValueHistory: "variables.value-history",
     caShowValueOrigin: "variables.show-value-origin",
     caAddValueToScratchpad: "scratchpad.add-value",

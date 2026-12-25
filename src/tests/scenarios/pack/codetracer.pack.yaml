@@ -323,8 +323,8 @@ roles:
       loaded: "count(call) > 0"
 
   call:
-    # `arguments` tells apart the calls of one function (`square(n=3)` from
-    # `square(n=4)`), as a reader does.
+    # `arguments` tells apart the calls of one function (`square(n: 3)` from
+    # `square(n: 4)`), as a reader does.
     keys: [name, arguments]
     properties:
       name: text
@@ -334,7 +334,7 @@ roles:
       # Its children are shown (the toggle draws the collapse icon).
       expanded: bool
       depth: int
-      # The call's arguments as drawn (`a=1, b=2`).
+      # The call's arguments as drawn (`a: 1, b: 2`).
       arguments: text
     children: { call-argument: many }
     affordances: [click, double-click, context-click]

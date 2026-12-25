@@ -32,7 +32,7 @@ export class CallTraceArgument {
 
   async name(): Promise<string> {
     const text = await this.nameLocator().innerText();
-    return text.replace(/=$/, "").trim();
+    return text.replace(/[=:]\s*$/, "").trim();
   }
 
   async value(): Promise<string> {

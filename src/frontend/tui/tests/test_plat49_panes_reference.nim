@@ -131,10 +131,10 @@ suite "PLAT-49 part B: the desktop is the reference":
           var argsText = "("
           for k, x in row.args:
             if k > 0: argsText.add ", "
-            argsText.add x.name & "=" & x.value
+            argsText.add x.name & ": " & x.value
           argsText.add ")"
           checkpoint("desktop '" & desk["text"].getStr & desk["args"].getStr &
-                     "' => '" & desk["returnText"].getStr & "'")
+                     "' → '" & desk["returnText"].getStr & "'")
           ck desk["text"].getStr == row.callee & " #" & $row.index
           ck desk["args"].getStr == argsText
           ck desk["returnText"].getStr == row.returnValue

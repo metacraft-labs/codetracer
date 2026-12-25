@@ -148,7 +148,7 @@ suite "PLAT-47: the calltrace pane lists the call trace; FILES the tree":
     viewLabels(pv.root, labels)
     ck labels.len > 0
     ck labels.len >= session.calltrace.visibleLines.val.len
-    # A row is "callee #index(args) => return" (PLAT-49 part B); its head
+    # A row is "callee #index(args) → return" (PLAT-49 part B); its head
     # names the call.
     let head = labels[0].strip().split('(')[0]
     ck head == "<__main__> #0" or head == lines[0].name & " #0"
