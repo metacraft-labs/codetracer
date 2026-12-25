@@ -8,8 +8,12 @@
 ##
 ## The server runs in a background thread on 127.0.0.1 and an ephemeral port.
 ## Every connection carries one request: the server reads the request line,
-## the headers and any `Content-Length` body, asks `fixtureRoute` for the complete raw response (status line,
-## headers and body), writes it and closes the connection. A test configures
+## the headers and any `Content-Length` body, asks `fixtureRoute` for the
+## complete raw response (status line, headers and body), writes it and
+## closes the connection. Answers built with `rawResponse` say so with
+## `Connection: close`; `std/httpclient` closes its connection after reading
+## the body of such an answer, so a request that follows it, such as a
+## redirect, goes out on a new connection. A test configures
 ## `fixtureRoute` before `startFixture`, and reads `fixtureHits(path)` to see
 ## whether a URL was ever requested.
 
@@ -33,10 +37,17 @@ initLock(gHitsLock)
 proc rawResponse*(status: string, headers: openArray[(string, string)],
                   body: string): string =
   ## `HTTP/1.1 <status>`, the given headers in order, a blank line, `body`.
-  ## No header is added: a test that wants a `Content-Length` names it.
+  ## The only header added is `Connection: close`, when `headers` names no
+  ## `Connection`: the server closes every connection after one answer. A
+  ## test that wants a `Content-Length` names it.
   result = "HTTP/1.1 " & status & "\r\n"
+  var connection = false
   for (k, v) in headers:
     result.add(k & ": " & v & "\r\n")
+    if k.toLowerAscii() == "connection":
+      connection = true
+  if not connection:
+    result.add("Connection: close\r\n")
   result.add("\r\n")
   result.add(body)
 

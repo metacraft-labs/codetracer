@@ -26,6 +26,7 @@ import std/[asynchttpserver, asyncdispatch, atomics, base64, hashes, httpclient,
 import nimcrypto/[sha2, hash]
 
 import ../../ct/online_sharing/api_client
+import ./fixture_server_stop
 import ../../ct/ci/ci_api_client
 
 const
@@ -110,8 +111,8 @@ proc runServer() {.thread.} =
       })
       let jsonHdrs = newHttpHeaders({"Content-Type": "application/json"})
       if path == "/_shutdown":
-        gStop.store(true)
         await req.respond(Http200, "ok")
+        gStop.store(true)
       elif req.reqMethod == HttpPost and path == "/api/v1/ci/runs/" & RunId & "/traces":
         let body = parseJson(req.body)
         if body.hasKey("s3Key"):
@@ -305,10 +306,5 @@ suite "ct ci trace upload via presigned URL":
                       "upload_url_expired")
 
   test "shut down fixture server":
-    gStop.store(true)
-    try:
-      discard newHttpClient().get(base & "/_shutdown")
-    except CatchableError:
-      discard
-    joinThread(thr)
+    check stopFixtureServer(thr, gStop, base & "/_shutdown")
     client.close()

@@ -14,6 +14,7 @@ import std/[asynchttpserver, asyncdispatch, atomics, httpclient, json, options, 
             strutils, tables, unittest]
 
 import ../../ct/online_sharing/api_client
+import ./fixture_server_stop
 import ../../ct/ci/[mcl_credentials, ci_api_client, ci_commands]
 
 const
@@ -35,8 +36,8 @@ proc runFixtureServer(tracePath: string) {.thread.} =
     proc cb(req: Request) {.async.} =
       let path = req.url.path
       if path == "/_shutdown":
-        gStopServer.store(true)
         await req.respond(Http200, "ok", newHttpHeaders({"Connection": "close"}))
+        gStopServer.store(true)
         return
       if req.reqMethod == HttpGet and path == "/_trace-blob":
         # Stands in for the presigned storage URL: served without auth.
@@ -386,11 +387,4 @@ subject = "dev@acme.test"
     check ciTokenCommand(goodAuth, "create", some("ci-bot"), some("ci:write,traces:upload"), some("acme-codetracer"), none(string), asJson = true) == 0
     check ciTokenCommand(goodAuth, "revoke", none(string), none(string), none(string), some(TokenId), asJson = true) == 0
 
-    gStopServer.store(true)
-    try:
-      var c = initApiClient(baseUrl)
-      discard c.httpClient.get(baseUrl & "/_shutdown")
-      c.close()
-    except CatchableError:
-      discard
-    joinThread(thr)
+    check stopFixtureServer(thr, gStopServer, baseUrl & "/_shutdown")

@@ -24,6 +24,7 @@ import std/[asynchttpserver, asyncdispatch, atomics, algorithm, httpclient, json
             os, posix, strutils, unittest]
 
 import ../../ct/online_sharing/api_client
+import ./fixture_server_stop
 import ../../ct/ci/[mcl_credentials, ci_api_client, ci_commands, ci_state]
 
 const
@@ -77,8 +78,8 @@ proc runServer(root: string) {.thread.} =
       let path = req.url.path
       let prefix = "/api/v1/ci/runs/" & RunId & "/traces/"
       if path == "/_shutdown":
-        gStop.store(true)
         await req.respond(Http200, "ok")
+        gStop.store(true)
       elif path.startsWith("/blob/"):
         await req.respond(Http200, TraceBytes)
       elif path.startsWith(prefix) and path.endsWith("/download-url"):
@@ -255,14 +256,8 @@ suite "ct ci download output handling":
     check readFile(work / "bare.trace") == TraceBytes
 
   test "shut down fixture server":
-    gStop.store(true)
-    try:
-      var c = initApiClient("http://127.0.0.1:" & $gPort.load())
-      discard c.httpClient.get("http://127.0.0.1:" & $gPort.load() & "/_shutdown")
-      c.close()
-    except CatchableError:
-      discard
-    joinThread(thr)
+    check stopFixtureServer(thr, gStop,
+                            "http://127.0.0.1:" & $gPort.load() & "/_shutdown")
 
 suite "ci-run.json state file hygiene":
   let root = getTempDir() / "ct_ci_state_hygiene_" & $getCurrentProcessId()

@@ -161,8 +161,12 @@ suite "streamDownload enforces its byte limit":
                 "http://127.0.0.1:8x/blob", "http://user:pw@127.0.0.1/blob",
                 "https:///blob"]:
       check downloadUrlProblem(url).len > 0
-      expect DownloadRefused:
+      var refusal = drStatus
+      try:
         discard streamDownload(url, 100, proc (chunk: string) = discard)
+      except DownloadRefused as e:
+        refusal = e.refusal
+      check refusal == drUrl
     check downloadUrlProblem(fixtureUrl("/blob")) == ""
     check downloadUrlProblem("https://example.com:8443/blob") == ""
 

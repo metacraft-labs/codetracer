@@ -93,15 +93,15 @@ suite "downloadToFile":
     check listTree(root / "dl") == @["artifact.zip"]
 
   test "a redirect is not followed and nothing is saved":
-    check refused(fixtureUrl("/to-blob")).len > 0
-    check refused(fixtureUrl("/to-file")).len > 0
+    check "Refusing to follow a redirect (HTTP 302)" in refused(fixtureUrl("/to-blob"))
+    check "Refusing to follow a redirect (HTTP 302)" in refused(fixtureUrl("/to-file"))
     check fixtureHits("/blob") == 0
     check listTree(root / "dl").len == 0
 
   test "a URL that is not https (http only for loopback) is refused unfetched":
-    check "https" in refused("http://example.com/artifact.zip")
-    check refused("file:///etc/passwd").len > 0
-    check refused("ftp://127.0.0.1/artifact.zip").len > 0
+    check "must use https" in refused("http://example.com/artifact.zip")
+    check "has no host" in refused("file:///etc/passwd")
+    check "must use https" in refused("ftp://127.0.0.1/artifact.zip")
     check listTree(root / "dl").len == 0
 
   test "just under and at the limit is saved, over it leaves no file":
@@ -109,21 +109,32 @@ suite "downloadToFile":
     check refused(fixtureUrl("/cl?n=100"), 100) == ""
     check getFileSize(root / "dl" / "artifact.zip") == 100
     removeFile(root / "dl" / "artifact.zip")
-    check refused(fixtureUrl("/cl?n=100"), 99).len > 0
+    check "declares 100" in refused(fixtureUrl("/cl?n=100"), 99)
     check listTree(root / "dl").len == 0
 
   test "a large body without a length stops at the limit and leaves no file":
-    check refused(fixtureUrl("/close?n=" & $BigLen), 1024 * 1024).len > 0
+    check "larger than its limit" in refused(fixtureUrl("/close?n=" & $BigLen), 1024 * 1024)
     check listTree(root / "dl").len == 0
     check refused(fixtureUrl("/close?n=" & $BigLen), BigLen.int64) == ""
     check getFileSize(root / "dl" / "artifact.zip") == BigLen
 
   test "a refused download leaves a file already at the destination alone":
     writeFile(root / "dl" / "artifact.zip", "OLD")
-    check refused(fixtureUrl("/cl?n=100"), 50).len > 0
-    check refused(fixtureUrl("/to-blob")).len > 0
+    check "declares 100" in refused(fixtureUrl("/cl?n=100"), 50)
+    check "Refusing to follow a redirect (HTTP 302)" in refused(fixtureUrl("/to-blob"))
     check readFile(root / "dl" / "artifact.zip") == "OLD"
     check listTree(root / "dl") == @["artifact.zip"]
+
+proc putRefused(url: string): string =
+  ## The message `putBytes` raises for `url`, or "" when the upload went
+  ## through.
+  try:
+    discard putBytes(url, "PART")
+    ""
+  except IOError as e:
+    e.msg
+  except CatchableError as e:
+    "not an IOError: " & e.msg
 
 suite "putBytes":
   setup:
@@ -133,15 +144,13 @@ suite "putBytes":
     check putBytes(fixtureUrl("/put-ok"), "PART") == "etag-1"
 
   test "a redirect is not followed":
-    expect IOError:
-      discard putBytes(fixtureUrl("/put-redirect"), "PART")
+    check "status 307" in putRefused(fixtureUrl("/put-redirect"))
+    check fixtureHits("/put-redirect") == 1
     check fixtureHits("/put-ok") == 0
 
   test "a URL that is not https (http only for loopback) is refused unsent":
-    expect IOError:
-      discard putBytes("http://example.com/part", "PART")
-    expect IOError:
-      discard putBytes("file:///tmp/part", "PART")
+    check "Refusing to upload" in putRefused("http://example.com/part")
+    check "Refusing to upload" in putRefused("file:///tmp/part")
 
 suite "the sharing API client":
   setup:
@@ -150,8 +159,12 @@ suite "the sharing API client":
   test "follows no redirect, so the bearer token goes nowhere else":
     var client = initApiClient(fixtureUrl(""))
     defer: client.close()
-    expect CatchableError:
+    var status = 0
+    try:
       discard getTenants(client, "bearer-token-for-the-test")
+    except ApiError as e:
+      status = e.status
+    check status == 302
     check fixtureHits("/api/v1/tenants") == 1
     check fixtureHits("/elsewhere/tenants") == 0
 
