@@ -12377,8 +12377,11 @@ proc toggleOverflowMenu(r: GpuiRenderer) =
   let (right, bottom) = gTopLayout.overflowMenuAnchor
   if right < 0 or gTopLayout.hiddenTabs.len == 0:
     return
+  # The strip's own tabs, the Edit window's editor tab included, so the
+  # menu's entries are the tabs `gTopLayout.hiddenTabs` counts.
   let tabs = if gShell.isNil: @[]
-             else: mainShell().app.stripTabsOf(gWelcomeTabs)
+             else: mainShell().app.stripTabsOf(gWelcomeTabs,
+                                               editorTitle = stripEditorTitle())
   let menu = overflowMenuOf(tabs, gTopLayout.hiddenTabs)
   # Its width, as the menu will draw it, to hang its right edge on the
   # chip's.
@@ -18217,6 +18220,11 @@ proc runEdit(cmd: GpuiCommand): int =
       return 1
     echo leafPlanJson(r, drawn)
     return 0
+  # CTF-M3 4e: the caption strip's overflow, as the user's configuration
+  # says (`sessionsBarOverflow`), for an Edit window as for one on a
+  # recording.
+  if opensWindow(cmd):
+    gCaptionOverflow = captionOverflow()
   # CTF-M3: an Edit window follows the Agent Harbor server too: its item,
   # session list, inbox controls and session tabs, with no recording open.
   let unfollowed = followAgentHarbor(cmd)

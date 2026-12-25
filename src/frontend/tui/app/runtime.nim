@@ -2761,7 +2761,10 @@ proc toggleOverflowMenu(rt: TuiRuntime; lay: TopBarLayout;
     return
   let (row, right) = lay.overflowMenuAnchor
   if right < 0 or lay.hiddenTabs.len == 0: return
-  let menu = overflowMenuOf(rt.app.shell.stripTabsOf(rt.app.welcomeTabs),
+  # The strip's own tabs, the editor tab included, as the press handling
+  # reads them, so the entries are the tabs `lay.hiddenTabs` counts.
+  let menu = overflowMenuOf(rt.app.shell.stripTabsOf(rt.app.welcomeTabs,
+                                                     rt.app.editorTabTitle),
                             lay.hiddenTabs)
   var probe: ContextMenuState
   probe.openAt(menu, row, 0)
