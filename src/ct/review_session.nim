@@ -290,6 +290,7 @@ when not defined(js):
   import std/[httpclient, os]
   import nim_everywhere
   import nim_agents
+  import utilities/bounded_http
 
   proc envLookup*(name: string): string =
     ## `getEnv`, as the closure :proc:`reviewSessionRefFromEnv` wants.
@@ -358,7 +359,7 @@ when not defined(js):
     except CatchableError:
       ReviewSessionRefSpec()
 
-  proc harborHttpTransport(): HttpTransport =
+  proc harborHttpTransport*(): HttpTransport =
     ## A synchronous HTTP transport over `std/httpclient`, which is what
     ## Agent Harbor's REST client wants and what `nim-everywhere` does not
     ## ship (it offers a fake and an async `fetch`, neither usable from a
@@ -366,8 +367,13 @@ when not defined(js):
     ##
     ## Kept deliberately thin: every decision about what a response *means*
     ## belongs to `nim-agent-harbor`, which is where it is tested.
+    ##
+    ## Each request goes through `bounded_http.boundedRequest`: its headers,
+    ## which carry the session's credential, go with that one request, no
+    ## redirect is followed (a 3xx is returned to the client as it is), and
+    ## at most `MaxApiAnswerBytes` of an answer are read. The URL is used as
+    ## the client builds it from the Agent Harbor address the user set.
     proc(request: HttpRequest): HttpResponse =
-      var client = newHttpClient()
       try:
         var headers = newHttpHeaders()
         for header in request.headers:
@@ -381,13 +387,14 @@ when not defined(js):
           of hmPost: httpclient.HttpPost
           of hmPut: httpclient.HttpPut
           of hmDelete: httpclient.HttpDelete
-        let response = client.request(
+        let response = boundedRequest(
           request.url,
+          MaxApiAnswerBytes,
           httpMethod = verb,
           body = request.body,
           headers = headers)
         result = HttpResponse(
-          status: response.code.int,
+          status: response.code,
           body: response.body)
         for name, value in response.headers.pairs:
           result.headers.add HttpHeader(name: name, value: value)
@@ -396,8 +403,6 @@ when not defined(js):
         # caller turns a non-2xx into the explicit "could not be reached"
         # state the panel renders.
         result = HttpResponse(status: 599, body: e.msg)
-      finally:
-        try: client.close() except CatchableError: discard
 
   proc resolveAgentExecutable*(command: string;
                                searchPath = getEnv("PATH")): string =

@@ -79,6 +79,11 @@ const
   MaxErrorTextBytes* = 4 * 1024
     ## How much of the body of an answer other than 2xx `boundedRequest` reads
     ## and keeps: enough for an error message.
+  MaxSmallAnswerBytes* = 1024 * 1024
+    ## 1 MiB: the limit for an answer that is a short document, such as a
+    ## status, a token grant or a discovery document.
+  MaxApiAnswerBytes* = 16 * 1024 * 1024
+    ## 16 MiB: the limit for the JSON answer of a service's API.
 
 proc refuse(refusal: DownloadRefusal, msg: string, status = 0) {.noreturn.} =
   let e = newException(DownloadRefused, msg)

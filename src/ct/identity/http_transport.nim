@@ -18,7 +18,12 @@
 ## supports three (`asyncdispatch`, `chronos`, `none`). Attaching one there
 ## would decide chronos policy for every other consumer of that library.
 ##
-## `ct` is `asyncdispatch`, so this attaches `std/asynchttpclient`.
+## `ct` is `asyncdispatch`, so this attaches `bounded_http.boundedRequestAsync`,
+## which is `std/asynchttpclient` with limits: it follows no redirect (a 3xx
+## is the issuer's answer, returned as it is, so a request body such as a
+## refresh token is never sent on to another URL), keeps at most
+## `MaxIssuerAnswerBytes` of an answer, and gives the exchange one deadline,
+## from connecting to the end of the answer.
 ##
 ## ## The CA file is a PARAMETER, and there is no environment variable
 ##
@@ -37,6 +42,7 @@
 ## verification has to write that itself, in the open.
 
 import std/[asyncdispatch, httpclient, net]
+import ../utilities/bounded_http
 import nim_everywhere/http
 import nim_everywhere/platform
 import nim_everywhere/async_compat
@@ -45,7 +51,14 @@ const
   DefaultRequestTimeoutMs* = 20_000
     ## Long enough for a slow issuer, short enough that a device-grant poll
     ## cannot outlive its own interval. RFC 8628's default interval is 5s, so a
-    ## request that hung for a minute would stack polls.
+    ## request that hung for a minute would stack polls. It bounds the
+    ## exchange from connecting to the end of the answer (resolving the
+    ## issuer's name is a blocking call it does not bound).
+
+  MaxIssuerAnswerBytes* = MaxSmallAnswerBytes
+    ## The largest 2xx answer kept: a discovery document, a key set or a token
+    ## grant is a few kilobytes. Of an error answer only the first
+    ## `MaxErrorTextBytes` are kept.
 
   TransportFailureStatus* = 599
     ## What `fetchHttp`'s JS arm answers when the fetch itself fails, reused
@@ -56,8 +69,9 @@ const
 proc newSslContextOrNil(caFile: string): SslContext =
   ## A context pinned to one CA bundle, or `nil` to mean "the system store".
   ##
-  ## `nil` is `std/asynchttpclient`'s own "use the default", so the ordinary
-  ## production path adds nothing and a private CA is strictly additive.
+  ## `nil` is `boundedRequestAsync`'s "verify against the system store" (one
+  ## context per thread, made once), so the ordinary production path adds
+  ## nothing and a private CA is strictly additive.
   if caFile.len == 0:
     return nil
   newContext(verifyMode = CVerifyPeer, caFile = caFile)
@@ -83,14 +97,17 @@ proc performRequest(request: HttpRequest; caFile: string;
   ## polling loop that RFC 8628 requires to continue. `PlatformOutcome`'s
   ## header makes the same argument for the facade: errors cross a transport
   ## boundary as values.
+  ##
+  ## A redirect, and any other status a server sends, comes back as that
+  ## status; an answer over its limit comes back as a `TransportFailureStatus`
+  ## whose body names the limit.
   var headers = newHttpHeaders()
   for h in request.headers:
     headers[h.name] = h.value
 
-  var client: AsyncHttpClient
+  var context: SslContext
   try:
-    client = newAsyncHttpClient(sslContext = newSslContextOrNil(caFile),
-                                headers = headers)
+    context = newSslContextOrNil(caFile)
   except CatchableError as err:
     # Almost always the CA file: `newContext` raises when it cannot read it,
     # and a caller that mistyped the path should learn that rather than see a
@@ -99,23 +116,18 @@ proc performRequest(request: HttpRequest; caFile: string;
       "the HTTP client could not be created: " & err.msg)
 
   try:
-    let call = client.request(url = request.url,
-                              httpMethod = toStdMethod(request.httpMethod),
-                              body = request.body)
-    if not await call.withTimeout(timeoutMs):
-      return response(TransportFailureStatus,
-        "no answer from " & request.url & " within " & $timeoutMs & "ms")
-    let reply = call.read()
+    # The headers go with this one request, not with a client that could
+    # carry them anywhere else.
+    let reply = await boundedRequestAsync(request.url, MaxIssuerAnswerBytes,
+      httpMethod = toStdMethod(request.httpMethod), body = request.body,
+      headers = headers, deadlineMs = timeoutMs, sslContext = context)
     var outHeaders: seq[HttpHeader]
     for name, value in reply.headers.pairs:
       outHeaders.add header(name, value)
-    return response(reply.code.int, await reply.body, outHeaders)
+    return response(reply.code, reply.body, outHeaders)
   except CatchableError as err:
     return response(TransportFailureStatus,
       "the request to " & request.url & " failed: " & err.msg)
-  finally:
-    try: client.close()
-    except CatchableError: discard
 
 proc newIssuerHttpTransport*(caFile = ""; timeoutMs = DefaultRequestTimeoutMs
                             ): HttpAsyncTransport =

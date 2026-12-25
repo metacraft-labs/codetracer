@@ -1,5 +1,5 @@
 import
-  std / [ options, strformat, strutils, osproc, os, json, uri, httpclient, sets, strtabs, sequtils ],
+  std / [ options, strformat, strutils, osproc, os, json, uri, sets, strtabs, sequtils ],
   ../../common/[ types, trace_index, paths, lang ],
   storage_and_import,
   session_import,
@@ -7,8 +7,9 @@ import
   source_paths,
   trace_container,
   trace_kind,
-  ../utilities/language_detection,
-  ../online_sharing/mcr_enrichment
+  ../utilities/[ language_detection, bounded_http ],
+  ../online_sharing/mcr_enrichment,
+  storage_fetch
 
 
 # hosts a codetracer server that can be accessed in the browser
@@ -395,8 +396,12 @@ proc importCtFile(ctFilePath: string): string =
   ## not available).
   ##
   ## Returns the assigned trace ID.
-  let tempDir = getTempDir() / "ct-host-" & $getCurrentProcessId()
-  createDir(tempDir)
+  # A new private folder for this import alone, removed once the import has
+  # copied what it keeps (`importTrace` copies into the recording's own
+  # folder), also when it raises.
+  let tempDir = newPrivateTempDir("ct-host-")
+  defer:
+    try: removeDir(tempDir) except CatchableError: discard
 
   # Copy the entire source directory into the temp folder so that
   # companion artifacts (binaries/, source files, etc.) are available
@@ -969,29 +974,24 @@ proc storageObjectUrl(obj: JsonNode, options: StorageProtocolOptions): string =
   else:
     fmt"{options.baseUrl}/api/v1/observability/storage-policy/tenants/{options.tenantId}/{options.protocol}/objects/{encodedKey}"
 
-proc fetchStorageObject(obj: JsonNode, options: StorageProtocolOptions, label: string): string =
+proc fetchStorageObjectTo(obj: JsonNode, options: StorageProtocolOptions,
+                          label, path: string) =
+  ## Writes the storage object `obj` names to `path` (`storage_fetch`: the
+  ## token only to the storage base URL's origin, streamed, limited, at most
+  ## one redirect and that one without the token).
   requireReadableObject(obj, label)
   let url = storageObjectUrl(obj, options)
   echo "ct host: fetching ", label, " from storage: ", url
-  var client = newHttpClient()
-  defer: client.close()
-  if options.token.len > 0:
-    client.headers = newHttpHeaders({"Authorization": "Bearer " & options.token})
-  try:
-    let response = client.request(url, httpMethod = HttpGet)
-    if response.code != Http200:
-      raise newException(ValueError,
-        fmt"{label} storage read failed: HTTP {response.status} from {url}")
-    response.body
-  except CatchableError as e:
-    raise newException(ValueError, fmt"{label} storage protocol error: {e.msg}")
+  fetchStorageUrlTo(url, path, label, options.baseUrl, options.token)
 
 proc writeStorageObjectToTemp(
     obj: JsonNode, options: StorageProtocolOptions, label, suffix: string): string =
-  let tempDir = getTempDir() / "ct-host-storage-" & $getCurrentProcessId()
-  createDir(tempDir)
-  result = tempDir / (label.replace(" ", "-") & suffix)
-  writeFile(result, fetchStorageObject(obj, options, label))
+  ## The fetched file, in a new private folder of its own (removed when the
+  ## fetch raises; the caller removes it after the import).
+  proc fetchInto(tempDir: string): string =
+    result = tempDir / (label.replace(" ", "-") & suffix)
+    fetchStorageObjectTo(obj, options, label, result)
+  fetchIntoPrivateFolder(fetchInto)
 
 proc checkedRelativeStoragePath(obj: JsonNode, label: string): string =
   let raw = block:
@@ -1017,7 +1017,7 @@ proc fetchStorageSupportFiles(
     let relative = checkedRelativeStoragePath(item, "storage support file")
     let target = tempDir / relative
     createDir(target.parentDir)
-    writeFile(target, fetchStorageObject(item, options, "storage support file " & relative))
+    fetchStorageObjectTo(item, options, "storage support file " & relative, target)
 
 proc writeStorageObjectToTempWithSupport(
     obj: JsonNode,
@@ -1025,11 +1025,12 @@ proc writeStorageObjectToTempWithSupport(
     options: StorageProtocolOptions,
     label,
     suffix: string): string =
-  let tempDir = getTempDir() / "ct-host-storage-" & $getCurrentProcessId()
-  createDir(tempDir)
-  fetchStorageSupportFiles(supportOwner, options, tempDir)
-  result = tempDir / (label.replace(" ", "-") & suffix)
-  writeFile(result, fetchStorageObject(obj, options, label))
+  ## As `writeStorageObjectToTemp`, with the object's support files beside it.
+  proc fetchInto(tempDir: string): string =
+    fetchStorageSupportFiles(supportOwner, options, tempDir)
+    result = tempDir / (label.replace(" ", "-") & suffix)
+    fetchStorageObjectTo(obj, options, label, result)
+  fetchIntoPrivateFolder(fetchInto)
 
 proc materializedPayloadFileName(obj: JsonNode): string =
   let raw = block:
@@ -1090,12 +1091,19 @@ proc writeMaterializedStorageArtifactToTemp(
     supportOwner: JsonNode,
     options: StorageProtocolOptions,
     label: string): string =
-  let tempDir = getTempDir() / "ct-host-storage-" & $getCurrentProcessId()
-  createDir(tempDir)
-  fetchStorageSupportFiles(supportOwner, options, tempDir)
-  result = tempDir / materializedPayloadFileName(obj)
-  writeFile(result, fetchStorageObject(obj, options, label))
-  materializePayloadTracePathAliases(tempDir, result)
+  ## As `writeStorageObjectToTempWithSupport`, for a materialized payload.
+  proc fetchInto(tempDir: string): string =
+    fetchStorageSupportFiles(supportOwner, options, tempDir)
+    result = tempDir / materializedPayloadFileName(obj)
+    fetchStorageObjectTo(obj, options, label, result)
+    materializePayloadTracePathAliases(tempDir, result)
+  fetchIntoPrivateFolder(fetchInto)
+
+proc importDownloadedCtFile(path: string): string =
+  ## `importCtFile` for a `.ct` file fetched from storage into a private
+  ## folder of its own (`writeStorageObjectToTemp…`): the folder is removed
+  ## once the import returns or raises, as the import keeps a copy.
+  importFromPrivateFolder(path, importCtFile)
 
 proc importMaterializedStorageObject(
     obj: JsonNode,
@@ -1110,6 +1118,10 @@ proc importMaterializedStorageObject(
       writeStorageObjectToTemp(obj, options, label, ".ct")
     else:
       writeMaterializedStorageArtifactToTemp(obj, owner, options, label)
+  # `path` is a file in a private folder of its own; every import below
+  # copies what it keeps, so the folder is removed when it returns or raises.
+  defer:
+    try: removeDir(path.parentDir) except CatchableError: discard
   let traceFolder = findMaterializedTraceFolder(path)
   if traceFolder.len > 0:
     if traceFolder.endsWith(".ct"):
@@ -1150,30 +1162,48 @@ proc importShardedSegment(
   if shards.isNil or shards.kind != JArray or shards.len == 0:
     raise newException(ValueError, "selected sharded_split_ctfs segment has no shards")
 
-  var bytes = ""
-  for shard in shards:
-    let replicas = shard.jsonField(["replicas"])
-    if replicas.isNil or replicas.kind != JArray or replicas.len == 0:
-      raise newException(ValueError, "selected sharded_split_ctfs shard has no replicas")
-    var lastError = ""
-    var read = false
-    for replica in replicas:
-      try:
-        bytes.add(fetchStorageObject(replica, options, "CTFS shard replica"))
-        read = true
-        break
-      except CatchableError as e:
-        lastError = e.msg
-        echo "ct host: CTFS shard replica read failed; trying next replica: ", lastError
-    if not read:
-      raise newException(ValueError, "no readable CTFS shard replica: " & lastError)
-
-  let tempDir = getTempDir() / "ct-host-storage-" & $getCurrentProcessId()
-  createDir(tempDir)
-  fetchStorageSupportFiles(segment, options, tempDir)
+  # Each shard is fetched to a file of its own and appended to the segment,
+  # so that no shard and not the segment is held in memory as a whole.
+  let tempDir = newPrivateTempDir("ct-host-storage-")
+  defer:
+    try: removeDir(tempDir) except CatchableError: discard
   let path = tempDir / "sharded-segment.ct"
-  writeFile(path, bytes)
-  importCtFile(path)
+  let shardPath = tempDir / "shard.part"
+  var segmentFile = open(path, fmWrite)
+  try:
+    for shard in shards:
+      let replicas = shard.jsonField(["replicas"])
+      if replicas.isNil or replicas.kind != JArray or replicas.len == 0:
+        raise newException(ValueError, "selected sharded_split_ctfs shard has no replicas")
+      var lastError = ""
+      var read = false
+      for replica in replicas:
+        try:
+          fetchStorageObjectTo(replica, options, "CTFS shard replica", shardPath)
+          read = true
+          break
+        except CatchableError as e:
+          lastError = e.msg
+          echo "ct host: CTFS shard replica read failed; trying next replica: ", lastError
+      if not read:
+        raise newException(ValueError, "no readable CTFS shard replica: " & lastError)
+      var shardFile = open(shardPath, fmRead)
+      try:
+        var buffer = newString(DownloadChunkBytes)
+        while true:
+          let got = shardFile.readBuffer(buffer[0].addr, buffer.len)
+          if got <= 0:
+            break
+          if segmentFile.writeBuffer(buffer[0].addr, got) != got:
+            raise newException(IOError, "could not write " & path)
+      finally:
+        shardFile.close()
+      removeFile(shardPath)
+  finally:
+    segmentFile.close()
+
+  fetchStorageSupportFiles(segment, options, tempDir)
+  result = importCtFile(path)
 
 proc resolveSharedManifest(
     manifestPath: string,
@@ -1196,7 +1226,7 @@ proc resolveSharedManifest(
       result.recordingId = importCtFile(path)
     else:
       let storagePath = writeStorageObjectToTemp(fileNode, storageOptions, "single CTFS file", ".ct")
-      result.recordingId = importCtFile(storagePath)
+      result.recordingId = importDownloadedCtFile(storagePath)
     result.start = readReplayStart(source.jsonField(["replay_start", "replayStart"]))
     if result.start.traceId.len == 0 and result.start.geid.len == 0:
       result.start = manifestStart
@@ -1230,7 +1260,7 @@ proc resolveSharedManifest(
     else:
       let storagePath = writeStorageObjectToTempWithSupport(fileNode, selected, storageOptions, "split CTFS segment", ".ct")
       echo "ct host: selected split_ctfs segment: ", storagePath
-      result.recordingId = importCtFile(storagePath)
+      result.recordingId = importDownloadedCtFile(storagePath)
     result.start = start
   of "materialized_artifact":
     let artifactNode = source.jsonField(["artifact"])
@@ -1336,7 +1366,7 @@ proc resolveRecordingManifest(
           "uploadCompletionState": slice.jsonString(["uploadCompletionState", "upload_completion_state"]),
           "retentionStatus": slice.jsonString(["retentionStatus", "retention_status"])
         }
-        result.recordingId = importCtFile(writeStorageObjectToTemp(obj, storageOptions, "MCR slice", ".ct"))
+        result.recordingId = importDownloadedCtFile(writeStorageObjectToTemp(obj, storageOptions, "MCR slice", ".ct"))
     result.start = start
   of "materialized_trace":
     let artifact = manifest.firstObject(["materializedTraceArtifacts", "materialized_trace_artifacts"])
