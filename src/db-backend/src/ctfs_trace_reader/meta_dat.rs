@@ -37,6 +37,7 @@
 //!           (no bit is reserved; the flag word is fully allocated)
 //! [4 bytes] flags_ext u32 little-endian — always present
 //!           bit 0       — FLAG_EXT_HAS_SOURCE_RELOAD (GDH-M2)
+//!           bit 1       — FLAG_EXT_MCR_ORDERED_ATOMIC_EVENTS (MCR evSyncOrderedAtomic)
 //! varint-prefixed UTF-8 string : recording_id        (M-REC-1; v3+)
 //! varint-prefixed UTF-8 string : program
 //! varint                       : args_count
@@ -382,13 +383,27 @@ const KNOWN_FLAGS_MASK: u16 = FLAG_HAS_MCR_FIELDS
 /// `codetracer_trace_writer::meta_dat::FLAG_EXT_HAS_SOURCE_RELOAD` (Rust).
 pub const FLAG_EXT_HAS_SOURCE_RELOAD: u32 = 1 << 0;
 
+/// Extended flag bit 1 (global bit 17) — a capability declared at open: an
+/// MCR recording's per-thread event streams MAY contain `evSyncOrderedAtomic`
+/// (type 141), one stored event for an ordered atomic's acquire and release.
+/// A recording that declared it and holds none is well-formed.
+///
+/// This reader walks no MCR per-thread stream, so it has no event to expand
+/// and lists the bit as known, as `internal-files.md` §"Extended flags
+/// (`flags_ext`)" requires of a reader that ships no MCR stream walker.
+///
+/// Must match the Nim writer's `meta_dat.nim` `FlagExtMcrOrderedAtomicEvents`
+/// and `codetracer_trace_writer::meta_dat::FLAG_EXT_MCR_ORDERED_ATOMIC_EVENTS`
+/// (Rust).
+pub const FLAG_EXT_MCR_ORDERED_ATOMIC_EVENTS: u32 = 1 << 1;
+
 /// Bitmask of all EXTENDED flag bits this implementation understands.
 ///
 /// Any bit outside it is rejected by [`parse_meta_dat`], exactly as
 /// [`KNOWN_FLAGS_MASK`] does for the u16.  Validating one word and not the
 /// other would let a container declare a stream shape this reader cannot
 /// decode.
-const KNOWN_EXT_FLAGS_MASK: u32 = FLAG_EXT_HAS_SOURCE_RELOAD;
+const KNOWN_EXT_FLAGS_MASK: u32 = FLAG_EXT_HAS_SOURCE_RELOAD | FLAG_EXT_MCR_ORDERED_ATOMIC_EVENTS;
 
 // ── Public types ────────────────────────────────────────────────────────
 
@@ -543,7 +558,9 @@ pub enum MetaDatError {
     /// GDH-M2 — one or more EXTENDED flag bits (`flags_ext`) were set that
     /// this reader does not know. Same contract as
     /// [`MetaDatError::UnknownFlags`]: the writer is newer than this reader
-    /// and the container declares a stream shape it cannot decode.
+    /// and the container declares a stream shape it cannot decode. The
+    /// refusal names the unknown bits and the bits this reader implements,
+    /// not the whole word.
     UnknownExtendedFlags {
         /// The full `flags_ext` word as parsed from the header.
         ext_flags: u32,
@@ -657,13 +674,10 @@ impl fmt::Display for MetaDatError {
                 "meta.dat: unknown flag bits set (flags=0x{flags:04x}, unknown=0x{unknown_bits:04x}); \
                  the writer is newer than this reader",
             ),
-            MetaDatError::UnknownExtendedFlags {
-                ext_flags,
-                unknown_bits,
-            } => write!(
+            MetaDatError::UnknownExtendedFlags { unknown_bits, .. } => write!(
                 f,
-                "meta.dat: unknown extended flag bits set (flags_ext=0x{ext_flags:08x}, \
-                 unknown=0x{unknown_bits:08x}); the writer is newer than this reader",
+                "meta.dat: unknown extended flag bits set: 0x{unknown_bits:08x}; this reader implements \
+                 0x{KNOWN_EXT_FLAGS_MASK:08x}; the writer is newer than this reader",
             ),
             MetaDatError::VarintEof => write!(f, "meta.dat: unexpected end of input while reading varint"),
             MetaDatError::VarintTooLong => write!(f, "meta.dat: varint exceeds 10-byte LEB128 maximum"),
@@ -2082,6 +2096,69 @@ mod tests {
                 ext_flags: 1 << 8,
                 unknown_bits: 1 << 8
             }
+        );
+        assert!(
+            err.to_string().contains("0x00000100"),
+            "the refusal names the bit found: {err}"
+        );
+    }
+
+    /// `flags_ext` bit 1 declares MCR ordered-atomic events
+    /// (`internal-files.md` §"Extended flags (`flags_ext`)"). This reader
+    /// walks no MCR stream, so it lists the bit as known: a header declaring
+    /// it parses, alone and beside bit 0, and a re-encode keeps it.
+    #[test]
+    fn parse_meta_dat_accepts_mcr_ordered_atomic_bit() {
+        let both = FLAG_EXT_HAS_SOURCE_RELOAD | FLAG_EXT_MCR_ORDERED_ATOMIC_EVENTS;
+        for ext in [FLAG_EXT_MCR_ORDERED_ATOMIC_EVENTS, both] {
+            let m =
+                parse_meta_dat(&v7_bytes(0, ext)).unwrap_or_else(|e| panic!("flags_ext 0x{ext:08x} must parse: {e}"));
+            assert_eq!(m.ext_flags, ext);
+            assert_eq!(m.version, META_DAT_VERSION, "the bit does not change the version");
+            assert_eq!(m.program, "hi", "the body starts after the ext word");
+
+            let bytes = serialize_meta_dat(&m);
+            assert_eq!(bytes, v7_bytes(0, ext), "a re-encode keeps the ext word");
+            assert_eq!(parse_meta_dat(&bytes).expect("re-parse"), m);
+        }
+    }
+
+    /// Bit 2 is still reserved: refused, naming the bit found and the bits
+    /// this reader implements; beside bit 1, only the unknown bit is named.
+    #[test]
+    fn ext_bit_2_is_refused_naming_it_and_the_implemented_bits() {
+        let err = parse_meta_dat(&v7_bytes(0, 0x4)).expect_err("reserved ext bit 2");
+        assert_eq!(
+            err,
+            MetaDatError::UnknownExtendedFlags {
+                ext_flags: 0x4,
+                unknown_bits: 0x4
+            }
+        );
+        let msg = err.to_string();
+        assert!(msg.contains("set: 0x00000004"), "names the bit found: {msg}");
+        assert!(
+            msg.contains("implements 0x00000003"),
+            "names the bits implemented: {msg}"
+        );
+
+        let err = parse_meta_dat(&v7_bytes(0, 0x6)).expect_err("bit 2 beside bit 1");
+        assert_eq!(
+            err,
+            MetaDatError::UnknownExtendedFlags {
+                ext_flags: 0x6,
+                unknown_bits: 0x4
+            }
+        );
+        let msg = err.to_string();
+        assert!(msg.contains("set: 0x00000004"), "names the unknown bit: {msg}");
+        assert!(
+            msg.contains("implements 0x00000003"),
+            "names the bits implemented: {msg}"
+        );
+        assert!(
+            !msg.contains("0x00000006"),
+            "names the unknown bits, not the word: {msg}"
         );
     }
 
