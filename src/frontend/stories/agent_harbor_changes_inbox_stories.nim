@@ -224,7 +224,11 @@ proc createInboxStoryVM*(fixture: string; playback: AhPlayback = nil): InboxVM =
     if playback.isNil or playback.fixture != fixture:
       raise newException(ValueError, "the Inbox playback story needs its host's playback " &
                          "of " & InboxPlaybackFixture)
-    result = newInboxVM(playback.source, clock = playback.source.clock, showPages = true)
+    # The playback's clock drives the story through its source: every frame
+    # the inbox reads is scheduled on `playback.source.clock`. The inbox
+    # itself keeps time (its loading line, its readiness marks and its pages)
+    # on nim-everywhere's clock, so it takes no clock of its own.
+    result = newInboxVM(playback.source, showPages = true)
     result.load()
     let operator = newInboxPlaybackOperator(playback.source, result)
     onCleanup proc() = operator.stop()
