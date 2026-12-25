@@ -601,6 +601,48 @@ proc forgetSourceRevisions*(self: EditorService; previous, loaded: cstring) =
   self.pendingDiskSourceByPath = JsAssoc[cstring, cstring]{}
   formattedTargetSources.clear()
 
+proc noteEditorContentChange*(tab: TabInfo): bool =
+  ## What one change of a mounted editor's buffer means for `tab`; Monaco's
+  ## `onDidChangeContent` (`ui/editor`) calls this for every change. A change
+  ## the reload guard (`reloadChange`) announced is CodeTracer replacing the
+  ## buffer, and consumes the guard; any other change is the user's edit and
+  ## makes the tab dirty. Answers whether it was the user's edit.
+  if tab.reloadChange:
+    tab.reloadChange = false
+    false
+  else:
+    tab.changed = true
+    true
+
+proc keepLiveTab*(self: EditorService; name: cstring; tab: TabInfo) =
+  ## Put the mounted editor's `tab` back under `name` after
+  ## `tabLoad(forceReload = true)` stored a fresh TabInfo there.
+  ##
+  ## The mounted Monaco editor's `onDidChangeContent` closes over `tab`, and
+  ## only `tab` carries `monacoEditor`. With the fresh object left in `open`,
+  ## every later edit dirtied a TabInfo nothing reads: the save path
+  ## (`renderer.saveTargets`) saw a clean tab with no editor and Ctrl+S saved
+  ## nothing.
+  self.open[name] = tab
+
+proc applyDiskSource*(tab: TabInfo; diskSource, editorBuffer: cstring): bool =
+  ## Take `diskSource` as `tab`'s clean text after a reload from disk.
+  ## `editorBuffer` is the mounted editor's current text (nil without an
+  ## editor). Answers whether the caller must `setValue(diskSource)` on the
+  ## editor; only then is the reload guard armed, for exactly that `setValue`.
+  ##
+  ## One atomic write (temp file + rename) reaches the watcher as two events.
+  ## The second finds the buffer already equal to the disk and replaces
+  ## nothing; a guard armed for it anyway swallowed the user's next keystroke,
+  ## the tab never went dirty, and Ctrl+S saved nothing.
+  tab.source = diskSource
+  tab.lastSyncedSource = diskSource
+  tab.sourceLines = diskSource.split(jsNl)
+  tab.changed = false
+  result = not editorBuffer.isNil and editorBuffer != diskSource
+  if result:
+    tab.reloadChange = true
+
 # lowLevel: enum TODO
 proc tabLoad*(self: EditorService, location: types.Location, editorView: EditorView, lang: Lang, forceReload: bool = false): Future[TabInfo] {.async.} =
   var name = cstring""

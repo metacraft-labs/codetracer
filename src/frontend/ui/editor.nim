@@ -3974,14 +3974,13 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
       self.updateGlyphMarks())
 
   tabInfo.monacoEditor.toJs.getModel().onDidChangeContent(proc =
-    if tabInfo.reloadChange:
-      tabInfo.reloadChange = false
-    else:
-      # First real edit after a save: flip the dirty flag and add a `*` to
-      # the tab title so the user can see the file has unsaved changes.
-      # Subsequent keystrokes skip the setTitle call (changed is already true).
-      if not tabInfo.changed:
-        tabInfo.changed = true
+    # First real edit after a save: `utils.noteEditorContentChange` consumes
+    # the reload guard, or marks the tab dirty and answers true; a tab that was
+    # clean also gets a `*` in its title so the user can see the file has
+    # unsaved changes. Subsequent keystrokes skip the title update.
+    let wasClean = not tabInfo.changed
+    if noteEditorContentChange(tabInfo):
+      if wasClean:
         # self.contentItem (GoldenTab) is never assigned; the real tab lives at
         # self.layoutItem.tab (GoldenContentItem → GoldenTab).  Set innerHTML
         # directly to match the two-component path format used by layout.nim.
