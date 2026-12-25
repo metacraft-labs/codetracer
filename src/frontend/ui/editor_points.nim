@@ -102,11 +102,27 @@ proc addToScratchpad*(name, valueText: string): bool =
   ## Pin `name = valueText` — the name's value at the stop — to the
   ## session's scratchpad, with where and when it was read; false when there
   ## is no session scratchpad.
+  ##
+  ## A local or a watch of that name goes in as the State pane holds it —
+  ## its type and its parts — so a list or an object opens in the
+  ## Scratchpad as it does in Variables (D-118), as the VS Code host's "Add
+  ## to scratchpad" already did (`vscode_host.addToScratchpad`). It used to
+  ## send the text only, so a list pinned from the code could not be opened.
   if sessionScratchpad.isNil:
     return false
-  sessionScratchpad.addValue(ScratchpadValueEntry(
+  var entry = ScratchpadValueEntry(
     expression: name, valueText: valueText,
-    readings: @[stopReading(valueText)]))
+    readings: @[stopReading(valueText)])
+  if not pointStore.isNil:
+    block found:
+      for rows in [pointStore.locals.locals.val, pointStore.locals.watches.val]:
+        for v in rows:
+          if v.name == name:
+            entry.typeName = v.typeName
+            entry.hasChildren = v.hasChildren
+            entry.children = v.children
+            break found
+  sessionScratchpad.addValue(entry)
   true
 
 proc editorStop*(): StopLocation =
