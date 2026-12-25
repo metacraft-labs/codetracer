@@ -149,6 +149,13 @@ proc recordingWindow(): JsObject {.importjs: """(function () {
            webContents: { send: function (channel, payload) {
              sent.push({ channel: channel, payload: payload }); } } };
 })()""".}
+proc announced(window: JsObject): seq[cstring] {.importjs: """
+  (#.sent.filter(function (m) { return m.channel === 'CODETRACER::hcr-apply-edit-started'; })
+    .map(function (m) { return m.payload.file + '/' + m.payload.tab; }))""".}
+proc isLastStarted(window: JsObject): bool {.importjs: """
+  (#.sent.filter(function (m) { return m.channel.startsWith('CODETRACER::hcr-apply-edit-'); })
+    .pop().channel.endsWith('-started'))""".}
+  ## Whether the latest news of an edit is that its command started.
 proc answers(window: JsObject): seq[cstring] {.importjs: """
   (#.sent.filter(function (m) { return m.channel === 'CODETRACER::hcr-apply-edit-result'; })
     .map(function (m) { return m.payload.status + '/' + m.payload.tab; }))""".}
@@ -230,7 +237,7 @@ printf '{"status":"%s","surfaceRow":"","message":"m","remedy":""}' "$status" > "
 rmdir "$here/busy"
 """
 
-const ExpectedChecks = 54
+const ExpectedChecks = 57
 
 proc runCases(dir: cstring) {.async.} =
   let
@@ -326,6 +333,7 @@ proc runCases(dir: cstring) {.async.} =
     "a typed edit arrives as --edit: " & $typed
   ck window.answers == @[cstring"applied/3"],
     "the panel's tab gets the answer: " & $window.answers
+  ck window.announced.len == 0, "a typed edit is not announced as a saved file"
 
   # 3. A session that asked for it.
   endTarget()
@@ -346,6 +354,8 @@ proc runCases(dir: cstring) {.async.} =
     "one save is one call with the file, the session and a report in it: " & $one
   ck window.answers == @[cstring"applied/3", cstring"applied/7"],
     "the saving tab gets the answer: " & $window.answers
+  ck window.announced == @[source & cstring"/7"] and not window.isLastStarted,
+    "and it was told first that the command had started: " & $window.announced
 
   # 4. Outside the opened folder.
   writeText(dir & cstring"/proj-other/x", cstring"")
@@ -365,6 +375,7 @@ proc runCases(dir: cstring) {.async.} =
   writeText(bin & cstring"/hold", cstring"")
   await save(source, cstring"q1")
   await reading("q1")
+  ck window.isLastStarted, "while the command runs, the last answer is out of date"
   await save(source, cstring"q2")
   await save(source, cstring"q3")
   let moving = ws & cstring"/moving.cpp"

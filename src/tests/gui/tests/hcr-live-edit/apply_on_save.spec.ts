@@ -200,6 +200,9 @@ test.describe("a project that applies on save", () => {
     const release = project.hold();
     await editAndSave(ctPage, "two");
     await expect.poll(project.busy, { timeout: 30_000 }).toBe(true);
+    // The panel no longer shows the first save's answer.
+    await expect(status).toHaveText("applying…");
+    await expect(ctPage.locator("[data-hcr-live-edit-detail]")).toHaveText(project.source);
     for (const text of ["three", "four"]) {
       await editAndSave(ctPage, text);
       await savedAs(project, text);

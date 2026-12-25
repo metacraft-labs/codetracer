@@ -5821,6 +5821,11 @@ proc applyEditAndReload*(actionData: JsObject) =
   data.viewsApi.infoMessage(cstring"Apply Edit & Hot-Reload: asking the HCR provider…")
   data.ipc.send "CODETRACER::hcr-apply-edit", js{edit: edit}
 
+proc onHcrApplyEditStarted(sender: js, response: js) =
+  ## The apply-edit command started on a saved file. Its answer follows.
+  let file = if response.file.isNil: cstring"" else: cast[cstring](response.file)
+  setHcrLiveEditStatus(hcrLiveEditOverlay, cstring"applying…", file)
+
 proc onHcrApplyEditResult(sender: js, response: js) =
   ## Surface what the apply-edit command reported.
   ##
@@ -6097,6 +6102,7 @@ proc configureIPC(data: Data) =
     registerInitSessionHandler()
     registerWindowListHandler()
   uiIpcHandlers("CODETRACER::"):
+    "hcr-apply-edit-started"
     "hcr-apply-edit-result"
     # H6 — where the live-edit SESSION is: launching, ready, or failed by name.
     "hcr-session-status"

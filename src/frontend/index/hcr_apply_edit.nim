@@ -117,6 +117,14 @@ proc sendApplyEditResult(request, status, surfaceRow, message, remedy: JsObject)
   mainWindow.webContents.send "CODETRACER::hcr-apply-edit-result", answerFor(request, js{
     status: status, surfaceRow: surfaceRow, message: message, remedy: remedy})
 
+proc sendApplyEditStarted(request: JsObject, file: cstring) =
+  ## A saved file's command starts, so an earlier answer is no longer the
+  ## current one. The renderer announces a typed edit itself.
+  if mainWindow.isNil:
+    return
+  mainWindow.webContents.send "CODETRACER::hcr-apply-edit-started", answerFor(request, js{
+    file: file})
+
 proc refuseApplyEdit*(request: JsObject, status, message: cstring) =
   ## Answer an edit that never reached the command.
   sendApplyEditResult(request, status.toJs, cstring"".toJs, message.toJs, cstring"".toJs)
@@ -251,6 +259,8 @@ proc startNext() =
       let run = next.prepare(next.request)
       if run.isNil:
         continue
+      if next.savedFile.len > 0:
+        sendApplyEditStarted(run.request, cstring(next.savedFile))
       running = true
       start(run)
     except:
