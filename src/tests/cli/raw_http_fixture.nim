@@ -14,9 +14,15 @@
 ## `Connection: close`; `std/httpclient` closes its connection after reading
 ## the body of such an answer, so a request that follows it, such as a
 ## redirect, goes out on a new connection. An answer wrapped in `dripped` is
-## sent slowly: its head at once, then its body one byte at a time. A test configures
+## sent slowly: its head at once, then its body one byte at a time. An answer
+## from `silentFor` is no answer at all: the server holds the connection open
+## for that long, sends nothing and closes it; one wrapped in `heldOpen` is
+## sent at once, and the connection is then held open for that long before
+## it is closed. A test configures
 ## `fixtureRoute` before `startFixture`, and reads `fixtureHits(path)` to see
-## whether a URL was ever requested.
+## whether a URL was ever requested, and `fixtureLastRequest(path)` for the
+## request line and headers of the last request to it, and
+## `fixtureConnections()` for how many connections it accepted.
 
 import std/[asyncdispatch, asyncnet, atomics, locks, net, os, strutils, tables]
 
@@ -31,6 +37,8 @@ var
   gStop: Atomic[bool]
   gHitsLock: Lock
   gHits: Table[string, int]
+  gHeads: Table[string, string]
+  gConnections: Atomic[int]
   gThread: Thread[void]
 
 initLock(gHitsLock)
@@ -60,6 +68,21 @@ proc dripped*(response: string, everyMs: int): string =
   ## `everyMs` milliseconds, without holding up other connections.
   DripMark & $everyMs & "\n" & response
 
+const SilentMark = "\0silent:"
+
+proc silentFor*(ms: int): string =
+  ## No answer: the server keeps the connection open for `ms` milliseconds
+  ## without sending a byte, then closes it.
+  SilentMark & $ms
+
+const HeldMark = "\0held:"
+
+proc heldOpen*(response: string, ms: int): string =
+  ## `response`, sent at once, after which the server keeps the connection
+  ## open for `ms` milliseconds before it closes it: a client that waits for
+  ## the connection to close before it returns is held up that long.
+  HeldMark & $ms & "\n" & response
+
 proc chunkedBody*(parts: openArray[string]): string =
   ## `parts` in HTTP/1.1 chunked transfer coding, with the final empty chunk.
   for p in parts:
@@ -77,19 +100,35 @@ proc fixtureHits*(path: string): int =
     {.cast(gcsafe).}:
       result = gHits.getOrDefault(path, 0)
 
+proc fixtureLastRequest*(path: string): string =
+  ## The request line and header lines, as received, of the last request to
+  ## `path`; empty if there was none.
+  withLock gHitsLock:
+    {.cast(gcsafe).}:
+      result = gHeads.getOrDefault(path, "")
+
+proc fixtureConnections*(): int =
+  ## How many connections the server has accepted since the last
+  ## `resetFixtureHits`.
+  gConnections.load()
+
 proc resetFixtureHits*() =
+  gConnections.store(0)
   withLock gHitsLock:
     {.cast(gcsafe).}:
       gHits.clear()
+      gHeads.clear()
 
 proc handle(client: AsyncSocket) {.async.} =
   try:
     let requestLine = await client.recvLine()
+    var head = requestLine & "\n"
     var bodyLen = 0
     while true:
       let line = await client.recvLine()
       if line.len == 0 or line == "\r\n":
         break
+      head.add(line & "\n")
       let colon = line.find(':')
       if colon > 0 and line[0 ..< colon].strip().toLowerAscii() == "content-length":
         bodyLen = min(parseInt(line[colon + 1 .. ^1].strip()), 16 * 1024 * 1024)
@@ -104,11 +143,27 @@ proc handle(client: AsyncSocket) {.async.} =
     withLock gHitsLock:
       {.cast(gcsafe).}:
         gHits[path] = gHits.getOrDefault(path, 0) + 1
+        gHeads[path] = head
     let route = fixtureRoute
     let response =
       if route.isNil: rawResponse("500 No Route", [("Content-Length", "0")], "")
       else: route(path)
-    if response.startsWith(DripMark):
+    if response.startsWith(HeldMark):
+      let rest = response[HeldMark.len .. ^1]
+      let nl = rest.find('\n')
+      let ms = parseInt(rest[0 ..< nl])
+      await client.send(rest[nl + 1 .. ^1])
+      var waited = 0
+      while waited < ms and not gStop.load():
+        await sleepAsync(20)
+        waited += 20
+    elif response.startsWith(SilentMark):
+      var waited = 0
+      let ms = parseInt(response[SilentMark.len .. ^1])
+      while waited < ms and not gStop.load():
+        await sleepAsync(20)
+        waited += 20
+    elif response.startsWith(DripMark):
       let rest = response[DripMark.len .. ^1]
       let nl = rest.find('\n')
       let everyMs = parseInt(rest[0 ..< nl])
@@ -140,6 +195,7 @@ proc runFixture() {.thread.} =
       poll(20)
       if fut.finished:
         if not fut.failed:
+          gConnections.atomicInc()
           asyncCheck handle(fut.read())
         fut = server.accept()
     server.close()
