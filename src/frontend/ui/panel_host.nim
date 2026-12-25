@@ -75,7 +75,8 @@ const
                      Content.CI, Content.CiLog,
                      Content.CommandPalette, Content.Verification,
                      Content.UnifiedDiff, Content.VCS, Content.EventLog,
-                     Content.SequenceDiagram, Content.ExtensionsPage, Content.Shell}
+                     Content.SequenceDiagram, Content.ExtensionsPage, Content.Shell,
+                     Content.ValueOrigin}
     ## The panes `mountPanel` renders.
 
 type

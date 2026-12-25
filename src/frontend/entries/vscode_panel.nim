@@ -96,8 +96,9 @@ proc renderPanel(kind: string; s: SessionViewModel): dom_api.Element =
 
 proc mountOriginSidePanel(vm: OriginChainVM) =
   ## The Origin Chain side panel (Value-Origin §3.2.2) over the State
-  ## panel, as the desktop draws it over its editor zone
-  ## (`ui/state.renderOriginSidePanelDomReactive`): shown while the
+  ## panel. The desktop draws the same view into its Value origin pane
+  ## (`ui/state`, D-119); the webview has no layout, so here it is the
+  ## page's own panel, with its title row and ×: shown while the
   ## session's side panel is open and holds a chain. The chain is the
   ## host's (`vscode_host.showValueOrigin`), mirrored here; a hop clicked
   ## in it is sought by the host (`OriginChainVM.actionSink`).

@@ -2,8 +2,8 @@
  * M5 page-object — Value Origin Tracking Origin Chain Panel.
  *
  * Wraps the inline-badge + in-row chain affordances on Variable State
- * Pane rows AND the dedicated Origin Chain side-panel mounted as an
- * overlay on `document.body` per `ui/state.nim::ensureOriginSidePanelHost`.
+ * Pane rows AND the dedicated Origin Chain side-panel: the Value origin
+ * layout pane (D-119), drawn by the pane renderer in `ui/state.nim`.
  *
  * Selectors are sourced from the production Nim renderers so changes
  * to the DOM structure surface here as type-checked test failures
@@ -16,8 +16,8 @@
  *     same renderer, div.ct-origin-inline-chain
  *     → ol > li.ct-origin-inline-chain-hop  (one per hop)
  *     → li.ct-origin-inline-chain-terminator
- * - Side-panel overlay:
- *     ui/state.nim::ensureOriginSidePanelHost  →  aside#ct-origin-chain-side-panel
+ * - Value origin pane (a layout pane since D-119; the VS Code webview's own panel):
+ *     ui/state.nim, the pane's renderer  →  aside#ct-origin-chain-side-panel
  *     ui/isonim_origin_chain.nim::renderPanelDom  →  section/nav/ol/li...
  * - Side-panel hop operand details:
  *     same renderer  →  details > summary "<n> operand snapshots"
@@ -277,7 +277,7 @@ export class OriginChainPanePageObject {
   /**
    * Fire a single keyboard event against the side-panel host. The host
    * element installs a `keydown` listener (see
-   * `ui/state.nim::ensureOriginSidePanelHost`) that routes:
+   * `ui/state.nim::originPaneKeyHandler`) that routes:
    *
    *   ArrowDown / ArrowUp → focusNextHop / focusPrevHop
    *   Enter               → enterHop (seek)

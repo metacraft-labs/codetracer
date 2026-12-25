@@ -136,40 +136,56 @@ setPanelDecorator(Content.State,
       attachStateTableOverflow(cast[JsObject](host), session.stateVM))
 
 # ---------------------------------------------------------------------------
-# Origin Chain side-panel mount (M4 deliverable #9). The panel lives
-# in a floating overlay element on document.body rather than as a
-# GoldenLayout pane because the GL ``Content`` enum + component
-# registry would require schema migration of saved layouts. The
-# overlay approach matches the visual treatment described in the spec
-# §3.2.2 (a side panel that opens/closes from the editor zone) and
-# keeps the saved-layout schema stable.
+# The Value origin pane (D-119, Nikolay, 2026-12-25).
+#
+# The side panel of `Value-Origin-Tracking.md` §3.1 / §3.2.2 is a pane of the
+# layout, `Content.ValueOrigin`, like every other: it opens beside Variables
+# (`utils.openLayoutTab`), docks, moves, resizes and closes as every pane
+# does, and GoldenLayout draws its tab, its title and its ×.
+#
+# It used to be an `<aside>` appended to `document.body`, fixed to the
+# window's right edge, with a tab and a × of its own drawn to look like a
+# pane's (D-58), and the whole layout narrowed to make room for it. It was
+# kept out of the layout to avoid a saved-layout migration, but a NEW
+# `Content` ordinal needs none: no saved layout names it yet.
+#
+# Two things join the pane to the chain:
+#   * the pane's renderer (below) draws `renderPanelDom` into the pane and
+#     redraws it whenever the chain, the refusal or the breadcrumbs change;
+#   * one effect per OriginChainVM opens the pane when the panel is asked
+#     for (`sidePanelShown`), brings it forward when a new chain arrives, and
+#     closes it when the chain is dismissed (Esc, §13.0). Closing the pane's
+#     tab dismisses the chain (`ValueOriginComponent.unregister`), which also
+#     clears the chain's marks in the editor (§8.1).
+#
+# The pane's element keeps the id and the `<aside>` the tests and the input
+# stamps know it by (`#ct-origin-chain-side-panel`).
 # ---------------------------------------------------------------------------
 
 when defined(js):
   import std/dom as kdom_state
-  var originSidePanelHost: kdom_state.Node
+  import isonim/web/web_renderer
   var originSidePanelState = newOriginChainPanel()
   var originSidePanelEffectInstalled = false
+  var originPaneWasShown = false
 
-  proc ensureOriginSidePanelHost(): kdom_state.Node =
-    ## Return the singleton overlay container. Created lazily inside
-    ## the document body on first use; subsequent calls reuse it.
-    if not originSidePanelHost.isNil:
-      return originSidePanelHost
-    let host = kdom_state.document.createElement(cstring"aside")
-    host.setAttribute(cstring"id", cstring"ct-origin-chain-side-panel")
-    host.setAttribute(cstring"class", cstring"ct-origin-chain-side-panel")
-    host.setAttribute(cstring"aria-label", cstring"Value origin chain panel")
-    host.setAttribute(cstring"role", cstring"complementary")
-    host.style.display = cstring"none"
-    kdom_state.document.body.appendChild(host)
-    # ↑/↓/Enter/→/←/Esc per spec §13.0 — wire once on host creation.
-    proc onKey(ev: kdom_state.Event) =
+  proc originPaneVM(session: SessionViewModel): OriginChainVM =
+    ## The chain a pane over `session` shows: that session's, else the
+    ## window's.
+    if not session.isNil and not session.originChainVM.isNil:
+      session.originChainVM
+    else:
+      originChainVMInstance
+
+  proc originPaneKeyHandler(vm: OriginChainVM): proc(ev: kdom_state.Event) =
+    ## ↑/↓/Enter/→/←/Esc per spec §13.0. Esc dismisses the chain, which
+    ## closes the pane (`installOriginPaneEffect`).
+    result = proc(ev: kdom_state.Event) =
       let keyEv = cast[kdom_state.KeyboardEvent](ev)
       let key = $keyEv.key
-      if originChainVMInstance.isNil:
+      if vm.isNil:
         return
-      let chainOpt = originChainVMInstance.activeChain.val
+      let chainOpt = vm.activeChain.val
       if chainOpt.isNone:
         return
       let chain = chainOpt.get
@@ -179,86 +195,124 @@ when defined(js):
       of fkPrevious:
         focusPrevHop(originSidePanelState, chain)
       of fkCommit:
-        enterHop(originSidePanelState, chain, originChainVMInstance)
+        enterHop(originSidePanelState, chain, vm)
       of fkRight:
         expandFocusedOperands(originSidePanelState, chain)
       of fkLeft:
         collapseFocusedOperands(originSidePanelState)
       of fkCancel:
         dismissPanel(originSidePanelState)
-        originChainVMInstance.closeSidePanel()
+        vm.closeSidePanel()
       else:
         return
-    host.addEventListener(cstring KeyDownEvent, onKey)
-    host.setAttribute(cstring"tabindex", cstring"-1")
-    originSidePanelHost = host
-    host
 
-  proc renderOriginSidePanelDomReactive() =
-    ## Mount or refresh the side panel.  Driven by an isonim render
-    ## effect: subscribes to ``sidePanelOpen``, ``activeChain`` and
-    ## ``refusal`` (``sidePanelShown``) and re-emits the DOM whenever one
-    ## changes.
+  setPanelRenderer(Content.ValueOrigin,
+    proc(r: WebRenderer; host: dom_api.Element;
+         session: SessionViewModel): dom_api.Element =
+      let vm = originPaneVM(session)
+      let pane = kdom_state.document.createElement(cstring"aside")
+      pane.setAttribute(cstring"id", cstring"ct-origin-chain-side-panel")
+      pane.setAttribute(cstring"class", cstring"ct-origin-chain-side-panel")
+      pane.setAttribute(cstring"aria-label", cstring"Value origin chain panel")
+      pane.setAttribute(cstring"role", cstring"complementary")
+      pane.setAttribute(cstring"tabindex", cstring"-1")
+      if not vm.isNil:
+        pane.addEventListener(cstring KeyDownEvent, originPaneKeyHandler(vm))
+        # Redrawn whenever what it shows changes: the chain, the refusal that
+        # stands in for one, the breadcrumbs (`renderPanelDom` reads them).
+        # The effect belongs to the pane's mount and goes with it.
+        createEffect proc() =
+          discard vm.sidePanelShown()
+          renderPanelDom(pane, vm, originSidePanelState, withTitle = false)
+      cast[dom_api.Element](pane))
+
+  proc valueOriginPaneItem(): GoldenContentItem =
+    ## The Value origin pane's layout item, nil while it is not open.
+    when defined(ctRenderer):
+      if data.isNil or data.ui.isNil or data.ui.layout.isNil:
+        return nil
+      for _, comp in data.ui.componentMapping[Content.ValueOrigin]:
+        if not comp.isNil and not comp.layoutItem.isNil and
+           isAttachedToLayout(comp.layoutItem, data.ui.layout):
+          return comp.layoutItem
+    nil
+
+  proc focusOriginPane() =
+    let pane = kdom_state.document.getElementById(
+      cstring"ct-origin-chain-side-panel")
+    if not pane.isNil:
+      try:
+        pane.focus()
+      except:
+        discard
+
+  proc openValueOriginPane() =
+    ## Open the pane, or bring it forward in its stack if it is open.
+    when defined(ctRenderer):
+      if data.isNil or data.ui.isNil or data.ui.layout.isNil:
+        return
+      data.openLayoutTab(Content.ValueOrigin)
+      focusOriginPane()
+
+  proc closeValueOriginPane() =
+    let item = valueOriginPaneItem()
+    if not item.isNil:
+      try:
+        item.remove()
+      except:
+        discard
+
+  proc installOriginPaneEffect() =
+    ## The one effect that opens and closes the pane with the chain. Driven
+    ## by an isonim effect over ``sidePanelShown`` (``sidePanelOpen``,
+    ## ``activeChain``, ``refusal``). The layout is changed on the next turn,
+    ## outside the reactive pass and whatever layout work triggered it.
     if originChainVMInstance.isNil:
       return
     if originSidePanelEffectInstalled:
       return
     originSidePanelEffectInstalled = true
+    let vm = originChainVMInstance
     createEffect proc() =
-      # Open with a chain, or with the refusal that stands in for one (a
-      # pixel's origin: `OriginChainVM.onShowPixelOrigin`).
-      let shown = originChainVMInstance.sidePanelShown()
-      let host = ensureOriginSidePanelHost()
-      # The panel takes its own room at the right instead of lying over the
-      # panes (Nikolay, 2026-12-13): the body class narrows the layout
-      # (origin_chain_panel.styl), and a resize event makes GoldenLayout
-      # re-fit its panes into what is left, on the next frame, once the
-      # browser has applied the new width.
-      let bodyClasses = kdom_state.document.body.classList
-      let wasOpen = bodyClasses.contains(cstring"ct-origin-panel-open")
-      if shown != wasOpen:
-        if shown:
-          bodyClasses.add(cstring"ct-origin-panel-open")
-        else:
-          bodyClasses.remove(cstring"ct-origin-panel-open")
-        {.emit: """
-        requestAnimationFrame(function() {
-          window.dispatchEvent(new Event('resize'));
-        });
-        """.}
+      let shown = vm.sidePanelShown()
+      # A new chain brings an open pane forward.
+      discard vm.activeChain.val
+      let wasShown = originPaneWasShown
+      originPaneWasShown = shown
       if shown:
-        host.style.display = cstring"block"
-        renderPanelDom(host, originChainVMInstance, originSidePanelState)
-        # focus the host so keyboard nav is immediately active
-        try:
-          host.focus()
-        except:
-          discard
-      else:
-        host.style.display = cstring"none"
-        while not host.firstChild.isNil:
-          host.removeChild(host.firstChild)
+        discard kdom_state.window.setTimeout(proc() =
+          if vm.sidePanelShown(): openValueOriginPane(), 0)
+      elif wasShown:
+        discard kdom_state.window.setTimeout(proc() =
+          if not vm.sidePanelShown(): closeValueOriginPane(), 0)
+
+  method unregister*(self: ValueOriginComponent) =
+    ## The pane's tab was closed (or its layout torn down): the chain is
+    ## dismissed with it, as Esc dismisses it, so the editor drops the chain's
+    ## marks (§8.1) and the next "Show value origin" opens the pane again.
+    if not originChainVMInstance.isNil:
+      originChainVMInstance.closeSidePanel()
+    procCall Component(self).unregister()
 
 proc tryMountOriginSidePanel*() =
   ## Public entry-point invoked once the OriginChainVM is created.
   ## Idempotent — safe to call multiple times.
   when defined(js):
-    renderOriginSidePanelDomReactive()
+    installOriginPaneEffect()
 
 proc releaseOriginSidePanelEffect*() =
-  ## Forget the installed render effect so the next
-  ## ``tryMountOriginSidePanel`` installs a fresh one.
+  ## Forget the installed effect so the next ``tryMountOriginSidePanel``
+  ## installs a fresh one.
   ##
   ## Needed because the effect captures its reactive dependencies from
   ## whichever ``OriginChainVM`` existed when it first ran. A new session
   ## *replaces* it in ``initStateVMFromSession``; without this reset the
   ## effect stays subscribed to the discarded VM's
   ## ``sidePanelOpen`` / ``activeChain`` signals, so the real VM's
-  ## chain arrives and the panel never re-renders — the side panel is
-  ## drawn exactly once, empty, and stays that way for the whole
-  ## session.
+  ## chain arrives and the pane never opens.
   when defined(js):
     originSidePanelEffectInstalled = false
+    originPaneWasShown = false
 
 var scratchpadForPins: proc(): ScratchpadVM
   ## Where "Pin to scratchpad" puts a chain: the Scratchpad pane's

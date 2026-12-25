@@ -1204,6 +1204,11 @@ proc makeCellHistoryComponent*(data: Data, id: int): CellHistoryComponent =
   when defined(ctRenderer):
     data.registerComponent(result, Content.CellHistory)
 
+proc makeValueOriginComponent*(data: Data, id: int): ValueOriginComponent =
+  result = ValueOriginComponent(id: id)
+  when defined(ctRenderer):
+    data.registerComponent(result, Content.ValueOrigin)
+
 proc makeShaderDebugComponent*(data: Data, id: int): ShaderDebugComponent =
   result = ShaderDebugComponent(id: id)
   when defined(ctRenderer):
@@ -1289,6 +1294,7 @@ proc makeComponent*(data: Data, content: Content, id: int, path: cstring = "", n
   # emit one.
   of Content.PixelHistory:    data.makePixelHistoryComponent(id)
   of Content.CellHistory:     data.makeCellHistoryComponent(id)
+  of Content.ValueOrigin:     data.makeValueOriginComponent(id)
   of Content.ShaderDebug:     data.makeShaderDebugComponent(id)
   of Content.VideoPlayer:     data.makeVideoPlayerComponent(id)
   of Content.AgentActivityDeepReview: data.makeAgentActivityDeepReviewComponent(id)
@@ -1728,6 +1734,35 @@ proc openLayoutTab*(
               break
         if not stateParent.isNil:
           parent = stateParent
+        else:
+          parent = data.openNewLayoutContainer(cstring"stack", isEditor)
+      elif content == Content.ValueOrigin:
+        # D-119 (Nikolay, 2026-12-25): Value origin opens as a pane of its
+        # own, in a new stack right after the stack that holds Variables —
+        # beside it, not as a tab over it, so the variables stay in view while
+        # a hop is followed (a click on a hop seeks, and Variables shows the
+        # values there). Its room comes from the panes of that row (or column)
+        # alone, the way GoldenLayout sizes any added child; the rest of the
+        # window keeps its widths. Once open it is an ordinary pane: dragged,
+        # docked, resized and closed like the others, and reopened where the
+        # user last left it while it is still open (`similarParent` above).
+        var stateStack: GoldenContentItem = nil
+        if data.ui.componentMapping[Content.State].len() > 0:
+          for _, stateComp in data.ui.componentMapping[Content.State]:
+            if not stateComp.isNil and not stateComp.layoutItem.isNil and
+               isAttachedToLayout(stateComp.layoutItem, data.ui.layout):
+              stateStack = cast[GoldenContentItem](stateComp.layoutItem.parent)
+              break
+        let line =
+          if stateStack.isNil: nil
+          else: stateStack.parent
+        if not line.isNil and not line.isStack and not line.parent.isNil:
+          let at = line.contentItems.find(stateStack) + 1
+          let stackConfig = GoldenLayoutConfig(`type`: cstring"stack",
+                                               content: @[])
+          parent = data.ui.layout.createAndInitContentItem(
+            data.ui.contentItemConfig.resolve(stackConfig), line)
+          discard line.addChild(parent, at)
         else:
           parent = data.openNewLayoutContainer(cstring"stack", isEditor)
       else:

@@ -1225,6 +1225,11 @@ type
 
   CellHistoryComponent* = ref object of Component
 
+  ValueOriginComponent* = ref object of Component
+    ## The Value origin pane (`Content.ValueOrigin`, D-119). Its view and the
+    ## chain it shows are the window's `OriginChainVM`'s (`ui/state`); the
+    ## component is the pane's place in the layout.
+
   ShaderDebugComponent* = ref object of Component
 
   VideoPlayerComponent* = ref object of Component

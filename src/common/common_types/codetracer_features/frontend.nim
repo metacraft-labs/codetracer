@@ -615,6 +615,17 @@ type
       ## unpins like every other sidebar pane. Drawn by `ui/status`, which
       ## owns the notifications, into the pane's `notificationsComponent-0`
       ## container wherever that container is.
+    ValueOrigin = 56
+      ## Value origin: where a value came from, hop by hop — the chain
+      ## `Value-Origin-Tracking.md` §3.1 opens "in a side panel" (right-click a
+      ## variable → "Show value origin", or "Show in side panel" under a row's
+      ## inline chain) and §3.2.2 calls the "richer view".
+      ##
+      ## A pane of the layout like any other (D-119, Nikolay, 2026-12-25): it
+      ## opens beside Variables, docks, moves, resizes and closes as every pane
+      ## does. It used to be an element fixed to the window's right edge that
+      ## the whole layout narrowed for. Drawn by `ui/state` (the module that
+      ## owns the window's `OriginChainVM`) through the panel host.
 
   ConnectionLossReason* = enum
     ConnectionLossNone,
@@ -767,7 +778,10 @@ proc editModeHiddenContentIds*(): seq[int] =
     ord(Content.PixelHistory),
     ord(Content.CellHistory),
     ord(Content.ShaderDebug),
-    ord(Content.VideoPlayer)
+    ord(Content.VideoPlayer),
+    # A value's origin is read from the recording: nothing to show while
+    # editing.
+    ord(Content.ValueOrigin)
   ]
 
 proc modeHiddenContentIds*(mode: LayoutMode): seq[int] =
