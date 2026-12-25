@@ -1,9 +1,10 @@
 @import "../generated/index"
 @import "font_stacks"
+@import "widget_constants"
 // Code surface: keep a monospace face.  This used to be inherited from the
 // app-wide `body` rule, which is now Space Grotesk (the interface face), so
 // it has to be stated here — collected values are code.
-#scratchpad, [id^='scratchpadComponent-']
+[id^='scratchpadComponent-']
   font-family: FONT_CODE
 
 
@@ -18,54 +19,105 @@
     right: 0
     bottom: 0
 
-#scratchpad
-  background-color: colors-ui-surface-base-panel
-  height: 100vh
+// ---------------------------------------------------------------------------
+// Pinned values (D-115).  Each pinned value is a Variables-style row:
+//   - a 24px line: the chevron's column (on every row, empty when there is
+//     nothing to open, so every name starts at the same place), the name in
+//     the identifier colour (D-27), the value cut with "…" — no type in the
+//     row, it is in the tooltip as in Variables;
+//   - the remove × (D-54) at the line's right end, 8px in from the panel
+//     edge (D-11), where Variables ends its rows;
+//   - under the line, a 14px grey note: where and when it was taken
+//     (`main.rb:109 · tick 2104`) or, pinned more than once, how many
+//     readings (`main.rb:129 · 3 readings`).  Code-face, like the Low Level
+//     Code panel's file:line (D-101), because it is program data.
+// The lines a value opens into (its parts, or one line per reading) follow
+// it with no gap and step in 16px per level; pinned values keep the 4px gap
+// between them (Nikolay's spacing rule of 11 Dec, below).  The value keeps
+// the colour Variables gives a value that has not just changed.
+// ---------------------------------------------------------------------------
 
-  .scratchpad-element
+// The chevron's column: 20px, the dense-row floor for a click target
+// (D-70); the drawn chevron is the shared 8px caret.  The same column as
+// Variables (VALUE_CHEVRON_COLUMN, widget_constants.styl; D-116).
+SP_CHEVRON = VALUE_CHEVRON_COLUMN
+// 4px, the panel's tight step (see "Spacing scale" below).
+SP_TIGHT = 0.25rem
 
-    .scratchpad-value
-      width: calc(100% - 1.25rem)
-      float: left
-
-      .atom-even
-        background-color: colors-ui-surface-base-panel
-        border: 0.0625rem colors-ui-text-primary-body solid
-
-    .scratchpad-close
-      width: 1.25rem
-      float: left
-      color: colors-ui-text-primary-body
+.scratchpad-value-group
+  display: flex
+  flex-direction: column
 
 .scratchpad-value-view
-  display: flex
-  align-items: start
-  min-height: 1.5rem
-  // 8px each side, like a card's padding: the value's text starts where a
-  // card's text does (panel 8px + card 8px), and the × button ends 8px in
-  // from the edge, in the same column as the cards' × (see "Close ×
-  // placement" below).
-  padding: 0 PANEL_INSET
+  display: grid
+  grid-template-columns: minmax(0, 1fr) auto
+  align-items: center
+  column-gap: SP_TIGHT
+  // No padding of its own (D-116): the panel's 8px (the container's
+  // padding, below) is the only inset, as in Variables and every other panel
+  // (D-11).  It used to add 8px more each side, left over from when values
+  // were cards, so Scratchpad rows started 16px in and Variables rows 8px.
+  padding: 0
   color: colors-ui-text-primary-body
+  font-family: FONT_CODE
+  font-size: 1rem
+  line-height: 1.5rem
 
-  .scratchpad-value-cell
+  // The line.  Its left padding is the row's depth (16px a level), set by
+  // the view; the rest of the old value-tree rules (calltrace.styl) are
+  // undone here: they absolutely positioned the text and sized it to 95%.
+  > .value-expanded
+    grid-column: 1
+    grid-row: 1
+    display: block
+    position: static
+    width: auto
+    min-width: 0
+    height: 1.5rem
+    padding-top: 0
+    padding-bottom: 0
     overflow: hidden
-    text-overflow: ellipsis
-    white-space: nowrap
-    line-height: 1.45em
 
-  &.scratchpad-value-error .scratchpad-value-cell
-    color: CALLTRACE_RETURN_COLOR
+  // The line's full width (another rule sizes it to its content), so a
+  // reading's tick can sit at the right end.
+  .value-expanded-atom-parent
+    display: flex
+    align-items: center
+    width: 100%
+    min-width: 0
+    max-width: 100%
+    height: 1.5rem
 
-  .toggle-value-history
-    display: none
-
-  // Its look (icon, hover) is `ct-panel-close` (button.styl, D-54); only
-  // placed here: last in the row, at the row's right end.
-  .scratchpad-value-close
-    order: 2
+  .value-name-container
+    display: flex
+    align-items: center
     flex: 0 0 auto
-    margin: 0 0 0 PANEL_INSET
+    margin: 0
+    padding: 0
+
+  .value-expand-button
+    display: inline-flex
+    align-items: center
+    justify-content: center
+    flex: 0 0 SP_CHEVRON
+    // min/max too: the shared value-tree rule (state.styl) caps the button
+    // at 15px and floats it, which held the column at 15px (D-116).
+    float: none
+    width: SP_CHEVRON
+    min-width: SP_CHEVRON
+    max-width: SP_CHEVRON
+    height: 1.5rem
+    margin: 0
+    padding: 0
+    cursor: pointer
+
+    &.scratchpad-expand-none
+      cursor: default
+
+  .value-name
+    margin-right: PANEL_INSET
+    color: colors-editor-syntax-plain
+    white-space: nowrap
 
   // One line, cut to the panel's width and ended with "…" (Nikolay,
   // 2026-12-14: a long value used to run on under the panel's edge with no
@@ -73,23 +125,7 @@
   // is left and shrinks.  Its parts are made inline so the "…" can be drawn
   // on the box that holds them.  The full text is the row's tooltip
   // (`rowTooltip`, isonim_scratchpad_view.nim).
-  .value-expanded
-    padding: 0
-    flex: 1 1 auto
-    min-width: 0
-    overflow: hidden
-
-  // Capped at the row's width: another rule sizes it to its content, so on
-  // its own it grew as wide as the whole value and the "…" never showed.
-  .value-expanded-atom-parent
-    display: flex
-    min-width: 0
-    max-width: 100%
-
-  .value-name-container
-    flex: 0 0 auto
-
-  .value-expanded-atom-parent > div:last-child
+  .scratchpad-value-text
     flex: 1 1 auto
     min-width: 0
     overflow: hidden
@@ -99,14 +135,70 @@
     .value-view,
     .value-expanded-atom,
     .value-error,
-    .value-expanded-text,
-    .value-type
+    .value-expanded-text
       display: inline
       position: static
       width: auto
+      margin: 0
 
-  .value-expanded-compound:before
-    left: 0.25rem !important
+  &.scratchpad-value-error .value-error
+    color: colors-ui-text-error-primary
+
+  // Its look (icon, hover) is `ct-panel-close` (button.styl, D-54); only
+  // placed here: at the line's right end.
+  > .scratchpad-value-close
+    grid-column: 2
+    grid-row: 1
+    margin: 0
+
+  > .scratchpad-value-note
+    grid-column: 1
+    grid-row: 2
+    min-width: 0
+    padding-left: SP_CHEVRON
+    // 14px on a 20px line: a note beside code, as Value origin's and a
+    // pinned chain's hops (D-58).
+    font-size: 0.875rem
+    line-height: 1.25rem
+    color: colors-ui-text-primary-caption
+    overflow: hidden
+    white-space: nowrap
+    text-overflow: ellipsis
+
+  // A reading of a value pinned more than once: its pass in the name's
+  // place, its value, its tick at the right end; a double-click goes back
+  // to that moment.
+  .scratchpad-reading-label
+    color: colors-ui-text-primary-caption
+
+  .scratchpad-reading-tick
+    flex: 0 0 auto
+    margin-left: PANEL_INSET
+    font-size: 0.875rem
+    color: colors-ui-text-primary-caption
+    white-space: nowrap
+
+// The panel's bar: how much is pinned, and "Clear" (D-115), at the top
+// of the panel while anything is pinned.  Its ends line up with the rows'
+// chevrons and × (8px in: the container's padding; none of its own, D-116).
+.scratchpad-bar
+  display: flex
+  align-items: center
+  justify-content: space-between
+  gap: PANEL_INSET
+  min-height: 1.5rem
+  padding: 0
+  font-family: FONT_UI
+  font-size: 0.75rem
+  font-weight: by-mode(300, 400)
+  line-height: 1rem
+  color: colors-ui-text-primary-caption
+
+  &.hidden
+    display: none
+
+  .scratchpad-clear-all
+    flex: 0 0 auto
 
 // ---------------------------------------------------------------------------
 // Pinned origin chains ("Pin to scratchpad" in the Value origin panel) and the
@@ -129,7 +221,7 @@
 //   4px (SP_TIGHT):    between lines that belong together (value rows, a
 //                      chain's name and its hops, hop to hop, compared rows),
 //                      a row's own vertical padding, the × to its value.
-SP_TIGHT = 0.25rem
+//                      (SP_TIGHT is set at the top of this file.)
 
 [id^="scratchpadComponent-"] > .component-container
   // One scroll for the whole panel: values, chains and comparisons follow each
@@ -142,6 +234,8 @@ SP_TIGHT = 0.25rem
   > .value-components-container
     display: flex
     flex-direction: column
+    // Between pinned values (each a `.scratchpad-value-group`); the lines
+    // inside one have no gap.
     gap: SP_TIGHT
     flex: 0 0 auto
     height: auto
@@ -185,8 +279,10 @@ SP_TIGHT = 0.25rem
     // Close × placement: the whole button sits inside the card's 8px right
     // padding, so its hover box never touches the card's edge (Nikolay,
     // 2026-12-14; it used to stand 8px into the padding, flush with the
-    // edge).  It lines up with the value rows' × above, which end 8px in
-    // too, and stays centred on the first line of the name (both 24px tall).
+    // edge).  So it ends 8px inside the card, 16px from the panel edge,
+    // while the value rows' × above end 8px from the panel edge (D-116): a
+    // card keeps its own padding.  It stays centred on the first line of the
+    // name (both 24px tall).
     margin: 0
 
   .scratchpad-chain-terminator
@@ -223,8 +319,9 @@ SP_TIGHT = 0.25rem
   border-radius: CONTROL_RADIUS
   background-color: colors-ui-surface-primary-default
   font-family: FONT_CODE
-  font-size: 0.75rem
-  line-height: 1rem
+  // 14px, the size of a pinned chain's hops (D-58); 12px was below it.
+  font-size: 0.875rem
+  line-height: 1.25rem
 
   .scratchpad-chain-diff-heading
     margin-bottom: PANEL_INSET

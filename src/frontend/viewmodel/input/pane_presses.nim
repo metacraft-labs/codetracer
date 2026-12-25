@@ -22,7 +22,7 @@ import ../session_vm
 import ../viewmodels/[calltrace_vm, event_log_vm, state_vm, filesystem_vm,
                       point_list_vm, terminal_output_vm, search_results_vm,
                       low_level_code_vm, request_panel_vm, constraints_vm,
-                      pixel_history_vm]
+                      pixel_history_vm, scratchpad_vm]
 from ../views/isonim_request_panel_view import pressAndActivateRow
 from ../views/isonim_vcs_view import VCSCallbacks, invokeOpenFileDiff,
   invokeToggleCommitExpand
@@ -229,6 +229,7 @@ type
     searchResults*: SearchResultsVM
     lowLevelCode*: LowLevelCodeVM
     requests*: RequestPanelVM
+    scratchpad*: ScratchpadVM
 
 proc paneVMsOf*(session: SessionViewModel): PaneVMs =
   if session.isNil:
@@ -239,7 +240,8 @@ proc paneVMsOf*(session: SessionViewModel): PaneVMs =
           terminalOutput: session.terminalOutputVM,
           searchResults: session.searchResultsVM,
           lowLevelCode: session.lowLevelCodeVM,
-          requests: session.requestPanelVM)
+          requests: session.requestPanelVM,
+          scratchpad: session.scratchpadVM)
 
 proc performPanePress*(vms: PaneVMs; operation: string;
                        attr: AttributeReader): bool =

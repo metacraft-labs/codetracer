@@ -95,6 +95,12 @@ when defined(js):
           document.body.appendChild(box);
         }
         box.textContent = current.text;
+        // Code or a program's value (a Scratchpad row) is shown in the code
+        // face (D-115): its source says so with `data-ct-tooltip-code`.  The
+        // element whose text this is, not an ancestor: a button inside the
+        // row (its chevron, its ×) keeps the interface face for its own label.
+        box.classList.toggle('ct-tooltip--code',
+          current.el.hasAttribute('data-ct-tooltip-code'));
         // Measured from the corner: at its last place, near an edge, it would wrap.
         box.style.left = '0';
         box.style.top = '0';

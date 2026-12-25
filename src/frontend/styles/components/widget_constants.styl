@@ -13,6 +13,11 @@
 // there; keep the two definitions identical.
 CONTROL_GAP = unit(gap-control / 16, 'rem')
 
+// The chevron column of a value tree (D-116): 20px, the dense-row floor for a
+// click target (D-70), on every row — empty when there is nothing to open —
+// so every name in Variables and Scratchpad starts at the same place.
+VALUE_CHEVRON_COLUMN = 1.25rem
+
 // Control heights (D-90): the four button heights, 32 / 28 / 24 / 20, with `md`
 // kept as a name for 24.  button.styl defines them again, identically, because
 // D-90's guard reads them there; keep the two definitions identical.  Here for

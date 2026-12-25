@@ -22,7 +22,7 @@ import ./dom_pointer
 import ./pane_presses
 import ../session_vm
 import ../viewmodels/[calltrace_vm, low_level_code_vm, request_panel_vm,
-                      state_vm, filesystem_vm]
+                      state_vm, filesystem_vm, scratchpad_vm]
 from ../store/types import CallLine
 import isonim/core/signals
 from ../views/context_menu_bridge import showContextMenu
@@ -103,6 +103,31 @@ proc callLineAt(vm: CalltraceVM; index: int): CallLine =
       return line
   CallLine(index: -1)
 
+proc writeClipboard(text: cstring) {.importjs: """
+  (function(t){ try { navigator.clipboard.writeText(t); } catch (e) {} })(#)""".}
+
+proc scratchpadMenuHandler(vm: ScratchpadVM; index, reading: int;
+                           action: ScratchpadMenuAction): proc(ev: kdom.Event) =
+  ## One entry of a pinned value's menu, done by the ViewModel
+  ## (`runRowMenu`); copied text goes to the clipboard.  A factory, so each
+  ## entry keeps its own action (closures in a loop share its variables).
+  result = proc(ev: kdom.Event) =
+    let outcome = vm.runRowMenu(index, reading, action)
+    if outcome.copied.len > 0:
+      writeClipboard(cstring(outcome.copied))
+
+proc scratchpadMenuItems(vm: ScratchpadVM; index, reading: int):
+    seq[ContextMenuItem] =
+  ## A pinned value's right-click menu (D-115): the ViewModel's entries
+  ## (`ScratchpadVM.rowMenu`).
+  for e in vm.rowMenu(index, reading):
+    # The removing entries are a group of their own, under a separator.
+    if e.action == smRemove:
+      result.add ContextMenuItem(isSeparator: true)
+    result.add ContextMenuItem(name: cstring(e.label), hint: cstring(e.hint),
+      disabled: not e.enabled, disabledReason: cstring(e.reason),
+      handler: scratchpadMenuHandler(vm, index, reading, e.action))
+
 proc paneMenuItems(vms: PaneVMs; pane: string;
                    attr: AttributeReader): seq[ContextMenuItem] =
   ## The menu of the element `attr` describes in `pane` (K19, K22, K23,
@@ -130,6 +155,11 @@ proc paneMenuItems(vms: PaneVMs; pane: string;
     if not vms.lowLevelCode.isNil and index >= 0:
       vms.lowLevelCode.selectInstruction(index)
       return isonim_low_level_code_view.rowMenuItems(vms.lowLevelCode, index)
+  of "scratchpad":
+    let index = numberOf(attr, "data-scratchpad-entry")
+    if not vms.scratchpad.isNil and index >= 0:
+      return scratchpadMenuItems(vms.scratchpad, index,
+                                 numberOf(attr, "data-scratchpad-reading"))
   of "requests":
     let index = numberOf(attr, "data-request-index")
     if not vms.requests.isNil and index >= 0:
@@ -138,7 +168,7 @@ proc paneMenuItems(vms: PaneVMs; pane: string;
   else: discard
 
 const MenuPanes* = ["calltrace", "state", "fileTree", "lowLevelCode",
-                    "requests"]
+                    "requests", "scratchpad"]
   ## The panes whose element menus this module opens (`context-menu.open`).
 
 proc installPanePresses*(vms: proc(): PaneVMs) =

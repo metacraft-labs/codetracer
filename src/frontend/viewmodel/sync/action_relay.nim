@@ -326,6 +326,8 @@ proc applyAction*(session: SessionViewModel; msg: JsonNode): bool =
     of "toggleExpand": v.toggleExpand(a.arg("path", ""))
     of "addFromExpression": v.addFromExpression(a.arg("expression", ""))
     of "addValue": v.addValue(a.arg("entry", store_types.ScratchpadValueEntry()))
+    of "goToReading": v.goToReading(a.arg("index", 0), a.arg("reading", 0))
+    of "removeReading": v.removeReading(a.arg("index", 0), a.arg("reading", 0))
     else: return false
 
   of "fileTree":

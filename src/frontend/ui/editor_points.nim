@@ -22,7 +22,7 @@ import ../view_vocabulary/editor_surface
 from ../viewmodel/viewmodels/editor_vm import EditorVM
 from ../viewmodel/viewmodels/state_vm import StateVM
 from ../viewmodel/viewmodels/flow_vm import FlowVM
-from ../viewmodel/viewmodels/flow_layout import FlowLayoutWindow
+from ../viewmodel/viewmodels/flow_layout import FlowLayoutWindow, passAtTick
 from ../viewmodel/viewmodels/scratchpad_vm import ScratchpadVM, addValue
 from ../viewmodel/viewmodels/table_overflow import fullValueText
 from ../../common/value_presentation/surfaces import FlowBudget
@@ -79,13 +79,34 @@ proc valueTooltipInScope*(name: string): Option[string] =
         return some(fullValueText(v.presented, v.value))
   valueInScope(name)
 
+proc stopReading*(valueText: string): ScratchpadReading =
+  ## `valueText` as read at the debugger's stop, with the stop's place, tick
+  ## and loop pass (D-115) — the pass from the session's flow window of the
+  ## stop's file; unknown when there is no stop yet.
+  result = ScratchpadReading(valueText: valueText, iteration: -1)
+  if pointStore.isNil:
+    return
+  let dbg = pointStore.debugger.val
+  if dbg.rrTicks == 0'u64 and dbg.location.file.len == 0:
+    return
+  result.known = true
+  result.path = dbg.location.file
+  result.line = dbg.location.line
+  result.ticks = int64(dbg.rrTicks)
+  for window in sessionFlowWindows():
+    if window.path == dbg.location.file:
+      result.iteration = passAtTick(window, int(dbg.rrTicks))
+      break
+
 proc addToScratchpad*(name, valueText: string): bool =
-  ## Pin `name = valueText` to the session's scratchpad; false when there is
-  ## no session scratchpad.
+  ## Pin `name = valueText` — the name's value at the stop — to the
+  ## session's scratchpad, with where and when it was read; false when there
+  ## is no session scratchpad.
   if sessionScratchpad.isNil:
     return false
-  sessionScratchpad.addValue(ScratchpadValueEntry(expression: name,
-                                                  valueText: valueText))
+  sessionScratchpad.addValue(ScratchpadValueEntry(
+    expression: name, valueText: valueText,
+    readings: @[stopReading(valueText)]))
   true
 
 proc editorStop*(): StopLocation =

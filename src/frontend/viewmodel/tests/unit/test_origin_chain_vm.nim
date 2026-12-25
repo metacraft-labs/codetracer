@@ -1175,9 +1175,10 @@ suite "M4 — Scratchpad side-by-side chain diff (Gap 5)":
     check rows[1].rightHop == "b = x"
     # Third hop differs (a=10 vs x=20).
     check rows[2].changed
-    # Terminator row differs (10 vs 20) and is always emitted last.
-    check rows[3].leftHop.startsWith("[terminator] ")
-    check rows[3].rightHop.startsWith("[terminator] ")
+    # Terminator row differs (10 vs 20) and is always emitted last; it
+    # reads "ends at <value>" in plain words (D-115), not "[terminator]".
+    check rows[3].leftHop.startsWith("ends at ")
+    check rows[3].rightHop.startsWith("ends at ")
     check rows[3].changed
 
   test "chainDiffRows handles unequal-length chains with placeholder text":

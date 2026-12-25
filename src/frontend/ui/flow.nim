@@ -86,7 +86,7 @@ from ../viewmodel/viewmodels/flow_layout import
   FlowExpressionColumn, findExpressionColumn, fallbackExpressionColumn,
   orderExpressionsByColumn, inlineLabelAnchorColumn,
   FlowTokenLanguage, flowTokenLanguage, nimFlowTokenLanguage,
-  FlowSourceToken, tokenizeSourceExpressions,
+  FlowSourceToken, tokenizeSourceExpressions, passOfStep,
   stepIndexForTicks, orderIterationSteps, activeLoopBodyLineVisibility, firstBodyStepIn,
   closestIterationStepCount, FlowLayoutLoop, FlowLayoutStep, FlowLayoutWindow,
   FlowLayoutEvent, FlowValueText, groupStepsByLine,
@@ -739,6 +739,28 @@ proc removeExpandedFlow(self: FlowComponent, line: int) =
   if self.multilineZones.hasKey(line):
     removeMonacoViewZone(self.editorUI.monacoEditor, self.multilineZones[line].zoneID)
 
+proc pinnedValue(self: FlowComponent; step: FlowLayoutStep; name: cstring;
+                 value: FlowValueText): ValueWithExpression =
+  ## A step's value for the scratchpad, with the place and moment it was read
+  ## at: the step's line, tick and loop pass (D-115), so the Scratchpad can
+  ## say where it came from and go back to it.
+  ValueWithExpression(
+    expression: name, value: typedValue(value),
+    hasMoment: true,
+    path: cstring(self.flow.path),
+    line: step.line,
+    rrTicks: step.rrTicks,
+    iteration: passOfStep(self.flow[], step))
+
+proc pinnedAtStep(self: FlowComponent; stepCount: int; name: cstring;
+                  value: FlowValueText): ValueWithExpression =
+  ## ``pinnedValue`` for the step at ``stepCount``, the index every value box
+  ## and menu of the flow carries; with no moment when the index names no
+  ## step (the Scratchpad then shows no place rather than a wrong one).
+  if self.flow.isNil or stepCount notin self.flow.steps.low .. self.flow.steps.high:
+    return ValueWithExpression(expression: name, value: typedValue(value))
+  self.pinnedValue(self.flow.steps[stepCount], name, value)
+
 proc openValue*(self: FlowComponent, stepCount: int, name: cstring, before: bool) =
   ## Pin the step's values (all of them when `name` is empty) to the
   ## scratchpad, through the same route every other "add to scratchpad" of the
@@ -750,17 +772,14 @@ proc openValue*(self: FlowComponent, stepCount: int, name: cstring, before: bool
   if name == cstring"":
     if before:
       for valueName, value in step.befores:
-        self.api.openValueInScratchpad(
-          ValueWithExpression(expression: valueName, value: typedValue(value)))
+        self.api.openValueInScratchpad(self.pinnedValue(step, valueName, value))
     else:
       for valueName, value in step.afters:
-        self.api.openValueInScratchpad(
-          ValueWithExpression(expression: valueName, value: typedValue(value)))
+        self.api.openValueInScratchpad(self.pinnedValue(step, valueName, value))
   else:
     let value = if before: step.beforeOf(name) else: step.afterOf(name)
     if not value.isNil:
-      self.api.openValueInScratchpad(
-        ValueWithExpression(expression: name, value: typedValue(value)))
+      self.api.openValueInScratchpad(self.pinnedValue(step, name, value))
   self.redraw()
 
 const FlowHoverDelayMs = 300
@@ -1710,11 +1729,13 @@ proc flowValueMenuItem(self: FlowComponent, entry: FlowValueMenuEntry,
       of fvmaJump:
         self.jumpToLocalStep(stepCount)
       of fvmaScratchpad:
-        self.api.openValueInScratchpad(ValueWithExpression(expression: name, value: typedValue(beforeValue)))
+        self.api.openValueInScratchpad(
+          self.pinnedAtStep(stepCount, name, beforeValue))
         data.redraw()
       of fvmaScratchpadAll:
         for key, value in self.flow.steps[stepCount].befores:
-          self.api.openValueInScratchpad(ValueWithExpression(expression: key, value: typedValue(value)))
+          self.api.openValueInScratchpad(
+            self.pinnedAtStep(stepCount, key, value))
         data.redraw()
   )
 
@@ -1964,7 +1985,8 @@ proc flowSimpleValue*(
     input.stop = true
     if input.button == 0:
       if input.ctrl:
-        self.api.openValueInScratchpad(ValueWithExpression(expression: cstring(displayName), value: typedValue(valueOf(side))))
+        self.api.openValueInScratchpad(
+          self.pinnedAtStep(stepCount, cstring(displayName), valueOf(side)))
         data.redraw()
       else:
         self.jumpToLocalStep(stepCount)
