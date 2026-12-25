@@ -25,6 +25,7 @@ import std/[base64, httpclient, json, net, options, os, streams, strformat,
             strutils, tables, times, uri]
 import nimcrypto/[sha2, hash]
 import ../online_sharing/api_client
+import ../utilities/bounded_http
 import ci_safe_file
 
 type
@@ -902,10 +903,6 @@ const
     ## are about to expire; the client never extends a URL's validity to
     ## compensate for clock skew.
 
-proc isLoopbackHost(host: string): bool =
-  let h = host.strip(chars = {'[', ']'}).toLowerAscii()
-  h == "127.0.0.1" or h == "::1" or h == "localhost"
-
 proc validatePresignedUploadUrl*(uploadUrl: string) =
   ## Accepts `https://` URLs, and `http://` only for loopback hosts
   ## (127.0.0.1, ::1, localhost). Every other scheme is refused.
@@ -1125,34 +1122,10 @@ proc validateDownloadUrl*(downloadUrl: string) =
     "': download URLs must use https (http only for loopback).",
     "unsupported_download_scheme")
 
-proc fetchDownloadBytes*(client: ApiClient, downloadUrl: string): string =
-  ## Fetches the bytes behind a trace download URL, after
-  ## `validateDownloadUrl` passes.
-  ##
-  ## The request goes through a client of its own that follows no redirect:
-  ## `validateDownloadUrl` judges the URL the server named, and a redirect
-  ## would fetch from a URL nobody checked (another host, plain http). A 3xx
-  ## answer is refused with `download_redirect_refused`. No CI credential is
-  ## sent with the request.
-  validateDownloadUrl(downloadUrl)
-  var http = newHttpClient(
-    maxRedirects = 0,
-    sslContext = newContext(verifyMode = CVerifyPeer))
-  defer: http.close()
-  let resp = http.request(downloadUrl, httpMethod = HttpGet)
-  let code = resp.code.int
-  if code >= 300 and code < 400:
-    raise newClientSideError(
-      "Refusing to follow a redirect (HTTP " & $code & ") from the trace " &
-      "download URL: redirects are not followed.",
-      "download_redirect_refused")
-  ensureCISuccess(resp, "downloadFromUrl")
-  resp.body
-
-proc verifyContentHash*(bytes, expectedHash: string) =
-  ## Checks `bytes` against a trace's declared content hash: SHA-256, as
-  ## 64 hex digits, optionally prefixed with `sha256:` (case-insensitive).
-  ## A missing hash or one in any other format is refused, as is a mismatch.
+proc expectedSha256Hex(expectedHash: string): string =
+  ## A trace's declared content hash as 64 lower-case hex digits: SHA-256,
+  ## optionally prefixed with `sha256:` (case-insensitive). A missing hash or
+  ## one in any other format is refused.
   var expected = expectedHash.strip().toLowerAscii()
   if expected.len == 0:
     raise newClientSideError(
@@ -1164,30 +1137,88 @@ proc verifyContentHash*(bytes, expectedHash: string) =
     raise newClientSideError(
       "Unsupported content hash format '" & expectedHash & "'; expected a SHA-256 hex digest.",
       "content_hash_unsupported")
-  let actual = toLowerAscii($sha256.digest(bytes))
-  if actual != expected:
+  expected
+
+proc verifyContentDigest(actual, expectedHash: string) =
+  let expected = expectedSha256Hex(expectedHash)
+  if actual.toLowerAscii() != expected:
     raise newClientSideError(
       "Downloaded trace does not match its content hash (expected sha256:" &
-      expected & ", got sha256:" & actual & "); nothing was saved.",
+      expected & ", got sha256:" & actual.toLowerAscii() & "); nothing was saved.",
       "content_hash_mismatch")
 
+proc verifyContentHash*(bytes, expectedHash: string) =
+  ## Checks `bytes` against a trace's declared content hash: SHA-256, as
+  ## 64 hex digits, optionally prefixed with `sha256:` (case-insensitive).
+  ## A missing hash or one in any other format is refused, as is a mismatch.
+  verifyContentDigest($sha256.digest(bytes), expectedHash)
+
+const
+  DownloadRefusalCodes: array[DownloadRefusal, string] = [
+    drUrl: "unsupported_download_scheme",
+    drRedirect: "download_redirect_refused",
+    drStatus: "download_failed",
+    drTooLarge: "download_too_large",
+    drTruncated: "download_truncated",
+    drProtocol: "download_failed",
+  ]
+
 proc downloadFromUrl*(client: ApiClient, downloadUrl, outputPath,
-                      expectedHash: string, force = false) =
-  ## Downloads `downloadUrl` (see `validateDownloadUrl`), verifies it against
-  ## `expectedHash` and only then writes it to `outputPath`. The output is
-  ## never overwritten unless `force` is set, and a symlink at `outputPath` is
-  ## never followed (see `ci_safe_file.writeFileSafely`). The parent directory
-  ## of `outputPath` must already exist.
-  let bytes = fetchDownloadBytes(client, downloadUrl)
-  verifyContentHash(bytes, expectedHash)
+                      expectedHash: string, force = false,
+                      declaredSize = 0'i64,
+                      maxBytes = DefaultMaxDownloadBytes) =
+  ## Downloads `downloadUrl` (see `validateDownloadUrl`) to `outputPath`.
+  ##
+  ## The body is streamed into a temporary file next to `outputPath` (see
+  ## `ci_safe_file.beginSafeWrite`) while its SHA-256 is computed, and is
+  ## never held in memory as a whole. It may be at most `declaredSize` bytes
+  ## (the size the server gave for the trace) when that is positive, and never
+  ## more than `maxBytes`; past the limit the download stops
+  ## (`download_too_large`). The request goes through a client of its own that
+  ## sends no CI credential and follows no redirect: `validateDownloadUrl`
+  ## judges the URL the server named, and a redirect would fetch from a URL
+  ## nobody checked, so a 3xx answer is refused (`download_redirect_refused`).
+  ##
+  ## Only when the bytes match `expectedHash` is the file moved into place.
+  ## The output is never overwritten unless `force` is set, and a symlink at
+  ## `outputPath` is never followed. On any refusal no file is left. The
+  ## parent directory of `outputPath` must already exist.
+  discard client
+  validateDownloadUrl(downloadUrl)
+  discard expectedSha256Hex(expectedHash)
+  let limit =
+    if declaredSize > 0: min(declaredSize, maxBytes) else: maxBytes
+  var writer: SafeFileWriter
   try:
-    writeFileSafely(outputPath, bytes, replace = force)
+    writer = beginSafeWrite(outputPath)
+  except SafeFileError as e:
+    raise newClientSideError(e.msg, "output_write_failed")
+  try:
+    var ctx: sha256
+    ctx.init()
+    discard streamDownload(downloadUrl, limit, proc (chunk: string) =
+      ctx.update(chunk)
+      writeSafe(writer, chunk))
+    let actual = $ctx.finish()
+    ctx.clear()
+    verifyContentDigest(actual, expectedHash)
+    commitSafeWrite(writer, replace = force)
+  except DownloadRefused as e:
+    let err = newClientSideError(e.msg, DownloadRefusalCodes[e.refusal])
+    err.statusCode = e.status
+    raise err
   except SafeFileError as e:
     if e.alreadyExists:
       raise newClientSideError(
         outputPath & " already exists; pass --force to replace it.",
         "output_exists")
     raise newClientSideError(e.msg, "output_write_failed")
+  except CIApiError:
+    raise
+  except CatchableError as e:
+    raise newClientSideError("The download failed: " & e.msg, "download_failed")
+  finally:
+    abortSafeWrite(writer)
 
 # ---------------------------------------------------------------------------
 # CI API Tokens

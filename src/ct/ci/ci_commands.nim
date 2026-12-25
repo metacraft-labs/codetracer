@@ -782,7 +782,7 @@ proc ciDownloadCommand*(auth: MclAuthResolution,
           err.errorCode = "unsafe_output_name"
           raise err
       downloadFromUrl(client, info.downloadUrl, savedPath, info.contentHash,
-                      force = force)
+                      force = force, declaredSize = info.sizeBytes)
     if asJson:
       echo pretty(%*{
         "traceId": info.traceId,
