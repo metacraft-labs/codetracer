@@ -580,9 +580,22 @@
 // value or the return value; `CalltraceVM.callRowMatches`) marks its name in
 // the editor's find-match fill, as the editor marks a search hit; every other
 // row is dimmed. Opacity only, so no layout or paint work beyond the rows.
+// Part 81 (Nikolay, 2026-12-25): the dim fades the row's text, its dot and
+// the chevron's line and outline — not the whole row. Faded as one piece, the
+// chevron square's fill went see-through too, and the tree's guide line
+// showed through it again; the fill stays solid, so the line stays hidden.
 .calltrace-view
   .calltrace-row.search-dim
-    opacity: 0.4
+    .call-child-box > :not(.toggle-call),
+    .dot-call-img
+      opacity: 0.4
+
+    .collapse-call-img,
+    .expand-call-img
+      border-color: unquote("color-mix(in srgb, currentColor 40%, transparent)")
+
+      &::before
+        opacity: 0.4
 
   .calltrace-row.search-match .call-text
     background-color: colors-editor-surface-find-match
