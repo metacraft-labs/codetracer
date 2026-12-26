@@ -521,6 +521,11 @@ function shippedMatchesAcross(pattern) {
   return out.sort().join(' | ');
 }
 
+/** Every match of `pattern` in one shipped file. */
+function matchesInFile(rel, pattern) {
+  return [...(shipped.get(rel) ?? '').matchAll(pattern)].map((m) => m[0]).sort().join(' | ');
+}
+
 // Trap 4 for the narrower scan too: it has its own population, so assert it
 // reached one before asserting what is not in it.
 console.log(`  \x1b[2mshipped front-end files scanned: ${shipped.size}\x1b[0m`);
@@ -838,8 +843,8 @@ describe('S3. The whole innerHTML population, pinned');
 const INNER_HTML_BY_FILE = [
   ['src/frontend/renderer.nim', 1, 0],
   // 2026-12-07: 7 → 21 clears; the stories mount more panes, each cleared
-  // first. A clear cannot carry a payload (`isClear`).
-  ['src/frontend/storybook_components.nim', 21, 0],
+  // first. A clear cannot carry a payload (`isClear`). 2026-12-24: → 27.
+  ['src/frontend/storybook_components.nim', 27, 0],
   ['src/frontend/subwindow.nim', 1, 0],
   ['src/frontend/ui/auto_hide_overlay.nim', 1, 0],
   ['src/frontend/ui/auto_hide.nim', 3, 0],
@@ -849,11 +854,19 @@ const INNER_HTML_BY_FILE = [
   ['src/frontend/ui/editor.nim', 0, 1],
   ['src/frontend/ui/file_conflict_dialog.nim', 0, 1],
   ['src/frontend/ui/flow.nim', 1, 0],
+  // TRIAGED 2026-12-24: both writes empty an element (one is in JavaScript).
+  ['src/frontend/ui/flow_display_modes_editor.nim', 1, 1],
+  // TRIAGED 2026-12-24: a storybook helper; see the block after the transcript.
+  ['src/frontend/ui/gutter_exploration_stories.nim', 0, 1],
   ['src/frontend/ui/hcr_live_edit_panel.nim', 0, 1],
-  ['src/frontend/ui/layout.nim', 3, 0],
-  // TRIAGED 2026-12-07 (fb808972e): `setHtml`, whose one caller writes the
-  // find widget's literal markup. The line-number label it also took (a
-  // `lineNumbers` function's result: any string) now goes in as text.
+  ['src/frontend/ui/layout.nim', 4, 0],
+  // TRIAGED 2026-12-24: two constant icons, and the expand bar's buttons
+  // (icon constants and line counts). Pinned after the transcript.
+  ['src/frontend/ui/review_omniscience_overlay.nim', 0, 2],
+  // TRIAGED 2026-12-07 (fb808972e): `setHtml`, whose callers write the find
+  // widget's literal markup and, since 2026-12, the gutter's built-in icons.
+  // The line-number label it also took (a `lineNumbers` function's result:
+  // any string) now goes in as text.
   ['src/frontend/ui/shared_editor.nim', 0, 1],
   // HSF-X2 removed the VS Code extension's components, and with them
   // `ui/calltrace_extension.nim`'s, `ui/event_log.nim`'s and
@@ -861,6 +874,9 @@ const INNER_HTML_BY_FILE = [
   // `ui/trace.nim`'s.
   ['src/frontend/ui/trace.nim', 5, 3],
   ['src/frontend/ui/welcome_screen.nim', 2, 0],
+  // TRIAGED 2026-12-24: the live-session button and popover. Every value that
+  // is not a constant or a count goes through `escapeHtml`; pinned below.
+  ['src/frontend/viewmodel/collab/transport/ws_client.nim', 0, 4],
   ['src/frontend/viewmodel/views/context_menu_bridge.nim', 1, 0],
   // TRIAGED 2026-12-07 (bb58c47f2): the gaze glyph's helper; see the
   // renderer-call block for its one, constant argument.
@@ -902,12 +918,20 @@ const INNER_HTML_BY_FILE = [
  * literal `&#x2715;`.  Its icon is now drawn by CSS, so the write is gone.)
  */
 const INNER_HTML_LIVE_WRITES = [
+  'src/frontend/viewmodel/collab/transport/ws_client.nim: dom.btnWrap.innerHTML =',
+  'src/frontend/viewmodel/collab/transport/ws_client.nim: dom.pop.innerHTML = "";',
+  'src/frontend/viewmodel/collab/transport/ws_client.nim: dom.pop.innerHTML =',
+  'src/frontend/viewmodel/collab/transport/ws_client.nim: dom.pop.innerHTML =',
   'src/frontend/ui/breakpoint_condition_dialog.nim: overlay.innerHTML = cstring(BreakpointConditionDialogMarkup)',
   'src/frontend/ui/datatable.nim: endRowField.innerHTML = cstring($(self.endRow))',
   'src/frontend/ui/datatable.nim: rowsCountField.innerHTML = cstring($(self.rowsCount))',
   'src/frontend/ui/editor.nim: el.innerHTML = frames[i]',
   'src/frontend/ui/file_conflict_dialog.nim: overlay.innerHTML = cstring(FileConflictDialogMarkup)',
+  "src/frontend/ui/flow_display_modes_editor.nim: proc fdmClearElement(el: dom.Node) {.importjs: \"(function(el){ if (el) el.innerHTML = ''; })(#)\".}",
+  'src/frontend/ui/gutter_exploration_stories.nim: proc gSetHtml(el: dom.Element; html: cstring) {.importjs: "(#.innerHTML = #)".}',
   'src/frontend/ui/hcr_live_edit_panel.nim: overlay.innerHTML = cstring(HcrLiveEditPanelMarkup)',
+  'src/frontend/ui/review_omniscience_overlay.nim: b.innerHTML = html;',
+  'src/frontend/ui/review_omniscience_overlay.nim: proc roSetInnerHtml(el: dom.Element; html: cstring) {.importjs: "#.innerHTML = #".}',
   'src/frontend/ui/shared_editor.nim: proc setHtml(e: JsObject; v: cstring) {.importjs: "(#.innerHTML = #)".}',
   'src/frontend/ui/trace.nim: self.kindSwitchButton.innerHTML =',
   'src/frontend/ui/trace.nim: self.resultsOverlayDom.children[0].innerHTML = "Loading..."',
@@ -980,9 +1004,73 @@ assertEqual(
   const markup = /const BreakpointConditionDialogMarkup\* = """([\s\S]*?)"""/.exec(dialog);
   assert(markup !== null && !/[&$]|\{\w+\}/.test(markup[1]),
     'the breakpoint-condition dialog writes one literal, uninterpolated markup constant');
-  assertEqual(shippedMatchesAcross(/\.setHtml\([^\n]*/g),
-    'src/frontend/ui/shared_editor.nim:.setHtml(cstring("""<div class="ct-find-part" style="display:flex;align-items:center;gap:2px">',
-    "shared_editor's setHtml has one caller, the find widget's literal markup");
+  const SHARED = 'src/frontend/ui/shared_editor.nim:';
+  assertEqual(shippedMatchesAcross(/\.setHtml\([^\n]*/g), [
+    `${SHARED}.setHtml(cstring("""<div class="ct-find-part" style="display:flex;align-items:center;gap:2px">`,
+    `${SHARED}.setHtml(cstring(diagnosticIconSvg(diagKind, ed.darkTheme, 13)))`,
+    `${SHARED}.setHtml(cstring(svg))`,
+    `${SHARED}.setHtml(cstring(svg))`,
+    `${SHARED}.setHtml(cstring(vcsDeletedTriangleSvg(ed.darkTheme)))`,
+  ].join(' | '),
+    "shared_editor's setHtml writes the find widget's literal markup and gutter icons");
+  assertEqual(matchesInFile('src/frontend/ui/shared_editor.nim',
+    /let svg = \w+\([^\n]*\n(?:(?! *let svg)[^\n]*\n){1,4}? *\w+\.setHtml\(cstring\(svg\)\)/g)
+      .replace(/Svg\([\s\S]*?\.setHtml/g, 'Svg(…).setHtml'),
+    'let svg = debugGlyphSvg(…).setHtml(cstring(svg)) | let svg = debugGlyphSvg(…).setHtml(cstring(svg))',
+    'and `svg` there is always a built-in gutter glyph');
+  // The icon builders take an enum, bools and an int: no text can reach them.
+  assertEqual(matchesInFile('src/frontend/lib/gutter_icons.nim',
+    /func (debugGlyphSvg|diagnosticIconSvg|vcsDeletedTriangleSvg)\*\([^)]*\): string/g)
+      .replace(/\s+/g, ' '),
+    'func debugGlyphSvg*(kind: DebugGlyphKind; execActive: bool; dark: bool; nested = true; sizePx = 16): string | '
+    + 'func diagnosticIconSvg*(kind: GutterDiagnosticKind; dark: bool; sizePx = 13): string | '
+    + 'func vcsDeletedTriangleSvg*(dark: bool): string',
+    'the gutter icon builders take no text');
+
+  // The 2026-12-24 rows.
+  assertEqual(shippedMatching(/import[^\n]*gutter_exploration_stories|^ +(\.\/)?(ui\/)?gutter_exploration_stories/m),
+    'src/frontend/storybook_components.nim',
+    'the gutter stories, with their gSetHtml, are in the storybook only');
+  const review = 'src/frontend/ui/review_omniscience_overlay.nim';
+  assertEqual(matchesInFile(review, /roSetInnerHtml\((?!el:)\w+, cstring(?="""<svg (?:(?!""")[^\n])*<\/svg>"""\)$)/gm),
+    'roSetInnerHtml(nextBtn, cstring | roSetInnerHtml(prevBtn, cstring',
+    'the review overlay sets two literal <svg> constants');
+  assertEqual(matchesInFile(review, /\broSetInnerHtml\(/g).split(' | ').length, 3,
+    'and names that helper only there and at its declaration');
+  assertEqual(matchesInFile(review, /mkBtn\(\s*'[\w-]+',\s*[^\n]*/g).replace(/\s+/g, ' '), [
+    "mkBtn( 'is-dir-down', svgDown + '<span>+' + step + '</span>',",
+    "mkBtn( 'is-dir-down', svgDown + '<span>+' + step + '</span>',",
+    "mkBtn( 'is-dir-up', svgUp + '<span>+' + step + '</span>',",
+    "mkBtn( 'is-dir-up', svgUp + '<span>+' + step + '</span>',",
+    "mkBtn( 'is-expand-all', allIcon + '<span>' + allText + '</span>',",
+  ].join(' | '),
+    'the expand bar writes its icons and line counts');
+  assertEqual(matchesInFile(review, /var (step|allText|allIcon) = [^\n]*/g), [
+    'var allIcon = (downOk && !upOk) ? svgDown : ((!downOk && upOk) ? svgUp : svgAll);',
+    "var allText = 'Expand ' + hiddenCount + (hiddenCount === 1 ? ' line' : ' lines');",
+    'var step = Math.min(STEP, hiddenCount);',
+  ].join(' | '),
+    'which are computed from the number of hidden lines');
+
+  // The live-session client: outside `escapeHtml(...)`, its markup uses only
+  // these names, each a constant, a count or a flag.
+  const client = sources.get('src/frontend/viewmodel/collab/transport/ws_client.nim') ?? '';
+  const replaced = [...client.matchAll(/\.replace\(\/([&<>"])\/g, "(&\w+;)"\)/g)].map((m) => m[1] + m[2]);
+  assertEqual(replaced.join(' '), '&&amp; <&lt; >&gt; "&quot;',
+    "the live-session client's escapeHtml covers the four characters its markup needs");
+  const markupNames = new Set();
+  const markupBlocks = [...client.matchAll(
+    /(?:\.innerHTML =\n|return (?='<div class="ct-menu-item ct-collab-peer-row"))[\s\S]*?;\n/g)].map((m) => m[0]);
+  for (const block of markupBlocks) {
+    const bare = block.replace(/'[^'\n]*'/g, "''").replace(/"[^"\n]*"/g, '""')
+      .replace(/^\.innerHTML|^return /, '').replace(/escapeHtml\((?:[^()]|\([^()]*\))*\)/g, '');
+    for (const name of bare.match(/[A-Za-z_$][\w$.]*/g) ?? []) markupNames.add(name);
+  }
+  assertEqual(markupBlocks.length, 4, 'the scan reads its three markup writes and the peer row');
+  assertEqual([...markupNames].sort().join(','),
+    'ICON_COPY_SVG,ICON_LEAVE_SVG,ICON_PEERS_SVG,ICON_START_SVG,dotClass,isMe,peerCount,peersHtml,'
+    + 'state.copiedLabel,state.errorMsg,state.following,state.popoverOpen,triggerClasses.join,triggerTextHtml',
+    'and everything else in them is escaped');
 }
 
 // The sink deleted rather than fixed: an exported proc whose whole body was
@@ -1002,16 +1090,25 @@ const FORBIDDEN = [
   ['document.write', /document\s*\.\s*write(ln)?\s*\(/, 'document.write(x)'],
   ['an Electron <webview>', /<webview|createElement\((cstring)?"webview"/, '<webview src="x">'],
   ['eval', /(^|[^\w.])eval\s*\(/, 'eval(userInput)'],
-  ['new Function', /new Function\s*\(/, 'new Function(src)'],
+  // The live-session client's one use; its argument is pinned below.
+  ['new Function', /new Function\s*\(/, 'new Function(src)',
+    'src/frontend/viewmodel/collab/transport/ws_client.nim'],
   ['a string-bodied timer', /set(Timeout|Interval)\s*\(\s*["'`]/, 'setTimeout("alert(1)", 0)'],
   ["karax's verbatim", /\bverbatim\s*\(/, 'verbatim(html)'],
 ];
 let forbiddenChecked = 0;
-for (const [name, pattern, sample] of FORBIDDEN) {
+for (const [name, pattern, sample, allowed = ''] of FORBIDDEN) {
   assert(pattern.test(sample), `the ${name} pattern matches a known instance`);
-  assertEqual(shippedMatching(pattern), '', `the shipped front end never uses ${name}`);
+  assertEqual(shippedMatching(pattern), allowed,
+    `the shipped front end never uses ${name}${allowed && ' outside one triaged file'}`);
   forbiddenChecked++;
 }
+assertEqual(shippedMatchesAcross(/\bexecWsClient\([^\n]*|const WsClientSource = [^\n]*/g), [
+  'src/frontend/viewmodel/collab/transport/ws_client.nim:const WsClientSource = """',
+  "src/frontend/viewmodel/collab/transport/ws_client.nim:execWsClient(WsClientSource.cstring, handlers)",
+  "src/frontend/viewmodel/collab/transport/ws_client.nim:execWsClient(code: cstring; handlers: JsObject): JsObject {.importjs: \"(new Function('handlers', #))(#)\".}",
+].join(' | '),
+  'the one new Function runs a source constant');
 assertEqual(forbiddenChecked, FORBIDDEN.length,
   `every one of the ${FORBIDDEN.length} forbidden sinks was scanned`);
 
@@ -1142,7 +1239,10 @@ assertEqual(shippedMatchesAcross(/"nodeIntegration": true/g),
 // (3) went with it; the scan that its view writes no markup came in (+1).
 // 165 -> 172 on 2026-10-28: three API-scan controls, the icon caller and
 // literal pins, the chevron selection pin, and the Build text-node boundary.
-const EXPECTED_ASSERTIONS = 180;
+// 180 -> 191 on 2026-12-24: ten pins for the writes triaged that day (gutter
+// icons, storybook helper, review overlay, live-session client) and one for
+// the constant that `new Function` runs.
+const EXPECTED_ASSERTIONS = 191;
 const total = passed + failed;
 console.log(`\n\x1b[1m${total} assertions, ${failed} failed\x1b[0m`);
 // Trap 4b again, at the top level: a silent skip anywhere above moves this.
