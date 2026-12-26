@@ -376,7 +376,7 @@ proc findUserConfig*(fileName = configPath): string =
   ## (`$CODETRACER_HOME/config`, else `$XDG_CONFIG_HOME/codetracer`, else
   ## `~/.config/codetracer`), or "" when there is none.
   ##
-  ## Settings come ONLY from there (SEC-895): no directory is ever searched
+  ## Settings come ONLY from there: no directory is ever searched
   ## from the working or opened folder upwards, so a `.config.yaml` that
   ## arrives with a checkout is neither read nor written.
   let path = userConfigDir / fileName
@@ -417,7 +417,7 @@ proc configProblem*(file: string; e: ref Exception): string =
 
 proc loadConfig*(folder: string, inTest: bool): Config =
   ## The user's configuration (`findUserConfig`), created from the shipped
-  ## default when absent. `folder` is NOT consulted (SEC-895): it is kept
+  ## default when absent. `folder` is NOT consulted: it is kept
   ## for the callers' signature only. The only file this proc ever writes is
   ## the default on a first run, when the user has no file yet.
   ##
@@ -442,7 +442,7 @@ proc loadConfig*(folder: string, inTest: bool): Config =
       quit(1)
   # if inTest:
   #   file = codetracerTestDir / testConfigPath
-  # The user's settings are private (SEC-895): a file other users can read is
+  # The user's settings are private: a file other users can read is
   # made 0600.
   discard tightenConfigFileMode(file)
   var raw = ""

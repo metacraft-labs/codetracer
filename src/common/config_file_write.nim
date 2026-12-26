@@ -23,7 +23,7 @@
 ##     and tokens), so a new one is created 0600, and an existing one whose
 ##     mode lets its group or others in is tightened to the owner's bits
 ##     (0600 for an ordinary file) whenever it is read or written through
-##     this module (`tightenConfigFileMode`, SEC-895). A file whose mode
+##     this module (`tightenConfigFileMode`). A file whose mode
 ##     cannot be changed (one in a read-only store) is left as it is;
 ##   * crash safety comes from a JOURNAL beside the destination, not from a
 ##     rename: the new content is written to `.<name>.ct-journal.tmp`,
@@ -305,7 +305,7 @@ when defined(js):
 proc tightenConfigFileMode*(path: string): bool =
   ## Removes the group and other permission bits of the file `path`
   ## ultimately names (0644 becomes 0600), returning whether it changed
-  ## anything. Settings files are private (SEC-895). A file that is already
+  ## anything. Settings files are private. A file that is already
   ## private, is not a regular file, or whose mode cannot be changed (a
   ## read-only store) is left as it is.
   when defined(js):

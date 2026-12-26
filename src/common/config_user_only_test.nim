@@ -1,4 +1,4 @@
-## SEC-895: settings come ONLY from the user's own configuration.
+## Settings come ONLY from the user's own configuration.
 ##
 ## CodeTracer's settings files are the user's: `<config dir>/.config.yaml` and
 ## `<config dir>/config.toml` (`$CODETRACER_HOME/config`, else
@@ -95,7 +95,7 @@ proc fresh() =
   createDir(userConfigDir)
   setCurrentDir(cwd)
 
-suite "SEC-895: settings come only from the user's configuration":
+suite "settings come only from the user's configuration":
   setup:
     fresh()
     delEnv(ConfigTomlEnvVar)
@@ -184,7 +184,7 @@ proc modeOf(path: string): int =
   doAssert stat(path.cstring, st) == 0, path
   int(st.st_mode) and 0o777
 
-suite "SEC-895: settings files are private (0600)":
+suite "settings files are private (0600)":
   setup:
     fresh()
     delEnv(ConfigTomlEnvVar)
@@ -232,7 +232,7 @@ suite "SEC-895: settings files are private (0600)":
     discard loadExtensionsConfig(explicitPath = explicit)
     check modeOf(explicit) == 0o644                    # control
 
-suite "SEC-895: a relative CODETRACER_HOME or XDG_CONFIG_HOME is ignored":
+suite "a relative CODETRACER_HOME or XDG_CONFIG_HOME is ignored":
   test "relative values fall back to the default user locations":
     let saved = [("CODETRACER_HOME", getEnv("CODETRACER_HOME")),
                  ("XDG_CONFIG_HOME", getEnv("XDG_CONFIG_HOME")),

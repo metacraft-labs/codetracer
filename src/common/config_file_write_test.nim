@@ -18,7 +18,7 @@
 ##      (a relative link, as `stow` makes it), plus a stowed DIRECTORY;
 ##   6. the owner's mode bits are kept and group/other bits are removed
 ##      (0600 stays 0600; 0640 becomes 0600, through a link too — settings
-##      are private, SEC-895);
+##      are private);
 ##   7. a concurrent external edit is detected (`cwoConflict`), even one
 ##      that restores the mtime and keeps the size — and nothing is written;
 ##   8. a dangling link whose target directory exists is written through
