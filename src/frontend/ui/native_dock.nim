@@ -66,6 +66,7 @@ from ../headless_app/desktop_panes import PaneContent, goldenConfigToLayoutNode,
 import ct_docking_layout/golden_layout_hit
 import ../view_vocabulary/[dock_dom_frame, dock_tree_ops]
 import ../viewmodel/input/element_operations
+from ./tab_fit import keepEveryTabIn
 
 type
   NativeDockMount* = proc (host: kdom.Element; state: GoldenItemState;
@@ -112,8 +113,6 @@ type
       ## The arrangement: the core's tree, the only arrangement state the
       ## renderer holds.
     dims*: DockDimensions
-    tabOverlapAllowance: float
-      ## `settings.tabOverlapAllowance` (GoldenLayout's default 0).
     constrainDrag: bool
       ## `settings.constrainDragToContainer`.
     proxyWidth, proxyHeight: int
@@ -251,9 +250,6 @@ proc newNativeDock*(root: kdom.Element; config: JsObject;
   collectStates(rootItem, states)
   result = NativeDock(root: root, tree: tree, dims: dimensionsOf(parsed),
                       mount: mount, decorateTab: decorateTab)
-  let allowance = parsed{"settings", "tabOverlapAllowance"}
-  if not allowance.isNil and allowance.kind in {JInt, JFloat}:
-    result.tabOverlapAllowance = allowance.getFloat
   let constrain = parsed{"settings", "constrainDragToContainer"}
   result.constrainDrag = constrain.isNil or constrain.kind != JBool or
     constrain.getBool
@@ -428,93 +424,28 @@ proc build(dock: NativeDock; e: DockElem; fresh: var seq[DockPane]): kdom.Elemen
     if pane.title.len > 0: setTabTitle(result, pane.title)
     dock.wireTab(result, pane)
 
-proc tabOverflow(tabsEl, dropdownEl: kdom.Element; tabs: seq[kdom.Element];
-                 activeIndex: int; available, allowance: float) =
-  ## GoldenLayout's `TabsContainer.updateTabSizes` /`tryUpdateTabSizes`, as
-  ## written: the tabs that do not fit `available` pixels, after the overlap
-  ## `allowance` is spent, go to the overflow list; the active tab always
-  ## stays on the strip.
-  {.emit: ["""
-  (function (tabsEl, dropdown, tabs, activeIndex, available, allowance) {
-    function px(v) { return parseFloat(v) || 0; }
-    function attempt(dropdownActive) {
-      var cumulative = 0, exceeded = false;
-      var activeTab = tabs[activeIndex];
-      for (var i = 0; i < tabs.length; i++) {
-        var el = tabs[i];
-        if (el.parentElement !== tabsEl) tabsEl.appendChild(el);
-        var width = el.offsetWidth + px(getComputedStyle(activeTab).marginRight);
-        cumulative += width;
-        var visible = activeIndex <= i ? cumulative
-          : cumulative + activeTab.offsetWidth + px(getComputedStyle(activeTab).marginRight);
-        if (visible > available) {
-          if (!exceeded) {
-            var overlap = (activeIndex > 0 && activeIndex <= i)
-              ? (visible - available) / (i - 1) : (visible - available) / i;
-            if (overlap < allowance) {
-              for (var j = 0; j <= i; j++) {
-                tabs[j].style.zIndex = (i - j) + 'px';
-                tabs[j].style.marginLeft = (j !== activeIndex && j !== 0) ? '-' + overlap + 'px' : '';
-              }
-              if (el.parentElement !== tabsEl) tabsEl.appendChild(el);
-            } else {
-              exceeded = true;
-            }
-          } else if (i === activeIndex) {
-            el.style.zIndex = 'auto';
-            el.style.marginLeft = '';
-            if (el.parentElement !== tabsEl) tabsEl.appendChild(el);
-          }
-          if (exceeded && i !== activeIndex) {
-            if (dropdownActive) {
-              el.style.zIndex = 'auto';
-              el.style.marginLeft = '';
-              if (el.parentElement !== dropdown) dropdown.appendChild(el);
-            } else {
-              return false;
-            }
-          }
-        } else {
-          el.style.zIndex = 'auto';
-          el.style.marginLeft = '';
-          if (el.parentElement !== tabsEl) tabsEl.appendChild(el);
-        }
-      }
-      return true;
-    }
-    if (tabs.length > 0 && !attempt(false)) attempt(true);
-  })(""", tabsEl, ", ", dropdownEl, ", ", tabs, ", ", activeIndex, ", ",
-  available, ", ", allowance, ");"].}
-
 proc applyTabOverflow(dock: NativeDock) =
-  ## Every stack's strip, after the frame is on screen (`Header
-  ## .updateTabSizes`: the header's width less its control bar's, less a
-  ## `tabControlOffset` the desktop sets to 0).
+  ## Every stack's strip, after the frame is on screen, as the desktop's
+  ## GoldenLayout fits it (`layout.nim`'s `stackCreated` handler): every tab
+  ## stays in the strip, in order, and a squeezed one becomes a "⋯" (D-122,
+  ## `ui/tab_fit`).  GoldenLayout's own fit, which this replicated, moved the
+  ## tabs that did not fit into the overflow list the desktop hides.
   var now: seq[DockElem] = @[]
   preorder(dock.lastFrame, now)
   var i = 0
   while i < now.len:
     if now[i].kind == deStack:
-      let header = dock.elements[i + 1]
-      var tabsEl, dropdownEl, controlsEl: kdom.Element
+      var tabsEl: kdom.Element
       var tabs: seq[kdom.Element] = @[]
-      var active = 0
       var j = i + 1
       while j < now.len and (j == i + 1 or now[j].kind notin {deStack, deRow, deColumn, deSplitter}):
         case now[j].kind
         of deTabs: tabsEl = dock.elements[j]
-        of deTabDropdown: dropdownEl = dock.elements[j]
-        of deControls: controlsEl = dock.elements[j]
-        of deTab:
-          if "lm_active" in now[j].classes: active = tabs.len
-          tabs.add dock.elements[j]
+        of deTab: tabs.add dock.elements[j]
         else: discard
         inc j
-      if not tabsEl.isNil and not dropdownEl.isNil and tabs.len > 0:
-        let available = float(offsetWidthOf(header) -
-          (if controlsEl.isNil: 0 else: offsetWidthOf(controlsEl)))
-        tabOverflow(tabsEl, dropdownEl, tabs, active, available,
-                    dock.tabOverlapAllowance)
+      if not tabsEl.isNil and tabs.len > 0:
+        keepEveryTabIn(tabsEl.toJs, tabs.toJs)
       i = j
     else:
       inc i

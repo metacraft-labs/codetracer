@@ -3862,6 +3862,49 @@ ci/test/panel-spacing.cjs :: __ctPanelRules
 ci/test/panel-spacing.cjs :: __ctFindCuts
 ```
 
+### D-122: A squeezed pane tab becomes a "⋯"
+
+Nikolay, 2026-12-26: in a narrow group the tabs were cluttered, two of them
+only a pin and an × with no name. His idea: when a tab gets too narrow for
+its text and icons, turn it into an icon button with three dots, and show
+what it hides in a tooltip.
+
+- **A tab at the back becomes a "⋯"** when it cannot show its name and its
+  icons: a 24px square with the design system's `tab-menu` icon, in the
+  colour of a name at the back, brighter on hover. The tabs give way from
+  the right. Its name is its tooltip (D-31), a click opens it, and its pin
+  and close stay in its right-click menu.
+- **Names are cut first**, with "…", down to three letters.
+- **The front tab goes last.** It drops its pin and × first (same menu) and
+  keeps its name; it becomes a "⋯" only when even three letters cannot fit.
+  It fills the room the "⋯" tabs leave.
+- **The strip always ends at the panel's edge.** When every tab is a "⋯"
+  they share the strip: wider than 24px, or narrower, down to the 16px
+  icon. A "⋯" in front of an empty gap drew the selected outline as a
+  diagonal (the outline and the `:last-child` rules take the last tab to be
+  flush with the panel).
+- **No tab leaves its strip.** GoldenLayout moved the tabs that did not fit
+  into its overflow list, which the app hides and cannot open: CI vanished
+  from its group in a 1400px window, FILES and CI in a 1000px one. Its fit
+  is replaced, and the native renderer, which copied it, uses the same one.
+- **Cost:** a ResizeObserver and a MutationObserver per strip. Nothing runs
+  while nothing changes; names are measured on a canvas. One limit stays: a
+  group of three tabs narrower than about 56px still runs a little past its
+  edge, each "⋯" being no narrower than its icon.
+
+The fit is `ui/tab_fit.nim`, the look is in `golden_layout.styl`.
+
+```guard
+src/frontend/ui/tab_fit.nim :: steps.push([i, 'bare'], [i, 'dots']);
+src/frontend/ui/tab_fit.nim :: if (dotsN === info.length) {
+src/frontend/ui/tab_fit.nim :: proto.updateTabSizes = function () {
+src/frontend/ui/layout.nim :: keepEveryTab(header)
+src/frontend/ui/native_dock.nim :: keepEveryTabIn(tabsEl.toJs, tabs.toJs)
+src/frontend/ui_js.nim :: installTabFit()
+src/frontend/styles/components/golden_layout.styl :: flex: 0 0 var(--ct-tab-dots-width, CONTROL_HEIGHT_MD) !important
+src/frontend/styles/components/golden_layout.styl :: Clicks go through to the tab
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have

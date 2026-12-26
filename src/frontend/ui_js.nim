@@ -322,6 +322,8 @@ import ui/panel_host   # the panes it mounts render their tab's ViewModels
 import ui/pointer_stamp
 # Every drop-down stays inside the window (D-63).
 import ui/keep_in_window
+# A squeezed pane tab becomes a "⋯", and no tab leaves its strip (D-122).
+import ui/tab_fit
 import ui/panel_scrollbars   # every pane's scrollbar drawn as the editor's
 import ui/project_visualisers   # the checkout's per-type visualisers
 from viewmodel/keymap/editing_keymap import BaseKeymap, bkCua, bkEmacs, bkVim,
@@ -2459,6 +2461,8 @@ window.__ctApplyVisualReplayTabs = function() {
 """.}
 
 proc callInitLayoutUnchecked(config: GoldenLayoutResolvedConfig) =
+  # Before the layout: its first stacks hand their headers to it.
+  installTabFit()
   initLayout(config)
   installPointerStamp()
   installKeepInWindow()
