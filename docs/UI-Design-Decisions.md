@@ -2892,8 +2892,9 @@ scrolled sideways.
 Now it follows the Step List (D-96), its closest sibling:
 
 - **Spacing.** Rows are 24px, their content 8px in from both edges
-  (`PANEL_INSET`); the header is one 32px row, 8px in, and stays in view while
-  the listing scrolls under it, down and sideways.
+  (`PANEL_INSET`); the header is the panel's toolbar row (D-121: its 24px
+  controls 8px below the panel's top, 8px above the line under it), 8px in,
+  and stays in view while the listing scrolls under it, down and sideways.
 - **Type.** The code is 14px Space Mono; the address or step id, a source
   line's number, `file:line` and the run count are 12px Space Mono in the
   caption colour; the header's words are 12px Space Grotesk at 300 in the dark
@@ -2901,7 +2902,7 @@ Now it follows the Step List (D-96), its closest sibling:
 - **Pill.** The mapping word (`exact`, `coarse`, `merged`,
   `compiler-generated`, `unmapped`) is the round pill (`ds-badge()`, D-90),
   neutral, with no dot.
-- **Sync toggle.** It is a button: 20px, 4px corners, 12px words, the shared
+- **Sync toggle.** It is a button: 24px (20px until D-121), 4px corners, 12px words, the shared
   button look, and the shared active outline while sync is on. "sync off" is
   the resting button, no longer faded or italic. It sits at the right end of
   the panel's own header row, for a disassembly and for Generated C alike, not
@@ -2933,7 +2934,7 @@ src/frontend/styles/codetracer.styl :: @import "components/low_level_code"
 src/frontend/styles/components/low_level_code.styl :: padding: 0 PANEL_INSET
 src/frontend/styles/components/low_level_code.styl :: LL_CODE = unit(type-editor-size-body-md / 16, 'rem')
 src/frontend/styles/components/low_level_code.styl :: ds-badge(false)
-src/frontend/styles/components/low_level_code.styl :: height: CONTROL_HEIGHT_XS
+src/frontend/styles/components/low_level_code.styl :: height: CONTROL_HEIGHT_MD
 src/frontend/styles/components/low_level_code.styl :: control-button-active()
 src/frontend/styles/components/low_level_code.styl :: editor-execution-pointer()
 src/frontend/styles/components/low_level_code.styl :: background-color: colors-ui-surface-base-panel
@@ -3522,7 +3523,7 @@ the proposed redesign of the Scratchpad").
   known), then Remove ("Remove this reading" on a reading) and Remove all.
 - **Panel bar.** While anything is pinned, a 24px bar at the top: the count
   ("10 values") and the spec's "Clear" text button
-  (`ct-button-text-xs-tertiary`).
+  (`ct-button-text-md-tertiary`, 24px since D-121; it was the 20px xs).
 - **Words.** The empty panel is the spec's sentence, verbatim: "Right-click
   on values in the Call Trace, Flow, or State panes to add them here for
   comparison." Comparing two chains reads "Comparing a and b" and a chain's
@@ -3780,6 +3781,87 @@ src/frontend/styles/components/table_overflow.styl :: min-width: "calc(%s + var(
 src/frontend/viewmodel/views/table_fit_dom.nim :: valueFloorCells: floorCells(text, ValueWholeUpTo))
 ```
 
+### D-121: Every panel keeps the same spacing, and a check measures it
+
+Nikolay, 2026-12-25: the Scratchpad's "Clear" bar sat lower than the Call
+Trace's search field beside it, after many rounds of fixing paddings one
+panel at a time. He asked for absolute rules, and an end to the checks and
+fixes. A measurement of every panel found ten that broke the same simple
+rules, each in its own way:
+
+| Panel | What was wrong |
+|---|---|
+| Scratchpad | first row 18px down (its own 8px on top of the body's), Clear 20px, 10px to the first value |
+| Event Log | 4px from the toolbar to the table |
+| Low Level Code | 13.5px down, a 20px Sync button |
+| Terminal Output | 12px down |
+| Shell | text 6px from the left edge, 0px on the right |
+| Sequence Diagram | 15.5px down (a 40px bar with its controls centred) |
+| CI | 16px down (a 40px bar) |
+| Extensions | 16px down |
+| Problems | 0px down: a coloured band flush with the panel's top |
+| Requests | 6–12px from the filters to the line under them |
+
+**The rules.** They hold for every panel: docked in the layout, in a
+sidebar or status-bar strip, previewed on hover. Their only exceptions are
+the code editor and the welcome screens.
+
+1. **Top: 8px.** A panel's first row (its toolbar, or its first line of
+   content when it has no toolbar) starts 8px below the panel's top. The
+   panel body gives that 8px (`.lm_content`, `PANEL_INSET`, D-11); nothing in
+   the panel adds space above its first row. In a strip panel the 8px counts
+   from under the 4px resize handle.
+2. **Toolbar: one 24px row.** The first row of controls (search field,
+   buttons, sub-tabs, a count) is 24px tall (`CONTROL_HEIGHT_MD`). Its
+   controls are 24px, on one line, 6px apart (`CONTROL_GAP`). A 20px
+   control does not belong in a toolbar.
+3. **Under the toolbar: 8px.** 8px from the toolbar to the panel's content,
+   or to the line under the toolbar when it has one.
+4. **Sides: 8px.** Text, controls and icons start 8px from the left edge and
+   end 8px from the right (`PANEL_INSET`). Rows that fill with a colour on
+   hover or selection may run edge to edge; their contents keep the 8px.
+   Rows nested in a tree step in from there.
+5. **No band at the top.** A header does not get a fill of its own to run
+   flush with the panel's top. A line under the toolbar is enough.
+6. **Nothing is cut.** No control, text, icon or bordered box loses part of
+   itself to a box that hides its overflow. A toolbar row's height is a
+   minimum, never a fixed size: a line under the row is part of its box, and
+   a fixed 32px left the Sequence Diagram's 24px controls 23px, so the
+   panel cut off their top edge (Nikolay, 2026-12-26). Rows scrolled partly
+   out of a list are not cuts.
+
+New toolbars take the shared row `.ct-panel-toolbar`
+(`shared_components.styl`) and get these rules for free. Older toolbars keep
+their own classes but now land on the same numbers.
+
+**The check.** `ci/test/panel-spacing.cjs` opens each panel in a running
+CodeTracer, measures where its first row, its controls and its content
+actually land on screen, and fails on any panel that breaks a rule (with a
+0.5px allowance for rounding). It looks for cuts (rule 6) twice: with the
+panel at its place in the layout, and filled to the window. Run it after every change to a panel:
+`node ci/test/panel-spacing.cjs --port <remote-debugging port>`. With the
+old styles loaded it fails the ten panels above; with the new ones it passes
+every panel the recording can show.
+
+```guard
+src/frontend/styles/components/shared_components.styl :: .ct-panel-toolbar
+src/frontend/styles/components/shared_components.styl :: margin: 0 0 PANEL_INSET
+src/frontend/viewmodel/views/isonim_event_log_view.nim :: "ct-flex ct-panel-toolbar "
+src/frontend/styles/components/scratchpad.styl :: padding: 0 PANEL_INSET PANEL_INSET
+src/frontend/viewmodel/views/isonim_scratchpad_view.nim :: ct-button-text-md-tertiary
+src/frontend/styles/components/low_level_code.styl :: The panel's toolbar row (D-121)
+src/frontend/styles/components/problems.styl :: The panel's toolbar row (D-121)
+src/frontend/styles/components/sequence_diagram.styl :: The panel's toolbar row (D-121)
+src/frontend/styles/components/sequence_diagram.styl :: A minimum, never a fixed height
+src/frontend/styles/components/ci_panel.styl :: The panel's toolbar row (D-121)
+src/frontend/styles/components/terminal.styl :: No top padding (D-121)
+src/frontend/styles/components/shell.styl :: D-121: the status line and the rows start 8px from both sides
+src/frontend/styles/components/extensions_page.styl :: D-121: no top padding
+src/frontend/styles/components/request_panel.styl :: 8px under the controls to the line (D-121
+ci/test/panel-spacing.cjs :: __ctPanelRules
+ci/test/panel-spacing.cjs :: __ctFindCuts
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have
@@ -3803,6 +3885,9 @@ no guard. Reviewers and agents apply them by hand.
   `margin-top: auto` alone.
 - **Spacing:** keep paddings consistent, and fix sibling panels and screens
   together.
+- **Panel spacing:** 8px top, a 24px toolbar row with 24px controls 6px
+  apart, 8px under it, 8px sides, nothing cut (D-121). After any change to a panel, run
+  `node ci/test/panel-spacing.cjs --port <port>`; it must pass.
 - **Tooltips:** give every new icon-only control a `title`, saying what it does.
   `views/tooltips.nim` shows it in the design system's Tooltip.
 - **Arrows:** a menu, dropdown or fold-out shows a Design System chevron, never

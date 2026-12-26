@@ -50,11 +50,14 @@ EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
 
 // ----- Header -------------------------------------------------------------
 
+// D-121: no top padding — the panel body's 8px is the whole gap above the
+// first row (it was 8px more, 16px down).  Each row is a 24px toolbar row,
+// 8px apart and 8px above the line under the header.
 .ct-ext-header
   display: flex
   flex-direction: column
-  gap: 0.5rem
-  padding: PANEL_INSET PANEL_INSET 0.5rem
+  gap: PANEL_INSET
+  padding: 0 PANEL_INSET PANEL_INSET
   border-bottom: EXT_DIVIDER
 
 .ct-ext-title-row
@@ -62,6 +65,7 @@ EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
   align-items: center
   gap: CONTROL_GAP
   min-width: 0
+  min-height: CONTROL_HEIGHT_MD
 
 .ct-ext-title
   margin: 0

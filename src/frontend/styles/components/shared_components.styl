@@ -54,6 +54,30 @@ generateGap(prefix)
   // The control gap (CONTROL_GAP, 6px, button.styl) between a toolbar's controls.
   gap: CONTROL_GAP
 
+// THE PANEL TOOLBAR ROW (D-121): a panel's first row of controls — search
+// field, buttons, sub-tabs, a count.  One row for every panel, so the
+// spacing lives here and nowhere else:
+//   - its top is 8px below the panel's top: the panel body's padding
+//     (`.lm_content`, PANEL_INSET); the row adds nothing above itself;
+//   - 24px tall (CONTROL_HEIGHT_MD), its controls 24px and on one line,
+//     6px apart (CONTROL_GAP);
+//   - 8px in from both sides (PANEL_INSET);
+//   - 8px down to the panel's content (PANEL_INSET).
+// `ci/test/panel-spacing.cjs` measures every panel against these rules.
+.ct-panel-toolbar
+  display: flex
+  align-items: center
+  gap: CONTROL_GAP
+  flex: 0 0 auto
+  // Border-box, never content-box: the app's boxes take their sizing from
+  // their parent (`box-sizing: inherit`), so content-box here made the
+  // fields in the row add their padding to their 24px.
+  box-sizing: border-box
+  height: CONTROL_HEIGHT_MD
+  min-height: CONTROL_HEIGHT_MD
+  margin: 0 0 PANEL_INSET
+  padding: 0 PANEL_INSET
+
 [class*="ct-gap-"]
   display: flex
 

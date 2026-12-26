@@ -102,9 +102,13 @@ LL_CROSS_REF_BG = mix-ink(colors-ui-surface-base-panel, colors-editor-action-pri
   flex-wrap: wrap
   column-gap: LL_COLUMN_GAP
   row-gap: 0.25rem
-  min-height: 2rem
+  // The panel's toolbar row (D-121): its top 8px below the panel's top (the
+  // body's padding; nothing above it here), 24px controls, 8px down to the
+  // line under it.  It was a 32px band with 4px above a 20px Sync button,
+  // so it started 13.5px down.
+  min-height: "calc(%s + %s)" % (CONTROL_HEIGHT_MD PANEL_INSET)
   box-sizing: border-box
-  padding: 0.25rem PANEL_INSET
+  padding: 0 PANEL_INSET PANEL_INSET
   border-bottom: 0.0625rem solid LL_DIVIDER
   background-color: colors-ui-surface-base-panel
   font-family: FONT_UI
@@ -354,8 +358,9 @@ ll-sync-toggle()
   align-items: center
   justify-content: center
   flex: 0 0 auto
-  height: CONTROL_HEIGHT_XS
-  padding: 0 0.375rem
+  // 24px, the toolbar button (D-121; it was 20px).
+  height: CONTROL_HEIGHT_MD
+  padding: 0 PANEL_INSET
   box-sizing: border-box
   border-radius: CONTROL_RADIUS
   control-button()

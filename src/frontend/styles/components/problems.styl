@@ -14,35 +14,21 @@
   font-family: FONT_UI
   background: colors-ui-surface-base-panel
 
-// No top inset for Problems.  Every other panel opens with a row of controls
-// and gets PANEL_INSET (8px, button.styl) above it; Problems opens with a
-// header band — a full-width strip with its own background — which reads as
-// the panel's top edge, so it sits flush against that edge instead:
-//   * docked: right under the 4px resize handle (DOCK_BOTTOM_HANDLE_SIZE,
-//     auto_hide.styl — imported ahead of this file);
-//   * previewed on hover, and in the layout: at the top of the body.
-// Each container only ever holds the panel it is showing, so `:has()` here
-// cannot catch another panel.
-#auto-hide-docked-bottom-content:has(.problems-panel)
-  padding-top: DOCK_BOTTOM_HANDLE_SIZE
-
-#auto-hide-overlay-content:has(.problems-panel),
-.lm_content:has(.problems-panel)
-  padding-top: 0
-
 // -- Header bar --
 
+// The panel's toolbar row (D-121), as in every panel: its 24px counts and
+// filters start 8px below the panel's top (the body's padding, and the
+// dock's: problems.styl no longer takes it away) and stop 8px above the line
+// under them.  It was a band of its own colour, flush with the panel's top,
+// its contents 6px down.
 .problems-header
   display: flex
   align-items: center
   justify-content: space-between
-  // Content at the panel inset (PANEL_INSET, 8px, button.styl); the band runs
-  // edge to edge.  6px above the counts and filters, 4px below: the band sits
-  // flush against the panel's top edge (see the top of this file), so its own
-  // top padding is the only room its contents get there.
-  padding: 0.375rem PANEL_INSET 0.25rem
-  border-bottom: 0.0625rem solid colors-ui-surface-input-default
-  background: colors-ui-surface-primary-tertiary
+  min-height: "calc(%s + %s)" % (CONTROL_HEIGHT_MD PANEL_INSET)
+  padding: 0 PANEL_INSET PANEL_INSET
+  box-sizing: border-box
+  border-bottom: 0.0625rem solid colors-ui-border-secondary
   flex-shrink: 0
   user-select: none
 

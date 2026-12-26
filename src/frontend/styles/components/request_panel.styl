@@ -25,7 +25,8 @@
   gap: CONTROL_GAP
   // The panel inset (PANEL_INSET, 8px, button.styl) at the sides; no top of
   // its own — the dock's 8px (auto_hide.styl) is the whole gap above it.
-  padding: 0 PANEL_INSET 0.5em
+  // 8px under the controls to the line (D-121; 0.5em came to 6.5px).
+  padding: 0 PANEL_INSET PANEL_INSET
   flex-shrink: 0
   background: colors-ui-surface-base-panel
   border-bottom: 0.0625rem solid colors-ui-border-secondary

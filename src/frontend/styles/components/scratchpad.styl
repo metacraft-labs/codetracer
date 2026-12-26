@@ -203,12 +203,20 @@ SP_TIGHT = 0.25rem
 // The panel's bar: how much is pinned, and "Clear" (D-115), at the top
 // of the panel while anything is pinned.  Its ends line up with the rows'
 // chevrons and × (8px in: the container's padding; none of its own, D-116).
+//
+// D-121: it is the panel's toolbar row: 24px, its top 8px below the panel's
+// top (the body's padding; the container adds none above it), the Clear
+// button 24px like every toolbar button, 8px down to the first value (the
+// container's gap).  It used to start 18px down (the container's own 8px
+// on top of the body's, and a 20px button centred in the 24px bar) with
+// 10px under it.
 .scratchpad-bar
   display: flex
   align-items: center
   justify-content: space-between
   gap: PANEL_INSET
-  min-height: 1.5rem
+  height: CONTROL_HEIGHT_MD
+  flex: 0 0 auto
   padding: 0
   font-family: FONT_UI
   font-size: 0.75rem
@@ -250,7 +258,9 @@ SP_TIGHT = 0.25rem
   // other.  The value list's `height: 100%` (calltrace.styl) made it fill the
   // panel even when empty, which pushed the chains to the bottom.
   overflow-y: auto
-  padding: PANEL_INSET
+  // No top padding (D-121): the panel body's 8px is the whole gap above the
+  // first row, in every panel.  8px at the sides and the bottom.
+  padding: 0 PANEL_INSET PANEL_INSET
   gap: PANEL_INSET
 
   > .value-components-container
