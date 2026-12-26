@@ -243,7 +243,7 @@ fn trace_with_a_scalar_a_sequence_and_a_struct() -> (Db, TempDir) {
 
 fn handler_with_trace(db: Db) -> Handler {
     let reader: Arc<dyn db_backend::trace_reader::TraceReader> = Arc::new(InMemoryTraceReader::new(db));
-    Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false)
+    Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false)
 }
 
 /// Render a wire `Value` the way a frontend does.

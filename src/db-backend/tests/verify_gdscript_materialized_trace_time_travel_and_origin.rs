@@ -147,7 +147,7 @@ fn local_int_at(reader: &Arc<dyn TraceReader>, step: StepId, name: &str) -> i64 
 
 fn run_origin(reader: Arc<dyn TraceReader>, variable_name: &str, query_step: i64) -> OriginChain {
     let mut session = MaterializedReplaySession::new(reader);
-    let mut expr_loader = ExprLoader::new(CoreTrace::default());
+    let mut expr_loader = ExprLoader::reading_host(CoreTrace::default());
     let patterns = PatternSet::built_in();
     let args = CtOriginChainArguments {
         variable_name: variable_name.to_string(),

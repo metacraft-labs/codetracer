@@ -250,7 +250,7 @@ fn walked_function_last(reader: &dyn TraceReader, start: i64, call_key: CallKey)
 }
 
 fn loader() -> ExprLoader {
-    ExprLoader::new(CoreTrace::default())
+    ExprLoader::reading_host(CoreTrace::default())
 }
 
 /// The issue's cause, at the layer it lives in: `load_location` over many steps
@@ -308,7 +308,7 @@ fn a_browser_call_flow_over_a_long_column_aware_call_reads_the_trace_a_bounded_n
     location.rr_ticks = RRTicks(f.run_start.0);
 
     let mut replay = MaterializedReplaySession::new(Arc::clone(&reader));
-    let mut flow_preloader = FlowPreloader::new();
+    let mut flow_preloader = FlowPreloader::reading_host();
     let before = function_last_step_reads_on_this_thread();
     let flow = flow_preloader.load(location, FlowMode::Call, TraceKind::Materialized, &mut replay);
     let reads = function_last_step_reads_on_this_thread() - before;

@@ -49,6 +49,7 @@ impl TracepointTestRunner {
         let _caps = client.initialize()?;
 
         client.launch(LaunchRequestArguments {
+            host_source_reads: Some(true),
             trace_folder: Some(launch_folder),
             ct_rr_worker_exe: Some(ct_rr_worker_exe),
             ..Default::default()

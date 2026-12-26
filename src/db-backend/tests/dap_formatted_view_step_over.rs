@@ -330,7 +330,8 @@ fn invoke_dap_next(handler: &mut Handler, granularity: Option<&str>) -> StepId {
 fn build_handler(activate_formatted_view: bool, trace_dir: &PathBuf) -> Handler {
     let (reader, _recorded_path) = build_trace(trace_dir);
     write_srcview_container(trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.load_sourcemaps(trace_dir);
     handler.load_source_views(trace_dir);
     if activate_formatted_view {

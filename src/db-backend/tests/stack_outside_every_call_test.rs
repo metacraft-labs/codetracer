@@ -82,6 +82,7 @@ fn open(trace: &Path) -> (Value, Vec<Value>) {
     client.initialize().expect("initialize");
     client
         .launch(LaunchRequestArguments {
+            host_source_reads: Some(true),
             trace_folder: Some(trace.to_path_buf()),
             ..Default::default()
         })

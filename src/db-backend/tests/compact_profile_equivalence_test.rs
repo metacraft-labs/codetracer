@@ -499,7 +499,7 @@ fn probes() -> Vec<Probe> {
             out.join("|")
         }),
         ("to_call", |r| {
-            let mut loader = ExprLoader::new(CoreTrace::default());
+            let mut loader = ExprLoader::reading_host(CoreTrace::default());
             let mut out = Vec::new();
             for call in r.calls_iter().cloned().collect::<Vec<_>>() {
                 out.push(format!("{:?}", r.to_call(&call, &mut loader)));
@@ -512,7 +512,7 @@ fn probes() -> Vec<Probe> {
         // and the paths are identical in both containers for the reason given
         // on `workdir` above.
         ("load_location", |r| {
-            let mut loader = ExprLoader::new(CoreTrace::default());
+            let mut loader = ExprLoader::reading_host(CoreTrace::default());
             let mut out = Vec::new();
             for id in probe_steps(r) {
                 for key in probe_valid_calls(r) {

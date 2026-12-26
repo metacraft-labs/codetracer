@@ -365,6 +365,7 @@ impl FlowTestRunner {
         );
 
         client.launch(LaunchRequestArguments {
+            host_source_reads: Some(true),
             trace_folder: Some(launch_folder),
             ct_rr_worker_exe: Some(ct_rr_worker_exe),
             ..Default::default()
@@ -416,6 +417,7 @@ impl FlowTestRunner {
         let _caps = client.initialize()?;
 
         client.launch(LaunchRequestArguments {
+            host_source_reads: Some(true),
             trace_folder: Some(trace_dir.to_path_buf()),
             ..Default::default()
         })?;

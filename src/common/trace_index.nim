@@ -1778,6 +1778,29 @@ proc updateOwnContainerStamp*(recordingId, outputFolder: string; test: bool) =
                 WHERE recording_id = ? AND output_folder = ?""",
           containerStamp(outputFolder), recordingId, expandFilename(outputFolder))
 
+proc isOwnRecordingFolder*(folder: string; test: bool): bool =
+  ## Whether `folder`, links resolved, is the folder of a recording that is
+  ## own (`isOwnRecording`): one the record command registered on this
+  ## machine there, whose container is still the one it registered. False
+  ## when the folder is not there or the index cannot tell.
+  let resolved =
+    try: expandFilename(folder)
+    except OSError: return false
+  var ids: seq[string] = @[]
+  block:
+    let db = ensureDB(test)
+    defer: db.close()
+    try:
+      for row in db.getAllRows(sql"""SELECT recording_id FROM own_recordings
+                                     WHERE output_folder = ?""", resolved):
+        ids.add row[0]
+    except DbError:
+      return false
+  for id in ids:
+    if isOwnRecording(id, resolved, test):
+      return true
+  false
+
 proc ownContainerIdAt*(folder: string; test: bool): string =
   ## The id written in the container of the recording the record command
   ## registered on this machine in `folder` (links resolved), when the index

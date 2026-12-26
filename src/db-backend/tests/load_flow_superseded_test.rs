@@ -139,7 +139,8 @@ fn entry_location(trace_folder: &Path) -> Value {
     let mut server = Server::start();
     server.send("initialize", json!({}));
     server.send("configurationDone", json!({}));
-    server.send("launch", json!({ "traceFolder": trace_folder }));
+    let launch = json!({ "traceFolder": trace_folder, "hostSourceReads": true });
+    server.send("launch", launch);
     let deadline = Instant::now() + BUDGET;
     let mut seen = Vec::new();
     while let Some(message) = server.next(deadline, &seen) {
@@ -161,7 +162,8 @@ fn only_the_newest_of_the_queued_load_flows_runs() {
     let mut server = Server::start();
     server.send("initialize", json!({}));
     server.send("configurationDone", json!({}));
-    server.send("launch", json!({ "traceFolder": trace_folder }));
+    let launch = json!({ "traceFolder": trace_folder, "hostSourceReads": true });
+    server.send("launch", launch);
     let flow = json!({ "flowMode": "call", "location": location });
     let seqs: Vec<i64> = (0..4).map(|_| server.send("ct/load-flow", flow.clone())).collect();
     let newest = *seqs.last().unwrap();

@@ -128,6 +128,7 @@ for line in reader:
     client.initialize().expect("initialize");
     client
         .launch(LaunchRequestArguments {
+            host_source_reads: Some(true),
             trace_folder: Some(trace),
             ct_rr_worker_exe: Some(worker),
             ..Default::default()

@@ -21,7 +21,7 @@
 //! # No mocks
 //!
 //! No mocks. It opens the real committed `.ct` through the production
-//! `CTFSTraceReader::open` + `Handler::construct_with_reader(
+//! `CTFSTraceReader::open` + `Handler::construct_with_reader_reading_host(
 //! TraceKind::Materialized, …)` code path and issues real
 //! `CtOriginChainArguments` / `CtLoadLocalsArguments` DAP requests,
 //! decoding the wire responses the Nim ViewModel consumes.
@@ -112,7 +112,7 @@ fn open_reader() -> Arc<dyn TraceReader> {
 /// `gf_values` does not carry — GF10 is not implemented).
 fn build_handler(reader: Arc<dyn TraceReader>) -> Handler {
     let ct = fixture_ct();
-    let mut handler = Handler::construct_with_reader(
+    let mut handler = Handler::construct_with_reader_reading_host(
         TraceKind::Materialized,
         RecreatorArgs::default(),
         Arc::clone(&reader),

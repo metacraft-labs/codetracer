@@ -582,7 +582,8 @@ func routeReviewCollect*(recordingsDir: string,
   # kind cannot be added and silently produce an empty dataset.
   result.collector = rcvMaterialized
 
-func materializedCollectorArgs*(plan: ReviewPlan): seq[string] =
+func materializedCollectorArgs*(plan: ReviewPlan;
+                                hostReadsFor: seq[string] = @[]): seq[string] =
   ## argv for the db-backend collector, in ITS spelling, starting at the
   ## `review-collect` verb.
   ##
@@ -616,11 +617,16 @@ func materializedCollectorArgs*(plan: ReviewPlan): seq[string] =
     result.add(@["--preset", plan.preset])
   if plan.progress:
     result.add("--progress")
+  # The recordings whose sources may also be read at their recorded paths on
+  # this host: those `ct record` made on this machine (`ownRecordingFolders`).
+  for folder in hostReadsFor:
+    result.add(@["--host-source-reads-for", folder])
 
 when not defined(js):
   import std/[os, osproc]
   import ../common/[paths, ct_state_dir]
   import review_session
+  import trace/own_folders
 
   const
     NativeReplayExeEnvVar* = "CODETRACER_NATIVE_REPLAY_PATH"
@@ -758,7 +764,9 @@ when not defined(js):
     if exe.len == 0:
       stderr.writeLine(missingReplayServerMessage())
       return 1
-    let process = startProcess(exe, args = materializedCollectorArgs(plan),
+    let own = ownRecordingFolders(plan.recordingsDir,
+      surveyRecordings(plan.recordingsDir))
+    let process = startProcess(exe, args = materializedCollectorArgs(plan, own),
       options = {poParentStreams})
     result = waitForExit(process)
     close(process)

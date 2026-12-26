@@ -16,7 +16,7 @@ use db_backend::task::TraceKind;
 use serde_json::{Value, json};
 
 fn default_handler(folder: &Path) -> Handler {
-    let mut handler = Handler::new(
+    let mut handler = Handler::new_reading_host(
         TraceKind::Materialized,
         RecreatorArgs::default(),
         Box::new(Db::new(&PathBuf::from(""))),

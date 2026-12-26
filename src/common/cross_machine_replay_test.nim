@@ -327,3 +327,16 @@ suite "M-REC-10 — cross-machine replay integration gate":
       checkpoint(stdoutStr & stderrStr)
       check ok
       check "PASS" in stdoutStr
+
+  test "ct review collect names only own recordings for reads on this host":
+    ## `ownRecordingFolders`, links resolved: see the helper's scenario.
+    if helperBin.len == 0:
+      skip()
+    else:
+      let home = makeTmpHome("reviewOwnFolders")
+      defer: removeDir(home)
+      let (ok, stdoutStr, stderrStr) = runScenario(
+        helperBin, @["review-own-folders"], home)
+      checkpoint(stdoutStr & stderrStr)
+      check ok
+      check "PASS" in stdoutStr

@@ -3771,6 +3771,9 @@ proc handleDapLiveSessionSelected(response: JsObject; sendInitialize: bool) =
     liveRecordingDir: response["liveRecordingDir"],
     rawDiffIndex: data.startOptions.rawDiffIndex,
     ctRRWorkerExe: data.rrBackendPath,
+    # The program is recorded here, live, at this user's request: its
+    # sources are this machine's own files.
+    hostSourceReads: true,
   })
 
 proc shouldInitializeForDapSelection(): bool =

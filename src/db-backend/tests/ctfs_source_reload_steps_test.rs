@@ -324,7 +324,7 @@ fn annotation_only_trace_has_no_source_location_or_navigation_destination() {
         assert!(view.last_step_id().is_none());
         let mut session = MaterializedReplaySession::new(view);
         session.run_to_entry().unwrap();
-        let mut loader = db_backend::expr_loader::ExprLoader::new(db_backend::task::CoreTrace::default());
+        let mut loader = db_backend::expr_loader::ExprLoader::reading_host(db_backend::task::CoreTrace::default());
         assert_eq!(
             session.load_location(&mut loader).unwrap(),
             db_backend::task::Location::default()

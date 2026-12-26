@@ -44,7 +44,7 @@ use std::process::Command;
 mod test_harness;
 
 use db_backend::deepreview::cli::{ReviewCollectArgs, discover_recordings};
-use db_backend::deepreview::collector::{CollectOptions, collect};
+use db_backend::deepreview::collector::{CollectOptions, collect, source_access_for};
 use db_backend::deepreview::json::DeepReviewData;
 use db_backend::deepreview::unified_diff::parse_unified_diff;
 
@@ -145,6 +145,9 @@ fn collect_fixture(fixture: &Fixture, output_name: &str) -> DeepReviewData {
         recordings: fixture.recordings.clone(),
         output: output.clone(),
         progress: false,
+        // The fixture is recorded on this host: its sources are read where
+        // they are, as for a recording `ct record` made here.
+        host_reads_for: vec![fixture.recordings.join("run-1")],
         ..ReviewCollectArgs::default()
     };
     let report = db_backend::deepreview::cli::run(&args).expect("collection");
@@ -171,6 +174,8 @@ fn collect_recordings(fixture: &Fixture, recordings: &[PathBuf]) -> DeepReviewDa
         diff: parse_unified_diff(&fixture_patch(fixture)),
         repo_root: Some(fixture.repo.clone()),
         progress: false,
+        // Recorded on this host, as in `collect_fixture`.
+        host_reads_for: recordings.to_vec(),
         ..CollectOptions::default()
     };
     let (data, report) = collect(&options).expect("collection");
@@ -488,6 +493,8 @@ diff --git a/src/main.nr b/src/main.nr
         diff: parse_unified_diff(patch),
         repo_root: Some(fixture.repo.clone()),
         progress: false,
+        // Recorded on this host, as in `collect_fixture`.
+        host_reads_for: discover_recordings(&fixture.recordings).expect("discovery"),
         ..CollectOptions::default()
     };
     assert_eq!(options.recordings.len(), 2, "both directories look like recordings");
@@ -524,6 +531,8 @@ new file mode 100644
         diff: parse_unified_diff(patch),
         repo_root: Some(fixture.repo.clone()),
         progress: false,
+        // Recorded on this host, as in `collect_fixture`.
+        host_reads_for: discover_recordings(&fixture.recordings).expect("discovery"),
         ..CollectOptions::default()
     };
     let (data, _) = collect(&options).expect("collection");
@@ -627,6 +636,8 @@ fn a_patch_file_names_no_commits_so_the_dataset_carries_none() {
         recordings: fixture.recordings.clone(),
         output: output.clone(),
         progress: false,
+        // Recorded on this host, as in `collect_fixture`.
+        host_reads_for: vec![fixture.recordings.join("run-1")],
         ..ReviewCollectArgs::default()
     };
     db_backend::deepreview::cli::run(&args).expect("collection");
@@ -752,6 +763,8 @@ fn a_python_recording_reviews_the_way_a_noir_one_does() {
         recordings: recordings.clone(),
         output: out_dir.clone(),
         progress: false,
+        // Recorded on this host, as in `collect_fixture`.
+        host_reads_for: vec![recording.clone()],
         ..ReviewCollectArgs::default()
     };
     let report = db_backend::deepreview::cli::run(&args).expect("collection");
@@ -840,6 +853,8 @@ diff --git a/src/main.nr b/src/main.nr
         diff: parse_unified_diff(patch),
         repo_root: Some(fixture.repo.clone()),
         progress: false,
+        // Recorded on this host, as in `collect_fixture`.
+        host_reads_for: discover_recordings(&fixture.recordings).expect("discovery"),
         max_flows_per_function: 0,
         ..CollectOptions::default()
     };
@@ -851,4 +866,178 @@ diff --git a/src/main.nr b/src/main.nr
     options.max_flows_per_function = 16;
     let (full, _) = collect(&options).expect("collection");
     assert_eq!(full.files[0].flow.len(), 1);
+}
+
+/// A scratch folder of this test's own, made empty.
+fn scratch_root(tag: &str) -> PathBuf {
+    let name = format!("rv4-access-{tag}-{}", std::process::id());
+    let root = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("mkdir scratch");
+    root
+}
+
+#[test]
+fn a_recording_ct_does_not_name_is_read_only_from_its_copies() {
+    let root = scratch_root("refused");
+    let named = root.join("named");
+    let other = root.join("other");
+    std::fs::create_dir_all(named.join("files")).expect("mkdir named");
+    std::fs::create_dir_all(other.join("files")).expect("mkdir other");
+    let real = |p: &Path| std::fs::canonicalize(p).expect("canonicalize");
+    let options = CollectOptions {
+        recordings: vec![named.clone(), other.clone()],
+        host_reads_for: vec![named.clone()],
+        ..CollectOptions::default()
+    };
+
+    // Control: the recording ct names reads its recorded paths too.
+    let access = source_access_for(&options, &named);
+    assert!(access.host_reads_allowed(), "the named recording reads the host");
+    assert_eq!(access.files_root, Some(real(&named).join("files")));
+
+    let access = source_access_for(&options, &other);
+    assert!(
+        !access.host_reads_allowed(),
+        "a recording not named reads only its copies"
+    );
+    assert_eq!(access.files_root, Some(real(&other).join("files")));
+
+    // With nothing named, no recording reads the host.
+    let none = CollectOptions {
+        recordings: vec![named.clone()],
+        ..CollectOptions::default()
+    };
+    assert!(!source_access_for(&none, &named).host_reads_allowed());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The dataset's text of the fixture's one review file, collected with no
+/// repository, so it can come only from the recording's own copy.
+fn copy_text(fixture: &Fixture) -> String {
+    let options = CollectOptions {
+        recordings: vec![fixture.recordings.join("run-1")],
+        diff: parse_unified_diff(&fixture_patch(fixture)),
+        progress: false,
+        ..CollectOptions::default()
+    };
+    let (data, _) = collect(&options).expect("collection");
+    data.files[0].source_content.clone()
+}
+
+#[cfg(unix)]
+#[test]
+fn the_source_text_comes_only_from_the_recordings_own_copy() {
+    let fixture = build_fixture("copy-text");
+    let files = fixture.recordings.join("run-1").join("files");
+    let source = fixture.repo.join("src/main.nr");
+    let recorded = std::fs::canonicalize(&source).expect("canonicalize");
+    let relative = recorded.strip_prefix("/").expect("an absolute path");
+    let copy = files.join(relative);
+    let copy_folder = copy.parent().expect("a parent").to_path_buf();
+    let outside = fixture.root.join("outside.nr");
+    std::fs::write(&outside, "OUTSIDE\n").expect("write outside");
+
+    // Control: a copy of the recording's own is its text.
+    let _ = std::fs::remove_dir_all(&files);
+    std::fs::create_dir_all(&copy_folder).expect("mkdir copy");
+    std::fs::write(&copy, "COPY\n").expect("write copy");
+    assert_eq!(copy_text(&fixture), "COPY\n");
+
+    // A link in the copy's place is not followed.
+    std::fs::remove_file(&copy).expect("remove copy");
+    std::os::unix::fs::symlink(&outside, &copy).expect("link copy");
+    assert!(
+        !copy_text(&fixture).contains("OUTSIDE"),
+        "a link in files/ was followed"
+    );
+
+    // Nor is a `files` that is itself a link to a folder holding the file.
+    let elsewhere = fixture.root.join("elsewhere");
+    let planted = elsewhere.join(relative);
+    let planted_folder = planted.parent().expect("a parent");
+    std::fs::create_dir_all(planted_folder).expect("mkdir elsewhere");
+    std::fs::copy(&outside, &planted).expect("copy outside");
+    std::fs::remove_dir_all(&files).expect("remove files");
+    std::os::unix::fs::symlink(&elsewhere, &files).expect("link files");
+    assert!(!copy_text(&fixture).contains("OUTSIDE"), "a files link was followed");
+}
+
+/// Collect the fixture's one recording, naming `host_reads_for` as ct would.
+fn collect_naming(fixture: &Fixture, host_reads_for: Vec<PathBuf>) -> DeepReviewData {
+    let options = CollectOptions {
+        recordings: vec![fixture.recordings.join("run-1")],
+        diff: parse_unified_diff(&fixture_patch(fixture)),
+        repo_root: Some(fixture.repo.clone()),
+        progress: false,
+        host_reads_for,
+        ..CollectOptions::default()
+    };
+    let (data, report) = collect(&options).expect("collection");
+    assert_eq!(report.recordings_collected, 1);
+    data
+}
+
+#[test]
+fn a_recording_ct_does_not_name_reads_no_source_it_carries_no_copy_of() {
+    let fixture = build_fixture("copies-only");
+    let run = fixture.recordings.join("run-1");
+    // Only the host holds the source: the recording carries no copy of it.
+    let _ = std::fs::remove_dir_all(run.join("files"));
+    assert!(!run.join("files").exists());
+
+    // Control: named, the source is read where it was recorded, and the
+    // loop it holds is found (a loop comes only from a parsed source).
+    let named = collect_naming(&fixture, vec![run.clone()]);
+    assert_eq!(named.files[0].loops.len(), 1, "the named recording's loop");
+
+    let not_named = collect_naming(&fixture, vec![]);
+    assert!(
+        not_named.files[0].loops.is_empty(),
+        "a recording not named read its source from the host"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_named_folder_is_compared_with_every_link_resolved() {
+    let root = scratch_root("links");
+    let named = root.join("named");
+    let other = root.join("other");
+    std::fs::create_dir_all(&named).expect("mkdir named");
+    std::fs::create_dir_all(&other).expect("mkdir other");
+    let to_named = root.join("to-named");
+    let to_other = root.join("to-other");
+    std::os::unix::fs::symlink(&named, &to_named).expect("link to named");
+    std::os::unix::fs::symlink(&other, &to_other).expect("link to other");
+
+    // ct names the folder with links resolved; the collector may reach it
+    // through a link, and it is the same recording.
+    let options = CollectOptions {
+        host_reads_for: vec![named.clone()],
+        ..CollectOptions::default()
+    };
+    assert!(source_access_for(&options, &to_named).host_reads_allowed());
+    // A link that leads to another folder is that folder.
+    assert!(!source_access_for(&options, &to_other).host_reads_allowed());
+
+    // A named link is its target: once it leads elsewhere, the named folder
+    // is not reached through it.
+    let through_link = CollectOptions {
+        host_reads_for: vec![to_named.clone()],
+        ..CollectOptions::default()
+    };
+    assert!(source_access_for(&through_link, &named).host_reads_allowed());
+    std::fs::remove_file(&to_named).expect("remove link");
+    std::os::unix::fs::symlink(&other, &to_named).expect("link to other");
+    assert!(!source_access_for(&through_link, &named).host_reads_allowed());
+
+    // A folder that is not there is not named, even by its own path.
+    let gone = root.join("gone");
+    let missing = CollectOptions {
+        host_reads_for: vec![gone.clone()],
+        ..CollectOptions::default()
+    };
+    assert!(!source_access_for(&missing, &gone).host_reads_allowed());
+    let _ = std::fs::remove_dir_all(&root);
 }

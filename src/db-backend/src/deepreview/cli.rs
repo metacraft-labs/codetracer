@@ -44,6 +44,9 @@ pub struct ReviewCollectArgs {
     pub preset: Option<String>,
     pub progress: bool,
     pub session_title: Option<String>,
+    /// Recordings whose sources may also be read at their recorded paths on
+    /// this host (`CollectOptions::host_reads_for`).
+    pub host_reads_for: Vec<PathBuf>,
 }
 
 /// Collection detail levels, matching the native collector's names.
@@ -210,6 +213,7 @@ pub fn run(args: &ReviewCollectArgs) -> Result<CollectReport, Box<dyn Error>> {
         base_commit_sha: source.base_commit_sha,
         session_title: args.session_title.clone().unwrap_or_default(),
         progress: args.progress,
+        host_reads_for: args.host_reads_for.clone(),
         ..CollectOptions::default()
     };
     if let Some(preset) = &args.preset {

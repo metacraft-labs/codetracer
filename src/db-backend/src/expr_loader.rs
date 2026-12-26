@@ -1058,6 +1058,14 @@ impl ExprLoader {
         Self::with_source_access(trace, SourceAccessHandle::default())
     }
 
+    /// A loader that may read recorded paths on this host (see
+    /// [`crate::source_access::SourceAccess::reading_host`]). [`Self::new`]
+    /// reads only the recording's own copies.
+    pub fn reading_host(trace: CoreTrace) -> Self {
+        let access = SourceAccessHandle::new(crate::source_access::SourceAccess::reading_host());
+        Self::with_source_access(trace, access)
+    }
+
     /// A loader that reads source text under a session's rule.
     pub fn with_source_access(trace: CoreTrace, source_access: SourceAccessHandle) -> Self {
         ExprLoader {
@@ -1088,14 +1096,21 @@ impl ExprLoader {
     /// The spelling of a recorded path the origin code probes: under the
     /// recorded working directory when that file is reachable, else the
     /// recorded path as given ([`crate::db::source_probe_path`]). With host
-    /// reads off nothing on this host is consulted to choose (the
-    /// working-directory spelling is used; the recording's copies are found
-    /// from it by suffix), so a recorded path is never stat'ed there.
+    /// reads off nothing on this host is consulted to choose: only the
+    /// in-memory VFS, which holds the recording's own bytes (a browser host
+    /// fills it from the recording), decides between the two spellings, and
+    /// otherwise the working-directory spelling is used (the recording's
+    /// copies are found from it by suffix). A recorded path is never stat'ed
+    /// on this host.
     pub fn source_probe_path(&self, workdir: &Path, path_str: &str) -> PathBuf {
         if self.source_access.get().host_reads_allowed() {
-            crate::db::source_probe_path(workdir, path_str)
+            return crate::db::source_probe_path(workdir, path_str);
+        }
+        let joined = workdir.join(path_str);
+        if vfs_source_text(&joined).is_none() && vfs_source_text(Path::new(path_str)).is_some() {
+            PathBuf::from(path_str)
         } else {
-            workdir.join(path_str)
+            joined
         }
     }
 
@@ -2923,35 +2938,30 @@ impl ExprLoader {
                     None => Err(format!("{}: {}", path.display(), HOST_READS_REFUSED).into()),
                 };
             }
-            let read_path = self.find_real_path(path);
-            info!("try to read {read_path:?}");
-            let source_result = fs::read_to_string(&read_path);
-            match source_result {
+            // An imported recording's own copy comes first, read as every
+            // copy is (`SourceAccess::read_recording_copy`: inside its
+            // folder, no link followed); then the recorded path on this host.
+            if self.trace.imported
+                && let Some(text) = access.read_recording_copy(path)
+            {
+                return Ok(text);
+            }
+            info!("try to read {path:?}");
+            match fs::read_to_string(path) {
                 Ok(source_code) => Ok(source_code),
                 Err(e) => {
                     // The recording's own copy, if the host pushed one. Tried
                     // only AFTER the filesystem so that a native session keeps
-                    // reading the working tree exactly as it did before; in a
-                    // browser the read above is `Unsupported` for every path,
-                    // so this is the only branch that can ever succeed there.
-                    if let Some(text) = vfs_source_text(&read_path) {
+                    // reading the working tree; in a browser the read above is
+                    // `Unsupported` for every path, so this is the only branch
+                    // that can ever succeed there.
+                    if let Some(text) = vfs_source_text(&self.find_real_path(path)) {
                         return Ok(text);
                     }
                     if let Some(text) = vfs_source_text(path) {
                         return Ok(text);
                     }
-                    if self.trace.imported {
-                        // trying with original path
-                        // instead of trace source one
-                        // if we fail again, we return error with ?
-                        // for the whole function
-                        info!("now try to read {path:?}");
-                        Ok(fs::read_to_string(path)?)
-                    } else {
-                        // we tried the original path if not imported
-                        // directly return the error
-                        Err(e.into())
-                    }
+                    Err(e.into())
                 }
             }
         } else {
@@ -3290,8 +3300,13 @@ impl ExprLoader {
         }
         let access = self.source_access.get();
         updated_location.missing_path = if access.host_reads_allowed() {
-            let real_path = self.find_real_path(path_buf);
-            !source_is_reachable(&real_path)
+            // For an imported recording, whether it carries the copy (read as
+            // every copy is); otherwise whether the recorded path is there.
+            if self.trace.imported {
+                !access.has_recording_copy(path_buf)
+            } else {
+                !source_is_reachable(path_buf)
+            }
         } else {
             // Whether the RECORDING carries the file: the host is not asked,
             // so a location does not report whether a listed host file exists.
@@ -3912,7 +3927,7 @@ mod tests {
 "#,
         )?;
         let path = file.path().to_path_buf();
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&path)?;
         assert_eq!(loader.processed_files[&path].loop_shapes.len(), 4);
         for (first, last) in [(2, 5), (6, 8), (9, 11)] {
@@ -3931,7 +3946,7 @@ mod tests {
         let file_path = tmp_dir.join("each_loop_test.rb");
         fs::write(&file_path, "arr = [1]\narr.each do |x|\n  puts x\nend\n")?;
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path)?;
 
         let info = &loader.processed_files[&file_path];
@@ -3950,7 +3965,7 @@ mod tests {
         let file_path = tmp_dir.join("main_func_test.js");
         fs::write(&file_path, "const x = 10;\nconsole.log(x);")?;
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path)?;
 
         let loc = Location {
@@ -3994,7 +4009,7 @@ when isMainModule:
         let file_path = tmp_dir.join("nim_func_test.nim");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4035,7 +4050,7 @@ main()
         let file_path = tmp_dir.join("nim_proc_vars.nim");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4107,7 +4122,7 @@ main()
         let file_path = tmp_dir.join("nim_proc_test.nim");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4173,7 +4188,7 @@ func main() {
         let file_path = tmp_dir.join("go_var_test.go");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4266,7 +4281,7 @@ print("Result:", result)
         let file_path = tmp_dir.join("python_func_test.py");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4326,7 +4341,7 @@ x = 10
         let file_path = tmp_dir.join("python_import_test.py");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4366,7 +4381,7 @@ y = 20
         let file_path = tmp_dir.join("python_class_test.py");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4420,7 +4435,7 @@ puts "Result: #{result}"
         let file_path = tmp_dir.join("ruby_func_test.rb");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4478,7 +4493,7 @@ y = 10
         let file_path = tmp_dir.join("ruby_method_def_test.rb");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4533,7 +4548,7 @@ console.log("Result:", result);
         let file_path = tmp_dir.join("js_func_test.js");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4606,7 +4621,7 @@ contract FlowTest {
 "#;
         let file_path = std::env::temp_dir().join(format!("sol_vars_{}.sol", std::process::id()));
         fs::write(&file_path, code).unwrap();
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
         let info = &loader.processed_files[&file_path];
         let all_vars: Vec<String> = info.variables.values().flatten().cloned().collect();
@@ -4641,7 +4656,7 @@ var y = 10;
         let file_path = tmp_dir.join("js_func_decl_test.js");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4680,7 +4695,7 @@ var y = 20;
         let file_path = tmp_dir.join("js_class_test.js");
         fs::write(&file_path, code).unwrap();
 
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&file_path).unwrap();
 
         let info = &loader.processed_files[&file_path];
@@ -4712,7 +4727,7 @@ mod flow_fixture_extraction_tests {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("test-programs")
             .join(fixture);
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&path).unwrap();
         loader.processed_files[&path]
             .variables
@@ -4791,7 +4806,7 @@ mod flow_fixture_extraction_tests {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("test-programs")
             .join("solidity/solidity_flow_test.sol");
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&path).unwrap();
         let location = Location {
             path: path.to_string_lossy().to_string(),
@@ -4818,7 +4833,7 @@ mod flow_fixture_extraction_tests {
              print(\"done\")\n",
         )
         .unwrap();
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&path).unwrap();
         let location = Location {
             path: path.to_string_lossy().to_string(),
@@ -4859,7 +4874,7 @@ mod flow_fixture_extraction_tests {
              }\n",
         )
         .unwrap();
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&path).unwrap();
         let location = Location {
             path: path.to_string_lossy().to_string(),
@@ -4905,7 +4920,7 @@ mod flow_fixture_extraction_tests {
              }\n",
         )
         .unwrap();
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&path).unwrap();
         let by_line: HashMap<usize, Vec<String>> = loader.processed_files[&path]
             .variables
@@ -4973,7 +4988,7 @@ mod load_failure_memo_tests {
         let dir = tempfile::tempdir().unwrap();
         for attempt in 0..50 {
             let path = dir.path().join(format!("appears_later_{attempt}.py"));
-            let mut loader = ExprLoader::new(CoreTrace::default());
+            let mut loader = ExprLoader::reading_host(CoreTrace::default());
             let quiet_from = crate::vfs::vfs_generation();
             let first = loader.load_file(&path).expect_err("the file does not exist yet");
             std::fs::write(&path, "x = 1\n").unwrap();
@@ -5020,13 +5035,49 @@ mod load_failure_memo_tests {
             .expect("the files root recorded on the shared rule now carries the copy");
     }
 
+    /// With host reads allowed, an imported recording's copy is read as every
+    /// copy is: a `files` that is a link holds no copy, so the source comes
+    /// from its recorded path on this host, not from the link's target.
+    #[cfg(unix)]
+    #[test]
+    fn with_host_reads_a_files_link_is_not_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = dir.path().join("host/app.py");
+        std::fs::create_dir_all(host.parent().unwrap()).unwrap();
+        std::fs::write(&host, "host = 1\n").unwrap();
+        let relative = host.strip_prefix("/").unwrap();
+        let recording = dir.path().join("recording");
+        let files = recording.join("files");
+        let elsewhere = dir.path().join("elsewhere");
+        let planted = elsewhere.join(relative);
+        std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+        std::fs::write(&planted, "elsewhere = 1\n").unwrap();
+        std::fs::create_dir_all(&recording).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &files).unwrap();
+        let trace = CoreTrace {
+            imported: true,
+            trace_output_folder: recording.display().to_string(),
+            ..CoreTrace::default()
+        };
+        let loader = ExprLoader::reading_host(trace.clone());
+        loader.source_access().set_files_root(Some(files.clone()));
+        assert_eq!(loader.file_source_code(&host).unwrap(), "host = 1\n");
+
+        // Control: the same copy in a folder of the recording's own is read.
+        std::fs::remove_file(&files).unwrap();
+        std::fs::rename(&elsewhere, &files).unwrap();
+        let loader = ExprLoader::reading_host(trace);
+        loader.source_access().set_files_root(Some(files.clone()));
+        assert_eq!(loader.file_source_code(&host).unwrap(), "elsewhere = 1\n");
+    }
+
     /// Changing the source-reading rule forgets the failures made under the
     /// old one, as it forgets the loads.
     #[test]
     fn a_new_source_access_rule_forgets_failures() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("appears_later.py");
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         assert!(loader.load_file(&path).is_err());
         std::fs::write(&path, "x = 1\n").unwrap();
         let rule = loader.source_access().clone();
@@ -5067,7 +5118,7 @@ fn main(initial_shield: Field, asteroid_masses: pub [Field; 8]) -> pub bool {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("shield.nr");
         std::fs::write(&path, src).unwrap();
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&path).expect("load shield.nr");
         let vars_at = |line: i64| -> Vec<String> {
             loader.processed_files[&path]
@@ -5101,7 +5152,7 @@ fn main(initial_shield: Field, asteroid_masses: pub [Field; 8]) -> pub bool {
 
     #[test]
     fn get_current_language_maps_cairo_circom_leo_and_sway_extensions() {
-        let loader = ExprLoader::new(CoreTrace::default());
+        let loader = ExprLoader::reading_host(CoreTrace::default());
         assert_eq!(loader.get_current_language(Path::new("src/vault.cairo")), Lang::Cairo);
         assert_eq!(
             loader.get_current_language(Path::new("circuits/mixer.circom")),
@@ -5126,7 +5177,7 @@ fn compute_reward(stake: u128, rate: u128) -> u128 {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("vault.cairo");
         std::fs::write(&path, src).unwrap();
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&path).expect("load vault.cairo");
         let vars_at = |line: i64| -> Vec<String> {
             loader.processed_files[&path]
@@ -5147,7 +5198,7 @@ fn compute_reward(stake: u128, rate: u128) -> u128 {
 
     #[test]
     fn get_current_language_maps_php_extension() {
-        let loader = ExprLoader::new(CoreTrace::default());
+        let loader = ExprLoader::reading_host(CoreTrace::default());
         assert_eq!(loader.get_current_language(Path::new("src/pricing.php")), Lang::Php);
     }
 
@@ -5179,7 +5230,7 @@ function compute_order(array $items, int $discountPct): int {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("pricing.php");
         std::fs::write(&path, src).unwrap();
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&path).expect("load pricing.php");
         let loc = Location {
             path: path.to_string_lossy().into_owned(),
@@ -5256,7 +5307,7 @@ class Counter {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("counter.php");
         std::fs::write(&path, src).unwrap();
-        let mut loader = ExprLoader::new(CoreTrace::default());
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
         loader.load_file(&path).expect("load counter.php");
         let loc = Location {
             path: path.to_string_lossy().into_owned(),

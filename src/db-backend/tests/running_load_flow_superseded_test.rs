@@ -356,6 +356,7 @@ fn a_running_flow_is_stopped_and_answered_superseded_by_a_newer_one() {
     let launch = server
         .client
         .launch(LaunchRequestArguments {
+            host_source_reads: Some(true),
             trace_folder: Some(recording.trace_dir.clone()),
             recreator_exe: Some(ct_native_replay.clone()),
             ..LaunchRequestArguments::default()

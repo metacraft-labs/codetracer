@@ -168,7 +168,7 @@ fn python_first_stop_flow_is_delivered_once_without_the_module_globals() {
     let reader: Arc<dyn TraceReader> =
         Arc::new(CTFSTraceReader::open(&container).unwrap_or_else(|e| panic!("open {}: {e}", container.display())));
 
-    let mut handler = Handler::construct_with_reader(
+    let mut handler = Handler::construct_with_reader_reading_host(
         TraceKind::Materialized,
         RecreatorArgs::default(),
         Arc::clone(&reader),

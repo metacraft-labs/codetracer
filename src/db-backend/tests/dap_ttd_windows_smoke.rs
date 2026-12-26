@@ -611,7 +611,7 @@ fn launch_ttd_session_with_fixture(session: &mut DapStdioSession, fixture: &TtdF
             live_recording_dir: None,
             rename_list: None,
             trace_source: None,
-            host_source_reads: None,
+            host_source_reads: Some(true),
         })
         .map_err(|e| format!("launch request failed: {e}"))?;
     session

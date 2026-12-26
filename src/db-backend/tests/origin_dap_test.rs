@@ -217,7 +217,7 @@ fn run_chain(db: Db, variable_name: &str, query_step: i64, workdir: &std::path::
     let workdir_buf = workdir.to_path_buf();
     let reader: Arc<dyn db_backend::trace_reader::TraceReader> = Arc::new(InMemoryTraceReader::new(db));
     let mut session = MaterializedReplaySession::new(reader);
-    let mut expr_loader = ExprLoader::new(CoreTrace::default());
+    let mut expr_loader = ExprLoader::reading_host(CoreTrace::default());
     let patterns = PatternSet::built_in();
     let args = CtOriginChainArguments {
         variable_name: variable_name.to_string(),
@@ -346,7 +346,7 @@ fn test_origin_chain_uses_materialized_metadata_for_javascript_literal_chain() {
     );
     let reader: Arc<dyn db_backend::trace_reader::TraceReader> = Arc::new(InMemoryTraceReader::new(db));
     let mut session = MaterializedReplaySession::new(reader);
-    let mut expr_loader = ExprLoader::new(CoreTrace::default());
+    let mut expr_loader = ExprLoader::reading_host(CoreTrace::default());
     let patterns = PatternSet::built_in();
     let args = CtOriginChainArguments {
         variable_name: "c".to_string(),
@@ -490,7 +490,7 @@ fn test_origin_chain_budget_max_hops_truncates() {
     let (db, tmpdir) = build_trace(recipe);
     let reader: Arc<dyn db_backend::trace_reader::TraceReader> = Arc::new(InMemoryTraceReader::new(db));
     let mut session = MaterializedReplaySession::new(reader);
-    let mut expr_loader = ExprLoader::new(CoreTrace::default());
+    let mut expr_loader = ExprLoader::reading_host(CoreTrace::default());
     let patterns = PatternSet::built_in();
     let args = CtOriginChainArguments {
         variable_name: "v9".to_string(),
@@ -556,7 +556,7 @@ fn test_origin_chain_continuation_token_fingerprint_mismatch() {
     let (db, _tmp) = build_trace(recipe);
     let reader: Arc<dyn db_backend::trace_reader::TraceReader> = Arc::new(InMemoryTraceReader::new(db));
     let mut session = MaterializedReplaySession::new(reader);
-    let mut expr_loader = ExprLoader::new(CoreTrace::default());
+    let mut expr_loader = ExprLoader::reading_host(CoreTrace::default());
     let patterns = PatternSet::built_in();
     let args = CtOriginChainArguments {
         variable_name: "c".to_string(),
@@ -699,7 +699,7 @@ fn test_origin_chain_continuation_token_source_digest_mismatch() {
 
     let reader: Arc<dyn db_backend::trace_reader::TraceReader> = Arc::new(InMemoryTraceReader::new(db));
     let mut session = MaterializedReplaySession::new(reader);
-    let mut expr_loader = ExprLoader::new(CoreTrace::default());
+    let mut expr_loader = ExprLoader::reading_host(CoreTrace::default());
     let patterns = PatternSet::built_in();
     let args = CtOriginChainArguments {
         variable_name: "c".to_string(),
@@ -1081,7 +1081,7 @@ fn test_origin_chain_continuation_extends_chain() {
     let (db, _tmp) = build_trace(recipe);
     let reader: Arc<dyn db_backend::trace_reader::TraceReader> = Arc::new(InMemoryTraceReader::new(db));
     let mut session = MaterializedReplaySession::new(reader);
-    let mut expr_loader = ExprLoader::new(CoreTrace::default());
+    let mut expr_loader = ExprLoader::reading_host(CoreTrace::default());
     let patterns = PatternSet::built_in();
     let mut args = CtOriginChainArguments {
         variable_name: "v5".to_string(),
@@ -1310,7 +1310,7 @@ fn test_origin_chain_budget_steps_scanned_mid_hop_terminator() {
     let (db, _tmp) = build_trace(recipe);
     let reader: Arc<dyn db_backend::trace_reader::TraceReader> = Arc::new(InMemoryTraceReader::new(db));
     let mut session = MaterializedReplaySession::new(reader);
-    let mut expr_loader = ExprLoader::new(CoreTrace::default());
+    let mut expr_loader = ExprLoader::reading_host(CoreTrace::default());
     let patterns = PatternSet::built_in();
     let args = CtOriginChainArguments {
         variable_name: "c".to_string(),
@@ -1383,7 +1383,7 @@ fn test_origin_summary_from_chain() {
 /// `Handler::new` builds for materialized traces.
 fn handler_with_trace(db: Db) -> Handler {
     let reader: Arc<dyn db_backend::trace_reader::TraceReader> = Arc::new(InMemoryTraceReader::new(db));
-    Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false)
+    Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false)
 }
 
 /// Build a synthetic DAP `Request` for the supplied command + JSON

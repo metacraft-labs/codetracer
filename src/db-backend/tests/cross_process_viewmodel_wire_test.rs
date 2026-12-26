@@ -58,7 +58,7 @@ fn make_handler(name: &str) -> Handler {
         name: name.to_string(),
         ..RecreatorArgs::default()
     };
-    Handler::new(TraceKind::Materialized, args, Box::new(Db::new(&PathBuf::from(""))))
+    Handler::new_reading_host(TraceKind::Materialized, args, Box::new(Db::new(&PathBuf::from(""))))
 }
 
 fn two_trace_manifest() -> SessionManifest {

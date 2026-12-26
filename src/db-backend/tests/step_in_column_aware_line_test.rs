@@ -70,7 +70,7 @@ fn fixture() -> PathBuf {
 }
 
 fn handler_on(reader: Arc<dyn TraceReader>) -> Handler {
-    Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false)
+    Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false)
 }
 
 fn at(handler: &mut Handler, step: StepId) {
@@ -264,7 +264,8 @@ fn step_in_on_rr_and_mcr_handlers_is_the_replays_own_step() {
     for kind in [TraceKind::Recreator, TraceKind::Emulator] {
         let reader = two_step_line_trace(true);
         let replay = Box::new(MaterializedReplaySession::new(Arc::clone(&reader)));
-        let mut handler = Handler::construct_with_replay(kind, RecreatorArgs::default(), reader, replay, false);
+        let mut handler =
+            Handler::construct_with_replay_reading_host(kind, RecreatorArgs::default(), reader, replay, false);
         at(&mut handler, StepId(0));
         handler.step_in(true).unwrap();
         assert_eq!(

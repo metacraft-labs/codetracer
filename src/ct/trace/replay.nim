@@ -4,6 +4,7 @@ import std / [options, os, osproc, strutils, strformat ],
   ../trace / storage_and_import,
   ../trace / session_import,
   ../trace / trace_kind,
+  ../trace / index_diff_args,
   ../../common/[ types, common_trace_index, lang, paths, config,
                   recording_id ],
   ../codetracerconf,
@@ -97,10 +98,20 @@ proc indexDiff*(tracePath: string) =
 
   var eventualDiffIndexPath = trace.outputFolder / "diff_index.json"
   if not fileExists(eventualDiffIndexPath):
-    # db-backend index-diff writes in the trace the indexed flow
+    # db-backend index-diff writes in the trace the indexed flow. An own
+    # recording's folder is passed with links resolved, as the index checked
+    # it, so the backend reads the folder that was found own.
+    let own = trace.ownRecording
+    var folder = trace.outputFolder
+    if own:
+      try:
+        folder = expandFilename(trace.outputFolder)
+      except OSError:
+        echo fmt"ERROR: the recording's folder {trace.outputFolder} is not there"
+        quit(1)
     let process = startProcess(
       backend,
-      args = @["index-diff", structuredDiffPath, trace.outputFolder],
+      args = indexDiffArgs(structuredDiffPath, folder, own),
       options={poParentStreams, poEchoCmd})
     let exitCode = waitForExit(process)
 

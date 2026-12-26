@@ -547,7 +547,7 @@ mod tests {
             name: name.to_string(),
             ..RecreatorArgs::default()
         };
-        Handler::new(TraceKind::Materialized, args, Box::new(Db::new(&PathBuf::from(""))))
+        Handler::new_reading_host(TraceKind::Materialized, args, Box::new(Db::new(&PathBuf::from(""))))
     }
 
     fn make_two_trace_manifest() -> SessionManifest {

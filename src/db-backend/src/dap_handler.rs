@@ -642,6 +642,50 @@ impl Handler {
         Self::construct(trace_kind, ct_rr_args, db, false)
     }
 
+    /// [`Self::new`] for a session that may read recorded paths on this
+    /// host ([`SourceAccess::reading_host`]); [`Self::new`] reads only the
+    /// recording's own copies.
+    pub fn new_reading_host(trace_kind: TraceKind, ct_rr_args: RecreatorArgs, db: Box<Db>) -> Handler {
+        let reader: Arc<dyn TraceReader> = Arc::new(InMemoryTraceReader::new(*db));
+        Self::construct_with_reader_reading_host(trace_kind, ct_rr_args, reader, false)
+    }
+
+    /// [`Self::construct_with_reader`] for a session that may read recorded
+    /// paths on this host ([`SourceAccess::reading_host`]).
+    pub fn construct_with_reader_reading_host(
+        trace_kind: TraceKind,
+        ct_rr_args: RecreatorArgs,
+        reader: Arc<dyn TraceReader>,
+        indirect_send: bool,
+    ) -> Handler {
+        Self::construct_with_reader_and_source_access(
+            trace_kind,
+            ct_rr_args,
+            reader,
+            indirect_send,
+            SourceAccess::reading_host(),
+        )
+    }
+
+    /// [`Self::construct_with_replay`] for a session that may read recorded
+    /// paths on this host ([`SourceAccess::reading_host`]).
+    pub fn construct_with_replay_reading_host(
+        trace_kind: TraceKind,
+        ct_rr_args: RecreatorArgs,
+        reader: Arc<dyn TraceReader>,
+        replay: Box<dyn ReplaySession>,
+        indirect_send: bool,
+    ) -> Handler {
+        Self::construct_with_replay_and_source_access(
+            trace_kind,
+            ct_rr_args,
+            reader,
+            replay,
+            indirect_send,
+            SourceAccess::reading_host(),
+        )
+    }
+
     pub fn construct(trace_kind: TraceKind, ct_rr_args: RecreatorArgs, db: Box<Db>, indirect_send: bool) -> Handler {
         // Wrap the Db in an InMemoryTraceReader so that all code goes through
         // the TraceReader abstraction. Direct Db access is available via
@@ -9724,7 +9768,7 @@ mod tests {
     /// replay — must be distinct.
     #[test]
     fn flow_workers_never_reuse_the_handlers_own_worker_identity() {
-        let mut handler = Handler::new(
+        let mut handler = Handler::new_reading_host(
             TraceKind::Recreator,
             RecreatorArgs {
                 name: "flow".to_string(),
@@ -9786,7 +9830,8 @@ mod tests {
     #[test]
     fn test_struct_handling() {
         let db = setup_db();
-        let handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         let value = handler.reader.to_ct_value(&ValueRecord::Struct {
             field_values: vec![],
             type_id: TypeId(1),
@@ -9799,7 +9844,8 @@ mod tests {
         let db = setup_db();
 
         // Act: Create a new Handler instance
-        let handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
 
         // Assert: Check that the Handler instance is correctly initialized
         assert_eq!(handler.step_id, StepId(0));
@@ -9853,7 +9899,8 @@ mod tests {
     /// directory that the caller owns and removes.
     fn handler_over_trace_folder(root: &Path) -> Handler {
         let db = setup_db();
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         handler.set_trace_folder(root);
         handler
     }
@@ -10351,7 +10398,8 @@ mod tests {
             "a session without host reads hashed the host file a token named: {result:?}"
         );
 
-        let mut allowed = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(setup_db()));
+        let mut allowed =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(setup_db()));
         let token = token_for(&allowed)?;
         let result = allowed.compute_origin_chain(&args_for(token));
         assert_eq!(
@@ -10563,7 +10611,8 @@ mod tests {
     #[test]
     fn test_run_single_tracepoint() -> Result<(), Box<dyn Error>> {
         let db = setup_db();
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         let (sender, _r) = mpsc::channel(); // for now just artificial sender; not received
         handler.event_load(dap::Request::default(), sender.clone())?;
         handler.run_tracepoints(dap::Request::default(), make_tracepoints_args(1, 0), sender)?;
@@ -10639,7 +10688,7 @@ mod tests {
     /// The step ids a tracepoint on `line` logs over `positions`.
     fn tracepoint_hits(positions: &[Position], line: usize) -> Result<Vec<usize>, Box<dyn Error>> {
         let (sender, _r) = mpsc::channel();
-        let mut handler = Handler::new(
+        let mut handler = Handler::new_reading_host(
             TraceKind::Materialized,
             RecreatorArgs::default(),
             Box::new(setup_db_at_positions(positions)),
@@ -10717,7 +10766,8 @@ mod tests {
     fn test_multiple_tracepoints() -> Result<(), Box<dyn Error>> {
         let db = setup_db();
         let (sender, _r) = mpsc::channel(); // for now just artificial sender; not received
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         handler.event_load(dap::Request::default(), sender)?;
         // TODO
         // this way we are resetting them after reforms
@@ -10753,7 +10803,8 @@ mod tests {
         let size: usize = 10000;
         let db: Db = setup_db();
         let (sender, _r) = mpsc::channel(); // for now just artificial sender; not received
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         handler.event_load(dap::Request::default(), sender.clone())?;
         handler.run_tracepoints(
             dap::Request::default(),
@@ -10781,7 +10832,8 @@ mod tests {
         let size = 10000;
         let db: Db = setup_db_loop(size);
         let (sender, _r) = mpsc::channel(); // for now just artificial sender; not received
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         handler.event_load(dap::Request::default(), sender.clone())?;
         handler.run_tracepoints(dap::Request::default(), make_tracepoints_args(2, 0), sender)?;
         assert_eq!(handler.event_db.single_tables[1].events.len(), size);
@@ -10797,7 +10849,8 @@ mod tests {
         fn sweep(with_locals: bool, stop_after: i64) -> Result<(Vec<serde_json::Value>, usize), Box<dyn Error>> {
             let db: Db = setup_db_loop(100);
             let (sender, receiver) = mpsc::channel();
-            let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+            let mut handler: Handler =
+                Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
             handler.event_load(dap::Request::default(), sender.clone())?;
             let mut args = make_tracepoints_args(2, 0);
             args.with_locals = with_locals;
@@ -10842,7 +10895,8 @@ mod tests {
         let count: usize = 10000;
         let db: Db = setup_db_with_step_count(count);
         let (sender, _r) = mpsc::channel(); // for now just artificial sender; not received
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         handler.event_load(dap::Request::default(), sender.clone())?;
         handler.run_tracepoints(dap::Request::default(), make_tracepoints_with_count(count), sender)?;
 
@@ -10860,7 +10914,8 @@ mod tests {
         const LARGE_ID: usize = 1_000_000;
         let db = setup_db();
         let (sender, _r) = mpsc::channel();
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         handler.event_load(dap::Request::default(), sender.clone())?;
         let before = handler.event_db.single_tables.len();
 
@@ -10889,7 +10944,8 @@ mod tests {
     fn sparse_tracepoint_ids_keep_their_own_results() -> Result<(), Box<dyn Error>> {
         let db = setup_db_loop(3);
         let (sender, _r) = mpsc::channel();
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         handler.event_load(dap::Request::default(), sender.clone())?;
 
         // The Python bridge's first id is 1; a later one is far above it.
@@ -10940,7 +10996,8 @@ mod tests {
     fn delete_refuses_an_unnamed_id_and_toggle_keeps_one_switched_off() -> Result<(), Box<dyn Error>> {
         let db = setup_db();
         let (sender, _r) = mpsc::channel();
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         handler.event_load(dap::Request::default(), sender.clone())?;
         let before = handler.event_db.single_tables.len();
 
@@ -10965,7 +11022,8 @@ mod tests {
         let db = setup_db();
         let (sender, _r) = mpsc::channel(); // for now just artificial sender; not received
 
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         let request = dap::Request::default();
         handler.step(request, make_step_in(), sender)?;
         assert_eq!(handler.step_id, StepId(1_i64));
@@ -10976,7 +11034,8 @@ mod tests {
     fn test_source_jumps() -> Result<(), Box<dyn Error>> {
         let db = setup_db();
         let (sender, _r) = mpsc::channel(); // for now just artificial sender; not received
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         let path = "/test/workdir";
         let source_location: SourceLocation = SourceLocation {
             path: path.to_string(),
@@ -11091,7 +11150,7 @@ mod tests {
     }
 
     fn loop_handler() -> Handler {
-        Handler::new(
+        Handler::new_reading_host(
             TraceKind::Materialized,
             RecreatorArgs::default(),
             Box::new(setup_db_three_iteration_loop()),
@@ -11221,7 +11280,7 @@ mod tests {
         trace_processor.postprocess(&trace).unwrap();
 
         let (sender, _r) = mpsc::channel();
-        let mut handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler = Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
 
         // Park at the beginning of iteration 1's block (line 10 -> StepId(6)).
         seek_to(&mut handler, 6)?;
@@ -11379,7 +11438,8 @@ mod tests {
         let db = setup_db();
         let (sender, r) = mpsc::channel();
 
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         handler.ensure_events_loaded()?;
 
         let request = dap::Request::default();
@@ -11414,7 +11474,8 @@ mod tests {
     #[test]
     fn test_asm_listing_lines_come_from_the_trace_without_a_grammar() -> Result<(), Box<dyn Error>> {
         let db = setup_db_with_calls();
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         let mut a_key = None;
         for key in 0..8 {
             if let Some(call) = handler.reader.call(CallKey(key))
@@ -11439,7 +11500,8 @@ mod tests {
     fn test_local_calltrace() -> Result<(), Box<dyn Error>> {
         let db = setup_db_with_calls();
 
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
 
         let calltrace_load_args = CalltraceLoadArgs {
             location: handler
@@ -11618,7 +11680,8 @@ mod tests {
     #[test]
     fn calltrace_section_of_a_trace_with_no_steps_is_empty() -> Result<(), Box<dyn Error>> {
         let db = Db::new(&PathBuf::from("/test/workdir"));
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         assert!(handler.reader.first_step_id().is_none(), "the fixture has no steps");
         let (sender, receiver) = mpsc::channel();
 
@@ -11684,7 +11747,8 @@ mod tests {
     #[test]
     fn materialized_calltrace_section_keeps_its_tree_depths() {
         let db = setup_db_with_calls();
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         let whole = calltrace_section_rows(&mut handler, 0, 20);
         let a = whole
             .iter()
@@ -11708,7 +11772,8 @@ mod tests {
     #[test]
     fn calltrace_at_a_position_that_is_not_a_step_is_an_error() {
         let db = setup_db_with_calls();
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
         handler.step_id = StepId(handler.reader.step_count() as i64 + 10);
 
         let error = handler
@@ -11727,7 +11792,7 @@ mod tests {
     /// must not panic the task thread.
     #[test]
     fn collapse_at_a_position_that_is_not_a_step_leaves_the_tree_alone() -> Result<(), Box<dyn Error>> {
-        let mut handler: Handler = Handler::new(
+        let mut handler: Handler = Handler::new_reading_host(
             TraceKind::Materialized,
             RecreatorArgs::default(),
             Box::new(setup_db_with_calls()),
@@ -11841,7 +11906,7 @@ mod tests {
     #[test]
     fn test_collapse_after_a_move_survives_the_next_section_read() -> Result<(), Box<dyn Error>> {
         for auto_collapsing in [false, true] {
-            let mut handler = Handler::new(
+            let mut handler = Handler::new_reading_host(
                 TraceKind::Materialized,
                 RecreatorArgs::default(),
                 Box::new(setup_db_with_calls()),
@@ -11895,7 +11960,7 @@ mod tests {
     /// re-shape expands every call up to the requested depth.
     #[test]
     fn test_a_move_to_another_call_reshapes_the_tree() -> Result<(), Box<dyn Error>> {
-        let mut handler = Handler::new(
+        let mut handler = Handler::new_reading_host(
             TraceKind::Materialized,
             RecreatorArgs::default(),
             Box::new(setup_db_with_calls()),
@@ -11978,7 +12043,8 @@ mod tests {
         let mut trace_processor = TraceProcessor::new(&mut db);
         trace_processor.postprocess(&tracer.events).unwrap();
 
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
 
         // Read the locals reported at the step the handler is currently on.
         let locals_now = |handler: &mut Handler| -> Vec<String> {
@@ -12035,7 +12101,8 @@ mod tests {
         let db = load_db_for_trace(path);
         let (sender, _r) = mpsc::channel(); // for now just artificial sender; not received
 
-        let mut handler: Handler = Handler::new(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
+        let mut handler: Handler =
+            Handler::new_reading_host(TraceKind::Materialized, RecreatorArgs::default(), Box::new(db));
 
         // step-in from 1 to end(maybe also a parameter?)
         // on each step check validity, load locals, load callstack

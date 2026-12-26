@@ -99,10 +99,14 @@ git -C "$work/repo" commit -qm change
 (cd "$work/repo" && nargo trace --out-dir "$work/recordings/run-1" >/dev/null)
 (cd "$work/repo" && nargo trace --out-dir "$work/recordings/run-2" >/dev/null)
 
+# Both are recorded here, so their sources are read where they are, as for
+# recordings `ct record` made on this machine.
 "$collector" review-collect \
 	--repo "$work/repo" \
 	--diff 'HEAD~..HEAD' \
 	--recordings "$work/recordings" \
+	--host-source-reads-for "$work/recordings/run-1" \
+	--host-source-reads-for "$work/recordings/run-2" \
 	--output "$work/out"
 
 # Copied with a trailing newline appended: `serde_json::to_string_pretty` does

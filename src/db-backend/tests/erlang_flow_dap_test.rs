@@ -51,6 +51,7 @@ fn e2e_codetracer_erlang_run_to_entry_stack_dap() {
     client.initialize().expect("initialize failed");
     client
         .launch(LaunchRequestArguments {
+            host_source_reads: Some(true),
             trace_folder: Some(recording.trace_dir.clone()),
             ..Default::default()
         })
@@ -172,6 +173,7 @@ fn e2e_codetracer_erlang_terminal_output_dap() {
     client.initialize().expect("initialize failed");
     client
         .launch(LaunchRequestArguments {
+            host_source_reads: Some(true),
             trace_folder: Some(recording.trace_dir.clone()),
             ..Default::default()
         })

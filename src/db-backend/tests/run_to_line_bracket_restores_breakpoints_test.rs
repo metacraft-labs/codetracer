@@ -277,7 +277,7 @@ fn handler_failing(fail: Failure) -> (Handler, Arc<Mutex<BracketState>>) {
 /// registration stops chosen by the caller.
 fn handler_over(fail: Failure, args: RecreatorArgs, at_jit_registration: bool) -> (Handler, Arc<Mutex<BracketState>>) {
     let state = Arc::new(Mutex::new(BracketState::default()));
-    let handler = Handler::construct_with_replay(
+    let handler = Handler::construct_with_replay_reading_host(
         TraceKind::Recreator,
         args,
         Arc::new(InMemoryTraceReader::new(Db::new(&PathBuf::from("/test/workdir")))),

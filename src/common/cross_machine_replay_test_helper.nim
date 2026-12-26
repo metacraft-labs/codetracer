@@ -62,6 +62,8 @@ import ct_home_test_guard
 # ``storage_and_import`` lives under ``../ct/trace`` relative to this
 # helper; the relative import keeps the test self-contained.
 import "../ct/trace/storage_and_import"
+from "../ct/trace/own_folders" import ownRecordingFolders
+from "../ct/trace/trace_kind" import surveyRecordings
 import "../ct/trace/ctfs_sources"
 
 # ---------------------------------------------------------------------------
@@ -443,6 +445,74 @@ proc scenarioOwnImportOrder(args: seq[string]) =
     fail("an import into an own folder that ended left it own")
   echo "PASS"
 
+proc scenarioReviewOwnFolders(args: seq[string]) =
+  ## `ct review collect` names, among the recordings it collects, the
+  ## folders of own recordings only, links resolved: the collector reads
+  ## the recorded paths on this host for those alone.
+  let id = trace_index.newID(test = false)
+  let own = paths.recordingFolder(codetracerTraceDir, id)
+  createDir(own)
+  writeRecordingFolder(own, id, "own-program")
+  discard importTrace(own, "", 0, LangUnknown, traceKind = "db",
+                      ownRecording = true)
+  if not trace_index.find(id, test = false).ownRecording:
+    fail("the record command's registration is not own")
+  let receivedId = trace_index.newID(test = false)
+  let sent = codetracerTmpPath / ("sent-" & receivedId)
+  createDir(sent)
+  writeRecordingFolder(sent, receivedId, "received-program")
+  let received = importTrace(sent, "", 0, LangUnknown, traceKind = "db")
+  if received.ownRecording:
+    fail("a received recording is own")
+  let unknown = codetracerTmpPath / ("unknown-" & id)
+  createDir(unknown)
+  writeRecordingFolder(unknown, trace_index.newID(test = false), "unknown")
+  let id2 = trace_index.newID(test = false)
+  let own2 = paths.recordingFolder(codetracerTraceDir, id2)
+  createDir(own2)
+  writeRecordingFolder(own2, id2, "own-program-2")
+  discard importTrace(own2, "", 0, LangUnknown, traceKind = "db",
+                      ownRecording = true)
+  let dir = codetracerTmpPath / ("review-" & id)
+  createDir(dir)
+  createSymlink(own, dir / "a-own")
+  createSymlink(received.outputFolder, dir / "b-received")
+  createSymlink(unknown, dir / "c-unknown")
+  createDir(dir / "d-plain")
+  createSymlink(own2, dir / "e-own")
+  let entries = surveyRecordings(dir)
+  # Anti-vacuity: the survey sees all five entries.
+  if entries.len != 5:
+    fail("the survey saw " & $entries.len & " entries, not 5")
+  let both = @[expandFilename(own), expandFilename(own2)]
+  let named = ownRecordingFolders(dir, entries)
+  if named != both:
+    fail("named " & $named & ", not the own recordings' folders alone")
+  # A link changed to the received recording's folder is not named.
+  removeFile(dir / "a-own")
+  createSymlink(received.outputFolder, dir / "a-own")
+  if ownRecordingFolders(dir, surveyRecordings(dir)) != @[expandFilename(own2)]:
+    fail("a link to a received recording was named")
+  removeFile(dir / "a-own")
+  createSymlink(own, dir / "a-own")
+  if ownRecordingFolders(dir, surveyRecordings(dir)) != both:
+    fail("the restored link was not named")
+  # A changed container (a new file in its place): the folder keeps its
+  # mark row, and is not named.
+  # Written beside it, so the move is a rename on one filesystem.
+  let changed = own / "changed"
+  createDir(changed)
+  writeRecordingFolder(changed, id, "own-program-changed")
+  moveFile(changed / "trace.ct", own / "trace.ct")
+  removeDir(changed)
+  if ownRecordingFolders(dir, surveyRecordings(dir)) != @[expandFilename(own2)]:
+    fail("a recording whose container changed was named")
+  # Without the mark, an unchanged folder is not named.
+  trace_index.forgetOwnRecording(id2, test = false)
+  if ownRecordingFolders(dir, surveyRecordings(dir)).len != 0:
+    fail("a recording without the mark was named")
+  echo "PASS"
+
 proc scenarioMetaDatRead(args: seq[string]) =
   ## Standalone post-tar sanity check: parse ``meta.dat`` from a path
   ## and assert the recording_id matches the expected value.  The
@@ -481,5 +551,6 @@ when isMainModule:
   of "replay-host-b": scenarioReplayHostB(rest)
   of "meta-dat-read": scenarioMetaDatRead(rest)
   of "own-import-order": scenarioOwnImportOrder(rest)
+  of "review-own-folders": scenarioReviewOwnFolders(rest)
   else:
     fail("unknown scenario: " & scenario)

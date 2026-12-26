@@ -225,7 +225,8 @@ fn statement_step_back_advances_one_statement_per_invocation() {
         std::fs::create_dir_all(&trace_dir).expect("create trace dir");
     }
     let (reader, _recorded_path) = build_trace(&trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     // Park on step 3 (line 2, col 1) — the END of the recorded
     // program, where the user would naturally invoke a reverse step.
     // Drive the cursor through the production `jump_to` path so the
@@ -335,7 +336,8 @@ fn legacy_line_granularity_step_back_skips_intra_line_columns() {
         std::fs::create_dir_all(&trace_dir).expect("create trace dir");
     }
     let (reader, _recorded_path) = build_trace(&trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.replay.jump_to(StepId(3)).expect("jump_to step 3 succeeds");
     handler.step_id = handler.replay.current_step_id();
 
@@ -432,7 +434,8 @@ fn statement_step_back_on_single_statement_line_advances_by_line() {
         std::fs::create_dir_all(&trace_dir).expect("create trace dir");
     }
     let (reader, _recorded_path) = build_trace(&trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
 
     // Park at step 0 — the FIRST step, where stepping back has no
     // prior step to land on.  Both granularities MUST clamp here.

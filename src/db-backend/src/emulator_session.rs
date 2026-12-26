@@ -4711,7 +4711,7 @@ mod tests {
             std::sync::Arc::new(crate::in_memory_trace_reader::InMemoryTraceReader::new(
                 crate::db::Db::new(&std::path::PathBuf::from("/tmp/emulator-goto-ticks")),
             ));
-        let mut handler = crate::dap_handler::Handler::construct_with_replay(
+        let mut handler = crate::dap_handler::Handler::construct_with_replay_reading_host(
             crate::task::TraceKind::Emulator,
             crate::recreator_session::RecreatorArgs::default(),
             reader,
@@ -4905,7 +4905,7 @@ mod tests {
         let _guard = FFI_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let bytes = synthetic_mcr_ctfs_bytes_for_step(PC_COMPUTE_ENTRY, STACK_INIT_RSP, STACK_INIT_RBP);
         let mut session = EmulatorReplaySession::new_from_ctfs_bytes(bytes).unwrap();
-        let mut expr_loader = ExprLoader::new(crate::task::CoreTrace::default());
+        let mut expr_loader = ExprLoader::reading_host(crate::task::CoreTrace::default());
 
         for target in [1_i64, 2, 4] {
             let event = ProgramEvent {

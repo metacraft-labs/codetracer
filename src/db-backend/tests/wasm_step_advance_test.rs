@@ -113,6 +113,7 @@ fn run_wasm_next_test(test_name: &str, project_path: &Path) {
 
     client
         .launch(LaunchRequestArguments {
+            host_source_reads: Some(true),
             trace_folder: Some(recording.trace_dir.clone()),
             ..Default::default()
         })

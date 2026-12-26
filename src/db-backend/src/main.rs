@@ -223,6 +223,11 @@ enum Commands {
     IndexDiff {
         structured_diff_path: std::path::PathBuf,
         trace_folder: std::path::PathBuf,
+        /// Read a source the recording carries no copy of from its recorded
+        /// path on this host. ct gives it for a recording `ct record` made
+        /// on this machine.
+        #[arg(long = "allow-host-source-reads")]
+        allow_host_source_reads: bool,
         // TODO: multitrace_folder: std::path::PathBuf,
     },
     /// M19 — `ct trace ...` subcommands for the origin-metadata streams.
@@ -281,6 +286,12 @@ enum Commands {
         /// carries no title, and the GUI falls back to naming the commit.
         #[arg(long = "session-title")]
         session_title: Option<String>,
+        /// A recording (one of `--recordings`' subdirectories) whose sources
+        /// may also be read at their recorded paths on this host; repeated
+        /// for each. ct names the recordings `ct record` made on this
+        /// machine.
+        #[arg(long = "host-source-reads-for")]
+        host_source_reads_for: Vec<std::path::PathBuf>,
     },
 }
 
@@ -494,11 +505,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         Commands::IndexDiff {
             structured_diff_path,
             trace_folder,
+            allow_host_source_reads,
             // multitrace_folder,
         } => {
             let raw = std::fs::read_to_string(structured_diff_path)?;
             let structured_diff = serde_json::from_str::<diff::Diff>(&raw)?;
-            diff::index_diff(structured_diff, &trace_folder)?;
+            let host_reads = if allow_host_source_reads {
+                source_access::HostSourceReads::Allowed
+            } else {
+                source_access::HostSourceReads::Refused
+            };
+            diff::index_diff(structured_diff, &trace_folder, host_reads)?;
         }
         Commands::Trace { op } => {
             run_trace_subcommand(op)?;
@@ -515,6 +532,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             preset,
             progress,
             session_title,
+            host_source_reads_for,
         } => {
             let args = db_backend::deepreview::cli::ReviewCollectArgs {
                 repo,
@@ -525,6 +543,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 preset,
                 progress,
                 session_title,
+                host_reads_for: host_source_reads_for,
             };
             db_backend::deepreview::cli::run(&args)?;
         }

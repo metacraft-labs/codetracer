@@ -815,7 +815,7 @@ impl DapTestClient {
             restore_location: None,
             rename_list: None,
             trace_source: None,
-            host_source_reads: None,
+            host_source_reads: Some(true),
         };
         let launch = self
             .client
@@ -1088,7 +1088,7 @@ impl DapStdioTestClient {
             restore_location: None,
             rename_list: None,
             trace_source: None,
-            host_source_reads: None,
+            host_source_reads: Some(true),
         };
         let launch = self
             .client
@@ -1142,7 +1142,7 @@ impl DapStdioTestClient {
             restore_location: None,
             rename_list: None,
             trace_source: None,
-            host_source_reads: None,
+            host_source_reads: Some(true),
         };
         let launch = self
             .client
@@ -1202,7 +1202,7 @@ impl DapStdioTestClient {
             restore_location: None,
             rename_list: None,
             trace_source: None,
-            host_source_reads: None,
+            host_source_reads: Some(true),
         };
         let launch = self
             .client

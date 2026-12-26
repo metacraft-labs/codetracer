@@ -66,8 +66,7 @@ pub struct DapLaunchOptions {
     /// from this host, sent as the `launch` argument `hostSourceReads` when
     /// `Some`.  The daemon always sends it, as a session's host-read setting
     /// is part of its identity (`crate::session::SessionKey`); a replay
-    /// server that receives no value keeps reading the host, which is what a
-    /// client that launches it directly (the desktop GUI) expects.
+    /// server that receives no value reads only the recording's own copies.
     pub host_source_reads: Option<crate::session::HostSourceReads>,
 }
 

@@ -1584,6 +1584,7 @@ quit\n",
         let mut client = DapStdioClient::spawn_with_envs(db_backend, &envs)?;
         client.initialize()?;
         client.launch(LaunchRequestArguments {
+            host_source_reads: Some(true),
             trace_folder: Some(trace.to_path_buf()),
             ct_rr_worker_exe: Some(ct_native_replay.to_path_buf()),
             ..Default::default()

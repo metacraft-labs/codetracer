@@ -159,6 +159,7 @@ fn worker_saw(twins: &[(&str, &str)]) -> Vec<String> {
             json!({
                 "traceFolder": trace_folder,
                 "ctRRWorkerExe": stub,
+                "hostSourceReads": true,
             }),
         ),
         client.request("configurationDone", json!({})),

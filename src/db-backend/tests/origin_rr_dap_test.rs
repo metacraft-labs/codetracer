@@ -858,7 +858,7 @@ mod rr {
             );
         }
         let origin_query_location = origin_query_location.expect("direct origin probe should reach printf breakpoint");
-        let mut expr_loader = ExprLoader::new(CoreTrace::default());
+        let mut expr_loader = ExprLoader::reading_host(CoreTrace::default());
         let patterns = PatternSet::built_in();
         let args = CtOriginChainArguments {
             variable_name: "local".to_string(),

@@ -27,7 +27,8 @@ fn handler_with_events(events: Vec<ProgramEvent>) -> Handler {
     let tmp = tempfile::tempdir().expect("tempdir");
     let db = Db::new(&tmp.path().to_path_buf());
     let reader: Arc<dyn db_backend::trace_reader::TraceReader> = Arc::new(InMemoryTraceReader::new(db));
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.set_cached_events_for_tests(events);
     handler
 }

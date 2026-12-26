@@ -1739,6 +1739,7 @@ fn setup_live_program(
     for_launch: bool,
     thread_name: &str,
     rename_list_path: Option<&Path>,
+    host_reads: HostSourceReads,
 ) -> Result<Handler, Box<dyn Error>> {
     let live_recording_dir = live_setup
         .live_recording_dir
@@ -1761,7 +1762,19 @@ fn setup_live_program(
         recording_id: String::new(),
     };
     info!("live ct_rr_args {:?}", ct_rr_args);
-    let mut handler = Handler::new(TraceKind::Recreator, ct_rr_args, Box::new(db));
+    // The launch's source-reading rule, as for a recording: the program's
+    // sources are read from this host only when the client allowed it.
+    let reader: Arc<dyn TraceReader> = Arc::new(crate::in_memory_trace_reader::InMemoryTraceReader::new(db));
+    let mut handler = Handler::construct_with_reader_and_source_access(
+        TraceKind::Recreator,
+        ct_rr_args,
+        reader,
+        false,
+        SourceAccess {
+            host_reads,
+            ..SourceAccess::default()
+        },
+    );
     // RS-M2 — remember the recording directory so
     // `ct/load-request-spans` can find the container (and any
     // pre-cutover sidecar beside it).  Stores a path only: the
@@ -4142,6 +4155,7 @@ fn task_thread(
                     for_launch,
                     name,
                     ctx_with_cached_launch.launch_rename_list.as_deref(),
+                    ctx_with_cached_launch.launch_host_source_reads,
                 )
             } else {
                 setup(
@@ -4374,6 +4388,7 @@ fn task_thread(
                         for_launch,
                         name,
                         effective_rename_list.as_deref(),
+                        HostSourceReads::from_launch_argument(args.host_source_reads),
                     )
                     // #689: see the `inspect_err` note above — the concrete error
                     // type must survive to `launch_failure_text`.

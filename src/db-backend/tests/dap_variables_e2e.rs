@@ -270,7 +270,8 @@ fn dap_variables_uses_sourcemap_per_position_name() {
     let _guard = env_mutex().lock().unwrap_or_else(|p| p.into_inner());
 
     let (reader, fixture, _recorded) = build_trace_with_variable(RECORDED_COLUMN_DOUBLE, "a");
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.load_sourcemaps(&fixture);
     assert!(
         !handler.sourcemap_cache.is_empty(),
@@ -308,7 +309,8 @@ fn dap_variables_uses_user_rename_list() {
     let _guard = env_mutex().lock().unwrap_or_else(|p| p.into_inner());
 
     let (reader, fixture, _recorded) = build_trace_with_variable(RECORDED_COLUMN_DOUBLE, "a");
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.load_sourcemaps(&fixture);
 
     // Drop a renames.toml next to the fixture for the duration of the
@@ -349,7 +351,8 @@ fn dap_variables_no_translation_shows_recorded_name() {
     let _guard = env_mutex().lock().unwrap_or_else(|p| p.into_inner());
 
     let (reader, _fixture, _recorded) = build_trace_with_variable(RECORDED_COLUMN_DOUBLE, "a");
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     // Deliberately do NOT call `load_sourcemaps` / `load_rename_list`.
     assert!(
         handler.sourcemap_cache.is_empty(),

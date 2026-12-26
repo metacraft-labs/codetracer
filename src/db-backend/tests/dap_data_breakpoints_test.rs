@@ -186,7 +186,8 @@ fn make_handler(label: &str) -> Handler {
         std::fs::create_dir_all(&trace_dir).expect("create trace dir");
     }
     let (reader, _recorded) = build_trace(&trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.step_id = StepId(0);
     handler
 }
@@ -195,7 +196,8 @@ fn make_handler(label: &str) -> Handler {
 fn a_first_sighting_establishes_a_baseline_without_stopping() {
     let trace_dir = std::env::temp_dir().join(format!("dap_data_bp_first_sighting_{}", std::process::id()));
     let (reader, _) = build_trace_with_missing_values(&trace_dir, &[0, 1, 2]);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.step_id = StepId(0);
     set_data_breakpoints(&mut handler, serde_json::json!([{ "dataId": "counter" }])).unwrap();
     assert_eq!(continue_forward(&mut handler), StepId(SECOND_CHANGE));
@@ -205,7 +207,8 @@ fn a_first_sighting_establishes_a_baseline_without_stopping() {
 fn an_out_of_scope_gap_preserves_the_last_recorded_value() {
     let trace_dir = std::env::temp_dir().join(format!("dap_data_bp_scope_gap_{}", std::process::id()));
     let (reader, _) = build_trace_with_missing_values(&trace_dir, &[1, 2]);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.step_id = StepId(0);
     set_data_breakpoints(&mut handler, serde_json::json!([{ "dataId": "counter" }])).unwrap();
     assert_eq!(continue_forward(&mut handler), StepId(FIRST_CHANGE));

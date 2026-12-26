@@ -244,6 +244,16 @@ impl FlowPreloader {
         self.progress = None;
     }
 
+    /// A preloader that may read recorded paths on this host
+    /// ([`crate::source_access::SourceAccess::reading_host`]); [`Self::new`]
+    /// reads only the recording's own copies.
+    pub fn reading_host() -> Self {
+        let access = crate::source_access::SourceAccess::reading_host();
+        let mut preloader = Self::new();
+        preloader.set_source_access(crate::source_access::SourceAccessHandle::new(access));
+        preloader
+    }
+
     /// Puts this preloader, and every walk it starts, under a session's
     /// source-reading rule (see [`crate::source_access`]).
     pub fn set_source_access(&mut self, source_access: crate::source_access::SourceAccessHandle) {
@@ -2775,7 +2785,7 @@ mod tests {
         // loop iteration before the cursor would fall outside it, and the
         // frontend's iteration counter/slider would silently re-base on each
         // move ("0 from 10" -> "0 from 8" -> "0 from 6").
-        let flow_preloader = FlowPreloader::new();
+        let flow_preloader = FlowPreloader::reading_host();
         let request_location = make_location(15, 42, 0);
         let current_location = request_location.clone();
         let call_entry_location = make_location(10, 17, 0);
@@ -2803,7 +2813,7 @@ mod tests {
 
     #[test]
     fn rr_call_flow_starts_from_enclosing_call_entry_after_location_seek() {
-        let flow_preloader = FlowPreloader::new();
+        let flow_preloader = FlowPreloader::reading_host();
         let request_location = make_location(21, 84, 7);
         let current_location = request_location.clone();
         let call_entry_location = make_location(19, 64, 7);
@@ -2861,7 +2871,7 @@ mod tests {
     /// the native backend used to `stepi` LLDB into a crash regardless.
     #[test]
     fn a_replayed_call_flow_at_the_end_of_the_trace_is_refused_before_any_query() {
-        let flow_preloader = FlowPreloader::new();
+        let flow_preloader = FlowPreloader::reading_host();
         let mut end_of_trace = make_location(-1, 50140, 0);
         end_of_trace.path = "<unknown>".to_string();
         let mut replay = MockReplay::new(end_of_trace.clone(), make_location(19, 64, 7));
@@ -2899,7 +2909,7 @@ mod tests {
     /// variables".
     #[test]
     fn a_flow_whose_worker_died_is_an_error_naming_the_worker() {
-        let flow_preloader = FlowPreloader::new();
+        let flow_preloader = FlowPreloader::reading_host();
         let request_location = make_location(21, 84, 7);
         let mut replay = MockReplay::new(request_location.clone(), make_location(19, 64, 7));
         let death = "the `flow` replay worker (index 1, pid 4242) died while answering LocationJump: \
@@ -2956,7 +2966,7 @@ mod tests {
     fn a_call_flow_that_cannot_reach_its_stop_is_an_error_not_an_empty_window() {
         let walk = pascal_main_walk();
         let request = walk[0].clone();
-        let flow_preloader = FlowPreloader::new();
+        let flow_preloader = FlowPreloader::reading_host();
         let mut replay = MockReplay::scripted(walk);
         replay.unreachable = true;
         let mut preloader = CallFlowPreloader::new(
@@ -2995,7 +3005,7 @@ mod tests {
     fn the_first_moves_seeks_wait_for_a_slow_worker() {
         let walk = pascal_main_walk();
         let request = walk[0].clone();
-        let flow_preloader = FlowPreloader::new();
+        let flow_preloader = FlowPreloader::reading_host();
         let mut replay = MockReplay::scripted(walk);
         replay.slow_seeks = true;
         let mut preloader = CallFlowPreloader::new(
@@ -3039,7 +3049,7 @@ mod tests {
     fn a_walk_waits_for_a_long_step_and_goes_on_past_it() {
         let walk = pascal_main_walk();
         let request = walk[0].clone();
-        let flow_preloader = FlowPreloader::new();
+        let flow_preloader = FlowPreloader::reading_host();
         let mut replay = MockReplay::scripted(walk);
         replay.slow_steps = true;
         let mut preloader = CallFlowPreloader::new(
@@ -3094,7 +3104,7 @@ mod tests {
             at(9, 14, "1"),
         ];
         let request = script[2].clone();
-        let flow_preloader = FlowPreloader::new();
+        let flow_preloader = FlowPreloader::reading_host();
         let mut replay = MockReplay::scripted(script);
         let mut preloader = CallFlowPreloader::new(
             &flow_preloader,
@@ -3165,7 +3175,7 @@ mod tests {
             at(85, 5570, "5"), // caller after Call #3
         ];
         let request = at(34, 5570, "6");
-        let flow_preloader = FlowPreloader::new();
+        let flow_preloader = FlowPreloader::reading_host();
         let mut replay = MockReplay::scripted(script);
         let mut preloader = CallFlowPreloader::new(
             &flow_preloader,

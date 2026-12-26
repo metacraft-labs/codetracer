@@ -147,7 +147,7 @@ fn walk_reporting_every(every: Duration) -> Vec<FlowProgress> {
     };
     let reports = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&reports);
-    let mut flow_preloader = FlowPreloader::new();
+    let mut flow_preloader = FlowPreloader::reading_host();
     flow_preloader.report_progress(every, move |progress| sink.lock().unwrap().push(progress));
     let mut replay = MaterializedReplaySession::new(Arc::clone(&reader));
     let flow = flow_preloader.load(location, FlowMode::Call, TraceKind::Materialized, &mut replay);
@@ -231,7 +231,7 @@ fn a_completed_walk_says_it_finished() {
         rr_ticks: RRTicks(0),
         ..Location::default()
     };
-    let mut flow_preloader = FlowPreloader::new();
+    let mut flow_preloader = FlowPreloader::reading_host();
     let mut replay = MaterializedReplaySession::new(Arc::clone(&reader));
     let flow = flow_preloader.load(location, FlowMode::Call, TraceKind::Materialized, &mut replay);
     let _ = std::fs::remove_dir_all(&dir);

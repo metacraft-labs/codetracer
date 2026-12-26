@@ -28,6 +28,10 @@
 //!   → reds `a_bundled_source_in_the_vfs_reads_back_with_bundled_origin`, ONLY.
 //! * `Handler::load_bundled_sources_from_vfs` made to return 0 without writing
 //!   → reds `the_vfs_loader_extracts_every_raw_view_a_container_ships`, ONLY.
+//! * `ExprLoader::source_probe_path` without host reads made to return the
+//!   joined spelling always
+//!   → reds `a_loader_without_host_reads_probes_the_spelling_the_vfs_holds`,
+//!   ONLY.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -358,4 +362,34 @@ fn a_bundled_source_in_the_vfs_reads_back_with_bundled_origin() {
         line, GD_EXPECTED_LINE,
         "the bundled branch must return the exact recorded line at that row"
     );
+}
+
+/// The loader's own probe, under the default rule (no host reads), which is
+/// the rule a browser session runs: it chooses between the two spellings by
+/// asking the store only. With neither spelling in the store it keeps the
+/// joined one; with only the bare one it takes the bare one; with both, or
+/// with only the joined one, the joined one.
+#[test]
+fn a_loader_without_host_reads_probes_the_spelling_the_vfs_holds() {
+    let cases: [(&str, bool, bool, bool); 4] = [
+        ("loader-probe-none", false, false, true),
+        ("loader-probe-joined", true, false, true),
+        ("loader-probe-bare", false, true, false),
+        ("loader-probe-both", true, true, true),
+    ];
+    for (case, write_joined, write_bare, expect_joined) in cases {
+        let wd = workdir(case);
+        let recorded = format!("{case}/src/main.nr");
+        let joined = wd.join(&recorded);
+        let bare = PathBuf::from(&recorded);
+        assert_nothing_is_on_disk(&[&wd, &joined, &bare]);
+        if write_joined {
+            vfs::vfs_write(&joined.to_string_lossy(), SOURCE.as_bytes().to_vec());
+        }
+        if write_bare {
+            vfs::vfs_write(&bare.to_string_lossy(), SOURCE.as_bytes().to_vec());
+        }
+        let expected = if expect_joined { joined } else { bare };
+        assert_eq!(loader().source_probe_path(&wd, &recorded), expected, "case {case}");
+    }
 }

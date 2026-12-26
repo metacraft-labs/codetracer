@@ -213,7 +213,7 @@ fn load_flow(recorded: &Path, reader: Arc<dyn TraceReader>) -> FlowUpdate {
         rr_ticks: RRTicks(2),
         ..Location::default()
     };
-    let mut flow_preloader = FlowPreloader::new();
+    let mut flow_preloader = FlowPreloader::reading_host();
     let mut replay = MaterializedReplaySession::new(Arc::clone(&reader));
     flow_preloader.load(location, FlowMode::Call, TraceKind::Materialized, &mut replay)
 }

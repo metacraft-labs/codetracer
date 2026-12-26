@@ -3308,11 +3308,13 @@ impl BackendManager {
                             //
                             // The replay this starts is launched by its
                             // client, with whatever launch arguments that
-                            // client sends, so the daemon does not restrict
-                            // its source reads: it is a host-reads session,
-                            // and a client asking for recording sources only
+                            // client sends: it reads the host only if the
+                            // client sends `hostSourceReads: true`. The
+                            // daemon keys it as a host-reads session, so a
+                            // client asking for recording sources only
                             // (`ct/open-trace` without `hostSourceReads`) is
-                            // never routed to it.
+                            // never routed to it; a host-reads client routed
+                            // to it gets that replay's own rule.
                             let trace_path = SessionKey::new(
                                 Self::trace_path_from_args(command, &cmd_args),
                                 HostSourceReads::Allowed,

@@ -226,7 +226,7 @@ fn flow_request_for_iterate_asteroids_returns_shield_nr_loops() {
     // pre-call -- we want to test the preloader's own behaviour for
     // an under-populated request, since the enrichment can also be
     // wrong on macro-sourcemapped traces).
-    let mut flow_preloader = FlowPreloader::new();
+    let mut flow_preloader = FlowPreloader::reading_host();
     let mut replay = MaterializedReplaySession::new(Arc::clone(&reader));
     let flow_update = flow_preloader.load(location.clone(), FlowMode::Call, TraceKind::Materialized, &mut replay);
 

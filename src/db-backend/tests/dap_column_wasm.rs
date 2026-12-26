@@ -224,7 +224,8 @@ fn fresh_trace_dir(tag: &str) -> PathBuf {
 fn boot(tag: &str) -> (Handler, String) {
     let trace_dir = fresh_trace_dir(tag);
     let (reader, recorded_path) = build_trace(&trace_dir);
-    let mut handler = Handler::construct_with_reader(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
+    let mut handler =
+        Handler::construct_with_reader_reading_host(TraceKind::Materialized, RecreatorArgs::default(), reader, false);
     handler.step_id = StepId(0);
     (handler, recorded_path)
 }

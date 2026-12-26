@@ -38,6 +38,10 @@
                                    :request "launch"
                                    :args "--stdio"
                                    :traceFolder "/home/user/.local/share/codetracer/trace-414/"
+                                   ;; Reads the recorded sources from this machine: for a
+                                   ;; recording made here. Leave it out for any other
+                                   ;; recording; the session then shows its own copies only.
+                                   :hostSourceReads t
                                    :name "CodeTracer db-backend rust"))
 
 (toggle-debug-on-error)
