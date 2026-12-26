@@ -3636,7 +3636,9 @@ suggestions and follow Zahary's spec". The spec is codetracer-specs
 - **Search.** As the spec says, "matching entries are highlighted while
   non-matching entries are dimmed". A row matches when its name, an argument
   value or its result contains the text. Its name gets the editor's
-  find-match fill, and every other row drops to 40 % opacity. The line under
+  find-match fill, and every other row fades to 40 %: its text, its dot and
+  the chevron's line and outline (part 81). The chevron square's fill stays
+  solid, so the guide line stays hidden on a faded row too. The line under
   the field counts the matches ("9 matching calls"). The engine only searches
   names, so when it finds none but a shown row has the text in a value, the
   line says so ("No call names match “Ashford” · 12 calls here have it in a
@@ -3670,6 +3672,8 @@ src/frontend/styles/components/calltrace.styl :: shape-rendering: crispEdges
 src/frontend/styles/components/calltrace.styl :: background-color: colors-ui-surface-base-panel
 src/frontend/viewmodel/views/isonim_calltrace_view.nim :: r.setAttribute(line, "stroke-width", "1")
 src/frontend/styles/components/calltrace.styl :: .calltrace-row.search-dim
+src/frontend/styles/components/calltrace.styl :: .call-child-box > :not(.toggle-call),
+src/frontend/styles/components/calltrace.styl :: border-color: unquote("color-mix(in srgb, currentColor 40%, transparent)")
 src/frontend/styles/components/calltrace.styl :: background-color: colors-editor-surface-find-match
 src/frontend/styles/components/calltrace.styl :: background: by-mode(colors-editor-surface-select, colors-ui-surface-primary-secondary-hover) !important
 src/frontend/viewmodel/viewmodels/calltrace_navigation.nim :: if here.get.hasChildren and here.get.isExpanded:
