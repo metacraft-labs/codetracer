@@ -354,7 +354,11 @@ done
 # 62 -> 61: codetracer.yml's `windows-installer-publish` now only signs and
 # uploads the installer the build job handed over, on a GitHub-hosted runner
 # with the runner's own gpg and aws, and runs no nix.
-readonly EXPECTED_NIX_JOBS=61
+#
+# 61 -> 58: `appimage-lib-check`, `dmg-lib-check` and `appimage-cross-distro`
+# take the build job's workflow artifact instead of fetching with
+# `nix shell nixpkgs#awscli2`, and run no nix any more.
+readonly EXPECTED_NIX_JOBS=58
 
 if [ "${#nix_jobs[@]}" -eq "$EXPECTED_NIX_JOBS" ]; then
 	ok "the scanner still classifies the nix-using jobs (${#nix_jobs[@]})"

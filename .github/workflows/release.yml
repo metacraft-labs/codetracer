@@ -430,11 +430,70 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  verify-assets:
+    name: Verify the release assets
+    needs: [choose, plan, linux]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ fromJSON(needs.choose.outputs.runs_on) }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          name: release-linux-x86_64
+
+      - name: Assert the complete, expected asset set is present
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=(
+            "CodeTracer-${VERSION}-amd64.AppImage"
+            "codetracer_${VERSION}-1_amd64.deb"
+            "codetracer-${VERSION}-1.x86_64.rpm"
+            "resources.tar.xz"
+          )
+          printf '%s\n' "${expected[@]}" | LC_ALL=C sort > expected.txt
+          (cd dist && ls -1) | LC_ALL=C sort > present.txt
+          if ! diff -u expected.txt present.txt; then
+            echo "::error::the release must carry exactly the expected assets"
+            exit 1
+          fi
+          for f in "${expected[@]}"; do
+            [ -s "dist/$f" ] || { echo "::error::dist/$f is empty"; exit 1; }
+          done
+
+      - name: List the digests of an unsigned dry run
+        if: needs.plan.outputs.publish != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Dry run summary
+        if: needs.plan.outputs.publish != 'true'
+        run: |
+          {
+            echo "### Dry run of CodeTracer ${VERSION}: every asset built and verified"
+            echo
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+            echo
+            echo "Nothing was published or signed: only a version tag push is signed. Tag this commit \`${VERSION}\` to release it."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   publish:
     name: Publish release (all-or-nothing)
-    needs: [choose, plan, linux, sign]
-    # A release needs the signing job; a dry run (no tag push) is never signed.
-    if: ${{ !cancelled() && needs.linux.result == 'success' && (needs.sign.result == 'success' || (needs.sign.result == 'skipped' && needs.plan.outputs.publish != 'true')) }}
+    needs: [choose, plan, linux, sign, verify-assets]
+    # Signing and publishing jobs run only for release events.
+    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.verify-assets.result == 'success' && needs.sign.result == 'success' && needs.plan.outputs.publish == 'true' && github.event_name == 'push' && github.ref_type == 'tag' }}
     runs-on: ${{ fromJSON(needs.choose.outputs.runs_on) }}
     timeout-minutes: 60
     permissions:
@@ -511,28 +570,6 @@ jobs:
           done
           sha256sum -c SHA256SUMS
           cat SHA256SUMS
-
-      - name: List the digests of an unsigned dry run
-        if: needs.plan.outputs.publish != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd dist
-          sha256sum -- * > SHA256SUMS
-          cat SHA256SUMS
-
-      - name: Dry run summary
-        if: needs.plan.outputs.publish != 'true'
-        run: |
-          {
-            echo "### Dry run of CodeTracer ${VERSION}: every asset built and verified"
-            echo
-            echo '```'
-            cat dist/SHA256SUMS
-            echo '```'
-            echo
-            echo "Nothing was published or signed: only a version tag push is signed. Tag this commit \`${VERSION}\` to release it."
-          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Write the release notes
         if: needs.plan.outputs.publish == 'true'

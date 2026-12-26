@@ -23,7 +23,9 @@ and the [branching policy](https://github.com/metacraft-labs/metacraft-dev-guide
    (afterwards, `gh workflow run release.yml --ref dev` also works). Every leg
    must be green: the AppImage builds, the `.deb` and `.rpm` install the
    AppImage's tree intact and a working `ct` in clean `debian:12` / `fedora:40`
-   containers, and every asset is signed. Only tag a commit whose dry run was
+   containers, and every asset is checked (signing and publishing jobs run
+   only for release events, so the assets are signed in the tagged release).
+   Only tag a commit whose dry run was
    green. (The macOS DMG is not part of the release yet; see the header of
    `release.yml`.)
 4. **Tag the commit and push the tag:**

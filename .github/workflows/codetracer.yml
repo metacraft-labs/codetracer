@@ -1487,9 +1487,42 @@ jobs:
     with:
       exclude: ${{ inputs.jobs && needs.select.outputs.gpui-exclude || '[]' }}
 
-  push-gpg-public-key:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-gpg-public-key']) }}
+  check-release-public-key:
+    # The check push-gpg-public-key runs before it publishes the committed key,
+    # on every run, pull requests included. It holds no secret and installs
+    # nothing: the hosted image carries gpg.
+    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['check-release-public-key']) }}
     needs: select
+    runs-on: ubuntu-latest
+    # NO SAMPLE YET: a checkout and one gpg call; 5m is structural.
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Check the committed release public key
+        # downloads.codetracer.com serves the COMMITTED key, never one exported from
+        # the secret key: this job holds no signing secret at all. The file must be
+        # exactly one public key, carrying the release key's fingerprint.
+        shell: bash
+        run: |
+          set -euo pipefail
+          key=.github/release-signing/CodeTracer.pub.asc
+          if grep -q 'PRIVATE KEY' "$key"; then echo "::error::$key holds private key material"; exit 1; fi
+          home="$(mktemp -d "$RUNNER_TEMP/pubring.XXXXXX")"
+          fprs="$(gpg --homedir "$home" --batch --with-colons --show-keys "$key" | awk -F: '$1 == "pub" { p = 1; next } p && $1 == "fpr" { print $10; p = 0 }')"
+          gpgconf --homedir "$home" --kill all > /dev/null 2>&1 || true
+          rm -rf -- "$home"
+          [ "$fprs" = "$RELEASE_KEY_FINGERPRINT" ] || { echo "::error::$key carries '$fprs', not the release key $RELEASE_KEY_FINGERPRINT"; exit 1; }
+
+  push-gpg-public-key:
+    # Signing and publishing jobs run only for release events.
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-gpg-public-key']) }}
+    needs: [select, check-release-public-key]
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 200-run window: 42 green, median 1.4m, max 5.7m. 15m is ~2.6x the slowest
     # green; the tail is the keyserver round trip.
@@ -1540,21 +1573,6 @@ jobs:
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
-      - name: Check the committed release public key
-        # downloads.codetracer.com serves the COMMITTED key, never one exported from
-        # the secret key: this job holds no signing secret at all. The file must be
-        # exactly one public key, carrying the release key's fingerprint.
-        shell: bash
-        run: |
-          set -euo pipefail
-          key=.github/release-signing/CodeTracer.pub.asc
-          if grep -q 'PRIVATE KEY' "$key"; then echo "::error::$key holds private key material"; exit 1; fi
-          home="$(mktemp -d "$RUNNER_TEMP/pubring.XXXXXX")"
-          fprs="$(gpg --homedir "$home" --batch --with-colons --show-keys "$key" | awk -F: '$1 == "pub" { p = 1; next } p && $1 == "fpr" { print $10; p = 0 }')"
-          gpgconf --homedir "$home" --kill all > /dev/null 2>&1 || true
-          rm -rf -- "$home"
-          [ "$fprs" = "$RELEASE_KEY_FINGERPRINT" ] || { echo "::error::$key carries '$fprs', not the release key $RELEASE_KEY_FINGERPRINT"; exit 1; }
-
       - name: "Upload public key"
         # Only from a push to a signing branch: a pull request can change the
         # committed file, and must not publish it.
@@ -1566,7 +1584,8 @@ jobs:
           nix develop .#devShells.x86_64-linux.default --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp .github/release-signing/CodeTracer.pub.asc s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer.pub.asc
 
   push-install-script:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-install-script']) }}
+    # Signing and publishing jobs run only for release events.
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-install-script']) }}
     needs: select
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 200-run window: 43 green, median 1.3m, max 5.6m. As above (~2.7x max).
@@ -1896,9 +1915,8 @@ jobs:
           sum="$(sha256sum CodeTracer.AppImage)"
           echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
 
-      - name: Hand the AppImage to the signing job
+      - name: Hand the AppImage to the signing job and the checks
         # sign-appimage signs it on a fresh runner; this job never sees the key.
-        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: codetracer-appimage
@@ -2217,9 +2235,8 @@ jobs:
           sum="$(nix develop . --command sha256sum non-nix-build/CodeTracer.dmg)"
           echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
 
-      - name: Hand the dmg to the signing job
+      - name: Hand the dmg to the signing job and the checks
         # sign-dmg signs it on a fresh runner; this job never sees the key.
-        if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: codetracer-dmg
@@ -2725,10 +2742,10 @@ jobs:
   dmg-lib-check:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['dmg-lib-check']) }}
     # CIP-5 Wave 4: migrated to the self-hosted nix-darwin runner. The DIY
-    # `brew install awscli` / `brew install sevenzip` steps are gone; `aws`
-    # comes from `nixpkgs#awscli2` and 7-Zip from `nixpkgs#p7zip` (the `7z`
-    # binary), both provisioned per-command via `nix shell`. This job only
-    # downloads + extracts + smoke-runs the release dmg, so it needs no
+    # `brew install awscli` / `brew install sevenzip` steps are gone; the dmg
+    # comes from dmg-build as a workflow artifact and is extracted with
+    # `hdiutil`. This job only
+    # downloads + extracts + smoke-runs the dmg, so it needs no
     # Homebrew build toolchain.
     runs-on: aarch64-darwin  # CIP-5: nix macOS job -> self-hosted m3 (aarch64-darwin)
     # NO GREEN SAMPLE: 0 success in 7 records (failures at 0.8m, cancels at 0.0m).
@@ -2777,24 +2794,11 @@ jobs:
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ github.token }}
 
-      - name: Download artifact
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY }}
-        run: |
-          nix shell nixpkgs#awscli2 --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer-${{ github.ref_name }}-arm64.dmg ./CodeTracer.dmg
-          nix shell nixpkgs#awscli2 --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer-${{ github.ref_name }}-arm64.dmg.asc ./CodeTracer.dmg.asc
-          nix shell nixpkgs#awscli2 --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer.pub.asc ./CodeTracer.pub.asc
-
-      - name: Verify GPG signature
-        # A signed release is only worth signing if we check the signature on
-        # the exact bytes we ship. The detached .asc and the published public
-        # key come from the same bucket the dmg does; import the key and verify
-        # before we run the binary, so a broken/absent signature fails loudly
-        # here rather than being discovered by a user with `gpg --verify`.
-        run: |
-          nix shell nixpkgs#gnupg --command gpg --import ./CodeTracer.pub.asc
-          nix shell nixpkgs#gnupg --command gpg --verify ./CodeTracer.dmg.asc ./CodeTracer.dmg
+      - name: Download the dmg
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: codetracer-dmg
+          path: .
 
       - name: Extract dmg
         # WHY `hdiutil` AND NOT `7z x`.
@@ -2832,9 +2836,6 @@ jobs:
         # copied out to ./CodeTracer so the paths every later step uses are
         # unchanged, and the volume is detached before those steps run so
         # nothing holds a mount on this persistent runner.
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY }}
         run: |
           set -euo pipefail
           # THIRD confirmed instance of one root cause: this step's shell is the
@@ -2864,9 +2865,6 @@ jobs:
             || { echo "::error::the DMG ships bin/ct without an executable bit"; exit 1; }
 
       - name: Check if ct starts
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY }}
         run: |
           ./CodeTracer/CodeTracer.app/Contents/MacOS/bin/ct --version
 
@@ -2885,8 +2883,8 @@ jobs:
   appimage-lib-check:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['appimage-lib-check']) }}
     # CIP-5 Wave 4: migrated to the self-hosted NixOS runner. The DIY
-    # `sudo snap install aws-cli` step is gone (`aws` now comes from
-    # `nixpkgs#awscli2` via `nix shell`), and the `sudo apt-get install fuse
+    # `sudo snap install aws-cli` step is gone (the AppImage now comes from
+    # appimage-build as a workflow artifact), and the `sudo apt-get install fuse
     # libfuse2` step is dropped entirely: the ephemeral NixOS runner has no
     # fusermount setuid wrapper / /dev/fuse, so we smoke-run the AppImage with
     # `APPIMAGE_EXTRACT_AND_RUN=1` (self-extract, no FUSE) — the same mode
@@ -2929,29 +2927,14 @@ jobs:
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ github.token }}
 
-      - name: Download artifact
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY }}
-        run: |
-          nix shell nixpkgs#awscli2 --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer-${{ github.ref_name }}-amd64.AppImage ./CodeTracer.AppImage
-          nix shell nixpkgs#awscli2 --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer-${{ github.ref_name }}-amd64.AppImage.asc ./CodeTracer.AppImage.asc
-          nix shell nixpkgs#awscli2 --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer.pub.asc ./CodeTracer.pub.asc
-
-      - name: Verify GPG signature
-        # A signed release is only worth signing if we check the signature on
-        # the exact bytes we ship. The detached .asc and the published public
-        # key come from the same bucket the AppImage does; import the key and
-        # verify before we run the binary, so a broken/absent signature fails
-        # loudly here rather than being discovered by a user with `gpg --verify`.
-        run: |
-          nix shell nixpkgs#gnupg --command gpg --import ./CodeTracer.pub.asc
-          nix shell nixpkgs#gnupg --command gpg --verify ./CodeTracer.AppImage.asc ./CodeTracer.AppImage
+      - name: Download the AppImage
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: codetracer-appimage
+          path: .
 
       - name: Check if ct starts
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           chmod +x ./CodeTracer.AppImage
@@ -2986,8 +2969,8 @@ jobs:
     # daemon. Every `eph-linux-x64` container now provides one: the runner-image
     # consolidation folded the retired nested golden's capability into the single
     # `gosti-linux-runner` image (security.nesting + nested KVM + docker/fuse3
-    # baked), so nested Docker is no longer a separate class. aws-cli comes from
-    # nixpkgs.
+    # baked), so nested Docker is no longer a separate class. The AppImage comes
+    # from appimage-build as a workflow artifact.
     runs-on: [self-hosted, linux, x64]
     # 200-run window: 22 green across the five distro legs, median 9.9m,
     # slowest leg 12.5m (ubuntu:24.04). 40m is ~3.2x the slowest leg.
@@ -3038,8 +3021,8 @@ jobs:
         # `aws: command not found` — the AppImage's off-nix portability went
         # untested. Ungating them was necessary but NOT sufficient: the job
         # kept dying at the identical `aws: command not found` afterwards, for
-        # a second and unrelated reason. See the note on "Download AppImage"
-        # below, which is where the aws binary is now obtained.
+        # a second and unrelated reason. The AppImage now comes from
+        # appimage-build as a workflow artifact, with no aws at all.
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
@@ -3047,46 +3030,11 @@ jobs:
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ github.token }}
 
-      - name: Download AppImage
-        # WHY `nix shell --command` AND NOT A SEPARATE `nix profile install`.
-        #
-        # This step used to be preceded by an "Install AWS CLI" step running
-        # `nix profile install nixpkgs#awscli2`, and it STILL died with
-        #
-        #     .../<step>.sh: line 1: aws: command not found
-        #     ##[error]Process completed with exit code 127.
-        #
-        # in all five distro legs -- run 33742876598, jobs 100625123843
-        # (debian:12), 100625123865 (fedora:40), 100625123866 (ubuntu:22.04),
-        # 100625123986 (ubuntu:24.04), 100625124039 (archlinux:latest). The
-        # install step itself SUCCEEDED in every one of them; only nix's
-        # "'install' is a deprecated alias for 'add'" warning and the usual
-        # restricted-setting warnings appear, and no error follows it.
-        #
-        # `nix profile install` writes into `$HOME/.nix-profile`, and
-        # `$HOME/.nix-profile/bin` reaches PATH only via nix's profile shell
-        # snippet. Each `run:` step is a fresh NON-login, NON-interactive shell
-        # (`shell: /usr/bin/bash -e {0}`), which sources no profile, so the
-        # binary exists on disk and is unreachable by name. Installing into a
-        # profile and then invoking the tool bare in a later step cannot work
-        # here regardless of whether the install succeeds -- which is why the
-        # previous fix in this area (ungating the install step so it actually
-        # ran; see the note in "Install Nix" above) did not change the symptom.
-        # It addressed why the step was skipped, not why the name does not
-        # resolve, and `aws: command not found` survived it unchanged.
-        #
-        # `nix shell nixpkgs#awscli2 --command aws ...` puts the binary on PATH
-        # for exactly the process that needs it and does not depend on any
-        # profile being sourced. This is the form the two sibling jobs that
-        # download from the same bucket already use and that demonstrably
-        # works: `appimage-lib-check` (line ~3860) and `dmg-lib-check`
-        # (line ~3774) both got past their download in the same run -- far
-        # enough to gpg-verify and then run the artifact.
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_CODETRACER_BUCKET_ACCESS_KEY }}
-        run: |
-          nix shell nixpkgs#awscli2 --command aws --endpoint-url=${{ secrets.R2_CODETRACER_BUCKET_S3_ENDPOINT }} s3 cp s3://${{ vars.R2_CODETRACER_BUCKET_NAME }}/CodeTracer-${{ github.ref_name }}-amd64.AppImage ./CodeTracer.AppImage
+      - name: Download the AppImage
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: codetracer-appimage
+          path: .
 
       - name: Smoke-test on ${{ matrix.distro }}
         run: |
@@ -4728,7 +4676,8 @@ jobs:
             "$PR_NUMBER" "https://docs.codetracer.com/pr/${PR_NUMBER}/" "$HEAD_SHA"
 
   push-tag:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-tag']) }}
+    # Signing and publishing jobs run only for release events.
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-tag']) }}
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 200-run window: only 2 green (1.5m, 1.6m) -- a thin sample, but the job is a
     # single annotated-tag push. 15m is ~9x the slower of the two.

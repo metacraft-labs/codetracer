@@ -18,7 +18,7 @@ name: Sibling Cargo locks
 # `codetracer.yml` itself stays off `agents`. It is the widest workflow in the
 # repository, every push to it starts a three-platform matrix on a fleet that
 # is already short of runners, and a push there also runs jobs that publish
-# (`push-install-script` uploads the install script on every branch push). The
+# (signing and publishing jobs run only for release events). The
 # check needs one Linux runner, the trace-format sibling at its pin and the
 # cargo registry index, so it runs here, on exactly the files that can make a
 # lock stale, without repeating agent-local gates on a shared runner.
