@@ -6,8 +6,10 @@
 ## also accept CI runner tokens via `CODETRACER_TOKEN` / `--token`).
 
 import std/[json, options, os, osproc, posix, streams,
-            strformat, strutils, tables, times]
+            strformat, strtabs, strutils, sysrand, tables, times]
 import ../online_sharing/[api_client, remote_config]
+import ../utilities/zip
+from ../utilities/bounded_http import newPrivateTempDir
 import ci_state, ci_api_client, ci_safe_file, mcl_credentials, bpf_monitor
 when defined(linux):
   import bpf_monitor_native
@@ -1047,9 +1049,104 @@ proc ciAttachCommand*(token, baseUrl: string, runId: string) =
   saveState(state)
   echo fmt"Attached to CI run: {runId}"
 
+proc ciTraceFileName*(program, recordingId: string): string =
+  ## The attached trace's file name: the recorded program's base name and
+  ## `.zip`, when that is a safe basename (`isSafeBaseName`), else
+  ## `<recordingId>.zip`.
+  let stem = program.extractFilename.changeFileExt("")
+  let named = stem & ".zip"
+  if stem.len > 0 and isSafeBaseName(named):
+    return named
+  recordingId & ".zip"
+
+proc recordingCt(): string =
+  ## The `ct` that `ct ci exec --record` records with: `ct` on PATH, as
+  ## `startProcess(poUsePath)` resolves it, so the recording is looked up in
+  ## the trace store it was written to. This `ct` when none is on PATH.
+  result = findExe("ct")
+  if result.len == 0:
+    result = getAppFilename()
+
+const RecordRunKeyEnv = "CODETRACER_WRAPPER_PID"
+  ## The number the recorder registers its recording under in the trace store,
+  ## before it starts the program. `ct record` uses its own process id when
+  ## the variable is unset.
+
+proc newRecordRunKey(): int64 =
+  ## A random positive number that names one `ct ci exec --record` run in the
+  ## trace store. A process id would not do: ids are reused, and the store
+  ## keeps the registrations of earlier processes.
+  var bytes: array[8, byte]
+  if not urandom(bytes):
+    raise newException(OSError, "cannot obtain random bytes for the recording's key")
+  for b in bytes:
+    result = (result shl 8) or int64(b)
+  # Above every process id, below 2^63.
+  result = (result and 0x3FFF_FFFF_FFFF_FFFF'i64) or 0x4000_0000_0000_0000'i64
+
+proc envForRecording(runKey: int64): StringTableRef =
+  ## This process's environment, with `runKey` for the recorder.
+  result = newStringTable(modeCaseSensitive)
+  for name, value in envPairs():
+    result[name] = value
+  result[RecordRunKeyEnv] = $runKey
+
+proc recordingOfRun(runKey: int64): JsonNode =
+  ## The trace store's row for the recording registered under `runKey`
+  ## (`ct trace-metadata --record-pid`), or an empty object. Nothing the
+  ## recorded program prints takes part in the lookup.
+  result = newJObject()
+  let (output, code) = execCmdEx(quoteShellCommand(
+    [recordingCt(), "trace-metadata", "--record-pid=" & $runKey]))
+  if code != 0:
+    return
+  # The row is one line of JSON; `ct` may log other lines before it.
+  for line in output.splitLines():
+    if line.startsWith("{") and "\"recordingId\"" in line:
+      result = parseJson(line)
+
+proc attachRecordedTrace(client: ApiClient, token, runId: string,
+                         runKey: int64, pid, uploadDeadlineMs: int) =
+  ## `ct ci exec --record`'s second half: the recording this run made (the
+  ## one registered under `runKey`) is zipped from its trace-store folder, the
+  ## layout `ct import` unpacks, and attached to the CI run with `pid`, the
+  ## one the run's log lines carry (`uploadTrace`: SHA-256 registered,
+  ## presigned PUT, confirmed). `uploadDeadlineMs` limits the PUT; 0 is the
+  ## limit for the archive's size. The archive is written to a new folder only
+  ## the current user can enter, which is removed afterwards (a signal that
+  ## ends this process leaves it behind). A failure is reported and leaves the
+  ## run's own result alone.
+  var workDir = ""
+  try:
+    let row = recordingOfRun(runKey)
+    let recordingId = row{"recordingId"}.getStr("")
+    if recordingId.len == 0:
+      echo "Warning: ct record registered no recording for this command; no trace was attached to the run."
+      return
+    let folder = row{"outputFolder"}.getStr("")
+    if folder.len == 0 or not dirExists(folder):
+      echo fmt"Warning: the folder of recording {recordingId} is missing; no trace was attached to the run."
+      return
+    workDir = newPrivateTempDir("ct-ci-trace-")
+    let zipPath = workDir / "trace.zip"
+    zipFolder(folder, zipPath, storeOnly = true)
+    let fileName = ciTraceFileName(row{"program"}.getStr(""), recordingId)
+    let reg = uploadTrace(client, token, runId, recordingId, fileName,
+                          readFile(zipPath), pid, uploadDeadlineMs)
+    echo fmt"Trace {fileName} attached to the CI run (trace {reg.traceId})"
+  except CatchableError as e:
+    echo "Warning: could not attach the recorded trace to the run: " & e.msg
+  finally:
+    if workDir.len > 0:
+      try:
+        removeDir(workDir)
+      except CatchableError as e:
+        echo "Warning: could not remove " & workDir & ": " & e.msg
+
 proc ciExecCommand*(token, baseUrl: string, program: string,
                     args: seq[string], record: bool,
-                    monitorProcesses: bool = false): int =
+                    monitorProcesses: bool = false,
+                    uploadDeadlineMs = 0): int =
   var state = loadState()
   var client = initApiClient(baseUrl)
   defer: client.close()
@@ -1057,7 +1154,11 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
   let actualProgram = if record: "ct" else: program
   let actualArgs = if record: @["record", program] & args else: args
 
+  let recordRunKey = if record: newRecordRunKey() else: 0'i64
+
   let process = startProcess(actualProgram, args = actualArgs,
+                             env = (if record: envForRecording(recordRunKey)
+                                    else: nil),
                              options = {poUsePath, poStdErrToStdOut})
   let pid = processID(process)
   let startTime = epochTime()
@@ -1206,6 +1307,14 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
     echo "Child process terminated due to cancellation."
   else:
     echo fmt"Command exited with code {exitCode} in {durationSeconds:.1f}s"
+    if record:
+      # The loop above asks only every `CancelPollIntervalMs`.
+      checkCancellation()
+      if cancelled:
+        echo "The run was cancelled; no trace was attached to it."
+      else:
+        attachRecordedTrace(client, token, state.runId, recordRunKey, pid,
+                            uploadDeadlineMs)
 
   return exitCode
 

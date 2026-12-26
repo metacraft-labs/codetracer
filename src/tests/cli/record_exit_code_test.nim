@@ -68,7 +68,9 @@ var
   serverThread: Thread[void]
 
 proc serve() {.thread.} =
-  ## The two routes `ct ci exec` calls: the run's status and its log lines.
+  ## What `ct ci exec` asks for: the run's status, its log lines, and with
+  ## `--record` the registration of the recording. That answer names no address
+  ## to upload to.
   {.cast(gcsafe).}:
     let server = newAsyncHttpServer()
     proc answer(req: Request) {.async, gcsafe.} =
@@ -236,6 +238,10 @@ suite "ct record exits with the recorded program's exit code":
         checkpoint(run.output)
         check run.exitCode == 42
         check box.stored(run.output)
+        if viaCi:
+          # The recording was found and registered with the run. That it could
+          # not be uploaded does not change the exit code.
+          check "could not attach the recorded trace to the run: Upload URL has no host" in run.output
 
       for code in [139, 255]:
         test name & ": the exit code " & $code & " is passed on as it is":

@@ -376,6 +376,18 @@ suite "M-REC-2 — trace_index schema and UUIDv7 newID":
       check ok1 and "PASS" in out1
       check ok2 and "PASS" in out2
 
+  test "a recording is found by the number it was registered under, the first one winning":
+    if helperBin.len == 0:
+      check false
+    else:
+      let (ok, stdoutStr, stderrStr) = runHelperScenario(
+        "record-run-key", "recordrunkey")
+      if not ok or "PASS" notin stdoutStr:
+        echo "stdout: ", stdoutStr
+        echo "stderr: ", stderrStr
+      check ok
+      check "PASS" in stdoutStr
+
   test "a deletion killed between its commit and the folder removal leaves an orphan the next sweep removes":
     ## The helper commits the index change and is then killed, as a crash
     ## would stop it, before it removes the folder. A second process sweeps.

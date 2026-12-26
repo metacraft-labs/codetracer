@@ -21,8 +21,9 @@
 ## Authentication sends `Authorization: Bearer <token>` using `mcl login`
 ## credentials (or a `ct_ci_*` runner token for pipeline producer steps).
 
-import std/[base64, httpclient, json, net, options, os, streams, strformat,
-            strutils, tables, times, uri]
+import std/[asyncdispatch, base64, httpclient, json, monotimes, net, options, os, streams,
+            strformat, strutils, tables, times, uri]
+from std/asyncnet import AsyncSocket, close, recvLine, send, wrapConnectedSocket
 import nimcrypto/[sha2, hash]
 import ../online_sharing/api_client
 import ../utilities/bounded_http
@@ -971,40 +972,82 @@ proc validateUploadHeaders*(headers: openArray[(string, string)], bytes: string)
     raise newClientSideError("The signed upload checksum does not match the trace's SHA-256; " &
                              "refusing to upload.", "upload_headers_mismatch")
 
+const UploadBlockBytes = 256 * 1024
+  ## The body is sent in blocks: the socket copies what it is given several times.
+
+proc uploadDeadlineMs*(sizeBytes: int): int =
+  ## How long an upload may take: 120 s, and 1 s for every 256 KiB.
+  120_000 + sizeBytes * 1000 div (256 * 1024)
+
+proc within[T](step: Future[T], until: MonoTime, limitMs: int): T =
+  ## Waits for one step of an upload, but not past `until`, the end of the
+  ## whole upload's `limitMs`. A step that is too late is not waited for again.
+  let leftMs = (until - getMonoTime()).inMilliseconds.int
+  if not waitFor(step.withTimeout(max(leftMs, 0))):
+    raise newClientSideError("The trace upload did not finish within " &
+                             $(limitMs div 1000) & " s.", "upload_timed_out")
+  waitFor step
+
 proc putPresignedUpload*(uploadUrl, uploadUrlExpiresAt: string,
                          uploadHeaders: openArray[(string, string)], bytes: string,
-                         now = getTime()) =
+                         now = getTime(), deadlineMs = 0, caFile = "") =
   ## Uploads `bytes` with a single HTTP PUT to a presigned storage URL, after
   ## `validatePresignedUploadUrl`, `validateUploadUrlExpiry` and
   ## `validateUploadHeaders` pass; otherwise nothing is sent. The request
   ## carries exactly the signed `uploadHeaders`. The URL itself carries the
-  ## authorization, so the request uses a fresh HTTP client: no Authorization
+  ## authorization, so the request uses a connection of its own: no Authorization
   ## header, cookie or other CI credential is sent, and redirects are not
   ## followed. For https the storage server's certificate must name the URL's
   ## host, checked during the handshake, before any of the upload is sent. A
   ## non-2xx response, or a host whose name cannot be checked, raises
-  ## `CIApiError`.
+  ## `CIApiError`, and so does an upload that is not answered within
+  ## `deadlineMs` (0: `uploadDeadlineMs`); it is then given up. A name lookup
+  ## counts, but is only ended by the system's own limit. No message names the
+  ## URL's path or query. `caFile` replaces the system's CA certificates; a
+  ## thread reads it once for each host.
   validatePresignedUploadUrl(uploadUrl)
   validateUploadUrlExpiry(uploadUrlExpiresAt, now)
   validateUploadHeaders(uploadHeaders, bytes)
-  var hdrs = newHttpHeaders()
+  if uploadUrl.contains({'\0'..' ', '\x7f'}):
+    raise newClientSideError("The upload URL contains a space or a control character; " &
+                             "refusing to upload.", "unsupported_upload_url")
+  let limitMs = if deadlineMs > 0: deadlineMs else: uploadDeadlineMs(bytes.len)
+  let until = getMonoTime() + initDuration(milliseconds = limitMs)
+  let url = parseUri(uploadUrl)
+  let host = if ':' in url.hostname: "[" & url.hostname & "]" else: url.hostname
+  var head = "PUT " & (if url.path.startsWith("/"): "" else: "/") & url.path &
+    (if url.query.len > 0: "?" & url.query else: "") & " HTTP/1.1\r\nHost: " & host &
+    (if url.port.len > 0: ":" & url.port else: "") & "\r\nConnection: close\r\n"
   for (k, v) in uploadHeaders:
-    hdrs[k] = v.strip()
-  var context: SslContext
+    head.add(k & ": " & v.strip() & "\r\n")
+  var status = ""
   try:
-    context = contextForUrl(uploadUrl)
+    let context = contextForUrl(uploadUrl, caFile)  # nil for http
+    let port = if url.port.len > 0: parseInt(url.port) elif context.isNil: 80 else: 443
+    let socket = asyncnet.dial(url.hostname, Port(port)).within(until, limitMs)
+    defer:
+      try: socket.close()
+      except CatchableError: discard  # the upload's own result is what counts
+    if not context.isNil:
+      context.wrapConnectedSocket(socket, handshakeAsClient, url.hostname)
+    socket.send(head & "\r\n").within(until, limitMs)
+    for at in countup(0, bytes.high, UploadBlockBytes):
+      socket.send(bytes[at .. min(at + UploadBlockBytes, bytes.len) - 1]).within(until, limitMs)
+    status = socket.recvLine().within(until, limitMs)
+  except CIApiError:
+    raise
   except PeerNameError as e:
     raise newClientSideError("Refusing to upload: " & e.msg, "upload_refused")
-  var http = newHttpClient(
-    maxRedirects = 0,
-    sslContext = context,
-    headers = hdrs)
-  defer: http.close()
-  let resp = http.request(uploadUrl, httpMethod = HttpPut, body = bytes)
-  let code = resp.code.int
+  except CatchableError as e:
+    # The first line only: a debug build appends the stack trace.
+    raise newClientSideError("Presigned trace upload failed: " &
+                             e.msg.split('\n')[0], "upload_failed")
+  # "HTTP/1.1 200 OK"
+  let code = if status.len >= 12 and status.startsWith("HTTP/1.") and
+                status[9 .. 11].allCharsInSet(Digits): parseInt(status[9 .. 11]) else: 0
   if code < 200 or code >= 300:
-    let err = newException(CIApiError,
-      "Presigned trace upload failed: " & resp.status)
+    let err = newException(CIApiError, "Presigned trace upload failed: " &
+      (if code > 0: "HTTP " & $code else: "no HTTP answer"))
     err.statusCode = code
     err.errorCode = "upload_failed"
     raise err
@@ -1063,10 +1106,12 @@ proc confirmTraceUpload*(client: ApiClient, token, runId, traceId: string) =
     ensureCISuccess(response, "confirmTraceUpload")
 
 proc uploadTrace*(client: ApiClient, token, runId, recordingId, fileName,
-                  bytes: string, pid: int = 0): CITraceUploadRegistration =
+                  bytes: string, pid: int = 0,
+                  deadlineMs = 0): CITraceUploadRegistration =
   ## Registers a trace (with its SHA-256 content hash and size), uploads its
   ## bytes to the presigned URL the server returns with exactly the signed
   ## headers it names, and then confirms the upload.
+  ## `deadlineMs` is `putPresignedUpload`'s.
   let contentHash = "sha256:" & toLowerAscii($sha256.digest(bytes))
   result = uploadTraceMetadata(client, token, runId, recordingId, fileName,
                                bytes.len.int64, contentHash, pid)
@@ -1074,7 +1119,7 @@ proc uploadTrace*(client: ApiClient, token, runId, recordingId, fileName,
     raise newClientSideError("The server returned an invalid trace id '" &
                              result.traceId & "'; refusing to upload.", "invalid_trace_id")
   putPresignedUpload(result.uploadUrl, result.uploadUrlExpiresAt,
-                     result.uploadHeaders, bytes)
+                     result.uploadHeaders, bytes, deadlineMs = deadlineMs)
   confirmTraceUpload(client, token, runId, result.traceId)
 
 proc listTraces*(client: ApiClient, token, runId: string): seq[CIRunTraceInfo] =

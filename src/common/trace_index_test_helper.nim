@@ -1074,6 +1074,33 @@ proc scenarioOwnMarkOldTableCheck() =
     fail("the mark does not work after the table was made again")
   echo "PASS"
 
+proc scenarioRecordRunKey() =
+  ## A recording is found by the number it was registered under, which can be
+  ## any positive 63-bit number and not only a process id. A recording made
+  ## later under the same number (by the recorded program itself) does not
+  ## take its place, also when the later one's id sorts before it.
+  const Key: int = 0x7FFF_FFFF_FFFF_FFFE
+  let later = recordWithFolder("/tmp/later")
+  let first = recordWithFolder("/tmp/first")
+  registerRecordingForPid(Key, first, test = false)
+  registerRecordingForPid(Key, later, test = false)
+  let found = findByRecordProcessId(Key, test = false)
+  if found.isNil:
+    fail("no recording found under the key it was registered with")
+  if found.recordingId != first:
+    fail("expected the first recording registered, got " & found.program)
+  if not findByRecordProcessId(Key - 1, test = false).isNil:
+    fail("a key nothing was registered under resolved to a recording")
+  # A recorder that fails has registered its recording's id and stores no
+  # recording. One the program made under the same number is not returned for it.
+  const FailedKey: int = Key - 2
+  let nested = recordWithFolder("/tmp/nested")
+  registerRecordingForPid(FailedKey, trace_index.newID(test = false), test = false)
+  registerRecordingForPid(FailedKey, nested, test = false)
+  if not findByRecordProcessId(FailedKey, test = false).isNil:
+    fail("a nested recording was returned for a recorder that stored none")
+  echo "PASS"
+
 proc scenarioDeleteInterrupted() =
   ## A deletion that has committed the index change and not yet removed the
   ## folder; the parent kills this process here. Also leaves a folder with no
@@ -1138,6 +1165,7 @@ when isMainModule:
   of "observed-axes-round-trip": scenarioObservedAxesRoundTrip()
   of "profile": scenarioProfile()
   of "delete-recording": scenarioDeleteRecording()
+  of "record-run-key": scenarioRecordRunKey()
   of "own-mark": scenarioOwnMark()
   of "own-mark-old-table": scenarioOwnMarkOldTable()
   of "own-mark-old-table-check": scenarioOwnMarkOldTableCheck()

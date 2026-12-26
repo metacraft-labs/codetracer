@@ -388,3 +388,42 @@ subject = "dev@acme.test"
     check ciTokenCommand(goodAuth, "revoke", none(string), none(string), none(string), some(TokenId), asJson = true) == 0
 
     check stopFixtureServer(thr, gStopServer, baseUrl & "/_shutdown")
+
+suite "ct ci exec --record attaches its recording":
+  test "the attached trace is named after the recorded program, safely":
+    check ciTraceFileName("tests/run_tests.py", "rec-1") == "run_tests.zip"
+    check ciTraceFileName("/abs/path/app", "rec-1") == "app.zip"
+    check ciTraceFileName("", "0193a6f2-77aa-7bbb-8ccc-0d1e2f3a4b5c") ==
+      "0193a6f2-77aa-7bbb-8ccc-0d1e2f3a4b5c.zip"
+    # A name that is not a safe basename never reaches the server.
+    check ciTraceFileName(".hidden", "rec-1") == "rec-1.zip"
+    check ciTraceFileName("we ird name", "rec-1") == "rec-1.zip"
+
+suite "ct ci --record is documented":
+  # The three texts a user reads: `--help` (the CLI description), the
+  # machine-readable reference made from it, and the CLI reference pages.
+  const
+    Root = currentSourcePath().parentDir.parentDir.parentDir.parentDir
+    Help = "Record the command with ct record and upload the recording to the CI run"
+
+  test "the help text of exec and run says the recording is uploaded":
+    var found: seq[string] = @[]
+    for line in readFile(Root / "src/ct/cli/ct_cli_description.nim").splitLines():
+      for flag in ["ciExecRecord", "ciRunRecord"]:
+        if line.strip().startsWith("boolFlag " & flag & " "):
+          # Long help texts are written as adjacent literals joined with `&`.
+          if ("help = \"" & Help & "\"") in line.replace("\" & \"", ""):
+            found.add(flag)
+    check found == @["ciExecRecord", "ciRunRecord"]
+
+  test "the generated reference carries the same text for both commands":
+    let reference = readFile(Root / "docs/book-isonim/content/reference/ct_cli.cli.json")
+    check reference.count("\"help\": \"" & Help & "\"") == 2
+
+  test "both CLI reference pages describe the upload":
+    for page in ["docs/book/src/reference/ct_cli.md",
+                 "docs/book-isonim/content/reference/ct_cli.md"]:
+      checkpoint(page)
+      let text = readFile(Root / page).splitWhitespace().join(" ")
+      check "With `--record`, `ct ci exec` and `ct ci run` record the command" in text
+      check "`ct` uploads the recording to the CI run when the command ends" in text

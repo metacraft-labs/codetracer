@@ -1911,7 +1911,7 @@
                 "valueName": "bool",
                 "metavar": "",
                 "required": false,
-                "help": "Wrap command in ct record and auto-upload trace",
+                "help": "Record the command with ct record and upload the recording to the CI run",
                 "default": "false",
                 "envVars": [
                   "CODETRACER_RECORD"
@@ -2073,7 +2073,7 @@
                 "valueName": "bool",
                 "metavar": "",
                 "required": false,
-                "help": "Wrap command in ct record and auto-upload trace",
+                "help": "Record the command with ct record and upload the recording to the CI run",
                 "default": "false",
                 "envVars": [
                   "CODETRACER_RECORD"

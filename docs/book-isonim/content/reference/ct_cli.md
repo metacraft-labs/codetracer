@@ -77,6 +77,21 @@ See [ct test](#ct-test) below.
 | `ct ci status` | Check CI session status               |
 | `ct ci cancel` | Cancel a CI session                   |
 
+With `--record`, `ct ci exec` and `ct ci run` record the command with
+`ct record`. `ct` uploads the recording to the CI run when the command ends.
+In the run it is named after the recorded program. A recording holds the
+program's source files and the values it computed; everyone who may read the
+traces of the CI run can read them. The recording also stays in the local
+trace store.
+
+The exit code is the one `ct record` returns. For a program that fails, it
+depends on the language's recorder whether a recording is made and whether
+`ct record` returns the program's own exit code. When no recording was made, or
+the upload fails, `ct` prints a warning and the exit code stays the same. An
+upload that takes longer than two minutes, plus one second for every 256 KiB, is
+given up.
+Without `--record`, or when the run was cancelled, no recording is uploaded.
+
 ### Utility
 
 | Command               | Description                                                                       |
