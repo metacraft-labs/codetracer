@@ -23,7 +23,6 @@
 //             spans are information, milestones the action colour, slow is
 //             warning, late / lost is error.  No glows (light on the GPU).
 
-SEQ_BAR_HEIGHT = 2.5rem
 SEQ_LINE = 0.0625rem solid colors-ui-border-secondary
 SEQ_TEXT_SIZE = 0.8125rem
 SEQ_SMALL_SIZE = 0.6875rem
@@ -91,8 +90,14 @@ seq-chevron-button(img)
   flex-wrap: nowrap
   align-items: center
   gap: CONTROL_GAP
-  height: SEQ_BAR_HEIGHT
-  padding: 0 PANEL_INSET
+  // The panel's toolbar row (D-121): its 24px controls start 8px below the
+  // panel's top (the body's padding) and stop 8px above the line under the
+  // bar.  It was a 40px bar with its controls centred, 16px down.
+  // A minimum, never a fixed height: the line under the bar is 1px of the
+  // box, so a fixed 32px left the 24px controls 23px and the panel's
+  // `overflow: hidden` cut their top edge.
+  min-height: "calc(%s + %s)" % (CONTROL_HEIGHT_MD PANEL_INSET)
+  padding: 0 PANEL_INSET PANEL_INSET
   flex-shrink: 0
   background: colors-ui-surface-base-panel
   border-bottom: SEQ_LINE

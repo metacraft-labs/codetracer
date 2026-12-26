@@ -614,7 +614,8 @@ proc renderScratchpadPanel*[R, N](r: R; vm: ScratchpadVM): N =
       tdiv(ref = barContainer, class = "scratchpad-bar hidden"):
         span(ref = countContainer, class = "scratchpad-count"):
           discard
-        button(class = "scratchpad-clear-all ct-button-text-xs-tertiary",
+        # A 24px toolbar button, as in every panel's first row (D-121).
+        button(class = "scratchpad-clear-all ct-button-text-md-tertiary",
                title = "Remove every pinned value",
                onclick = onClearAll(vm)):
           text "Clear"

@@ -157,7 +157,7 @@ proc renderShellPanel*[R, N](r: R; vm: ShellVM): N =
   let status = el(r, "div", "shell-status")
   r.setStyle(status, "flex", "0 0 auto")
   r.setStyle(status, "opacity", "0.75")
-  r.setStyle(status, "padding", "2px 6px")
+  # Its inset is the panel's (shell.styl, D-121), not set here.
   let rows = el(r, "div", "shell-rows")
   r.setStyle(rows, "flex", "1 1 auto")
   r.setStyle(rows, "overflow", "hidden")

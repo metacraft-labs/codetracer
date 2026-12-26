@@ -72,12 +72,16 @@ CI_ACTIVE_MATCH_ROW = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-al
 
 // ── Header: "1 running · 5 runs", Live, Refresh ──────────────────────
 
+// The panel's toolbar row (D-121): 24px, its top 8px below the panel's top
+// (the body's padding), controls 6px apart, 8px down to the run list.  It
+// was a 40px bar with 4px padding and its controls centred, 16px down.
 .ci-panel-header
   display: flex
   align-items: center
-  gap: 0.5rem
-  min-height: 2.5rem
-  padding: 0.25rem PANEL_INSET
+  gap: CONTROL_GAP
+  height: CONTROL_HEIGHT_MD
+  margin-bottom: PANEL_INSET
+  padding: 0 PANEL_INSET
   box-sizing: border-box
   min-width: 0
   flex-shrink: 0

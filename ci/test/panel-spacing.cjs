@@ -1,0 +1,334 @@
+#!/usr/bin/env node
+/**
+ * Panel spacing check (D-121, docs/UI-Design-Decisions.md "Panel spacing").
+ *
+ * THE RULES, measured on every panel of a running CodeTracer window:
+ *   1. The first row starts 8px below the panel's top (the body's padding).
+ *      Nothing in a panel adds space above its first row.
+ *   2. A toolbar row (the first row, when it holds controls) is 24px: its
+ *      controls are 24px and on one line.
+ *   3. 8px from the toolbar to the content (or to the line under the bar).
+ *   4. Text and controls start 8px from the left; a toolbar ends 8px from the
+ *      right.  Filled rows run edge to edge with their content 8px in.
+ *   5. Nothing is cut: no control, text, icon or bordered box is clipped at
+ *      its top or bottom by a box that hides its overflow (a 24px control in
+ *      a 23px row loses its top edge).  Rows scrolled partly out of a list
+ *      are fine; a cut inside a row-sized box, or at the top of a list that
+ *      is not scrolled, is not.  Checked at the panel's place in the layout
+ *      and filled to the window.
+ * A panel showing only its centred empty message is skipped (D-78 checks it).
+ *
+ * RUN IT after every change to a panel, against a window started with
+ * `--remote-debugging-port=<port>` (open a recording with values first:
+ * stop on a line, pin a value, so the rows exist):
+ *
+ *   node ci/test/panel-spacing.cjs --port 9382
+ *
+ * It opens each panel kind in turn, fills the window with it, measures it,
+ * and puts the layout back (panels it opened are closed again).  Exit code 1
+ * when any panel breaks a rule; the report names the panel, the rule and the
+ * measured value.
+ */
+"use strict";
+
+const path = require("path");
+
+function loadChromium() {
+  const roots = [process.cwd(), path.resolve(__dirname, "../..")];
+  for (const name of ["playwright-core", "playwright", "@playwright/test"]) {
+    for (const root of roots) {
+      try { return require(require.resolve(name, { paths: [root] })).chromium; } catch (e) { /* next */ }
+    }
+  }
+  throw new Error("panel-spacing: playwright is not installed (npm install in the repo root)");
+}
+
+/** The in-page measurement and the rules: evaluated in the page. */
+function installMeasure() {
+
+// In-page: measure a panel body (.lm_content) against the panel spacing rules.
+globalThis.__ctMeasurePanel = function (c) {
+  const vis = el => { const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) return false; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
+  const isControl = el => el.matches('input, button, select, textarea, [role=button], [role=tab]');
+  const skip = el => el.closest('[class*=scrubber], .empty-overlay, .ct-selected-outline, [class*=-empty], .ct-empty-state');
+  const hasPaint = el => {
+    if (isControl(el)) return true;
+    for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) return true;
+    const cs = getComputedStyle(el);
+    if ((cs.maskImage && cs.maskImage !== 'none') || (cs.webkitMaskImage && cs.webkitMaskImage !== 'none') || cs.backgroundImage !== 'none') return true;
+    if (cs.borderTopStyle !== 'none' && parseFloat(cs.borderTopWidth) > 0 && cs.borderTopColor !== 'rgba(0, 0, 0, 0)') return true;
+    // a small painted shape: a status dot, a chip
+    const r = el.getBoundingClientRect();
+    if (cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent' && r.width < 64 && r.height < 32) return true;
+    return false;
+  };
+  const cr = c.getBoundingClientRect();
+  const root = c.firstElementChild;
+  const items = [];
+  for (const el of c.querySelectorAll('*')) {
+    if (skip(el) || !vis(el) || !hasPaint(el)) continue;
+    if (el.parentElement && el.parentElement.closest('input, button, select, textarea')) continue;
+    const r = el.getBoundingClientRect();
+    if (r.bottom <= cr.top + 1 || r.top >= cr.bottom || r.right <= cr.left || r.left >= cr.right) continue;
+    items.push({ el, r });
+  }
+  const emptyMsg = c.querySelector('[class*=-empty], .empty-overlay, .ct-empty-state');
+  if (!items.length) return { empty: true, emptyMsg: !!emptyMsg };
+  const isText = el => { for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) return true; return false; };
+  const d = el => el.tagName.toLowerCase() + (el.classList.length ? '.' + [...el.classList].slice(0, 2).join('.') : '');
+  const f = x => x == null ? null : Math.round(x * 2) / 2;
+  const firstTop = Math.min(...items.map(i => i.r.top));
+  const band = items.filter(i => i.r.top < firstTop + 12);
+  const solid = band.filter(i => isControl(i.el) || isText(i.el));
+  // A message centred in an otherwise empty panel is not a row (D-78 covers it).
+  if (firstTop - cr.top > 40) {
+    const l = Math.min(...band.map(i => i.r.left)) - cr.left, r = cr.right - Math.max(...band.map(i => i.r.right));
+    if (Math.abs(l - r) < 6 || firstTop - cr.top > cr.height * 0.6) return { empty: true, centred: true };
+  }
+  // Where the letters are, not the padded box that holds them.
+  const textBox = el => { let L = 1e9, R = -1e9; for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) { const rg = document.createRange(); rg.selectNodeContents(n); const b = rg.getBoundingClientRect(); if (b.width) { L = Math.min(L, b.left); R = Math.max(R, b.right); } } return [L, R]; };
+  // An icon is drawn centred in its box at its mask / background size: its
+  // frame, not its box (a 24px chevron column holds a 16px picture).
+  const iconFrame = i => { const cs = getComputedStyle(i.el); const sz = parseFloat((cs.webkitMaskSize && cs.webkitMaskSize !== 'auto' ? cs.webkitMaskSize : cs.backgroundSize) || ''); if (!sz || sz >= i.r.width) return null; const l = i.r.left + (i.r.width - sz) / 2; return [l, l + sz]; };
+  const isIcon = i => !isControl(i.el) && !isText(i.el) && !!iconFrame(i);
+  const edge = i => isText(i.el) && !isControl(i.el) ? textBox(i.el) : (isIcon(i) ? iconFrame(i) : [i.r.left, i.r.right]);
+  const controls = band.filter(i => isControl(i.el) && i.r.height >= 14);
+  const kind = controls.length ? 'toolbar' : 'content';
+  // The first row's own box: the outermost ancestor of the first item that is one row tall.
+  const first = band.sort((a, b) => a.r.top - b.r.top)[0];
+  let row = first.el;
+  for (let a = first.el.parentElement; a && a !== c; a = a.parentElement) {
+    const ar = a.getBoundingClientRect();
+    if (ar.height > Math.max(44, first.r.height + 20)) break;
+    row = a;
+  }
+  const rr = row.getBoundingClientRect();
+  const top = kind === 'toolbar' ? Math.min(...controls.map(i => i.r.top)) : rr.top;
+  const bottom = kind === 'toolbar' ? Math.max(...controls.map(i => i.r.bottom)) : rr.bottom;
+  const inRowSolid = items.filter(i => row.contains(i.el));
+  const below = items.filter(i => !row.contains(i.el) && i.r.top >= bottom - 0.5);
+  let nextTop = below.length ? Math.min(...below.map(i => i.r.top)) : null;
+  // A toolbar row with its own line under it: the content starts at the line.
+  for (let a = controls.length ? controls[0].el.parentElement : null; a && a !== c; a = a.parentElement) {
+    const cs = getComputedStyle(a), ar = a.getBoundingClientRect();
+    if (ar.height > 64) break;
+    if (cs.borderBottomStyle !== 'none' && parseFloat(cs.borderBottomWidth) > 0 && cs.borderBottomColor !== 'rgba(0, 0, 0, 0)') { const lineTop = ar.bottom - parseFloat(cs.borderBottomWidth); if (lineTop >= bottom - 0.5) { nextTop = nextTop == null ? lineTop : Math.min(nextTop, lineTop); } break; }
+  }
+  return {
+    kind,
+    rowTop: f(top - cr.top),
+    rowH: f(bottom - top),
+    ctlTops: [...new Set(controls.map(i => f(i.r.top - cr.top)))],
+    ctlHs: [...new Set(controls.map(i => f(i.r.height)))],
+    left: inRowSolid.length ? f(Math.min(...inRowSolid.map(i => edge(i)[0])) - cr.left) : null,
+    leftIcon: (() => { if (!inRowSolid.length) return null; const first = inRowSolid.slice().sort((a, b) => edge(a)[0] - edge(b)[0])[0]; return isIcon(first) ? iconFrame(first).map(x => f(x - cr.left)) : null; })(),
+    right: inRowSolid.length ? f(cr.right - Math.max(...inRowSolid.map(i => edge(i)[1]))) : null,
+    gapBelow: nextTop == null ? null : f(nextTop - bottom),
+    next: below.length ? d(below.sort((a, b) => a.r.top - b.r.top)[0].el) : null,
+    row: d(row), width: Math.round(cr.width)
+  };
+};
+// In-page: painted things cut at their top or bottom by a box that clips.
+globalThis.__ctFindCuts = function (c) {
+  const out = [];
+  const d = el => el.tagName.toLowerCase() + (el.classList.length ? '.' + [...el.classList].slice(0, 2).join('.') : '');
+  const painted = el => {
+    if (el.matches('input, button, select, textarea, [role=button]')) return true;
+    for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) return true;
+    const cs = getComputedStyle(el);
+    if (cs.borderTopStyle !== 'none' && parseFloat(cs.borderTopWidth) > 0 && cs.borderTopColor !== 'rgba(0, 0, 0, 0)') return true;
+    if (cs.webkitMaskImage && cs.webkitMaskImage !== 'none') return true;
+    return false;
+  };
+  for (const el of c.querySelectorAll('*')) {
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) continue;
+    if (el.closest('.monaco-editor, .xterm, canvas, svg')) continue; // the editor and terminals clip by design
+    let r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2 || !painted(el)) continue;
+    // Inline text reports the font's whole box (taller than its line); its
+    // letters sit in the line, so measure the line.
+    const lh = parseFloat(cs.lineHeight);
+    if (cs.display === 'inline' && lh && r.height > lh) {
+      const trim = (r.height - lh) / 2;
+      r = { top: r.top + trim, bottom: r.bottom - trim };
+    }
+    for (let a = el.parentElement; a && a !== c.parentElement; a = a.parentElement) {
+      const as = getComputedStyle(a);
+      if (as.overflowY === 'visible') continue;
+      const ar = a.getBoundingClientRect();
+      // Exact borders: clientTop / clientHeight round a 0.5px hairline.
+      const bt = parseFloat(as.borderTopWidth) || 0, bb = parseFloat(as.borderBottomWidth) || 0;
+      const bar = Math.max(0, a.offsetHeight - a.clientHeight - Math.round(bt + bb)); // a sideways scrollbar
+      const top = ar.top + bt, bottom = ar.bottom - bb - bar;
+      if (r.bottom <= top + 0.5 || r.top >= bottom - 0.5) break; // scrolled out of view
+      const scrolls = a.scrollHeight > a.clientHeight + 1;
+      const cutT = top - r.top, cutB = r.bottom - bottom;
+      const small = a.clientHeight <= 64;
+      const bad = (small && !scrolls && (cutT > 0.4 || cutB > 0.4)) || (cutT > 0.4 && a.scrollTop === 0);
+      if (bad) {
+        out.push(`${d(el)}${el.textContent.trim() ? ' "' + el.textContent.trim().slice(0, 18) + '"' : ''} loses ${cutT > 0.4 ? cutT.toFixed(1) + 'px at its top' : cutB.toFixed(1) + 'px at its bottom'} to ${d(a)}`);
+        break;
+      }
+    }
+  }
+  return out;
+};
+globalThis.__ctPanelRules = function (m) {
+  // The absolute rules (D-121).  Returns the broken ones.
+  const bad = [];
+  if (m.empty) return (m.cuts || []).map((x) => `cut: ${x}`);
+  const near = (a, b) => Math.abs(a - b) <= 0.5;
+  if (!near(m.rowTop, 8)) bad.push(`first row ${m.rowTop}px below the top (rule: 8)`);
+  if (m.kind === 'toolbar') {
+    for (const h of m.ctlHs) if (!near(h, 24)) { bad.push(`toolbar controls ${m.ctlHs.join('/')}px tall (rule: 24)`); break; }
+    if (m.ctlTops.length > 1) bad.push(`toolbar controls not on one line (tops ${m.ctlTops.join('/')})`);
+    if (m.gapBelow != null && !near(m.gapBelow, 8)) bad.push(`${m.gapBelow}px from the toolbar to the content (rule: 8)`);
+    if (!near(m.right, 8) && m.width >= 300) bad.push(`toolbar ends ${m.right}px from the right (rule: 8)`);
+  }
+  // An icon first: the 8px line falls inside its drawn frame (D-24).
+  const iconOk = m.leftIcon && m.leftIcon[0] <= 8.5 && m.leftIcon[1] >= 7.5;
+  for (const cut of m.cuts || []) bad.push(`cut: ${cut}`);
+  if (!iconOk && m.left != null && m.width >= 200 && m.left < m.width / 2 && !near(m.left, 8) && !(m.kind === 'content' && m.left > 8 && m.left <= 32)) bad.push(`first row's text starts ${m.left}px from the left (rule: 8)`);
+  return bad;
+};
+
+}
+
+/** The panels of the layout, by `Content` (common_types/.../frontend.nim). */
+const LAYOUT_PANELS = {
+  Variables: 4, CallTrace: 6, EventLog: 8, Files: 9, PointList: 16, Scratchpad: 17,
+  LowLevelCode: 18, TraceLog: 22, TerminalOutput: 24, Shell: 25, StepList: 33,
+  AgentActivity: 35, VCS: 41, UnifiedDiff: 46, Verification: 47, TestResults: 48,
+  Constraints: 49, CellHistory: 50, SequenceDiagram: 51, CI: 52, CiLog: 53,
+  Extensions: 54, ValueOrigin: 56, Repl: 10,
+};
+
+/** The panels of the bottom strip, by their strip tab's label. */
+const STRIP_PANELS = ["BUILD", "PROBLEMS", "FIND IN FILES", "REQUESTS"];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function auditLayoutPanel(page, name, kind) {
+  const wasOpen = await page.evaluate((k) => {
+    const o = window.data && window.data.ui.componentMapping[k];
+    return !!(o && Object.keys(o).length);
+  }, kind);
+  if (!wasOpen) {
+    const opened = await page.evaluate((k) => {
+      const open = Object.keys(window).find((n) => /^openLayoutTab__/.test(n));
+      if (!open) return "no openLayoutTab in the page";
+      try { window[open](window.data, k, -1, false, "", 0, ""); return null; } catch (e) { return String(e).slice(0, 80); }
+    }, kind);
+    if (opened) return { name, skipped: opened };
+    await sleep(1500);
+  }
+  const prep = await page.evaluate((k) => {
+    const o = window.data.ui.componentMapping[k];
+    const ids = o ? Object.keys(o) : [];
+    if (!ids.length) return "did not open in this recording";
+    const li = o[ids[0]].layoutItem;
+    if (!li) return "not in the layout (docked)";
+    try { li._parent.setActiveComponentItem(li, false); } catch (e) { /* already active */ }
+    return null;
+  }, kind);
+  if (prep) return { name, skipped: prep };
+  await sleep(600);
+  // Rule 5 at the panel's own place in the layout, before filling the window.
+  const placeCuts = await page.evaluate((k) => {
+    const el = Object.values(window.data.ui.componentMapping[k])[0].layoutItem._element;
+    const c = el.classList.contains("lm_content") ? el : (el.querySelector(".lm_content") || el.closest(".lm_content") || el);
+    return globalThis.__ctFindCuts(c).map((x) => x + " (in its place)");
+  }, kind);
+  const full = await page.evaluate((k) => {
+    const li = Object.values(window.data.ui.componentMapping[k])[0].layoutItem;
+    try { if (!li._parent.isMaximised) li._parent.toggleMaximise(); } catch (e) { return "cannot fill the window"; }
+    return null;
+  }, kind);
+  if (full) return { name, skipped: full };
+  await sleep(900);
+  const r = await page.evaluate(([k, placeCuts]) => {
+    const li = Object.values(window.data.ui.componentMapping[k])[0].layoutItem;
+    const el = li._element;
+    const c = el.classList.contains("lm_content") ? el : (el.querySelector(".lm_content") || el.closest(".lm_content") || el);
+    const m = globalThis.__ctMeasurePanel(c);
+    m.cuts = [...new Set([...placeCuts, ...globalThis.__ctFindCuts(c)])];
+    return { m, broken: globalThis.__ctPanelRules(m) };
+  }, [kind, placeCuts]);
+  await page.evaluate(([k, wasOpen]) => {
+    const li = Object.values(window.data.ui.componentMapping[k])[0].layoutItem;
+    try { if (li._parent.isMaximised) li._parent.toggleMaximise(); } catch (e) { /* not maximised */ }
+    if (!wasOpen) { try { li.close ? li.close() : li.remove(); } catch (e) { /* leave it */ } }
+  }, [kind, wasOpen]);
+  await sleep(300);
+  return Object.assign({ name }, r);
+}
+
+async function auditStripPanel(page, label) {
+  const tab = page.locator(".auto-hide-strip-tab-label", { hasText: new RegExp("^" + label + "$") }).first();
+  if (!(await tab.count())) return { name: label, skipped: "no strip tab" };
+  const wasOpen = await page.evaluate((label) => {
+    const t = [...document.querySelectorAll(".auto-hide-strip-tab-label")].find((x) => x.textContent.trim() === label);
+    return !!(t && t.closest(".auto-hide-strip-tab").matches(".active, .open, .docked-open, [aria-selected=true]")) && !!document.querySelector(".auto-hide-docked.docked-open");
+  }, label);
+  if (!wasOpen) { await tab.click(); await sleep(1500); }
+  const r = await page.evaluate(() => {
+    const d = document.querySelector(".auto-hide-docked.docked-open");
+    if (!d) return null;
+    const handle = d.querySelector(".auto-hide-docked-resize-handle");
+    const hh = handle ? handle.getBoundingClientRect().height : 0;
+    const inner = [...d.children].find((k) => k !== handle);
+    const m = globalThis.__ctMeasurePanel(inner);
+    m.cuts = globalThis.__ctFindCuts(inner);
+    if (!m.empty) m.rowTop -= hh; // measured from the panel's visible top, under the drag edge
+    return { m, broken: globalThis.__ctPanelRules(m) };
+  });
+  if (!wasOpen) { await tab.click(); await sleep(600); }
+  return r ? Object.assign({ name: label }, r) : { name: label, skipped: "did not open" };
+}
+
+function report(results) {
+  const lines = [];
+  let broken = 0;
+  for (const r of results) {
+    if (r.skipped) { lines.push(`  -    ${r.name}: not checked (${r.skipped})`); continue; }
+    if (r.m.empty && !(r.broken && r.broken.length)) { lines.push(`  -    ${r.name}: only its empty message`); continue; }
+    const m = r.m;
+    if (m.empty) { broken++; lines.push(`  FAIL ${r.name}: only its empty message`); for (const x of r.broken) lines.push(`         - ${x}`); continue; }
+    const facts = `first row ${m.rowTop}px down, ${m.kind === "toolbar" ? "controls " + m.ctlHs.join("/") + "px, " : ""}` +
+      // A row whose items all sit at the right end (a lone right-aligned
+      // button) is measured from the right edge, as its rule is.
+      `${m.left < m.width / 2 || m.right == null ? m.left + "px in" : m.right + "px in from the right"}, ` +
+      `${m.gapBelow == null ? "" : m.gapBelow + "px to the content"}`;
+    if (r.broken.length) {
+      broken++;
+      lines.push(`  FAIL ${r.name}: ${facts}`);
+      for (const b of r.broken) lines.push(`         - ${b}`);
+    } else {
+      lines.push(`  ok   ${r.name}: ${facts}`);
+    }
+  }
+  return { text: lines.join("\n"), broken };
+}
+
+async function main() {
+  const i = process.argv.indexOf("--port");
+  const port = i > 0 ? process.argv[i + 1] : process.env.CT_CDP_PORT;
+  if (!port) { console.error("usage: node ci/test/panel-spacing.cjs --port <remote-debugging-port>"); process.exit(2); }
+  const browser = await loadChromium().connectOverCDP(`http://localhost:${port}`);
+  const page = browser.contexts()[0].pages().find((p) => /index\.html/.test(p.url()));
+  if (!page) { console.error("panel-spacing: no CodeTracer window on port " + port); process.exit(2); }
+  await page.evaluate(installMeasure);
+  const results = [];
+  for (const [name, kind] of Object.entries(LAYOUT_PANELS)) results.push(await auditLayoutPanel(page, name, kind));
+  for (const label of STRIP_PANELS) results.push(await auditStripPanel(page, label));
+  const { text, broken } = report(results);
+  console.log("Panel spacing (D-121):\n" + text);
+  console.log(broken ? `\n${broken} panel(s) break the panel spacing rules.` : "\nEvery panel checked keeps the panel spacing rules.");
+  await browser.close();
+  process.exit(broken ? 1 : 0);
+}
+
+if (require.main === module) main().catch((e) => { console.error(e); process.exit(2); });
+
+module.exports = { installMeasure, LAYOUT_PANELS, STRIP_PANELS };

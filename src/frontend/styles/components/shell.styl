@@ -1,5 +1,6 @@
 @import "../generated/index"
 @import "font_stacks"
+@import "widget_constants"
 // The Shell pane (CodeTracer-Shell.md §7.7): the shared model's rows and
 // gutter (`viewmodel/views/isonim_shell_view.nim`). The tones are the ones the
 // terminal (`srChromeSuccess` / `-Error` / `-Notification`) and the GPUI
@@ -17,12 +18,17 @@
   font-size: 0.8125rem
   overflow: hidden
 
+  // D-121: the status line and the rows start 8px from both sides
+  // (PANEL_INSET); the status line's top is the body's 8px, with nothing
+  // above it.  The view used to set 2px 6px on the status line by hand.
   .shell-status
     font-family: FONT_UI
     color: colors-ui-text-primary-body
+    padding: 0 PANEL_INSET
 
   .shell-rows
     font-family: FONT_CODE
+    padding: 0 PANEL_INSET
 
   .shell-gutter
     user-select: none

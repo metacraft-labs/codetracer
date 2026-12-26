@@ -883,7 +883,8 @@ proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
       # "Columns" when there is room, the "…" and "+" icons alone when not.
       # The Columns menu sits inside the toolbar, so it opens under its
       # button wherever the toolbar is.
-      tdiv(class = "ct-flex " & EventLogToolbarClass):
+      # The shared panel toolbar row (D-121).
+      tdiv(class = "ct-flex ct-panel-toolbar " & EventLogToolbarClass):
         renderEventLogMessagesHeader[R, N](r, vm, messagesFold)
         tdiv(class = "ct-chronology-search-wrap"):
           input(ref = searchInput,
