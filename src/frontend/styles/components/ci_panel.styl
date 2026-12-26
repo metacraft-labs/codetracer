@@ -137,7 +137,9 @@ CI_ACTIVE_MATCH_ROW = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-al
 // ── Sign-in card ──────────────────────────────────────────────────────
 
 .ci-auth-card
-  margin: PANEL_INSET
+  // No top margin (D-121): the header's 8px is the whole gap above the card
+  // (with its own 8px on top it was 16px).  8px at the sides and below.
+  margin: 0 PANEL_INSET PANEL_INSET
   padding: 0.75rem
   border-radius: CONTROL_RADIUS
   background-color: colors-ui-surface-base-card

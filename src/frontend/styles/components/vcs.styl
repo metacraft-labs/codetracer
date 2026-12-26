@@ -75,8 +75,10 @@
 // it again: an absolutely positioned child measures `top: 100%` against this
 // box's padding edge, not against the trigger it is supposed to hang from.
 // Its sides are the panel inset (PANEL_INSET, 8px, button.styl), and its top is
-// the panel body's own 8px (`.lm_content`), like every panel.
-VCS_BRANCH_PICKER_INSET = 0.25em
+// the panel body's own 8px (`.lm_content`), like every panel.  Below it, 8px
+// to the next toolbar row (D-121; it was 4px, which with the next row's own
+// padding came to 10px).
+VCS_BRANCH_PICKER_INSET = PANEL_INSET
 
 .vcs-branch-picker
   position: relative
@@ -250,18 +252,25 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 // Unified diff mode toggle
 // ---------------------------------------------------------------------------
 
+// The panel's second toolbar row (D-121): 24px buttons 6px apart, 8px in
+// from both sides, 8px down to the line under it, nothing above it (the
+// branch row's 8px is the gap).  It was 4.5px / 8px of its own around 20px
+// buttons.
 .vcs-diff-toggle
   flex: 0 0 auto
   display: flex
   align-items: center
-  gap: 0.375em
-  padding: 0.375em 0.5em
+  gap: CONTROL_GAP
+  box-sizing: border-box
+  min-height: "calc(%s + %s)" % (CONTROL_HEIGHT_MD PANEL_INSET)
+  padding: 0 PANEL_INSET PANEL_INSET
   border-bottom: 0.0625rem solid colors-ui-border-secondary
   background: colors-ui-surface-base-panel
 
 .vcs-toggle-button
-  // The small control size (button.styl); was 1.5em of its own 12px, 18px.
-  height: CONTROL_HEIGHT_SM
+  // The toolbar button size (D-121; it was the 20px small size).
+  height: CONTROL_HEIGHT_MD
+  box-sizing: border-box
   display: inline-flex
   align-items: center
   padding: 0 0.625em
@@ -283,7 +292,7 @@ VCS_BRANCH_PICKER_INSET = 0.25em
 // and is a button like the toggle beside it: same size, same look.
 .vcs-diff-toggle .vcs-refresh
   margin-left: auto
-  height: CONTROL_HEIGHT_SM
+  height: CONTROL_HEIGHT_MD
   display: inline-flex
   align-items: center
   box-sizing: border-box
