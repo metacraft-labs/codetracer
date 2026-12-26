@@ -57,8 +57,8 @@ import ../../host/project_listing   # the walk's own bounds, read directly
 # as the suite's static assertion count when no `CHECKS:` line is printed
 # (this file prints one, which the lane prefers). The macOS-only cases
 # (`when defined(macosx)`) add their 19 there. The suite "a recording not made
-# here lists no folder it names" makes 6 of the 155, each once.
-const ExpectedAssertions = 155 + (when defined(macosx): 19 else: 0)
+# here lists no folder it names" makes 6 of the 161, each once.
+const ExpectedAssertions = 161 + (when defined(macosx): 19 else: 0)
 
 var countedAssertions = 0
 
@@ -1175,6 +1175,47 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     # recording; these are the bounds `recordingFileTree` uses by default.
     ck MaxPayloadListingEntries >= 10 * MaxLiveListingEntries
     ck PayloadListingBudget >= LiveListingBudget
+
+# ---------------------------------------------------------------------------
+# #892 from a second cause: a `paths.json` whose relative roots the store does
+# not hold. `sourceFolderRootsOf` skips the recording host's absolute paths,
+# but a relative entry the store lacks survives that filter (a bare
+# `trace.bin` is a root of its own), so the store's own listing was never
+# used, and the live phase did not run either: the store holds files. The
+# tree stayed empty over a store that holds every source.
+# ---------------------------------------------------------------------------
+
+suite "#892: a paths.json whose roots the store does not hold":
+
+  guarded "a paths.json root the store does not hold: the store's sources are listed":
+    let root = scratch("unheldroot")
+    defer: removeDir(root)
+    let trace = root / "trace"
+    # The store holds every source, under its relative path ...
+    writeSource(trace / "files" / "app" / "main.py")
+    writeSource(trace / "files" / "shared" / "helpers.py")
+    writeFile(trace / "trace.bin", "")
+    # ... and `paths.json` names them by the recording host's absolute paths,
+    # plus one relative entry the store does not hold.
+    let gone = root / "not-on-this-machine"
+    writeFile(trace / "paths.json",
+              $(%*[gone / "app/main.py", gone / "shared/helpers.py", "trace.bin"]))
+    ck not fileExists(trace / "files" / "trace.bin")
+    for own in [false, true]:
+      let tree = recordingFileTree(trace, readsNamedFolders = own)
+      var files: seq[string] = @[]
+      filesUnder(tree, files)
+      files.sort()
+      checkpoint("unheld paths.json root (readsNamedFolders=" & $own & "): " &
+                 $tree.children.len & " row(s), files " & $files)
+      ck tree.rootLabels == @["app", "shared"]
+      ck files == @["/app/main.py", "/shared/helpers.py"]
+    # Control: a root the store DOES hold keeps `paths.json` authoritative;
+    # the store's other folder is not listed.
+    writeFile(trace / "paths.json", $(%*["app/main.py", "trace.bin"]))
+    let held = recordingFileTree(trace)
+    checkpoint("held paths.json root: " & $held.rootLabels)
+    ck held.rootLabels == @["app"]
 
 whenEveryTestRan "every assertion ran":
   echo "CHECKS: " & $countedAssertions

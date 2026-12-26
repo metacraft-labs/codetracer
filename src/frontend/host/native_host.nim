@@ -869,21 +869,39 @@ proc storedSourcePaths(store: string; walk: var PayloadWalk;
       break
   result.sort()
 
+proc payloadRootListed(store, root: string): bool
+  ## Forward-declared; defined below.
+
 proc recordedSourcePaths(traceFolder: string;
                          walk: var PayloadWalk): seq[string] =
   ## The recording's source paths: its `paths.json`, else its `files/`
   ## store's own listing (the desktop's `loadFilenames` fallback). Falls
-  ## back to the store listing when `paths.json` holds only absolute paths
-  ## (from the recording host), which `sourceFolderRootsOf` skips — the
-  ## store then carries the same files under their relative paths.
+  ## back to the store listing when the store holds none of the roots
+  ## `paths.json` names (#892): when the sidecar holds only absolute paths
+  ## (from the recording host), which `sourceFolderRootsOf` skips, and also
+  ## when what survives that filter is not in the store (a bare `trace.bin`
+  ## is a root of its own). The store then carries the sources under their
+  ## relative paths. A store that holds one of the roots keeps `paths.json`
+  ## authoritative, and an empty or unreadable store keeps it too: the live
+  ## phase then reads the sidecar's paths.
   let pathsFile = traceFolder / "paths.json"
   if fileExists(pathsFile):
     try:
       for p in parseJson(readFile(pathsFile)): result.add p.getStr("")
     except CatchableError:
       result = @[]
-  if sourceFolderRootsOf(result).len == 0:
-    result = storedSourcePaths(traceFolder / "files", walk)
+  let store = traceFolder / "files"
+  let roots = sourceFolderRootsOf(result)
+  var held = false
+  if payloadStoreReadable(store):
+    for root in roots:
+      if payloadRootListed(store, root):
+        held = true
+        break
+  if not held:
+    let stored = storedSourcePaths(store, walk)
+    if stored.len > 0 or roots.len == 0:
+      result = stored
 
 proc payloadHoldsAnything(store: string; walk: var PayloadWalk): bool =
   ## Whether the trace's `files/` store holds at least one file, within
@@ -905,6 +923,15 @@ proc payloadRootInStore(store, root: string): bool =
     if i < parts.high and symlinkExists(at):
       return false
   true
+
+proc payloadRootListed(store, root: string): bool =
+  ## Whether the store root `root` gives `recordingFileTree` a row: a path
+  ## inside the store (`payloadRootInStore`) that names a file there, or a
+  ## folder that is not a symlink.
+  if not payloadRootInStore(store, root):
+    return false
+  let dir = store / root
+  fileExists(dir) or (not symlinkExists(dir) and dirExists(dir))
 
 const
   MinLiveRootDepth* = 2
