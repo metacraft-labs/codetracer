@@ -3845,7 +3845,11 @@ actually land on screen, and fails on any panel that breaks a rule (with a
 panel at its place in the layout, and filled to the window. Run it after every change to a panel:
 `node ci/test/panel-spacing.cjs --port <remote-debugging port>`. With the
 old styles loaded it fails the ten panels above; with the new ones it passes
-every panel the recording can show.
+every panel the recording can show. Two shapes it reads as the rules mean
+(part86, 2026-12-26, from Value origin): a card under the toolbar (a filled
+box with rounded corners) is where the content starts, not the text 8px
+inside it; and a breadcrumb trail (its controls inside a `<nav>`) grows from
+the left, so it must not pass the 8px line on the right but need not reach it.
 
 ```guard
 src/frontend/styles/components/shared_components.styl :: .ct-panel-toolbar
@@ -3954,6 +3958,38 @@ src/frontend/viewmodel/views/table_fit_plan.nim :: result.scrolls = result.fit.n
 src/frontend/viewmodel/views/table_fit_dom.nim :: const mw = (edge + x) + 'px';
 src/frontend/viewmodel/views/table_fit_dom.nim :: settleTimer = setTimeoutJs(settle, 120)))
 src/frontend/viewmodel/views/isonim_calltrace_view.nim :: onRevealed = proc() = refreshTablePane(callPane))
+```
+
+### D-124: The lines a value came through are marked in the code
+
+Nikolay, 2026-12-26: the Value origin chain's hop marks in the code editor
+had a place in the code (`ct-origin-hop-gutter`, `ct-origin-hop-line`) but no
+look, so nothing showed; and when they did get a look they had to go when the
+pane closed (#1030, spec §8.1). Spec §3.4 asks for "a subtle gutter glyph" on
+each line a hop of the shown chain sits on.
+
+- **The mark.** On each hop line, while the Value origin pane shows its
+  chain: the line's NUMBER in the editor's accent
+  (`colors-editor-action-primary`: indigo 400 dark, 600 light), and a faint
+  tint of that accent across the whole row, gutter included (12 % dark, 9 %
+  light: the strength of the Low Level Code panel's linked rows).
+- **No lane of its own.** The gutter's lanes each have one owner
+  (`text_editor.styl`, "THE GUTTER IS A ROW OF LANES"), and a glyph would have
+  needed a new one, paid for in every file. The number and the row are
+  already there: breakpoints, the ▶ arrow, the change bar and the fold
+  chevron do not move.
+- **On the current line** the tint is see-through, so the execution strip
+  still shows beneath it and the ▶ stays; the number turns the accent.
+- **Only while the pane shows the chain.** Closing it (its tab's × or Esc)
+  takes the marks away in every open editor; showing a chain brings them
+  back (`origin_chain_runtime.setOriginHopMarksVisible`).
+
+```guard
+src/frontend/styles/components/text_editor.styl :: ORIGIN_HOP_TINT = alpha(colors-editor-action-primary, by-mode(0.12, 0.09))
+src/frontend/styles/components/text_editor.styl :: .monaco-editor .margin .margin-view-overlays .ct-origin-hop-margin > .line-numbers
+src/frontend/ui/editor.nim :: marginClass: cstring"ct-origin-hop-margin",
+src/frontend/ui/editor.nim :: if not originHopMarksVisible():
+src/frontend/ui/state.nim :: setOriginHopMarksVisible(vm.sidePanelShown()), 0)
 ```
 
 ## Standing rules

@@ -108,6 +108,15 @@ globalThis.__ctMeasurePanel = function (c) {
   const inRowSolid = items.filter(i => row.contains(i.el));
   const below = items.filter(i => !row.contains(i.el) && i.r.top >= bottom - 0.5);
   let nextTop = below.length ? Math.min(...below.map(i => i.r.top)) : null;
+  // A card (a filled box with rounded corners) under the row is content: the
+  // content starts at the card's edge, not at the text 8px inside it (rule 3).
+  for (const el of c.querySelectorAll('*')) {
+    if (row.contains(el) || skip(el) || !vis(el)) continue;
+    const cs = getComputedStyle(el), er = el.getBoundingClientRect();
+    if (cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent') continue;
+    if (!(parseFloat(cs.borderTopLeftRadius) > 0) || er.height < 16 || er.width < 64) continue;
+    if (er.top >= bottom - 0.5 && (nextTop == null || er.top < nextTop)) nextTop = er.top;
+  }
   // A toolbar row with its own line under it: the content starts at the line.
   for (let a = controls.length ? controls[0].el.parentElement : null; a && a !== c; a = a.parentElement) {
     const cs = getComputedStyle(a), ar = a.getBoundingClientRect();
@@ -124,6 +133,9 @@ globalThis.__ctMeasurePanel = function (c) {
     leftIcon: (() => { if (!inRowSolid.length) return null; const first = inRowSolid.slice().sort((a, b) => edge(a)[0] - edge(b)[0])[0]; return isIcon(first) ? iconFrame(first).map(x => f(x - cr.left)) : null; })(),
     right: inRowSolid.length ? f(cr.right - Math.max(...inRowSolid.map(i => edge(i)[1]))) : null,
     gapBelow: nextTop == null ? null : f(nextTop - bottom),
+    // A breadcrumb trail (its controls inside a <nav>) grows from the left: it
+    // must not pass the 8px line on the right, but need not reach it.
+    trail: controls.length > 0 && controls.every(i => !!i.el.closest('nav')),
     next: below.length ? d(below.sort((a, b) => a.r.top - b.r.top)[0].el) : null,
     row: d(row), width: Math.round(cr.width)
   };
@@ -184,7 +196,7 @@ globalThis.__ctPanelRules = function (m) {
     for (const h of m.ctlHs) if (!near(h, 24)) { bad.push(`toolbar controls ${m.ctlHs.join('/')}px tall (rule: 24)`); break; }
     if (m.ctlTops.length > 1) bad.push(`toolbar controls not on one line (tops ${m.ctlTops.join('/')})`);
     if (m.gapBelow != null && !near(m.gapBelow, 8)) bad.push(`${m.gapBelow}px from the toolbar to the content (rule: 8)`);
-    if (!near(m.right, 8) && m.width >= 300) bad.push(`toolbar ends ${m.right}px from the right (rule: 8)`);
+    if ((m.trail ? m.right < 7.5 : !near(m.right, 8)) && m.width >= 300) bad.push(`toolbar ends ${m.right}px from the right (rule: 8)`);
   }
   // An icon first: the 8px line falls inside its drawn frame (D-24).
   const iconOk = m.leftIcon && m.leftIcon[0] <= 8.5 && m.leftIcon[1] >= 7.5;
