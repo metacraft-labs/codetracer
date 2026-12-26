@@ -1,4 +1,5 @@
 @import "../generated/index"
+@import "widget_constants"
 // PLAT-70 Part B (Horizontal-Overflow.md §5): THE TABLE PANES TRUNCATE. A
 // cell whose text does not fit its column is drawn cut with `…` by the
 // browser (`text-overflow: ellipsis`); which cells are cut is the shared
@@ -55,21 +56,41 @@
   min-width: 0
   max-width: 100%
 
+// D-120 (as Scratchpad, D-118): on a narrow pane the value gives up width
+// first, then the name, each down to its floor (`--st-value-floor`,
+// `--st-name-floor`, set per row by the view: the whole text when short,
+// else about three characters and "…"), the rule of the code's value chips
+// (D-59).  The value never disappears.
+//
+// The value's box: basis 0, so it takes only the room the name leaves and a
+// narrow row shortens it first.  Its floor is the value's floor and the two
+// buttons after it (history and origin, D-97: 20px each, 6px before each),
+// which do not shrink; the value inside shrinks to what is left.
 .isonim-state .value-expanded-atom-parent > div:not(.value-name-container),
 .isonim-state .value-expanded-compound-parent > div:not(.value-name-container)
-  min-width: 0
-  flex: 1 1 auto
+  min-width: "calc(var(--st-value-floor, 0ch) + %s)" % (2 * (CONTROL_HEIGHT_XS + CONTROL_GAP))
+  flex: 1 1 0
   overflow: hidden
 
-// The name is not cut: it is a fixed part of the row, with the expander, the
-// type and the controls, and only the value gives up width (with its `…`).
-// The name's box is a `div` beside the value's, and the rule above used to
-// reach it too, so the two shrank in proportion to their widths and a long
-// value took the name with it -- "masses" drawn as "mas", clipped, with no
-// `…`, beside a value that still had room to give.
+// The name gives way only once the value is at its floor.  It used to be a
+// fixed part of the row, so a long name pushed the value out of a narrow
+// pane and was itself clipped with no "…".  (Before that, the two shrank in
+// proportion to their widths, so a long value took the name with it --
+// "masses" drawn as "mas" beside a value that still had room to give; the
+// floors keep that from coming back.)  Its floor is stated: its own
+// `min-width: auto` would be the whole name, which does not wrap.  The
+// chevron's column is in it (its padding, state.styl; boxes are sized with
+// their padding).
 .isonim-state .value-expanded-atom-parent > .value-name-container,
 .isonim-state .value-expanded-compound-parent > .value-name-container
-  flex: 0 0 auto
+  flex: 0 1 auto
+  min-width: "calc(%s + var(--st-name-floor, 0ch))" % VALUE_CHEVRON_COLUMN
+
+.isonim-state .value-name-container > .value-name
+  flex: 0 1 auto
+  min-width: var(--st-name-floor, 0ch)
+  overflow: hidden
+  text-overflow: ellipsis
 
 .isonim-state .value-view
   min-width: 0

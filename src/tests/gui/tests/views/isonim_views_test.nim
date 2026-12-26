@@ -1534,7 +1534,7 @@ suite "IsoNim State Panel — watches in the list":
       check rows[0].attributes["data-variable-type"] == "int"
       let firstName = findByClass(rows[0], "value-name")
       let firstValue = findByClass(rows[0], "value-expanded-text")
-      check firstName != nil and firstName.attributes.getOrDefault("title") == "Type: int"
+      check firstName != nil and firstName.attributes.getOrDefault("title") == "x\nType: int"
       check firstValue != nil and firstValue.attributes.getOrDefault("title") == "Type: int"
       check firstValue.attributes.getOrDefault("data-ct-type") == "int"
 
@@ -1578,7 +1578,7 @@ suite "IsoNim State Panel — watches in the list":
 
       let cfgName = findByClass(rows[1], "value-name")
       check cfgName != nil
-      check cfgName.attributes.getOrDefault("title") == "Type: Config"
+      check cfgName.attributes.getOrDefault("title") == "cfg\nType: Config"
       check rows[1].attributes.getOrDefault("data-variable-type") == "Config"
 
       let portVal = findByClass(rows[2], "value-expanded-text")
@@ -4396,10 +4396,12 @@ suite "IsoNim Scratchpad Panel — narrow panel (D-118)":
   test "cut floors: short names and values stay whole, long ones keep 3 characters and …":
     check cutFloor("--sp-name-floor", "e", 4) == "--sp-name-floor: 1ch"
     check cutFloor("--sp-name-floor", "huge", 4) == "--sp-name-floor: 4ch"
-    check cutFloor("--sp-name-floor", "unique_tiers", 4) == "--sp-name-floor: 4ch"
+    # A cut floor is a fifth of a character more (D-120: an exact 4ch box
+    # held only two characters and the "…").
+    check cutFloor("--sp-name-floor", "unique_tiers", 4) == "--sp-name-floor: 4.2ch"
     check cutFloor("--sp-value-floor", "10000", 8) == "--sp-value-floor: 5ch"
     check cutFloor("--sp-value-floor", "@[1, 2, 3, 4, …]", 8) ==
-      "--sp-value-floor: 4ch"
+      "--sp-value-floor: 4.2ch"
     # Characters, not bytes: "Zürich" is 6 characters.
     check cutFloor("--sp-value-floor", "Zürich", 8) == "--sp-value-floor: 6ch"
 
@@ -4411,9 +4413,36 @@ suite "IsoNim Scratchpad Panel — narrow panel (D-118)":
       let panel = renderScratchpadPanel[MockRenderer, MockNode](r, vm)
       vm.addValue(makeScratchpadEntry("initial_shield", "10000"))
       check findByClass(panel, "value-name-container").attributes["style"] ==
-        "--sp-name-floor: 4ch"
+        "--sp-name-floor: 4.2ch"
       check findByClass(panel, "scratchpad-value-text").attributes["style"] ==
         "--sp-value-floor: 5ch"
+      dispose()
+
+suite "IsoNim Variables Panel — narrow panel (D-120)":
+
+  test "a name's floor counts its colon; a value's floor is Scratchpad's":
+    let short = VariableViewState(name: "huge",
+                                  value: "1267650600228229401496703205376")
+    let long = VariableViewState(name: "unique_tiers", value: "5")
+    check nameFloor(short) == "--st-name-floor: 5ch"       # "huge:" whole
+    check nameFloor(long) == "--st-name-floor: 4.2ch"      # "uni…"
+    check valueFloor(short) == "--st-value-floor: 4.2ch"   # "126…"
+    check valueFloor(long) == "--st-value-floor: 1ch"      # "5" whole
+
+  test "a row tells the stylesheet its floors, and the name's tooltip names it":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createStateVM(store)
+      let r = MockRenderer()
+      store.updateLocals(@[makeVariable("initial_shield", "10000", "Integer")])
+      let panel = renderStatePanel[MockRenderer, MockNode](r, vm)
+      let row = findAllByClass(panel, "value-expanded")[0]
+      let nameBox = findByClass(row, "value-name-container")
+      check nameBox.attributes["style"] == "--st-name-floor: 4.2ch"
+      check findByClass(row, "value-view").parent.attributes["style"] ==
+        "--st-value-floor: 5ch"
+      check findByClass(row, "value-name").attributes.getOrDefault("title") ==
+        "initial_shield\nType: Integer"
       dispose()
 
 # ---------------------------------------------------------------------------
