@@ -1422,3 +1422,7 @@ src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/tests/g
 # those bytes.
 src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	05012c3f4de9eab2c2856f32c142ca0a05c4dad7516c0e08f0abd957b481ac02
 src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	05012c3f4de9eab2c2856f32c142ca0a05c4dad7516c0e08f0abd957b481ac02
+# Re-grades owed for the entries below.
+src/frontend/tui/tests/plat41-pane-mutation-control.sha256	src/common/trace_source_paths.nim	fb67e65c46297b36f3227a2c896785a2d0cd2effa2e699f575f6443fd0c8b669	589e335e0af56fc34f851363d0a97b791a230344047c8c16b9c4dbd4a9536e83
+src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/index/traces.nim	0edbc074907e16de563028961bc116c9a1718f4ac9480d1ded33ca94ad8adb20	77b76c71e80c7f15db9841d6800337c9e9c9b195793e6bc0005020cb7f69bd7a
+src/frontend/tui/tests/plat61-shell-mutation-control.sha256	src/ct/db_backend_record.nim	eece66b834736fb80e25bddf114a85a3542f2f06ad30cddd4641484d1acab2f8	3e52402b88056e3ef18d2ca8656b342f002a164226cb69de5044595e10b214a9

@@ -142,6 +142,18 @@ proc buildFilemap(): string =
   result.putVarString("/workspace/project/src/main.c")
   result.putVarString("/workspace/project")
 
+proc buildFilemapNaming(realPath: string): string =
+  ## A version 1 filemap whose one source entry, `s/0001`, names `realPath`.
+  result.add "FMAP"
+  result.putU16Le(1)
+  result.putU16Le(1)
+  result.putU64Le(base40Encode("s/0001"))
+  result.add char(2) # source file
+  result.add char(0) # flags
+  result.add char(0) # build id length
+  result.putVarString(realPath)
+  result.putVarString("/workspace/project")
+
 proc buildFilemapV2(statTuple: bool): string =
   ## The layout codetracer-native-recorder writes (`serializeFilemap`,
   ## `FilemapContentHashVersion`): a debug-symbol entry and a source entry,
@@ -772,3 +784,82 @@ suite "CTFS filemap versions":
     writeMinimalCtfs(ctPath, @[("filemap.bin", filemap)])
     let output = captureStdout(proc () = discard materializeCtfsSources(ctPath, root))
     check output.contains("unsupported CTFS filemap version 3")
+
+suite "CTFS sources are written only below files/":
+  ## The container's bytes go to its `files/` folder under the path's name;
+  ## the paths the container names are stand-ins, and so is the folder a
+  ## planted link points at, made in the test's own scratch folder.
+  proc scratch(name: string): string =
+    result = getTempDir() / ("ctfs-sources-below-" & name & "-" &
+                             $getCurrentProcessId())
+    removeDir(result)
+    createDir(result)
+
+  const Bytes = "int main(void) { return 0; }\n"
+
+  test "a path whose .. parts stay below its start is written at its resolved name":
+    let root = scratch("dotdot-resolved")
+    defer: removeDir(root)
+    let outDir = root / "out"
+    createDir(outDir)
+    writeMinimalCtfs(root / "trace.ct", @[
+      ("filemap.bin", buildFilemapNaming("/x/y/../a.c")),
+      ("s/0001", Bytes)])
+    discard materializeCtfsSources(root / "trace.ct", outDir)
+    check fileExists(outDir / "files" / "x" / "a.c")
+    check not dirExists(outDir / "files" / "x" / "y")
+
+  test "a path whose .. parts go above its start is not written at all":
+    let root = scratch("dotdot")
+    defer: removeDir(root)
+    let outDir = root / "a" / "b" / "out"
+    createDir(outDir)
+    writeMinimalCtfs(root / "trace.ct", @[
+      ("filemap.bin", buildFilemapNaming("/x/../../../../evil.c")),
+      ("s/0001", Bytes)])
+    discard materializeCtfsSources(root / "trace.ct", outDir)
+    check not fileExists(root / "evil.c")
+    check not fileExists(root / "a" / "evil.c")
+    check not fileExists(outDir / "files" / "evil.c")
+
+  test "a link below files/ is not written through":
+    let root = scratch("link")
+    defer: removeDir(root)
+    let outside = root / "outside"
+    createDir(outside / "project" / "src")
+    let outDir = root / "out"
+    createDir(outDir / "files")
+    createSymlink(outside, outDir / "files" / "workspace")
+    writeMinimalCtfs(root / "trace.ct", @[
+      ("filemap.bin", buildFilemapNaming("/workspace/project/src/main.c")),
+      ("s/0001", Bytes)])
+    discard materializeCtfsSources(root / "trace.ct", outDir)
+    check not fileExists(outside / "project" / "src" / "main.c")
+
+  test "a file the folder has already is not replaced":
+    let root = scratch("kept")
+    defer: removeDir(root)
+    let outDir = root / "out"
+    createDir(outDir / "files" / "workspace" / "project" / "src")
+    writeFile(outDir / "files" / "workspace" / "project" / "src" / "main.c",
+              "kept\n")
+    writeMinimalCtfs(root / "trace.ct", @[
+      ("filemap.bin", buildFilemapNaming("/workspace/project/src/main.c")),
+      ("s/0001", Bytes)])
+    discard materializeCtfsSources(root / "trace.ct", outDir)
+    check readFile(outDir / "files" / "workspace" / "project" / "src" /
+                   "main.c") == "kept\n"
+
+  test "the path list written beside files/ replaces a link, not its target":
+    let root = scratch("list-link")
+    defer: removeDir(root)
+    writeFile(root / "target.json", "stand-in\n")
+    let outDir = root / "out"
+    createDir(outDir)
+    createSymlink(root / "target.json", outDir / "paths.json")
+    writeMinimalCtfs(root / "trace.ct", @[
+      ("filemap.bin", buildFilemapNaming("/workspace/project/src/main.c")),
+      ("s/0001", Bytes)])
+    check materializeCtfsSources(root / "trace.ct", outDir)
+    check readFile(root / "target.json") == "stand-in\n"
+    check not symlinkExists(outDir / "paths.json")

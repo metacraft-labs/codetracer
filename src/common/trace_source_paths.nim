@@ -1,4 +1,5 @@
 import std/[algorithm, sets, strutils]
+import recording_names
 
 proc normalizeSourcePath(path: string): string =
   path.replace('\\', '/')
@@ -113,12 +114,14 @@ proc dropTraceFilesPrefix(path: string): string =
   else:
     normalized
 
-proc addPayloadCandidate(candidates: var seq[string]; path: string) =
-  var candidate = dropTraceFilesPrefix(path)
-  while candidate.startsWith("./"):
-    candidate = candidate[2 .. ^1]
-  candidate = candidate.strip(leading = true, trailing = true, chars = {'/'})
-  if candidate.len == 0 or candidate == ".":
+proc addPayloadCandidate(candidates: var seq[string]; path: string;
+                         dropFilesPrefix = true) =
+  ## `path`, relative to a recording's `files/` folder, as a name there by
+  ## the recording's own rule (`recording_names.recordingName`): a `..` part
+  ## never goes above `files/`, and a path it refuses is no candidate.
+  let relative = if dropFilesPrefix: dropTraceFilesPrefix(path) else: path
+  let candidate = recordingName(relative, absoluteAsName = false).name
+  if candidate.len == 0:
     return
   for existing in candidates:
     if existing == candidate:
@@ -154,7 +157,11 @@ proc selfContainedSourcePayloadCandidates*(
     return
 
   if isAbsoluteTraceSourcePath(normalized):
-    result.addPayloadCandidate(stripTraceSourceRoot(normalized))
+    # The name a recording keeps the source at that path under: the rule
+    # the recording's `files/` folder was written by.
+    result.addPayloadCandidate(
+      recordingName(normalized, absoluteAsName = true).name,
+      dropFilesPrefix = false)
 
     let workdirRelative = relativePathInsideRoot(normalized, workdir)
     if workdirRelative.len > 0:

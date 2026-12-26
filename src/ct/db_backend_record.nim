@@ -141,7 +141,8 @@ proc recordWithCtRrSupport(
       RecorderArtifact(kind: raRecorder, label: "ct-native-replay",
                        path: ctRRSupportExe),
       "", @[]):
-    importTrace(traceFolder, recordingId, NO_PID, LangUnknown, DB_SELF_CONTAINED_DEFAULT, traceKind=traceKind)
+    importTrace(traceFolder, recordingId, NO_PID, LangUnknown, DB_SELF_CONTAINED_DEFAULT, traceKind=traceKind,
+                ownRecording = true)
 
 
 proc copyMacroSourcemaps(nimcacheDir, traceFolder: string) =
@@ -239,7 +240,7 @@ proc recordNim(
                          path: nimCompilerExe()),
         "", @[]):
       importTrace(traceFolder, recordingId, recordPid, LangNim,
-          DB_SELF_CONTAINED_DEFAULT, traceKind="db")
+          DB_SELF_CONTAINED_DEFAULT, traceKind="db", ownRecording = true)
 
   # Default (``.nim`` and any other Nim-recognised extension we may add
   # later): compile to a native binary then hand off to MCR.
@@ -298,7 +299,7 @@ proc recordNim(
       "codetracer-native-recorder",
       @["build it with `cd ../codetracer-native-recorder && just build-ct-mcr`"]):
     importTrace(traceFolder, recordingId, recordPid, LangNim,
-        DB_SELF_CONTAINED_DEFAULT, traceKind="db")
+        DB_SELF_CONTAINED_DEFAULT, traceKind="db", ownRecording = true)
 
 
 # rr patches for ruby/other vm-s: not supported now, instead
@@ -352,7 +353,7 @@ proc recordNativeServer(
       "codetracer-native-recorder",
       @["build it with `cd ../codetracer-native-recorder && just build`"]):
     importTrace(traceFolder, recordingId, recordPid, LangUnknown,
-                DB_SELF_CONTAINED_DEFAULT, traceKind = "rr")
+                DB_SELF_CONTAINED_DEFAULT, traceKind = "rr", ownRecording = true)
 
 proc requireRecorder(sel: RecorderSelector,
                      pythonRecorder = RecorderCommand()) =
@@ -496,7 +497,8 @@ proc recordDb(
       traceFolder, recordingId, recordPid, lang, DB_SELF_CONTAINED_DEFAULT,
       traceKind = "db",
       axesArg = some(TargetAxes(language: sel.language, targetIsa: sel.targetIsa,
-                                toolchain: tcUnknown, approach: sel.approach)))
+                                toolchain: tcUnknown, approach: sel.approach)),
+      ownRecording = true)
 
 
 # record a program run

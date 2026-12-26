@@ -627,6 +627,13 @@ proc enrichMcrTraceIfNeeded*(outputFolder: string, noPortable: bool = false): bo
   # We write to a temp file first, then replace the original to avoid
   # corrupting the trace on failure.
   let enrichedPath = ctFilePath & ".portable"
+  if fileExists(enrichedPath) or dirExists(enrichedPath) or
+      symlinkExists(enrichedPath):
+    # The export makes this file itself, and the cleanup below removes it:
+    # nothing may be there yet.
+    echo "WARNING: " & enrichedPath & " is already there; the trace is " &
+         "uploaded without portable binaries/symbols."
+    return false
   let cmd = fmt"{ctMcr.quoteShell} export --portable -o {enrichedPath.quoteShell} {ctFilePath.quoteShell}"
   let (output, exitCode) = execCmdEx(cmd)
 

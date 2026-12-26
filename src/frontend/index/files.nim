@@ -893,7 +893,9 @@ proc loadFilenames*(paths: seq[cstring], traceFolder: cstring, selfContained: bo
       if err.isNil:
         let tracePaths = cast[seq[cstring]](JSON.parse(rawTracePaths))
         for path in tracePaths:
-          pathSet[path] = true
+          # An empty entry is a path the recording has no file for.
+          if path.len > 0:
+            pathSet[path] = true
       else:
         # leave pathSet empty
         warnPrint "loadFilenames for self contained trace trying to read ", runtimePathsPath, ":", err

@@ -154,6 +154,70 @@ suite "MCR Enrichment — enrichMcrTraceIfNeeded":
     check enriched == false
 
 
+suite "MCR Enrichment — the export path":
+  ## A stand-in ct-mcr that only leaves a mark shows whether it was run.
+  proc plantMcr(name: string): tuple[dir, mark: string] =
+    let dir = getTempDir() / ("test_mcr_enrich_portable_" & name & "_" &
+                              $getCurrentProcessId())
+    removeDir(dir)
+    createDir(dir / "trace")
+    var f = open(dir / "trace" / "trace.ct", fmWrite)
+    let magic: array[5, byte] = [0xC0'u8, 0xDE, 0x72, 0xAC, 0xE2]
+    discard f.writeBytes(magic, 0, 5)
+    f.close()
+    let mark = dir / "ct-mcr-ran"
+    writeFile(dir / "ct-mcr", "#!/bin/sh\ntouch '" & mark & "'\nexit 1\n")
+    setFilePermissions(dir / "ct-mcr", {fpUserRead, fpUserWrite, fpUserExec})
+    (dir, mark)
+
+  proc useMcr(path: string): string =
+    result = getEnv("CODETRACER_CT_MCR_CMD", "\0unset")
+    putEnv("CODETRACER_CT_MCR_CMD", path)
+
+  proc restoreMcr(saved: string) =
+    if saved == "\0unset": delEnv("CODETRACER_CT_MCR_CMD")
+    else: putEnv("CODETRACER_CT_MCR_CMD", saved)
+
+  test "a link at the export path, even one to nothing: ct-mcr is not run":
+    let (dir, mark) = plantMcr("dangling")
+    defer: removeDir(dir)
+    createSymlink(dir / "nowhere", dir / "trace" / "trace.ct.portable")
+    let saved = useMcr(dir / "ct-mcr")
+    defer: restoreMcr(saved)
+    check not enrichMcrTraceIfNeeded(dir / "trace")
+    check not fileExists(mark)
+    check not fileExists(dir / "nowhere")
+
+  test "a folder at the export path: ct-mcr is not run":
+    let (dir, mark) = plantMcr("folder")
+    defer: removeDir(dir)
+    createDir(dir / "trace" / "trace.ct.portable")
+    let saved = useMcr(dir / "ct-mcr")
+    defer: restoreMcr(saved)
+    check not enrichMcrTraceIfNeeded(dir / "trace")
+    check not fileExists(mark)
+
+  test "an existing file or link at the export path: ct-mcr is not run":
+    let (dir, mark) = plantMcr("link")
+    defer: removeDir(dir)
+    writeFile(dir / "elsewhere", "not the recording's\n")
+    createSymlink(dir / "elsewhere", dir / "trace" / "trace.ct.portable")
+    let saved = useMcr(dir / "ct-mcr")
+    defer: restoreMcr(saved)
+    check not enrichMcrTraceIfNeeded(dir / "trace")
+    check not fileExists(mark)
+    check readFile(dir / "elsewhere") == "not the recording's\n"
+    check symlinkExists(dir / "trace" / "trace.ct.portable")
+
+  test "control: with nothing at the export path ct-mcr is run":
+    let (dir, mark) = plantMcr("free")
+    defer: removeDir(dir)
+    let saved = useMcr(dir / "ct-mcr")
+    defer: restoreMcr(saved)
+    check not enrichMcrTraceIfNeeded(dir / "trace")   # the stand-in fails
+    check fileExists(mark)
+
+
 suite "MCR Enrichment — findCtMcrBinary":
 
   test "returns empty string when binary not available":

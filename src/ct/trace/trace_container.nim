@@ -27,6 +27,8 @@
 ## - the Rust-side detector this mirrors: ``src/db-backend/src/dap_server.rs``
 
 import std / [ os, strutils, algorithm ]
+when defined(posix):
+  import std/posix
 import trace_kind
 
 const
@@ -94,6 +96,16 @@ proc hasCtfsMagic*(path: string): bool =
       return false
   true
 
+proc isPlainFile*(path: string): bool =
+  ## A regular file, not a link to one, nor a pipe or a device: what a
+  ## recording's container, event stream or manifest has to be before it is
+  ## opened, so a recording cannot point one at another file or at a pipe.
+  when defined(posix):
+    var st: Stat
+    lstat(path.cstring, st) == 0 and S_ISREG(st.st_mode)
+  else:
+    fileExists(path) and not symlinkExists(path)
+
 proc findCtFileInFolder*(folder: string): string =
   ## Locate the canonical ``trace.ct`` (falling back to any ``*.ct``
   ## **file** carrying the CTFS magic) in `folder`.  Returns "" when the
@@ -111,22 +123,25 @@ proc findCtFileInFolder*(folder: string): string =
   ##   when the lookup fails;
   ## * the file must actually be CTFS, so a stray ``notes.ct`` cannot
   ##   shadow the real container.
+  ##
+  ## A container is a plain file (``isPlainFile``): a link is not followed
+  ## and a pipe is not opened.
   if not dirExists(folder):
     return ""
   let canonical = folder / CANONICAL_CT_FILE
-  if fileExists(canonical) and hasCtfsMagic(canonical):
+  if isPlainFile(canonical) and hasCtfsMagic(canonical):
     return canonical
   for kind, path in walkDir(folder):
-    if kind in {pcFile, pcLinkToFile} and path.endsWith(".ct") and
+    if kind == pcFile and path.endsWith(".ct") and isPlainFile(path) and
         hasCtfsMagic(path):
       return path
   ""
 
 proc findMaterializedTraceEventFile*(folder: string): string =
   ## Locate the materialized `runtime_tracing` event stream in `folder`,
-  ## or "" when absent.
+  ## or "" when absent. Only a plain file (``isPlainFile``) counts.
   for name in MATERIALIZED_TRACE_EVENT_FILES:
-    if fileExists(folder / name):
+    if isPlainFile(folder / name):
       return folder / name
   ""
 
@@ -134,7 +149,7 @@ proc findSessionManifestInFolder*(folder: string): string =
   ## Locate a ``session.toml`` multi-recording manifest in `folder`, or
   ## "" when absent.
   let candidate = folder / SESSION_MANIFEST_FILE
-  if fileExists(candidate):
+  if isPlainFile(candidate):
     return candidate
   ""
 
@@ -202,7 +217,8 @@ proc detectTraceFolderShape*(folder: string, allowSession: bool = true,
       findSessionManifestInFolder(folder).len == 0:
     var nested: seq[TraceFolderShape] = @[]
     for kind, path in walkDir(folder):
-      if kind notin {pcDir, pcLinkToDir}:
+      # A linked folder is not descended into: it is another folder.
+      if kind != pcDir:
         continue
       # `descend = false`: one level, never a recursive crawl.  A nested
       # `session.toml` is a session in its own right and is reported as

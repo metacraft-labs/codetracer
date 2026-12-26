@@ -21,11 +21,14 @@
 
 import std/[json, os, strutils]
 
+import recording_paths
+
 proc payloadPathOf*(traceFolder, sourcePath: string): string =
-  ## Where `sourcePath`'s copy goes in `traceFolder`'s `files/` payload.
-  var rel = sourcePath
-  while rel.startsWith("/"): rel = rel[1 .. ^1]
-  traceFolder / "files" / rel
+  ## Where `sourcePath`'s copy goes in `traceFolder`'s `files/` payload: at
+  ## its `recordingPathName`, its root dropped; `""` when that refuses it.
+  let name = recordingName(sourcePath, absoluteAsName = true,
+                           resolveDotParts = true).name
+  if name.len == 0: "" else: traceFolder / RecordingFilesFolder / name
 
 proc nimSourceMapSources*(nimcacheDir: string): seq[string] =
   ## Every absolute source path the `.c.map` files in `nimcacheDir` name, in
@@ -61,10 +64,17 @@ proc bundleNimSources*(traceFolder: string): seq[string] =
   for source in nimSourceMapSources(traceFolder / "nimcache"):
     if not fileExists(source):
       continue
-    let target = payloadPathOf(traceFolder, source)
-    if not fileExists(target):
+    let name = recordingName(source, absoluteAsName = true,
+                             resolveDotParts = true).name
+    if name.len == 0:
+      continue
+    if recordingFileOf(traceFolder, name).len == 0:
+      # A copy the payload has already is kept; nothing replaces a file or
+      # writes through a link there.
+      let target = newRecordingFile(traceFolder, name)
+      if target.len == 0:
+        continue
       try:
-        createDir(target.parentDir)
         copyFile(source, target)
       except CatchableError:
         echo "warning: could not copy " & source & " into the recording: " &

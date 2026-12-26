@@ -1709,25 +1709,10 @@ proc onNewRecord*(sender: js,
       toLangFromFilename(selectedRecordTarget).usesMaterializedTraces
   if not selectedUsesMaterialized and
       not isExecutableFile(selectedRecordTarget):
-    var buildArg = if selectedRecordTarget.len > 0:
-        selectedRecordTarget
-      elif data.trace.isNil:
-        cstring""
-      else:
-        let (rawTracePaths, err) = await fsReadFileWithErr(nodePath.join(data.trace.outputFolder, cstring"paths.json"))
-        if not err.isNil:
-          cstring""
-        else:
-          let tracePaths = cast[seq[cstring]](JSON.parse(rawTracePaths))
-          if tracePaths.len > 0:
-            # TODO: add either entry/special source file, or current file as argument
-            # and do that via the CTFS meta.dat / sqlite trace index, or by
-            # giving the first entry in `paths` (the runtime-materialized
-            # mirror of CTFS `paths.json`) a special status.
-            # For now just assume the first path is useful for this goal.
-            tracePaths[0]
-          else:
-            cstring""
+    # The target is the request's: a recording's path list names files below
+    # its `files/` folder, not the project's sources, so it names nothing to
+    # build.
+    var buildArg = selectedRecordTarget
 
     if buildArg.len == 0:
       errorPrint "index: build: can't find a filename or project to build: stopping"

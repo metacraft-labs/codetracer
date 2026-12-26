@@ -182,6 +182,27 @@ suite "self-contained source path candidates":
       "src/main.nr"
     ]
 
+  test "a .. part never names a file above files/":
+    check selfContainedSourcePayloadCandidates("../secret.txt", "") == newSeq[string]()
+    check selfContainedSourcePayloadCandidates("src/../../secret.txt", "") ==
+      newSeq[string]()
+    check selfContainedSourcePayloadCandidates("/../etc/passwd", "") ==
+      newSeq[string]()
+    check selfContainedSourcePayloadCandidates("src/../lib/a.py", "") == @["lib/a.py"]
+    check selfContainedSourcePayloadCandidates("/p/app/../lib/a.py", "/p") ==
+      @["p/lib/a.py", "lib/a.py"]
+    for candidate in selfContainedSourcePayloadCandidates(
+        "/w/a/../../../x.c", "/w", ["/w/a"]):
+      check ".." notin candidate.split('/')
+
+  test "a NUL byte or a drive inside the name is no candidate":
+    check selfContainedSourcePayloadCandidates("src/a\0b.c", "") == newSeq[string]()
+    check selfContainedSourcePayloadCandidates("/C:/a.c", "") == newSeq[string]()
+
+  test "an absolute path below a folder named files keeps that part":
+    # It names the source kept at files/files/x.c, as the recording wrote it.
+    check selfContainedSourcePayloadCandidates("/files/x.c", "")[0] == "files/x.c"
+
 suite "lazy file-tree content roots (#574)":
   ## Regression cover for "Open Folder leaves the file tree on
   ## Loading...".  The index-process handler used to build the payload

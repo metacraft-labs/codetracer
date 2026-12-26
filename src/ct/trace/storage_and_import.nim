@@ -1,8 +1,9 @@
 import
-  std/[ options, os, strutils, strformat, sets, algorithm, sequtils, json ],
-  ../../common/[ trace_index, lang, types, paths ],
+  std/[ options, os, strutils, sets, algorithm, json ],
+  ../../common/[ trace_index, lang, types, paths, recording_id ],
   ../utilities/[ git, language_detection ],
   ctfs_sources,
+  recording_paths,
   source_paths,
   trace_container,
   trace_folder_meta,
@@ -12,62 +13,6 @@ export trace_container, trace_folder_meta
 
 proc isAbsolutePath(path: string): bool =
   isAbsoluteTracePath(path)
-
-proc stripPathRoot(path: string): string =
-  stripTracePathRoot(path)
-
-proc storeTraceFiles(paths: seq[string], traceFolder, workdir: string,
-                     axes: TargetAxes) =
-  let filesFolder = traceFolder / "files"
-  createDir(filesFolder)
-
-  var sourcePaths = paths.mapIt(resolveTraceSourcePath(it, workdir))
-
-  # The project-manifest sweep below is for recordings whose sources live in a
-  # project directory (`Nargo.toml`, `Cargo.toml`, …) rather than beside the
-  # program.  It used to be keyed by `lang in {LangNoir, LangRustWasm,
-  # LangCppWasm}`, which is the ISA spelled as a language: the ACIR and wasm
-  # targets are exactly the two.  LRS-5's second deletion round deleted the
-  # two wasm members, so it is keyed by the ISA -- the same set, named on the
-  # axis it belongs to, and now also true of a C wasm module, which never had
-  # a `Lang` value at all.
-  if axes.targetIsa in {tiAcir, tiWasm}:
-    var baseFolder = ""
-    for path in sourcePaths:
-      if path.len > 0 and isAbsolutePath(path):
-        let originalFolder = path.parentDir
-        if baseFolder.len == 0 or baseFolder.len > originalFolder.len and
-            baseFolder.startsWith(originalFolder):
-          baseFolder = originalFolder
-    # assuming or at least trying for something like `<noir-project>/src/`
-    if baseFolder.lastPathPart == "src":
-      baseFolder = baseFolder.parentDir
-    # adding baseFolder : if the top level of the noir project, hoping
-    # that we copy Prover.toml, Nargo.toml, readme etc
-    for pathData in walkDir(baseFolder):
-      if pathData.kind == pcFile:
-        sourcePaths.add(pathData.path)
-
-    # echo baseFolder, " ", sourcePaths
-
-  for pathIndex, path in sourcePaths:
-    if path.len > 0:
-      # echo "store path ", path
-      let traceFilePath =
-        if pathIndex < paths.len:
-          filesFolder / tracePayloadRelativePath(paths[pathIndex], workdir)
-        else:
-          filesFolder / tracePayloadRelativePath(path, workdir)
-      let traceFileFolder = traceFilePath.parentDir
-      try:
-        # echo "create ", traceFileFolder
-        createDir(traceFileFolder)
-        # echo "copy to ", traceFilePath
-        copyFile(path, traceFilePath)
-      except CatchableError as e:
-        echo fmt"WARNING: trying to copy trace file {path} error: ", e.msg
-        echo "  skipping copying that file"
-
 
 proc processSourceFoldersList*(folderSet: HashSet[string], programDir: string = ""): seq[string] =
   var folders: seq[string] = @[]
@@ -218,14 +163,200 @@ proc copyMaterializedTracePayload(sourceFolder, outputFolder: string) =
   ## Copy a materialized `runtime_tracing` recording (event stream +
   ## sidecars) into the recording folder `importTrace` allocated for it.
   ## Mirrors the CTFS branch's single ``copyFile`` of the container.
+  ## A file that is a link, or one the folder has already, is not copied.
   for name in MATERIALIZED_TRACE_EVENT_FILES:
     let source = sourceFolder / name
-    if fileExists(source) and source != outputFolder / name:
-      copyFile(source, outputFolder / name)
+    if source != outputFolder / name:
+      discard copyPlainFile(source, outputFolder / name)
   for name in [MATERIALIZED_TRACE_METADATA_FILE, MATERIALIZED_TRACE_PATHS_FILE]:
     let source = sourceFolder / name
-    if fileExists(source) and source != outputFolder / name:
-      copyFile(source, outputFolder / name)
+    if source != outputFolder / name:
+      discard copyPlainFile(source, outputFolder / name)
+
+type
+  RecordingTarget* = object
+    ## Where `importTrace` registers a recording.
+    id*: string
+    folder*: string
+    copyIn*: bool
+      ## Whether the recording is copied into `folder`: false when `folder`
+      ## is the recording's own (registered in place, or already in the
+      ## store), or the store holds the same recording there already.
+
+proc sameFileBytes(a, b: string): bool =
+  ## Whether `a` and `b` are plain files with the same bytes.
+  if not isPlainFile(a) or not isPlainFile(b) or getFileSize(a) != getFileSize(b):
+    return false
+  var fa, fb: File
+  if not open(fa, a, fmRead):
+    return false
+  defer: fa.close()
+  if not open(fb, b, fmRead):
+    return false
+  defer: fb.close()
+  var ba = newString(1 shl 20)
+  var bb = newString(1 shl 20)
+  while true:
+    let na = fa.readBuffer(addr ba[0], ba.len)
+    let nb = fb.readBuffer(addr bb[0], bb.len)
+    if na != nb or ba[0 ..< na] != bb[0 ..< nb]:
+      return false
+    if na == 0:
+      return true
+
+proc sameFolder(a, b: string): bool =
+  try:
+    expandFilename(a) == expandFilename(b)
+  except OSError:
+    a == b
+
+proc chooseRecordingFolder*(store, recordingIdArg, traceFolder,
+                            sourceFolder, recordedId, payload: string;
+                            newId: proc(): string;
+                            storedName = ""): RecordingTarget =
+  ## The id and folder a recording is registered under.
+  ##
+  ## With `recordingIdArg` the recording is registered in place, in
+  ## `traceFolder`. Otherwise its folder in the `store` is named by its own
+  ## recorded id when that is a canonical UUIDv7 (`isCanonicalUuidV7`), so a
+  ## recording keeps its id from machine to machine; any other id is not
+  ## used as a folder name, and a new one is made. When the store has a
+  ## folder by that name already and it is not the recording's own, the
+  ## recording goes there only when that folder's copy of `payload` (the
+  ## container, kept there as `storedName`, or the materialized event
+  ## stream) has the same bytes; what it carries is then added to that
+  ## folder, never over a file there, and an entry of its list that the
+  ## folder shows no file for may take one (`fillRecordingPathList`).
+  ## Otherwise it gets a new id, so a
+  ## recording can never write into another one's folder.
+  if recordingIdArg != NO_RECORDING_ID:
+    return RecordingTarget(id: recordingIdArg, folder: traceFolder,
+                           copyIn: false)
+  var id = if isCanonicalUuidV7(recordedId): recordedId else: newId()
+  var folder = recordingFolder(store, id)
+  if sameFolder(folder, sourceFolder):
+    return RecordingTarget(id: id, folder: folder, copyIn: false)
+  if dirExists(folder) or symlinkExists(folder) or fileExists(folder):
+    let stored = if storedName.len > 0: storedName
+                 else: payload.extractFilename
+    if not symlinkExists(folder) and sameFileBytes(payload, folder / stored):
+      return RecordingTarget(id: id, folder: folder, copyIn: true)
+    id = newId()
+    folder = recordingFolder(store, id)
+  RecordingTarget(id: id, folder: folder, copyIn: true)
+
+type
+  RecordingCopy* = object
+    ## What `copyRecordingPayload` copies, and from where.
+    sourceFolder*: string
+      ## The folder the recording was found in.
+    traceFolder*: string
+      ## The folder `importTrace` was given: `sourceFolder` or its parent.
+    outputFolder*: string
+    ctPath*: string
+      ## The container; `""` for the materialized shape.
+    copyIn*: bool
+      ## `RecordingTarget.copyIn`.
+    paths*: seq[string]
+    workdir*: string
+    ownRecording*: bool
+    projectFolderToo*: bool
+
+proc copyRecordingPayload*(c: RecordingCopy) =
+  ## Put a recording's payload in `c.outputFolder`: its container or event
+  ## stream with their sidecars, `rr/`, `files/`, `paths.json`,
+  ## `symbols.json` and the Nim macro source maps, each copied only as a
+  ## plain file or folder (`recording_paths`), and never over a file that
+  ## is there; then, for an own record run (`ownRecording`), the sources it
+  ## read, added to `files/`; then the path list, rewritten to names below
+  ## `files/` (`normalizeRecordingPathList`).
+  ##
+  ## Nothing else reads the disk: a recording that is not an own record
+  ## run and has no `files/` gets no source copied into it.
+  let output = c.outputFolder
+  # A folder with a list already holds this recording from an earlier
+  # import (`chooseRecordingFolder`): its names are kept.
+  let hadList = c.copyIn and (isPlainFile(output / "paths.json") or
+                              isPlainFile(output / "trace_paths.json"))
+  if c.copyIn:
+    createDir(output)
+    if c.ctPath.len > 0:
+      # Copy the CTFS container itself; downstream tooling treats it as
+      # the source of truth.
+      # The folder may hold this recording already (`chooseRecordingFolder`):
+      # its container is then the same bytes.
+      if not copyPlainFile(c.ctPath, output / CANONICAL_CT_FILE) and
+          not (isPlainFile(output / CANONICAL_CT_FILE) and
+               sameFileBytes(c.ctPath, output / CANONICAL_CT_FILE)):
+        raise newException(IOError,
+          "the recording's container is not a plain file: " & c.ctPath)
+      # An rr recording's folder (`ct-native-replay record`) holds the rr
+      # trace itself in `rr/` beside a metadata-only `trace.ct`. The replay
+      # server prefers `rr/` when the folder has one
+      # (`dap_server.rs::resolve_replay_trace_path`); a copy without it
+      # left only the container, which the worker read as an MCR recording
+      # and refused ("ct-mcr binary not found"). Carry the rr trace across.
+      # Into a folder that has one already, nothing is added: the same
+      # metadata container does not mean the same rr trace.
+      if dirExists(c.sourceFolder / "rr") and not dirExists(output / "rr") and
+          not symlinkExists(output / "rr"):
+        copyRecordingTree(c.sourceFolder / "rr", output / "rr")
+    else:
+      # M41: the materialized shape has no single container, so carry
+      # the event stream and its sidecars across instead.  The replay
+      # engine autodetects ``trace.bin`` in the
+      # recording folder exactly as it does in the recorder's output
+      # folder (``dap_server.rs::auto_detect_materialized_trace_file``).
+      copyMaterializedTracePayload(c.sourceFolder, output)
+    if dirExists(c.sourceFolder / "files"):
+      copyRecordingTree(c.sourceFolder / "files", output / "files")
+    # The self-contained ``files/`` payload is only browsable if the
+    # frontend can map trace path indices onto it, through ``paths.json``.
+    # A recording an older recorder wrote may carry only the legacy name.
+    if not hadList:
+      if not copyPlainFile(c.sourceFolder / "paths.json",
+                           output / "paths.json"):
+        discard copyPlainFile(c.sourceFolder / "trace_paths.json",
+                              output / "trace_paths.json")
+    # The symbol index `ct record` writes beside a recording (`symbols.json`:
+    # ctags over its sources, what the command palette's `:sym` searches) is
+    # part of the recording.
+    for folder in [c.sourceFolder, c.traceFolder]:
+      if isPlainFile(folder / RECORDING_SYMBOLS_FILE):
+        discard copyPlainFile(folder / RECORDING_SYMBOLS_FILE,
+                              output / RECORDING_SYMBOLS_FILE)
+        break
+    # The Nim compiler's macro source maps (`macro_sourcemap_*.json`, which
+    # `db_backend_record.copyMacroSourcemaps` puts at the recording's root)
+    # are part of the recording too: the replay loads them from the trace
+    # folder it is given (`macro_sourcemap.rs::load_macro_sourcemaps`).
+    for folder in [c.sourceFolder, c.traceFolder]:
+      var copied = false
+      for kind, source in walkDir(folder):
+        let name = source.extractFilename
+        if kind == pcFile and name.startsWith("macro_sourcemap") and
+            name.endsWith(".json"):
+          discard copyPlainFile(source, output / name)
+          copied = true
+      if copied:
+        break
+  if c.ownRecording:
+    # The sources this record run read are still where it read them. The
+    # ACIR and wasm targets keep a project's manifest (`Nargo.toml`,
+    # `Cargo.toml`, ...) above their sources, so its folder is copied too.
+    # A file `files/` has already is kept.
+    if c.paths.len > 0:
+      storeOwnRecordingSources(c.paths, output, c.workdir,
+        projectFolderToo = c.projectFolderToo)
+  elif c.paths.len > 0 and not dirExists(output / RecordingFilesFolder):
+    echo "ct: this recording carries no copy of its sources; record the " &
+      "program again, or import the recording together with its files/ " &
+      "folder"
+  if hadList:
+    fillRecordingPathList(output, c.sourceFolder,
+                          recordingRoot = absolutePath(c.sourceFolder))
+  normalizeRecordingPathList(output, recordingRoot =
+    if c.copyIn: absolutePath(c.sourceFolder) else: output)
 
 proc importTrace*(
   traceFolder: string,
@@ -236,7 +367,14 @@ proc importTrace*(
   downloadUrl: string = "",
   traceKind: string = "db",
   axesArg: Option[TargetAxes] = none(TargetAxes),
+  ownRecording = false,
 ): Trace =
+  ## ``ownRecording`` — the folder is what this process's own recorder has
+  ## just written (``ct record``), so a recording without ``files/`` gets
+  ## one here from the sources its path list names on this machine
+  ## (``recording_paths.storeOwnRecordingSources``). Only those callers set
+  ## it; for any other folder, local or received, nothing is read from the
+  ## disk, and a recording without ``files/`` gets no source copied into it.
   ## ``axesArg`` — LRS-5, precondition (b).  The four-axis value to REGISTER
   ## the recording under, when the caller observed one.  ``ct record`` does:
   ## the dispatch selector it just recorded with carries the language, the ISA
@@ -298,61 +436,13 @@ proc importTrace*(
   if workdir.len == 0:
     workdir = deriveWorkdir(program)
 
-  # M-REC-10: prefer the id in meta.dat over minting a new one when the
-  # caller passed ``NO_RECORDING_ID``.  ``readCtfsMetaDat`` validates the
-  # length (36 chars) so we can trust ``meta.recordingId`` to be the
-  # canonical UUIDv7 form here; on the rare path where it is somehow
-  # absent (only possible if a future codec regression slips an empty
-  # field through), we fall back to minting a fresh one to keep the
-  # importer's failure surface unchanged.
-  let traceID =
-    if recordingIdArg != NO_RECORDING_ID:
-      recordingIdArg
-    elif meta.recordingId.len == 36:
-      meta.recordingId
-    else:
-      trace_index.newID(test=false)
-
-  let outputFolder = if recordingIdArg == NO_RECORDING_ID:
-      # M-REC-7: folder name is the bare UUIDv7 ``recording_id``.  The
-      # pre-M-REC-7 ``trace-<int_id>`` / ``trace-<uuid>`` form was
-      # retired so that on-disk and DB identities match exactly, which
-      # is what makes folders portable across machines (parent spec §4).
-      #
-      # M-REC-10: ``traceID`` here is the *meta.dat-derived* id, so when
-      # the user has already placed the folder under
-      # ``<codetracerTraceDir>/<recording_id>/`` (the canonical "scp into
-      # place" workflow), this computation is a self-reference and no
-      # copy happens below.
-      recordingFolder(codetracerTraceDir, traceID)
-    else:
-      traceFolder
-  if recordingIdArg == NO_RECORDING_ID:
-    createDir(outputFolder)
-    if shape.kind == TraceShapeCtfs:
-      # Copy the CTFS container itself; downstream tooling treats it as
-      # the source of truth.  Any sibling ``paths.json`` produced by
-      # ``materializeCtfsSources`` is regenerated by callers as needed.
-      let outputCt = outputFolder / CANONICAL_CT_FILE
-      if ctPath != outputCt:
-        copyFile(ctPath, outputCt)
-      # An rr recording's folder (`ct-native-replay record`) holds the rr
-      # trace itself in `rr/` beside a metadata-only `trace.ct`. The replay
-      # server prefers `rr/` when the folder has one
-      # (`dap_server.rs::resolve_replay_trace_path`); a copy without it
-      # left only the container, which the worker read as an MCR recording
-      # and refused ("ct-mcr binary not found"). Carry the rr trace across.
-      let rrSource = recordingSourceFolder / "rr"
-      if dirExists(rrSource) and recordingSourceFolder != outputFolder and
-          not dirExists(outputFolder / "rr"):
-        copyDir(rrSource, outputFolder / "rr")
-    else:
-      # M41: the materialized shape has no single container, so carry
-      # the event stream and its sidecars across instead.  The replay
-      # engine autodetects ``trace.bin`` in the
-      # recording folder exactly as it does in the recorder's output
-      # folder (``dap_server.rs::auto_detect_materialized_trace_file``).
-      copyMaterializedTracePayload(recordingSourceFolder, outputFolder)
+  let target = chooseRecordingFolder(codetracerTraceDir, recordingIdArg,
+    traceFolder, recordingSourceFolder, meta.recordingId,
+    if shape.kind == TraceShapeCtfs: ctPath else: shape.path,
+    proc(): string = trace_index.newID(test = false),
+    storedName = if shape.kind == TraceShapeCtfs: CANONICAL_CT_FILE else: "")
+  let traceID = target.id
+  let outputFolder = target.folder
 
   let paths: seq[string] = meta.paths
 
@@ -367,59 +457,12 @@ proc importTrace*(
     else:
       langForStorageAxes(axes).lang
 
-  if dirExists(recordingSourceFolder / "files"):
-    if recordingSourceFolder != outputFolder:
-      copyDir(recordingSourceFolder / "files", outputFolder / "files")
-      # The self-contained ``files/`` payload is only browsable if the
-      # frontend can map trace path indices onto it.  ``importTraceFolder``
-      # / ``importCtFile`` run ``materializeCtfsSources`` +
-      # ``normalizeImportedTracePaths`` against ``traceFolder`` *before*
-      # this import, leaving a ``paths.json`` whose entries are relative
-      # to ``files/``.  Carry that sidecar into ``outputFolder`` so
-      # ``loadFilenames`` finds it next to the copied ``files/`` payload
-      # — without it the frontend falls back to the absolute recorder-
-      # side paths and fails to open bundled sources on another machine.
-      if fileExists(recordingSourceFolder / "paths.json") and
-          not fileExists(outputFolder / "paths.json"):
-        copyFile(recordingSourceFolder / "paths.json",
-                 outputFolder / "paths.json")
-  elif selfContained and downloadUrl == "":
-    # for now assuming if no `files/` dir already,
-    # it happens on the original machine
-    # when the source files are still available and unchanged
-    if paths.len > 0:
-      storeTraceFiles(paths, outputFolder, workdir, axes)
-
-  # The symbol index `ct record` writes beside a recording (`symbols.json`:
-  # ctags over its sources, what the command palette's `:sym` searches) is
-  # part of the recording. A copy without it left `:sym` with nothing to
-  # find in every imported recording, which is every recording the desktop
-  # opens through `ct host --trace-path`.
-  if outputFolder != recordingSourceFolder:
-    for folder in [recordingSourceFolder, traceFolder]:
-      let source = folder / RECORDING_SYMBOLS_FILE
-      if fileExists(source):
-        if not fileExists(outputFolder / RECORDING_SYMBOLS_FILE):
-          copyFile(source, outputFolder / RECORDING_SYMBOLS_FILE)
-        break
-
-  # The Nim compiler's macro source maps (`macro_sourcemap_*.json`, which
-  # `db_backend_record.copyMacroSourcemaps` puts at the recording's root) are
-  # part of the recording too: the replay loads them from the trace folder it
-  # is given (`macro_sourcemap.rs::load_macro_sourcemaps`), and an imported
-  # copy without them answered every Toggle Macro Expansion with nothing.
-  if outputFolder != recordingSourceFolder:
-    for folder in [recordingSourceFolder, traceFolder]:
-      var copied = false
-      for (kind, source) in walkDir(folder):
-        let name = source.extractFilename
-        if kind == pcFile and name.startsWith("macro_sourcemap") and
-            name.endsWith(".json"):
-          if not fileExists(outputFolder / name):
-            copyFile(source, outputFolder / name)
-          copied = true
-      if copied:
-        break
+  copyRecordingPayload(RecordingCopy(
+    sourceFolder: recordingSourceFolder, traceFolder: traceFolder,
+    outputFolder: outputFolder, ctPath: ctPath,
+    copyIn: target.copyIn, paths: paths, workdir: workdir,
+    ownRecording: ownRecording,
+    projectFolderToo: axes.targetIsa in {tiAcir, tiWasm}))
 
   var sourceFoldersInitialSet = initHashSet[string]()
   for path in paths:

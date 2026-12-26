@@ -4,11 +4,10 @@ import
   storage_and_import,
   session_import,
   ctfs_sources,
-  source_paths,
+  recording_paths,
   trace_container,
   trace_kind,
   ../utilities/[ language_detection, bounded_http ],
-  ../online_sharing/mcr_enrichment,
   storage_fetch
 
 
@@ -259,131 +258,6 @@ proc parseIdleTimeoutMs*(raw: string): IdleTimeoutResult =
 
   return okResult(base * multiplier)
 
-proc copyDirContents(srcDir, destDir: string) =
-  ## Recursively copy all contents of srcDir into destDir.
-  ## Creates destDir if it does not exist.
-  createDir(destDir)
-  for entry in walkDir(srcDir):
-    let destPath = destDir / entry.path.extractFilename
-    case entry.kind
-    of pcFile, pcLinkToFile:
-      copyFile(entry.path, destPath)
-    of pcDir, pcLinkToDir:
-      copyDirContents(entry.path, destPath)
-
-proc normalizedForCompare(path: string): string =
-  path.replace('\\', '/').strip(leading = false, trailing = true, chars = {'/'})
-
-proc pathInside(path, root: string): bool =
-  let normalizedPath = normalizedForCompare(path)
-  let normalizedRoot = normalizedForCompare(root)
-  normalizedPath == normalizedRoot or normalizedPath.startsWith(normalizedRoot & "/")
-
-proc dropFilesPrefix(path: string): string =
-  let normalized = path.replace('\\', '/')
-  if normalized.startsWith("files/"):
-    normalized["files/".len .. ^1]
-  else:
-    normalized
-
-proc safeFileExists(path: string): bool =
-  try:
-    fileExists(path)
-  except OSError:
-    false
-
-proc materializeImportedTracePath(tempDir, sourcePath, payloadPath: string): bool =
-  if payloadPath.len == 0 or payloadPath.startsWith(".."):
-    return false
-
-  let targetPath = tempDir / "files" / payloadPath
-  let payloadFileName = sourcePath.extractFilename
-  let effectiveSourcePath =
-    if safeFileExists(sourcePath):
-      sourcePath
-    elif payloadFileName in MATERIALIZED_TRACE_EVENT_FILES and
-        safeFileExists(tempDir / payloadFileName):
-      tempDir / payloadFileName
-    else:
-      sourcePath
-
-  if safeFileExists(effectiveSourcePath) and
-      normalizedForCompare(effectiveSourcePath) != normalizedForCompare(targetPath):
-    try:
-      createDir(targetPath.parentDir)
-      copyFile(effectiveSourcePath, targetPath)
-    except CatchableError as e:
-      echo fmt"WARNING: trying to copy trace path {effectiveSourcePath} error: ", e.msg
-      echo "  skipping copying that file"
-
-  safeFileExists(targetPath)
-
-proc normalizeImportedTracePaths(tempDir: string) =
-  ## Local manifest imports copy companion files into a transient trace folder.
-  ## Make `paths.json` point at the self-contained files/ payload so the
-  ## imported trace remains browsable after the manifest temp directory is
-  ## gone.  M-REC-1.5: the canonical CTFS-internal name is `paths.json`; the
-  ## legacy `runtime_tracing` materialized layout (Python/Ruby/JS recorders)
-  ## still ships a `trace_paths.json` sidecar.  We accept whichever is
-  ## present as the input and rewrite BOTH names so the frontend (reads
-  ## `paths.json`) and consumers of the legacy sidecar see the same
-  ## self-contained relative paths.
-  let canonicalPathsPath = tempDir / "paths.json"
-  let legacyPathsPath = tempDir / "trace_paths.json"
-  let runtimePathsPath =
-    if fileExists(canonicalPathsPath): canonicalPathsPath
-    elif fileExists(legacyPathsPath): legacyPathsPath
-    else: canonicalPathsPath
-  if not fileExists(runtimePathsPath):
-    writeFile(canonicalPathsPath, "[]")
-    return
-
-  var rawPaths: seq[string] = @[]
-  try:
-    let runtimePathsJson = parseJson(readFile(runtimePathsPath))
-    if runtimePathsJson.kind == JArray:
-      for pathNode in runtimePathsJson:
-        if pathNode.kind == JString:
-          rawPaths.add(pathNode.getStr())
-  except CatchableError as e:
-    echo "WARNING: failed to parse paths.json for local import: ", e.msg
-    return
-
-  var normalizedPaths: seq[string] = @[]
-  for rawPath in rawPaths:
-    if rawPath.len == 0:
-      continue
-
-    let rawFileName = rawPath.replace('\\', '/').extractFilename
-    if rawFileName in MATERIALIZED_TRACE_EVENT_FILES and safeFileExists(tempDir / rawFileName):
-      normalizedPaths.add(rawFileName)
-      continue
-
-    var sourcePath = rawPath
-    var payloadPath = rawPath
-    if isAbsoluteTracePath(rawPath):
-      if pathInside(rawPath, tempDir):
-        payloadPath = dropFilesPrefix(relativePath(rawPath, tempDir))
-      else:
-        payloadPath = tracePayloadRelativePath(rawPath, "")
-    else:
-      sourcePath = tempDir / rawPath
-      payloadPath = dropFilesPrefix(rawPath)
-
-    if materializeImportedTracePath(tempDir, sourcePath, payloadPath):
-      normalizedPaths.add(payloadPath.replace('\\', '/'))
-    else:
-      normalizedPaths.add(rawPath)
-
-  # Write the normalized, self-contained path list under the canonical
-  # name. Also refresh the legacy `trace_paths.json` sidecar when the
-  # imported folder shipped one, so tooling that still reads the old
-  # name sees the same relative payload paths.
-  let normalizedJson = $(%normalizedPaths)
-  writeFile(canonicalPathsPath, normalizedJson)
-  if fileExists(legacyPathsPath):
-    writeFile(legacyPathsPath, normalizedJson)
-
 proc importCtFile(ctFilePath: string): string =
   ## M-REC-2: returns the UUIDv7 recording-id assigned by importTrace.
   ## Import a standalone .ct file by creating a minimal trace folder
@@ -391,9 +265,8 @@ proc importCtFile(ctFilePath: string): string =
   ##
   ## Copies the entire parent directory contents (not just the .ct file)
   ## so that companion files such as `binaries/` and source files are
-  ## preserved. After copying, MCR trace enrichment is attempted via
-  ## `ct-mcr export --portable` (best-effort — skipped when ct-mcr is
-  ## not available).
+  ## preserved (links and special files are not copied). The container is
+  ## not enriched with binaries from this machine (`ct upload` does that).
   ##
   ## Returns the assigned trace ID.
   # A new private folder for this import alone, removed once the import has
@@ -405,23 +278,26 @@ proc importCtFile(ctFilePath: string): string =
 
   # Copy the entire source directory into the temp folder so that
   # companion artifacts (binaries/, source files, etc.) are available
-  # for enrichment and import.
-  let sourceDir = ctFilePath.parentDir
-  copyDirContents(sourceDir, tempDir)
+  # for the import.
+  # The folder of the file the user named, resolved: the argument is the
+  # user's, not the recording's, and may be a link (`latest/trace.ct`).
+  let ctFile =
+    try: expandFilename(ctFilePath)
+    except OSError: absolutePath(ctFilePath)
+  let sourceDir = ctFile.parentDir
+  copyRecordingTree(sourceDir, tempDir)
 
-  # Ensure the .ct file is named trace.ct for the import machinery.
-  let ctFileName = ctFilePath.extractFilename
+  # Ensure the .ct file is named trace.ct for the import machinery; its
+  # name is the resolved file's (`latest.ct` may be a link to `run/rec.ct`).
+  let ctFileName = ctFile.extractFilename
   if ctFileName != "trace.ct":
     let copiedCtPath = tempDir / ctFileName
     if fileExists(copiedCtPath):
       moveFile(copiedCtPath, tempDir / "trace.ct")
 
-  # Attempt MCR trace enrichment (adds binaries and debug symbols to the
-  # .ct container). This is best-effort: if ct-mcr is not found or the
-  # file is not an MCR trace, we continue without enrichment.
-  let enriched = enrichMcrTraceIfNeeded(tempDir)
-  if enriched:
-    echo "ct host: MCR trace enriched with portable binaries/symbols"
+  # No MCR enrichment here: it adds the binaries the recording names, read
+  # from this machine, into the container, so it is done only for an upload
+  # (`ct upload`), never for a recording that is imported or hosted.
 
   # M-REC-1.5: importTrace now reads metadata from the CTFS `meta.dat`
   # directly — no more legacy JSON sidecar bridge files.
@@ -436,7 +312,7 @@ proc importCtFile(ctFilePath: string): string =
   if not fileExists(tempDir / "paths.json"):
     writeFile(tempDir / "paths.json", "[]")
 
-  normalizeImportedTracePaths(tempDir)
+  normalizeRecordingPathList(tempDir, recordingRoot = absolutePath(sourceDir))
 
   # Copy source files into files/ subdirectory if not already present.
   # This mirrors the layout expected by the frontend for source display.
@@ -445,9 +321,11 @@ proc importCtFile(ctFilePath: string): string =
       if entry.kind == pcFile:
         let ext = entry.path.splitFile.ext.toLowerAscii
         if ext in [".c", ".cpp", ".h", ".hpp", ".rs", ".py", ".rb", ".nim", ".js", ".ts"]:
-          let filesDir = tempDir / "files" / sourceDir.strip(chars = {'/'})
-          createDir(filesDir)
-          copyFile(entry.path, filesDir / entry.path.extractFilename)
+          let name = recordingPathName(
+            sourceDir & "/" & entry.path.extractFilename, absoluteAsName = true)
+          let target = newRecordingFile(tempDir, name)
+          if target.len > 0 and isPlainFile(entry.path):
+            copyFile(entry.path, target)
 
   # `importTrace` reads `meta.dat` itself, so a container that opened above
   # can still be refused here (a `meta.dat` version this reader does not
@@ -513,9 +391,8 @@ proc importTraceFolder(traceFolderPath: string): string =
   ## * a legacy materialized `runtime_tracing` directory (`trace.bin`
   ##   plus its sidecars).
   ##
-  ## If the folder contains an MCR trace (.ct file with CTFS magic),
-  ## enrichment via `ct-mcr export --portable` is attempted first
-  ## (best-effort).
+  ## An MCR trace in the folder is imported as it is, not enriched with
+  ## binaries from this machine (`ct upload` does that).
   ##
   ## Returns the assigned trace ID.
   let fullPath = expandFilename(expandTilde(traceFolderPath))
@@ -524,12 +401,7 @@ proc importTraceFolder(traceFolderPath: string): string =
   if shape.kind == TraceShapeSession:
     return importSessionFolder(shape.path)
 
-  # Attempt MCR trace enrichment before import. This adds binaries and
-  # debug symbols to the .ct container in-place. Best-effort: if ct-mcr
-  # is not found or the folder has no MCR trace, this is a no-op.
-  let enriched = enrichMcrTraceIfNeeded(fullPath)
-  if enriched:
-    echo "ct host: MCR trace enriched with portable binaries/symbols"
+  # No MCR enrichment of the folder: see `importCtFile`.
 
   case shape.kind
   of TraceShapeCtfs:
@@ -549,7 +421,7 @@ proc importTraceFolder(traceFolderPath: string): string =
     quit(1)
 
   if shape.kind != TraceShapeMaterialized:
-    normalizeImportedTracePaths(fullPath)
+    normalizeRecordingPathList(fullPath)
 
   # As in `importCtFile`: `importTrace` reads `meta.dat` (or the
   # materialized shape's metadata) itself and may refuse it, raising to the
@@ -566,7 +438,7 @@ proc importTraceFolder(traceFolderPath: string): string =
 
   if shape.kind == TraceShapeMaterialized:
     # Normalize the *copy* in the recording store rather than the source
-    # folder.  `normalizeImportedTracePaths` rewrites `paths.json` /
+    # folder.  `normalizeRecordingPathList` rewrites `paths.json` /
     # `trace_paths.json` and copies sources into `files/`; doing that in
     # place would mutate the recorder's (or a committed fixture's)
     # output as a side effect of merely opening it.  The CTFS branch
@@ -574,7 +446,7 @@ proc importTraceFolder(traceFolderPath: string): string =
     # already relies on.
     let importedFolder = $trace.outputFolder
     if importedFolder.len > 0 and importedFolder != fullPath:
-      normalizeImportedTracePaths(importedFolder)
+      normalizeRecordingPathList(importedFolder, recordingRoot = fullPath)
 
   result = trace.recordingId
 
@@ -739,6 +611,8 @@ proc importLegacyMaterializedFolder(traceFolderPath: string): string =
   var workdir = ""
   let metaPath = fullPath / "trace_metadata.json"
   try:
+    if not isPlainFile(metaPath):
+      raise newException(IOError, "not a plain file")
     let meta = parseJson(readFile(metaPath))
     if meta.kind == JObject:
       if meta.hasKey("program") and meta["program"].kind == JString:
@@ -757,7 +631,7 @@ proc importLegacyMaterializedFolder(traceFolderPath: string): string =
 
   var paths: seq[string] = @[]
   let pathsPath = fullPath / "trace_paths.json"
-  if fileExists(pathsPath):
+  if isPlainFile(pathsPath):
     try:
       let pathsJson = parseJson(readFile(pathsPath))
       if pathsJson.kind == JArray:
@@ -781,8 +655,8 @@ proc importLegacyMaterializedFolder(traceFolderPath: string): string =
   createDir(outputFolder)
   # Self-contained copy: the manifest's temp directory is removed once
   # `ct host` finishes importing, so the trace must survive on its own.
-  copyDirContents(fullPath, outputFolder)
-  normalizeImportedTracePaths(outputFolder)
+  copyRecordingTree(fullPath, outputFolder)
+  normalizeRecordingPathList(outputFolder, recordingRoot = fullPath)
 
   # Some "materialized" trace folders ship a `trace.bin` that is in fact a
   # CTFS container (it carries the CTFS magic `C0 DE 72 AC E2`), just
@@ -1046,46 +920,6 @@ proc materializedPayloadFileName(obj: JsonNode): string =
     return "materialized.ct"
   "trace.bin"
 
-proc materializePayloadTracePathAliases(tempDir, payloadPath: string) =
-  ## M-REC-1.5: `paths.json` replaces the retired `trace_paths.json`.
-  let runtimePathsPath = tempDir / "paths.json"
-  if not fileExists(runtimePathsPath):
-    return
-
-  let payloadFileName = payloadPath.extractFilename
-  var tracePaths: JsonNode
-  try:
-    tracePaths = parseJson(readFile(runtimePathsPath))
-  except CatchableError as e:
-    echo "WARNING: failed to parse paths.json for materialized payload aliases: ", e.msg
-    return
-
-  if tracePaths.kind != JArray:
-    return
-
-  for pathNode in tracePaths:
-    if pathNode.kind != JString:
-      continue
-    let rawPath = pathNode.getStr()
-    if rawPath.len == 0:
-      continue
-
-    let normalized = rawPath.replace('\\', '/')
-    if normalized.extractFilename != payloadFileName:
-      continue
-
-    let targetPath =
-      if isAbsoluteTracePath(normalized): normalized
-      else: tempDir / normalized
-    if fileExists(targetPath):
-      continue
-
-    try:
-      createDir(targetPath.parentDir)
-      copyFile(payloadPath, targetPath)
-    except CatchableError as e:
-      echo fmt"WARNING: failed to materialize payload trace path alias {normalized}: ", e.msg
-
 proc writeMaterializedStorageArtifactToTemp(
     obj: JsonNode,
     supportOwner: JsonNode,
@@ -1096,7 +930,7 @@ proc writeMaterializedStorageArtifactToTemp(
     fetchStorageSupportFiles(supportOwner, options, tempDir)
     result = tempDir / materializedPayloadFileName(obj)
     fetchStorageObjectTo(obj, options, label, result)
-    materializePayloadTracePathAliases(tempDir, result)
+    writePayloadAliases(tempDir, result)
   fetchIntoPrivateFolder(fetchInto)
 
 proc importDownloadedCtFile(path: string): string =
