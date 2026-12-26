@@ -63,8 +63,13 @@ surface and fixture each story mounts, and an optional named play check).
 from it into the git-ignored `stories/generated/`, with `stories.json` listing
 every story's id. Do not add a story in a `*.stories.js` file: add it to the
 declaration. The same declaration is the user project of CodeTracer's IsoNim
-Editor instance (`just isonim-editor-codetracer`, served on port 6106; `--smoke`
-checks it), so both review surfaces always show the same stories.
+Editor instance (`just isonim-editor-codetracer`, served on 127.0.0.1:6106;
+`--smoke` checks it), so both review surfaces always show the same stories.
+
+The editor is built from the `../isonim` checkout, which must contain the
+IsoNim revision `repro.lock` names; the command stops and names that revision
+when the checkout is older. To open the editor from another computer, run
+`ssh -L 6106:127.0.0.1:6106 <host>` there and open <http://127.0.0.1:6106/>.
 
 `stories/lib/` holds the harness both surfaces use: `surfaces.js` frames a
 story by its kind and calls the Nim mount (the editor loads it into its

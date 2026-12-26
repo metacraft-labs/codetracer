@@ -468,6 +468,11 @@ lint_step "a stalled build-once is bounded, dumped and retried without the daemo
 lint_step "build-once takes CLI_SPEC_SRC from the checkout it builds" \
 	bash ci/test/build-once-cli-spec-src-test.sh
 
+# The IsoNim Editor instance is built from the sibling checkout; one older than
+# repro.lock's revision is named instead of failing to compile.
+lint_step "the IsoNim Editor instance says when the IsoNim checkout is too old" \
+	bash ci/test/isonim-editor-sibling-check-test.sh
+
 # The dev shell and .envrc export io-mon's source and the three libraries it
 # builds on as one set or not at all, so reprobuild never compiles io-mon
 # against libraries from another revision set. Measured 0.13 s at

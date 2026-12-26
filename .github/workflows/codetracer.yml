@@ -1416,6 +1416,13 @@ jobs:
         # build/isonim-editor-codetracer-smoke/smoke/, uploaded below.
         run: nix develop .#devShells.x86_64-linux.default --command just isonim-editor-codetracer --smoke
 
+      - name: The editor's default start listens on loopback only
+        # Serves the instance with the script's own defaults in a network
+        # namespace without a network (on the host's network where the runner
+        # refuses one), with the vendor bundle, node modules and daemon the
+        # smoke step above built.
+        run: nix develop .#devShells.x86_64-linux.default --command bash ci/test/isonim-editor-default-start-test.sh
+
       - name: Layout stories fit the preview and show at 100%
         # e2e_codetracer_instance_layouts_fit_and_100: builds the instance into
         # its own tree (build/isonim-editor-codetracer-layouts/), reusing the

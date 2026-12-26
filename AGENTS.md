@@ -573,7 +573,7 @@ Every StoryBook story is declared once, in
 `src/frontend/stories/codetracer_stories.nim`. `just storybook-stories` writes
 StoryBook's story files from it into the git-ignored
 `storybook/stories/generated/` (the StoryBook recipes run it), and the IsoNim
-Editor instance (`just isonim-editor-codetracer`, port 6106; `--smoke` checks
+Editor instance (`just isonim-editor-codetracer`, 127.0.0.1:6106; `--smoke` checks
 it) shows the same stories. Add, rename or remove a story there, never in a
 `*.stories.js` file.
 After changing a story, a fixture or a view a story mounts, run

@@ -2,9 +2,11 @@
 # The IsoNim Editor instance over CodeTracer's stories.
 #
 #   just isonim-editor-codetracer [--port N] [--bind ADDR]
-#       Build the instance and serve it (default 0.0.0.0:6106) until stopped.
-#       Beyond loopback its agent sessions are disabled (the editor's agent
-#       routes are unauthenticated); `--bind 127.0.0.1` keeps them.
+#       Build the instance and serve it (default 127.0.0.1:6106) until
+#       stopped. ADDR must be a loopback address. To use the editor from
+#       another computer, forward the port over ssh and open
+#       http://127.0.0.1:6106/ there:
+#         ssh -L 6106:127.0.0.1:6106 <this host>
 #   just isonim-editor-codetracer --smoke
 #       Build it, serve it on a free loopback port with a deterministic test
 #       agent, and check it in a headless browser
@@ -49,7 +51,9 @@
 # Editor instance").
 #
 # Environment:
-#   ISONIM_EDITOR_ROOT    the IsoNim checkout (default: ../isonim)
+#   ISONIM_EDITOR_ROOT    the IsoNim checkout (default: ../isonim). The default
+#                         one must contain the revision repro.lock names; for
+#                         one named here that is only a warning
 #   ISONIM_EDITOR_VENDOR  a built `isonim#editor-vendor` (default: nix build)
 #   ISONIM_REVIEW_BINARY  a built isonim-review daemon (default: built in the
 #                         IsoNim checkout with `repro exec -- just isonim-review-build`)
@@ -60,13 +64,17 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 workspace="$(dirname "$repo")"
 isonim="${ISONIM_EDITOR_ROOT:-$workspace/isonim}"
 port=6106
-bind=0.0.0.0
+bind=127.0.0.1
 smoke=0
 layouts=0
 
 die() {
 	echo "isonim-editor-codetracer: $*" >&2
 	exit 1
+}
+
+warn() {
+	echo "isonim-editor-codetracer: warning: $*" >&2
 }
 
 while [ $# -gt 0 ]; do
@@ -90,6 +98,10 @@ while [ $# -gt 0 ]; do
 	shift
 done
 [ "$smoke" -eq 1 ] && [ "$layouts" -eq 1 ] && die "--smoke and --layouts-fit-and-100 are separate runs"
+case "$bind" in
+127.* | localhost | ::1) ;;
+*) die "--bind $bind is not a loopback address; from another computer use: ssh -L $port:127.0.0.1:$port <this host>" ;;
+esac
 
 # A check builds its own tree, so it never rewrites the files a served
 # instance is loading.
@@ -104,6 +116,52 @@ done
 [ -f "$isonim/src/isonim/editor/browser.nim" ] ||
 	die "no IsoNim checkout at $isonim (the editor framework; a workspace sibling, or set ISONIM_EDITOR_ROOT)"
 [ -f "$isonim/tools/editor_server.py" ] || die "$isonim has no tools/editor_server.py"
+
+# Whether the IsoNim checkout has the revision this CodeTracer is built with
+# (repro.lock) in its history. Prints nothing when it has, "old" when it
+# certainly has not, and otherwise why that cannot be told. Uses no network.
+isonim_state() {
+	local wanted="$1" top shallow status=0
+	local git=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE GIT_NO_LAZY_FETCH=1 git -C "$isonim")
+	[ -n "$wanted" ] || {
+		echo "repro.lock names no isonim revision"
+		return
+	}
+	top="$("${git[@]}" rev-parse --show-toplevel 2>/dev/null)" || {
+		echo "git cannot read it as a checkout"
+		return
+	}
+	[ "$(realpath "$top")" = "$(realpath "$isonim")" ] || {
+		echo "it is not a git checkout of its own"
+		return
+	}
+	"${git[@]}" merge-base --is-ancestor "$wanted" HEAD 2>/dev/null || status=$?
+	[ "$status" -ne 0 ] || return 0
+	shallow="$("${git[@]}" rev-parse --is-shallow-repository 2>/dev/null)" || shallow=unknown
+	if [ "$shallow" != false ]; then
+		echo "it is a shallow clone, so its history is incomplete"
+	elif [ "$status" -eq 1 ]; then
+		echo old
+	else
+		# A full clone has every commit of its history, so a commit it does
+		# not have at all is not in it.
+		status=0
+		"${git[@]}" cat-file -e "$wanted" 2>/dev/null || status=$?
+		if [ "$status" -eq 1 ] && "${git[@]}" rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1; then
+			echo old
+		else
+			echo "git cannot compare the revisions"
+		fi
+	fi
+}
+isonim_wanted="$(sed -n 's/^ *{ name = "isonim",.* revision = "\([0-9a-f]\{40\}\)".*/\1/p' "$repo/repro.lock")"
+isonim_state="$(isonim_state "$isonim_wanted")"
+if [ "$isonim_state" = old ]; then
+	message="the IsoNim checkout $isonim is older than this CodeTracer needs; update it to $isonim_wanted or later"
+	if [ -n "${ISONIM_EDITOR_ROOT:-}" ]; then warn "$message"; else die "$message"; fi
+elif [ -n "$isonim_state" ]; then
+	warn "cannot tell whether the IsoNim checkout $isonim is recent enough ($isonim_state); this CodeTracer needs ${isonim_wanted:-an unknown revision} or later"
+fi
 
 # The app's built stylesheets, which every preview frame links. StoryBook
 # serves the same tree (storybook/.storybook/main.ts picks it the same way).
@@ -210,13 +268,13 @@ fi
 server=(python3 "$isonim/tools/editor_server.py" --directory "$www"
 	--project-root "$repo" --daemon-binary "$daemon")
 
-# An agent backend that refuses every session: the instance's beyond
-# loopback, and the one the layouts check runs with (it starts no session).
+# An agent backend that refuses every session, for the layouts check, which
+# starts none.
 write_no_agent_config() {
 	no_agent="$out/no-agent.sh"
 	cat >"$no_agent" <<'EOF'
 #!/bin/sh
-echo "Agent sessions are disabled on this editor instance: it is served beyond loopback and the editor's agent routes are unauthenticated. Serve it with --bind 127.0.0.1 to use agents." >&2
+echo "Agent sessions are disabled in this check." >&2
 exit 1
 EOF
 	chmod +x "$no_agent"
@@ -246,7 +304,6 @@ start_check_server() {
 		sleep 0.5
 	done
 	[ -n "$url" ] || die "the editor server did not start listening in 300 s (log: $2/server.err)"
-	url="${url/0.0.0.0/127.0.0.1}"
 }
 
 if [ "$layouts" -eq 1 ]; then
@@ -269,19 +326,6 @@ if [ "$layouts" -eq 1 ]; then
 fi
 
 if [ "$smoke" -eq 0 ]; then
-	# The editor's agent routes are unauthenticated: whoever reaches the
-	# server can start an agent session that runs commands in this checkout.
-	# Served beyond loopback, the instance therefore gets an agent backend
-	# that refuses every session; previews, the Spec pane and review comments
-	# work as before. Serve on loopback (`--bind 127.0.0.1`) to use agents.
-	case "$bind" in
-	127.* | localhost | ::1) ;;
-	*)
-		write_no_agent_config
-		server+=(--config "$out/no-agent.toml")
-		echo "    agent sessions disabled: $bind is not a loopback address"
-		;;
-	esac
 	echo "==> serving CodeTracer's stories on http://$bind:$port/"
 	exec "${server[@]}" --port "$port" --bind "$bind"
 fi

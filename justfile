@@ -1029,9 +1029,9 @@ storybook-stories:
 
 # The IsoNim Editor instance over CodeTracer's stories (the same declaration
 # StoryBook's are generated from), with design review and agent sessions in
-# this checkout. Serves on 0.0.0.0:6106 until stopped (`--port N`, `--bind
-# ADDR`), with agent sessions disabled unless bound to loopback (the editor's
-# agent routes are unauthenticated); `--smoke` builds it, serves it on a free loopback port with a
+# this checkout. Serves on 127.0.0.1:6106 until stopped (`--port N`, `--bind
+# ADDR`, a loopback address); from another computer, forward the port with
+# `ssh -L 6106:127.0.0.1:6106 <host>`. `--smoke` builds it, serves it on a free loopback port with a
 # deterministic test agent, checks it in a headless browser and exits 0/1.
 # See scripts/isonim-editor-codetracer.sh.
 [positional-arguments]
