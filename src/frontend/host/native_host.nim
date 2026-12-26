@@ -332,7 +332,13 @@ proc pollRecordJob*(job: NativeRecordJob): bool =
       job.message = "ct record-test finished without reporting a " &
                     "recording id, so there is nothing to replay"
   else:
-    job.ok = code == 0 and traceFolderProblem(job.outputFolder).len == 0
+    # `ct record` exits with the recorded program's code, so a failed program
+    # still has a recording: the `recordingId:` line says so.
+    var log = ""
+    try: log = readFile(job.logPath)
+    except CatchableError: discard
+    job.ok = (code == 0 or recordingIdFromOutput(log).len > 0) and
+             traceFolderProblem(job.outputFolder).len == 0
   job.process.close()
   if not job.ok and job.message.len == 0:
     var last = ""

@@ -26,6 +26,7 @@ import
   recording_id_env,
   results,
   json_serialization
+from ../trace/recorder_output import exitCodeToQuitWith
 
 when defined(linux):
   import ../../common/bpf_install
@@ -446,6 +447,9 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
         conf.recordProgram, conf.recordArgs,
         server = conf.recordServer,
         portable = conf.recordPortable)
+      # The recording is stored, and its diff, folder note and upload are done.
+      if recordedProgramExitCode != 0:
+        quit(exitCodeToQuitWith(recordedProgramExitCode))
     of StartupCommand.`record-test`:
       recordTest(
         conf.recordTestTestName, conf.recordTestPath,
@@ -520,7 +524,7 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
           conf.ciExecArgs, conf.ciExecRecord,
           conf.ciExecMonitorProcesses)
         if exitCode != 0:
-          quit(exitCode)
+          quit(exitCodeToQuitWith(exitCode))
       of CICommand.finish:
         let token = resolveToken(conf.ciToken, allowRunnerToken = true)
         ciFinishCommand(token, mclAuth.baseUrl, conf.ciFinishStatus)

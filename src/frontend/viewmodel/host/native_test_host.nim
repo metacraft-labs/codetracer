@@ -443,14 +443,14 @@ proc settleProgram(h: NativeTestHost; job: NativeTestJob; exitCode: int) =
   ## `onRunProgram`'s answer: the recording `ct record` reported, or the
   ## recorder's own reason there is none (EMT-D16: exit 0 with no recording
   ## is not a success). The shared host then opens it where §9 places it.
+  ## `ct record` exits with the recorded program's code, so a failed program
+  ## still has a recording: the `recordingId:` line says so, not the code.
   let stdoutText = readQuietly(job.outPath)
   let stderrText = readQuietly(job.errPath)
   let signal = signalOf(exitCode)
-  var recordingId = ""
+  let recordingId = recordingIdFromOutput(stdoutText)
   var error = ""
-  if exitCode == 0:
-    recordingId = recordingIdFromOutput(stdoutText)
-  else:
+  if recordingId.len == 0 and exitCode != 0:
     error = recordProgramFailureSentence(exitCode,
       (if signal > 0: $signal else: ""), stdoutText, stderrText, "")
   h.host.settleDesktopProgramRun(recordingId = recordingId,

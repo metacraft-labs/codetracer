@@ -906,6 +906,10 @@ const
     # siblings, asserting a real CTFS container comes out.
     "src/tests/cli/record_dispatch_test.nim",
     "src/tests/cli/record_missing_recorder_test.nim",
+    # The exit code of `ct record` and `ct ci exec --record`, and what the
+    # native front-ends read from it.
+    "src/tests/cli/record_exit_code_test.nim",
+    "src/tests/cli/record_program_run_test.nim",
     "src/tests/cli/record_dispatch_e2e_test.nim",
     # Native target recognition.
     # The core's delegation to `ct-native-replay recognize` and the `--backend`

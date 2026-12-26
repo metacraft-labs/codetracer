@@ -13,7 +13,7 @@
 ## Compile and run:
 ##   nim c -r src/tests/cli/recorder_output_test.nim
 
-import std/[os, strutils, times, unittest]
+import std/[os, strutils, unittest]
 import ../../ct/trace/[recorder_output, recorder_output_files]
 
 suite "recordingIdFromOutput":
@@ -79,28 +79,93 @@ suite "recordTestFailureSentence":
     check recordTestFailureSentence(-1, "", "", "", "spawn ct ENOENT") ==
       RecordTestErrorStem & "could not be started: spawn ct ENOENT"
 
-suite "a failed run keeps only a container it wrote":
-  test "a container written before the run began is not its output":
-    let dir = getTempDir() / ("ct-written-since-" & $getCurrentProcessId())
+suite "a recording is what the run wrote":
+  const Container = "\xC0\xDE\x72\xAC\xE2"   # what a container begins with
+
+  proc leftBy(earlier: openArray[string];
+              written: openArray[string]): string =
+    ## A folder that holds the files `earlier`, and a run that writes the
+    ## files `written` there: the earlier file that is still part of the
+    ## recording, by its name in the folder, or `""`.
+    let dir = getTempDir() / ("ct-written-after-" & $getCurrentProcessId())
     removeDir(dir)
     createDir(dir)
     defer: removeDir(dir)
-    let old = dir / "trace.ct"
-    writeFile(old, "a received recording")
-    setLastModificationTime(old, getTime() - initDuration(hours = 1))
-    let start = getTime()
-    check not writtenSince(old, start)
-    writeFile(dir / "new.ct", "this run's")
-    check writtenSince(dir / "new.ct", start)
-    check not writtenSince(dir / "missing.ct", start)
-    # The bounds: just under one second before the start still counts (a
-    # coarse file time), two seconds before does not.
-    let edge = dir / "edge.ct"
-    writeFile(edge, "x")
-    setLastModificationTime(edge, start - initDuration(milliseconds = 900))
-    check writtenSince(edge, start)
-    setLastModificationTime(edge, start - initDuration(seconds = 2))
-    check not writtenSince(edge, start)
+    for name in earlier:
+      createDir((dir / name).parentDir)
+      writeFile(dir / name, Container)
+    let before = recordingFilesIn(dir)
+    for name in written:
+      createDir((dir / name).parentDir)
+      writeFile(dir / name, Container & " of this run")
+    let left = fileFromBefore(before, dir)
+    if left.len > 0: left.relativePath(dir) else: ""
+
+  test "a file is new when it was not there, or is not the same one":
+    let dir = getTempDir() / ("ct-written-after-file-" & $getCurrentProcessId())
+    removeDir(dir)
+    createDir(dir)
+    defer: removeDir(dir)
+    writeFile(dir / "trace.ct", Container)
+    let before = recordingFilesIn(dir)
+    check not before.writtenAfter(dir / "trace.ct")
+    check not before.writtenAfter(dir / "missing.ct")
+    # The folder can be spelled in another way.
+    check not recordingFilesIn(dir & "/./").writtenAfter(dir / "trace.ct")
+    check fileFromBefore(before, dir & "/") == dir / "trace.ct"
+    writeFile(dir / "new.ct", Container)
+    check before.writtenAfter(dir / "new.ct")
+    # The same size and content, in another file.
+    moveFile(dir / "new.ct", dir / "trace.ct")
+    check before.writtenAfter(dir / "trace.ct")
+
+  test "a folder that was empty, and a container written again":
+    check leftBy([], ["trace.ct"]) == ""
+    check leftBy(["trace.ct"], ["trace.ct"]) == ""
+    check leftBy([], ["trace-1/main.ct"]) == ""
+
+  test "a container the run did not write":
+    check leftBy(["trace.ct"], []) == "trace.ct"
+    check leftBy(["other.ct"], []) == "other.ct"
+    check leftBy(["other.ct"], ["trace.ct"]) == "other.ct"
+    check leftBy(["trace-1/main.ct"], []) == "trace-1" / "main.ct"
+    check leftBy(["other/main.ct"], ["trace.bin"]) == "other" / "main.ct"
+
+  test "an rr trace or a session the run did not write":
+    check leftBy(["rr/version"], ["trace.ct"]) == "rr" / "version"
+    check leftBy(["rr/version"], ["trace.ct", "rr/version"]) == ""
+    check leftBy(["latest-trace"], ["trace.ct"]) == "latest-trace"
+    check leftBy(["version", "events"], ["trace.ct"]) == "events"
+    check leftBy(["session.toml"], ["trace.ct"]) == "session.toml"
+
+  test "an event file, or its metadata, the run did not write":
+    check leftBy(["trace.bin"], []) == "trace.bin"
+    check leftBy(["trace_metadata.json"], ["trace.bin"]) == "trace_metadata.json"
+
+  test "a folder that holds a recording":
+    proc heldIn(names: openArray[string]): string =
+      let dir = getTempDir() / ("ct-recording-among-" & $getCurrentProcessId())
+      removeDir(dir)
+      createDir(dir)
+      defer: removeDir(dir)
+      for name in names:
+        createDir((dir / name).parentDir)
+        writeFile(dir / name, Container)
+      let held = recordingAmong(recordingFilesIn(dir))
+      if held.len > 0: held.relativePath(dir) else: ""
+
+    check heldIn([]) == ""
+    check heldIn(["version", "main.nim", "trace_metadata.json"]) == ""
+    check heldIn(["session.toml"]) == "session.toml"
+    check heldIn(["trace.bin"]) == "trace.bin"
+    check heldIn(["rr/version", "rr/events"]) == "rr" / "events"
+    check heldIn(["one/a.ct", "two/b.ct"]) == "one" / "a.ct"
+
+  test "files that are no part of the recording":
+    check leftBy(["version"], ["trace.ct"]) == ""
+    check leftBy(["rr/mmap_hardlink_1_ls"], ["trace.ct"]) == ""
+    check leftBy(["trace.bin", "main.nim"], ["trace.ct"]) == ""
+    check leftBy(["trace-1/main.ct"], ["trace.ct"]) == ""
 
 suite "Bug #1: non-zero MCR exit with valid trace.ct is preserved":
   test "shouldPreserveNonZeroMcrTrace preserves non-empty trace.ct on failing test exit":
@@ -115,3 +180,33 @@ suite "Bug #1: non-zero MCR exit with valid trace.ct is preserved":
     check shouldAcceptRecordedTrace(1, "01a23e5b-0d31-7a9d-a598-148edb298c55")
     check not shouldAcceptRecordedTrace(1, "")
     check not shouldAcceptRecordedTrace(1, "   ")
+
+suite "a recording found by process id is this run's only when it is new enough":
+  const Id = "01a23e5b-0d31-7a9d-a598-148edb298c55"
+  const MadeMs = 1796342484273.0
+    ## The first 48 bits of `Id`.
+
+  test "an id made at the start or later is this run's":
+    check recordingMadeSince(Id, MadeMs)
+    check recordingMadeSince(Id, MadeMs - 1000.0)
+
+  test "an older id belongs to an earlier process with the same number":
+    check not recordingMadeSince(Id, MadeMs + 1.0)
+
+  test "text that is no id is never this run's":
+    check not recordingMadeSince("", 0.0)
+    check not recordingMadeSince("01a23e5b", 0.0)
+    check not recordingMadeSince("not-a-recording-id", 0.0)
+
+suite "another process's exit code is passed on as it is":
+  test "quit gets a number it takes whose low 8 bits are the code":
+    for code in [0, 1, 42, 127, 128, 130, 139, 255]:
+      let given = exitCodeToQuitWith(code)
+      when defined(posix):
+        check given in -128 .. 127
+        check (given and 0xff) == code
+      else:
+        check given == code
+
+  test "-1, which a recorder gives for a program a signal ended, stays -1":
+    check exitCodeToQuitWith(-1) == -1

@@ -25,6 +25,11 @@ proc pythonRecorderArgs(): seq[string] =
   if recorder.interpreter.len > 0:
     result = @["--python-interpreter", recorder.interpreter]
 
+var recordedProgramExitCode* = 0
+  ## The exit code of the program that `record` last recorded. `ct record` exits
+  ## with it. `ct run` and `ct record-test` do not: the one replays the
+  ## recording, the other answers whether there is one.
+
 proc storeTraceFolderInfoForPid(traceId: string, traceFolder: string, pid: int) =
   ## M-REC-2: ``traceId`` is now a UUIDv7 recording-id string.
   let pidFolder = codetracerTmpPath / fmt"source-folders-{pid}"
@@ -71,6 +76,7 @@ proc recordInternal(exe: string, args: seq[string], withDiff: string, storeTrace
     # `recordingId:` is emitted before propagating the target's exit status;
     # accepting the recording here preserves failing test traces for replay.
     if traceId.len > 0:
+      recordedProgramExitCode = exCode
       result = trace_index.find(traceId, test=false)
 
       if withDiff.len > 0:
@@ -98,7 +104,7 @@ proc recordInternal(exe: string, args: seq[string], withDiff: string, storeTrace
     # so `ct record app.php` reported "ERROR: unsupported trace kind db" with
     # a SUCCESS status — invisible to any script or CI job checking `$?`.
     # Propagate the recorder's own exit code instead.
-    quit(exCode)
+    quit(exitCodeToQuitWith(exCode))
 
 proc nativeRecordingBackendForHost(requested: string; lang: Lang): string =
   ## MCR is the default native recorder. Linux can explicitly select RR,

@@ -1,4 +1,4 @@
-import std/[ options, os, osproc, strutils, strformat, sequtils, json, times ],
+import std/[ options, os, osproc, strutils, strformat, sequtils, json ],
   json_serialization,
   uuid4,
   ../common/[ lang, paths, types, trace_index ],
@@ -16,15 +16,33 @@ import std/[ options, os, osproc, strutils, strformat, sequtils, json, times ],
   trace/shell
 
 var recordedTargetExitCode = 0
-  ## Non-zero exit code of the recorded program when `ct-mcr record` still
+  ## Non-zero exit code of the recorded program when its recorder still
   ## produced a valid, non-empty `trace.ct`. Propagated only AFTER `importTrace`
   ## and `recordingId:` emission so failing tests/assertions stay replayable.
 
+var heldBefore: RecordingFiles
+  ## What the recording's folder held of recordings before the recorder ran.
 
-template importRecorderOutput(recorderName: string, recorder: RecorderArtifact,
+proc requireRecordingOfThisRun(traceFolder: string) =
+  ## Stop with a message unless the recording in `traceFolder` is what this
+  ## run wrote. Every route comes here just before its import: a recorder can
+  ## exit with 0 and have written nothing, or write under another name.
+  let earlier = fileFromBefore(heldBefore, traceFolder)
+  if earlier.len > 0:
+    errorMessage "error: this recording is not stored: the recorder left " &
+      earlier & " as it was before the run"
+    errorMessage "help: name a folder that holds no other recording; anything this run wrote is in " &
+      traceFolder
+    quit(1)
+
+template importRecorderOutput(traceFolder: string,
+                              recorderName: string, recorder: RecorderArtifact,
                               sibling: string, installHint: seq[string],
                               importCall: untyped): untyped =
-  ## ``importCall`` imports what the recorder ``recorder`` has just written.  ## A refusal on the trace's format VERSION is not the trace's fault but a
+  ## ``importCall`` imports what the recorder ``recorder`` has just written
+  ## into ``traceFolder`` (``requireRecordingOfThisRun``).
+  ##
+  ## A refusal on the trace's format VERSION is not the trace's fault but a
   ## mismatch between that recorder and this `ct` (GitHub #909): report it
   ## as such, with both versions and the side that is behind, and exit 1
   ## before anything is registered -- the refusal is raised by
@@ -36,6 +54,7 @@ template importRecorderOutput(recorderName: string, recorder: RecorderArtifact,
   ## toolchain).  A ``loaded`` recorder (PHP's ``codetracer.so``) is never
   ## run: it is not a program.  The ``--version`` probe is bounded
   ## (``recorder_version_probe``), so it cannot hold the refusal up.
+  requireRecordingOfThisRun(traceFolder)
   try:
     importCall
   except TraceFormatVersionRefused as refusal:
@@ -101,6 +120,25 @@ proc recordSymbols(sourceDir: string, outputFolder: string, lang: Lang) =
     echo "WARNING: Can't extract symbols. Some functionality may not work correctly!"
     echo ""
 
+const ProgramExitCodeFile = "program-exit-code"
+  ## Where `ct-native-replay record` says what the program it recorded exited
+  ## with: a file with that number, in the recording's folder. Its own exit
+  ## status says whether there is a recording, so it cannot say this too. A
+  ## `ct-native-replay` that does not write the file reports nothing.
+
+proc takeProgramExitCode(traceFolder: string): int =
+  ## The number in `ProgramExitCodeFile`, or 0 without one. The file is not
+  ## part of the recording and is removed.
+  let path = traceFolder / ProgramExitCodeFile
+  if not fileExists(path):
+    return 0
+  try:
+    result = readFile(path).strip.parseInt
+  except ValueError, IOError:
+    echo "warning: could not read the recorded program's exit code: " &
+      getCurrentExceptionMsg()
+  removeFile(path)
+
 proc recordWithCtRrSupport(
     ctRRSupportExe: string,
     program: string, args: seq[string],
@@ -120,6 +158,8 @@ proc recordWithCtRrSupport(
   if nativeBackend.len > 0:
     recordArgs = recordArgs.concat(@["--backend", nativeBackend])
   recordArgs = recordArgs.concat(@["-o", outputArg, program]).concat(args)
+  # The folder can be one the user named; what an earlier run left is not read.
+  removeFile(traceFolder / ProgramExitCodeFile)
   let process = startProcess(
     ctRRSupportExe,
     args = recordArgs,
@@ -128,7 +168,8 @@ proc recordWithCtRrSupport(
   let code = waitForExit(process)
   if code != 0:
     echo fmt"error: ct-native-replay returned exit code ", code
-    quit(code)
+    quit(exitCodeToQuitWith(code))
+  recordedTargetExitCode = takeProgramExitCode(traceFolder)
   # A Nim program's own sources: the DWARF names only the generated C
   # (`trace/nim_sources`). The program may be the `.nim` file or the binary
   # built from it; the generated C kept in the recording's `nimcache/` is
@@ -137,7 +178,7 @@ proc recordWithCtRrSupport(
     addToTracePaths(traceFolder, bundleNimSources(traceFolder))
 
   # import replay trace metadata written by ct-native-replay.
-  result = importRecorderOutput("native",
+  result = importRecorderOutput(traceFolder, "native",
       RecorderArtifact(kind: raRecorder, label: "ct-native-replay",
                        path: ctRRSupportExe),
       "", @[]):
@@ -234,7 +275,7 @@ proc recordNim(
     if exitCode != 0:
       echo fmt"error: nim e tracer exited with {exitCode} for {program}"
       quit(1)
-    return importRecorderOutput("Nim",
+    return importRecorderOutput(traceFolder, "Nim",
         RecorderArtifact(kind: raRecorder, label: "nim",
                          envVar: "CODETRACER_NIM_EXE_PATH",
                          path: nimCompilerExe()),
@@ -284,7 +325,7 @@ proc recordNim(
   let recordPid = process.processId
   let exitCode = waitForExit(process)
   if exitCode != 0:
-    let traceExists = fileExists(traceOut)
+    let traceExists = heldBefore.writtenAfter(traceOut)
     let traceSize = if traceExists: getFileSize(traceOut) else: 0'i64
     if shouldPreserveNonZeroMcrTrace(exitCode, traceExists, traceSize):
       echo fmt"note: ct-mcr recorded program exited with {exitCode} for {binaryPath}; importing captured trace"
@@ -292,7 +333,7 @@ proc recordNim(
     else:
       echo fmt"error: ct-mcr record exited with {exitCode} for {binaryPath}"
       quit(1)
-  result = importRecorderOutput("Nim",
+  result = importRecorderOutput(traceFolder, "Nim",
       RecorderArtifact(kind: raRecorder, label: "ct-mcr",
                        envVar: "CODETRACER_CT_MCR_CMD",
                        path: mcrRecorderExe()),
@@ -327,6 +368,14 @@ proc recordNativeServer(
     quit(1)
 
   createDir(traceFolder)
+  # This recorder adds the requests it finds to every container in its folder,
+  # so afterwards nothing says which one this run made.
+  let earlier = recordingAmong(heldBefore)
+  if earlier.len > 0:
+    errorMessage "error: `ct record --server` needs a folder that holds no " &
+      "recording, and there is " & earlier
+    errorMessage "help: name another folder with `-o`"
+    quit(1)
   # Any native language; the guidance text is the same for all of them and
   # `selectorOfLang(LangC)` is the native family's representative.
   for line in serverGuidance(selectorOfLang(LangC), traceFolder):
@@ -346,7 +395,7 @@ proc recordNativeServer(
     echo fmt"error: the native server recorder exited with {exitCode}"
     quit(1)
 
-  importRecorderOutput("native server",
+  importRecorderOutput(traceFolder, "native server",
       RecorderArtifact(kind: raRecorder, label: "codetracer-native-recorder",
                        envVar: "CODETRACER_NATIVE_SERVER_RECORDER_PATH",
                        path: nativeServerRecorderExe()),
@@ -465,9 +514,6 @@ proc recordDb(
   let workdir = if invocation.workdir.len > 0: invocation.workdir
                 else: getCurrentDir()
 
-  # A container older than this is not this run's output (a folder `-o`
-  # names may hold another recording's).
-  let recordStart = getTime()
   let process = startProcess(
     invocation.exe,
     args = invocation.args.concat(args),
@@ -482,8 +528,8 @@ proc recordDb(
     # failures would make the flag unusable.
     const SignalStopCodes = [130, 143]
     let mcrTraceOut = traceFolder / "trace.ct"
-    let mcrTraceExists = sel.approach == raMcr and fileExists(mcrTraceOut) and
-      writtenSince(mcrTraceOut, recordStart)
+    let mcrTraceExists = sel.approach == raMcr and
+      heldBefore.writtenAfter(mcrTraceOut)
     let mcrTraceSize = if mcrTraceExists: getFileSize(mcrTraceOut) else: 0'i64
     if shouldPreserveNonZeroMcrTrace(exitCode, mcrTraceExists, mcrTraceSize):
       echo fmt"note: ct-mcr recorded program exited with {exitCode} for {lang}; importing captured trace"
@@ -493,7 +539,7 @@ proc recordDb(
       quit(1)
 
   let tool = recorderToolFor(sel)
-  result = importRecorderOutput(displayName(sel),
+  result = importRecorderOutput(traceFolder, displayName(sel),
                                 recorderArtifactOf(sel, invocation.exe,
                                                    pythonRecorder),
                                 tool.sibling, tool.installHint):
@@ -630,6 +676,8 @@ proc record(
       errorMessage line
     quit(1)
 
+  # The folder can be one the user named, with an earlier recording in it.
+  heldBefore = recordingFilesIn(outputFolder)
   try:
     if sel.language == slNim and sel.targetIsa in {tiNative, tiNimVm} and
        tool.supported:
@@ -1101,7 +1149,7 @@ proc main*(): Trace =
     # the marker is durably on the pipe before we return/exit.
     flushFile(stdout)
     if recordedTargetExitCode != 0:
-      quit(recordedTargetExitCode)
+      quit(exitCodeToQuitWith(recordedTargetExitCode))
     return trace
   except CatchableError as e:
     if shouldSendEvents and sendAdditionalEvents:

@@ -98,6 +98,33 @@ proc recordProgramFailureSentence*(exitCode: int; signal, stdoutText,
   recordFailureSentence(RecordErrorStem, exitCode, signal, stdoutText,
                         stderrText, spawnError)
 
+proc exitCodeToQuitWith*(code: int): int =
+  ## What to give `quit` so that this process exits with `code`, the exit code
+  ## of another process. On POSIX an exit code is 0 to 255, but `quit` makes
+  ## 127 of everything above 127; it takes -128 to 127, and the system keeps
+  ## the low 8 bits of that.
+  when defined(posix):
+    ((code and 0xff) xor 0x80) - 0x80
+  else:
+    code
+
+proc recordingMadeSince*(recordingId: string; sinceMs: float): bool =
+  ## Whether `recordingId` was made at `sinceMs` (Unix time in milliseconds) or
+  ## later. The id is a UUIDv7: its first 48 bits are the time it was made. A
+  ## float, because an `int` of the JS backend cannot hold that number.
+  ##
+  ## For a caller that finds a recording by the process id of the `ct record`
+  ## it ran: the system uses process ids again, so the one found can be older.
+  var madeMs = 0.0
+  var digits = 0
+  for c in recordingId:
+    if digits == 12: break
+    if c == '-': continue
+    if c notin HexDigits: return false
+    madeMs = madeMs * 16.0 + float(parseHexInt($c))
+    inc digits
+  digits == 12 and madeMs >= sinceMs
+
 proc shouldPreserveNonZeroMcrTrace*(exitCode: int; traceExists: bool;
                                     traceSize: int64): bool =
   ## True when `ct-mcr record` exited non-zero because the recorded target

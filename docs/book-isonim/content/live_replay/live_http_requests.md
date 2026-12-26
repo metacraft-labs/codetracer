@@ -84,6 +84,8 @@ Compiled native server binaries (built from C, C++, Rust, Go, or Nim — compile
 ct record --server -o ./native-server -- ./target/debug/http_server --port 8080
 ```
 
+For a native server, `-o` must name a folder that holds no recording yet.
+
 ## Opening a finished server recording
 
 After stopping the server with `Ctrl+C`, open the trace at any time with `ct replay --trace-folder=./trace`. The Request Panel displays every captured request span identically to a live session.

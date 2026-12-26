@@ -1196,6 +1196,32 @@ proc onLoadRecentTransaction*(sender: js, response: jsobject(txHash=cstring)) {.
     echo "==========="
     quit(1)
 
+proc nowMs(): float {.importjs: "Date.now()".}
+
+proc recordingKeptBy(pid: int; startedAtMs: float): Future[bool] {.async.} =
+  ## Whether the `ct record` with process id `pid`, started at `startedAtMs`,
+  ## stored a recording although it exited non-zero. It exits with the recorded
+  ## program's code, so a failed program still has a recording to open.
+  ##
+  ## These callers give `ct` the desktop's own streams, so there is no
+  ## `recordingId:` line to read here. A recording is stored under the process
+  ## id of its `ct record`, which no other running process has; the start time
+  ## rules out an earlier process that had the same number. A lookup that fails
+  ## counts as no recording.
+  let found = await readProcessOutcome(
+    codetracerExe.cstring,
+    @[cstring"trace-metadata", cstring("--record-pid=" & $pid)])
+  if found.spawnError.len > 0 or found.exitCode != 0:
+    return false
+  try:
+    let trace = cast[Trace](Json.parse(found.stdout))
+    return not trace.isNil and
+      recordingMadeSince($trace.recordingId, startedAtMs)
+  except:
+    errorPrint "index: could not read the answer about the recording: ",
+      getCurrentExceptionMsg()
+    return false
+
 proc onLoadTraceByRecordProcessId*(sender: js, pid: int) {.async.} =
   # A direct recorder IPC has no asking tab (the admission wrapper set that
   # already). Called inside a recording operation, retain its asking tab.
@@ -1515,6 +1541,7 @@ proc onRecordWithLaunchConfig*(sender: js,
   if not checkRecordLaunch(codetracerExe, config.program, processOptions):
     return
 
+  let startedAtMs = nowMs()
   let processResult = await startProcess(
     codetracerExe,
     @[cstring"record"].concat(recordArgs),
@@ -1533,7 +1560,10 @@ proc onRecordWithLaunchConfig*(sender: js,
     if ownsSlot:
       data.recordProcess = nil
 
-    if error.isNil:
+    var recorded = error.isNil
+    if not recorded and ownsSlot:
+      recorded = await recordingKeptBy(processResult.value.pid, startedAtMs)
+    if recorded:
       infoPrint "index: recorded successfully from launch config, now loading trace..."
       mainWindow.webContents.send "CODETRACER::successful-record", forLoadTab(js{})
       infoPrint "index: calling onLoadTraceByRecordProcessId with pid " & $processResult.value.pid
@@ -1793,6 +1823,7 @@ proc onNewRecord*(sender: js,
   if not checkRecordLaunch(
       codetracerExe, recordTargetOf(recordArgs), response.options):
     return
+  let startedAtMs = nowMs()
   let processResult = await startProcess(
     codetracerExe,
     @[cstring"record"].concat(finalRecordArgs),
@@ -1814,7 +1845,10 @@ proc onNewRecord*(sender: js,
     if ownsSlot:
       data.recordProcess = nil
 
-    if error.isNil:
+    var recorded = error.isNil
+    if not recorded and ownsSlot:
+      recorded = await recordingKeptBy(processResult.value.pid, startedAtMs)
+    if recorded:
       infoPrint "index: recorded successfully"
       mainWindow.webContents.send "CODETRACER::successful-record", forLoadTab(js{})
       await onLoadTraceByRecordProcessId(nil, processResult.value.pid)
@@ -2061,9 +2095,11 @@ proc onRunProgram*(sender: JsObject,
     let outcome = await readProcessOutcome(
       codetracerExe, @[cstring"record", cstring(root)],
       js{cwd: cstring(root)})
-    if outcome.spawnError.len == 0 and outcome.signal.len == 0 and
-       outcome.exitCode == 0:
-      let recordingId = cstring(recordingIdFromOutput($outcome.stdout))
+    # `ct record` exits with the recorded program's code, so the
+    # `recordingId:` line says whether there is a recording, not the code.
+    let recordingId = cstring(recordingIdFromOutput($outcome.stdout))
+    if outcome.spawnError.len == 0 and (recordingId.len > 0 or
+       (outcome.signal.len == 0 and outcome.exitCode == 0)):
       if recordingId.len == 0:
         # EMT-D16: exit 0 and no recording is its own verdict.
         settle(cstring"", cstring(
@@ -2106,8 +2142,6 @@ proc onRunProgram*(sender: JsObject,
 var testSuiteRunCounter = 0
   ## Names each run's events file, together with this process's pid, so two
   ## windows (or two quick runs) can never read each other's file.
-
-proc nowMs(): float {.importjs: "Date.now()".}
 
 proc removeFileQuietly(path: cstring) {.importjs:
   "(function(p){ try { require('fs').unlinkSync(p); } catch (e) {} })(#)".}

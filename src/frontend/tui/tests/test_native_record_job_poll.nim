@@ -167,3 +167,38 @@ suite "a test run only from a recording made on this machine":
     check not job.process.isNil
     check "trace-metadata" in calls
     check "record-test" in calls
+
+suite "pollRecordJob reads the recording from the recordingId line":
+  # `ct record` exits with the recorded program's code, so a program that
+  # failed still has a recording. `CT_BIN` names a stand-in for `ct` that
+  # supplies the child's output, its exit code and the recording's folder.
+  proc recordWith(body: string): NativeRecordJob =
+    let dir = getTempDir() / ("native-record-job-" & $getCurrentProcessId())
+    createDir(dir)
+    defer: removeDir(dir)
+    let fakeCt = dir / "ct"
+    # `ct record -o <folder> <program>`
+    writeFile(fakeCt, "#!/bin/sh\nmkdir -p \"$3\"\n: > \"$3/trace.ct\"\n" & body)
+    setFilePermissions(fakeCt, {fpUserRead, fpUserWrite, fpUserExec})
+    writeFile(dir / "program", "")
+    let prior = getEnv("CT_BIN")
+    putEnv("CT_BIN", fakeCt)
+    defer:
+      if prior.len > 0: putEnv("CT_BIN", prior) else: delEnv("CT_BIN")
+    result = startRecordJob(dir / "program", @[], dir / "recorded")
+    var polls = 0
+    while not pollRecordJob(result) and polls < 1000:
+      sleep(10)
+      inc polls
+
+  test "a failed program's recording is there to open":
+    let job = recordWith("echo recordingId:abc123\nexit 42\n")
+    checkpoint job.message
+    check job.done
+    check job.ok
+
+  test "a recording that failed is not opened, and its reason is shown":
+    let job = recordWith("echo refused\nexit 78\n")
+    check job.done
+    check not job.ok
+    check "refused" in job.message

@@ -11,6 +11,7 @@ import ../online_sharing/[api_client, remote_config]
 import ci_state, ci_api_client, ci_safe_file, mcl_credentials, bpf_monitor
 when defined(linux):
   import bpf_monitor_native
+from ../trace/recorder_output import exitCodeToQuitWith
 
 const
   LogFlushIntervalMs = 500
@@ -1251,7 +1252,7 @@ proc ciRunCommand*(token, baseUrl: string,
     echo fmt"Error finishing run: {e.msg}"
 
   if exitCode != 0:
-    quit(exitCode)
+    quit(exitCodeToQuitWith(exitCode))
 
 proc ciLogCommand*(token, baseUrl: string, message: string) =
   var state = loadState()

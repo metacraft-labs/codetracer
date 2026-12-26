@@ -138,6 +138,10 @@ Smart-contract and ZK languages (Circom, Cairo, Aiken, Cadence, Move, Sway, Mide
 :::
 
 :::note
+**Exit status:** `ct record` exits with the exit code of the program it recorded, after the recording is stored, when the recorder reports that code. Not every recorder does; then it exits with 0. When there is a recording, also one of a program that failed, the output has a line `recordingId:<id>`. For some languages no recording is kept of a program that fails; the exit code is then not zero. When the recording itself failed, there is a message, no such line, and a non-zero exit code. That is also so when `-o` names a folder with another recording that the run leaves as it was. For a native program, `--server` needs a folder that holds no recording. `ct ci exec --record` exits the same way.
+:::
+
+:::note
 **Portable traces:** A native recording refers to the files the program used (its libraries, and any file it mapped) by content hash, so it replays only where those files still exist unchanged. `ct record --portable` makes the trace carry them instead, together with their debug symbols and a description of the recording machine, so it replays on another machine or after the files change. The MCR and rr backends implement it (rr by packing the files the trace mapped into it); a backend that does not yet refuses `--portable` rather than producing a trace that would fail elsewhere. `--upload` implies it for MCR and rr recordings; with a backend that cannot make a portable trace yet, `--upload` still uploads but warns that the trace replays only where the files it used still exist. `CODETRACER_PORTABLE=on|off` sets it from the environment.
 
 Visual recordings for native graphics programs are MCR `.ct` traces produced with `ct record --use-interpose`. CodeTracer opens these traces in the GUI and starts the visual replay player automatically. See [Visual recordings](/live_replay/visual_replay).
