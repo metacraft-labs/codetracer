@@ -6000,11 +6000,11 @@
     "isonim": {
       "flake": false,
       "locked": {
-        "lastModified": 1796232242,
-        "narHash": "sha256-H8LTMn+ntf7P63HrwTwl2PtQZ7NBdaaTROqqYZ3PcP4=",
+        "lastModified": 1798236819,
+        "narHash": "sha256-3hO0Vfp6v+1jXz4utUm/ZyZrnbijl89awCO8gN9Hw64=",
         "owner": "metacraft-labs",
         "repo": "isonim",
-        "rev": "473475a93bbf3912ebe69dbd1e738bb1605f0f48",
+        "rev": "621bb98cdd9b95a923aad337d4b428595a07694f",
         "type": "github"
       },
       "original": {
@@ -6607,16 +6607,16 @@
     "nim-everywhere_2": {
       "flake": false,
       "locked": {
-        "lastModified": 1796191236,
-        "narHash": "sha256-Pg0lAHRC6RGOmF8pf0RvaIUyTheZ7Kr+5NIXm6iDazg=",
+        "lastModified": 1798212339,
+        "narHash": "sha256-yT9qYu7mpYL8NK7Q3NQPtVt300YADO62lGbR2zciZ9A=",
         "owner": "metacraft-labs",
         "repo": "nim-everywhere",
-        "rev": "100bf30cfc6b0f1dc2aa71d9aee3f03080a0fb4e",
+        "rev": "d391bfc8c2a8f552704906a8a898a11a05fd12b1",
         "type": "github"
       },
       "original": {
         "owner": "metacraft-labs",
-        "ref": "dev",
+        "ref": "agents",
         "repo": "nim-everywhere",
         "type": "github"
       }

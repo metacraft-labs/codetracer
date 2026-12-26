@@ -687,7 +687,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nim-everywhere = {
-      url = "github:metacraft-labs/nim-everywhere/dev";
+      url = "github:metacraft-labs/nim-everywhere/agents";
       flake = false;
     };
     nim-termctl = {
