@@ -930,7 +930,7 @@ proc recordNodeTestCommand*(providerId: string;
     # ---- "did the RECORDER work" vs "did the RECORDED SUITE pass" ------------
     # These are two different questions and the exit code cannot answer both.
     #
-    # Per `codetracer-specs/Recorder-CLI-Conventions.md` §6 a recorder's exit
+    # By CodeTracer's recorder command-line convention, a recorder's exit
     # code is 1 for its OWN errors and otherwise the target program's code,
     # passed through. `node:test` exits 1 when a test fails, so 1 is ambiguous
     # by construction — and it is the single most likely non-zero code here.
@@ -944,7 +944,8 @@ proc recordNodeTestCommand*(providerId: string;
     # and every per-test event with it, and pointing the reader at the
     # recorder instead of at their test.
     #
-    # §6 also lists a `--no-propagate-script-exit` escape hatch, which this
+    # The same convention also lists a `--no-propagate-script-exit` escape
+    # hatch, which this
     # recorder does not implement. It is deliberately NOT the mechanism used
     # here: suppressing the pass-through would remove the only signal for "the
     # recorded program died outside its tests" (a module that throws at load

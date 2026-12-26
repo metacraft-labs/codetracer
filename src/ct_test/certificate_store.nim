@@ -34,8 +34,8 @@
 ##   simply not seen (``AbandonedCtTestStoreDir``).
 ## * ``.repro/workspace/certificates`` — reprobuild's former workspace store,
 ##   pooled here until reprobuild published to the local store. It does now
-##   (reprobuild-pm Test-Certificates TC-8c; reprobuild ``agents``
-##   1e70a388c), so the directory is no longer read either
+##   (reprobuild ``agents`` 1e70a388c), so the directory is no longer read
+##   either
 ##   (``AbandonedReprobuildStoreDir``). Its ``registered-keys.toml`` went with
 ##   it: that file is reprobuild's own trust policy, in reprobuild's own schema
 ##   (``reprobuild.registered-keys.v1``), which this reader never parsed.

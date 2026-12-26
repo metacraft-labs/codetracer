@@ -1,13 +1,11 @@
 ## `ct test --incremental` — standalone trace-based incremental test selection.
 ##
-## This is milestone M18 of the Trace-Based Incremental Testing campaign: it
-## brings the runtime-dependency test-selection algorithm (spec
-## `codetracer-specs/Planned-Features/Nim-Parallel-Test-Framework.md` §16.7) into
+## It brings the runtime-dependency test-selection algorithm into
 ## CodeTracer's `ct test` WITHOUT reprobuild, on the CANONICAL engine under
 ## `incremental/` (codetracer owns the engine; reprobuild reaches it through the
 ## std-only `ct_incremental_adapter` process seam — a one-way dependency).
 ##
-## # What it does (§16.7.4 workflow)
+## # What it does
 ##
 ## Given a test program for an interpreted language (Python or Ruby) OR a native
 ## C program, on each invocation it:
@@ -59,17 +57,17 @@ import incremental/engine
 # backend hashes against (`InstrumentedBinaryName`, `RecordedBinaryName`).
 import incremental/native_instrument
 import incremental/native_trace
-# M2 (Incremental-Test-Runner): the per-test ROOT HASH + re-decide artifact. The
+# The per-test ROOT HASH + re-decide artifact. The
 # CLI can additionally WRITE/UPDATE the per-test artifact file alongside the
 # decision, reusing the engine's extraction + hashing via `buildArtifact`.
 import incremental/root_hash
-# M4a (Incremental-Test-Runner): the CTFS-namespace-backed artifact codec. Just
-# importing it installs the namespace format as the default behind M2's codec
-# boundary (`setDefaultCodec`), so `writeArtifact`/`readArtifact` persist through
+# The CTFS-namespace-backed artifact codec. Just importing it installs the
+# namespace format as the default behind `root_hash`'s codec boundary
+# (`setDefaultCodec`), so `writeArtifact`/`readArtifact` persist through
 # the CoW B-tree namespaces. The CLI surface and decision behaviour are
 # unchanged — only the on-disk bytes.
 import incremental/ctfs_codec
-# M6b (Incremental-Test-Runner): live read-file capture for MATERIALIZED-trace
+# Live read-file capture for MATERIALIZED-trace
 # recorders (Python/Ruby/JS). Those recorders carry NO accessed-file record in
 # the trace, so the runner runs the recorded program under the shared io-mon
 # filesystem monitor and writes the captured read-file set as the SAME

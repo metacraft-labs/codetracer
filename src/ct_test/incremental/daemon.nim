@@ -1,8 +1,8 @@
 {.push raises: [].}
 
-## The DAEMON LOOP — the M4c deliverable of the Incremental-Test-Runner
-## campaign: hold the `CtfsStore` in memory, filter an incoming "run all"
-## request via the M4b suite-level invalidation, run only the survivors, and
+## The DAEMON LOOP: hold the `CtfsStore` in memory, filter an incoming "run
+## all" request via the suite-level invalidation (`invalidation.nim`), run only
+## the survivors, and
 ## update ONLY the executed tests' entries.
 ##
 ## # One store, two modes (the point of the in-memory approach)

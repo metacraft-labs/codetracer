@@ -1,6 +1,6 @@
-## M6b / §16.7.8 — io-mon LAUNCHED-BINARY fold for materialized recorders.
+## io-mon LAUNCHED-BINARY fold for materialized recorders.
 ##
-## Spec `Nim-Parallel-Test-Framework.md` §16.7.8: a test's invalidation set is
+## A test's invalidation set is
 ##   code deps ∪ read-file deps ∪ LAUNCHED-BINARY deps,
 ## transitive over the whole process tree. A launched binary loads via mmap/dyld,
 ## so it NEVER appears as an `open`/`read` — it is captured as a process

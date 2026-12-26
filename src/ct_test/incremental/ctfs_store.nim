@@ -1,14 +1,15 @@
 {.push raises: [].}
 
-## CTFS-namespace-backed storage for the Incremental-Test-Runner per-test
-## maps — the M4a deliverable of the Incremental-Test-Runner campaign.
+## CTFS-namespace-backed storage for the incremental test runner's per-test
+## maps.
 ##
 ## # What this module is
 ##
-## M3 (corrected benchmark) confirmed the per-test root-hash maps must be
+## A benchmark of the candidate formats showed the per-test root-hash maps must
+## be
 ## persisted as CTFS **B-tree NAMESPACES** — the `NSB1` copy-on-write B-tree
 ## (`codetracer_ctfs/cow_btree.nim`, the Nim writer/reader byte-compatible with
-## the Rust `CowNamespaceWriter`/`CowNamespaceReader` per the CTFS campaign).
+## the Rust `CowNamespaceWriter`/`CowNamespaceReader`).
 ## This module builds the REFINED data model the team confirmed — all keyed on
 ## COMPACT NUMERIC ids via FNV-1a string interning — on top of that B-tree:
 ##
@@ -69,7 +70,8 @@ proc key64*(s: string): uint64 =
   ## FNV-1a 64-bit hash of `s`. The compact numeric id used as the namespace
   ## key for every structure. Identical to the Rust bench `key64` (same basis,
   ## same prime, same byte order), so a name interns to the SAME id on both
-  ## sides — the cross-language byte-alignment the campaign requires.
+  ## sides — the byte-for-byte agreement between the Nim and Rust sides that
+  ## a store written by one and read by the other requires.
   result = Fnv64OffsetBasis
   for ch in s:
     result = result xor uint64(byte(ch))

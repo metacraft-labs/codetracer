@@ -1,5 +1,4 @@
-## Per-language function-body extraction — the M3 deliverable of the
-## Trace-Based-Incremental-Testing prototype campaign.
+## Per-language function-body extraction.
 ##
 ## M1 extracted a function's body with a single inline indentation heuristic
 ## tuned for the Ruby fixture. M3 generalises that into a *language-agnostic*

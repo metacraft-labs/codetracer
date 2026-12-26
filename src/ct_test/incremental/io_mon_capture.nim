@@ -1,5 +1,4 @@
-## io-mon live read-file capture for MATERIALIZED-trace recorders — the M6b
-## deliverable of the Incremental-Test-Runner campaign.
+## io-mon live read-file capture for MATERIALIZED-trace recorders.
 ##
 ## # Why a second read-file source
 ##
@@ -44,7 +43,7 @@
 ##
 ## # Launched binaries are part of the dependency set (spec §16.7.8)
 ##
-## Per `Nim-Parallel-Test-Framework.md` §16.7.8, a test's invalidation set is
+## A test's invalidation set is
 ##   code deps ∪ read-file deps ∪ LAUNCHED-BINARY deps,
 ## transitive over the whole process tree. A launched binary (e.g. the compiler a
 ## test shells out to) loads via mmap/dyld, so it NEVER shows up as an

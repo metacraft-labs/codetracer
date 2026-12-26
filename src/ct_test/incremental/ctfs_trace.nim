@@ -1,5 +1,4 @@
-## CTFS `.ct` dependency discovery — the M12 deliverable of the
-## Trace-Based-Incremental-Testing prototype campaign (Phase 3).
+## CTFS `.ct` dependency discovery.
 ##
 ## The engine reads the executed-function set of every CTFS `.ct` bundle here —
 ## the binary container the native recorders and the interpreted-language

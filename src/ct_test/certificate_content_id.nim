@@ -58,9 +58,10 @@
 ## The recipe is written synchronously — each git call returns its reply —
 ## and stays that way: it is the specification of the computation, and a
 ## second, callback-shaped copy of it would be the drift this module exists to
-## prevent. A host whose thread must not wait for git (the Electron renderer:
-## Status-Bar.md, "A refresh never stalls the window"; ``ct host``'s event
-## loop) runs it on a thread that may: the frontend's content-id worker
+## prevent. A host whose thread must not wait for git (the Electron renderer,
+## whose status bar must never stall the window while it refreshes;
+## ``ct host``'s event loop) runs it on a thread that may: the frontend's
+## content-id worker
 ## (``src/frontend/index/content_id_worker.nim``). A driver that re-ran the
 ## recipe once per asynchronous git answer existed until 2026-11; it replayed
 ## the full index listing per git call, on the very thread it was meant to

@@ -37,7 +37,7 @@ proc laneFilesFor(lane: string): seq[string] =
   ## calls `check`: `std/unittest`'s `check` needs `testStatusIMPL` in scope to
   ## mark a case failed, and inside a `proc` there is none, so a failing
   ## `check` prints its message, sets `programResult` and lets the case report
-  ## `[OK]`. That is the first defect variant this campaign found; the
+  ## `[OK]`. That is the first defect variant found in this gate; the
   ## assertions live in the `template` below for exactly that reason.
   let (output, exitCode) = execCmdEx(
     "bash -c 'source ci/lib/test-lane-files.sh && test_lane_files " & lane & "'")

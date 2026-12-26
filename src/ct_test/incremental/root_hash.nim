@@ -1,5 +1,4 @@
-## Per-test ROOT HASH + re-decide artifact — the M2 deliverable of the
-## Incremental-Test-Runner campaign.
+## Per-test ROOT HASH + re-decide artifact.
 ##
 ## This module reduces a single recorded test execution to ONE per-test *root
 ## hash* and persists the *re-decide artifact* a later run needs to re-evaluate
@@ -11,8 +10,7 @@
 ## # 1. The root hash (combination rule, spec §16.7.3)
 ##
 ## A test's *root hash* is the engine's per-test DEEP HASH, computed by
-## `engine.deepHash` exactly as `Nim-Parallel-Test-Framework.md` §16.7.3
-## prescribes:
+## `engine.deepHash`:
 ##
 ##   1. Take the SET of executed functions discovered from the trace (§16.7.2),
 ##      each paired with its shallow hash (§16.7.1: source-text hash for
@@ -331,9 +329,9 @@ proc provisionalJsonCodec*(): RootHashArtifactCodec =
 # The default codec (M2/M3/M4 swap point)
 # ---------------------------------------------------------------------------
 #
-# M2 hard-defaulted persistence to the JSON codec. M3 (corrected) chose the
-# CTFS B-tree NAMESPACE format and M4a implements it (`ctfs_codec.nim`). To swap
-# the format WHOLESALE behind this boundary WITHOUT a circular import
+# Persistence defaults to the JSON codec; importing `ctfs_codec` installs the
+# CTFS B-tree NAMESPACE format in its place. To swap the format WHOLESALE behind
+# this boundary WITHOUT a circular import
 # (`ctfs_codec` imports `root_hash` for the schema + boundary types), the default
 # codec is an INSTALLABLE hook: `ctfs_codec` registers the CTFS codec at its
 # module init via `setDefaultCodec`, so any module that imports `ctfs_codec`

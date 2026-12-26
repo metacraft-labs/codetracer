@@ -1,7 +1,6 @@
 {.push raises: [].}
 
-## Suite-level INVALIDATION query over a `CtfsStore` — the M4b deliverable of
-## the Incremental-Test-Runner campaign.
+## Suite-level INVALIDATION query over a `CtfsStore`.
 ##
 ## # What this module is
 ##

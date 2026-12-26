@@ -72,9 +72,8 @@
 ##
 ## The sibling itself is required: when it is absent this suite **fails
 ## loudly** rather than skipping — a missing required sibling that quietly
-## turns a suite green is the failure mode
-## ``codetracer-specs/Working-with-the-CodeTracer-Repos.md`` Part 2 exists to
-## forbid.
+## turns a suite green is exactly the failure a required sibling must not be
+## allowed to cause.
 ##
 ## ``CT_TEST_CERTIFICATE_VECTORS`` remains an explicit override for an
 ## already-exported ``vectors`` directory (a layout where the sibling does not

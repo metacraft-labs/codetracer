@@ -1,5 +1,4 @@
-## Native call trace via compile-time instrumentation — the M14/M15 deliverable
-## of the Trace-Based-Incremental-Testing campaign (Phase 4).
+## Native call trace via compile-time instrumentation.
 ##
 ## This module is the native runtime dependency-discovery source for hosts that
 ## have NO Intel PT / RR / MCR emulator (notably arm64-macOS). The executed-
@@ -21,9 +20,9 @@
 ## + Nim), exactly as the M13 live-recorder drivers do for the other recorders.
 ##
 ## See:
-##   * `codetracer-specs/Planned-Features/Nim-Parallel-Test-Framework.md` §16.7
-##     — the executed-function set drives incremental test selection.
-##   * MCR-Calltrace-Design §22d — the compile-time-instrumentation alternative.
+##   * The executed-function set drives incremental test selection; compile-time
+##     instrumentation is the alternative to a recorded calltrace on hosts
+##     where the native recorder cannot run.
 ##   * `codetracer-native-recorder/ct_instrument/src/ct_instrument/ct_calltrace.nim`
 ##     — the facet's build/run helpers and the output file format (one function
 ##     name per line, de-duplicated; Mach-O names carry a leading underscore).

@@ -1,13 +1,12 @@
 {.push raises: [].}
 
-## The CTFS-namespace-backed `RootHashArtifactCodec` — the M4a schema-alignment
-## deliverable of the Incremental-Test-Runner campaign.
+## The CTFS-namespace-backed `RootHashArtifactCodec`.
 ##
-## M2 (`root_hash.nim`) deliberately routed all artifact persistence through a
-## swappable `RootHashArtifactCodec` boundary so the on-disk FORMAT could change
-## in M4 WITHOUT touching the root-hash rule, the schema, or the CLI. M3
-## (corrected) decided the format: persist as CTFS **B-tree NAMESPACES** keyed on
-## compact numeric ids. This module is that swap — a codec that serializes a
+## `root_hash.nim` deliberately routes all artifact persistence through a
+## swappable `RootHashArtifactCodec` boundary so the on-disk FORMAT can change
+## WITHOUT touching the root-hash rule, the schema, or the CLI. The format is
+## CTFS **B-tree NAMESPACES** keyed on compact numeric ids. This module is that
+## swap — a codec that serializes a
 ## `RootHashArtifact` through the namespace-backed `CtfsStore` (`ctfs_store.nim`)
 ## instead of the provisional JSON.
 ##

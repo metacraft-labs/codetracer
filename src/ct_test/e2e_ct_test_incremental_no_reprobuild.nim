@@ -25,7 +25,7 @@
 ##        * an unchanged rebuild ⇒ SKIP (`idSkipUnchanged`);
 ##        * editing an EXECUTED native function ⇒ RE-RUN naming it
 ##          (`idRerunChanged`).
-##      The native path was REJECTED up front before M0 ("native/compiled
+##      The native path used to be REJECTED up front ("native/compiled
 ##      languages are deferred"); it is now accepted, and `parseLanguage("native")`
 ##      resolves — proving the CLI gate was lifted.
 ##

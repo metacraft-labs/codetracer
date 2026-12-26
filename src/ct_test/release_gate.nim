@@ -70,7 +70,7 @@ const
     "src/tests/gui/tests/views/isonim_uncovered_views_test.nim",
     # RS-M3: the Request Panel's live span-delta path.  Registered here
     # because this array IS the CI gate — a ViewModel test that exists but
-    # is not listed runs nowhere (a gap this campaign found repeatedly).
+    # is not listed runs nowhere (a gap found here repeatedly).
     "src/tests/gui/tests/request-panel/request_panel_live_vm_test.nim",
     # RS-M4: the GUI demo launch path.  `demo_recipe_produces_populated_session`
     # runs `just demo-request-panel`'s container-production step headlessly and
@@ -210,14 +210,14 @@ const
     "src/tests/gui/tests/status-bar/certificate_indicator_view_test.nim",
     "src/tests/gui/tests/status-bar/certificate_indicator_native_test.nim",
     "src/tests/gui/tests/status-bar/certificate_framework_composition_test.nim",
-    # pxor bug campaign (2026-08).  Each of these pins a defect that had
+    # The pxor regressions (2026-08).  Each of these pins a defect that had
     # previously been reported fixed and was not, so the gate is the point:
     # an ungated ViewModel test is how three of these regressed unnoticed in
     # the first place.
     #
     # #612 (M44) — the Scratchpad merges repeat captures of one expression
-    # instead of appending a duplicate row.  Guards the spec behaviour in
-    # `GUI/Core-Panes/Scratchpad-Pane.md` that was never implemented.
+    # instead of appending a duplicate row.  Guards the scratchpad's specified
+    # behaviour, which was never implemented.
     # (The event-bus teardown half of #612 is guarded by
     # `src/frontend/tests/scratchpad_add_dispatch_test.nim`, which runs in
     # the `just test-frontend-js` lane because `communication.nim` is
@@ -264,15 +264,15 @@ const
     # EVENT LOG, TIMELINE and TERMINAL OUTPUT were gone for the session and
     # the user's own layout was ignored.  M42a made placement additive; DR-R8
     # removed the thing being placed, because DeepReview has no panel of its
-    # own (DeepReview-GUI.md §7), leaving only Layout-System.md's "focus, not
-    # relocation" obligation.  The behavioural half asserts that a review
+    # own, leaving only the layout system's "focus, not relocation"
+    # obligation.  The behavioural half asserts that a review
     # keeps every panel of the REAL bundled `src/config/default_layout.json`,
     # adds none, re-shapes no container, and focuses the VCS and Agent
     # Activity panels; the native-only source-contract half asserts the
     # startup path is actually wired through that helper and that the deleted
     # panel is really gone, which is the part no layout test could catch —
     # the old code called no layout helper at all.  It also carries
-    # Layout-System.md obligation 4 — an absent Agent Activity panel is
+    # the layout system's obligation that an absent Agent Activity panel is
     # materialised rather than left missing — including the placement rule
     # that keeps the materialised pillar out of the stack hosting the VCS
     # panel, since two tabs of one stack cannot both be the visible one.
@@ -330,7 +330,7 @@ const
     # lines are added / removed / context, where the `@@` dividers go, which
     # `+` / `-` gutter marker each line carries, and what the dual old/new
     # line numbers read.  This file asserts all of it headlessly, including
-    # VCS-Panel.md's rule that the builder never consults the mode.
+    # the VCS panel's rule that the builder never consults the mode.
     #
     # DR-R4 also grew `vcs_vm_test.nim` (already listed above) with the hunk
     # editor: selection, shift-click ranges, ctrl-click toggling and a
@@ -380,11 +380,10 @@ const
     # Which git command a unified-diff tab's target asks for
     # (`viewmodels/diff_target.diffGitPlan`), extracted from the JS-only
     # `ui/unified_diff.nim` so it can be asserted at all.  Its central case is
-    # VCS-Panel.md, "Which two revisions a file row compares": a DeepReview of
+    # which two revisions a VCS panel file row compares: a DeepReview of
     # a commit falls back to git for a file with no diff record, and that
-    # fallback must diff the reviewed commit, never `git diff HEAD -- <path>`
-    # (codetracer-pm issue 2026-09-29-changed-files-rows-diff-against-head-
-    # for-a-selected-historical-commit).  Nothing on screen says which two
+    # fallback must diff the reviewed commit, never `git diff HEAD -- <path>`.
+    # Nothing on screen says which two
     # revisions a diff tab compared, so a regression here would show a
     # plausible-looking wrong diff and stay green everywhere else.
     "src/tests/gui/tests/vcs/diff_target_test.nim",
@@ -420,7 +419,7 @@ const
     # panel.  This file drives each path's *production* projection over the
     # same `sample-review.json` fixture, feeds each result to the one entry
     # routine, and asserts the three review states agree; it also pins
-    # Layout-System.md's idempotence obligation (re-entry opens no second tab
+    # the layout system's idempotence obligation (re-entry opens no second tab
     # and does not override the reviewer's own file selection), which matters
     # because `syncProductPanels` re-enters on every sync.
     #
@@ -799,8 +798,8 @@ const
     # Runs on BOTH backends: the surface is pure — no filesystem, no HTTP, no
     # `std/times` — for the same reason `artifact_protection.nim` is.
     "src/tests/gui/tests/sharing/artifact_sharing_vm_test.nim",
-    # VN-M3 (Verno-CodeTracer-Integration.milestones.org) — verification as a
-    # project action, at the honest text-fallback tier.  Registered for the
+    # VN-M3 — verification as a project action, at the honest text-fallback
+    # tier.  Registered for the
     # same reason as M2b's pair above: the `vm-unit` glob already RUNS these,
     # so this is about the other half — that the file still exists and has not
     # been skip-disabled.
@@ -823,7 +822,7 @@ const
     # (`runquota_process` is a POSIX launcher, `std/os` reads files), hence
     # excluded from `vm-unit-js` and listed here.
     "src/frontend/viewmodel/tests/unit/test_project_action_runner.nim",
-    # Edit-Mode-Toolbar.md's three specifying suites.  Registered for a reason
+    # The edit-mode toolbar's three specifying suites.  Registered for a reason
     # the other entries do not have: they were written RED ON PURPOSE, stating
     # the correct behaviour for a feature that was not built.
     #
@@ -831,15 +830,14 @@ const
     # went green.  THE REGISTRATION STAYS, and the three that did not are why:
     # each is a defective assertion left failing rather than relaxed to fit the
     # implementation, and a failing check nobody chose to soften is precisely
-    # the one a later change deletes to get a lane green.  See
-    # `codetracer-specs/Testing/Known-Test-Failures.md`, "Specifying suites",
-    # which now names each remaining red and what retires it.
+    # the one a later change deletes to get a lane green.  Each remaining red
+    # is retired on its own, when its assertion is corrected.
     #
     # A red suite is the one a later change is MOST tempted to delete or
     # `skip()` when it is in the way, and glob discovery is silent about both.
     # That is exactly what this array asserts and `checkNoHardSkips` enforces.
     # Deleting a specifying suite silently converts "not built yet" into "never
-    # specified", which is the shape this campaign keeps finding.
+    # specified", which is the shape that keeps recurring.
     "src/frontend/viewmodel/tests/unit/test_edit_mode_toolbar_languages.nim",
     "src/frontend/viewmodel/tests/unit/test_edit_mode_toolbar_model.nim",
     "src/frontend/viewmodel/tests/unit/test_noir_build_diagnostics.nim",
@@ -909,7 +907,7 @@ const
     "src/tests/cli/record_dispatch_test.nim",
     "src/tests/cli/record_missing_recorder_test.nim",
     "src/tests/cli/record_dispatch_e2e_test.nim",
-    # NTR-2 (codetracer-specs/Planned-Features/Native-Target-Recognition.md).
+    # Native target recognition.
     # The core's delegation to `ct-native-replay recognize` and the `--backend`
     # refusal.  Registered here for the same reason as the three above: the
     # delegation they replace was DEAD for its whole life — `debuginfo lang` is
@@ -922,8 +920,8 @@ const
     "src/tests/cli/target_recognition_test.nim",
     "src/tests/cli/record_backend_selection_test.nim",
     "src/tests/cli/record_recognition_e2e_test.nim",
-    # `ct record --portable` (codetracer-specs CLI/ct/record.md, "Portable
-    # traces"): the dispatcher forwards it to MCR as CT_PORTABLE=on and every
+    # `ct record --portable` (portable traces): the dispatcher forwards it to
+    # MCR as CT_PORTABLE=on and every
     # backend that cannot honour it refuses it by name.
     "src/tests/cli/record_portable_test.nim",
     # The rr row of "Portable traces": a packed rr trace replays after its
@@ -1045,8 +1043,8 @@ const
   ]
 
   CliReplayGateTests* = [
-    # `ct replay`'s replay-engine options (codetracer-specs CLI/ct/replay.md,
-    # "Options").  Same contract and the same runner as the arrays above --
+    # `ct replay`'s replay-engine options.  Same contract and the same runner as
+    # the arrays above --
     # `just test-cli-record` globs the whole of `src/tests/cli` -- kept in its
     # own array because its subject is the replay command, not recording.
     #
@@ -1063,9 +1061,9 @@ const
   ]
 
   CliSurfaceGateTests* = [
-    # `ct`'s whole command line, pinned before CS-M10 (Clispec Library
-    # campaign) moved it from confutils' type-based loader to a clispec
-    # description.  Same contract and the same runner as the arrays above --
+    # `ct`'s whole command line, pinned before it moved from confutils'
+    # type-based loader to a clispec description.  Same contract and the same
+    # runner as the arrays above --
     # `just test-cli-record` globs the whole of `src/tests/cli` -- kept in its
     # own array because its subject is every command, not one of them.
     #

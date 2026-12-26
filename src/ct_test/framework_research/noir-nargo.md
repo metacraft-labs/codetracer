@@ -5,7 +5,6 @@
 - Language: Noir (`.nr`).
 - Framework/runtime: `nargo test`, the test runner built into the Noir
   toolchain (`tooling/nargo_cli` in `metacraft-labs/noir`).
-- Milestone: M17 (Noir slice) of CodeTracer-Test-Runner.
 - Status: discovery, source locations, selector construction, command
   construction, **real execution and real per-test result reporting**.
   Recording and trace entry-point mapping are deliberately NOT claimed — see

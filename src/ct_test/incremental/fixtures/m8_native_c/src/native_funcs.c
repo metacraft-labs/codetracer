@@ -1,5 +1,5 @@
 /*
- * M8 native fixture for the Trace-Based-Incremental-Testing campaign.
+ * Native fixture for trace-based incremental testing.
  *
  * End-to-end native incremental decision: skip a native test when none of the
  * native functions it EXECUTED changed at the instruction-byte level, re-run

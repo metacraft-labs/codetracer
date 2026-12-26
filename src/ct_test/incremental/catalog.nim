@@ -1,5 +1,4 @@
-## Test catalog reader — the M11 deliverable of the
-## Trace-Based-Incremental-Testing campaign.
+## Test catalog reader.
 ##
 ## # What this is for
 ##

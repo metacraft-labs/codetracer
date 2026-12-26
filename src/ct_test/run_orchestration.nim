@@ -177,8 +177,7 @@ proc emptyPartition*(): PartitionSpec =
 proc parsePartitionFile*(path: string): PartitionSpec =
   ## Parse a ``--partition file:`` allow-list file into a ``PartitionSpec``.
   ##
-  ## Format (identical to the standalone runner and
-  ## codetracer-specs Nim-Parallel-Test-Framework.md §15.1): one fully-qualified
+  ## Format (identical to the standalone runner's): one fully-qualified
   ## test id per line; ``#`` introduces a trailing comment; blank lines and
   ## comment-only lines are ignored. The result always has ``mode == pmFile``
   ## even when the file is empty, so an empty allow-list correctly skips
@@ -196,8 +195,8 @@ proc parsePartitionFile*(path: string): PartitionSpec =
 
 proc parsePartitionArg*(arg: string): PartitionSpec =
   ## Parse a ``--partition`` argument value. Only ``file:<path>`` is supported;
-  ## ``slice:`` / ``hash:`` sharding intelligence stays in ``repro test`` per
-  ## CI-Sharding.md, so they are rejected here with a ``ValueError`` the CLI
+  ## ``slice:`` / ``hash:`` sharding intelligence stays in ``repro test``, so
+  ## they are rejected here with a ``ValueError`` the CLI
   ## turns into a diagnostic.
   if arg.startsWith(PartitionFilePrefix):
     let path = arg[PartitionFilePrefix.len .. ^1]

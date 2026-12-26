@@ -1,5 +1,4 @@
-## Native dependency discovery — the M8 deliverable of the
-## Trace-Based-Incremental-Testing prototype campaign (Phase 2).
+## Native dependency discovery.
 ##
 ## CodeTracer's *native / Multi-Core-Recorder (MCR)* path does NOT emit the
 ## `function`/`call` records the source/interpreted path reads from its `.ct`
