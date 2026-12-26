@@ -68,7 +68,7 @@ from ../../view_vocabulary/pane_views import testResultsPaneView,
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads exactly this
 # spelling as a RUNTIME assertion count.
-const ExpectedAssertions = 191
+const ExpectedAssertions = 190
 
 var countedAssertions = 0
 
@@ -174,7 +174,7 @@ suite "PLAT-53: the terminal's Test Results painter":
     ck g.styleAt(s.listTop + 4, 0).role == srChromeMuted
     ck s.trackCol == -1                     # five lines fit in eleven
     ck s.painted.len == 5
-    ck s.painted[1].contains("⟳ ⏺⏵")
+    ck s.painted[1].endsWith(" 12ms ⏺⏵")    # one control, after the duration
 
   test "a long message wraps; the list overflows into a scrollbar":
     var m = sampleModel()
@@ -314,7 +314,8 @@ suite "PLAT-53: the terminal's Test Results pane over the real host":
     let openCol = area.col + s1.fit.starts[4]
     let busy = rt.press(s1.listTop, openCol)
     ck busy.paneClick.kind == pcNone
-    ck rt.app.notification == "A test run is already in progress"
+    ck rt.app.notification ==
+      "A test run is already in progress — and this test has no recording yet"
     ck rt.settle(src)
     # THE RUNNER'S VERDICTS.
     ck rt.app.tests.headline.startsWith("1 passed, 1 failed")   # "· 1.2s"
@@ -365,8 +366,8 @@ suite "PLAT-53: the terminal's Test Results pane over the real host":
     # THE FAILING TEST'S ⏵ — record-and-open: the real `ct record-test`.
     let (_, s3) = rt.testsPaneScreen()
     let failRow = s3.listTop + s3.listRowOf(1)
-    let openCol = area.col + s3.fit.starts[4]
-    let o = rt.press(failRow, openCol)
+    let failOpenCol = area.col + s3.fit.starts[4]
+    let o = rt.press(failRow, failOpenCol)
     ck o.paneClick.kind == pcTestsOpen and o.paneClick.text == rt.app.tests.rows[1].testId
     ck src.applyClick(rt, o.paneClick)
     ck src.host.running
@@ -379,7 +380,7 @@ suite "PLAT-53: the terminal's Test Results pane over the real host":
     ck rt.app.tests.rows[1].open.label == "⏵"
     ck rt.app.tests.rows[1].open.mode == "open-existing"
     ck rt.app.tests.rows[1].open.title.endsWith(
-      "Press ⟳ to record it again first. " & OpensInNewTabText)
+      "Right-click to re-record it. " & OpensInNewTabText)
     # §4.2: a recording is not a verdict — the record run began a run (the
     # last verdicts cleared, as on the desktop) and reported none.
     ck rt.app.tests.headline == "2 tests, not run yet"
@@ -393,10 +394,12 @@ suite "PLAT-53: the terminal's Test Results pane over the real host":
     ck not src.host.running
     ck opened.len == 2 and opened[1] == opened[0]
     ck rt.app.tests.rows[1].recordingId == recording
-    # Enter on the selected row is its ⏵.
+    # Enter on the selected row is its ⏵: the pane runs it (no click is
+    # handed on), and it opens the same recording, running nothing.
     discard rt.press(failRow, area.col + 4)
     let enter = rt.handleToken("\r", 0)
-    ck enter.paneClick.kind == pcTestsOpen
+    ck enter.paneClick.kind == pcNone and not src.host.running and
+       opened.len == 3 and opened[2] == opened[0]
     # §5: A RUN KILLED MID-WAY SETTLES.
     let (_, s4) = rt.testsPaneScreen()
     let again = rt.press(area.row, s4.runCol)
@@ -546,10 +549,11 @@ suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":
        topCurrentTab
     ck rt.app.tests.rows[1].open.title.endsWith(
       "Opens in this tab, ending its session; Ctrl+click opens a new tab.")
-    # … which Enter on the selected row then uses, and Ctrl inverts back.
+    # … which Enter on the selected row then uses (the pane runs it; no click
+    # is handed on), and Ctrl inverts back.
     discard rt.press(row, area.col + 4)
     let enter = rt.handleToken("\r", 0)
-    ck src.applyClick(rt, enter.paneClick)
+    ck enter.paneClick.kind == pcNone
     let back = rt.press(row, col, button = 16)
     ck src.applyClick(rt, back.paneClick)
     ck asked == @[topNewTab, topCurrentTab, topCurrentTab, topNewTab]
@@ -691,10 +695,10 @@ suite "Test-Results-Pane.md §9: the destination, the hover, a maximized pane":
     # Select the failing test (a press on its name focuses the pane).
     discard rt.press(row, area.col + 4)
     ck rt.app.tests.selected == 1
-    # Enter: the setting (a new tab). Ctrl+Enter (`CSI 13;5u`): inverted.
+    # Enter: the setting (a new tab); the pane runs it, no click is handed on.
+    # Ctrl+Enter (`CSI 13;5u`): inverted.
     let enter = rt.handleToken("\r", 0)
-    ck enter.paneClick.kind == pcTestsOpen and enter.paneClick.behaviour == ""
-    ck src.applyClick(rt, enter.paneClick)
+    ck enter.paneClick.kind == pcNone
     let ctrlEnter = rt.handleToken("\x1b[13;5u", 0)
     ck ctrlEnter.paneClick.kind == pcTestsOpen and
        ctrlEnter.paneClick.text == rt.app.tests.rows[1].testId and
