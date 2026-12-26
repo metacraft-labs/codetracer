@@ -155,6 +155,28 @@
 .monaco-editor .margin-view-overlays > .ct-gutter-exec-row
   background-color: editor-theme-execution-line !important
 
+// D-124 — Value origin hop marks. While the Value origin pane shows a chain,
+// every line a hop of it sits on is marked: its NUMBER in the editor's accent
+// and a faint tint of that accent across the row, gutter included. No lane of
+// its own (see THE GUTTER IS A ROW OF LANES above): breakpoints, the ▶ arrow,
+// the change bar and the fold chevron stay where they are. The tint is see-
+// through, so on the current line the execution strip still shows beneath it.
+// Same tint strength as the Low Level Code panel's linked rows (12 % / 9 %).
+ORIGIN_HOP_TINT = alpha(colors-editor-action-primary, by-mode(0.12, 0.09))
+
+.monaco-editor .view-overlays .ct-origin-hop-gutter,
+.monaco-editor .margin-view-overlays .ct-origin-hop-margin
+  background-color: ORIGIN_HOP_TINT !important
+
+// Monaco gives the number its own class; the shared editor draws the number
+// inside the gutter row that carries the row's class.
+// One class more than the shared editor's dimmed resting number
+// (`.ct-shared-editor .line-numbers:not(…):not(…)`, further down), so the hop
+// line's number is not dimmed back to grey.
+.monaco-editor .margin .margin-view-overlays .line-numbers.ct-origin-hop-number,
+.monaco-editor .margin .margin-view-overlays .ct-origin-hop-margin > .line-numbers
+  color: colors-editor-action-primary !important
+
 .monaco-editor:not(.ct-shared-editor) .margin .margin-view-overlays .folding
   padding-left: 0 !important
   width: var(--ct-gutter-folding-lane) !important

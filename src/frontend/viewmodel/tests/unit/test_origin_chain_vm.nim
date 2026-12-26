@@ -1680,6 +1680,56 @@ suite "M86 — the origin badge and Pin to scratchpad, through the production br
       check originChainRequests(w.mock).len == 0
       dispose()
 
+  test "asking the shown question again adds no breadcrumb (#1031)":
+    # §3.3: the breadcrumbs list the different queries the user went
+    # through. The same variable asked again at the same stop is the same
+    # query: it is asked again, but its chip is not repeated.
+    createRoot proc(dispose: proc()) =
+      let w = makeWiredOrigin()
+      for i in 0 ..< 3:
+        w.mock.expect("ct/originChain", twoHopChainPayload("c"))
+        w.state.onShowOrigin("c", Location(file: "fixture.py", line: 3))
+        drain()
+      check originChainRequests(w.mock).len == 3
+      check w.origin.breadcrumbStack.val.len == 1 and
+        w.origin.breadcrumbStack.val[0].variableName == "c"
+      check w.origin.activeChain.val.isSome and
+        w.origin.activeChain.val.get.queryVariable == "c"
+      # Closed and asked again: still one chip.
+      w.origin.closeSidePanel()
+      w.mock.expect("ct/originChain", twoHopChainPayload("c"))
+      w.state.onShowOrigin("c", Location(file: "fixture.py", line: 3))
+      drain()
+      check w.origin.sidePanelOpen.val
+      check w.origin.breadcrumbStack.val.len == 1
+      # Another variable is another query.
+      w.mock.expect("ct/originChain", twoHopChainPayload("d"))
+      w.state.onShowOrigin("d", Location(file: "fixture.py", line: 3))
+      drain()
+      check w.origin.breadcrumbStack.val.len == 2
+      # So is the same variable after a move: "at the current stop" now
+      # means another moment.
+      var d = w.store.debugger.val
+      d.rrTicks = d.rrTicks + 9
+      d.location.line = d.location.line + 1
+      w.store.debugger.val = d
+      drain()
+      w.mock.expect("ct/originChain", twoHopChainPayload("d"))
+      w.state.onShowOrigin("d", Location(file: "fixture.py", line: 4))
+      drain()
+      check w.origin.breadcrumbStack.val.len == 3
+      dispose()
+
+  test "a chip pushed without its stop is not taken for the same question":
+    createRoot proc(dispose: proc()) =
+      let w = makeWiredOrigin()
+      w.origin.onPushBreadcrumb(BreadcrumbEntry(variableName: "c", stepId: -1))
+      w.mock.expect("ct/originChain", twoHopChainPayload("c"))
+      w.state.onShowOrigin("c", Location(file: "fixture.py", line: 3))
+      drain()
+      check w.origin.breadcrumbStack.val.len == 2
+      dispose()
+
   test "a breadcrumb whose answer never arrived is asked again":
     createRoot proc(dispose: proc()) =
       let w = makeWiredOrigin()

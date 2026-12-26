@@ -18,6 +18,7 @@ from ./plugin_hooks import pluginMarksChanged
 from ../view_vocabulary/markdown_text import markdownText
 from ./flow_chip_fit import installChipFit
 import ./editor_chrome
+from ./origin_chain_runtime import originHopMarksVisible, setOriginHopMarksRestyle
 
 proc findTRNode(node: js): js =
   ## The table row `node` is in (or is).
@@ -505,6 +506,10 @@ proc toDeltaDecorations(
       inlineClassName: line.inlineClass}
     if isExecLine:
       opts["marginClassName"] = cstring"ct-gutter-exec-row"
+    elif not line.marginClass.isNil:
+      opts["marginClassName"] = line.marginClass
+    if not line.lineNumberClass.isNil:
+      opts["lineNumberClassName"] = line.lineNumberClass
     result.add(DeltaDecoration(
       `range`: newMonacoRange(line.line, rangeStart, line.line, rangeEnd),
       options: opts))
@@ -1184,12 +1189,20 @@ proc originHopStyleLines(self: EditorViewComponent): seq[MonacoLineStyle] =
   result = @[]
   if self.activeOriginHopLines.len == 0:
     return
+  # Only while the Value origin pane shows the chain: closing it (× or Esc)
+  # takes the marks away (§8.1, #1030); showing it again brings them back.
+  if not originHopMarksVisible():
+    return
   let tabPath = self.tabInfo.location.path
   for hopLine in self.activeOriginHopLines:
     if hopLine.path == tabPath and hopLine.line > 0:
+      # D-124: the hop line's number in the editor's accent, and a faint
+      # tint of it across the row, gutter included.
       result.add(MonacoLineStyle(line: hopLine.line,
                                  class: cstring"ct-origin-hop-gutter",
-                                 inlineClass: cstring"ct-origin-hop-line"))
+                                 inlineClass: cstring"ct-origin-hop-line",
+                                 marginClass: cstring"ct-origin-hop-margin",
+                                 lineNumberClass: cstring"ct-origin-hop-number"))
 
 proc applyEventualStylesLines*(self: EditorViewComponent) =
   ## Recompute and re-apply every Monaco line decoration this editor owns.
@@ -1346,6 +1359,15 @@ proc applyOriginChainHopLines*(self: EditorViewComponent, chain: JsObject) =
   # update their own state.
   if not self.monacoEditor.isNil:
     self.applyEventualStylesLines()
+
+# The Value origin pane started or stopped showing a chain: every open editor
+# redraws its line marks, so the chain's hop marks appear or go (§8.1, #1030).
+setOriginHopMarksRestyle(proc() =
+  if data.isNil or data.ui.isNil or data.ui.editors.isNil:
+    return
+  for _, editor in data.ui.editors:
+    if not editor.isNil and not editor.monacoEditor.isNil:
+      editor.applyEventualStylesLines())
 
 method register*(self: EditorViewComponent, api: MediatorWithSubscribers) =
   self.api = api

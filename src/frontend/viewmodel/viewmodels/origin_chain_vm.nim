@@ -102,6 +102,11 @@ type
       ## saw there (`onSelectBreadcrumb`). An entry is `none` until its answer
       ## arrives; a stack set from elsewhere (a collab mirror) has no chains,
       ## and its breadcrumbs are asked again instead.
+    breadcrumbStops: seq[string]
+      ## The stop each breadcrumb's question was asked at, by position ("" when
+      ## not known: a stack set or pushed from elsewhere). A question "at the
+      ## current stop" (`stepId` -1) asked again at the same stop is the same
+      ## question, so it adds no breadcrumb (`onShowOrigin`, #1031).
     breadcrumbRefusals: seq[string]
       ## The refusal each breadcrumb's question was answered with, by
       ## position, "" for one that was not refused: going back to a refused
@@ -298,13 +303,32 @@ proc onShowOrigin*(vm: OriginChainVM; expression: string; location: Location;
   ##
   ## The origin badge's in-place fetch is `loadRowChain`, which touches
   ## neither the side panel nor its breadcrumb trail.
+  ##
+  ## Asking again the question the top breadcrumb already asks — the same
+  ## variable at the same step, or at the current stop from the same stop —
+  ## adds no breadcrumb (#1031): the trail lists the different questions the
+  ## user went through (spec §3.3). The chain is still asked again.
   if vm.store.isNil or vm.store.directBackend.isNil:
     return
   vm.setRefusal("")
   vm.sidePanelOpen.val = true
+  let askedAt = stopIdentityOf(vm.store.debugger.val)
   var stack = vm.breadcrumbStack.val
-  stack.add(BreadcrumbEntry(variableName: expression, stepId: stepId))
-  vm.breadcrumbStack.val = stack
+  let depth = stack.len
+  let sameAsTop =
+    depth > 0 and stack[^1].variableName == expression and
+      stack[^1].stepId == stepId and
+      (stepId >= 0 or
+        (depth <= vm.breadcrumbStops.len and
+          vm.breadcrumbStops[depth - 1].len > 0 and
+          vm.breadcrumbStops[depth - 1] == askedAt))
+  if not sameAsTop:
+    stack.add(BreadcrumbEntry(variableName: expression, stepId: stepId))
+    vm.breadcrumbStack.val = stack
+    vm.breadcrumbStops.setLen(stack.len)
+    vm.breadcrumbStops[stack.len - 1] = askedAt
+    if vm.breadcrumbChains.len >= stack.len:
+      vm.breadcrumbChains.setLen(stack.len - 1)
   # A refusal left at this depth by a stack popped elsewhere is not this
   # question's.
   if vm.breadcrumbRefusals.len >= stack.len:
@@ -340,6 +364,8 @@ proc onShowPixelOrigin*(vm: OriginChainVM; query: PixelOriginQuery) =
   var stack = vm.breadcrumbStack.val
   stack.add(BreadcrumbEntry(variableName: pixelOriginLabel(query), stepId: -1))
   vm.breadcrumbStack.val = stack
+  if vm.breadcrumbStops.len >= stack.len:
+    vm.breadcrumbStops.setLen(stack.len - 1)
   if vm.breadcrumbChains.len >= stack.len:
     vm.breadcrumbChains.setLen(stack.len - 1)
   vm.refuseSidePanel(pixelOriginRefusalText(query))
@@ -357,6 +383,8 @@ proc onShowCellOrigin*(vm: OriginChainVM; query: CellOriginQuery;
   stack.add(BreadcrumbEntry(variableName: cellOriginLabel(query),
                             stepId: int64(query.eventIndex)))
   vm.breadcrumbStack.val = stack
+  if vm.breadcrumbStops.len >= stack.len:
+    vm.breadcrumbStops.setLen(stack.len - 1)
   if vm.breadcrumbChains.len >= stack.len:
     vm.breadcrumbChains.setLen(stack.len - 1)
   if vm.breadcrumbRefusals.len >= stack.len:
@@ -709,6 +737,8 @@ proc onPushBreadcrumb*(vm: OriginChainVM; entry: BreadcrumbEntry) =
   var stack = vm.breadcrumbStack.val
   stack.add(entry)
   vm.breadcrumbStack.val = stack
+  if vm.breadcrumbStops.len >= stack.len:
+    vm.breadcrumbStops.setLen(stack.len - 1)
 
 proc onPopBreadcrumb*(vm: OriginChainVM): Option[BreadcrumbEntry] =
   ## Pop the most-recent breadcrumb entry. Returns the popped entry
@@ -724,6 +754,8 @@ proc onPopBreadcrumb*(vm: OriginChainVM): Option[BreadcrumbEntry] =
     vm.breadcrumbChains.setLen(stack.len)
   if vm.breadcrumbRefusals.len > stack.len:
     vm.breadcrumbRefusals.setLen(stack.len)
+  if vm.breadcrumbStops.len > stack.len:
+    vm.breadcrumbStops.setLen(stack.len)
   some(last)
 
 proc onClearBreadcrumbs*(vm: OriginChainVM) =
@@ -731,6 +763,7 @@ proc onClearBreadcrumbs*(vm: OriginChainVM) =
   vm.breadcrumbStack.val = @[]
   vm.breadcrumbChains.setLen(0)
   vm.breadcrumbRefusals.setLen(0)
+  vm.breadcrumbStops.setLen(0)
 
 proc onSelectBreadcrumb*(vm: OriginChainVM; index: int) =
   ## A press on the breadcrumb at `index` (spec §3.3: the breadcrumbs list
@@ -752,6 +785,8 @@ proc onSelectBreadcrumb*(vm: OriginChainVM; index: int) =
     vm.breadcrumbChains.setLen(index + 1)
   if vm.breadcrumbRefusals.len > index + 1:
     vm.breadcrumbRefusals.setLen(index + 1)
+  if vm.breadcrumbStops.len > index + 1:
+    vm.breadcrumbStops.setLen(index + 1)
   vm.onCancelLoad()
   vm.sidePanelOpen.val = true
   if index < vm.breadcrumbRefusals.len and

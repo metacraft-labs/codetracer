@@ -285,6 +285,11 @@ when defined(js):
       elif wasShown:
         discard kdom_state.window.setTimeout(proc() =
           if not vm.sidePanelShown(): closeValueOriginPane(), 0)
+      # The chain's marks in the code editor go with the pane (§8.1, #1030):
+      # closing it (× or Esc) takes them away, showing a chain brings them
+      # back. Redrawn on the next turn, like the layout change.
+      discard kdom_state.window.setTimeout(proc() =
+        setOriginHopMarksVisible(vm.sidePanelShown()), 0)
 
   method unregister*(self: ValueOriginComponent) =
     ## The pane's tab was closed (or its layout torn down): the chain is

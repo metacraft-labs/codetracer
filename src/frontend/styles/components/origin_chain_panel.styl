@@ -24,8 +24,11 @@
   width: 100%
   height: 100%
   margin: 0
-  // The body scrolls; the first row sits PANEL_INSET below the tab (D-11).
-  padding: PANEL_INSET
+  // The body scrolls. The layout's pane body (`.lm_content`) already gives
+  // the 8px under the tab, so no top padding here: the breadcrumb row starts
+  // 8px down, not 16 (D-121 rule 1, as the Scratchpad's fix). 8px on the
+  // sides and at the end of the list.
+  padding: 0 PANEL_INSET PANEL_INSET
   overflow-y: auto
   background-color: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
