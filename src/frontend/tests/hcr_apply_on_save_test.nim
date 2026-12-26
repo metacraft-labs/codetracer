@@ -24,7 +24,8 @@
 ##    it whose name has a backslash after the project folder's.
 ## 5. Three quick saves of one file: the command runs twice, never at the same
 ##    time, and the second run sees the last content. A file that became a link
-##    out of the project folder while it waited is dropped.
+##    out of the project folder while it waited is dropped. A page that loads
+##    again during a run is told which edit is running, and another window is not.
 ## 6. A refusal reaches the window, and the file stays saved. A command that
 ##    ignores the request to stop is killed, with every process that a command
 ##    started, and later edits still run.
@@ -62,7 +63,7 @@ import std/[asyncjs, jsffi, strutils]
 import lib/src_relative_require
 import ../lib/jslib
 import ../index/[config, electron_vars, files, hcr_apply_edit, hcr_launch, ipc_utils,
-  launch_config]
+  launch_config, served_client]
 
 var checks = 0
 var failedChecks = 0
@@ -269,7 +270,7 @@ printf '{"status":"%s","surfaceRow":"","message":"m","remedy":""}' "$status" > "
 rmdir "$here/busy"
 """
 
-const ExpectedChecks = 60
+const ExpectedChecks = 63
 
 proc runCases(dir: cstring) {.async.} =
   let
@@ -409,6 +410,15 @@ proc runCases(dir: cstring) {.async.} =
   await save(source, cstring"q1")
   await reading("q1")
   ck window.isLastStarted, "while the command runs, the last answer is out of date"
+  let reloaded = recordingWindow()
+  mainWindow = reloaded
+  runAsClient(js{}, tellRunningEdit)
+  ck reloaded.announced.len == 0,
+    "another window is not told about the running edit: " & $reloaded.announced
+  tellRunningEdit()
+  ck reloaded.announced == @[source],
+    "a page that loaded again is told about it: " & $reloaded.announced
+  mainWindow = window
   await save(source, cstring"q2")
   await save(source, cstring"q3")
   let moving = ws & cstring"/moving.cpp"
@@ -706,6 +716,12 @@ proc runCases(dir: cstring) {.async.} =
     "an edit from the environment is shown with its text: " & $window.announced[^1]
   endTarget()
   discard await waitUntil(proc(): bool = activeHcrSessionDir().len == 0)
+
+  let idle = recordingWindow()
+  mainWindow = idle
+  tellRunningEdit()
+  ck idle.announced.len == 0, "when no command runs, there is nothing to tell"
+  mainWindow = window
 
   let mistakes = window.panelMistakes
   ck mistakes.len == 0,

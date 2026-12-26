@@ -36,7 +36,10 @@ const TARGET = `#!/bin/sh
 stop=$(dirname "$0")/../session/stop; n=0
 while [ ! -e "$stop" ] && [ $n -lt 2800 ]; do sleep 0.1; n=$((n + 1)); done
 `;
-/** Records `<flag>|<value>|<first line of the file>`, and OVERLAP when two run at once. Waits while `hold` exists. */
+/**
+ * Records `<flag>|<value>|<first line of the file>`, and OVERLAP when two run at once. Waits while
+ * `hold` exists. A typed edit also waits while `hold-typed` exists.
+ */
 const COMMAND = `#!/bin/sh
 here=$(dirname "$0")
 mkdir "$here/busy" 2>/dev/null || echo OVERLAP >> "$here/calls"
@@ -50,7 +53,9 @@ done
 text=
 if [ "$flag" = --edit-file ]; then text=$(head -n 1 "$value"); fi
 sleep 0.3
-while [ -e "$here/hold" ]; do sleep 0.05; done
+while [ -e "$here/hold" ] || { [ "$flag" = --edit ] && [ -e "$here/hold-typed" ]; }; do
+  sleep 0.05
+done
 status=applied
 case $text in *refuse*) status=edit-needs-constant;; *same*) status=nothing-to-reload;; esac
 echo "$flag|$value|$text" >> "$here/calls"
@@ -63,7 +68,7 @@ interface Project {
   source: string;
   calls: () => string[];
   /** Keeps the command from ending until the returned function is called. */
-  hold: () => () => void;
+  hold: (name?: "hold" | "hold-typed") => () => void;
   /** Whether a command is running. */
   busy: () => boolean;
 }
@@ -109,8 +114,8 @@ function makeProject(applyOnSave: boolean): Project {
       if (!fs.existsSync(file)) return [];
       return fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
     },
-    hold: () => {
-      const file = path.join(bin, "hold");
+    hold: (name = "hold") => {
+      const file = path.join(bin, name);
       fs.writeFileSync(file, "");
       return () => fs.rmSync(file);
     },
@@ -266,5 +271,100 @@ test.describe("a project that does not ask for it", () => {
     await savedAs(project, "saved");
     await ctPage.waitForTimeout(QUIET_MS);
     expect(project.calls()).toEqual([]);
+  });
+});
+
+/** The panel while a command runs. Each case starts the app and the project afresh. */
+test.describe("while a saved file is being applied", () => {
+  const status = (page: any) => page.locator("[data-hcr-live-edit-status]");
+  const detail = (page: any) => page.locator("[data-hcr-live-edit-detail]");
+  const project = makeProject(true);
+  const call = (text: string) => `--edit-file|${project.source}|// ${text}`;
+  test.use({ launchMode: "edit", editFolderPath: project.source });
+  test.setTimeout(120_000);
+  test.beforeEach(() => {
+    // What the case before left behind would hold up this one.
+    for (const name of ["session", "bin/calls", "bin/busy", "bin/hold", "bin/hold-typed"]) {
+      fs.rmSync(path.join(project.root, name), { recursive: true, force: true });
+    }
+    fs.writeFileSync(project.source, "// start\nint fire() { return 1; }\n");
+  });
+  test.afterEach(() => endSession(project));
+  test.afterAll(() => fs.rmSync(project.root, { recursive: true, force: true }));
+
+  /** Saves `text` and returns once its command runs. The command ends when the result is called. */
+  async function applying(page: any, text: string): Promise<() => void> {
+    await openedEditor(page);
+    await launchSession(page);
+    const release = project.hold();
+    await editAndSave(page, text);
+    await expect.poll(project.busy, { timeout: 30_000 }).toBe(true);
+    await expect(status(page)).toHaveText("applying…");
+    await expect(detail(page)).toHaveText(project.source);
+    return release;
+  }
+
+  test("a typed edit waits for its turn", async ({ ctPage }) => {
+    const release = await applying(ctPage, "refuse");
+    const releaseTyped = project.hold("hold-typed");
+    const input = ctPage.locator("[data-hcr-live-edit-input]");
+    // Set without an input event: typing also applies the edit after a short pause, and on a
+    // slow machine that would come on top of Enter.
+    await input.evaluate((field: any) => { field.value = "rise_speed=3"; });
+    await input.press("Enter");
+    await expect(detail(ctPage)).toHaveText("rise_speed=3");
+    await expect(status(ctPage)).toHaveText("applying…");
+    await ctPage.waitForTimeout(QUIET_MS);
+    expect(project.calls()).toEqual([]);
+    // A panel that is opened now shows the edit that is running.
+    await ctPage.locator(".hcr-live-edit-close").click();
+    await runCommand(ctPage, ":Live Edit", "Live Edit (HCR)…");
+    await expect(detail(ctPage)).toHaveText(project.source);
+
+    // The save's answer does not stand for the typed edit's.
+    release();
+    await expect(ctPage.getByText("refused: edit-needs-constant").first()).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(detail(ctPage)).toHaveText("rise_speed=3");
+    await expect(status(ctPage)).toHaveText("applying…");
+    expect(project.calls()).toEqual([call("refuse")]);
+    releaseTyped();
+    await expect(status(ctPage)).toHaveText("applied", { timeout: 30_000 });
+    expect(project.calls()).toEqual([call("refuse"), "--edit|rise_speed=3|"]);
+  });
+
+  test("the panel follows it in another tab", async ({ ctPage }) => {
+    const release = await applying(ctPage, "tab");
+    const notice = ctPage.getByText("applied — from the command");
+    await ctPage.locator(".session-tab-add").click();
+    await expect(ctPage.locator(".session-tab")).toHaveCount(2);
+    await expect(ctPage.locator(".session-tab").nth(1)).toHaveClass(/active/);
+    await expect(status(ctPage)).toHaveText("applying…");
+    await expect(detail(ctPage)).toHaveText(project.source);
+    release();
+    await expect(status(ctPage)).toHaveText("applied", { timeout: 30_000 });
+    // The notification is for the tab that saved. It comes after the panel's news.
+    await ctPage.waitForTimeout(1_000);
+    await expect(notice).toHaveCount(0);
+    await ctPage.locator(".session-tab").nth(0).click();
+    await expect(notice.first()).toBeVisible({ timeout: 15_000 });
+    await expect(status(ctPage)).toHaveText("applied");
+  });
+
+  test("a page that loads again shows it", async ({ ctPage }) => {
+    const release = await applying(ctPage, "reload");
+    await ctPage.reload();
+    await expect(ctPage.locator(".monaco-editor .view-line").first()).toContainText(
+      "reload",
+      { timeout: 60_000 },
+    );
+    await expect(status(ctPage)).toHaveCount(0);
+    await runCommand(ctPage, ":Live Edit", "Live Edit (HCR)…");
+    await expect(detail(ctPage)).toHaveText(project.source);
+    await expect(status(ctPage)).toHaveText("applying…");
+    release();
+    await expect(status(ctPage)).toHaveText("applied", { timeout: 30_000 });
+    expect(project.calls()).toEqual([call("reload")]);
   });
 });

@@ -15,7 +15,7 @@
 
 import
   std / [ jsffi, strformat ],
-  electron_vars, config, command_runner, hcr_launch, tab_answers,
+  electron_vars, config, command_runner, hcr_launch, served_client, tab_answers,
   ../lib/[ jslib ],
   ../../common/[ ct_logging ]
 
@@ -66,6 +66,10 @@ var
   running = false
   announced: JsObject = nil
     ## The request whose command the panel was told has started.
+  announcedEdit: cstring
+    ## What the panel was told it is.
+  announcedTo: JsObject = nil
+    ## The window that was told. It gets the answer too.
   sessionRuns = 0
 
 proc nodeEnv*(name: cstring): cstring {.importjs: "(process.env[#] || '')".}
@@ -137,7 +141,17 @@ proc sendApplyEditStarted(run: ApplyEditRun) =
   if mainWindow.isNil:
     return
   announced = run.request
+  announcedEdit = run.edit
+  announcedTo = currentClient()
   mainWindow.webContents.send "CODETRACER::hcr-apply-edit-started", js{edit: run.edit}
+
+proc tellRunningEdit*() =
+  ## Tell a page that loaded again which edit is running: it has forgotten.
+  ## Another window is not told, because it would never hear the answer.
+  if mainWindow.isNil or announced.isNil or announcedTo != currentClient():
+    return
+  mainWindow.webContents.send "CODETRACER::hcr-apply-edit-started",
+    js{edit: announcedEdit}
 
 proc refuseApplyEdit*(request: JsObject, status, message: cstring) =
   ## Answer an edit that never reached the command.
