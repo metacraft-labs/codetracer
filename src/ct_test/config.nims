@@ -31,6 +31,7 @@ const runquotaLibs = [
   "runquota_host_linux",
   "runquota_host_windows",
   "runquota_codec",
+  "runquota_ladder",
   "runquota_protocol",
 ]
 
