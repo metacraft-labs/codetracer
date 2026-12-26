@@ -99,8 +99,9 @@
 #      section header further down for the full rationale -- in brief, one
 #      installation token per job, minted with the per-repo app-id and
 #      private-key secrets (or inputs.private-key inside a composite), org-scoped
-#      by `owner:` and never narrowed by `repositories:`, and every consuming
-#      step naming a mint step that exists in its own job.
+#      by `owner:`, with `permission-contents: read` when `repositories:`
+#      narrows it, and every consuming step naming a mint step that exists in
+#      its own job.
 #   6b. A checkout that pulls `submodules:` passes a `token:`. A submodule
 #      checkout is a clone of OTHER repositories and `libs/tree-sitter-nim` is
 #      private, so an untokened one is a private clone with no credential --
@@ -584,6 +585,11 @@ else
 	# selector script, not from a list written into the action.
 	grep -q -- '--only=' "$LOCK_ACTION" ||
 		lock_action_defects+=("it does not pass --only=, so it clones the whole develop set, private test-lane siblings included")
+	# The refresher mints for the rest of the job, so it gets the same list as
+	# the clone's token (ci/test/github-token-freshness-test.sh drives it).
+	# shellcheck disable=SC2016
+	grep -qx '        GITHUB_TOKEN_REPOSITORIES: ${{ inputs.repositories }}' "$LOCK_ACTION" ||
+		lock_action_defects+=("its token refresher is not given the 'repositories' input")
 	grep -q 'ci/repro-lock-build-input-siblings.sh' "$LOCK_ACTION" ||
 		lock_action_defects+=("it does not take its --only= set from ci/repro-lock-build-input-siblings.sh")
 fi
@@ -611,14 +617,14 @@ if [ -f "$LOCK_ACTION" ]; then
 	# prose; only the executable half is scanned.) A step key that is exactly
 	# `uses: <action>@<40-hex>` is skipped: the commit an ACTION is pinned to
 	# (the shared git-auth action below) is not a sibling revision, and is
-	# required to be 40-hex. Only that whole-line shape is skipped, so a
-	# revision anywhere in a script body, or after anything else on a `uses:`
-	# line, is still caught.
+	# required to be 40-hex. A version comment (`# v2.2.2`) may follow it. Only
+	# that whole-line shape is skipped, so a revision anywhere in a script body,
+	# or after anything else on a `uses:` line, is still caught.
 	# Here-string, not a pipe: `grep -q` exits on its first match, `sed` then
 	# takes SIGPIPE, and under `set -o pipefail` a SUCCESSFUL MATCH is reported
 	# as failure. See ci/test/grep-q-pipefail-gate.sh.
 	if grep -Eq '\b[0-9a-f]{40}\b' <<<"$(sed -n '/^runs:/,$p' "$LOCK_ACTION" |
-		grep -Ev '^[[:space:]]*(- )?uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}[[:space:]]*$')"; then
+		grep -Ev '^[[:space:]]*(- )?uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}( # v[0-9]+(\.[0-9]+)*)?[[:space:]]*$')"; then
 		lock_action_handwritten+=("its runs: section contains a hard-coded 40-hex revision")
 	fi
 fi
@@ -1538,6 +1544,9 @@ readonly GIT_AUTH_ACTION_RE='^metacraft-labs/metacraft-github-actions/git-auth@[
 readonly LOCK_ACTION_APP_ID='app-id: ${{ inputs.app-id }}'
 # shellcheck disable=SC2016
 readonly LOCK_ACTION_PRIVATE_KEY='private-key: ${{ inputs.private-key }}'
+# Read-only when the caller names repositories; the App's permissions otherwise.
+# shellcheck disable=SC2016
+readonly LOCK_ACTION_CONTENTS_READ="permission-contents: \${{ inputs.repositories != '' && 'read' || '' }}"
 # shellcheck disable=SC2016
 readonly CALLER_APP_ID='app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}'
 # shellcheck disable=SC2016
@@ -3221,6 +3230,8 @@ flush_mint_step() {
 	in_mint=0
 	mint_steps=$((mint_steps + 1))
 
+	# A full commit agrees with the major that its `# vN...` comment names.
+	if [[ $mint_ref =~ ^[0-9a-f]{40}\ #\ (v[0-9]+)(\.[0-9.]+)?$ ]]; then mint_ref="${BASH_REMATCH[1]}"; fi
 	case " $mint_refs " in
 	*" $mint_ref "*) ;;
 	*) mint_refs="$mint_refs $mint_ref" ;;
@@ -3241,15 +3252,18 @@ flush_mint_step() {
 	# permission is the opposite case. Left org-wide it could write to every
 	# repository the App is installed on, so it must name the repositories it
 	# writes to -- release.yml's dispatch to metacraft-desktop-packages, with
-	# `permission-contents: write`, is the shape. Each kind is held to its own
-	# rule; neither is waved through.
+	# `permission-contents: write`, is the shape. A read token may name its
+	# repositories too, as php-recorder-downstream.yml does. It then asks for
+	# `contents: read`, because without a permission input it would carry every
+	# permission of the App. Each kind is held to its own rule; none is waved
+	# through.
 	if [ "$mint_write" -eq 1 ]; then
 		write_mint_steps=$((write_mint_steps + 1))
 		if [ "$mint_repositories" -eq 0 ]; then
 			mint_bad_scope+=("$wf_name:$mint_line: job '$scope' mints a WRITE token ($mint_write_permission) for the whole installation; name its target with 'repositories:'")
 		fi
-	elif [ "$mint_repositories" -eq 1 ]; then
-		mint_bad_scope+=("$wf_name:$mint_line: job '$scope' narrows a read token with 'repositories:'")
+	elif [ "$mint_repositories" -eq 1 ] && [ "$mint_contents_read" -eq 0 ]; then
+		mint_bad_scope+=("$wf_name:$mint_line: job '$scope' names 'repositories:' without 'permission-contents: read'")
 	fi
 
 	local key="$wf_name|$scope"
@@ -3311,6 +3325,7 @@ scan_credential_file() {
 	mint_with_indent=-1
 	mint_owner=0
 	mint_repositories=0
+	mint_contents_read=0
 	mint_write=0
 	mint_write_permission=""
 	cur_step_id=""
@@ -3407,6 +3422,7 @@ scan_credential_file() {
 			mint_with_indent=-1
 			mint_owner=0
 			mint_repositories=0
+			mint_contents_read=0
 			mint_write=0
 			mint_write_permission=""
 			;;
@@ -3446,6 +3462,7 @@ scan_credential_file() {
 				;;
 			'owner: metacraft-labs') mint_owner=1 ;;
 			'repositories:'*) mint_repositories=1 ;;
+			'permission-contents: read' | "$LOCK_ACTION_CONTENTS_READ") mint_contents_read=1 ;;
 			# `permission-<name>: write` (actions/create-github-app-token@v2's
 			# per-permission inputs). Any one of them makes it a write token.
 			'permission-'*': write'*)
@@ -3586,14 +3603,14 @@ else
 fi
 
 if [ "${#mint_bad_scope[@]}" -eq 0 ]; then
-	ok "every mint step is scoped by construction: read tokens org-wide, the $write_mint_steps write token(s) narrowed to their target"
+	ok "every mint step is scoped by construction: read tokens org-wide or contents: read on named repositories, the $write_mint_steps write token(s) narrowed to their target"
 else
-	fail "every mint step is scoped by construction: read tokens org-wide, write tokens narrowed to their target" \
+	fail "every mint step is scoped by construction: read tokens org-wide or contents: read on named repositories, write tokens narrowed to their target" \
 		"the App installation is org-scoped, so 'owner: metacraft-labs' with no" \
-		"'repositories:' is what makes a READ credential need no rotation as siblings" \
-		"are added; narrowing one turns every new sibling into a workflow edit. A" \
-		"WRITE credential is the reverse: org-wide it can write everywhere the App" \
-		"is installed, so it must name the repositories it writes to" \
+		"'repositories:' is what makes a READ credential need no workflow edit as" \
+		"siblings are added. One that names its repositories also asks for" \
+		"'permission-contents: read'. A WRITE credential always names them: org-wide" \
+		"it can write everywhere the App is installed" \
 		"${mint_bad_scope[@]}"
 fi
 
@@ -3728,6 +3745,48 @@ if [ "${#key_control_defects[@]}" -eq 0 ]; then
 	ok "the private-key scanner accepts real workflows and composites and rejects missing or wrong-source keys in each mint"
 else
 	fail "the private-key scanner accepts real workflows and composites and rejects missing or wrong-source keys in each mint" "${key_control_defects[@]}"
+fi
+
+# The scope rule, on copies of the two mints that name repositories.
+scope_control() ( # SOURCE ORIGINAL REPLACEMENT WANTED-DEFECTS
+	local text fixture
+	text="$(<"$1")"
+	[[ $text == *"$2"* ]] || {
+		printf 'mutation anchor is absent: %s\n' "$1"
+		return 1
+	}
+	fixture="$(mktemp -d)" || return 1
+	trap 'rm -rf "$fixture"' EXIT
+	printf '%s\n' "${text/"$2"/"$3"}" >"$fixture/${1##*/}"
+	mint_bad_scope=()
+	scan_credential_file "$fixture/${1##*/}"
+	[ "${#mint_bad_scope[@]}" -eq "$4" ] || {
+		printf 'expected %s scope defect(s), got %s\n' "$4" "${#mint_bad_scope[@]}"
+		return 1
+	}
+)
+scope_control_defects=()
+php_lane="$WORKFLOW_DIR/php-recorder-downstream.yml"
+read_line=$'          permission-contents: read\n'
+for control in \
+	"$php_lane|$read_line|$read_line|0" \
+	"$php_lane|$read_line||1" \
+	"$php_lane|$read_line|${read_line/contents/actions}|1" \
+	"$php_lane|          owner: metacraft-labs"$'\n'"||1" \
+	"$LOCK_ACTION|        $LOCK_ACTION_CONTENTS_READ||1"; do
+	# The composite's expression holds `||`, so the fields are cut from the ends.
+	source="${control%%|*}" want="${control##*|}" rest="${control#*|}"
+	rest="${rest%|*}"
+	case "$source" in
+	"$LOCK_ACTION") original="${rest%|}" replacement="" ;;
+	*) original="${rest%%|*}" replacement="${rest#*|}" ;;
+	esac
+	detail="$(scope_control "$source" "$original" "$replacement" "$want")" || scope_control_defects+=("${source##*/}, ${original//$'\n'/}: $detail")
+done
+if [ "${#scope_control_defects[@]}" -eq 0 ]; then
+	ok "the scope scanner rejects named repositories without contents: read, and a mint without its owner"
+else
+	fail "the scope scanner rejects named repositories without contents: read, and a mint without its owner" "${scope_control_defects[@]}"
 fi
 
 # ---------------------------------------------------------------------------
@@ -4118,7 +4177,9 @@ echo
 # 59 -> 60 (2026-12-05): clone-repo steps of a flake-pinned sibling are read too;
 # a commit ref joins the flake.lock check and branch refs stay under a ceiling
 # that only goes down (1d).
-readonly EXPECTED_ASSERTIONS=60
+# 60 -> 61 (2026-12-26): the scope rule's controls, for a read token that names
+# its repositories.
+readonly EXPECTED_ASSERTIONS=61
 if [ "$assertions" -ne "$EXPECTED_ASSERTIONS" ]; then
 	printf 'FAIL: ran %d assertions, expected %d\n' "$assertions" "$EXPECTED_ASSERTIONS"
 	failures=$((failures + 1))

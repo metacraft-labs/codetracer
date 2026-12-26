@@ -201,6 +201,16 @@ inputs:
       The GitHub App private key (the CI_TOKEN_PROVIDER_PRIVATE_KEY secret).
       See app-id.
     required: true
+  repositories:
+    description: >
+      The metacraft-labs repositories the job's tokens may read, separated by
+      newlines or commas. The clone's token and every token the refresher
+      mints for the rest of the job then have `contents: read` on these and
+      nothing else. Name every private repository that the clone and the job's
+      later steps read; public ones need no entry. Empty: every repository of
+      the App's installation, with the App's permissions.
+    required: false
+    default: ""
   test-siblings:
     description: >
       Siblings a job's tests run against, comma-separated, cloned next to the
@@ -290,6 +300,7 @@ runs:
       env:
         APP_ID: ${{ inputs.app-id }}
         APP_PRIVATE_KEY: ${{ inputs.private-key }}
+        GITHUB_TOKEN_REPOSITORIES: ${{ inputs.repositories }}
       run: |
         log="$RUNNER_TEMP/keep-refreshing-github-token.log"
         nohup nix shell nixpkgs#openssl nixpkgs#curl nixpkgs#jq \
@@ -347,11 +358,13 @@ runs:
     # (ci/test/sibling-provisioning-test.sh holds that order).
     - name: Mint the clone's installation token
       id: sibling_token
-      uses: actions/create-github-app-token@v2
+      uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
       with:
         app-id: ${{ inputs.app-id }}
         private-key: ${{ inputs.private-key }}
         owner: metacraft-labs
+        repositories: ${{ inputs.repositories }}
+        permission-contents: ${{ inputs.repositories != '' && 'read' || '' }}
 
     # The credential goes through `metacraft-github-actions/git-auth`, not
     # through the job's numbered GIT_CONFIG_* configuration: reprobuild scrubs

@@ -141,12 +141,24 @@ jobs:
           } >>"${GITHUB_OUTPUT}"
 
       - name: Mint installation token for cross-repo sibling access
+        # For the private repositories this lane reads: the native recorder it
+        # clones, its private Cargo dependency (lldb-sys.rs), and the
+        # private inputs of codetracer's flake. Public
+        # repositories need no entry. provision-repro-lock-siblings below mints
+        # for the same list, and a new private input is added to both.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-visual-replay
+            isonim-zgui
+            lldb-sys.rs
+          permission-contents: read
 
       - name: Checkout the recorder under test (the workspace root)
         # `github.sha` inside a reusable workflow is the CALLER's commit: the
@@ -216,14 +228,13 @@ jobs:
         # listed too: clone-siblings skips an entry naming the triggering
         # repository, so it keeps the list non-empty (an empty list would fall
         # back to the caller's own .github/sibling-repos).
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@24155c68b2084a6fc60767c203e3d1d8505198ca # dev on 2026-12-26
         with:
           env-flavor: nix
+          # Also the job's Nix and Git credential. The job outlives its hour:
+          # provision-repro-lock-siblings starts a refresher that renews it,
+          # for the same repositories, until the job ends.
           gh-token: ${{ steps.ci_token.outputs.token }}
-          # The job outlives the token's hour; with the App's id and key the
-          # credential broker re-mints the Nix GitHub credential in place.
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
-          app-private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ secrets.ATTIC_TOKEN }}
@@ -250,6 +261,10 @@ jobs:
             echo "::error::the codetracer revision under test ($(git -C "${CT_DIR}" rev-parse HEAD)) predates provision-repro-lock-siblings' codetracer-dir input; move the pin forward."
             exit 1
           fi
+          if ! grep -q '^  repositories:' "${src}"; then
+            echo "::error::the codetracer revision under test ($(git -C "${CT_DIR}" rev-parse HEAD)) predates provision-repro-lock-siblings' repositories input, which limits its token; move the pin forward."
+            exit 1
+          fi
           mkdir -p "${GITHUB_WORKSPACE}/.php-downstream-actions/provision-repro-lock-siblings"
           cp "${src}" "${GITHUB_WORKSPACE}/.php-downstream-actions/provision-repro-lock-siblings/action.yml"
 
@@ -260,6 +275,12 @@ jobs:
           exclude: ${{ steps.plan.outputs.self }}
           test-siblings: ${{ steps.resolve.outputs.test-siblings }}
           root-default-shell: "false"
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-visual-replay
+            isonim-zgui
+            lldb-sys.rs
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 

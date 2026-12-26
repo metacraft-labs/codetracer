@@ -24,6 +24,12 @@
 # token expired, and Nix's Cargo git fetches at 07:14 got "Invalid username or
 # token". ci/test/github-token-freshness-test.sh drives this loop.
 #
+# WHAT IT MINTS. With GITHUB_TOKEN_REPOSITORIES set, a list of repository names
+# separated by newlines, commas or spaces, every token has `contents: read` on
+# these repositories and nothing else. A list that names nothing is an error.
+# Unset or empty: every repository of the App's installation, with the App's
+# permissions.
+#
 # Needs APP_ID and APP_PRIVATE_KEY in the environment, and openssl, curl and
 # jq on PATH. Runs until the job ends; the runner kills it then. The test sets
 # KEEP_REFRESHING_MINT_COMMAND to a command that prints a token, in place of
@@ -37,6 +43,17 @@ retry_after="${RETRY_AFTER:-60}"
 tick="${TICK:-15}"
 cred_dir="${MCL_JOB_CREDENTIALS_DIR:-}"
 
+# The body of the token request; none asks for the installation's full scope.
+token_request=()
+if [ -n "${GITHUB_TOKEN_REPOSITORIES:-}" ]; then
+	body="$(jq -cn --arg names "$GITHUB_TOKEN_REPOSITORIES" \
+		'[$names | splits("[\\s,]+") | select(. != "")] | if length == 0 then error("no repository is named") else {repositories: ., permissions: {contents: "read"}} end')" || {
+		echo "keep-refreshing: GITHUB_TOKEN_REPOSITORIES gives no token request; no token is minted" >&2
+		exit 1
+	}
+	token_request=(-H 'Content-Type: application/json' -d "$body")
+fi
+
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 
 mint_from_app() {
@@ -49,7 +66,9 @@ mint_from_app() {
 	jwt="$header.$payload.$signature"
 	installation="$(curl -fsS -H "Authorization: Bearer $jwt" -H 'Accept: application/vnd.github+json' \
 		"https://api.github.com/orgs/$owner/installation" | jq -r .id)" || return 1
+	# The `+` form: bash 3.2 (macOS) calls an empty array unset under `set -u`.
 	curl -fsS -X POST -H "Authorization: Bearer $jwt" -H 'Accept: application/vnd.github+json' \
+		${token_request[@]+"${token_request[@]}"} \
 		"https://api.github.com/app/installations/$installation/access_tokens" | jq -r .token
 }
 

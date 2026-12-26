@@ -32,7 +32,10 @@
 #      by name, on a checkout missing any of them;
 #   5. no sibling is cloned at a revision the workflow writes itself, and the
 #      calling repo is excluded from provisioning;
-#   6. MUTATIONS of copies of the real file, each of which must be rejected,
+#   6. the job's token and the one provision-repro-lock-siblings mints name the
+#      same repositories with `contents: read`, and no other step gets the App
+#      key;
+#   7. MUTATIONS of copies of the real file, each of which must be rejected,
 #      plus a positive control on the unmutated copy.
 #
 # Run: bash ci/test/php-recorder-downstream-workflow-test.sh
@@ -46,7 +49,10 @@ CALLER="${PHP_RECORDER_DOWNSTREAM_CALLER:-$REPO_ROOT/../codetracer-php-recorder/
 SHA=0123456789abcdef0123456789abcdef01234567
 
 pass=0 failn=0
-ok() { pass=$((pass + 1)); echo "  ok   $1"; }
+ok() {
+	pass=$((pass + 1))
+	echo "  ok   $1"
+}
 fail() {
 	failn=$((failn + 1))
 	echo "  FAIL $1"
@@ -124,13 +130,17 @@ run_plan() {
 # plan_violations FILE -> one line per broken plan-step property; empty = good.
 plan_violations() {
 	local f="$1" r
-	[ -n "$(step_script "Plan the workspace layout" "$f")" ] || { echo "no 'Plan the workspace layout' run: block"; return; }
+	[ -n "$(step_script "Plan the workspace layout" "$f")" ] || {
+		echo "no 'Plan the workspace layout' run: block"
+		return
+	}
 	if grep -q '\${{' <<<"$(step_script "Plan the workspace layout" "$f")"; then
 		echo "the plan step's script interpolates \${{ }} (inputs must come through env:)"
 	fi
 	r="$(run_plan "$f" codetracer-php-recorder "$SHA")"
 	case "$r" in
-	"0|"*) grep -qx "ct-rev=$SHA" <<<"$r" || echo "accepted a 40-hex revision but emitted no ct-rev=$SHA"
+	"0|"*)
+		grep -qx "ct-rev=$SHA" <<<"$r" || echo "accepted a 40-hex revision but emitted no ct-rev=$SHA"
 		grep -qE '^ct-dir=.*/codetracer$' <<<"$r" || echo "ct-dir is not the codetracer sibling"
 		for s in codetracer-trace-format codetracer-trace-format-nim codetracer-native-recorder; do
 			grep -qx "$s" <<<"$r" || echo "planned siblings lack $s"
@@ -140,7 +150,8 @@ plan_violations() {
 		fi
 		if grep -qx 'codetracer-php-recorder' <<<"$(sed -n '/^siblings<</,/_EOF$/p' <<<"$r")"; then
 			echo "the calling repo is planned as its own sibling"
-		fi ;;
+		fi
+		;;
 	*) echo "refused codetracer-php-recorder with a 40-hex revision: $(head -3 <<<"$r" | tr '\n' ' ')" ;;
 	esac
 	for bad in dev agents "${SHA:0:12}" "${SHA^^}" "" "refs/heads/dev"; do
@@ -182,7 +193,10 @@ run_refusal() {
 	mkdir -p "$ct/.github/actions/provision-repro-lock-siblings"
 	git init -q "$ct"
 	git -C "$ct" -c user.email=t@t -c user.name=t commit -q --allow-empty -m fixture
-	for s in $(refusal_list "$1"); do mkdir -p "$ct/$(dirname "$s")"; : >"$ct/$s"; done
+	for s in $(refusal_list "$1"); do
+		mkdir -p "$ct/$(dirname "$s")"
+		: >"$ct/$s"
+	done
 	printf 'test-php-recorder-consumers:\n  bash ci/test/php-recorder-consumers.sh\n' >"$ct/justfile"
 	printf 'inputs:\n  codetracer-dir:\n' >"$ct/.github/actions/provision-repro-lock-siblings/action.yml"
 	case "$2" in
@@ -192,6 +206,39 @@ run_refusal() {
 	esac
 	step_script "Refuse a codetracer revision that predates this lane" "$1" >"$TMP/refuse.sh"
 	CT_DIR="$ct" bash "$TMP/refuse.sh" >"$TMP/refuse.out" 2>&1
+}
+
+# named_repositories FILE STEP -> the `repositories:` list of that step, one per
+# line. repository_step FILE STEP -> that step's text without comments.
+repository_step() {
+	strip_cr "$1" | awk -v want="      - name: $2" '
+		$0 == want { s=1; next }
+		s && /^      - name: / { exit }
+		s && !/^[[:space:]]*#/ { print }
+	'
+}
+named_repositories() {
+	repository_step "$1" "$2" | awk '
+		/^          repositories: \|$/ { l=1; next }
+		l && /^            [^ ]/ { print $1; next }
+		{ l=0 }
+	'
+}
+
+# token_violations FILE -> both tokens are limited to one list, and no other
+# step gets the App key.
+token_violations() {
+	local f="$1" mint="Mint installation token for cross-repo sibling access"
+	local clone="Clone the public siblings from codetracer's locks" list
+	list="$(named_repositories "$f" "$mint")"
+	local repo
+	for repo in codetracer-native-recorder lldb-sys.rs; do
+		grep -qx "$repo" <<<"$list" || echo "the token does not name $repo"
+	done
+	grep -qx '          permission-contents: read' <<<"$(repository_step "$f" "$mint")" || echo "the token is not limited to contents: read"
+	[ "$list" = "$(named_repositories "$f" "$clone")" ] || echo "provision-repro-lock-siblings is given another repository list than the token"
+	[ "$(strip_cr "$f" | grep -c 'private-key: \${{ secrets')" -eq 2 ] || echo "a step other than the mint and the provisioning gets the App key"
+	grep -q "grep -q '^  repositories:' \"\${src}\"" <<<"$(strip_cr "$f")" || echo "an action without a repositories input is not refused"
 }
 
 # static_violations FILE -> the remaining one-line properties.
@@ -216,6 +263,7 @@ all_violations() {
 	plan_violations "$1"
 	coverage_violations "$1"
 	static_violations "$1"
+	token_violations "$1"
 	local s
 	for s in $(refusal_list "$1") recipe; do
 		if run_refusal "$1" "$s"; then echo "the refusal step accepted a checkout without $s"; fi
@@ -224,7 +272,10 @@ all_violations() {
 }
 
 echo "== the reusable workflow"
-[ -f "$REUSABLE" ] || { fail "$REUSABLE exists"; exit 1; }
+[ -f "$REUSABLE" ] || {
+	fail "$REUSABLE exists"
+	exit 1
+}
 v="$(all_violations "$REUSABLE")"
 if [ -z "$v" ]; then ok "plan, checkout pin, inputs, refusal coverage and provisioning hold"; else fail "the reusable workflow" "${v//$'\n'/$'\n'       }"; fi
 if [ "$(run_scripts "$REUSABLE" | sort -u | grep -c .)" -ge 5 ]; then
@@ -342,7 +393,10 @@ echo "== mutations (each must be rejected)"
 mutate() { # NAME SED-EXPR
 	local m="$TMP/mut.yml"
 	sed -E "$2" "$REUSABLE" >"$m"
-	if cmp -s "$m" "$REUSABLE"; then fail "mutation '$1' changed nothing (the mutation is stale)"; return; fi
+	if cmp -s "$m" "$REUSABLE"; then
+		fail "mutation '$1' changed nothing (the mutation is stale)"
+		return
+	fi
 	if [ -n "$(all_violations "$m")" ]; then ok "rejected: $1"; else fail "NOT rejected: $1"; fi
 }
 mutate "the revision check accepts a branch" 's/if ! \[\[ "\$\{CT_REV\}" =~ \^\[0-9a-f\]\{40\}\$ \]\]; then/if false; then/'
@@ -356,6 +410,11 @@ mutate "the calling repo is not excluded" 's/exclude: \$\{\{ steps.plan.outputs.
 mutate "a sibling is pinned in the workflow" 's/^            echo "codetracer-native-recorder"$/            echo "codetracer-native-recorder=1111111111111111111111111111111111111111"/'
 mutate "a second, optional input appears" 's/^    secrets:$/      codetracer-ref:\n        required: false\n        type: string\n    secrets:/'
 mutate "the job loses its timeout" '/^    timeout-minutes: /d'
+mutate "the token names no repositories" '/^          owner: metacraft-labs$/,/^          permission-contents:/{/repositories:|^            /d}'
+mutate "the token has every permission" '/^          permission-contents: read$/d'
+mutate "the two tokens name different repositories" '0,/^            lldb-sys.rs$/{/^            lldb-sys.rs$/d}'
+mutate "setup-dev-env gets the App key" 's/^          env-flavor: nix$/&\n          app-private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}/'
+mutate "an action without a repositories input is used" "s/grep -q '\^  repositories:'/true '^  repositories:'/"
 cp "$REUSABLE" "$TMP/control.yml"
 if [ -z "$(all_violations "$TMP/control.yml")" ]; then ok "POSITIVE CONTROL: the unmutated copy passes"; else fail "POSITIVE CONTROL: the unmutated copy passes"; fi
 

@@ -12,7 +12,10 @@
 #   * the helper hands a young token out as is and asks for nothing;
 #   * the helper, given a token older than CT_GITHUB_TOKEN_MAX_AGE, asks the
 #     refresher for a new one and hands out THAT;
-#   * with no refresher running it says so on stderr instead of hanging.
+#   * with no refresher running it says so on stderr instead of hanging;
+#   * the App exchange asks for `contents: read` on the repositories in
+#     GITHUB_TOKEN_REPOSITORIES, at start and on every renewal, for the whole
+#     installation without them, and for nothing when the list names none.
 # GPUI shard 20 of run 43996043232 is the case: Nix's Cargo git fetches 88
 # minutes into the job got "Invalid username or token".
 set -euo pipefail
@@ -138,6 +141,56 @@ out="$(helper "$d" CT_GITHUB_TOKEN_MAX_AGE=2700 CT_GITHUB_TOKEN_WAIT=30 2>"$d/he
 check "returned at once" "waited for a refresher that is not running" test $(($(date +%s) - start)) -lt 5
 check "said why on stderr" "no warning: $(cat "$d/helper.err")" grep -q "50 minutes old and was not renewed" "$d/helper.err"
 check "handed out what there is" "helper said: $out" same "$out" "$(printf 'username=x-access-token\npassword=tok2')"
+
+echo "the App exchange asks for the named repositories only"
+# curl and openssl are stand-ins; the request body is what GitHub would get.
+mkdir -p "$work/bin"
+cat >"$work/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+body=none
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-d) body="$2" && shift ;;
+	https://*) url="$1" ;;
+	esac
+	shift
+done
+case "$url" in
+*/orgs/metacraft-labs/installation) echo '{"id":7}' ;;
+*/app/installations/7/access_tokens)
+	echo "$body" >>"$REQUESTS"
+	echo "{\"token\":\"tok$(grep -c '' "$REQUESTS")\"}"
+	;;
+*) exit 22 ;;
+esac
+STUB
+printf '#!/usr/bin/env bash\ncat >/dev/null\necho x\n' >"$work/bin/openssl"
+chmod +x "$work/bin/curl" "$work/bin/openssl"
+start_app_refresher() { # DIR REPOSITORIES
+	HOME="$1/home" MCL_JOB_CREDENTIALS_DIR="$1/cred" APP_ID=test APP_PRIVATE_KEY=test \
+		GITHUB_TOKEN_REPOSITORIES="$2" REQUESTS="$1/requests" PATH="$work/bin:$PATH" \
+		REFRESH_AFTER=2 RETRY_AFTER=1 TICK=1 \
+		bash .github/actions/refresh-github-token/keep-refreshing.sh 2>"$1/refresher.log" &
+	refresher=$!
+}
+narrowed='{"repositories":["one","two.rs","three"],"permissions":{"contents":"read"}}'
+for scope in named whole; do
+	d="$(new_cred_dir "scope-$scope")"
+	names="" want=none
+	[ "$scope" = whole ] || names=$'one\ntwo.rs, three\n' want="$narrowed"
+	start_app_refresher "$d" "$names"
+	wait_for_token "$d" 10 tok2 || fail "$scope: no second mint: $(cat "$d/refresher.log")"
+	stop_refresher
+	check "$scope: the first mint and the renewal ask for $want" "$scope: asked for $(cat "$d/requests")" \
+		same "$(sort -u "$d/requests")" "$want"
+done
+d="$(new_cred_dir scope-empty)"
+start_app_refresher "$d" $' ,\n'
+rc=0
+wait "$refresher" || rc=$?
+refresher=""
+check "a list that names nothing stops the refresher before any mint" "rc=$rc, requests: $(cat "$d/requests" 2>/dev/null)" \
+	test "$rc" -ne 0 -a ! -e "$d/requests"
 
 echo
 if [ "$failures" -gt 0 ]; then
