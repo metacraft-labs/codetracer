@@ -9,6 +9,7 @@
 
 import std/[httpclient, importutils, net, os, strutils, tempfiles]
 import ../utilities/bounded_http
+import ../../common/tls_peer_name
 
 proc putBytes*(url: string, fileData: string): string =
   ## Uploads ``fileData`` to the presigned ``url`` via HTTP PUT.
@@ -37,9 +38,12 @@ proc putBytes*(url: string, fileData: string): string =
       problem.replace("download URL", "upload URL") & ".")
   let fileSize = fileData.len
 
-  let client = newHttpClient(
-    maxRedirects = 0,
-    sslContext = newContext(verifyMode = CVerifyPeer))
+  # For https the server's certificate must name the URL's host, checked
+  # during the handshake, before any of the upload is sent.
+  let context =
+    try: contextForUrl(url)
+    except PeerNameError as e: raise newException(IOError, "Refusing to upload: " & e.msg)
+  let client = newHttpClient(maxRedirects = 0, sslContext = context)
   defer: client.close()
 
   client.headers = newHttpHeaders({

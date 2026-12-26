@@ -20,6 +20,8 @@ import std/[algorithm, base64, httpclient, json, options, os, strutils, tables, 
 
 import ../common/[extension_archive, extension_signature_wire, extensions_config, plugin_model]
 import ./extensions_openssl
+when defined(ssl):
+  import ../common/tls_peer_name
 import ./launch/[component_roots, grant_store, plugin_components]
 
 type
@@ -435,8 +437,16 @@ proc marketplaceBase*(cfg: ExtensionsConfig): tuple[ok: bool, url: string, error
 proc buildClient(cfg: ExtensionsConfig; targetUrl: string; timeoutMs = 15000): HttpClient =
   ## The marketplace token is attached ONLY when `targetUrl` has exactly the
   ## configured marketplace origin. Redirects are never followed, so a
-  ## credentialed request cannot be bounced to another origin.
-  result = newHttpClient(timeout = timeoutMs, maxRedirects = 0)
+  ## credentialed request cannot be bounced to another origin. The client is
+  ## for `targetUrl`'s host only: for https the server's certificate must name
+  ## that host, checked during the handshake, before any of a request is sent.
+  ## Raises when no such client can be made; callers build it inside their
+  ## `try`, so that is an ordinary failed request.
+  when defined(ssl):
+    result = newHttpClient(timeout = timeoutMs, maxRedirects = 0,
+                           sslContext = contextForUrl(targetUrl))
+  else:
+    result = newHttpClient(timeout = timeoutMs, maxRedirects = 0)
   var hdrs = newHttpHeaders({
     "Accept": "application/json",
     "User-Agent": "codetracer-extensions/1.0",
@@ -516,8 +526,9 @@ proc searchMarketplace*(
       return
     return MarketplaceSearchResult(ok: false, error: "offline mode enabled and no cached search results available")
 
-  let client = buildClient(cfg, url)
+  var client: HttpClient
   try:
+    client = buildClient(cfg, url)
     let resp = client.get(url)
     if resp.code != Http200:
       return MarketplaceSearchResult(ok: false, error: extractApiError(resp.status, resp.body))
@@ -532,7 +543,8 @@ proc searchMarketplace*(
       return
     result = MarketplaceSearchResult(ok: false, error: "marketplace unreachable (" & baseUrl & "): " & e.msg)
   finally:
-    client.close()
+    if not client.isNil:
+      client.close()
 
 proc fetchExtensionDetail*(
     cfg: ExtensionsConfig;
@@ -558,8 +570,9 @@ proc fetchExtensionDetail*(
         discard
     return MarketplaceDetailResult(ok: false, error: "offline mode enabled and extension metadata is not cached")
 
-  let client = buildClient(cfg, url)
+  var client: HttpClient
   try:
+    client = buildClient(cfg, url)
     let resp = client.get(url)
     if resp.code != Http200:
       return MarketplaceDetailResult(ok: false, error: extractApiError(resp.status, resp.body))
@@ -575,7 +588,8 @@ proc fetchExtensionDetail*(
         discard
     MarketplaceDetailResult(ok: false, error: "marketplace unreachable (" & baseUrl & "): " & e.msg)
   finally:
-    client.close()
+    if not client.isNil:
+      client.close()
 
 # ---------------------------------------------------------------------------
 # Manifest extraction & installation (atomic, verified BEFORE extraction)
@@ -955,12 +969,13 @@ proc installExtensionFromMarketplace*(
     return ExtensionInstallResult(ok: false, integrityFailure: true,
       error: "refusing package download URL: " & dlCheck.error.replace("marketplace_url", "download URL"))
 
-  let client = buildClient(cfg, downloadUrl, timeoutMs = 30000)
-  client.headers["Accept"] = "application/octet-stream"
+  var client: HttpClient
   var rawBody: string
   var headerSha = ""
   var headerSig = ""
   try:
+    client = buildClient(cfg, downloadUrl, timeoutMs = 30000)
+    client.headers["Accept"] = "application/octet-stream"
     let resp = client.get(downloadUrl)
     if resp.code != Http200:
       return ExtensionInstallResult(ok: false, error: extractApiError(resp.status, resp.body))
@@ -972,7 +987,8 @@ proc installExtensionFromMarketplace*(
   except CatchableError as e:
     return ExtensionInstallResult(ok: false, error: "download failed from " & downloadUrl & ": " & e.msg)
   finally:
-    client.close()
+    if not client.isNil:
+      client.close()
 
   let bytes = stringToBytes(rawBody)
   let actualSha = sha256Hex(bytes)
@@ -1286,9 +1302,10 @@ proc publishExtensionArchive*(
     "archive_base64": base64.encode(raw),
   }
 
-  let client = buildClient(effCfg, url, timeoutMs = 30000)
-  client.headers["Content-Type"] = "application/json"
+  var client: HttpClient
   try:
+    client = buildClient(effCfg, url, timeoutMs = 30000)
+    client.headers["Content-Type"] = "application/json"
     let resp = client.post(url, body = $payload)
     if resp.code != Http201 and resp.code != Http200:
       return ExtensionPublishResult(ok: false, error: extractApiError(resp.status, resp.body))
@@ -1305,4 +1322,5 @@ proc publishExtensionArchive*(
   except CatchableError as e:
     ExtensionPublishResult(ok: false, error: "publish failed: " & e.msg)
   finally:
-    client.close()
+    if not client.isNil:
+      client.close()

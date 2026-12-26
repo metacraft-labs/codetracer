@@ -37,11 +37,16 @@
 ## environment; this module is held to the same rule by inspection, and
 ## `oidc_test.nim` asserts it mechanically.
 ##
+## The issuer's certificate must chain to that CA (or the system's store)
+## and name the issuer's host; `boundedRequestAsync` checks both during the
+## handshake, before any of the request is sent, with one context per host and
+## CA file in each thread.
+##
 ## There is deliberately **no** "skip verification" argument. A caller that
 ## needs a private CA passes its certificate; a caller that wants no
 ## verification has to write that itself, in the open.
 
-import std/[asyncdispatch, httpclient, net]
+import std/[asyncdispatch, httpclient]
 import ../utilities/bounded_http
 import nim_everywhere/http
 import nim_everywhere/platform
@@ -65,16 +70,6 @@ const
     ## here so that a caller distinguishing "the issuer said no" from "the
     ## issuer was not reached" reads the same number on both backends. It is
     ## outside the HTTP status space on purpose.
-
-proc newSslContextOrNil(caFile: string): SslContext =
-  ## A context pinned to one CA bundle, or `nil` to mean "the system store".
-  ##
-  ## `nil` is `boundedRequestAsync`'s "verify against the system store" (one
-  ## context per thread, made once), so the ordinary production path adds
-  ## nothing and a private CA is strictly additive.
-  if caFile.len == 0:
-    return nil
-  newContext(verifyMode = CVerifyPeer, caFile = caFile)
 
 func toStdMethod(m: platform.HttpMethod): httpclient.HttpMethod =
   ## nim-everywhere's four verbs onto `std/httpclient`'s enum. An exhaustive
@@ -105,22 +100,12 @@ proc performRequest(request: HttpRequest; caFile: string;
   for h in request.headers:
     headers[h.name] = h.value
 
-  var context: SslContext
-  try:
-    context = newSslContextOrNil(caFile)
-  except CatchableError as err:
-    # Almost always the CA file: `newContext` raises when it cannot read it,
-    # and a caller that mistyped the path should learn that rather than see a
-    # connection error.
-    return response(TransportFailureStatus,
-      "the HTTP client could not be created: " & err.msg)
-
   try:
     # The headers go with this one request, not with a client that could
     # carry them anywhere else.
     let reply = await boundedRequestAsync(request.url, MaxIssuerAnswerBytes,
       httpMethod = toStdMethod(request.httpMethod), body = request.body,
-      headers = headers, deadlineMs = timeoutMs, sslContext = context)
+      headers = headers, deadlineMs = timeoutMs, caFile = caFile)
     var outHeaders: seq[HttpHeader]
     for name, value in reply.headers.pairs:
       outHeaders.add header(name, value)

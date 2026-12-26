@@ -41,12 +41,7 @@ else:
   import std/tempfiles
 
 when defined(ssl):
-  type TlsContext* = SslContext
-    ## The TLS settings a client verifies peers with: `net.SslContext`.
-else:
-  type TlsContext* = ref object
-    ## A build without TLS (no `-d:ssl`) has no TLS settings; an `https://`
-    ## URL then fails when it is connected to.
+  import ../../common/tls_peer_name
 
 type
   DownloadRefusal* = enum
@@ -161,32 +156,30 @@ template removingOnRaise*(dir: string, body: untyped) =
     raise e
 
 when defined(ssl):
-  var defaultVerifyingContext {.threadvar.}: SslContext
+  proc boundContext(url, caFile: string): SslContext =
+    ## `contextForUrl`, with a name that cannot be bound refused like a URL.
+    try:
+      contextForUrl(url, caFile)
+    except PeerNameError as e:
+      refuse(drUrl, e.msg)
 
-  proc verifyingContext(given: TlsContext): SslContext =
-    ## `given`, or else this thread's one context that verifies peers against
-    ## the system's store, made when first needed.
-    if not given.isNil:
-      return given
-    if defaultVerifyingContext.isNil:
-      defaultVerifyingContext = newContext(verifyMode = CVerifyPeer)
-    defaultVerifyingContext
-
-proc newDownloadClient*(timeoutMs = DownloadReadTimeoutMs,
-                        sslContext: TlsContext = nil): HttpClient =
-  ## An HTTP client that follows no redirect and verifies TLS peers (with
-  ## `sslContext` when one is given, else against the system's store). It
-  ## carries no credential of any other client.
+proc newDownloadClient*(url: string; timeoutMs = DownloadReadTimeoutMs;
+                        caFile = ""): HttpClient =
+  ## An HTTP client for `url`'s host that follows no redirect. For `https` it
+  ## verifies the server's certificate (against `caFile` when one is named,
+  ## else the system's store) and accepts only a certificate for that host
+  ## (`tls_peer_name.contextForUrl`), checked during the handshake, before
+  ## any of a request is sent. It carries no credential of any other client.
   when defined(ssl):
-    newHttpClient(maxRedirects = 0, sslContext = verifyingContext(sslContext),
+    newHttpClient(maxRedirects = 0, sslContext = boundContext(url, caFile),
                   timeout = timeoutMs)
   else:
     newHttpClient(maxRedirects = 0, timeout = timeoutMs)
 
-proc newAsyncDownloadClient(sslContext: TlsContext): AsyncHttpClient =
+proc newAsyncDownloadClient(url, caFile: string): AsyncHttpClient =
   ## `newDownloadClient` for the event loop.
   when defined(ssl):
-    newAsyncHttpClient(maxRedirects = 0, sslContext = verifyingContext(sslContext))
+    newAsyncHttpClient(maxRedirects = 0, sslContext = boundContext(url, caFile))
   else:
     newAsyncHttpClient(maxRedirects = 0)
 
@@ -395,12 +388,12 @@ proc readHead[R](x: ExchangeOf, resp: R) =
 
 proc openExchange(what, url: string, httpMethod: HttpMethod, body: string,
                   headers: HttpHeaders, deadlineMs: int,
-                  sslContext: TlsContext): Exchange =
+                  caFile: string): Exchange =
   ## Sends the request and reads the answer's status line and headers.
   if deadlineMs < 1:
     refuse(drTimeout, "the " & what & " deadline is not positive")
   result = Exchange(what: what, started: getMonoTime(), deadlineMs: deadlineMs)
-  result.client = newDownloadClient(min(DownloadReadTimeoutMs, deadlineMs), sslContext)
+  result.client = newDownloadClient(url, min(DownloadReadTimeoutMs, deadlineMs), caFile)
   try:
     privateAccess(HttpClientBase)
     result.client.getBody = false
@@ -426,7 +419,7 @@ proc streamDownload*(url: string, maxBytes: int64,
     refuse(drUrl, "Refusing to download: " & problem & ".")
   if maxBytes < 0:
     refuse(drTooLarge, "the download limit is negative")
-  let x = openExchange("download", url, HttpGet, "", headers, deadlineMs, nil)
+  let x = openExchange("download", url, HttpGet, "", headers, deadlineMs, "")
   defer: x.client.close()
   if x.code >= 300 and x.code < 400:
     refuse(drRedirect, "Refusing to follow a redirect (HTTP " & $x.code &
@@ -450,7 +443,7 @@ type
 proc boundedRequest*(url: string, maxBytes: int64, httpMethod = HttpGet,
                      body = "", headers: HttpHeaders = nil,
                      deadlineMs = DefaultRequestDeadlineMs,
-                     sslContext: TlsContext = nil,
+                     caFile = "",
                      sink: proc (chunk: string) {.closure.} = nil): BoundedResponse =
   ## Sends one request to `url`, as given (each caller keeps its own rule for
   ## the URLs it accepts), and reads the answer:
@@ -463,11 +456,13 @@ proc boundedRequest*(url: string, maxBytes: int64, httpMethod = HttpGet,
   ## * each read of the answer waits at most `DownloadReadTimeoutMs` (or
   ##   `deadlineMs`, when that is shorter), and a body still coming
   ##   `deadlineMs` after the request was sent is refused (`drTimeout`).
-  ## Headers go with this one request only. TLS peers are verified, with
-  ## `sslContext` when one is given. Raises `DownloadRefused`; network errors
-  ## propagate as they are.
+  ## Headers go with this one request only. For `https` the server's
+  ## certificate is verified (against `caFile` when one is named, else the
+  ## system's store) and must name `url`'s host, checked during the
+  ## handshake, before any of the request is sent. Raises `DownloadRefused`;
+  ## network errors propagate as they are.
   checkedRequest(url, maxBytes, deadlineMs)
-  let x = openExchange("answer", url, httpMethod, body, headers, deadlineMs, sslContext)
+  let x = openExchange("answer", url, httpMethod, body, headers, deadlineMs, caFile)
   defer: x.client.close()
   result.code = x.code
   result.status = x.status
@@ -484,7 +479,9 @@ proc refuseUnanswered(deadlineMs: int) {.noreturn.} =
 proc connectWithin(x: AsyncExchange, url: string) {.async.} =
   ## Connects `x`'s client to `url`'s host and port within the deadline, as
   ## `std/httpclient` would (`asyncnet.dial`, then TLS for `https`), and
-  ## gives it the connection, which its request then uses. A connection made
+  ## gives it the connection, which its request then uses. The client's
+  ## context accepts only a certificate for the URL's host
+  ## (`newAsyncDownloadClient`). A connection made
   ## only after the deadline is closed as soon as it is made.
   privateAccess(HttpClientBase)
   let u = parseUri(url)
@@ -518,7 +515,7 @@ proc connectWithin(x: AsyncExchange, url: string) {.async.} =
 proc boundedRequestAsync*(url: string, maxBytes: int64, httpMethod = HttpGet,
                           body = "", headers: HttpHeaders = nil,
                           deadlineMs = DefaultRequestDeadlineMs,
-                          sslContext: TlsContext = nil): Future[BoundedResponse] {.async.} =
+                          caFile = ""): Future[BoundedResponse] {.async.} =
   ## `boundedRequest` for a caller on the event loop, with the same rules and
   ## refusals, keeping the body in memory. Here `deadlineMs` also bounds
   ## everything before the body: connecting (to each of the host's addresses
@@ -530,7 +527,7 @@ proc boundedRequestAsync*(url: string, maxBytes: int64, httpMethod = HttpGet,
   ## bound.
   checkedRequest(url, maxBytes, deadlineMs)
   let x = AsyncExchange(what: "answer", started: getMonoTime(), deadlineMs: deadlineMs)
-  x.client = newAsyncDownloadClient(sslContext)
+  x.client = newAsyncDownloadClient(url, caFile)
   try:
     privateAccess(HttpClientBase)
     x.client.getBody = false

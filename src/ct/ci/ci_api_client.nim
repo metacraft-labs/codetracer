@@ -27,6 +27,7 @@ import nimcrypto/[sha2, hash]
 import ../online_sharing/api_client
 import ../utilities/bounded_http
 import ci_safe_file
+import ../../common/tls_peer_name
 
 type
   CreateRunRequest* = object
@@ -979,16 +980,24 @@ proc putPresignedUpload*(uploadUrl, uploadUrlExpiresAt: string,
   ## carries exactly the signed `uploadHeaders`. The URL itself carries the
   ## authorization, so the request uses a fresh HTTP client: no Authorization
   ## header, cookie or other CI credential is sent, and redirects are not
-  ## followed. A non-2xx response raises `CIApiError`.
+  ## followed. For https the storage server's certificate must name the URL's
+  ## host, checked during the handshake, before any of the upload is sent. A
+  ## non-2xx response, or a host whose name cannot be checked, raises
+  ## `CIApiError`.
   validatePresignedUploadUrl(uploadUrl)
   validateUploadUrlExpiry(uploadUrlExpiresAt, now)
   validateUploadHeaders(uploadHeaders, bytes)
   var hdrs = newHttpHeaders()
   for (k, v) in uploadHeaders:
     hdrs[k] = v.strip()
+  var context: SslContext
+  try:
+    context = contextForUrl(uploadUrl)
+  except PeerNameError as e:
+    raise newClientSideError("Refusing to upload: " & e.msg, "upload_refused")
   var http = newHttpClient(
     maxRedirects = 0,
-    sslContext = newContext(verifyMode = CVerifyPeer),
+    sslContext = context,
     headers = hdrs)
   defer: http.close()
   let resp = http.request(uploadUrl, httpMethod = HttpPut, body = bytes)

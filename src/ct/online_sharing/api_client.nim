@@ -47,6 +47,7 @@
 import std/[httpclient, json, net, options, strformat, strutils]
 import collab_invite_url
 import artifact_transfer
+import ../../common/tls_peer_name
 
 export collab_invite_url
 export artifact_transfer
@@ -153,12 +154,15 @@ proc initApiClient*(baseRemoteAddress: string): ApiClient =
   ##
   ## The client follows no redirect: its requests carry the user's bearer
   ## token, and a redirect would send them to a URL the user never chose. A
-  ## 3xx answer is reported like any other non-2xx status.
+  ## 3xx answer is reported like any other non-2xx status. For https the
+  ## server's certificate must name the host of ``baseRemoteAddress``, checked
+  ## during the handshake, before any of a request is sent; the client is for
+  ## that host only. Raises ``PeerNameError`` when that check cannot be set up.
   let baseUrl = baseRemoteAddress.strip(chars = {'/'})
   result.baseApiUrl = baseUrl & "/api/v1/"
   result.httpClient = newHttpClient(
     maxRedirects = 0,
-    sslContext = newContext(verifyMode = CVerifyPeer))
+    sslContext = contextForUrl(result.baseApiUrl))
 
 proc close*(client: var ApiClient) =
   client.httpClient.close()
