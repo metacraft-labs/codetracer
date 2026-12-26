@@ -8,7 +8,8 @@ import
   trace_container,
   trace_kind,
   ../utilities/[ language_detection, bounded_http ],
-  storage_fetch
+  storage_fetch,
+  container_file_import
 
 
 # hosts a codetracer server that can be accessed in the browser
@@ -258,15 +259,14 @@ proc parseIdleTimeoutMs*(raw: string): IdleTimeoutResult =
 
   return okResult(base * multiplier)
 
-proc importCtFile(ctFilePath: string): string =
+proc importCtFile(ctFilePath: string; privateFolder = false): string =
   ## M-REC-2: returns the UUIDv7 recording-id assigned by importTrace.
-  ## Import a standalone .ct file by creating a minimal trace folder
-  ## around it and importing into the database.
-  ##
-  ## Copies the entire parent directory contents (not just the .ct file)
-  ## so that companion files such as `binaries/` and source files are
-  ## preserved (links and special files are not copied). The container is
-  ## not enriched with binaries from this machine (`ct upload` does that).
+  ## Import a container file named on its own (`container_file_import`):
+  ## the container, and the rest of its recording only when the file's
+  ## folder is that recording's own folder: `privateFolder`, a folder made
+  ## for this one download that holds only what its storage manifest names,
+  ## or a recording's folder. The container is not enriched with binaries
+  ## from this machine (`ct upload` does that).
   ##
   ## Returns the assigned trace ID.
   # A new private folder for this import alone, removed once the import has
@@ -276,73 +276,19 @@ proc importCtFile(ctFilePath: string): string =
   defer:
     try: removeDir(tempDir) except CatchableError: discard
 
-  # Copy the entire source directory into the temp folder so that
-  # companion artifacts (binaries/, source files, etc.) are available
-  # for the import.
-  # The folder of the file the user named, resolved: the argument is the
-  # user's, not the recording's, and may be a link (`latest/trace.ct`).
-  let ctFile =
-    try: expandFilename(ctFilePath)
-    except OSError: absolutePath(ctFilePath)
-  let sourceDir = ctFile.parentDir
-  copyRecordingTree(sourceDir, tempDir)
-
-  # Ensure the .ct file is named trace.ct for the import machinery; its
-  # name is the resolved file's (`latest.ct` may be a link to `run/rec.ct`).
-  let ctFileName = ctFile.extractFilename
-  if ctFileName != "trace.ct":
-    let copiedCtPath = tempDir / ctFileName
-    if fileExists(copiedCtPath):
-      moveFile(copiedCtPath, tempDir / "trace.ct")
-
   # No MCR enrichment here: it adds the binaries the recording names, read
   # from this machine, into the container, so it is done only for an upload
   # (`ct upload`), never for a recording that is imported or hosted.
 
-  # M-REC-1.5: importTrace now reads metadata from the CTFS `meta.dat`
-  # directly — no more legacy JSON sidecar bridge files.
-  # A container the reader refuses raises here with the reader's reason;
-  # the caller reports it (`importOrQuit` for `--trace-path`, the manifest
+  # A container the reader refuses raises with the reader's reason; the
+  # caller reports it (`importOrQuit` for `--trace-path`, the manifest
   # handler for a manifest).
-  let ctfsSourcesExtracted =
-    materializeCtfsSources(tempDir / "trace.ct", tempDir)
-  if ctfsSourcesExtracted:
-    echo "ct host: extracted CTFS source metadata"
-
-  if not fileExists(tempDir / "paths.json"):
-    writeFile(tempDir / "paths.json", "[]")
-
-  normalizeRecordingPathList(tempDir, recordingRoot = absolutePath(sourceDir))
-
-  # Copy source files into files/ subdirectory if not already present.
-  # This mirrors the layout expected by the frontend for source display.
-  if not dirExists(tempDir / "files"):
-    for entry in walkDir(tempDir):
-      if entry.kind == pcFile:
-        let ext = entry.path.splitFile.ext.toLowerAscii
-        if ext in [".c", ".cpp", ".h", ".hpp", ".rs", ".py", ".rb", ".nim", ".js", ".ts"]:
-          let name = recordingPathName(
-            sourceDir & "/" & entry.path.extractFilename, absoluteAsName = true)
-          let target = newRecordingFile(tempDir, name)
-          if target.len > 0 and isPlainFile(entry.path):
-            copyFile(entry.path, target)
-
-  # `importTrace` reads `meta.dat` itself, so a container that opened above
-  # can still be refused here (a `meta.dat` version this reader does not
-  # read, or none at all); that raises to the caller, as above.
-  let trace = importTrace(
-    tempDir,
-    NO_RECORDING_ID,
-    NO_PID,
-    LangUnknown,
-    traceKind = "rr")
+  let trace = importContainerFile(ctFilePath, tempDir,
+    folderIsRecording = privateFolder,
+    report = proc(message: string) = echo "ct host: ", message)
   if trace.isNil:
     echo "ct host: error: failed to import trace from ", ctFilePath
     quit(1)
-
-  let importedCtPath = $trace.outputFolder / "trace.ct"
-  if fileExists(tempDir / "trace.ct") and not fileExists(importedCtPath):
-    copyFile(tempDir / "trace.ct", importedCtPath)
 
   result = trace.recordingId
 
@@ -937,7 +883,8 @@ proc importDownloadedCtFile(path: string): string =
   ## `importCtFile` for a `.ct` file fetched from storage into a private
   ## folder of its own (`writeStorageObjectToTemp…`): the folder is removed
   ## once the import returns or raises, as the import keeps a copy.
-  importFromPrivateFolder(path, importCtFile)
+  importFromPrivateFolder(path,
+    proc(file: string): string = importCtFile(file, privateFolder = true))
 
 proc importMaterializedStorageObject(
     obj: JsonNode,
@@ -959,7 +906,7 @@ proc importMaterializedStorageObject(
   let traceFolder = findMaterializedTraceFolder(path)
   if traceFolder.len > 0:
     if traceFolder.endsWith(".ct"):
-      return importCtFile(traceFolder)
+      return importCtFile(traceFolder, privateFolder = true)
     else:
       return importTraceFolder(traceFolder)
   # The storage download writes the materialized payload plus its
@@ -1037,7 +984,7 @@ proc importShardedSegment(
     segmentFile.close()
 
   fetchStorageSupportFiles(segment, options, tempDir)
-  result = importCtFile(path)
+  result = importCtFile(path, privateFolder = true)
 
 proc resolveSharedManifest(
     manifestPath: string,

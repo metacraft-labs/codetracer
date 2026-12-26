@@ -239,21 +239,43 @@ function resolveChromiumPath(): string | undefined {
   return undefined;
 }
 
+/**
+ * Puts the recorded source and the request details below `folder`'s `files/`
+ * and writes the recording's path list, which names them by their recorded
+ * paths in `folder`.
+ */
+function writeRecordingSources(folder: string): void {
+  const filesDir = path.join(folder, "files");
+  fs.mkdirSync(filesDir, { recursive: true });
+  fs.copyFileSync(fixtureSourcePath, path.join(filesDir, "inventory_smoke.c"));
+  fs.copyFileSync(
+    fixtureRequestDetailsPath,
+    path.join(filesDir, "inventory-response.json"),
+  );
+  fs.writeFileSync(
+    path.join(folder, "trace_paths.json"),
+    JSON.stringify(
+      [
+        path.join(folder, "inventory_smoke.c"),
+        path.join(folder, "inventory-response.json"),
+      ],
+      null,
+      2,
+    ),
+  );
+}
+
 function prepareLocalMcrManifest(): { rootDir: string; manifestPath: string } {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "ct-m29-mcr-manifest-"));
   const objectDir = path.join(rootDir, "objects", "m25-inventory");
   fs.mkdirSync(objectDir, { recursive: true });
 
+  // The object is a recording folder: its container, its path list and the
+  // files the list names, below `files/`. A container's folder that is not
+  // its recording's gives the import nothing but the container.
   const localTracePath = path.join(objectDir, "inventory.ct");
-  const localSourcePath = path.join(objectDir, "inventory_smoke.c");
-  const localRequestDetailsPath = path.join(objectDir, "inventory-response.json");
   fs.copyFileSync(portableTracePath, localTracePath);
-  fs.copyFileSync(fixtureSourcePath, localSourcePath);
-  fs.copyFileSync(fixtureRequestDetailsPath, localRequestDetailsPath);
-  fs.writeFileSync(
-    path.join(objectDir, "trace_paths.json"),
-    JSON.stringify([localSourcePath, localRequestDetailsPath], null, 2),
-  );
+  writeRecordingSources(objectDir);
 
   if (fs.existsSync(fixtureBinaryPath)) {
     const binariesDir = path.join(objectDir, "binaries");
@@ -396,24 +418,25 @@ function prepareLocalSplitMcrManifest(): SplitMcrManifest {
     "M29 split manifest acceptance requires the four retained split segments claimed by the milestone",
   ).toBe(4);
 
-  const segmentPaths = sliceEntries.map((entry) =>
-    path.join(segmentsDir, entry.slicePath),
-  );
+  // Each segment is a recording of its own: its container in a folder of its
+  // own, with its path list and its files below `files/`.
+  const segmentFolder = (entry: SliceManifestEntry): string =>
+    path.join(segmentsDir, `segment-${entry.intervalId}`);
+  const segmentPaths = sliceEntries.map((entry) => {
+    const target = path.join(segmentFolder(entry), entry.slicePath);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.renameSync(path.join(segmentsDir, entry.slicePath), target);
+    writeRecordingSources(path.dirname(target));
+    return target;
+  });
   const segmentHashes = segmentPaths.map(sha256File);
   expect(
     new Set(segmentHashes).size,
     "M29 split manifest segment identity check requires byte-distinct segment files",
   ).toBe(segmentPaths.length);
 
-  const localSourcePath = path.join(segmentsDir, "inventory_smoke.c");
-  const localRequestDetailsPath = path.join(segmentsDir, "inventory-response.json");
-  fs.copyFileSync(fixtureSourcePath, localSourcePath);
-  fs.copyFileSync(fixtureRequestDetailsPath, localRequestDetailsPath);
-  fs.writeFileSync(
-    path.join(segmentsDir, "trace_paths.json"),
-    JSON.stringify([localSourcePath, localRequestDetailsPath], null, 2),
-  );
-
+  // `binaries/` is not part of a recording an import keeps; it stays beside
+  // the segments.
   if (fs.existsSync(fixtureBinaryPath)) {
     const binariesDir = path.join(segmentsDir, "binaries");
     fs.mkdirSync(binariesDir, { recursive: true });
@@ -422,7 +445,10 @@ function prepareLocalSplitMcrManifest(): SplitMcrManifest {
 
   const selectedEntry = sliceEntries[sliceEntries.length - 1];
   const selectedGeid = segmentInteriorGeid(selectedEntry);
-  const selectedSegmentPath = path.join(segmentsDir, selectedEntry.slicePath);
+  const selectedSegmentPath = path.join(
+    segmentFolder(selectedEntry),
+    selectedEntry.slicePath,
+  );
 
   const manifestPath = path.join(rootDir, "manifest.json");
   const manifest = {
@@ -430,13 +456,13 @@ function prepareLocalSplitMcrManifest(): SplitMcrManifest {
     source: {
       kind: "split_ctfs",
       segments: sliceEntries.map((entry) => {
-        const segmentPath = path.join(segmentsDir, entry.slicePath);
+        const segmentPath = path.join(segmentFolder(entry), entry.slicePath);
         return {
           index: entry.intervalId,
           geid_start: entry.geidStart.toString(),
           geid_end: entry.geidEnd.toString(),
           file: {
-            uri: `objects/m25-inventory-split/segments/${entry.slicePath}`,
+            uri: `objects/m25-inventory-split/segments/segment-${entry.intervalId}/${entry.slicePath}`,
             uploadCompletionState: "complete",
             retentionStatus: "available",
             sizeBytes: fs.statSync(segmentPath).size,

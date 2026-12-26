@@ -328,6 +328,21 @@ suite "M-REC-10 — cross-machine replay integration gate":
       check ok
       check "PASS" in stdoutStr
 
+  test "a container named on its own takes nothing else from its folder":
+    ## `container_file_import`: a file beside the container that its path
+    ## list names is not copied into the recording; see the helper's
+    ## scenario.
+    if helperBin.len == 0:
+      skip()
+    else:
+      let home = makeTmpHome("containerFileImport")
+      defer: removeDir(home)
+      let (ok, stdoutStr, stderrStr) = runScenario(
+        helperBin, @["container-file-import"], home)
+      checkpoint(stdoutStr & stderrStr)
+      check ok
+      check "PASS" in stdoutStr
+
   test "ct review collect names only own recordings for reads on this host":
     ## `ownRecordingFolders`, links resolved: see the helper's scenario.
     if helperBin.len == 0:
