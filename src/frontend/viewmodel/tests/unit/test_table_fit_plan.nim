@@ -31,7 +31,7 @@ template ck(cond: untyped) =
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 62
+const ExpectedAssertions = 65
 
 proc callRows(): seq[CallRowGeometry] =
   ## Two rows of the same call text, the second three levels deeper (8 px
@@ -78,14 +78,27 @@ suite "the Call Trace's fit, from measured rows":
   test "D-123: SHRINK, rows cut at the pane AND the list scrolls to the widest whole row":
     let plan = planCallTraceFit(callRows(), 308.0)
     ck plan.scrolls
-    ck plan.revealPx == 454
+    ck plan.revealPx == 454 + CallRevealSlackCells * 10
     ck plan.edgeMaxWidthPx == @[290, 266]
 
   test "D-123: SCROLL, cut at the pane's edge too, not past it":
     let plan = planCallTraceFit(callRows(), 108.0)
     ck plan.scrolls
-    ck plan.revealPx == 454
+    ck plan.revealPx == 454 + CallRevealSlackCells * 10
     ck plan.edgeMaxWidthPx == @[90, 66]
+
+  test "part 87: the far right leaves room for the `…` past the widest row":
+    for width in [50.0, 108.0, 308.0]:
+      let rows = callRows()
+      let plan = planCallTraceFit(rows, width)
+      let farRight = plan.revealPx - tableViewportPx(width)
+      var room = true
+      for i, row in rows:
+        let wholePx = int(row.textLeftPx) - int(row.boxLeftPx) +
+                      row.wholeRunes * cellUnit(row.charPx)
+        if plan.edgeMaxWidthPx[i] + farRight < wholePx + CallRevealSlackCells * 10:
+          room = false
+      ck room
 
   test "D-123: scrolled to the far right, every row is whole":
     for width in [50.0, 108.0, 308.0, 460.0]:
@@ -108,7 +121,7 @@ suite "the Call Trace's fit, from measured rows":
                       calleeRunes: 10, wholeRunes: 1735)]
     let plan = planCallTraceFit(rows, 308.0)
     ck plan.scrolls
-    ck plan.revealPx == 30 + CallRevealMaxCells * 10
+    ck plan.revealPx == 30 + (CallRevealMaxCells + CallRevealSlackCells) * 10
 
   test "every call box ends at one edge, whatever its indent":
     for width in [0.0, 50.0, 108.0, 200.0, 308.0, 508.0, 1200.0]:

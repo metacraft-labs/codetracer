@@ -42,6 +42,13 @@ const
   CallRevealMaxCells* = 320
     ## D-123: how far the Call Trace's sideways scroll reaches into a row's
     ## text, in characters (about three panes of a wide window).
+  CallRevealSlackCells* = 4
+    ## D-123 (part 87): room past the widest row at the far right of the
+    ## scroll, about the `…` marker's width (`table_overflow.styl`: 1.5em of
+    ## padding and the glyph). Laid out to the row's exact estimated width,
+    ## the widest rows kept their `…` there: a cut row draws its marker, the
+    ## marker makes the row overflow, so the row stayed cut (seen on Linux,
+    ## where a character is 9.79px and the estimate's 10px left no spare).
   FallbackCharPx* = 8.0
     ## A character's width when none was measured (the browser's fallback).
   TableCellAttribute* = "data-ct-cell"
@@ -145,8 +152,8 @@ proc planCallTraceFit*(rows: openArray[CallRowGeometry];
   var reveal = viewport
   for row in rows:
     reveal = max(reveal, int(round(row.textLeftPx)) +
-                         min(row.wholeRunes, CallRevealMaxCells) *
-                         cellUnit(row.charPx))
+                         (min(row.wholeRunes, CallRevealMaxCells) +
+                          CallRevealSlackCells) * cellUnit(row.charPx))
   result.scrolls = result.fit.needPref > viewport and reveal > viewport
   result.revealPx = if result.scrolls: reveal else: viewport
   result.edgeMaxWidthPx = newSeqOfCap[int](rows.len)
