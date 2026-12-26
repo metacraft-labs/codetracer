@@ -1646,6 +1646,12 @@ test_lane_files() {
 		# server's answer (CTF-M7), and with no server the feed says why.
 		# Needs what the suite above needs.
 		echo src/frontend/tests/agent_harbor_window_feed_test.nim
+		# `agent_harbor_long_session_list_test.nim` joins the same two halves
+		# against a fake server in its own process that holds more than one
+		# page of sessions and names the next page by a cursor path, as
+		# servers from 0.6.18 on do: the window lists the newest page rather
+		# than an error. Needs no `ah` and writes nothing.
+		echo src/frontend/tests/agent_harbor_long_session_list_test.nim
 		# `electron_vcs_refresh_async_test.nim` drives the same facade's
 		# `status` and `log` — the two reads the VCS pane's auto-refresh makes
 		# every 5 s and on focus — over real repositories (clean, modified,

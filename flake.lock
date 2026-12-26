@@ -6403,11 +6403,11 @@
     "nim-agent-harbor": {
       "flake": false,
       "locked": {
-        "lastModified": 1797623157,
-        "narHash": "sha256-6inT1/vri2+FOkJGZHy5R+AYqu4ouPSoFcBpnqsYOAc=",
+        "lastModified": 1798150229,
+        "narHash": "sha256-BcUrxNssCdWrUhNeLhjIXpVTw56hV2yVfo1fDtOqf8s=",
         "owner": "metacraft-labs",
         "repo": "nim-agent-harbor",
-        "rev": "068a724213a7ae9c23429a3d02b2fc45071ff985",
+        "rev": "a87dcd3ea38dedb4df4e2602239e50397ae865c6",
         "type": "github"
       },
       "original": {
