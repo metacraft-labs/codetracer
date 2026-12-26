@@ -3905,6 +3905,53 @@ src/frontend/styles/components/golden_layout.styl :: flex: 0 0 var(--ct-tab-dots
 src/frontend/styles/components/golden_layout.styl :: Clicks go through to the tab
 ```
 
+### D-123: The Call Trace cuts its rows AND scrolls sideways
+
+Nikolay, 2026-12-26: "Why doesn't Call Trace have a horizontal scroll?" Under
+Horizontal-Overflow §5.5.5 (OQ-H5) a row too long for the pane was cut with
+"…", and the list scrolled sideways only when even a call's indent and name
+did not fit, which in a normal pane never happens. His answer: keep the cut
+rows, but scrolling is useful too; make the two work together. This amends
+OQ-H5 on the desktop.
+
+- **At rest nothing changes.** A row too long for the pane is cut with "…" at
+  the pane's right edge, the call names stay in view, and the whole text is
+  on hover, under the row on a click on the "…", and copied (§5.3).
+- **A cut row makes the list scroll sideways.** Whenever a row on screen is
+  cut, the list gets the horizontal scrollbar, and the wheel, Shift + wheel
+  and a touchpad's sideways swipe move it. When nothing is cut there is no
+  bar and the list sits at its left edge.
+- **The cut follows the edge.** As the list scrolls right, each row shows
+  the rest of its text, and its "…" stays at the pane's right edge until the
+  row's end comes into view. Then the "…", the hover and the click on it go,
+  as on any row that fits. So the "…" always means there is more.
+- **The scroll reaches 320 characters** (`CallRevealMaxCells`), about three
+  panes of a wide window. One huge argument (a 1735-character array in the
+  showcase trace) made the scroll 17,000px wide and its thumb a sliver for
+  every other row. A row longer than that still ends in "…" at the far right,
+  and its whole text is one hover or one click away.
+- **Same row, same look.** A row's cut depends only on the pane's width and
+  where the list is scrolled to, never on which other rows are on screen,
+  which was OQ-H5's reason for rejecting a scroll to the whole rows.
+- **Cost:** a scroll that does not move the list sideways costs one read.
+  A sideways one writes the width of the call boxes on screen once a frame
+  (about 1.7ms a frame on this Mac, on top of the browser's own scrolling),
+  and the "…" marks are re-read once the list rests. Up/down scrolling is
+  unchanged, and there is no new graphics effect.
+
+The desktop only. The terminal, GPUI and the native renderer keep OQ-H5 as
+written. The spec's §5.5.5 is Zahary's and is to be amended there.
+The plan is `views/table_fit_plan.nim` (`scrolls`, `revealPx`,
+`edgeMaxWidthPx`), the drawing `views/table_fit_dom.nim`.
+
+```guard
+src/frontend/viewmodel/views/table_fit_plan.nim :: CallRevealMaxCells* = 320
+src/frontend/viewmodel/views/table_fit_plan.nim :: result.scrolls = result.fit.needPref > viewport and reveal > viewport
+src/frontend/viewmodel/views/table_fit_dom.nim :: const mw = (edge + x) + 'px';
+src/frontend/viewmodel/views/table_fit_dom.nim :: settleTimer = setTimeoutJs(settle, 120)))
+src/frontend/viewmodel/views/isonim_calltrace_view.nim :: onRevealed = proc() = refreshTablePane(callPane))
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have

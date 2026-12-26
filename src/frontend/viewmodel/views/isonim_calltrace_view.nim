@@ -55,7 +55,8 @@ when defined(js):
   # and fitted rows are table cells (Part B's cut, hover, detail and copy).
   from ./table_fit_dom import attachCallTraceFit
   from ./table_fit_plan import CalleeAttribute
-  from ./table_overflow_dom import attachTableOverflow, refreshTablePanes
+  from ./table_overflow_dom import attachTableOverflow, refreshTablePanes,
+    refreshTablePane
   from ../viewmodels/table_overflow import CallTraceTablePane
 
 import ../store/types
@@ -585,15 +586,17 @@ when defined(js):
       setCalltraceTabBusy(vm.isLoading.val)
 
     wireSearchForm(formEl, inputEl, vm)
-    # PLAT-70 Part I (Horizontal-Overflow.md §5.5.5 — OQ-H5, proposed,
-    # awaiting the user's confirmation): the rows are cut at the pane while
-    # every row's indent and callee name fit, and scroll sideways only when
-    # they do not; a cut row's whole text is on hover, under it, and copied.
-    discard attachTableOverflow(cast[JsObject](panel), CallTraceTablePane,
-                                cstring".calltrace-call-line")
+    # PLAT-70 Part I (Horizontal-Overflow.md §5.5.5) with D-123 (Nikolay,
+    # 2026-12-26): CUT ROWS AND A SIDEWAYS SCROLL. A row too long for the
+    # pane is cut with `…` at its right edge, and its whole text is on hover,
+    # under it, and copied; the list then also scrolls sideways, and the cut
+    # follows the pane's right edge, so scrolling right reveals the rest.
+    let callPane = attachTableOverflow(cast[JsObject](panel), CallTraceTablePane,
+                                       cstring".calltrace-call-line")
     attachCallTraceFit(cast[JsObject](scrollContainer),
                        cast[JsObject](linesContainer),
-                       onFitted = proc() = refreshTablePanes())
+                       onFitted = proc() = refreshTablePanes(),
+                       onRevealed = proc() = refreshTablePane(callPane))
     # What the pane shows — its rows, the row it is scrolled to, the depth
     # levels across it — is reported by the panel host that mounted it
     # (`ui/panel_host`, HSF-V2), not measured here.

@@ -14,9 +14,9 @@
 ## A pane opts in by marking its cells with `data-ct-cell="<pane>|<key>|
 ## <column>"` and their whole text with `data-ct-full`, and calling
 ## `attachTableOverflow` on its root once: the Variables pane's value
-## (`isonim_state_view`) and the Event Log's cells (`ui/event_log`). The
-## desktop's Call Trace is not one: its list scrolls sideways
-## (`list_scrubber.styl`), so its rows are never cut.
+## (`isonim_state_view`), the Event Log's cells (`ui/event_log`) and the Call
+## Trace's call boxes (`isonim_calltrace_view`), whose cut also follows the
+## list's sideways scroll (D-123, `views/table_fit_dom.attachCallTraceFit`).
 ##
 ## The view only draws and hit-tests: the hover clock, the open detail, the
 ## wrapping, the cap and the hint are the shared model's.
@@ -500,6 +500,12 @@ when defined(js):
   proc refreshTablePanes*() =
     ## Re-fit and re-lay every attached pane (a resize, a new detail).
     for t in tablePanes:
+      t.schedule()
+
+  proc refreshTablePane*(t: TablePaneDom) =
+    ## Re-fit and re-lay ONE pane: the Call Trace after its list has scrolled
+    ## sideways (D-123), when only its own cut marks can have changed.
+    if not t.isNil:
       t.schedule()
 
   proc hideTooltip() =
