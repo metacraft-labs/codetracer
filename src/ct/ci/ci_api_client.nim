@@ -232,18 +232,23 @@ proc extractProblemCode(body: string): string =
     discard
   return ""
 
+proc newClientSideError(msg, code: string): ref CIApiError =
+  result = newException(CIApiError, msg)
+  result.statusCode = 0
+  result.errorCode = code
+
+proc newStatusError(code: int, status, body, context: string): ref CIApiError =
+  result = newException(CIApiError, fmt"CI API error: {status}" &
+    (if body.len > 0: " -- " & body else: "") &
+    " (during " & context & ")")
+  result.statusCode = code
+  result.errorCode = extractProblemCode(body)
+  result.responseBody = body
+
 proc ensureCISuccess(response: Response, context: string) =
   let code = response.code.int
   if code < 200 or code >= 300:
-    let body = response.body
-    let err = newException(CIApiError,
-      fmt"CI API error: {response.status}" &
-      (if body.len > 0: " -- " & body else: "") &
-      " (during " & context & ")")
-    err.statusCode = code
-    err.errorCode = extractProblemCode(body)
-    err.responseBody = body
-    raise err
+    raise newStatusError(code, response.status, response.body, context)
 
 template withRetry(retryContext: string, body: untyped) =
   var backoffMs = InitialBackoffMs
@@ -264,6 +269,58 @@ template withRetry(retryContext: string, body: untyped) =
       let sleepMs = min(backoffMs, MaxBackoffMs)
       sleep(sleepMs)
       backoffMs = backoffMs * 2
+
+const
+  AnswerLimitMs* = 60_000
+    ## How long `ct` waits for one answer of the CI service that the end of a
+    ## command depends on.
+  AnswerTimedOut* = "answer_timed_out"
+    ## The error code when there was none by then.
+
+proc orDefaultLimit(limitMs: int): int =
+  if limitMs > 0: limitMs else: AnswerLimitMs
+
+template withRetryWithin(retryContext: string, limitMs: int,
+                         leftMs, body: untyped) =
+  ## `withRetry` whose attempts and pauses together take at most `limitMs`.
+  ## `body` finds the time it has in `leftMs` and passes it to
+  ## `boundedAnswer`. An attempt that used it up is not made again.
+  let endsAt = getMonoTime() + initDuration(milliseconds = limitMs)
+  var backoffMs = InitialBackoffMs
+  for attempt in 0 .. MaxRetries:
+    let leftMs = max(1, (endsAt - getMonoTime()).inMilliseconds.int)
+    try:
+      body
+      break
+    except CIApiError:
+      raise
+    except CatchableError as e:
+      if e of DownloadRefused and (ref DownloadRefused)(e).refusal == drTimeout:
+        raise newClientSideError("The CI service did not answer within " &
+          $(limitMs div 1000) & " s (" & retryContext & ").", AnswerTimedOut)
+      let pauseMs = min(backoffMs, MaxBackoffMs)
+      if attempt == MaxRetries or
+         (endsAt - getMonoTime()).inMilliseconds.int <= pauseMs:
+        # The first line only: a debug build appends the stack trace.
+        raise newClientSideError("CI API call failed after " & $(attempt + 1) &
+          " attempts (" & retryContext & "): " & e.msg.split('\n')[0],
+          "transport_error")
+      sleep(pauseMs)
+      backoffMs = backoffMs * 2
+
+proc boundedAnswer(client: ApiClient, token, path: string,
+                   httpMethod: HttpMethod, body, context: string,
+                   leftMs: int): string =
+  ## The body of the CI service's 2xx answer to one request, on a connection
+  ## of its own. `leftMs` counts from the connection to the last byte; only
+  ## the lookup of the host's name is not ended by it
+  ## (`boundedRequestAsync`). Any other status raises `CIApiError`.
+  let answer = waitFor boundedRequestAsync(client.baseApiUrl & path,
+    MaxApiAnswerBytes, httpMethod = httpMethod, body = body,
+    headers = ciHeaders(token), deadlineMs = leftMs)
+  if answer.code < 200 or answer.code >= 300:
+    raise newStatusError(answer.code, answer.status, answer.body, context)
+  answer.body
 
 proc buildQuery(params: openArray[(string, string)]): string =
   var parts: seq[string] = @[]
@@ -582,10 +639,10 @@ proc normalizeTerminalStatus(status: string): string =
 
 proc completeRun*(client: ApiClient, token: string, runId: string,
                   status: string, exitCode: int,
-                  durationSeconds: float) =
+                  durationSeconds: float, limitMs = 0) =
   ## POST /api/v1/ci/runs/{runId}/complete -- mark run as completed.
-  withRetry("completeRun"):
-    let url = client.baseApiUrl & fmt"ci/runs/{runId}/complete"
+  ## `limitMs` is `appendLogs`'s.
+  withRetryWithin("completeRun", limitMs.orDefaultLimit, leftMs):
     let nowIso = now().utc().format("yyyy-MM-dd'T'HH:mm:ss'.'fff'Z'")
     let reqBody = $ %*{
       "status": normalizeTerminalStatus(status),
@@ -593,9 +650,8 @@ proc completeRun*(client: ApiClient, token: string, runId: string,
       "exitCode": exitCode,
       "durationSeconds": int(durationSeconds),
     }
-    let response = client.httpClient.request(
-      url, httpMethod = HttpPost, headers = ciHeaders(token), body = reqBody)
-    ensureCISuccess(response, "completeRun")
+    discard client.boundedAnswer(token, fmt"ci/runs/{runId}/complete", HttpPost,
+      reqBody, "completeRun", leftMs)
 
 proc cancelRun*(client: ApiClient, token: string, runId: string) =
   ## POST /api/v1/ci/runs/{runId}/cancel -- request run cancellation.
@@ -615,8 +671,14 @@ proc retryRun*(client: ApiClient, token: string, runId: string): CIRunStatus =
     result = parseCIRunJson(parseJson(response.body))
 
 proc getRunStatus*(client: ApiClient, token: string,
-                   runId: string): CIRunStatus =
-  ## GET /api/v1/ci/runs/{runId} -- retrieve run details.
+                   runId: string, limitMs = 0): CIRunStatus =
+  ## GET /api/v1/ci/runs/{runId} -- retrieve run details. With `limitMs` it
+  ## raises `CIApiError` when there is no answer by then.
+  if limitMs > 0:
+    withRetryWithin("getRunStatus", limitMs, leftMs):
+      result = parseCIRunJson(parseJson(client.boundedAnswer(
+        token, fmt"ci/runs/{runId}", HttpGet, "", "getRunStatus", leftMs)))
+    return
   withRetry("getRunStatus"):
     let url = client.baseApiUrl & fmt"ci/runs/{runId}"
     let response = client.httpClient.request(
@@ -630,10 +692,11 @@ proc getRunStatus*(client: ApiClient, token: string,
 
 proc appendLogs*(client: ApiClient, token: string, runId: string,
                  lines: seq[LogLine], sequence: int,
-                 isFinal: bool) =
+                 isFinal: bool, limitMs = 0) =
   ## POST /api/v1/ci/runs/{runId}/logs -- append a chunk of log lines.
-  withRetry("appendLogs"):
-    let url = client.baseApiUrl & fmt"ci/runs/{runId}/logs"
+  ## Raises `CIApiError` when there is no answer within `limitMs`
+  ## (0: `AnswerLimitMs`).
+  withRetryWithin("appendLogs", limitMs.orDefaultLimit, leftMs):
     var jsonLines = newJArray()
     for line in lines:
       let streamVal =
@@ -652,9 +715,8 @@ proc appendLogs*(client: ApiClient, token: string, runId: string,
       "sequence": sequence,
       "isFinal": isFinal,
     }
-    let response = client.httpClient.request(
-      url, httpMethod = HttpPost, headers = ciHeaders(token), body = reqBody)
-    ensureCISuccess(response, "appendLogs")
+    discard client.boundedAnswer(token, fmt"ci/runs/{runId}/logs", HttpPost,
+      reqBody, "appendLogs", leftMs)
 
 proc getLogs*(client: ApiClient, token, runId: string,
               afterSequence = 0, limit = 100,
@@ -755,11 +817,10 @@ proc reportProcessEvents*(client: ApiClient, token: string, runId: string,
     starts: seq[ProcessStartEvent],
     exits: seq[ProcessExitEvent],
     metrics: seq[ProcessMetricsEvent],
-    environments: seq[ProcessEnvironment]) =
-  ## POST /api/v1/ci/runs/{runId}/processes
-  withRetry("reportProcessEvents"):
-    let url = client.baseApiUrl & fmt"ci/runs/{runId}/processes"
-
+    environments: seq[ProcessEnvironment],
+    limitMs = 0) =
+  ## POST /api/v1/ci/runs/{runId}/processes. `limitMs` is `appendLogs`'s.
+  withRetryWithin("reportProcessEvents", limitMs.orDefaultLimit, leftMs):
     var jsonStarts = newJArray()
     for s in starts:
       jsonStarts.add(%*{
@@ -810,9 +871,8 @@ proc reportProcessEvents*(client: ApiClient, token: string, runId: string,
       "metrics": jsonMetrics,
       "environments": jsonEnvs,
     }
-    let response = client.httpClient.request(
-      url, httpMethod = HttpPost, headers = ciHeaders(token), body = reqBody)
-    ensureCISuccess(response, "reportProcessEvents")
+    discard client.boundedAnswer(token, fmt"ci/runs/{runId}/processes", HttpPost,
+      reqBody, "reportProcessEvents", leftMs)
 
 proc getProcessTree*(client: ApiClient, token, runId: string): JsonNode =
   ## GET /api/v1/ci/runs/{runId}/processes
@@ -853,11 +913,6 @@ proc getProcessEnvironment*(client: ApiClient, token, runId: string, pid: int): 
 # ---------------------------------------------------------------------------
 # Traces & Downloads
 # ---------------------------------------------------------------------------
-
-proc newClientSideError(msg, code: string): ref CIApiError =
-  result = newException(CIApiError, msg)
-  result.statusCode = 0
-  result.errorCode = code
 
 proc parseIsoTimestamp*(value: string): Option[Time] =
   ## Parses an ISO-8601 timestamp with an explicit UTC offset, as the server
@@ -946,10 +1001,42 @@ proc headerValue(headers: openArray[(string, string)], name: string): Option[str
       return some(v)
   none(string)
 
-proc validateUploadHeaders*(headers: openArray[(string, string)], bytes: string) =
+const UploadBlockBytes = 256 * 1024
+  ## A file is read and sent in blocks of this size.
+
+type UploadFile* = object
+  ## An open file to upload, with the size and the SHA-256 it had when
+  ## `openUploadFile` read it.
+  file: File
+  sizeBytes*: int64
+  checksum: MDigest[256]
+
+proc close*(upload: UploadFile) =
+  upload.file.close()
+
+proc openUploadFile*(path: string): UploadFile =
+  ## Reads the file at `path` once, a block at a time. The caller closes it.
+  result.file = open(path, fmRead)
+  try:
+    var context: sha256
+    context.init()
+    var data = newString(UploadBlockBytes)
+    while true:
+      let count = result.file.readBuffer(addr data[0], data.len)
+      if count == 0:
+        break
+      context.update(data.toOpenArray(0, count - 1))
+      result.sizeBytes += count.int64
+    result.checksum = context.finish()
+  except CatchableError as e:
+    result.close()
+    raise e
+
+proc validateUploadHeaders*(headers: openArray[(string, string)],
+                            upload: UploadFile) =
   ## The presigned PUT is signed for exactly `Content-Length` and
   ## `x-amz-checksum-sha256` (the base64 of the body's SHA-256). Both must be
-  ## present, each once, and match `bytes`; no other header is accepted.
+  ## present, each once, and match `upload`; no other header is accepted.
   ## Names are compared case-insensitively.
   var seenLength, seenChecksum = 0
   for (k, _) in headers:
@@ -962,8 +1049,8 @@ proc validateUploadHeaders*(headers: openArray[(string, string)], bytes: string)
     raise newClientSideError("The server did not provide the signed upload headers (" &
                              UploadHeaderContentLength & ", " & UploadHeaderChecksumSha256 &
                              "); refusing to upload.", "upload_headers_missing")
-  let wantLength = $bytes.len
-  let wantChecksum = base64.encode(sha256.digest(bytes).data)
+  let wantLength = $upload.sizeBytes
+  let wantChecksum = base64.encode(upload.checksum.data)
   if headerValue(headers, UploadHeaderContentLength).get().strip() != wantLength:
     raise newClientSideError("The signed upload length does not match the trace (" &
                              wantLength & " bytes); refusing to upload.",
@@ -971,9 +1058,6 @@ proc validateUploadHeaders*(headers: openArray[(string, string)], bytes: string)
   if headerValue(headers, UploadHeaderChecksumSha256).get().strip() != wantChecksum:
     raise newClientSideError("The signed upload checksum does not match the trace's SHA-256; " &
                              "refusing to upload.", "upload_headers_mismatch")
-
-const UploadBlockBytes = 256 * 1024
-  ## The body is sent in blocks: the socket copies what it is given several times.
 
 proc uploadDeadlineMs*(sizeBytes: int): int =
   ## How long an upload may take: 120 s, and 1 s for every 256 KiB.
@@ -989,9 +1073,9 @@ proc within[T](step: Future[T], until: MonoTime, limitMs: int): T =
   waitFor step
 
 proc putPresignedUpload*(uploadUrl, uploadUrlExpiresAt: string,
-                         uploadHeaders: openArray[(string, string)], bytes: string,
+                         uploadHeaders: openArray[(string, string)], upload: UploadFile,
                          now = getTime(), deadlineMs = 0, caFile = "") =
-  ## Uploads `bytes` with a single HTTP PUT to a presigned storage URL, after
+  ## Uploads `upload` with a single HTTP PUT to a presigned storage URL, after
   ## `validatePresignedUploadUrl`, `validateUploadUrlExpiry` and
   ## `validateUploadHeaders` pass; otherwise nothing is sent. The request
   ## carries exactly the signed `uploadHeaders`. The URL itself carries the
@@ -1007,11 +1091,11 @@ proc putPresignedUpload*(uploadUrl, uploadUrlExpiresAt: string,
   ## thread reads it once for each host.
   validatePresignedUploadUrl(uploadUrl)
   validateUploadUrlExpiry(uploadUrlExpiresAt, now)
-  validateUploadHeaders(uploadHeaders, bytes)
+  validateUploadHeaders(uploadHeaders, upload)
   if uploadUrl.contains({'\0'..' ', '\x7f'}):
     raise newClientSideError("The upload URL contains a space or a control character; " &
                              "refusing to upload.", "unsupported_upload_url")
-  let limitMs = if deadlineMs > 0: deadlineMs else: uploadDeadlineMs(bytes.len)
+  let limitMs = if deadlineMs > 0: deadlineMs else: uploadDeadlineMs(upload.sizeBytes.int)
   let until = getMonoTime() + initDuration(milliseconds = limitMs)
   let url = parseUri(uploadUrl)
   let host = if ':' in url.hostname: "[" & url.hostname & "]" else: url.hostname
@@ -1031,8 +1115,16 @@ proc putPresignedUpload*(uploadUrl, uploadUrlExpiresAt: string,
     if not context.isNil:
       context.wrapConnectedSocket(socket, handshakeAsClient, url.hostname)
     socket.send(head & "\r\n").within(until, limitMs)
-    for at in countup(0, bytes.high, UploadBlockBytes):
-      socket.send(bytes[at .. min(at + UploadBlockBytes, bytes.len) - 1]).within(until, limitMs)
+    upload.file.setFilePos(0)
+    var data = newString(UploadBlockBytes)
+    var leftBytes = upload.sizeBytes
+    while leftBytes > 0:
+      let count = upload.file.readBuffer(addr data[0], min(leftBytes, data.len.int64).int)
+      if count == 0:
+        raise newClientSideError("The file became shorter while it was uploaded.",
+                                 "upload_failed")
+      socket.send(data[0 ..< count]).within(until, limitMs)
+      leftBytes -= count.int64
     status = socket.recvLine().within(until, limitMs)
   except CIApiError:
     raise
@@ -1066,15 +1158,16 @@ proc uploadTraceMetadata*(client: ApiClient, token: string, runId: string,
                           recordingId: string,
                           fileName: string, sizeBytes: int64,
                           contentHash: string,
-                          pid: int = 0): CITraceUploadRegistration =
+                          pid: int = 0,
+                          limitMs = 0): CITraceUploadRegistration =
   ## POST /api/v1/ci/runs/{runId}/traces
   ##
   ## Registers a trace. The server assigns the storage key, so none is sent;
   ## the response carries a presigned `uploadUrl` (with its
   ## `uploadUrlExpiresAt` and the `uploadHeaders` it is signed with) to which
-  ## the bytes are then PUT.
-  withRetry("uploadTraceMetadata"):
-    let url = client.baseApiUrl & fmt"ci/runs/{runId}/traces"
+  ## the bytes are then PUT. Raises `CIApiError` when there is no answer
+  ## within `limitMs` (0: `AnswerLimitMs`).
+  withRetryWithin("uploadTraceMetadata", limitMs.orDefaultLimit, leftMs):
     var payload = %*{
       "recordingId": recordingId,
       "fileName": fileName,
@@ -1083,10 +1176,8 @@ proc uploadTraceMetadata*(client: ApiClient, token: string, runId: string,
     }
     if pid > 0:
       payload["pid"] = %pid
-    let response = client.httpClient.request(
-      url, httpMethod = HttpPost, headers = ciHeaders(token), body = $payload)
-    ensureCISuccess(response, "uploadTraceMetadata")
-    let j = parseJson(response.body)
+    let j = parseJson(client.boundedAnswer(token, fmt"ci/runs/{runId}/traces",
+      HttpPost, $payload, "uploadTraceMetadata", leftMs))
     result = CITraceUploadRegistration(
       traceId: strField(j, ["id", "recordingId"]),
       uploadUrl: strField(j, ["uploadUrl"]),
@@ -1094,33 +1185,38 @@ proc uploadTraceMetadata*(client: ApiClient, token: string, runId: string,
       uploadHeaders: parseUploadHeaders(j),
     )
 
-proc confirmTraceUpload*(client: ApiClient, token, runId, traceId: string) =
+proc confirmTraceUpload*(client: ApiClient, token, runId, traceId: string,
+                         limitMs = 0) =
   ## POST /api/v1/ci/runs/{runId}/traces/{traceId}/confirm
   ##
   ## Asks the server to check the stored object's size and SHA-256 against
   ## the registration; only a confirmed trace is downloadable. Idempotent.
-  withRetry("confirmTraceUpload"):
-    let url = client.baseApiUrl & fmt"ci/runs/{runId}/traces/{traceId}/confirm"
-    let response = client.httpClient.request(
-      url, httpMethod = HttpPost, headers = ciHeaders(token), body = "")
-    ensureCISuccess(response, "confirmTraceUpload")
+  ## `limitMs` is `uploadTraceMetadata`'s.
+  withRetryWithin("confirmTraceUpload", limitMs.orDefaultLimit, leftMs):
+    discard client.boundedAnswer(token,
+      fmt"ci/runs/{runId}/traces/{traceId}/confirm", HttpPost, "",
+      "confirmTraceUpload", leftMs)
 
 proc uploadTrace*(client: ApiClient, token, runId, recordingId, fileName,
-                  bytes: string, pid: int = 0,
-                  deadlineMs = 0): CITraceUploadRegistration =
-  ## Registers a trace (with its SHA-256 content hash and size), uploads its
-  ## bytes to the presigned URL the server returns with exactly the signed
-  ## headers it names, and then confirms the upload.
-  ## `deadlineMs` is `putPresignedUpload`'s.
-  let contentHash = "sha256:" & toLowerAscii($sha256.digest(bytes))
+                  path: string, pid: int = 0, deadlineMs = 0,
+                  answerLimitMs = 0): CITraceUploadRegistration =
+  ## Registers the trace in the file at `path` (with its SHA-256 content hash
+  ## and size), uploads the file to the presigned URL the server returns with
+  ## exactly the signed headers it names, and then confirms the upload. The
+  ## file is read in blocks and never held in memory as a whole.
+  ## `deadlineMs` is `putPresignedUpload`'s; `answerLimitMs` limits the
+  ## registration and the confirmation, each (0: `AnswerLimitMs`).
+  let upload = openUploadFile(path)
+  defer: upload.close()
+  let contentHash = "sha256:" & toLowerAscii($upload.checksum)
   result = uploadTraceMetadata(client, token, runId, recordingId, fileName,
-                               bytes.len.int64, contentHash, pid)
+                               upload.sizeBytes, contentHash, pid, answerLimitMs)
   if result.traceId != result.traceId.strip() or not isUuidLike(result.traceId):
     raise newClientSideError("The server returned an invalid trace id '" &
                              result.traceId & "'; refusing to upload.", "invalid_trace_id")
   putPresignedUpload(result.uploadUrl, result.uploadUrlExpiresAt,
-                     result.uploadHeaders, bytes, deadlineMs = deadlineMs)
-  confirmTraceUpload(client, token, runId, result.traceId)
+                     result.uploadHeaders, upload, deadlineMs = deadlineMs)
+  confirmTraceUpload(client, token, runId, result.traceId, answerLimitMs)
 
 proc listTraces*(client: ApiClient, token, runId: string): seq[CIRunTraceInfo] =
   ## GET /api/v1/ci/runs/{runId}/traces

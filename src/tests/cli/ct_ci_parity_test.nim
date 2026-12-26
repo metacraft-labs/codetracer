@@ -400,21 +400,12 @@ suite "ct ci exec --record attaches its recording":
     check ciTraceFileName("we ird name", "rec-1") == "rec-1.zip"
 
 suite "ct ci --record is documented":
-  # The three texts a user reads: `--help` (the CLI description), the
-  # machine-readable reference made from it, and the CLI reference pages.
+  # The machine-readable reference and the CLI reference pages. What
+  # `ct ci exec --help` prints is in `record_exit_code_test.nim`, which runs
+  # the real `ct`.
   const
     Root = currentSourcePath().parentDir.parentDir.parentDir.parentDir
     Help = "Record the command with ct record and upload the recording to the CI run"
-
-  test "the help text of exec and run says the recording is uploaded":
-    var found: seq[string] = @[]
-    for line in readFile(Root / "src/ct/cli/ct_cli_description.nim").splitLines():
-      for flag in ["ciExecRecord", "ciRunRecord"]:
-        if line.strip().startsWith("boolFlag " & flag & " "):
-          # Long help texts are written as adjacent literals joined with `&`.
-          if ("help = \"" & Help & "\"") in line.replace("\" & \"", ""):
-            found.add(flag)
-    check found == @["ciExecRecord", "ciRunRecord"]
 
   test "the generated reference carries the same text for both commands":
     let reference = readFile(Root / "docs/book-isonim/content/reference/ct_cli.cli.json")

@@ -507,11 +507,15 @@ proc clearPendingEvents*(monitor: var NativeBPFMonitor) =
   monitor.pendingEnvs.setLen(0)
 
 proc flushEvents*(monitor: var NativeBPFMonitor, client: ApiClient,
-                  token: string, runId: string) =
+                  token: string, runId: string,
+                  limitMs = 0): bool {.discardable.} =
   ## POSTs all pending process events to the backend in a single batch,
   ## then clears the buffers.
   ##
   ## Silently ignores API errors to avoid disrupting the main exec loop.
+  ## The result is false when there was no answer within `limitMs` (0:
+  ## `AnswerLimitMs`).
+  result = true
   if not hasPendingEvents(monitor):
     return
 
@@ -520,8 +524,9 @@ proc flushEvents*(monitor: var NativeBPFMonitor, client: ApiClient,
                         monitor.pendingStarts,
                         monitor.pendingExits,
                         monitor.pendingMetrics,
-                        monitor.pendingEnvs)
+                        monitor.pendingEnvs, limitMs)
   except CIApiError as e:
+    result = e.errorCode != AnswerTimedOut
     echo fmt"Warning: failed to report process events: {e.msg}"
   except CatchableError as e:
     echo fmt"Warning: failed to report process events: {e.msg}"

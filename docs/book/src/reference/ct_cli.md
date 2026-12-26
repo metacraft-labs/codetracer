@@ -53,10 +53,18 @@ trace store.
 
 The exit code is the one `ct record` returns. For a program that fails, it
 depends on the language's recorder whether a recording is made and whether
-`ct record` returns the program's own exit code. When no recording was made, or
-the upload fails, `ct` prints a warning and the exit code stays the same. An
-upload that takes longer than two minutes, plus one second for every 256 KiB, is
-given up.
+`ct record` returns the program's own exit code. When no recording was made or
+found, or the upload fails, `ct` prints a warning and the exit code stays the
+same. An upload that takes longer than two minutes, plus one second for every
+256 KiB, is given up. `ct` also asks the CI service whether the run was
+cancelled, registers the recording and confirms the upload.
+
+`ct` waits at most one minute for each answer of the CI service that the command
+or its end depends on; the lookup of the service's address is not counted. When
+the service does not answer while the command runs, `ct` prints a warning and
+asks it again at the command's first output after five minutes, or when the
+command has ended. The output printed until then is not sent, and a cancellation
+is not noticed.
 Without `--record`, or when the run was cancelled, no recording is uploaded.
 
 #### Utility

@@ -16,13 +16,14 @@
 ## not every host of this lane has. Each writes a container made by the real
 ## trace writer and says what the program exited with the way its original does:
 ## `ct-mcr` by its exit code, `ct-native-replay` by the file
-## `program-exit-code`. A loopback server answers `ct ci exec`.
+## `program-exit-code`. A loopback server answers `ct ci exec`. The help text of
+## `--record` is read from the same `ct`.
 ##
 ## Compile and run:
 ##   nim c -r -d:ssl -d:useOpenssl3 --threads:on src/tests/cli/record_exit_code_test.nim
 
-import std/[asyncdispatch, asynchttpserver, atomics, os, osproc, strutils,
-            unittest]
+import std/[asyncdispatch, asynchttpserver, atomics, json, os, osproc,
+            strutils, unittest]
 import results
 from codetracer_trace_writer/multi_stream_writer import
   initMultiStreamWriter, registerPath, registerStep, close, closeCtfs
@@ -66,6 +67,7 @@ var
   serverPort: Atomic[int]
   stopServer: Atomic[bool]
   serverThread: Thread[void]
+  registered: Channel[string]  ## what was sent to register a recording
 
 proc serve() {.thread.} =
   ## What `ct ci exec` asks for: the run's status, its log lines, and with
@@ -75,6 +77,8 @@ proc serve() {.thread.} =
     let server = newAsyncHttpServer()
     proc answer(req: Request) {.async, gcsafe.} =
       let headers = newHttpHeaders({"Content-Type": "application/json"})
+      if req.url.path.endsWith("/traces"):
+        registered.send(req.body)
       await req.respond(Http200,
         "{\"id\": \"" & RunId & "\", \"status\": \"Running\"}", headers)
     server.listen(Port(0), "127.0.0.1")
@@ -117,6 +121,12 @@ proc newBox(root, name: string): Box =
     "  exit \"$code\"\n" &
     "fi\n" &
     "cp " & quoteShell(result.container) & " \"$out\" || exit 99\n" &
+    "if [ -e " & quoteShell(result.dir / "nested.sh") & " ]; then\n" &
+    "  mv " & quoteShell(result.dir / "nested.sh") & " " &
+      quoteShell(result.dir / "inner.sh") & "\n" &
+    "  ct record " & quoteShell(result.dir / "inner.sh") & " >" &
+      quoteShell(result.dir / "inner-output") & " 2>&1\n" &
+    "fi\n" &
     "if [ -e " & quoteShell(result.dir / "refuses-late") & " ]; then\n" &
     "  exit \"$code\"\n" &
     "fi\n"
@@ -217,6 +227,7 @@ proc storedFor(box: Box; folder: string): bool =
 suite "ct record exits with the recorded program's exit code":
   let root = getTempDir() / ("ct-record-exit-code-" & $getCurrentProcessId())
   createDir(root)
+  registered.open()
   serverThread.createThread(serve)
   while serverPort.load() == 0:
     sleep(5)
@@ -270,6 +281,41 @@ suite "ct record exits with the recorded program's exit code":
         check Refusal in run.output
         check "exited with 7" in run.output or "exit code 7" in run.output
         check recordingIdFromOutput(run.output) == ""
+
+  for program in ["main.nim", "native-program"]:
+    test program & ": a recording the program makes itself is not the one attached to the run":
+      let box = newBox(root, "nested-" & program)
+      box.plan("0", writes = true)
+      # The stand-in recorder makes a recording of this script, as a program
+      # that runs `ct record` would.
+      writeFile(box.dir / "nested.sh", "echo 1\n")
+      while registered.tryRecv().dataAvailable: discard
+      let run = box.runCt(box.ciExec(program))
+      checkpoint(run.output)
+      check run.exitCode == 0
+      let sent = registered.tryRecv()
+      check sent.dataAvailable
+      # Received once: `check` evaluates a call it is given twice.
+      let second = registered.tryRecv()
+      check not second.dataAvailable
+      if sent.dataAvailable:
+        let id = parseJson(sent.msg)["recordingId"].getStr()
+        check id.len > 0 and id == recordingIdFromOutput(run.output)
+      # Control: the program's own recording was made too, in the same store.
+      let inner = readFile(box.dir / "inner-output")
+      checkpoint(inner)
+      check box.stored(inner)
+      check recordingIdFromOutput(inner) != recordingIdFromOutput(run.output)
+
+  for command in ["exec", "run"]:
+    test "ct ci " & command & " --help says that --record uploads the recording":
+      let box = newBox(root, "help-" & command)
+      let help = box.runCt(@["ci", command, "--help"])
+      checkpoint(help.output)
+      check help.exitCode == 0
+      # The page is wrapped to its width.
+      check "Record the command with ct record and upload the recording to the CI run" in
+        help.output.splitWhitespace().join(" ")
 
   test "a recording that ct-native-replay refuses after it wrote it is not stored":
     let box = newBox(root, "refused-late")

@@ -45,7 +45,7 @@ import nimcrypto/[sha2, hash]
 
 import ../../ct/online_sharing/api_client
 import ./fixture_server_stop
-import ../../ct/ci/[ci_api_client, ci_commands, ci_state]
+import ../../ct/ci/[bpf_monitor, ci_api_client, ci_commands, ci_state]
 
 const
   Jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEifQ.sig"
@@ -61,6 +61,20 @@ const
   # A store that is stuck answers after this long, so that a client without a
   # deadline ends too, with a successful upload.
   StuckForMs = 20_000
+  # The same for a CI service that is silent. A test can meet it several times.
+  SilentForMs = 40_000
+  # The size of a large recording: more than any other test of this file, or
+  # an upload in blocks, holds in memory.
+  LargeBytes = 64 * 1024 * 1024
+
+type Question = enum
+  ## What `ct` asks the CI service once a recorded command has ended.
+  qNone = "nothing"
+  qStatus = "the run's status"
+  qRegistration = "the registration"
+  qConfirmation = "the confirmation"
+  qOther = "another question"
+  qAny = "any question"
 
 var
   gPort: Atomic[int]
@@ -74,6 +88,10 @@ var
   gStoreGotPut: Atomic[bool]   ## it received the beginning of a request
   gStoreAnswered: Atomic[bool] ## it answered
   gTlsBodies: Channel[string]  ## the bodies the TLS store received
+  gSilentOn: Atomic[Question]  ## the question the CI service is stuck on
+  gSilentAsked: Atomic[bool]   ## it was asked it
+  gSilentAnswered: Atomic[bool] ## it answered it, after `SilentForMs`
+  gBackAnswered: Atomic[bool]  ## it answered log lines that begin with "back"
 
 proc b64Sha256(bytes: string): string =
   base64.encode(sha256.digest(bytes).data)
@@ -153,6 +171,14 @@ proc registrationFor(recordingId: string, sizeBytes: int, contentHash: string,
   if hdrs.kind != JNull:
     result["uploadHeaders"] = hdrs
 
+proc questionOf(req: Request): Question =
+  let run = "/api/v1/ci/runs/" & RunId
+  if not req.url.path.startsWith("/api/"): qNone
+  elif req.reqMethod == HttpGet and req.url.path == run: qStatus
+  elif req.url.path == run & "/traces": qRegistration
+  elif req.url.path.startsWith(run & "/traces/"): qConfirmation
+  else: qOther
+
 proc runServer() {.thread.} =
   {.cast(gcsafe).}:
     let server = newAsyncHttpServer()
@@ -168,6 +194,17 @@ proc runServer() {.thread.} =
         "body": req.body,
       })
       let jsonHdrs = newHttpHeaders({"Content-Type": "application/json"})
+      let question = questionOf(req)
+      let silentOn = gSilentOn.load()
+      if question != qNone and silentOn in [question, qAny]:
+        # Answered after `SilentForMs`, so that a client without a limit ends
+        # too, or as soon as the test is done with it.
+        gSilentAsked.store(true)
+        let until = epochTime() + SilentForMs / 1000
+        while gSilentOn.load() == silentOn and epochTime() < until:
+          await sleepAsync(20)
+        if gSilentOn.load() == silentOn:
+          gSilentAnswered.store(true)
       if path == "/_shutdown":
         await req.respond(Http200, "ok")
         gStop.store(true)
@@ -201,6 +238,7 @@ proc runServer() {.thread.} =
       elif path == "/api/v1/ci/runs/" & RunId & "/logs":
         # `ct ci exec` streams the command's output here.
         await req.respond(Http200, "{}", jsonHdrs)
+        if "\"back " in req.body: gBackAnswered.store(true)
       elif req.reqMethod == HttpGet and path == "/api/v1/ci/runs/" & RunId:
         # `ct ci exec` polls the run for a cancellation.
         await req.respond(Http200, $ %*{"runId": RunId,
@@ -283,6 +321,37 @@ proc runStuckStore(readsSlowly: bool) {.thread.} =
     c.close()
     server.close()
 
+proc runCountingStore(received: ptr Atomic[int]) {.thread.} =
+  ## Takes one PUT and keeps none of it: `received` is what came after the
+  ## request's head.
+  {.cast(gcsafe).}:
+    let server = listenOnLoopback()
+    gStorePort.store(int(server.getLocalAddr()[1]))
+    var c: Socket
+    if not server.acceptUpload(c):
+      server.close()
+      return
+    var chunk = newString(256 * 1024)
+    var head = ""
+    var want = -1
+    while want < 0 or received[].load() < want:
+      let n = c.recv(addr chunk[0], chunk.len)
+      if n <= 0: break
+      if want >= 0:
+        received[].store(received[].load() + n)
+        continue
+      head.add(chunk[0 ..< n])
+      let headEnd = head.find("\r\n\r\n")
+      if headEnd >= 0:
+        for line in head[0 ..< headEnd].splitLines():
+          if line.toLowerAscii().startsWith("content-length:"):
+            want = parseInt(line.split(':')[1].strip())
+        received[].store(head.len - headEnd - 4)
+    if want >= 0 and received[].load() == want:
+      c.send(EmptyOk)
+    c.close()
+    server.close()
+
 proc runTlsStore(files: tuple[cert, key: string]) {.thread.} =
   ## Takes one PUT over TLS and passes its body on: "" when the client left
   ## during the handshake, or never came.
@@ -307,6 +376,14 @@ proc runTlsStore(files: tuple[cert, key: string]) {.thread.} =
     gTlsBodies.send(body)
     c.close()
     server.close()
+
+proc endSilence(marks: string) {.thread.} =
+  ## The CI service answers again once the file `warned` is there. The file
+  ## `answered` then says that it answered a line printed after that.
+  while not fileExists(marks / "warned"): sleep(20)
+  gSilentOn.store(qNone)
+  while not gBackAnswered.load() and not fileExists(marks / "ended"): sleep(20)
+  writeFile(marks / "answered", "")
 
 proc waitForStore() =
   for _ in 0 .. 1000:
@@ -350,6 +427,7 @@ type
     registers: bool           ## whether it registers a recording
     folderMissing: bool       ## the registered recording's folder is gone
     extraBytes: int           ## the size of a second file in the recording
+    lookupFails: bool         ## `ct trace-metadata` fails
 
   ExecResult = object
     exitCode: int
@@ -359,7 +437,8 @@ type
     tempAfter: JsonNode         ## the temporary folder after the command
 
 proc execUnderStandInCt(base: string; record: bool; standIn: StandIn;
-                        uploadDeadlineMs = 0): ExecResult =
+                        uploadDeadlineMs = 0; answerLimitMs = 0;
+                        silencePauseMs = 300_000): ExecResult =
   ## `ct ci exec [--record] tests/app.py` in an attached run, with a stand-in
   ## `ct` first on PATH and a temporary folder of its own.
   ##
@@ -380,7 +459,12 @@ proc execUnderStandInCt(base: string; record: bool; standIn: StandIn;
     createDir(d)
   writeFile(dir / "made" / "trace.bin", Payload)
   if standIn.extraBytes > 0:
-    writeFile(dir / "made" / "more.bin", variedBytes(standIn.extraBytes))
+    # In parts: this process's memory is what one of the tests looks at.
+    let more = open(dir / "made" / "more.bin", fmWrite)
+    let part = variedBytes(min(standIn.extraBytes, 1024 * 1024))
+    for at in countup(0, standIn.extraBytes - 1, part.len):
+      more.write(part[0 ..< min(part.len, standIn.extraBytes - at)])
+    more.close()
   writeFile(dir / "other" / "trace.bin", OtherPayload)
   proc row(id, folder, program: string): string =
     $ %*{"recordingId": id, "outputFolder": folder, "program": program} & "\n"
@@ -404,6 +488,7 @@ proc execUnderStandInCt(base: string; record: bool; standIn: StandIn;
     "    " & (if standIn.prints.len > 0: standIn.prints else: ":") & "\n" &
     "    exit " & $ExitOfProgram & " ;;\n" &
     "  trace-metadata)\n" &
+    (if standIn.lookupFails: "    echo 'cannot open the store' >&2; exit 9\n" else: "") &
     "    echo '{\"lvl\":\"INF\",\"msg\":\"a log line\"}'\n" &
     "    case \"$2\" in\n" &
     "      --record-pid=*) row=\"$store/pid-${2#--record-pid=}\" ;;\n" &
@@ -431,7 +516,8 @@ proc execUnderStandInCt(base: string; record: bool; standIn: StandIn;
     try:
       result.exitCode = ciExecCommand(
         Jwt, base, (if record: "tests/app.py" else: "true"), @[], record,
-        uploadDeadlineMs = uploadDeadlineMs)
+        uploadDeadlineMs = uploadDeadlineMs, answerLimitMs = answerLimitMs,
+        silencePauseMs = silencePauseMs)
     finally:
       flushFile(stdout)
       discard posix.dup2(realStdout, 1)
@@ -465,6 +551,11 @@ proc attachedNothing(r: ExecResult): bool =
   registrations(r.requests).len == 0 and puts(r.requests).len == 0 and
     confirms(r.requests).len == 0
 
+proc attachLines(r: ExecResult): seq[string] =
+  ## The lines about attaching the recording.
+  for line in r.output.splitLines():
+    if "attach" in line: result.add(line)
+
 proc saysNothingAttached(r: ExecResult): bool =
   ## Whether exactly one line says that no trace was attached.
   var lines = 0
@@ -497,8 +588,37 @@ suite "ct ci trace upload via presigned URL":
   client.httpClient.headers = newHttpHeaders({"Authorization": "Bearer " & Jwt,
                                               "Cookie": "session=ci"})
 
+  let payloadDir = createTempDir("ct-ci-upload-payload-", "")
+  let payloadPath = payloadDir / "payload"
+  writeFile(payloadPath, Payload)
+
   setup:
     discard drainRequests()
+
+  test "a large archive is uploaded without being held in memory":
+    # The first test, so that the most memory this thread ever used is still
+    # small and grows when an archive is read as a whole.
+    let before = getMaxMem()
+    check before < LargeBytes div 2
+    gStorePort.store(0)
+    gStoreRelease.store(false)
+    var received: Atomic[int]
+    var store: Thread[ptr Atomic[int]]
+    createThread(store, runCountingStore, addr received)
+    waitForStore()
+    let r = execUnderStandInCt(base, record = true, standIn = StandIn(
+      registers: true, extraBytes: LargeBytes))
+    let after = getMaxMem()
+    gStoreRelease.store(true)
+    joinThread(store)
+    gStorePort.store(0)
+    checkpoint("most memory before: " & $before & ", after: " & $after)
+    check after - before < LargeBytes div 2
+    # Control: the whole archive was uploaded, and confirmed.
+    check received.load() > LargeBytes
+    let regs = registrations(r.requests)
+    check regs.len == 1 and regs[0]["sizeBytes"].getInt() == received.load()
+    check confirms(r.requests).len == 1
 
   test "the registration request carries no s3Key and the response yields uploadUrl, uploadUrlExpiresAt and uploadHeaders":
     let reg = uploadTraceMetadata(client, Jwt, RunId, "r-ok", "t.trace",
@@ -518,7 +638,7 @@ suite "ct ci trace upload via presigned URL":
 
   for rid in ["r-ok", "r-lowercase"]:
     test "a successful upload PUTs the exact bytes with the signed headers, no credential, then confirms (" & rid & ")":
-      let reg = uploadTrace(client, Jwt, RunId, rid, "t.trace", Payload)
+      let reg = uploadTrace(client, Jwt, RunId, rid, "t.trace", payloadPath)
       check reg.traceId == traceIdFor(rid)
       let reqs = drainRequests()
       check reqs.len == 3
@@ -555,7 +675,7 @@ suite "ct ci trace upload via presigned URL":
       ("r-badid", "invalid_trace_id", "a trace id that is not a UUID")]:
     test "the upload is refused without a PUT or confirm for " & label:
       check refusedWith(proc () =
-        discard uploadTrace(client, Jwt, RunId, rid, "t.trace", Payload), code)
+        discard uploadTrace(client, Jwt, RunId, rid, "t.trace", payloadPath), code)
       let reqs = drainRequests()
       check reqs.len == 1               # the registration only
       check puts(reqs).len == 0
@@ -571,14 +691,14 @@ suite "ct ci trace upload via presigned URL":
       ("r-remote", "unsupported_upload_url", "a plain-http upload URL to a non-loopback host")]:
     test "the upload is refused without a PUT for " & label:
       check refusedWith(proc () =
-        discard uploadTrace(client, Jwt, RunId, rid, "t.trace", Payload), code)
+        discard uploadTrace(client, Jwt, RunId, rid, "t.trace", payloadPath), code)
       let reqs = drainRequests()
       check puts(reqs).len == 0
       check confirms(reqs).len == 0
 
   test "redirects from the upload URL are not followed":
     check refusedWith(proc () =
-      discard uploadTrace(client, Jwt, RunId, "r-redirect", "t.trace", Payload),
+      discard uploadTrace(client, Jwt, RunId, "r-redirect", "t.trace", payloadPath),
       "upload_failed")
     let reqs = drainRequests()
     let p = puts(reqs)
@@ -704,13 +824,125 @@ suite "ct ci trace upload via presigned URL":
       check r.exitCode == ExitOfProgram
       check registrations(r.requests).len == 1
       check confirms(r.requests).len == 0
-      var lines: seq[string]
-      for line in r.output.splitLines():
-        if "attach" in line: lines.add(line)
-      check lines == @["Warning: could not attach the recorded trace to the run: " &
+      check attachLines(r) == @["Warning: could not attach the recorded trace to the run: " &
                        "The trace upload did not finish within 2 s."]
       check Signature notin r.output
       check r.tempAfter.len == 0
+
+  for question in [qStatus, qRegistration, qConfirmation]:
+    test "a CI service that does not answer ends the wait, not the command's result (" &
+        $question & ")":
+      gSilentAsked.store(false)
+      gSilentAnswered.store(false)
+      gSilentOn.store(question)
+      let r = execUnderStandInCt(base, record = true,
+                                 standIn = StandIn(registers: true),
+                                 answerLimitMs = 5000)
+      # The command ended first: the service had not answered yet.
+      check not gSilentAnswered.load()
+      # Control: it was asked.
+      check gSilentAsked.load()
+      gSilentOn.store(qNone)
+      check r.exitCode == ExitOfProgram
+      const NotAnswered = "Warning: could not attach the recorded trace to the run: " &
+                          "The CI service did not answer within 5 s "
+      case question
+      of qStatus:
+        # Not known to be cancelled: the recording is attached.
+        check attachedOnly(r)
+      of qRegistration:
+        check registrations(r.requests).len == 1   # not asked again
+        check puts(r.requests).len == 0
+        check attachLines(r) == @[NotAnswered & "(uploadTraceMetadata)."]
+      else:
+        check puts(r.requests).len == 1
+        check confirms(r.requests).len == 1
+        check attachLines(r) == @[NotAnswered & "(confirmTraceUpload)."]
+      check r.tempAfter.len == 0
+
+  test "a CI service that never answers anything does not hold a recorded command or its end":
+    gSilentAnswered.store(false)
+    gSilentOn.store(qAny)
+    let r = execUnderStandInCt(base, record = true, standIn = StandIn(
+      registers: true,
+      # The last line comes well after the first question was given up.
+      prints: "echo tick; sleep 1; echo tick; sleep 10; echo tick"),
+      answerLimitMs = 5000)
+    check not gSilentAnswered.load()
+    gSilentOn.store(qNone)
+    check r.exitCode == ExitOfProgram
+    check r.output.count("tick") == 3
+    var asked: seq[string]
+    for q in r.requests:
+      asked.add(q["path"].getStr().rsplit('/', maxsplit = 1)[^1])
+    # Once while the command runs, and at its end each question once.
+    check asked == @["logs", "logs", RunId, "traces"]
+    check r.output.count("the CI service does not answer") == 1
+    check attachLines(r) == @["Warning: could not attach the recorded trace to the run: " &
+                              "The CI service did not answer within 5 s (uploadTraceMetadata)."]
+
+  test "a CI service that answers again gets the output that is printed from then on":
+    # The program and the service wait for each other, so that no line depends on
+    # how fast either is. A hundred lines are sent at once: with what follows
+    # them, every "paused" line is read, and its turn comes, within the pause.
+    let marks = createTempDir("ct-ci-silence-", "")
+    proc mark(name: string): string = quoteShell(marks / name)
+    gBackAnswered.store(false)
+    gSilentOn.store(qAny)
+    var helper: Thread[string]
+    createThread(helper, endSilence, marks)
+    var r: ExecResult
+    try:
+      r = execUnderStandInCt(base, record = true, standIn = StandIn(
+        registers: true,
+        prints:
+          "hundred() { i=1; while [ $i -le 100 ]; do echo \"$1 $i\"; i=$((i+1)); done; }; " &
+          "hundred asked; hundred paused; hundred filler; " &
+          # Until ct's warning is there, or for 20 s: less than the service is
+          # silent for, so that it never answers of its own accord.
+          "end=$(($(date +%s) + 20)); while [ $(date +%s) -lt $end ] && " &
+          "! grep -q 'the CI service does not answer' \"$store/../printed\"; " &
+          "do sleep 0.1; done; : > " & mark("warned") & "; " &
+          # Until one of these lines was answered, or for 40 s.
+          "i=0; while [ $i -lt 200 ] && [ ! -e " & mark("answered") & " ]; " &
+          "do echo \"back $i\"; sleep 0.2; i=$((i+1)); done; echo last"),
+        answerLimitMs = 5000, silencePauseMs = 5000)
+    finally:
+      writeFile(marks / "warned", "")
+      writeFile(marks / "ended", "")
+      joinThread(helper)
+      removeDir(marks)
+    check r.output.count("the CI service does not answer") == 1
+    var asked, paused, back, last = false
+    for q in r.requests:
+      if q["path"].getStr() == "/api/v1/ci/runs/" & RunId & "/logs":
+        let lines = q["body"].getStr()
+        if "\"asked 1\"" in lines: asked = true
+        if "\"paused " in lines: paused = true
+        if "\"last\"" in lines: last = true
+        elif "\"back " in lines: back = true   # while the command still ran
+    check asked        # control: the lines without an answer were sent
+    check not paused
+    check back
+    check last
+    check r.exitCode == ExitOfProgram
+    check attachedOnly(r)
+
+  test "the end of a run and the report of its processes wait no longer than their limit":
+    gSilentOn.store(qAny)
+    check refusedWith(proc () =
+      completeRun(client, Jwt, RunId, "Completed", 0, 1.0, limitMs = 1000), "answer_timed_out")
+    check refusedWith(proc () =
+      reportProcessEvents(client, Jwt, RunId, @[], @[], @[], @[], limitMs = 1000),
+      "answer_timed_out")
+    # The process monitor passes on that there was no answer.
+    var monitor = BPFMonitor(pendingStarts: @[ProcessStartEvent(pid: 1)])
+    let answered = flushEvents(monitor, client, Jwt, RunId, limitMs = 1000)
+    check not answered
+    gSilentOn.store(qNone)
+    monitor.pendingStarts.add(ProcessStartEvent(pid: 1))
+    let refused = flushEvents(monitor, client, Jwt, RunId, limitMs = 30_000)
+    check refused   # an answer, though not a good one: this server has no such route
 
   test "the deadline grows with the size of the archive":
     check uploadDeadlineMs(0) == 120_000
@@ -719,11 +951,13 @@ suite "ct ci trace upload via presigned URL":
 
   test "an upload URL with a space or a line break is refused":
     let headers = {"Content-Length": $Payload.len, "x-amz-checksum-sha256": b64Sha256(Payload)}
+    let upload = openUploadFile(payloadPath)
     for bad in [" HTTP/1.1", "\r\nX-Other: 1", "\n"]:
       check refusedWith(proc () =
         putPresignedUpload(base & "/put/r-ok" & bad,
                            dotnetTimestamp(getTime() + initDuration(minutes = 10)),
-                           headers, Payload), "unsupported_upload_url")
+                           headers, upload), "unsupported_upload_url")
+    upload.close()
     check drainRequests().len == 0
 
   test "over TLS the certificate must name the upload URL's host":
@@ -732,6 +966,8 @@ suite "ct ci trace upload via presigned URL":
     let dir = createTempDir("ct-ci-upload-tls-", "")
     let body = variedBytes(3 * 1024 * 1024)
     let headers = {"Content-Length": $body.len, "x-amz-checksum-sha256": b64Sha256(body)}
+    writeFile(dir / "body", body)
+    let upload = openUploadFile(dir / "body")
     let expires = dotnetTimestamp(getTime() + initDuration(minutes = 10))
     var certificates = 0
     for (names, host, accepted) in [
@@ -757,7 +993,7 @@ suite "ct ci trace upload via presigned URL":
       let url = "https://" & host & ":" & $gStorePort.load() & "/put/tls?" & Signature
       var refusal = ""
       try:
-        putPresignedUpload(url, expires, headers, body, deadlineMs = 30_000, caFile = cert)
+        putPresignedUpload(url, expires, headers, upload, deadlineMs = 30_000, caFile = cert)
       except CIApiError as e:
         refusal = e.msg
       gStoreRelease.store(true)
@@ -773,14 +1009,17 @@ suite "ct ci trace upload via presigned URL":
         check '\n' notin refusal
         check Signature notin refusal
         check stored.len == 0
+    upload.close()
     removeDir(dir)
 
   test "a host whose name cannot be checked is refused before it is connected to":
     let headers = {"Content-Length": $Payload.len, "x-amz-checksum-sha256": b64Sha256(Payload)}
+    let upload = openUploadFile(payloadPath)
     check refusedWith(proc () =
       putPresignedUpload("https://127.1:1/put/r-ok?" & Signature,
                          dotnetTimestamp(getTime() + initDuration(minutes = 10)),
-                         headers, Payload), "upload_refused")
+                         headers, upload), "upload_refused")
+    upload.close()
 
   test "a refused upload leaves nothing in the temporary folder":
     gRefuseTraces.store(true)
@@ -797,6 +1036,28 @@ suite "ct ci trace upload via presigned URL":
     let r = execUnderStandInCt(base, record = true, standIn = StandIn(
       registers: true, folderMissing: true))
     check r.exitCode == ExitOfProgram
+    check attachedNothing(r)
+    check saysNothingAttached(r)
+
+  test "a recording that cannot be looked up is reported as that":
+    let r = execUnderStandInCt(base, record = true, standIn = StandIn(
+      registers: true, lookupFails: true))
+    check r.exitCode == ExitOfProgram
+    check attachedNothing(r)
+    check attachLines(r) == @["Warning: the recording could not be looked up " &
+      "(ct trace-metadata exited with code 9); no trace was attached to the run."]
+
+  test "a run cancelled while its command runs gets no recording, and says so":
+    # It takes about 15 s: the run's status is asked for every 10 s, and the
+    # command has 5 s to end. Left alone the command would take 40 s.
+    gCancelled.store(true)
+    let r = execUnderStandInCt(base, record = true, standIn = StandIn(
+      registers: true,
+      prints: "i=0; while [ $i -lt 40 ]; do echo tick; sleep 1; i=$((i+1)); done"))
+    gCancelled.store(false)
+    # Control: it was ended while it ran.
+    check "Child process terminated due to cancellation." in r.output
+    check r.output.count("tick") in 1 .. 39
     check attachedNothing(r)
     check saysNothingAttached(r)
 
@@ -822,3 +1083,4 @@ suite "ct ci trace upload via presigned URL":
   test "shut down fixture server":
     check stopFixtureServer(thr, gStop, base & "/_shutdown")
     client.close()
+    removeDir(payloadDir)

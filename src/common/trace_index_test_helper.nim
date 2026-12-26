@@ -1079,6 +1079,8 @@ proc scenarioRecordRunKey() =
   ## any positive 63-bit number and not only a process id. A recording made
   ## later under the same number (by the recorded program itself) does not
   ## take its place, also when the later one's id sorts before it.
+  ## `ct ci exec --record` relies on both to find the recording it attaches;
+  ## `record_exit_code_test.nim` shows that with the real `ct`.
   const Key: int = 0x7FFF_FFFF_FFFF_FFFE
   let later = recordWithFolder("/tmp/later")
   let first = recordWithFolder("/tmp/first")

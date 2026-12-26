@@ -19,6 +19,9 @@ const
   LogFlushIntervalMs = 500
   LogFlushMaxLines = 100
   CancelPollIntervalMs = 10_000
+  SilencePauseMs = 300_000
+    ## How long a CI service that left a request unanswered is not asked again
+    ## while the command runs.
   TermGracePeriodMs = 5_000
 
   ExitAuthRequired* = 3
@@ -1091,34 +1094,40 @@ proc envForRecording(runKey: int64): StringTableRef =
     result[name] = value
   result[RecordRunKeyEnv] = $runKey
 
-proc recordingOfRun(runKey: int64): JsonNode =
+proc recordingOfRun(runKey: int64): tuple[row: JsonNode, lookupCode: int] =
   ## The trace store's row for the recording registered under `runKey`
-  ## (`ct trace-metadata --record-pid`), or an empty object. Nothing the
-  ## recorded program prints takes part in the lookup.
-  result = newJObject()
+  ## (`ct trace-metadata --record-pid`), or an empty object, and the lookup's
+  ## exit code. Nothing the recorded program prints takes part in the lookup.
+  result.row = newJObject()
   let (output, code) = execCmdEx(quoteShellCommand(
     [recordingCt(), "trace-metadata", "--record-pid=" & $runKey]))
+  result.lookupCode = code
   if code != 0:
     return
   # The row is one line of JSON; `ct` may log other lines before it.
   for line in output.splitLines():
     if line.startsWith("{") and "\"recordingId\"" in line:
-      result = parseJson(line)
+      result.row = parseJson(line)
 
 proc attachRecordedTrace(client: ApiClient, token, runId: string,
-                         runKey: int64, pid, uploadDeadlineMs: int) =
+                         runKey: int64,
+                         pid, uploadDeadlineMs, answerLimitMs: int) =
   ## `ct ci exec --record`'s second half: the recording this run made (the
   ## one registered under `runKey`) is zipped from its trace-store folder, the
   ## layout `ct import` unpacks, and attached to the CI run with `pid`, the
   ## one the run's log lines carry (`uploadTrace`: SHA-256 registered,
   ## presigned PUT, confirmed). `uploadDeadlineMs` limits the PUT; 0 is the
-  ## limit for the archive's size. The archive is written to a new folder only
+  ## limit for the archive's size. `answerLimitMs` limits the other two; 0 is
+  ## `AnswerLimitMs`. The archive is written to a new folder only
   ## the current user can enter, which is removed afterwards (a signal that
   ## ends this process leaves it behind). A failure is reported and leaves the
   ## run's own result alone.
   var workDir = ""
   try:
-    let row = recordingOfRun(runKey)
+    let (row, lookupCode) = recordingOfRun(runKey)
+    if lookupCode != 0:
+      echo fmt"Warning: the recording could not be looked up (ct trace-metadata exited with code {lookupCode}); no trace was attached to the run."
+      return
     let recordingId = row{"recordingId"}.getStr("")
     if recordingId.len == 0:
       echo "Warning: ct record registered no recording for this command; no trace was attached to the run."
@@ -1132,7 +1141,7 @@ proc attachRecordedTrace(client: ApiClient, token, runId: string,
     zipFolder(folder, zipPath, storeOnly = true)
     let fileName = ciTraceFileName(row{"program"}.getStr(""), recordingId)
     let reg = uploadTrace(client, token, runId, recordingId, fileName,
-                          readFile(zipPath), pid, uploadDeadlineMs)
+                          zipPath, pid, uploadDeadlineMs, answerLimitMs)
     echo fmt"Trace {fileName} attached to the CI run (trace {reg.traceId})"
   except CatchableError as e:
     echo "Warning: could not attach the recorded trace to the run: " & e.msg
@@ -1146,7 +1155,8 @@ proc attachRecordedTrace(client: ApiClient, token, runId: string,
 proc ciExecCommand*(token, baseUrl: string, program: string,
                     args: seq[string], record: bool,
                     monitorProcesses: bool = false,
-                    uploadDeadlineMs = 0): int =
+                    uploadDeadlineMs = 0,
+                    answerLimitMs = 0, silencePauseMs = SilencePauseMs): int =
   var state = loadState()
   var client = initApiClient(baseUrl)
   defer: client.close()
@@ -1210,25 +1220,55 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
   var lastCancelCheckTime = epochTime()
   var cancelled = false
 
+  # When the CI service last left a request unanswered while the command ran;
+  # 0 when it answers. It is then not asked again for `silencePauseMs`, so that
+  # the command does not wait for it over and over.
+  var unansweredAt = 0.0
+
+  proc pausing(): bool =
+    unansweredAt > 0 and
+      epochTime() - unansweredAt < silencePauseMs.float / 1000.0
+
+  proc noteAnswer(answered: bool) =
+    if answered:
+      unansweredAt = 0.0
+      return
+    if unansweredAt == 0.0:
+      echo fmt"Warning: the CI service does not answer. It is asked again after {silencePauseMs div 1000} s; until then the command's output is not sent and a cancellation is not noticed."
+    unansweredAt = epochTime()
+
   proc flushBuffer(isFinal: bool) =
     if buffer.len == 0 and not isFinal:
       return
+    if pausing() and not isFinal:
+      buffer.setLen(0)
+      lastFlushTime = epochTime()
+      return
     state.sequenceCounter += 1
     try:
-      appendLogs(client, token, state.runId, buffer, state.sequenceCounter, isFinal)
+      appendLogs(client, token, state.runId, buffer, state.sequenceCounter,
+                 isFinal, answerLimitMs)
+      if not isFinal:
+        noteAnswer(true)
     except CIApiError as e:
+      if not isFinal:
+        noteAnswer(e.errorCode != AnswerTimedOut)
       echo fmt"Warning: failed to stream logs (seq {state.sequenceCounter}): {e.msg}"
     buffer.setLen(0)
     lastFlushTime = epochTime()
     saveState(state)
 
-  proc checkCancellation() =
+  proc checkCancellation(commandEnded = false) =
     try:
-      let runStatus = getRunStatus(client, token, state.runId)
+      let runStatus = getRunStatus(client, token, state.runId,
+        if answerLimitMs > 0: answerLimitMs else: AnswerLimitMs)
       if runStatus.status in ["Canceled", "Canceling", "Cancelled"]:
         cancelled = true
-    except CIApiError:
-      discard
+      if not commandEnded:
+        noteAnswer(true)
+    except CIApiError as e:
+      if not commandEnded:
+        noteAnswer(e.errorCode != AnswerTimedOut)
     lastCancelCheckTime = epochTime()
 
   proc pollAndFlushBpf() =
@@ -1237,17 +1277,18 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
     if useNativeBpf:
       when defined(linux):
         pollNativeEvents(nativeMon)
-        if hasPendingEvents(nativeMon):
-          flushEvents(nativeMon, client, token, state.runId)
+        if hasPendingEvents(nativeMon) and not pausing():
+          noteAnswer(flushEvents(nativeMon, client, token, state.runId, answerLimitMs))
     else:
       pollEvents(bpfMon)
-      if hasPendingEvents(bpfMon):
-        flushEvents(bpfMon, client, token, state.runId)
+      if hasPendingEvents(bpfMon) and not pausing():
+        noteAnswer(flushEvents(bpfMon, client, token, state.runId, answerLimitMs))
     lastBpfPollTime = epochTime()
 
   let outputStream = outputStream(process)
   while true:
-    if epochTime() - lastCancelCheckTime >= (CancelPollIntervalMs.float / 1000.0):
+    if not pausing() and
+       epochTime() - lastCancelCheckTime >= (CancelPollIntervalMs.float / 1000.0):
       checkCancellation()
       if cancelled:
         echo "Run cancelled by server. Terminating child process..."
@@ -1296,25 +1337,28 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
       when defined(linux):
         stopNativeMonitor(nativeMon)
         if hasPendingEvents(nativeMon):
-          flushEvents(nativeMon, client, token, state.runId)
+          flushEvents(nativeMon, client, token, state.runId, answerLimitMs)
     else:
       stopMonitor(bpfMon)
       if hasPendingEvents(bpfMon):
-        flushEvents(bpfMon, client, token, state.runId)
+        flushEvents(bpfMon, client, token, state.runId, answerLimitMs)
     echo "BPF process monitor stopped."
 
+  const NotAttached = "The run was cancelled; no trace was attached to it."
   if cancelled:
     echo "Child process terminated due to cancellation."
+    if record:
+      echo NotAttached
   else:
     echo fmt"Command exited with code {exitCode} in {durationSeconds:.1f}s"
     if record:
       # The loop above asks only every `CancelPollIntervalMs`.
-      checkCancellation()
+      checkCancellation(commandEnded = true)
       if cancelled:
-        echo "The run was cancelled; no trace was attached to it."
+        echo NotAttached
       else:
         attachRecordedTrace(client, token, state.runId, recordRunKey, pid,
-                            uploadDeadlineMs)
+                            uploadDeadlineMs, answerLimitMs)
 
   return exitCode
 
