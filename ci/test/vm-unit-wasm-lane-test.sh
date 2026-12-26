@@ -53,7 +53,7 @@ RUNNER="${REPO_ROOT}/ci/lib/run-nim-test-lane.sh"
 # Every contract below, counted once, whether or not this environment can run
 # it. Bump deliberately when adding one — the reconciliation at the end fails
 # loudly if this disagrees with what actually ran.
-TOTAL_CONTRACTS=14
+TOTAL_CONTRACTS=16
 
 pass_count=0
 skip_count=0
@@ -297,15 +297,41 @@ else
 		"test-vm-unit-wasm-parity nothing in this tree checks that."
 fi
 
-# --- dynamic: prove the two load-bearing flags against the real toolchain --
+# 13. The wasm program's output goes into a file, in the lane and in the parity
+#     gate. Contract 14 proves why. `node "${artifact}"` inside `$( )` is the
+#     form that loses output, so its absence is asserted too.
+#     The runner has TWO arms for the backend: `wasm_arm` above is the first,
+#     which compiles; this takes the second, which runs the program.
+wasm_run_arm="$(awk '
+	/elif \[ "\$\{backend\}" = "wasm" \]; then/ { n++; next }
+	n == 2 && /^\telse$/ { exit }
+	n == 2 { print }
+' "${RUNNER}" | strip_and_join | tr '\n' ' ')"
+parity_joined="$(strip_and_join <"${REPO_ROOT}/ci/test/vm-unit-wasm-parity.sh" | tr '\n' ' ')"
+into_file='node "\$\{artifact\}"[[:space:]]+>"\$\{cache\}/\$\{name\}\.output" 2>&1'
+into_pipe='\$\([^)]*node "\$\{artifact\}"[^)]*\)'
+if grep -qE "${into_file}" <<<"${wasm_run_arm}" &&
+	grep -qE "${into_file}" <<<"${parity_joined}" &&
+	! grep -qE "${into_pipe}" <<<"${wasm_run_arm}" &&
+	! grep -qE "${into_pipe}" <<<"${parity_joined}"; then
+	ok "the lane and the parity gate read a wasm program's output from a file"
+else
+	fail "the lane and the parity gate read a wasm program's output from a file" \
+		"With stdout and stderr in one pipe, a suite that provokes an" \
+		"'unsupported syscall' warning and then prints more than the pipe" \
+		"holds ends early, and its remaining cases never run."
+fi
+
+# --- dynamic: prove the load-bearing choices against the real toolchain ----
 
 if ! command -v nim >/dev/null 2>&1 ||
 	! command -v emcc >/dev/null 2>&1 ||
 	! command -v node >/dev/null 2>&1; then
-	# One skip per contract in the else arm. There are THREE.
+	# One skip per contract in the else arm. There are FOUR.
 	skip "nim/emcc/node not all on PATH; cannot verify -sEXIT_RUNTIME"
 	skip "nim/emcc/node not all on PATH; cannot verify the stack-size claim"
 	skip "nim/emcc/node not all on PATH; cannot verify that a passing suite exits 0"
+	skip "nim/emcc/node not all on PATH; cannot verify that large output survives a warning"
 else
 	tmp_dir="$(mktemp -d)"
 	trap 'rm -rf "${tmp_dir}"' EXIT
@@ -439,6 +465,50 @@ EOF
 			"exit ${passing_rc}, output: ${passing_out}" \
 			"Contract 10's non-zero exit would then be proving only that" \
 			"something is broken, not that failures are detected."
+	fi
+
+	# 14. The output file is load-bearing, proved by the pair.
+	#
+	#     Creating std/asyncdispatch's dispatcher asks for the limit on open
+	#     files, which emscripten does not implement: it warns through
+	#     `console.error`, node opens `process.stderr` and sets that pipe to
+	#     non-blocking. The case then prints 200,000 bytes, three times what a
+	#     Linux pipe holds. Into a file both cases must pass; into one
+	#     shared pipe at least one must be lost, or the file is no longer
+	#     justified by this evidence.
+	cat >"${tmp_dir}/loud.nim" <<'EOF'
+import std/[asyncdispatch, strutils, unittest]
+suite "a warning, then large output":
+  test "prints more than a pipe holds":
+    discard getGlobalDispatcher()
+    stdout.write(repeat('x', 200_000) & "\n")
+    check true
+  test "the case after it runs":
+    check true
+EOF
+	set +e
+	wasm_build "${tmp_dir}/loud.nim" "${tmp_dir}/loud.js" \
+		--passL:-sEXIT_RUNTIME=1 --passL:-sSTACK_SIZE=8388608
+	loud_build_rc=$?
+	node "${tmp_dir}/loud.js" >"${tmp_dir}/loud.output" 2>&1
+	loud_file_rc=$?
+	loud_piped="$(node "${tmp_dir}/loud.js" 2>&1)"
+	set -e
+	loud_file_oks="$(grep -c '\[OK\]' "${tmp_dir}/loud.output" || true)"
+	loud_pipe_oks="$(grep -c '\[OK\]' <<<"${loud_piped}" || true)"
+	if [ "${loud_build_rc}" -ne 0 ]; then
+		fail "large output after a warning reaches the lane" \
+			"the probe did not build; see ${tmp_dir}/loud.js.build.log"
+	elif [ "${loud_file_rc}" -ne 0 ] || [ "${loud_file_oks}" -ne 2 ]; then
+		fail "large output after a warning reaches the lane" \
+			"into a file: exit ${loud_file_rc}, ${loud_file_oks} of 2 cases"
+	elif [ "${loud_pipe_oks}" -eq 2 ]; then
+		fail "large output after a warning reaches the lane" \
+			"both cases also survived one shared pipe, so reading the output" \
+			"from a file is no longer justified by this evidence. Either the" \
+			"warning is gone or node stopped changing the pipe."
+	else
+		ok "large output after a warning reaches the lane (file 2 cases, pipe ${loud_pipe_oks})"
 	fi
 fi
 

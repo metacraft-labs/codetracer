@@ -1420,8 +1420,8 @@ src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/tests/g
 # 2026-12-25, failed cases in the lane runner's summary: run-nim-test-lane.sh hands each
 # file's failed-case count to the lane's total. plat17 and plat70e owe a re-grade for
 # those bytes.
-src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	05012c3f4de9eab2c2856f32c142ca0a05c4dad7516c0e08f0abd957b481ac02
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	05012c3f4de9eab2c2856f32c142ca0a05c4dad7516c0e08f0abd957b481ac02
+src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	0a805b940ad82fbe092b38c9fc36aaa242f86b53c967becb5fa00a0bea747646
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	0a805b940ad82fbe092b38c9fc36aaa242f86b53c967becb5fa00a0bea747646
 # Re-grades owed for the entries below.
 src/frontend/tui/tests/plat41-pane-mutation-control.sha256	src/common/trace_source_paths.nim	fb67e65c46297b36f3227a2c896785a2d0cd2effa2e699f575f6443fd0c8b669	589e335e0af56fc34f851363d0a97b791a230344047c8c16b9c4dbd4a9536e83
 src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/index/traces.nim	0edbc074907e16de563028961bc116c9a1718f4ac9480d1ded33ca94ad8adb20	501d901f882962862e0f7c3664effed5710ad276c6d3b599298554691959c316
@@ -1441,3 +1441,8 @@ src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/
 # Re-grades owed for the entries below.
 src/frontend/tui/tests/plat58-requests-mutation-control.sha256	src/db-backend/tests/seek_to_geid_materialized_test.rs	98d6b69e57fefe61f3c91fbfafae6f34897d7eb3142b3f55362b0bb7512a3f41	9027c5d1b7190aac47abd382c396a959b3f52acd9ea044b355dd01c69eceea5e
 src/frontend/tui/tests/plat70f-pointer-mutation-control.sha256	src/db-backend/tests/origin_dap_test.rs	0040f6af7430b98a6b05f2ef7dfaa4dd417a4ee2521ca26979572c88f2cc48a1	5cf59537a9a8842447c9dbf9f1d7714501a9e89aebd4b2fb4285d25369ca17ac
+# 2026-12-26: the wasm lane and its parity gate read a program's output from a file; the two
+# rows of ci/lib/run-nim-test-lane.sh above record those bytes too. plat17-wasm and plat70e
+# owe a re-grade.
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm-unit-wasm-parity.sh	755c73f37c2ec18dea4c4b7ef085542c7d81df91641b4f90d1d1b30920b5df2a	bd232bc5dd1bc82ebbb84fb9db2565a5243b350ed95b9729c930126bdaf975f6
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm-unit-wasm-lane-test.sh	9c28c6234fae228dd052c5d1cd7d37a941aedd5e684b4a53dbf5b72cf16c851b	8ffc0e3ea61994b1c81a5a26b0491e21b392d4f51a8a3adbf43005924f04a244

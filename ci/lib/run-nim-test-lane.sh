@@ -774,7 +774,17 @@ printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n" \
 		# are the lines that say a suite reached for something the shipping
 		# host has not got. Discarding them would leave the lane green over
 		# a module that only works by emulation.
-		output="$(timeout "${lane_timeout}" ${ct_uss_cmd[@]+"${ct_uss_cmd[@]}"} node "${artifact}" 2>&1)" && rc=0 || rc=$?
+		#
+		# INTO A FILE, NOT A PIPE. The first such diagnostic makes node open
+		# `process.stderr`, and node sets a pipe it opens to non-blocking.
+		# With `2>&1` into one pipe the program's stdout is that same pipe,
+		# so its next large write fails (`errno: 6`, EAGAIN on this target),
+		# and the case fails or the suite ends there, its remaining cases
+		# never run. Writes to a regular file do not fail that way.
+		# ci/test/vm-unit-wasm-lane-test.sh proves both halves.
+		timeout "${lane_timeout}" ${ct_uss_cmd[@]+"${ct_uss_cmd[@]}"} node "${artifact}" \
+			>"${cache}/${name}.output" 2>&1 && rc=0 || rc=$?
+		output="$(cat -- "${cache}/${name}.output")"
 	else
 		run_lib_path="${ct_libs}"
 		if [ -n "${LD_LIBRARY_PATH:-}" ]; then

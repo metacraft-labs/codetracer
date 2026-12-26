@@ -232,7 +232,11 @@ measure_file() {
 			printf '0\t0\t0\tbuild-failed\n'
 			return
 		fi
-		out="$(timeout 1800 node "${artifact}" 2>&1)" && rc=0 || rc=$?
+		# Into a file, not a pipe: see the wasm arm of
+		# ci/lib/run-nim-test-lane.sh.
+		timeout 1800 node "${artifact}" >"${cache}/${name}.output" 2>&1 &&
+			rc=0 || rc=$?
+		out="$(cat -- "${cache}/${name}.output")"
 	else
 		artifact="${cache}/${name}"
 		if ! nim c --hints:off --warnings:off \
