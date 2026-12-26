@@ -108,8 +108,9 @@ from headless_app/context_menu_model import ContextAction, caNone,
   caCallJumpToDefinition, caCallJumpToCallSite, caCallExpandAllChildren,
   caCallCollapse   # D-117
 import ./collab_ws_client
+import ./trace_reads   # readInsideTrace: the Generated C window's reads
 
-export native_host, collab_ws_client
+export native_host, collab_ws_client, trace_reads
 
 const
   SourceOverscan* = 6
@@ -1028,8 +1029,9 @@ proc wireFindInFiles*(s: TuiSession) =
   ## The session's Find in Files searches go to the shared runner, over this
   ## recording's scope (`native_host.recordingSearchScope`).
   let folder = s.session.tracePath
+  let own = ownRecordingAt(folder)
   wireFindInFiles(s.session.session.searchResultsVM,
-                  proc(): FindInFilesScope = recordingSearchScope(folder))
+                  proc(): FindInFilesScope = recordingSearchScope(folder, readsNamedFolders = own))
 
 proc openFindInFilesField*(s: TuiSession; rt: TuiRuntime;
                            selection: string): string =
@@ -3049,21 +3051,6 @@ proc recordingNimcacheFiles*(tracePath: string): seq[string] =
     if kind in {pcFile, pcLinkToFile} and isGeneratedNimC(f):
       result.add f
   result.sort()
-
-proc readInsideTrace*(tracePath, path: string;
-                      fallback: tuple[ok: bool, text, message: string]):
-    tuple[ok: bool, text, message: string] =
-  ## `path` read from disk when it lies inside the recording's folder
-  ## (resolved, so `..` cannot leave it), else `fallback` — what the source
-  ## provider answered.
-  let root = absolutePath(tracePath).normalizedPath
-  let full = absolutePath(path).normalizedPath
-  if not full.startsWith(root & DirSep) or not fileExists(full):
-    return fallback
-  try:
-    (true, readFile(full), "")
-  except IOError, OSError:
-    fallback
 
 proc header*(s: TuiSession; rt: TuiRuntime) =
   ## Point the runtime at this session — the one shown: the trace's NAME

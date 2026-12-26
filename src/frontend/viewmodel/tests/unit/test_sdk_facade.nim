@@ -180,10 +180,11 @@ suite "Embed SDK facade — TraceSource (spec §3.1 row 5)":
     expect TraceSourceDefect:
       customTrace(BlockSource(name: "half")).validate()
 
-  test "the wire form keeps the native path byte-for-byte":
+  test "the wire form names the folder and reads no source on the host":
     # replay-server deserialises `traceFolder`; changing this spelling breaks
     # every native headless suite at once.
-    check localFolderTrace("/tmp/t").toLaunchArgs() == %*{"traceFolder": "/tmp/t"}
+    check localFolderTrace("/tmp/t").toLaunchArgs() ==
+      %*{"traceFolder": "/tmp/t", "hostSourceReads": false}
     check httpRangeTrace("https://e.test/t/").toLaunchArgs() ==
       %*{"traceSource": {"kind": "http-range", "url": "https://e.test/t/"}}
 
@@ -266,7 +267,8 @@ suite "Embed SDK facade — DebuggerSession lifecycle (spec §3.1 row 4, §6)":
     check mock.receivedCommands[0].command == "initialize"
     check mock.receivedCommands[1].command == "configurationDone"
     check mock.receivedCommands[2].command == "launch"
-    check mock.receivedCommands[2].args == %*{"traceFolder": "/tmp/trace"}
+    check mock.receivedCommands[2].args ==
+      %*{"traceFolder": "/tmp/trace", "hostSourceReads": false}
     check session.trace.kind == tskLocalFolder
     # An embedder's call trace marks the call the debugger is in after every
     # move, as the desktop's and the web's do (`ui/panel_host.prepare`).

@@ -443,6 +443,11 @@ proc importTrace*(
     storedName = if shape.kind == TraceShapeCtfs: CANONICAL_CT_FILE else: "")
   let traceID = target.id
   let outputFolder = target.folder
+  # The folder can be an own recording's (the same recording received back).
+  # Its mark goes before anything is written there, so an import that stops
+  # anywhere below leaves no own recording; one that cannot clear the mark
+  # stops here. The record command's own run marks it again at the end.
+  trace_index.forgetOwnRecording(traceID, test = false)
 
   let paths: seq[string] = meta.paths
 
@@ -474,7 +479,7 @@ proc importTrace*(
 
   # echo "traceKind ", traceKind
   if traceKind == "db":
-    trace_index.recordTrace(
+    result = trace_index.recordTrace(
       traceID,
       program = program,
       args = args,
@@ -501,7 +506,7 @@ proc importTrace*(
     # `Trace` object from the legacy `trace_db_metadata.json`.  With the
     # JSON sidecar retired, we use the same `recordTrace` call shape as
     # the `db` branch — the meta.dat-derived fields are sufficient.
-    trace_index.recordTrace(
+    result = trace_index.recordTrace(
       traceID,
       program = program,
       args = args,
@@ -521,6 +526,12 @@ proc importTrace*(
       calltraceMode = loadCalltraceMode("", axes),
       fileId = downloadUrl,
       axesArg = some(axes))
+  # The registration above made it a recording that is not own
+  # (`recordTrace`); the record command's own run marks it.
+  if ownRecording:
+    trace_index.markOwnRecording(traceID, outputFolder, test = false,
+                                 containerId = meta.recordingId)
+    result.ownRecording = true
 
 proc getFolderSize(folderPath: string): int64 =
   var totalSize: int64 = 0

@@ -73,7 +73,7 @@ ARMS = [
     ("X3", STORE, "  if maxTicks > store.timeline.val.maxRRTicks:",
      "  if false:", [PARITY],
      "the timeline's extent stops following the event log"),
-    ("X4", HOST, "    files.setRoot(recordingFileTree(s.tracePath))",
+    ("X4", HOST, "    files.setRoot(recordingFileTree(s.tracePath,\n      readsNamedFolders = ownRecordingAt(s.tracePath)))",
      "    discard", [PARITY], "the replay file tree is never filled"),
     ("X5", APP, "    ViewModel(s.fileTreeVM)", "    nil", [PARITY],
      "a replay slot refuses the file tree again"),

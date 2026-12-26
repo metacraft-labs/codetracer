@@ -218,7 +218,7 @@ ct trace export [--portable] -o <output> <trace>
 | Flag                  | Description                                                        |
 | --------------------- | ------------------------------------------------------------------ |
 | `<trace>`             | Path to the source trace to export (required positional).          |
-| `--portable`          | Produce a portable export with embedded binaries and debug symbols.|
+| `--portable`          | Produce a portable export with embedded binaries and debug symbols, for a recording made by `ct record` on this machine.|
 | `-o, --output <PATH>` | Output path for the exported trace (required).                     |
 
 ### ct gfx-replay
@@ -270,6 +270,9 @@ Methods include `trace.locals()`, `trace.history()`, navigation
 chains. See the
 [Python API reference](https://github.com/metacraft-labs/codetracer/tree/main/python-api)
 for the full surface.
+
+The `ct trace` commands read a source the recording carries no copy of from this machine only when
+given `--allow-host-source-reads`.
 
 ### Environment Variables
 

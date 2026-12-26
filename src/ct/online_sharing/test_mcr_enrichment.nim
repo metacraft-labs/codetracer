@@ -13,7 +13,8 @@
 ## E2E tests in M16d.
 
 import std/[algorithm, json, os, strutils, unittest]
-import mcr_enrichment
+import mcr_enrichment, upload_enrichment
+import ../../common/types
 
 suite "MCR Enrichment — CTFS magic detection":
 
@@ -215,6 +216,24 @@ suite "MCR Enrichment — the export path":
     let saved = useMcr(dir / "ct-mcr")
     defer: restoreMcr(saved)
     check not enrichMcrTraceIfNeeded(dir / "trace")   # the stand-in fails
+    check fileExists(mark)
+
+
+  test "before an upload, a recording not made here gets nothing added from this machine":
+    let (dir, mark) = plantMcr("upload-not-own")
+    defer: removeDir(dir)
+    let saved = useMcr(dir / "ct-mcr")
+    defer: restoreMcr(saved)
+    check not enrichForUpload(Trace(outputFolder: dir / "trace", ownRecording: false))
+    # ct-mcr, which reads the local files the recording names, never ran.
+    check not fileExists(mark)
+
+  test "control: before an upload, an own recording is enriched (ct-mcr is run)":
+    let (dir, mark) = plantMcr("upload-own")
+    defer: removeDir(dir)
+    let saved = useMcr(dir / "ct-mcr")
+    defer: restoreMcr(saved)
+    check not enrichForUpload(Trace(outputFolder: dir / "trace", ownRecording: true))   # the stand-in fails
     check fileExists(mark)
 
 

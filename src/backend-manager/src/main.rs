@@ -135,6 +135,10 @@ enum Commands {
     /// Connects to the daemon (auto-starting if needed) and provides CLI
     /// access to trace data.
     Trace {
+        /// Read a file the recording's source list names from this host when
+        /// the recording carries no copy of it.
+        #[arg(long, global = true)]
+        allow_host_source_reads: bool,
         #[command(subcommand)]
         action: TraceAction,
     },
@@ -2433,7 +2437,7 @@ async fn cli_dap_request(
             }
         }
 
-        return Ok(msg);
+        return Ok(cli_with_host_reads_hint(msg, cli_host_source_reads()));
     }
 }
 
@@ -2601,7 +2605,7 @@ async fn cli_dap_request(
             }
         }
 
-        return Ok(msg);
+        return Ok(cli_with_host_reads_hint(msg, cli_host_source_reads()));
     }
 }
 
@@ -2715,18 +2719,83 @@ async fn ensure_daemon_connected(
 // Trace CLI implementations
 // ---------------------------------------------------------------------------
 
+/// The host-read setting of this `ct trace` run: refused unless the command
+/// line gave `--allow-host-source-reads` (`Commands::Trace`). Only that flag
+/// sets it; no request, script or recording does.
+static CLI_HOST_SOURCE_READS: std::sync::OnceLock<session::HostSourceReads> =
+    std::sync::OnceLock::new();
+
+/// The setting `--allow-host-source-reads` names: given, host reads are
+/// allowed; absent, refused.
+fn host_reads_from_flag(allowed: bool) -> session::HostSourceReads {
+    if allowed {
+        session::HostSourceReads::Allowed
+    } else {
+        session::HostSourceReads::Refused
+    }
+}
+
+fn cli_host_source_reads() -> session::HostSourceReads {
+    CLI_HOST_SOURCE_READS
+        .get()
+        .copied()
+        .unwrap_or(session::HostSourceReads::Refused)
+}
+
 /// `args` for a daemon request the `ct trace` commands make for a trace,
-/// marked as reading the recording's listed sources from this host.
-///
-/// These commands run on the user's own behalf, like the desktop GUI, so they
-/// keep the replay backend's host reads, which the daemon otherwise turns off
-/// for a client that does not ask (`session::HostSourceReads`).  The setting
-/// that keeps a recording's listed host files away from an agent is the MCP
-/// server's `--allow-host-source-reads`, left off for an agent reading
-/// recordings someone else produced.
-fn cli_trace_request(mut args: Value) -> Value {
-    session::HostSourceReads::Allowed.mark_request(&mut args);
+/// marked with this run's host-read setting (`cli_host_source_reads`),
+/// whatever `args` held.
+fn cli_trace_request(args: Value) -> Value {
+    cli_trace_request_with(args, cli_host_source_reads())
+}
+
+fn cli_trace_request_with(mut args: Value, reads: session::HostSourceReads) -> Value {
+    reads.mark_request(&mut args);
     args
+}
+
+/// The backend `ct/open-trace` answered with (`body.backendId`), which the
+/// daemon routes a later request to by its `replay-id`.
+fn cli_opened_backend_id(open_resp: &Value) -> Result<u64, Box<dyn Error>> {
+    open_resp
+        .get("body")
+        .and_then(|b| b.get("backendId"))
+        .and_then(Value::as_u64)
+        .ok_or_else(|| "ct/open-trace answered without a backendId".into())
+}
+
+/// What the replay says when it does not read a source from this host.
+const CLI_HOST_READS_REFUSED_MARK: &str = "host source reads are off";
+
+/// Appended to that refusal in what `ct trace` prints.
+const CLI_HOST_READS_HINT: &str = " (the recording carries no copy of the file; \
+    `--allow-host-source-reads` reads it from this host)";
+
+/// `msg` with [`CLI_HOST_READS_HINT`] after each refusal it carries, when
+/// host reads are refused for this run.
+fn cli_with_host_reads_hint(msg: Value, reads: session::HostSourceReads) -> Value {
+    if reads.is_allowed() {
+        return msg;
+    }
+    match msg {
+        Value::String(text) if text.contains(CLI_HOST_READS_REFUSED_MARK)
+            && !text.contains(CLI_HOST_READS_HINT) =>
+        {
+            Value::String(text + CLI_HOST_READS_HINT)
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| cli_with_host_reads_hint(item, reads))
+                .collect(),
+        ),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(key, value)| (key, cli_with_host_reads_hint(value, reads)))
+                .collect(),
+        ),
+        other => other,
+    }
 }
 
 /// Implements `ct trace query`.
@@ -3039,7 +3108,10 @@ async fn run_trace_origin(
     // reaches the db-backend, which honours the `meta_dat` + project
     // overlay (`meta_dat/origin-patterns/`) loaded at session start
     // (commit ea6f55c3).
-    origin_args["replay-id"] = json!(0);
+    // The backend this trace was opened on, with this run's host-read
+    // setting (`cli_trace_request` on the open), as the MCP server routes it:
+    // never another client's replay.
+    origin_args["replay-id"] = json!(cli_opened_backend_id(&open_resp)?);
 
     let origin_resp = cli_dap_request(&mut stream, "ct/originChain", 2, origin_args, 30).await?;
     if origin_resp.get("success").and_then(Value::as_bool) != Some(true) {
@@ -3119,7 +3191,10 @@ async fn run_trace_origin(
         "sessionId": "",
         "classifySource": true,
     });
-    origin_args["replay-id"] = json!(0);
+    // The backend this trace was opened on, with this run's host-read
+    // setting (`cli_trace_request` on the open), as the MCP server routes it:
+    // never another client's replay.
+    origin_args["replay-id"] = json!(cli_opened_backend_id(&open_resp)?);
 
     let origin_resp = cli_dap_request(&mut stream, "ct/originChain", 2, origin_args, 30).await?;
     if origin_resp.get("success").and_then(Value::as_bool) != Some(true) {
@@ -3513,8 +3588,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // ------------------------------------------------------------------
     // Trace subcommands (ct trace query / ct trace info)
     // ------------------------------------------------------------------
-    if let Some(Commands::Trace { action }) = &cli.command {
+    if let Some(Commands::Trace {
+        allow_host_source_reads,
+        action,
+    }) = &cli.command
+    {
         flexi_logger::init();
+        let _ = CLI_HOST_SOURCE_READS.set(host_reads_from_flag(*allow_host_source_reads));
         match action {
             #[cfg(unix)]
             TraceAction::Query {
@@ -3643,11 +3723,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 let config = mcp_server::McpServerConfig {
                     daemon_socket_path: daemon_socket_path.clone(),
                     daemon_pid_path: daemon_pid_path.clone(),
-                    host_source_reads: if *allow_host_source_reads {
-                        mcp_server::HostSourceReads::Allowed
-                    } else {
-                        mcp_server::HostSourceReads::Refused
-                    },
+                    host_source_reads: host_reads_from_flag(*allow_host_source_reads),
                     unconfined_scripts: *allow_unconfined_scripts,
                     tool_allow_list: tools.clone(),
                 };
@@ -4023,6 +4099,94 @@ mod mock_data_breakpoint_parity_tests {
     }
 }
 
+
+#[cfg(test)]
+mod cli_host_source_reads_tests {
+    use super::{
+        CLI_HOST_READS_HINT, Cli, Commands, TraceAction, cli_host_source_reads, cli_trace_request_with,
+        cli_with_host_reads_hint, session::HostSourceReads,
+    };
+    use clap::Parser;
+    use serde_json::json;
+
+    fn trace_flag(args: &[&str]) -> bool {
+        match Cli::try_parse_from(args).expect("parses").command {
+            Some(Commands::Trace { allow_host_source_reads, .. }) => allow_host_source_reads,
+            _ => panic!("not a trace command"),
+        }
+    }
+
+    #[test]
+    fn host_reads_are_refused_unless_the_command_line_allows_them() {
+        // Nothing in this test binary sets the run's setting.
+        assert_eq!(cli_host_source_reads(), HostSourceReads::Refused);
+        assert!(!trace_flag(&["ct", "trace", "info", "/t"]));
+        assert!(trace_flag(&["ct", "trace", "--allow-host-source-reads", "info", "/t"]));
+        assert!(trace_flag(&["ct", "trace", "info", "/t", "--allow-host-source-reads"]));
+    }
+
+    #[test]
+    fn the_flag_names_the_setting() {
+        assert_eq!(super::host_reads_from_flag(true), HostSourceReads::Allowed);
+        assert_eq!(super::host_reads_from_flag(false), HostSourceReads::Refused);
+    }
+
+    #[test]
+    fn the_mcp_server_reads_no_host_file_unless_its_command_line_says_so() {
+        let mcp_flag = |args: &[&str]| match Cli::try_parse_from(args).expect("parses").command {
+            Some(Commands::Trace {
+                action: TraceAction::Mcp { allow_host_source_reads, .. },
+                ..
+            }) => allow_host_source_reads,
+            _ => panic!("not the mcp command"),
+        };
+        assert!(!mcp_flag(&["ct", "trace", "mcp"]));
+        assert!(mcp_flag(&["ct", "trace", "mcp", "--allow-host-source-reads"]));
+    }
+
+    #[test]
+    fn the_run_setting_is_refused_by_default() {
+        // `cli_trace_request` itself, not only its helper.
+        let marked = super::cli_trace_request(json!({"tracePath": "/t", "hostSourceReads": true}));
+        assert_eq!(marked["hostSourceReads"], json!(false));
+    }
+
+    #[test]
+    fn the_origin_query_goes_to_the_backend_the_open_named() {
+        let open = json!({"success": true, "body": {"backendId": 3}});
+        assert_eq!(super::cli_opened_backend_id(&open).unwrap(), 3);
+        assert!(super::cli_opened_backend_id(&json!({"success": true, "body": {}})).is_err());
+    }
+
+    #[test]
+    fn a_request_carries_the_run_setting_whatever_it_held() {
+        let asked = json!({"tracePath": "/t", "hostSourceReads": true});
+        let refused = cli_trace_request_with(asked.clone(), HostSourceReads::Refused);
+        assert_eq!(refused["hostSourceReads"], json!(false));
+        assert_eq!(refused["tracePath"], json!("/t"));
+        let allowed = cli_trace_request_with(json!({"tracePath": "/t"}), HostSourceReads::Allowed);
+        assert_eq!(allowed["hostSourceReads"], json!(true));
+    }
+
+    #[test]
+    fn a_refusal_names_the_option_when_reads_are_refused() {
+        let refusal = "/a/x.py: the recording carries no copy of this source, and this session does \
+                       not read sources from the replay host (host source reads are off)";
+        let msg = json!({"success": false, "message": refusal,
+                         "body": {"stderr": [refusal, "other text"], "line": 3}});
+        let hinted = cli_with_host_reads_hint(msg.clone(), HostSourceReads::Refused);
+        let message = hinted["message"].as_str().unwrap();
+        assert!(message.ends_with(CLI_HOST_READS_HINT), "{message}");
+        assert!(message.contains("--allow-host-source-reads"));
+        assert!(message.contains("carries no copy of the file"));
+        assert!(hinted["body"]["stderr"][0].as_str().unwrap().ends_with(CLI_HOST_READS_HINT));
+        assert_eq!(hinted["body"]["stderr"][1], json!("other text"));
+        assert_eq!(hinted["body"]["line"], json!(3));
+        // Once only, and never with reads allowed.
+        assert_eq!(cli_with_host_reads_hint(hinted.clone(), HostSourceReads::Refused), hinted);
+        assert_eq!(cli_with_host_reads_hint(msg.clone(), HostSourceReads::Allowed), msg);
+    }
+}
 
 #[cfg(test)]
 mod idle_timeout_parsing_tests {

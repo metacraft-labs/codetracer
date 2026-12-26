@@ -1,6 +1,6 @@
 import
   std / [ async, jsffi, json, strutils, strformat, sequtils, jsconsole, os ],
-  electron_vars, config, tab_answers, window_routing,
+  electron_vars, config, tab_answers, window_routing, source_reads,
   ../[ types, lang ],
   ../lib/[ jslib, electron_lib ],
   ../../common/[ ct_logging, trace_source_paths ]
@@ -103,7 +103,8 @@ proc loadFile(
     traceFilesPath: cstring,
     selfContained: bool,
     readPathOverride: cstring = cstring"",
-    overlayPayloadTopLevel: bool = false): Future[CodetracerFile] {.async.} =
+    overlayPayloadTopLevel: bool = false,
+    liveFallback: bool = false): Future[CodetracerFile] {.async.} =
   ## Load the Files-pane node for ``path`` (its display path) and, when it
   ## is a folder at a depth below ``FilesystemLoadDepth``, its entries.
   ##
@@ -113,7 +114,9 @@ proc loadFile(
   ##   that knows its node's payload location (``payloadPath``);
   ## - otherwise ``path`` itself on the live disk (``selfContained`` false),
   ##   or ``files/<path without its root>`` in the trace payload, falling
-  ##   back to ``path`` on the live disk when the payload lacks it.
+  ##   back to ``path`` on the live disk when the payload lacks it only with
+  ##   ``liveFallback`` (a recording whose named files may be read where they
+  ##   are, `source_reads.readsNamedFiles`).
   ##
   ## ``index`` is the node's POSITION among its parent's children and
   ## ``parentIndices`` the positions leading to that parent:
@@ -156,7 +159,8 @@ proc loadFile(
   try:
     data = await cast[Future[js]](fsAsync.lstat(realPath))
   except:
-    if selfContained and readPathOverride.len == 0 and path != realPath:
+    if selfContained and liveFallback and readPathOverride.len == 0 and
+        path != realPath:
       try:
         data = await cast[Future[js]](fsAsync.lstat(path))
         realPath = path
@@ -233,7 +237,8 @@ proc loadFile(
           if readPathOverride.len > 0:
             nodePath.join(readPathOverride, file)
           else:
-            cstring"")
+            cstring"",
+          liveFallback = liveFallback)
         if not child.isNil:
           res.children.add(child)
 
@@ -260,7 +265,8 @@ proc loadFile(
             childParentIndices,
             traceFilesPath,
             selfContained,
-            nodePath.join(traceFilesPath, file))
+            nodePath.join(traceFilesPath, file),
+            liveFallback = liveFallback)
           if not child.isNil:
             res.children.add(child)
     except:
@@ -306,7 +312,8 @@ proc loadPathContentPartially*(
     parentIndices: seq[int],
     traceFilesPath: cstring,
     selfContained: bool,
-    payloadPath: cstring = cstring""): Future[CodetracerFile] {.async.} =
+    payloadPath: cstring = cstring"",
+    liveFallback = false): Future[CodetracerFile] {.async.} =
   ## **A lazy load**: the entries of the folder at ``path``, one level deep
   ## (``FilesystemLoadDepth``), for the "Loading..." stub the renderer
   ## asked about (``onLoadPathContent``).  ``index`` / ``parentIndices``
@@ -320,7 +327,7 @@ proc loadPathContentPartially*(
   ## ``path``.  It is followed only inside ``traceFilesPath``
   ## (``payloadReadPathFor`` refuses an absolute value or one that leaves
   ## ``files/``); a refused or empty value falls back to resolving ``path``
-  ## as before, payload first, then the live disk.
+  ## itself, payload first, then (with ``liveFallback``) the live disk.
   ##
   ## A lazy load never overlays the payload's top level: only a root load
   ## does (``loadRoot``).
@@ -336,18 +343,22 @@ proc loadPathContentPartially*(
         "' for ", path, ": it is not inside ", traceFilesPath
   return await loadFile(path, 0, index, parentIndices, traceFilesPath,
                         selfContained, readPathOverride,
-                        overlayPayloadTopLevel = false)
+                        overlayPayloadTopLevel = false,
+                        liveFallback = liveFallback)
 
 proc loadRoot(path: cstring, index: int, traceFilesPath: cstring,
-              selfContained: bool): Future[CodetracerFile] {.async.} =
+              selfContained: bool;
+              liveFallback = false): Future[CodetracerFile] {.async.} =
   ## **A root load**: one source folder of the Files pane, one level deep,
   ## with the payload's top level overlaid into it when it is an absolute
   ## recorded folder read from a portable payload (see ``loadFile``).
   ## The only caller that asks for the overlay.
   return await loadFile(path, 0, index, @[], traceFilesPath, selfContained,
-                        overlayPayloadTopLevel = true)
+                        overlayPayloadTopLevel = true,
+                        liveFallback = liveFallback)
 
-proc loadFilesystem*(paths: seq[cstring], traceFilesPath: cstring, selfContained: bool): Future[CodetracerFile] {.async.}=
+proc loadFilesystem*(paths: seq[cstring], traceFilesPath: cstring, selfContained: bool;
+                     liveFallback = false): Future[CodetracerFile] {.async.}=
   # not a real file, but artificial(root):
   #   a group of the source folders,
   #   which might not be siblings
@@ -364,13 +375,15 @@ proc loadFilesystem*(paths: seq[cstring], traceFilesPath: cstring, selfContained
   for path in paths:
     # Indexed by position, as in ``loadFile``: a root that yields nothing
     # does not shift the ones after it.
-    let file = await loadRoot(path, folderGroup.children.len, traceFilesPath, selfContained)
+    let file = await loadRoot(path, folderGroup.children.len, traceFilesPath, selfContained,
+                              liveFallback)
     if not file.isNil:
       folderGroup.children.add(file)
 
   return folderGroup
 
-proc loadFilesystemWithCategory*(categoryName: cstring, paths: seq[cstring], traceFilesPath: cstring, selfContained: bool): Future[CodetracerFile] {.async.}=
+proc loadFilesystemWithCategory*(categoryName: cstring, paths: seq[cstring], traceFilesPath: cstring, selfContained: bool;
+                                 liveFallback = false): Future[CodetracerFile] {.async.}=
   # Load filesystem with a custom category name
   var folderGroup = CodetracerFile(
     text: categoryName,
@@ -383,7 +396,8 @@ proc loadFilesystemWithCategory*(categoryName: cstring, paths: seq[cstring], tra
       path: cstring""))
 
   for path in paths:
-    let file = await loadRoot(path, folderGroup.children.len, traceFilesPath, selfContained)
+    let file = await loadRoot(path, folderGroup.children.len, traceFilesPath, selfContained,
+                              liveFallback)
     if not file.isNil:
       folderGroup.children.add(file)
 
@@ -682,9 +696,24 @@ proc onLoadPathContent*(
     let traceOutputFolder =
       if data.trace.isNil or data.trace.outputFolder.isNil: ""
       else: $data.trace.outputFolder
-    let traceImported = not data.trace.isNil and data.trace.imported
+    # Read from the payload like the tree's root (traces.nim):
+    # an imported recording, and on the desktop one the record command did
+    # not register here (`readsNamedFiles`).
+    # Under `ct host` a page's path is read only inside the hosted
+    # recording's own copies: with no recording hosted nothing is read.
+    when defined(server):
+      if data.trace.isNil:
+        raise newException(ValueError, "no recording is hosted")
+    let traceImported = not data.trace.isNil and
+      (when defined(server): true
+       else: data.trace.imported or not readsNamedFiles(data.trace))
+    # The live disk is read for a payload's missing entry only for such a
+    # recording, never under `ct host`.
+    let liveFallback = not data.trace.isNil and readsNamedFiles(data.trace)
     let workspaceFolder =
-      if data.workspaceFolder.isNil: "" else: $data.workspaceFolder
+      when defined(server): ""
+      else:
+        if data.workspaceFolder.isNil: "" else: $data.workspaceFolder
     let contentRoot = pathContentRootFor(
       traceOutputFolder,
       traceImported,
@@ -702,7 +731,8 @@ proc onLoadPathContent*(
       response.nodeParentIndices,
       cstring(contentRoot.filesRoot),
       selfContained = contentRoot.selfContained,
-      payloadPath = payloadPath)
+      payloadPath = payloadPath,
+      liveFallback = liveFallback)
   except:
     errorPrint "load-path-content error for ", response.path, ": ",
       getCurrentExceptionMsg()

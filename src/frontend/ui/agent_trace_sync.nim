@@ -626,6 +626,7 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
   import std/[asyncjs, sets, tables]
   import ./ui_imports
   import ../[communication, dap]
+  from ../recording_runs import reRecordRefusal
   import ../../common/ct_event
   import ./trace
   import ./presented_value
@@ -1274,6 +1275,10 @@ when defined(js) and not defined(ctAgentTraceSyncPureTest):
 
   proc executeDesktopReRecordTrace*(cmd: AgentDebuggerCommand): bool =
     if not hasActiveDesktopTrace():
+      return false
+    # Only an own recording is re-recorded (`reRecordRefusal`); for any other
+    # the agent is told it failed, and nothing is closed or started.
+    if data.trace.isNil or reRecordRefusal(data.trace.ownRecording).len > 0:
       return false
     # Clear pre-refactor tracepoints so removed variable names do not spam EVENT LOG after re-record.
     if not data.ui.isNil:

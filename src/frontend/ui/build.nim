@@ -1,6 +1,7 @@
 import ui_imports, ../[types, communication, event_helpers], build_location_parser, auto_hide, errors
 import session_viewmodels
 from ../platform_host import ctPlatform, ctAwaitSync
+from ../recording_runs import inferredBuildCommand
 from ../viewmodel/viewmodels/errors_vm import ErrorsVM
 
 # ---------------------------------------------------------------------------
@@ -550,13 +551,19 @@ proc projectFolder(): string =
 
 proc desktopBuildTasks*(): BuildTaskConfig =
   ## Build-Output-Pane.md §3.6, §5.2: the project's tasks, read from its
-  ## `.codetracer/build.yaml` NOW; with no file, the session's own build
-  ## command (`trace.compileCommand`, the configuration's `defaultBuild`).
+  ## `.codetracer/build.yaml` NOW; with no file, the recording's compile
+  ## command when the recording is own, else the configuration's
+  ## `defaultBuild` (`recording_runs.inferredBuildCommand`).
   let folder = projectFolder()
-  var inferred = ""
-  if not data.isNil and not data.trace.isNil and
-     not data.trace.compileCommand.isNil:
-    inferred = $data.trace.compileCommand
+  var recorded, userDefault = ""
+  var own = false
+  if not data.isNil and not data.trace.isNil:
+    own = data.trace.ownRecording == true
+    if not data.trace.compileCommand.isNil:
+      recorded = $data.trace.compileCommand
+  if not data.isNil and not data.config.isNil and not data.config.defaultBuild.isNil:
+    userDefault = $data.config.defaultBuild
+  let inferred = inferredBuildCommand(own, recorded, userDefault)
   if folder.len == 0:
     return loadBuildTasks("", false, inferred)
   let read = readProjectText(folder & "/" & BuildTasksFile)

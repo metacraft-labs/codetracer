@@ -1211,7 +1211,7 @@
                 "valueName": "bool",
                 "metavar": "",
                 "required": false,
-                "help": "Produce a portable export with embedded binaries and debug symbols.",
+                "help": "Produce a portable export with embedded binaries and debug symbols, for a recording made by ct record on this machine.",
                 "default": "false",
                 "envVars": [
                   "CODETRACER_PORTABLE"

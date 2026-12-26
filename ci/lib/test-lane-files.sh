@@ -1579,6 +1579,11 @@ test_lane_files() {
 		# reaches the tab owning the replay that sent it, and a tab with no
 		# replay is not run on another tab's.
 		echo src/frontend/tests/dap_replay_selection_test.nim
+		# `dap_hosted_launch_test.nim`: under `ct host` a page's `launch`
+		# replays the recording the server hosts for its tab, with no source
+		# read on the host; dropped when the tab hosts none; other requests,
+		# and the desktop's, pass as they are.
+		echo src/frontend/tests/dap_hosted_launch_test.nim
 		# `desktop_window_routing_test.nim` drives `index/window_routing.nim`
 		# and the DAP router with two desktop windows: an answer reaches the
 		# window that asked (across awaits), a replay's events reach every

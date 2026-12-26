@@ -110,7 +110,10 @@ when not defined(ctInExtension):
       traceFolder: session.trace.outputFolder,
       rawDiffIndex: session.startOptions.rawDiffIndex,
       ctRRWorkerExe: rrWorkerPath,
-      restoreLocation: restoreLocation
+      restoreLocation: restoreLocation,
+      # A recording's sources are read from its own copies only, unless the
+      # record command registered it here (`Trace.ownRecording`).
+      hostSourceReads: session.trace.ownRecording == true
     })
 
   proc newOperationHandler*(viewsApi: MediatorWithSubscribers, operation: NewOperation) =

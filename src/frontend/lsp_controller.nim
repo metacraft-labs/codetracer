@@ -5,7 +5,8 @@ import
   lib/jslib,
   lsp_js_bindings,
   lsp_paths,
-  lsp_router
+  lsp_router,
+  recording_runs
 
 type
   ControllerConfig = object
@@ -44,6 +45,9 @@ let controllerConfigs = @[
 var controllerStates = initTable[string, ControllerState]() # per-replay
 var pathModuleCache: JsObject # app-global
 var pendingStartUrls = initTable[string, string]() # per-replay
+var heldByRecording = initTable[string, bool]() # per-window
+  ## The kinds a client was stopped or refused for, because the active
+  ## recording was not own; started again when an own one, or none, is active.
 
 proc startClient(kind: string; url: string; allowDefer: bool = true)
 
@@ -191,7 +195,56 @@ proc shouldDeferStart(kind: string): bool =
 
 proc tryStartPendingClient(kind: string)
 
+proc windowOwnMarks(dataObj: JsObject): seq[bool] {.importjs: "(function(d){ var out = []; var s = d ? d.sessions : null; if (!s) return out; for (var i = 0; i < s.length; i++){ var t = s[i] ? s[i].trace : null; if (t) out.push(t.ownRecording === true); } return out; })(#)".}
+  ## The own mark of each recording a tab of the window holds.
+
+proc loadedRecordingStartsServers(): bool =
+  ## `recording_runs.languageServersMayStart` over every tab of the window
+  ## (`window.data.sessions`), not only the active one.
+  let dataObj = field(domwindow, "data")
+  if isUndefined(dataObj) or dataObj.isNil:
+    return true
+  languageServersMayStart(windowOwnMarks(dataObj))
+
+proc requestInitialStatus(kind: string)
+
+proc syncLanguageServersWithWindowRecordings*() =
+  ## Called whenever a recording of the window changes (a load, also into a
+  ## background tab, an update, a tab switch or close, Edit mode): every
+  ## client stops while any tab holds a recording that is not own
+  ## (`recording_runs.languageServersMayStart`), and the kinds stopped or
+  ## refused for that start again when none does. Not while a background
+  ## tab is being prepared under the window's index
+  ## (`backgroundPreparingSession`): the load syncs once it is done.
+  let dataObj = field(domwindow, "data")
+  if not isUndefined(dataObj) and not dataObj.isNil:
+    let preparing = field(dataObj, "backgroundPreparingSession")
+    if not isUndefined(preparing) and not preparing.isNil and cast[bool](preparing):
+      return
+  if loadedRecordingStartsServers():
+    var held: seq[string]
+    for kind in heldByRecording.keys:
+      held.add(kind)
+    heldByRecording.clear()
+    for kind in held:
+      infoPrint fmt"renderer:lsp starting again ({kind}): the active recording allows it"
+      requestInitialStatus(kind)
+    return
+  for cfg in controllerConfigs:
+    let state = getState(cfg.kind)
+    if not state.activeClient.isNil or not state.wsConnection.isNil or
+        state.retryTimer != 0 or pendingStartUrls.hasKey(cfg.kind):
+      infoPrint fmt"renderer:lsp stopping ({cfg.kind}): the active recording was not made by ct record on this machine"
+      heldByRecording[cfg.kind] = true
+      pendingStartUrls.del(cfg.kind)
+      stopClient(cfg.kind)
+
 proc startClient(kind: string; url: string; allowDefer: bool = true) =
+  if not loadedRecordingStartsServers():
+    infoPrint fmt"renderer:lsp not starting ({kind}): the active recording was not made by ct record on this machine"
+    heldByRecording[kind] = true
+    stopClient(kind)
+    return
   if not servicesReady():
     scheduleRetry(kind, url)
     return

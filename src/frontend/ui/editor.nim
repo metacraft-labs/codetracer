@@ -1463,7 +1463,9 @@ proc startEditorTestAt*(self: EditorViewComponent; line: int;
                         isPythonTest = false)
   ## The editor's Run-test for the test at `line`; defined with the widget.
 
-proc runTest(self: EditorViewComponent, testName: cstring, path: cstring, line: int, column: int) =
+proc runTest(self: EditorViewComponent, testName: cstring, path: cstring,
+             line: int, column: int): string =
+  ## "" when the run was sent, otherwise why it was not (`renderer.runTests`).
   let options = RunTestOptions(
     testName: testName,
     path: path,
@@ -3230,12 +3232,17 @@ proc startEditorTestAt*(self: EditorViewComponent; line: int;
     self.api.infoMessage(&"\"{selector}\" started")
     return
 
+  # Refused before anything spins: nothing is sent, so nothing would settle it.
+  let refusal = self.data.runTestsRefusal()
+  if refusal.len > 0:
+    self.api.errorMessage(refusal)
+    return
   capture testId:
     self.activeTestId = testId
     self.redrawActiveTestButton()
   if spinningTestEditors.find(self) < 0:
     spinningTestEditors.add(self)
-  self.runTest(scannedName, self.name, line, 1)
+  discard self.runTest(scannedName, self.name, line, 1)
   self.api.infoMessage(&"\"{scannedName}\" started")
 
 proc makeTestAction(self: EditorViewComponent, line: int, isPythonTest: bool = false): Node =

@@ -1983,6 +1983,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_recording_with_its_copy_answers_the_same_whatever_the_host_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let trace = dir.path().join("trace");
+        std::fs::create_dir_all(trace.join("files/src")).unwrap();
+        std::fs::write(trace.join("files/src/app.py"), "print('copy')\n").unwrap();
+        let roots = vec![trace.clone()];
+        let known = vec!["src/app.py".to_string()];
+        let refused = read_source_for_roots("src/app.py", &roots, &known, HostSourceReads::Refused);
+        let allowed = read_source_for_roots("src/app.py", &roots, &known, HostSourceReads::Allowed);
+        assert_eq!(refused.as_ref().map(|(_, t)| t.as_str()), Some("print('copy')\n"));
+        assert_eq!(refused, allowed);
+    }
+
+    #[test]
+    fn a_recording_without_its_copy_is_read_from_the_host_only_when_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let trace = dir.path().join("trace");
+        std::fs::create_dir_all(&trace).unwrap();
+        let host_file = dir.path().join("host/app.py");
+        std::fs::create_dir_all(host_file.parent().unwrap()).unwrap();
+        std::fs::write(&host_file, "print('host')\n").unwrap();
+        let named = host_file.to_string_lossy().to_string();
+        let roots = vec![trace];
+        let known = vec![named.clone()];
+        assert_eq!(read_source_for_roots(&named, &roots, &known, HostSourceReads::Refused), None);
+        let allowed = read_source_for_roots(&named, &roots, &known, HostSourceReads::Allowed);
+        assert_eq!(allowed.map(|(_, t)| t), Some("print('host')\n".to_string()));
+    }
+
+    #[test]
     fn parses_multi_client_session_toml() {
         let toml = r#"
 version = 1

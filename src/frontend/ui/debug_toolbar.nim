@@ -55,6 +55,8 @@ var pendingEditToolbar: tuple[model: EditToolbarModel, invoke: proc(id: string),
   ## An edit-mode toolbar a platform installed before a session existed.
 var pendingTestRun: proc(succeeded: bool)
   ## The toolbar's test run's completion, until the index settles the run.
+
+proc settleToolbarTestRun*(succeeded: bool)
 var debugShellMountedCommandPaletteId = -2
 
 # ---------------------------------------------------------------------------
@@ -182,9 +184,12 @@ proc desktopDebugCommands*(data: Data; store: ReplayDataStore): DebugCommands =
   result.stop = proc() = stopAction()
   result.runTests = proc(done: proc(succeeded: bool)) =
     pendingTestRun = done
-    data.runTests(RunTestOptions(
+    let refusal = data.runTests(RunTestOptions(
       newWindow: true, path: data.services.debugger.location.path,
       testName: ""))
+    if refusal.len > 0:
+      data.viewsApi.warnMessage(cstring(refusal))
+      settleToolbarTestRun(false)
   result.historyJump = proc(entry: JumpEntry) =
     let api = toolbarApiFor(data)
     if api.isNil:

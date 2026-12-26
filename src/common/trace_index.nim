@@ -1,6 +1,6 @@
 import std / [
   os, osproc, strformat, httpclient, json, strutils, sequtils,
-  times, options
+  times, options, algorithm
 ]
 import results
 import json_serialization
@@ -1405,6 +1405,14 @@ proc ensureDB(test: bool): DBConn =
 
   for statement in SQL_CREATE_TABLE_STATEMENTS:
     db.exec(sql(statement))
+  # An `own_recordings` table without `container_stamp` cannot say which
+  # container was marked: it is dropped and made again, so no recording in it
+  # is own until it is recorded again.
+  if "container_stamp" notin columnNames(columnDefs(db, "own_recordings")):
+    db.exec(sql"DROP TABLE IF EXISTS own_recordings")
+    for statement in SQL_CREATE_TABLE_STATEMENTS:
+      if "own_recordings" in statement:
+        db.exec(sql(statement))
 
   # Value-level schema migration.  Runs *after* the structural
   # archive-and-recreate above (which may have deleted the file outright) and
@@ -1503,6 +1511,16 @@ proc getField*(
     return res[0][0]
   return ""
 
+proc clearOwnRecording(db: DBConn; recordingId: string) =
+  db.exec(sql"DELETE FROM own_recordings WHERE recording_id = ?", recordingId)
+
+proc forgetOwnRecording*(recordingId: string; test: bool) =
+  ## `recordingId` is not own from here on (`isOwnRecording`). Raises when
+  ## the index cannot be changed.
+  let db = ensureDB(test)
+  defer: db.close()
+  clearOwnRecording(db, recordingId)
+
 proc recordTrace*(
     id: string,
     program: string,
@@ -1550,6 +1568,8 @@ proc recordTrace*(
   while true:
     try:
       db.exec(sql"DELETE FROM recordings WHERE recording_id = ?", id)
+      # Every registration is not own until the record command marks it.
+      clearOwnRecording(db, id)
       break
     except DbError:
       echo "error: ", getCurrentExceptionMsg()
@@ -1641,6 +1661,148 @@ proc loadCalltraceMode*(raw: string, axes: TargetAxes): CalltraceMode =
   else:
     parseEnum[CalltraceMode](raw)
 
+proc sameRealFolder(a, b: string): bool =
+  ## Whether `a` and `b` are one folder, links resolved; false when either
+  ## is not there.
+  if a.len == 0 or b.len == 0:
+    return false
+  try:
+    expandFilename(a) == expandFilename(b)
+  except OSError:
+    false
+
+proc containerStamp*(folder: string): string =
+  ## What says the recording container in `folder` is the one that was
+  ## there: its device, file id, size and last write, of `trace.ct` or else
+  ## the first plain `*.ct` file by name; `""` for a folder with none (a
+  ## materialized recording). A link is never a container here.
+  var container = folder / "trace.ct"
+  if not fileExists(container) or symlinkExists(container):
+    container = ""
+    var names: seq[string] = @[]
+    for kind, path in walkDir(folder):
+      if kind == pcFile and path.endsWith(".ct"):
+        names.add path
+    names.sort()
+    if names.len > 0:
+      container = names[0]
+  if container.len == 0:
+    return ""
+  try:
+    let info = getFileInfo(container, followSymlink = false)
+    if info.kind != pcFile:
+      return ""
+    $info.id.device & ":" & $info.id.file & ":" & $info.size & ":" &
+      $info.lastWriteTime.toUnix & "." & $info.lastWriteTime.nanosecond
+  except OSError:
+    ""
+
+const OwnSessionPrefix = "members:"
+  ## `own_recordings.container_id` of a session: its members' ids.
+
+proc isOwnRecording*(recordingId, outputFolder: string; test: bool): bool =
+  ## Whether the record command registered `recordingId` on this machine
+  ## (`markOwnRecording`) in `outputFolder`, links resolved, and its
+  ## container there is still the one it registered (`containerStamp`). A
+  ## session (`markOwnSession`) is own while every member still is. Any
+  ## other recording, one of an index without the mark (an older build's),
+  ## and one whose folder or container is not the one registered are not own.
+  var row: seq[string]
+  block:
+    let db = ensureDB(test)
+    defer: db.close()
+    try:
+      row = db.getRow(sql"""SELECT output_folder, container_id, container_stamp
+                            FROM own_recordings WHERE recording_id = ?""",
+                      recordingId)
+    except DbError:
+      return false
+  if row.len < 3 or not sameRealFolder(row[0], outputFolder):
+    return false
+  if row[1].startsWith(OwnSessionPrefix):
+    let members = row[1][OwnSessionPrefix.len .. ^1].split(',')
+    if members.len == 0 or members[0].len == 0:
+      return false
+    for member in members:
+      var folder = ""
+      block:
+        let db = ensureDB(test)
+        defer: db.close()
+        try:
+          folder = db.getValue(
+            sql"SELECT output_folder FROM recordings WHERE recording_id = ?", member)
+        except DbError:
+          return false
+      if folder.len == 0 or not isOwnRecording(member, folder, test):
+        return false
+    return true
+  row[2] == containerStamp(outputFolder)
+
+proc markOwnRecording*(recordingId, outputFolder: string; test: bool;
+                       containerId = "") =
+  ## `recordingId`, in `outputFolder`, was registered by the record command
+  ## on this machine; `containerId` is the id written in its container,
+  ## whose `containerStamp` is kept with it. Only that command's
+  ## registration calls this.
+  let db = ensureDB(test)
+  defer: db.close()
+  db.exec(sql"""INSERT OR REPLACE INTO own_recordings
+                (recording_id, output_folder, container_id, container_stamp)
+                VALUES (?, ?, ?, ?)""",
+          recordingId, expandFilename(outputFolder),
+          (if containerId.startsWith(OwnSessionPrefix): "" else: containerId),
+          containerStamp(outputFolder))
+
+proc markOwnSession*(recordingId, sessionFolder: string;
+                     memberIds: openArray[string]; test: bool) =
+  ## The session `recordingId` in `sessionFolder` is own while each of
+  ## `memberIds` is (`isOwnRecording`).
+  if memberIds.len == 0:
+    return
+  let db = ensureDB(test)
+  defer: db.close()
+  db.exec(sql"""INSERT OR REPLACE INTO own_recordings
+                (recording_id, output_folder, container_id, container_stamp)
+                VALUES (?, ?, ?, '')""",
+          recordingId, expandFilename(sessionFolder),
+          OwnSessionPrefix & memberIds.join(","))
+
+proc updateOwnContainerStamp*(recordingId, outputFolder: string; test: bool) =
+  ## ct itself rewrote the container of the own recording `recordingId` in
+  ## place (the portable payload added before an upload): its mark names the
+  ## new container. The caller checked `isOwnRecording` before the rewrite;
+  ## a row for another folder is left as it is.
+  let db = ensureDB(test)
+  defer: db.close()
+  db.exec(sql"""UPDATE own_recordings SET container_stamp = ?
+                WHERE recording_id = ? AND output_folder = ?""",
+          containerStamp(outputFolder), recordingId, expandFilename(outputFolder))
+
+proc ownContainerIdAt*(folder: string; test: bool): string =
+  ## The id written in the container of the recording the record command
+  ## registered on this machine in `folder` (links resolved), when the index
+  ## still has that recording in that folder and its container there is still
+  ## the one it registered (`containerStamp`); `""` otherwise.
+  let resolved =
+    try: expandFilename(folder)
+    except OSError: return ""
+  let db = ensureDB(test)
+  defer: db.close()
+  var rows: seq[Row]
+  try:
+    rows = db.getAllRows(sql"""SELECT o.container_id, r.output_folder,
+                                      o.container_stamp
+                               FROM own_recordings o
+                               JOIN recordings r ON r.recording_id = o.recording_id
+                               WHERE o.output_folder = ?""", resolved)
+  except DbError:
+    return ""
+  for row in rows:
+    if sameRealFolder(row[1], resolved) and row[2] == containerStamp(resolved):
+      return row[0]
+  ""
+
+
 proc loadTrace(trace: Row, test: bool): Trace =
   # M-REC-2: column order matches ``SQL_CREATE_TABLE_STATEMENTS`` in
   # ``common_trace_index.nim`` exactly:
@@ -1695,6 +1857,7 @@ proc loadTrace(trace: Row, test: bool): Trace =
       downloadKey: trace[18],
       controlId: trace[19],
       onlineExpireTime: expireTime)
+    result.ownRecording = isOwnRecording(trace[0], trace[9], test)
   except CatchableError as e:
     # assume db schema change?
     echo "internal error: ", e.msg
@@ -2190,6 +2353,7 @@ proc unindexRecording*(recordingId: string, test: bool): bool =
       recordingId).parseInt > 0
     db.exec(sql"DELETE FROM record_pid_recording_map WHERE recording_id = ?", recordingId)
     db.exec(sql"DELETE FROM recordings WHERE recording_id = ?", recordingId)
+    clearOwnRecording(db, recordingId)
     db.exec(sql"COMMIT")
     found
   except CatchableError:

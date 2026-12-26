@@ -9,7 +9,7 @@ import
   kdom, results,
   # internal
   types, utils, lang,
-  file_conflicts,
+  file_conflicts, recording_runs,
   # `ui/stop_command` is a LEAF (`../types` + `../lib/logging`), so this does
   # not drag the `ui/` tree in — `ui/` modules import THIS one, not the other
   # way round, and that direction is preserved.
@@ -2414,7 +2414,18 @@ proc resetBeforeRestart*(data: Data) =
       except:
         cwarn fmt"resetBeforeRestart exception for {content}#{id}: {getCurrentExceptionMsg()}"
 
-proc runTests*(data: Data, options: RunTestOptions) =
+proc runTestsRefusal*(data: Data): string =
+  ## Why no test may run in this window now, or "" when one may
+  ## (`recording_runs.runTestRefusal`, from the loaded recording).
+  runTestRefusal(not data.trace.isNil,
+                 not data.trace.isNil and data.trace.ownRecording)
+
+proc runTests*(data: Data, options: RunTestOptions): string =
+  ## Send the run to the main process: "" when it was sent, otherwise the
+  ## sentence saying why it was not, which the caller shows and settles on.
+  result = data.runTestsRefusal()
+  if result.len > 0:
+    return
   # A `keepWindow` run records and stays (the Test Results row's `⟳`): no new
   # trace will arrive in this window, so neither the restart kind nor the
   # component reset that prepares the window for one applies — resetting here
@@ -2519,6 +2530,10 @@ proc launchReRecord(data: Data, projectOnly: bool): bool {.discardable.} =
   ## time.
   if data.trace.isNil:
     data.viewsApi.warnMessage(cstring"No trace is loaded; nothing to re-record.")
+    return false
+  let refusal = reRecordRefusal(data.trace.ownRecording)
+  if refusal.len > 0:
+    data.viewsApi.warnMessage(cstring(refusal))
     return false
   if data.trace.program.len == 0:
     data.viewsApi.errorMessage(cstring"Current trace does not define a program to run.")
@@ -2649,10 +2664,14 @@ proc reRecordCurrent*(data: Data, projectOnly: bool) =
   ## Save edits and restart the recorder for the current file or project
   ##   base args on current trace for now, but we might start a different target
   ##   TODO: maybe rethink this more?
-  data.lastRestartKind = RestartRerecord
   if data.trace.isNil:
     data.viewsApi.warnMessage(cstring"No trace is loaded; nothing to re-record.")
     return
+  let refusal = reRecordRefusal(data.trace.ownRecording)
+  if refusal.len > 0:
+    data.viewsApi.warnMessage(cstring(refusal))
+    return
+  data.lastRestartKind = RestartRerecord
 
   # maybe it's ok to also rebuild/re-record directly
   # if data.ui.mode != EditMode:

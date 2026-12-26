@@ -593,6 +593,11 @@ proc countSlices*(slicesDir: string): int =
     if kind in {pcFile, pcLinkToFile} and path.endsWith(".ct"):
       result.inc
 
+const notOwnRecordingFilesMessage* =
+  "Local program files were not added: this recording was not made by " &
+  "ct record on this machine. Record the program again with this version " &
+  "of ct to include them."
+
 proc enrichMcrTraceIfNeeded*(outputFolder: string, noPortable: bool = false): bool =
   ## If `outputFolder` contains an MCR trace (.ct file with CTFS magic), run
   ## `ct-mcr export --portable` to add binaries and debug symbols in-place.

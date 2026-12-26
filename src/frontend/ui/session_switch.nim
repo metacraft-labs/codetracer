@@ -37,6 +37,8 @@ import
 
 from isonim/web/dom_api import nil
 from ./tab_answer_routing import deliverPendingTabAnswers
+from ../lsp_controller import syncLanguageServersWithWindowRecordings
+from ../lsp_router import unregisterLspEditor
 from ./test_results import forgetTestResultsVM
 from ./ci_panel import forgetCiPanelVM
 
@@ -571,6 +573,11 @@ proc closeSession*(data: Data, targetIndex: int) =
     pluginTabClosed(closingSession.dapApi.sessionId)
   disposeViewModels(closingSession)
   forgetAutoHideSession(int(closingSession.id))
+  # Its editors leave the window's language-server documents: a client
+  # started for another tab is sent no document, and no folder, of this one.
+  if not closingSession.ui.isNil and not closingSession.ui.editors.isNil:
+    for _, editor in closingSession.ui.editors:
+      unregisterLspEditor(editor)
 
   # Remove the session from the list.
   data.sessions.delete(targetIndex)
@@ -580,6 +587,7 @@ proc closeSession*(data: Data, targetIndex: int) =
     data.activeSessionIndex = data.sessions.len - 1
   elif data.activeSessionIndex > targetIndex:
     data.activeSessionIndex -= 1
+  syncLanguageServersWithWindowRecordings()
 
   # Renumber remaining session container IDs to match their new indices.
   # After a deletion, containers at indices > targetIndex have stale IDs.
@@ -635,6 +643,7 @@ proc switchSession*(data: Data, targetIndex: int) =
     inheritSessionServiceCallbacks(data.activeSession.services,
                                    data.sessions[0].services)
   bindWindowTo(data.activeSession)
+  syncLanguageServersWithWindowRecordings()
   # The edge strips are the tab's too: swap them before the target's layout
   # is first built below, so its `initLayout` fills the target's own.
   switchAutoHideSession(fromSessionId, int(data.activeSession.id))

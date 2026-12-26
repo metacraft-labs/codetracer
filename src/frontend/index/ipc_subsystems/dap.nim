@@ -151,6 +151,10 @@ type
     deliver*: proc(sessionId: int; channel: cstring; body: JsObject)
       ## Hand a replay's answer or event to the client and tab that own the
       ## replay.
+    hostedTraceFolder*: proc(pageSessionId: int): cstring
+      ## The folder of the recording the server hosts for the requesting
+      ## client's tab `pageSessionId`, from the server's own selection; `""`
+      ## while the tab has none.
 
 var serverRouting: ServerSessionRouting = nil
 
@@ -165,6 +169,7 @@ proc installServerSessionRouting*(routing: ServerSessionRouting) =
 proc stringify(o: JsObject): cstring {.importjs: "JSON.stringify(#)".}
 proc jsHasKey(obj: JsObject; key: cstring): bool {.importjs: "#.hasOwnProperty(#)".}
 proc jsAssign(target, source: JsObject): JsObject {.importjs: "Object.assign(#, #)".}
+proc jsTypeof(o: JsObject): cstring {.importjs: "(typeof #)".}
 
 proc wrapJsonForSending*(obj: JsObject): cstring =
     let stringified_packet = stringify(obj)
@@ -301,6 +306,89 @@ proc addLocalDapEventListener*(sessionId: int;
       if i >= 0:
         localEventListeners[sessionId].delete(i)
 
+const HostedReplayCommands* = [
+  # The replay's own `ct/` requests (`dap_server.rs`, `handle_request`),
+  # less its test-only `ct/install-source-view`. A `ct/` request not named
+  # here is the Backend Manager's own (it starts, stops and selects replays,
+  # opens traces, runs scripts) and a page under `ct host` never sends it.
+  "ct/calltrace-jump", "ct/collapse-calls", "ct/event-jump", "ct/event-load",
+  "ct/expand-calls", "ct/goto-ticks", "ct/history-jump", "ct/live-restore-at",
+  "ct/load-asm-function", "ct/load-calltrace-section", "ct/load-flow",
+  "ct/load-flow-value-elements", "ct/load-history", "ct/load-locals",
+  "ct/load-request-spans", "ct/load-request-spans-since", "ct/load-step-lines",
+  "ct/load-symbols", "ct/load-terminal", "ct/load-terminal-lines",
+  "ct/load-value-elements", "ct/local-step-jump", "ct/mcr-get-recording-head",
+  "ct/mcr-live-step", "ct/mcr-restore-at", "ct/originChain", "ct/originMode",
+  "ct/originSummary", "ct/pairIndexLookup", "ct/reverseStepIn",
+  "ct/reverseStepOut", "ct/run-to-entry", "ct/run-tracepoints",
+  "ct/search-calltrace", "ct/seek-to-geid", "ct/sequence-diagram-jump-match",
+  "ct/sequence-diagram-load", "ct/sequence-diagram-stats",
+  "ct/set-active-source-view", "ct/setup-trace-session", "ct/source-call-jump",
+  "ct/source-line-jump", "ct/timeline-seek", "ct/trace-jump",
+  "ct/tracepoint-delete", "ct/tracepoint-toggle", "ct/update-expansion",
+  "ct/update-table"]
+
+const HostedRoutingFields = ["replay-id", "replayId", "tracePath", "sessionPath",
+                             "hostSourceReads"]
+  ## Arguments that would name another replay, trace or session, or decide
+  ## host reads: a page's frame under `ct host` never carries them.
+
+proc jsDeleteKey(obj: JsObject; key: cstring) {.importjs: "delete #[#]".}
+proc jsIsSeqNumber(value: JsObject): bool {.importjs: "((function(v){ return Number.isSafeInteger(v) && v >= 0; })(#))".}
+
+proc isHostedPageCommand*(command: string): bool =
+  ## Whether a page under `ct host` may send `command`: a request of the
+  ## replay (a DAP request, or one of `HostedReplayCommands`).
+  if command.len == 0:
+    false
+  elif command.startsWith("ct/"):
+    command in HostedReplayCommands
+  else:
+    true
+
+proc hostedFrame*(message: JsObject; hostedFolder: cstring): JsObject =
+  ## A page's frame under `ct host`, as it goes to the tab's replay, or nil
+  ## when it is dropped. It is a request (`type` "request") of the replay
+  ## (`isHostedPageCommand`) with no argument that names another replay,
+  ## trace or session (`HostedRoutingFields`). A `launch` replays the
+  ## recording the server hosts for the tab (`hostedFolder`) and reads no
+  ## source on this host, and carries nothing else the page sent but
+  ## `restoreLocation`; with no hosted recording it is dropped.
+  if message.isNil or jsTypeof(message) != cstring"object" or
+      not jsHasKey(message, cstring"command") or
+      jsTypeof(message["command"]) != cstring"string":
+    return nil
+  let command = $message["command"].to(cstring)
+  if not isHostedPageCommand(command):
+    return nil
+  let pageArguments =
+    if jsHasKey(message, cstring"arguments") and
+        jsTypeof(message["arguments"]) == cstring"object" and
+        not message["arguments"].isNull:
+      message["arguments"]
+    else:
+      nil
+  var arguments = newJsObject()
+  if command == "launch":
+    if hostedFolder.len == 0:
+      return nil
+    arguments["traceFolder"] = hostedFolder
+    arguments["hostSourceReads"] = false
+    if not pageArguments.isNil and
+        jsHasKey(pageArguments, cstring"restoreLocation") and
+        jsTypeof(pageArguments["restoreLocation"]) == cstring"object":
+      arguments["restoreLocation"] = pageArguments["restoreLocation"]
+  elif not pageArguments.isNil:
+    arguments = jsAssign(newJsObject(), pageArguments)
+    for field in HostedRoutingFields:
+      jsDeleteKey(arguments, cstring(field))
+  result = newJsObject()
+  result["type"] = cstring"request"
+  result["command"] = cstring(command)
+  result["arguments"] = arguments
+  if jsHasKey(message, cstring"seq") and jsIsSeqNumber(message["seq"]):
+    result["seq"] = message["seq"]
+
 proc onDapRawMessage*(sender: js, response: JsObject) {.async.} =
   ## IPC handler for "dap-raw-message" from the renderer.
   ## Decides the replay the request is for and delegates to
@@ -310,12 +398,18 @@ proc onDapRawMessage*(sender: js, response: JsObject) {.async.} =
     # The page's session number is its tab's; the replay is that tab's in
     # its client — decided here, never taken from the page (a `replayId` it
     # stamps is not trusted: one client must not drive another's replay).
+    let pageSession = sessionId
     sessionId = serverRouting.requestSession(sessionId)
     if sessionId < 0:
       warnPrint "dap: dropped a request from a client tab with no replay: ",
         response.toJs
       return
-    sendDapForSession(sessionId, sessionId, response)
+    let frame = hostedFrame(response,
+      serverRouting.hostedTraceFolder(pageSession))
+    if frame.isNil:
+      warnPrint "dap: dropped a frame a client tab may not send: ", response.toJs
+      return
+    sendDapForSession(sessionId, sessionId, frame)
     return
 
   # The desktop: the tab names its replay (`dap.stampReplay`).

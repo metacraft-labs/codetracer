@@ -313,3 +313,17 @@ suite "M-REC-10 — cross-machine replay integration gate":
       check (not ok)
       check ("FAIL:" in stdoutStr or "FAIL:" in stderrStr)
       check ("expected folder" in stdoutStr or "expected folder" in stderrStr)
+
+  test "an own recording received back is not own after its import":
+    ## The import of the same recording into its own folder clears the mark
+    ## before it writes there (`importTrace`): see the helper's scenario.
+    if helperBin.len == 0:
+      skip()
+    else:
+      let home = makeTmpHome("ownImportOrder")
+      defer: removeDir(home)
+      let (ok, stdoutStr, stderrStr) = runScenario(
+        helperBin, @["own-import-order"], home)
+      checkpoint(stdoutStr & stderrStr)
+      check ok
+      check "PASS" in stdoutStr

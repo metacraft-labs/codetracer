@@ -10,6 +10,7 @@
 ## file through the real reader.
 
 import std/[os, posix, strutils, unittest]
+from std/times import `+`, initDuration
 
 import results
 from codetracer_ctfs/types import nil
@@ -17,6 +18,12 @@ from codetracer_trace_writer/multi_stream_writer import
   initMultiStreamWriter, registerPath, registerStep, close, closeCtfs
 
 import ctfs_sources
+from trace_forward import ownContainer, traceExportCommand
+from ../../common/trace_index import recordTrace, newID, markOwnRecording
+from ../../common/paths import DB_PATHS
+import ../../common/lang
+from ../../common/types as common_types import CalltraceMode
+from ../../common/ct_home_test_guard import requireIsolatedCodetracerHome
 
 const Base40Alphabet = "\0" & "0123456789abcdefghijklmnopqrstuvwxyz./-"
 
@@ -351,7 +358,8 @@ const
                "/workspace/project/src/util.c"]
 
 proc buildMetaDat(version: uint16, extFlags: uint32 = 0,
-                  withPathList = false, argsCount = 0'u64): string =
+                  withPathList = false, argsCount = 0'u64;
+                  recordingId = RecordingId): string =
   ## A complete ``meta.dat`` body stamped with an explicit version, laid out
   ## as version 7 (``internal-files.md`` §"Metadata (meta.dat)"):
   ## ``flags_ext`` always present, nothing after ``recorder_id``.
@@ -363,7 +371,7 @@ proc buildMetaDat(version: uint16, extFlags: uint32 = 0,
   result.putU16Le(version)
   result.putU16Le(0)  # flags — no optional blocks
   result.putU32Le(extFlags)
-  result.putVarString(RecordingId)
+  result.putVarString(recordingId)
   result.putVarString(Program)
   result.putLeb128(argsCount)  # args (none follow: a count past 0 is a lie)
   result.putVarString(Workdir)
@@ -376,9 +384,11 @@ proc buildMetaDat(version: uint16, extFlags: uint32 = 0,
 proc writeContainerWithMetaDat(root: string, name: string, version: uint16,
                                extFlags: uint32 = 0,
                                withPathList = false,
-                               paths: seq[string] = SrcPaths): string =
+                               paths: seq[string] = SrcPaths;
+                               recordingId = RecordingId): string =
   result = root / name
-  var files = @[("meta.dat", buildMetaDat(version, extFlags, withPathList))]
+  var files = @[("meta.dat", buildMetaDat(version, extFlags, withPathList,
+                                          recordingId = recordingId))]
   if paths.len > 0:
     let (dat, off) = pathsTable(paths)
     files.add ("paths.dat", dat)
@@ -863,3 +873,150 @@ suite "CTFS sources are written only below files/":
     check materializeCtfsSources(root / "trace.ct", outDir)
     check readFile(root / "target.json") == "stand-in\n"
     check not symlinkExists(outDir / "paths.json")
+
+
+# ---------------------------------------------------------------------------
+# ct trace export --portable: only the container of an own recording
+# ---------------------------------------------------------------------------
+
+suite "ct trace export --portable takes only an own recording's container":
+  ## The index is the lane's scratch CODETRACER_HOME (refused otherwise,
+  ## before anything is written). A stand-in ct-mcr that only leaves a mark
+  ## shows whether the export went on.
+  requireIsolatedCodetracerHome([("the trace index", DB_PATHS[0])])
+  proc registered(folder, id: string) =
+    discard trace_index.recordTrace(
+      id, program = Program, args = @[], compileCommand = "", env = "",
+      workdir = Workdir, lang = LangNoir, sourceFolders = "",
+      lowLevelFolder = "", outputFolder = folder, test = false,
+      imported = false, shellID = -1, rrPid = -1, exitCode = 0,
+      calltrace = true, calltraceMode = CalltraceMode.FullRecord)
+
+  proc scratchFolder(name: string): string =
+    result = getTempDir() / ("ctfs-export-own-" & name & "-" & $getCurrentProcessId())
+    removeDir(result)
+    createDir(result / "rec")
+
+  proc standInMcr(root: string): tuple[path, mark: string] =
+    result.mark = root / "ct-mcr-ran"
+    result.path = root / "ct-mcr"
+    writeFile(result.path, "#!/bin/sh\ntouch '" & result.mark & "'\nexit 0\n")
+    setFilePermissions(result.path, {fpUserRead, fpUserWrite, fpUserExec})
+
+  test "an own recording's container, by itself, its folder or a link":
+    let root = scratchFolder("own")
+    defer: removeDir(root)
+    let folder = root / "rec"
+    let ct = writeContainerWithMetaDat(folder, "trace.ct", 7)
+    let id = trace_index.newID(test = false)
+    registered(folder, id)
+    markOwnRecording(id, folder, test = false, containerId = RecordingId)
+    createSymlink(folder, root / "link")
+    check ownContainer(ct)
+    check ownContainer(folder)
+    check ownContainer(root / "link" / "trace.ct")
+
+  test "a recording no record command marked here is refused":
+    let root = scratchFolder("not-own")
+    defer: removeDir(root)
+    let folder = root / "rec"
+    let ct = writeContainerWithMetaDat(folder, "trace.ct", 7)
+    registered(folder, trace_index.newID(test = false))
+    check not ownContainer(ct)
+    check not ownContainer(folder)
+
+  test "a container put by hand over an own one is refused":
+    let root = scratchFolder("replaced")
+    defer: removeDir(root)
+    let folder = root / "rec"
+    discard writeContainerWithMetaDat(folder, "trace.ct", 7)
+    let id = trace_index.newID(test = false)
+    registered(folder, id)
+    markOwnRecording(id, folder, test = false, containerId = RecordingId)
+    removeFile(folder / "trace.ct")
+    let received = writeContainerWithMetaDat(folder, "trace.ct", 7,
+      recordingId = "01949fcc-7d92-7e9c-aaaa-cccccccccccc")
+    check not ownContainer(received)
+
+  test "an own container changed in place since its mark is refused":
+    let root = scratchFolder("changed")
+    defer: removeDir(root)
+    let folder = root / "rec"
+    let container = writeContainerWithMetaDat(folder, "trace.ct", 7)
+    let id = trace_index.newID(test = false)
+    registered(folder, id)
+    markOwnRecording(id, folder, test = false, containerId = RecordingId)
+    check ownContainer(container)
+    # The same bytes, so the same id, written again later.
+    setLastModificationTime(container,
+      getLastModificationTime(container) + initDuration(seconds = 5))
+    check not ownContainer(container)
+
+  test "another file in an own recording's folder is refused":
+    let root = scratchFolder("other-file")
+    defer: removeDir(root)
+    let folder = root / "rec"
+    discard writeContainerWithMetaDat(folder, "trace.ct", 7)
+    let id = trace_index.newID(test = false)
+    registered(folder, id)
+    markOwnRecording(id, folder, test = false, containerId = RecordingId)
+    # A second container beside the own one, put there by hand.
+    let other = writeContainerWithMetaDat(folder, "zz-other.ct", 7,
+      recordingId = "01949fcc-7d92-7e9c-aaaa-dddddddddddd")
+    check not ownContainer(other)
+    # A file outside every own folder, even through a link from one.
+    let outside = writeContainerWithMetaDat(root, "outside.ct", 7)
+    createSymlink(outside, folder / "outside-link.ct")
+    check not ownContainer(folder / "outside-link.ct")
+
+  test "where the stamp and the export look at different files, the id decides":
+    # No trace.ct: the mark's stamp is of "a.ct" (the first *.ct by name, not
+    # a container), the export takes "z.ct" (the only one that is). Put there
+    # after the mark, "z.ct" leaves the stamp as it was.
+    proc layout(name, zId: string): string =
+      let root = scratchFolder(name)
+      let folder = root / "rec"
+      writeFile(folder / "a.ct", "not a container")
+      let id = trace_index.newID(test = false)
+      registered(folder, id)
+      markOwnRecording(id, folder, test = false, containerId = RecordingId)
+      writeContainerWithMetaDat(folder, "z.ct", 7, recordingId = zId)
+    let foreign = layout("id-other", "01949fcc-7d92-7e9c-aaaa-eeeeeeeeeeee")
+    defer: removeDir(foreign.parentDir.parentDir)
+    check not ownContainer(foreign)
+    # Control: the same, with "z.ct" holding the id the mark has.
+    let same = layout("id-same", RecordingId)
+    defer: removeDir(same.parentDir.parentDir)
+    check ownContainer(same)
+
+  test "the export refuses a recording that is not own before running ct-mcr":
+    let root = scratchFolder("export-refused")
+    defer: removeDir(root)
+    let folder = root / "rec"
+    let ct = writeContainerWithMetaDat(folder, "trace.ct", 7)
+    registered(folder, trace_index.newID(test = false))
+    let (mcr, mark) = standInMcr(root)
+    let saved = getEnv("CODETRACER_CT_MCR_CMD", "\0unset")
+    putEnv("CODETRACER_CT_MCR_CMD", mcr)
+    defer:
+      if saved == "\0unset": delEnv("CODETRACER_CT_MCR_CMD")
+      else: putEnv("CODETRACER_CT_MCR_CMD", saved)
+    check traceExportCommand(ct, root / "out.ct", portable = true) == 1
+    check not fileExists(mark)
+
+  test "control: the export of an own recording runs ct-mcr":
+    let root = scratchFolder("export-own")
+    defer: removeDir(root)
+    let folder = root / "rec"
+    let ct = writeContainerWithMetaDat(folder, "trace.ct", 7)
+    let id = trace_index.newID(test = false)
+    registered(folder, id)
+    markOwnRecording(id, folder, test = false, containerId = RecordingId)
+    let (mcr, mark) = standInMcr(root)
+    let saved = getEnv("CODETRACER_CT_MCR_CMD", "\0unset")
+    putEnv("CODETRACER_CT_MCR_CMD", mcr)
+    defer:
+      if saved == "\0unset": delEnv("CODETRACER_CT_MCR_CMD")
+      else: putEnv("CODETRACER_CT_MCR_CMD", saved)
+    check traceExportCommand(ct, root / "out.ct", portable = true) == 0
+    check fileExists(mark)

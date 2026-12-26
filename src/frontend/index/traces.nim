@@ -1,4 +1,5 @@
-import nim_sourcemap_paths, nim_c_listing
+import nim_sourcemap_paths, nim_c_listing, source_reads
+from ../recording_runs import readsBesideProgram
 import
   std / [ async, jsffi, strutils, sequtils, strformat, os, json, jsconsole ],
   electron_vars, files, config, debugger,
@@ -117,7 +118,10 @@ proc nimSourceCandidate(program: string): cstring =
   return cstring""
 
 proc normalizeTraceProgramForUi(trace: Trace) =
-  if trace.isNil:
+  ## Names the Nim source of an own recording's program, found beside the
+  ## program or in its build-sources list. A recording that is not own keeps
+  ## the program it names: nothing beside that path is read.
+  if not readsBesideProgram(readsNamedFiles(trace)):
     return
   if trace.lang != LangNim and trace.lang != LangUnknown:
     return
@@ -146,8 +150,6 @@ proc assignTrace(recordingId: cstring): Future[bool] {.async.} =
   prefetchedTrace = trace
   data.trace = trace
   data.pluginClient.trace = trace
-  if data.trace.compileCommand.len == 0:
-    data.trace.compileCommand = data.config.defaultBuild
   infoPrint "index: assignTrace resolved trace ", $trace.recordingId, " folder ", $trace.outputFolder
   return true
 
@@ -257,12 +259,12 @@ proc sendFilesystemFailure(main: js, paths: seq[cstring], reason: string,
     withTab(js{ error: message }, tab)
 
 proc sendFilesystem*(main: js, paths: seq[cstring], traceFilesPath: cstring, selfContained: bool,
-                     tab: JsObject = jsUndefined) {.async.} =
+                     tab: JsObject = jsUndefined; liveFallback = false) {.async.} =
   ## `tab`: the renderer tab whose load this answers (`tab_answers`).
   var folders: CodetracerFile = nil
   var failure = ""
   try:
-    folders = await loadFilesystem(paths, traceFilesPath, selfContained)
+    folders = await loadFilesystem(paths, traceFilesPath, selfContained, liveFallback)
   except:
     failure = getCurrentExceptionMsg()
   if folders.isNil:
@@ -272,11 +274,12 @@ proc sendFilesystem*(main: js, paths: seq[cstring], traceFilesPath: cstring, sel
       withTab(js{ folders: folders }, tab)
 
 proc sendFilesystemWithCategory(main: js, categoryName: cstring, paths: seq[cstring], traceFilesPath: cstring, selfContained: bool,
-                                tab: JsObject) {.async.} =
+                                tab: JsObject; liveFallback = false) {.async.} =
   var folders: CodetracerFile = nil
   var failure = ""
   try:
-    folders = await loadFilesystemWithCategory(categoryName, paths, traceFilesPath, selfContained)
+    folders = await loadFilesystemWithCategory(categoryName, paths, traceFilesPath, selfContained,
+                                               liveFallback)
   except:
     failure = getCurrentExceptionMsg()
   if folders.isNil:
@@ -450,7 +453,10 @@ proc sourceFoldersFromTracePaths*(trace: Trace): Future[seq[cstring]] {.async.} 
   ## file; pre-M-REC-1.5 the sidecar was named ``trace_paths.json``), so
   ## its roots are chosen by the pure rule
   ## ``trace_source_paths.importedTraceTreeRoots``.
-  if not trace.imported:
+  # The live folders of a recording that is not imported (a session) are
+  # read only for one the record command registered here (`readsNamedFiles`;
+  # never under `ct host`).
+  if not trace.imported and readsNamedFiles(trace):
     var sourceFolders: seq[cstring] = trace.sourceFolders
     if sourceFolders.len == 0:
       sourceFolders = fallbackLiveSourceFolders(trace)
@@ -474,8 +480,12 @@ proc sourceFoldersFromTracePaths*(trace: Trace): Future[seq[cstring]] {.async.} 
     payloadTopLevel: payloadTopLevelNames(trace))
   for folder in trace.sourceFolders:
     input.recordedSourceFolders.add $folder
-  for folder in fallbackLiveSourceFolders(trace):
-    input.liveFallback.add $folder
+  # The program's and workdir's folders as a last resort: on the desktop
+  # only for an own recording; under `ct host` they are decided with the
+  # host's rights, not here.
+  if (when defined(server): true else: readsNamedFiles(trace)):
+    for folder in fallbackLiveSourceFolders(trace):
+      input.liveFallback.add $folder
 
   let (rawTracePaths, err) = await fsReadFileWithErr(
     nodePath.join(trace.outputFolder, cstring"paths.json"))
@@ -576,7 +586,8 @@ proc loadTrace*(main: js, trace: Trace, config: Config, helpers: Helpers;
       main.setTitle(trace.program)
 
   let traceFilesPath = cstring($trace.outputFolder / "files")
-  discard sendFilenames(main, trace.sourceFolders, trace.outputFolder, trace.imported, tab)
+  let selfContained = trace.imported or not readsNamedFiles(trace)
+  discard sendFilenames(main, trace.sourceFolders, trace.outputFolder, selfContained, tab)
   # Choosing the roots reads the trace folder, so it can fail too; the
   # pane must still get its answer (see `sendFilesystem`).
   var filesystemSourceFolders: seq[cstring] = @[]
@@ -602,13 +613,16 @@ proc loadTrace*(main: js, trace: Trace, config: Config, helpers: Helpers;
 
     if not allInside and outsideFolders.len > 0:
       # Send trace files as a separate category
-      discard sendFilesystemWithCategory(main, cstring"Trace Files", outsideFolders, traceFilesPath, trace.imported, tab)
+      discard sendFilesystemWithCategory(main, cstring"Trace Files", outsideFolders, traceFilesPath, selfContained, tab,
+                                         liveFallback = readsNamedFiles(trace))
     else:
       # All trace files are inside workspace, just update the existing tree
-      discard sendFilesystem(main, filesystemSourceFolders, traceFilesPath, trace.imported, tab)
+      discard sendFilesystem(main, filesystemSourceFolders, traceFilesPath, selfContained, tab,
+                             liveFallback = readsNamedFiles(trace))
   else:
     # No workspace folder set, use normal loading
-    discard sendFilesystem(main, filesystemSourceFolders, traceFilesPath, trace.imported, tab)
+    discard sendFilesystem(main, filesystemSourceFolders, traceFilesPath, selfContained, tab,
+                           liveFallback = readsNamedFiles(trace))
 
   discard sendSymbols(main, trace.outputFolder, tab)
 
@@ -846,7 +860,7 @@ proc newLiveTrace(program: cstring;
     output: cstring"",
     sourceFolders: sourceFolders,
     lowLevelFolder: cstring"",
-    compileCommand: data.config.defaultBuild,
+    compileCommand: cstring"",
     outputFolder: traceFolder,
     date: cstring"",
     duration: cstring"",
@@ -869,8 +883,6 @@ proc newLiveTrace(program: cstring;
 proc sendInitAndLoadTrace(trace: Trace) {.async.} =
   data.trace = trace
   data.pluginClient.trace = trace
-  if data.trace.compileCommand.len == 0:
-    data.trace.compileCommand = data.config.defaultBuild
 
   mainWindow.webContents.send(
     "CODETRACER::init",
@@ -940,8 +952,6 @@ proc loadExistingRecord*(recordingId: cstring; calmLoad = false) {.async.} =
   prefetchedTrace = nil
   data.trace = trace
   data.pluginClient.trace = trace
-  if data.trace.compileCommand.len == 0:
-    data.trace.compileCommand = data.config.defaultBuild
 
   infoPrint "index: init frontend"
   mainWindow.webContents.send(
@@ -1008,8 +1018,6 @@ proc startReplayForTrace*(recordingId: cstring, pid: int;
     infoPrint "index: reuse prefetched trace ", $prefetchedTrace.recordingId, " folder ", $prefetchedTrace.outputFolder
     data.trace = prefetchedTrace
     data.pluginClient.trace = prefetchedTrace
-    if data.trace.compileCommand.len == 0:
-      data.trace.compileCommand = data.config.defaultBuild
 
   infoPrint "index: requesting new replay for trace ", $recordingId
   if not data.trace.isNil:

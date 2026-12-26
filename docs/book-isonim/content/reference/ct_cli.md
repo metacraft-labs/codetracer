@@ -687,7 +687,7 @@ ct trace export --portable -o <output> <trace>
 | Flag                  | Description                                                                   |
 | --------------------- | ----------------------------------------------------------------------------- |
 | `<trace>`             | Path to the source `.ct` trace file to export (required positional).          |
-| `--portable`          | Produce a portable export with embedded binaries and debug symbols (required).|
+| `--portable`          | Produce a portable export with embedded binaries and debug symbols (required), for a recording made by `ct record` on this machine.|
 | `-o, --output <PATH>` | Output path for the exported `.ct` trace (required).                          |
 
 ## ct gfx-replay

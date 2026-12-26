@@ -1,6 +1,6 @@
 import
   std / [ async, jsffi, strutils, sequtils, jsconsole, sugar, json, os, strformat ],
-  electron_vars, traces, files, startup, install, menu, online_sharing, window, logging, config, debugger, server_config, host_clients, base_handlers, bootstrap_cache, lsp_bridge,
+  electron_vars, traces, files, source_reads, startup, install, menu, online_sharing, window, logging, config, debugger, server_config, host_clients, base_handlers, bootstrap_cache, lsp_bridge,
   review_dataset, keybindings, table_columns, replay_open_in, word_wrap_state,
   ci_bridge,
   content_id_service, renderer_fs_watch, agent_harbor_follower,
@@ -292,7 +292,10 @@ proc onSearchProgram*(sender: js, request: JsObject) {.async.} =
   ## The scope is the runner's ``findInFilesScope``, fed with this trace's
   ## facts: an imported recording's materialised ``files/`` store, else the
   ## source folders the Files panel shows (``sourceFoldersFromTracePaths``);
-  ## with no trace (Edit mode), the folder CodeTracer was started in.
+  ## with no trace (Edit mode), the folder CodeTracer was started in. A
+  ## recording the record command did not register here is searched in its
+  ## own copies only (`readsNamedFiles`); under `ct host` with no recording
+  ## hosted nothing is searched.
   let runId = request.id.to(int)
   let query = $request.query.to(cstring)
   let options = TextMatchOptions(
@@ -303,10 +306,14 @@ proc onSearchProgram*(sender: js, request: JsObject) {.async.} =
   var imported = false
   var folders: seq[string] = @[]
   if not data.trace.isNil:
-    imported = data.trace.imported
+    imported = data.trace.imported or not readsNamedFiles(data.trace)
     store = $nodePath.join(data.trace.outputFolder, cstring"files")
-    for f in await sourceFoldersFromTracePaths(data.trace):
-      folders.add $f
+    # Without its copies, a recording that is not own is not searched.
+    if readsNamedFiles(data.trace):
+      for f in await sourceFoldersFromTracePaths(data.trace):
+        folders.add $f
+  elif defined(server):
+    discard
   elif not data.startOptions.folder.isNil:
     folders.add $data.startOptions.folder
   let scope = findInFilesScope(store, imported, folders)

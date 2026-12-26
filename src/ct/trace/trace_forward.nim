@@ -10,9 +10,37 @@
 ## The discovery logic is the same one used by ``mcr_enrichment.nim``
 ## for upload-time enrichment: env var → sibling-of-ct → PATH.
 
-import std/[ osproc ]
+import std/[ os, osproc ]
 
 import ../online_sharing/mcr_enrichment
+import ../../common/trace_index
+import ctfs_sources
+
+proc ownContainer*(tracePath: string; test = false): bool =
+  ## Whether `tracePath`, links resolved, is the container of a recording
+  ## the record command registered on this machine
+  ## (`trace_index.ownContainerIdAt`): the folder it is in is that
+  ## recording's, it is the container found there, and it holds the id the
+  ## container held when the recording was registered.
+  let resolved =
+    try: expandFilename(tracePath)
+    except OSError: return false
+  let folder = if dirExists(resolved): resolved else: resolved.parentDir
+  let id = ownContainerIdAt(folder, test)
+  if id.len == 0:
+    return false
+  let container = findCtFileInFolder(folder)
+  if container.len == 0:
+    return false
+  let realContainer =
+    try: expandFilename(container)
+    except OSError: return false
+  if not dirExists(resolved) and realContainer != resolved:
+    return false
+  try:
+    readCtfsMetaDat(realContainer).recordingId == id
+  except CatchableError:
+    false
 
 proc ctMcrOrError(): string =
   ## Locate ``ct-mcr`` or return "" — callers print a guidance line.
@@ -62,6 +90,14 @@ proc traceExportCommand*(
     echo "  Non-portable export shapes will be added in a future change."
     return 1
 
+  # The export adds the program files the recording names, read from this
+  # machine: only for a recording the record command registered here.
+  if not ownContainer(tracePath):
+    echo "error: ct trace export --portable exports only a recording made " &
+      "by ct record on this machine."
+    echo "  Record the program again with this version of ct to export it."
+    return 1
+
   let ctMcr = ctMcrOrError()
   if ctMcr.len == 0:
     echo "error: ct-mcr binary not found."
@@ -69,7 +105,7 @@ proc traceExportCommand*(
     echo "  drop it next to ct, or install it on PATH."
     return 1
 
-  let args = @["export", "--portable", "-o", output, tracePath]
+  let args = @["export", "--portable", "-o", output, expandFilename(tracePath)]
   let process = startProcess(
     ctMcr,
     args = args,

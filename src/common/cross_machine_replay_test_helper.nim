@@ -372,6 +372,20 @@ proc scenarioReplayHostB(args: seq[string]) =
     fail("post-import find returned wrong folder: got " & post.outputFolder &
          " expected " & expectedFolder)
 
+  # A recording received from another machine is not own: no record command
+  # registered it here (`Trace.ownRecording`).
+  if post.ownRecording:
+    fail("a recording received from another machine is own")
+  # Control: the record command's own registration of the same folder is
+  # own, and its mark names the container's id.
+  discard importTrace(expectedFolder, "", 0, LangUnknown, traceKind = "db",
+                      ownRecording = true)
+  let marked = trace_index.find(recordingId, test = false)
+  if marked.isNil or not marked.ownRecording:
+    fail("the record command's registration is not own")
+  if ownContainerIdAt(expectedFolder, test = false) != recordingId:
+    fail("the own mark does not name the container's id")
+
   # M-REC-10 step 5: byte-for-byte equality.  The recording_id printed
   # to stdout here MUST match what host A emitted; the parent process
   # asserts this round-trip explicitly.
@@ -379,6 +393,55 @@ proc scenarioReplayHostB(args: seq[string]) =
   echo "recording_id=" & post.recordingId
   echo "output_folder=" & post.outputFolder
   echo "program=" & post.program
+
+proc scenarioOwnImportOrder(args: seq[string]) =
+  ## An own recording received back (the same container, so its own id) is
+  ## imported into its own folder. Whether that import stops partway or
+  ## ends, the recording is not own after it.
+  let id = trace_index.newID(test = false)
+  let folder = paths.recordingFolder(codetracerTraceDir, id)
+  createDir(folder)
+  writeRecordingFolder(folder, id, "own-program")
+  proc markOwn() =
+    discard importTrace(folder, "", 0, LangUnknown, traceKind = "db",
+                        ownRecording = true)
+    let marked = trace_index.find(id, test = false)
+    if marked.isNil or not marked.ownRecording:
+      fail("the record command's registration is not own")
+  markOwn()
+  let received = codetracerTmpPath / ("received-" & id)
+  createDir(received / "rr")
+  writeFile(received / "rr" / "events", "received")
+  createDir(received / "files")
+  writeFile(received / "files" / "foreign.py", "received")
+  copyFile(folder / "trace.ct", received / "trace.ct")
+  # It stops partway: a plain file named rr in the own folder makes the copy
+  # of the received rr/ raise, after the container and before the
+  # registration.
+  writeFile(folder / "rr", "")
+  var stopped = false
+  try:
+    discard importTrace(received, "", 0, LangUnknown, traceKind = "db")
+  except CatchableError:
+    stopped = true
+  if not stopped:
+    fail("the import did not stop at the file named rr")
+  let afterStop = trace_index.find(id, test = false)
+  if afterStop.isNil or afterStop.outputFolder != folder:
+    fail("the stopped import changed the recording's row")
+  if afterStop.ownRecording:
+    fail("an import into an own folder that stopped partway left it own")
+  # It ends: the control, own just before, then the same import.
+  removeFile(folder / "rr")
+  markOwn()
+  let imported = importTrace(received, "", 0, LangUnknown, traceKind = "db")
+  if imported.recordingId != id or imported.outputFolder != folder:
+    fail("the received recording did not go into its own folder")
+  if not fileExists(folder / "files" / "foreign.py"):
+    fail("the import added nothing to the folder")
+  if trace_index.find(id, test = false).ownRecording:
+    fail("an import into an own folder that ended left it own")
+  echo "PASS"
 
 proc scenarioMetaDatRead(args: seq[string]) =
   ## Standalone post-tar sanity check: parse ``meta.dat`` from a path
@@ -417,5 +480,6 @@ when isMainModule:
   of "record-host-a": scenarioRecordHostA(rest)
   of "replay-host-b": scenarioReplayHostB(rest)
   of "meta-dat-read": scenarioMetaDatRead(rest)
+  of "own-import-order": scenarioOwnImportOrder(rest)
   else:
     fail("unknown scenario: " & scenario)

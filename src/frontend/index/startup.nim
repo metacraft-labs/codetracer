@@ -210,8 +210,6 @@ proc init*(config: Config, layout: js, helpers: Helpers) {.async.} =
         quit(1)
       data.trace = trace
       data.pluginClient.trace = trace
-      if data.trace.compileCommand.len == 0:
-        data.trace.compileCommand = data.config.defaultBuild
       # Started now, announced below: the renderer is not listening yet.
       replayFailure = await startReplayForTrace(trace.recordingId,
         nodeProcess.pid.to(int), announce = StartupAnnouncesAtStart)

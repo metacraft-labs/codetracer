@@ -178,7 +178,8 @@ proc countNodes(node: CodetracerFile; stubs: var int): int =
   for child in node.children:
     result += countNodes(child, stubs)
 
-const ExpectedChecks = 35
+const ExpectedChecks = 36
+  ## One per `ck` in `runCases`, each run once (no loop there).
 
 proc runCases(dir: cstring) {.async.} =
   # The recording host's repository, which the payload does not mirror.
@@ -202,8 +203,15 @@ proc runCases(dir: cstring) {.async.} =
   writeTree(joinPath(filesRoot, cstring(stripTraceSourceRoot($project))),
             cstring"Nargo.toml")
 
-  # 1. A live fallback gets the live-filesystem rules.
-  let liveGroup = await loadFilesystem(@[repo], filesRoot, selfContained = true)
+  # 1. A root the payload lacks is not read on the live disk, unless the
+  # recording's named files may be read where they are (`liveFallback`).
+  let payloadOnly = await loadFilesystem(@[repo], filesRoot, selfContained = true)
+  ck payloadOnly.childNamed("repo").isNil,
+    "a root the payload lacks is not listed from the live disk (got " &
+      $payloadOnly.childNames() & ")"
+  # Control, and the live fallback gets the live-filesystem rules.
+  let liveGroup = await loadFilesystem(@[repo], filesRoot, selfContained = true,
+                                       liveFallback = true)
   let repoNode = liveGroup.childNamed("repo")
   ck not repoNode.isNil, "the live fallback root is loaded"
   let names = repoNode.childNames()

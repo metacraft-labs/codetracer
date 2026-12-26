@@ -58,6 +58,7 @@ from viewmodels/calltrace_vm import selectEntry, currentCallInSectionOf   # PLAT
 from viewmodels/debug_controls_vm import invokeToolbarAction   # M76: the native Stop
 from viewmodels/omnibar_vm import OmnibarEntry, OmnibarMode   # `recordingsBeside`
 import ../../common/trace_source_paths   # the shared source-folder rule
+import ../recording_runs   # what may be run from the loaded recording
 import ./project_listing   # #892: the live-disk walk, Edit mode's own
 from ../../ct/trace/trace_folder_meta import CtfsMetaDat, readTraceFolderMeta  # #892
 import ../../common/replay_server_path   # the one replay-server search order
@@ -195,17 +196,54 @@ proc startRecordJob*(program: string; args: seq[string];
     result.message = "could not start ct record: " & e.msg
     result.process = nil
 
-proc startRecordTestJob*(path: string): NativeRecordJob =
+proc ownRecordingAt*(traceFolder: string): bool =
+  ## Whether the trace store holds the recording in `traceFolder` as one the
+  ## record command made on this machine (`ct trace-metadata --path`, its
+  ## `ownRecording`). False when there is no ct, no such recording or no
+  ## answer that says so.
+  let ct = findCtBinary()
+  if ct.len == 0 or traceFolder.len == 0:
+    return false
+  try:
+    let p = startProcess(ct, args = ["trace-metadata", "--path=" & traceFolder],
+                         options = {poStdErrToStdOut})
+    defer: p.close()
+    let output = p.outputStream.readAll()
+    if p.waitForExit() != 0:
+      return false
+    # The row is the answer's JSON object that carries the mark ("null" when
+    # the store has no recording there); another JSON line, such as a log
+    # line, is passed over.
+    for line in output.splitLines:
+      if line.startsWith('{'):
+        let row =
+          try: parseJson(line)
+          except CatchableError: nil
+        if not row.isNil and row.kind == JObject and row.hasKey("ownRecording"):
+          return row["ownRecording"].getBool(false)
+  except CatchableError:
+    result = false
+
+proc startRecordTestJob*(path, traceFolder: string): NativeRecordJob =
   ## THE DESKTOP'S RUN-TESTS (`ui/debug.nim`'s `run-tests` action, answered
   ## by `index/traces.onRunTest`): `ct record-test "" <path> 0 0
   ## --with-diff=HEAD --store-trace-folder-for-pid=<pid>` in the background —
   ## the tests of the file the debugger is in, recorded. Its log is a
   ## temporary file; `recordingId` names the recording when it finishes.
+  ## `path` is a location the recording in `traceFolder` names, so the run
+  ## is refused (done, not ok, with why) unless that recording is one the
+  ## record command made on this machine (`recording_runs.runTestRefusal`).
   result = NativeRecordJob(program: path, testRun: true)
   let ct = findCtBinary()
   if ct.len == 0:
     result.done = true
     result.message = "no ct found to run the tests with; set CT_BIN"
+    return
+  let refusal = runTestRefusal(recordingLoaded = true,
+                               ownRecording = ownRecordingAt(traceFolder))
+  if refusal.len > 0:
+    result.done = true
+    result.message = refusal
     return
   result.logPath = getTempDir() / ("codetracer-record-test-" &
                                    $getCurrentProcessId() & ".log")
@@ -595,7 +633,10 @@ proc openLocalTrace*(traceFolder: string;
   if bin.len == 0:
     raiseHost(replayServerRemedy())
   try:
-    result = newHeadlessDebugSession(resolved, bin, handshake = bound)
+    # An own recording reads a source it carries no copy of where it names
+    # it; any other recording reads only its own copies.
+    result = newHeadlessDebugSession(resolved, bin, handshake = bound,
+                                     hostSourceReads = ownRecordingAt(resolved))
   except DapLaunchRefusedError as e:
     # A RECORDING THAT CARRIES GRAPHICS STILL OPENS. The graphics do not need
     # this engine, and the desktop shows the Visual Replay panes of a recording
@@ -628,7 +669,8 @@ proc beginOpenLocalTrace*(traceFolder: string;
   let bin = findReplayServer()
   if bin.len == 0:
     raiseHost(replayServerRemedy())
-  OpeningLocalTrace(opening: beginOpening(resolved, bin, bound),
+  OpeningLocalTrace(opening: beginOpening(resolved, bin, bound,
+                                          hostSourceReads = ownRecordingAt(resolved)),
                     resolved: resolved, bin: bin)
 
 proc advanceOpenLocalTrace*(o: OpeningLocalTrace): bool =
@@ -1110,7 +1152,8 @@ proc liveEntry(live: LiveRoot; deadline: MonoTime): FilesystemEntryNode =
 proc recordingFileTree*(traceFolder: string;
                         liveBudget = LiveListingBudget;
                         payloadBudget = PayloadListingBudget;
-                        payloadMaxEntries = MaxPayloadListingEntries): FilesystemEntryNode =
+                        payloadMaxEntries = MaxPayloadListingEntries;
+                        readsNamedFolders = false): FilesystemEntryNode =
   ## **The replay session's file tree**: the recording's own source folders,
   ## derived from its `paths.json` by the rule the desktop's Files pane uses
   ## (`trace_source_paths.sourceFolderRootsOf`), each listed from the trace's
@@ -1128,7 +1171,10 @@ proc recordingFileTree*(traceFolder: string;
   ## files have been loaded for this recording") is listed from the live
   ## disk, by Filesystem-Pane.md §Roots rule 5 (`liveSourceRoots`). The tree
   ## stays empty only when none of those folders exists here — the pane then
-  ## reports rather than guessing at a disk.
+  ## reports rather than guessing at a disk — or when `readsNamedFolders` is
+  ## false: the folders are the ones the recording names, and they are listed
+  ## only for a recording the record command made on this machine
+  ## (`ownRecordingAt`, which the session's open passes).
   ##
   ## `liveBudget` is the live phase's time budget; the product never passes
   ## it (`LiveListingBudget`). A test passes a spent one to see that the
@@ -1186,6 +1232,8 @@ proc recordingFileTree*(traceFolder: string;
     if walk.stopped:
       result.text.add LiveListingLimitNote
       return
+    if not readsNamedFolders:
+      return
     # ONE time budget for the whole live phase — the roots' `realpath`s and
     # `stat`s and every root's walk together: it bounds the open, which runs
     # on the front-end's main thread (after the terminal's first frame).
@@ -1207,17 +1255,29 @@ proc recordingFileTree*(traceFolder: string;
 # PLAT-57: Find in Files on the native front-ends
 # ---------------------------------------------------------------------------
 
-proc recordingSearchScope*(traceFolder: string): FindInFilesScope =
+const NotOwnSearchReason* =
+  "this recording was not made by ct record on this machine and holds no " &
+  "copies of its sources, so there is nothing of it to search"
+
+proc recordingSearchScope*(traceFolder: string;
+                           readsNamedFolders = false): FindInFilesScope =
   ## What Find in Files reads for this recording — the runner's
   ## `findInFilesScope`, the desktop's rule: the recording's `files/` store
   ## (every recording the native front-ends open is read from it), else its
   ## source folders. The store's own scan (no `paths.json`) is bounded as
   ## the file tree's is (`payloadWalk`).
   ## A store that is a symlink is not searched, nor anything named from it:
-  ## the scope is empty and says why.
+  ## the scope is empty and says why. The source folders the recording names
+  ## are searched only with `readsNamedFolders` (a recording the record
+  ## command made on this machine, `ownRecordingAt`); without it a recording
+  ## with no store searches nothing, and says why.
   let store = traceFolder / "files"
   if symlinkExists(store):
     return findInFilesScope("", preferStore = false, [])
+  if not readsNamedFolders and not dirExists(store):
+    result = findInFilesScope("", preferStore = false, [])
+    result.reason = NotOwnSearchReason
+    return
   var walk = payloadWalk()
   findInFilesScope(store, preferStore = true,
                    sourceFolderRootsOf(recordedSourcePaths(traceFolder, walk)))
@@ -1301,7 +1361,8 @@ proc loadRecordingPanes*(s: HeadlessDebugSession;
   # host concern, which is why it is here and not in the ViewModel layer.
   let files = s.session.fileTreeVM
   if not files.isNil:
-    files.setRoot(recordingFileTree(s.tracePath))
+    files.setRoot(recordingFileTree(s.tracePath,
+      readsNamedFolders = ownRecordingAt(s.tracePath)))
     result.files = files.rootEntry.val.children.len > 0
     # PLAT-50: BOTH NATIVE TREES OPEN FULLY EXPANDED, as they have always
     # listed it (every root and file of a multi-root recording —

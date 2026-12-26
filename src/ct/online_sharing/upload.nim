@@ -30,7 +30,7 @@ import ../codetracerconf
 import ../trace/shell
 import remote_config, api_client, artifact_store, artifact_sharing,
   tenant_resolver
-import mcr_enrichment
+import mcr_enrichment, upload_enrichment
 
 const
   ReviewDatasetJsonName = "review.json"
@@ -532,7 +532,8 @@ proc uploadTrace*(trace: Trace, org: Option[string],
   # Detect and enrich MCR traces before upload. This adds binaries and
   # debug symbols to the .ct container so the trace is self-contained
   # and can be replayed on a different machine (e.g. the CI server).
-  let enriched = enrichMcrTraceIfNeeded(trace.outputFolder, noPortable)
+  # Only for a recording the record command registered on this machine.
+  let enriched = enrichForUpload(trace, noPortable)
   if enriched:
     echo "MCR trace detected: added portable payload (binaries + symbols)"
 

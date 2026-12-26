@@ -38,6 +38,7 @@ from ../viewmodel/viewmodels/agent_prompt_context import
   selectedLinesOf
 when defined(js):
   from isonim/web/dom_api as isonim_dom_api import nil
+  from ../event_helpers import warnMessage
   import ../viewmodel/views/isonim_agent_activity_view
   import isonim/web/web_renderer
   import ./panel_host
@@ -863,9 +864,12 @@ when defined(js):
         newWindow: true,
         path: data.services.debugger.location.path,
         testName: "")
+      let refusal = data.runTests(options)
+      if refusal.len > 0:
+        data.viewsApi.warnMessage(cstring(refusal))
+        return
       self.reRecordInProgress = true
       self.syncLegacyAgentActivityIntoVM()
-      data.runTests(options)
       discard kdom.setTimeout(proc() =
         self.reRecordInProgress = false
         self.syncLegacyAgentActivityIntoVM(),

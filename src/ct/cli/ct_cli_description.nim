@@ -312,7 +312,7 @@ cliConfiguration(CtCli, "ct", exported = true):
       flag traceExtractGfxOutputDir is string, perSource = [cli = "output-dir"], short = 'o', alias = "--o", required = true, help = "Directory to extract the " & "graphics stream into. Required.", env = ["OUTPUT_DIR"]
       pos traceExtractGfxPath is string, complete = cliCompleteFiles, help = "Path to the .ct trace " & "container to extract.", env = ["TRACEEXTRACTGFXPATH"]
     subcmd "export":
-      boolFlag traceExportPortable is bool, perSource = [cli = "portable"], default = false, help = "Produce a portable export " & "with embedded binaries and " & "debug symbols.", env = ["PORTABLE"]
+      boolFlag traceExportPortable is bool, perSource = [cli = "portable"], default = false, help = "Produce a portable export " & "with embedded binaries and " & "debug symbols, for a recording " & "made by ct record on this machine.", env = ["PORTABLE"]
       flag traceExportOutput is string, perSource = [cli = "output"], short = 'o', alias = "--o", required = true, help = "Output path for the exported " & "trace (required).", env = ["OUTPUT"]
       pos traceExportPath is string, complete = cliCompleteFiles, help = "Path to the source trace to " & "export.", env = ["TRACEEXPORTPATH"]
     subcmd "omniscient-prep":

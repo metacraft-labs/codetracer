@@ -1,6 +1,6 @@
 import
   std / [ async, jsffi, os, strformat, strutils, sequtils, jsconsole ],
-  electron_vars, served_client, tab_answers,
+  electron_vars, served_client, tab_answers, source_reads,
   ../[ config, types, lang ],
   ../lib/[ jslib, electron_lib, misc_lib ],
   ./layout_config_repair,
@@ -8,6 +8,7 @@ import
   ../ui/layout_renderer_flag,
   ../../common/[ paths, ct_logging, trace_source_paths, review_source_paths,
                  config_file_write ]
+from ../recording_runs import watchesOpenedFile
 
 type
   ServerData* = object
@@ -110,6 +111,11 @@ proc suppressSelfWrite*(filename: cstring) =
     data.tabs[filename].selfWriteUntilMs = nowMs() + selfWriteSuppressionMs
 
 proc notifySourceFileChanged(filename: cstring, lang: Lang) =
+  # No notice for a file that is not watched (`watchesOpenedFile`), whoever
+  # set the watch.
+  let fromRecording = (when defined(server): true else: not data.trace.isNil)
+  if not watchesOpenedFile(fromRecording, readsNamedFiles(data.trace)):
+    return
   let tab = ensureServerTab(filename, lang)
   if nowMs() < tab.selfWriteUntilMs:
     # Our own write.  Unlike the counter this replaced, a time window absorbs
@@ -124,6 +130,13 @@ proc notifySourceFileChanged(filename: cstring, lang: Lang) =
     # (`renderer.onChangeFile`).
     forEveryClient(proc() =
       mainWindow.webContents.send "CODETRACER::change-file", js{path: filename})
+
+proc missingRecordingSourceMessage*(filename: cstring): string =
+  ## What a page is told when the recording it replays carries no copy of
+  ## `filename`.
+  "This recording carries no copy of " & $filename &
+    ", so it is not shown. Record the program again, or import the " &
+    "recording together with its files/ folder."
 
 proc addUniquePathCandidate(paths: var seq[cstring], path: cstring) =
   if path.len == 0:
@@ -299,12 +312,21 @@ proc open*(data: ServerData, main: js, location: types.Location, editorView: Edi
   # ctrlp/filesystem: maybe based on where the file comes from:
   #   trace paths/trace sourcefolder or direct filesystem/other
   # ctrl+o/similar => direct
-  let traceImported = not data.trace.isNil and data.trace.imported
+  # A recording's source is read from its own copies; at the path it names
+  # only for one the record command registered here (`readsNamedFiles`).
+  # With no recording open the file is the user's own choice.
+  # Under `ct host` a page's file is read only from the hosted recording's
+  # copies, so with none hosted nothing is read.
+  let fromRecording = (when defined(server): true else: not data.trace.isNil)
   let readCandidates =
-    if traceImported:
-      selfContainedReadPathCandidates(data.trace, filename)
-    else:
+    if data.trace.isNil and fromRecording:
+      newSeq[cstring]()
+    elif not fromRecording:
       @[filename]
+    elif readsNamedFiles(data.trace):
+      selfContainedReadPathCandidates(data.trace, filename) & @[filename]
+    else:
+      selfContainedReadPathCandidates(data.trace, filename)
 
   var
     err: js
@@ -318,25 +340,25 @@ proc open*(data: ServerData, main: js, location: types.Location, editorView: Edi
     # filename = cstring"<file missing: " & filename & cstring">"
     # missing = true
     console.log "error reading file directly ", filename, " ", err
-    if traceImported:
-      # try original filename if
-      # it was first tried with a trace copy path
-      (source, err) = await fsReadFileWithErr(filename)
-      if err.isNil:
-        openedPath = filename
-
-      if not err.isNil:
-        console.log "error reading file from trace ", filename, " ", err
-        return
+    if fromRecording:
+      # Not in the recording's copies (nor, for an own recording, where it
+      # was read): the source is not shown.
+      console.log "error reading file from trace ", filename, " ", err
+      main.webContents.send "CODETRACER::new-notification",
+        newNotification(NotificationKind.NotificationError,
+          missingRecordingSourceMessage(filename))
+      return
     else:
-      # we tried the original filename if not imported:
-      # directly stop
-      console.log "error: trace not imported, but file couldn't be read ", filename
+      # No recording is open: the file the user named could not be read.
+      console.log "error: the file couldn't be read ", filename
       return
     # bug "file missing " & $filename
 
   if err.isNil:
-    if not data.tabs.hasKey(filename):
+    # Watched: a file opened with no recording open, or an own recording's.
+    # A recording's copy does not change.
+    let watches = watchesOpenedFile(fromRecording, readsNamedFiles(data.trace))
+    if watches and not data.tabs.hasKey(filename):
       data.tabs[filename] = ServerTab(path: filename, lang: lang, fileWatched: true)
       let watchedDir = nodePath.dirname(openedPath)
       let watchedBase = nodePath.basename(openedPath)

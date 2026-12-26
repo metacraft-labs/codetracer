@@ -56,8 +56,9 @@ import ../../host/project_listing   # the walk's own bounds, read directly
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's static assertion count when no `CHECKS:` line is printed
 # (this file prints one, which the lane prefers). The macOS-only cases
-# (`when defined(macosx)`) add their 19 there.
-const ExpectedAssertions = 149 + (when defined(macosx): 19 else: 0)
+# (`when defined(macosx)`) add their 19 there. The suite "a recording not made
+# here lists no folder it names" makes 6 of the 155, each once.
+const ExpectedAssertions = 155 + (when defined(macosx): 19 else: 0)
 
 var countedAssertions = 0
 
@@ -165,6 +166,49 @@ proc hitsOf(files: seq[string]; tail: string): int =
   for f in files:
     if f.endsWith(tail): inc result
 
+proc liveTree(trace: string; liveBudget = LiveListingBudget;
+              payloadBudget = PayloadListingBudget;
+              payloadMaxEntries = MaxPayloadListingEntries): FilesystemEntryNode =
+  ## The tree of a recording the record command made here: the folders it
+  ## names may be listed (`readsNamedFolders`).
+  recordingFileTree(trace, liveBudget = liveBudget, payloadBudget = payloadBudget,
+    payloadMaxEntries = payloadMaxEntries, readsNamedFolders = true)
+
+suite "a recording not made here lists no folder it names":
+
+  test "no payload, and the named folders exist: the tree stays empty":
+    let root = scratch("notown")
+    defer: removeDir(root)
+    let project = root / "proj"
+    multiRootProject(project)
+    let trace = root / "trace"
+    payloadlessRecording(trace, project / "app" / "main.py", project / "app",
+      [project / "app/main.py", project / "shared/helpers.py"])
+    let tree = recordingFileTree(trace)
+    var files: seq[string] = @[]
+    filesUnder(tree, files)
+    checkpoint(files.join("\n"))
+    ck tree.children.len == 0
+    ck files.len == 0
+    # The control: the same recording, own, lists both folders.
+    ck liveTree(trace).children.len == 2
+
+  test "no payload: Find in Files searches no folder it names, and says why":
+    let root = scratch("notownsearch")
+    defer: removeDir(root)
+    let project = root / "proj"
+    multiRootProject(project)
+    let trace = root / "trace"
+    payloadlessRecording(trace, project / "app" / "main.py", project / "app",
+      [project / "app/main.py", project / "shared/helpers.py"])
+    let refused = recordingSearchScope(trace)
+    checkpoint($refused.roots)
+    ck refused.roots.len == 0
+    ck refused.reason == NotOwnSearchReason
+    # The control: the same recording, own, is not refused for that reason
+    # (its absolute paths then find no folder by the search's own rule).
+    ck recordingSearchScope(trace, readsNamedFolders = true).reason != NotOwnSearchReason
+
 suite "#892: a recording with no payload lists its source folders from the disk":
 
   test "absolute recorded paths: both folders listed from the disk, every file once":
@@ -178,7 +222,7 @@ suite "#892: a recording with no payload lists its source folders from the disk"
        project / "shared/pkg/__init__.py", project / "shared/pkg/extra.py"])
     ck not dirExists(trace / "files")
     ck not fileExists(trace / "paths.json")
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     var labels: seq[string] = @[]
     labelsOf(tree, labels)
     checkpoint(labels.join("\n"))
@@ -211,7 +255,7 @@ suite "#892: a recording with no payload lists its source folders from the disk"
     let trace = root / "trace"
     payloadlessRecording(trace, "app/main.py", project,
       ["app/main.py", "shared/helpers.py", "shared/pkg/extra.py"])
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     var roots: seq[string] = @[]
     for c in tree.children: roots.add c.path
     checkpoint($roots)
@@ -228,7 +272,7 @@ suite "#892: a recording with no payload lists its source folders from the disk"
     let trace = root / "trace"
     payloadlessRecording(trace, project / "app" / "main.py", project / "app",
                          [])
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     var files: seq[string] = @[]
     filesUnder(tree, files)
     checkpoint($files)
@@ -241,7 +285,7 @@ suite "#892: a recording with no payload lists its source folders from the disk"
     let gone = root / "not-on-this-machine"
     payloadlessRecording(trace, gone / "main.rb", gone,
                          [gone / "main.rb", gone / "lib/maze.rb"])
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     ck tree.children.len == 0
 
   test "control: a payload that holds the sources is listed, not the disk":
@@ -254,7 +298,7 @@ suite "#892: a recording with no payload lists its source folders from the disk"
       [project / "app/main.py", project / "shared/helpers.py"])
     writeSource(trace / "files" / "app" / "main.py")
     writeSource(trace / "files" / "shared" / "helpers.py")
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     var roots: seq[string] = @[]
     for c in tree.children: roots.add c.path
     checkpoint($roots)
@@ -289,7 +333,7 @@ suite "#892 review: the live walk is bounded (untrusted recording metadata)":
     let trace = root / "trace"
     payloadlessRecording(trace, project / "app" / "main.py", project / "app",
                          [project / "app" / "main.py"])
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     var files: seq[string] = @[]
     filesUnder(tree, files)
     checkpoint($files.len & " file(s): " & files[0 ..< min(5, files.len)].join(", "))
@@ -302,7 +346,7 @@ suite "#892 review: the live walk is bounded (untrusted recording metadata)":
     defer: removeDir(root)
     let trace = root / "trace"
     liveRecordingAt(trace, "/")
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     checkpoint($tree.rootLabels)
     ck tree.children.len == 0
 
@@ -319,19 +363,19 @@ suite "#892 review: the live walk is bounded (untrusted recording metadata)":
     putEnv("HOME", home)
     let atHome = root / "trace-home"
     liveRecordingAt(atHome, home)
-    let homeTree = recordingFileTree(atHome)
+    let homeTree = liveTree(atHome)
     checkpoint("home: " & $homeTree.rootLabels)
     ck homeTree.children.len == 0
     # `/Users`, `/home`: the folder that holds the home folder.
     let above = root / "trace-above"
     liveRecordingAt(above, root / "users")
-    let aboveTree = recordingFileTree(above)
+    let aboveTree = liveTree(above)
     checkpoint("above home: " & $aboveTree.rootLabels)
     ck aboveTree.children.len == 0
     # Control: a project INSIDE the home folder is still listed.
     let inside = root / "trace-inside"
     liveRecordingAt(inside, home / "project")
-    let insideTree = recordingFileTree(inside)
+    let insideTree = liveTree(inside)
     var files: seq[string] = @[]
     filesUnder(insideTree, files)
     ck files == @[home / "project" / "main.rb"]
@@ -342,7 +386,7 @@ suite "#892 review: the live walk is bounded (untrusted recording metadata)":
     let trace = root / "trace"
     liveRecordingAt(trace, "/usr")
     ck dirExists("/usr")   # non-vacuity: the folder is there to be walked
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     checkpoint($tree.rootLabels)
     ck tree.children.len == 0
 
@@ -357,7 +401,7 @@ suite "#892 review: the live walk is bounded (untrusted recording metadata)":
     ck dirExists("../elsewhere")   # non-vacuity: it resolves from here
     let trace = root / "trace"
     liveRecordingAt(trace, "../elsewhere")
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     checkpoint($tree.rootLabels)
     ck tree.children.len == 0
 
@@ -374,7 +418,7 @@ suite "#892 review: the live walk is bounded (untrusted recording metadata)":
         writeFile(dir / ("f" & $i & ".txt"), "")
     let trace = root / "trace"
     liveRecordingAt(trace, project)
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     ck tree.children.len == 1
     var files: seq[string] = @[]
     filesUnder(tree, files)
@@ -431,7 +475,7 @@ suite "#892 review: the payload-less recording's other shapes":
     createDir(trace / "files")
     createDir(trace / "files" / "app")   # a folder, but no file
     ck dirExists(trace / "files")
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     var roots: seq[string] = @[]
     for c in tree.children: roots.add c.path
     checkpoint($roots)
@@ -447,7 +491,7 @@ suite "#892 review: the payload-less recording's other shapes":
     createDir(trace)                     # no trace.bin, no container, no sidecars
     var tree: FilesystemEntryNode
     var raised = ""
-    try: tree = recordingFileTree(trace)
+    try: tree = liveTree(trace)
     except CatchableError as e: raised = e.msg
     ck raised == ""
     ck tree.children.len == 0
@@ -458,7 +502,7 @@ suite "#892 review: the payload-less recording's other shapes":
     writeFile(bad / "trace_metadata.json", "{ not json")
     var badTree: FilesystemEntryNode
     raised = ""
-    try: badTree = recordingFileTree(bad)
+    try: badTree = liveTree(bad)
     except CatchableError as e: raised = e.msg
     ck raised == ""
     ck badTree.children.len == 0
@@ -472,7 +516,7 @@ suite "#892 review: the payload-less recording's other shapes":
     let trace = root / "trace"
     payloadlessRecording(trace, project / "app dir" / "main.rb", project,
       [project / "app dir" / "main.rb", project / "Лабиринт" / "maze solver.rb"])
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     var roots: seq[string] = @[]
     for c in tree.children: roots.add c.path
     checkpoint($roots)
@@ -529,7 +573,7 @@ suite "#892 second review: the bounds are the production bounds, and they hold":
       probed.setLen(0)
       liveWalkProbe = recordProbe
       defer: liveWalkProbe = nil
-      let tree = recordingFileTree(trace)
+      let tree = liveTree(trace)
       let finished = getMonoTime()
       checkpoint($probed.len & " walk(s): " & $tree.rootLabels)
       # Two roots, two walks: the probe sees every one.
@@ -567,7 +611,7 @@ suite "#892 second review: the bounds are the production bounds, and they hold":
       probed.setLen(0)
       liveWalkProbe = recordProbe
       defer: liveWalkProbe = nil
-      let tree = recordingFileTree(trace)
+      let tree = liveTree(trace)
       checkpoint($probed.len & " walk(s) at " & (if probed.len > 0: probed[0].root else: "-"))
       ck probed.len == 1
       # The walk's root is the resolved folder `liveRootRefusal` accepted,
@@ -587,7 +631,7 @@ suite "#892 second review: the bounds are the production bounds, and they hold":
       repointLink = link
       repointTo = decoy
       liveWalkProbe = repointingProbe
-      let raced = recordingFileTree(trace)
+      let raced = liveTree(trace)
       var racedFiles: seq[string] = @[]
       filesUnder(raced, racedFiles)
       checkpoint("after the re-point: " & $racedFiles)
@@ -612,7 +656,7 @@ suite "#892 second review: the bounds are the production bounds, and they hold":
       let trace = root / ("trace-" & link)
       liveRecordingAt(trace, root / link)
       ck dirExists(root / link)   # non-vacuity: the link resolves here
-      let tree = recordingFileTree(trace)
+      let tree = liveTree(trace)
       checkpoint(link & ": " & $tree.rootLabels)
       ck tree.children.len == 0
 
@@ -628,7 +672,7 @@ suite "#892 second review: the bounds are the production bounds, and they hold":
       paths.add p
     let trace = root / "trace"
     payloadlessRecording(trace, paths[0], project / "p00", paths)
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     checkpoint($tree.children.len & " root row(s); last: " &
                (if tree.children.len > 0: tree.children[^1].text else: "-"))
     ck tree.children.len < roots
@@ -646,7 +690,7 @@ suite "#892 second review: the bounds are the production bounds, and they hold":
     payloadlessRecording(trace, absent / "d0" / "x.rb", absent,
                          distinctFolderPaths(absent, 100_000, absolute = true))
     let started = getMonoTime()
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     checkpoint("answered in " & $(getMonoTime() - started))
     ck tree.children.len == 0   # none of them exists here
 
@@ -658,7 +702,7 @@ suite "#892 second review: the bounds are the production bounds, and they hold":
     payloadlessRecording(trace, "d0/x.rb", absent,
                          distinctFolderPaths(absent, 100_000, absolute = false))
     let started = getMonoTime()
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     checkpoint("answered in " & $(getMonoTime() - started))
     ck tree.children.len == 0
 
@@ -672,7 +716,7 @@ suite "#892 second review: the bounds are the production bounds, and they hold":
     for p in distinctFolderPaths(absent, 100_000, absolute = false): recorded.add %p
     writeFile(trace / "paths.json", $recorded)
     let started = getMonoTime()
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     checkpoint("answered in " & $(getMonoTime() - started))
     ck tree.children.len == 0
 
@@ -684,12 +728,12 @@ suite "#892 second review: the bounds are the production bounds, and they hold":
     let trace = root / "trace"
     payloadlessRecording(trace, project / "app" / "main.py", project / "app",
       [project / "app/main.py", project / "shared/helpers.py"])
-    when compiles(recordingFileTree(trace, liveBudget = DurationZero)) and
+    when compiles(liveTree(trace, liveBudget = DurationZero)) and
          compiles(liveWalkProbe):
       probed.setLen(0)
       liveWalkProbe = recordProbe
       defer: liveWalkProbe = nil
-      let tree = recordingFileTree(trace,
+      let tree = liveTree(trace,
         liveBudget = initDuration(milliseconds = -1))
       checkpoint($probed.len & " walk(s); rows " & $tree.rootLabels &
                  "; container '" & tree.text & "'")
@@ -699,7 +743,7 @@ suite "#892 second review: the bounds are the production bounds, and they hold":
       # And the empty tree is not presented as "nothing here".
       ck tree.text.endsWith(LiveListingLimitNote)
       # Control: the same recording with the product's budget.
-      ck recordingFileTree(trace).children.len == 2
+      ck liveTree(trace).children.len == 2
     else:
       checkpoint("no liveBudget: the roots' checks cannot be shown to stop")
       ck false
@@ -715,7 +759,7 @@ suite "#892 second review: the bounds are the production bounds, and they hold":
     for p in distinctFolderPaths(absent, 250_000, absolute = false): recorded.add %p
     writeFile(trace / "paths.json", $recorded)
     let started = getMonoTime()
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     checkpoint("answered in " & $(getMonoTime() - started))
     ck tree.children.len == 0
 
@@ -735,7 +779,7 @@ suite "#892 second review: what a live root may be":
     ck liveRootRefusal("C:\\x").len > 0
     let trace = root / "trace"
     liveRecordingAt(trace, "C:/x")
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     checkpoint($tree.rootLabels)
     ck tree.children.len == 0
 
@@ -878,7 +922,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     createSymlink("..", trace / "files" / "app" / "up")
     createSymlink("..", trace / "files" / "app" / "again")
     createSymlink(".", trace / "files" / "app" / "lib" / "self")
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     var files: seq[string] = @[]
     filesUnder(tree, files)
     var labels: seq[string] = @[]
@@ -907,7 +951,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     createSymlink("/", trace / "files" / "app" / "disk")
     # A symlinked FILE is one row, as before: it cannot loop.
     createSymlink(elsewhere / "secret.py", trace / "files" / "app" / "linked.py")
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     var files: seq[string] = @[]
     filesUnder(tree, files)
     checkpoint($files.len & " file(s): " & files[0 ..< min(5, files.len)].join(", "))
@@ -926,7 +970,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     for i in 0 ..< 10:
       sources.add "app/deep/f" & $i & ".py"
     payloadRecording(trace, sources)
-    let tree = recordingFileTree(trace, payloadMaxEntries = 4)
+    let tree = liveTree(trace, payloadMaxEntries = 4)
     var files: seq[string] = @[]
     filesUnder(tree, files)
     checkpoint($files)
@@ -936,7 +980,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     ck files.len > 0
     ck files.len < 11
     # Control: the same store under the production cap is listed whole.
-    let whole = recordingFileTree(trace)
+    let whole = liveTree(trace)
     var all: seq[string] = @[]
     filesUnder(whole, all)
     ck all.len == 11
@@ -947,8 +991,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     defer: removeDir(root)
     let trace = root / "trace"
     payloadRecording(trace, ["app/main.py", "shared/helpers.py"])
-    let tree = recordingFileTree(trace,
-                                 payloadBudget = initDuration(milliseconds = -1))
+    let tree = liveTree(trace, payloadBudget = initDuration(milliseconds = -1))
     var labels: seq[string] = @[]
     labelsOf(tree, labels)
     checkpoint(labels.join("\n"))
@@ -975,7 +1018,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     # names `app/main.py`, so `app` is a root.
     createSymlink(outside, trace / "files" / "app")
     writeFile(trace / "paths.json", $(%*["app/main.py", "lib/util.py"]))
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     var files: seq[string] = @[]
     filesUnder(tree, files)
     checkpoint($tree.rootLabels & " " & $files)
@@ -993,7 +1036,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     # The root is `a/b`; `a` is the link, `b` a real folder behind it.
     createSymlink(outside, trace / "files" / "a")
     writeFile(trace / "paths.json", $(%*["a/b/main.py", "lib/util.py"]))
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     var files: seq[string] = @[]
     filesUnder(tree, files)
     checkpoint($tree.rootLabels & " " & $files)
@@ -1009,7 +1052,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     # `files/../outside` is the trace folder's own `outside/`, not the store.
     writeSource(trace / "outside" / "secret.py")
     writeFile(trace / "paths.json", $(%*["../outside/secret.py", "lib/util.py"]))
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     var files: seq[string] = @[]
     filesUnder(tree, files)
     checkpoint($tree.rootLabels & " " & $files)
@@ -1028,7 +1071,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     # `paths.json` naming its files (rules 0-3) ...
     createSymlink(outside, trace / "files")
     writeFile(trace / "paths.json", $(%*["app/secret.py", "lib/secret2.py"]))
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     var files: seq[string] = @[]
     filesUnder(tree, files)
     checkpoint($tree.rootLabels & " " & $files)
@@ -1036,7 +1079,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     ck files.len == 0
     # ... and without one (rule 4: the store's own scan).
     removeFile(trace / "paths.json")
-    let scanned = recordingFileTree(trace)
+    let scanned = liveTree(trace)
     var scannedFiles: seq[string] = @[]
     filesUnder(scanned, scannedFiles)
     checkpoint($scanned.rootLabels & " " & $scannedFiles)
@@ -1056,7 +1099,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     # INSIDE the folder's loop can see it.
     lateAfter(2)
     defer: payloadClock = nil
-    let tree = recordingFileTree(trace)
+    let tree = liveTree(trace)
     var files: seq[string] = @[]
     filesUnder(tree, files)
     checkpoint($files.len & " of 600 file(s); clock read " & $clockReads & " time(s)")
@@ -1072,7 +1115,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
       writeSource(trace / "files" / "app" / ("f" & $i & ".py"))
       writeSource(trace / "files" / "lib" / ("g" & $i & ".py"))
     ck not fileExists(trace / "paths.json")
-    let tree = recordingFileTree(trace, payloadMaxEntries = 10)
+    let tree = liveTree(trace, payloadMaxEntries = 10)
     var labels: seq[string] = @[]
     labelsOf(tree, labels)
     checkpoint(labels.join("\n"))
@@ -1085,7 +1128,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     ck files.len == 0
     # Control: under the production cap every file is listed once.
     var all: seq[string] = @[]
-    filesUnder(recordingFileTree(trace), all)
+    filesUnder(liveTree(trace), all)
     ck all.len == 40
 
   guarded "a store scan that stops before it finds a file says so on the tree":
@@ -1096,7 +1139,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     # holds anything until every folder is read.
     for i in 0 ..< 50:
       createDir(trace / "files" / ("d" & $i))
-    let tree = recordingFileTree(trace, payloadMaxEntries = 10)
+    let tree = liveTree(trace, payloadMaxEntries = 10)
     checkpoint(tree.text & " " & $tree.rootLabels)
     ck tree.children.len == 0
     ck tree.text == "source folders" & LiveListingLimitNote
@@ -1114,7 +1157,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     # The cap: `app` (first) reads 300 of its 310 entries and is whole;
     # `lib` reaches the cap after 10 and says so. A cap counted per root
     # would list `lib` whole too.
-    let capped = recordingFileTree(trace, payloadMaxEntries = 310)
+    let capped = liveTree(trace, payloadMaxEntries = 310)
     checkpoint("cap: " & $capped.rootLabels)
     ck capped.rootLabels == @["app", "lib" & LiveListingLimitNote]
     # The deadline: on time for its own computation, `app`'s entry and the
@@ -1122,7 +1165,7 @@ suite "2026-12-02: the payload walk of a recording's files/ store is bounded":
     # A deadline taken per root would start `lib` afresh and list it whole.
     lateAfter(3)
     defer: payloadClock = nil
-    let timed = recordingFileTree(trace)
+    let timed = liveTree(trace)
     checkpoint("deadline: " & $timed.rootLabels & ", clock read " &
                $clockReads & " time(s)")
     ck timed.rootLabels == @["app", "lib" & LiveListingLimitNote]

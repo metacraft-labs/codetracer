@@ -351,6 +351,31 @@ suite "M-REC-2 — trace_index schema and UUIDv7 newID":
       check ok
       check "PASS" in stdoutStr
 
+  test "a recording is own only as the record command marked it, in its folder":
+    if helperBin.len == 0:
+      skip()
+    else:
+      let (ok, stdoutStr, stderrStr) = runHelperScenario("own-mark", "ownmark")
+      if not ok or "PASS" notin stdoutStr:
+        echo "stdout: ", stdoutStr
+        echo "stderr: ", stderrStr
+      check ok
+      check "PASS" in stdoutStr
+
+  test "a mark table of the form without container_stamp is made again, without its marks":
+    if helperBin.len == 0:
+      skip()
+    else:
+      let home = makeTmpHome("ownmarkold")
+      defer: removeDir(home)
+      let (ok1, out1, err1) = runScenario(helperBin, "own-mark-old-table", home)
+      let (ok2, out2, err2) = runScenario(helperBin, "own-mark-old-table-check", home)
+      if not (ok1 and ok2 and "PASS" in out1 and "PASS" in out2):
+        echo "stdout: ", out1, out2
+        echo "stderr: ", err1, err2
+      check ok1 and "PASS" in out1
+      check ok2 and "PASS" in out2
+
   test "a deletion killed between its commit and the folder removal leaves an orphan the next sweep removes":
     ## The helper commits the index change and is then killed, as a crash
     ## would stop it, before it removes the folder. A second process sweeps.

@@ -117,6 +117,10 @@ type
       ## Its current replay; -1 while it has none.
     primary: HostedPrimary
       ## The server's session over `replayId`, which the tab mirrors.
+    traceFolder: string
+      ## The folder of the recording `replayId` replays, from the server's
+      ## selection; `""` while the tab has none. A page's `launch` replays
+      ## it (`dap.hostedFrame`).
     plugins: PluginSession
       ## The installed plugins beside `primary` (Extensibility-Model.md
       ## §11.2.1: one plugin-host process per primary session), their state
@@ -337,6 +341,7 @@ proc bindReplay(hc: HostClients; c: HostClient; tab: int; replayId: int;
       if trace.isNil or trace.isUndefined or trace["outputFolder"].isUndefined or
          trace["outputFolder"].isNil: ""
       else: $trace["outputFolder"].to(cstring)
+    t.traceFolder = folder
     if folder.len > 0:
       t.primary = openHostedSession(hc.sessions, primaryIdFor(replayId),
                                     replayId, folder)
@@ -491,6 +496,15 @@ proc requestSession(hc: HostClients; pageSessionId: int): int =
   let t = c.tabOf(pageSessionId)
   if t.isNil: -1 else: t.replayId
 
+proc hostedTraceFolder(hc: HostClients; pageSessionId: int): cstring =
+  ## The folder of the recording the requesting client's tab replays; `""`
+  ## when it has none, and outside a client's request.
+  let c = hc.current()
+  if c.isNil:
+    return cstring""
+  let t = c.tabOf(pageSessionId)
+  if t.isNil or t.replayId < 0: cstring"" else: cstring(t.traceFolder)
+
 proc mayStopReplay*(hc: HostClients; replayId: int): bool =
   ## A client may stop its own replays only; the server itself, any.
   let c = hc.current()
@@ -530,7 +544,9 @@ proc installRouting*(hc: HostClients) =
     requestSession: proc(pageSessionId: int): int =
       h.requestSession(pageSessionId),
     deliver: proc(sessionId: int; channel: cstring; body: JsObject) =
-      h.deliverDap(sessionId, channel, body)))
+      h.deliverDap(sessionId, channel, body),
+    hostedTraceFolder: proc(pageSessionId: int): cstring =
+      h.hostedTraceFolder(pageSessionId)))
 
 proc dropSocket(hc: HostClients; c: HostClient; socket: WebSocket) =
   hc.ipc.removeClientSocket(socket)

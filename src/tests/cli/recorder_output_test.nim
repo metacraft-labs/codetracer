@@ -13,8 +13,8 @@
 ## Compile and run:
 ##   nim c -r src/tests/cli/recorder_output_test.nim
 
-import std/[strutils, unittest]
-import ../../ct/trace/recorder_output
+import std/[os, strutils, times, unittest]
+import ../../ct/trace/[recorder_output, recorder_output_files]
 
 suite "recordingIdFromOutput":
   test "a marker followed by a newline is found":
@@ -78,6 +78,29 @@ suite "recordTestFailureSentence":
   test "a recorder that could not be started says so":
     check recordTestFailureSentence(-1, "", "", "", "spawn ct ENOENT") ==
       RecordTestErrorStem & "could not be started: spawn ct ENOENT"
+
+suite "a failed run keeps only a container it wrote":
+  test "a container written before the run began is not its output":
+    let dir = getTempDir() / ("ct-written-since-" & $getCurrentProcessId())
+    removeDir(dir)
+    createDir(dir)
+    defer: removeDir(dir)
+    let old = dir / "trace.ct"
+    writeFile(old, "a received recording")
+    setLastModificationTime(old, getTime() - initDuration(hours = 1))
+    let start = getTime()
+    check not writtenSince(old, start)
+    writeFile(dir / "new.ct", "this run's")
+    check writtenSince(dir / "new.ct", start)
+    check not writtenSince(dir / "missing.ct", start)
+    # The bounds: just under one second before the start still counts (a
+    # coarse file time), two seconds before does not.
+    let edge = dir / "edge.ct"
+    writeFile(edge, "x")
+    setLastModificationTime(edge, start - initDuration(milliseconds = 900))
+    check writtenSince(edge, start)
+    setLastModificationTime(edge, start - initDuration(seconds = 2))
+    check not writtenSince(edge, start)
 
 suite "Bug #1: non-zero MCR exit with valid trace.ct is preserved":
   test "shouldPreserveNonZeroMcrTrace preserves non-empty trace.ct on failing test exit":

@@ -124,6 +124,7 @@ from viewmodel/viewmodels/build_vm as build_vm import shownSnapshot
 from viewmodel/viewmodels/build_tasks import hasProjectFolder,
   NoProjectFolderBuildText
 from viewmodel/viewmodels/build_output_model import BuildSnapshot
+from recording_runs import readsBesideProgram
 
 
 # Desktop-test machinery: it drives an agentic worktree by running arbitrary
@@ -213,7 +214,10 @@ proc nimSourceCandidate(program: string): cstring =
   return cstring""
 
 proc normalizeTraceProgramForUi(trace: Trace) =
-  if trace.isNil:
+  ## Names the Nim source of an own recording's program, found beside the
+  ## program or in its build-sources list. A recording that is not own keeps
+  ## the program it names: nothing beside that path is read.
+  if trace.isNil or not readsBesideProgram(trace.ownRecording == true):
     return
   if trace.lang != LangNim and trace.lang != LangUnknown:
     return
@@ -312,6 +316,7 @@ proc hideWelcomeScreenSurface() =
 # `bindWindowToSession` whenever that tab is the one on screen.
 # ---------------------------------------------------------------------------
 import viewmodel/session_vm
+from lsp_controller import syncLanguageServersWithWindowRecordings
 import ui/session_viewmodels
 import ui/panel_host   # the panes it mounts render their tab's ViewModels
 import ui/pointer_stamp
@@ -3737,6 +3742,9 @@ proc handleDapReplaySelected(response: JsObject; sendInitialize: bool) =
     traceFolder: trace.outputFolder,
     rawDiffIndex: data.startOptions.rawDiffIndex,
     ctRRWorkerExe: data.rrBackendPath,
+    # A recording's sources are read from its own copies only, unless the
+    # record command registered it here (`Trace.ownRecording`).
+    hostSourceReads: trace.ownRecording == true,
   })
 
 proc handleDapLiveSessionSelected(response: JsObject; sendInitialize: bool) =
@@ -3941,6 +3949,7 @@ proc onTraceLoaded(
     finally:
       data.activeSessionIndex = prevIdx
       data.backgroundPreparingSession = prevBg
+    syncLanguageServersWithWindowRecordings()
     requestSessionTabsRender(data)
     return
 
@@ -3951,6 +3960,7 @@ proc onTraceLoaded(
     if data.trace.isNil: cstring"" else: data.trace.outputFolder,
     response.trace.outputFolder)
   data.trace = response.trace
+  syncLanguageServersWithWindowRecordings()
   requestSessionTabsRender(data)
   let wasRerecord = data.lastRestartKind == RestartRerecord
   if wasRerecord:
@@ -4508,6 +4518,7 @@ proc onUpdatePathContent(
 
 proc onUpdateTrace(sender: js, response: jsobject(trace=Trace)) =
   data.trace = response.trace
+  syncLanguageServersWithWindowRecordings()
   requestSessionTabsRender(data)
   data.ui.readOnly = false
   let oldPaths = data.services.debugger.paths
@@ -4592,6 +4603,7 @@ proc onNoTrace(
   # asking a second time when they are already up is a no-op rather than a
   # duplicate.
   data.lspStarted = false
+  syncLanguageServersWithWindowRecordings()
 
   hideWelcomeScreenSurface()
 
@@ -9359,8 +9371,7 @@ if inElectron:
             line: line,
             column: 1,
             newWindow: false,
-            keepWindow: true))
-          "",
+            keepWindow: true)),
         settleEditor = proc(note: string) =
           editor.settleEditorTestRun(cstring(note)))
 
@@ -9415,8 +9426,7 @@ if inElectron:
             line: line,
             column: 1,
             newWindow: false,
-            keepWindow: true))
-          "",
+            keepWindow: true)),
         openRecording = proc(testId, recordingId: string;
                              policy: TraceOpenPolicy): string =
           data.desktopPlaceTestRecording(desktopTestRunHost.vm, testId,

@@ -229,10 +229,21 @@ proc adoptHandshake(backend: DapStdioBackend; tracePath, replayServerBin: string
   backend.deliverPendingEvents()
   result.updatePositionFromCompleteMove(completeMoveEvent)
 
+proc launchArguments*(tracePath: string; hostSourceReads: bool): JsonNode =
+  ## The DAP `launch` arguments of a headless session, with `hostSourceReads`
+  ## always stated. True only when the caller knows the recording is the
+  ## user's own (the trace index's mark): the replay may then read a source
+  ## the recording carries no copy of where the recording names it. False
+  ## reads only the recording's own copies.
+  # The Rust backend deserializes ``traceFolder`` (camelCase) via serde
+  # rename.
+  %*{"traceFolder": tracePath, "hostSourceReads": hostSourceReads}
+
 proc newHeadlessDebugSession*(
     tracePath: string;
     replayServerBin: string;
-    handshake: DapReadBound = DapReadBound(interruptFd: -1)
+    handshake: DapReadBound = DapReadBound(interruptFd: -1);
+    hostSourceReads = false
   ): HeadlessDebugSession =
   ## Create a headless debug session.
   ##
@@ -291,11 +302,8 @@ proc newHeadlessDebugSession*(
     discard configResp
 
     # 4. Launch with the trace folder
-    # The Rust backend deserializes ``traceFolder`` (camelCase) via serde
-    # rename.
-    let launchResp = backend.sendDapRequest("launch", %*{
-      "traceFolder": tracePath,
-    })
+    let launchResp = backend.sendDapRequest("launch",
+      launchArguments(tracePath, hostSourceReads))
     if not launchResp.getOrDefault("success").getBool(false):
       backend.close()
       raise newException(IOError,
@@ -362,6 +370,7 @@ type
     backend*: DapStdioBackend
     tracePath: string
     replayServerBin: string
+    hostSourceReads: bool
     step: OpenStep
     awaiting: int
       ## The `seq` of the request whose answer the step waits for.
@@ -384,12 +393,13 @@ proc sendStep(o: OpeningDebugSession; command: string; args: JsonNode) =
   o.awaiting = o.backend.sendDapRequestNoResponse(command, args)
 
 proc beginOpening*(tracePath, replayServerBin: string;
-                   bound: DapReadBound = DapReadBound(interruptFd: -1)
-                  ): OpeningDebugSession =
+                   bound: DapReadBound = DapReadBound(interruptFd: -1);
+                   hostSourceReads = false): OpeningDebugSession =
   ## Spawn `replay-server` and send `initialize`, without waiting for it.
   let backend = startReplayServer(replayServerBin, bound = bound)
   result = OpeningDebugSession(backend: backend, tracePath: tracePath,
                                replayServerBin: replayServerBin,
+                               hostSourceReads: hostSourceReads,
                                heardAt: getMonoTime(),
                                startedAt: getMonoTime(),
                                heard: backend.stderrBytes())
@@ -442,7 +452,7 @@ proc take(o: OpeningDebugSession; msg: JsonNode) =
         raise newException(IOError, "DAP initialize failed: " & $msg)
       o.initResp = msg
     of osConfigurationDone:
-      o.sendStep("launch", %*{"traceFolder": o.tracePath})
+      o.sendStep("launch", launchArguments(o.tracePath, o.hostSourceReads))
       o.step = osLaunch
     of osLaunch:
       if not ok:

@@ -1,4 +1,4 @@
-import std/[ options, os, osproc, strutils, strformat, sequtils, json ],
+import std/[ options, os, osproc, strutils, strformat, sequtils, json, times ],
   json_serialization,
   uuid4,
   ../common/[ lang, paths, types, trace_index ],
@@ -8,7 +8,7 @@ import std/[ options, os, osproc, strutils, strformat, sequtils, json ],
   trace/storage_and_import,
   trace/ctfs_sources,
   trace/recorder_dispatch,
-  trace/recorder_output,
+  trace/recorder_output, trace/recorder_output_files,
   trace/nim_sources,
   trace/python_recorder,
   trace/recorder_version_probe,
@@ -465,6 +465,9 @@ proc recordDb(
   let workdir = if invocation.workdir.len > 0: invocation.workdir
                 else: getCurrentDir()
 
+  # A container older than this is not this run's output (a folder `-o`
+  # names may hold another recording's).
+  let recordStart = getTime()
   let process = startProcess(
     invocation.exe,
     args = invocation.args.concat(args),
@@ -479,7 +482,8 @@ proc recordDb(
     # failures would make the flag unusable.
     const SignalStopCodes = [130, 143]
     let mcrTraceOut = traceFolder / "trace.ct"
-    let mcrTraceExists = sel.approach == raMcr and fileExists(mcrTraceOut)
+    let mcrTraceExists = sel.approach == raMcr and fileExists(mcrTraceOut) and
+      writtenSince(mcrTraceOut, recordStart)
     let mcrTraceSize = if mcrTraceExists: getFileSize(mcrTraceOut) else: 0'i64
     if shouldPreserveNonZeroMcrTrace(exitCode, mcrTraceExists, mcrTraceSize):
       echo fmt"note: ct-mcr recorded program exited with {exitCode} for {lang}; importing captured trace"

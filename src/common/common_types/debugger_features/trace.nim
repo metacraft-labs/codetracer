@@ -105,6 +105,10 @@ type
       ## `src/common/trace_index.nim`; decoded by
       ## `src/frontend/trace_metadata.nim`).
     imported*: bool
+    ownRecording*: bool
+      ## Whether the record command registered this recording on this
+      ## machine, in the folder it is in now (`trace_index.isOwnRecording`):
+      ## only then are the files it names read where they are.
     calltrace*: bool
     events*: bool
     test*: bool

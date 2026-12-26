@@ -182,8 +182,9 @@ proc toLaunchArgs*(source: TraceSource): JsonNode =
   ## The DAP `launch` arguments for this source.
   ##
   ## `local-folder` maps to `traceFolder`, which is what `replay-server`
-  ## deserialises today (`src/db-backend/src/dap_server.rs`), so the native
-  ## path keeps working byte-for-byte.
+  ## deserialises (`src/db-backend/src/dap_server.rs`), with
+  ## `hostSourceReads` false: the replay reads the recording's sources from
+  ## its own copies only, never at the paths it names on this machine.
   ##
   ## The browser kinds map to a `traceSource` object. `bytes` and `custom`
   ## carry no payload in the JSON: the container bytes and the consumer's
@@ -193,7 +194,7 @@ proc toLaunchArgs*(source: TraceSource): JsonNode =
   ## responsible for having made it.
   case source.kind
   of tskLocalFolder:
-    %*{"traceFolder": source.folder}
+    %*{"traceFolder": source.folder, "hostSourceReads": false}
   of tskHttpRange:
     %*{"traceSource": {"kind": $source.kind, "url": source.url}}
   of tskOpfs:

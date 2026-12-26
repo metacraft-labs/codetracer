@@ -144,6 +144,7 @@ import ./host/trace_nimcache   # a `ct record` recording's own nimcache
 import ./host/certificate_indicator
 import ./design_font_metrics
 import ../host/native_host   # `loadStopPanes`, the terminal's own producer
+import ../recording_runs   # what may be run or opened from the loaded recording
 import ../host/session_driver   # HSF-S1: what follows a control or a click, shared with the terminal
 import ../host/project_definitions_host   # the checkout's .codetracer/, per session
 import ../styles/generated/design_tokens
@@ -5791,12 +5792,28 @@ proc footerLocation(): string =
 
 proc armHoverTick()
 
+var gOwnMarks = initTable[string, bool]()
+  ## Whether the recording in a folder is own (`native_host.ownRecordingAt`),
+  ## asked once per recording folder for what is drawn on every frame.
+
+proc sessionOwnRecording(): bool =
+  ## Whether the session's recording is one the record command made on this
+  ## machine, as the trace store says.
+  if gSession.isNil:
+    return false
+  let folder = gSession.tracePath
+  if folder notin gOwnMarks:
+    gOwnMarks[folder] = ownRecordingAt(folder)
+  gOwnMarks[folder]
+
 proc certificateLabel(): string =
   ## The status bar's test-certificate indicator (`certificate_indicator_vm`,
   ## the desktop's `.test-certificate-label`), over the recording's source
   ## folder. The native host reads and evaluates on its own worker; drawing
   ## requests a refresh and keeps the previous complete answer until poll.
-  if gSession.isNil:
+  ## No label for a recording that is not own: the folder is one it names,
+  ## and the evaluation runs git there (`recording_runs.folderChecksMayRun`).
+  if gSession.isNil or not folderChecksMayRun(sessionOwnRecording()):
     return ""
   let dir = gSession.getCurrentFile().parentDir
   if dir.len == 0:
@@ -7841,7 +7858,8 @@ proc performTool(r: GpuiRenderer; tool: GToolButton) =
   ##   * run tests: the tests of the file the debugger is in recorded in the
   ##     background (`ct record-test`), the recording opened in a session tab
   ##     of its own when it finishes — the desktop's new window
-  ##     (`pollTestRun`).
+  ##     (`pollTestRun`); refused while the recording is not one made on this
+  ##     machine (`native_host.startRecordTestJob`).
   if gSession.isNil or not toolAvailable(tool):
     traceGesture("tool " & $tool & " unavailable")
     return
@@ -7878,16 +7896,23 @@ proc performTool(r: GpuiRenderer; tool: GToolButton) =
     # the terminal's Stop uses (`native_host.stopThroughControls`, the
     # session's `DebugControlsVM` Stop), and its slot removed from the
     # REPLAY shell.
+    # The folder is one the recording names: it becomes the Edit tab only
+    # for an own recording (`recording_runs.editFolderRefusal`); any other
+    # leaves a Welcome tab.
     let stopped = gSession
     let folder = stopped.getCurrentFile().parentDir
+    let refusal = editFolderRefusal(ownRecordingAt(stopped.tracePath))
     let replayShell = if gMainShell.isNil: gShell else: gMainShell
     let current = replayShell.app.activeSessionId()
     openWelcomeTab(r)
-    let index = gWelcomeTabs.tabs.high
-    gWelcomeTabs.turnIntoFolder(index, folder)
-    let why = showFolderTab(r, index)
-    if why.len > 0:
-      traceGesture("stop: " & why)
+    if refusal.len > 0:
+      traceGesture("stop: " & refusal)
+    else:
+      let index = gWelcomeTabs.tabs.high
+      gWelcomeTabs.turnIntoFolder(index, folder)
+      let why = showFolderTab(r, index)
+      if why.len > 0:
+        traceGesture("stop: " & why)
     let ended = stopped.stopThroughControls()
     discard replayShell.app.closeSession(current, disconnectBackend = false)
     gSessionsOpened.del(int(current))
@@ -7895,7 +7920,7 @@ proc performTool(r: GpuiRenderer; tool: GToolButton) =
     traceGesture("stop: " & ended.message & " (replay-server " & $ended.pid &
                  ")")
   of gtbRunTests:
-    gTestJob = startRecordTestJob(gSession.getCurrentFile())
+    gTestJob = startRecordTestJob(gSession.getCurrentFile(), gSession.tracePath)
     if gTestJob.done:
       traceGesture("run tests: " & gTestJob.message)
     else:
@@ -13132,8 +13157,9 @@ proc wireSearch(s: HeadlessDebugSession) =
   if s.isNil:
     return
   let folder = s.tracePath
+  let own = ownRecordingAt(folder)
   wireFindInFiles(s.session.searchResultsVM,
-                  proc(): FindInFilesScope = recordingSearchScope(folder))
+                  proc(): FindInFilesScope = recordingSearchScope(folder, readsNamedFolders = own))
 
 proc runGpuiFindInFiles(r: GpuiRenderer; pattern: string) =
   ## `:grep <pattern>` (Find-And-Incremental-Search.md §5.1): the search, and

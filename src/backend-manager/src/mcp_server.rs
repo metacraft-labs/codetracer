@@ -4158,6 +4158,15 @@ mod tests {
         assert!(result["capabilities"]["resources"].is_object());
     }
 
+    #[test]
+    fn a_client_of_the_mcp_server_cannot_turn_host_reads_on() {
+        // The server's own setting is what every request carries, whatever
+        // a tool call put in its arguments.
+        let config = every_tool_config();
+        let marked = config.trace_request(json!({"tracePath": "/t", "hostSourceReads": true}));
+        assert_eq!(marked["hostSourceReads"], json!(false));
+    }
+
     fn every_tool_config() -> McpServerConfig {
         McpServerConfig {
             daemon_socket_path: PathBuf::from("/nonexistent/daemon.sock"),
