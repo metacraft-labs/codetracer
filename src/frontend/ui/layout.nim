@@ -49,6 +49,7 @@ from ./plugin_panes import mountPluginPane
 from ./layout_renderer_flag import layoutRendererNative
 from ./layout_bench_pane import isLayoutBenchPane, mountLayoutBenchPane
 import ./native_dock
+from ./tab_fit import keepEveryTab
 from ./panel_menu import requestPanelTicks
 from dom import Element, getAttribute, Node, preventDefault, document,
                 getElementById, querySelectorAll, querySelector
@@ -2491,6 +2492,11 @@ proc initGoldenLayout(root: kdom.Element;
     let header = ev.toJs.target.header
     if not header.isNil and not header.isUndefined:
       header[cstring"_tabControlOffset"] = toJs(0)
+      # Even with the offset at 0, a strip too narrow for its tabs' icons
+      # (a pin and an × each) still sent tabs to that hidden list: CI in a
+      # 1400px window, FILES and CI in a 1000px one.  `ui/tab_fit` now keeps
+      # every tab in the strip and turns a squeezed one into a "⋯" (D-122).
+      keepEveryTab(header)
 
   data.ui.layout = layout
   data.ui.layoutConfig = cast[GoldenLayoutConfigClass](window.toJs.LayoutConfig)

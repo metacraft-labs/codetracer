@@ -413,6 +413,76 @@ TAB_TITLE_IDLE_COLOR = by-mode(colors-ui-text-primary-disabled, colors-ui-text-p
   height: 1.5rem !important
   margin-top: LAYOUT_TAB_TOP !important
 
+// ---------------------------------------------------------------------------
+// A squeezed tab (D-122)
+//
+// `ui/tab_fit.nim` measures each strip and, when a tab cannot show its name
+// and its icons, gives it one of two classes:
+//
+//   lm_tab--dots   a tab at the back shows the design system's "⋯"
+//                  (`icons-lg=tab-menu`) and nothing else, in a 24px square;
+//                  its name is its tooltip (D-31), a click opens it, and its
+//                  pin and close stay in its right-click menu;
+//   lm_tab--bare   the FRONT tab first drops its pin and × (same menu) and
+//                  keeps its name, cut with "…" down to three letters; it
+//                  becomes a "⋯" only when even that cannot fit.
+//
+// The script also sets each tab's `min-width`, so a tab is never squeezed
+// below what it shows, and keeps the strip ending at the panel's edge (the
+// selected outline and the `:last-child` rules below rely on it).  Classes
+// and inline sizes only: no animation, and nothing runs until a strip
+// changes size or its tabs change.
+// ---------------------------------------------------------------------------
+.lm_header .lm_tab .lm_tab_more
+  display: none
+
+.lm_header .lm_tab.lm_tab--bare
+  .lm_pin_tab,
+  .lm_close_tab
+    display: none !important
+
+  // No icons after it, so no 8px before them.
+  .lm_title
+    margin-right: 0
+
+.lm_header .lm_tab.lm_tab--dots
+  // 24px, square.  The script sets the variable only when a group's tabs
+  // are ALL "⋯": they then share the whole strip, so the last one still ends
+  // at the panel's edge — wider than 24px, or narrower, down to the 16px
+  // icon, in a group too narrow for every tab at 24px.
+  flex: 0 0 var(--ct-tab-dots-width, CONTROL_HEIGHT_MD) !important
+  padding: 0 !important
+  justify-content: center
+
+  .lm_title,
+  .lm_pin_tab,
+  .lm_close_tab
+    display: none !important
+
+  // Not `tab-icon()`: that brightens the icon under the pointer on its own,
+  // and here the whole tab is the button, so the tab's hover (below) does it.
+  .lm_tab_more
+    display: block
+    flex: none
+    // Clicks go through to the tab: Golden Layout opens a tab only when the
+    // click lands on the tab or its title, never on a child like this icon.
+    pointer-events: none
+    width: 1rem
+    height: 1rem
+    -webkit-mask: ICON_TAB_MENU center / 1rem 1rem no-repeat
+    mask: ICON_TAB_MENU center / 1rem 1rem no-repeat
+    // The colour of a name at the back of its group (D-78, D-91), brightened
+    // with it under the pointer and on the front tab.
+    background-color: TAB_TITLE_IDLE_COLOR
+    transition: background-color 150ms ease
+
+    @media (prefers-reduced-motion: reduce)
+      transition: none
+
+.lm_header .lm_tab.lm_tab--dots:hover .lm_tab_more,
+.lm_header .lm_tab.lm_tab--dots.lm_active .lm_tab_more
+  background-color: colors-ui-text-primary-label
+
 // A panel stacked UNDER another one.  Its LAYOUT_TAB_TOP strip above the tab is
 // transparent, so it read as part of the splitter: 4px splitter + 4px strip =
 // 8px between rows, against 4px between columns.  Slide the header up by the
