@@ -39,6 +39,9 @@ const
   ScrubberPx* = 8
     ## The list scrubber over a scroller's right edge (`list_scrubber.styl`,
     ## PANEL_SCROLLBAR_SIZE): not room for text.
+  CallRevealMaxCells* = 320
+    ## D-123: how far the Call Trace's sideways scroll reaches into a row's
+    ## text, in characters (about three panes of a wide window).
   FallbackCharPx* = 8.0
     ## A character's width when none was measured (the browser's fallback).
   TableCellAttribute* = "data-ct-cell"
@@ -71,6 +74,27 @@ type
     boxMaxWidthPx*: seq[int]
       ## Each measured row's call box `max-width`, in row order: it ends at
       ## the column's edge, past which its text is cut.
+    # D-123 (Nikolay, 2026-12-26): CUT ROWS AND A SIDEWAYS SCROLL, together.
+    # The rows stay cut with `…` at the pane's right edge, as above; the list
+    # also scrolls sideways whenever a row is cut, as wide as its widest
+    # whole row, and the cut follows the pane's right edge as the list
+    # scrolls (the front-end adds its sideways scroll to `edgeMaxWidthPx`),
+    # so scrolling right reveals the rest of every cut row. The desktop draws
+    # these; a native renderer still draws the fields above.
+    scrolls*: bool
+      ## Some row shown is cut (its whole text is wider than the pane): the
+      ## list scrolls sideways (SHRINK and SCROLL).
+    revealPx*: int
+      ## How wide the rows are laid out while the list `scrolls`: its widest
+      ## row, each counted up to `CallRevealMaxCells` characters of its text,
+      ## so the far right end of the scroll shows every row whole up to that
+      ## many characters. A longer row still ends in `…` there; its whole
+      ## text is on hover and under it (§5.3). Without the cap one huge
+      ## argument (a 1735-character array in the showcase trace) made the
+      ## scroll 17,000 px wide and its thumb a sliver for every other row.
+    edgeMaxWidthPx*: seq[int]
+      ## Each measured row's call box `max-width` with the list at its left
+      ## edge, in row order: it ends at the pane's right edge.
 
   StateRowGeometry* = object
     ## One State value row, measured in CSS pixels.
@@ -115,6 +139,19 @@ proc planCallTraceFit*(rows: openArray[CallRowGeometry];
   result.boxMaxWidthPx = newSeqOfCap[int](rows.len)
   for row in rows:
     result.boxMaxWidthPx.add max(0, result.layoutPx - int(round(row.boxLeftPx)))
+  # D-123: the reveal. `needPref` is the widest whole row (the composite
+  # column's preferred width), in the same pixels as the floors; the scroll
+  # reaches each row's text up to `CallRevealMaxCells`.
+  var reveal = viewport
+  for row in rows:
+    reveal = max(reveal, int(round(row.textLeftPx)) +
+                         min(row.wholeRunes, CallRevealMaxCells) *
+                         cellUnit(row.charPx))
+  result.scrolls = result.fit.needPref > viewport and reveal > viewport
+  result.revealPx = if result.scrolls: reveal else: viewport
+  result.edgeMaxWidthPx = newSeqOfCap[int](rows.len)
+  for row in rows:
+    result.edgeMaxWidthPx.add max(0, viewport - int(round(row.boxLeftPx)))
 
 proc planStateFit*(rows: openArray[StateRowGeometry];
                    clientWidthPx: float): TableFit =

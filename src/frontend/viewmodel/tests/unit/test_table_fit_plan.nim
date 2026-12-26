@@ -31,7 +31,7 @@ template ck(cond: untyped) =
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 47
+const ExpectedAssertions = 62
 
 proc callRows(): seq[CallRowGeometry] =
   ## Two rows of the same call text, the second three levels deeper (8 px
@@ -68,6 +68,47 @@ suite "the Call Trace's fit, from measured rows":
     ck plan.fit.overflows
     ck plan.layoutPx == 164
     ck plan.boxMaxWidthPx == @[154, 130]
+
+  test "D-123: FIT, nothing cut: no sideways scroll":
+    let plan = planCallTraceFit(callRows(), 508.0)
+    ck not plan.scrolls
+    ck plan.revealPx == 500
+    ck plan.edgeMaxWidthPx == @[490, 466]
+
+  test "D-123: SHRINK, rows cut at the pane AND the list scrolls to the widest whole row":
+    let plan = planCallTraceFit(callRows(), 308.0)
+    ck plan.scrolls
+    ck plan.revealPx == 454
+    ck plan.edgeMaxWidthPx == @[290, 266]
+
+  test "D-123: SCROLL, cut at the pane's edge too, not past it":
+    let plan = planCallTraceFit(callRows(), 108.0)
+    ck plan.scrolls
+    ck plan.revealPx == 454
+    ck plan.edgeMaxWidthPx == @[90, 66]
+
+  test "D-123: scrolled to the far right, every row is whole":
+    for width in [50.0, 108.0, 308.0, 460.0]:
+      let rows = callRows()
+      let plan = planCallTraceFit(rows, width)
+      let farRight = plan.revealPx - tableViewportPx(width)
+      var whole = true
+      for i, row in rows:
+        let wholePx = int(row.textLeftPx) - int(row.boxLeftPx) +
+                      row.wholeRunes * cellUnit(row.charPx)
+        if plan.edgeMaxWidthPx[i] + farRight < wholePx:
+          whole = false
+      ck whole
+
+  test "D-123: one huge row does not stretch the scroll past the cap":
+    let rows = @[
+      CallRowGeometry(textLeftPx: 30.0, boxLeftPx: 10.0, charPx: 10.0,
+                      calleeRunes: 10, wholeRunes: 40),
+      CallRowGeometry(textLeftPx: 30.0, boxLeftPx: 10.0, charPx: 10.0,
+                      calleeRunes: 10, wholeRunes: 1735)]
+    let plan = planCallTraceFit(rows, 308.0)
+    ck plan.scrolls
+    ck plan.revealPx == 30 + CallRevealMaxCells * 10
 
   test "every call box ends at one edge, whatever its indent":
     for width in [0.0, 50.0, 108.0, 200.0, 308.0, 508.0, 1200.0]:

@@ -12,11 +12,14 @@
 ##     terminal's units (`isonim_event_log_view.desktopFit`); in SCROLL the
 ##     header strip follows the body's sideways scroll;
 ##   * the Call Trace: each drawn row's floor (its text's left, its callee's
-##     name, a `…`) and whole width, measured off the row; FIT and SHRINK cut
-##     every row at the pane (its call box a table cell, `data-ct-cell`, so
-##     Part B's pass marks the cut and gives it the hover, the detail and
-##     the copy); SCROLL lays the rows out at the widest floor and the list
-##     scrolls sideways (§5.5.5 — OQ-H5, proposed, awaiting the user);
+##     name, a `…`) and whole width, measured off the row; every row is cut
+##     at the pane's right edge (its call box a table cell, `data-ct-cell`,
+##     so Part B's pass marks the cut and gives it the hover, the detail and
+##     the copy). D-123 (Nikolay, 2026-12-26; amends §5.5.5 — OQ-H5): when a
+##     row is cut, the list ALSO scrolls sideways, laid out as wide as its
+##     widest whole row (up to `CallRevealMaxCells` characters), and the
+##     cut follows the pane's right edge as it scrolls (`revealBoxes`), so
+##     scrolling right reveals the rest;
 ##   * the State pane: each row's floor (everything but its value, and the
 ##     value's first cells) measured off the row; in SCROLL the rows are as
 ##     wide as the widest floor and the box scrolls sideways.
@@ -83,6 +86,8 @@ when defined(js):
   proc observeTree(o, el: JsObject)
     {.importjs: "#.observe(#, {childList: true, subtree: true, characterData: true})".}
   proc rafJs(f: proc()) {.importjs: "requestAnimationFrame(#)".}
+  proc setTimeoutJs(f: proc(); ms: int): int {.importjs: "setTimeout(#, #)".}
+  proc clearTimeoutJs(id: int) {.importjs: "clearTimeout(#)".}
   proc fixedAroundPx(cell: JsObject): float {.importjs: """(function(cell){
       // A value cell's row less the value: from the row's left to the cell,
       // and from the cell to the right of its last drawn sibling (the type,
@@ -166,9 +171,24 @@ when defined(js):
   # The Call Trace
   # -------------------------------------------------------------------------
 
+  proc setEdge(box: JsObject; edgePx: int) {.importjs: "#.__ctEdgePx = #".}
+  proc revealBoxes(lines: JsObject; x: int) {.importjs: """(function(lines, x){
+      // D-123: each drawn call box ends at the pane's right edge wherever the
+      // list is scrolled to: its edge with the list at the left, plus the
+      // sideways scroll. Written on the boxes themselves (about one per row
+      // on screen), not as a custom property on the list, which would make
+      // the browser restyle every element under it on every frame.
+      for (const box of lines.querySelectorAll('.call-child-box')) {
+        const edge = box.__ctEdgePx;
+        if (edge === undefined) continue;
+        const mw = (edge + x) + 'px';
+        if (box.style.maxWidth !== mw) box.style.maxWidth = mw;
+      }
+    })(#, #)""".}
+
   proc fitCallTrace*(scroller, lines: JsObject): TableFit =
     ## §5.5.3 / §5.5.5 over the drawn rows: measured here, decided and
-    ## projected by `table_fit_plan.planCallTraceFit`.
+    ## projected by `table_fit_plan.planCallTraceFit`; D-123's reveal.
     let rows = lines.queryAll(".calltrace-call-line")
     if rows.len == 0:
       return
@@ -188,18 +208,37 @@ when defined(js):
     let plan = planCallTraceFit(geometry, scroller.clientWidthOf)
     result = plan.fit
     for i, box in boxes:
-      # Each row's call box ends at the column's edge: past it the text is
-      # cut (Part B's pass marks it, `components/table_fit.styl` draws `…`).
+      # Each row's call box ends at the pane's right edge, plus the list's
+      # sideways scroll (D-123, `revealBoxes` below): past it the text is cut
+      # (Part B's pass marks it, `components/table_overflow.styl` draws `…`).
       box.setStyle("min-width", "0")
-      box.setStyle("max-width", cstring($plan.boxMaxWidthPx[i] & "px"))
+      box.setEdge(plan.edgeMaxWidthPx[i])
       box.setStyle("overflow", "hidden")
-    applyMode(scroller, lines, result, plan.layoutPx)
+    scroller.setAttr(TableFitAttribute, cstring($result.mode))
+    if plan.scrolls:
+      if scroller.getStyleProp("overflow-x") != cstring"auto":
+        scroller.setStyle("overflow-x", "auto")
+      let mw = cstring($plan.revealPx & "px")
+      if lines.getStyleProp("min-width") != mw:
+        lines.setStyle("min-width", mw)
+    else:
+      if scroller.getStyleProp("overflow-x") != cstring"hidden":
+        scroller.setStyle("overflow-x", "hidden")
+      if lines.getStyleProp("min-width").len > 0:
+        lines.removeStyle("min-width")
+      if scroller.scrollLeftOf > 0.0: scroller.setScrollLeft(0.0)
+    # The browser may have clamped the scroll to a narrower list: the cut
+    # follows where the list really is.
+    revealBoxes(lines, int(round(scroller.scrollLeftOf)))
 
   proc attachCallTraceFit*(scroller, lines: JsObject;
-                           onFitted: proc() = nil) =
+                           onFitted: proc() = nil;
+                           onRevealed: proc() = nil) =
     ## Fit the call rows after every change of the rows and every resize.
     ## Invokes `onFitted` after setting row `max-width` constraints so table
-    ## overflow passes (`table_overflow_dom`) can re-measure truncated cells.
+    ## overflow passes (`table_overflow_dom`) can re-measure truncated cells,
+    ## and `onRevealed` (else `onFitted`) once a sideways scroll rests
+    ## (D-123): the rows it revealed are no longer cut.
     var scheduled = false
     let run = proc() =
       if scheduled or not scroller.isConnectedJs: return
@@ -217,6 +256,31 @@ when defined(js):
     onCleanup proc() =
       disconnectObs(ro)
       disconnectObs(mo)
+    # D-123: THE CUT FOLLOWS THE SIDEWAYS SCROLL. Light on purpose: a scroll
+    # that does not move the list sideways (the vertical one, every wheel
+    # tick) costs one read; a sideways one writes the drawn boxes' widths
+    # once a frame, and the cut marks (`…`, hover) are re-read once the list
+    # rests.
+    var lastX = 0.0
+    var revealQueued = false
+    var settleTimer = 0
+    let revealed = if onRevealed.isNil: onFitted else: onRevealed
+    let settle = proc() =
+      settleTimer = 0
+      if scroller.isConnectedJs and not revealed.isNil:
+        revealed()
+    scroller.listen("scroll", proc(ev: JsObject) =
+      if revealQueued: return
+      let x = scroller.scrollLeftOf
+      if x == lastX: return
+      revealQueued = true
+      rafJs(proc() =
+        revealQueued = false
+        if not scroller.isConnectedJs: return
+        lastX = scroller.scrollLeftOf
+        revealBoxes(lines, int(round(lastX)))
+        if settleTimer != 0: clearTimeoutJs(settleTimer)
+        settleTimer = setTimeoutJs(settle, 120)))
     run()
 
   # -------------------------------------------------------------------------

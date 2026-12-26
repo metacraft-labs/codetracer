@@ -13,11 +13,11 @@
   white-space: nowrap
   min-width: 0
 
-// PLAT-70 Part I (Horizontal-Overflow.md §5.5.5 — OQ-H5, proposed, awaiting
-// the user's confirmation): THE CALL TRACE FITS OR SCROLLS. Each row's call
-// box is a table cell ending at the row column's edge (`views/
-// table_fit_dom.fitCallTrace` sets its `max-width`); the list scrolls
-// sideways only when a row's indent and callee name do not fit. The box is a
+// PLAT-70 Part I (Horizontal-Overflow.md §5.5.5) with D-123: THE CALL TRACE
+// CUTS AND SCROLLS. Each row's call box is a table cell ending at the pane's
+// right edge (`views/table_fit_dom.fitCallTrace` sets its `max-width`, and
+// moves it with the list's sideways scroll); a cut row makes the list scroll
+// sideways, so scrolling right reveals the rest of the row. The box is a
 // flex row of the call's parts, which `text-overflow` cannot cut, so a cut
 // box draws its `…` over its last character: a last flex item stuck to the
 // box's right edge (`sticky`, so the box is not made a positioned ancestor —
