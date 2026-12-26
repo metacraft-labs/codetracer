@@ -3938,13 +3938,19 @@ OQ-H5 on the desktop.
   showcase trace) made the scroll 17,000px wide and its thumb a sliver for
   every other row. A row longer than that still ends in "…" at the far right,
   and its whole text is one hover or one click away.
+- **The far right leaves room for the "…"** (`CallRevealSlackCells`, 4
+  characters) past the widest row. Without it the widest rows kept their
+  "…" there: the marker itself made the row too long (part 87, found on
+  Linux).
 - **Same row, same look.** A row's cut depends only on the pane's width and
   where the list is scrolled to, never on which other rows are on screen,
   which was OQ-H5's reason for rejecting a scroll to the whole rows.
 - **Cost:** a scroll that does not move the list sideways costs one read.
   A sideways one writes the width of the call boxes on screen once a frame
   (about 1.7ms a frame on this Mac, on top of the browser's own scrolling),
-  and the "…" marks are re-read once the list rests. Up/down scrolling is
+  and the "…" marks are re-read once the list rests, in both builds of
+  the panes: the in-process one and the wasm-panes one the packaged app
+  runs (`web_core_decorations.nim`; part 87, found on Linux). Up/down scrolling is
   unchanged, and there is no new graphics effect.
 
 The desktop only. The terminal, GPUI and the native renderer keep OQ-H5 as
@@ -3954,10 +3960,12 @@ The plan is `views/table_fit_plan.nim` (`scrolls`, `revealPx`,
 
 ```guard
 src/frontend/viewmodel/views/table_fit_plan.nim :: CallRevealMaxCells* = 320
+src/frontend/viewmodel/views/table_fit_plan.nim :: CallRevealSlackCells* = 4
 src/frontend/viewmodel/views/table_fit_plan.nim :: result.scrolls = result.fit.needPref > viewport and reveal > viewport
 src/frontend/viewmodel/views/table_fit_dom.nim :: const mw = (edge + x) + 'px';
 src/frontend/viewmodel/views/table_fit_dom.nim :: settleTimer = setTimeoutJs(settle, 120)))
 src/frontend/viewmodel/views/isonim_calltrace_view.nim :: onRevealed = proc() = refreshTablePane(callPane))
+src/frontend/web_core/web_core_decorations.nim :: onRevealed = proc() = refreshTablePane(callPane))
 ```
 
 ### D-124: The lines a value came through are marked in the code

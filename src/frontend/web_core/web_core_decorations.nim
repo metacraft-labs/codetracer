@@ -72,8 +72,14 @@ proc decorateCalltrace(p: JsObject; core: JsObject) =
   let scroller = p.q(cstring".local-calltrace-view")
   let lines = p.q(cstring".calltrace-lines")
   if scroller.isNull or lines.isNull: return
-  attachCallTraceFit(scroller, lines)
-  discard attachTableOverflow(p, CallTraceTablePane, cstring".calltrace-call-line")
+  let callPane = attachTableOverflow(p, CallTraceTablePane,
+                                     cstring".calltrace-call-line")
+  # D-123: once the list's sideways scroll rests, its cut marks (`…`, the
+  # hover) are re-read, as the in-process view does
+  # (`isonim_calltrace_view.decorateCalltracePanel`). Without it the rows were
+  # revealed but kept their `…` in the wasm-panes build (part 87).
+  attachCallTraceFit(scroller, lines,
+                     onRevealed = proc() = refreshTablePane(callPane))
   # The rows' advance and the toggle anchor, measured here from the layout
   # and reported to the core, which draws the guides from them — the
   # measurement `decorateCalltracePanel` makes in process.
