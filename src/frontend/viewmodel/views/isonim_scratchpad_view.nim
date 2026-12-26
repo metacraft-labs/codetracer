@@ -38,7 +38,7 @@
 ##   static shell, imperative renderer ops inside the effect handle
 ##   the row list).
 
-import std/[sets, unicode]
+import std/sets
 when defined(ctWasmCore):
   # The command-frame renderer the WebAssembly core draws through
   # (`src/frontend/web_core`), imported before the generic procs below.
@@ -55,13 +55,14 @@ when defined(js):
 import ../store/types
 import ../viewmodels/scratchpad_vm
 import ../viewmodels/origin_chain_types
+import ./value_cut
 
 # The generic view expands the DSL where it is instantiated.
 export signals, computation, components
 
 # Re-export so callers can `import isonim_scratchpad_view` and reach
 # the helpers exercised by the headless tests.
-export origin_chain_types
+export origin_chain_types, value_cut
 
 const ScratchpadContainerClass* = "component-container active-state"
   ## Verbatim string the legacy ``componentContainerClass(
@@ -261,15 +262,6 @@ proc cellText*(entry: ScratchpadValueEntry): string =
 
 proc cellText*(row: ScratchpadRowView): string =
   row.valueText
-
-proc cutFloor*(prop, text: string; wholeUpTo: int): string =
-  ## How narrow a name or a value may be cut on a narrow panel (D-118, the
-  ## code's value chips' floor, D-59): whole when it has `wholeUpTo`
-  ## characters or fewer, else about three characters and "…" (4ch; the
-  ## Scratchpad's text is monospace, so a `ch` is one character).  Set as
-  ## the CSS variable `prop` and read by scratchpad.styl.
-  let n = text.runeLen
-  prop & ": " & $(if n <= wholeUpTo: n else: 4) & "ch"
 
 proc valueExpandedClass*(): string =
   "value-expanded border-value-0 value-expanded-name"
@@ -500,7 +492,7 @@ proc renderRow[R, N](r: R; vm: ScratchpadVM; row: ScratchpadRowView;
            `data-ct-tooltip-code` = "1"):
         tdiv(class = atomOrCompoundClass(row)):
           tdiv(class = "value-name-container",
-               style = cutFloor("--sp-name-floor", row.expression, 4)):
+               style = cutFloor("--sp-name-floor", row.expression, NameWholeUpTo)):
             if row.hasChildren:
               span(class = expandButtonClass(row),
                    title = "Show or hide the value's parts",
@@ -514,7 +506,7 @@ proc renderRow[R, N](r: R; vm: ScratchpadVM; row: ScratchpadRowView;
                           else: "value-name")):
               text row.expression
           tdiv(class = "scratchpad-value-text",
-               style = cutFloor("--sp-value-floor", cell, 8)):
+               style = cutFloor("--sp-value-floor", cell, ValueWholeUpTo)):
             span(class = "value-view"):
               if row.isError:
                 tdiv(class = valueAtomClass(row, index)):

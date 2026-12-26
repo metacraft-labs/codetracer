@@ -29,6 +29,7 @@ import isonim/core/[signals, computation]
 import isonim/dsl/ui
 import isonim/dsl/components
 import isonim/testing/mock_dom
+import ./value_cut
 
 when defined(js):
   import isonim/web/web_renderer
@@ -188,6 +189,22 @@ proc variableTypeTooltip*(item: VariableViewState): string =
   ## Variables pane leaves full horizontal room for variable values).
   if item.typeName.len > 0: "Type: " & item.typeName
   else: ""
+
+proc variableNameTooltip*(item: VariableViewState): string =
+  ## Hover tooltip for a variable row's name: the whole name, which a narrow
+  ## pane cuts with "…" (D-120), then its type.
+  if item.typeName.len > 0: item.name & "\nType: " & item.typeName
+  else: item.name
+
+proc nameFloor*(item: VariableViewState): string =
+  ## How narrow the name may be cut (D-120, `value_cut.cutFloor`).  The name
+  ## is drawn with its ":" (its trailing space takes no room), so a short
+  ## name (4 characters or fewer, as in Scratchpad) stays whole with its ":".
+  cutFloor("--st-name-floor", item.name & ":", NameWholeUpTo + 1)
+
+proc valueFloor*(item: VariableViewState): string =
+  ## How narrow the value may be cut (D-120, `value_cut.cutFloor`).
+  cutFloor("--st-value-floor", item.value, ValueWholeUpTo)
 
 proc variableValueTooltip*(item: VariableViewState): string =
   ## Hover tooltip for a variable row's value cell: combines the variable's
@@ -688,11 +705,11 @@ proc renderVariableRow*[R, N](r: R; vm: StateVM;
   ## so values get the horizontal room; history + origin buttons always shown):
   ##   div.value-expanded.value-expanded-name.border-value-{depth}[data-variable-type]
   ##     div.value-expanded-{atom|compound}-parent
-  ##       div.value-name-container
+  ##       div.value-name-container[style="--st-name-floor: …"]  (D-120)
   ##         [shown while hasChildren]
   ##           span.value-expand-button > div.{caret-expand|caret-collapse}
-  ##         span.value-name[title="Type: {typeName}"] : "{name}: "
-  ##       div
+  ##         span.value-name[title="{name}\nType: {typeName}"] : "{name}: "
+  ##       div[style="--st-value-floor: …"]  (D-120)
   ##         span.value-view
   ##           span.value-expanded-text[title="Type: {typeName}..."] : "{value}"
   ##           button#value-history.value-history-button (always shown; D-97)
@@ -732,16 +749,17 @@ proc renderVariableRow*[R, N](r: R; vm: StateVM;
          `data-variable-type` = item().typeName,
          padding_left = rowPaddingLeft(item, 16)):
       tdiv(class = atomOrCompoundClass(item)):
-        tdiv(class = "value-name-container"):
+        tdiv(class = "value-name-container",
+             style = nameFloor(item())):
           # Slot for the expand caret shown only on compound values: `show`
           # below puts it in or takes it out as the row's item changes.
           # `display: contents` keeps the slot out of the layout.
           span(ref = expandSlot, display = "contents"):
             discard
           span(class = "value-name",
-               title = variableTypeTooltip(item())):
+               title = variableNameTooltip(item())):
             text item().name & ": "
-        tdiv:
+        tdiv(style = valueFloor(item())):
           span(class = "value-view"):
             # PLAT-70 Part B (Horizontal-Overflow.md §5): the value is a
             # TABLE CELL — its own text is what the fit pass in

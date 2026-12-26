@@ -30,6 +30,7 @@ when defined(js):
   from isonim/core/owner import onCleanup
 
   import ./table_fit_plan
+  from ./value_cut import floorCells, ValueWholeUpTo
 
   export TableFitAttribute, CalleeAttribute
 
@@ -97,6 +98,18 @@ when defined(js):
         if (r.width > 0) right = Math.max(right, r.right);
       }
       return (cr.left - hr.left) + (right - cr.right);
+    })(#)""".}
+
+  proc nameGivesPx(cell: JsObject): float {.importjs: """(function(cell){
+      // D-120: what the row's name can still give up — its drawn width less
+      // its floor (the `min-width` state.styl gives it from
+      // `--st-name-floor`).  The fit counts the name at its floor, as the
+      // row's CSS lays it out on a narrow pane.
+      const host = cell.closest('[data-variable-name]');
+      const name = host && host.querySelector('.value-name');
+      if (!name) return 0;
+      const floor = parseFloat(getComputedStyle(name).minWidth) || 0;
+      return Math.max(0, name.getBoundingClientRect().width - floor);
     })(#)""".}
 
   proc applyMode(scroller, inner: JsObject; fit: TableFit; widthPx: int) =
@@ -213,12 +226,17 @@ when defined(js):
   proc fitState*(container, rowContainer: JsObject): TableFit =
     ## §5.5.3: each value row's floor is what is not its value — the
     ## indent, the name, the controls — and the value's first cells
-    ## (`table_fit_plan.planStateFit`).
+    ## (`table_fit_plan.planStateFit`).  D-120: the name and the value
+    ## counted at the floors the row's CSS cuts them to (the name to about
+    ## three characters and "…", the value likewise), so the pane scrolls
+    ## sideways only when even the cut rows do not fit.
     var geometry: seq[StateRowGeometry]
     for cell in rowContainer.queryAll("[data-ct-cell]"):
-      geometry.add StateRowGeometry(fixedPx: cell.fixedAroundPx,
+      let text = $cell.textOf
+      geometry.add StateRowGeometry(fixedPx: cell.fixedAroundPx - cell.nameGivesPx,
                                     charPx: cell.charPxOf,
-                                    valueRunes: ($cell.textOf).runeLen)
+                                    valueRunes: text.runeLen,
+                                    valueFloorCells: floorCells(text, ValueWholeUpTo))
     result = planStateFit(geometry, container.clientWidthOf)
     applyMode(container, rowContainer, result, result.compositeWidth)
 

@@ -3696,14 +3696,12 @@ narrow.
   (`--sp-name-floor`, `--sp-value-floor`); the full name and value stay in
   the row's tooltip.
 
-Variables still never cuts a name (only its value shortens), so in a very
-narrow Variables panel a long name can still push the value out; not changed
-here.
+Variables follows the same rule since D-120.
 
 ```guard
 src/frontend/ui/editor_points.nim :: entry.children = v.children
-src/frontend/viewmodel/views/isonim_scratchpad_view.nim :: style = cutFloor("--sp-name-floor", row.expression, 4)):
-src/frontend/viewmodel/views/isonim_scratchpad_view.nim :: style = cutFloor("--sp-value-floor", cell, 8)):
+src/frontend/viewmodel/views/isonim_scratchpad_view.nim :: style = cutFloor("--sp-name-floor", row.expression, NameWholeUpTo)):
+src/frontend/viewmodel/views/isonim_scratchpad_view.nim :: style = cutFloor("--sp-value-floor", cell, ValueWholeUpTo)):
 src/frontend/styles/components/scratchpad.styl :: min-width: calc(var(--sp-value-floor, 0ch) + 0.625em)
 ```
 
@@ -3748,6 +3746,38 @@ src/frontend/ui/state.nim :: renderPanelDom(pane, vm, originSidePanelState, with
 src/frontend/ui/state.nim :: method unregister*(self: ValueOriginComponent) =
 src/frontend/styles/components/origin_chain_panel.styl :: body > #ct-origin-chain-side-panel
 src/frontend/styles/components/empty_states.styl :: #ct-origin-chain-side-panel .ct-origin-side-empty
+```
+
+### D-120: A narrow Variables pane cuts names too
+
+Nikolay, 2026-12-25: the Scratchpad rule (D-118) for Variables as well.
+
+- **Narrow pane: the value gives way first, then the name**, each with "…",
+  down to its floor: the whole text when short (a name of 4 characters or
+  fewer with its ":", a value of 8 or fewer), else about three characters and
+  "…". The value never disappears, and the history and origin buttons stay
+  right after it, inside the pane. One rule for both panes
+  (`views/value_cut.nim`).
+- **What it replaces.** The name was never cut: on a narrow pane the whole
+  list widened to the longest name plus 8 characters of the value and the
+  pane scrolled sideways, with the buttons past its edge. The pane still
+  scrolls sideways, but only when even the cut rows do not fit (below about
+  180px with the showcase's names): the web fit pass (`table_fit_dom.fitState`)
+  counts each row's name and value at their floors. This changes the floor
+  of Horizontal-Overflow.md §5.5.3 ("the whole `name:`, none of it cut") for
+  the web Variables pane only; the desktop (GPUI) and terminal front ends,
+  which share `table_fit_plan`, keep the whole name.
+- **The whole name is on hover**: the name's tooltip is now the name, then
+  its type.
+- **A cut floor is 4.2 characters**, not 4: a box exactly 4 characters wide
+  held only two and the "…" ("@[…"), in Scratchpad too. A whole floor is
+  exact, so at full width nothing moves.
+
+```guard
+src/frontend/viewmodel/views/isonim_state_view.nim :: cutFloor("--st-name-floor", item.name & ":", NameWholeUpTo + 1)
+src/frontend/viewmodel/views/isonim_state_view.nim :: style = nameFloor(item())):
+src/frontend/styles/components/table_overflow.styl :: min-width: "calc(%s + var(--st-name-floor, 0ch))" % VALUE_CHEVRON_COLUMN
+src/frontend/viewmodel/views/table_fit_dom.nim :: valueFloorCells: floorCells(text, ValueWholeUpTo))
 ```
 
 ## Standing rules

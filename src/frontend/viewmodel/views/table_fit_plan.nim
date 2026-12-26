@@ -81,6 +81,12 @@ type
       ## One character of the value's font.
     valueRunes*: int
       ## The value's text, in characters.
+    valueFloorCells*: int
+      ## The value's floor in characters, `…` included, where the row cuts
+      ## its name too (the web Variables pane, D-120: the whole value up to
+      ## 8 characters, else 3 and `…`).  0: the shared floor
+      ## (`VariableValueFloorCells` and `…`), and `fixedPx` holds the whole
+      ## name.
 
 func cellUnit*(charPx: float): int =
   ## The pixels a cell counts for: one character, rounded, at least 1.
@@ -116,8 +122,18 @@ proc planStateFit*(rows: openArray[StateRowGeometry];
   ## value's first cells.
   var composite = newSeqOfCap[CompositeRow](rows.len)
   for row in rows:
-    composite.add variableFitRow(int(round(row.fixedPx)), row.valueRunes,
-                                 cellUnit(row.charPx))
+    let unit = cellUnit(row.charPx)
+    if row.valueFloorCells > 0:
+      # D-120: the floor the row's own CSS keeps (`state.styl`); a cut value
+      # keeps `valueFloorCells - 1` characters and its `…`.
+      let head =
+        if row.valueFloorCells < row.valueRunes: row.valueFloorCells - 1
+        else: row.valueRunes
+      composite.add compositeRow(int(round(row.fixedPx)), head * unit,
+                                 row.valueRunes * unit, unit)
+    else:
+      composite.add variableFitRow(int(round(row.fixedPx)), row.valueRunes,
+                                   unit)
   compositeFit(composite, tableViewportPx(clientWidthPx), "row")
 
 func rowAdvancePx*(tops: openArray[float]; firstHeight: float): float =
