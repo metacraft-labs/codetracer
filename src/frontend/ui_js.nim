@@ -5114,13 +5114,13 @@ proc onSavedFile(sender: js, response: jsobject(name=cstring)) =
         data.services.search.pathsPrepared.add(fuzzysort.prepare(response.name))
         data.services.search.paths[response.name] = true
       # editor.contentItem (GoldenTab) is never assigned and is always nil;
-      # the real tab is at editor.layoutItem.tab.  Reset the title directly via
-      # titleElement.innerHTML using the same two-component path format that
-      # layout.nim sets during tab initialisation.
+      # the real tab is at editor.layoutItem.tab.  Reset the title directly, as
+      # text (a path is not markup), using the same two-component path format
+      # that layout.nim sets during tab initialisation.
       let nameParts = ($response.name).split('/')
       let displayLabel = if nameParts.len >= 2: nameParts[^2] & "/" & nameParts[^1] else: $response.name
       if not editor.layoutItem.isNil and not editor.layoutItem.tab.isNil:
-        editor.layoutItem.tab.titleElement.innerHTML = cstring(displayLabel)
+        editor.layoutItem.tab.titleElement.textContent = cstring(displayLabel)
       if not editor.contentItem.isNil:
         editor.contentItem.config.componentState.label = response.name
         editor.contentItem.config.componentState.fullPath = response.name

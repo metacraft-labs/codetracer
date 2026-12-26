@@ -574,9 +574,15 @@ assert(/statusEl\.textContent = status/.test(
 // Neither was on the list this file was written for.  The GoldenLayout tab
 // title carries a native absolute path (its own comment says so) and the
 // component host interpolated a panel label into an unquoted `id=`.
-assertEqual(filesMatching(/titleElement\.textContent = /),
-  'src/frontend/ui/layout.nim',
-  'the scan finds the editor tab title, which carries an absolute path');
+//
+// Three places write that title: the layout when it builds the tab, the editor
+// on the first edit after a save, and the saved-file handler.  All three are
+// quoted, so each one has to stay a text write by itself.
+assertEqual(shippedMatchesAcross(/titleElement\.textContent = [^\n]*/g),
+  'src/frontend/ui/editor.nim:titleElement.textContent = cstring(displayLabel & " *") | '
+  + 'src/frontend/ui/layout.nim:titleElement.textContent = editorTabText(state.label) | '
+  + 'src/frontend/ui_js.nim:titleElement.textContent = cstring(displayLabel)',
+  'the three writers of the editor tab title, which carries a path, write text');
 assertEqual(filesMatching(/titleElement\.innerHTML/), '',
   'and it is never written as markup');
 // Anchored on the PARAMETER LIST, not on the `*`. This read

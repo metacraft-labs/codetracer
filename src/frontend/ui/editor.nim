@@ -4011,12 +4011,13 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
     if noteEditorContentChange(tabInfo):
       if wasClean:
         # self.contentItem (GoldenTab) is never assigned; the real tab lives at
-        # self.layoutItem.tab (GoldenContentItem → GoldenTab).  Set innerHTML
-        # directly to match the two-component path format used by layout.nim.
+        # self.layoutItem.tab (GoldenContentItem → GoldenTab).  Write the title
+        # as text, in the two-component path format used by layout.nim: a path
+        # is not markup.
         if not self.layoutItem.isNil and not self.layoutItem.tab.isNil:
           let parts = ($self.name).split('/')
           let displayLabel = if parts.len >= 2: parts[^2] & "/" & parts[^1] else: $self.name
-          self.layoutItem.tab.titleElement.innerHTML = cstring(displayLabel & " *")
+          self.layoutItem.tab.titleElement.textContent = cstring(displayLabel & " *")
       # THE SOURCES MOVED ON, and this is the event that says so. It is placed
       # beside `changed = true` because it is the same fact: everything that
       # makes this tab dirty makes a constraint count taken before it obsolete,
