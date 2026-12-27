@@ -158,7 +158,9 @@
 // The process's role is the name to read; the file and thread count under
 // it are captions.  Regular weight: the dark theme keeps text light.
 .ct-process-tree-role
-  font-weight: type-ui-fontweight-body
+  // 300 dark / 400 light. Not `type-ui-fontweight-body`, which compiles to
+  // the string "Light", an invalid weight the browser drops (part96).
+  font-weight: by-mode(300, 400)
   color: colors-ui-text-primary-body
 
 .ct-process-tree-entry.active .ct-process-tree-role

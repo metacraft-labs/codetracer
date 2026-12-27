@@ -739,11 +739,25 @@ CAPTION_BAR_HEIGHT = unquote("var(--caption-bar-height)")
   width: 100%
 
 // TODO: Fix it?
+// The weight is the design system's running-text weight, 300 in dark and 400
+// in light (typography rule, Figma `type/ui/fontWeight/body`), which every panel's
+// text inherits unless it sets its own. It was `400 !important` from the first
+// release, so in dark any panel text without a weight of its own (the Files
+// tree, VCS, column titles, toolbar labels…) was 400 against the typography
+// rule's 300 (`docs/foundations/typography.md`). Space Mono has no 300 cut and
+// draws at 400 either way. The `!important` stays: it is what keeps
+// third-party sheets (Bootstrap, jstree) from setting a weight of their own.
+//
+// NOT the token `type-ui-fontweight-body`: the generated sheets resolve it to
+// the NAME of the weight, `"Light"` / `"Regular"`, which is not a CSS weight —
+// the browser drops the declaration and the text keeps whatever it inherits.
+// `ci/test/css-token-resolution.sh` passes it, because the token does resolve;
+// to a string.
 .component-container
   font-family: FONT_UI !important
   font-size: inherit !important
   line-height: 1.5em !important
-  font-weight: 400 !important
+  font-weight: by-mode(300, 400) !important
   width: 100%
   height: 100%
   // if !IS_EXTENSION

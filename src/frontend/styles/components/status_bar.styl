@@ -1669,7 +1669,9 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     // Figma elevation/lg. Static: no animation, so no repaint cost.
     box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.36), 0 0.25rem 0.5rem rgba(0, 0, 0, 0.24)
     font-family: FONT_UI
-    font-weight: type-ui-fontweight-body
+    // 300 dark / 400 light. Not `type-ui-fontweight-body`, which compiles to
+    // the string "Light", an invalid weight the browser drops (part96).
+    font-weight: by-mode(300, 400)
     font-size: 0.875rem
     line-height: 1.25rem
     color: colors-ui-text-primary-body
@@ -1688,7 +1690,10 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       flex: 1 1 auto
       font-size: 1rem
       line-height: 1.25rem
-      font-weight: type-ui-fontweight-emphasis
+      // The emphasis weight, 300 dark / 500 light. Not
+      // `type-ui-fontweight-emphasis`, which compiles to the string "Light" /
+      // "Medium", an invalid weight the browser drops (part96).
+      font-weight: by-mode(300, 500)
       color: colors-ui-text-primary-headings
 
     // Figma: a bare 16px close icon, no box: the panel close × (the button's
