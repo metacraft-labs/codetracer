@@ -245,10 +245,10 @@ seq-chevron-button(img)
   &.is-info
     --ct-seq-dot: colors-ui-icon-information-primary
 
-  // Nothing to count: the dot goes quiet; the box keeps its look.
+  // Nothing to count: the words go quiet, the dot keeps its colour, so the
+  // three counters stay told apart at a glance (Nikolay, part 88: the dots
+  // went grey at 0).
   &.is-zero
-    --ct-seq-dot: SEQ_QUIET
-
     .ct-seq-counter-label-btn
       color: colors-ui-text-primary-label-subtle
 
@@ -257,12 +257,22 @@ seq-chevron-button(img)
   &.is-active
     control-button-active()
 
-  // The chip whose filter is on takes its full severity colour; at rest only
-  // the dot is coloured (Nikolay, part 47).
+  // The chip whose filter is on takes its full severity colour, at rest and
+  // under the pointer; off, only the dot is coloured (Nikolay, part 47).
+  // Hover lightens an off counter (the shared button hover) and deepens an
+  // on one in its own colour — never the brand purple of the topic chips
+  // and toggles that are on (part 88).
   &.is-active.is-error
     border-color: by-mode(alpha(colors-red-400, 0.45), colors-ui-border-error)
     background: by-mode(alpha(colors-red-500, 0.12), colors-red-50)
     color: by-mode(colors-red-200, colors-red-800)
+
+    // Under the pointer its own colour grows a step; it must not fall back
+    // to the brand tint of the other buttons that are on (part 88).
+    &:hover:not(:disabled)
+      background: by-mode(alpha(colors-red-500, 0.2), colors-red-100)
+      color: by-mode(colors-red-200, colors-red-800)
+      --ct-ui-icon: by-mode(colors-red-200, colors-red-800)
 
     .ct-seq-counter-step-btn
       border-left-color: by-mode(alpha(colors-red-400, 0.32), colors-ui-border-error)
@@ -272,6 +282,13 @@ seq-chevron-button(img)
     background: by-mode(alpha(colors-amber-500, 0.12), colors-amber-50)
     color: by-mode(colors-amber-200, colors-amber-800)
 
+    // Under the pointer its own colour grows a step; it must not fall back
+    // to the brand tint of the other buttons that are on (part 88).
+    &:hover:not(:disabled)
+      background: by-mode(alpha(colors-amber-500, 0.2), colors-amber-100)
+      color: by-mode(colors-amber-200, colors-amber-800)
+      --ct-ui-icon: by-mode(colors-amber-200, colors-amber-800)
+
     .ct-seq-counter-step-btn
       border-left-color: by-mode(alpha(colors-amber-400, 0.32), colors-amber-700)
 
@@ -279,6 +296,13 @@ seq-chevron-button(img)
     border-color: by-mode(alpha(colors-brand-400, 0.45), colors-ui-border-action)
     background: by-mode(alpha(colors-brand-500, 0.12), colors-indigo-50)
     color: by-mode(colors-brand-200, colors-brand-800)
+
+    // Under the pointer its own colour grows a step; it must not fall back
+    // to the brand tint of the other buttons that are on (part 88).
+    &:hover:not(:disabled)
+      background: by-mode(alpha(colors-brand-500, 0.2), colors-indigo-100)
+      color: by-mode(colors-brand-200, colors-brand-800)
+      --ct-ui-icon: by-mode(colors-brand-200, colors-brand-800)
 
     .ct-seq-counter-step-btn
       border-left-color: by-mode(alpha(colors-brand-400, 0.32), colors-ui-border-action)
@@ -315,6 +339,20 @@ seq-chevron-button(img)
 
   &:focus-visible
     key-focus()
+
+// An off counter at 0 keeps quiet words at rest but brightens them under the
+// pointer like every other button (part 88: they stayed grey).
+.ct-seq-counter-chip.is-zero .ct-seq-counter-label-btn:hover
+  color: colors-ui-text-primary-body
+
+// In a counter that is on, the words take the box's colour, at 0 too (they
+// were grey at rest and coloured only on hover), and the whole box answers
+// the pointer (its colour grows a step, above): no grey lightening over the
+// colour (part 88).
+.ct-seq-counter-chip.is-active .ct-seq-counter-label-btn,
+.ct-seq-counter-chip.is-active .ct-seq-counter-label-btn:hover
+  background-color: transparent
+  color: inherit
 
 .ct-seq-counter-count
   font-family: FONT_UI
