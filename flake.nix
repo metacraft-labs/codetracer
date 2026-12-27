@@ -227,7 +227,7 @@
     # gate compiles reprobuild against this repo's pins in develop mode, and
     # scripts/test-reprobuild-dependency-pins.sh fails a behind pin. A
     # reprobuild pin bump therefore usually moves this input (and repro.lock's
-    # runquota) too. At reprobuild b2b722ef that is runquota 8d9564b7, and
+    # runquota) too. At reprobuild f1c24c41 that is runquota 8d9564b7, and
     # this input is locked at it.
     runquota = {
       url = "github:metacraft-labs/runquota/agents";
@@ -569,7 +569,7 @@
     # (the push gate requires the two locks to agree). It may not be behind the clispec the
     # locked `io-mon` builds against (its own flake.nix pins
     # `nim-cli-spec-src`: 5380e20c at io-mon 1c1aa678), nor behind the one
-    # the pinned reprobuild locks (5817bafe at reprobuild b2b722ef;
+    # the pinned reprobuild locks (5817bafe at reprobuild f1c24c41;
     # scripts/test-reprobuild-dependency-pins.sh checks that). Move it with
     # `repro lock update nim-cli-spec`, which moves this URL and both locks.
     nim-cli-spec = {
@@ -651,7 +651,7 @@
     # 2026-09-30) and have never been promoted to `dev`, whose tip has not
     # moved since 2026-09-29.
     reprobuild-packages = {
-      url = "github:metacraft-labs/reprobuild-packages/ce609df3475fb625807c2db5ea007e5ded61cc38";
+      url = "github:metacraft-labs/reprobuild-packages/841891bc1a7aad621d02d7a294cd29a62d6fb1b8";
       flake = false;
     };
 
