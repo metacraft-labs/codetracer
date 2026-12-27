@@ -515,6 +515,11 @@ type
     of StartUpCommand.login:
       loginDefaultOrg*: Option[string]
       loginBaseUrl*: Option[string]
+      loginLicensingIssuer*: Option[string]
+      loginLicensingClientId*: Option[string]
+      loginLicensingAudience*: Option[string]
+      loginLicensingCaFile*: Option[string]
+      loginLicensingServer*: Option[string]
     of StartUpCommand.`set-default-org`:
       setDefaultOrgName*: string
     of StartUpCommand.`get-default-org`:
@@ -843,6 +848,11 @@ proc toCodetracerConf*(c: CtCli): CodetracerConf =
     result = CodetracerConf(cmd: StartUpCommand.`login`)
     result.loginDefaultOrg = c.`login`.loginDefaultOrg
     result.loginBaseUrl = c.`login`.loginBaseUrl
+    result.loginLicensingIssuer = c.`login`.loginLicensingIssuer
+    result.loginLicensingClientId = c.`login`.loginLicensingClientId
+    result.loginLicensingAudience = c.`login`.loginLicensingAudience
+    result.loginLicensingCaFile = c.`login`.loginLicensingCaFile
+    result.loginLicensingServer = c.`login`.loginLicensingServer
   of CtCliCommand.`setDefaultOrg`:
     result = CodetracerConf(cmd: StartUpCommand.`set-default-org`)
     result.setDefaultOrgName = c.`setDefaultOrg`.setDefaultOrgName

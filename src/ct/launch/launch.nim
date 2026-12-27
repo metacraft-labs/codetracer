@@ -414,7 +414,12 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
         conf.downloadPasswordStdin,
         conf.downloadPasswordFile)
     of StartupCommand.login:
-      loginCommand(conf.loginDefaultOrg, conf.loginBaseUrl)
+      loginCommand(conf.loginDefaultOrg, conf.loginBaseUrl,
+        LicensingLoginOptions(issuer: conf.loginLicensingIssuer,
+          clientId: conf.loginLicensingClientId,
+          audience: conf.loginLicensingAudience,
+          caFile: conf.loginLicensingCaFile,
+          serverUrl: conf.loginLicensingServer))
     of StartupCommand.`set-default-org`:
       setDefaultOrg(conf.setDefaultOrgName)
     of StartupCommand.`get-default-org`:

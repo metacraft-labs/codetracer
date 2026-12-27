@@ -92,6 +92,11 @@ cliConfiguration(CtCli, "ct", exported = true):
   subcmd "login":
     flag loginDefaultOrg is Option[string], perSource = [cli = "default-org"], help = "set a default organization " & "for uploads", env = ["DEFAULT_ORG"]
     flag loginBaseUrl is Option[string], perSource = [cli = "base-url"], help = "override the " & "remote server URL", env = ["BASE_URL"]
+    flag loginLicensingIssuer is Option[string], perSource = [cli = "licensing-issuer"], help = "the sign-in issuer " & "for CodeTracer licences " & "(kept for later sign-ins)", env = ["LICENSING_ISSUER"]
+    flag loginLicensingClientId is Option[string], perSource = [cli = "licensing-client-id"], help = "this client's id " & "at the licensing issuer", env = ["LICENSING_CLIENT_ID"]
+    flag loginLicensingAudience is Option[string], perSource = [cli = "licensing-audience"], help = "the licensing server's " & "audience at the issuer", env = ["LICENSING_AUDIENCE"]
+    flag loginLicensingCaFile is Option[string], perSource = [cli = "licensing-ca-file"], help = "a CA file the licensing " & "issuer's certificate chains to", env = ["LICENSING_CA_FILE"]
+    flag loginLicensingServer is Option[string], perSource = [cli = "licensing-server"], help = "the licensing server's " & "URL", env = ["LICENSING_SERVER"]
   subcmd "set-default-org":
     pos setDefaultOrgName is string, help = "the name of an " & "organization to be " & "updated as default", env = ["SETDEFAULTORGNAME"]
   subcmd "get-default-org":

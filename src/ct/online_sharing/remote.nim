@@ -8,7 +8,10 @@ import
   std/[ os, osproc, options, sequtils, strutils ],
   ../../common/[ paths ],
   ../cli/[ logging ],
-  remote_config, authenticate as auth_module, desktop_capability
+  remote_config, authenticate as auth_module, desktop_capability,
+  ../identity/[licensing_session, oidc]
+
+import std/asyncdispatch
 
 proc runCtRemote*(args: seq[string]): int {.deprecated: "Use native commands instead".} =
   ## Deprecated: shells out to the external ct-remote binary.
@@ -34,7 +37,38 @@ proc runCtRemote*(args: seq[string]): int {.deprecated: "Use native commands ins
     echo "Failed to launch ct-remote (" & execPath & "): " & err.msg
     result = 1
 
-proc loginCommand*(defaultOrg: Option[string], baseUrl: Option[string] = none(string)) =
+type
+  LicensingLoginOptions* = object
+    ## `ct login --licensing-*`: where the licensing sign-in happens. Each
+    ## given value is stored and replaces the stored one; what is not given
+    ## stays as stored, unless the issuer changes (`withOptions`).
+    issuer*, clientId*, audience*, caFile*, serverUrl*: Option[string]
+
+func anyGiven(o: LicensingLoginOptions): bool =
+  o.issuer.isSome or o.clientId.isSome or o.audience.isSome or
+    o.caFile.isSome or o.serverUrl.isSome
+
+proc mergedLicensingSettings(rc: RemoteConfig;
+                             o: LicensingLoginOptions): LicensingSettings =
+  rc.loadLicensingSettings().withOptions(o.issuer, o.clientId, o.audience,
+                                         o.caFile, o.serverUrl)
+
+proc licensingLogin(rc: RemoteConfig; settings: LicensingSettings) =
+  ## The sign-in for CodeTracer licences, at the licensing issuer
+  ## (`identity/licensing_session.nim`). CodeTracer-Identity.md §5 selects
+  ## loopback where it can run and the device grant where it cannot; the
+  ## device grant runs on every host until the loopback half of this issuer's
+  ## sign-in is built, because it is the flow that works on all of them.
+  let error = waitFor rc.deviceLogin(settings, newLicensingTransport(settings),
+    realNowUnix, realSleepSeconds, proc(line: string) =
+      echo line
+      flushFile(stdout))
+  if error.len > 0:
+    echo "Login failed: " & error
+    quit(1)
+
+proc loginCommand*(defaultOrg: Option[string], baseUrl: Option[string] = none(string),
+                   licensing = LicensingLoginOptions()) =
   ## Authenticate, by whichever flow this host can actually run.
   ##
   ## `CodeTracer-Identity.md` §5: loopback redirect by default, device
@@ -50,6 +84,19 @@ proc loginCommand*(defaultOrg: Option[string], baseUrl: Option[string] = none(st
   ## appear and then BLOCKED on a loopback socket no browser could ever reach —
   ## a hang with no diagnosis. It now says which half of the measurement
   ## failed, before doing anything.
+  let licensingConfig = initRemoteConfig()
+  let licensingSettings = mergedLicensingSettings(licensingConfig, licensing)
+  if licensingSettings.isConfigured:
+    licensingLogin(licensingConfig, licensingSettings)
+    if defaultOrg.isSome:
+      licensingConfig.saveConfigValue(DefaultOrganizationKey, defaultOrg.get)
+      echo "Default organization set to: " & defaultOrg.get
+    return
+  if licensing.anyGiven:
+    echo "Login failed: the licensing sign-in needs " &
+      licensingSettings.missingSettings.join(", ") & " as well."
+    quit(1)
+
   let probe = probeDesktopCapabilities()
   var capability = DesktopCapability(canBindLoopback: false,
                                      canLaunchBrowser: false)
