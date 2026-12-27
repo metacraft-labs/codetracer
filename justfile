@@ -5772,6 +5772,20 @@ test-identity-device-grant-compile:
   exec > >(tee test-logs/test-identity-device-grant-compile.log) 2>&1
   bash ci/lib/run-nim-test-lane.sh identity-device-grant-live --compile-only
 
+# The live Extensions Marketplace E2E suite, COMPILE-CHECKED ONLY, as
+# test-online-sharing-compile and test-identity-device-grant-compile do for the
+# other two live lanes. Run, it spawns a local IsoNim marketplace binary;
+# compiled, it is the only test suite that uses the native extensions client,
+# SessionPlugins and ExtensionsPageVM together. Its lane is runner-owned, and
+# this is the recipe that runs it (ci/test/recipe-owned-lanes-test.sh refuses a
+# lane nothing runs).
+test-extensions-marketplace-compile:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-extensions-marketplace-compile.log) 2>&1
+  bash ci/lib/run-nim-test-lane.sh extensions-marketplace-live --compile-only
+
 # NS7a's first verification: the development loop has no network surface, so
 # there is no request for a token to ride on. Runs the gate through its own
 # build path FIRST (no bundle variables set, so it compiles both arms exactly
