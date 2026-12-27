@@ -8,6 +8,9 @@
 #     with its build closure, and the flake's inputs;
 #   * on a feature branch, a pull request's merge ref, or without the Attic
 #     secrets it pushes nothing;
+#   * without an upload login (ATTIC_TOKEN unset or empty) it runs no attic
+#     command, writes exactly "built, NOT uploaded: no upload login" to the
+#     step summary, and exits 0; with one, nothing about the upload changes;
 #   * a push that keeps failing is retried three times and the script still
 #     exits 0, as does a failed login;
 #   * with CT_JOB_STARTED_AT and CT_JOB_TIMEOUT_MINUTES it pushes only within
@@ -100,10 +103,46 @@ for ref in feature/x 1234/merge ""; do
 	run GITHUB_REF_NAME="$ref"
 	check "'${ref}': nothing pushed, exit 0" "'${ref}' pushed $(pushes) set(s)" test "$(pushes)" = 0
 done
-rm -f "$work/attic.log"
-env PATH="$work/bin:$PATH" GITHUB_REF_NAME=agents ATTIC_ENDPOINT=x ATTIC_CACHE=c \
-	bash ci/deploy/push-built-closure.sh --flake-inputs >"$work/out.log" 2>&1
-check "without ATTIC_TOKEN: nothing pushed" "pushed without a token" test ! -e "$work/attic.log"
+
+echo "without an upload login it uploads nothing, says so in the step summary, and exits 0"
+# ATTIC_TOKEN unset, and set but empty (what a pull request gets), on agents and
+# on a pull request's merge ref. No attic command may run at all, not even
+# `login`, and the summary must hold exactly the one line.
+for case in "unset|agents" "empty|agents" "empty|1234/merge"; do
+	IFS='|' read -r tok ref <<<"$case"
+	rm -f "$work/attic.log" "$work/summary.md"
+	if [ "$tok" = unset ]; then
+		rc=0
+		env -u ATTIC_TOKEN PATH="$work/bin:$PATH" GITHUB_REF_NAME="$ref" ATTIC_ENDPOINT=x ATTIC_CACHE=c \
+			GITHUB_STEP_SUMMARY="$work/summary.md" \
+			bash ci/deploy/push-built-closure.sh --gcroots "$work/roots" --codetracer --flake-inputs \
+			>"$work/out.log" 2>&1 || rc=$?
+	else
+		rc=0
+		env PATH="$work/bin:$PATH" GITHUB_REF_NAME="$ref" ATTIC_ENDPOINT=x ATTIC_CACHE=c ATTIC_TOKEN= \
+			GITHUB_STEP_SUMMARY="$work/summary.md" \
+			bash ci/deploy/push-built-closure.sh --gcroots "$work/roots" --codetracer --flake-inputs \
+			>"$work/out.log" 2>&1 || rc=$?
+	fi
+	check "token ${tok}, '${ref}': exits 0" "token ${tok}, '${ref}': exited ${rc}" test "$rc" = 0
+	check "token ${tok}, '${ref}': no attic command ran" "token ${tok}, '${ref}': attic ran: $(cat "$work/attic.log" 2>/dev/null)" \
+		test ! -e "$work/attic.log"
+	check "token ${tok}, '${ref}': the summary is exactly the one line" \
+		"token ${tok}, '${ref}': summary is '$(cat "$work/summary.md" 2>/dev/null)'" \
+		test "$(cat "$work/summary.md" 2>/dev/null)" = "built, NOT uploaded: no upload login" -a "$(wc -l <"$work/summary.md" 2>/dev/null)" = 1
+done
+rm -f "$work/summary.md"
+rc=0
+env -u ATTIC_TOKEN -u GITHUB_STEP_SUMMARY PATH="$work/bin:$PATH" GITHUB_REF_NAME=agents ATTIC_ENDPOINT=x ATTIC_CACHE=c \
+	bash ci/deploy/push-built-closure.sh --flake-inputs >"$work/out.log" 2>&1 || rc=$?
+check "without a login and without GITHUB_STEP_SUMMARY: exits 0" "exited ${rc}" test "$rc" = 0
+echo "with a login the upload path is unchanged and the summary is untouched"
+rm -f "$work/summary.md"
+check "exits 0" "exited non-zero: $(cat "$work/out.log")" run GITHUB_REF_NAME=agents GITHUB_STEP_SUMMARY="$work/summary.md"
+check "logs in and pushes all three sets" "pushed $(pushes) set(s): $(cat "$work/attic.log")" \
+	grep -q '^login --set-default codetracer-ci https://cache.example t' "$work/attic.log"
+test "$(pushes)" = 3 || fail "with a login: expected 3 pushes, saw $(pushes)"
+check "writes no summary line" "wrote a summary with a login: $(cat "$work/summary.md" 2>/dev/null)" test ! -e "$work/summary.md"
 
 echo "a failure never fails the job"
 touch "$work/attic-fail"
