@@ -29,6 +29,12 @@
 #                       the customer. It gets CT_DEVICE_URI and
 #                       CT_DEVICE_USER_CODE in its environment. Without it the
 #                       script prints the code and waits for a person.
+#   --end-entitlement CMD   optional: a command that ends the customer's
+#                       entitlement at the demo. With `ask` the script waits
+#                       for Enter instead, while somebody ends it in the
+#                       console. ct then fetches again in the same home and
+#                       must keep the licence it holds, byte for byte. Without
+#                       the option this step is left out, and the script says so.
 #   --staged-not-before UNIX   optional: the not_before of a staged renewal;
 #                       the script then checks it is held, and applied at that
 #                       time (the debug build's test clock; no check is
@@ -39,10 +45,10 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-descriptor="" server="" keyring="" approve="" staged_not_before=""
+descriptor="" server="" keyring="" approve="" staged_not_before="" end_entitlement=""
 while [ $# -gt 0 ]; do
 	case "$1" in
-	--descriptor | --server | --keyring | --approve | --staged-not-before)
+	--descriptor | --server | --keyring | --approve | --staged-not-before | --end-entitlement)
 		[ $# -ge 2 ] || {
 			echo "$1 needs a value" >&2
 			exit 64
@@ -52,6 +58,7 @@ while [ $# -gt 0 ]; do
 	--server) server="$2" ;;
 	--keyring) keyring="$2" ;;
 	--approve) approve="$2" ;;
+	--end-entitlement) end_entitlement="$2" ;;
 	--staged-not-before) staged_not_before="$2" ;;
 	*)
 		echo "unknown argument: $1" >&2
@@ -221,17 +228,48 @@ renewed="$(sed -n "s/^$expiry_key=//p" "$session")"
 [ "${renewed:-1}" -gt "$(date +%s)" ] || fail "step 4: the sign-in was not renewed"
 echo "  renewed"
 
-# --- 5. the staged renewal --------------------------------------------------------
+# --- 5. the entitlement ends, the licence stays --------------------------------------
+# Ending an entitlement means that no renewal is signed. The licence held runs
+# to its own end.
+if [ -n "$end_entitlement" ]; then
+	step "5. the entitlement ends; ct fetches again and keeps its licence"
+	cp "$licence" "$home/licence.before"
+	holder="$(grep -E '^User:' "$home/status.log")" || fail "step 5: no holder was shown"
+	expires="$(grep -E '^Expires:' "$home/status.log")" || fail "step 5: no end date was shown"
+	if [ "$end_entitlement" = ask ]; then
+		read -r -p "  End the customer's entitlement in the console, then press Enter. " _ ||
+			fail "step 5: nobody pressed Enter"
+	else
+		bash -c "$end_entitlement" || fail "step 5: the --end-entitlement command failed"
+	fi
+	activate "step 5"
+	cmp -s "$home/licence.before" "$licence" || fail "step 5: the licence file changed"
+	"$CT" check-license >"$home/status-after.log" 2>&1 || {
+		cat "$home/status-after.log" >&2
+		fail "step 5: ct check-license"
+	}
+	grep -Eq '^Status: +valid$' "$home/status-after.log" || fail "step 5: the licence is not valid"
+	for shown in "$holder" "$expires"; do
+		grep -Fxq "$shown" "$home/status-after.log" ||
+			fail "step 5: ct check-license no longer shows: $shown"
+	done
+	sed 's/^/  /' "$home/status-after.log"
+	echo "  the same licence file, byte for byte"
+else
+	step "5. left out: no --end-entitlement given"
+fi
+
+# --- 6. the staged renewal --------------------------------------------------------
 if [ -n "$staged_not_before" ]; then
-	step "5. the staged renewal is held, then applied at its not_before"
+	step "6. the staged renewal is held, then applied at its not_before"
 	staged_dir="$XDG_CONFIG_HOME/codetracer/license-staged"
-	[ -n "$(ls -A "$staged_dir" 2>/dev/null)" ] || fail "step 5: no renewal was staged"
+	[ -n "$(ls -A "$staged_dir" 2>/dev/null)" ] || fail "step 6: no renewal was staged"
 	before="$("$REPLAY" license install --staged-only --now "$((staged_not_before - 1))")"
 	echo "  before: $before"
-	grep -q '"outcome":"kept"' <<<"$before" || fail "step 5: applied too early"
+	grep -q '"outcome":"kept"' <<<"$before" || fail "step 6: applied too early"
 	after="$("$REPLAY" license install --staged-only --now "$staged_not_before")"
 	echo "  at not_before: $after"
-	grep -q '"outcome":"applied"' <<<"$after" || fail "step 5: not applied at not_before"
+	grep -q '"outcome":"applied"' <<<"$after" || fail "step 6: not applied at not_before"
 fi
 
 step "PASSED"
