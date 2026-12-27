@@ -210,10 +210,15 @@ proc renderExtensionsPage*[R, E](
   let titleRow = r.createElement("div")
   r.setAttribute(titleRow, "class", "ct-ext-title-row")
 
+  # The title with the marketplace's address under it: one block, so the
+  # notice and Refresh still wrap as a group beside it (part105).
+  let titleBlock = r.createElement("div")
+  r.setAttribute(titleBlock, "class", "ct-ext-title-block")
+
   let titleEl = r.createElement("h2")
   r.setAttribute(titleEl, "class", "ct-ext-title")
   r.appendChild(titleEl, r.createTextNode("Extensions Marketplace"))
-  r.appendChild(titleRow, titleEl)
+  r.appendChild(titleBlock, titleEl)
 
   let urlBadge = r.createElement("span")
   r.setAttribute(urlBadge, "class", "ct-ext-url-badge")
@@ -224,7 +229,8 @@ proc renderExtensionsPage*[R, E](
     r.setAttribute(urlBadge, "title", u)
     r.setAttribute(urlBadge, "data-registry-url", u)
     r.setTextContent(urlBadge, formatRegistryBadge(u) & cached)
-  r.appendChild(titleRow, urlBadge)
+  r.appendChild(titleBlock, urlBadge)
+  r.appendChild(titleRow, titleBlock)
 
   # Status / error toast pill inline in title row (prevents vertical layout jump)
   # The words sit in their own span so a narrow page can cut them with "…"

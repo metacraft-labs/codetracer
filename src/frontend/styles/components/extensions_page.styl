@@ -68,21 +68,35 @@ EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
 .ct-ext-title-row
   display: flex
   flex-wrap: wrap
-  align-items: center
+  // Top, not centre: Refresh lines up with the title's line, not with the
+  // title and the address under it (part105, D-121 rule 1: 8px down).
+  align-items: flex-start
   gap: CONTROL_GAP
   min-width: 0
   min-height: CONTROL_HEIGHT_MD
+
+// The title with the marketplace's address under it (part105): it was
+// beside the title, on the same line.  The title's line is as tall as
+// Refresh (24px), so the two sit on one line.
+.ct-ext-title-block
+  display: flex
+  flex-direction: column
+  min-width: 0
+  max-width: 100%
 
 .ct-ext-title
   margin: 0
   font-size: ext-rem(type-ui-size-heading-sm)
   font-weight: EXT_HEADING_WEIGHT
   color: colors-ui-text-primary-headings
+  line-height: CONTROL_HEIGHT_MD
   white-space: nowrap
 
 // Which marketplace the list comes from: quiet text, not a pill.
 .ct-ext-url-badge
+  display: block
   min-width: 0
+  line-height: ext-rem(type-ui-lineheight-caption-md)
   overflow: hidden
   text-overflow: ellipsis
   white-space: nowrap
