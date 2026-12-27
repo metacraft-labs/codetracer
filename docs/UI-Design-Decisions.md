@@ -3891,6 +3891,17 @@ the code editor and the welcome screens.
    a fixed 32px left the Sequence Diagram's 24px controls 23px, so the
    panel cut off their top edge (Nikolay, 2026-12-26). Rows scrolled partly
    out of a list are not cuts.
+7. **The scrollbar starts under the header** (Nikolay, 2026-12-27: Low Level
+   Code's bar ran up beside its "sync on" header). A panel's header never
+   has a scrollbar beside it. A toolbar does not scroll away with the
+   content: the panel's box does not scroll, its list does (CI's run list
+   and sign-in card scroll under its Refresh row). A header pinned at the
+   top of a list (`position: sticky`, the list's first child: Low Level
+   Code's header, the Sequence Diagram's participants, the Tests panel's
+   columns) has the list's bar start under it: `ui/panel_scrollbars.nim`
+   (`pinnedHeadPx`) starts the drawn bar at the header's bottom edge.
+   Group headers pinned while their group scrolls past (Unified Diff's file
+   headers) are part of the list, not a header over it.
 
 New toolbars take the shared row `.ct-panel-toolbar`
 (`shared_components.styl`) and get these rules for free. Older toolbars keep
@@ -3908,6 +3919,10 @@ every panel the recording can show. Two shapes it reads as the rules mean
 box with rounded corners) is where the content starts, not the text 8px
 inside it; and a breadcrumb trail (its controls inside a `<nav>`) grows from
 the left, so it must not pass the 8px line on the right but need not reach it.
+For rule 7 it fills each list that holds a pinned header with a tall block,
+scrolls it 1px so the bar shows, and measures the drawn bar's top against
+the header's bottom; a toolbar that shares its scrolling box with content
+fails outright.
 
 ```guard
 src/frontend/styles/components/shared_components.styl :: .ct-panel-toolbar
@@ -3926,6 +3941,9 @@ src/frontend/styles/components/extensions_page.styl :: D-121: no top padding
 src/frontend/styles/components/request_panel.styl :: 8px under the controls to the line (D-121
 ci/test/panel-spacing.cjs :: __ctPanelRules
 ci/test/panel-spacing.cjs :: __ctFindCuts
+ci/test/panel-spacing.cjs :: __ctFindScrollOverHeader
+src/frontend/ui/panel_scrollbars.nim :: proc pinnedHeadPx
+src/frontend/styles/components/ci_panel.styl :: The panel itself does not scroll
 ```
 
 ### D-122: A squeezed pane tab becomes a "⋯"
