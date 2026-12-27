@@ -61,7 +61,7 @@ globalThis.__ctMeasurePanel = function (c) {
   // A thin loading / progress line across the top (Call Trace while it
   // loads) is meant to run edge to edge: it is not the panel's first row.
   const thinBar = el => { const b = el.closest('[class*=loading], [class*=progress]'); return !!b && b.getBoundingClientRect().height <= 4; };
-  const skip = el => el.closest('[class*=scrubber], .empty-overlay, .ct-selected-outline, [class*=-empty], .ct-empty-state') || thinBar(el);
+  const skip = el => el.closest('[class*=scrubber], .empty-overlay, .ct-selected-outline, [class*=-empty], [class*=-absence], .ct-empty-state') || thinBar(el);
   const hasPaint = el => {
     if (isControl(el)) return true;
     for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) return true;
@@ -83,7 +83,7 @@ globalThis.__ctMeasurePanel = function (c) {
     if (r.bottom <= cr.top + 1 || r.top >= cr.bottom || r.right <= cr.left || r.left >= cr.right) continue;
     items.push({ el, r });
   }
-  const emptyMsg = c.querySelector('[class*=-empty], .empty-overlay, .ct-empty-state');
+  const emptyMsg = c.querySelector('[class*=-empty], [class*=-absence], .empty-overlay, .ct-empty-state');
   if (!items.length) return { empty: true, emptyMsg: !!emptyMsg };
   const isText = el => { for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) return true; return false; };
   const d = el => el.tagName.toLowerCase() + (el.classList.length ? '.' + [...el.classList].slice(0, 2).join('.') : '');

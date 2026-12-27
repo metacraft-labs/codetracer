@@ -71,7 +71,7 @@ from isonim/web/dom_api as isonim_dom import nil
 import isonim/core/[signals, computation]
 import isonim/viewmodel
 
-const ExpectedChecks = 10
+const ExpectedChecks = 11
 
 var checks = 0
 var failedChecks = 0
@@ -145,7 +145,11 @@ let vm = testResultsVMOf(tab0)
 scenario "the pane's renderer creates the tab's ViewModel, and the pane draws it":
   ck not createdBeforeMount
   ck not vm.isNil
-  ck queryText(host, ".test-results-headline") == "no tests found"
+  # No tests: the centred sentence is the pane's one message, and the
+  # headline above it is blank (D-78, part89).
+  ck queryText(host, ".test-results-headline") == ""
+  ck queryText(host, ".test-results-empty:not(.hidden)") ==
+    "No tests found in this project."
 
 scenario "CONTROL: before a re-render, the pane follows the ViewModel":
   vm.catalog.val = @[testItem("one")]

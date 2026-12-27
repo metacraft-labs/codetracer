@@ -19,7 +19,9 @@
 ##             span.low-level-code-instruction-name    "BRILLIG"
 ##             span.low-level-code-instruction-args    "CALL func: 0, ..."
 ##             span.constraints-where                  "src/main.nr:4"
-##     div.constraints-provenance  text how the counts were obtained
+##     div.constraints-provenance  how the counts were obtained:
+##       span.constraints-command  "nargo info --json" (when it names one)
+##       text                      ", run just now"
 ##     div.constraints-absence[.hidden]
 ##       text  why there are no counts
 ##
@@ -143,6 +145,18 @@ proc containerClass*(report: ConstraintReport): string =
   else:
     ConstraintsContainerClass
 
+proc provenanceParts*(provenance: string): tuple[command, rest: string] =
+  ## The provenance line split into the command it names and the words after
+  ## it: `"nargo info --json, run just now"` is `("nargo info --json",
+  ## ", run just now")`. The command is a command line, so it is set in the
+  ## code face (typography rule); the rest is words. A line that does not start
+  ## with a `nargo` command is all words. The text is unchanged either way.
+  let comma = provenance.find(", ")
+  if provenance.startsWith("nargo ") and comma > 0:
+    (provenance[0 ..< comma], provenance[comma .. ^1])
+  else:
+    ("", provenance)
+
 # ---------------------------------------------------------------------------
 # The panel, under any renderer (Shared-DOM-Front-Ends D3)
 # ---------------------------------------------------------------------------
@@ -261,6 +275,10 @@ proc renderFunctions[R, N](r: R; vm: ConstraintsVM; into: N) =
       r.appendChild(listing, body)
     r.appendChild(into, listing)
 
+const ConstraintsNoCircuitText* = "No circuit to measure."
+  ## The pane's centred line when the report lists no function and states no
+  ## reason (the headline's "no circuit" arm).
+
 proc renderConstraintsPanel*[R, N](r: R; vm: ConstraintsVM): N =
   ## The Constraints panel, mounted on the desktop by `ui/panel_host`.
   # Bound where instantiated: on JS this module also sees WebRenderer's.
@@ -286,8 +304,16 @@ proc renderConstraintsPanel*[R, N](r: R; vm: ConstraintsVM): N =
 
     r.setAttribute(panel, "class", containerClass(report))
 
+    # ONE MESSAGE IN AN EMPTY PANEL (D-78, part89). With no function to
+    # list, the centred line below is the pane's message, so the headline
+    # ("unavailable", "no circuit") is not drawn above it. With rows, the
+    # headline is the totals, as before.
+    let empty = report.functions.len == 0
     r.clearChildren(headlineNode)
-    r.appendChild(headlineNode, r.createTextNode(vm.headline.val))
+    if not empty:
+      r.appendChild(headlineNode, r.createTextNode(vm.headline.val))
+    r.setAttribute(headlineNode,
+      "class", if empty: "constraints-headline hidden" else: "constraints-headline")
 
     let notice = listingNoticeFor(report)
     r.clearChildren(noticeNode)
@@ -302,14 +328,25 @@ proc renderConstraintsPanel*[R, N](r: R; vm: ConstraintsVM): N =
 
     r.clearChildren(provenanceNode)
     if report.provenance.len > 0:
-      r.appendChild(provenanceNode, r.createTextNode(report.provenance))
+      let (command, rest) = provenanceParts(report.provenance)
+      if command.len > 0:
+        let commandNode = ui(r):
+          span(class = "constraints-command"):
+            text command
+        r.appendChild(provenanceNode, commandNode)
+      r.appendChild(provenanceNode, r.createTextNode(rest))
       r.setAttribute(provenanceNode, "class", "constraints-provenance")
     else:
       r.setAttribute(provenanceNode, "class", "constraints-provenance hidden")
 
     r.clearChildren(absenceNode)
-    if report.absence.len > 0:
-      r.appendChild(absenceNode, r.createTextNode(report.absence))
+    # No reason given and nothing to list ("no circuit"): the pane still says
+    # so in the middle, not only at the top left.
+    let line = if report.absence.len > 0: report.absence
+               elif empty: ConstraintsNoCircuitText
+               else: ""
+    if line.len > 0:
+      r.appendChild(absenceNode, r.createTextNode(line))
       r.setAttribute(absenceNode, "class", "constraints-absence")
     else:
       r.setAttribute(absenceNode, "class", "constraints-absence hidden")

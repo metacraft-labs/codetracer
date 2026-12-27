@@ -13,7 +13,8 @@
 
 ns9-row-padding = 0.125rem 0.5rem
 
-// `colors-ui-surface-base-card` AND NOT `colors-ui-surface-hover-panel`, which
+// `colors-ui-surface-base-panel` (`base-card` until part92) AND NOT
+// `colors-ui-surface-hover-panel`, which
 // is what these rules said and which IS NOT A TOKEN. Nothing in
 // `styles/generated/{brand,alias,mapped}.styl` defines it, and Stylus emits an
 // unknown identifier verbatim rather than failing — so `background-color:
@@ -361,15 +362,75 @@ TEST_MARK_REFRESH = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000
 // Constraints
 // ---------------------------------------------------------------------------
 
-.constraints-row
+// ON THE DESIGN SYSTEM (part92). This pane's text follows the typography rule
+// (`docs/foundations/typography.md`) and D-58's sizes:
+//
+// - What the compiler named (a function, a file and line, a command, an
+//   opcode) is Space Mono, 16px on a 24px line. Words and counts are Space
+//   Grotesk. Notes beside the data are 14px.
+// - Grey text takes the grey TEXT COLOURS (caption, label-subtle), never a
+//   see-through copy of the label colour. The kind label of an unconstrained
+//   row was 0.5 × 0.75 opaque and measured 2.5:1 on the panel; the grey text
+//   colours here are 4.7:1 (label-subtle) to 8.8:1 (label).
+// - Weight: 300 in dark, 400 in light. The dark theme has no weight above 300.
+//   Set on the pane's CHILDREN, not on `.constraints`: the container is also a
+//   `.component-container`, which `shared_widgets.styl` pins to 400 with
+//   `!important`, so a weight on the container never takes. Space Mono has
+//   no 300 cut and stays at 400 (typography rule).
+//
+// The rules below come after the ones this pane shares with Test Results and
+// override them for this pane only, so Test Results is untouched.
+.constraints > *
+  font-weight: by-mode(300, 400)
+
+// The pane's first row (D-121): 24px, nothing above it but the panel's 8px.
+// It had 6px of its own on top, a 16px size and 0.75 opacity.
+.constraints-headline
+  padding: 0 PANEL_INSET
+  font-size: 0.875rem
+  line-height: 1.5rem
+  color: colors-ui-text-primary-label
+  opacity: 1
+
+// The two notes. The listing notice: totals with no rows behind them, which of
+// the two kinds of answer the pane holds (`listingNoticeFor`). The provenance:
+// how the counts were obtained.  14px caption grey, on whole pixels (was 0.85em = 13.6px at 0.6).
+.constraints-listing-notice,
+.constraints-provenance
+  padding: 0.25rem PANEL_INSET
+  font-size: 0.875rem
+  line-height: 1.25rem
+  color: colors-ui-text-primary-caption
+  opacity: 1
+
+// The command in the provenance line ("nargo info --json") is a command line.
+.constraints-command
+  font-family: FONT_CODE
+
+// ONE SET OF COLUMNS FOR EVERY ROW: name | kind | count | where.
+//
+// Each row used to be its own grid with `auto` columns, so each sized its own
+// kind and where columns: "acir" sat left of "unconstrained", 21 / 183 / 8 did
+// not line up, and the one row with a `where` pushed its other columns left.
+// The columns now belong to the body, and each function block and its count
+// row take them over (`subgrid`), so every row shares one geometry.  The
+// opcode listing spans all four and lays itself out (see below).
+//
+// The count is right-aligned so a column of numbers reads as a column of
+// numbers; `where` is the line that declares the function (PLAT-62), empty
+// for one no source declares.
+.constraints-body
   display: grid
-  // name | kind | count | where.  The count is right-aligned so a column of
-  // numbers reads as a column of numbers; `where` is the line that declares
-  // the function (PLAT-62), empty for one no source declares.
-  grid-template-columns: minmax(0, 1fr) auto 4em auto
+  grid-template-columns: minmax(0, 1fr) auto auto auto
+
+.constraints-row
+  grid-column: 1 / -1
+  display: grid
+  grid-template-columns: subgrid
   align-items: baseline
-  column-gap: 0.375rem
-  padding: ns9-row-padding
+  column-gap: PANEL_INSET
+  padding: 0 PANEL_INSET
+  line-height: 1.5rem
 
   // The list hover (LIST_HOVER_BG, button.styl).
   &:hover
@@ -384,8 +445,10 @@ TEST_MARK_REFRESH = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000
   background-color: colors-ui-surface-primary-secondary-hover
 
 .constraints-where
-  opacity: 0.6
-  font-size: 0.85em
+  font-family: FONT_CODE
+  font-size: 0.875rem
+  line-height: 1.25rem
+  color: colors-ui-text-primary-caption
   white-space: nowrap
 
 // An opcode's line ends its row, past the operands.
@@ -405,20 +468,33 @@ TEST_MARK_REFRESH = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000
   opacity: 0.45
 
 .constraints-name
+  font-family: FONT_CODE
+  font-size: 1rem
   overflow: hidden
   text-overflow: ellipsis
   white-space: nowrap
 
 .constraints-kind
-  opacity: 0.5
-  font-size: 0.8em
+  font-size: 0.875rem
+  // 20px, so its baseline lines up with the 16px name's inside the 24px row
+  // without making the row taller.
+  line-height: 1.25rem
+  color: colors-ui-text-primary-caption
+  white-space: nowrap
 
 .constraints-count
+  font-size: 1rem
+  // 20px like the kind: Space Grotesk's baseline sits lower than the name's
+  // Space Mono, and a 24px box aligned to it made the row 25px.
+  line-height: 1.25rem
   text-align: right
   font-variant-numeric: tabular-nums
 
-.constraints-row.unconstrained
-  opacity: 0.75
+// An unconstrained function costs nothing to prove, so its name and count
+// step down to the subtle label colour (was the whole row at 0.75 opacity).
+.constraints-row.unconstrained .constraints-name,
+.constraints-row.unconstrained .constraints-count
+  color: colors-ui-text-primary-label-subtle
 
 // ---------------------------------------------------------------------------
 // The generated code itself
@@ -428,8 +504,9 @@ TEST_MARK_REFRESH = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000
 // dim together. Without the wrapper a long listing would separate a heading
 // from the rows it heads the moment the pane scrolled.
 .constraints-function
-  display: flex
-  flex-direction: column
+  grid-column: 1 / -1
+  display: grid
+  grid-template-columns: subgrid
 
 // The count row is the listing's heading, so it stops being a table row and
 // starts looking like one: it sticks to the top of the pane while its opcodes
@@ -439,7 +516,17 @@ TEST_MARK_REFRESH = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000
   position: sticky
   top: 0
   z-index: 1
-  background-color: colors-ui-surface-base-card
+  // Opaque, so the opcodes scrolling under it do not show through, and in the
+  // panel's own colour.  It was `base-card`, which painted every count row as
+  // a darker band (#262626 on the #282828 panel), and as the later rule it
+  // also beat the row's hover and selected grounds, so neither ever showed.
+  background-color: colors-ui-surface-base-panel
+
+  &:hover
+    background-color: LIST_HOVER_BG
+
+  &.selected
+    background-color: colors-ui-surface-primary-secondary-hover
 
 // MONOSPACE, because these are the compiler's characters. The pane's default
 // is SpaceGrotesk, which is proportional — operand lists like `[w0 - w1]` and
@@ -447,9 +534,18 @@ TEST_MARK_REFRESH = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000
 // listing whose columns do not line up is harder to read than the count it
 // replaced.
 .constraints-opcodes
-  font-family: monospace
-  font-size: 0.85em
+  font-family: FONT_CODE
+  font-size: 1rem
+  line-height: 1.5rem
   padding: 0
+
+// It spans the body's four columns but takes no part in sizing them: a long
+// opcode line would otherwise widen the name column past the pane and push
+// the counts out of sight.  The lines still overflow, and the pane scrolls
+// sideways (the listing's own rule, below).
+.constraints-opcodes.low-level-code-instructions
+  grid-column: 1 / -1
+  min-width: 0
 
 // The Low Level Code pane's row, re-columned for this pane's width.
 //
@@ -480,6 +576,12 @@ TEST_MARK_REFRESH = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000
   // asserts, so the pane scrolls horizontally instead.
   white-space: nowrap
 
+// No piece of an opcode line shrinks. The line is wider than the pane and
+// scrolls sideways; left to shrink, the opcode name gave way down to its
+// 4.5em minimum and `BLACKBOX::RANGE` ran into its operands.
+.constraints-opcode.low-level-code-instruction > *
+  flex-shrink: 0
+
 // The gutter is the one fixed column: a ragged left edge on the opcodes would
 // undo the reason for numbering them.
 .constraints-opcode .low-level-code-instruction-offset
@@ -489,14 +591,6 @@ TEST_MARK_REFRESH = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000
   text-align: right
   font-variant-numeric: tabular-nums
   // Dimmer than the opcode it numbers, and no more: the gutter is for finding
-  // your place, and at the Low Level Code pane's own 0.65 it competes with the
-  // instruction beside it.
-  opacity: 0.5
-
-// Totals with no rows behind them. Says which of the two kinds of answer the
-// pane is holding; see `listingNoticeFor`.
-.constraints-listing-notice
-  padding: 0.375rem 0.5rem
-  font-size: 0.85em
-  line-height: 1.35
-  opacity: 0.6
+  // your place.  The caption grey, as a gutter's numbers (was 0.5 opacity).
+  color: colors-ui-text-primary-caption
+  opacity: 1

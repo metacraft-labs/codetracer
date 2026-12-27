@@ -217,7 +217,11 @@ proc renderFrameViewerPanel*[R, N](r: R; vm: FrameViewerVM): N =
               alt = imageAltText(vm),
               display = imageDisplay(vm))
         tdiv(class = "frame-viewer-side-panel"):
-          tdiv(class = "frame-viewer-selected-pixel"):
+          # ONE MESSAGE IN AN EMPTY PANEL (D-78, part89): "No pixel
+          # selected" is not drawn above the centred "No draw calls"; the
+          # line shows once a pixel is picked ("Pixel x, y").
+          tdiv(class = "frame-viewer-selected-pixel",
+               display = displayIf(vm.selectedPixel.val.isSome)):
             text selectedPixelText(vm)
           tdiv(class = "frame-viewer-draw-calls"):
             tdiv(class = "frame-viewer-draw-calls-header"):

@@ -7,6 +7,8 @@
 ##   div.component-container.test-results
 ##     div.test-results-header
 ##       div.test-results-headline    text "5 tests, not run yet"
+##                                    (blank when there are no tests: the
+##                                    centred sentence says it, D-78)
 ##       div.test-results-run-btn[.disabled]   click -> vm.startRun()
 ##     div.test-results-body
 ##       div.test-results-row[.not-run|.passed|.failed|…]   (one per test)
@@ -372,8 +374,16 @@ proc renderTestResultsPanel*[R, N](r: R; vm: TestResultsVM): N =
     let absence = vm.runAbsence.val
     let failures = vm.runFailure.val
 
+    # ONE MESSAGE IN AN EMPTY PANE (D-78, part89). With no tests at all the
+    # centred sentence below is the pane's message, so the headline's last
+    # arm ("no tests found") is not drawn on top of it: an empty panel says
+    # its one thing once, in the middle. The ▶ keeps its place in the row.
+    # Every other arm ("running…", "run failed, no tests ran") stays the
+    # headline, and the centred sentence does not show under it.
+    let noTests = rows.len == 0 and vm.headline.val == NoTestsHeadline
     r.clearChildren(headlineNode)
-    r.appendChild(headlineNode, r.createTextNode(vm.headline.val))
+    if not noTests:
+      r.appendChild(headlineNode, r.createTextNode(vm.headline.val))
 
     r.setAttribute(runButton, "class", runButtonClass(vm))
     r.setAttribute(runButton, "title", runButtonTitle(vm))
@@ -400,7 +410,7 @@ proc renderTestResultsPanel*[R, N](r: R; vm: TestResultsVM): N =
     else:
       r.setAttribute(absenceNode, "class", "test-results-absence hidden")
 
-    if rows.len == 0:
+    if noTests:
       r.setAttribute(emptyContainer, "class", "test-results-empty")
     else:
       r.setAttribute(emptyContainer, "class", "test-results-empty hidden")

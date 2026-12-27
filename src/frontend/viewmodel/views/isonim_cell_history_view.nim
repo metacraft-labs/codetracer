@@ -156,6 +156,14 @@ proc renderCellHistoryPanel*[R, N](
   createRenderEffect proc() =
     r.setStyle(emptyEl, "display", displayIf(vm.showsEmptyHint()))
 
+  # ONE MESSAGE IN AN EMPTY PANEL (D-78, part89). Until a cell is picked the
+  # header would only say "No cell selected" above the centred "Click a
+  # terminal cell", so the bar (and its line) is not drawn: the centred hint
+  # is the panel's one message. It comes back with the cell's
+  # "Event <e> · Cell (<c>, <r>)".
+  createRenderEffect proc() =
+    r.setStyle(header, "display", displayIf(vm.selectedCell.val.isSome))
+
   # Reactive entry list (filters redundant blank->blank clear/no-op rows & uses compact 2-line rhythm)
   createRenderEffect proc() =
     let entries = vm.entries.val
