@@ -454,6 +454,11 @@ lint_step "a token refresh reaches NIX_CONFIG" \
 lint_step "a build job pushes its closure, best effort, from dev and agents" \
 	bash ci/test/push-built-closure-test.sh
 
+# Without an upload login the cache-push job ends before it sets anything up,
+# or on dev builds and uploads nothing.
+lint_step "cache-push without an upload login skips its work, or only builds on dev" \
+	bash ci/test/cache-push-login-test.sh
+
 # The TUI and GPUI shards sample their top processes by RSS and upload the log
 # when they fail, so an OOM kill at the runner's cap names its culprit.
 lint_step "a shard that fails uploads what held its memory" \
