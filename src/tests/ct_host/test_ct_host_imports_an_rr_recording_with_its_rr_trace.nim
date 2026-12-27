@@ -3,7 +3,9 @@
 ## `ct host --trace-path <folder>` given an rr recording's folder — the folder
 ## `ct-native-replay record` writes: the rr trace in `rr/` beside a
 ## metadata-only `trace.ct` — imports the recording WITH its rr trace, so the
-## replay of the imported copy is the rr one.
+## replay of the imported copy is the rr one. So does `ct host --trace-path
+## <folder>/trace.ct`, the recording's container file named in its own folder.
+## From any other folder the container file is imported alone.
 ##
 ## ## Why the claim matters
 ##
@@ -32,29 +34,10 @@
 ##
 ## Lane: `ct-host-admission`, the lane of the real `ct host` binary.
 
-import std/[algorithm, os, osproc, strtabs, strutils, times, unittest]
+import std/[algorithm, os, strutils, unittest]
 
 import ../../frontend/tui/tests/fixtures/native_recording
-
-const ImportTimeoutMs = 120_000
-
-proc repoRoot(): string =
-  var dir = currentSourcePath().parentDir
-  while not (dirExists(dir / "src" / "db-backend") and fileExists(dir / "justfile")):
-    let parent = dir.parentDir
-    doAssert parent != dir, "no codetracer checkout above " & currentSourcePath()
-    dir = parent
-  dir
-
-let root = repoRoot()
-let ctBinary = getEnv("CODETRACER_CT_BIN", root / "src" / "build-debug-repro" / "bin" / "ct")
-
-proc importedId(output: string): string =
-  ## The recording id `ct host` prints once the import is done, "" before.
-  const marker = "imported as trace id "
-  let at = output.find(marker)
-  if at < 0: return ""
-  output[at + marker.len .. ^1].splitLines()[0].strip()
+import ./ct_host_trace_import
 
 proc filesUnder(dir: string): seq[string] =
   for path in walkDirRec(dir, relative = true):
@@ -75,44 +58,64 @@ suite "ct host imports an rr recording with its rr trace":
       require fileExists(source / "trace.ct")
       let scratch = getTempDir() / "ct-host-rr-import-" & $getCurrentProcessId()
       removeDir(scratch)
-      createDir(scratch / "tmp")
       defer: removeDir(scratch)
-      var env = newStringTable(modeCaseSensitive)
-      for key, value in envPairs():
-        env[key] = value
-      env["CODETRACER_HOME"] = scratch / "ct-home"
-      env["TMPDIR"] = scratch / "tmp"
-      env["CODETRACER_IN_UI_TEST"] = "1"
-      let logPath = scratch / "ct-host.log"
-      env["CT_TEST_LOG"] = logPath
-      let shell = findExe("sh")
-      doAssert shell.len > 0, "no `sh` on PATH to start `ct host` through"
-      let p = startProcess(shell, workingDir = root, env = env,
-        args = @["-c", "exec >\"$CT_TEST_LOG\" 2>&1; exec \"$@\"", "sh",
-                 ctBinary, "host", "--trace-path", source, "0", "--port=0",
-                 "--idle-timeout=1ms", "--backend-socket-port=0",
-                 "--frontend-socket=0"],
-        options = {})
-      # The import is done when the id is printed; the host that follows is
-      # not this suite's subject, so it is stopped then.
-      let started = epochTime()
-      var output = ""
-      while true:
-        output = try: readFile(logPath) except IOError: ""
-        if output.importedId.len > 0 or p.peekExitCode() != -1 or
-           (epochTime() - started) * 1000 > ImportTimeoutMs:
-          break
-        sleep(200)
-      if p.peekExitCode() == -1:
-        p.terminate()
-        discard p.waitForExit()
-      p.close()
-      checkpoint("ct host output:\n" & output)
-      let id = output.importedId
-      check id.len == 36
-      let imported = scratch / "ct-home" / "data" / id
-      check fileExists(imported / "trace.ct")
+      let imported = hostImport(source, scratch)
+      checkpoint("ct host output:\n" & imported.output)
+      check imported.id.len == 36
+      check fileExists(imported.folder / "trace.ct")
       # THE CLAIM: the rr trace came with it, file for file.
-      check dirExists(imported / "rr")
-      if dirExists(imported / "rr"):
-        check filesUnder(imported / "rr") == filesUnder(source / "rr")
+      check dirExists(imported.folder / "rr")
+      if dirExists(imported.folder / "rr"):
+        check filesUnder(imported.folder / "rr") == filesUnder(source / "rr")
+
+  test "the recording's container file, named in its folder, brings the rr trace":
+    let rec = nativeRecording()
+    if not rec.ok:
+      echo "  ", missingNativePrereq(rec)
+      skip()
+    else:
+      check fileExists(ctBinary)
+      let source = rec.tracePath
+      require dirExists(source / "rr")
+      require filesUnder(source / "rr").len > 0
+      let scratch = getTempDir() / "ct-host-rr-file-import-" & $getCurrentProcessId()
+      removeDir(scratch)
+      defer: removeDir(scratch)
+      let imported = hostImport(source / "trace.ct", scratch)
+      checkpoint("ct host output:\n" & imported.output)
+      check imported.id.len == 36
+      check fileExists(imported.folder / "trace.ct")
+      check dirExists(imported.folder / "rr")
+      if dirExists(imported.folder / "rr"):
+        check filesUnder(imported.folder / "rr") == filesUnder(source / "rr")
+
+  test "a container file among unrelated files brings none of them":
+    let rec = nativeRecording()
+    if not rec.ok:
+      echo "  ", missingNativePrereq(rec)
+      skip()
+    else:
+      check fileExists(ctBinary)
+      let scratch = getTempDir() / "ct-host-lone-file-import-" & $getCurrentProcessId()
+      removeDir(scratch)
+      defer: removeDir(scratch)
+      # A folder that is not the recording's: no path list, and files under
+      # the names a recording's folder uses.
+      const unrelated = "a file that is not the recording's\n"
+      let folder = scratch / "downloads"
+      createDir(folder / "files")
+      createDir(folder / "rr")
+      copyFile(rec.tracePath / "trace.ct", folder / "trace.ct")
+      for name in ["notes.txt", "other.c", "symbols.json",
+                   "macro_sourcemap_main.json", "files" / "x.c", "rr" / "data"]:
+        writeFile(folder / name, unrelated)
+      let imported = hostImport(folder / "trace.ct", scratch)
+      checkpoint("ct host output:\n" & imported.output)
+      check imported.id.len == 36
+      require fileExists(imported.folder / "trace.ct")
+      check readFile(imported.folder / "trace.ct") == readFile(folder / "trace.ct")
+      var copied: seq[string]
+      for name in filesUnder(imported.folder):
+        if readFile(imported.folder / name) == unrelated:
+          copied.add name
+      check copied.join(" ") == ""

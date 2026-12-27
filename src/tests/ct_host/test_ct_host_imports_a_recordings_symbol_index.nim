@@ -30,29 +30,37 @@
 ##
 ## Lane: `ct-host-admission`, the lane of the real `ct host` binary.
 
-import std/[os, osproc, strtabs, strutils, times, unittest]
+import std/[os, unittest]
 
 import ../../frontend/tui/tests/fixtures/native_recording
+import ./ct_host_trace_import
 
-const ImportTimeoutMs = 120_000
+const
+  Index = """[{"name":"main","path":"/src/main.c","line":3,"kind":"function"}]"""
+    ## The index `ct record` writes beside the recording.
+  # …and the Nim compiler's macro source map `db_backend_record` copies to the
+  # recording's root, which the replay loads from the folder it is given:
+  # without it Toggle Macro Expansion answers nothing (codetracer-pm issue
+  # 2026-11-15 "The desktop's Toggle Macro Expansion draws nothing on an rr Nim
+  # recording").
+  MacroMap = """{"schema":2,"expansions":[],"expandedEntries":{}}"""
 
-proc repoRoot(): string =
-  var dir = currentSourcePath().parentDir
-  while not (dirExists(dir / "src" / "db-backend") and fileExists(dir / "justfile")):
-    let parent = dir.parentDir
-    doAssert parent != dir, "no codetracer checkout above " & currentSourcePath()
-    dir = parent
-  dir
+proc scratch(): string =
+  getTempDir() / "ct-host-symbols-import-" & $getCurrentProcessId()
 
-let root = repoRoot()
-let ctBinary = getEnv("CODETRACER_CT_BIN", root / "src" / "build-debug-repro" / "bin" / "ct")
+proc importCopy(rec: NativeRecording, named = ""): HostedImport =
+  ## Import a copy of `rec` that carries both files, giving `ct host` the
+  ## copy's folder, or the file `named` in it. The caller removes `scratch()`.
+  removeDir(scratch())
+  createDir(scratch())
+  let source = scratch() / "recording"
+  copyDir(rec.tracePath, source)
+  writeFile(source / "symbols.json", Index)
+  writeFile(source / "macro_sourcemap_main.json", MacroMap)
+  hostImport(if named.len > 0: source / named else: source, scratch())
 
-proc importedId(output: string): string =
-  ## The recording id `ct host` prints once the import is done, "" before.
-  const marker = "imported as trace id "
-  let at = output.find(marker)
-  if at < 0: return ""
-  output[at + marker.len .. ^1].splitLines()[0].strip()
+proc textOf(path: string): string =
+  if fileExists(path): readFile(path) else: "no file " & path.extractFilename
 
 suite "ct host imports a recording's symbol index and macro source maps":
 
@@ -63,59 +71,27 @@ suite "ct host imports a recording's symbol index and macro source maps":
       skip()
     else:
       check fileExists(ctBinary)
-      let scratch = getTempDir() / "ct-host-symbols-import-" & $getCurrentProcessId()
-      removeDir(scratch)
-      createDir(scratch / "tmp")
-      defer: removeDir(scratch)
-      # A copy of the recording, with the index `ct record` writes beside it.
-      let source = scratch / "recording"
-      copyDir(rec.tracePath, source)
-      const index = """[{"name":"main","path":"/src/main.c","line":3,"kind":"function"}]"""
-      writeFile(source / "symbols.json", index)
-      # …and the Nim compiler's macro source map `db_backend_record` copies
-      # to the recording's root, which the replay loads from the folder it
-      # is given: without it Toggle Macro Expansion answers nothing (codetracer-pm
-      # issue 2026-11-15 "The desktop's Toggle Macro Expansion draws nothing on
-      # an rr Nim recording").
-      const macroMap = """{"schema":2,"expansions":[],"expandedEntries":{}}"""
-      writeFile(source / "macro_sourcemap_main.json", macroMap)
-      var env = newStringTable(modeCaseSensitive)
-      for key, value in envPairs():
-        env[key] = value
-      env["CODETRACER_HOME"] = scratch / "ct-home"
-      env["TMPDIR"] = scratch / "tmp"
-      env["CODETRACER_IN_UI_TEST"] = "1"
-      let logPath = scratch / "ct-host.log"
-      env["CT_TEST_LOG"] = logPath
-      let shell = findExe("sh")
-      doAssert shell.len > 0, "no `sh` on PATH to start `ct host` through"
-      let p = startProcess(shell, workingDir = root, env = env,
-        args = @["-c", "exec >\"$CT_TEST_LOG\" 2>&1; exec \"$@\"", "sh",
-                 ctBinary, "host", "--trace-path", source, "0", "--port=0",
-                 "--idle-timeout=1ms", "--backend-socket-port=0",
-                 "--frontend-socket=0"],
-        options = {})
-      let started = epochTime()
-      var output = ""
-      while true:
-        output = try: readFile(logPath) except IOError: ""
-        if output.importedId.len > 0 or p.peekExitCode() != -1 or
-           (epochTime() - started) * 1000 > ImportTimeoutMs:
-          break
-        sleep(200)
-      if p.peekExitCode() == -1:
-        p.terminate()
-        discard p.waitForExit()
-      p.close()
-      checkpoint("ct host output:\n" & output)
-      let id = output.importedId
-      check id.len == 36
-      let imported = scratch / "ct-home" / "data" / id
-      check fileExists(imported / "trace.ct")
-      # THE CLAIM: the symbol index came with it.
-      check fileExists(imported / "symbols.json")
-      if fileExists(imported / "symbols.json"):
-        check readFile(imported / "symbols.json") == index
-      check fileExists(imported / "macro_sourcemap_main.json")
-      if fileExists(imported / "macro_sourcemap_main.json"):
-        check readFile(imported / "macro_sourcemap_main.json") == macroMap
+      defer: removeDir(scratch())
+      let imported = importCopy(rec)
+      checkpoint("ct host output:\n" & imported.output)
+      check imported.id.len == 36
+      check fileExists(imported.folder / "trace.ct")
+      # THE CLAIM: the symbol index and the macro source map came with it.
+      check textOf(imported.folder / "symbols.json") == Index
+      check textOf(imported.folder / "macro_sourcemap_main.json") == MacroMap
+
+  test "the container file named in the recording's folder brings them too":
+    let rec = nativeRecording()
+    if not rec.ok:
+      echo "  ", missingNativePrereq(rec)
+      skip()
+    else:
+      check fileExists(ctBinary)
+      defer: removeDir(scratch())
+      let imported = importCopy(rec, "trace.ct")
+      checkpoint("ct host output:\n" & imported.output)
+      check imported.id.len == 36
+      check fileExists(imported.folder / "trace.ct")
+      # THE CLAIM: the symbol index and the macro source map came with it.
+      check textOf(imported.folder / "symbols.json") == Index
+      check textOf(imported.folder / "macro_sourcemap_main.json") == MacroMap
