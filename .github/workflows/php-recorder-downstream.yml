@@ -90,9 +90,9 @@ permissions:
 
 jobs:
   php-recorder-downstream:
-    # The label every other nix job in these repos uses (launcher-recorder-
-    # e2e.yml, cross-repo-tests.yml's recorder-tests).
-    runs-on: [self-hosted, linux, x64] # CIP-5 nix job
+    # An ephemeral runner from the incus pool: each run of this job starts on
+    # a fresh runner.
+    runs-on: [self-hosted, linux, x64, ephemeral, incus] # CIP-5 nix job
     name: codetracer PHP consumers
     # The db-backend test build and codetracer's ci shell dominate; bounded so
     # a hung build frees the runner.
