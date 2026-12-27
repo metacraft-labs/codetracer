@@ -203,7 +203,7 @@ try {
         "1.3.0`01.3.0") `
       "The Cap'n Proto compiler plugins are not pinned to 1.3.0."
     Assert-True `
-      ($nim.Url -ceq "https://nim-lang.org/download/nim-2.2.8_x64.zip") `
+      ($nim.Url -ceq "https://github.com/nim-lang/website/releases/download/downloads/nim-2.2.8_x64.zip") `
       "The Nim artifact URL is not the reviewed official pin."
     Assert-True `
       ($nim.Sha256 -ceq "11fe2415a64a791b899cc78e2eeacdde93b5f122f2fabc447db36d38002bfb8c") `
