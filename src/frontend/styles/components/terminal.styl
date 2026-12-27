@@ -680,14 +680,11 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
         key-focus()
 
   // --- Tools -----------------------------------------------------------------
+  // D-127: "Raw bytes" is the shared switch with its words
+  // (`.ct-switch-button`, toggle.styl). It was a dock button with an icon
+  // and "Raw", brand-tinted while on.
   .terminal-raw-overlay-btn
-    dock-button()
-
-    &.active
-      control-button-active()
-
-  .ct-term-btn-icon
-    mask-icon(ICON_DATA_TRANSFER)
+    font-size: 0.75rem
 
   .terminal-cell-picker-button
     dock-icon-button(ICON_PICKER)

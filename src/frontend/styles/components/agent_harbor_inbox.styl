@@ -75,23 +75,12 @@ AH_ITEM_MARK = 0.5rem
   color: colors-ui-text-primary-label
   white-space: nowrap
 
+// D-127: Auto-switch is the shared switch with its words
+// (`.ct-switch-button`, toggle.styl): "Auto-switch" (narrow: "Auto") and the
+// switch, not words that said ": on" / ": off".
 .ah-auto-switch
-  margin-left: 0.5rem
-  height: CONTROL_HEIGHT_SM
-  padding: 0 0.5rem
-  border: none
-  border-radius: ah-rem(border-border-radius-control)
-  background: transparent
-  color: colors-ui-text-primary-label
-  font-family: inherit
+  margin-left: 0.5rem !important
   font-size: ah-rem(type-ui-size-label-md)
-  white-space: nowrap
-
-  &:hover
-    background: colors-ui-surface-primary-secondary-hover
-
-.ah-auto-switch-on
-  color: colors-ui-text-primary-body
 
 .ah-auto-compact
   display: none

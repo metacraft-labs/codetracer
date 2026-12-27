@@ -145,6 +145,11 @@ const
   AutoOn* = "Auto: on"
   AutoOff* = "Auto: off"
   AutoSwitchTitle* = "Move to the next item after you answer one"
+  AutoSwitchName* = "Auto-switch"
+    ## D-127: the web inbox's words beside its switch; the switch shows
+    ## whether it is on (the terminal and native inboxes keep
+    ## `autoSwitchText`, "Auto-switch: on").
+  AutoName* = "Auto"
   OpenLabel* = "Open"
   SendLabel* = "Send"
   SendDraftLabel* = "Send draft"

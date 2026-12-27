@@ -2948,9 +2948,10 @@ Now it follows the Step List (D-96), its closest sibling:
 - **Pill.** The mapping word (`exact`, `coarse`, `merged`,
   `compiler-generated`, `unmapped`) is the round pill (`ds-badge()`, D-90),
   neutral, with no dot.
-- **Sync toggle.** It is a button: 24px (20px until D-121), 4px corners, 12px words, the shared
-  button look, and the shared active outline while sync is on. "sync off" is
-  the resting button, no longer faded or italic. It sits at the right end of
+- **Sync toggle.** Since D-127 it is the shared switch with its word "Sync"
+  (`.ct-switch-button`), not a button. (Before: a 24px button, 20px until
+  D-121, whose words said "sync on" / "sync off", in the shared active
+  outline while on.) It sits at the right end of
   the panel's own header row, for a disassembly and for Generated C alike, not
   in the tab beside the pin: the tab keeps only title, pin and ×, like every
   other tab (Nikolay, 2026-12-22). Generated C keeps the header row above its
@@ -2980,8 +2981,7 @@ src/frontend/styles/codetracer.styl :: @import "components/low_level_code"
 src/frontend/styles/components/low_level_code.styl :: padding: 0 PANEL_INSET
 src/frontend/styles/components/low_level_code.styl :: LL_CODE = unit(type-editor-size-body-md / 16, 'rem')
 src/frontend/styles/components/low_level_code.styl :: ds-badge(false)
-src/frontend/styles/components/low_level_code.styl :: height: CONTROL_HEIGHT_MD
-src/frontend/styles/components/low_level_code.styl :: control-button-active()
+src/frontend/styles/components/low_level_code.styl :: D-127: the shared switch with its words
 src/frontend/styles/components/low_level_code.styl :: editor-execution-pointer()
 src/frontend/styles/components/low_level_code.styl :: background-color: colors-ui-surface-base-panel
 src/frontend/viewmodel/views/isonim_low_level_code_view.nim :: button(class = syncToggleClass(vm.syncSettings.val.enabled),
@@ -3043,6 +3043,8 @@ in D-105), the caption bar
 (D-47), and the Agent recorder's Record button. The in-code icon buttons
 (D-55) took it in D-110.
 
+(Since D-127 the Sync Scroll buttons, Follow Playhead and the other controls
+that only turn one setting on and off are switches, not buttons.)
 Buttons that drew their own "on" look now use the shared one: the Sync Scroll
 buttons (Event Log, Chronology, Sequence Diagram — Chronology's also takes the
 shared button look at rest and on hover, as its Event Log twin), the Agent
@@ -3368,7 +3370,8 @@ other controls that still drew an older "on". They take the same tint
 - the dropdown buttons that drew their own open look: the Call Trace's process
   picker, the VCS panel's branch button and the new-recording form's recorder
   dropdown
-- Variables' "Hide watches from other processes" toggle (it was the card fill)
+- Variables' "Hide watches from other processes" toggle (it was the card fill;
+  since D-127 it is a switch, not a button)
 - the Agent prompt's "+" while its menu is open (it was the hover fill)
 
 `control-active-line()` and `button-active-line()` are removed: nothing uses
@@ -3392,7 +3395,7 @@ src/frontend/styles/components/chronology.styl :: .ct-chron-chip--active
 src/frontend/styles/components/button.styl :: box-shadow: inset 0 0 0 CONTROL_BORDER_WIDTH ON_TINT_LINE !important
 src/frontend/styles/components/calltrace.styl :: control-button-active()
 src/frontend/styles/components/vcs.styl :: control-button-active()
-src/frontend/styles/components/state.styl :: control-button-active()
+src/frontend/styles/components/state.styl :: "Hide watches from other processes": D-127
 src/frontend/styles/components/welcome_screen.styl :: control-button-active()
 src/frontend/styles/components/agent_harbor_composer.styl :: control-button-active()
 ```
@@ -4126,6 +4129,57 @@ src/frontend/styles/components/vcs.styl :: D-125, the row wraps, not its words
 ci/test/panel-spacing.cjs :: globalThis.__ctFindSqueezes = function (c) {
 ```
 
+### D-127: A control that turns one setting on and off is a switch
+
+Nikolay, 2026-12-27, of the Low Level Code header's "sync on" button: "make
+this component a switcher, not a button." A button that only turns a setting
+on and off told its state two ways at once, neither clearly: its words
+changed ("sync on" / "sync off", "Auto-switch: on") or it took the brand tint
+of a button that is on (D-103). A switch says it with one thing everyone
+reads the same way.
+
+- **A switch with its words.** Such a control is the shared switch
+  (`.ct-toggle`, `toggle.styl`, D-105) with its words before it, the whole
+  row one click target and one keyboard stop: `.ct-switch-button`
+  (`toggle.styl`), a `<button role="switch" aria-checked>`.
+- **The words name the setting and never change.** "Sync", "Sync Scroll",
+  "Follow Playhead", "Follow output", "Hide watches from other processes",
+  "Auto-switch" (narrow: "Auto"). The switch alone says whether it is on.
+- **No box of its own.** No outline, fill or brand tint: the switch is the
+  state. 24px tall (the toolbar row, D-121), 6px between the words and the
+  switch, the small switch (32 × 18px) fixed in rem so it is the same in a
+  14px toolbar and a 12px one. The words take their toolbar's size, 300 in
+  the dark theme. Under the pointer the words brighten and the track takes
+  its hover step; keyboard focus is the shared focus line.
+- **Where it applies today.** Low Level Code "Sync"; "Sync Scroll" in the
+  Event Log, Chronology and Sequence Diagram; Sequence Diagram "Follow
+  Playhead"; the CI log's "Follow output"; Variables' "Hide watches from
+  other processes"; the Agent inbox's "Auto-switch" (panel and pop-over);
+  the Terminal scrubber's "Raw bytes" (was an icon and "Raw").
+- **Still buttons.** A control that picks one of two or more views or
+  filters (Problems' filters, the Sequence Diagram and Chronology chips, Find
+  in Files' Aa / ab / .*, Flow's Raw / Formatted, the Terminal's Hex /
+  ASCII, VCS's Unified Diff), one that opens a menu, and a tool you hold on
+  (the Terminal's cell picker) keep the button with the brand tint when on
+  (D-103).
+- **The terminal and native front ends** keep their words ("sync on",
+  "Auto-switch: on"): a terminal has no switch to draw. The web test
+  binding reads the switch's state and says it in those words, so the
+  shared scenarios read the same on every front end.
+
+```guard
+src/frontend/styles/components/toggle.styl :: D-127: a switch with its words, in a toolbar or a row
+src/frontend/viewmodel/views/isonim_low_level_code_view.nim :: "low-level-code-sync ct-switch-button "
+src/frontend/viewmodel/views/isonim_event_log_view.nim :: "ct-switch-button eventLog-sync-scroll-btn"
+src/frontend/viewmodel/views/isonim_chronology_view.nim :: "ct-switch-button ct-chron-sync-scroll-btn"
+src/frontend/viewmodel/views/isonim_sequence_diagram_view.nim :: "ct-switch-button ct-seq-follow-btn"
+src/frontend/viewmodel/views/isonim_sequence_diagram_view.nim :: "ct-switch-button ct-seq-sync-scroll-btn"
+src/frontend/viewmodel/views/isonim_ci_log_tab_view.nim :: "ct-switch-button ci-autotail-btn"
+src/frontend/viewmodel/views/isonim_state_view.nim :: "ct-switch-button hide-other-process-watches"
+src/frontend/viewmodel/views/isonim_agent_harbor_inbox_view.nim :: "ct-switch-button ah-auto-switch"
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: "ct-switch-button terminal-raw-overlay-btn"
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have
@@ -4158,6 +4212,9 @@ no guard. Reviewers and agents apply them by hand.
   a filled triangle or a typed "▶" / "▾" (D-57).
 - **Drop-downs:** every menu opens inside the app's window, never past its edge.
   Give a new one the shared `dropdown-surface()` look and it does (D-63).
+- **On/off settings:** a control that turns one setting on and off is the
+  shared switch with its words (`.ct-switch-button`), never a button whose
+  words or tint change (D-127).
 - **Select boxes:** never a browser `<select>`; use the design system's
   Dropdown (`renderAgentHarborDropdown`) with `select-trigger()`. Checked (D-88).
 

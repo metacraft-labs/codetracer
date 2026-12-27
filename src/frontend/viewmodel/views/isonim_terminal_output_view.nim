@@ -800,17 +800,24 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.appendChild(viewSeg, linesButton)
   r.appendChild(scrubberBar, viewSeg)
 
-  # Compact `Raw` toggle (replaces Coarse Scrubber track background with live raw byte events)
-  let rawOverlayBtn = el(r, "button", "ct-term-pill-btn terminal-raw-overlay-btn")
+  # The `Raw bytes` switch (replaces the Coarse Scrubber track background
+  # with the live raw byte events). D-127: it turns one setting on and off,
+  # so it is the shared switch with its words (`.ct-switch-button`,
+  # toggle.styl), not an icon-and-"Raw" button tinted when on (Nikolay,
+  # 2026-12-27). The effect below sets only its state.
+  let rawOverlayBtn = el(r, "button", "ct-switch-button terminal-raw-overlay-btn")
   r.setAttribute(rawOverlayBtn, "type", "button")
+  r.setAttribute(rawOverlayBtn, "role", "switch")
   r.setAttribute(rawOverlayBtn, "data-raw-toggle", "overlay")
   r.setAttribute(rawOverlayBtn, "title", "Replace Coarse Scrubber track with Raw byte-event stream")
-  let rawBtnIcon = el(r, "span", "ct-term-btn-icon")
-  r.setStyle(rawBtnIcon, "display", "inline-flex")
-  r.setStyle(rawBtnIcon, "align-items", "center")
-  attachSvgIcon[R, N](r, rawBtnIcon, "raw-stream")
-  r.appendChild(rawOverlayBtn, rawBtnIcon)
-  r.appendChild(rawOverlayBtn, r.createTextNode("Raw"))
+  let rawLabel = el(r, "span", "ct-switch-button-label")
+  r.appendChild(rawLabel, r.createTextNode("Raw bytes"))
+  r.appendChild(rawOverlayBtn, rawLabel)
+  let rawTrack = el(r, "span", "ct-toggle")
+  r.setAttribute(rawTrack, "data-size", "sm")
+  r.setAttribute(rawTrack, "aria-hidden", "true")
+  r.appendChild(rawTrack, el(r, "span", "ct-toggle-thumb"))
+  r.appendChild(rawOverlayBtn, rawTrack)
   r.addEventListener(rawOverlayBtn, "click", proc() = vm.toggleRawOverlay())
   r.appendChild(scrubberBar, rawOverlayBtn)
 
@@ -1015,9 +1022,11 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
                    (if lineShown: " active" else: ""))
 
     r.setAttribute(rawOverlayBtn, "class",
-      "ct-term-pill-btn terminal-raw-overlay-btn" &
+      "ct-switch-button terminal-raw-overlay-btn" &
       (if rawOn or rawFullShown: " active" else: ""))
-    r.setAttribute(rawOverlayBtn, "aria-pressed",
+    r.setAttribute(rawOverlayBtn, "aria-checked",
+      if rawOn or rawFullShown: "true" else: "false")
+    r.setAttribute(rawTrack, "data-checked",
       if rawOn or rawFullShown: "true" else: "false")
     r.setAttribute(scrubberBar, "class",
       "ct-term-scrubber-bar" & (if rawOn: " raw-translucent" else: ""))

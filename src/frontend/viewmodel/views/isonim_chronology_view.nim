@@ -556,14 +556,20 @@ proc renderChronologyPanel*[R, N](r: R; vm: EventLogVM): N =
             text "×"
         tdiv(ref = toolbarControlsHost, class = "ct-chron-toolbar-controls"):
           discard
-        button(class = "ct-chron-sync-scroll-btn",
-               `type` = "button",
+        # D-127: the shared switch with its words, as its Event Log twin.
+        button(class = "ct-switch-button ct-chron-sync-scroll-btn",
+               `type` = "button", role = "switch",
                title = "Synchronize timeline scrolling between Event Log and Sequence Diagram",
-               `aria-pressed` = chronSyncScrollActive(vm),
+               `aria-checked` = chronSyncScrollActive(vm),
                `data-active` = chronSyncScrollActive(vm),
                display = chronSyncScrollDisplay(vm),
                onclick = proc() = vm.toggleSyncScroll()):
-          text "Sync Scroll"
+          span(class = "ct-switch-button-label"):
+            text "Sync Scroll"
+          span(class = "ct-toggle", `data-size` = "sm", `aria-hidden` = "true",
+               `data-checked` = chronSyncScrollActive(vm)):
+            span(class = "ct-toggle-thumb"):
+              discard
       tdiv(ref = chipsHost, class = "ct-chron-chips"):
         discard
       tdiv(ref = headerHost, class = "ct-chron-header"):

@@ -348,43 +348,14 @@ LL_CROSS_REF_BG = mix-ink(colors-ui-surface-base-panel, colors-editor-action-pri
   font-variant-numeric: tabular-nums
   color: colors-ui-text-primary-caption
 
-// The Sync toggle (§3; its state is shown on both settings, not only when
-// off): a button, so the 20px button with 4px corners (D-90), 12px interface
-// words, and the shared active outline while sync is on. Before: an 11px,
-// weight-500 indigo-tinted chip in the tab, a 1px-cornered box in the header,
-// and "sync off" faded to 55 % and set in italics.
-ll-sync-toggle()
-  display: inline-flex
-  align-items: center
-  justify-content: center
-  flex: 0 0 auto
-  // 24px, the toolbar button (D-121; it was 20px).
-  height: CONTROL_HEIGHT_MD
-  padding: 0 PANEL_INSET
-  box-sizing: border-box
-  border-radius: CONTROL_RADIUS
-  control-button()
-  font-family: FONT_UI
-  font-size: 0.75rem
-  font-weight: by-mode(300, 400)
-  font-style: normal
-  line-height: 1
-  white-space: nowrap
-  user-select: none
-
-  &:hover
-    control-button-hover()
-
-  &:focus-visible
-    key-focus()
-
-  &.sync-on
-    control-button-active()
-
+// The Sync switch (§3; GCL-D15: "a toggle, defaulting to on … with a visible
+// state"). D-127: the shared switch with its words (`.ct-switch-button`,
+// toggle.styl), not a button that said "sync on" / "sync off" in the brand
+// tint (Nikolay, 2026-12-27). Before that (D-101): a 24px button; earlier an
+// 11px indigo chip in the tab and "sync off" faded and in italics.
 // The last item of the header row, pushed to its right end.
 .low-level-code-sync
-  ll-sync-toggle()
-  margin-left: auto
+  margin-left: auto !important
 
 // Three causes, three appearances. §4: a suspension the user cannot see is
 // indistinguishable from drift — and "you turned it off", "the mapping ran

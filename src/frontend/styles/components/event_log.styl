@@ -1113,10 +1113,9 @@ html:not([data-focus-mode="mouse"]) .eventLog-column-option:has(> .eventLog-colu
   // The toolbar's own 14px words, as Filter and Columns beside it (every text
   // in the toolbar one size, Nikolay 2026-12-14; D-90 keeps a toolbar's type
   // size over the 24px button's 12px). It was 11px (Nikolay, 2026-12-21).
+  // D-127: Sync Scroll is the shared switch with its words
+  // (`.ct-switch-button`, toggle.styl); on/off is the switch, not the brand
+  // tint of a button that is on.
   .eventLog-sync-scroll-btn
     font-size: 0.875rem
     white-space: nowrap
-
-    // On: the brand tint of every button that is on (D-103).
-    &[data-active="true"]
-      control-button-active()

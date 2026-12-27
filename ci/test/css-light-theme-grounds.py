@@ -191,15 +191,10 @@ MIN_TEXT_CONTRAST = 4.5
 # active text while its accidentally dark fill still makes it readable.
 # The last column preserves the dark stylesheet's existing appearance; the
 # light column is resolved from the design system, never copied from output.
+# (D-127: "Hide watches from other processes" is no longer a button with its
+# own outline and "on" fill: it is the shared switch with its words,
+# `.ct-switch-button` + `.ct-toggle` in toggle.styl, whose colours D-105 pins.)
 WATCH_COLOURS = [
-    (".isonim-state .hide-other-process-watches", "border",
-     "colors-ui-border-primary", "#3a3a3a"),
-    (".isonim-state .hide-other-process-watches", "color",
-     "colors-ui-text-primary-body-subtle", "#b4b4b4"),
-    (".isonim-state .hide-other-process-watches.active", "background-color",
-     "colors-ui-surface-base-card", "#262626"),
-    (".isonim-state .hide-other-process-watches.active", "color",
-     "colors-ui-text-primary-body", "#f3f3f3"),
     (".isonim-state .value-watch.watch-invalid .value-expanded-text", "color",
      "colors-ui-text-primary-body-subtle", "#b4b4b4"),
     (".isonim-state .value-watch.watch-pending .value-expanded-text", "color",

@@ -146,25 +146,14 @@
         right: 0
         bottom: 0
 
-  // "Hide watches from other processes": a small toggle, raised while on.
+  // "Hide watches from other processes": D-127, the shared switch with its
+  // words (`.ct-switch-button`, toggle.styl), 12px words. It was a 20px
+  // outlined button, brand-tinted while on (D-110), and before that raised.
+  // 8px under the watch field (D-121's gap under a toolbar row); on the
+  // switch, not the row, so a hidden switch leaves no gap.
   .hide-other-process-watches
-    margin-top: 0.25rem
-    height: 1.25rem
-    padding: 0 0.625rem
-    // Preserve the dark outline; the light mode uses its border token.
-    border: 0.0625rem solid by-mode(#3a3a3a, colors-ui-border-primary)
-    border-radius: 0.1875rem
-    background-color: transparent
-    font-family: FONT_UI
+    margin-top: PANEL_INSET !important
     font-size: 0.75rem
-    line-height: 1rem
-    white-space: nowrap
-    color: colors-ui-text-primary-body-subtle
-
-    // D-110: on, the brand tint of every button that is on (D-103); it was
-    // the raised card fill.
-    &.active
-      control-button-active()
 
   // A watch the stop cannot answer stays in the list, its value cell
   // carrying the reason in a muted colour; a watch still waiting for its

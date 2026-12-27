@@ -835,7 +835,9 @@ proc eventLogSyncScrollActive(vm: EventLogVM): string =
   else: "false"
 
 proc eventLogSyncScrollClass(vm: EventLogVM): string =
-  let base = "ct-button-md-secondary eventLog-sync-scroll-btn"
+  ## D-127: the shared switch with its words (`.ct-switch-button`,
+  ## toggle.styl), not a button that turned brand-tinted when on.
+  let base = "ct-switch-button eventLog-sync-scroll-btn"
   if not vm.syncScrollEnabled.isNil and vm.syncScrollEnabled.val:
     base & " active"
   else:
@@ -910,13 +912,18 @@ proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
             text EventLogFilterButtonText
           span(class = EventLogFilterIconClass, `aria-hidden` = "true"): discard
         button(class = eventLogSyncScrollClass(vm),
-               `type` = "button",
+               `type` = "button", role = "switch",
                title = "Synchronize timeline scrolling between Event Log and Sequence Diagram",
-               `aria-pressed` = eventLogSyncScrollActive(vm),
+               `aria-checked` = eventLogSyncScrollActive(vm),
                `data-active` = eventLogSyncScrollActive(vm),
                display = eventLogSyncScrollDisplay(vm),
                onclick = proc() = vm.toggleSyncScroll()):
-          text "Sync Scroll"
+          span(class = "ct-switch-button-label"):
+            text "Sync Scroll"
+          span(class = "ct-toggle", `data-size` = "sm", `aria-hidden` = "true",
+               `data-checked` = eventLogSyncScrollActive(vm)):
+            span(class = "ct-toggle-thumb"):
+              discard
         button(class = columnsButtonClass(vm),
                title = "Show, hide or move the event log's columns",
                `aria-label` = EventLogColumnsButtonText,

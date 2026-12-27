@@ -112,8 +112,13 @@ proc hasOtherProcessWatches(vm: StateVM): bool =
   false
 
 proc hideToggleClass(vm: StateVM): string =
-  if vm.hideOtherProcessWatches.val: "hide-other-process-watches active"
-  else: "hide-other-process-watches"
+  ## D-127: the shared switch with its words (`.ct-switch-button`,
+  ## toggle.styl); `active` stays as the state hook.
+  if vm.hideOtherProcessWatches.val: "ct-switch-button hide-other-process-watches active"
+  else: "ct-switch-button hide-other-process-watches"
+
+proc hideToggleChecked(vm: StateVM): string =
+  if vm.hideOtherProcessWatches.val: "true" else: "false"
 
 proc onToggleHideOtherProcessWatches(vm: StateVM): proc() =
   result = proc() =
@@ -946,10 +951,19 @@ proc renderStatePanel*[R, N](r: R; vm: StateVM): N =
   let panel = ui(r):
     tdiv(class = "component-container active-state state-component isonim-state"):
       tdiv(class = "variables-toolbar"):
+        # D-127: a switch with its words, not a button that turned
+        # brand-tinted when on.
         button(class = hideToggleClass(vm),
+               `type` = "button", role = "switch",
+               `aria-checked` = hideToggleChecked(vm),
                display = (if hasOtherProcessWatches(vm): "inline-flex" else: "none"),
                onclick = onToggleHideOtherProcessWatches(vm)):
-          text "Hide watches from other processes"
+          span(class = "ct-switch-button-label"):
+            text "Hide watches from other processes"
+          span(class = "ct-toggle", `data-size` = "sm", `aria-hidden` = "true",
+               `data-checked` = hideToggleChecked(vm)):
+            span(class = "ct-toggle-thumb"):
+              discard
       tdiv(id = "gdb-evaluate", class = "watch-input-container"):
         form(ref = formEl):
           input(ref = inputEl,

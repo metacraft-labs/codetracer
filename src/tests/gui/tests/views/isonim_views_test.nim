@@ -8253,7 +8253,9 @@ suite "IsoNim Low Level Code Panel — structure":
       # And the toggle is present, and reads its default-on state.
       let toggle = findByClass(headerContainer, "low-level-code-sync")
       check toggle != nil
-      check toggle.textContent == "sync on"
+      # D-127: a switch with its words; the state is `aria-checked`.
+      check toggle.textContent == "Sync"
+      check toggle.attributes.getOrDefault("aria-checked", "") == "true"
 
       dispose()
 
