@@ -153,12 +153,13 @@ const FIXTURES: readonly Fixture[] = [
     name: "cell history",
     markup: `
       <div class="cell-history-component isonim-cell-history">
-        <div class="cell-history-header"><div class="cell-history-header-left"><span class="cell-history-cell">No cell selected</span></div><div class="cell-history-live-swatch"></div></div>
+        <div class="cell-history-header" style="display: none;"><div class="cell-history-header-left"><span class="cell-history-cell">No cell selected</span></div><div class="cell-history-live-swatch"></div></div>
         <div class="cell-history-empty" style="display: block;">Click a terminal cell</div>
         <div class="cell-history-list"></div>
       </div>`,
-    ownCss: () => nimCssConst("src/frontend/viewmodel/views/isonim_cell_history_view.nim", "CellHistoryCss"),
-    messages: [{ message: ".cell-history-empty", above: [".cell-history-header"] }],
+    // No cell picked: the header is not drawn, so the hint is the panel's
+    // one message and centres in the whole panel (part89).
+    messages: [{ message: ".cell-history-empty" }],
     shippedLayout: `.isonim-cell-history.cell-history-component > .cell-history-empty { flex: none !important; }`,
   },
   {
@@ -188,7 +189,6 @@ const FIXTURES: readonly Fixture[] = [
           <div class="ct-ext-detail ct-panel-scrolled"><div class="ct-ext-empty">Select an extension to inspect its README, permissions, and versions.</div></div>
         </div>
       </div>`,
-    ownCss: () => nimCssConst("src/frontend/ui/extensions_page.nim", "ExtensionsPageCss"),
     messages: [
       { message: ".ct-ext-list > .ct-ext-empty", area: ".ct-ext-list" },
       { message: ".ct-ext-detail > .ct-ext-empty", area: ".ct-ext-detail" },
@@ -199,14 +199,32 @@ const FIXTURES: readonly Fixture[] = [
     name: "ci",
     markup: `
       <div class="component-container ci-panel ct-panel-scrolled" data-ct-pane="ci">
-        <div class="ci-panel-header"><div class="ci-panel-headline">CodeTracer CI</div><span class="ci-live-indicator hidden">LIVE</span><button class="ci-refresh-btn">⟳</button></div>
+        <div class="ci-panel-header"><div class="ci-panel-headline" title=""></div><span class="ci-live-indicator hidden">LIVE</span><button class="ci-refresh-btn">⟳</button></div>
         <div class="ci-panel-filters"><span class="ci-filter-chip">All</span></div>
         <div class="ci-auth-card hidden"></div>
-        <div class="ci-empty-state">No CI runs match the current filter.</div>
+        <div class="ci-empty-state">No CI runs yet.</div>
         <div class="ci-panel-list ct-panel-scrolled"></div>
       </div>`,
     messages: [{ message: ".ci-empty-state", above: [".ci-panel-header", ".ci-panel-filters"] }],
     shippedLayout: `.ci-panel > .ci-empty-state { flex: none !important; }`,
+  },
+  {
+    // A refused question: the breadcrumbs stay at the top and the refusal is
+    // the pane's one message, centred under them (part89).
+    name: "value origin refusal",
+    markup: `
+      <div id="ct-origin-chain-side-panel" style="height:100%">
+        <section aria-label="Value origin chain">
+          <nav aria-label="Origin breadcrumbs"><button type="button" class="breadcrumb-chip">cell (9, 3)</button></nav>
+          <p class="ct-origin-refusal" role="status">No value origin: that cell write is no longer listed</p>
+        </section>
+      </div>`,
+    messages: [{
+      message: ".ct-origin-refusal",
+      area: "#ct-origin-chain-side-panel > section",
+      above: ["#ct-origin-chain-side-panel nav"],
+    }],
+    shippedLayout: `#ct-origin-chain-side-panel section > .ct-origin-refusal { flex: none !important; display: block !important; text-align: left !important; }`,
   },
 ];
 

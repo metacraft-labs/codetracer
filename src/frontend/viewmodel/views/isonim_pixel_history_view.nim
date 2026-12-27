@@ -115,7 +115,10 @@ proc renderPixelHistoryPanel*[R, N](r: R; vm: PixelHistoryVM): N =
   var emptySlot, list: N
   let panel = ui(r):
     tdiv(class = "pixel-history-component isonim-pixel-history"):
-      tdiv(class = "pixel-history-header"):
+      # ONE MESSAGE IN AN EMPTY PANEL (D-78, part89): while the centred
+      # hint shows, the title bar (the panel's name and "nothing selected")
+      # is not drawn, so the hint is the panel's one message.
+      tdiv(class = "pixel-history-header", display = displayIf(not showsEmptyHint(vm))):
         span(class = "pixel-history-title"):
           text PixelHistoryHeading
         span(class = "pixel-history-pixel"):

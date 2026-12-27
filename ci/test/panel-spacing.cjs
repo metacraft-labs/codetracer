@@ -50,7 +50,7 @@ function installMeasure() {
 globalThis.__ctMeasurePanel = function (c) {
   const vis = el => { const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) return false; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
   const isControl = el => el.matches('input, button, select, textarea, [role=button], [role=tab]');
-  const skip = el => el.closest('[class*=scrubber], .empty-overlay, .ct-selected-outline, [class*=-empty], .ct-empty-state');
+  const skip = el => el.closest('[class*=scrubber], .empty-overlay, .ct-selected-outline, [class*=-empty], [class*=-absence], .ct-empty-state');
   const hasPaint = el => {
     if (isControl(el)) return true;
     for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) return true;
@@ -72,7 +72,7 @@ globalThis.__ctMeasurePanel = function (c) {
     if (r.bottom <= cr.top + 1 || r.top >= cr.bottom || r.right <= cr.left || r.left >= cr.right) continue;
     items.push({ el, r });
   }
-  const emptyMsg = c.querySelector('[class*=-empty], .empty-overlay, .ct-empty-state');
+  const emptyMsg = c.querySelector('[class*=-empty], [class*=-absence], .empty-overlay, .ct-empty-state');
   if (!items.length) return { empty: true, emptyMsg: !!emptyMsg };
   const isText = el => { for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) return true; return false; };
   const d = el => el.tagName.toLowerCase() + (el.classList.length ? '.' + [...el.classList].slice(0, 2).join('.') : '');

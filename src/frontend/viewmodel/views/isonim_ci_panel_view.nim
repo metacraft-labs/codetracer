@@ -221,6 +221,12 @@ proc renderFilterChip[R, N](r: R; vm: CiPanelVM; chipStatus, label: string; chos
   r.setAttribute(chip, "data-ct-ci-filter-status", label)
   chip
 
+const
+  CiNoRunsText* = "No CI runs yet."
+    ## The empty list when CI has no run at all.
+  CiNoRunsMatchText* = "No CI runs match the current filter."
+    ## The empty list when runs exist but the filters hide every one.
+
 proc renderCiPanel*[R, N](r: R; vm: CiPanelVM): N =
   ## Renders the narrow-column CodeTracer CI sidebar panel into `r`.
   mixin clearChildren, appendChild, setAttribute, createTextNode
@@ -246,7 +252,7 @@ proc renderCiPanel*[R, N](r: R; vm: CiPanelVM): N =
       tdiv(ref = authCardNode, class = "ci-auth-card hidden"):
         discard
       tdiv(ref = emptyNode, class = "ci-empty-state hidden"):
-        text "No CI runs match the current filter."
+        discard
       tdiv(ref = listHost, class = "ci-panel-list"):
         discard
 
@@ -256,10 +262,22 @@ proc renderCiPanel*[R, N](r: R; vm: CiPanelVM): N =
     r.setAttribute(root, "data-width-px", $vm.panelWidthPx.val)
 
   # Header & live indicator effect
+  #
+  # ONE MESSAGE IN AN EMPTY PANEL (D-78, part89). The headline is not drawn
+  # while the panel's own message says it: signed out or an auth error (the
+  # sign-in card says it, with the command), and no run to list (the centred
+  # empty message). The refresh button keeps its place in the row.
   createEffect proc() =
+    let auth = vm.authState.val
+    let saidBelow =
+      auth in {casUnauthenticated, casError} or
+      (auth == casAuthenticated and vm.displayRows.val.len == 0 and
+       not vm.isLoading.val)
+    let words = if saidBelow: "" else: vm.headline.val
     r.clearChildren(headlineNode)
-    r.appendChild(headlineNode, r.createTextNode(vm.headline.val))
-    r.setAttribute(headlineNode, "title", vm.headline.val)
+    if words.len > 0:
+      r.appendChild(headlineNode, r.createTextNode(words))
+    r.setAttribute(headlineNode, "title", words)
     r.setAttribute(liveBadgeNode, "class",
       if vm.isStreaming.val: "ci-live-indicator" else: "ci-live-indicator hidden")
 
@@ -312,6 +330,12 @@ proc renderCiPanel*[R, N](r: R; vm: CiPanelVM): N =
       r.setAttribute(emptyNode, "class", "ci-empty-state hidden")
       return
     let rows = vm.displayRows.val
+    # With no run at all the filter is not why the list is empty, so the
+    # message does not blame it (it said "No CI runs match the current
+    # filter." under a headline saying "No CI runs").
+    r.clearChildren(emptyNode)
+    r.appendChild(emptyNode, r.createTextNode(
+      if vm.runs.val.len == 0: CiNoRunsText else: CiNoRunsMatchText))
     r.setAttribute(emptyNode, "class",
       if rows.len == 0 and not vm.isLoading.val: "ci-empty-state" else: "ci-empty-state hidden")
     for row in rows:

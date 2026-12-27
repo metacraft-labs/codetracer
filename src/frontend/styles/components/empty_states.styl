@@ -57,7 +57,8 @@
 .ct-ext-empty,
 .step-list-empty,
 .ci-empty-state,
-.ct-origin-side-empty
+.ct-origin-side-empty,
+.ct-origin-refusal
   font-family: FONT_UI
   font-size: 0.875rem
   // Upright, always.  A panel's own stylesheet set the Problems message in
@@ -116,7 +117,8 @@
 // these carry three.
 .isonim-cell-history.cell-history-component > .cell-history-empty,
 .ct-extensions-page .ct-ext-body .ct-ext-empty,
-#ct-origin-chain-side-panel .ct-origin-side-empty
+#ct-origin-chain-side-panel .ct-origin-side-empty,
+#ct-origin-chain-side-panel section > .ct-origin-refusal
   font-family: FONT_UI
   font-size: 0.875rem
   font-style: normal
@@ -152,9 +154,10 @@
   justify-content: center
   align-items: center
 
-// Test Results and Constraints keep their headline row at the top, so their
-// message takes the rest of the pane (both panes are flex columns) and centres
-// in it.  `:not(.hidden)`: these nodes stay in the page while hidden, and this
+// Test Results and Constraints keep their header row at the top (Test
+// Results' ▶; the headline itself is blank while the pane is empty, so the
+// message is the pane's one message, part89), so their message takes the
+// rest of the pane (both panes are flex columns) and centres in it.  `:not(.hidden)`: these nodes stay in the page while hidden, and this
 // file loads after ns9_panes.styl's `.hidden`, so a bare `display: flex` here
 // would show them.  The Constraints line is centred only while the pane has
 // no rows; beside rows it stays a note under them.
@@ -406,3 +409,25 @@ table:has(> tbody > tr > .dataTables_empty)
 .ci-virtual-log-lines:has(> .ci-empty-state)
   display: flex
   flex-direction: column
+
+// ONE MESSAGE IN AN EMPTY PANEL (part89, amends D-78). An empty panel says
+// its one thing once, in the middle: no headline, title bar or "nothing
+// selected" line above the centred message. The views leave those out while
+// the message shows (Test Results, Constraints, CI, Cell History, Pixel
+// History, Shader Debug, Frame Viewer's side panel).
+//
+// - Value origin, a refused question ("No value origin: that cell write is no
+//   longer listed"): the breadcrumbs stay at the top, and the refusal is the
+//   pane's message, centred in the rest of it, with the shared look.
+#ct-origin-chain-side-panel section:has(> .ct-origin-refusal)
+  display: flex
+  flex-direction: column
+
+#ct-origin-chain-side-panel section > .ct-origin-refusal
+  flex: 1 1 auto
+  display: flex
+  justify-content: center
+  align-items: center
+  text-align: center
+  margin: 0
+  padding: 0 EMPTY_OVERLAY_SIDE_GAP
