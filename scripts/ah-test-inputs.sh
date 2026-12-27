@@ -14,13 +14,19 @@
 # reported and the variable left unset, so the suites report a missing input
 # rather than this script aborting the lane.
 
+# ah_test_inputs_build NAME NIX-BUILD-COMMAND...: runs the build, its log in
+# ${TMPDIR}/ah-test-inputs-NAME.log, and prints the out path. Each caller spells
+# its `nix build .#<package>` in full, on one line, so
+# ci/test/flake-packages-built-test.sh sees which package a CI lane builds here.
 ah_test_inputs_build() {
-	nix build --no-link --print-out-paths ".#$1" 2>"${TMPDIR:-/tmp}/ah-test-inputs-$1.log" | tail -1
+	local name=$1
+	shift
+	"$@" 2>"${TMPDIR:-/tmp}/ah-test-inputs-${name}.log" | tail -1
 }
 
 if [ "$(uname -sm)" = "Linux x86_64" ]; then
 	if [ -z "${AH_SERVER_BIN:-}" ]; then
-		if ah_release="$(ah_test_inputs_build ah-release-portable)" && [ -x "${ah_release}/bin/ah" ]; then
+		if ah_release="$(ah_test_inputs_build ah-release-portable nix build --no-link --print-out-paths '.#ah-release-portable')" && [ -x "${ah_release}/bin/ah" ]; then
 			export AH_SERVER_BIN="${ah_release}/bin/ah"
 			echo "ah-test-inputs: AH_SERVER_BIN=${AH_SERVER_BIN}" >&2
 		else
@@ -29,7 +35,7 @@ if [ "$(uname -sm)" = "Linux x86_64" ]; then
 	fi
 	if [ -z "${MOCK_AGENT_BIN:-}" ] || [ -z "${AH_SCENARIO_DIR:-}" ]; then
 		if nix eval --raw ".#packages.x86_64-linux.ah-test-kit.name" >/dev/null 2>&1; then
-			if ah_kit="$(ah_test_inputs_build ah-test-kit)" && [ -x "${ah_kit}/bin/mock-agent" ]; then
+			if ah_kit="$(ah_test_inputs_build ah-test-kit nix build --no-link --print-out-paths '.#ah-test-kit')" && [ -x "${ah_kit}/bin/mock-agent" ]; then
 				[ -n "${MOCK_AGENT_BIN:-}" ] || export MOCK_AGENT_BIN="${ah_kit}/bin/mock-agent"
 				[ -n "${AH_SCENARIO_DIR:-}" ] || export AH_SCENARIO_DIR="${ah_kit}/share/e2e-scenarios"
 				echo "ah-test-inputs: MOCK_AGENT_BIN=${MOCK_AGENT_BIN} AH_SCENARIO_DIR=${AH_SCENARIO_DIR}" >&2
