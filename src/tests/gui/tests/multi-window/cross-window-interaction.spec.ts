@@ -26,7 +26,7 @@ import {
   type Page,
   type ElectronApplication,
 } from "@playwright/test";
-import { _electron } from "playwright";
+import { launchElectronApp } from "../../lib/electron-launch";
 
 import { retry } from "../../lib/retry-helpers";
 // Imported for the readiness selector and for a side effect:
@@ -295,7 +295,7 @@ const test = base.extend<{
     const launchExe = (isWindows && electronExePath) ? electronExePath : codetracerPath;
     const launchArgs = (isWindows && electronExePath) ? [codetracerPrefix] : [];
 
-    const app = await _electron.launch({
+    const app = await launchElectronApp({
       executablePath: launchExe,
       cwd: codetracerInstallDir,
       args: launchArgs,

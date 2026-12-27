@@ -28,8 +28,9 @@ import {
   type ElectronApplication,
   type BrowserContext,
 } from "@playwright/test";
-import { _electron, chromium } from "playwright";
+import { chromium } from "playwright";
 import { ctHostPageUrl, withCtHostSessionSecret } from "./ct-host-session";
+import { launchElectronApp } from "./electron-launch";
 
 import { getFreeTcpPort } from "./port-allocator";
 import { captureFailureDiagnostics } from "./test-diagnostics";
@@ -1546,7 +1547,7 @@ async function launchTraceElectron(
     "electron launch",
     LIMIT_ELECTRON_LAUNCH_MS,
     async () =>
-      _electron.launch({
+      launchElectronApp({
         executablePath: launchExe,
         cwd: codetracerInstallDir,
         args: launchArgs,
@@ -1704,7 +1705,7 @@ async function launchTraceFolderElectron(traceFolderPath: string): Promise<Launc
     "electron launch trace folder",
     LIMIT_ELECTRON_LAUNCH_MS,
     async () =>
-      _electron.launch({
+      launchElectronApp({
         executablePath: launchExe,
         cwd: codetracerInstallDir,
         args: launchArgs,
@@ -2050,7 +2051,7 @@ async function launchWelcomeScreen(
   const welcomeExe = (isWindows && electronExePath) ? electronExePath : launchCt();
   const welcomeArgs = (isWindows && electronExePath) ? [codetracerPrefix] : [];
 
-  const app = await _electron.launch({
+  const app = await launchElectronApp({
     executablePath: welcomeExe,
     cwd: codetracerInstallDir,
     args: welcomeArgs,
@@ -2101,7 +2102,7 @@ async function launchEditMode(
     ? [codetracerPrefix, "edit", folderPath]
     : ["edit", folderPath];
 
-  const app = await _electron.launch({
+  const app = await launchElectronApp({
     executablePath: editExe,
     cwd: workingDirectory,
     args: editArgs,
@@ -2148,7 +2149,7 @@ async function launchDeepReview(jsonPath: string): Promise<LaunchResult> {
     ? [codetracerPrefix, "--deepreview", jsonPath]
     : ["review", jsonPath];
 
-  const app = await _electron.launch({
+  const app = await launchElectronApp({
     executablePath: drExe,
     cwd: codetracerInstallDir,
     args: drArgs,

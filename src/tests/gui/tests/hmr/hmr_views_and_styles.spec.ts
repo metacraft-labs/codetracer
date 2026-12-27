@@ -35,7 +35,8 @@
 // Requires the binary to be built with -d:ctHmr (the default for
 // `just build`).
 
-import { test, expect, _electron, type ElectronApplication, type Page } from "@playwright/test";
+import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
+import { launchElectronApp } from "../../lib/electron-launch";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -178,7 +179,7 @@ test.describe("CodeTracer HMR — full build pipeline", () => {
     lrDaemon = startLivereloadDaemon(lrPort);
     await waitForTcpPort(lrPort);
 
-    app = await _electron.launch({
+    app = await launchElectronApp({
       executablePath: CT_BIN,
       cwd: REPO_ROOT,
       env: makeHmrEnv(),
@@ -371,7 +372,7 @@ test.describe("CodeTracer HMR — full build pipeline", () => {
       // fixtures export ONE per worker, which the first instance already
       // holds. The second instance needs its own (src/common/ct_home.nim).
       env2.CODETRACER_HOME = join(fakeHome2, "ct-home");
-      app2 = await _electron.launch({
+      app2 = await launchElectronApp({
         executablePath: CT_BIN,
         cwd: REPO_ROOT,
         env: env2,
