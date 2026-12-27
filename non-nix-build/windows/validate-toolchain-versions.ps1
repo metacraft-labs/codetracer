@@ -21,6 +21,7 @@ $requiredKeys = @(
   "DOTNET_SDK_VERSION",
   "NIM_VERSION",
   "NIM_WIN_X64_SHA256",
+  "NIM_WIN_DOWNLOAD_BASE_URL",
   "NIMBLE_VERSION",
   "NIM_SOURCE_REPO",
   "NIM_SOURCE_REF",
@@ -60,6 +61,7 @@ $valuePatterns = @{
   "DOTNET_SDK_VERSION" = '^[0-9]+(?:\.[0-9]+)*(?:[-+][0-9A-Za-z.-]+)?$'
   "NIM_VERSION" = '^[0-9]+(?:\.[0-9]+)*(?:[-+][0-9A-Za-z.-]+)?$'
   "NIM_WIN_X64_SHA256" = '^[A-Fa-f0-9]{64}$'
+  "NIM_WIN_DOWNLOAD_BASE_URL" = '^https://\S+[^/]$'
   "NIMBLE_VERSION" = '^[0-9]+(?:\.[0-9]+)*(?:[-+][0-9A-Za-z.-]+)?$'
   "NIM_SOURCE_REPO" = '^https?://\S+$'
   "NIM_SOURCE_REF" = '^[0-9A-Za-z._/\-]+$'

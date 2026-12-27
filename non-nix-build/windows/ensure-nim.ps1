@@ -216,7 +216,6 @@ function Ensure-NimPrebuilt {
   $archiveSha256 = $Toolchain["NIM_WIN_X64_SHA256"]
   $nimArch = ConvertTo-NimFileArch -Arch $Arch
   $asset = "nim-$version`_$nimArch.zip"
-  $shaAsset = "$asset.sha256"
   $nimVersionRoot = Join-Path $Root "nim/$version"
   $prebuiltRoot = Join-Path $nimVersionRoot "prebuilt"
   $extractDir = Join-Path $prebuiltRoot "nim-$version"
@@ -255,18 +254,13 @@ function Ensure-NimPrebuilt {
   }
 
   New-Item -ItemType Directory -Force -Path $prebuiltRoot | Out-Null
-  $baseUrl = "https://nim-lang.org/download"
-  $zipUrl = "$baseUrl/$asset"
-  $shaUrl = "$baseUrl/$shaAsset"
+  # The pinned checksum alone decides whether the archive is accepted, so no
+  # separate checksum document is downloaded.
+  $zipUrl = "$($Toolchain["NIM_WIN_DOWNLOAD_BASE_URL"])/$asset"
   $tempZip = Join-Path $env:TEMP $asset
 
   Download-File -Url $zipUrl -OutFile $tempZip
   try {
-    $shaText = Download-String -Url $shaUrl
-    $expectedFromSidecar = Get-ExpectedSha256 -ShaSource $shaText -AssetName $asset
-    if ($expectedFromSidecar.ToLowerInvariant() -ne $archiveSha256.ToLowerInvariant()) {
-      throw "Pinned Nim SHA256 '$archiveSha256' does not match upstream sidecar '$expectedFromSidecar' for '$asset'."
-    }
     Assert-FileSha256 -Path $tempZip -Expected $archiveSha256
 
     Ensure-CleanDirectory -Path $prebuiltRoot
