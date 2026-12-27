@@ -603,6 +603,11 @@ AH_TESTS_SUB_INSET_NARROW = "calc(%s + %s)" % (PANEL_INSET AH_TESTS_SUB_INDENT_N
 .ah-tests-icon-record::before
   mask-image: TEST_MARK_RECORD
 
+// The record dot turns brand purple on hover, as in the Test Results pane
+// (ns9_panes.styl, part91); grey at rest and when the button is disabled.
+.ah-tests-icon-record:hover:not(:disabled)::before
+  background-color: colors-ui-text-primary-active
+
 // The opened row's sub-rows: the recessed canvas ground, one platform each.
 .ah-tests-subs
   display: flex
