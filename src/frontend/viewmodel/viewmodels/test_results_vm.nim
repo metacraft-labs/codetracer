@@ -1152,6 +1152,11 @@ proc openAbsence*(vm: TestResultsVM; row: TestResultsRow): string =
   ## Entering an up-to-date cached recording executes nothing, so it is not
   ## blocked by a run in flight and not blocked by a deployment that cannot
   ## compile.
+  ##
+  ## This is the enablement gate. `openRefusalReason` is the sentence the
+  ## title, Enter and the smart menu entries show. Enablement still keys
+  ## off this proc, so joining the row's own absence cannot change what is
+  ## live.
   case vm.openButtonMode(row)
   of obmOpenExisting:
     if vm.openExistingRecording.val.isNil: NoReplayHostText else: ""
@@ -1160,6 +1165,23 @@ proc openAbsence*(vm: TestResultsVM; row: TestResultsRow): string =
     elif vm.runAbsence.val.len > 0: vm.runAbsence.val
     elif vm.recordAndOpenRecording.val.isNil: NoRecorderHostText
     else: ""
+
+proc openRefusalReason*(vm: TestResultsVM; row: TestResultsRow): string =
+  ## The sentence the smart button, Enter, Smart Open / Run Test and Open in
+  ## Current Tab all say when the smart action cannot run. "" when it can.
+  ##
+  ## A row with no recording joins `openAbsence` with the row's own absence
+  ## (`recordingAbsenceText`), which is what `openButtonTitle` already
+  ## painted. A row that HAS a recording keeps the absence alone — fresh
+  ## entry is not refused for a run, and a stale re-record is refused with
+  ## the absence and nothing appended. One proc, so the title, the menu and
+  ## `runRowMenuAction` cannot drift into two reasons for one refusal.
+  let absence = vm.openAbsence(row)
+  if absence.len == 0:
+    return ""
+  if vm.openButtonMode(row) == obmOpenExisting or row.hasRecording():
+    return absence
+  absence & " — and " & row.recordingAbsenceText()
 
 proc refreshButtonClass*(vm: TestResultsVM): string =
   if vm.refreshAbsence().len > 0: "test-results-refresh-btn disabled"
@@ -1206,11 +1228,9 @@ proc openButtonTitle*(vm: TestResultsVM; row: TestResultsRow;
   ## What the single smart button will do, or why it will not (`TR-AREQ1`).
   ## Clearly distinguishes fresh cached entry vs. stale re-record-and-enter vs.
   ## unrecorded record-and-enter, and names the destination (§9.4).
-  let absence = vm.openAbsence(row)
+  let absence = vm.openRefusalReason(row)
   if absence.len > 0:
-    if vm.openButtonMode(row) == obmOpenExisting or row.hasRecording():
-      return absence
-    return absence & " — and " & row.recordingAbsenceText()
+    return absence
   let action =
     case vm.openButtonMode(row)
     of obmOpenExisting:
@@ -1283,7 +1303,7 @@ proc smartOpenOrRecordTest*(vm: TestResultsVM; testId: string): string =
   if i < 0:
     return "the selected test is no longer listed"
   let freshRow = vm.checkRowStaleness(vm.rows.val[i])
-  let absence = vm.openAbsence(freshRow)
+  let absence = vm.openRefusalReason(freshRow)
   if absence.len > 0:
     return absence
   vm.triggerOpen(freshRow)
@@ -1359,8 +1379,9 @@ proc rowContextMenu*(vm: TestResultsVM; row: TestResultsRow;
       enabled: disabledReason.len == 0,
       disabledReason: disabledReason)
 
-  # 1. Smart Open / Run Test
-  let smartReason = vm.openAbsence(row)
+  # 1. Smart Open / Run Test — the same sentence the button title paints,
+  # including the join for a row that has no recording yet.
+  let smartReason = vm.openRefusalReason(row)
   result.add makeItem(trmSmartOpenOrRecord, smartReason)
 
   # 2. Re-record Test (forces fresh recording)

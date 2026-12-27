@@ -2,7 +2,7 @@
 # the subjects AND the suites the arms are graded by (§16c).
 # Refreshed with --record-control-hashes, gated by the
 # needle scan (§39a).
-7dd55c313ff34f71151785bbb9026f86fd39cb45625cbf65d985eaa8c326172c  src/frontend/viewmodel/viewmodels/test_results_vm.nim
+761463134c2b1e85350910a8133600cc81ef63754b8bdde376cbd205c4ae76f9  src/frontend/viewmodel/viewmodels/test_results_vm.nim
 f90350123e38081f2f8c1382721b97660c7897b6665dbd94b2942b6bc4bcc407  src/frontend/viewmodel/viewmodels/table_fit.nim
 dc76290a4fc0b70b4c08515185b3283060ea0179852dd8d1c4f47b935fc7aafb  src/frontend/viewmodel/viewmodels/test_catalog_answer.nim
 7c99cb9550013af8a6a61114f1cd5de4d6f74cf7735f2a2dcd75982dcbe666f3  src/frontend/viewmodel/host/native_test_host.nim
