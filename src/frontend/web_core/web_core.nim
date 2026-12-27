@@ -51,7 +51,7 @@ import ../viewmodel/backend/worker_backend
 import ../viewmodel/sdk/stop_loader
 import ../viewmodel/viewport
 import ../viewmodel/input/pane_presses
-import ../viewmodel/viewmodels/[calltrace_vm, state_vm, event_log_vm, terminal_output_vm, origin_chain_vm, origin_chain_bridges, scratchpad_vm, sequence_diagram_vm]
+import ../viewmodel/viewmodels/[calltrace_vm, state_vm, event_log_vm, terminal_output_vm, origin_chain_vm, origin_chain_bridges, scratchpad_vm, sequence_diagram_vm, repl_vm]
 import ../viewmodel/views/isonim_sequence_diagram_view
 from ../viewmodel/store/types import Location
 from ../viewmodel/store/types import CallLine
@@ -141,6 +141,25 @@ proc applyEventLogMirror(vm: EventLogVM; m: JsonNode) =
   if m{"reload"}.getBool(false):
     vm.reload()
 
+proc applyReplMirror(vm: ReplVM; m: JsonNode) =
+  ## The page's REPL state (`ui/panel_host.mirrorRepl`): on in the
+  ## configuration or not, whether the recording's kind has a REPL (and its
+  ## language, for the message), and the history the page's debugger fills.
+  vm.setReplEnabled(m{"enabled"}.getBool(false))
+  vm.setMaterialized(m{"materialized"}.getBool(false))
+  vm.setLangName(m{"langName"}.getStr(""))
+  var entries: seq[ReplInteraction] = @[]
+  for e in m{"history"}.getElems:
+    let k = e{"kind"}.getInt(0)
+    let kind =
+      if k >= ord(low(ReplOutputKind)) and k <= ord(high(ReplOutputKind)):
+        ReplOutputKind(k)
+      else: rokLoading
+    entries.add ReplInteraction(input: e{"input"}.getStr,
+      output: ReplOutput(kind: kind, output: e{"output"}.getStr))
+  if entries != vm.history.val:
+    vm.setHistory(entries)
+
 proc applyShellMirror(m: JsonNode) =
   let s = session.session
   if m{"resetProcess"}.getBool(false):
@@ -159,6 +178,8 @@ proc applyShellMirror(m: JsonNode) =
       s.eventLogVM.resetLog()
   if not s.eventLogVM.isNil:
     applyEventLogMirror(s.eventLogVM, m)
+  if m.hasKey("repl") and not s.replVM.isNil:
+    applyReplMirror(s.replVM, m["repl"])
   if m.hasKey("processes") and m["processes"].kind == JArray and not s.calltraceVM.isNil:
     var entries: seq[CalltraceProcessEntry] = @[]
     for item in m["processes"]:
@@ -251,6 +272,11 @@ proc mountPanes() =
   if not s.calltraceVM.isNil:
     s.calltraceVM.onSwitchProcessProc = proc(recordingId: string) =
       hostActionRaw(cstring($(%*{"switchProcess": recordingId})))
+  if not s.replVM.isNil:
+    # A line typed in the REPL pane goes to the page, whose debugger answers
+    # it; the history comes back through the mirror (`applyReplMirror`).
+    s.replVM.dispatcher = proc(input: string) =
+      hostActionRaw(cstring($(%*{"replRun": input})))
   if not s.sequenceDiagramVM.isNil:
     s.sequenceDiagramVM.onSwitchProcessProc = proc(recordingId: string) =
       hostActionRaw(cstring($(%*{"switchProcess": recordingId, "skipRunToEntry": true})))

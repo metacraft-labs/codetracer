@@ -38,6 +38,7 @@ import ../types
 from ../communication import emit
 from ../../common/ct_event import InternalAddToScratchpad
 import ../viewmodel/session_vm
+import ../viewmodel/viewmodels/repl_vm
 from ../viewmodel/viewmodels/calltrace_vm import followDebuggerCall
 from ../viewmodel/store/types as call_site_types import StepDirection
 from ../viewmodel/viewmodels/state_vm import StateVM
@@ -262,6 +263,28 @@ when defined(ctWasmPanes):
         "activeProcessRecordingId": activeId,
       })))
 
+  proc mirrorRepl(session: SessionViewModel) =
+    ## The REPL's state is the page's (`ui/repl.syncReplConfigIntoVM`):
+    ## whether the configuration turns it on (`config.repl`), whether the
+    ## recording's kind has one at all (`materialized`, with the language its
+    ## message names), and the history the page's debugger answers fill. The
+    ## core that draws the pane builds its own ReplVM and was never told any
+    ## of it, so on every trace it said "The REPL is turned off in the current
+    ## configuration" (found on Linux, 2026-12-27). Each change is mirrored;
+    ## a line typed in the core's pane comes back as `replRun` (`shellAction`).
+    let vm = session.replVM
+    createEffect proc() =
+      var history = newJArray()
+      for entry in vm.history.val:
+        history.add(%*{"input": entry.input, "kind": ord(entry.output.kind),
+                       "output": entry.output.output})
+      ctwShellMirror(session, cstring($(%*{"repl": {
+        "enabled": vm.replEnabled.val,
+        "materialized": vm.materialized.val,
+        "langName": vm.langName.val,
+        "history": history,
+      }})))
+
   proc ctwMount(pane: cstring; host: dom_api.Element; session: SessionViewModel)
       {.importjs: "globalThis.ctwPanels.mount(#, #, #)".}
     ## `-d:ctWasmPanes`: the engine-fed panes this host mounts
@@ -299,6 +322,9 @@ proc render(m: PanelMount; session: SessionViewModel) =
           mirrorProcessList(session)
         if mount.kind == Content.EventLog and not session.isNil:
           mirrorEventLog(session)
+        if mount.kind == Content.Repl and not session.isNil and
+            not session.replVM.isNil:
+          mirrorRepl(session)
         if mount.kind == Content.State and not session.isNil and
             not session.store.isNil:
           # The code line above the variables is the page's editor's
@@ -591,6 +617,7 @@ when defined(ctWasmPanes):
     ##   `scratchpad` — a value for the Scratchpad, as the shell's own panes
     ##     send one (`addToScratchpadHook`);
     ##   `eventLogColumns` — the columns the core's Event Log pane changed;
+    ##   `replRun` — a line typed in the REPL pane, for the page's debugger;
     ##   `switchProcess` — a recording to make the tab's active one, from a
     ##     marker chip whose counterpart is there (`EventLogVM.jumpToCounterpart`),
     ##     as a click in the process tree does.
@@ -608,6 +635,11 @@ when defined(ctWasmPanes):
     if j.hasKey("switchProcess") and not session.isNil:
       let runToEntry = not j{"skipRunToEntry"}.getBool(false)
       session.onSwitchProcess(j["switchProcess"].getStr, runToEntry = runToEntry)
+    if j.hasKey("replRun") and not session.isNil and
+        not session.replVM.isNil:
+      # A line typed in the core's REPL pane: the page's ReplVM sends it to
+      # the debugger and keeps the history, which `mirrorRepl` hands back.
+      session.replVM.submitInput(j["replRun"].getStr)
     if j.hasKey("scratchpad"):
       let v = j["scratchpad"]
       addToScratchpadHook(v{"name"}.getStr, v{"text"}.getStr)
