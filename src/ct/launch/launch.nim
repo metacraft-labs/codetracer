@@ -5,7 +5,8 @@ import
   ../utilities/[ git ],
   ../cli/[ logging, list, help, build, print_trace],
   ../online_sharing/[ upload, download, delete, remote,
-                      activate_command, check_license_command, remote_config ],
+                      activate_command, check_license_command, remote_config,
+                      licence_renewal ],
   ../trace/[ replay, record, run, metadata, host, import_command, trace_forward,
              replay_backend_env ],
   ../ci/[ ci_commands, mcl_credentials ],
@@ -163,6 +164,13 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
   # which starts the app with cwd=/ instead of the user's current directory.
   if conf.cwd.isSome:
     setCurrentDir(conf.cwd.get)
+
+  # The commands that run under the licence renew it in the background when
+  # due and warn in its warning band (`licence_renewal.nim`); none waits for it.
+  if conf.cmd in {StartupCommand.noCommand, StartupCommand.replay,
+                  StartupCommand.run, StartupCommand.record,
+                  StartupCommand.`record-test`, StartupCommand.host}:
+    licenceHousekeeping()
 
   case conf.cmd:
     of StartupCommand.install:
