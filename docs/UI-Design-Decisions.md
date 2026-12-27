@@ -3099,12 +3099,24 @@ are 20px tall with 4px corners and, when on, show the brand tint (D-103).
 A new button takes one of these two hovers, never its own colours.
 (Nikolay, 2026-12-22)
 
+**Amended 2026-12-27 (part91):** Test Results' open control (● ▷ / ⟳ ▷ / ▷)
+and its refresh control no longer take the hover fill. They sit on a row
+that already lights up under the pointer, and the controls brighten with it,
+so the grey box behind them was a second hover on the same spot. Its record
+dot (●, "records first") is grey at rest like the play mark, and turns the
+brand accent (`text/primary/active`: brand 500 dark, brand 600 light) while
+the pointer is on the control: that is the control's hover now. A disabled
+control's dot stays grey. The Agent tests' Record icon's dot does the same and
+keeps its hover fill. (Nikolay, 2026-12-27)
+
 ```guard
 src/frontend/styles/components/button.styl :: editor-control-hover(important = false)
 src/frontend/styles/components/unified_diff.styl :: editor-control-hover()
 src/frontend/styles/components/chronology.styl :: The shared button hover (D-104).
 src/frontend/styles/components/chronology.styl :: mask-icon(ICON_CHEVRON_RIGHT)
 src/frontend/styles/components/search_results.styl :: .fif-option.fif-option-on
+src/frontend/styles/components/ns9_panes.styl :: .test-results-open-btn[data-ct-open-mode="record-and-open"]:not(.disabled):hover::before
+src/frontend/styles/components/agent_harbor_tests.styl :: .ah-tests-icon-record:hover:not(:disabled)::before
 ```
 
 ### D-105: Switches, selected tabs and active fields follow the brand tint

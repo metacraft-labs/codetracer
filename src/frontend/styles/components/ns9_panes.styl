@@ -182,9 +182,12 @@ ns9-row-padding = 0.125rem 0.5rem
   user-select: none
   border-radius: 0.0625rem
 
-  // The shared button hover (D-104).
-  &:hover
-    control-button-hover()
+  // NO HOVER FILL (Nikolay, 2026-12-27, part91). These marks sit on the
+  // row, and the row already lights up under the pointer (`:hover` above)
+  // while the marks brighten from 0.45 to 0.95, so a grey box behind them
+  // as well was a second hover on the same spot. The shared button hover
+  // (D-104) is left out here on purpose; buttons that are real bordered
+  // buttons (Agent Harbor's `ct-button-sm-secondary`) keep their own.
 
   // DIMMED, NOT ABSENT, and its `title` says why — the same rule the header's
   // ▶ follows. The two buttons can be disabled for DIFFERENT reasons (see
@@ -192,9 +195,6 @@ ns9-row-padding = 0.125rem 0.5rem
   // exactly right: same affordance, different explanation.
   &.disabled
     color: colors-ui-text-primary-disabled
-
-    &:hover
-      background-color: transparent
 
 
 // THE CONTROLS' GLYPHS ARE DRAWN AS MARKS. `⟳`, `⏵`, `⏺⏵` and `⟳⏵` stay
@@ -247,6 +247,14 @@ TEST_MARK_REFRESH = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000
 .test-results-open-btn[data-ct-open-mode="record-and-open"]::before
   content: ""
   mask-image: TEST_MARK_RECORD
+
+// THE RECORD DOT TURNS BRAND PURPLE ON HOVER (Nikolay, 2026-12-27, part91).
+// At rest the dot is grey like the play mark beside it; under the pointer it
+// takes the brand accent (the `text/primary/active` role: brand 500 dark,
+// brand 600 light). That is this control's hover, in place of the fill it no
+// longer has. A disabled control's dot stays grey, hovered or not.
+.test-results-open-btn[data-ct-open-mode="record-and-open"]:not(.disabled):hover::before
+  background-color: colors-ui-text-primary-active
 
 .test-results-open-btn[data-ct-open-mode="refresh-and-open"]::before
   content: ""
