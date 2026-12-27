@@ -6,13 +6,17 @@
 ## answers both 404), so nothing real can answer a step. It serves
 ## `GET /api/v1/sessions` (three sessions, one per item, so the session strip
 ## lists them), each session's event history (empty) and event stream (no
-## events), so an opened session's tab loads, the lifecycle stream,
+## events), so an opened session's tab loads, each session's changes
+## (`/changes`, `/diff` and `/diff/{path}`, one changed file, in the REST
+## server's shapes: a released `ah` that serves them cannot be told to hold
+## a change made in a test), the lifecycle stream,
 ## `GET /api/v1/inbox?cursor=`,
 ## `GET /api/v1/inbox/events` and `POST /api/v1/inbox/cursors/{name}/next|prev`
 ## in the REST contract's shapes, keeping the cursor by nim-agents' rules
 ## (`walkNext`, `walkPrev`, `aheadOf`). It can hold a post back
 ## (`holdPosts`), the only way to show a step that does not wait for the
-## server. Its cursor and `ahead` shapes are the published
+## server, fail the change reads (`failChanges`) and remove a session
+## (`removeSession`). Its cursor and `ahead` shapes are the published
 ## contract's. The tests move to a real `ah server` when one
 ## serves the routes (CTF-M7 slice 5).
 
@@ -29,6 +33,18 @@ const
     ## The inbox's items in the server's order; item `x`'s session is
     ## `sessionOf(x)`.
   Epoch = "e1"
+  ChangedPath* = "src/relay/queue.py"
+    ## The one file each session changed.
+  ChangedLines* = 40
+    ## The lines it gained: more than a tab's panel shows at once.
+  ChangesFailure* = "the change store is busy"
+    ## Why a change read fails while `failChanges` is set.
+  ChangedDiff = (block:
+    var diff = "diff --git a/src/relay/queue.py b/src/relay/queue.py\n" &
+      "--- a/src/relay/queue.py\n+++ b/src/relay/queue.py\n" &
+      "@@ -1 +1," & $(ChangedLines + 1) & " @@\n import collections\n"
+    for i in 1 .. ChangedLines: diff.add "+LIMIT_" & $i & " = 64\n"
+    diff)
 
 
 var
@@ -37,7 +53,11 @@ var
   version: int64               ## guarded by stateLock
   frames: seq[string]          ## guarded by stateLock
   postBodies: seq[string]      ## guarded by stateLock
+  changeReads: seq[string]     ## guarded by stateLock: the paths asked for
+  lifecycleFrames: seq[string] ## guarded by stateLock
+  removed: seq[string]         ## guarded by stateLock: sessions taken away
   holdPosts*: Atomic[bool]
+  failChanges*: Atomic[bool]   ## every change read is answered HTTP 500
   stopServer: Atomic[bool]
 
 initLock(stateLock)
@@ -82,21 +102,30 @@ proc readJson(): JsonNode =
 proc sseChunk(frame: string): string =
   toHex(frame.len).strip(chars = {'0'}, trailing = false) & "\r\n" & frame & "\r\n"
 
-proc stream(req: Request; first: string; inbox: bool) {.async.} =
-  ## An event stream: its first frame, then (for the inbox) each `changed`
-  ## frame as the cursor moves, and a comment every half second of silence,
-  ## as a server keeps a quiet stream open.
+type StreamFeed = enum
+  sfQuiet      ## a session's events: none
+  sfInbox      ## a `changed` frame as the cursor moves
+  sfLifecycle  ## a `session_removed` frame per session taken away
+
+proc framesOf(feed: StreamFeed): seq[string] =
+  withLock stateLock:
+    case feed
+    of sfQuiet: discard
+    of sfInbox: result = frames
+    of sfLifecycle: result = lifecycleFrames
+
+proc stream(req: Request; first: string; feed: StreamFeed) {.async.} =
+  ## An event stream: its first frame, then each of `feed`'s frames as they
+  ## come, and a comment every half second of silence, as a server keeps a
+  ## quiet stream open.
   await req.client.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" &
     "Cache-Control: no-cache\r\nTransfer-Encoding: chunked\r\n\r\n")
   await req.client.send(sseChunk(first))
-  var sent: int
-  withLock stateLock: sent = frames.len
+  var sent = framesOf(feed).len
   var quietMs = 0
   while not stopServer.load and not req.client.isClosed:
-    var next: seq[string]
-    if inbox:
-      withLock stateLock:
-        if sent < frames.len: next = frames[sent .. ^1]
+    let written = framesOf(feed)
+    let next = if sent < written.len: written[sent .. ^1] else: @[]
     for frame in next:
       await req.client.send(sseChunk(frame))
       inc sent
@@ -121,8 +150,10 @@ proc handle(req: Request) {.async, gcsafe.} =
     let json = newHttpHeaders([("Content-Type", "application/json")])
     if req.reqMethod == HttpGet and path == "/api/v1/sessions":
       var items = newJArray()
-      for id in Ids: items.add sessionJson(id)
-      await req.respond(Http200, $(%*{"items": items, "total": Ids.len}), json)
+      withLock stateLock:
+        for id in Ids:
+          if sessionOf(id) notin removed: items.add sessionJson(id)
+      await req.respond(Http200, $(%*{"items": items, "total": items.len}), json)
     elif req.reqMethod == HttpGet and path.startsWith("/api/v1/sessions/") and
         path.endsWith("/events/history") and knownSession(path):
       # An opened session's tab reads its history first (`eventHistoryJsonOf`'s
@@ -132,17 +163,39 @@ proc handle(req: Request) {.async, gcsafe.} =
     elif req.reqMethod == HttpGet and path.startsWith("/api/v1/sessions/") and
         path.endsWith("/events") and knownSession(path):
       # Then it follows the session's stream, which stays open and quiet.
-      await stream(req, ":connected\n\n", inbox = false)
+      await stream(req, ":connected\n\n", sfQuiet)
+    elif req.reqMethod == HttpGet and knownSession(path) and
+        (path.endsWith("/changes") or "/diff" in path):
+      withLock stateLock: changeReads.add path
+      let session = path.split('/')[4]
+      if failChanges.load:
+        await req.respond(Http500, "{\"status\":500,\"detail\":\"" & ChangesFailure & "\"}", json)
+        return
+      await req.respond(Http200, $(
+        if path.endsWith("/changes"):
+          %*{"repo": "relay", "branch": "relay-backpressure", "sessionId": session,
+             "sessionAlias": "relay-fix", "stage": "working",
+             "record": {"spec_files": [], "test_files": [], "other_files": [],
+               "implementation_files": [{"path": ChangedPath, "status": "modified",
+                                         "category": "implementation"}]},
+             "byMilestone": [], "byCommit": []}
+        elif path.endsWith("/diff"):
+          %*{"subject": {"id": session}, "from": {"kind": "git", "id": "start"},
+             "to": {"kind": "git", "id": "worktree"}, "diff": ChangedDiff, "stat": "",
+             "filesChanged": 1, "linesAdded": ChangedLines, "linesRemoved": 0, "files": []}
+        else:
+          %*{"path": ChangedPath, "status": "modified", "diff": ChangedDiff,
+             "linesAdded": ChangedLines, "linesRemoved": 0, "binary": false}), json)
     elif req.reqMethod == HttpGet and path == "/api/v1/session-lifecycle/events":
       await stream(req, "event: resync\nid: " & Epoch & ":0\ndata: {\"reason\":\"connected\"}\n\n",
-                   inbox = false)
+                   sfLifecycle)
     elif req.reqMethod == HttpGet and path == "/api/v1/inbox":
       var body: string
       withLock stateLock: body = $readJson()
       await req.respond(Http200, body, json)
     elif req.reqMethod == HttpGet and path == "/api/v1/inbox/events":
       await stream(req, "event: resync\nid: " & Epoch & ":0\ndata: {\"reason\":\"connected\"}\n\n",
-                   inbox = true)
+                   sfInbox)
     elif req.reqMethod == HttpPost and path.startsWith("/api/v1/inbox/cursors/default/"):
       withLock stateLock: postBodies.add req.body
       while holdPosts.load and not stopServer.load:
@@ -189,7 +242,11 @@ proc startFake*(): FakeHarbor =
     version = 0
     frames = @[]
     postBodies = @[]
+    changeReads = @[]
+    lifecycleFrames = @[]
+    removed = @[]
   holdPosts.store(false)
+  failChanges.store(false)
   stopServer.store(false)
   result.port = freePort()
   new result.thread
@@ -202,6 +259,18 @@ proc stop*(fake: FakeHarbor) =
 
 proc posted*(): int =
   withLock stateLock: result = postBodies.len
+
+proc changesRead*(): seq[string] =
+  ## The paths of the change reads the server took, in order.
+  withLock stateLock: result = changeReads
+
+proc removeSession*(id: string) =
+  ## Takes session `id` away and says so on the lifecycle stream.
+  withLock stateLock:
+    removed.add id
+    lifecycleFrames.add "event: message\nid: " & Epoch & ":" & $(lifecycleFrames.len + 1) &
+      "\ndata: " & $(%*{"kind": "session_removed", "sessionId": id,
+                        "at": "2026-11-28T08:06:00Z"}) & "\n\n"
 
 proc baseUrl*(fake: FakeHarbor): string =
   ## The fake's address, for a `HarborClient` or an `AgentHarborSource`.

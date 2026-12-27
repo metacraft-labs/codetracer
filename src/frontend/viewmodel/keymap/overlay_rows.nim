@@ -178,6 +178,11 @@ const
     # Agent-Harbor-Front-End.md "Driving a session from its tab"). Not `i`:
     # INSPECT's entry under the Vim and Kakoune bases (CodeTracer-TUI.md §4.1).
     BaseRow(chords: "a", operation: "session-composer.focus", table: SessionActivityTable),
+    # `c` shows the tab's other part: the session's changes from its
+    # activity, and its activity from its changes (Agent-Harbor-Front-End.md
+    # "A session's changes in its tab").
+    BaseRow(chords: "c", operation: "session-activity.show-changes", table: SessionActivityTable),
+    BaseRow(chords: "c", operation: "changes.show-activity", table: ChangesTable),
 
     # --- The omnibox composer: `Enter` sends the instruction where the
     # sheet's bar marks, `Down` / `Up` move that mark (the omnibox's own

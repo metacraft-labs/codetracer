@@ -183,6 +183,8 @@ from ./host/agent_harbor_window import AgentHarborWindow,
   newAgentHarborWindow, topBarItem, sessionsMenu, openSession, shownView,
   shownTimeline, activityScopePath, runActivityKey, wheelActivity,
   pressActivity,
+  shownPart, shownChanges, shownChangesContext, shownChangesScroll, showPart,
+  takeChangesFailure, takeChangesRequest,
   closeSessionTab, tick, close, inboxGroup, stepInbox, openRequested,
   windowOpenInAgentHarbor
 from ./agent_harbor/ah_inbox_popover import drawInboxPopover
@@ -190,6 +192,8 @@ from ../headless_app/agent_harbor_host import chooseConfiguredServer,
   newAgentHarborSource, listedCount, AgentHarborServerChoice, soEnvironment,
   AgentHarborSource
 from ./agent_harbor/ah_agent_session_tab import drawAgentSessionTab, footPxOf
+from ./agent_harbor/ah_changes_panel import changesPresses
+from ../headless_app/agent_harbor_session_parts import SessionPart
 from ../viewmodel/views/agent_harbor_changes_inbox_words import
   AgentHarborInboxContext, AgentHarborInboxItemContext
 from ./host/agent_harbor_session_composers import SessionComposers,
@@ -198,7 +202,7 @@ from ./host/agent_harbor_session_composers import SessionComposers,
   runFieldOperation
 from ../viewmodel/views/agent_harbor_session_composer_words import
   SessionComposerFocusOperation
-from ./agent_harbor/ah_changes_inbox_parts import panelPresses
+from ./agent_harbor/ah_changes_inbox_parts import panelPresses, PanelPress
 from ../viewmodel/keymap/scope_path import SessionComposerScope
 from ../styles/agent_harbor_palette import ahPalette
 import ct_docking_layout/auto_hide_hover
@@ -7640,6 +7644,21 @@ proc drawAgentHarborTab(r: GpuiRenderer): GpuiElement =
     composerRoute(operation, run)
     traceGesture("agent harbor composer press " & operation)
     discard drawArrangement(r)
+  # The tab's other part, and the presses of its Changes panel, the same way.
+  let showPart = proc(part: SessionPart) =
+    if gAgentHarbor.showPart(gWelcomeTabs, part):
+      traceGesture("agent harbor shows " & $part)
+      discard drawArrangement(r)
+  let changes = gAgentHarbor.shownChanges(gWelcomeTabs)
+  var changesPress: PanelPress
+  if not changes.isNil:
+    let route = changesPresses(changes)
+    changesPress = proc(operation: string; run: proc()) =
+      route(operation, run)
+      traceGesture("agent harbor changes press " & operation)
+      let why = gAgentHarbor.takeChangesRequest(gWelcomeTabs)
+      if why.len > 0: sayStatus(why)
+      discard drawArrangement(r)
   r.drawAgentSessionTab(result, gAgentHarbor.shownView(gWelcomeTabs),
                         ahPalette(dmDark),
                         timeline = gAgentHarbor.shownTimeline(gWelcomeTabs),
@@ -7654,7 +7673,11 @@ proc drawAgentHarborTab(r: GpuiRenderer): GpuiElement =
                         onComposerFieldPress = proc() =
                           gSessionComposers.focusInstruction(shown.source, shown.id),
                         onAnswerPress = proc() =
-                          gSessionComposers.focusAnswer(shown.source, shown.id))
+                          gSessionComposers.focusAnswer(shown.source, shown.id),
+                        onShowPart = showPart, changes = changes,
+                        changesCtx = gAgentHarbor.shownChangesContext(gWelcomeTabs),
+                        changesScroll = gAgentHarbor.shownChangesScroll(gWelcomeTabs),
+                        changesPress = changesPress)
 
 proc openAgentHarborSession(r: GpuiRenderer; id: string) =
   ## An entry of the session list, chosen: the session's tab, added and
@@ -7685,6 +7708,8 @@ proc pumpAgentHarborWindow(r: GpuiRenderer): bool =
   let wasShown = agentHarborTabShown()
   if not gAgentHarbor.tick(gWelcomeTabs):
     return false
+  let unread = gAgentHarbor.takeChangesFailure()
+  if unread.len > 0: sayStatus(unread)
   alignWelcomes(before)
   if wasShown and not gWelcomeTabs.welcomeShown and not gShell.isNil:
     # The shown session's tab closed under it: the session the window

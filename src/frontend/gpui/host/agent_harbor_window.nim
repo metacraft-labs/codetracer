@@ -24,6 +24,12 @@
 ## its elements is resolved in the same scope, a user's row first, and runs
 ## on the element's target (`pressActivity`).
 ##
+## A session's tab shows its activity or its changes (`shownPart`,
+## `agent_harbor_session_parts`). While it shows the changes, the keys
+## resolve in the `changes` scope and run on the Changes panel, the page keys
+## and the wheel scroll it, and `c`, or a press on `Activity`, shows the
+## activity again.
+##
 ## The same source feeds the operator's inbox (CTF-M7 slice 4b): the caption
 ## bar's inbox group (`inboxGroup`), Next and Previous (`stepInbox`: the step
 ## switches at once and opens the item's session tab), and a step another
@@ -40,11 +46,18 @@
 ## native platform for a window, with a handler for the scheme registered);
 ## elsewhere its link is shown alone.
 
+import std/tables
+
 import ../../headless_app/[agent_harbor_host, pane_clicks, welcome_tabs]
 import ../../viewmodel/input/agent_harbor_activity_input
 import ../../viewmodel/keymap/editing_keymap
 import ../../viewmodel/input/element_press
 import ../agent_harbor/[ah_agent_session_tab, ah_session_activity]
+from ../agent_harbor/ah_changes_inbox_parts import P3Scroll, scrollBy, pagePxOf, BodyLinePx
+from ../../viewmodel/views/agent_harbor_changes_inbox_words import
+  AgentHarborChangesContext, ChangesOperations, ChangesPageDownOperation,
+  ChangesPageUpOperation, runChangesOperation
+from ../agent_harbor/ah_changes_panel import ChangesRegionKey
 import ../window_top_bar
 import ../../viewmodel/viewmodels/agent_harbor_sessions_bar_words
 import nim_agents_isonim_viewmodels
@@ -64,6 +77,9 @@ type
   AgentHarborWindow* = ref object
     source*: AgentHarborSource
       ## Nil when CodeTracer found no Agent Harbor server.
+    changesScrolls: Table[string, P3Scroll]
+      ## Where each session's Changes panel is scrolled to, by session id,
+      ## while its tab is open.
 
 proc newAgentHarborWindow*(source: AgentHarborSource): AgentHarborWindow =
   AgentHarborWindow(source: source)
@@ -133,6 +149,7 @@ proc closeSessionTab*(w: AgentHarborWindow; tabs: var WelcomeTabs;
   let id = tabs.tabs[index].agentSessionId
   if not w.isNil and not w.source.isNil:
     discard w.source.strip.close(id)
+    w.changesScrolls.del(id)
   tabs.closeWelcomeTab(index)
   true
 
@@ -163,15 +180,75 @@ proc shownTimeline*(w: AgentHarborWindow; tabs: WelcomeTabs): SessionTimelineVM 
     return nil
   w.source.timelineOf(tabs.shownTab.agentSessionId)
 
+proc shownPart*(w: AgentHarborWindow; tabs: WelcomeTabs): SessionPart =
+  ## The part the shown Agent Harbor session's tab shows.
+  if w.shownView(tabs).shown: w.source.partOf(tabs.shownTab.agentSessionId)
+  else: spActivity
+
+proc shownChanges*(w: AgentHarborWindow; tabs: WelcomeTabs): ChangesVM =
+  ## The shown session's changes while its tab shows them, else nil.
+  if w.shownPart(tabs) == spChanges:
+    w.source.changesOf(tabs.shownTab.agentSessionId)
+  else: nil
+
+proc shownChangesContext*(w: AgentHarborWindow; tabs: WelcomeTabs): AgentHarborChangesContext =
+  ## What the shown session's Changes panel is told of its session.
+  if w.shownPart(tabs) == spChanges:
+    let session = w.source.changesSession(tabs.shownTab.agentSessionId)
+    result = AgentHarborChangesContext(sessionLabel: session.title, ended: session.ended)
+
+proc shownChangesScroll*(w: AgentHarborWindow; tabs: WelcomeTabs): P3Scroll =
+  ## Where the shown session's Changes panel is scrolled to; nil while its
+  ## tab does not show it.
+  if w.shownPart(tabs) == spChanges:
+    result = w.changesScrolls.mgetOrPut(tabs.shownTab.agentSessionId, P3Scroll())
+
+proc showPart*(w: AgentHarborWindow; tabs: WelcomeTabs; part: SessionPart): bool =
+  ## The shown session's tab shows `part`; true when that changed it.
+  w.shownView(tabs).shown and
+    w.source.showPart(tabs.shownTab.agentSessionId, part)
+
+proc takeChangesRequest*(w: AgentHarborWindow; tabs: WelcomeTabs): string =
+  ## Why what the shown session's Changes panel asked of the window was not
+  ## done, once; "" for nothing (`agent_harbor_changes.takeRequest`).
+  if w.shownPart(tabs) == spChanges:
+    result = w.source.takeChangesRequest(tabs.shownTab.agentSessionId)
+
+proc takeChangesFailure*(w: AgentHarborWindow): string =
+  ## Why the last read of a session's changes failed, once
+  ## (`agent_harbor_host.takeChangesFailure`).
+  if w.isNil: "" else: w.source.takeChangesFailure()
+
 proc activityScopePath*(w: AgentHarborWindow; tabs: WelcomeTabs): ScopePath =
   ## Where the window's keys resolve while an Agent Harbor session's tab is
-  ## shown (its activity's scope); empty while none is.
-  if w.shownView(tabs).shown: activityScopePath() else: @[]
+  ## shown (its activity's scope, or its Changes panel's while the tab shows
+  ## that); empty while none is.
+  if not w.shownView(tabs).shown: @[]
+  elif w.shownPart(tabs) == spChanges:
+    @[element(ekWindow, "window"), pane(ChangesPanelScope)]
+  else: activityScopePath()
+
+proc scrollChanges(w: AgentHarborWindow; tabs: WelcomeTabs; deltaPx: int): bool =
+  w.shownChangesScroll(tabs).scrollBy(ChangesRegionKey, deltaPx)
 
 proc runActivityKey*(w: AgentHarborWindow; tabs: WelcomeTabs;
                      res: EditingResolution): bool =
   ## Runs a key's resolution on the shown session's activity when it is one
-  ## of the timeline's operations; false otherwise, and the window runs it.
+  ## of the timeline's operations, or on its changes when it is one of the
+  ## Changes panel's and the tab shows them, or shows the tab's other part;
+  ## false otherwise, and the window runs it.
+  if res.kind == erOperation:
+    if res.operation == ShowChangesOperation: return w.showPart(tabs, spChanges)
+    if res.operation == ShowActivityOperation: return w.showPart(tabs, spActivity)
+  if w.shownPart(tabs) == spChanges:
+    if res.kind != erOperation or res.operation notin ChangesOperations: return false
+    case res.operation
+    of ChangesPageDownOperation, ChangesPageUpOperation:
+      let page = w.shownChangesScroll(tabs).pagePxOf(ChangesRegionKey)
+      discard w.scrollChanges(tabs, if res.operation == ChangesPageUpOperation: -page
+                                    else: page)
+    else: discard w.shownChanges(tabs).runChangesOperation(res.operation)
+    return true
   w.shownTimeline(tabs).runActivityKey(res)
 
 proc wheelActivity*(w: AgentHarborWindow; tabs: WelcomeTabs;
@@ -179,11 +256,15 @@ proc wheelActivity*(w: AgentHarborWindow; tabs: WelcomeTabs;
   ## The wheel over the shown session's tab, `bodyWidthPx` x `bodyHeightPx`
   ## (the window's body, as the tab is drawn in it), `lines` lines (negative:
   ## up): the activity scrolls, in the height the tab's foot (`footPx`, the
-  ## held card and the composer) leaves it. False while no session's
-  ## activity is shown.
+  ## held card and the composer) leaves it. A tab that shows its changes
+  ## scrolls those, one of the panel's lines a line. False while neither is
+  ## shown.
+  if lines != 0 and w.shownPart(tabs) == spChanges:
+    return w.scrollChanges(tabs, lines * BodyLinePx)
   let timeline = w.shownTimeline(tabs)
   if timeline.isNil or lines == 0: return false
-  let size = w.shownView(tabs).activitySizeOf(bodyWidthPx, bodyHeightPx, footPx)
+  let size = w.shownView(tabs).activitySizeOf(bodyWidthPx, bodyHeightPx, footPx,
+                                                PartSwitchPx)
   if size.widthPx <= 0: return false
   timeline.scrollSessionActivity(size.widthPx, size.heightPx, lines)
   true
@@ -212,6 +293,10 @@ proc tick*(w: AgentHarborWindow; tabs: var WelcomeTabs): bool =
     result = true
   let before = tabs
   tabs.syncAgentSessionTabs(w.source.tabInfos)
+  var dropped: seq[string]
+  for id in w.changesScrolls.keys:
+    if tabs.agentTabIndex(id) < 0: dropped.add id
+  for id in dropped: w.changesScrolls.del(id)
   if tabs != before: result = true
 
 proc close*(w: AgentHarborWindow) =

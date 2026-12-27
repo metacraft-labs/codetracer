@@ -36,7 +36,7 @@ import std/[os, strutils]
 
 import isonim/core/[owner, signals]
 import nim_agent_harbor
-import ./[agent_harbor_strip_views, agent_harbor_timelines, agent_harbor_words,
+import ./[agent_harbor_changes, agent_harbor_strip_views, agent_harbor_timelines, agent_harbor_words,
          agent_session_model, pane_clicks, welcome_tabs]
 import ../../common/[config, config_file_write]
 import nim_agents_isonim_viewmodels
@@ -44,7 +44,7 @@ import nim_agents_isonim_viewmodels/agent_harbor/live_source
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
 
 export live_source, session_timeline_vm, agent_session_model,
-       agent_harbor_strip_views
+       agent_harbor_strip_views, agent_harbor_changes
 
 type
   ServerOrigin* = enum
@@ -66,6 +66,10 @@ type
     strip*: SessionTabStripVM
     timelines: OpenedTimelines
       ## One per opened session's tab.
+    changes: OpenedChanges
+      ## One per opened session's tab that showed its changes.
+    changesFailure: string
+      ## Why the last read of a session's changes failed, until taken.
     inbox*: InboxVM
       ## The operator's inbox over the same live source, on the `default`
       ## cursor every front-end and device walks.
@@ -127,6 +131,10 @@ proc newAgentHarborSource*(choice: AgentHarborServerChoice): AgentHarborSource =
   let live = source.live
   source.timelines = newOpenedTimelines(live,
     proc(sessionId: string) = live.unfollowSession(sessionId))
+  source.changes = newOpenedChanges(live)
+  # Not standard error, where the terminal app draws its screen: the
+  # front-end says it on its status line.
+  live.logFailedReads(proc(line: string) = source.changesFailure = line)
   createRoot proc(disposeRoot: proc()) =
     source.disposeRoot = disposeRoot
     source.strip = newSessionTabStripVM(source.live, tabs = tsOpenedOnly)
@@ -147,12 +155,50 @@ proc tick*(source: AgentHarborSource): bool =
   result = source.timelines.sync(source.strip)
   if source.live.pump() > 0: result = true
   if source.timelines.sync(source.strip): result = true
+  source.changes.sync(source.strip)
 
 proc timelineOf*(source: AgentHarborSource; id: string): SessionTimelineVM =
   ## The activity of opened session `id`, nil when it has no tab (or the
   ## source is closed). Made at the first `tick` after its tab opened.
   if source.isNil or source.closed: return nil
   source.timelines.timelineOf(id)
+
+proc partOf*(source: AgentHarborSource; id: string): SessionPart =
+  ## The part opened session `id`'s tab shows, its activity at first.
+  if source.isClosed: spActivity else: source.changes.partOf(id)
+
+proc changesOf*(source: AgentHarborSource; id: string): ChangesVM =
+  ## Opened session `id`'s changes, nil until its tab first showed them.
+  if source.isClosed: nil else: source.changes.changesOf(id)
+
+proc showPart*(source: AgentHarborSource; id: string; part: SessionPart): bool =
+  ## Opened session `id`'s tab shows `part`; true when that changed it, false
+  ## for a session with no tab. The changes load at their first showing.
+  if source.isClosed: return false
+  for tab in source.strip.tabs:
+    if tab.id == id: return source.changes.show(id, part)
+
+proc changesSession*(source: AgentHarborSource; id: string): tuple[title: string; ended: bool] =
+  ## What opened session `id`'s Changes panel is told of its session.
+  if source.isClosed: return
+  for tab in source.strip.tabs:
+    if tab.id == id: return (tab.title, tab.attention in {saEnded, saFailed})
+
+proc takeChangesRequest*(source: AgentHarborSource; id: string): string =
+  ## Why what opened session `id`'s Changes panel last asked of its host was
+  ## not done, once; "" when it asked for nothing.
+  if source.isClosed: "" else: source.changes.takeRequest(id)
+
+proc takeChangesFailure*(source: AgentHarborSource): string =
+  ## Why the last read of a session's changes failed, once, on one line; ""
+  ## for none, and while no opened session has a Changes panel. The line names
+  ## no session: a read of a tab closed since is said while another has one.
+  if source.isNil or source.changesFailure.len == 0: return ""
+  let why = source.changesFailure
+  source.changesFailure = ""
+  if source.closed or not source.changes.anyOpen: return ""
+  for ch in why:
+    result.add (if ch in {'\0' .. '\x1f', '\x7f'}: ' ' else: ch)
 
 proc canStepInbox*(source: AgentHarborSource; next: bool): bool =
   ## Next (or Previous) can step: the inbox holds an item. Previous with
@@ -212,6 +258,7 @@ proc close*(source: AgentHarborSource) =
   ## Stops the live source and disposes the strip.
   if source.isNil or source.closed: return
   source.timelines.clear()
+  source.changes.clear()
   source.closed = true
   source.inbox.dispose()
   source.strip.dispose()

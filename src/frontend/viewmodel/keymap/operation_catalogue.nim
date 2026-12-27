@@ -770,6 +770,10 @@ const
     # The composer under an opened Agent Harbor session's activity (CTF-M13):
     # its field takes the focus (`agent_harbor_session_composer_words`).
     op("session-composer.focus", SessionActivityTable, "Activity: Write an Instruction"),
+    # The tab's other part, the session's changes
+    # (`agent_harbor_session_parts`).
+    op("session-activity.show-changes", SessionActivityTable,
+       "Activity: Show the Changes"),
     op("session-activity.jump-to-latest", SessionActivityTable,
        "Activity: Jump to Latest"),
     op("session-activity.retry", SessionActivityTable, "Activity: Retry"),
@@ -837,6 +841,8 @@ const
     op("changes.previous-tab", ChangesTable, "Changes: Previous Tab"),
     op("changes.page-down", ChangesTable, "Changes: Scroll Down a Page"),
     op("changes.page-up", ChangesTable, "Changes: Scroll Up a Page"),
+    # In an opened session's tab: back to its activity.
+    op("changes.show-activity", ChangesTable, "Changes: Show the Activity"),
     # The Agent Harbor Inbox (`agent_harbor_changes_inbox_words`): Previous
     # and Next over the server's cursor, the item's priority, scrolling.
     op("inbox.next", InboxTable, "Inbox: Next Item"),
