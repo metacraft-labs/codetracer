@@ -1941,6 +1941,14 @@ data.functions.focusCalltrace = focusCalltrace
 data.functions.focusEditorView = focusEditorView
 
 
+proc windowPaintsControlsOverPage(): bool {.importjs:
+  "(typeof navigator !== 'undefined' && !!navigator.windowControlsOverlay && navigator.windowControlsOverlay.visible === true)".}
+  ## Whether the window draws its own buttons over the page right now.
+  ## Electron turns the Window Controls Overlay on when `index/window.nim`
+  ## asks for `titleBarOverlay` (macOS: the traffic lights), and reports the
+  ## covered strip through `navigator.windowControlsOverlay`. False in a
+  ## browser tab, on a window with a normal title bar, and in fullscreen.
+
 proc configure(data: Data) =
   # macOS keeps its native traffic-light buttons and paints them over the top
   # left of the web contents (`titleBarStyle: hidden`, `index/window.nim`), so
@@ -1949,7 +1957,16 @@ proc configure(data: Data) =
   # `#menu` by `ui/session_tabs.nim` independently of the shell, and on the
   # welcome screen it is the only thing there — it would sit under the buttons
   # while waiting for a shell render that never comes.
-  when defined(ctmacos):
+  #
+  # Asked of the window as well as of the build. The buttons are painted by
+  # the main process (`index.js`), the room for them is kept by this renderer
+  # (`ui.js`), and the two are compiled separately: a `ui.js` compiled without
+  # `-d:ctmacos` beside an `index.js` compiled with it kept no room, and
+  # Back / Forward sat under the traffic lights (part104). The window knows
+  # whether it covers the page, so the renderer no longer has to guess from
+  # its own build flags. `applyCaptionBarWindowMode` still reads the platform
+  # profile (`process.platform`), so nothing changes on Windows or Linux.
+  if defined(ctmacos) or windowPaintsControlsOverPage():
     # Reserve room for the traffic-light buttons the OS paints over the caption
     # bar, and follow the window in and out of fullscreen, where they vanish.
     applyCaptionBarWindowMode()
