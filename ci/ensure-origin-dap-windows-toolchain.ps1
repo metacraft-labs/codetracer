@@ -102,7 +102,7 @@ function Get-CodeTracerOriginToolSpecifications {
       CommandName = "nim.exe"
       Version = [Version]$nimVersion
       ArchiveName = "nim-$($nimVersion)_x64.zip"
-      Url = "https://nim-lang.org/download/nim-$($nimVersion)_x64.zip"
+      Url = "$(Get-CodeTracerRequiredPin -Pins $pins -Name "NIM_WIN_DOWNLOAD_BASE_URL")/nim-$($nimVersion)_x64.zip"
       Sha256 = (Get-CodeTracerRequiredPin -Pins $pins -Name "NIM_WIN_X64_SHA256")
       RelativeExecutable = "nim\nim-$nimVersion\bin\nim.exe"
       VersionPattern = '^Nim Compiler Version\s+(?<version>[0-9]+(?:\.[0-9]+)+)(?:\s|$)'

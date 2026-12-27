@@ -358,10 +358,16 @@ Reuse policy:
      version for `Microsoft.TimeTravelDebugging`
    - `NIM_VERSION`:
      <https://nim-lang.org/install_windows.html> (download
-     assets are under `https://nim-lang.org/download/`)
+     assets are under `NIM_WIN_DOWNLOAD_BASE_URL`)
    - `NIM_WIN_X64_SHA256`: SHA256 for
-     `nim-<version>_x64.zip` from
-     `https://nim-lang.org/download/nim-<version>_x64.zip.sha256`
+     `nim-<version>_x64.zip`, from
+     `<NIM_WIN_DOWNLOAD_BASE_URL>/nim-<version>_x64.zip.sha256`
+   - `NIM_WIN_DOWNLOAD_BASE_URL`: where the archive is
+     downloaded from (the Nim website's release assets,
+     which `https://nim-lang.org/download/` redirects to).
+     It moves together with `NIM_VERSION` and
+     `NIM_WIN_X64_SHA256`; the pinned checksum alone
+     decides whether a downloaded archive is accepted.
    - `NIM_SOURCE_REPO`: Nim source repository URL used for
      source mode cache keying/build
    - `NIM_SOURCE_REF`: Nim source ref to resolve
@@ -414,7 +420,7 @@ Reuse policy:
      corresponding GitHub release tag.
    - Nim prebuilt archive must match
      `nim-<version>_x64.zip.sha256` from
-     `https://nim-lang.org/download/`.
+     `NIM_WIN_DOWNLOAD_BASE_URL`.
    - ct-remote archive must match the pinned
      `CT_REMOTE_WIN_X64_SHA256` hash in
      `toolchain-versions.env`.
@@ -430,12 +436,14 @@ Nim hash you should pin:
 ```powershell
 $version = "2.2.6"
 $asset = "nim-$version`_x64.zip"
-$url = "https://nim-lang.org/download/$asset"
+$url = "https://github.com/nim-lang/website/releases/download/downloads/$asset"
 $sidecarUrl = "$url.sha256"
 $tmp = Join-Path $env:TEMP $asset
 Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing
 $calculated = (Get-FileHash -Path $tmp -Algorithm SHA256).Hash.ToLowerInvariant()
-$upstream = ((Invoke-WebRequest -Uri $sidecarUrl -UseBasicParsing).Content -split '\s+')[0].ToLowerInvariant()
+$sidecarFile = "$tmp.sha256"
+Invoke-WebRequest -Uri $sidecarUrl -OutFile $sidecarFile -UseBasicParsing
+$upstream = ((Get-Content -LiteralPath $sidecarFile -Raw) -split '\s+')[0].ToLowerInvariant()
 "calculated=$calculated"
 "upstream=$upstream"
 if ($calculated -ne $upstream) { throw "Nim hash mismatch" }
