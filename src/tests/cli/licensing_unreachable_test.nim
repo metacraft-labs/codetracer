@@ -94,6 +94,11 @@ suite "a service that cannot be used":
       check r.lines[1].contains("valid until 2028-01-01")
       check r.exitCode == ActivateExitFailed
 
+  test "of any other failure only the first line is shown":
+    check failureSentence("https://a.test:8/x?y=z",
+      "odd\nAsync traceback:\n  /src/remote.nim(62) licensingLogin", 1_000) ==
+      "https://a.test:8 could not be reached: odd"
+
 silent.close()
 untrusted.stop()
 removeDir(scratch)

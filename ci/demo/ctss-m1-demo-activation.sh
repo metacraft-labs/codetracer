@@ -233,7 +233,7 @@ echo "  renewed"
 # to its own end.
 if [ -n "$end_entitlement" ]; then
 	step "5. the entitlement ends; ct fetches again and keeps its licence"
-	cp "$licence" "$home/licence.before"
+	before="$(sha256sum <"$licence")"
 	holder="$(grep -E '^User:' "$home/status.log")" || fail "step 5: no holder was shown"
 	expires="$(grep -E '^Expires:' "$home/status.log")" || fail "step 5: no end date was shown"
 	if [ "$end_entitlement" = ask ]; then
@@ -243,7 +243,7 @@ if [ -n "$end_entitlement" ]; then
 		bash -c "$end_entitlement" || fail "step 5: the --end-entitlement command failed"
 	fi
 	activate "step 5"
-	cmp -s "$home/licence.before" "$licence" || fail "step 5: the licence file changed"
+	[ "$(sha256sum <"$licence")" = "$before" ] || fail "step 5: the licence file changed"
 	"$CT" check-license >"$home/status-after.log" 2>&1 || {
 		cat "$home/status-after.log" >&2
 		fail "step 5: ct check-license"
