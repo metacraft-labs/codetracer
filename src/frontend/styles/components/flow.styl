@@ -1622,14 +1622,17 @@ html[data-ct-if-cond-style="underline"]
   flex: 0 0 auto !important
   align-items: center
   justify-content: center
-  height: 1.375rem
+  // Every tab switcher is 26px: 20px tabs in a 2px inset and a 1px outline
+  // (SEGMENTED_TRACK_HEIGHT, shared_widgets.styl; Nikolay, 2026-12-27).
+  // These were 22px with 11.5px text, a 28px switcher.
+  height: 1.25rem
   padding: 0 0.5625rem
   border: 0
   border-radius: 0.25rem
   background: transparent
   color: colors-ui-text-primary-body-subtle
   font-family: FONT_UI
-  font-size: 0.72rem
+  font-size: 0.75rem
   // D-105: the segmented tab's weight — 300 dark, 400 light (typography.md);
   // it was 500, and 600 when selected.
   font-weight: by-mode(300, 400)
