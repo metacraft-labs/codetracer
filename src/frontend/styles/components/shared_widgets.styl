@@ -291,6 +291,13 @@ segmented-tab-on()
   background-color: ON_TINT_FILL
   box-shadow: inset 0 0 0 CONTROL_BORDER_WIDTH ON_TINT_LINE
   color: ON_TINT_TEXT
+  // Its icon too, as a button that is on (D-103: "brand text and icon"):
+  // in the dark theme D-86's one grey left the selected tab's icon #C8C8C8
+  // beside its brand-200 name (Extensions categories, Nikolay, 2026-12-27).
+  // `--ct-icon-color`, not `--ct-ui-icon`: every icon reads it first and the
+  // hover rule (button.styl) does not touch it, so the icon stays with the
+  // name under the pointer.  Light: the same brand-800 the icon had already.
+  --ct-icon-color: ON_TINT_TEXT
 
 segmented-tab()
   display: flex

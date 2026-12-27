@@ -2464,7 +2464,8 @@ icons are unchanged.
 
 Not covered, on purpose: status icons (error, warning, success, information —
 they set `--ct-icon-color: currentColor` beside their colour), the logo,
-icons on a primary button (on-action, D-45), the editor gutter's execution
+icons on a primary button (on-action, D-45), the icon in a selected tab (brand,
+like its name: D-103, D-126), the editor gutter's execution
 and problem marks, the current call's yellow box in the call trace, a copied
 tick, the welcome screen's large Record / Play options (they turn blue on
 hover), and loading animations. The call trace's +/− boxes are two colours,
@@ -4154,6 +4155,12 @@ a narrow tab. He asked for an option with icons and chose it.
 - **The tooltip stays on the tab.** Moving the pointer from a control onto
   its own icon or label no longer closes the shared tooltip
   (`views/tooltips.nim`).
+- **The selected tab's icon is brand too.** The selected tab's icon takes its
+  name's colour, as a button that is on does (D-103): brand-200 in the dark
+  theme, where D-86's one grey had left it #C8C8C8 beside a brand-200 name,
+  and brand-800 in light, as before. It is set in `segmented-tab-on()`, so
+  every selected tab with an icon does the same, and it stays brand under
+  the pointer, like the name. (Nikolay, 2026-12-27, part101.)
 - **Tab switchers are 26px.** Every tab switcher is `SEGMENTED_TRACK_HEIGHT`
   (20px tabs, a 2px inset, a 1px outline). Chronology's track was 24px and
   left its tabs 1px from the outline; Flow's tabs were 22px with 11.5px text,
@@ -4167,6 +4174,7 @@ src/frontend/styles/components/extensions_page.styl :: ext-cat-icon(ICON_BUG)
 src/frontend/styles/components/button.styl :: ICON_EXT_ALL = embedurl('../../../public/resources/shared/dashboard_layout_square.svg')
 src/frontend/viewmodel/views/tooltips.nim :: if (current && current.how === 'pointer' && current.el.contains(ev.target)) return;
 src/frontend/styles/components/chronology.styl :: height: SEGMENTED_TRACK_HEIGHT
+src/frontend/styles/components/shared_widgets.styl :: --ct-icon-color: ON_TINT_TEXT
 ```
 
 ### D-127: A control that turns one setting on and off is a switch
