@@ -77,8 +77,7 @@ let binary = serverBinary()
 
 template needsServer(body: untyped) =
   if binary.len == 0:
-    echo "SKIPPED: no Agent Harbor server binary: `ah` is not on PATH and " &
-      "AH_SERVER_BIN is unset"
+    echo "SKIPPED: no Agent Harbor server binary: AH_SERVER_BIN is unset"
     skip()
   else:
     body
@@ -194,8 +193,7 @@ proc waitForEnd(server: RealServer; id: string) =
 template withShownActivity(body: untyped) =
   ## A real server with one ended probe session, its tab opened and shown,
   ## its activity loaded with more than one line: `w`, `tabs`, `timeline`.
-  doAssert binary.len > 0, "no Agent Harbor server binary: `ah` is not on " &
-    "PATH and AH_SERVER_BIN is unset"
+  doAssert binary.len > 0, "no Agent Harbor server binary: AH_SERVER_BIN is unset"
   let server = startServer(binary, apiKey)
   defer: server.stop()
   let id = server.createSessions(["activity keys probe"])[0]

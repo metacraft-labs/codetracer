@@ -1630,8 +1630,8 @@ test_lane_files() {
 		# closed window dropped and the follower stopped with the last one, a
 		# refused key reported as the listing's error; the inbox (CTF-M7) on
 		# the same follower, its stream's state to both windows and a read's
-		# or a press's answer to the asking window alone. Needs `ah` (or
-		# `AH_SERVER_BIN`) and `git` on PATH, and fails without a server
+		# or a press's answer to the asking window alone. Needs
+		# `AH_SERVER_BIN` and `git` on PATH, and fails without a server
 		# binary; writes only under one `mkdtemp` directory and the server's
 		# own `/tmp/ahk*` directory, both removed.
 		echo src/frontend/tests/agent_harbor_follower_test.nim

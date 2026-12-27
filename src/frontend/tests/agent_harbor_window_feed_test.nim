@@ -52,7 +52,8 @@
 ## `desktop_window_routing_test.nim`'s).
 ##
 ## Lane: `main-process` (`nim js -d:nodejs -d:ctIndex -d:server`, under node).
-## Needs `ah` (or `AH_SERVER_BIN`) and `git` on PATH; fails without a server.
+## Needs `AH_SERVER_BIN` (the server to start) and `git` on PATH; fails
+## without a server.
 
 import std/[asyncjs, jsffi, json, sequtils, strutils, tables]
 
@@ -159,7 +160,7 @@ proc createSession(server: NodeServer; repo: string): Future[string] {.async.} =
 
 proc run() {.async.} =
   let binary = serverBinaryNode()
-  ck binary.len > 0, "a server binary is installed (`ah` on PATH or AH_SERVER_BIN)"
+  ck binary.len > 0, "AH_SERVER_BIN names the server to start"
   if binary.len == 0: return
   let scratch = $makeTempDir()
   defer: removeTree(cstring scratch)

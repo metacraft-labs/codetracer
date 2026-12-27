@@ -48,8 +48,8 @@
 ## `index/config.loadConfig` leaves it (`setAgentHarborConfigSource`).
 ##
 ## Lane: `main-process` (`nim js -d:nodejs -d:ctIndex -d:server`, run under
-## node). Needs `ah` on PATH (or `AH_SERVER_BIN`) and `git`; without a server
-## binary the suite fails, never skips.
+## node). Needs `AH_SERVER_BIN` (the server to start) and `git`; without a
+## server binary the suite fails, never skips.
 
 import std/[asyncjs, jsffi, json, sequtils, strutils]
 
@@ -140,7 +140,7 @@ proc createSession(server: NodeServer; repo: string): Future[string] {.async.} =
 
 proc run() {.async.} =
   let binary = serverBinaryNode()
-  ck binary.len > 0, "a server binary is installed (`ah` on PATH or AH_SERVER_BIN)"
+  ck binary.len > 0, "AH_SERVER_BIN names the server to start"
   if binary.len == 0: return
   let scratch = $makeTempDir()
   defer: removeTree(cstring scratch)

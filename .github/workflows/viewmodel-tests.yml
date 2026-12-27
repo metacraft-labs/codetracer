@@ -419,8 +419,14 @@ jobs:
         # The main process's DAP router, RUN under node with the
         # `server_index.js` defines: two sessions whose requests share a
         # `seq` must each be answered to the session that asked.
+        #
+        # Its Agent Harbor follower suites start the server AH_SERVER_BIN
+        # names: here, the runner's own.
         if: ${{ !cancelled() }}
-        run: nix develop .#devShells.x86_64-linux.default --command just test-main-process
+        run: |
+          AH_SERVER_BIN="${AH_SERVER_BIN:-$(command -v ah || true)}"
+          export AH_SERVER_BIN
+          nix develop .#devShells.x86_64-linux.default --command just test-main-process
 
       - name: Compile the renderer the way a developer builds it
         if: ${{ !cancelled() }}

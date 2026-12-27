@@ -62,8 +62,7 @@ let serverBin = serverBinary()
 
 template needsServer(body: untyped) =
   if serverBin.len == 0:
-    echo "SKIPPED: no Agent Harbor server binary: `ah` is not on PATH and " &
-      "AH_SERVER_BIN is unset"
+    echo "SKIPPED: no Agent Harbor server binary: AH_SERVER_BIN is unset"
     skip()
   else:
     body

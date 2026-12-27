@@ -126,8 +126,7 @@ let binary = serverBinary()
 
 template needsServer(body: untyped) =
   if binary.len == 0:
-    echo "no Agent Harbor server binary: `ah` is not on PATH and " &
-      "AH_SERVER_BIN is unset"
+    echo "no Agent Harbor server binary: AH_SERVER_BIN is unset"
     fail()
   else:
     body

@@ -48,7 +48,7 @@
 ## reason, not a missing test, is what keeps them from passing.
 ##
 ## What it needs, and how it fails without it (a skipped suite would read as
-## a pass): the server (`ah` on PATH, or `AH_SERVER_BIN`), `mock-agent`
+## a pass): the server (`AH_SERVER_BIN` names it), `mock-agent`
 ## (`MOCK_AGENT_BIN`, or on PATH) and the scenario (`AH_SCENARIO_DIR`, or
 ## `ah/agent-harbor/tests/scenarios/e2e` in the workspace holding this
 ## checkout). Each case fails, naming what is missing.
@@ -189,7 +189,7 @@ let scenario = scenarioPath()
 template needsHarness(body: untyped) =
   var missing: seq[string]
   if binary.len == 0:
-    missing.add "the server: `ah` is not on PATH and AH_SERVER_BIN is unset"
+    missing.add "the server: AH_SERVER_BIN is unset"
   if mockAgent.len == 0:
     missing.add "mock-agent: MOCK_AGENT_BIN is unset and it is not on PATH"
   if scenario.len == 0:
