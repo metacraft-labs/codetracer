@@ -278,6 +278,8 @@ on:
     secrets:
       ATTIC_TOKEN:
         required: false
+      ATTIC_PULL_TOKEN:
+        required: false
       CI_TOKEN_PROVIDER_APP_ID:
         # Optional because some repos carry the App ID as a repository/org
         # VARIABLE rather than a secret (see
@@ -594,7 +596,7 @@ jobs:
           app-private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
           siblings: |
             ${{ steps.plan.outputs.self }}
