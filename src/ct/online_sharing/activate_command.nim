@@ -5,28 +5,34 @@
 ## server and lets `ct-native-replay license install` verify and apply the
 ## answer (`licensing_activate.nim`). Without one it keeps the sharing
 ## service's path below, which downloads a signed licence from
-## `POST /api/v1/license/issue` and saves it to `license.dat`: CTSS-M1 keeps
+## `POST /api/v1/license/issue` and saves it to `licencePath()`: CTSS-M1 keeps
 ## that path "only while no Zitadel session exists". A `--token` or
 ## `--base-url` given on the command line is for that path and selects it.
 ##
 ## On the sharing service's path this module does not verify the signature;
 ## `ct-native-replay` does, every time the licence is used.
 
-import std/[asyncdispatch, os, strformat, times]
-import remote_config, api_client, licensing_activate
+import std/[asyncdispatch, strformat, strutils, times]
+import remote_config, api_client, licensing_activate, licence_renewal
 import ../identity/licensing_session
 import ../../common/config_file_write
 
 const
-  LicenseDatFileName = "license.dat"
   MinLicenseSize = 74
 
 proc activateFromLicensingServerCommand*(remoteConfig: RemoteConfig) =
   ## `ct activate` with a licensing session. Exit status: `ActivateExit*`.
   let settings = remoteConfig.loadLicensingSettings()
-  let outcome = waitFor activateFromLicensingServer(remoteConfig,
-    newLicensingTransport(settings), nativeReplayInstaller(),
-    epochTime().int64)
+  var outcome: ActivateResult
+  try:
+    outcome = waitFor activateFromLicensingServer(remoteConfig,
+      newLicensingTransport(settings), nativeReplayInstaller(),
+      epochTime().int64)
+  except CatchableError as e:
+    # An asynchronous exception's text carries its traceback after the first
+    # line.
+    outcome = ActivateResult(exitCode: ActivateExitFailed,
+      lines: @["error: " & e.msg.splitLines()[0]])
   for line in outcome.lines:
     echo line
   quit(outcome.exitCode)
@@ -52,8 +58,8 @@ proc activateCommand*(remoteConfig: RemoteConfig, cliToken = "",
         fmt"Server returned an invalid license file ({licenseBlob.len} bytes, " &
         fmt"expected at least {MinLicenseSize}).")
 
-    # Save to the same directory as the config file.
-    let licensePath = remoteConfig.configDir() / LicenseDatFileName
+    # Where `ct-native-replay` reads it.
+    let licensePath = licencePath()
     # `config_file_write`: `license.dat` is often a link the user manages
     # (a secrets mount, dotfiles); the licence lands where it points, and a
     # read-only target is reported instead of being replaced.

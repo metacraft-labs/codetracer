@@ -4,7 +4,7 @@
 ## the customer gets for each answer.
 ##
 ## The installer is recorded here because what it decides is tested where it
-## runs (codetracer-native-backend `tests/licensing_install_test.rs`); this
+## runs, in ct-native-replay's own tests; this
 ## file holds the network half and the words. The end-to-end run with the real
 ## binary and servers is CTSS-M1's test_client_activates_from_the_licensing_server.
 ##
@@ -18,7 +18,7 @@ import ./remote_config
 import ./licensing_activate
 import ../identity/licensing_session
 
-const ExpectedAssertions = 34
+const ExpectedAssertions = 81
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -26,7 +26,7 @@ template ck(cond: untyped) =
 
 const
   Issuer = "https://issuer.test"
-  Server = "http://licensing.test:8443"
+  Server = "https://licensing.test:8443"
   PlantedRefresh = "RT-PLANTED-c41d"
 
 proc b64url(s: string): string =
@@ -140,7 +140,8 @@ suite "ct activate against the licensing server":
     let fake = newFakeHttp(@[refusal,
       response(200, discoveryDoc()), response(200, tokenAnswer("AT-2")),
       refusal])
-    let rec = Recorded(report: %*{})
+    let rec = Recorded(report: %*{"outcome": "kept", "in_force": licence(3),
+                                  "staged": [], "refused": []})
     let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
                                                 installer(rec), 1_100)
     ck fake.requests.len == 4
@@ -149,7 +150,7 @@ suite "ct activate against the licensing server":
     ck r.lines[0].contains("did not accept your sign-in")
     ck r.lines[0].contains("aud does not hold the licensing audience")
     ck r.lines[0].contains("ct login")
-    ck rec.calls.len == 0
+    ck rec.calls == @[("", true)]            # what is here already still applies
     ck not r.lines.join("\n").contains(PlantedRefresh)
 
   test "an unavailable server keeps the licence and still applies what is staged":
@@ -178,6 +179,65 @@ suite "ct activate against the licensing server":
     ck r.exitCode == ActivateExitSignIn
     ck r.lines[0].contains("ct login")
     ck not r.lines.join("\n").contains(PlantedRefresh)
+
+  test "no newer licence is never told as a loss of the one held":
+    # The entitlement ended at the server: nothing served, the same licence
+    # served again, the server down, an answer that is no answer.
+    for (reply, exitCode) in {response(200, NoStream): ActivateExitOk,
+                              response(200, OneStream): ActivateExitOk,
+                              response(503, ""): ActivateExitFailed,
+                              response(200, "<html>"): ActivateExitFailed,
+                              response(200, "[]"): ActivateExitFailed}:
+      let rc = signedInConfig()
+      let rec = Recorded(report: %*{"outcome": "kept", "in_force": licence(1),
+                                    "staged": [], "refused": []})
+      let r = waitFor activateFromLicensingServer(rc,
+        newFakeHttp(@[reply]).asyncTransport(), installer(rec), 1_100)
+      ck r.exitCode == exitCode
+      ck rec.calls.len == 1                  # always asked, never bypassed
+      let said = r.lines.join("\n")
+      ck said.contains("CodeTracer Pro for fictional.buyer@example.com, valid until 2028-01-01")
+      for word in ["no CodeTracer licence", "lost", "withdrawn", "revoked", "free tier"]:
+        ck not said.contains(word)
+
+  test "after a refused token, an unreachable issuer is not a lapsed sign-in":
+    let rc = signedInConfig()
+    let fake = newFakeHttp(@[response(401, ""), response(599, "no route")])
+    let rec = Recorded(report: %*{"outcome": "kept", "in_force": licence(3),
+                                  "staged": [], "refused": []})
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                installer(rec), 1_100)
+    ck r.exitCode == ActivateExitFailed
+    ck not rc.licensingSessionLapsed
+
+  test "a licence is never fetched over plain http":
+    let rc = signedInConfig()
+    rc.saveConfigValue(LicensingServerUrlKey, "http://licensing.test")
+    let fake = newFakeHttp(@[response(200, OneStream)])
+    let rec = Recorded(report: %*{"outcome": "kept", "in_force": licence(3),
+                                  "staged": [], "refused": []})
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                installer(rec), 1_100)
+    ck fake.requests.len == 0
+    ck r.exitCode == ActivateExitFailed
+    ck r.lines[0].contains("https")
+
+  test "what a server sends cannot control the terminal":
+    let rc = signedInConfig()
+    let refusal = response(401, "", @[HttpHeader(name: "WWW-Authenticate",
+      value: "Bearer error_description=\"\x1b[2Jcleared\nLicence activated\"")])
+    let fake = newFakeHttp(@[refusal, response(200, discoveryDoc()),
+                             response(200, tokenAnswer("AT-2")), refusal])
+    var held = licence(3)
+    held["email"] = %"a\x1b]0;x\x07b"
+    let rec = Recorded(report: %*{"outcome": "kept", "in_force": held,
+                                  "staged": [], "refused": []})
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                installer(rec), 1_100)
+    ck r.lines[0].contains("[2JclearedLicence activated")
+    for line in r.lines:
+      for c in line: doAssert c >= ' ' and c != '\x7F'
+    ck r.lines[1].contains("a]0;xb")
 
   test "an installer that cannot run is reported, not taken for no licence":
     let rc = signedInConfig()

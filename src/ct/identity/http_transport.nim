@@ -46,7 +46,7 @@
 ## needs a private CA passes its certificate; a caller that wants no
 ## verification has to write that itself, in the open.
 
-import std/[asyncdispatch, httpclient]
+import std/[asyncdispatch, httpclient, strutils, uri]
 import ../utilities/bounded_http
 import nim_everywhere/http
 import nim_everywhere/platform
@@ -81,12 +81,45 @@ func toStdMethod(m: platform.HttpMethod): httpclient.HttpMethod =
   of hmPut: httpclient.HttpPut
   of hmDelete: httpclient.HttpDelete
 
+func failureSentence*(url, error: string; timeoutMs: int): string =
+  ## What went wrong and what to do, for the person who typed the command.
+  ## `error` is the exception's text: an asynchronous one carries its
+  ## traceback in the message, and only its first line is ever used.
+  let u = parseUri(url)
+  let address = u.scheme & "://" & u.hostname &
+    (if u.port.len > 0: ":" & u.port else: "")
+  var first = error.strip()
+  let lineEnd = first.find({'\r', '\n'})
+  if lineEnd >= 0: first.setLen lineEnd
+  let e = first.toLowerAscii()
+  func has(words: varargs[string]): bool =
+    for w in words:
+      if w in e: return true
+    false
+  if has("certificate"):
+    address & " did not prove who it is: its certificate was not accepted, so " &
+      "nothing was sent to it. Check this computer's date and whether a proxy " &
+      "or network filter answers in its place"
+  elif has("refused"):
+    address & " could not be reached: connection refused. Check your network " &
+      "connection and try again"
+  elif has("name or service not known", "name resolution", "no address associated",
+           "nodename nor servname", "no such host", "host not found", "not known"):
+    address & " could not be reached: the name " & u.hostname & " was not found. " &
+      "Check your network connection and try again"
+  elif has("unanswered", "timed out", "timeout", "within", "deadline"):
+    address & " did not answer within " & $((timeoutMs + 999) div 1000) &
+      " seconds. Check your network connection and try again"
+  else:
+    address & " could not be reached: " & first
+
 proc performRequest(request: HttpRequest; caFile: string;
                     timeoutMs: int): Future[HttpResponse] {.async.} =
   ## ONE REQUEST, AND IT NEVER RAISES.
   ##
   ## Every failure — DNS, TLS, refused connection, timeout — comes back as a
-  ## `TransportFailureStatus` response whose body names what went wrong. The
+  ## `TransportFailureStatus` response whose body is a sentence
+  ## (`failureSentence`). The
   ## callers are `oidc.nim`'s discovery and poll loops, and a raised exception
   ## there would have to be caught at every one of them or it would abort a
   ## polling loop that RFC 8628 requires to continue. `PlatformOutcome`'s
@@ -112,7 +145,7 @@ proc performRequest(request: HttpRequest; caFile: string;
     return response(reply.code, reply.body, outHeaders)
   except CatchableError as err:
     return response(TransportFailureStatus,
-      "the request to " & request.url & " failed: " & err.msg)
+      failureSentence(request.url, err.msg, timeoutMs))
 
 proc newIssuerHttpTransport*(caFile = ""; timeoutMs = DefaultRequestTimeoutMs
                             ): HttpAsyncTransport =

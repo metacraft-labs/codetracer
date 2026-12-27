@@ -20,6 +20,7 @@ import std/[asyncdispatch, json, os, osproc, strutils, streams, times]
 import nim_everywhere/http
 import nim_everywhere/platform
 import ../identity/[http_transport, licensing_session]
+import ../utilities/display_text
 import ./remote_config
 
 const
@@ -154,8 +155,7 @@ proc fetchLicences(transport: HttpAsyncTransport; serverUrl, accessToken: string
     HttpHeader(name: "Accept", value: "application/json")]))
 
 func invalidTokenDetail(reply: HttpResponse): string =
-  ## RFC 6750 §3: the `error_description` of `WWW-Authenticate`, which the
-  ## licensing server fills with the failed check, never a claim's value.
+  ## RFC 6750 §3: the `error_description` of `WWW-Authenticate`.
   for h in reply.headers:
     if h.name.cmpIgnoreCase("WWW-Authenticate") == 0:
       let at = h.value.find("error_description=\"")
@@ -165,21 +165,27 @@ func invalidTokenDetail(reply: HttpResponse): string =
         if stop > start: return h.value[start ..< stop]
   ""
 
-proc activateFromLicensingServer*(rc: RemoteConfig; transport: HttpAsyncTransport;
-                                  installer: Installer; nowUnix: int64
-                                 ): Future[ActivateResult] {.async.} =
-  ## The whole of `ct activate` with a licensing session. A failure to reach
-  ## anything first applies a staged renewal whose time has come, so a
-  ## customer offline on the day their renewal takes effect still gets it.
+proc fetchAndInstall(rc: RemoteConfig; transport: HttpAsyncTransport;
+                     installer: Installer; nowUnix: int64
+                    ): Future[ActivateResult] {.async.} =
   let settings = rc.loadLicensingSettings()
   let email = rc.licensingEmail()
+
+  proc withoutAnAnswer(message: string; exitCode: int): ActivateResult =
+    ## Every way the fetch can fail ends here: what is already on this
+    ## computer is applied if its time has come, and nothing is taken away.
+    result = runInstaller(installer, "", true, email, 0)
+    result.lines.insert(message, 0)
+    result.exitCode = exitCode
+
+  proc withoutAccess(access: AccessResult): ActivateResult =
+    withoutAnAnswer(access.message,
+      if access.outcome == aoUnreachable: ActivateExitFailed
+      else: ActivateExitSignIn)
+
   var access = await rc.licensingAccessToken(transport, nowUnix)
   if access.outcome != aoReady:
-    var r = runInstaller(installer, "", true, email, 0)
-    r.lines.insert(access.message, 0)
-    r.exitCode = if access.outcome == aoSignInAgain: ActivateExitSignIn
-                 else: ActivateExitFailed
-    return r
+    return withoutAccess(access)
 
   var reply = await fetchLicences(transport, settings.serverUrl, access.bearerToken)
   if reply.status == 401:
@@ -187,31 +193,45 @@ proc activateFromLicensingServer*(rc: RemoteConfig; transport: HttpAsyncTranspor
     # does not share (a key rotation at the issuer): one renewal, one retry.
     rc.expireLicensingAccessToken()
     access = await rc.licensingAccessToken(transport, nowUnix)
-    if access.outcome == aoReady:
-      reply = await fetchLicences(transport, settings.serverUrl, access.bearerToken)
+    if access.outcome != aoReady:
+      return withoutAccess(access)
+    reply = await fetchLicences(transport, settings.serverUrl, access.bearerToken)
   if reply.status == 401:
     let detail = invalidTokenDetail(reply)
-    return ActivateResult(exitCode: ActivateExitSignIn, lines: @[
+    return withoutAnAnswer(
       "The licensing server did not accept your sign-in" &
-        (if detail.len > 0: " (" & detail & ")" else: "") &
-        ". Run `ct login` to sign in again; your current licence is kept."])
+        (if detail.len > 0: " (" & displayText(detail) & ")" else: "") &
+        ". Run `ct login` to sign in again; your current licence is kept.",
+      ActivateExitSignIn)
   if reply.status != 200:
-    var r = runInstaller(installer, "", true, email, 0)
+    if isTransportFailure(reply):
+      return withoutAnAnswer("The licensing server at " & reply.body &
+        ". Your current licence is kept.", ActivateExitFailed)
     let why =
-      if isTransportFailure(reply): "could not be reached (" & reply.body & ")"
-      elif reply.status == 503: "is unavailable right now"
+      if reply.status == 503: "is unavailable right now"
       else: "answered HTTP " & $reply.status
-    r.lines.insert("The licensing server " & why &
-      ". Your current licence is kept; try `ct activate` again later.", 0)
-    r.exitCode = ActivateExitFailed
-    return r
+    return withoutAnAnswer("The licensing server " & why &
+      ". Your current licence is kept; try `ct activate` again later.",
+      ActivateExitFailed)
 
   var served = 0
   try:
     let doc = parseJson(reply.body)
-    served = doc{"streams"}.getElems.len
+    if doc.kind != JObject or doc{"streams"} == nil or doc{"streams"}.kind != JArray:
+      raise newException(ValueError, "no streams")
+    served = doc{"streams"}.len
   except CatchableError:
-    return ActivateResult(exitCode: ActivateExitFailed, lines: @[
-      "The licensing server's answer is not the JSON it should be; your " &
-        "current licence is kept."])
+    return withoutAnAnswer("The licensing server's answer is not what it " &
+      "should be; your current licence is kept.", ActivateExitFailed)
   return runInstaller(installer, reply.body, false, email, served)
+
+proc activateFromLicensingServer*(rc: RemoteConfig; transport: HttpAsyncTransport;
+                                  installer: Installer; nowUnix: int64
+                                 ): Future[ActivateResult] {.async.} =
+  ## The whole of `ct activate` with a licensing session. A failure to reach
+  ## anything first applies a staged renewal whose time has come, so a
+  ## customer offline on the day their renewal takes effect still gets it.
+  ## Every line may quote a server or a licence: `displayText` cleans each.
+  result = await fetchAndInstall(rc, httpsOnly(transport), installer, nowUnix)
+  for line in result.lines.mitems:
+    line = displayText(line, MaxLineRunes)

@@ -69,6 +69,8 @@ type
     deviceAuthorizationEndpoint*: string
     tokenEndpoint*: string
     authorizationEndpoint*: string
+    userinfoEndpoint*: string
+      ## "" when the issuer advertises none; nothing depends on it.
     signingAlgs*: seq[string]
 
   DiscoveryError* = object of CatchableError
@@ -134,6 +136,8 @@ proc parseDiscovery*(doc: string; expectedIssuer = DefaultIssuer): IssuerConfig 
   result.deviceAuthorizationEndpoint = requireStr(j,
     "device_authorization_endpoint",
     "the desktop flow is RFC 8628 and has nowhere to begin")
+
+  result.userinfoEndpoint = j{"userinfo_endpoint"}.getStr("")
 
   for a in j{"id_token_signing_alg_values_supported"}.getElems():
     if a.kind == JString: result.signingAlgs.add(a.getStr())

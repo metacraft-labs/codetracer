@@ -16,7 +16,16 @@
 ## the issuer, the client id, the audience, the CA file and the licensing
 ## server's URL (configuration, not secrets), the refresh token (the session
 ## itself), the current access token and its expiry, and the email the issuer
-## verified (shown to the person, so "no licence" can say for which account).
+## reports (shown to the person, so "no licence" can say for which account).
+##
+## ONE REFRESH AT A TIME. The issuer rotates the refresh token on every use, so
+## two `ct` processes presenting the same one would end the session. Reading
+## the token, renewing it and storing its successor happen under one lock
+## between processes (`SessionLockFileName`), and whoever waited reads again.
+##
+## HTTPS ONLY. `httpsOnly` wraps every transport here: a token travels over
+## https, or over http to this computer itself, whatever the settings or the
+## issuer's discovery document say.
 ##
 ## THE REFRESH TOKEN NEVER LEAVES THE FILE AND THE TOKEN ENDPOINT. No message
 ## this module returns or prints carries it, and an error from the issuer is
@@ -33,16 +42,20 @@
 ## guessed audience is a token the server refuses, which is the check `aud`
 ## exists to make.
 
-import std/[asyncdispatch, json, options, strutils]
+import std/[asyncdispatch, json, options, os, strutils]
 
 import nim_everywhere/http
+import nim_everywhere/platform
+import nim_everywhere/async_compat
 import ./oidc
 import ./http_transport
 import ./licensing_defaults
 import ../online_sharing/remote_config
+import ../utilities/[bounded_http, display_text, file_lock]
+
+export remote_config.LicensingIssuerKey
 
 const
-  LicensingIssuerKey* = "CodeTracer-Licensing-Issuer"
   LicensingClientIdKey* = "CodeTracer-Licensing-Client-Id"
   LicensingAudienceKey* = "CodeTracer-Licensing-Audience"
   LicensingCaFileKey* = "CodeTracer-Licensing-Ca-File"
@@ -54,6 +67,14 @@ const
   LicensingLapsedKey = "CodeTracer-Licensing-Session-Lapsed"
     ## Set when the issuer refused the session, so a later command can say
     ## "run `ct login` again" without the network; cleared by a new grant.
+
+  SessionLockFileName* = "licensing-session.lock"
+  SessionLockWaitMs = 45_000
+    ## Longer than one renewal can take (two requests, each bounded by
+    ## `http_transport.DefaultRequestTimeoutMs`).
+
+  MaxLineRunes* = 600
+    ## A whole line shown to the person (a sign-in address can be long).
 
   AccessTokenMarginSeconds* = 60
     ## An access token closer than this to its `exp` is renewed before use:
@@ -89,6 +110,21 @@ func bearerToken*(r: AccessResult): string = r.token
 func isConfigured*(s: LicensingSettings): bool =
   s.issuer.len > 0 and s.clientId.len > 0 and s.audience.len > 0 and
     s.serverUrl.len > 0
+
+proc plainHttpProblem*(what, url: string): string =
+  ## Why `url` may not carry a sign-in or a licence, or "".
+  if downloadUrlProblem(url).len == 0: "" else:
+    what & displayText(url) & " must be an https address (http only for this " &
+      "computer itself), so nothing was sent to it"
+
+proc httpsOnly*(transport: HttpAsyncTransport): HttpAsyncTransport =
+  ## `transport`, refusing any other address before a byte is sent (header).
+  result = proc(request: HttpRequest): PlatformFuture[HttpResponse] =
+    let problem = plainHttpProblem("", request.url)
+    if problem.len > 0:
+      newCompletedFuture(response(TransportFailureStatus, problem))
+    else:
+      transport(request)
 
 func missingSettings*(s: LicensingSettings): seq[string] =
   if s.issuer.len == 0: result.add "the issuer"
@@ -139,12 +175,13 @@ proc loadLicensingSettings*(rc: RemoteConfig): LicensingSettings =
       audience: DefaultLicensingAudience,
       serverUrl: DefaultLicensingServer))
 
+func settingsPairs(s: LicensingSettings): seq[(string, string)] =
+  @[(LicensingIssuerKey, s.issuer), (LicensingClientIdKey, s.clientId),
+    (LicensingAudienceKey, s.audience), (LicensingCaFileKey, s.caFile),
+    (LicensingServerUrlKey, s.serverUrl)]
+
 proc saveLicensingSettings*(rc: RemoteConfig; s: LicensingSettings) =
-  rc.saveConfigValue(LicensingIssuerKey, s.issuer)
-  rc.saveConfigValue(LicensingClientIdKey, s.clientId)
-  rc.saveConfigValue(LicensingAudienceKey, s.audience)
-  rc.saveConfigValue(LicensingCaFileKey, s.caFile)
-  rc.saveConfigValue(LicensingServerUrlKey, s.serverUrl)
+  rc.saveConfigValues(settingsPairs(s))
 
 proc hasLicensingSession*(rc: RemoteConfig): bool =
   ## Whether a Zitadel session exists. While none does, `ct activate` keeps
@@ -163,24 +200,23 @@ proc licensingEmail*(rc: RemoteConfig): string =
 proc forgetLicensingSession*(rc: RemoteConfig) =
   ## The session ends; the configuration stays, so `ct login` signs in again
   ## at the same issuer.
-  rc.saveConfigValue(LicensingRefreshKey, "")
-  rc.saveConfigValue(LicensingAccessKey, "")
-  rc.saveConfigValue(LicensingAccessExpiresKey, "")
+  rc.saveConfigValues({LicensingRefreshKey: "", LicensingAccessKey: "",
+                       LicensingAccessExpiresKey: ""})
 
 proc expireLicensingAccessToken*(rc: RemoteConfig) =
   ## Make the next `licensingAccessToken` renew, e.g. after the licensing
   ## server refused the stored one.
   rc.saveConfigValue(LicensingAccessExpiresKey, "0")
 
-proc storeGrant(rc: RemoteConfig; grant: TokenGrant; nowUnix: int64) =
+func grantPairs(grant: TokenGrant; nowUnix: int64): seq[(string, string)] =
   ## A refresh may rotate the refresh token (Zitadel does): the new one
   ## replaces the old, and an answer without one keeps the old.
   if grant.hasRefresh:
-    rc.saveConfigValue(LicensingRefreshKey, grant.secretRefreshToken)
-  rc.saveConfigValue(LicensingAccessKey, grant.secretAccessToken)
+    result.add (LicensingRefreshKey, grant.secretRefreshToken)
   let expires = if grant.expiresAt > 0: grant.expiresAt else: nowUnix
-  rc.saveConfigValue(LicensingAccessExpiresKey, $expires)
-  rc.saveConfigValue(LicensingLapsedKey, "")
+  result.add (LicensingAccessKey, grant.secretAccessToken)
+  result.add (LicensingAccessExpiresKey, $expires)
+  result.add (LicensingLapsedKey, "")
 
 proc oauthErrorCode(detail: string): string =
   ## The RFC 6749 §5.2 `error` code inside an issuer's refusal, or "".
@@ -212,21 +248,27 @@ type
   LoginOutput* = proc(line: string)
     ## Where the person's prompts go. Injected so a test can read every line.
 
-proc deviceLogin*(rc: RemoteConfig; settings: LicensingSettings;
-                  transport: HttpAsyncTransport;
-                  nowUnix: proc(): int64;
-                  sleepSeconds: proc(seconds: int): Future[void];
-                  output: LoginOutput): Future[string] {.async.} =
-  ## RFC 8628 against the licensing issuer. Returns "" or a sentence.
-  ## On success the settings and the session are stored.
+proc signIn(rc: RemoteConfig; settings: LicensingSettings;
+            transport: HttpAsyncTransport;
+            nowUnix: proc(): int64;
+            sleepSeconds: proc(seconds: int): Future[void];
+            output: LoginOutput): Future[string] {.async.} =
   if not settings.isConfigured:
     return "the licensing sign-in is not configured: " &
       settings.missingSettings.join(", ") & " missing"
+  for (what, url) in {"the sign-in service at ": settings.issuer,
+                      "the licensing server at ": settings.serverUrl}:
+    let problem = plainHttpProblem(what, url)
+    if problem.len > 0: return problem
   let client = newOidcClient(transport, settings.issuer, settings.clientId,
                              licensingScopes(settings.audience))
   let discoveryError = await client.discover()
   if discoveryError.len > 0:
     return discoveryError
+  # Said now, not after the person has approved the sign-in.
+  let tokenProblem = plainHttpProblem("the sign-in service's token address ",
+                                      client.config.tokenEndpoint)
+  if tokenProblem.len > 0: return tokenProblem
   let started = await client.beginDeviceAuthorization(nowUnix())
   if started.error.len > 0:
     return started.error
@@ -244,12 +286,34 @@ proc deviceLogin*(rc: RemoteConfig; settings: LicensingSettings;
     return "the issuer returned no refresh token, so CodeTracer could not " &
       "renew its licence without asking you to sign in again; the client " &
       "must be allowed the offline_access scope"
-  rc.saveLicensingSettings(settings)
-  rc.storeGrant(granted.grant, nowUnix())
-  let email = emailOf(granted.grant.idToken)
-  rc.saveConfigValue(LicensingEmailKey, email)
+  var email = displayText(emailOf(granted.grant.idToken))
+  block:
+    # A renewal running now must not write its older session over this one.
+    var lock = acquireFileLock(rc.configDir / SessionLockFileName, SessionLockWaitMs)
+    defer: lock.release()
+    rc.saveConfigValues(settingsPairs(settings) & grantPairs(granted.grant, nowUnix()) &
+                        @[(LicensingEmailKey, email)])
+  # The session is stored; the name is a courtesy, and its absence is not an
+  # error.
+  if email.len == 0:
+    email = displayText(await client.fetchUserinfoEmail(
+      granted.grant.secretAccessToken))
+    if email.len > 0:
+      rc.saveConfigValue(LicensingEmailKey, email)
   output("Signed in" & (if email.len > 0: " as " & email else: "") & ".")
   ""
+
+proc deviceLogin*(rc: RemoteConfig; settings: LicensingSettings;
+                  transport: HttpAsyncTransport;
+                  nowUnix: proc(): int64;
+                  sleepSeconds: proc(seconds: int): Future[void];
+                  output: LoginOutput): Future[string] {.async.} =
+  ## RFC 8628 against the licensing issuer. Returns "" or a sentence.
+  ## On success the settings and the session are stored. Every line, shown or
+  ## returned, may quote the issuer, so each goes through `displayText`.
+  let error = await signIn(rc, settings, httpsOnly(transport), nowUnix,
+    sleepSeconds, proc(line: string) = output(displayText(line, MaxLineRunes)))
+  return displayText(error, MaxLineRunes)
 
 proc licensingAccessToken*(rc: RemoteConfig; transport: HttpAsyncTransport;
                            nowUnix: int64): Future[AccessResult] {.async.} =
@@ -257,41 +321,67 @@ proc licensingAccessToken*(rc: RemoteConfig; transport: HttpAsyncTransport;
   ## more than `AccessTokenMarginSeconds` left, else one renewed with the
   ## refresh token (which may rotate it).
   let settings = rc.loadLicensingSettings()
+  proc storedAccess(): string =
+    ## The stored access token while it has more than the margin left, or "".
+    var expires = 0'i64
+    try: expires = parseBiggestInt(rc.readConfigValue(LicensingAccessExpiresKey))
+    except ValueError: return ""
+    if expires - AccessTokenMarginSeconds > nowUnix:
+      result = rc.readConfigValue(LicensingAccessKey)
+  if settings.isConfigured and rc.readConfigValue(LicensingRefreshKey).len > 0:
+    let token = storedAccess()
+    if token.len > 0:
+      return AccessResult(outcome: aoReady, token: token)
+
+  # From here to the return, one process at a time (header). What another one
+  # stored meanwhile is read below.
+  var lock = acquireFileLock(rc.configDir / SessionLockFileName, SessionLockWaitMs)
+  defer: lock.release()
   let refresh = rc.readConfigValue(LicensingRefreshKey)
   if not settings.isConfigured or refresh.len == 0:
     return AccessResult(outcome: aoNoSession,
       message: "You are not signed in to your CodeTracer licence. Run `ct login`.")
-  let stored = rc.readConfigValue(LicensingAccessKey)
-  var expires = 0'i64
-  try: expires = parseBiggestInt(rc.readConfigValue(LicensingAccessExpiresKey))
-  except ValueError: expires = 0
-  if stored.len > 0 and expires - AccessTokenMarginSeconds > nowUnix:
-    return AccessResult(outcome: aoReady, token: stored)
+  let renewedMeanwhile = storedAccess()
+  if renewedMeanwhile.len > 0:
+    return AccessResult(outcome: aoReady, token: renewedMeanwhile)
+  if not lock.held:
+    return AccessResult(outcome: aoUnreachable,
+      message: "Your sign-in could not be renewed just now: another CodeTracer " &
+        "is renewing it, or " & displayText(rc.configDir) & " cannot be written. " &
+        "Your current licence is kept; try again later.")
 
-  let client = newOidcClient(transport, settings.issuer, settings.clientId,
+  let client = newOidcClient(httpsOnly(transport), settings.issuer, settings.clientId,
                              licensingScopes(settings.audience))
   let discoveryError = await client.discover()
   if discoveryError.len > 0:
     return AccessResult(outcome: aoUnreachable,
-      message: "The sign-in service could not be reached (" & discoveryError &
-        "). Your current licence is kept; try again later.")
+      message: "Your sign-in could not be renewed: " &
+        displayText(discoveryError, MaxLineRunes) &
+        ". Your current licence is kept.")
   let renewed = await client.refreshGrant(refresh)
   if renewed.error.len > 0:
-    let code = oauthErrorCode(renewed.error)
-    if code in ["invalid_grant", "invalid_client", "unauthorized_client"]:
+    let code = displayText(oauthErrorCode(renewed.error), 40)
+    if rc.readConfigValue(LicensingRefreshKey) != refresh:
+      # `ct login` finished meanwhile: that session stands, not this refusal.
+      let token = storedAccess()
+      if token.len > 0:
+        return AccessResult(outcome: aoReady, token: token)
+    elif code in ["invalid_grant", "invalid_client", "unauthorized_client"]:
       rc.saveConfigValue(LicensingLapsedKey, "1")
       return AccessResult(outcome: aoSignInAgain,
         message: "Your CodeTracer sign-in has expired or was revoked (" & code &
           "). Run `ct login` to sign in again.")
     return AccessResult(outcome: aoUnreachable,
       message: "Your sign-in could not be renewed just now" &
-        (if code.len > 0: " (" & code & ")" else: "") &
+        (if code.len > 0: " (" & code & ")"
+         elif renewed.unreached: ": " & displayText(renewed.error, MaxLineRunes)
+         else: "") &
         ". Your current licence is kept; try again later.")
   if renewed.grant.secretAccessToken.len == 0:
     return AccessResult(outcome: aoUnreachable,
       message: "The sign-in service returned no access token. Your current " &
         "licence is kept; try again later.")
-  rc.storeGrant(renewed.grant, nowUnix)
+  rc.saveConfigValues(grantPairs(renewed.grant, nowUnix))
   AccessResult(outcome: aoReady, token: renewed.grant.secretAccessToken)
 
 proc newLicensingTransport*(settings: LicensingSettings): HttpAsyncTransport =
