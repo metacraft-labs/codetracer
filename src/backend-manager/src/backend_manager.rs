@@ -318,6 +318,12 @@ pub struct BackendManager {
     replay_slots: Vec<ReplaySlot>,
     /// The next `seq` for the manager's own requests to a restarted replay.
     next_internal_seq: i64,
+    /// Directory of this manager's replay sockets (`<id>.sock`) in unit
+    /// tests.  Production always uses `<tmp>/session-manager/<pid>`; a test
+    /// manager gets a folder of its own so two managers in one process
+    /// cannot bind or remove the same path.
+    #[cfg(all(test, unix))]
+    test_replay_socket_dir: PathBuf,
 }
 
 /// Check whether `path` is a file whose first 5 bytes match the CTFS magic
@@ -436,6 +442,41 @@ async fn accept_unless_exited<T>(
 // TODO: cleanup on exit
 // TODO: Handle signals
 impl BackendManager {
+    /// Production replay-socket directory: `<tmp>/session-manager/<pid>`.
+    ///
+    /// Kept as its own function so the production path stays the historical
+    /// join, byte for byte, whether or not a unit-test manager overrides it.
+    #[cfg(unix)]
+    fn production_replay_socket_dir() -> Result<PathBuf, Box<dyn Error>> {
+        Ok(CODETRACER_PATHS
+            .lock()?
+            .tmp_path
+            .join("session-manager")
+            .join(std::process::id().to_string()))
+    }
+
+    /// Directory of this manager's replay sockets (`<id>.sock`).
+    #[cfg(unix)]
+    fn replay_socket_dir(&self) -> Result<PathBuf, Box<dyn Error>> {
+        #[cfg(test)]
+        {
+            Ok(self.test_replay_socket_dir.clone())
+        }
+        #[cfg(not(test))]
+        {
+            Self::production_replay_socket_dir()
+        }
+    }
+
+    /// A replay-socket directory no other unit-test manager in this process
+    /// uses.  Created lazily when a replay is spawned.
+    #[cfg(all(test, unix))]
+    fn fresh_test_replay_socket_dir() -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        std::env::temp_dir().join(format!("ct-rs-{}-{n}", std::process::id()))
+    }
+
     // -----------------------------------------------------------------------
     // Legacy single-client constructor — UNCHANGED from the original code.
     // -----------------------------------------------------------------------
@@ -454,6 +495,8 @@ impl BackendManager {
             manager_receiver: None,
             manager_sender: None,
             daemon_state: None,
+            #[cfg(test)]
+            test_replay_socket_dir: Self::fresh_test_replay_socket_dir(),
         }));
 
         let res1 = res.clone();
@@ -816,6 +859,8 @@ impl BackendManager {
                 next_daemon_seq: DAEMON_SEQ_BASE,
                 self_ref: std::sync::Weak::new(),
             }),
+            #[cfg(test)]
+            test_replay_socket_dir: Self::fresh_test_replay_socket_dir(),
         }));
 
         // Channel for the per-client read tasks to forward (client_id, message)
@@ -2874,13 +2919,7 @@ impl BackendManager {
         cmd: &str,
         args: &[&str],
     ) -> Result<(UnboundedSender<Value>, UnboundedReceiver<Value>), Box<dyn Error>> {
-        let socket_dir: std::path::PathBuf;
-        {
-            let path = &CODETRACER_PATHS.lock()?.tmp_path;
-            socket_dir = path
-                .join("session-manager")
-                .join(std::process::id().to_string());
-        }
+        let socket_dir = self.replay_socket_dir()?;
 
         create_dir_all(&socket_dir).await?;
 
@@ -3216,12 +3255,7 @@ impl BackendManager {
         }
         #[cfg(unix)]
         {
-            let socket = CODETRACER_PATHS
-                .lock()?
-                .tmp_path
-                .join("session-manager")
-                .join(std::process::id().to_string())
-                .join(format!("{id}.sock"));
+            let socket = self.replay_socket_dir()?.join(format!("{id}.sock"));
             match remove_file(socket).await {
                 Ok(()) => {}
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -10484,6 +10518,8 @@ mod py_run_tracepoints_answer_tests {
             selected: 0,
             manager_receiver: None,
             manager_sender: None,
+            #[cfg(unix)]
+            test_replay_socket_dir: BackendManager::fresh_test_replay_socket_dir(),
             daemon_state: Some(DaemonState {
                 clients: HashMap::from([(
                     CLIENT,
@@ -10624,7 +10660,8 @@ mod py_run_tracepoints_answer_tests {
 mod dispatch_step_tests {
     use super::*;
 
-    // Managers in one process derive their socket names from PID and slot.
+    // Serializes tests that start real replay processes.  Socket paths
+    // themselves are per manager (`BackendManager::test_replay_socket_dir`).
     #[cfg(unix)]
     pub(super) static REPLAY_TEST_LOCK: Mutex<()> = Mutex::const_new(());
 
@@ -10655,6 +10692,8 @@ mod dispatch_step_tests {
             selected: 0,
             manager_receiver: None,
             manager_sender: None,
+            #[cfg(unix)]
+            test_replay_socket_dir: BackendManager::fresh_test_replay_socket_dir(),
             daemon_state: Some(DaemonState {
                 clients: map,
                 request_client_map: HashMap::new(),
@@ -10706,6 +10745,7 @@ mod dispatch_step_tests {
         }
         impl Drop for Cleanup {
             fn drop(&mut self) {
+                let socket_dir = self.0.replay_socket_dir().unwrap();
                 for (id, child) in self.0.children.iter_mut().enumerate() {
                     if let Some(child) = child {
                         let pid = child.id();
@@ -10718,13 +10758,7 @@ mod dispatch_step_tests {
                             }
                         }
                     }
-                    let socket = CODETRACER_PATHS
-                        .lock()
-                        .unwrap()
-                        .tmp_path
-                        .join("session-manager")
-                        .join(std::process::id().to_string())
-                        .join(format!("{id}.sock"));
+                    let socket = socket_dir.join(format!("{id}.sock"));
                     let _ = std::fs::remove_file(socket);
                 }
             }
@@ -10809,12 +10843,9 @@ mod dispatch_step_tests {
                 .unwrap();
             let child_gone = unsafe { libc::kill(pid, 0) } == -1
                 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-            let socket = CODETRACER_PATHS
-                .lock()
+            let socket = manager
+                .replay_socket_dir()
                 .unwrap()
-                .tmp_path
-                .join("session-manager")
-                .join(std::process::id().to_string())
                 .join(format!("{backend_id}.sock"));
             let socket_gone = !socket.exists();
             let sessions_gone = manager
@@ -10973,12 +11004,9 @@ mod dispatch_step_tests {
                     .await
             };
             assert!(result.is_err(), "the nonexistent executable must fail");
-            let socket = CODETRACER_PATHS
-                .lock()
+            let socket = manager
+                .replay_socket_dir()
                 .unwrap()
-                .tmp_path
-                .join("session-manager")
-                .join(std::process::id().to_string())
                 .join(format!("{id}.sock"));
             let absent = !socket.exists();
             let _ = std::fs::remove_file(&socket);
@@ -11166,7 +11194,46 @@ mod dispatch_step_tests {
         assert!(drain(&mut rx[0]).is_empty());
         assert_eq!(drain(&mut rx[1]).len(), 1);
     }
+
+    /// Production still names replay sockets
+    /// `<tmp>/session-manager/<pid>/<id>.sock`.
+    #[cfg(unix)]
+    #[test]
+    fn production_replay_sockets_stay_under_tmp_session_manager_pid() {
+        let dir = BackendManager::production_replay_socket_dir().unwrap();
+        let expected = CODETRACER_PATHS
+            .lock()
+            .unwrap()
+            .tmp_path
+            .join("session-manager")
+            .join(std::process::id().to_string());
+        assert_eq!(dir, expected);
+        assert_eq!(
+            dir.join(0.to_string() + ".sock"),
+            expected.join(0.to_string() + ".sock")
+        );
+    }
+
+    /// Two managers built in one process must not share a replay socket
+    /// path: `stop_replay` on one would otherwise remove the other's socket.
+    #[cfg(unix)]
+    #[test]
+    fn two_test_managers_get_distinct_replay_socket_directories() {
+        let (a, _) = daemon(vec![(1, None)]);
+        let (b, _) = daemon(vec![(2, None)]);
+        let a_dir = a.replay_socket_dir().unwrap();
+        let b_dir = b.replay_socket_dir().unwrap();
+        let production = BackendManager::production_replay_socket_dir().unwrap();
+        assert_ne!(a_dir, b_dir);
+        assert_ne!(a_dir, production);
+        assert_ne!(b_dir, production);
+        assert_ne!(
+            a_dir.join(0.to_string() + ".sock"),
+            b_dir.join(0.to_string() + ".sock")
+        );
+    }
 }
+
 /// Desktop-Self-Diagnostics §3 on real processes: a replay killed with
 /// SIGKILL is restarted alone, in its slot, with its session set up again,
 /// while its sibling keeps running; a replay the manager stops is not.
@@ -11197,6 +11264,7 @@ while True:
             manager_receiver: None,
             manager_sender: Some(tx),
             daemon_state: None,
+            test_replay_socket_dir: BackendManager::fresh_test_replay_socket_dir(),
         };
         (manager, rx)
     }
@@ -11421,6 +11489,8 @@ mod py_session_wiring_tests {
             selected: 0,
             manager_receiver: None,
             manager_sender: None,
+            #[cfg(unix)]
+            test_replay_socket_dir: BackendManager::fresh_test_replay_socket_dir(),
             daemon_state: Some(DaemonState {
                 clients,
                 request_client_map: HashMap::new(),
