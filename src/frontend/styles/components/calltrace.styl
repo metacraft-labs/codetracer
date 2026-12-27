@@ -650,11 +650,15 @@
 .isonim-calltrace
   // Compact multi-process picker folded directly into the Call Trace panel header
   // (retires the standalone `<aside id="ct-process-tree">` sidebar).
+  // The panel's first toolbar row (D-121), as the VCS branch picker: its top
+  // is the panel body's 8px (nothing above it), 8px in from both sides, 8px
+  // down to the search row.  It was 4px on top and at the sides and 6px
+  // under it, so the picker sat 12px down and 4px from the edges.
   .calltrace-process-picker
     position: relative
     display: flex
     flex-direction: column
-    padding: 0.25rem 0.25em 0.375rem 0.25em
+    padding: 0 PANEL_INSET PANEL_INSET
     font-family: FONT_UI
     user-select: none
 
