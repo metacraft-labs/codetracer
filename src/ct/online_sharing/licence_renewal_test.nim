@@ -3,9 +3,8 @@
 ##
 ## The model is the one rule this file is about: the issuer refuses a refresh
 ## token left unused for longer than its idle limit, and rotates it on every
-## use. The limit is the model's (90 days, the setting proposed
-## for the issuer), not the client's: the client builds in no such number, and the
-## test holds that it keeps the login alive without knowing it. A year of
+## use. The limit is the model's, not the client's: the client builds in no such
+## number, and the test holds that it keeps the login alive without knowing it. A year of
 ## ordinary use still renews; 91 idle days ask for a new login, and the
 ## licence in force keeps running meanwhile.
 ##
@@ -17,9 +16,10 @@ import nim_everywhere/http
 import nim_everywhere/[platform, async_compat]
 import ./remote_config
 import ./licence_renewal
+import ./licensing_activate
 import ../identity/licensing_session
 
-const ExpectedAssertions = 24
+const ExpectedAssertions = 39
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -95,7 +95,7 @@ proc signedIn(m: ModelIssuer): RemoteConfig =
   result = initRemoteConfig(dir / "remote.config")
   let err = waitFor result.deviceLogin(
     LicensingSettings(issuer: Issuer, clientId: "c", audience: "391",
-                      serverUrl: "http://licensing.test"),
+                      serverUrl: "https://licensing.test"),
     m.transport(), proc(): int64 = m.now,
     proc(s: int): Future[void] =
       result = newFuture[void]("noSleep")
@@ -200,6 +200,70 @@ suite "the renewal bands":
     ck not renewInBackgroundIfDue(rc, dir / "license.dat", Start,
                                   proc() = started = true)
     ck not started
+
+suite "what is already on this computer is applied at once":
+  proc recorded(calls: ref seq[(string, bool)]): Installer =
+    result = proc(answer: string; stagedOnly: bool): InstallRun =
+      calls[].add (answer, stagedOnly)
+
+  test "a staged renewal at its time, without a sign-in or an hourly wait":
+    let dir = getTempDir() / ("ct-licence-due-" & $getCurrentProcessId())
+    createDir(dir / StagingDirName)
+    let licence = dir / "license.dat"
+    writeFile(licence, ctlBytes(%*{"expires_at": Start + 10 * Day}))
+    writeFile(dir / StagingDirName / "a.ctl",
+              ctlBytes(%*{"not_before": Start + 5 * Day, "expires_at": Start + 40 * Day}))
+    let calls = new(seq[(string, bool)])
+    ck not applyWhatIsHere(licence, Start + 5 * Day - 1, recorded(calls))
+    ck calls[].len == 0
+    ck applyWhatIsHere(licence, Start + 5 * Day, recorded(calls))
+    ck applyWhatIsHere(licence, Start + 5 * Day, recorded(calls))
+    ck calls[] == @[("", true), ("", true)]
+    removeDir(dir)
+
+  test "a held licence only once nothing better is in force":
+    let dir = getTempDir() / ("ct-licence-held-" & $getCurrentProcessId())
+    createDir(dir / HeldDirName)
+    let licence = dir / "license.dat"
+    writeFile(licence, ctlBytes(%*{"expires_at": Start + 10 * Day}))
+    writeFile(dir / HeldDirName / "v1.ctl", ctlBytes(%*{"expires_at": Start + 40 * Day}))
+    ck not heldDue(licence, Start)
+    ck not stagedDue(licence, Start)         # a held licence is not a renewal
+    ck heldDue(licence, Start + 10 * Day)
+    ck not heldDue(licence, Start + 40 * Day)
+    removeDir(dir)
+
+  test "a stamp from a clock that was ahead does not stop renewals":
+    let m = ModelIssuer(now: Start)
+    let rc = signedIn(m)
+    let licence = annualLicence(rc, Start - 351 * Day)
+    let (spawn, outcomes) = detachedRunOf(rc, m)
+    ck renewInBackgroundIfDue(rc, licence, Start + 400 * Day, spawn)
+    ck renewInBackgroundIfDue(rc, licence, Start, spawn)
+    ck not renewInBackgroundIfDue(rc, licence, Start + 60, spawn)
+    ck outcomes[].len == 2
+
+suite "the background renewal really starts":
+  when defined(posix):
+    test "it runs the program ct is, not the loader the AppImage starts it with":
+      # In the AppImage /proc/self/exe is the dynamic loader, and the wrapper
+      # says where ct is in CODETRACER_APP_FILENAME.
+      let dir = getTempDir() / ("ct-licence-spawn-" & $getCurrentProcessId())
+      createDir(dir)
+      let ct = dir / "ct"
+      let ran = dir / "ran"
+      writeFile(ct, "#!/bin/sh\necho \"$@\" > '" & ran & ".part'\nmv '" & ran &
+                    ".part' '" & ran & "'\n")
+      setFilePermissions(ct, {fpUserRead, fpUserWrite, fpUserExec})
+      putEnv("CODETRACER_APP_FILENAME", ct)
+      detachedActivate()()
+      delEnv("CODETRACER_APP_FILENAME")
+      for _ in 1 .. 100:
+        if fileExists(ran): break
+        sleep(50)
+      ck fileExists(ran)
+      ck fileExists(ran) and readFile(ran).strip() == "activate"
+      removeDir(dir)
 
 whenEveryTestRan "assertion count":
   echo "CHECKS: " & $counted

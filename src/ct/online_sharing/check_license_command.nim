@@ -21,14 +21,20 @@ proc signInLine*(rc: RemoteConfig): string =
       rc.loadLicensingSettings().serverUrl & ")"
 
 proc stagedLines*(licence: string): seq[string] =
-  let dir = licence.parentDir / "license-staged"
-  if not dirExists(dir): return
-  for kind, path in walkDir(dir):
-    if kind == pcFile and path.endsWith(".ctl"):
-      let w = readWindows(path)
-      if w.present:
-        result.add "Renewal:      staged, applies on " &
-          fromUnix(w.notBefore).utc.format("yyyy-MM-dd")
+  proc windowsIn(name: string): seq[LicenceWindows] =
+    let dir = licence.parentDir / name
+    if not dirExists(dir): return
+    for kind, path in walkDir(dir):
+      if kind == pcFile and path.endsWith(".ctl"):
+        let w = readWindows(path)
+        if w.present: result.add w
+  proc day(unix: int64): string = fromUnix(unix).utc.format("yyyy-MM-dd")
+  for w in windowsIn(StagingDirName):
+    result.add "Renewal:      staged, applies on " & day(w.notBefore)
+  for w in windowsIn(HeldDirName):
+    result.add "Also held:    another licence, valid until " &
+      (if w.expiresAt == 0: "no expiry" else: day(w.expiresAt)) &
+      ", used when the present one ends"
 
 proc checkLicenseLocally(rc: RemoteConfig) =
   echo signInLine(rc)

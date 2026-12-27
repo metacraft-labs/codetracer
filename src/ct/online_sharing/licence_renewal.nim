@@ -14,14 +14,16 @@
 ##   the licence is genuine is decided by `ct-native-replay`, every time it is
 ##   used, and by `license install`, which the renewal runs. A forged
 ##   `renew_after` can only make this client ask for its own renewal early;
-## - inside the renewal band, or with a staged renewal whose `not_before` has
-##   come, and with a licensing session, starts `ct activate` DETACHED, at
-##   most once per `RenewalRetrySeconds`, so the command the person asked for
-##   never waits for the network;
+## - with a renewal already on this computer whose `not_before` has come, or
+##   another licence held for when the present one ends, has
+##   `ct-native-replay license install --staged-only` apply it AT ONCE: it is
+##   local and quick, and the command about to start runs under it;
+## - inside the renewal band, and with a licensing session, starts
+##   `ct activate` DETACHED, at most once per `RenewalRetrySeconds`, so the
+##   command the person asked for never waits for the network;
 ## - inside the warning band, returns the sentence to print;
 ## - KEEPS THE LOGIN ALIVE. The issuer expires a refresh token left idle (the
-##   proposed setting is 90 days idle, 400 absolute; the client builds in no
-##   such number), and an annual licence renews only after about 50 weeks. So
+##   client builds in no number for that), and an annual licence renews only after about 50 weeks. So
 ##   during ordinary use, at most once per `SessionTouchSeconds`, the same
 ##   detached `ct activate` runs: it renews the access token with the refresh
 ##   token, which resets the idle clock (and may rotate the token), and fetches
@@ -30,8 +32,9 @@
 ##   "run `ct login` again", and the licence in force keeps running meanwhile.
 
 import std/[json, options, os, osproc, strutils, times]
-import ../../common/ct_home
+import ../../common/[ct_home, paths]
 import ./remote_config
+import ./licensing_activate
 import ../identity/licensing_session
 
 const
@@ -42,9 +45,12 @@ const
   SessionTouchSeconds* = 7 * 24 * 3600
     ## The login keep-alive's period (header): far inside any idle expiry an
     ## issuer would set for a desktop client, and rare enough to cost nothing.
+  HeldDirName* = "license-held"
+    ## Licences in force beside the applied one, which
+    ## `ct-native-replay license install` keeps for when it ends.
   RenewalStampFileName = "licence-renewal.last"
   SessionTouchStampFileName = "licence-session.touched"
-  StagingDirName = "license-staged"
+  StagingDirName* = "license-staged"
 
 type
   LicenceWindows* = object
@@ -105,6 +111,19 @@ proc stagedDue*(licence: string; nowUnix: int64): bool =
         return true
   false
 
+proc heldDue*(licence: string; nowUnix: int64): bool =
+  ## The licence file holds nothing in force, and one held beside it does.
+  func inForce(w: LicenceWindows): bool =
+    w.present and nowUnix >= w.notBefore and
+      (w.expiresAt == 0 or nowUnix < w.expiresAt)
+  if readWindows(licence).inForce: return false
+  let dir = licence.parentDir / HeldDirName
+  if not dirExists(dir): return false
+  for kind, path in walkDir(dir):
+    if kind == pcFile and path.endsWith(".ctl") and readWindows(path).inForce:
+      return true
+  false
+
 proc lapsedLoginWarning*(rc: RemoteConfig; w: LicenceWindows; nowUnix: int64): string =
   ## The sentence for a login the issuer refused (header), or "".
   if not rc.licensingSessionLapsed: return ""
@@ -121,9 +140,11 @@ type
 
 proc detachedActivate*(): Spawner =
   ## `ct activate`, detached from this process and its terminal.
+  ## `ctAppFilename`, not `getAppFilename`: in the AppImage the latter names
+  ## the dynamic loader.
   result = proc() =
     try:
-      let p = startProcess(getAppFilename(), args = @["activate"],
+      let p = startProcess(ctAppFilename(), args = @["activate"],
                            options = {poDaemon})
       p.close()
     except CatchableError:
@@ -133,7 +154,9 @@ proc stampIfAllowed(stamp: string; period, nowUnix: int64): bool =
   ## Whether `period` has passed since the time in `stamp`; if so, records now.
   if fileExists(stamp):
     try:
-      if nowUnix - parseBiggestInt(readFile(stamp).strip()) < period:
+      # A time in the future was written under a wrong clock: not a reason to
+      # wait until it comes.
+      if nowUnix - parseBiggestInt(readFile(stamp).strip()) in 0'i64 ..< period:
         return false
     except CatchableError:
       discard
@@ -146,12 +169,12 @@ proc stampIfAllowed(stamp: string; period, nowUnix: int64): bool =
 
 proc renewInBackgroundIfDue*(rc: RemoteConfig; licence: string; nowUnix: int64;
                              spawn: Spawner): bool =
-  ## Starts `ct activate` detached when a renewal is due, or when the login
+  ## Starts `ct activate` detached in the renewal band, or when the login
   ## has not been used for `SessionTouchSeconds` (header). Returns whether it
   ## did.
   if not rc.hasLicensingSession: return false
   let w = readWindows(licence)
-  let renewal = renewalDue(w, nowUnix) or stagedDue(licence, nowUnix)
+  let renewal = renewalDue(w, nowUnix)
   let renewalStamp = rc.configDir / RenewalStampFileName
   let touchStamp = rc.configDir / SessionTouchStampFileName
   var start = false
@@ -163,13 +186,22 @@ proc renewInBackgroundIfDue*(rc: RemoteConfig; licence: string; nowUnix: int64;
     spawn()
   start
 
+proc applyWhatIsHere*(licence: string; nowUnix: int64; installer: Installer): bool =
+  ## Applies a staged or held licence whose turn has come (header). Returns
+  ## whether there was one. Needs no sign-in and no network.
+  if not (stagedDue(licence, nowUnix) or heldDue(licence, nowUnix)): return false
+  discard installer("", true)
+  true
+
 proc licenceHousekeeping*() =
-  ## What a licence-using command does first: renew in the background when
-  ## due, and warn on stderr inside the warning band. Never fails the command.
+  ## What a licence-using command does first: apply what is due and already
+  ## here, renew in the background when due, and warn on stderr inside the
+  ## warning band. Never fails the command.
   try:
     let now = epochTime().int64
     let licence = licencePath()
     let rc = initRemoteConfig()
+    discard applyWhatIsHere(licence, now, nativeReplayInstaller())
     discard renewInBackgroundIfDue(rc, licence, now, detachedActivate())
     let lapsed = lapsedLoginWarning(rc, readWindows(licence), now)
     if lapsed.len > 0:
