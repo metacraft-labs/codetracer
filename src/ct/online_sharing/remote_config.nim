@@ -12,6 +12,8 @@
 
 import std/[os, strutils, uri]
 import ../../common/[ct_home, config_file_write]
+import ../identity/licensing_defaults
+import ../utilities/file_lock
 
 const
   BearerTokenKey* = "CodeTracer-Remote-BearerToken"
@@ -29,6 +31,9 @@ const
     ## base has no separate web origin, so its links are issued on that base
     ## (see ``shareBaseUrlFor``).
   ConfigFileName = "remote.config"
+  LicensingIssuerKey* = "CodeTracer-Licensing-Issuer"
+    ## Present once `ct login` signed in for a licence
+    ## (`identity/licensing_session.nim`).
 
 type
   RemoteConfig* = object
@@ -90,45 +95,64 @@ proc readConfigValue*(config: RemoteConfig, key: string): string =
   except CatchableError:
     discard
 
+proc saveConfigValues*(config: RemoteConfig,
+                       values: openArray[(string, string)], overwrite = true) =
+  ## Writes the pairs in ONE write, so a process that stops half way, or
+  ## another one reading meanwhile, never sees some of them without the rest.
+  ## ``overwrite`` false keeps a key that exists. If another process changes
+  ## the file between this one's read and write, the change is kept and the
+  ## write is made again on top of it.
+  for (key, value) in values:
+    for c in value:
+      # A line break would write further keys.
+      if c < ' ' or c == '\x7F':
+        raise newException(ValueError,
+          "the value for " & key & " contains a control character")
+
+  # Between `ct` processes. Without the lock (a directory that takes no new
+  # file) the stamp below still notices another writer.
+  var lock = acquireFileLock(config.configFilePath & ".lock", 2_000)
+  defer: lock.release()
+
+  var message = ""
+  for attempt in 1 .. 10:
+    let read = readConfigFile(config.configFilePath)
+    if not read.ok:
+      raise newException(IOError, read.message)
+    var lines: seq[string]
+    if read.exists and read.text.len > 0:
+      lines = read.text.strip(leading = false, chars = {'\n', '\r'}).splitLines
+    for (key, value) in values:
+      var found = false
+      for line in lines.mitems:
+        let trimmed = line.strip()
+        let eqPos = trimmed.find('=')
+        if eqPos > 0 and trimmed[0 ..< eqPos].cmpIgnoreCase(key) == 0:
+          found = true
+          if overwrite:
+            line = key & "=" & value
+      if not found:
+        lines.add(key & "=" & value)
+    # In place, through any symlink (`config_file_write`): `remote.config` is
+    # a configuration file the user may keep in dotfiles.
+    let written = writeConfigFile(config.configFilePath,
+                                  lines.join("\n") & "\n", read.stamp)
+    if written.ok:
+      return
+    message = written.message
+    if written.outcome != cwoConflict:
+      break
+    sleep(5 * attempt)
+  raise newException(IOError, message)
+
 proc saveConfigValue*(config: RemoteConfig, key, value: string,
                       overwrite = true) =
   ## Writes a key=value pair to the config file. If ``overwrite`` is true
   ## (default), replaces an existing key. If false, only writes if the key
   ## doesn't already exist.
-  let dir = config.configDir()
-  if not dirExists(dir):
-    createDir(dir)
+  config.saveConfigValues({key: value}, overwrite)
 
-  var existingLines: seq[string] = @[]
-  var found = false
-
-  if fileExists(config.configFilePath):
-    try:
-      for line in lines(config.configFilePath):
-        let trimmed = line.strip()
-        let eqPos = trimmed.find('=')
-        if eqPos > 0:
-          let lineKey = trimmed[0 ..< eqPos]
-          if lineKey.cmpIgnoreCase(key) == 0:
-            found = true
-            if overwrite:
-              existingLines.add(key & "=" & value)
-            else:
-              existingLines.add(line)
-            continue
-        existingLines.add(line)
-    except CatchableError:
-      discard
-
-  if not found:
-    existingLines.add(key & "=" & value)
-
-  # In place, through any symlink (`config_file_write`): `remote.config` is
-  # a configuration file the user may keep in dotfiles.
-  let written = writeConfigFile(config.configFilePath,
-                                existingLines.join("\n") & "\n")
-  if not written.ok:
-    raise newException(IOError, written.message)
+proc resolveBaseRemoteUrl*(config: RemoteConfig, cliBaseUrl = ""): string
 
 proc getBearerToken*(config: RemoteConfig, cliToken = ""): string =
   ## Returns the bearer token. Prefers the CLI-provided token, falls back
@@ -136,8 +160,15 @@ proc getBearerToken*(config: RemoteConfig, cliToken = ""): string =
   result = if cliToken.len > 0: cliToken
            else: config.readConfigValue(BearerTokenKey)
   if result.len == 0:
+    # Where plain `ct login` signs in for the licence, the sharing service
+    # has to be named.
+    let command =
+      if DefaultLicensingIssuer.len > 0 or
+          config.readConfigValue(LicensingIssuerKey).len > 0:
+        "ct login --base-url " & config.resolveBaseRemoteUrl()
+      else: "ct login"
     raise newException(ValueError,
-      "No bearer token found. Please login first with: ct login")
+      "No bearer token found. Please login first with: " & command)
 
 proc resolveBaseRemoteUrl*(config: RemoteConfig, cliBaseUrl = ""): string =
   ## Returns the base remote URL. Priority:

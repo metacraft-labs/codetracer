@@ -24,6 +24,7 @@
 import std/[unittest, os, strutils]
 
 import ./remote_config, ./artifact, ./authenticate, ./collab_invite_url
+from ./remote import loginTarget, LoginTarget
 
 const SampleId = "01949fcc-7d92-7e9c-aaaa-bbbbbbbbbbbb"
 
@@ -37,6 +38,31 @@ proc configWith(name: string, lines: seq[string]): RemoteConfig =
   if lines.len > 0:
     writeFile(path, lines.join("\n") & "\n")
   initRemoteConfig(path)
+
+suite "online sharing — its sign-in beside the licence's":
+  test "--base-url reaches the sharing service wherever a licence sign-in exists":
+    check loginTarget(baseUrlGiven = true, licensingGiven = false,
+                      licensingConfigured = true) == ltSharing
+    check loginTarget(false, false, true) == ltLicence
+    check loginTarget(false, true, false) == ltLicence
+    check loginTarget(false, false, false) == ltSharing
+    check loginTarget(true, true, true) == ltContradiction
+
+  test "a missing sharing token names the command that gets one":
+    template message(conf: RemoteConfig): string =
+      var said = ""
+      try: discard conf.getBearerToken()
+      except ValueError as e: said = e.msg
+      said
+    check configWith("no-token", @[]).message.endsWith("with: ct login")
+    check configWith("licence-only",
+      @[LicensingIssuerKey & "=https://issuer.test"]).message.endsWith(
+        "with: ct login --base-url https://api.codetracer.com")
+
+  test "several values are stored together, and other lines are kept":
+    let conf = configWith("several", @["# mine", "Other=1", "A=old"])
+    conf.saveConfigValues({"A": "1", "B": "2"})
+    check readFile(conf.configFilePath) == "# mine\nOther=1\nA=1\nB=2\n"
 
 suite "online sharing — API base":
 

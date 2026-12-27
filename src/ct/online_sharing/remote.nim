@@ -59,13 +59,34 @@ proc licensingLogin(rc: RemoteConfig; settings: LicensingSettings) =
   ## loopback where it can run and the device grant where it cannot; the
   ## device grant runs on every host until the loopback half of this issuer's
   ## sign-in is built, because it is the flow that works on all of them.
-  let error = waitFor rc.deviceLogin(settings, newLicensingTransport(settings),
-    realNowUnix, realSleepSeconds, proc(line: string) =
-      echo line
-      flushFile(stdout))
+  var error = ""
+  try:
+    error = waitFor rc.deviceLogin(settings, newLicensingTransport(settings),
+      realNowUnix, realSleepSeconds, proc(line: string) =
+        echo line
+        flushFile(stdout))
+  except CatchableError as e:
+    # Such as a configuration file that cannot be written. An asynchronous
+    # exception's text carries its traceback after the first line.
+    error = e.msg.splitLines()[0]
   if error.len > 0:
     echo "Login failed: " & error
     quit(1)
+
+type
+  LoginTarget* = enum
+    ltLicence        ## the licensing issuer's sign-in
+    ltSharing        ## the sharing service's sign-in
+    ltContradiction  ## options of both were given
+
+func loginTarget*(baseUrlGiven, licensingGiven, licensingConfigured: bool): LoginTarget =
+  ## Which sign-in `ct login` runs. `--base-url` names the sharing service, so
+  ## it selects that service's; plain `ct login` is the licence's wherever one
+  ## is configured.
+  if baseUrlGiven and licensingGiven: ltContradiction
+  elif baseUrlGiven: ltSharing
+  elif licensingConfigured or licensingGiven: ltLicence
+  else: ltSharing
 
 proc loginCommand*(defaultOrg: Option[string], baseUrl: Option[string] = none(string),
                    licensing = LicensingLoginOptions()) =
@@ -86,16 +107,22 @@ proc loginCommand*(defaultOrg: Option[string], baseUrl: Option[string] = none(st
   ## failed, before doing anything.
   let licensingConfig = initRemoteConfig()
   let licensingSettings = mergedLicensingSettings(licensingConfig, licensing)
-  if licensingSettings.isConfigured:
+  let target = loginTarget(baseUrl.isSome, licensing.anyGiven,
+                           licensingSettings.isConfigured)
+  if target == ltContradiction:
+    echo "Login failed: --base-url signs in to the sharing service and " &
+      "--licensing-* to your licence. Run `ct login` once for each."
+    quit(1)
+  if target == ltLicence:
+    if not licensingSettings.isConfigured:
+      echo "Login failed: the licensing sign-in needs " &
+        licensingSettings.missingSettings.join(", ") & " as well."
+      quit(1)
     licensingLogin(licensingConfig, licensingSettings)
     if defaultOrg.isSome:
       licensingConfig.saveConfigValue(DefaultOrganizationKey, defaultOrg.get)
       echo "Default organization set to: " & defaultOrg.get
     return
-  if licensing.anyGiven:
-    echo "Login failed: the licensing sign-in needs " &
-      licensingSettings.missingSettings.join(", ") & " as well."
-    quit(1)
 
   let probe = probeDesktopCapabilities()
   var capability = DesktopCapability(canBindLoopback: false,
