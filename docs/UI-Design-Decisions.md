@@ -4000,6 +4000,53 @@ src/frontend/ui/editor.nim :: if not originHopMarksVisible():
 src/frontend/ui/state.nim :: setOriginHopMarksVisible(vm.sidePanelShown()), 0)
 ```
 
+### D-125: A row wraps, not its words
+
+Nikolay, 2026-12-27: the Verification pane's result read "Not / proved /
+— 1s", one word per line, with the command's path beside it on the middle
+line. The result was allowed to shrink and wrap while its neighbour kept its
+place, so the browser squeezed the words instead of moving the path. He asked
+for one rule for every text that does not have the width for one line: stay
+on one line when it fits; otherwise go to 2, 3, 4 rows that stay readable.
+
+- **One line while it fits.** A row of texts (a result and its detail, a
+  summary and a legend, a location and a number) stays on one line while
+  every piece fits.
+- **Then whole pieces move.** When they do not fit, the later pieces move to
+  the next line whole: the path under the result, the legend under the
+  summary, the confidence under the location. A piece that moves lines up
+  with the first text, not under the icon.
+- **Words break last.** A text breaks into lines only when it alone is wider
+  than the row. It never breaks beside a neighbour that could have moved.
+  Labels on a fixed-height control (a button, a count) never break at all.
+- **Program data on its own line is cut, not broken.** A command or path that
+  has its own line is cut with "…" at the edge; its tooltip has the whole
+  text (as D-118 / D-120 do for names).
+- **The icon stays on the first line.** A status icon sits level with the
+  first line of its text (top-aligned), not in the middle of a 3-line block.
+- **How, in CSS.** The row is a wrapping flex row; each text piece's basis is
+  its own width (`flex: 0 1 auto` or `1 1 auto`, `max-width: 100%`), never a
+  `0` basis with `min-width: 0` next to a piece that will not shrink. A piece
+  that may share the line only when enough of it shows gets a minimum (the
+  Verification command: 10rem).
+- **Where it applies today.** Verification result bar; Sequence Diagram
+  footer (summary + legend; the legend's items also wrap, so nothing runs
+  past the pane's edge); Value origin hop card (location + confidence);
+  Problems bar (counts + filter buttons).
+- **Checked automatically.** `ci/test/panel-spacing.cjs` rule 6 opens every
+  panel and fails when a text that would fit on one line of its row breaks
+  into lines beside a neighbour, as the panel is and with each row squeezed
+  to 320, 240 and 180px.
+
+```guard
+src/frontend/styles/components/verification.styl :: flex: 1 1 16rem
+src/frontend/styles/components/verification.styl :: min-width: unquote("min(10rem, 100%)")
+src/frontend/styles/components/sequence_diagram.styl :: .ct-seq-footer-summary
+src/frontend/styles/components/origin_chain_panel.styl :: flex: 1 1 auto !important
+src/frontend/styles/components/problems.styl :: D-125: the bar wraps, not the words.
+ci/test/panel-spacing.cjs :: globalThis.__ctFindSqueezes = function (c) {
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have
