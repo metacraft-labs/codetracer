@@ -1530,7 +1530,7 @@ jobs:
     # Signing and publishing jobs run only for release events.
     if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-gpg-public-key']) }}
     needs: [select, check-release-public-key]
-    runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
+    runs-on: [self-hosted, linux, x64, ephemeral, incus]  # CIP-5 nix job
     # 200-run window: 42 green, median 1.4m, max 5.7m. 15m is ~2.6x the slowest
     # green; the tail is the keyserver round trip.
     timeout-minutes: 15
@@ -1552,9 +1552,9 @@ jobs:
         uses: actions/checkout@v5
         with:
           # No later step in this job talks to a git remote, so the token has
-          # nothing to do after the checkout and should not outlive it: these
-          # runners reuse their work tree, and actions/checkout otherwise
-          # leaves the credential in `.git/config` for whatever runs next.
+          # nothing to do after the checkout and should not outlive it:
+          # actions/checkout otherwise leaves the credential in `.git/config`
+          # for every later step of the job.
           # (`nix develop` is unaffected either way -- Nix's fetcher does not
           # read gitconfig; its credentials come from netrc/access-tokens.)
           persist-credentials: false
@@ -1594,7 +1594,7 @@ jobs:
     # Signing and publishing jobs run only for release events.
     if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-install-script']) }}
     needs: select
-    runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
+    runs-on: [self-hosted, linux, x64, ephemeral, incus]  # CIP-5 nix job
     # 200-run window: 43 green, median 1.3m, max 5.6m. As above (~2.7x max).
     timeout-minutes: 15
     steps:
@@ -1615,9 +1615,9 @@ jobs:
         uses: actions/checkout@v5
         with:
           # No later step in this job talks to a git remote, so the token has
-          # nothing to do after the checkout and should not outlive it: these
-          # runners reuse their work tree, and actions/checkout otherwise
-          # leaves the credential in `.git/config` for whatever runs next.
+          # nothing to do after the checkout and should not outlive it:
+          # actions/checkout otherwise leaves the credential in `.git/config`
+          # for every later step of the job.
           # (`nix develop` is unaffected either way -- Nix's fetcher does not
           # read gitconfig; its credentials come from netrc/access-tokens.)
           persist-credentials: false

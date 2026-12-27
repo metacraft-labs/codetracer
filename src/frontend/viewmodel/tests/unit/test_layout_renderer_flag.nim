@@ -40,7 +40,10 @@ const commonConfig = staticRead("../../../../common/config.nim")
 suite "layoutRenderer":
   test "the default is goldenlayout, in the shipped file and in the schema":
     var lines: seq[string] = @[]
-    for line in defaultConfigYaml.splitLines:
+    # A `let` copy first: on the JS backend a loop over the const itself
+    # re-materialises the whole string at every step (ci/test/js-const-iteration-test.sh).
+    let configYaml = defaultConfigYaml
+    for line in configYaml.splitLines:
       if line.startsWith("layoutRenderer:"): lines.add line
     ck lines == @["layoutRenderer: goldenlayout"]
     ck "layoutRenderer* {.defaultVal: \"goldenlayout\".}" in commonConfig

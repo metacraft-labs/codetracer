@@ -204,6 +204,22 @@ test-build-once-shared-runquota-daemon:
 test-flake-pin-alignment:
   bash scripts/test-flake-pin-alignment.sh
 
+# Assert flake.lock's `reprobuild` node is the organisation's pin (rev and
+# narHash of `pins/reprobuild.json` at the metacraft-github-actions revision
+# flake.lock records) and that repro.lock and locks/*.lock name the same rev.
+# `--print-rev` prints the pin's rev for a relock (see flake.nix). Also runs in
+# ci/lint/bash.sh and in the pre-commit and pre-push hooks.
+check-reprobuild-matches-org-pin *args:
+  bash scripts/check-reprobuild-matches-org-pin.sh {{args}}
+
+# Assert the `repro` the dev shells (`default`, `ci`) ship is the organisation
+# pin's own build: the drvPath and outPath of `packages.<system>.<attrs.repro>`
+# of the Reprobuild `pins/reprobuild.json` names, with no `follows` from this
+# flake into Reprobuild's inputs. Evaluates, builds nothing. Also runs in
+# ci/lint/bash.sh.
+check-reprobuild-shell-is-pin-build *args:
+  bash scripts/check-reprobuild-shell-is-pin-build.sh {{args}}
+
 # Assert every sibling `repro.lock` shares with the pinned `reprobuild` (same
 # repository as a root input of that reprobuild's flake.lock or an entry of its
 # repro.lock) is pinned here at reprobuild's revision or a descendant of it.
@@ -5755,6 +5771,20 @@ test-identity-device-grant-compile:
   mkdir -p test-logs
   exec > >(tee test-logs/test-identity-device-grant-compile.log) 2>&1
   bash ci/lib/run-nim-test-lane.sh identity-device-grant-live --compile-only
+
+# The live Extensions Marketplace E2E suite, COMPILE-CHECKED ONLY, as
+# test-online-sharing-compile and test-identity-device-grant-compile do for the
+# other two live lanes. Run, it spawns a local IsoNim marketplace binary;
+# compiled, it is the only test suite that uses the native extensions client,
+# SessionPlugins and ExtensionsPageVM together. Its lane is runner-owned, and
+# this is the recipe that runs it (ci/test/recipe-owned-lanes-test.sh refuses a
+# lane nothing runs).
+test-extensions-marketplace-compile:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  mkdir -p test-logs
+  exec > >(tee test-logs/test-extensions-marketplace-compile.log) 2>&1
+  bash ci/lib/run-nim-test-lane.sh extensions-marketplace-live --compile-only
 
 # NS7a's first verification: the development loop has no network surface, so
 # there is no request for a token to ride on. Runs the gate through its own
