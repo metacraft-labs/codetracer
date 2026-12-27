@@ -589,6 +589,10 @@ const RunFailedHeadline* = "run failed, no tests ran"
   ## asserts the tests never started) and it is not `summaryText`'s "N passed"
   ## (which asserts they finished).
 
+const NoTestsHeadline* = "no tests found"
+  ## The headline's last arm. The desktop pane does not draw it: there the
+  ## centred `EmptyStateText` is the empty pane's one message (D-78).
+
 proc runFailureLines*(summary: TestRunSummary): seq[string] =
   ## What a settled run said when it could not run any tests.
   ##
@@ -628,7 +632,7 @@ proc headlineFor*(items: seq[TestItem]; summary: TestRunSummary;
     # more specific to say.
     return RunFailedHeadline
   if items.len == 0:
-    return "no tests found"
+    return NoTestsHeadline
   let plural = if items.len == 1: " test" else: " tests"
   if absence.len > 0:
     return $items.len & plural & ", not run"

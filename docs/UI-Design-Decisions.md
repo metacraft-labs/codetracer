@@ -2044,8 +2044,54 @@ To check a panel by hand, open it on a trace where it has nothing to show (the
 all-variables test trace has no events, so the Event Log, after a search that
 matches nothing, is empty).
 
+**One message, not two (Nikolay, 2026-12-27, part89).** An empty panel says
+its one thing once, in the middle. No headline, title bar or "nothing
+selected" line sits at the top left above the centred message, whether it
+says the same thing ("no tests found" over "No tests found in this
+project.") or something else ("No cell selected" over "Click a terminal
+cell"). Controls in the header row stay where they are (Test Results' ▶,
+CI's refresh); only the words go. The line comes back as soon as the panel
+has something to show. Found and changed:
+
+- Test Results: the headline's last arm, "no tests found", is not drawn; the
+  centred "No tests found in this project." shows only in that case, so it no
+  longer sits under "running…" or "run failed, no tests ran". The words stay
+  in the ViewModel (`NoTestsHeadline`) for the terminal and GPUI panes, as
+  Test-Results-Pane §2 lists them.
+- Constraints: "unavailable" and "no circuit" are not drawn while there is no
+  function to list. "no circuit" had no centred line at all; it now says "No
+  circuit to measure." in the middle.
+- CI: "No CI runs" is not drawn over the empty list, and the list's message
+  no longer blames the filter when there is no run at all ("No CI runs
+  yet."; "No CI runs match the current filter." only when runs exist). Signed
+  out, "Sign in required (mcl auth login)" is not drawn above the sign-in
+  card, which says it with the command.
+- Cell History: the header bar ("No cell selected" and its line) is not drawn
+  until a cell is picked.
+- Pixel History and Shader Debugger: the title bar ("Pixel History · No pixel
+  selected", "Shader Debugger · No shader context") is not drawn while the
+  centred hint shows.
+- Frame Viewer's side panel: "No pixel selected" is not drawn above "No draw
+  calls".
+- Value origin, a refused question: the refusal ("No value origin: that cell
+  write is no longer listed") was a line at the top left under the
+  breadcrumbs; it is the pane's message now, centred under them, with the
+  shared look.
+
+`ci/test/panel-spacing.cjs` now treats a `*-absence` class as an empty
+message too (the class list above already did), and the centring guard
+checks the Value origin refusal.
+
 ```guard
 src/frontend/styles/components/empty_states.styl :: .agent-workspace-container > div:has(> .agent-workspace-empty)
+src/frontend/viewmodel/views/isonim_test_results_view.nim :: let noTests = rows.len == 0 and vm.headline.val == NoTestsHeadline
+src/frontend/viewmodel/views/isonim_constraints_view.nim :: if not empty:
+src/frontend/viewmodel/views/isonim_ci_panel_view.nim :: let words = if saidBelow: "" else: vm.headline.val
+src/frontend/viewmodel/views/isonim_cell_history_view.nim :: r.setStyle(header, "display", displayIf(vm.selectedCell.val.isSome))
+src/frontend/viewmodel/views/isonim_pixel_history_view.nim :: tdiv(class = "pixel-history-header", display = displayIf(not showsEmptyHint(vm))):
+src/frontend/viewmodel/views/isonim_shader_debug_view.nim :: tdiv(class = "shader-debug-header", display = displayIf(not showsEmptyHint(vm))):
+src/frontend/viewmodel/views/isonim_frame_viewer_view.nim :: display = displayIf(vm.selectedPixel.val.isSome)):
+src/frontend/styles/components/empty_states.styl :: #ct-origin-chain-side-panel section > .ct-origin-refusal
 src/frontend/styles/components/empty_states.styl :: .ct-verification-pane:has(.ct-counterexample-closed)
 src/frontend/styles/components/empty_states.styl :: .isonim-cell-history.cell-history-component > .cell-history-empty
 src/frontend/styles/components/empty_states.styl :: .ct-seq-viewport > .ct-seq-spacer:has(.ct-seq-empty)

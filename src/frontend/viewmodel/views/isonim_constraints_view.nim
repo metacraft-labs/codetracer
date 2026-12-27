@@ -261,6 +261,10 @@ proc renderFunctions[R, N](r: R; vm: ConstraintsVM; into: N) =
       r.appendChild(listing, body)
     r.appendChild(into, listing)
 
+const ConstraintsNoCircuitText* = "No circuit to measure."
+  ## The pane's centred line when the report lists no function and states no
+  ## reason (the headline's "no circuit" arm).
+
 proc renderConstraintsPanel*[R, N](r: R; vm: ConstraintsVM): N =
   ## The Constraints panel, mounted on the desktop by `ui/panel_host`.
   # Bound where instantiated: on JS this module also sees WebRenderer's.
@@ -286,8 +290,16 @@ proc renderConstraintsPanel*[R, N](r: R; vm: ConstraintsVM): N =
 
     r.setAttribute(panel, "class", containerClass(report))
 
+    # ONE MESSAGE IN AN EMPTY PANEL (D-78, part89). With no function to
+    # list, the centred line below is the pane's message, so the headline
+    # ("unavailable", "no circuit") is not drawn above it. With rows, the
+    # headline is the totals, as before.
+    let empty = report.functions.len == 0
     r.clearChildren(headlineNode)
-    r.appendChild(headlineNode, r.createTextNode(vm.headline.val))
+    if not empty:
+      r.appendChild(headlineNode, r.createTextNode(vm.headline.val))
+    r.setAttribute(headlineNode,
+      "class", if empty: "constraints-headline hidden" else: "constraints-headline")
 
     let notice = listingNoticeFor(report)
     r.clearChildren(noticeNode)
@@ -308,8 +320,13 @@ proc renderConstraintsPanel*[R, N](r: R; vm: ConstraintsVM): N =
       r.setAttribute(provenanceNode, "class", "constraints-provenance hidden")
 
     r.clearChildren(absenceNode)
-    if report.absence.len > 0:
-      r.appendChild(absenceNode, r.createTextNode(report.absence))
+    # No reason given and nothing to list ("no circuit"): the pane still says
+    # so in the middle, not only at the top left.
+    let line = if report.absence.len > 0: report.absence
+               elif empty: ConstraintsNoCircuitText
+               else: ""
+    if line.len > 0:
+      r.appendChild(absenceNode, r.createTextNode(line))
       r.setAttribute(absenceNode, "class", "constraints-absence")
     else:
       r.setAttribute(absenceNode, "class", "constraints-absence hidden")

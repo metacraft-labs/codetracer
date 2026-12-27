@@ -286,7 +286,10 @@ proc renderShaderDebugPanel*[R, N](r: R; vm: ShaderDebugVM): N =
   var emptySlot, bodySlot: N
   let panel = ui(r):
     tdiv(class = "shader-debug-component isonim-shader-debug"):
-      tdiv(class = "shader-debug-header"):
+      # ONE MESSAGE IN AN EMPTY PANEL (D-78, part89): while the centred
+      # hint shows, the title bar (the panel's name and "nothing selected")
+      # is not drawn, so the hint is the panel's one message.
+      tdiv(class = "shader-debug-header", display = displayIf(not showsEmptyHint(vm))):
         span(class = "shader-debug-title"):
           text ShaderDebugHeading
         span(class = "shader-debug-context"):
