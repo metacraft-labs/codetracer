@@ -119,14 +119,17 @@ suite "the Low Level Code pane sets source lines as text":
       ck tabEl.queryAll(cstring".lm-tab-sync-toggle").len == 0
       let syncBtns = panel.queryAll(cstring".low-level-code-header > button.low-level-code-sync")
       ck syncBtns.len == 1
-      ck $syncBtns[0].textOf == "sync on"
+      # D-127: a switch with its words; the words stay "Sync", the state
+      # is `aria-checked`.
+      ck $syncBtns[0].textOf == "Sync"
+      ck $syncBtns[0].getAttribute(cstring"aria-checked") == "true"
       var btnJs = cast[JsObject](syncBtns[0])
       # CONTROL: the button holds no click handler of its own. Its press is
       # the pointer router's (`data-ct-low-level-sync`), so before the
       # router's listener is installed a click toggles nothing.
       {.emit: "`btnJs`.click();".}
       ck vm.syncSettings.val.enabled
-      ck $syncBtns[0].textOf == "sync on"
+      ck $syncBtns[0].getAttribute(cstring"aria-checked") == "true"
       # The desktop's router (`ui/key_router` installs it), over the shipped
       # CUA base keymap, and the panes' press procedures over this session
       # (the host above is marked as the Low Level Code pane, as GoldenLayout
@@ -139,10 +142,10 @@ suite "the Low Level Code pane sets source lines as text":
         SessionFacts(product: pmDebug, replayLoaded: true)))
       {.emit: "`btnJs`.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));".}
       ck not vm.syncSettings.val.enabled
-      ck $syncBtns[0].textOf == "sync off"
+      ck $syncBtns[0].getAttribute(cstring"aria-checked") == "false"
       {.emit: "`btnJs`.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));".}
       ck vm.syncSettings.val.enabled
-      ck $syncBtns[0].textOf == "sync on"
+      ck $syncBtns[0].getAttribute(cstring"aria-checked") == "true"
 
       # SharedEditor is mounted and active for Generated C!
       ck stackEl.queryAll(cstring".low-level-code.low-level-code--editor-active").len == 1

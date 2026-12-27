@@ -50,7 +50,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 82
+const ExpectedAssertions = 86  # D-127: the sync switch case checks its state 4 more ways
 
 # ---------------------------------------------------------------------------
 
@@ -96,6 +96,10 @@ proc textOf(node: MockNode; className: string): string =
 proc classOf(node: MockNode; className: string): string =
   let hits = findAll(node, className)
   if hits.len == 0: "" else: hits[0].attributes.getOrDefault("class", "")
+
+proc attrOf(node: MockNode; className, attr: string): string =
+  let hits = findAll(node, className)
+  if hits.len == 0: "" else: hits[0].attributes.getOrDefault(attr, "")
 
 # ---------------------------------------------------------------------------
 
@@ -287,21 +291,25 @@ suite "NS4 view: the sync toggle has a visible state (§3, §9.4)":
     let panel = renderLowLevelCodePanel[MockRenderer, MockNode](r, vm)
 
     counted vm.syncSettings.val.enabled          # defaults ON, per §3
-    let onText = textOf(panel, "low-level-code-sync")
-    counted onText.len > 0
+    # D-127: a switch with its words. The words name the setting and stay;
+    # the STATE is the switch (`aria-checked`, the track's `data-checked`).
+    counted textOf(panel, "low-level-code-sync") == "Sync"
+    counted attrOf(panel, "low-level-code-sync", "role") == "switch"
+    counted attrOf(panel, "low-level-code-sync", "aria-checked") == "true"
+    counted attrOf(panel, "ct-toggle", "data-checked") == "true"
     counted "sync-on" in classOf(panel, "low-level-code-sync")
 
     vm.setSyncEnabled(false)
-    let offText = textOf(panel, "low-level-code-sync")
-    counted offText.len > 0
-    # The text CHANGED. A toggle whose label is constant has no visible state,
-    # which is the failure §3 is guarding against.
-    counted offText != onText
+    # The state CHANGED where it is seen. A toggle with no visible state is
+    # the failure §3 is guarding against.
+    counted attrOf(panel, "low-level-code-sync", "aria-checked") == "false"
+    counted attrOf(panel, "ct-toggle", "data-checked") == "false"
     counted "sync-off" in classOf(panel, "low-level-code-sync")
 
-    # And it is reactive rather than snapshotted: back on, back to the first.
+    # And it is reactive rather than snapshotted: back on.
     vm.setSyncEnabled(true)
-    counted textOf(panel, "low-level-code-sync") == onText
+    counted attrOf(panel, "low-level-code-sync", "aria-checked") == "true"
+    counted attrOf(panel, "ct-toggle", "data-checked") == "true"
 
 suite "Low-level syntax highlighting, blank C rows, and formatted C StopLocation (GCL-A35, GCL-A36)":
 

@@ -110,11 +110,20 @@ proc renderCiLogTab*[R, N](r: R; vm: EditorVM; uri: string): N =
           button(class = "ct-button-md-secondary ci-action-btn ci-error-jump-btn",
                  onclick = proc() = discard vm.jumpToNextVirtualError(uri)):
             text ("Next error (" & $errCount & ")")
-        button(class = (if tab.autoTail: "ct-button-md-secondary ci-action-btn ci-autotail-btn active"
-                        else: "ct-button-md-secondary ci-action-btn ci-autotail-btn"),
-               `aria-pressed` = (if tab.autoTail: "true" else: "false"),
+        # D-127: Follow output turns one setting on and off, so it is the
+        # shared switch with its words (`.ct-switch-button`, toggle.styl),
+        # not a button that turned brand-tinted when on.
+        button(class = (if tab.autoTail: "ct-switch-button ci-autotail-btn active"
+                        else: "ct-switch-button ci-autotail-btn"),
+               `type` = "button", role = "switch",
+               `aria-checked` = (if tab.autoTail: "true" else: "false"),
                onclick = proc() = vm.toggleVirtualAutoTail(uri)):
-          text "Follow output"
+          span(class = "ct-switch-button-label"):
+            text "Follow output"
+          span(class = "ct-toggle", `data-size` = "sm", `aria-hidden` = "true",
+               `data-checked` = (if tab.autoTail: "true" else: "false")):
+            span(class = "ct-toggle-thumb"):
+              discard
         if tab.traceId.isSome and tab.traceId.get().len > 0:
           button(class = "ct-button-md-secondary ci-action-btn ci-open-trace-btn",
                  onclick = proc() = discard vm.openTraceFromVirtualFile(uri)):

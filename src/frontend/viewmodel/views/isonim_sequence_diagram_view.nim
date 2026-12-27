@@ -773,33 +773,51 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
   let controls = r.createElement("div")
   r.setAttribute(controls, "class", "ct-seq-toolbar-controls")
 
+  # D-127: Follow Playhead and Sync Scroll each turn one setting on and off,
+  # so each is the shared switch with its words (`.ct-switch-button`,
+  # toggle.styl), not a button that turned brand-tinted when on. The words
+  # and the switch are built once; an effect sets only the state.
+  proc seqSwitchParts(btn: N; words: string): N =
+    r.setAttribute(btn, "type", "button")
+    r.setAttribute(btn, "role", "switch")
+    let label = r.createElement("span")
+    r.setAttribute(label, "class", "ct-switch-button-label")
+    r.appendChild(label, r.createTextNode(words))
+    r.appendChild(btn, label)
+    let track = r.createElement("span")
+    r.setAttribute(track, "class", "ct-toggle")
+    r.setAttribute(track, "data-size", "sm")
+    r.setAttribute(track, "aria-hidden", "true")
+    let thumb = r.createElement("span")
+    r.setAttribute(thumb, "class", "ct-toggle-thumb")
+    r.appendChild(track, thumb)
+    r.appendChild(btn, track)
+    track
+
   let followBtn = r.createElement("button")
-  r.setAttribute(followBtn, "type", "button")
-  r.setAttribute(followBtn, "class", "ct-seq-btn ct-seq-follow-btn")
+  r.setAttribute(followBtn, "class", "ct-switch-button ct-seq-follow-btn")
+  let followTrack = seqSwitchParts(followBtn, "Follow Playhead")
   r.addEventListener(followBtn, "click", proc() = vm.setFollowPlayhead(not vm.followPlayhead.val))
   createEffect proc() =
     let on = vm.followPlayhead.val
-    r.setAttribute(followBtn, "aria-pressed", if on: "true" else: "false")
+    r.setAttribute(followBtn, "aria-checked", if on: "true" else: "false")
     r.setAttribute(followBtn, "data-active", if on: "true" else: "false")
-    r.clearChildren(followBtn)
-    r.appendChild(followBtn, r.createTextNode(
-      if on: "Follow Playhead" else: "Follow Playhead"))
+    r.setAttribute(followTrack, "data-checked", if on: "true" else: "false")
   r.appendChild(controls, followBtn)
 
   let syncScrollBtn = r.createElement("button")
-  r.setAttribute(syncScrollBtn, "type", "button")
-  r.setAttribute(syncScrollBtn, "class", "ct-seq-btn ct-seq-sync-scroll-btn")
+  r.setAttribute(syncScrollBtn, "class", "ct-switch-button ct-seq-sync-scroll-btn")
   r.setAttribute(syncScrollBtn, "title",
     "Synchronize timeline scrolling between Sequence Diagram and Event Log")
+  let syncTrack = seqSwitchParts(syncScrollBtn, "Sync Scroll")
   r.addEventListener(syncScrollBtn, "click", proc() = vm.toggleSyncScroll())
   createEffect proc() =
     let avail = vm.syncScrollAvailable.isNil or vm.syncScrollAvailable.val
     let on = not vm.syncScrollEnabled.isNil and vm.syncScrollEnabled.val
     r.setAttribute(syncScrollBtn, "style", if avail: "" else: "display:none;")
-    r.setAttribute(syncScrollBtn, "aria-pressed", if on: "true" else: "false")
+    r.setAttribute(syncScrollBtn, "aria-checked", if on: "true" else: "false")
     r.setAttribute(syncScrollBtn, "data-active", if on: "true" else: "false")
-    r.clearChildren(syncScrollBtn)
-    r.appendChild(syncScrollBtn, r.createTextNode("Sync Scroll"))
+    r.setAttribute(syncTrack, "data-checked", if on: "true" else: "false")
   r.appendChild(controls, syncScrollBtn)
 
   let mermaidBtn = r.createElement("button")

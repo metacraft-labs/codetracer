@@ -85,29 +85,12 @@
   button-icon(ICON_DELETE_CIRCLE)
   inset-icon-color()
 
+// D-127: Sync Scroll is the shared switch with its words
+// (`.ct-switch-button`, toggle.styl), as its Event Log twin; on/off is the
+// switch, not the brand tint of a button that is on. 14px words like its
+// twin, the Event Log's toolbar size (D-90 keeps a toolbar's type size).
 .ct-chron-sync-scroll-btn
-  appearance: none
-  align-items: center
-  height: CONTROL_HEIGHT_MD
-  padding: 0 0.5rem
-  border-radius: CONTROL_RADIUS
-  // The shared button look, at rest, under the pointer and on, as its twin in
-  // the Event Log (D-103).
-  control-button()
-  font-family: FONT_UI
-  // 14px like its twin, the Event Log's Sync scroll, which takes that
-  // toolbar's own 14px (D-90 keeps a toolbar's type size); 300 dark / 400
-  // light. It was 11px at 500 (Nikolay, 2026-12-21).
   font-size: unit(type-ui-size-label-lg / 16, 'rem')
-  font-weight: by-mode(300, 400)
-  white-space: nowrap
-  cursor: pointer
-
-  &:hover:not(:disabled)
-    control-button-hover()
-
-  &[data-active="true"]
-    control-button-active()
 
 .ct-chron-toolbar-controls
   display: flex
