@@ -17,7 +17,7 @@ import ../online_sharing/remote_config
 import ./licensing_session
 import ../utilities/[display_text, file_lock]
 
-const ExpectedAssertions = 96
+const ExpectedAssertions = 99
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -362,6 +362,24 @@ suite "two ct at once":
     ck r.outcome == aoReady
     ck r.bearerToken == "AT-NEW"
     ck not rc.licensingSessionLapsed
+
+  test "a renewal does not overwrite a sign-in finished meanwhile":
+    let rc = freshConfig()
+    discard signedIn(rc)
+    let fake = newFakeHttp(@[response(200, discoveryDoc()),
+                             response(200, tokenAnswer("AT-OLD-ISSUER", "RT-OLD-ISSUER"))])
+    let inner = fake.asyncTransport()
+    let r = waitFor rc.licensingAccessToken(
+      (proc(request: HttpRequest): PlatformFuture[HttpResponse] =
+        if request.httpMethod == hmPost:
+          rc.saveConfigValues({"CodeTracer-Licensing-Refresh-Token": RotatedRefresh,
+            "CodeTracer-Licensing-Access-Token": "AT-NEW",
+            "CodeTracer-Licensing-Access-Expires-At": "9000",
+            LicensingServerUrlKey: "https://other.test"})
+        inner(request)), 5_000)
+    ck r.bearerToken == "AT-NEW"
+    ck r.serverUrl == "https://other.test"
+    ck not rc.configText().contains("OLD-ISSUER")
 
   test "a sign-in elsewhere meanwhile: its token goes to its own server":
     let rc = freshConfig()

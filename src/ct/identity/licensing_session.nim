@@ -358,7 +358,7 @@ proc licensingAccessToken*(rc: RemoteConfig; transport: HttpAsyncTransport;
       message: "You are not signed in to your CodeTracer licence. Run `ct login`.")
   if session.ready:
     return session.asReady
-  if not lock.held:
+  if not lock.held and not lock.noLocks:
     return AccessResult(outcome: aoUnreachable,
       message: "Your sign-in could not be renewed just now: another CodeTracer " &
         "is renewing it, or " & displayText(rc.configDir) & " cannot be written. " &
@@ -395,6 +395,15 @@ proc licensingAccessToken*(rc: RemoteConfig; transport: HttpAsyncTransport;
     return AccessResult(outcome: aoUnreachable,
       message: "The sign-in service returned no access token. Your current " &
         "licence is kept; try again later.")
+  let present = rc.storedSession()
+  if present.refresh != session.refresh:
+    # A `ct login` that stopped waiting for the lock: its session stands, and
+    # these tokens, of the one it replaced, are not written over it.
+    if present.ready:
+      return present.asReady
+    return AccessResult(outcome: aoUnreachable,
+      message: "Your sign-in changed while it was being renewed. Your current " &
+        "licence is kept; try again.")
   rc.saveConfigValues(grantPairs(renewed.grant, nowUnix))
   AccessResult(outcome: aoReady, token: renewed.grant.secretAccessToken,
                serverUrl: settings.serverUrl)

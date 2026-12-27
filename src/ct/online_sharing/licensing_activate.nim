@@ -110,7 +110,11 @@ proc nativeReplayInstaller*(stagedLimitMs = StagedLimitMs;
         code = p.peekExitCode()
       if code == -1:
         p.kill()
-        discard p.waitForExit()
+        # Not without limit either: a process stuck on a dead network disk
+        # ends only when the disk answers.
+        for _ in 1 .. 100:
+          if p.peekExitCode() != -1: break
+          sleep(10)
         p.close()
         return InstallRun(exitCode: -1, output:
           "ct-native-replay did not finish; try `ct activate` again")
@@ -194,7 +198,11 @@ proc fetchAndInstall(rc: RemoteConfig; transport: HttpAsyncTransport;
   proc withoutAnAnswer(message: string; exitCode: int): ActivateResult =
     ## Every way the fetch can fail ends here: what is already on this
     ## computer is applied if its time has come, and nothing is taken away.
+    ## Whether the account holds a licence is not known then, so nothing is
+    ## said about it.
     result = runInstaller(installer, "", true, email, 0)
+    if result.exitCode == ActivateExitNoLicence:
+      result.lines.setLen 0
     result.lines.insert(message, 0)
     result.exitCode = exitCode
 

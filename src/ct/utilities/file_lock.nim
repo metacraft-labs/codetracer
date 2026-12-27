@@ -15,6 +15,9 @@ type FileLock* = object
     ## False when the lock was not obtained: another process kept it for the
     ## whole wait, or the file cannot be locked at all (a directory that takes
     ## no new file, a file system without locks), which is known at once.
+  noLocks*: bool
+    ## The file was opened, and so can be written, but its file system has no
+    ## locks: a holder may choose to go on without one.
   busy: bool
     ## Another process has it.
   when defined(windows):
@@ -44,6 +47,7 @@ proc tryAcquire(path: string): FileLock =
         result = FileLock(held: true, fd: fd)
       else:
         result.busy = errno == EWOULDBLOCK or errno == EINTR
+        result.noLocks = not result.busy
         discard posix.close(fd)
 
 proc acquireFileLock*(path: string; waitMs: int): FileLock =

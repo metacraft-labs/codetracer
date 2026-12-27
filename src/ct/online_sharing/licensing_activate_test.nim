@@ -18,7 +18,7 @@ import ./remote_config
 import ./licensing_activate
 import ../identity/licensing_session
 
-const ExpectedAssertions = 91
+const ExpectedAssertions = 94
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -165,6 +165,17 @@ suite "ct activate against the licensing server":
     ck r.lines[0].contains("kept")
     ck rec.calls == @[("", true)]
     ck r.lines[1].startsWith("Licence activated")
+
+  test "without an answer nothing is said about what the account holds":
+    let rc = signedInConfig()
+    let fake = newFakeHttp(@[response(503, "")])
+    let rec = Recorded(report: %*{"outcome": "none", "in_force": nil,
+                                  "staged": [], "refused": []})
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                installer(rec), 1_100)
+    ck r.exitCode == ActivateExitFailed
+    ck r.lines.len == 1
+    ck r.lines[0].contains("unavailable right now")
 
   test "a revoked session asks for ct login, never echoing the token":
     let rc = signedInConfig()
