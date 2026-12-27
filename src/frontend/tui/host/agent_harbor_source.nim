@@ -9,6 +9,11 @@
 ## timeline, `timelineOf`, through the terminal's activity renderer
 ## `ah_tui_session_activity`), and the turn of its loop (`tickAgentHarbor`).
 ##
+## A session's tab shows its activity or its changes
+## (`agent_harbor_session_parts`, the state in `agent_harbor_host`):
+## while it shows the changes, the keys resolve in the `changes` scope and
+## run on the Changes panel, and the page keys and the wheel scroll it.
+##
 ## An agent's approval request decided only in Agent Harbor offers `Open in
 ## Agent Harbor` in the inbox popover where this terminal can open Agent
 ## Harbor's link: in a local graphical session, with a handler for the
@@ -24,7 +29,8 @@ import ../app/[agent_harbor_hooks, runtime, tui_app]
 import std/times
 import ../app/views/[agent_session_view, styled_row, top_bar]
 import ../agent_harbor/[ah_tui_canvas, ah_tui_session_activity, ah_tui_changes_inbox_parts,
-                        ah_tui_inbox_popover]
+                        ah_tui_changes_panel, ah_tui_inbox_popover]
+from ../../viewmodel/keymap/scope_path import ChangesPanelScope, SessionActivityScope
 import ../../viewmodel/viewmodels/agent_harbor_activity_words
 import ../../viewmodel/views/agent_harbor_changes_inbox_words
 import ../../styles/agent_harbor_palette
@@ -91,6 +97,16 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource;
     ## The size each session's activity was last drawn at, for the wheel.
   var lastPanel = newAhCanvas(0, 0, ahPalette(rt.caps.mode))
     ## The popover's last drawing, whose targets a press reaches.
+  var changesStates = newTable[string, tuple[vm: ChangesVM, state: AhP3State]]()
+    ## What each session's Changes panel keeps between draws, with the panel
+    ## it is of: a session opened again has a new panel, which starts afresh.
+  let changesState = proc(id: string): AhP3State =
+    let vm = source.changesOf(id)
+    if changesStates.getOrDefault(id).state.isNil or changesStates[id].vm != vm:
+      changesStates[id] = (vm, AhP3State())
+    changesStates[id].state
+  let switcherOf = proc(id: string): proc(part: SessionPart) =
+    result = proc(part: SessionPart) = discard source.showPart(id, part)
   let panelState = AhP3State()
     ## What the panel keeps between draws (a dropped menu, its scroll).
   let openTab = proc(id: string): string =
@@ -108,6 +124,7 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource;
     menu: proc(): ContextMenuModel = source.sessionsMenu(),
     open: openTab,
     close: proc(id: string): bool =
+      changesStates.del(id)
       not source.isClosed and source.strip.close(id),
     view: proc(id: string): AgentSessionView = source.viewOf(id),
     activity: proc(id: string; width, height: int): StyledGrid =
@@ -116,24 +133,49 @@ proc wireAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource;
       let timeline = source.timelineOf(id)
       if timeline.isNil or width <= 0 or height <= 0:
         return newStyledGrid(0, 0)
+      let session = source.changesSession(id)
       # Kept as the drawing a press on the tab reaches (`tabPress`).
       let drawn = composers.drawTabBody(id, timeline, width, height,
-                                        ahPalette(rtRef.caps.mode))
+                                        ahPalette(rtRef.caps.mode),
+                                        TabParts(shown: source.partOf(id), show: switcherOf(id),
+                                                 changes: source.changesOf(id),
+                                                 context: AgentHarborChangesContext(
+                                                   sessionLabel: session.title, ended: session.ended),
+                                                 state: changesState(id)))
       # The wheel scrolls the activity in the rows it was given, above the
       # held card and the composer.
       drawnSizes[id] = (width, drawn.activityRows)
       drawn.grid,
     tabPress: proc(id: string; row, col: int): bool =
-      not source.isClosed and composers.pressTabBody(id, row, col),
+      result = not source.isClosed and composers.pressTabBody(id, row, col)
+      let why = source.takeChangesRequest(id)
+      if why.len > 0: rtRef.note(why),
+    activityScope: proc(id: string): string =
+      if source.partOf(id) == spChanges: ChangesPanelScope else: SessionActivityScope,
     fieldPath: proc(id: string): tuple[scope, input: string] =
       composers.focusedPath(id),
     fieldText: proc(id, text: string): bool = composers.typeInto(id, text),
     fieldOperation: proc(id, operation: string): bool =
       composers.runFieldOperation(id, operation),
     activityOperation: proc(id, operation: string): bool =
+      if operation == ShowChangesOperation: return source.showPart(id, spChanges)
+      if operation == ShowActivityOperation: return source.showPart(id, spActivity)
+      if source.partOf(id) == spChanges:
+        if operation notin ChangesOperations: return false
+        let state = changesState(id)
+        case operation
+        of ChangesPageDownOperation:
+          discard state.scrollBy(ChangesScrollKey, state.pageOf(ChangesScrollKey))
+        of ChangesPageUpOperation:
+          discard state.scrollBy(ChangesScrollKey, -state.pageOf(ChangesScrollKey))
+        else: discard source.changesOf(id).runChangesOperation(operation)
+        return true
       let timeline = source.timelineOf(id)
       not timeline.isNil and timeline.runActivityOperation(operation),
     activityScroll: proc(id: string; delta: int) =
+      if source.partOf(id) == spChanges:
+        discard changesState(id).scrollBy(ChangesScrollKey, delta)
+        return
       # At the size the activity was last drawn, as the reader sees it.
       let timeline = source.timelineOf(id)
       let size = drawnSizes.getOrDefault(id)
@@ -177,6 +219,10 @@ proc tickAgentHarbor*(rt: TuiRuntime; source: AgentHarborSource): bool =
   ## with the strip. True when the screen changed.
   if source.isNil: return false
   result = source.tick()
+  let unread = source.takeChangesFailure()
+  if unread.len > 0:
+    rt.note(unread)
+    result = true
   # A step another front-end took on the same cursor, followed here, opens
   # its session's tab as a step taken here does.
   let followed = source.takeInboxRequest()

@@ -35,11 +35,16 @@ type
       ## tab body (what `activity` drew): the control there runs (a held
       ## card's or the composer's button, a field takes the focus); false
       ## when no control is there.
+    activityScope*: proc(id: string): string {.closure.}
+      ## The pane scope session `id`'s tab gives the keys while none of its
+      ## fields has them: its activity's, or its Changes panel's while the
+      ## tab shows that (nil: the activity's).
     activityOperation*: proc(id, operation: string): bool {.closure.}
-      ## Runs `operation` (a key resolved in the `sessionActivity` scope)
-      ## on session `id`'s activity; false when it is not the activity's.
+      ## Runs `operation` (a key resolved in the `activityScope`) on the
+      ## part session `id`'s tab shows, or shows the other; false when it is
+      ## neither's.
     activityScroll*: proc(id: string; delta: int) {.closure.}
-      ## Scrolls session `id`'s activity by `delta` lines (negative: up).
+      ## Scrolls the part session `id`'s tab shows by `delta` lines (negative: up).
     step*: proc(next: bool): string {.closure.}
       ## CTF-M7: Next (or Previous) on the operator's inbox, and the tab of
       ## the item's session opened and shown; "" when it stepped, else why

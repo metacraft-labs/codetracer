@@ -128,6 +128,41 @@ suite "the held card":
       page.dispose()
       disposeRoot()
 
+  test "a page that cannot be read takes its notice's rows, not the whole tab":
+    createRoot proc(disposeRoot: proc()) =
+      let page = newInboxItemVM(newFailingDataSource("the page was refused"),
+                                InboxItemRef(id: "item-1"), Session)
+      page.load()
+      check page.state.val == asError
+      # `Waiting for you`, then the title, the reason and Retry.
+      let rows = heldCardRows(page, Width, ahPalette(dmDark))
+      check rows == 4
+      var c = newAhCanvas(Width, rows, ahPalette(dmDark))
+      let root = c.node(nil, 0, 0, Width, rows, [("surface", "test")])
+      discard c.drawHeldCard(page, root, 0, 0, Width, rows)
+      check root.all("button").anyIt(it.attr("button") == "Retry")
+      check root.all("error").len == 1
+      page.dispose()
+      disposeRoot()
+
+  test "a page still loading takes its notice's lines, wrapped where it is narrow":
+    createRoot proc(disposeRoot: proc()) =
+      let page = newInboxItemVM(newPendingDataSource(), InboxItemRef(id: "item-1"), Session)
+      page.load()
+      check page.state.val == asLoading
+      check heldCardRows(page, Width, ahPalette(dmDark)) == 2
+      const Narrow = 20
+      let rows = heldCardRows(page, Narrow, ahPalette(dmDark))
+      check rows > 2
+      var c = newAhCanvas(Narrow, rows, ahPalette(dmDark))
+      let root = c.node(nil, 0, 0, Narrow, rows, [("surface", "test")])
+      discard c.drawHeldCard(page, root, 0, 0, Narrow, rows)
+      let drawn = cellsText(c.grid, rows - 1, 0, Narrow).strip()
+      check drawn.len > 0
+      check root.first("notice").attr("message").endsWith(drawn)   # the last line, in the card
+      page.dispose()
+      disposeRoot()
+
 suite "the tab body":
   test "the composer at the foot, the activity in the rows above":
     createRoot proc(disposeRoot: proc()) =

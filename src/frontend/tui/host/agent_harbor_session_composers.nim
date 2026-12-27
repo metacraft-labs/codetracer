@@ -35,7 +35,11 @@ from ../app/views/styled_row import StyledGrid
 import nim_agents_isonim_viewmodels/agent_harbor/session_timeline_vm
 import ../../viewmodel/input/text_entry
 from ../../viewmodel/keymap/scope_path import SessionComposerScope, InboxPanelScope
-import ../agent_harbor/[ah_tui_canvas, ah_tui_session_activity, ah_tui_session_composer]
+import ../agent_harbor/[ah_tui_canvas, ah_tui_changes_inbox_parts, ah_tui_changes_panel,
+                        ah_tui_session_activity, ah_tui_session_composer]
+from ../../viewmodel/views/agent_harbor_changes_inbox_words import AgentHarborChangesContext
+import ../../headless_app/agent_harbor_session_parts
+from nim_agents_isonim_viewmodels/agent_harbor/changes_vm import ChangesVM
 
 export text_entry
 
@@ -58,6 +62,18 @@ type
     drawn: Table[string, AhCanvas]          ## each session's last drawn tab body
     openInAgentHarbor: proc(sessionId: string)
       ## The held card's `Open in Agent Harbor` (nil: the link alone).
+
+  TabParts* = object
+    ## The two parts a session's tab switches between (`SessionPart`) and
+    ## what the second is drawn from. With no `show` the tab has no switch
+    ## line and draws its activity.
+    shown*: SessionPart
+    show*: proc(part: SessionPart)
+      ## A press on a part's name.
+    changes*: ChangesVM
+    context*: AgentHarborChangesContext
+    state*: AhP3State
+      ## Where the Changes panel is scrolled to and its dropped select.
 
 const MinActivityRows = 3
   ## Below this the activity is not drawn: the composer and the held card
@@ -221,21 +237,52 @@ proc runFieldOperation*(s: TuiSessionComposers; sessionId, operation: string;
     let e = s.entryOf(sessionId)
     not e.isNil and e.applyInputOperation(operation)
 
+proc drawPartSwitch(c: var AhCanvas; parts: TabParts; row, width: int) =
+  ## The switch line: the two parts' names a cell in, two cells apart, the
+  ## one shown bold in the body ink, a press on the other showing it.
+  let line = c.node(nil, row, 0, width, 1, [("session-parts", $parts.shown)])
+  var x = 1
+  for part in SessionPart:
+    let active = part == parts.shown
+    let w = widthOf($part)
+    let n = c.node(line, row, x, w, 1, [("session-part", $part), ("active", $active)])
+    discard c.text(n, row, x, w, $part, if active: c.p.textBody else: c.p.textLabel,
+                   bold = active)
+    if not active:
+      let (show, other) = (parts.show, part)   # copies: `part` is borrowed
+      c.target(row, x, w, 1, proc() = show(other))
+    x += w + 2
+
+proc drawTabPart(c: var AhCanvas; timeline: SessionTimelineVM; parts: TabParts;
+                 width, height: int): int =
+  ## The part of the tab above its card and composer, in `height` rows: the
+  ## switch line when the tab has one, then the activity or the changes.
+  ## Returns the rows the activity was given, 0 while it is not drawn.
+  var top = 0
+  if not parts.show.isNil and height > 0:
+    c.drawPartSwitch(parts, 0, width)
+    top = 1
+  if height - top < MinActivityRows: return 0
+  if parts.shown == spChanges and not parts.changes.isNil:
+    c.drawChangesPanel(parts.changes, top, 0, width, height - top, parts.context, parts.state)
+  elif not timeline.isNil:
+    c.drawSessionActivity(timeline, top, 0, width, height - top)
+    result = height - top
+
 proc drawSessionTabBody*(c: var AhCanvas; s: TuiSessionComposers; sessionId: string;
-                         timeline: SessionTimelineVM; width, height: int): int
+                         timeline: SessionTimelineVM; width, height: int;
+                         parts = TabParts()): int
                         {.discardable.} =
   ## Session `sessionId`'s tab body on `c`, `width` x `height` cells: its
-  ## activity, then a row apart the card of the item that holds it (if one
+  ## activity (or, with `parts`, the part of the two the tab shows, under
+  ## the line that switches them), then a row apart the card of the item that holds it (if one
   ## does), then a row apart its composer at the foot. The composer comes
   ## first, then the card, and the activity takes the rows left. Returns the
   ## rows the activity was given (0 when it was not drawn). With no
   ## composer, the activity alone, as before.
   let composer = s.composerOf(sessionId)
   if composer.isNil:
-    if not timeline.isNil and height >= MinActivityRows:
-      c.drawSessionActivity(timeline, 0, 0, width, height)
-      return height
-    return 0
+    return c.drawTabPart(timeline, parts, width, height)
   let composerRows = composer.sessionComposerRows(width)
   if composerRows > height: return 0
   var above = height - composerRows - 1        # what the composer leaves
@@ -255,9 +302,7 @@ proc drawSessionTabBody*(c: var AhCanvas; s: TuiSessionComposers; sessionId: str
         c.target(field.row, field.col, field.width, field.height,
                  proc() = discard s.focusField(id, ffAnswer))
     above -= heldRows + 1
-  if not timeline.isNil and above >= MinActivityRows:
-    c.drawSessionActivity(timeline, 0, 0, width, above)
-    result = above
+  result = c.drawTabPart(timeline, parts, width, above)
   let caret = if s.focusOf(sessionId) == ffComposer: s.composerEntry(sessionId).caret else: -1
   discard c.drawSessionComposer(composer, nil, height - composerRows, 0, width, caret)
   # A press on the composer's field (its first rows, above the buttons)
@@ -271,12 +316,14 @@ proc drawSessionTabBody*(c: var AhCanvas; s: TuiSessionComposers; sessionId: str
 
 proc drawTabBody*(s: TuiSessionComposers; sessionId: string;
                   timeline: SessionTimelineVM; width, height: int;
-                  p: AhPalette): tuple[grid: StyledGrid, activityRows: int] =
+                  p: AhPalette; parts = TabParts()
+                 ): tuple[grid: StyledGrid, activityRows: int] =
   ## Session `sessionId`'s tab body drawn afresh (`drawSessionTabBody`),
   ## `width` x `height` cells in `p`, kept as the drawing a press on the tab
   ## reaches (`pressTabBody`).
   var c = newAhCanvas(width, height, p)
-  result.activityRows = c.drawSessionTabBody(s, sessionId, timeline, width, height)
+  result.activityRows = c.drawSessionTabBody(s, sessionId, timeline, width, height,
+                                                 parts)
   result.grid = c.grid
   if not s.isNil: s.drawn[sessionId] = c
 

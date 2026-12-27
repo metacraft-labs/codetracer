@@ -768,6 +768,11 @@ proc cellsText*(g: StyledGrid; row, col, width: int): string =
 # Shared pieces
 # ---------------------------------------------------------------------------
 
+proc noticeLines*(message: string; width: int): seq[string] =
+  ## The lines `notice` draws `message` on, `width` cells wide: 5 cells (the
+  ## web's 40px) clear of the sides.
+  wrapCells(message, max(1, width - 2 * cellsOf(40)))
+
 proc notice*(c: var AhCanvas; parent: AhNode; row, col, width, height: int;
              message, kind: string) =
   ## The shared empty / loading overlay (`.empty-overlay`): the message
@@ -775,7 +780,7 @@ proc notice*(c: var AhCanvas; parent: AhNode; row, col, width, height: int;
   ## sides, wrapping, in the body colour.
   let n = c.node(parent, row, col, width, height, [("notice", kind)])
   let avail = max(1, width - 2 * cellsOf(40))
-  let lines = wrapCells(message, avail)
+  let lines = noticeLines(message, width)
   let top = row + max(0, (height - lines.len) div 2)
   for i, l in lines:
     let shown = elide(l, avail)

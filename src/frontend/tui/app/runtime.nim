@@ -1474,7 +1474,7 @@ proc resize*(rt: TuiRuntime; width, height: int) =
     discard rt.app.layoutBinding.resize(width, height)
   rt.rebuildFocus()
 
-proc note(rt: TuiRuntime; message: string) =
+proc note*(rt: TuiRuntime; message: string) =
   rt.app.notification = message
 
 const NoWrapFileReason* = "no file is shown"
@@ -9447,7 +9447,9 @@ proc scopePath*(rt: TuiRuntime): ScopePath =
       return rt.focus.scopePathOf([element(ekPane, field.scope),
                                    element(ekInput, field.input)],
                                   atWindow = true)
-    return rt.focus.scopePathOf([element(ekPane, SessionActivityScope)],
+    let scope = if rt.app.agentHarbor.activityScope.isNil: SessionActivityScope
+                else: rt.app.agentHarbor.activityScope(rt.shownAgentSession)
+    return rt.focus.scopePathOf([element(ekPane, scope)],
                                 atWindow = true)
   # PLAT-55: a docked Problems pane a press gave the keys (`dockKeys`) is the
   # scope the keys resolve in — a list pane, so the shared list table.

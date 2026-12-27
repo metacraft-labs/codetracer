@@ -114,10 +114,25 @@ proc drawSessionComposer*(c: var AhCanvas; vm: SessionComposerVM; parent: AhNode
 proc heldCardRows*(page: InboxItemVM; width: int; p: AhPalette;
                    ctx = AgentHarborInboxItemContext()): int =
   ## The rows `drawHeldCard` takes `width` cells wide: its head line and the
-  ## page, measured by drawing the page once aside.
+  ## page, measured by drawing the page once aside. A page that is loading or
+  ## could not be read draws its notice centred in whatever it is given, so
+  ## then the notice's own rows count, and the activity keeps the rest.
   const Aside = 400
   var scratch = newAhCanvas(width, Aside, p)
-  1 + scratch.drawItemPageBody(page, ctx, nil, 0, 0, width, Aside, scratch.p3Grounds.panel)
+  let pageRows = scratch.drawItemPageBody(page, ctx, nil, 0, 0, width, Aside,
+                                          scratch.p3Grounds.panel)
+  if page.state.val == asReady: return 1 + pageRows
+  let notice = scratch.root.first("notice")
+  if notice.isNil: return 2
+  # An error block's parts are nodes; a plain notice is its message, wrapped.
+  if notice.children.len == 0:
+    return 1 + noticeLines(notice.attr("message"), width).len
+  var first = Aside
+  var past = 0
+  for part in notice.children:
+    first = min(first, part.row)
+    past = max(past, part.row + part.height)
+  1 + past - first
 
 proc drawHeldCard*(c: var AhCanvas; page: InboxItemVM; parent: AhNode;
                    row, col, width, height: int;
