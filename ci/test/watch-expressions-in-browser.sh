@@ -109,8 +109,10 @@ if [ -z "${stylus}" ]; then
 	echo "  stylus is not available; run inside the dev shell (LOUD SKIP, not a pass)" >&2
 	exit 2
 fi
+# The entry point the desktop ships: the palette, then `codetracer.styl`, which
+# does not compile without it.
 "${stylus}" --include src/frontend/styles --include src/frontend/styles/generated \
-	<src/frontend/styles/codetracer.styl >"${cache}/codetracer.css" 2>"${cache}/styl.log"
+	<src/frontend/styles/default_dark_theme_electron.styl >"${cache}/codetracer.css" 2>"${cache}/styl.log"
 if [ ! -s "${cache}/codetracer.css" ]; then
 	echo "  the stylesheet did not compile; see ${cache}/styl.log" >&2
 	exit 2
