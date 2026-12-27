@@ -106,7 +106,10 @@
   display: inline-flex
   align-items: center
   gap: 0.125rem
-  height: CONTROL_HEIGHT_MD
+  // 26px like every tab switcher (SEGMENTED_TRACK_HEIGHT): CONTROL_HEIGHT_MD
+  // became 24px (D-90) and left the 20px tabs 1px from the outline (the
+  // Event Log menu had the same fault, D-105; Nikolay, 2026-12-27).
+  height: SEGMENTED_TRACK_HEIGHT
   padding: 0.125rem
   box-sizing: border-box
   background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-primary-tertiary)

@@ -282,12 +282,31 @@ proc renderExtensionsPage*[R, E](
       let cls = if cat == activeCat: "ct-ext-cat-pill active" else: "ct-ext-cat-pill"
       r.setAttribute(btn, "class", cls)
       r.setAttribute(btn, "data-testid", "ext-cat-" & cat)
-      var label = formatCategoryLabel(cat)
-      if cat == "installed" and instN > 0:
-        label.add(" (" & $instN & ")")
-      elif cat == "updates" and updN > 0:
-        label.add(" (" & $updN & ")")
-      r.appendChild(btn, r.createTextNode(label))
+      let label = formatCategoryLabel(cat)
+      let count =
+        if cat == "installed" and instN > 0: $instN
+        elif cat == "updates" and updN > 0: $updN
+        else: ""
+      # D-126: each category leads with its design-system icon.  The name is
+      # also the tooltip, for a narrow page where only the icons show (the
+      # shared tooltip stays quiet while the label is on screen, D-28).
+      r.setAttribute(btn, "title",
+        if count.len > 0: label & " (" & count & ")" else: label)
+      r.setAttribute(btn, "aria-label", label)
+      let icon = r.createElement("span")
+      r.setAttribute(icon, "class",
+        "ct-ext-cat-icon ct-ext-cat-icon-" & cat.toLowerAscii())
+      r.setAttribute(icon, "aria-hidden", "true")
+      r.appendChild(btn, icon)
+      let labelEl = r.createElement("span")
+      r.setAttribute(labelEl, "class", "ct-ext-cat-label")
+      r.appendChild(labelEl, r.createTextNode(label))
+      r.appendChild(btn, labelEl)
+      if count.len > 0:
+        let countEl = r.createElement("span")
+        r.setAttribute(countEl, "class", "ct-ext-cat-count")
+        r.appendChild(countEl, r.createTextNode(count))
+        r.appendChild(btn, countEl)
       r.addEventListener(btn, "click", makeSelectCategoryHandler(vm, cat))
       r.appendChild(catBar, btn)
   r.appendChild(header, catBar)

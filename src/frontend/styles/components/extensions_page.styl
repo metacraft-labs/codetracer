@@ -112,12 +112,68 @@ EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
     width: 100%
     min-width: 0
 
-// Categories: sub-tabs. They wrap onto a second row in a narrow tab.
+// Categories: sub-tabs, each led by its design-system icon (D-126).  One row
+// always: on a narrow page the names drop and the icons stay (the name is the
+// tooltip), instead of the row wrapping onto a second line.
+.ct-ext-header
+  container-type: inline-size
+  container-name: ct-ext-header
+
 .ct-ext-categories
   segmented-tabs()
-  flex-wrap: wrap
   max-width: 100%
   box-sizing: border-box
+  // TRIAL (Nikolay, 2026-12-27): no dark track under the tabs.
+  background-color: transparent
+
+  > button
+    gap: 0.25rem
+    padding: 0 0.5rem
+
+// Only the picture changes from one category to the next.
+ext-cat-icon(img)
+  -webkit-mask-image: img
+  mask-image: img
+
+.ct-ext-cat-icon
+  mask-icon(ICON_EXT_ALL, 1.25rem)
+
+  // Each category's own icon; a category the marketplace adds later keeps
+  // the All icon until it gets one.
+  &.ct-ext-cat-icon-installed
+    ext-cat-icon(ICON_EXT_INSTALLED)
+  &.ct-ext-cat-icon-updates
+    ext-cat-icon(ICON_EXT_UPDATES)
+  &.ct-ext-cat-icon-visualizers
+    ext-cat-icon(ICON_EXT_VISUALIZERS)
+  &.ct-ext-cat-icon-languages
+    ext-cat-icon(ICON_EXT_LANGUAGES)
+  &.ct-ext-cat-icon-debuggers
+    ext-cat-icon(ICON_BUG)
+  &.ct-ext-cat-icon-tools
+    ext-cat-icon(ICON_EXT_TOOLS)
+  &.ct-ext-cat-icon-themes
+    ext-cat-icon(ICON_EXT_THEMES)
+
+// Installed / Updates: how many, as a quiet number after the name.
+.ct-ext-cat-count
+  color: colors-ui-text-primary-body-subtle
+  font-variant-numeric: tabular-nums
+
+// Too narrow for names and icons in one row: the icons only.  The width is
+// the full row of icons and names (682px measured, 2026-12-27) with room
+// for the Installed / Updates counts, plus the header's sides (written out:
+// Stylus does not fill a variable into `@container`).
+@container ct-ext-header (max-width: 48rem)
+  .ct-ext-cat-label
+    display: none
+
+  // TRIAL (Nikolay, 2026-12-27): each icon tab a square, the shared tab's
+  // 20px; the 20px icon's own margin keeps the drawing off the tab's edge.
+  .ct-ext-categories > button
+    justify-content: center
+    width: CONTROL_HEIGHT_XS
+    padding: 0
 
 // ----- Body: list | detail -----------------------------------------------
 
@@ -279,6 +335,8 @@ EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
 
 .ct-ext-tabs
   segmented-tabs()
+  // TRIAL (Nikolay, 2026-12-27): no dark track, like the categories above.
+  background-color: transparent
 
 .ct-ext-tab-body
   display: flex

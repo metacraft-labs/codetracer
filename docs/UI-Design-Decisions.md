@@ -4129,6 +4129,46 @@ src/frontend/styles/components/vcs.styl :: D-125, the row wraps, not its words
 ci/test/panel-spacing.cjs :: globalThis.__ctFindSqueezes = function (c) {
 ```
 
+### D-126: An Extensions category tab leads with its icon
+
+Nikolay, 2026-12-27: the Extensions Marketplace's category tabs (All,
+Installed, Updates, Visualizers, Languages, Debuggers, Tools, Themes) were
+words only, hard to tell apart at a glance, and wrapped onto a second row in
+a narrow tab. He asked for an option with icons and chose it.
+
+- **An icon first.** Each category tab starts with its design-system icon
+  from the extended icon set, 20px, in the tab's text colour: All
+  `dashboard-layout-square`, Installed `validation-check-circle`, Updates
+  `arrows-up-circle1`, Visualizers `content-chart`, Languages
+  `text-formatting-translate`, Debuggers the bug icon (`ICON_BUG`), Tools
+  `setting-wrench`, Themes `edit-color-palette`. A category the marketplace
+  adds later shows the All icon until it gets its own.
+- **The name is the tooltip.** Every tab has its name as its `title` (with
+  the count, "Installed (3)") and as its `aria-label`.
+- **The count is its own text.** Installed and Updates show how many after
+  the name, as a quiet number (subtle text, tabular figures), not "(3)" glued
+  to the name.
+- **One row; narrow shows the icons.** The row never wraps. When the page is
+  too narrow for every icon and name (under 48rem), the names drop and each
+  tab is a 20px square with its icon; the tooltip names it.
+- **The tooltip stays on the tab.** Moving the pointer from a control onto
+  its own icon or label no longer closes the shared tooltip
+  (`views/tooltips.nim`).
+- **Tab switchers are 26px.** Every tab switcher is `SEGMENTED_TRACK_HEIGHT`
+  (20px tabs, a 2px inset, a 1px outline). Chronology's track was 24px and
+  left its tabs 1px from the outline; Flow's tabs were 22px with 11.5px text,
+  now 20px with 12px text.
+
+```guard
+src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: "ct-ext-cat-icon ct-ext-cat-icon-" & cat.toLowerAscii())
+src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: r.setAttribute(btn, "aria-label", label)
+src/frontend/styles/components/extensions_page.styl :: @container ct-ext-header (max-width: 48rem)
+src/frontend/styles/components/extensions_page.styl :: ext-cat-icon(ICON_BUG)
+src/frontend/styles/components/button.styl :: ICON_EXT_ALL = embedurl('../../../public/resources/shared/dashboard_layout_square.svg')
+src/frontend/viewmodel/views/tooltips.nim :: if (current && current.how === 'pointer' && current.el.contains(ev.target)) return;
+src/frontend/styles/components/chronology.styl :: height: SEGMENTED_TRACK_HEIGHT
+```
+
 ### D-127: A control that turns one setting on and off is a switch
 
 Nikolay, 2026-12-27, of the Low Level Code header's "sync on" button: "make

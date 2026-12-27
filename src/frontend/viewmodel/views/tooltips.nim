@@ -169,6 +169,11 @@ when defined(js):
 
       document.addEventListener('pointerover', function (ev) {
         if (quiet && !quiet.contains(ev.target)) quiet = null;
+        // Still inside the control that has the tooltip (its edge to its icon
+        // or label): keep it.  Its `title` is off while it is the source, so
+        // looking again from the child found nothing and closed the tooltip
+        // before it showed (Extensions category tabs, 2026-12-27).
+        if (current && current.how === 'pointer' && current.el.contains(ev.target)) return;
         var found = sourceOf(ev.target);
         if (found && current && current.el === found.el) return;
         if (found) enter(found, 'pointer');
