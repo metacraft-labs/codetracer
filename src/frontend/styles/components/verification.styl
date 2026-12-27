@@ -112,14 +112,23 @@ verif-code-chip()
     border-bottom: 0.0625rem solid colors-ui-border-secondary
     color: colors-ui-text-primary-label
 
+  // D-125: the row wraps, not the words.  The result and the command are
+  // whole pieces: when both do not fit on one line the command moves under
+  // the result, lined up with its first letter, and the result's words break
+  // only when it alone is wider than the panel.  (It used to shrink beside
+  // the command into a word-per-line column: "Not / proved / — 1s".)
+  // The status icon stays on the first line, in the 24px column on the left.
+  // A 16rem basis: room for the result and a useful part of the command
+  // keeps the buttons on this line; less, and they move under the verdict.
   .ct-verification-verdict
-    flex: 1 1 auto
+    flex: 1 1 16rem
+    position: relative
     display: flex
-    align-items: center
-    gap: 0.5rem
+    flex-wrap: wrap
+    align-items: baseline
+    column-gap: 0.5rem
+    row-gap: 0
     min-width: 0
-    overflow: hidden
-    white-space: nowrap
 
   .ct-verification-status-icon
     display: none
@@ -127,6 +136,17 @@ verif-code-chip()
   for tone in 'error' 'warning' 'success'
     [data-ct-verification-tone={tone}] > .ct-verification-verdict > .ct-verification-status-icon
       verif-tone-icon(tone)
+
+  // The icon column: the icon on the first line (a 16px icon on the
+  // result's 24px line: 4px from the top), the texts after it.
+  for tone in 'error' 'warning' 'success' 'running'
+    [data-ct-verification-tone={tone}] > .ct-verification-verdict
+      padding-left: VERIF_ICON_COLUMN
+
+    [data-ct-verification-tone={tone}] > .ct-verification-verdict > .ct-verification-status-icon
+      position: absolute
+      left: 0
+      top: 0.25rem
 
   [data-ct-verification-tone="running"] > .ct-verification-verdict > .ct-verification-status-icon
     display: inline-block
@@ -138,12 +158,13 @@ verif-code-chip()
   // The result in words ("Not proved — 0ms"), in the outcome's colour, as
   // BUILD's "Build failed". The model writes it lower-case for the terminal's
   // sentence; the bar starts it with a capital.
-  // It wraps rather than cuts on a narrow panel.  Scoped to the bar: before a
+  // It wraps rather than cuts, but only when it alone is wider than the
+  // panel (D-125).  Scoped to the bar: before a
   // run the same sentence is the pane's centred empty message
   // (`.ct-verification-empty`, empty_states.styl) and takes that look.
   .ct-verification-verdict > .ct-verification-status
     flex: 0 1 auto
-    min-width: 0
+    max-width: 100%
     white-space: normal
     font-size: 1rem
     line-height: 1.5rem
@@ -165,11 +186,16 @@ verif-code-chip()
     color: colors-ui-text-information-primary
 
   // The command the run used: program data, in the caption colour, cut with
-  // an ellipsis (its `title` has the whole line).
+  // an ellipsis (its `title` has the whole line).  It stays beside the
+  // result only while 10rem of it can show; otherwise it takes its own line
+  // under the result (D-125).
   .ct-verification-command
-    flex: 0 1 auto
-    min-width: 0
+    flex: 1 1 10rem
+    min-width: unquote("min(10rem, 100%)")
+    max-width: 100%
     overflow: hidden
+    white-space: nowrap
+    line-height: 1.25rem
     text-overflow: ellipsis
     font-family: FONT_CODE
     font-size: VERIF_SMALL

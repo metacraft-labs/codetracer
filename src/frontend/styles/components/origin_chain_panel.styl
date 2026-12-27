@@ -175,9 +175,15 @@ body > #ct-origin-chain-side-panel
   // there.  The general `button` rule (button.styl) forces a 1.75em flex
   // basis and one line on every button; a path needs the whole row and to
   // wrap, so both are undone here.
+  // D-125: its basis is its own width, not 0, so on a narrow card the
+  // confidence moves to the next line (starting at the left) instead of
+  // squeezing "main.rb:80" into "main. / rb:80"; the path breaks only when
+  // it alone is wider than the card.  It grows to fill its line, so the
+  // confidence still sits at the right end while both fit.
   .ct-origin-hop-location
-    flex: 1 1 0 !important
+    flex: 1 1 auto !important
     min-width: 0
+    max-width: 100%
     padding: 0
     border: 0
     background: transparent
