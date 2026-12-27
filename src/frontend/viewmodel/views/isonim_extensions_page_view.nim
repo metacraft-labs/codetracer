@@ -227,21 +227,30 @@ proc renderExtensionsPage*[R, E](
   r.appendChild(titleRow, urlBadge)
 
   # Status / error toast pill inline in title row (prevents vertical layout jump)
+  # The words sit in their own span so a narrow page can cut them with "…"
+  # (the pill is a flex box, which cannot); the tooltip has the whole
+  # message (part100, D-125).
   let banner = r.createElement("span")
   r.setAttribute(banner, "class", "ct-ext-banner ct-ext-banner-hidden")
   r.setAttribute(banner, "data-testid", "extensions-status-banner")
+  let bannerText = r.createElement("span")
+  r.setAttribute(bannerText, "class", "ct-ext-banner-text")
+  r.appendChild(banner, bannerText)
   createEffect proc() =
     let err = vm.errorMessage.val
     let st = vm.statusMessage.val
     if err.len > 0:
       r.setAttribute(banner, "class", "ct-ext-banner ct-ext-banner-error")
-      r.setTextContent(banner, err)
+      r.setAttribute(banner, "title", err)
+      r.setTextContent(bannerText, err)
     elif st.len > 0:
       r.setAttribute(banner, "class", "ct-ext-banner ct-ext-banner-ok")
-      r.setTextContent(banner, st)
+      r.setAttribute(banner, "title", st)
+      r.setTextContent(bannerText, st)
     else:
       r.setAttribute(banner, "class", "ct-ext-banner ct-ext-banner-hidden")
-      r.setTextContent(banner, "")
+      r.setAttribute(banner, "title", "")
+      r.setTextContent(bannerText, "")
   r.appendChild(titleRow, banner)
 
   let refreshBtn = r.createElement("button")

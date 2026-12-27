@@ -60,8 +60,14 @@ EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
   padding: 0 PANEL_INSET PANEL_INSET
   border-bottom: EXT_DIVIDER
 
+// D-125, the row wraps, not its words: when the page is too narrow for the
+// title, the marketplace notice and Refresh on one line, the notice (and
+// Refresh after it) move to the next line, 6px below.  It never wrapped, so
+// in a narrow Extensions panel Refresh was pushed past the panel's edge
+// (part100).
 .ct-ext-title-row
   display: flex
+  flex-wrap: wrap
   align-items: center
   gap: CONTROL_GAP
   min-width: 0
@@ -91,6 +97,18 @@ EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
   max-width: 28rem
   overflow: hidden
   text-overflow: ellipsis
+  // On a line of its own it may shrink and cut its words with "…" (its
+  // tooltip has the whole notice), down to 10rem, so Refresh can stay
+  // beside it; never wider than the row (part100, D-125).
+  flex: 0 1 auto
+  min-width: unquote("min(10rem, 100%)")
+  max-width: unquote("min(28rem, 100%)")
+
+.ct-ext-banner-text
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
 
 .ct-ext-banner-ok
   ds-badge-type('success')

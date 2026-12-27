@@ -85,9 +85,17 @@ seq-chevron-button(img)
 // Toolbar: preset picker, query, Follow Playhead / Sync Scroll / Copy Mermaid
 // ---------------------------------------------------------------------------
 
+// D-125, the row wraps, not its words: in a panel too narrow for the whole
+// bar, the switches and buttons move under the search field (6px below), and
+// only when that line is too narrow too do they wrap one by one.  It never
+// wrapped: in a 225px panel the bar needed 497px and its right half was cut
+// off by the panel's edge (part100).
 .ct-seq-toolbar
+  // Copy Mermaid turns into its icon by this bar's own width (below).
+  container-type: inline-size
+  container-name: ct-seq-toolbar
   display: flex
-  flex-wrap: nowrap
+  flex-wrap: wrap
   align-items: center
   gap: CONTROL_GAP
   // The panel's toolbar row (D-121): its 24px controls start 8px below the
@@ -156,12 +164,16 @@ seq-chevron-button(img)
   &:hover
     border-color: FIELD_HOVER_BORDER
 
+// Moves as one piece first (its own width as basis), then wraps inside
+// itself, never wider than the bar (D-125).
 .ct-seq-toolbar-controls
   display: flex
-  flex-wrap: nowrap
+  flex-wrap: wrap
   align-items: center
   gap: CONTROL_GAP
-  flex: 0 0 auto
+  flex: 0 1 auto
+  max-width: 100%
+  min-width: 0
 
 // The Event Log's toolbar buttons (D-41, D-66): no fill at rest in dark, the
 // active line when on.
@@ -188,13 +200,52 @@ seq-chevron-button(img)
   &[data-active="true"]
     control-button-active()
 
-.ct-seq-live-badge
+// The VCS panel's "copied" tick (vcs.styl, `.copied`).
+SEQ_ICON_COPIED = embedurl('../../../public/resources/shared/vcs-copy-success.svg')
+
+// Copy Mermaid's two faces: its words, and the design-system copy icon
+// (`icons-lg=copy`) in the button's text colour, hidden while the words fit.
+.ct-seq-mermaid-icon
+  mask-icon(ICON_COPY, 1rem)
+  // After `mask-icon()`, whose own `display` would otherwise win.
   display: none
+
+// Too narrow for the words on the switches' line: the icon alone, in a square
+// button at the panel control height (D-90), and the switches and the icon
+// share one line instead of Copy Mermaid taking a line of its own.  22rem is
+// the room inside the toolbar's 8px sides (what `@container` measures) that
+// Follow Playhead (131px), Sync Scroll (102px), Copy Mermaid (102px) and their
+// two 8px gaps need, 351px, measured 2026-12-27.  (Written out: Stylus does
+// not substitute variables inside `@container`.)
+@container ct-seq-toolbar (max-width: 22rem)
+  .ct-seq-toolbar .ct-seq-mermaid-label
+    display: none
+
+  .ct-seq-toolbar .ct-seq-mermaid-icon
+    display: inline-block
+
+  .ct-seq-toolbar .ct-seq-mermaid-btn
+    width: CONTROL_HEIGHT_MD
+    min-width: CONTROL_HEIGHT_MD
+    padding: 0
+
+  // Just copied: for 2s the copy icon is the VCS panel's "copied" tick, in
+  // the success colour, as the words read "Copied Mermaid" (part100).
+  .ct-seq-toolbar .ct-seq-mermaid-btn[data-copied="true"] .ct-seq-mermaid-icon
+    -webkit-mask-image: SEQ_ICON_COPIED
+    mask-image: SEQ_ICON_COPIED
+    background: colors-ui-icon-success-primary
+
+// "● Live" while the program is still being recorded; nothing otherwise.  The
+// hiding comes after `ds-badge()`, whose `display: inline-flex` used to win
+// over the `display: none` above it, so a finished trace showed an empty badge,
+// a green dot with no word (Nikolay, part100).
+.ct-seq-live-badge
   ds-badge()
   ds-badge-type('success')
 
-  &[data-live="true"]
-    display: inline-flex
+  &:not([data-live="true"])
+    display: none
 
 // ---------------------------------------------------------------------------
 // Counters (Undelivered / Late / Milestones) and topic chips
