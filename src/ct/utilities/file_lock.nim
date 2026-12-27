@@ -13,7 +13,10 @@ else:
 type FileLock* = object
   held*: bool
     ## False when the lock was not obtained: another process kept it for the
-    ## whole wait, or the file could not be opened.
+    ## whole wait, or the file cannot be locked at all (a directory that takes
+    ## no new file, a file system without locks), which is known at once.
+  busy: bool
+    ## Another process has it.
   when defined(windows):
     handle: Handle
   else:
@@ -31,12 +34,16 @@ proc tryAcquire(path: string): FileLock =
                         nil, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0)
     if h != INVALID_HANDLE_VALUE:
       result = FileLock(held: true, handle: h)
+    else:
+      const ErrorSharingViolation = 32
+      result.busy = int(getLastError()) == ErrorSharingViolation
   else:
     let fd = posix.open(path.cstring, O_RDWR or O_CREAT or O_CLOEXEC, 0o600)
     if fd >= 0:
       if flock(fd, LOCK_EX or LOCK_NB) == 0:
         result = FileLock(held: true, fd: fd)
       else:
+        result.busy = errno == EWOULDBLOCK or errno == EINTR
         discard posix.close(fd)
 
 proc acquireFileLock*(path: string; waitMs: int): FileLock =
@@ -46,7 +53,7 @@ proc acquireFileLock*(path: string; waitMs: int): FileLock =
   let deadline = getMonoTime() + initDuration(milliseconds = waitMs)
   while true:
     result = tryAcquire(path)
-    if result.held or getMonoTime() >= deadline: return
+    if result.held or not result.busy or getMonoTime() >= deadline: return
     sleep(50)
 
 proc release*(lock: var FileLock) =

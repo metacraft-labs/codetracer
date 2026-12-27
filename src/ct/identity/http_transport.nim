@@ -96,7 +96,12 @@ func failureSentence*(url, error: string; timeoutMs: int): string =
     for w in words:
       if w in e: return true
     false
-  if has("certificate"):
+  if has("ssl/tls ca certificate"):
+    # Raised before connecting: this computer's own list is the problem.
+    address & " was not contacted: the certificates to check it against could " &
+      "not be loaded. Check the CA file given with --licensing-ca-file, or " &
+      "this computer's CA certificates"
+  elif has("certificate"):
     address & " did not prove who it is: its certificate was not accepted, so " &
       "nothing was sent to it. Check this computer's date and whether a proxy " &
       "or network filter answers in its place"

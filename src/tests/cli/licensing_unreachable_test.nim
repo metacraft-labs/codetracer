@@ -94,6 +94,13 @@ suite "a service that cannot be used":
       check r.lines[1].contains("valid until 2028-01-01")
       check r.exitCode == ActivateExitFailed
 
+  test "a missing CA list is this computer's fault, not the server's":
+    for error in ["No SSL/TLS CA certificates found.",
+                  "Failed to load SSL/TLS CA certificate(s)."]:
+      let said = failureSentence("https://a.test/x", error, 1_000)
+      check said.startsWith("https://a.test was not contacted")
+      check "did not prove" notin said
+
   test "of any other failure only the first line is shown":
     check failureSentence("https://a.test:8/x?y=z",
       "odd\nAsync traceback:\n  /src/remote.nim(62) licensingLogin", 1_000) ==

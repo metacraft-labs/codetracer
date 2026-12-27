@@ -15,7 +15,7 @@
 ## way the fetch can end, and the exit status a script can test
 ## (`ActivateExit*`).
 
-import std/[asyncdispatch, json, os, osproc, strutils, streams, times]
+import std/[asyncdispatch, json, monotimes, os, osproc, strutils, streams, times]
 
 import nim_everywhere/http
 import nim_everywhere/platform
@@ -26,6 +26,9 @@ import ./remote_config
 const
   LicencesPath* = "/api/v1/licences/codetracer"
   NativeReplayPathEnv* = "CODETRACER_NATIVE_REPLAY_PATH"
+
+  StagedLimitMs = 10_000
+  InstallLimitMs = 60_000
 
   ActivateExitOk* = 0          ## a licence is in force (applied or kept)
   ActivateExitFailed* = 1      ## the fetch or the install could not run
@@ -79,7 +82,8 @@ proc nativeReplayExecutable*(): string =
   if result.len == 0:
     result = findExe("ct-native-replay")
 
-proc nativeReplayInstaller*(): Installer =
+proc nativeReplayInstaller*(stagedLimitMs = StagedLimitMs;
+                            installLimitMs = InstallLimitMs): Installer =
   ## The production installer: `ct-native-replay license install`.
   result = proc(answer: string; stagedOnly: bool): InstallRun =
     let exe = nativeReplayExecutable()
@@ -94,8 +98,23 @@ proc nativeReplayInstaller*(): Installer =
       if not stagedOnly:
         p.inputStream.write(answer)
       p.inputStream.close()
+      # Bounded: the command the person asked for may be waiting for this. The
+      # report is far smaller than a pipe holds, so it is read afterwards.
+      # Ending an install half way is safe: the licence file is replaced whole
+      # or not at all.
+      let deadline = getMonoTime() + initDuration(
+        milliseconds = if stagedOnly: stagedLimitMs else: installLimitMs)
+      var code = p.peekExitCode()
+      while code == -1 and getMonoTime() < deadline:
+        sleep(10)
+        code = p.peekExitCode()
+      if code == -1:
+        p.kill()
+        discard p.waitForExit()
+        p.close()
+        return InstallRun(exitCode: -1, output:
+          "ct-native-replay did not finish; try `ct activate` again")
       let output = p.outputStream.readAll()
-      let code = p.waitForExit()
       p.close()
       InstallRun(exitCode: code, output: output)
     except CatchableError as e:
@@ -125,6 +144,8 @@ proc reportLines(report: JsonNode; email: string; servedStreams: int): ActivateR
     result.exitCode = ActivateExitFailed
     result.lines.add "The licence could not be installed: " &
       report{"error"}.getStr("the installer gave no reason") & "."
+  for warning in report{"warnings"}.getElems:
+    result.lines.add "Note: " & warning.getStr("") & "."
   for staged in report{"staged"}.getElems:
     result.lines.add "A renewal is ready and applies on " &
       day(staged{"not_before"}.getBiggestInt(0)) & "."
@@ -168,7 +189,6 @@ func invalidTokenDetail(reply: HttpResponse): string =
 proc fetchAndInstall(rc: RemoteConfig; transport: HttpAsyncTransport;
                      installer: Installer; nowUnix: int64
                     ): Future[ActivateResult] {.async.} =
-  let settings = rc.loadLicensingSettings()
   let email = rc.licensingEmail()
 
   proc withoutAnAnswer(message: string; exitCode: int): ActivateResult =
@@ -187,7 +207,7 @@ proc fetchAndInstall(rc: RemoteConfig; transport: HttpAsyncTransport;
   if access.outcome != aoReady:
     return withoutAccess(access)
 
-  var reply = await fetchLicences(transport, settings.serverUrl, access.bearerToken)
+  var reply = await fetchLicences(transport, access.serverUrl, access.bearerToken)
   if reply.status == 401:
     # The stored access token may have been refused for a reason a fresh one
     # does not share (a key rotation at the issuer): one renewal, one retry.
@@ -195,7 +215,7 @@ proc fetchAndInstall(rc: RemoteConfig; transport: HttpAsyncTransport;
     access = await rc.licensingAccessToken(transport, nowUnix)
     if access.outcome != aoReady:
       return withoutAccess(access)
-    reply = await fetchLicences(transport, settings.serverUrl, access.bearerToken)
+    reply = await fetchLicences(transport, access.serverUrl, access.bearerToken)
   if reply.status == 401:
     let detail = invalidTokenDetail(reply)
     return withoutAnAnswer(
@@ -223,7 +243,10 @@ proc fetchAndInstall(rc: RemoteConfig; transport: HttpAsyncTransport;
   except CatchableError:
     return withoutAnAnswer("The licensing server's answer is not what it " &
       "should be; your current licence is kept.", ActivateExitFailed)
-  return runInstaller(installer, reply.body, false, email, served)
+  result = runInstaller(installer, reply.body, false, email, served)
+  if result.exitCode == ActivateExitFailed:
+    # The answer could not be installed; what is already here still can be.
+    result.lines.add runInstaller(installer, "", true, email, served).lines
 
 proc activateFromLicensingServer*(rc: RemoteConfig; transport: HttpAsyncTransport;
                                   installer: Installer; nowUnix: int64

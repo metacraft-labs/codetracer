@@ -31,6 +31,8 @@ const
     ## base has no separate web origin, so its links are issued on that base
     ## (see ``shareBaseUrlFor``).
   ConfigFileName = "remote.config"
+  LockSuffix = ".lock"
+  LockWaitMs = 2_000
   LicensingIssuerKey* = "CodeTracer-Licensing-Issuer"
     ## Present once `ct login` signed in for a licence
     ## (`identity/licensing_session.nim`).
@@ -72,28 +74,51 @@ proc configDir*(config: RemoteConfig): string =
   ## Returns the directory containing the config file.
   result = parentDir(config.configFilePath)
 
+proc configText(config: RemoteConfig): string =
+  ## The file's text, "" when there is none.
+  ##
+  ## A write replaces the content in place, beside a journal that holds all of
+  ## it (`config_file_write`). While a journal is there, the file may be half
+  ## written: by a process still at it, which has the lock, or by one that
+  ## died, whose write is then finished here.
+  let destination = resolveConfigDestination(config.configFilePath).destination
+  proc journalled(): bool =
+    destination.len > 0 and fileExists(journalPath(destination))
+  if not journalled():
+    if not fileExists(config.configFilePath):
+      return ""
+    # The file holds a bearer token: owner-only, as `config_file_write` keeps it.
+    discard tightenConfigFileMode(config.configFilePath)
+    try: result = readFile(config.configFilePath)
+    except CatchableError: result = ""
+    if not journalled():
+      return
+  var lock = acquireFileLock(config.configFilePath & LockSuffix, LockWaitMs)
+  defer: lock.release()
+  let read = readConfigFile(config.configFilePath)
+  result = if read.ok: read.text else: ""
+
+proc readConfigValues*[N: static int](config: RemoteConfig,
+                                      keys: array[N, string]): array[N, string] =
+  ## The values of ``keys`` as they stood together at one moment; "" for a key
+  ## that is not there. Key matching is case-insensitive.
+  var found: array[N, bool]
+  for line in config.configText().splitLines:
+    let trimmed = line.strip()
+    if trimmed.len == 0 or trimmed.startsWith("#"):
+      continue
+    let eqPos = trimmed.find('=')
+    if eqPos > 0:
+      for i, key in keys:
+        if not found[i] and trimmed[0 ..< eqPos].cmpIgnoreCase(key) == 0:
+          found[i] = true
+          result[i] = trimmed[eqPos + 1 .. ^1]
+
 proc readConfigValue*(config: RemoteConfig, key: string): string =
   ## Reads a value from the config file by key. Returns empty string
   ## if the key is not found or the file doesn't exist.
   ## Key matching is case-insensitive, consistent with the C# implementation.
-  result = ""
-  if not fileExists(config.configFilePath):
-    return
-  # The file holds a bearer token: owner-only, as `config_file_write` keeps it.
-  discard tightenConfigFileMode(config.configFilePath)
-  try:
-    for line in lines(config.configFilePath):
-      let trimmed = line.strip()
-      if trimmed.len == 0 or trimmed.startsWith("#"):
-        continue
-      let eqPos = trimmed.find('=')
-      if eqPos > 0:
-        let lineKey = trimmed[0 ..< eqPos]
-        if lineKey.cmpIgnoreCase(key) == 0:
-          result = trimmed[eqPos + 1 .. ^1]
-          return
-  except CatchableError:
-    discard
+  config.readConfigValues([key])[0]
 
 proc saveConfigValues*(config: RemoteConfig,
                        values: openArray[(string, string)], overwrite = true) =
@@ -111,7 +136,7 @@ proc saveConfigValues*(config: RemoteConfig,
 
   # Between `ct` processes. Without the lock (a directory that takes no new
   # file) the stamp below still notices another writer.
-  var lock = acquireFileLock(config.configFilePath & ".lock", 2_000)
+  var lock = acquireFileLock(config.configFilePath & LockSuffix, LockWaitMs)
   defer: lock.release()
 
   var message = ""

@@ -21,8 +21,10 @@
 ##     nim r --hints:off --warnings:off --mm:refc -d:ssl -d:useOpenssl3 \
 ##       src/ct/online_sharing/remote_config_test.nim
 
-import std/[unittest, os, strutils]
+import std/[monotimes, os, strutils, times, unittest]
 
+import ../../common/config_file_write
+import ../utilities/file_lock
 import ./remote_config, ./artifact, ./authenticate, ./collab_invite_url
 from ./remote import loginTarget, LoginTarget
 
@@ -63,6 +65,32 @@ suite "online sharing — its sign-in beside the licence's":
     let conf = configWith("several", @["# mine", "Other=1", "A=old"])
     conf.saveConfigValues({"A": "1", "B": "2"})
     check readFile(conf.configFilePath) == "# mine\nOther=1\nA=1\nB=2\n"
+
+  test "a write that a crash interrupted is finished before it is read":
+    let conf = configWith("interrupted", @["A=half"])
+    writeFile(journalPath(conf.configFilePath), "A=whole\nB=2\n")
+    check conf.readConfigValues(["a", "B", "C"]) == ["whole", "2", ""]
+    check readFile(conf.configFilePath) == "A=whole\nB=2\n"
+
+  test "only a lock that somebody holds is waited for":
+    proc waited(path: string): (bool, int64) =
+      let started = getMonoTime()
+      var lock = acquireFileLock(path, 400)
+      result = (lock.held, (getMonoTime() - started).inMilliseconds)
+      lock.release()
+    let path = scratch / "one.lock"
+    var holder = acquireFileLock(path, 0)
+    check holder.held
+    let busy = waited(path)
+    check not busy[0]
+    check busy[1] >= 400
+    holder.release()
+    check waited(path)[0]
+    # A directory of that name can be locked by nobody, however long one waits.
+    createDir(scratch / "folder.lock")
+    let never = waited(scratch / "folder.lock")
+    check not never[0]
+    check never[1] < 400
 
 suite "online sharing — API base":
 

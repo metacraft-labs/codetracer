@@ -32,6 +32,7 @@ proc stagedLines*(licence: string): seq[string] =
   for w in windowsIn(StagingDirName):
     result.add "Renewal:      staged, applies on " & day(w.notBefore)
   for w in windowsIn(HeldDirName):
+    if w.expiresAt != 0 and w.expiresAt <= epochTime().int64: continue
     result.add "Also held:    another licence, valid until " &
       (if w.expiresAt == 0: "no expiry" else: day(w.expiresAt)) &
       ", used when the present one ends"

@@ -181,6 +181,10 @@ kind_of() {
 	src/frontend/ui/agent_activity.nim) printf 'debuggee' ;;
 	src/frontend/viewmodel/viewmodels/agent_activity_vm.nim) printf 'debuggee' ;;
 	src/frontend/viewmodel/identity/*) printf 'identitybearer' ;;
+	# The licensing sign-in: it stores the bearer tokens the issuer hands out,
+	# and a person's password is typed at the issuer, never here.
+	src/ct/identity/licensing_session.nim | src/ct/identity/licensing_defaults.nim) printf 'identitybearer' ;;
+	src/ct/identity/licensing_session_test.nim) printf 'identitytest' ;;
 	# The identity suites. Their hits are comments explaining the forgeries the
 	# modules refuse — where a user types a password, why an RSA public key
 	# must not be read as an HMAC secret. Step 4 scans these files for CODE

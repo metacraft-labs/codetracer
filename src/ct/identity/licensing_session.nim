@@ -103,6 +103,9 @@ type
     message*: string
       ## A sentence for the person; never carries a token.
     token: string
+    serverUrl*: string
+      ## The licensing server the token is for: a sign-in elsewhere may have
+      ## replaced both since the caller read its settings.
 
 func bearerToken*(r: AccessResult): string = r.token
   ## The access token, for the `Authorization` header and nothing else.
@@ -161,19 +164,32 @@ func withOptions*(base: LicensingSettings; issuer, clientId, audience, caFile,
   if caFile.isSome: result.caFile = caFile.get
   if serverUrl.isSome: result.serverUrl = serverUrl.get
 
-proc loadLicensingSettings*(rc: RemoteConfig): LicensingSettings =
-  settingsOrDefaults(
-    LicensingSettings(
-      issuer: rc.readConfigValue(LicensingIssuerKey),
-      clientId: rc.readConfigValue(LicensingClientIdKey),
-      audience: rc.readConfigValue(LicensingAudienceKey),
-      caFile: rc.readConfigValue(LicensingCaFileKey),
-      serverUrl: rc.readConfigValue(LicensingServerUrlKey)),
+type StoredSession = object
+  ## What the file held at one moment, so a token is never paired with the
+  ## settings of another sign-in.
+  settings: LicensingSettings
+  refresh, access: string
+  accessExpires: int64
+
+proc storedSession(rc: RemoteConfig): StoredSession =
+  let v = rc.readConfigValues([LicensingIssuerKey, LicensingClientIdKey,
+    LicensingAudienceKey, LicensingCaFileKey, LicensingServerUrlKey,
+    LicensingRefreshKey, LicensingAccessKey, LicensingAccessExpiresKey])
+  result.refresh = v[5]
+  result.access = v[6]
+  try: result.accessExpires = parseBiggestInt(v[7])
+  except ValueError: result.accessExpires = 0
+  result.settings = settingsOrDefaults(
+    LicensingSettings(issuer: v[0], clientId: v[1], audience: v[2],
+                      caFile: v[3], serverUrl: v[4]),
     LicensingSettings(
       issuer: DefaultLicensingIssuer,
       clientId: DefaultLicensingClientId,
       audience: DefaultLicensingAudience,
       serverUrl: DefaultLicensingServer))
+
+proc loadLicensingSettings*(rc: RemoteConfig): LicensingSettings =
+  rc.storedSession().settings
 
 func settingsPairs(s: LicensingSettings): seq[(string, string)] =
   @[(LicensingIssuerKey, s.issuer), (LicensingClientIdKey, s.clientId),
@@ -187,8 +203,8 @@ proc hasLicensingSession*(rc: RemoteConfig): bool =
   ## Whether a Zitadel session exists. While none does, `ct activate` keeps
   ## the sharing service's path (CTSS-M1: the fallback is there only
   ## while no such session exists).
-  rc.loadLicensingSettings().isConfigured and
-    rc.readConfigValue(LicensingRefreshKey).len > 0
+  let s = rc.storedSession()
+  s.settings.isConfigured and s.refresh.len > 0
 
 proc licensingSessionLapsed*(rc: RemoteConfig): bool =
   ## Whether the issuer refused the stored session the last time it was used.
@@ -320,30 +336,28 @@ proc licensingAccessToken*(rc: RemoteConfig; transport: HttpAsyncTransport;
   ## The access token for the licensing server: the stored one while it has
   ## more than `AccessTokenMarginSeconds` left, else one renewed with the
   ## refresh token (which may rotate it).
-  let settings = rc.loadLicensingSettings()
-  proc storedAccess(): string =
-    ## The stored access token while it has more than the margin left, or "".
-    var expires = 0'i64
-    try: expires = parseBiggestInt(rc.readConfigValue(LicensingAccessExpiresKey))
-    except ValueError: return ""
-    if expires - AccessTokenMarginSeconds > nowUnix:
-      result = rc.readConfigValue(LicensingAccessKey)
-  if settings.isConfigured and rc.readConfigValue(LicensingRefreshKey).len > 0:
-    let token = storedAccess()
-    if token.len > 0:
-      return AccessResult(outcome: aoReady, token: token)
+  func signedIn(s: StoredSession): bool =
+    s.settings.isConfigured and s.refresh.len > 0
+  func ready(s: StoredSession): bool =
+    s.signedIn and s.access.len > 0 and
+      s.accessExpires - AccessTokenMarginSeconds > nowUnix
+  func asReady(s: StoredSession): AccessResult =
+    AccessResult(outcome: aoReady, token: s.access, serverUrl: s.settings.serverUrl)
+  let before = rc.storedSession()
+  if before.ready:
+    return before.asReady
 
   # From here to the return, one process at a time (header). What another one
-  # stored meanwhile is read below.
+  # stored meanwhile is read below, its settings included.
   var lock = acquireFileLock(rc.configDir / SessionLockFileName, SessionLockWaitMs)
   defer: lock.release()
-  let refresh = rc.readConfigValue(LicensingRefreshKey)
-  if not settings.isConfigured or refresh.len == 0:
+  let session = rc.storedSession()
+  let settings = session.settings
+  if not session.signedIn:
     return AccessResult(outcome: aoNoSession,
       message: "You are not signed in to your CodeTracer licence. Run `ct login`.")
-  let renewedMeanwhile = storedAccess()
-  if renewedMeanwhile.len > 0:
-    return AccessResult(outcome: aoReady, token: renewedMeanwhile)
+  if session.ready:
+    return session.asReady
   if not lock.held:
     return AccessResult(outcome: aoUnreachable,
       message: "Your sign-in could not be renewed just now: another CodeTracer " &
@@ -358,14 +372,14 @@ proc licensingAccessToken*(rc: RemoteConfig; transport: HttpAsyncTransport;
       message: "Your sign-in could not be renewed: " &
         displayText(discoveryError, MaxLineRunes) &
         ". Your current licence is kept.")
-  let renewed = await client.refreshGrant(refresh)
+  let renewed = await client.refreshGrant(session.refresh)
   if renewed.error.len > 0:
     let code = displayText(oauthErrorCode(renewed.error), 40)
-    if rc.readConfigValue(LicensingRefreshKey) != refresh:
+    let present = rc.storedSession()
+    if present.refresh != session.refresh:
       # `ct login` finished meanwhile: that session stands, not this refusal.
-      let token = storedAccess()
-      if token.len > 0:
-        return AccessResult(outcome: aoReady, token: token)
+      if present.ready:
+        return present.asReady
     elif code in ["invalid_grant", "invalid_client", "unauthorized_client"]:
       rc.saveConfigValue(LicensingLapsedKey, "1")
       return AccessResult(outcome: aoSignInAgain,
@@ -382,7 +396,8 @@ proc licensingAccessToken*(rc: RemoteConfig; transport: HttpAsyncTransport;
       message: "The sign-in service returned no access token. Your current " &
         "licence is kept; try again later.")
   rc.saveConfigValues(grantPairs(renewed.grant, nowUnix))
-  AccessResult(outcome: aoReady, token: renewed.grant.secretAccessToken)
+  AccessResult(outcome: aoReady, token: renewed.grant.secretAccessToken,
+               serverUrl: settings.serverUrl)
 
 proc newLicensingTransport*(settings: LicensingSettings): HttpAsyncTransport =
   newIssuerHttpTransport(settings.caFile)

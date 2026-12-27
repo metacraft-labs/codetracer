@@ -10,7 +10,7 @@
 ##
 ## Lane: `mcr-enrichment-units` (discovers `src/ct/online_sharing`).
 
-import std/[asyncdispatch, base64, json, os, strutils, unittest]
+import std/[asyncdispatch, base64, json, monotimes, os, strutils, times, unittest]
 import ../../common/assertion_tally
 import nim_everywhere/http
 import nim_everywhere/platform
@@ -18,7 +18,7 @@ import ./remote_config
 import ./licensing_activate
 import ../identity/licensing_session
 
-const ExpectedAssertions = 81
+const ExpectedAssertions = 91
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -248,6 +248,52 @@ suite "ct activate against the licensing server":
                                                 broken, 1_100)
     ck r.exitCode == ActivateExitFailed
     ck r.lines[0].contains("ct-native-replay was not found")
+
+  test "an answer the installer refuses does not keep a staged renewal waiting":
+    let rc = signedInConfig()
+    let fake = newFakeHttp(@[response(200, OneStream)])
+    var calls: seq[bool]
+    let refusing: Installer = proc(answer: string; stagedOnly: bool): InstallRun =
+      calls.add stagedOnly
+      if stagedOnly:
+        InstallRun(exitCode: 0, output: $(%*{"outcome": "applied",
+          "in_force": licence(4), "staged": [], "refused": []}))
+      else:
+        InstallRun(exitCode: 1, output: $(%*{"outcome": "error",
+          "error": "the answer could not be read"}))
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                refusing, 1_100)
+    ck calls == @[false, true]
+    ck r.exitCode == ActivateExitFailed
+    ck r.lines[0].contains("the answer could not be read")
+    ck r.lines[^1].startsWith("Licence activated: ")
+
+  test "a licence in place is reported as such, with what went wrong after":
+    let rc = signedInConfig()
+    let fake = newFakeHttp(@[response(200, OneStream)])
+    let rec = Recorded(report: %*{"outcome": "applied", "in_force": licence(1),
+      "staged": [], "refused": [], "warnings": ["the disk did not confirm it"]})
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                installer(rec), 1_100)
+    ck r.exitCode == ActivateExitOk
+    ck r.lines[1] == "Note: the disk did not confirm it."
+
+  when not defined(windows):
+    test "an installer that hangs is ended, and said to have been":
+      let hanging = getTempDir() / ("ct-hanging-installer-" & $getCurrentProcessId())
+      writeFile(hanging, "#!/bin/sh\nexec sleep 30\n")
+      setFilePermissions(hanging, {fpUserRead, fpUserWrite, fpUserExec})
+      putEnv(NativeReplayPathEnv, hanging)
+      let started = getMonoTime()
+      let run = nativeReplayInstaller(stagedLimitMs = 300)("", true)
+      ck (getMonoTime() - started).inSeconds < 20
+      ck run.exitCode == -1
+      ck run.output.contains("did not finish")
+      # Negative control: one that ends in time is read as before.
+      writeFile(hanging, "#!/bin/sh\necho '{}'\n")
+      ck nativeReplayInstaller()("", true) == InstallRun(exitCode: 0, output: "{}\n")
+      delEnv(NativeReplayPathEnv)
+      removeFile(hanging)
 
 whenEveryTestRan "assertion count":
   echo "CHECKS: " & $counted

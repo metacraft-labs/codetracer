@@ -17,7 +17,7 @@ import ../online_sharing/remote_config
 import ./licensing_session
 import ../utilities/[display_text, file_lock]
 
-const ExpectedAssertions = 92
+const ExpectedAssertions = 96
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -93,6 +93,7 @@ proc signedIn(rc: RemoteConfig; accessExpiresIn = 900): seq[string] =
   lines
 
 const HolderEnv = "CT_LICENSING_SESSION_TEST_HOLDER"
+const HolderServerEnv = "CT_LICENSING_SESSION_TEST_HOLDER_SERVER"
 if getEnv(HolderEnv, "").len > 0:
   # The other `ct` of "a second ct waits": it holds the session, renews it and
   # stores what it got.
@@ -103,7 +104,8 @@ if getEnv(HolderEnv, "").len > 0:
   sleep(700)
   rc.saveConfigValues({"CodeTracer-Licensing-Refresh-Token": RotatedRefresh,
                        "CodeTracer-Licensing-Access-Token": "AT-OTHER",
-                       "CodeTracer-Licensing-Access-Expires-At": "9000"})
+                       "CodeTracer-Licensing-Access-Expires-At": "9000",
+                       LicensingServerUrlKey: getEnv(HolderServerEnv, "https://licensing.test")})
   lock.release()
   quit(0)
 
@@ -360,6 +362,27 @@ suite "two ct at once":
     ck r.outcome == aoReady
     ck r.bearerToken == "AT-NEW"
     ck not rc.licensingSessionLapsed
+
+  test "a sign-in elsewhere meanwhile: its token goes to its own server":
+    let rc = freshConfig()
+    discard signedIn(rc)
+    # Another process finishes `ct login` to another issuer while it holds the
+    # lock this one waits for.
+    var env = newStringTable(modeCaseSensitive)
+    for k, v in envPairs(): env[k] = v
+    env[HolderEnv] = rc.configFilePath
+    env[HolderServerEnv] = "https://other.test"
+    let other = startProcess(getAppFilename(), env = env)
+    for _ in 1 .. 100:
+      if fileExists(rc.configDir / "holding"): break
+      sleep(50)
+    let fake = newFakeHttp(@[])
+    let r = waitFor rc.licensingAccessToken(fake.asyncTransport(), 5_000)
+    ck other.waitForExit() == 0
+    other.close()
+    ck r.bearerToken == "AT-OTHER"
+    ck r.serverUrl == "https://other.test"
+    ck fake.requests.len == 0
 
 suite "text a server sent":
   test "no control, no reordering, no endless line":
