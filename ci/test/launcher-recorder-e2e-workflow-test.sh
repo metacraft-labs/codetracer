@@ -87,7 +87,10 @@
 #      checkout just as readily.
 #   5. A caller that is none of the four repos is refused.
 #   6. `workflow_call` contract: every `with:` key a caller passes is a
-#      declared input; every REQUIRED input is passed; secrets are inherited.
+#      declared input; every REQUIRED input is passed; and every secret the
+#      reusable workflow reads reaches it -- by name, each declared under
+#      `workflow_call.secrets` and mapped from a `secrets.` expression, or
+#      through `secrets: inherit`.
 #   7. The reusable workflow declares no `*-ref` input and no caller passes
 #      one (the LRC-6 migration invariant).
 #   8. `.github/sibling-repos` exists, carries names only (no `=`, no
@@ -201,6 +204,52 @@ caller_with() {
 # caller_secrets_inherit FILE -> exit 0 when the caller passes `secrets: inherit`.
 caller_secrets_inherit() {
 	grep -qE '^[[:space:]]*secrets:[[:space:]]*inherit[[:space:]]*$' <<<"$(strip_cr "$1")"
+}
+
+# wf_secrets FILE -> one name per line declared under the reusable workflow's
+# `on:` -> `workflow_call:` -> `secrets:`.  A caller can pass a secret by name
+# only when it is declared there.
+wf_secrets() {
+	strip_cr "$1" | awk '
+		/^on:[[:space:]]*$/                        { in_on=1; next }
+		in_on && /^  workflow_call:/               { in_wc=1; next }
+		in_wc && /^    secrets:[[:space:]]*$/      { in_sec=1; next }
+		in_sec && /^[[:space:]]*#/                 { next }
+		in_sec && /^[[:space:]]*$/                 { next }
+		in_sec && !/^      /                       { exit }
+		in_sec && /^      [A-Za-z0-9_-]+:[[:space:]]*$/ {
+			n=$1; sub(/:$/, "", n); print n
+		}
+	'
+}
+
+# wf_read_secrets FILE -> one name per line for every `secrets.<NAME>` the
+# reusable workflow reads inside an expression, comments left out.
+# GITHUB_TOKEN is not listed: GitHub provides it to every job and a caller
+# cannot pass it.
+wf_read_secrets() {
+	strip_cr "$1" | grep -v '^[[:space:]]*#' |
+		grep -oE '\$\{\{[^}]*\}\}' |
+		grep -oE 'secrets\.[A-Za-z_][A-Za-z0-9_]*' |
+		sed 's/^secrets\.//' | grep -vx 'GITHUB_TOKEN' | sort -u
+}
+
+# caller_secrets FILE -> one `name<TAB>value` line per entry of the `secrets:`
+# mapping of the job that `uses:` the launcher-recorder-e2e reusable workflow.
+# Empty for a caller that passes `secrets: inherit` or no secrets at all.
+caller_secrets() {
+	strip_cr "$1" | awk '
+		/^[[:space:]]*uses:[[:space:]]*.*launcher-recorder-e2e\.yml/ { seen_uses=1; next }
+		seen_uses && /^    secrets:[[:space:]]*$/ { in_sec=1; next }
+		in_sec && /^      [A-Za-z0-9_-]+:/ {
+			k=$1; sub(/:$/, "", k)
+			v=$0; sub(/^      [A-Za-z0-9_-]+:[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
+			print k "\t" v; next
+		}
+		in_sec && /^[[:space:]]*#/ { next }
+		in_sec && /^[[:space:]]*$/ { next }
+		in_sec { exit }
+	'
 }
 
 # caller_recorders FILE -> every recorder repo this caller can ask for, one per
@@ -701,9 +750,45 @@ check_contract() {
 		fi
 	done <<<"$required"
 
+	# Secrets: a reusable workflow sees only the secrets its caller passes.  It
+	# mints a token from CI_TOKEN_PROVIDER_* and reads ATTIC_TOKEN, so every
+	# secret it reads must reach it, either through `secrets: inherit` or
+	# by name.  A name it does not declare cannot be passed, and an entry whose
+	# value is not a `secrets.` expression passes no secret.
+	local read_secrets declared_secrets passed_secrets key value
+	read_secrets="$(wf_read_secrets "$reusable")"
+	declared_secrets="$(wf_secrets "$reusable")"
+	if [ -z "$read_secrets" ]; then
+		echo "$label: the reusable workflow reads NO secret -- the parse failed, so the secrets check proves nothing"
+		return 1
+	fi
+	while IFS= read -r name; do
+		[ -z "$name" ] && continue
+		if ! grep -qx -- "$name" <<<"$declared_secrets"; then
+			echo "$label: the reusable workflow reads secrets.$name but does not declare it under workflow_call.secrets, so no caller can pass it by name"
+			bad=1
+		fi
+	done <<<"$read_secrets"
 	if ! caller_secrets_inherit "$caller"; then
-		echo "$label: does not pass 'secrets: inherit'; the reusable workflow mints a token from CI_TOKEN_PROVIDER_* and cannot see the caller's secrets otherwise"
-		bad=1
+		passed_secrets="$(caller_secrets "$caller")"
+		while IFS= read -r name; do
+			[ -z "$name" ] && continue
+			if ! cut -f1 <<<"$passed_secrets" | grep -qx -- "$name"; then
+				echo "$label: does not pass secret '$name', which the reusable workflow reads; it cannot see the caller's secrets otherwise"
+				bad=1
+			fi
+		done <<<"$read_secrets"
+		while IFS=$'\t' read -r key value; do
+			[ -z "$key" ] && continue
+			if ! grep -qx -- "$key" <<<"$declared_secrets"; then
+				echo "$label: passes secret '$key', which the reusable workflow does not declare"
+				bad=1
+			fi
+			if ! grep -qE '^\$\{\{[[:space:]]*secrets\.[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\}\}$' <<<"$value"; then
+				echo "$label: passes secret '$key' as '$value', which is not a secrets. expression"
+				bad=1
+			fi
+		done <<<"$passed_secrets"
 	fi
 	return "$bad"
 }
@@ -721,9 +806,9 @@ for i in "${!CALLER_FILES[@]}"; do
 done
 
 if [ "${#contract_bad[@]}" -eq 0 ]; then
-	ok "all ${#CALLER_FILES[@]} caller(s) pass only declared inputs, pass every required one, and inherit secrets"
+	ok "all ${#CALLER_FILES[@]} caller(s) pass only declared inputs, pass every required one, and pass every secret the workflow reads"
 else
-	fail "all callers pass only declared inputs, pass every required one, and inherit secrets" \
+	fail "all callers pass only declared inputs, pass every required one, and pass every secret the workflow reads" \
 		"${contract_bad[@]}"
 fi
 
@@ -1642,6 +1727,7 @@ wf_text="$(strip_cr "$REUSABLE")"
 core_bad=()
 grep -q 'uses: ./.lrc-actions/provision-repro-lock-siblings' <<<"$wf_text" ||
 	core_bad+=("no step uses the staged ./.lrc-actions/provision-repro-lock-siblings")
+# shellcheck disable=SC2016 # literal workflow text
 grep -q 'cp "${src}" "${GITHUB_WORKSPACE}/.lrc-actions/provision-repro-lock-siblings/action.yml"' <<<"$wf_text" ||
 	core_bad+=("the provisioning action is not staged from the codetracer checkout")
 # shellcheck disable=SC2016 # literal workflow expressions
@@ -1810,12 +1896,38 @@ grep -q '^      recorder-repos:' "$MUT/m3.yml" || mut_bad+=("M3 was not applied"
 check_contract "$MUT/reusable.yml" "$MUT/m3.yml" "M3" >/dev/null 2>&1 &&
 	mut_bad+=("M3 SURVIVED: a misspelled input key was accepted")
 
-# M4 -- `secrets: inherit` dropped.
+# M4 -- a secret the reusable workflow reads is not passed.  The caller names
+# its secrets, so the mutation drops one of them; the other arms pass an
+# undeclared name and a value that is no secret.  The last arm is a control:
+# the same caller passing `secrets: inherit` instead is accepted.
 cp "$DESKTOP_EDGE" "$MUT/m4.yml"
-sed_in_place "$MUT/m4.yml" '/^    secrets: inherit$/d'
-grep -q '^    secrets: inherit$' "$MUT/m4.yml" && mut_bad+=("M4 was not applied")
-check_contract "$MUT/reusable.yml" "$MUT/m4.yml" "M4" >/dev/null 2>&1 &&
-	mut_bad+=("M4 SURVIVED: a caller that inherits no secrets was accepted")
+sed_in_place "$MUT/m4.yml" '/^      CI_TOKEN_PROVIDER_PRIVATE_KEY: /d'
+if cmp -s "$DESKTOP_EDGE" "$MUT/m4.yml"; then
+	mut_bad+=("M4 was not applied (the caller passes no CI_TOKEN_PROVIDER_PRIVATE_KEY entry)")
+else
+	check_contract "$MUT/reusable.yml" "$MUT/m4.yml" "M4" >/dev/null 2>&1 &&
+		mut_bad+=("M4 SURVIVED: a caller that does not pass a secret the workflow reads was accepted")
+fi
+cp "$DESKTOP_EDGE" "$MUT/m4-undeclared.yml"
+sed_in_place "$MUT/m4-undeclared.yml" "s/^      ATTIC_TOKEN: /      BOGUS_SECRET: x${SED_NL}      ATTIC_TOKEN: /"
+grep -q '^      BOGUS_SECRET: x$' "$MUT/m4-undeclared.yml" || mut_bad+=("M4 was not applied (no undeclared secret added)")
+check_contract "$MUT/reusable.yml" "$MUT/m4-undeclared.yml" "M4" >/dev/null 2>&1 &&
+	mut_bad+=("M4 SURVIVED: a caller passing an undeclared secret was accepted")
+cp "$DESKTOP_EDGE" "$MUT/m4-value.yml"
+sed_in_place "$MUT/m4-value.yml" "s/^      ATTIC_TOKEN: .*/      ATTIC_TOKEN: ''/"
+grep -q "^      ATTIC_TOKEN: ''$" "$MUT/m4-value.yml" || mut_bad+=("M4 was not applied (the ATTIC_TOKEN value was not replaced)")
+check_contract "$MUT/reusable.yml" "$MUT/m4-value.yml" "M4" >/dev/null 2>&1 &&
+	mut_bad+=("M4 SURVIVED: a caller passing a secret as a literal was accepted")
+awk '
+	/^    secrets:[[:space:]]*$/ { print "    secrets: inherit"; skip=1; next }
+	skip && /^      / { next }
+	{ skip=0; print }
+' "$DESKTOP_EDGE" >"$MUT/m4-inherit.yml"
+if ! caller_secrets_inherit "$MUT/m4-inherit.yml" || [ -n "$(caller_secrets "$MUT/m4-inherit.yml")" ]; then
+	mut_bad+=("M4 control was not built (the caller's secrets mapping was not replaced by 'secrets: inherit')")
+elif ! check_contract "$MUT/reusable.yml" "$MUT/m4-inherit.yml" "M4" >/dev/null 2>&1; then
+	mut_bad+=("M4 control failed: a caller passing 'secrets: inherit' was rejected")
+fi
 
 # M5 -- a re-introduced `*-ref` input, declared AND passed, so it is legal by
 # every other measure and only the migration invariant catches it.
