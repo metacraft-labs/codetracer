@@ -669,11 +669,11 @@ CAPTION_BAR_HEIGHT_WELCOME = 2.375rem
 
 // CTF-M3 4e (ACI-AREQ6, ACI-AREQ9): when the session tabs spill onto rows
 // above the caption bar's line, the bar grows by the rows band, which
-// `ui/session_tabs.nim` measures into `--session-tab-rows-height` (0px while
+// `ui/session_tabs.nim` measures into `--session-tab-rows-height` (0 while
 // every tab is on the line), so everything placed under the bar moves down
 // by it.
 :root
-  --session-tab-rows-height: 0px
+  --session-tab-rows-height: 0rem
   --caption-bar-height: unquote("calc(%s + var(--session-tab-rows-height))" % CAPTION_BAR_HEIGHT_WORKSPACE)
   --caption-bar-padding-bottom: 0.125rem
 

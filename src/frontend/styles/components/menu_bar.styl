@@ -55,7 +55,7 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
   padding: 0.25em
   // CTF-M3 4e: the bar's line sits below the rows band
   // (`#session-tab-rows`, session_tabs.styl), which the bar's height takes in.
-  padding-top: unquote("calc(%s + var(--session-tab-rows-height, 0px))" % CAPTION_BAR_PADDING_TOP)
+  padding-top: unquote("calc(%s + var(--session-tab-rows-height, 0rem))" % CAPTION_BAR_PADDING_TOP)
   padding-bottom: CAPTION_BAR_PADDING_BOTTOM
   box-sizing: border-box
   -webkit-app-region: drag
@@ -204,7 +204,7 @@ CAPTION_BAR_PADDING_BOTTOM = unquote("var(--caption-bar-padding-bottom)")
   // CAPTION_BAR_PADDING_TOP.  Absolutely positioned against the bar, so they
   // do not get its padding by themselves; below the session tabs' rows band
   // when there is one (CTF-M3 4e), on the bar's line.
-  top: unquote("calc(%s + var(--session-tab-rows-height, 0px))" % CAPTION_BAR_PADDING_TOP)
+  top: unquote("calc(%s + var(--session-tab-rows-height, 0rem))" % CAPTION_BAR_PADDING_TOP)
   bottom: CAPTION_BAR_PADDING_BOTTOM
   margin-right: 0
   -webkit-app-region: no-drag
