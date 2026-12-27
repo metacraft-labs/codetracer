@@ -19,7 +19,9 @@
 ##             span.low-level-code-instruction-name    "BRILLIG"
 ##             span.low-level-code-instruction-args    "CALL func: 0, ..."
 ##             span.constraints-where                  "src/main.nr:4"
-##     div.constraints-provenance  text how the counts were obtained
+##     div.constraints-provenance  how the counts were obtained:
+##       span.constraints-command  "nargo info --json" (when it names one)
+##       text                      ", run just now"
 ##     div.constraints-absence[.hidden]
 ##       text  why there are no counts
 ##
@@ -142,6 +144,18 @@ proc containerClass*(report: ConstraintReport): string =
     ConstraintsContainerClass & " stale"
   else:
     ConstraintsContainerClass
+
+proc provenanceParts*(provenance: string): tuple[command, rest: string] =
+  ## The provenance line split into the command it names and the words after
+  ## it: `"nargo info --json, run just now"` is `("nargo info --json",
+  ## ", run just now")`. The command is a command line, so it is set in the
+  ## code face (typography rule); the rest is words. A line that does not start
+  ## with a `nargo` command is all words. The text is unchanged either way.
+  let comma = provenance.find(", ")
+  if provenance.startsWith("nargo ") and comma > 0:
+    (provenance[0 ..< comma], provenance[comma .. ^1])
+  else:
+    ("", provenance)
 
 # ---------------------------------------------------------------------------
 # The panel, under any renderer (Shared-DOM-Front-Ends D3)
@@ -314,7 +328,13 @@ proc renderConstraintsPanel*[R, N](r: R; vm: ConstraintsVM): N =
 
     r.clearChildren(provenanceNode)
     if report.provenance.len > 0:
-      r.appendChild(provenanceNode, r.createTextNode(report.provenance))
+      let (command, rest) = provenanceParts(report.provenance)
+      if command.len > 0:
+        let commandNode = ui(r):
+          span(class = "constraints-command"):
+            text command
+        r.appendChild(provenanceNode, commandNode)
+      r.appendChild(provenanceNode, r.createTextNode(rest))
       r.setAttribute(provenanceNode, "class", "constraints-provenance")
     else:
       r.setAttribute(provenanceNode, "class", "constraints-provenance hidden")
