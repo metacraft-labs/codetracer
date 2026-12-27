@@ -14,8 +14,11 @@
  *      its top or bottom by a box that hides its overflow (a 24px control in
  *      a 23px row loses its top edge).  Rows scrolled partly out of a list
  *      are fine; a cut inside a row-sized box, or at the top of a list that
- *      is not scrolled, is not.  Checked at the panel's place in the layout
- *      and filled to the window.
+ *      is not scrolled, is not.  Sideways too: no button, field or switch
+ *      runs past the right or left edge of a box that hides its overflow
+ *      (a toolbar that does not wrap pushes its last controls under the
+ *      panel's edge).  Checked at the panel's place in the layout and
+ *      filled to the window.
  *   6. The row wraps, not the words (D-125): no text breaks into several
  *      lines while a neighbour still sits beside it on the same line, when
  *      the text alone would fit on one line of that row.  Whole pieces move
@@ -202,6 +205,27 @@ globalThis.__ctFindCuts = function (c) {
       const bad = (small && !scrolls && (cutT > 0.4 || cutB > 0.4)) || (cutT > 0.4 && a.scrollTop === 0);
       if (bad) {
         out.push(`${d(el)}${el.textContent.trim() ? ' "' + el.textContent.trim().slice(0, 18) + '"' : ''} loses ${cutT > 0.4 ? cutT.toFixed(1) + 'px at its top' : cutB.toFixed(1) + 'px at its bottom'} to ${d(a)}`);
+        break;
+      }
+    }
+    // Sideways (part100): a control pushed past the right or left edge of a
+    // box that hides its overflow and does not scroll sideways can't be
+    // reached — the Sequence Diagram's toolbar never wrapped, so in a 225px
+    // panel its Sync Scroll and Copy Mermaid ran under the panel's edge.
+    // Real controls only (not `role=button` list rows): a long text or a
+    // Call Trace row cut with "…", or a list that scrolls
+    // sideways (D-123) is fine.
+    if (!el.matches('input, button, select, textarea, [role=switch]')) continue;
+    const rr = el.getBoundingClientRect();
+    for (let a = el.parentElement; a && a !== c.parentElement; a = a.parentElement) {
+      const as = getComputedStyle(a);
+      if (as.overflowX !== 'hidden' && as.overflowX !== 'clip') continue;
+      const ar = a.getBoundingClientRect();
+      const left = ar.left + (parseFloat(as.borderLeftWidth) || 0);
+      const right = ar.right - (parseFloat(as.borderRightWidth) || 0);
+      const cutR = rr.right - right, cutL = left - rr.left;
+      if (cutR > 0.5 || cutL > 0.5) {
+        out.push(`${d(el)}${el.textContent.trim() ? ' "' + el.textContent.trim().slice(0, 18) + '"' : ''} loses ${cutR > 0.5 ? Math.min(cutR, rr.width).toFixed(1) + 'px at its right' : Math.min(cutL, rr.width).toFixed(1) + 'px at its left'} to ${d(a)}`);
         break;
       }
     }

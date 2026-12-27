@@ -71,6 +71,7 @@ when defined(js):
     {.importjs: "#.addEventListener('scroll', #, { passive: true })".}
   proc copyTextToClipboard(text: cstring)
     {.importjs: "(navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(#) : Promise.resolve())".}
+  proc seqSetTimeout(cb: proc(); ms: int) {.importjs: "setTimeout(#, #)".}
 
 proc createSvgEl[R, N](r: R; tag: string): N =
   mixin createElement, createTextNode, setAttribute, appendChild, addEventListener, clearChildren
@@ -704,6 +705,7 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
   mixin createElement, createTextNode, setAttribute, appendChild, addEventListener, clearChildren
   ## Render the strictly virtualized multi-process Sequence Diagram pane.
   let copiedState = createSignal(false)
+  var copyClicks = 0
 
   let root = r.createElement("div")
   r.setAttribute(root, "class", SequenceDiagramContainerClass)
@@ -830,11 +832,36 @@ proc renderSequenceDiagramPanel*[R, N](r: R; vm: SequenceDiagramVM): N =
       when R is WebRenderer:
         if txt.len > 0:
           copyTextToClipboard(cstring(txt))
-    copiedState.val = true)
+    copiedState.val = true
+    # "Copied" (the words, or the tick in the icon face) for 2s, like the
+    # Agent Activity copy button, then back to "Copy"; a second click starts
+    # the 2s again.  It used to stay "Copied Mermaid" for good (part100).
+    inc copyClicks
+    let thisClick = copyClicks
+    when defined(js):
+      when R is WebRenderer:
+        seqSetTimeout(proc() =
+          if thisClick == copyClicks:
+            copiedState.val = false, 2000))
+  # Two faces, like the Event Log's Filter button: the words, and the
+  # design-system copy icon (`icons-lg=copy`) that replaces them when the
+  # toolbar is too narrow for the words to stay on the switches' line
+  # (sequence_diagram.styl, part100).  The words stay the button's name
+  # (`aria-label`) when they are hidden; the tooltip is unchanged.
+  let mermaidIcon = r.createElement("span")
+  r.setAttribute(mermaidIcon, "class", "ct-seq-mermaid-icon")
+  r.setAttribute(mermaidIcon, "aria-hidden", "true")
+  r.appendChild(mermaidBtn, mermaidIcon)
+  let mermaidLabel = r.createElement("span")
+  r.setAttribute(mermaidLabel, "class", "ct-seq-mermaid-label")
+  r.appendChild(mermaidBtn, mermaidLabel)
   createEffect proc() =
-    r.clearChildren(mermaidBtn)
-    r.appendChild(mermaidBtn, r.createTextNode(
-      if copiedState.val: "Copied Mermaid" else: "Copy Mermaid"))
+    let copied = copiedState.val
+    let words = if copied: "Copied Mermaid" else: "Copy Mermaid"
+    r.clearChildren(mermaidLabel)
+    r.appendChild(mermaidLabel, r.createTextNode(words))
+    r.setAttribute(mermaidBtn, "aria-label", words)
+    r.setAttribute(mermaidBtn, "data-copied", if copied: "true" else: "false")
   r.appendChild(controls, mermaidBtn)
 
   let liveBadge = r.createElement("span")
