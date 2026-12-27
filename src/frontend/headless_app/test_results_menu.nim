@@ -1,3 +1,10 @@
+## NOT-A-TEST-LANE-FILE: this is the native front-ends' Test Results ROW
+## CONTEXT MENU — production code, imported by the GPUI window (gpui/main.nim)
+## and the terminal's Test Results host, and named after the pane it serves,
+## which is why its basename matches the guard's `test_*` name arm. It imports
+## no `unittest` and declares no `suite`/`test` block. It is asserted by
+## viewmodel/tests/unit/test_smart_test_panel_staleness_menu_and_shortcuts_vm.nim.
+##
 ## headless_app/test_results_menu.nim — the Test Results pane's row context
 ## menu (`Test-Results-Pane.md` TR-AREQ2 / TR-AREQ3) for the native front-ends
 ## (TUI and GPUI), read off the shared `TestResultsVM`.
