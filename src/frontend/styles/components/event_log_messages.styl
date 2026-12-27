@@ -54,8 +54,10 @@
 // line takes the place of the old 1px outline's left side, so nothing inside
 // moves.  The value is the code text, in the Variables' code colour
 // (`colors/ui/text/warning/primary`); the source location stays caption.
+// No top margin (D-121): the toolbar's own 8px is the whole gap above it;
+// with 4px of its own the list sat 12px under the toolbar.
 .event-log-messages
-  margin: 0.25rem PANEL_INSET PANEL_INSET
+  margin: 0 PANEL_INSET PANEL_INSET
   border: 0
   border-left: 0.0625rem solid colors-ui-border-action
   border-radius: 0

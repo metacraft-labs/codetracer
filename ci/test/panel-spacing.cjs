@@ -54,8 +54,14 @@ function installMeasure() {
 // In-page: measure a panel body (.lm_content) against the panel spacing rules.
 globalThis.__ctMeasurePanel = function (c) {
   const vis = el => { const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) return false; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
-  const isControl = el => el.matches('input, button, select, textarea, [role=button], [role=tab]');
-  const skip = el => el.closest('[class*=scrubber], .empty-overlay, .ct-selected-outline, [class*=-empty], .ct-empty-state');
+  // A list row made clickable for the keyboard (`role=button` on a row of
+  // several texts, as Point List's) is a row of content, not a toolbar control.
+  const isRowButton = el => el.matches('[role=button]:not(button)') && [...el.children].filter(k => [...k.childNodes].some(n => n.nodeType === 3 && n.data.trim())).length >= 2;
+  const isControl = el => el.matches('input, button, select, textarea, [role=button], [role=tab]') && !isRowButton(el);
+  // A thin loading / progress line across the top (Call Trace while it
+  // loads) is meant to run edge to edge: it is not the panel's first row.
+  const thinBar = el => { const b = el.closest('[class*=loading], [class*=progress]'); return !!b && b.getBoundingClientRect().height <= 4; };
+  const skip = el => el.closest('[class*=scrubber], .empty-overlay, .ct-selected-outline, [class*=-empty], .ct-empty-state') || thinBar(el);
   const hasPaint = el => {
     if (isControl(el)) return true;
     for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) return true;
@@ -97,7 +103,11 @@ globalThis.__ctMeasurePanel = function (c) {
   const iconFrame = i => { const cs = getComputedStyle(i.el); const sz = parseFloat((cs.webkitMaskSize && cs.webkitMaskSize !== 'auto' ? cs.webkitMaskSize : cs.backgroundSize) || ''); if (!sz || sz >= i.r.width) return null; const l = i.r.left + (i.r.width - sz) / 2; return [l, l + sz]; };
   const isIcon = i => !isControl(i.el) && !isText(i.el) && !!iconFrame(i);
   const edge = i => isText(i.el) && !isControl(i.el) ? textBox(i.el) : (isIcon(i) ? iconFrame(i) : [i.r.left, i.r.right]);
-  const controls = band.filter(i => isControl(i.el) && i.r.height >= 14);
+  // A control drawn by its box (an outlined header holding the real
+  // <button>, as Event Log's "Messages"): measure the box the eye sees, not
+  // the button inside its 0.5px outline.
+  const outer = i => { const p = i.el.parentElement; if (!p || p === c) return i; const pr = p.getBoundingClientRect(), pcs = getComputedStyle(p); const outlined = parseFloat(pcs.borderTopWidth) > 0 && pcs.borderTopStyle !== 'none'; return outlined && pr.width - i.r.width <= 2 && pr.height - i.r.height <= 2 && pr.left <= i.r.left && pr.top <= i.r.top ? { el: p, r: pr } : i; };
+  const controls = band.filter(i => isControl(i.el) && i.r.height >= 14).map(outer);
   const kind = controls.length ? 'toolbar' : 'content';
   // The first row's own box: the outermost ancestor of the first item that is one row tall.
   const first = band.sort((a, b) => a.r.top - b.r.top)[0];
@@ -119,7 +129,10 @@ globalThis.__ctMeasurePanel = function (c) {
     if (row.contains(el) || skip(el) || !vis(el)) continue;
     const cs = getComputedStyle(el), er = el.getBoundingClientRect();
     if (cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent') continue;
-    if (!(parseFloat(cs.borderTopLeftRadius) > 0) || er.height < 16 || er.width < 64) continue;
+    // A full-width filled band (a group header, as Find in Files' file
+    // header) is content from its edge too, like a card.
+    const band = er.width >= cr.width - 2 * 8 - 1;
+    if (!(parseFloat(cs.borderTopLeftRadius) > 0 || band) || er.height < 16 || er.width < 64) continue;
     if (er.top >= bottom - 0.5 && (nextTop == null || er.top < nextTop)) nextTop = er.top;
   }
   // A toolbar row with its own line under it: the content starts at the line.

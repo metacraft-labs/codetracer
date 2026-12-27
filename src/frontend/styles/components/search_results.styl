@@ -128,6 +128,9 @@ FIF_BADGE_GAP = 0.5rem
 // which left the text 26.5px after the badge.  padding-right reserves space
 // for ×.
 .fif-input
+  // A block, not an inline box on a line of text: the line added 1px under
+  // the 24px field, so the bar was 25px and the results 9px below (D-121).
+  display: block
   width: -moz-available
   width: -webkit-fill-available
   width: stretch

@@ -99,15 +99,19 @@ verif-code-chip()
 
   // A narrow panel puts the buttons on a second line rather than squeezing
   // the verdict.
+  // The panel's toolbar row (D-121), as the Problems bar: its 24px row starts
+  // 8px below the panel's top (the body's padding; the bar adds nothing
+  // above itself) and stops 8px above the line under it.  It had its own
+  // 6px on top and a 41px minimum, so the button sat 16px down.
   .ct-verification-header
     display: flex
     flex-wrap: wrap
     align-items: center
     justify-content: space-between
     column-gap: 0.75rem
-    row-gap: 0.375rem
-    min-height: 2.5625rem
-    padding: 0.375rem PANEL_INSET
+    row-gap: CONTROL_GAP
+    min-height: "calc(%s + %s)" % (CONTROL_HEIGHT_MD PANEL_INSET)
+    padding: 0 PANEL_INSET PANEL_INSET
     box-sizing: border-box
     border-bottom: 0.0625rem solid colors-ui-border-secondary
     color: colors-ui-text-primary-label
