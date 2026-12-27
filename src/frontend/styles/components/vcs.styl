@@ -227,7 +227,8 @@ VCS_BRANCH_PICKER_INSET = PANEL_INSET
 .vcs-section-header
   padding: 0.25em 0.5em
   font-size: 0.6875em
-  font-weight: 600
+  // 500 (Nikolay, 2026-12-27, part96; was 600).
+  font-weight: 500
   text-transform: uppercase
   letter-spacing: 0.03125em
   color: colors-ui-text-primary-body
@@ -238,12 +239,13 @@ VCS_BRANCH_PICKER_INSET = PANEL_INSET
 
 // The count "(15)" and the commit id sit inside the header, so `em` here is
 // the header's own 11px: 1em keeps them the header's size (0.625em made them
-// ~7px, the header's size shrunk twice). Regular weight, no capitals, so they
+// ~7px, the header's size shrunk twice). Lighter weight, no capitals, so they
 // still read as secondary to the title.
 .vcs-changed-files-commit, .vcs-working-count
   font-family: FONT_UI
   font-size: 1em
-  font-weight: 400
+  // Running-text weight, 300 dark / 400 light (typography rule; part96).
+  font-weight: by-mode(300, 400)
   text-transform: none
   letter-spacing: 0
   color: colors-ui-text-primary-body

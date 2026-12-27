@@ -344,7 +344,8 @@
   font-weight 700
 
 .unified-diff-file-header-path
-  font-weight 400
+  // Running-text weight, 300 dark / 400 light (typography rule; part96).
+  font-weight by-mode(300, 400)
   overflow hidden
   text-overflow ellipsis
 
