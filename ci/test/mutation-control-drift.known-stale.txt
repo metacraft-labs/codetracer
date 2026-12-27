@@ -1453,4 +1453,7 @@ src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm
 # 2026-12-26, the release-event conditions: a comment line in
 # .github/workflows/sibling-cargo-locks.yml moved with them. plat54 owes a
 # re-grade for those bytes.
-src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	.github/workflows/sibling-cargo-locks.yml	0a691def9bc7f14396131d6349390ca4ebbd00059860c5a6dd500d9c4423e35f	6a77fb78b0478430117a5f16d18d115423eaf8ee12d266cd9f659b1319861a7c
+# 2026-12-27, merging dev into agents: dev's fix restores the sibling Cargo.locks
+# with git hooks off, so the same workflow moved again. The line now records
+# the merged bytes; the owed plat54 re-grade covers both edits.
+src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	.github/workflows/sibling-cargo-locks.yml	0a691def9bc7f14396131d6349390ca4ebbd00059860c5a6dd500d9c4423e35f	7d4100e259306eab81f395d6d32f195833a314e026d2e242592e924823762e70
