@@ -21,10 +21,17 @@
 // dock's: problems.styl no longer takes it away) and stop 8px above the line
 // under them.  It was a band of its own colour, flush with the panel's top,
 // its contents 6px down.
+// D-125: the bar wraps, not the words.  On a narrow strip the buttons move
+// under the counts, and inside each group whole items wrap; a count or a
+// button label never breaks into lines ("Group / by / File" in a 20px-high
+// button).
 .problems-header
   display: flex
+  flex-wrap: wrap
   align-items: center
   justify-content: space-between
+  column-gap: 0.75rem
+  row-gap: CONTROL_GAP
   min-height: "calc(%s + %s)" % (CONTROL_HEIGHT_MD PANEL_INSET)
   padding: 0 PANEL_INSET PANEL_INSET
   box-sizing: border-box
@@ -34,8 +41,10 @@
 
 .problems-counts
   display: flex
+  flex-wrap: wrap
   align-items: center
-  gap: 0.75rem
+  column-gap: 0.75rem
+  row-gap: CONTROL_GAP
 
 .problems-count-badge
   // A count is the kind's icon (`.problems-icon`, below) and its number, 4px
@@ -44,6 +53,7 @@
   align-items: center
   gap: 0.25rem
   font-size: 0.75rem
+  white-space: nowrap
   // Full strength in light: at 80% on the light header band (#CFCCC7) the
   // counts came to 3.31:1 (error) and 3.39:1 (warning), under AA
   // (Nikolay, 2026-12-17, D-78).
@@ -63,6 +73,7 @@
 
 .problems-controls
   display: flex
+  flex-wrap: wrap
   align-items: center
   gap: CONTROL_GAP
 
@@ -74,6 +85,7 @@
   height: CONTROL_HEIGHT_SM
   box-sizing: border-box
   padding: 0 0.5rem
+  white-space: nowrap
   border-radius: CONTROL_RADIUS
   font-size: 0.75rem
   // The button look (button.styl); the selected filter is its active state.
