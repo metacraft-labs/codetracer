@@ -330,9 +330,21 @@
         export NIM_STACKABLE_HOOKS_SRC="${inputs.nim-stackable-hooks}/src"
         export TEST_CERTIFICATES_TOOLS_SRC="${inputs.test-certificates-tools}/src"
       '';
-    in
-    {
-      packages = rec {
+
+      # The native front-ends whose `meta.platforms` is aarch64-darwin alone.
+      # They stay in the package set (they read its other packages), but the
+      # flake exports them on that system only: exported elsewhere, `nix flake
+      # check` evaluates them and stops ("is not available on the requested
+      # hostPlatform"), and allowing unsupported systems would hide that the
+      # packages do not build there.
+      darwinOnlyPackages = [
+        "codetracer-gpui"
+        "codetracer-zgui"
+      ];
+      exportForSystem =
+        set: if system == "aarch64-darwin" then set else builtins.removeAttrs set darwinOnlyPackages;
+
+      allPackages = rec {
         # Nim versions for testing with different compilers
         inherit (toolchainsPkgs) nim-1_6 nim-2_0 nim-2_2;
 
@@ -3195,5 +3207,8 @@
       # `scripts/ah-test-inputs.sh` builds for `just test-tui` and
       # `just test-gpui-shell` (x86_64-linux only, as the tarballs are).
       // pkgs.lib.optionalAttrs (system == "x86_64-linux") (import ../ah-test-kit.nix { inherit pkgs; });
+    in
+    {
+      packages = exportForSystem allPackages;
     };
 }

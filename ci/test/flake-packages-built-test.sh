@@ -18,11 +18,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-# name|reason
+# name|reason. The exceptions for packages a system does not expose are added
+# below, after `system` is known: on any other system they would name no flake
+# package, which this check refuses.
 exceptions=(
 	"codetracer-appimage|flake package not shipped through CI: AppImages are built by appimage-scripts/ (release.yml), and no release doc or script references the package"
-	"codetracer-gpui|macOS-only for now (meta.platforms aarch64-darwin): built on an aarch64-darwin host and installed from the dotfiles; no CI job has a macOS Nix runner that builds it"
-	"codetracer-zgui|as codetracer-gpui"
 	"chromedriver-102|a pinned chromedriver for manual browser testing; referenced only commented out (nix/shells/armShell.nix)"
 	"darwin-lzma-native-clang|a macOS-only build helper: node-modules-derivation takes it only when stdenv.isDarwin"
 	"darwin-lzma-native-cxx|as darwin-lzma-native-clang"
@@ -37,6 +37,12 @@ exceptions=(
 )
 
 system="$(nix eval --impure --raw --expr builtins.currentSystem)"
+if [ "$system" = aarch64-darwin ]; then
+	exceptions+=(
+		"codetracer-gpui|macOS-only for now (meta.platforms aarch64-darwin, and exported on that system only): built on an aarch64-darwin host and installed from the dotfiles; no CI job has a macOS Nix runner that builds it"
+		"codetracer-zgui|as codetracer-gpui"
+	)
+fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
