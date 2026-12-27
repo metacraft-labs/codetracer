@@ -204,6 +204,22 @@ test-build-once-shared-runquota-daemon:
 test-flake-pin-alignment:
   bash scripts/test-flake-pin-alignment.sh
 
+# Assert flake.lock's `reprobuild` node is the organisation's pin (rev and
+# narHash of `pins/reprobuild.json` at the metacraft-github-actions revision
+# flake.lock records) and that repro.lock and locks/*.lock name the same rev.
+# `--print-rev` prints the pin's rev for a relock (see flake.nix). Also runs in
+# ci/lint/bash.sh and in the pre-commit and pre-push hooks.
+check-reprobuild-matches-org-pin *args:
+  bash scripts/check-reprobuild-matches-org-pin.sh {{args}}
+
+# Assert the `repro` the dev shells (`default`, `ci`) ship is the organisation
+# pin's own build: the drvPath and outPath of `packages.<system>.<attrs.repro>`
+# of the Reprobuild `pins/reprobuild.json` names, with no `follows` from this
+# flake into Reprobuild's inputs. Evaluates, builds nothing. Also runs in
+# ci/lint/bash.sh.
+check-reprobuild-shell-is-pin-build *args:
+  bash scripts/check-reprobuild-shell-is-pin-build.sh {{args}}
+
 # Assert every sibling `repro.lock` shares with the pinned `reprobuild` (same
 # repository as a root input of that reprobuild's flake.lock or an entry of its
 # repro.lock) is pinned here at reprobuild's revision or a descendant of it.
