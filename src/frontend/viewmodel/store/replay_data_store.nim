@@ -460,6 +460,16 @@ type
       ## `inline_value_timeline.InlineValueGate` withholds its values rather
       ## than guessing which stop they are about.
     hasLocalsStamp*: bool
+    localsRequestSeq: int
+      ## How many `ct/load-locals` requests `requestLocals` has sent. Each
+      ## request remembers its number. A refusal, a failure, a dropped answer
+      ## or an answer with no list writes the locals' loading state (and a
+      ## list-less one `loadedForRRTicks`) only while no newer request has
+      ## been sent since (`adoptLocalsAnswer`'s `isCurrent`); an older
+      ## answer asked at the stop still on screen is
+      ## applied, and its rows mark the locals loaded, as before. Requests
+      ## other senders make (the stop loader) are not counted here; each such
+      ## sender tracks its own.
     pendingLocals*: seq[LocalsRequestRecord]
       ## The `ct/load-locals` requests in flight on a host whose answers
       ## arrive asynchronously (the web renderer), KEYED BY THE REQUEST'S
@@ -1256,8 +1266,9 @@ type
   LocalsVerdict* = enum
     ## What `adoptLocalsAnswer` did with a decoded `ct/load-locals` answer.
     lvRefused
-      ## The answer carried no locals list: the locals are marked failed
-      ## (`lsError`) and the rows are left as they were.
+      ## The answer carried no locals list: the rows are left as they were,
+      ## and for the current request (`isCurrent`) the locals are marked
+      ## failed (`lsError`).
     lvDropped
       ## The answer is about a stop the debugger has since left: dropped and
       ## counted in `stops.report`, the rows left as they were.
@@ -1266,7 +1277,7 @@ type
       ## `loadedForRRTicks` names the tick they were asked at.
 
 proc adoptLocalsAnswer*(store: ReplayDataStore; answer: LocalsAnswer;
-                        rrTicks: uint64): LocalsVerdict
+                        rrTicks: uint64; isCurrent = true): LocalsVerdict
   ## Forward-declared: `requestLocals` adopts its own answer.
 
 proc stopStamp*(store: ReplayDataStore): StopStamp
@@ -1291,11 +1302,22 @@ proc requestLocals*(store: ReplayDataStore; rrTicks: uint64;
   ##     which case it is dropped and counted; `onApplied` is then called
   ##     with the applied answer (the StateVM reads its origin summaries);
   ##   * a refused request (`responseSucceeded` false) or a failed future
-  ##     marks the locals failed and leaves the rows;
+  ##     leaves the rows and, for the newest request (below), marks the
+  ##     locals failed;
   ##   * a successful answer with NO `locals` list leaves the rows as they
-  ##     are and marks the locals loaded at `rrTicks`. This is what the
+  ##     are and, for the newest request (below), marks the locals loaded at
+  ##     `rrTicks`. This is what the
   ##     stand-in transport's empty auto-reply (`{}`) produces, and front-ends
   ##     that fill the rows by other means rely on it.
+  ##
+  ## A refusal, a failure, a dropped answer or an answer with no list writes
+  ## the loading state only for the NEWEST request (`localsRequestSeq`): for
+  ## an older request that lands after a newer one was sent it writes
+  ## neither `lsIdle` nor `lsError`, and an older answer with no list writes
+  ## nothing at all, so while the newer request is out its `lsLoading`
+  ## stands. An older answer asked at the stop still on screen is applied as
+  ## above whenever it lands, even after the newer answer, and its rows mark
+  ## the locals loaded, as before (`adoptLocalsAnswer`'s `isCurrent`).
   ##
   ## The backend expects the full ``CtLoadLocalsArguments`` set
   ## (rrTicks, countBudget, minCountLimit, depthLimit,
@@ -1343,6 +1365,8 @@ proc requestLocals*(store: ReplayDataStore; rrTicks: uint64;
     return
 
   store.requestTracker.markPending(key, argsStr)
+  inc store.localsRequestSeq
+  let requestSeq = store.localsRequestSeq
   store.locals.loadingState.val = lsLoading
 
   let args = store.localsLoadArgs(rrTicks, watchExpressions, countBudget,
@@ -1357,22 +1381,26 @@ proc requestLocals*(store: ReplayDataStore; rrTicks: uint64;
   async_compat.onComplete(fut,
     onSuccess = proc(resp: JsonNode) =
       s.requestTracker.markComplete(key, argsStr)
+      let isCurrent = s.localsRequestSeq == requestSeq
       if not responseSucceeded(resp):
-        s.locals.loadingState.val = lsError
+        if isCurrent:
+          s.locals.loadingState.val = lsError
         return
       var answer = localsAnswerOf(responseBody(resp))
       if not answer.ok:
         # No list to adopt: the rows stay; the request itself succeeded.
-        s.locals.loadingState.val = lsIdle
-        s.locals.loadedForRRTicks.val = ticks
+        if isCurrent:
+          s.locals.loadingState.val = lsIdle
+          s.locals.loadedForRRTicks.val = ticks
         return
       answer.requestedAt = requestedAt
-      if s.adoptLocalsAnswer(answer, ticks) == lvApplied and
+      if s.adoptLocalsAnswer(answer, ticks, isCurrent) == lvApplied and
           not onApplied.isNil:
         onApplied(answer),
     onError = proc(message: string) =
       s.requestTracker.markComplete(key, argsStr)
-      s.locals.loadingState.val = lsError,
+      if s.localsRequestSeq == requestSeq:
+        s.locals.loadingState.val = lsError,
   )
 
 proc applyCalltraceResponse*(store: ReplayDataStore; body: JsonNode): int
@@ -1807,24 +1835,44 @@ proc applyLocalsResponse*(store: ReplayDataStore;
   true
 
 proc adoptLocalsAnswer*(store: ReplayDataStore; answer: LocalsAnswer;
-                        rrTicks: uint64): LocalsVerdict =
+                        rrTicks: uint64; isCurrent = true): LocalsVerdict =
   ## Adopt one decoded `ct/load-locals` answer (`localsAnswerOf`), asked at
   ## `rrTicks` and stamped with the stop it was sent at
   ## (`answer.requestedAt`, from `stopStamp`). The one rule for what an
   ## answer does to the locals:
   ##
-  ##   * no locals list: `lsError`, rows untouched (`lvRefused`);
-  ##   * otherwise `lsIdle`, then `applyLocalsResponse` reconciles it against
+  ##   * no locals list: rows untouched (`lvRefused`), and `lsError` for the
+  ##     current request;
+  ##   * otherwise `lsIdle` for the current request, then
+  ##     `applyLocalsResponse` reconciles it against
   ##     the current stop: dropped and counted when the debugger has moved
   ##     (`lvDropped`), or written, with `loadedForRRTicks = rrTicks`
   ##     (`lvApplied`).
   ##
+  ## `isCurrent` says whether the answer belongs to a request its sender
+  ## still counts as current: for `requestLocals`, its newest
+  ## (`localsRequestSeq`); for the stop loader, one whose key it still
+  ## holds for the pane (`StopLoader.sentFor`). The key names the stop, the
+  ## watch list and the budget, so a newer request with the same key holds
+  ## it as well, and a request with another key, closing the pane or a
+  ## process switch lets go of it until that key is sent again. For any
+  ## other answer a refusal writes
+  ## no `lsError` and a dropped answer no `lsIdle`, so while a newer request
+  ## is out its `lsLoading` stands. An answer to an older request asked at
+  ## the stop still on screen is applied, as before, whenever it lands, even
+  ## after the newer answer: it is reconciled against the current stop, its
+  ## rows are written over those on screen and `loadedForRRTicks` names
+  ## their tick, and writing rows marks them loaded (`updateLocals`, the one
+  ## row writer).
+  ##
   ## Origin summaries are the caller's: they belong to the StateVM, which
   ## the store does not know.
   if not answer.ok:
-    store.locals.loadingState.val = lsError
+    if isCurrent:
+      store.locals.loadingState.val = lsError
     return lvRefused
-  store.locals.loadingState.val = lsIdle
+  if isCurrent:
+    store.locals.loadingState.val = lsIdle
   if not store.applyLocalsResponse(answer.rows, answer.requestedAt):
     return lvDropped
   store.locals.loadedForRRTicks.val = rrTicks

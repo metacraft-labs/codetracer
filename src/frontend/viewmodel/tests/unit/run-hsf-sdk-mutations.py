@@ -39,6 +39,9 @@ ONE ARM PER CLAIM, each naming the case that must die:
   | CT1 | every call-trace row is given the same call key | "every call-trace row carries its own call key" |
   | SE  | a failed call's Error return is dropped from its row | "a failed call's return is drawn as its error" |
   | CK  | following the debugger's call undoes a row click | test_calltrace_follows_debugger: "the clicked call stays marked at the stop the jump lands on" |
+  | LC  | an older locals answer ends the newer request's loading state | test_stop_loader: "an older answer about a stop since left leaves the newer request loading" |
+  | LS  | a failed load at a new stop shows the last stop's values as this one's | test_stop_loader: "a refused answer at a new stop clears the last stop's rows" |
+  | LR  | the store's own locals request takes every answer for its newest | test_locals_store_decode: "an older refused or list-less answer leaves the newer request loading" |
 
 VD3 GUARDS THE MODEL, NOT THE DRAWING. Every front-end draws an added binding
 and a modified one alike, in the changed-value style
@@ -98,11 +101,12 @@ STORE = "src/frontend/viewmodel/store/replay_data_store.nim"
 T_LOADER = "src/frontend/viewmodel/tests/unit/test_stop_loader.nim"
 T_JOBS = "src/frontend/viewmodel/tests/unit/test_hsf_sdk_jobs.nim"
 T_FOLLOW = "src/frontend/viewmodel/tests/unit/test_calltrace_follows_debugger.nim"
-SUITES = [T_LOADER, T_JOBS, T_FOLLOW]
+T_DECODE = "src/frontend/viewmodel/tests/unit/test_locals_store_decode.nim"
+SUITES = [T_LOADER, T_JOBS, T_FOLLOW, T_DECODE]
 BACKENDS = ["c", "js"]
 
 TOUCHED = [STOPLOADER, FLOWVM, FLOWTEXT, ADAPTER, CHANGES, STATEVM, CALLTRACEVM,
-           EVENTLOGVM, STORE, T_LOADER, T_JOBS, T_FOLLOW]
+           EVENTLOGVM, STORE, T_LOADER, T_JOBS, T_FOLLOW, T_DECODE]
 CONTROL_HASHES = HERE / "hsf-sdk-mutation-control.sha256"
 
 SUITE_TIMEOUT = 2400
@@ -126,6 +130,9 @@ K_EVENTJUMP = "an event-log row's click jumps to that event"
 K_CALLKEY = "every call-trace row carries its own call key"
 K_ERRORRETURN = "a failed call's return is drawn as its error"
 K_CLICKKEEPS = "the clicked call stays marked at the stop the jump lands on"
+K_SUPERSEDED = "an older answer about a stop since left leaves the newer request loading"
+K_STALEROWS = "a refused answer at a new stop clears the last stop's rows"
+K_OLDREFUSAL = "an older refused or list-less answer leaves the newer request loading"
 
 NAMED_CASES = {
     K_LOCALS: T_LOADER, K_FLOW: T_LOADER,
@@ -134,6 +141,8 @@ NAMED_CASES = {
     K_KEPT: T_JOBS, K_CALLJUMP: T_JOBS, K_EVENTJUMP: T_JOBS,
     K_CALLKEY: T_JOBS, K_ERRORRETURN: T_JOBS,
     K_CLICKKEEPS: T_FOLLOW,
+    K_SUPERSEDED: T_LOADER, K_STALEROWS: T_LOADER,
+    K_OLDREFUSAL: T_DECODE,
 }
 
 BT_SELFTEST = "BlockTracer tools/journeys/selftest.mjs"
@@ -152,9 +161,11 @@ class Arm:
 
 ARMS = [
     Arm(
-        "J", STOPLOADER,
-        "      if not store.applyLocalsResponse(answer.rows, answer.requestedAt):\n",
-        "      if true:\n",
+        # Re-aimed: the stop loader adopts its answer through the store's one
+        # rule (`adoptLocalsAnswer`), so the apply it guards lives there.
+        "J", STORE,
+        "  if not store.applyLocalsResponse(answer.rows, answer.requestedAt):\n",
+        "  if true:\n",
         K_LOCALS,
         "**THE LOCALS ANSWER IS THROWN AWAY.** The request is sent and "
         "answered, and the pane keeps whatever it last showed: every step "
@@ -307,6 +318,43 @@ ARMS += [
         "deeper frame. BlockTracer's journey 25 reads the clicked row back on "
         "the live page",
         "CK/the-follow-overrides-a-row-click",
+    ),
+]
+
+ARMS += [
+    Arm(
+        "LC", STORE,
+        "  if isCurrent:\n    store.locals.loadingState.val = lsIdle\n",
+        "  if true:\n    store.locals.loadingState.val = lsIdle\n",
+        K_SUPERSEDED,
+        "**AN OLDER LOCALS ANSWER ENDS THE NEWER REQUEST'S LOADING STATE.** A "
+        "move sends a new request while the last one is still out; the older "
+        "answer, dropped as being about a stop the user left, still marks the "
+        "locals loaded, and the pane stops saying it is loading the stop on "
+        "screen",
+        "LC/an-older-answer-ends-the-newer-load",
+    ),
+    Arm(
+        "LS", STOPLOADER,
+        "    if store.locals.loadedForRRTicks.val != ticks:\n",
+        "    if false:\n",
+        K_STALEROWS,
+        "**A FAILED LOAD SHOWS THE LAST STOP'S VALUES AS THIS ONE'S.** The "
+        "engine refuses the locals at the new stop, the pane says the load "
+        "failed, and the rows it keeps showing are the previous stop's",
+        "LS/a-failed-load-keeps-the-last-stops-rows",
+    ),
+    Arm(
+        "LR", STORE,
+        "      let isCurrent = s.localsRequestSeq == requestSeq\n",
+        "      let isCurrent = true\n",
+        K_OLDREFUSAL,
+        "**THE STORE'S OWN LOCALS REQUEST TAKES AN OLDER ANSWER FOR ITS NEWEST.** "
+        "A move sends a new request while the last one is still out; the older "
+        "request's late refusal marks the locals failed, or its late answer with "
+        "no list marks them loaded at the old tick, while the stop on screen is "
+        "still loading",
+        "LR/an-older-answer-ends-the-stores-newer-load",
     ),
 ]
 

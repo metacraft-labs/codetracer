@@ -15,7 +15,7 @@
 ##
 ## | Pane                  | Request                          | Applied by |
 ## | --------------------- | -------------------------------- | ---------- |
-## | `spLocals`            | `ct/load-locals`, the GUI's budgets (`localsLoadArgs`) and the state pane's watch list | `ReplayDataStore.applyLocalsResponse`, against the stop it was SENT at (PLAT-29), and `StateVM.updateOriginSummaries` |
+## | `spLocals`            | `ct/load-locals`, the GUI's budgets (`localsLoadArgs`) and the state pane's watch list | `ReplayDataStore.adoptLocalsAnswer`, against the stop it was SENT at (PLAT-29): a refusal, a failure or a dropped answer writes the loading state only for a request whose key the loader still holds for the pane (`sentFor`; the key names the stop, the watch list and the budget, so a newer request with the same key holds it as well, and a request with another key, closing the pane or a process switch lets go of it until that key is sent again), and an answer to one whose key it no longer holds, asked at the stop still on screen, is applied and marks the locals loaded, as before; the loader itself clears rows loaded at another tick when a request whose key it holds at the stop is refused or fails; and `StateVM.updateOriginSummaries` |
 ## | `spCallStackFallback` | `stackTrace`, only when the recording has no call trace | `CalltraceVM.fallbackStack` (PLAT-47) |
 ## | `spFlow`              | `ct/load-flow` with the `call` query at the stop, once per stop and view granularity (`FlowVM.flowMode`) | `FlowVM.applyFlowUpdate` (`FlowVM.requestWindow`) |
 ## | `spDiffFlow`          | `ct/load-flow` with `flowMode: diff`, ONCE per session, when the session has a diff (`FlowVM.diffSession`) | `FlowVM.applyDiffFlowUpdate` (`FlowVM.requestDiffFlow`) |
@@ -273,6 +273,14 @@ proc loadLocals(l: StopLoader; key: string) =
   let args = store.localsLoadArgs(ticks, l.watchList(), countBudget = budget)
   let requestedAt = store.stopStamp()
   let loader = l
+  proc clearRowsOfAnotherTick() =
+    ## A request whose key the loader holds at this stop was refused or
+    ## failed. Rows loaded at another tick are not this stop's, so they go
+    ## rather than stand in for it; rows loaded at this tick stay. This is the loader's
+    ## rule: the store's (`adoptLocalsAnswer`) leaves the rows as they are.
+    if store.locals.loadedForRRTicks.val != ticks:
+      store.locals.locals.val = @[]
+      store.locals.watches.val = @[]
   store.locals.loadingState.val = lsLoading
   onComplete(store.backend.send("ct/load-locals", args),
     onSuccess = proc(resp: JsonNode) =
@@ -281,28 +289,19 @@ proc loadLocals(l: StopLoader; key: string) =
         if responseSucceeded(resp): localsAnswerOf(responseBody(resp))
         else: LocalsAnswer()
       answer.requestedAt = requestedAt
-      if not answer.ok:
-        if isCurrent:
-          if store.locals.loadedForRRTicks.val != ticks:
-            store.locals.locals.val = @[]
-            store.locals.watches.val = @[]
-          store.locals.loadingState.val = lsError
-        loader.settle(spLocals, key, plsFailed)
-        return
-      if isCurrent:
-        store.locals.loadingState.val = lsIdle
-      if not store.applyLocalsResponse(answer.rows, answer.requestedAt):
-        loader.settle(spLocals, key, plsDropped)
-        return
-      store.locals.loadedForRRTicks.val = ticks
-      if not loader.session.stateVM.isNil:
+      if not answer.ok and isCurrent:
+        clearRowsOfAnotherTick()
+      let outcome =
+        case store.adoptLocalsAnswer(answer, ticks, isCurrent)
+        of lvRefused: plsFailed
+        of lvDropped: plsDropped
+        of lvApplied: plsApplied
+      if outcome == plsApplied and not loader.session.stateVM.isNil:
         loader.session.stateVM.updateOriginSummaries(answer.origins)
-      loader.settle(spLocals, key, plsApplied),
+      loader.settle(spLocals, key, outcome),
     onError = proc(message: string) =
       if loader.sentFor[spLocals] == key:
-        if store.locals.loadedForRRTicks.val != ticks:
-          store.locals.locals.val = @[]
-          store.locals.watches.val = @[]
+        clearRowsOfAnotherTick()
         store.locals.loadingState.val = lsError
       loader.settle(spLocals, key, plsFailed))
 
