@@ -4228,6 +4228,45 @@ src/frontend/viewmodel/views/isonim_agent_harbor_inbox_view.nim :: "ct-switch-bu
 src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: "ct-switch-button terminal-raw-overlay-btn"
 ```
 
+### D-128: A message says what happened in plain words, and what to do
+
+Nikolay, 2026-12-27, of the Extensions page's "Marketplace unreachable at
+https://marketplace.codetracer.com": "does this message need to be so
+long?" Half of it was a web address the title row already shows beside
+"Extensions Marketplace", and "unreachable" is a word from a network log.
+
+- **Plain words, short.** A message says what happened as a person would
+  say it, in one short line: "Can't reach the marketplace." It says what to
+  do when the user can do something and the page does not already show it
+  ("Install from the terminal: ct extensions install acme.lens"). When the
+  action is a button right beside the message (Refresh), the message does
+  not repeat it.
+- **Technical words go to the log.** Web addresses, HTTP statuses, raw
+  error text, checksums, file paths and ids the page already shows are not
+  in the message. The page writes them to the log (`[extensions] …`, the
+  developer console in the browser and desktop app, stderr in the native
+  one), where someone fixing the problem looks. A file being installed is
+  named by its file name, not its path.
+- **One wording everywhere.** The Extensions page's messages are one list
+  in `extensions_page_vm.nim` (`Msg…`), and `plainExtensionsError` turns
+  the extensions client's terminal-style errors into them, so the desktop,
+  native and browser front ends say the same thing. Anything it does not
+  know still says what failed ("Couldn't install it. The log has the
+  details."), never the raw text. The `ct extensions` command keeps its
+  technical wording: it is read in a terminal.
+- **The message and Refresh are one group.** They sit at the right of the
+  title row and wrap to a line of their own together, so Refresh never
+  stands alone under a message that fitted beside the title (D-125).
+
+```guard
+src/frontend/viewmodel/viewmodels/extensions_page_vm.nim :: MsgMarketplaceUnreachable* = "Can't reach the marketplace."
+src/frontend/viewmodel/viewmodels/extensions_page_vm.nim :: proc plainExtensionsError*(raw: string; action: ExtensionsErrorAction;
+src/frontend/ui/extensions_page.nim :: return ExtensionsSearchReply(ok: false, error: MsgMarketplaceUnreachable)
+src/frontend/host/extensions_port_native.nim :: plainExtensionsError(raw, action, integrityFailure)
+src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: r.setAttribute(titleActions, "class", "ct-ext-title-actions")
+src/frontend/styles/components/extensions_page.styl :: .ct-ext-title-actions
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have
@@ -4254,6 +4293,9 @@ no guard. Reviewers and agents apply them by hand.
 - **Panel spacing:** 8px top, a 24px toolbar row with 24px controls 6px
   apart, 8px under it, 8px sides, nothing cut (D-121). After any change to a panel, run
   `node ci/test/panel-spacing.cjs --port <port>`; it must pass.
+- **Messages:** plain words, one short line: what happened and, when the
+  user can act, what to do. No web addresses, raw error text, checksums or
+  paths in a message; those go to the log (D-128).
 - **Tooltips:** give every new icon-only control a `title`, saying what it does.
   `views/tooltips.nim` shows it in the design system's Tooltip.
 - **Arrows:** a menu, dropdown or fold-out shows a Design System chevron, never

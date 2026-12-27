@@ -251,7 +251,12 @@ proc renderExtensionsPage*[R, E](
       r.setAttribute(banner, "class", "ct-ext-banner ct-ext-banner-hidden")
       r.setAttribute(banner, "title", "")
       r.setTextContent(bannerText, "")
-  r.appendChild(titleRow, banner)
+
+  # The message and Refresh are one group: they wrap to the next line
+  # together, never Refresh alone under a message (D-128, D-125).
+  let titleActions = r.createElement("div")
+  r.setAttribute(titleActions, "class", "ct-ext-title-actions")
+  r.appendChild(titleActions, banner)
 
   let refreshBtn = r.createElement("button")
   r.setAttribute(refreshBtn, "class", "ct-button-md-secondary")
@@ -260,7 +265,8 @@ proc renderExtensionsPage*[R, E](
   r.addEventListener(refreshBtn, "click", proc() =
     vm.refreshCatalog()
   )
-  r.appendChild(titleRow, refreshBtn)
+  r.appendChild(titleActions, refreshBtn)
+  r.appendChild(titleRow, titleActions)
   r.appendChild(header, titleRow)
 
   # Search input

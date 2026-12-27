@@ -233,6 +233,68 @@ proc describePermission*(capability: string; grantState = "undecided"): Extensio
       grantState: grantState,
     )
 
+# ---------------------------------------------------------------------------
+# Messages in plain words (D-128)
+# ---------------------------------------------------------------------------
+#
+# The page's message pill sits in the title row, beside Refresh. It says what
+# happened in a few plain words and, when the user can do something, what to
+# do. It never carries a web address (the title row already shows the
+# marketplace's), raw error text, a checksum or a file path: the port writes
+# those to the log. The same wording on the desktop and in the browser.
+
+type ExtensionsErrorAction* = enum
+  eaSearch     ## loading the marketplace list
+  eaDetail     ## loading one extension's page
+  eaInstall    ## installing from the marketplace or a file
+  eaUpdate
+  eaChange     ## turning on/off, uninstalling, a permission choice
+
+const
+  MsgMarketplaceUnreachable* = "Can't reach the marketplace."
+  MsgMarketplaceUnreadable* = "Can't read the marketplace's reply."
+  MsgOfflineNothingSaved* = "Offline, and nothing saved to show."
+  MsgDetailUnavailable* = "Can't load this extension."
+  MsgNotInstalled* = "This extension isn't installed."
+  MsgDownloadFailed* = "Download failed. Try again."
+  MsgFailedSafetyCheck* = "Not installed: the download failed its safety check."
+  MsgNoVersion* = "No version of this extension to install."
+  MsgNotAPackage* = "This file isn't an extension package."
+  MsgFileNotFound* = "File not found."
+  MsgNothingToUpdate* = "Nothing to update."
+  MsgChoiceNotSaved* = "Couldn't save your choice."
+
+proc plainExtensionsError*(raw: string; action: ExtensionsErrorAction;
+                           integrityFailure = false): string =
+  ## Turns an extensions client's error (written for the terminal: addresses,
+  ## ids, digests) into the page's plain message. The caller logs `raw`.
+  let r = raw.toLowerAscii
+  if integrityFailure or "sha-256" in r or "cannot verify" in r or
+      "refusing package download" in r or "signature" in r:
+    return MsgFailedSafetyCheck
+  if "unreachable" in r or "timed out" in r or "connection" in r:
+    return MsgMarketplaceUnreachable
+  if "offline mode" in r:
+    return (if action == eaDetail: MsgDetailUnavailable else: MsgOfflineNothingSaved)
+  if "invalid marketplace" in r or "marketplace json" in r:
+    return MsgMarketplaceUnreadable
+  if "not installed" in r:
+    return MsgNotInstalled
+  if "download failed" in r:
+    return MsgDownloadFailed
+  if "no published versions" in r or ("version" in r and "not found" in r):
+    return MsgNoVersion
+  if "archive not found" in r:
+    return MsgFileNotFound
+  if "archive" in r or "plugin.json" in r or "manifest" in r:
+    return MsgNotAPackage
+  case action
+  of eaSearch: MsgMarketplaceUnreachable
+  of eaDetail: MsgDetailUnavailable
+  of eaInstall: "Couldn't install it. The log has the details."
+  of eaUpdate: "Couldn't update it. The log has the details."
+  of eaChange: "Couldn't change it. The log has the details."
+
 proc compareVersionsSimple(a, b: string): int =
   proc parseNums(s: string): seq[int] =
     for part in s.split('-')[0].split('.'):
@@ -540,7 +602,8 @@ proc installFromArchive*(vm: ExtensionsPageVM; archivePath: string; expectedSha2
     return false
   vm.busyExtensionId.val = archivePath
   vm.errorMessage.val = ""
-  vm.statusMessage.val = "Installing archive " & archivePath & "..."
+  # The file's name, not its whole path (D-128).
+  vm.statusMessage.val = "Installing " & archivePath.rsplit({'/', '\\'}, maxsplit = 1)[^1] & "..."
   let reply = vm.port.installLocalProc(archivePath, expectedSha256)
   vm.busyExtensionId.val = ""
   if not reply.ok:

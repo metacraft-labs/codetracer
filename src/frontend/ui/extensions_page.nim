@@ -51,6 +51,13 @@ when defined(js):
     })()
   """.}
 
+  proc jsLogWarn(msg: cstring) {.importjs: "console.warn(#)".}
+
+  proc logExtensionsError(what: string) =
+    ## The technical side of a page message (D-128): the address, the HTTP
+    ## status, the parser's words. The page itself shows plain words.
+    jsLogWarn(cstring("[extensions] " & what))
+
   proc jsSyncGetText(url: cstring): JsObject {.importjs: """
     (function(u) {
       try {
@@ -103,7 +110,8 @@ when defined(js):
         if sort.len > 0: qs.add("&sort=" & sort)
         let r = jsSyncGetText(cstring(baseUrl & "/v1/extensions/search" & qs))
         if not r.ok.to(bool):
-          return ExtensionsSearchReply(ok: false, error: "Marketplace unreachable at " & baseUrl)
+          logExtensionsError("marketplace unreachable at " & baseUrl & " (status " & $r.status.to(int) & ")")
+          return ExtensionsSearchReply(ok: false, error: MsgMarketplaceUnreachable)
         try:
           let j = parseJson($r.body.to(cstring))
           var items: seq[ExtensionCardItem] = @[]
@@ -132,13 +140,16 @@ when defined(js):
             categories: parseStrSeq(j, "categories"),
           )
         except CatchableError as e:
-          ExtensionsSearchReply(ok: false, error: "Invalid marketplace JSON: " & e.msg),
+          logExtensionsError("invalid marketplace search reply from " & baseUrl & ": " & e.msg)
+          ExtensionsSearchReply(ok: false, error: MsgMarketplaceUnreadable),
       detailProc: proc(id: string): ExtensionsDetailReply =
         if not isValidExtensionId(id):
-          return ExtensionsDetailReply(ok: false, error: "Invalid extension id")
+          logExtensionsError("invalid extension id '" & id & "'")
+          return ExtensionsDetailReply(ok: false, error: MsgDetailUnavailable)
         let r = jsSyncGetText(cstring(baseUrl & "/v1/extensions/" & id))
         if not r.ok.to(bool):
-          return ExtensionsDetailReply(ok: false, error: "Failed to load extension " & id)
+          logExtensionsError("could not load extension " & id & " from " & baseUrl & " (status " & $r.status.to(int) & ")")
+          return ExtensionsDetailReply(ok: false, error: MsgDetailUnavailable)
         try:
           let j = parseJson($r.body.to(cstring))
           var vers: seq[ExtensionVersionRow] = @[]
@@ -192,7 +203,8 @@ when defined(js):
             ),
           )
         except CatchableError as e:
-          ExtensionsDetailReply(ok: false, error: "Invalid detail JSON: " & e.msg),
+          logExtensionsError("invalid detail reply for " & id & ": " & e.msg)
+          ExtensionsDetailReply(ok: false, error: MsgDetailUnavailable),
       listInstalledProc: proc(): seq[InstalledExtensionItem] =
         for v in installedStore[].values:
           result.add(v),
@@ -200,22 +212,22 @@ when defined(js):
         ExtensionActionReply(
           ok: false,
           integrityFailure: true,
-          error: "Installing extensions is not available in the web build: " &
-                 "package signatures are verified only by the native client " &
-                 "(ct extensions install " & id & ")",
+          # Package signatures are verified only by the native client, so
+          # this page sends the user to the terminal (D-128: plain words).
+          error: "Install from the terminal: ct extensions install " & id,
         ),
       updateProc: proc(id: string): ExtensionActionReply =
-        ExtensionActionReply(ok: false, error: "Use Install to update in web mode"),
+        ExtensionActionReply(ok: false, error: "Update from the terminal: ct extensions update " & id),
       toggleEnabledProc: proc(id: string; enabled: bool): ExtensionActionReply =
         if installedStore[].hasKey(id):
           installedStore[][id].enabled = enabled
           return ExtensionActionReply(ok: true, message: id & (if enabled: " enabled" else: " disabled"))
-        ExtensionActionReply(ok: false, error: "Extension not installed"),
+        ExtensionActionReply(ok: false, error: MsgNotInstalled),
       uninstallProc: proc(id: string): ExtensionActionReply =
         if installedStore[].hasKey(id):
           installedStore[].del(id)
           return ExtensionActionReply(ok: true, message: "Uninstalled " & id)
-        ExtensionActionReply(ok: false, error: "Extension not installed"),
+        ExtensionActionReply(ok: false, error: MsgNotInstalled),
       setCapabilityGrantProc: proc(id, cap: string; grant: bool): ExtensionActionReply =
         grantStore[][id & ":" & cap] = if grant: "granted" else: "revoked"
         ExtensionActionReply(ok: true),
