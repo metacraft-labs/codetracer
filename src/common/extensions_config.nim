@@ -291,13 +291,20 @@ proc renderExtensionsTomlSection*(cfg: ExtensionsConfig): string =
 
 proc saveExtensionsConfigToml*(path: string; cfg: ExtensionsConfig) =
   ## Updates or appends the `[extensions]` section in `config.toml`,
-  ## preserving all other sections and comments.
-  createDir(path.parentDir)
+  ## preserving all other sections and comments. Read and written through
+  ## `config_file_write`, in place through any symlink a user keeps the file
+  ## behind (dotfiles), and refused if the file changed on disk in between.
+  ## Raises `IOError` when the file cannot be read or written.
   let sectionBlock = renderExtensionsTomlSection(cfg)
-  if not fileExists(path):
-    writeFile(path, sectionBlock)
+  let current = readConfigFile(path)
+  if not current.ok:
+    raise newException(IOError, current.message)
+  if not current.exists:
+    let created = writeConfigFile(path, sectionBlock, current.stamp)
+    if not created.ok:
+      raise newException(IOError, created.message)
     return
-  let existing = readFile(path)
+  let existing = current.text
   var outLines: seq[string] = @[]
   var inExt = false
   var replaced = false
@@ -319,4 +326,6 @@ proc saveExtensionsConfigToml*(path: string; cfg: ExtensionsConfig) =
     if outLines.len > 0 and outLines[^1].len > 0:
       outLines.add("")
     outLines.add(sectionBlock.strip(leading = false, chars = {'\n'}))
-  writeFile(path, outLines.join("\n") & "\n")
+  let written = writeConfigFile(path, outLines.join("\n") & "\n", current.stamp)
+  if not written.ok:
+    raise newException(IOError, written.message)
