@@ -4090,7 +4090,9 @@ on one line when it fits; otherwise go to 2, 3, 4 rows that stay readable.
 - **Where it applies today.** Verification result bar; Sequence Diagram
   footer (summary + legend; the legend's items also wrap, so nothing runs
   past the pane's edge); Value origin hop card (location + confidence);
-  Problems bar (counts + filter buttons).
+  Problems bar (counts + filter buttons); VCS toolbar ("Unified Diff" and
+  Refresh: Refresh takes a line of its own, at the left, in a narrow column;
+  a button's label is cut with "…", never broken, part97).
 - **Checked automatically.** `ci/test/panel-spacing.cjs` rule 6 opens every
   panel and fails when a text that would fit on one line of its row breaks
   into lines beside a neighbour, as the panel is and with each row squeezed
@@ -4102,6 +4104,7 @@ src/frontend/styles/components/verification.styl :: min-width: unquote("min(10re
 src/frontend/styles/components/sequence_diagram.styl :: .ct-seq-footer-summary
 src/frontend/styles/components/origin_chain_panel.styl :: flex: 1 1 auto !important
 src/frontend/styles/components/problems.styl :: D-125: the bar wraps, not the words.
+src/frontend/styles/components/vcs.styl :: D-125, the row wraps, not its words
 ci/test/panel-spacing.cjs :: globalThis.__ctFindSqueezes = function (c) {
 ```
 

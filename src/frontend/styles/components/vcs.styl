@@ -254,14 +254,38 @@ VCS_BRANCH_PICKER_INSET = PANEL_INSET
 // Unified diff mode toggle
 // ---------------------------------------------------------------------------
 
+// A toolbar button's label never breaks (D-125): one line, and cut with "…"
+// only when the button alone is wider than its line.  A block, not
+// `inline-flex`: the "…" applies to a block's own text, not to a flex item's.
+// The line height is the button's inside height, so the label stays centred.
+vcs-toolbar-label()
+  display: inline-block
+  flex: 0 1 auto
+  min-width: 0
+  max-width: 100%
+  white-space: nowrap
+  overflow: hidden
+  text-overflow: ellipsis
+  line-height: "calc(%s - 2 * %s)" % (CONTROL_HEIGHT_MD BUTTON_BORDER_WIDTH)
+  text-align: center
+
 // The panel's second toolbar row (D-121): 24px buttons 6px apart, 8px in
 // from both sides, 8px down to the line under it, nothing above it (the
 // branch row's 8px is the gap).  It was 4.5px / 8px of its own around 20px
 // buttons.
+//
+// D-125, the row wraps, not its words: in a column too narrow for both
+// buttons, Refresh moves to a line of its own 6px below (it broke "Unified
+// Diff" into two lines instead, in the 100px VCS column of the Linux VM's
+// layout).  `space-between`, not `margin-left: auto` on Refresh: it keeps
+// Refresh at the right end while both share the line, and puts it at the left,
+// under the first button, once it has a line of its own.
 .vcs-diff-toggle
   flex: 0 0 auto
   display: flex
+  flex-wrap: wrap
   align-items: center
+  justify-content: space-between
   gap: CONTROL_GAP
   box-sizing: border-box
   min-height: "calc(%s + %s)" % (CONTROL_HEIGHT_MD PANEL_INSET)
@@ -273,8 +297,6 @@ VCS_BRANCH_PICKER_INSET = PANEL_INSET
   // The toolbar button size (D-121; it was the 20px small size).
   height: CONTROL_HEIGHT_MD
   box-sizing: border-box
-  display: inline-flex
-  align-items: center
   padding: 0 0.625em
   // 6px, the button corners (CONTROL_RADIUS, button.styl).
   border-radius: CONTROL_RADIUS
@@ -282,6 +304,7 @@ VCS_BRANCH_PICKER_INSET = PANEL_INSET
   control-button()
   user-select: none
   font-size: 0.75em
+  vcs-toolbar-label()
 
   &:hover
     control-button-hover()
@@ -293,14 +316,12 @@ VCS_BRANCH_PICKER_INSET = PANEL_INSET
 // It overrides the standalone `.vcs-refresh` bottom-bar presentation below,
 // and is a button like the toggle beside it: same size, same look.
 .vcs-diff-toggle .vcs-refresh
-  margin-left: auto
   height: CONTROL_HEIGHT_MD
-  display: inline-flex
-  align-items: center
   box-sizing: border-box
   padding: 0 0.625em
   border-radius: CONTROL_RADIUS
   control-button()
+  vcs-toolbar-label()
 
   &:hover
     control-button-hover()
