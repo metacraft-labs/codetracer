@@ -26,8 +26,9 @@
   margin-top -0.0625rem
   margin-bottom -0.0625rem
   padding 0
-  // #menu has gap: 0.5em between flex children. Negative margin brings the
-  // effective gap between the omnibox and the "+" button down to 0.25em.
+  // #menu keeps CONTROL_GAP (6px, menu_bar.styl) between its flex children.
+  // The negative margin takes 0.25em off it before this bar. The caption
+  // strip's rule below (`#session-tab-bar:not(.ah-tab-strip)`) sets it to 0.
   margin-left calc(0.25em - 0.5em)
   z-index 21  // Above #menu (z-index 20) so tabs are clickable
   -webkit-app-region drag  // Empty bar area is draggable; child tabs/buttons override with no-drag
@@ -643,11 +644,11 @@ body[data-agent-harbor-session-shown] > #welcomeScreen
 // CTF-M3 4e (ACI-AREQ10): the CAPTION STRIP is right-aligned: its tabs, the
 // "+", the Agent Harbor item and the inbox group sit together at the bar's
 // right end, docked to the window buttons, and grow leftwards towards the
-// omnibox. The caption bar's 0.5em gap before it is the room always kept
-// clear before the omnibox: once the strip would reach it, the tabs go to
-// rows (or behind the overflow button). Scoped to the caption strip's own
-// bar (`#session-tab-bar`), and not to an Agent Harbor strip drawn there
-// (`.ah-tab-strip`: the initiative tab bar takes that id and slot; the
+// omnibox. The caption bar's gap before it (CONTROL_GAP, 6px) is the room
+// always kept clear before the omnibox: once the strip would reach it, the
+// tabs go to rows (or behind the overflow button). Scoped to the caption
+// strip's own bar (`#session-tab-bar`), and not to an Agent Harbor strip drawn
+// there (`.ah-tab-strip`: the initiative tab bar takes that id and slot; the
 // sessions bar's line shares the class), which its own fit places, as GPUI
 // does.
 #session-tab-bar:not(.ah-tab-strip)

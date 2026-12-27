@@ -167,9 +167,14 @@ test.describe("CTF-M7: the inbox group in the desktop caption bar", () => {
     expect(item.x - right(add)).toBeLessThanOrEqual(0.5 * em);
     expect(grp.x - right(item)).toBeLessThanOrEqual(0.5 * em);
     expect(add.x).toBeGreaterThan(right(firstTab));
-    // The free room is on the left: the strip starts well after the
-    // omnibox, never closer than the caption bar's 0.5em gap.
-    expect(bar.x - right(omnibox)).toBeGreaterThanOrEqual(0.5 * em - 1);
+    // The free room is on the left: the strip never overlaps the omnibox and
+    // keeps the caption bar's gap after it, less a pixel for rounding. The gap
+    // is `CONTROL_GAP` (widget_constants.styl, `#menu`'s `gap` in
+    // menu_bar.styl): 6px whatever font size the bar inherits. It is written
+    // out here, not read from the page, so that this fails when it is gone.
+    const controlGap = 6;
+    expect(bar.x).toBeGreaterThanOrEqual(right(omnibox));
+    expect(bar.x - right(omnibox)).toBeGreaterThanOrEqual(controlGap - 1);
     expect(firstTab.x - right(omnibox)).toBeGreaterThan(right(bar) - right(grp));
     await ctPage.screenshot({ path: testInfo.outputPath("6-right-aligned.png") });
   });
