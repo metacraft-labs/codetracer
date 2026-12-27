@@ -314,3 +314,31 @@ suite "ExtensionsPageVM and EditorVM virtual tab":
       disposed = true
     check disposed
     echo "CHECKS: 44"
+
+suite "Extensions page messages in plain words (D-128)":
+  test "client errors become short plain messages without addresses or digests":
+    let unreachable = plainExtensionsError(
+      "marketplace unreachable (https://marketplace.codetracer.com): Connection refused", eaSearch)
+    check unreachable == MsgMarketplaceUnreachable
+    check plainExtensionsError(
+      "SHA-256 mismatch against marketplace catalog: expected ab12 got cd34", eaInstall) ==
+      MsgFailedSafetyCheck
+    check plainExtensionsError("download failed from https://x/y.ctext: 500", eaInstall) ==
+      MsgDownloadFailed
+    check plainExtensionsError("extension 'acme.two' is not installed", eaChange) == MsgNotInstalled
+    check plainExtensionsError("archive not found: /tmp/a.ctext", eaInstall) == MsgFileNotFound
+    check plainExtensionsError("malformed plugin.json: bad", eaInstall) == MsgNotAPackage
+    check plainExtensionsError("invalid marketplace search response: eof", eaSearch) ==
+      MsgMarketplaceUnreadable
+    check plainExtensionsError("offline mode enabled and extension metadata is not cached", eaDetail) ==
+      MsgDetailUnavailable
+    # Anything else still says what failed, never the raw text.
+    check plainExtensionsError("something odd at /var/x", eaUpdate) ==
+      "Couldn't update it. The log has the details."
+    # An integrity failure wins whatever the words.
+    check plainExtensionsError("whatever", eaInstall, integrityFailure = true) == MsgFailedSafetyCheck
+    for msg in [MsgMarketplaceUnreachable, MsgMarketplaceUnreadable, MsgOfflineNothingSaved,
+                MsgDetailUnavailable, MsgNotInstalled, MsgDownloadFailed, MsgFailedSafetyCheck,
+                MsgNoVersion, MsgNotAPackage, MsgFileNotFound, MsgNothingToUpdate, MsgChoiceNotSaved]:
+      check "://" notin msg
+      check msg.len <= 60

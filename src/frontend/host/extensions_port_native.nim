@@ -12,6 +12,16 @@ import ../viewmodel/viewmodels/extensions_page_vm
 import ../viewmodel/plugin_host/host
 import ./plugin_processes
 
+proc logged(raw: string) =
+  ## Writes the client's own words (addresses, ids, digests) to the log; the
+  ## page shows plain words instead (D-128).
+  try: stderr.writeLine("[extensions] " & raw)
+  except IOError: discard
+
+proc plainErr(raw: string; action: ExtensionsErrorAction; integrityFailure = false): string =
+  logged(raw)
+  plainExtensionsError(raw, action, integrityFailure)
+
 proc createNativeExtensionsPort*(
     cfg: ExtensionsConfig = loadExtensionsConfig();
     userRoot = "";
@@ -47,7 +57,7 @@ proc createNativeExtensionsPort*(
     searchProc: proc(query, category, sort: string): ExtensionsSearchReply =
       let res = searchMarketplace(activeCfg, query = query, category = category, sort = sort, userRoot = uRoot)
       if not res.ok:
-        return ExtensionsSearchReply(ok: false, error: res.error)
+        return ExtensionsSearchReply(ok: false, error: plainErr(res.error, eaSearch))
       var items: seq[ExtensionCardItem] = @[]
       for it in res.items:
         items.add(ExtensionCardItem(
@@ -78,7 +88,7 @@ proc createNativeExtensionsPort*(
     detailProc: proc(id: string): ExtensionsDetailReply =
       let res = fetchExtensionDetail(activeCfg, id, userRoot = uRoot)
       if not res.ok:
-        return ExtensionsDetailReply(ok: false, error: res.error)
+        return ExtensionsDetailReply(ok: false, error: plainErr(res.error, eaDetail))
       let d = res.detail
       var vers: seq[ExtensionVersionRow] = @[]
       var latestSha = ""
@@ -158,7 +168,7 @@ proc createNativeExtensionsPort*(
         return ExtensionActionReply(
           ok: false,
           integrityFailure: res.integrityFailure,
-          error: res.error,
+          error: plainErr(res.error, eaInstall, res.integrityFailure),
         )
       ExtensionActionReply(
         ok: true,
@@ -177,7 +187,7 @@ proc createNativeExtensionsPort*(
         return ExtensionActionReply(
           ok: false,
           integrityFailure: res.integrityFailure,
-          error: res.error,
+          error: plainErr(res.error, eaInstall, res.integrityFailure),
         )
       ExtensionActionReply(
         ok: true,
@@ -189,10 +199,11 @@ proc createNativeExtensionsPort*(
     updateProc: proc(id: string): ExtensionActionReply =
       let results = updateExtensions(activeCfg, id = id, userRoot = uRoot, componentsRoot = cRoot)
       if results.len == 0:
-        return ExtensionActionReply(ok: false, error: "no extension updated")
+        return ExtensionActionReply(ok: false, error: MsgNothingToUpdate)
       let r = results[0]
       if not r.ok:
-        return ExtensionActionReply(ok: false, integrityFailure: r.integrityFailure, error: r.error)
+        return ExtensionActionReply(ok: false, integrityFailure: r.integrityFailure,
+                                    error: plainErr(r.error, eaUpdate, r.integrityFailure))
       ExtensionActionReply(
         ok: true,
         message: (if r.upgradedFrom.len > 0: "Updated " & r.record.id & " " & r.upgradedFrom & " -> " & r.record.version
@@ -202,15 +213,18 @@ proc createNativeExtensionsPort*(
       ),
     toggleEnabledProc: proc(id: string; enabled: bool): ExtensionActionReply =
       let res = setExtensionEnabled(id, enabled, userRoot = uRoot, componentsRoot = cRoot)
-      ExtensionActionReply(ok: res.ok, error: res.error, message: res.message),
+      ExtensionActionReply(ok: res.ok, message: res.message,
+                           error: (if res.ok: "" else: plainErr(res.error, eaChange))),
     uninstallProc: proc(id: string): ExtensionActionReply =
       let res = uninstallExtension(id, userRoot = uRoot, componentsRoot = cRoot)
-      ExtensionActionReply(ok: res.ok, error: res.error, message: res.message),
+      ExtensionActionReply(ok: res.ok, message: res.message,
+                           error: (if res.ok: "" else: plainErr(res.error, eaChange))),
     capabilityStatesProc: buildCapabilityItems,
     setCapabilityGrantProc: proc(id, capability: string; grant: bool): ExtensionActionReply =
       var cap: Capability
       if not capabilityByName(capability, cap):
-        return ExtensionActionReply(ok: false, error: "unknown capability: " & capability)
+        logged("unknown capability: " & capability)
+        return ExtensionActionReply(ok: false, error: MsgChoiceNotSaved)
       let at = now().utc.format("yyyy-MM-dd'T'HH:mm:ss'Z'")
       var outcome = groNoPlugin
       let err = updateGrantLedger(resolveUserRoot(uRoot), proc(l: var GrantLedger) =
@@ -220,9 +234,11 @@ proc createNativeExtensionsPort*(
           outcome = l.revoke(id, cap, at, "Extensions page")
       )
       if err.len > 0:
-        return ExtensionActionReply(ok: false, error: err)
+        logged(err)
+        return ExtensionActionReply(ok: false, error: MsgChoiceNotSaved)
       if not decisionStands(outcome):
-        return ExtensionActionReply(ok: false, error: "grant decision could not be recorded")
+        logged("grant decision could not be recorded for " & id & " " & capability)
+        return ExtensionActionReply(ok: false, error: MsgChoiceNotSaved)
       if not pHost.isNil:
         let ledger = loadGrantLedger(resolveUserRoot(uRoot)).ledger
         pHost.attachGrantLedger(ledger)

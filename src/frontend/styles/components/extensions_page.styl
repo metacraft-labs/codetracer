@@ -89,11 +89,22 @@ EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
   font-size: ext-rem(type-ui-size-caption-md)
   color: colors-ui-text-primary-body-subtle
 
-// The status message ("Installed …", "Marketplace unreachable …"): a badge,
-// pushed to the right next to Refresh.
+// The message and Refresh: one group at the right of the title row. It
+// wraps to a line of its own as a whole, so Refresh never sits alone under
+// a message that fitted beside the title (D-128).
+.ct-ext-title-actions
+  display: flex
+  align-items: center
+  gap: CONTROL_GAP
+  margin-left: auto
+  flex: 0 1 auto
+  min-width: 0
+  max-width: 100%
+
+// The status message ("Installed …", "Can't reach the marketplace."): a
+// badge, just before Refresh.
 .ct-ext-banner
   ds-badge()
-  margin-left: auto
   max-width: 28rem
   overflow: hidden
   text-overflow: ellipsis
@@ -119,7 +130,6 @@ EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
 // Keeps the row's layout when there is no message, so nothing jumps.
 .ct-ext-banner-hidden
   visibility: hidden
-  margin-left: auto
 
 .ct-ext-search-row
   display: flex
