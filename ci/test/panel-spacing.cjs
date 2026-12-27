@@ -16,6 +16,11 @@
  *      are fine; a cut inside a row-sized box, or at the top of a list that
  *      is not scrolled, is not.  Checked at the panel's place in the layout
  *      and filled to the window.
+ *   6. The row wraps, not the words (D-125): no text breaks into several
+ *      lines while a neighbour still sits beside it on the same line, when
+ *      the text alone would fit on one line of that row.  Whole pieces move
+ *      to the next line first.  Checked as the panel is, and with each row
+ *      of texts squeezed to 320, 240 and 180px (a pane dragged narrow).
  * A panel showing only its centred empty message is skipped (D-78 checks it).
  *
  * RUN IT after every change to a panel, against a window started with
@@ -186,6 +191,48 @@ globalThis.__ctFindCuts = function (c) {
   }
   return out;
 };
+// In-page: texts broken into words beside a neighbour (rule 6, D-125).
+// A text counts when it has two or more lines, its row is a flex row, a
+// neighbour (text, or anything wider than an icon) sits beside it on the
+// same line, and the text on one line would fit in the row's width.
+globalThis.__ctFindSqueezes = function (c) {
+  const vis = el => { const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) return false; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
+  const ownText = el => [...el.childNodes].filter(n => n.nodeType === 3 && n.data.trim());
+  const lineCount = el => { const tops = new Set(); for (const n of ownText(el)) { const rg = document.createRange(); rg.selectNodeContents(n); for (const r of rg.getClientRects()) if (r.width > 1) tops.add(Math.round(r.top)); } return tops.size; };
+  const oneLineWidth = el => { const old = el.style.whiteSpace; el.style.whiteSpace = 'nowrap'; const rg = document.createRange(); rg.selectNodeContents(el); const w = rg.getBoundingClientRect().width; el.style.whiteSpace = old; return w; };
+  const isRow = el => { const cs = getComputedStyle(el); return /flex/.test(cs.display) && !cs.flexDirection.startsWith('column'); };
+  const inner = el => { const cs = getComputedStyle(el); return el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); };
+  const d = el => el.tagName.toLowerCase() + (el.classList.length ? '.' + [...el.classList].slice(0, 2).join('.') : '');
+  const skip = el => el.closest('.monaco-editor, .xterm, svg, canvas');
+  const found = new Map();
+  const scan = (root, at) => {
+    for (const el of root.querySelectorAll('*')) {
+      const par = el.parentElement;
+      if (!par || skip(el) || !ownText(el).length || !isRow(par) || !vis(el)) continue;
+      const n = lineCount(el);
+      if (n < 2) continue;
+      const er = el.getBoundingClientRect();
+      const sib = [...par.children].find(s => { if (s === el || !vis(s)) return false; const r = s.getBoundingClientRect(); return r.top < er.bottom - 2 && r.bottom > er.top + 2 && (r.left >= er.right - 1 || r.right <= er.left + 1) && (s.textContent.trim() || r.width > 20); });
+      if (!sib || oneLineWidth(el) > inner(par) + 0.5) continue;
+      const text = el.textContent.trim().replace(/\s+/g, ' ').slice(0, 40);
+      const key = d(el) + '|' + text;
+      if (!found.has(key)) found.set(key, `${d(el)} "${text}" breaks into ${n} lines beside ${d(sib)}${at}`);
+    }
+  };
+  scan(c, '');
+  const rows = [...c.querySelectorAll('*')].filter(el => !skip(el) && vis(el) && isRow(el) && [...el.children].filter(vis).length >= 2 && el.textContent.trim().length > 3);
+  for (const row of rows) {
+    const old = row.getAttribute('style');
+    for (const w of [320, 240, 180]) {
+      if (row.getBoundingClientRect().width <= w) continue;
+      row.style.width = w + 'px'; row.style.maxWidth = w + 'px'; row.style.minWidth = '0';
+      scan(row.parentElement || row, ` (row at ${w}px)`);
+    }
+    if (old == null) row.removeAttribute('style'); else row.setAttribute('style', old);
+  }
+  return [...found.values()];
+};
+
 globalThis.__ctPanelRules = function (m) {
   // The absolute rules (D-121).  Returns the broken ones.
   const bad = [];
@@ -201,6 +248,7 @@ globalThis.__ctPanelRules = function (m) {
   // An icon first: the 8px line falls inside its drawn frame (D-24).
   const iconOk = m.leftIcon && m.leftIcon[0] <= 8.5 && m.leftIcon[1] >= 7.5;
   for (const cut of m.cuts || []) bad.push(`cut: ${cut}`);
+  for (const sq of m.squeezes || []) bad.push(`squeezed (rule 6, D-125): ${sq}`);
   if (!iconOk && m.left != null && m.width >= 200 && m.left < m.width / 2 && !near(m.left, 8) && !(m.kind === 'content' && m.left > 8 && m.left <= 32)) bad.push(`first row's text starts ${m.left}px from the left (rule: 8)`);
   return bad;
 };
@@ -250,7 +298,7 @@ async function auditLayoutPanel(page, name, kind) {
   const placeCuts = await page.evaluate((k) => {
     const el = Object.values(window.data.ui.componentMapping[k])[0].layoutItem._element;
     const c = el.classList.contains("lm_content") ? el : (el.querySelector(".lm_content") || el.closest(".lm_content") || el);
-    return globalThis.__ctFindCuts(c).map((x) => x + " (in its place)");
+    return { cuts: globalThis.__ctFindCuts(c).map((x) => x + " (in its place)"), squeezes: globalThis.__ctFindSqueezes(c).map((x) => x + " (in its place)") };
   }, kind);
   const full = await page.evaluate((k) => {
     const li = Object.values(window.data.ui.componentMapping[k])[0].layoutItem;
@@ -264,7 +312,8 @@ async function auditLayoutPanel(page, name, kind) {
     const el = li._element;
     const c = el.classList.contains("lm_content") ? el : (el.querySelector(".lm_content") || el.closest(".lm_content") || el);
     const m = globalThis.__ctMeasurePanel(c);
-    m.cuts = [...new Set([...placeCuts, ...globalThis.__ctFindCuts(c)])];
+    m.cuts = [...new Set([...placeCuts.cuts, ...globalThis.__ctFindCuts(c)])];
+    m.squeezes = [...new Set([...placeCuts.squeezes, ...globalThis.__ctFindSqueezes(c)])];
     return { m, broken: globalThis.__ctPanelRules(m) };
   }, [kind, placeCuts]);
   await page.evaluate(([k, wasOpen]) => {
@@ -292,6 +341,7 @@ async function auditStripPanel(page, label) {
     const inner = [...d.children].find((k) => k !== handle);
     const m = globalThis.__ctMeasurePanel(inner);
     m.cuts = globalThis.__ctFindCuts(inner);
+    m.squeezes = globalThis.__ctFindSqueezes(inner);
     if (!m.empty) m.rowTop -= hh; // measured from the panel's visible top, under the drag edge
     return { m, broken: globalThis.__ctPanelRules(m) };
   });

@@ -931,12 +931,20 @@ seq-arrow-paint(prop)
 // Footer: what is shown, and the legend
 // ---------------------------------------------------------------------------
 
+// D-125: the footer wraps, not the words.  On a narrow pane the legend moves
+// under the summary, and the legend's own items wrap, one whole item at a
+// time; the summary's words break only when it alone is wider than the pane.
+// (It used to shrink beside the legend into "3 / processes / · 3 / messages",
+// and the legend ran past the pane's edge.)  Each line keeps the 24px height.
 .ct-seq-footer
   display: flex
+  flex-wrap: wrap
   align-items: center
   justify-content: space-between
-  gap: 0.75rem
+  column-gap: 0.75rem
+  row-gap: 0
   min-height: 1.5rem
+  line-height: 1.5rem
   padding: 0 PANEL_INSET
   flex-shrink: 0
   background: colors-ui-surface-base-panel
@@ -948,11 +956,17 @@ seq-arrow-paint(prop)
   font-variant-numeric: tabular-nums
   box-sizing: border-box
 
+.ct-seq-footer-summary
+  flex: 0 1 auto
+  max-width: 100%
+
 .ct-seq-footer-legend
   display: inline-flex
   align-items: center
-  gap: 0.75rem
-  flex-wrap: nowrap
+  column-gap: 0.75rem
+  row-gap: 0
+  flex-wrap: wrap
+  max-width: 100%
   white-space: nowrap
 
 .ct-seq-legend-item
