@@ -21,6 +21,10 @@
  *      the text alone would fit on one line of that row.  Whole pieces move
  *      to the next line first.  Checked as the panel is, and with each row
  *      of texts squeezed to 320, 240 and 180px (a pane dragged narrow).
+ *   7. The scrollbar starts under the header, never beside it: a toolbar
+ *      that scrolls away does not share its scrolling box with the content,
+ *      and a header pinned at the top of a list (position: sticky) has the
+ *      list's drawn bar start under it (ui/panel_scrollbars.nim).
  * A panel showing only its centred empty message is skipped (D-78 checks it).
  *
  * RUN IT after every change to a panel, against a window started with
@@ -246,10 +250,76 @@ globalThis.__ctFindSqueezes = function (c) {
   return [...found.values()];
 };
 
+// In-page: the scrollbar runs up beside a header (rule 7).  A header is the
+// panel's toolbar row (its first control, 8px down) or a row pinned at the
+// top of a scrolling box (position: sticky, top 0: Low Level Code's header,
+// the Sequence Diagram's participants, the Tests panel's columns).
+//  - A toolbar that scrolls away with the content (not pinned) breaks the
+//    rule when it shares its scrolling box with content: the box's bar runs
+//    from the panel's top, beside it.
+//  - A pinned header is fine when the drawn bar starts under it: the list is
+//    filled with a tall block and scrolled 1px so the bar shows, and its top
+//    is measured against the header's bottom.
+// Checked whether or not the list overflows now: it will once it fills.
+globalThis.__ctFindScrollOverHeader = async function (c) {
+  const out = [];
+  const vis = el => { const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) return false; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1; };
+  const d = el => el.tagName.toLowerCase() + (el.classList.length ? '.' + [...el.classList].slice(0, 2).join('.') : '');
+  const say = el => d(el) + (el.textContent.trim() ? ' "' + el.textContent.trim().replace(/\s+/g, ' ').slice(0, 18) + '"' : '');
+  const scrolls = el => /(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY);
+  const pinned = el => { const cs = getComputedStyle(el); return cs.position === 'sticky' && parseFloat(cs.top) === 0; };
+  const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const cr = c.getBoundingClientRect();
+  const headers = [];
+  const ctl = [...c.querySelectorAll('input, button, select, textarea, [role=tab]')].filter(el => vis(el) && !el.closest('.monaco-editor, .xterm')).sort((x, y) => x.getBoundingClientRect().top - y.getBoundingClientRect().top)[0];
+  if (ctl && ctl.getBoundingClientRect().top - cr.top <= 16) headers.push(ctl);
+  for (const el of c.querySelectorAll('*')) if (!el.closest('.monaco-editor, .xterm') && vis(el) && pinned(el) && (el.textContent.trim() || el.children.length)) headers.push(el);
+  const seen = new Set();
+  for (const h of headers) {
+    for (let a = h.parentElement; a && a !== c.parentElement; a = a.parentElement) {
+      if (!scrolls(a)) continue;
+      // a scrolling box no taller than the header row is the header's own (a
+      // tab strip that scrolls sideways), not the panel's list
+      if (a.getBoundingClientRect().bottom - h.getBoundingClientRect().bottom < 48) continue;
+      if (seen.has(a)) break;
+      seen.add(a);
+      let top = h; while (top.parentElement !== a) top = top.parentElement;
+      // Group headers pinned while their group scrolls past (Unified Diff's
+      // file headers) are part of the list, not a header over it.
+      const group = el => el.classList.length && a.querySelectorAll('.' + CSS.escape(el.classList[0])).length > 1;
+      const pin = [h, top].find(pinned);
+      if (pin) {
+        if (group(pin)) break;
+        // fill the list, scroll it, measure the bar the app draws
+        const spacer = document.createElement('div');
+        spacer.style.cssText = 'height:4000px;flex:none;width:1px';
+        const was = a.scrollTop;
+        a.appendChild(spacer); await frame();
+        a.scrollTop = was + 1; await frame();
+        const bar = (a.ctScrollMirrors || []).find(t => t.classList.contains('ct-panel-scrollbar') && t.classList.contains('vertical') && getComputedStyle(t).display !== 'none') ||
+          (a.ctScrollMirrors || []).find(t => t.classList.contains('ct-list-scrubber') && getComputedStyle(t).display !== 'none');
+        const barTop = bar ? bar.getBoundingClientRect().top : null, headBottom = pin.getBoundingClientRect().bottom;
+        spacer.remove(); a.scrollTop = was; await frame();
+        if (barTop != null && barTop < headBottom - 0.5) out.push(`the bar of ${d(a)} starts ${(headBottom - barTop).toFixed(1)}px above the bottom of its pinned header ${say(pin)}`);
+        break;
+      }
+      // The header and the content share this box only when the box's child
+      // that holds the header has a neighbour with content that is not a
+      // list scrolling on its own (Build's output, Find in Files' results
+      // scroll inside the panel: the outer box is only a fallback, never
+      // scrolls, and draws no bar).
+      const shares = [...a.children].some(k => k !== top && vis(k) && getComputedStyle(k).position !== 'absolute' && !scrolls(k) && (k.textContent.trim() || k.children.length));
+      if (shares) out.push(`${say(h)} scrolls with the content inside ${d(a)}: its scrollbar runs up beside the header`);
+      break;
+    }
+  }
+  return out;
+};
+
 globalThis.__ctPanelRules = function (m) {
   // The absolute rules (D-121).  Returns the broken ones.
   const bad = [];
-  if (m.empty) return (m.cuts || []).map((x) => `cut: ${x}`);
+  if (m.empty) return [...(m.cuts || []).map((x) => `cut: ${x}`), ...(m.scrollOver || []).map((x) => `scrollbar over the header (rule 7): ${x}`)];
   const near = (a, b) => Math.abs(a - b) <= 0.5;
   if (!near(m.rowTop, 8)) bad.push(`first row ${m.rowTop}px below the top (rule: 8)`);
   if (m.kind === 'toolbar') {
@@ -262,6 +332,7 @@ globalThis.__ctPanelRules = function (m) {
   const iconOk = m.leftIcon && m.leftIcon[0] <= 8.5 && m.leftIcon[1] >= 7.5;
   for (const cut of m.cuts || []) bad.push(`cut: ${cut}`);
   for (const sq of m.squeezes || []) bad.push(`squeezed (rule 6, D-125): ${sq}`);
+  for (const sc of m.scrollOver || []) bad.push(`scrollbar over the header (rule 7): ${sc}`);
   if (!iconOk && m.left != null && m.width >= 200 && m.left < m.width / 2 && !near(m.left, 8) && !(m.kind === 'content' && m.left > 8 && m.left <= 32)) bad.push(`first row's text starts ${m.left}px from the left (rule: 8)`);
   return bad;
 };
@@ -320,13 +391,14 @@ async function auditLayoutPanel(page, name, kind) {
   }, kind);
   if (full) return { name, skipped: full };
   await sleep(900);
-  const r = await page.evaluate(([k, placeCuts]) => {
+  const r = await page.evaluate(async ([k, placeCuts]) => {
     const li = Object.values(window.data.ui.componentMapping[k])[0].layoutItem;
     const el = li._element;
     const c = el.classList.contains("lm_content") ? el : (el.querySelector(".lm_content") || el.closest(".lm_content") || el);
     const m = globalThis.__ctMeasurePanel(c);
     m.cuts = [...new Set([...placeCuts.cuts, ...globalThis.__ctFindCuts(c)])];
     m.squeezes = [...new Set([...placeCuts.squeezes, ...globalThis.__ctFindSqueezes(c)])];
+    m.scrollOver = await globalThis.__ctFindScrollOverHeader(c);
     return { m, broken: globalThis.__ctPanelRules(m) };
   }, [kind, placeCuts]);
   await page.evaluate(([k, wasOpen]) => {
@@ -346,7 +418,7 @@ async function auditStripPanel(page, label) {
     return !!(t && t.closest(".auto-hide-strip-tab").matches(".active, .open, .docked-open, [aria-selected=true]")) && !!document.querySelector(".auto-hide-docked.docked-open");
   }, label);
   if (!wasOpen) { await tab.click(); await sleep(1500); }
-  const r = await page.evaluate(() => {
+  const r = await page.evaluate(async () => {
     const d = document.querySelector(".auto-hide-docked.docked-open");
     if (!d) return null;
     const handle = d.querySelector(".auto-hide-docked-resize-handle");
@@ -355,6 +427,7 @@ async function auditStripPanel(page, label) {
     const m = globalThis.__ctMeasurePanel(inner);
     m.cuts = globalThis.__ctFindCuts(inner);
     m.squeezes = globalThis.__ctFindSqueezes(inner);
+    m.scrollOver = await globalThis.__ctFindScrollOverHeader(inner);
     if (!m.empty) m.rowTop -= hh; // measured from the panel's visible top, under the drag edge
     return { m, broken: globalThis.__ctPanelRules(m) };
   });

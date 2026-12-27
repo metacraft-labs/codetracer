@@ -114,6 +114,26 @@ proc mirrorScrolling(scroller, track: JsObject)
 proc scrubberTracks(scroller: JsObject): JsObject
   {.importjs: "((#.ctScrollMirrors || []).filter(function(t) { return t.classList.contains('ct-list-scrubber') || t.classList.contains('ct-hscrubber'); }))".}
 
+proc pinnedHeadPx(scroller, sr: JsObject): float
+  {.importjs: """(function(s, sr) {
+    var h = s.firstElementChild;
+    if (h == null) return 0;
+    if (h !== s.ctPinnedHead) {
+      var cs = getComputedStyle(h);
+      s.ctPinnedHead = h;
+      s.ctPinnedHeadIs = cs.position === 'sticky' && parseFloat(cs.top) === 0;
+    }
+    if (!s.ctPinnedHeadIs) return 0;
+    var b = h.getBoundingClientRect();
+    return b.height > 0 ? Math.max(0, b.bottom - sr.top) : 0;
+  })(#, #)""".}
+  ## How far down the area a header pinned at its top reaches: its first
+  ## child when that sticks at `top: 0` (Low Level Code's "steps by line /
+  ## sync on" row, the Sequence Diagram's participants, the Tests panel's
+  ## platform columns). The rest scrolls under it, so the vertical bar starts
+  ## under it and never runs up beside it (Nikolay, 2026-12-27). The style is
+  ## read once per first child; a placement reads only its box.
+
 proc isOwnEvent(ev, el: JsObject): bool {.importjs: "(#.target === #)".}
 proc isSliding(el: JsObject): bool
   {.importjs: "(function(e) { if (typeof e.getAnimations !== 'function') return false; return e.getAnimations().some(function(a) { var t = a.effect && a.effect.getComputedTiming(); return a.playState === 'running' && t && isFinite(t.endTime); }); })(#)".}
@@ -221,12 +241,13 @@ proc place(p: PanelScrollbar) =
     else:
       let view = chh
       let total = jsNum(p.scroller.scrollHeight)
-      let trackH = view - (if showH: float(HScrollbarPx) else: 0.0)
+      let head = min(pinnedHeadPx(p.scroller, sr), view / 2.0)
+      let trackH = view - head - (if showH: float(HScrollbarPx) else: 0.0)
       let thumbH = min(trackH, max(MinThumbPx, trackH * view / total))
       let thumbTop = (trackH - thumbH) * jsNum(p.scroller.scrollTop) / (total - view)
       b.track.setStyle("display", "block")
       b.track.setStyle("left", cstring($(left + cw - float(ScrollbarPx)) & "px"))
-      b.track.setStyle("top", cstring($top & "px"))
+      b.track.setStyle("top", cstring($(top + head) & "px"))
       b.track.setStyle("height", cstring($trackH & "px"))
       b.thumb.setStyle("height", cstring($thumbH & "px"))
       b.thumb.setStyle("top", cstring($thumbTop & "px"))
