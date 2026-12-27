@@ -1,28 +1,42 @@
-## License activation command: downloads a signed CTL license blob and
-## saves it to ``~/.config/codetracer/license.dat``.
+## `ct activate`: installs the licence this account holds.
 ##
-## Replaces the C# ``ActivateFunction``. The CTL format is:
-## - 4 bytes: magic ``CTL\x01``
-## - 4 bytes: payload length (little-endian u32)
-## - N bytes: JSON payload
-## - 64 bytes: Ed25519 signature
+## With a licensing session (`ct login` at the licensing issuer;
+## `identity/licensing_session.nim`), it fetches from the Metacraft licensing
+## server and lets `ct-native-replay license install` verify and apply the
+## answer (`licensing_activate.nim`). Without one it keeps the sharing
+## service's path below, which downloads a signed licence from
+## `POST /api/v1/license/issue` and saves it to `license.dat`: CTSS-M1 keeps
+## that path "only while no Zitadel session exists". A `--token` or
+## `--base-url` given on the command line is for that path and selects it.
 ##
-## Minimum valid size is 74 bytes (4 + 4 + 2 + 64).
-## The Nim side does NOT verify the signature — that's done by ct-native-replay
-## (Rust) at replay time.
+## On the sharing service's path this module does not verify the signature;
+## `ct-native-replay` does, every time the licence is used.
 
-import std/[os, strformat]
-import remote_config, api_client
+import std/[asyncdispatch, os, strformat, times]
+import remote_config, api_client, licensing_activate
+import ../identity/licensing_session
 import ../../common/config_file_write
 
 const
   LicenseDatFileName = "license.dat"
   MinLicenseSize = 74
 
+proc activateFromLicensingServerCommand*(remoteConfig: RemoteConfig) =
+  ## `ct activate` with a licensing session. Exit status: `ActivateExit*`.
+  let settings = remoteConfig.loadLicensingSettings()
+  let outcome = waitFor activateFromLicensingServer(remoteConfig,
+    newLicensingTransport(settings), nativeReplayInstaller(),
+    epochTime().int64)
+  for line in outcome.lines:
+    echo line
+  quit(outcome.exitCode)
+
 proc activateCommand*(remoteConfig: RemoteConfig, cliToken = "",
     cliBaseUrl = "") =
-  ## Downloads a signed license from the server and saves it locally.
-  ## Exits with code 1 on any error (missing token, network failure, etc.).
+  ## `ct activate`. See the header for which path runs.
+  if cliToken.len == 0 and cliBaseUrl.len == 0 and
+      remoteConfig.hasLicensingSession:
+    activateFromLicensingServerCommand(remoteConfig)
   try:
     let bearerToken = remoteConfig.getBearerToken(cliToken)
     let baseUrl = remoteConfig.resolveBaseRemoteUrl(cliBaseUrl)

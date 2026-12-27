@@ -1,0 +1,194 @@
+## `ct activate` with a licensing session, against a scripted licensing
+## server and issuer and a recorded installer: the request it makes, what it
+## hands `ct-native-replay license install`, and the sentence and exit status
+## the customer gets for each answer.
+##
+## The installer is recorded here because what it decides is tested where it
+## runs (codetracer-native-backend `tests/licensing_install_test.rs`); this
+## file holds the network half and the words. The end-to-end run with the real
+## binary and servers is CTSS-M1's test_client_activates_from_the_licensing_server.
+##
+## Lane: `mcr-enrichment-units` (discovers `src/ct/online_sharing`).
+
+import std/[asyncdispatch, base64, json, os, strutils, unittest]
+import ../../common/assertion_tally
+import nim_everywhere/http
+import nim_everywhere/platform
+import ./remote_config
+import ./licensing_activate
+import ../identity/licensing_session
+
+const ExpectedAssertions = 34
+var counted = 0
+template ck(cond: untyped) =
+  inc counted
+  check cond
+
+const
+  Issuer = "https://issuer.test"
+  Server = "http://licensing.test:8443"
+  PlantedRefresh = "RT-PLANTED-c41d"
+
+proc b64url(s: string): string =
+  base64.encode(s, safe = true).strip(leading = false, chars = {'='})
+
+proc discoveryDoc(): string =
+  $(%*{"issuer": Issuer, "jwks_uri": Issuer & "/keys",
+       "token_endpoint": Issuer & "/token",
+       "authorization_endpoint": Issuer & "/authorize",
+       "device_authorization_endpoint": Issuer & "/device_authorization",
+       "id_token_signing_alg_values_supported": ["RS256"]})
+
+proc tokenAnswer(access: string; refresh = ""): string =
+  var doc = %*{"id_token": b64url("""{"alg":"RS256","kid":"k"}""") & "." &
+                 b64url("""{"email":"fictional.buyer@example.com"}""") & ".c2ln",
+               "access_token": access, "expires_in": 900}
+  if refresh.len > 0: doc["refresh_token"] = %refresh
+  $doc
+
+var dirCounter = 0
+proc signedInConfig(): RemoteConfig =
+  inc dirCounter
+  let dir = getTempDir() / ("ct-licensing-activate-test-" & $getCurrentProcessId() &
+                            "-" & $dirCounter)
+  createDir(dir)
+  result = initRemoteConfig(dir / "remote.config")
+  let fake = newFakeHttp(@[
+    response(200, discoveryDoc()),
+    response(200, $(%*{"device_code": "D", "user_code": "U",
+                       "verification_uri": Issuer & "/device", "expires_in": 600})),
+    response(200, tokenAnswer("AT-1", PlantedRefresh))])
+  let err = waitFor result.deviceLogin(
+    LicensingSettings(issuer: Issuer, clientId: "c", audience: "391",
+                      serverUrl: Server),
+    fake.asyncTransport(), proc(): int64 = 1_000,
+    proc(s: int): Future[void] =
+      result = newFuture[void]("noSleep")
+      result.complete(),
+    proc(line: string) = discard)
+  doAssert err == "", err
+
+type Recorded = ref object
+  calls: seq[(string, bool)]
+  report: JsonNode
+
+proc installer(r: Recorded): Installer =
+  result = proc(answer: string; stagedOnly: bool): InstallRun =
+    r.calls.add (answer, stagedOnly)
+    InstallRun(exitCode: 0, output: $r.report)
+
+proc licence(sequence: int; tier = "pro"): JsonNode =
+  %*{"external_license_id": "ctl-1", "issue_sequence": sequence, "tier": tier,
+     "email": "fictional.buyer@example.com", "not_before": 1_798_761_600,
+     "expires_at": 1_830_297_600}
+
+const OneStream = """{"product_id":"codetracer","streams":[{"external_license_id":"ctl-1","candidates":[]}]}"""
+const NoStream = """{"product_id":"codetracer","streams":[]}"""
+
+suite "ct activate against the licensing server":
+  test "it asks with the session's token and hands the answer over unchanged":
+    let rc = signedInConfig()
+    let fake = newFakeHttp(@[response(200, OneStream)])
+    let rec = Recorded(report: %*{"outcome": "applied", "in_force": licence(1),
+                                  "staged": [], "refused": []})
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                installer(rec), 1_100)
+    ck fake.requests.len == 1
+    ck fake.requests[0].url == Server & LicencesPath
+    ck fake.requests[0].httpMethod == hmGet
+    var auth = ""
+    for h in fake.requests[0].headers:
+      if h.name == "Authorization": auth = h.value
+    ck auth == "Bearer AT-1"
+    ck rec.calls == @[(OneStream, false)]
+    ck r.exitCode == ActivateExitOk
+    ck r.lines[0] == "Licence activated: CodeTracer Pro for " &
+      "fictional.buyer@example.com, valid until 2028-01-01."
+
+  test "a staged renewal and a refused older issuance are both said":
+    let rc = signedInConfig()
+    let fake = newFakeHttp(@[response(200, OneStream)])
+    let rec = Recorded(report: %*{"outcome": "kept", "in_force": licence(3),
+      "staged": [licence(4)],
+      "refused": [{"external_license_id": "ctl-1", "issue_sequence": 2,
+                   "reason": "older_issuance", "detail": ""}]})
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                installer(rec), 1_100)
+    ck r.exitCode == ActivateExitOk
+    ck r.lines[0].startsWith("Your licence is up to date: CodeTracer Pro")
+    ck r.lines[1] == "A renewal is ready and applies on 2027-01-01."
+    ck r.lines[2].contains("an older issuance")
+    ck r.lines[2].contains("(issue 2)")
+
+  test "an account with no licence is told so, with its email, exit 2":
+    let rc = signedInConfig()
+    let fake = newFakeHttp(@[response(200, NoStream)])
+    let rec = Recorded(report: %*{"outcome": "none", "in_force": nil,
+                                  "staged": [], "refused": []})
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                installer(rec), 1_100)
+    ck r.exitCode == ActivateExitNoLicence
+    ck r.lines[0] == "Your account (fictional.buyer@example.com) holds no " &
+      "CodeTracer licence yet."
+    ck r.lines[1].contains("ct login")
+    ck r.lines[1].contains("free tier")
+
+  test "a refused token is renewed once, then the customer is asked to sign in":
+    let rc = signedInConfig()
+    let refusal = response(401, "", @[HttpHeader(name: "WWW-Authenticate",
+      value: "Bearer error=\"invalid_token\", error_description=\"aud does not hold the licensing audience\"")])
+    let fake = newFakeHttp(@[refusal,
+      response(200, discoveryDoc()), response(200, tokenAnswer("AT-2")),
+      refusal])
+    let rec = Recorded(report: %*{})
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                installer(rec), 1_100)
+    ck fake.requests.len == 4
+    ck fake.requests[2].body.contains("grant_type=refresh_token")
+    ck r.exitCode == ActivateExitSignIn
+    ck r.lines[0].contains("did not accept your sign-in")
+    ck r.lines[0].contains("aud does not hold the licensing audience")
+    ck r.lines[0].contains("ct login")
+    ck rec.calls.len == 0
+    ck not r.lines.join("\n").contains(PlantedRefresh)
+
+  test "an unavailable server keeps the licence and still applies what is staged":
+    let rc = signedInConfig()
+    let fake = newFakeHttp(@[response(503, """{"error":"store_unavailable"}""")])
+    let rec = Recorded(report: %*{"outcome": "applied", "in_force": licence(4),
+                                  "staged": [], "refused": []})
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                installer(rec), 1_100)
+    ck r.exitCode == ActivateExitFailed
+    ck r.lines[0].contains("unavailable right now")
+    ck r.lines[0].contains("kept")
+    ck rec.calls == @[("", true)]
+    ck r.lines[1].startsWith("Licence activated")
+
+  test "a revoked session asks for ct login, never echoing the token":
+    let rc = signedInConfig()
+    rc.expireLicensingAccessToken()
+    let fake = newFakeHttp(@[response(200, discoveryDoc()),
+      response(400, $(%*{"error": "invalid_grant",
+                         "error_description": "token " & PlantedRefresh & " revoked"}))])
+    let rec = Recorded(report: %*{"outcome": "kept", "in_force": licence(3),
+                                  "staged": [], "refused": []})
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                installer(rec), 1_100)
+    ck r.exitCode == ActivateExitSignIn
+    ck r.lines[0].contains("ct login")
+    ck not r.lines.join("\n").contains(PlantedRefresh)
+
+  test "an installer that cannot run is reported, not taken for no licence":
+    let rc = signedInConfig()
+    let fake = newFakeHttp(@[response(200, OneStream)])
+    let broken: Installer = proc(answer: string; stagedOnly: bool): InstallRun =
+      InstallRun(exitCode: -1, output: "ct-native-replay was not found")
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                broken, 1_100)
+    ck r.exitCode == ActivateExitFailed
+    ck r.lines[0].contains("ct-native-replay was not found")
+
+whenEveryTestRan "assertion count":
+  echo "CHECKS: " & $counted
+  check counted == ExpectedAssertions
