@@ -313,6 +313,10 @@ export default defineConfig({
       "**/constraints-pane/**",
       // Requires system chromium libraries (libnspr4.so) + web deployment infra
       "**/collaboration/**",
+      // HCR (Hot Code Reload) live-edit tests require a specifically built Godot
+      // engine binary (godot.linuxbsd.template_debug.x86_64.hcrq/hcrgpu) that
+      // is only available in the HCR build pipeline, not on dev machines
+      "**/hcr-live-edit/**",
     ],
   }),
 });
