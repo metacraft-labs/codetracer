@@ -27,6 +27,8 @@ const
   LicencesPath* = "/api/v1/licences/codetracer"
   NativeReplayPathEnv* = "CODETRACER_NATIVE_REPLAY_PATH"
 
+  NothingAsked = -1            ## in place of a number of served streams
+
   StagedLimitMs = 10_000
   InstallLimitMs = 60_000
 
@@ -136,7 +138,9 @@ proc reportLines(report: JsonNode; email: string; servedStreams: int): ActivateR
     result.exitCode = ActivateExitOk
   of "none":
     result.exitCode = ActivateExitNoLicence
-    if servedStreams == 0:
+    if servedStreams == NothingAsked:
+      discard
+    elif servedStreams == 0:
       result.lines.add "Your account" &
         (if email.len > 0: " (" & email & ")" else: "") &
         " holds no CodeTracer licence yet."
@@ -200,9 +204,7 @@ proc fetchAndInstall(rc: RemoteConfig; transport: HttpAsyncTransport;
     ## computer is applied if its time has come, and nothing is taken away.
     ## Whether the account holds a licence is not known then, so nothing is
     ## said about it.
-    result = runInstaller(installer, "", true, email, 0)
-    if result.exitCode == ActivateExitNoLicence:
-      result.lines.setLen 0
+    result = runInstaller(installer, "", true, email, NothingAsked)
     result.lines.insert(message, 0)
     result.exitCode = exitCode
 

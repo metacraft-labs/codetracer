@@ -17,7 +17,7 @@ import ../online_sharing/remote_config
 import ./licensing_session
 import ../utilities/[display_text, file_lock]
 
-const ExpectedAssertions = 99
+const ExpectedAssertions = 101
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -380,6 +380,19 @@ suite "two ct at once":
     ck r.bearerToken == "AT-NEW"
     ck r.serverUrl == "https://other.test"
     ck not rc.configText().contains("OLD-ISSUER")
+
+  test "a renewed token is stored when the file read empty meanwhile":
+    let rc = freshConfig()
+    discard signedIn(rc)
+    let fake = newFakeHttp(@[response(200, discoveryDoc()),
+                             response(200, tokenAnswer("AT-2", RotatedRefresh))])
+    let inner = fake.asyncTransport()
+    let r = waitFor rc.licensingAccessToken(
+      (proc(request: HttpRequest): PlatformFuture[HttpResponse] =
+        if request.httpMethod == hmPost: writeFile(rc.configFilePath, "")
+        inner(request)), 5_000)
+    ck r.bearerToken == "AT-2"
+    ck rc.configText().contains(RotatedRefresh)
 
   test "a sign-in elsewhere meanwhile: its token goes to its own server":
     let rc = freshConfig()

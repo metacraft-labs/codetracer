@@ -45,6 +45,7 @@ const
   SessionTouchSeconds* = 7 * 24 * 3600
     ## The login keep-alive's period (header): far inside any idle expiry an
     ## issuer would set for a desktop client, and rare enough to cost nothing.
+  UnverifiedPrefix = "unverified#"
   HeldDirName* = "license-held"
     ## Licences in force beside the applied one, which
     ## `ct-native-replay license install` keeps for when it ends.
@@ -111,6 +112,12 @@ proc stagedDue*(licence: string; nowUnix: int64): bool =
         return true
   false
 
+func isUsableHeld*(path: string): bool =
+  ## A held licence, not a copy the installer kept because its build could not
+  ## verify it: that one is there to be found, not to be used.
+  path.endsWith(".ctl") and
+    not path.extractFilename.startsWith(UnverifiedPrefix)
+
 proc heldDue*(licence: string; nowUnix: int64): bool =
   ## The licence file holds nothing in force, and one held beside it does.
   func inForce(w: LicenceWindows): bool =
@@ -120,7 +127,7 @@ proc heldDue*(licence: string; nowUnix: int64): bool =
   let dir = licence.parentDir / HeldDirName
   if not dirExists(dir): return false
   for kind, path in walkDir(dir):
-    if kind == pcFile and path.endsWith(".ctl") and readWindows(path).inForce:
+    if kind == pcFile and path.isUsableHeld and readWindows(path).inForce:
       return true
   false
 

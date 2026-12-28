@@ -396,9 +396,11 @@ proc licensingAccessToken*(rc: RemoteConfig; transport: HttpAsyncTransport;
       message: "The sign-in service returned no access token. Your current " &
         "licence is kept; try again later.")
   let present = rc.storedSession()
-  if present.refresh != session.refresh:
+  if present.refresh.len > 0 and present.refresh != session.refresh:
     # A `ct login` that stopped waiting for the lock: its session stands, and
-    # these tokens, of the one it replaced, are not written over it.
+    # these tokens, of the one it replaced, are not written over it. A file
+    # that reads empty is no other session: the token sent is spent, so the
+    # new one must be stored.
     if present.ready:
       return present.asReady
     return AccessResult(outcome: aoUnreachable,

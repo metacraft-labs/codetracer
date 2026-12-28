@@ -19,7 +19,7 @@ import ./licence_renewal
 import ./licensing_activate
 import ../identity/licensing_session
 
-const ExpectedAssertions = 39
+const ExpectedAssertions = 40
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -230,6 +230,10 @@ suite "what is already on this computer is applied at once":
     ck not heldDue(licence, Start)
     ck not stagedDue(licence, Start)         # a held licence is not a renewal
     ck heldDue(licence, Start + 10 * Day)
+    # A copy its build could not verify is not one to use.
+    moveFile(dir / HeldDirName / "v1.ctl", dir / HeldDirName / "unverified#ab.ctl")
+    ck not heldDue(licence, Start + 10 * Day)
+    moveFile(dir / HeldDirName / "unverified#ab.ctl", dir / HeldDirName / "v1.ctl")
     ck not heldDue(licence, Start + 40 * Day)
     removeDir(dir)
 
