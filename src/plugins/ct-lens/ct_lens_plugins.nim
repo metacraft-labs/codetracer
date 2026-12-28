@@ -176,7 +176,8 @@ proc startHistory(p: Plugin; h: HistoryState; force = false) =
                         timeoutMs = timeout,
                         env = @[("PATH", getEnv("PATH")),
                                 ("HOME", getEnv("HOME")),
-                                ("GIT_NO_LAZY_FETCH", "1")])
+                                ("GIT_NO_LAZY_FETCH", "1"),
+                                ("GIT_ALLOW_PROTOCOL", ":")])
       h.run = r
       r.finished.addCallback(proc() =
         if r != state.run or r.cancelled: return

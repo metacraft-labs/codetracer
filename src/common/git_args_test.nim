@@ -550,7 +550,7 @@ suite "the arguments":
       check "log.showSignature=false" in args
 
 suite "the callers":
-  test "what cannot use the module gives the same options":
+  test "what cannot use the module gives the same options and environment":
     let root = currentSourcePath().parentDir.parentDir
     for (path, args) in {
         "db-backend/src/deepreview/cli.rs": @["diff", "a"],
@@ -565,6 +565,9 @@ suite "the callers":
           continue
         checkpoint(path & ": " & arg)
         check ("\"" & arg & "\"") in text
+      for (name, value) in gitCallEnv(gckRead, args):
+        checkpoint(path & ": " & name)
+        check ("(\"" & name & "\", \"" & value & "\")") in text
 
   # Every string in the sources that names git as a program, whatever starts it.
 
