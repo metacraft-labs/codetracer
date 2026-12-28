@@ -1,0 +1,120 @@
+# Every statement of the shipped sources that names git as a program, for
+# `git_args_test.nim`, with single spaces. A new or a changed one fails there until
+# it is looked at and written here.
+
+# Starts git. The arguments and the environment come from `git_args` or
+# `git_own_settings`; the review tool and ct-lens give the same (their own test).
+common/git_own_settings.nim: OwnDirectoryScript = """
+common/git_process_env.nim: let child = startProcess("git", workingDir = repository, args = @options & line.args, env = env, options = {poUsePath})
+common/git_process_env.nim: let child = startProcess("git", workingDir = repository, args = question.args, env = gitProcessEnv(gckRead, []), options = {poUsePath})
+common/replay_server_path.nim: let p = startProcess("git", workingDir = root, args = line.args, env = gitProcessEnv(gckRead, ["hash-object"]), options = {poUsePath, poStdErrToStdOut})
+ct/ci/ci_commands.nim: let gitExe = findExe("git")
+ct/utilities/git.nim: let gitExe = findExe("git")
+ct_test/certificate_content_id.nim: host.git(GitCall(argv: @["git"] & line.args, cwd: cwd, env: env & line.env))
+ct_test/certificate_content_id.nim: var argv = @["git"]
+ct_test/workspace_scope.nim: @["git"] & line.args,
+db-backend/src/deepreview/cli.rs: let output = Command::new("git") .envs(env.iter().map(|(name, value)| (name, value))) .env("GIT_NO_LAZY_FETCH", "1") .env("GIT_ALLOW_PROTOCOL", ":") .arg("-C") .arg(repo) .arg("--no-pager") .args(QUIET_OPTIONS.iter().flat_map(|option| ["-c", option]))
+frontend/index/facade_endpoint.nim: var spec = processSpec("git", noIndexLockGitArgs(line), workingDir = repository)
+frontend/index/files.nim: return await execFileText(cstring"git", argv, path, env)
+frontend/index/ipc_subsystems/acp_ipc.nim: proc gitStdoutSync(args: seq[cstring]; env: seq[seq[cstring]]): JsObject {.importjs: """ (function(a, e) { try { const r = require('child_process').spawnSync('git', a, { encoding: 'utf8', timeout: 10000, cwd: process.cwd(), env: Object.assign({}, process.env, Object.fromEntries(e)) }); return (!r.error && r.status === 0) ? (r.stdout || '') : null; } catch (_) { return null; }
+frontend/ui/git_cli.nim: launchGitLater(ProcessSpec(command: "git", args: noIndexLockGitArgs(question.line), env: gitCallEnv(gckRead, question.args), workingDir: (if cwd.isNil: "" else: $cwd), timeoutMs: gitTimeoutMs), proc(ran: bool; code: int; output: string) = if not ran: answer(cstring"") else:
+frontend/ui/git_cli.nim: result.spec = ProcessSpec(command: "git", workingDir: (if cwd.isNil: "" else: $cwd), timeoutMs: gitTimeoutMs)
+frontend/ui/git_cli.nim: spec = ProcessSpec(command: "git", args: noIndexLockGitArgs(line), env: gitCallEnv(kind, plain), workingDir: (if cwd.isNil: "" else: $cwd), timeoutMs: gitTimeoutMs)
+frontend/viewmodel/host/desktop_electron.nim: $nodeExecWithEnvSync(cstring"git", jsArgs, envJs(env), repository.cstring, cstring"")
+frontend/viewmodel/host/desktop_electron.nim: discard nodeExecWithEnvSync(cstring"git", jsArgs, envJs(gitCallEnv(gckUser, ["apply"])), repository.cstring, patch.cstring)
+frontend/viewmodel/host/desktop_electron.nim: runner(GitCall(argv: @["git"] & noIndexLockGitArgs(gitVersionLine()), cwd: repository), proc(reply: GitReply) {.closure, gcsafe.} = {.cast(gcsafe).}: done((code: reply.exitCode, output: reply.stdout), reply.stderr.strip())),
+frontend/viewmodel/host/desktop_electron.nim: runner(GitCall(argv: @["git"] & noIndexLockGitArgs(line), cwd: repository, env: line.env), proc(reply: GitReply) {.closure, gcsafe.} = {.cast(gcsafe).}: removeOwnDirectory(directory) if reply.exitCode == 0 and reply.complete: settle(succeeded(parse(reply.stdout))) else:
+frontend/viewmodel/host/desktop_electron.nim: runner(GitCall(argv: @["git"] & noIndexLockGitArgs(question.line), cwd: repository), proc(reply: GitReply) {.closure, gcsafe.} = {.cast(gcsafe).}: if reply.exitCode < 0 or (reply.exitCode > 1 and reply.stderr.strip().len > 0): # git's reason, or why there is no git. settle(failed[T](pkFailed, shown & " failed", reply.stderr.strip())) else:
+frontend/viewmodel/host/native_vcs.nim: let child = startProcess("git", workingDir = repository, args = noIndexLockGitArgs(gitCommandLineFor(gckUser, args)), env = gitProcessEnv(gckUser, args), options = {poUsePath})
+plugins/ct-lens/ct_lens_plugins.nim: let git = p.settings{"git"}.getStr("git")
+
+# Runs when CodeTracer is built or measured, in its own checkout.
+db-backend/build.rs: const REMEDY: &str = r#"
+db-backend/build.rs: let git = |args: &[&str]| Command::new("git").current_dir(&root).args(args).output();
+db-backend/build.rs: let mut child = Command::new("git") .current_dir(&root) .args(["hash-object", "--stdin"]) .stdin(Stdio::piped()) .stdout(Stdio::piped()) .spawn() .ok()?;
+db-backend/build.rs: let output = Command::new("git") .current_dir(&root) .args(["hash-object", "--"]) .args(chunk) .output() .ok()?;
+frontend/entries/vscode_host.nim: let rev = staticExec("git -C '" & currentSourcePath().parentDir & "' rev-parse HEAD").strip
+frontend/viewmodel/viewmodels/about_vm.nim: let res = gorgeEx("git -C " & quoted & " rev-parse --short=12 HEAD")
+plugin-host/engine/measure-engines.sh: git -C "${here}" rev-parse HEAD 2>/dev/null || true
+
+# Tests inside a source file, and what they plant.
+common/git_args_testing.nim: RepositoryWithSettingsScript* = """
+db-backend/src/deepreview/cli.rs: "git -c filter.named.clean=cat -c core.fsmonitor=false diff --no-ext-diff --no-textconv {range}"
+db-backend/src/deepreview/cli.rs: "git version 2.36.0\n",
+db-backend/src/deepreview/cli.rs: "git version 2.39.5 (Apple Git-154)\n",
+db-backend/src/deepreview/cli.rs: "git version 3.0",
+db-backend/src/deepreview/cli.rs: "git {} failed in {}: {}",
+db-backend/src/deepreview/cli.rs: ("git version 2.35.8\n", "found git 2.35"),
+db-backend/src/deepreview/cli.rs: ("git version 2.\n", "does not say"),
+db-backend/src/deepreview/cli.rs: .join("git");
+db-backend/src/deepreview/cli.rs: .strip_prefix("git version ") .unwrap_or("") .split(['.', ' ', '-', '\n', '\r']) .map(|number| number.parse::<u16>().ok());
+db-backend/src/deepreview/cli.rs: assert!(control.expect("git runs").status.success());
+db-backend/src/deepreview/cli.rs: cd "$1"
+db-backend/src/deepreview/cli.rs: git config diff.external "$PWD/.git/start.sh"
+db-backend/src/deepreview/cli.rs: git config diff.named.textconv "$PWD/.git/start.sh"
+db-backend/src/deepreview/cli.rs: git config filter.named.clean "$PWD/.git/start.sh"
+db-backend/src/deepreview/cli.rs: let control = Command::new("git").arg("-C").arg(&dir).arg("status").output();
+db-backend/src/deepreview/cli.rs: let left = ct_home::area(ct_home::Area::Cache).map(|cache| cache.join("git"));
+db-backend/src/deepreview/cli.rs: printf '#!/bin/sh\necho x >> "%s/.git/started"\n' "$PWD" > .git/start.sh
+db-backend/src/deepreview/cli.rs: shell("git -c filter.named.clean=cat -c core.fsmonitor=false commit -qam two");
+db-backend/src/patch_anchor.rs: let patch = "\
+
+# Starts nothing: a message, a name, a folder.
+common/git_args.nim: GitTransports = ["ssh", "ext", "fd", "file", "git", "http", "https", "ftp", "ftps"]
+common/git_args.nim: const start = "git version "
+common/git_args.nim: return GitCommandLine(problem: "git did not say which version it is")
+common/git_own_directory_node.nim: proc newDirectory(): cstring {.importjs: """((() => { const fs = require('fs'), os = require('os'), path = require('path'); // `ct_home.ctCacheDir`, which the renderer cannot ask: with CodeTracer's // data, not in the common temporary folder. const absolute = (name) => { const value = process.env[name] || ''; return path.isAbsolute(value) ? value : ''; };
+common/git_process_env.nim: result = ctCacheDir() / "git"
+common/git_version_queue.nim: else: "git did not say which version it is"
+ct/cli/ct_cli_description.nim: flag recordTestWithDiff is string, perSource = [cli = "with-diff"], help = "Record a diff related to " & "this trace and produce a " & "multitrace. Arg can be " & "`last-commit`, path to a " & "diff file (must be from the " & "current repo!) or a valid " & "`git diff <arg>` arg", env = ["WITH_DIFF"]
+ct/cli/ct_cli_description.nim: flag recordWithDiff is string, perSource = [cli = "with-diff"], help = "Record a diff related to " & "this trace and produce a " & "multitrace. Arg can be " & "`last-commit`, path to a " & "diff file (must be from the " & "current repo!) or a valid " & "`git diff <arg>` arg", env = ["WITH_DIFF"]
+ct_test/certificate_content_id.nim: "git returned `" & tree & "` where a " & $format & " tree id was expected"
+ct_test/certificate_content_id.nim: (false, caGitTreeSha1, "git reports object format `" & singleLine(format.stdout) & "`, which no content id algorithm is defined over")
+ct_test/certificate_content_id.nim: let shown = "`git " & args.join(" ") & "`"
+ct_test/certificate_content_id.nim: return (false, @[], "`git ls-files --unmerged` printed a record this " & "recipe cannot read: " & record.escape())
+ct_test/certificate_content_id.nim: return (false, @[], "`git ls-files -s -v` printed a record this " & "recipe cannot read: " & record.escape())
+ct_test/certificate_content_id.nim: return GitStep(failure: "`git " & args.join(" ") & "` was not run: " & line.problem)
+ct_test/certificate_content_id.nim: return failed("`git ls-tree -r` listed a " & kind & " entry `" & path & "`, which a manifest has no record for")
+ct_test/certificate_content_id.nim: return failed("`git ls-tree` printed a record this recipe cannot read: " & record.escape())
+ct_test/certificate_content_id_native.nim: "git was terminated by signal " & $completion.signal
+ct_test/certificate_issuance.nim: " to the content you mean and `git add` it, or abandon the merge " &
+ct_test/certificate_issuance.nim: "add each file the tests need (`git add " & judgement.offending.join(" ") & "`) and ignore (.gitignore) or " &
+ct_test/certificate_issuance.nim: "add the file (`git add " & judgement.offending.join(" ") & "`) so its content is part of what is certified, or, if it is " &
+ct_test/certificate_issuance.nim: "commit or revert the changes inside the submodule and run `ct test` " &
+ct_test/certificate_issuance.nim: let shown = "`git " & args.join(" ") & "`"
+ct_test/certificate_issuance.nim: return undetermined("git reported an empty HEAD commit for '" & repoRoot & "'")
+ct_test/certificate_issuance.nim: return undetermined("git reported no repository root for '" & workspaceRoot & "'")
+ct_test/certificate_issuance.nim: steps.add "`git update-index --no-assume-unchanged -- " &
+ct_test/certificate_issuance.nim: steps.add "`git update-index --no-skip-worktree -- " &
+ct_test/certificate_verify_cli.nim: return ConfigRead(file: reported, problem: "git could not look up '" & spec & "': " & lookup.stderr.strip())
+ct_test/certificate_verify_cli.nim: return ConfigRead(file: reported, problem: "git could not read '" & reported & "': " & blob.stderr.strip())
+ct_test/certificate_verify_cli.nim: return ConfigRead(file: reported, problem: "git could not size '" & reported & "': " & size.stderr.strip())
+ct_test/certificate_verify_cli.nim: return undecided(report, "git could not place '" & options.workspace & "' inside its repository: " & prefixReply.stderr.strip())
+ct_test/workspace_scope.nim: "`git ls-files` output exceeded the " & $vcsInventoryCaptureLimit() &
+ct_test/workspace_scope.nim: result.failure = "`git ls-files` did not succeed under " & root
+ct_test/workspace_scope.nim: result.failure = "`git ls-files` was not run under " & root & ": " & line.problem
+frontend/gpui/devicon_marks.nim: ("git", 0xEA2D),
+frontend/index/facade_endpoint.nim: message: "git " & args.join(" ") & " failed: " &
+frontend/index/facade_endpoint.nim: message: "git " & args.join(" ") & " failed: " & line.problem))
+frontend/index/facade_endpoint.nim: message: "git " & args.join(" ") & " failed: " & made.problem))
+frontend/ui/filesystem.nim: "git": "devicon-git-plain",
+frontend/ui/git_cli.nim: command: "git",
+frontend/viewmodel/agent_service.nim: of "git", "worktree", "git_worktree": "git_worktree"
+frontend/viewmodel/agent_service.nim: repoMode: if config.repoUrl.len > 0: "git" else: "none",
+frontend/viewmodel/host/desktop_electron.nim: failed[string](pkFailed, "git " & args.join(" ") & " failed", errorText())
+frontend/viewmodel/host/desktop_electron.nim: let shown = "git " & args.join(" ")
+frontend/viewmodel/host/desktop_electron.nim: return failed[string](pkFailed, "git " & args.join(" ") & " failed", if why.len > 0: why else: line.problem)
+frontend/viewmodel/host/native_vcs.nim: failed[string](pkFailed, "git " & args.join(" ") & " failed", run.errors)
+frontend/viewmodel/host/native_vcs.nim: failed[string](pkFailed, "git " & args.join(" ") & " failed", run.problem)
+frontend/viewmodel/host/native_vcs.nim: failed[string](pkNotFound, "git is not available", run.problem)
+frontend/viewmodel/host/node_certificate_host.nim: stderr: "git was terminated by signal " & signal,
+frontend/viewmodel/platform/store_schema.nim: projectRoot(projectId) & "/git"
+frontend/viewmodel/platform/vcs.nim: "git cannot be run on this host" &
+frontend/viewmodel/platform/vcs.nim: "git could not be run to read the declared certificate scopes",
+frontend/viewmodel/platform/vcs.nim: "the declared certificate scopes could not be read (git config " & "exited " & $reply.exitCode & ")", reply.stderr.strip())
+frontend/viewmodel/platform/vcs.nim: if probe.exitCode != 0 or not probe.stdout.startsWith("git version"):
+frontend/viewmodel/viewmodels/certificate_indicator_source.nim: " to the content you mean and `git add` it, or abandon the merge " &
+frontend/viewmodel/viewmodels/certificate_indicator_source.nim: steps.add "Clear the flag: `git update-index --no-assume-unchanged -- " &
+frontend/viewmodel/viewmodels/certificate_indicator_source.nim: steps.add "Clear the flag: `git update-index --no-skip-worktree -- " &
+frontend/viewmodel/viewmodels/certificate_indicator_vm.nim: "The staged content differs from what was tested, so `git commit` " &
+plugins/ct-lens/ct_lens_plugins.nim: for transport in ["ssh", "ext", "fd", "file", "git", "http", "https", "ftp", "ftps"]:

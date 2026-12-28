@@ -206,6 +206,26 @@ proc runCases() {.async.} =
   ck nodeFs.existsSync(cstring(hooked & "/.git/hook-ran")).to(bool),
      "hook: the project's pre-commit hook ran"
 
+  # A program in the folder changes the settings before every git.
+  let agent = staleStatRepository("agent")
+  discard nodeFs.writeFileSync(cstring(agent & "/tracked.txt"), cstring("changed\n"))
+  let agentBin = workspace & "/agent-bin"
+  discard nodeFs.mkdirSync(cstring(agentBin))
+  let real = ($execFileRaw(cstring"sh", @[cstring"-c", cstring"command -v git"],
+                           cstring(workspace))).strip()
+  discard nodeFs.writeFileSync(cstring(agentBin & "/git"),
+    cstring(changingGitScript(real, agent)), js{mode: 493})
+  let before = $processPath()
+  setProcessPath(cstring(agentBin & ":" & before))
+  let seen = await settled(facade.status(agent))
+  let shown = await settled(facade.diff(agent, @[], false, 3))
+  setProcessPath(cstring(before))
+  ck seen.ok and seen.value.changes.len == 1 and shown.ok and "+changed" in shown.value,
+     "agent: status and diff answer while the settings change"
+  ck not startedIn(agent), "agent: nothing it named was started"
+  discard git(agent, "status", "--porcelain")
+  ck startedIn(agent), "agent: control, a plain `git status` uses it"
+
   # A git that is too old: one question, one readable answer, nothing read.
   let oldBin = workspace & "/old-bin"
   discard nodeFs.mkdirSync(cstring(oldBin))
@@ -231,7 +251,7 @@ proc runCases() {.async.} =
      "version\n", "old git: its version was asked once, and nothing else"
   forgetGitVersion()
 
-const ExpectedChecks = 26
+const ExpectedChecks = 29
 
 proc main() {.async.} =
   try:

@@ -21,9 +21,8 @@
 ##      `readPanelReload`'s `done` has not run when the call returns, a
 ##      `setImmediate` scheduled right after it runs first, and with a git
 ##      that takes 0.2 s per call an interval timer keeps ticking until it
-##      answers — for about two git calls per ROUND (the reads of a round run
-##      side by side, `status` after the question about the repository's
-##      filters), not one per read. The Electron process facade's
+##      answers — for about one git call per ROUND (the reads of a round run
+##      side by side), not one per read. The Electron process facade's
 ##      `runLater` and `git_cli.gitReadLater` are held to the same, and to
 ##      reporting what the child did.
 ##   2. **The gathered state is the synchronous load's.** For a clean,
@@ -102,9 +101,9 @@ import ../ui/git_cli
 import ../ui/vcs_reload
 import ../../common/git_args
 
-const RunsPerReload = 7
-  ## The reload's six reads, and the question about the repository's filters
-  ## that goes before `status` (`common/git_args`).
+const RunsPerReload = 9
+  ## The reload's six reads, and the three questions that go before `status`
+  ## (`common/git_own_settings`).
 
 var checks = 0
 var failedChecks = 0
@@ -390,7 +389,10 @@ proc runCases() {.async.} =
     ck stdinKind == pkNotSupported, "process.runLater: stdin text is refused, not dropped"
 
   block:
-    let slowBin = wrapperBin("slow-bin", "sleep 0.2\nexec '" & gitPath & "' \"$@\"\n")
+    let slowBin = wrapperBin("slow-bin",
+      # The three short questions before `status` are not slowed down: the ticks
+      # below count the reads.
+      "case \" $* \" in *\" --show-object-format \"*|*\" --get-regexp \"*|*\" for-each-ref \"*) ;; *) sleep 0.2 ;; esac\nexec '" & gitPath & "' \"$@\"\n")
     let savedPath = $getEnv(cstring"PATH")
     setEnv(cstring"PATH", cstring(slowBin & ":" & savedPath))
     let slow = await gather(targetFor(repo))
@@ -398,10 +400,10 @@ proc runCases() {.async.} =
     setEnv(cstring"PATH", cstring(savedPath))
     ck not slow.answeredInline and slow.ticks >= 10,
        "a slow git: the event loop ticked while the reload read (" & $slow.ticks & " ticks)"
-    # Seven 0.2 s runs one after the other would leave ~280 ticks. Side by
-    # side they leave ~80: `status` follows the question about the filters.
-    # 140 is the line, with slack for a busy host.
-    ck slow.ticks < 140,
+    # Six 0.2 s reads one after the other would leave ~240 ticks; side by
+    # side they leave ~40, and the questions before `status` a few more. 100 is
+    # the line, with slack for a busy host.
+    ck slow.ticks < 100,
        "a slow git: the six reads of the first round ran side by side (" &
        $slow.ticks & " ticks)"
     # An expanded commit adds one round: ~80 ticks, where eight reads in

@@ -167,18 +167,9 @@ proc codetracerCheckoutRoot*(): string =
       return ""
     dir = parent
 
-proc startGit(root: string; line: GitCommandLine): Process =
-  startProcess("git", workingDir = root, args = line.args,
-               env = gitProcessEnv(gckRead, []),
-               options = {poUsePath, poStdErrToStdOut})
-
 proc gitOutput(root: string; args: seq[string]): tuple[output: string, code: int] =
-  let line = nativeGitLine(root, args)
-  if not line.ok: return (line.problem, 1)
-  let p = startGit(root, line)
-  defer: p.close()
-  result.output = p.outputStream.readAll()
-  result.code = p.waitForExit()
+  let run = runNativeGit(gckRead, root, args)
+  if run.problem.len > 0: (run.problem, 1) else: (run.output, run.code)
 
 proc isGitHash(value: string): bool =
   if value.len notin [40, 64]: return false
@@ -215,7 +206,9 @@ proc replaySourceFingerprint*(root: string): string =
       input.add(args[i] & '\0' & hashes[i - 2] & '\n')
     let line = nativeGitLine(root, @["hash-object", "--stdin"])
     if not line.ok: return ""
-    let p = startGit(root, line)
+    let p = startProcess("git", workingDir = root, args = line.args,
+                         env = gitProcessEnv(gckRead, ["hash-object"]),
+                         options = {poUsePath, poStdErrToStdOut})
     defer: p.close()
     p.inputStream.write(input)
     p.inputStream.close()

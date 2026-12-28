@@ -50,6 +50,7 @@ import ../../../common/git_args
 export GitCallKind, gitCallEnv, GitAnswer, GitCommandLine, gitCommandLineOf,
   gitCommandLineFor, gitFilterNamesLine, GitFilterNamesArgs, readsFilters,
   gitVersionLine, GitVersionArgs, needsGitVersion, rememberGitVersion, gitRefusal,
+  comparesFiles, git_args.env,
   git_args.ok, git_args.args, git_args.problem
 import ../../../ct_test/certificate_content_id
 

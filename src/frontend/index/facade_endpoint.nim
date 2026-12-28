@@ -116,7 +116,8 @@ import ../viewmodel/platform/settings
 import ../viewmodel/platform/endpoint_codec
 import ../viewmodel/host/node_certificate_host
 import ./content_id_service
-import ../../common/[config_file_write, git_version_queue]
+import ../../common/[config_file_write, git_own_directory_node,
+  git_own_settings, git_version_queue]
 
 export endpoint_codec
 
@@ -882,9 +883,35 @@ proc hProcessWhich(ep: FacadeEndpoint; args: JsonNode): VerbReply =
 type
   GitOutcome = object
     ok: bool
+    exitCode: int
+      ## Below 0 when git did not run.
     output: string
     kind: PlatformErrorKind
     message: string
+
+proc runGitLine(kind: GitCallKind; repository: string; args: seq[string];
+                line: GitCommandLine; stdinText: string;
+                done: proc(outcome: GitOutcome)) =
+  ## `line`, the command line of `args`.
+  if not line.ok:
+    done(GitOutcome(ok: false, kind: pkFailed, exitCode: -1,
+                    message: "git " & args.join(" ") & " failed: " & line.problem))
+    return
+  var spec = processSpec("git", noIndexLockGitArgs(line),
+                         workingDir = repository)
+  spec.env = gitCallEnv(kind, args) & line.env
+  spec.stdinText = stdinText
+  runSpecLater(spec, proc(outcome: RunOutcome) =
+    if not outcome.ran:
+      done(GitOutcome(ok: false, kind: pkNotFound, exitCode: -1, message: outcome.message))
+    elif outcome.result.exit.exitCode != 0:
+      done(GitOutcome(
+        ok: false, kind: pkFailed, exitCode: outcome.result.exit.exitCode,
+        output: outcome.result.stdout,
+        message: "git " & args.join(" ") & " failed: " &
+          outcome.result.stderr.strip()))
+    else:
+      done(GitOutcome(ok: true, output: outcome.result.stdout)))
 
 proc gitLater(kind: GitCallKind; repository: string; args: seq[string];
               stdinText: string; done: proc(outcome: GitOutcome);
@@ -920,25 +947,32 @@ proc gitLater(kind: GitCallKind; repository: string; args: seq[string];
           gitLater(kind, repository, args, stdinText, done,
                    @[(code: 0, output: outcome.output)]))
     return
-  let line = gitCommandLineFor(kind, args, answers)
-  if not line.ok:
-    done(GitOutcome(ok: false, kind: pkFailed,
-                    message: "git " & args.join(" ") & " failed: " & line.problem))
+  if comparesFiles(kind, args):
+    var own = ownSettings(args)
+    proc step() =
+      ## The questions of `git_own_settings`, one after the other, and the read.
+      let question = own.next
+      if question.more:
+        runGitLine(gckRead, repository, args, question.line, "", proc(outcome: GitOutcome) =
+          if outcome.exitCode < 0:
+            done(outcome)
+          else:
+            own.told((code: outcome.exitCode, output: outcome.output))
+            step())
+        return
+      let made = if own.problem.len > 0: (directory: "", problem: own.problem)
+                 else: makeOwnDirectory(own)
+      if made.problem.len > 0:
+        done(GitOutcome(ok: false, kind: pkFailed,
+                        message: "git " & args.join(" ") & " failed: " & made.problem))
+        return
+      runGitLine(kind, repository, args, ownCommandLine(own, made.directory), stdinText,
+        proc(outcome: GitOutcome) =
+          removeOwnDirectory(made.directory)
+          done(outcome))
+    step()
     return
-  var spec = processSpec("git", noIndexLockGitArgs(line),
-                         workingDir = repository)
-  spec.env = gitCallEnv(kind, args)
-  spec.stdinText = stdinText
-  runSpecLater(spec, proc(outcome: RunOutcome) =
-    if not outcome.ran:
-      done(GitOutcome(ok: false, kind: pkNotFound, message: outcome.message))
-    elif outcome.result.exit.exitCode != 0:
-      done(GitOutcome(
-        ok: false, kind: pkFailed,
-        message: "git " & args.join(" ") & " failed: " &
-          outcome.result.stderr.strip()))
-    else:
-      done(GitOutcome(ok: true, output: outcome.result.stdout)))
+  runGitLine(kind, repository, args, gitCommandLineFor(kind, args, answers), stdinText, done)
 
 proc settleGuarded(settle: proc(reply: VerbReply);
                    answer: proc(): VerbReply) =

@@ -8,15 +8,8 @@ import .. / utilities / [git, zip]
 
 proc gitDiff(range: string): string =
   ## git's own diff of `range`, in the current folder.
-  proc run(line: GitCommandLine): GitAnswer =
-    let p = startProcess("git", args = line.args, env = gitProcessEnv(gckRead, []),
-                         options = {poUsePath})
-    defer: p.close()
-    p.inputStream.close()
-    result.output = p.outputStream.readAll()
-    result.code = p.waitForExit()
-  let line = nativeGitLine("", ["diff", range])
-  if line.ok: run(line).output else: ""
+  let run = runNativeGit(gckRead, "", ["diff", range])
+  if run.problem.len == 0: run.output else: ""
 
 proc findDiff*(diffSpecification: string): string =
   if diffSpecification.len > 0:

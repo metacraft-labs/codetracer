@@ -12,7 +12,7 @@
 
 import std/[os, osproc, sequtils, streams, strutils, tempfiles, times, unittest]
 
-import git_args, git_args_testing, git_process_env
+import git_args, git_args_testing, git_own_settings, git_process_env
 
 putEnv("GIT_CONFIG_GLOBAL", "/dev/null")
 putEnv("GIT_CONFIG_NOSYSTEM", "1")
@@ -45,6 +45,7 @@ proc started(repo: string; args: openArray[string]):
 proc asked(kind: GitCallKind; args: openArray[string]; repo = ""): seq[string] =
   ## The arguments of a call in `repo`; without one, in a repository that has no
   ## filters.
+  if comparesFiles(kind, args): return ownDirectoryLine(args, []).args
   let line = gitCommandLineOf(kind, args, question,
     (if repo.len == 0: (code: 0, output: "")
      else: (let r = run("git", question.args, repo); (code: r.code, output: r.output))))
@@ -57,6 +58,15 @@ proc quietArgs(args: openArray[string]; repo = ""): seq[string] =
 
 proc userArgs(args: openArray[string]; repo = ""): seq[string] =
   asked(gckUser, args, repo)
+
+proc quietly(repo: string; args: openArray[string]; kind = gckRead):
+    tuple[started: bool; output: string; code: int] =
+  ## `args` as CodeTracer runs them (`runNativeGit`).
+  removeFile(repo / SettingsMarker)
+  let ran = runNativeGit(kind, repo, args)
+  checkpoint(ran.problem & ran.errors)
+  (fileExists(repo / SettingsMarker), ran.output,
+   if ran.problem.len > 0: -1 else: ran.code)
 
 proc touch(path: string; day: int) =
   ## Another time than the index has, so git reads the file again.
@@ -74,7 +84,7 @@ suite "git answers by itself":
       checkpoint(args.join(" "))
       let control = started(repo, args)
       check control.started
-      let quiet = started(repo, quietArgs(args, repo))
+      let quiet = quietly(repo, args)
       check not quiet.started
       if "lost.txt" in args[^1]:
         # The object is not here and is not fetched: an error, as for any
@@ -86,9 +96,9 @@ suite "git answers by itself":
 
   test "the answers are git's own":
     let repo = repositoryWithSettings("answers")
-    check started(repo, quietArgs(["status", "--porcelain"], repo)).output == " M tracked.txt\n"
-    check started(repo, quietArgs(["log", "--format=%s"], repo)).output == "two\none\n"
-    let patch = started(repo, quietArgs(["diff", "HEAD"], repo)).output
+    check quietly(repo, ["status", "--porcelain"]).output == " M tracked.txt\n"
+    check quietly(repo, ["log", "--format=%s"]).output == "two\none\n"
+    let patch = quietly(repo, ["diff", "HEAD"]).output
     check "-two" in patch and "+three" in patch
 
   test "staging and restoring use no helper either":
@@ -282,7 +292,7 @@ suite "content filters":
       let repo = repositoryWithFilter("filter-" & $day)
       touch(repo / "tracked.txt", 1)
       touch(repo / ".git/index", 1)
-      let quiet = started(repo, asked(kind, args, repo))
+      let quiet = quietly(repo, args, kind)
       checkpoint(quiet.output)
       check quiet.code == 0
       check not quiet.started
@@ -293,8 +303,9 @@ suite "content filters":
       check run("git", ["add", "tracked.txt"], repo).code == 0
       # The files and the index of one moment: git compares their content.
       touch(repo / ".git/index", 1)
-      let args = if expected: @["write-tree"] else: quietArgs(["write-tree"], repo)
-      check started(repo, args).started == expected
+      let ran = if expected: started(repo, ["write-tree"])
+                else: quietly(repo, ["write-tree"])
+      check ran.started == expected and ran.code == 0
 
   test "what the user stages goes through the filter, as when typed":
     let repo = scratch / "real-filter"
@@ -327,11 +338,12 @@ suite "content filters":
     writeFile(outer / "sub/.gitattributes", "f filter=own\n")
     check run("git", ["config", "filter.own.clean", scratch / "mark.sh"],
               outer / "sub").code == 0
-    for (day, args, expected) in [(1, @["status", "--porcelain"], true),
-                                  (2, quietArgs(["status", "--porcelain"], outer), false)]:
+    for (day, expected) in [(1, true), (2, false)]:
       touch(outer / "sub/f", day)
       removeFile(marker)
-      check run("git", args, outer).code == 0
+      const args = ["status", "--porcelain"]
+      check (if expected: run("git", args, outer).code
+             else: runNativeGit(gckRead, outer, args).code) == 0
       check fileExists(marker) == expected
 
   test "a diff names a submodule's commits and runs nothing inside it":
@@ -359,7 +371,7 @@ suite "content filters":
     check run("git", ["diff", "--no-ext-diff"], outer).code == 0
     check fileExists(marker)
     removeFile(marker)
-    let answer = run("git", quietArgs(["diff"], outer), outer)
+    let answer = runNativeGit(gckRead, outer, ["diff"])
     check answer.code == 0 and "+Subproject commit" in answer.output
     check not fileExists(marker)
 
@@ -373,7 +385,7 @@ suite "content filters":
                                     (repo / ".git/start.sh") & "\n")
       check run("git", ["config", setting, "more"], repo).code == 0
       touch(repo / "tracked.txt", 1)
-      check not started(repo, quietArgs(["diff", "HEAD"], repo)).started
+      check not quietly(repo, ["diff", "HEAD"]).started
       check started(repo, ["diff", "HEAD"]).started
 
   test "settings that cannot be read are no empty list":
@@ -390,19 +402,20 @@ suite "content filters":
   test "listing changed files compares them; a read asks for no helper":
     for args in [@["ls-files", "-m"], @["ls-files", "-zm"], @["ls-files", "--modified"],
                  @["cat-file", "--filters", "HEAD:a"]]:
-      check readsFilters(gckRead, args)
+      check comparesFiles(gckRead, args)
       check not gitCommandLineFor(gckRead, args).ok
-    check not readsFilters(gckRead, ["ls-files", "-z", "--", "-m"])
+    check not comparesFiles(gckRead, ["ls-files", "-z", "--", "-m"])
     for (name, expected) in [("modified-control", true), ("modified", false)]:
       let repo = repositoryWithFilter(name)
       touch(repo / "tracked.txt", 1)
       let args = @["ls-files", "-m"]
-      check started(repo, if expected: args else: quietArgs(args, repo)).started == expected
+      check (if expected: started(repo, args) else: quietly(repo, args)).started == expected
     for args in [@["cat-file", "--textconv", "HEAD:a"], @["blame", "a"],
                  @["log", "--format=%G?"], @["log", "--show-signature"],
                  @["diff", "--ext-diff"]]:
       check not gitCommandLineFor(gckRead, args, (code: 0, output: "")).ok
-    check gitCommandLineFor(gckRead, ["diff", "--", "--ext-diff"], (code: 0, output: "")).ok
+    check ownDirectoryLine(["diff", "--", "--ext-diff"], []).ok
+    check not ownDirectoryLine(["diff", "--ext-diff"], []).ok
 
   test "a list of transports in the user's environment opens none for a read":
     let repo = repositoryWithSettings("environment")
@@ -413,7 +426,7 @@ suite "content filters":
     check started(repo, quietArgs(args, repo)).started   # the arguments alone
     for (name, value) in gitCallEnv(gckRead, args):
       if name == "GIT_ALLOW_PROTOCOL": putEnv(name, value)
-    check not started(repo, quietArgs(args, repo)).started
+    check not quietly(repo, args).started
     delEnv("GIT_ALLOW_PROTOCOL")
 
   test "a name that cannot be given as an argument is no call at all":
@@ -476,12 +489,12 @@ suite "git's version":
       putEnv("PATH", bin & PathSep & path)
       var made = 0
       for args in [@["rev-parse", "HEAD"], @["status", "--porcelain"], @["log", "-1"]]:
-        let line = nativeGitLine(repo, args)
-        if line.ok:
+        let ran = runNativeGit(gckRead, repo, args)
+        if ran.problem.len == 0:
           inc made
-          check askNativeGit(repo, line).code == 0
+          check ran.code == 0
         else:
-          check line.problem == gitRefusal()
+          check ran.problem == gitRefusal()
       putEnv("PATH", path)
       checkpoint(version)
       check made == reads
@@ -556,7 +569,7 @@ suite "the callers":
         "db-backend/src/deepreview/cli.rs": @["diff", "a"],
         "plugins/ct-lens/ct_lens_plugins.nim": @["log"]}:
       let text = readFile(root / path)
-      for arg in gitCommandLineFor(gckRead, args, (code: 0, output: "")).args:
+      for arg in quietArgs(args):
         if arg in ["-c", "a"]: continue
         if arg.startsWith("protocol.") and arg != "protocol.allow=never" and
            path.startsWith("plugins/"):
@@ -569,16 +582,62 @@ suite "the callers":
         checkpoint(path & ": " & name)
         check ("(\"" & name & "\", \"" & value & "\")") in text
 
-  # Every string in the sources that names git as a program, whatever starts it.
+  test "the review tool hands over the same settings":
+    let text = readFile(currentSourcePath().parentDir.parentDir /
+                        "db-backend/src/deepreview/cli.rs")
+    for (key, kind) in SettingKinds:
+      # No diff looks for untracked files.
+      if key.startsWith("status.") or key == "core.excludesfile": continue
+      let word = case kind[0]
+        of skBool, skWord: "BOOL"
+        of skNumber: "NUMBER"
+        of skPath: "PATH"
+      checkpoint(key)
+      check ("(\"" & key & "\", \"" & (word & " " & kind[1]).strip & "\"),") in text
 
-  proc literals(text, extension: string): seq[tuple[at: int; content: string]] =
-    ## The string literals of a Nim, Rust, JavaScript, TypeScript or Python
-    ## source; comments are left out.
-    let hash = extension in [".nim", ".py"]
-    let script = extension in [".js", ".ts", ".mjs", ".py"]
+  # Every string in the sources that names git as a program, whatever starts it.
+  # Each such statement is in `git_program_lines.txt`, exactly as it is written.
+
+  type Literal = tuple[at: int; content: string]
+
+  proc unescaped(text: string): string =
+    ## `text` with its escapes for white space and quotes read.
     var i = 0
     while i < text.len:
-      if hash and extension == ".nim" and text.continuesWith("#[", i):
+      if text[i] == '\\' and i + 1 < text.len:
+        case text[i + 1]
+        of 'n', 'l', 'p': result.add '\n'
+        of 't': result.add '\t'
+        of 'r', 'c': result.add '\r'
+        else: result.add text[i + 1]
+        inc i, 2
+      else:
+        result.add text[i]
+        inc i
+
+  proc literals(text, extension: string): seq[Literal] =
+    ## The string literals of a source, without the comments. Literals that are
+    ## joined (`"a" & "b"`, `"a" + "b"`, one after the other) are one. In a shell
+    ## script every line is one.
+    if extension in [".sh", ".bash"]:
+      var at = 0
+      for line in text.splitLines:
+        if not line.strip.startsWith("#"): result.add (at, line.strip)
+        at += line.len + 1
+      return
+    let hash = extension in [".nim", ".py"]
+    let script = extension notin [".nim", ".rs"]
+    var i = 0
+    var last = -1          # where the literal before this one ended
+    proc add(found: var seq[Literal]; at, stop: int; content: string) =
+      if last >= 0 and found.len > 0 and
+         text[last ..< at].strip(chars = Whitespace + {'&', '+', 'r'}).len == 0:
+        found[^1].content.add content
+      else:
+        found.add (at, content)
+      last = stop
+    while i < text.len:
+      if extension == ".nim" and text.continuesWith("#[", i):
         let close = text.find("]#", i)
         i = if close < 0: text.len else: close + 2
       elif (hash and text[i] == '#') or (not hash and text.continuesWith("//", i)):
@@ -589,7 +648,7 @@ suite "the callers":
       elif text.continuesWith("\"\"\"", i):
         let close = text.find("\"\"\"", i + 3)
         let stop = if close < 0: text.len else: close
-        result.add (i, text[i + 3 ..< stop])
+        result.add(i, stop + 3, text[i + 3 ..< stop])
         i = stop + 3
       elif text[i] == '\'' and not script:
         # A character, or a Rust lifetime.
@@ -604,120 +663,126 @@ suite "the callers":
         while k < text.len and text[k] != quote:
           if text[k] == '\\' and not raw: inc k
           inc k
-        result.add (i, text[i + 1 ..< min(k, text.len)])
+        let content = text[i + 1 ..< min(k, text.len)]
+        result.add(i, k + 1, if raw: content else: unescaped(content))
         i = k + 1
       else:
         inc i
 
   proc namesGit(content: string): bool =
-    ## `git` as a program: alone, or first in a command of a shell string, or in
-    ## a script held by the string.
-    const commands = ["add", "apply", "blame", "branch", "cat-file", "checkout",
-      "clone", "commit", "config", "describe", "diff", "diff-index", "diff-tree",
-      "fetch", "for-each-ref", "grep", "hash-object", "init", "log", "ls-files",
-      "ls-remote", "ls-tree", "merge", "merge-base", "pull", "push", "read-tree",
-      "rebase", "remote", "reset", "restore", "rev-list", "rev-parse", "rm",
-      "show", "stash", "status", "submodule", "switch", "symbolic-ref", "tag",
-      "update-index", "update-ref", "worktree", "write-tree"]
+    ## `git` where a program is named: alone, or first in a command, with any
+    ## word after it, also by a path or after a word that starts programs.
+    const starters = ["exec", "env", "xargs", "sudo", "command", "nohup", "time",
+                      "then", "do", "else", "if", "while", "until", "!", "eval",
+                      "builtin", "nice", "timeout"]
     var at = content.find("git")
     while at >= 0:
-      var before = at - 1
-      while before >= 0 and content[before] == ' ': dec before
-      let first = before < 0 or content[before] in {';', '&', '|', '(', '\n', '\'', '"', '`'}
       var after = at + 3
       if content.continuesWith(".exe", after): inc after, 4
-      if first:
-        if after >= content.len or content[after] in {'\'', '"', '`'}: return true
-        if content[after] == ' ':
-          let word = content[after + 1 .. ^1].split({' ', '\n', '\'', '"', ';', ')', '&', '|'})[0]
-          if word.len == 0 or word[0] in {'-', '{', '$', '#', '%'} or word in commands:
-            return true
+      let ends = after >= content.len or
+                 content[after] in Whitespace + {'\'', '"', '`', ';', '&', '|', ')'}
+      var start = at
+      if at > 0 and content[at - 1] in {'/', '\\'}:       # a path to it
+        while start > 0 and content[start - 1] notin Whitespace + {'\'', '"', '`', '=', '('}:
+          dec start
+        # A folder of that name is followed by more of the path, not by a word.
+      if ends:
+        var before = start - 1
+        while before >= 0 and content[before] in {' ', '\t'}: dec before
+        if before < 0 or content[before] in
+            {';', '&', '|', '(', '{', '\n', '\r', '\'', '"', '`', '$', '='}:
+          return true
+        var word = before
+        while word >= 0 and content[word] notin Whitespace + {';', '&', '|', '(', '\'', '"'}:
+          dec word
+        let previous = content[word + 1 .. before]
+        # `NAME=value git` too, and an option of the word before (`xargs -0 git`).
+        if previous in starters or ('=' in previous and previous[0] in IdentStartChars) or
+           (previous[0] == '-' and starters.anyIt(it & " " in content[0 ..< at])):
+          return true
       at = content.find("git", at + 3)
 
-  const elsewhere = {
-    # The words of a message, a name or a question, starting nothing.
-    "common/git_args.nim: git": "options git takes a program's name after",
-    "common/git_args_testing.nim: git": "the suites' planted repository",
-    "ct/cli/ct_cli_description.nim: `git diff <arg>`": "help text",
-    "ct/cli/ct_cli_description.nim: git remote if omitted": "help text",
-    "ct_test/certificate_content_id.nim: `git ": "messages",
-    "ct_test/certificate_content_id.nim: git": "`gitCallOf`, of a `GitCommandLine`",
-    "frontend/viewmodel/platform/vcs.nim: could not be read (git config": "a message",
-    "ct_test/certificate_issuance.nim: `git ": "messages",
-    "frontend/viewmodel/viewmodels/certificate_indicator_source.nim: `git ": "messages",
-    "frontend/gpui/devicon_marks.nim: git": "an icon's name",
-    "frontend/ui/filesystem.nim: git": "an icon's name",
-    "frontend/viewmodel/agent_service.nim: git": "a kind of working copy",
-    # Run by the compiler, in CodeTracer's own checkout.
-    "frontend/entries/vscode_host.nim: git -C '": "at compile time",
-    "frontend/viewmodel/viewmodels/about_vm.nim: git -C ": "at compile time",
-    "db-backend/build.rs: git": "at compile time",
-    # Outside Nim's reach: the next test holds their options.
-    "db-backend/src/deepreview/cli.rs: git": "the review tool",
-    "db-backend/src/deepreview/cli.rs: .git/": "the review tool's own test",
-    "plugins/ct-lens/ct_lens_plugins.nim: git": "a plugin" }
+  proc statement(text: string; at: int): string =
+    ## From the line `at` is in to the line where its brackets are closed, at most
+    ## eight, with single spaces.
+    var i = if at == 0: 0 else: text.rfind('\n', 0, at - 1) + 1
+    var depth, lines = 0
+    while i < text.len:
+      let ch = text[i]
+      if ch == '\n':
+        inc lines
+        # A chain of calls goes on with a dot.
+        var next = i + 1
+        while next < text.len and text[next] in {' ', '\t'}: inc next
+        let chained = next < text.len and text[next] == '.'
+        if (depth <= 0 and not chained) or lines == 8: break
+      elif ch in {'(', '[', '{'}: inc depth
+      elif ch in {')', ']', '}'}: dec depth
+      result.add ch
+      inc i
+    result.splitWhitespace.join(" ")
 
-  proc throughTheModule(text: string; at: int): bool =
-    let near = text[max(0, at - 1200) .. min(text.high, at + 1200)]
-    # A `GitCall` is started by the two runners of the certificate code, which
-    # set the environment.
-    ("noIndexLockGitArgs(" in near or "line.args" in near or
-     "question.args" in near) and
-      ("gitProcessEnv(" in near or "gitCallEnv(" in near or "GitCall" in near)
-
-  test "the search knows a start of git in any spelling":
-    for start in ["git", "git.exe", "git ls-files -- .", "git -C ", "git ",
-                  "cd x && git status", "(git log)", "a; git {command}",
-                  "require('child_process').spawnSync('git', a)",
-                  "execFile(\"git\", b)", "set -e\ngit fetch"]:
-      checkpoint(start)
-      check namesGit(start)
-    for other in ["git is not available", ".git", "git-lfs", "digit", "legit ",
-                  "git was terminated", "not a git repository", "github.com"]:
-      checkpoint(other)
-      check not namesGit(other)
-    let source = "x = 1 # execCmdEx(\"git a\")\nlet c = '\"'\nrun(r\"git log\")\n" &
-                 "y(cstring(&\"git ls-files\"))\nz(\"\"\"spawn('git', #)\"\"\")\n"
-    check literals(source, ".nim").mapIt(it.content) ==
-      @["git log", "git ls-files", "spawn('git', #)"]
-    check literals("a('git', b); // 'git'\n`git log`", ".js").mapIt(it.content) ==
-      @["git", "git log"]
-    check not throughTheModule(source, source.find("git log"))
-
-  test "every place that starts git builds its arguments here":
-    # The functions that build the arguments: `noIndexLockGitArgs` takes a
-    # `GitCommandLine`, which names a list. A place without them fails here, and
-    # one that starts git without `gitCallEnv`.
-    let root = currentSourcePath().parentDir.parentDir
-    var places = 0
-    var unused = elsewhere.mapIt(it[0])
+  iterator gitPlaces(root: string): tuple[file, line: string; number: int] =
     for path in walkDirRec(root):
       let extension = path.splitFile.ext
       let name = path.relativePath(root).replace('\\', '/')
-      if extension notin [".nim", ".rs", ".js", ".ts", ".mjs", ".py"] or
+      if extension notin [".nim", ".rs", ".js", ".cjs", ".mjs", ".jsx", ".ts",
+                          ".cts", ".mts", ".tsx", ".py", ".sh", ".bash"] or
          "/tests/" in "/" & name or "_test." in name or "/test_" in name or
          "/stories/" in name or "/fixtures/" in name or "/node_modules/" in name or
-         "/target/" in name or name.startsWith("build-") or
-         "/third_party/" in name or name.startsWith("tests/"):
+         "/target/" in name or name.startsWith("build-") or "/third_party/" in name:
         continue
       let text = readFile(path)
-      if "git" notin text: continue
+      if "git" notin text and "\"it" notin text: continue
       for (at, content) in literals(text, extension):
-        if not namesGit(content): continue
-        inc places
-        if throughTheModule(text, at): continue
-        var known = false
-        for (entry, reason) in elsewhere:
-          let parts = entry.split(": ", 1)
-          if name == parts[0] and parts[1] in content:
-            known = true
-            unused.keepItIf(it != entry)
-        if not known:
-          checkpoint(name & ":" & $(text[0 ..< at].count('\n') + 1) & ": " &
-                     content[0 ..< min(content.len, 90)])
-          fail()
-    check places >= 40
-    checkpoint("no longer in the sources: " & $unused)
-    check unused.len == 0
+        if namesGit(content):
+          yield (name, statement(text, at), text[0 ..< at].count('\n') + 1)
+
+  test "the search finds git in any spelling":
+    for start in ["git", "git.exe", "git ls-files -- .", "git frobnicate", "git -C ",
+                  "git ", "cd x && git status", "(git log)", "a; git {command}",
+                  "/usr/bin/git status", "C:\\\\Git\\\\bin\\\\git.exe",
+                  "exec git log", "env A=b git log", "A=b git log", "xargs -0 git add",
+                  "if ! git diff", "x=$(git log)", "x=`git log`",
+                  "require('child_process').spawnSync('git', a)", "set -e\ngit fetch",
+                  "set -e\n\tgit fetch"]:
+      checkpoint(start)
+      check namesGit(start)
+    for other in [".git", "git-lfs", "digit", "legit ", "github.com", ".git/config",
+                  "not a git repository", "gitk"]:
+      checkpoint(other)
+      check not namesGit(other)
+    proc found(source, extension: string): seq[string] =
+      for (at, content) in literals(source, extension):
+        if namesGit(content): result.add content
+    check found("x = 1 # execCmdEx(\"git a\")\nlet c = '\"'\nrun(r\"git log\")\n", ".nim") ==
+      @["git log"]
+    check found("run(\"g\" & \"it status\")", ".nim") == @["git status"]
+    check found("run('g' + 'it status')", ".js") == @["git status"]
+    check found("run(\"cd x\\n\\tgit status\")", ".nim") == @["cd x\n\tgit status"]
+    check found("a('git', b); // 'git'\n`git log`", ".tsx") == @["git", "git log"]
+    check found("Command::new(\"git\"); // \"git\"", ".rs") == @["git"]
+    check found("# git a\n  git log\n", ".sh") == @["git log"]
+
+  test "every statement that names git as a program is a known one":
+    # `git_program_lines.txt` says of each what it is. A new or a changed one is
+    # looked at and written there; a start of git takes its arguments from this
+    # module.
+    let root = currentSourcePath().parentDir.parentDir
+    var known: seq[string]
+    for line in lines(root / "common/git_program_lines.txt"):
+      if line.len > 0 and not line.startsWith("# "): known.add line
+    var seen: seq[string]
+    for (file, words, number) in gitPlaces(root):
+      let entry = file & ": " & words
+      seen.add entry
+      if entry notin known:
+        checkpoint("not in git_program_lines.txt, at line " & $number & ": " & entry)
+        fail()
+    for entry in known:
+      if entry notin seen:
+        checkpoint("no longer in the sources: " & entry)
+        fail()
+    check seen.len >= 100
 
 removeDir(scratch)

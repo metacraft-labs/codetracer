@@ -68,7 +68,7 @@
 ## spare.
 
 import std/[algorithm, sequtils, sets, strutils]
-import ../common/git_args
+import ../common/[git_args, git_own_settings]
 
 # ---------------------------------------------------------------------------
 # Content ids: form and classification (Content-Id §1)
@@ -549,6 +549,13 @@ type
     pathExists*: proc(path: string): bool {.closure, gcsafe.}
       ## Whether anything — file, directory or symlink, dangling or not — is
       ## at ``path``.
+    makeOwnDirectory*: proc(own: var OwnSettings): tuple[directory, problem: string]
+                             {.closure, gcsafe.}
+      ## The files of `git_own_settings` in a new private directory, which
+      ## ``removeDir`` removes.
+    own: OwnSettings
+    ownDirectory: string
+      ## Set while a computation uses such a directory (``withOwnSettings``).
     removeDir*: proc(path: string) {.closure, gcsafe.}
       ## Remove a directory ``makeTempDir`` created, with its contents.
 
@@ -676,7 +683,7 @@ proc gitCallOf(cwd: string; line: GitCommandLine; indexFile = ""): GitCall =
     # while the tests read the file. Set here, where the argv is built, so
     # every host runs git with it.
     argv.add ["-c", "sparse.expectFilesOutsideOfPatterns=true"]
-  GitCall(argv: argv & line.args, cwd: cwd, env: env)
+  GitCall(argv: argv & line.args, cwd: cwd, env: env & line.env)
 
 proc stepOf(reply: GitReply; args: openArray[string]): GitStep =
   ## Turn every way a git command can fail into a sentence.
@@ -700,45 +707,49 @@ proc askGitVersion(host: ContentIdHost) =
   if needsGitVersion(gckRead, []):
     rememberGitVersion(askGit(host, "", gitVersionLine()))
 
+proc withOwnSettings(host: ContentIdHost; cwd: string):
+    tuple[host: ContentIdHost; problem: string] =
+  ## ``host`` with a directory of `git_own_settings` for the repository in
+  ## ``cwd``, which its later commands read with and write new objects into. The
+  ## caller removes ``ownDirectory``.
+  result.host = host
+  result.host.own = ownSettings(["status"])
+  while result.host.own.next.more:
+    result.host.own.told(askGit(host, cwd, result.host.own.next.line))
+  if result.host.own.problem.len > 0:
+    return (host, result.host.own.problem)
+  let made = host.makeOwnDirectory(result.host.own)
+  if made.problem.len > 0:
+    return (host, made.problem)
+  result.host.ownDirectory = made.directory
+
 proc readGit*(host: ContentIdHost; cwd: string; args: openArray[string];
               env: seq[(string, string)] = @[]): GitReply =
   ## One read through ``host``. A call that is not to be made is a reply that
   ## says why.
-  let line = gitCommandLineOf(gckRead, args, question, askGit(host, cwd, question))
+  askGitVersion(host)
+  var line: GitCommandLine
+  var directory = ""
+  defer: host.removeDir(directory)
+  if comparesFiles(gckRead, args) and gitRefusal().len == 0:
+    let own = withOwnSettings(host, cwd)
+    if own.problem.len > 0:
+      return GitReply(exitCode: 1, stderr: own.problem, complete: true)
+    directory = own.host.ownDirectory
+    line = ownCommandLine(own.host.own, directory, args)
+  else:
+    line = gitCommandLineFor(gckRead, args)
   if not line.ok:
     return GitReply(exitCode: 1, stderr: line.problem, complete: true)
-  host.git(GitCall(argv: @["git"] & line.args, cwd: cwd, env: env))
-
-proc filterAnswers(host: ContentIdHost; cwd: string):
-    tuple[answers: seq[GitAnswer]; failure: string] =
-  ## The settings of the repository in ``cwd`` and of each one checked out inside
-  ## it, which this recipe's commands read as well: every one may define filters
-  ## (`git_args`).
-  var pending = @[cwd]
-  while pending.len > 0:
-    let dir = pending.pop()
-    result.answers.add askGit(host, dir, gitFilterNamesLine())
-    let args = @["ls-files", "-z", "-s"]
-    let listing = stepOf(host.git(gitCallOf(dir, gitCommandLineFor(gckRead, args))), args)
-    if not listing.ok:
-      return (@[], listing.failure)
-    for record in listing.stdout.split('\0'):
-      if not record.startsWith("160000 "): continue
-      let nested = dir & "/" & record[record.find('\t') + 1 .. ^1]
-      if host.pathExists(nested & "/.git"):
-        pending.add nested
+  host.git(GitCall(argv: @["git"] & line.args, cwd: cwd, env: env & line.env))
 
 proc runGit(host: ContentIdHost; cwd: string; args: openArray[string];
             indexFile = ""): GitStep =
   ## Run one git command and turn every way it can fail into a sentence.
-  var answers: seq[GitAnswer]
   askGitVersion(host)
-  if readsFilters(gckRead, args) and gitRefusal().len == 0:
-    let asked = filterAnswers(host, cwd)
-    if asked.failure.len > 0:
-      return GitStep(failure: asked.failure)
-    answers = asked.answers
-  let line = gitCommandLineFor(gckRead, args, answers)
+  let line = if host.ownDirectory.len > 0:
+               ownCommandLine(host.own, host.ownDirectory, args)
+             else: gitCommandLineFor(gckRead, args)
   if not line.ok:
     return GitStep(failure: "`git " & args.join(" ") & "` was not run: " & line.problem)
   stepOf(host.git(gitCallOf(cwd, line, indexFile)), args)
@@ -779,6 +790,36 @@ proc nulRecords(output: string): seq[string] =
 # ---------------------------------------------------------------------------
 # Detecting the states with no content id (Content-Id §3)
 # ---------------------------------------------------------------------------
+
+proc submoduleModified(host: ContentIdHost; dir: string):
+    tuple[modified: bool; failure: string] =
+  ## Whether a tracked file of the repository checked out in ``dir`` is changed,
+  ## or one of a repository inside it: what `git status` prints as `m` in the
+  ## `<sub>` field ("tracked changes", git-status(1), "Porcelain Format Version
+  ## 2"). git would start a second git there, with that repository's settings;
+  ## here each is read like the first. Untracked files inside are not modified
+  ## content, just as at the top level they are reported separately.
+  if not host.pathExists(dir & "/.git"):
+    return
+  var outside = host
+  outside.ownDirectory = ""
+  let settings = withOwnSettings(outside, dir)
+  defer: host.removeDir(settings.host.ownDirectory)
+  if settings.problem.len > 0:
+    return (false, "the submodule in `" & dir & "`: " & settings.problem)
+  let status = runGit(settings.host, dir,
+    @["status", "--porcelain=v2", "-z", "--untracked-files=no", "--no-renames"])
+  if not status.ok:
+    return (false, status.failure)
+  if status.stdout.len > 0:
+    return (true, "")
+  let listing = runGit(settings.host, dir, @["ls-files", "-z", "-s"])
+  if not listing.ok:
+    return (false, listing.failure)
+  for record in nulRecords(listing.stdout):
+    if record.startsWith("160000 "):
+      result = submoduleModified(host, dir & "/" & record[record.find('\t') + 1 .. ^1])
+      if result.modified or result.failure.len > 0: return
 
 proc detectWorkingTreeConditions(host: ContentIdHost; toplevel, indexFile: string;
                                  scope: openArray[string]):
@@ -826,41 +867,14 @@ proc detectWorkingTreeConditions(host: ContentIdHost; toplevel, indexFile: strin
       gitlinks.add path
 
   # A nested repository is identified by its checked-out commit alone, so
-  # modified content inside it is a state the id cannot describe. Only
-  # `git status` reads inside submodules; it is asked only when the scope
-  # holds a gitlink at all. `--ignore-submodules=none` overrides any
-  # configuration that would hide the answer. The `<sub>` field of a
-  # porcelain v2 record is `S<c><m><u>`, and `m` is "tracked changes"
-  # (git-status(1), "Porcelain Format Version 2"). Untracked files inside a
-  # submodule are not modified content, just as untracked files at the top
-  # level are reported separately rather than refused.
+  # modified content inside it is a state the id cannot describe.
   var modifiedSubmodules: seq[string]
-  if gitlinks.len > 0:
-    let status = runGit(host, toplevel,
-      @["--literal-pathspecs", "status", "--porcelain=v2", "-z",
-        "--untracked-files=no", "--ignore-submodules=none", "--no-renames",
-        "--"] & @scope,
-      indexFile)
-    if not status.ok:
-      return (false, @[], status.failure)
-    let records = nulRecords(status.stdout)
-    var i = 0
-    while i < records.len:
-      let record = records[i]
-      inc i
-      if record.startsWith("1 ") or record.startsWith("2 "):
-        # Type 1 has 8 space-separated fields before the path, type 2 has 9
-        # and is followed by its original path as a separate record.
-        let fixed = (if record[0] == '1': 8 else: 9)
-        let fields = record.split(' ', maxsplit = fixed)
-        if fields.len != fixed + 1:
-          return (false, @[], "`git status --porcelain=v2` printed a record " &
-                  "this recipe cannot read: " & record.escape())
-        let sub = fields[2]
-        if sub.len == 4 and sub[0] == 'S' and sub[2] == 'M':
-          modifiedSubmodules.add fields[fixed]
-        if record[0] == '2':
-          inc i
+  for path in gitlinks:
+    let inside = submoduleModified(host, toplevel & "/" & path)
+    if inside.failure.len > 0:
+      return (false, @[], inside.failure)
+    if inside.modified:
+      modifiedSubmodules.add path
 
   var states: seq[NoContentIdState]
   for (condition, paths) in [(ncUnmergedEntries, unmerged),
@@ -870,6 +884,18 @@ proc detectWorkingTreeConditions(host: ContentIdHost; toplevel, indexFile: strin
     if paths.len > 0:
       states.add NoContentIdState(condition: condition, paths: sortedUnique(paths))
   (true, states, "")
+
+proc checkedOutSubmodules(host: ContentIdHost; toplevel, indexFile: string):
+    tuple[paths: seq[string]; failure: string] =
+  ## The submodules in the index that are checked out in the folder.
+  let listing = runGit(host, toplevel, @["ls-files", "-z", "-s"], indexFile)
+  if not listing.ok:
+    return (@[], listing.failure)
+  for record in nulRecords(listing.stdout):
+    if not record.startsWith("160000 "): continue
+    let path = record[record.find('\t') + 1 .. ^1]
+    if host.pathExists(toplevel & "/" & path & "/.git"):
+      result.paths.add path
 
 proc filteredFile(host: ContentIdHost; toplevel: string):
     tuple[path, filter, failure: string] =
@@ -1058,11 +1084,18 @@ proc computeContentId*(host: ContentIdHost; repository: string;
   if not scratch.ok:
     return failed("could not create a temporary directory for the " &
                   "computation's index: " & scratch.error)
+  # What names a revision or the index is asked of the repository itself;
+  # everything after it is computed with settings of CodeTracer's own.
+  let plainHost = host
+  let settings = withOwnSettings(host, toplevel)
   try:
+    if settings.problem.len > 0:
+      return failed(settings.problem)
+    let host = settings.host
     var tree: string
     case state.kind
     of cskCommit:
-      let resolved = runGit(host, toplevel,
+      let resolved = runGit(plainHost, toplevel,
         @["rev-parse", "--verify", "--quiet", state.revision & "^{tree}"])
       if not resolved.ok:
         return failed("`" & state.revision & "` does not name a commit or " &
@@ -1072,7 +1105,7 @@ proc computeContentId*(host: ContentIdHost; repository: string;
       # `--git-path index` honours GIT_INDEX_FILE, so "what is tracked" is
       # the index git itself would use here — the one being committed, when
       # this runs inside a commit's hook.
-      let indexPath = runGit(host, toplevel,
+      let indexPath = runGit(plainHost, toplevel,
         @["rev-parse", "--path-format=absolute", "--git-path", "index"])
       if not indexPath.ok:
         return failed(indexPath.failure)
@@ -1123,9 +1156,30 @@ proc computeContentId*(host: ContentIdHost; repository: string;
         # whole tree, which is what `-- :/` in §4.1 spells, and it stays so
         # under an inherited GIT_LITERAL_PATHSPECS that would make `:/` a
         # file name.
-        let update = runGit(host, toplevel, @["add", "--update"], temporaryIndex)
-        if not update.ok:
-          return failed(update.failure)
+        #
+        # A checked-out submodule is left out: git would look into it with that
+        # repository's own settings, and only its commit is recorded, which is
+        # done below as git would.
+        let links = checkedOutSubmodules(host, toplevel, temporaryIndex)
+        if links.failure.len > 0:
+          return failed(links.failure)
+        var update = @["add", "--update"]
+        if links.paths.len > 0:
+          update.add ["--", ":(top)"]
+          for path in links.paths: update.add ":(top,exclude,literal)" & path
+        let updated = runGit(host, toplevel, update, temporaryIndex)
+        if not updated.ok:
+          return failed(updated.failure)
+        for path in links.paths:
+          let commit = runGit(plainHost, toplevel & "/" & path,
+                              @["rev-parse", "--verify", "HEAD"])
+          if not commit.ok:
+            return failed(commit.failure)
+          let recorded = runGit(host, toplevel,
+            @["update-index", "--cacheinfo",
+              "160000," & singleLine(commit.stdout) & "," & path], temporaryIndex)
+          if not recorded.ok:
+            return failed(recorded.failure)
       let written = runGit(host, toplevel, @["write-tree"], temporaryIndex)
       if not written.ok:
         return failed(written.failure)
@@ -1161,3 +1215,4 @@ proc computeContentId*(host: ContentIdHost; repository: string;
     computed(treeAlgorithm, tree)
   finally:
     host.removeDir(scratch.path)
+    host.removeDir(settings.host.ownDirectory)

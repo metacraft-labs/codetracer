@@ -24,19 +24,9 @@ type
 proc runGit(repository: string; args: seq[string]): (bool, string) =
   ## `args` run by the system git, with the shared `NoIndexLockGitOptions`
   ## prefix every front-end git call carries (`platform/vcs`).
-  let line = nativeGitLine(repository, args)
-  if not line.ok: return (false, line.problem)
-  try:
-    let child = startProcess("git", workingDir = repository,
-                             args = noIndexLockGitArgs(line),
-                             env = gitProcessEnv(gckRead, args), options = {poUsePath})
-    let output = child.outputStream.readAll()
-    discard child.errorStream.readAll()
-    let code = child.waitForExit()
-    child.close()
-    (code == 0, output)
-  except CatchableError as err:
-    (false, err.msg)
+  let run = runNativeGit(gckRead, repository, args, NoIndexLockGitOptions)
+  if run.problem.len > 0: (false, run.problem)
+  else: (run.code == 0, run.output)
 
 proc commitChangedFiles*(repository, hash: string): seq[CommitFile] =
   ## The files commit `hash` changed, with their state letter — the desktop's

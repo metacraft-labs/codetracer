@@ -8,7 +8,7 @@
 import std/[os, tempfiles, times]
 
 import runquota_process
-import ../common/git_args
+import ../common/[git_args, git_own_settings, git_process_env]
 
 import certificate_content_id
 
@@ -75,6 +75,15 @@ proc nativeContentIdHost*(captureLimit = ContentIdCaptureLimit): ContentIdHost =
       # `symlinkExists` first: a dangling symlink is present in the working
       # tree although `fileExists` follows it and says no.
       symlinkExists(path) or fileExists(path) or dirExists(path),
+    makeOwnDirectory: proc(own: var OwnSettings): tuple[directory, problem: string]
+                           {.closure, gcsafe.} =
+      try:
+        result.directory = createTempDir("read-", "", ownGitDirectories())
+        makeOwnDirectory(own, result.directory)
+      except CatchableError as err:
+        result.problem = err.msg
+        try: removeDir(result.directory)
+        except CatchableError: discard,
     removeDir: proc(path: string) {.closure, gcsafe.} =
       if path.len > 0:
         try:

@@ -87,7 +87,7 @@ import certificate_content_id
 import certificate_content_id_native
 import certificate_store
 import certificate_store_roots_native
-import ../common/git_args
+import ../common/[git_args, git_process_env]
 
 export certificate_store_roots_native
 
@@ -574,7 +574,12 @@ proc headPruneProtection*(repository: string):
   ## delete the certificates of the very content checked out (§2.5).
   if repository.len == 0:
     return (true, @[], "")
-  let protection = tcscopes.pruneProtection(repository)
+  # The library starts git itself. HEAD is read as a commit, no file compared.
+  if (let version = nativeGitLine(repository, ["rev-parse", "HEAD"]); not version.ok):
+    return (false, @[], version.problem)
+  var protection: typeof(tcscopes.pruneProtection(repository))
+  withGitReadEnvironment:
+    protection = tcscopes.pruneProtection(repository)
   if not protection.ok:
     return (false, @[], protection.problem)
   result.ok = true

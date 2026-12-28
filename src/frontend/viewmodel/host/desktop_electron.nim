@@ -44,7 +44,8 @@ import ../platform/platform
 import ../platform/paths
 import ./node_certificate_host
 import ./main_process_wire
-import ../../../common/[config_file_write, git_version_queue]
+import ../../../common/[config_file_write, git_own_directory_node,
+  git_own_settings, git_version_queue]
 
 # ---------------------------------------------------------------------------
 # Node and Electron bindings
@@ -653,17 +654,19 @@ proc gitReadLater[T](runner: AsyncContentGitRunner; repository: string;
   let shown = "git " & args.join(" ")
   jsGuard:
     settledLater(proc(settle: proc(value: PlatformOutcome[T])) =
-      proc start(line: GitCommandLine) =
+      proc start(line: GitCommandLine; directory = "") =
         if gitRefusal().len > 0:
           settle(failed[T](pkNotSupported, gitRefusal()))
           return
         if not line.ok:
+          removeOwnDirectory(directory)
           settle(failed[T](pkFailed, shown & " failed", line.problem))
           return
         runner(GitCall(argv: @["git"] & noIndexLockGitArgs(line),
-                       cwd: repository),
+                       cwd: repository, env: line.env),
           proc(reply: GitReply) {.closure, gcsafe.} =
             {.cast(gcsafe).}:
+              removeOwnDirectory(directory)
               if reply.exitCode == 0 and reply.complete:
                 settle(succeeded(parse(reply.stdout)))
               else:
@@ -671,21 +674,32 @@ proc gitReadLater[T](runner: AsyncContentGitRunner; repository: string;
                   if reply.stderr.strip().len > 0: reply.stderr.strip()
                   elif not reply.complete: "the output was more than could be captured"
                   else: "exit " & $reply.exitCode)))
-      proc go() =
-        if not readsFilters(gckRead, args) or gitRefusal().len > 0:
-          start(gitCommandLineFor(gckRead, args))
+      var own = ownSettings(args)
+      proc step() =
+        ## The questions of `git_own_settings`, one after the other, and the read.
+        let question = own.next
+        if not question.more:
+          let made = if own.problem.len > 0: (directory: "", problem: own.problem)
+                     else: makeOwnDirectory(own)
+          if made.problem.len > 0:
+            settle(failed[T](pkFailed, shown & " failed", made.problem))
+          else:
+            start(ownCommandLine(own, made.directory), made.directory)
           return
-        runner(GitCall(argv: @["git"] & noIndexLockGitArgs(gitFilterNamesLine()),
+        runner(GitCall(argv: @["git"] & noIndexLockGitArgs(question.line),
                        cwd: repository),
           proc(reply: GitReply) {.closure, gcsafe.} =
             {.cast(gcsafe).}:
-              if reply.exitCode != 0 and reply.stderr.strip().len > 0:
+              if reply.exitCode < 0 or (reply.exitCode > 1 and reply.stderr.strip().len > 0):
                 # git's reason, or why there is no git.
                 settle(failed[T](pkFailed, shown & " failed", reply.stderr.strip()))
               else:
-                start(gitCommandLineFor(gckRead, args,
-                  (code: (if reply.complete: reply.exitCode else: -1),
-                   output: reply.stdout))))
+                own.told((code: (if reply.complete: reply.exitCode else: -1),
+                          output: reply.stdout))
+                step())
+      proc go() =
+        if comparesFiles(gckRead, args) and gitRefusal().len == 0: step()
+        else: start(gitCommandLineFor(gckRead, args))
       if not needsGitVersion(gckRead, args):
         go()
       else:
@@ -759,14 +773,29 @@ proc electronVcs*(profile: PlatformProfile): VcsFacade =
       except:
         why = errorText()
         (code: 1, output: "")
-    let line = gitCommandLineOf(kind, args, question, ask(question))
-    if not line.ok:
+    var directory = ""
+    defer: removeOwnDirectory(directory)
+    var line = gitCommandLineOf(kind, args, question, ask(question))
+    if comparesFiles(kind, args) and not needsGitVersion(kind, args) and
+       gitRefusal().len == 0:
+      var own = ownSettings(args)
+      while own.next.more:
+        own.told(ask(own.next.line))
+      if own.problem.len == 0:
+        why = ""
+        let made = makeOwnDirectory(own)
+        directory = made.directory
+        why = made.problem
+        line = ownCommandLine(own, directory)
+      elif why.len == 0:
+        why = own.problem
+    if not line.ok or why.len > 0:
       if kind == gckRead and gitRefusal().len > 0:
         return failed[string](pkNotSupported, gitRefusal())
       return failed[string](pkFailed, "git " & args.join(" ") & " failed",
                             if why.len > 0: why else: line.problem)
     jsGuard:
-      succeeded(start(line, gitCallEnv(kind, args)))
+      succeeded(start(line, gitCallEnv(kind, args) & line.env))
     do:
       failed[string](pkFailed, "git " & args.join(" ") & " failed", errorText())
 

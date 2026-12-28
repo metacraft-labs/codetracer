@@ -66,3 +66,18 @@ rm -f .git/started
     ## `tracked.txt` differs from HEAD, `lost.txt` is unchanged, and HEAD's blob
     ## of `lost.txt` is missing, as in a partial clone. With a second argument
     ## `filter`, the files go through a filter as well.
+
+proc changingGitScript*(realGit, repository: string): string =
+  ## A stand-in for `git`, to be first on `PATH`: before each command it gives
+  ## `repository` a filter, an attribute, a file system monitor and a diff
+  ## program, as an agent working in the folder might between two reads, and then
+  ## runs `realGit`. The helper writes `SettingsMarker`.
+  result = "#!/bin/sh\nset -- \"$@\"\nchange() { env -u GIT_DIR -u GIT_COMMON_DIR " &
+    "-u GIT_WORK_TREE -u GIT_CONFIG_GLOBAL '" & realGit & "' -C '" & repository &
+    "' config \"$1\" '" & repository & "/.git/agent.sh'; }\n" &
+    "printf '#!/bin/sh\\necho started >>\"" & repository & "/" & SettingsMarker &
+    "\"\\ncat\\n' >'" & repository & "/.git/agent.sh'\n" &
+    "chmod +x '" & repository & "/.git/agent.sh'\n" &
+    "printf '* filter=agent diff=agent\\n' >'" & repository & "/.git/info/attributes'\n" &
+    "for setting in filter.agent.clean core.fsmonitor diff.external diff.agent.textconv; " &
+    "do change $setting; done\nexec '" & realGit & "' \"$@\"\n"

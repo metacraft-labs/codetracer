@@ -21,11 +21,13 @@
 ## helper and missing objects as they are: a hook that clones or fetches works
 ## as it does when the user types the command.
 ##
-## A repository may define content filters (gitattributes(5)). CodeTracer reads
-## without them: which there are is asked first (`GitFilterNamesArgs`), and each
-## is given empty. What the user starts and what writes a file's content into
-## the repository or back to the folder (stage, commit, checkout, discard,
-## apply) uses them, as when typed.
+## A read that compares the files of a folder is made with settings of
+## CodeTracer's own (`common/git_own_settings`), so a content filter
+## (gitattributes(5)) takes no part in it. Unstaging, which the user starts,
+## runs none either: which there are is asked first (`GitFilterNamesArgs`), and
+## each is given empty. What writes a file's content into the repository or back
+## to the folder (stage, commit, checkout, discard, apply) uses them, as when
+## typed.
 ##
 ## The settings above are those of git 2.36 and newer. So a read is made only
 ## when git's version is known and new enough (`needsGitVersion`,
@@ -95,6 +97,7 @@ const
 
   FilterFreeSubcommands = ["", "rev-parse", "symbolic-ref", "config", "remote",
                            "branch", "log", "show", "cat-file", "ls-files",
+                           "for-each-ref",
                            "diff-tree", "init", "fetch", "push"]
     ## What never compares or converts a file of the folder. A command not listed
     ## here is asked about filters first: also one that only writes the index,
@@ -112,11 +115,14 @@ type
     ok: bool
     args: seq[string]
     problem: string
+    env: seq[tuple[key, value: string]]
 
 func ok*(line: GitCommandLine): bool = line.ok
 func args*(line: GitCommandLine): seq[string] = line.args
 func problem*(line: GitCommandLine): string = line.problem
   ## Why there is no command line, when not `ok`: the call is not to be made.
+func env*(line: GitCommandLine): seq[tuple[key, value: string]] = line.env
+  ## What to set besides `gitCallEnv`, for a line of `git_own_settings`.
 
 var seenGit: int
   ## The version this process's git gave: 0 before it was asked, -1 when its
@@ -169,10 +175,7 @@ func gitSubcommandIndex*(args: openArray[string]): int =
       return i
   -1
 
-func readsFilters*(kind: GitCallKind; args: openArray[string]): bool =
-  ## Whether the filters' names are needed for this call. Not when the user
-  ## started something that takes or gives back a file's content; unstaging
-  ## (`restore --staged`) does neither.
+func looksAtFiles(args: openArray[string]): bool =
   let at = gitSubcommandIndex(args)
   let subcommand = if at < 0: "" else: args[at]
   if subcommand == "ls-files":
@@ -183,8 +186,21 @@ func readsFilters*(kind: GitCallKind; args: openArray[string]): bool =
          (arg.len > 1 and arg[0] == '-' and arg[1] != '-' and 'm' in arg):
         return true
   if subcommand == "cat-file" and "--filters" in args: return true
-  if subcommand in FilterFreeSubcommands: return false
-  kind == gckRead or (subcommand == "restore" and "--staged" in args)
+  # What it reads from its input has no path, so no attribute applies.
+  if subcommand == "hash-object" and "--stdin" in args: return false
+  subcommand notin FilterFreeSubcommands
+
+func comparesFiles*(kind: GitCallKind; args: openArray[string]): bool =
+  ## Whether the call is a read that compares files of the folder. It is made
+  ## with settings of CodeTracer's own (`git_own_settings`).
+  kind == gckRead and looksAtFiles(args)
+
+func readsFilters*(kind: GitCallKind; args: openArray[string]): bool =
+  ## Whether the filters' names are asked for before this call: for unstaging
+  ## (`restore --staged`), which the user starts and which neither takes nor
+  ## gives back a file's content.
+  let at = gitSubcommandIndex(args)
+  kind == gckUser and at >= 0 and args[at] == "restore" and "--staged" in args
 
 func gitFilterNames*(answer: GitAnswer):
     tuple[ok: bool; names: seq[string]; problem: string] =
@@ -244,14 +260,16 @@ func gitCallEnv*(kind: GitCallKind;
     if kind == gckRead or at < 0 or args[at] notin RemoteSubcommands:
       result.add GitNoTransports
 
-proc gitCommandLineFor*(kind: GitCallKind; args: openArray[string];
-                        answers: varargs[GitAnswer]): GitCommandLine =
+proc commandLine(kind: GitCallKind; args: openArray[string]; own: bool;
+                 answers: openArray[GitAnswer]): GitCommandLine =
   ## The command line of a call for which the filters' names were asked, once per
   ## folder the call reads.
   if needsGitVersion(kind, args):
     return GitCommandLine(problem: "git did not say which version it is")
   if kind == gckRead and @args != @GitVersionArgs and gitRefusal().len > 0:
     return GitCommandLine(problem: gitRefusal())
+  if comparesFiles(kind, args) and not own:
+    return GitCommandLine(problem: "a read of the folder's files needs settings of its own")
   if kind == gckRead:
     for i, arg in args:
       if arg == "--": break
@@ -266,6 +284,19 @@ proc gitCommandLineFor*(kind: GitCallKind; args: openArray[string];
   if answers.len == 0 and readsFilters(kind, args):
     return GitCommandLine(problem: "the repository's filters were not asked for")
   GitCommandLine(ok: true, args: gitCallArgs(kind, args, names))
+
+proc gitCommandLineFor*(kind: GitCallKind; args: openArray[string];
+                        answers: varargs[GitAnswer]): GitCommandLine =
+  ## The command line of a call that compares no files, or that the user starts.
+  commandLine(kind, args, false, answers)
+
+proc ownDirectoryLine*(args: openArray[string];
+                       env: openArray[tuple[key, value: string]]): GitCommandLine =
+  ## For `git_own_settings` alone: a read whose settings `env` gives.
+  result = commandLine(gckRead, args, true, [])
+  result.env = @env
+
+func refusedLine*(problem: string): GitCommandLine = GitCommandLine(problem: problem)
 
 func gitVersionLine*(): GitCommandLine =
   ## The question about the version.

@@ -103,6 +103,13 @@ proc lockLeft(repo: string): bool =
 const
   TabNewline = "tab\tand\nnewline.txt"
 
+proc processPath(): cstring {.importjs: "(process.env.PATH)".}
+proc setProcessPath(value: cstring) {.importjs: "(process.env.PATH = #)".}
+proc realGit(): string =
+  proc which(): cstring {.importjs:
+    "require('child_process').execFileSync('sh', ['-c', 'command -v git'], {encoding: 'utf8'})".}
+  ($which()).strip()
+
 proc changedRepository(): string =
   ## A repository holding one file in each state the detection must tell
   ## apart, with its index's stat cache stale for `unchanged.txt`.
@@ -182,7 +189,34 @@ proc runCases() =
   discard git(settings, "status", "--porcelain")
   ck started(), "helpers: control, a plain `git status` uses one"
 
-const ExpectedChecks = 11
+  # An agent's prompt runs while the pane reads: a program with write access
+  # changes the repository's settings before every one of these reads.
+  let agent = workspace & "/agent"
+  discard nodeFs.mkdirSync(cstring(agent))
+  discard git(agent, "-c", "init.defaultBranch=main", "init", "-q", ".")
+  write(agent, "a.txt", "one\n")
+  discard git(agent, "add", ".")
+  discard git(agent, "commit", "-q", "-m", "one")
+  write(agent, "a.txt", "two\n")
+  let bin = workspace & "/agent-bin"
+  discard nodeFs.mkdirSync(cstring(bin))
+  let path = processPath()
+  discard nodeFs.writeFileSync(cstring(bin & "/git"),
+    cstring(changingGitScript(realGit(), agent)), js{mode: 493})
+  let marker = cstring(agent & "/" & SettingsMarker)
+  chdir(cstring(agent))
+  setProcessPath(cstring(bin & ":" & $path))
+  try:
+    ck gitVisibleChanges().mapIt($it) == @[agent & "/a.txt"],
+       "agent: the changed file is listed while the settings change"
+    ck not nodeFs.existsSync(marker).to(bool), "agent: nothing it named was started"
+  finally:
+    setProcessPath(path)
+    chdir(original)
+  discard git(agent, "status", "--porcelain")
+  ck nodeFs.existsSync(marker).to(bool), "agent: control, a plain `git status` uses it"
+
+const ExpectedChecks = 14
 
 try:
   runCases()

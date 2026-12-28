@@ -10,7 +10,8 @@ import
 
 from ../../viewmodel/platform/vcs import noIndexLockGitArgs, GitCallKind, gitCallEnv,
   GitAnswer, GitCommandLine, gitCommandLineOf, gitCommandLineFor,
-  gitFilterNamesLine, readsFilters, ok
+  gitFilterNamesLine, readsFilters, ok, env, comparesFiles, gitRefusal
+import ../../../common/[git_own_directory_node, git_own_settings]
 from ../../viewmodel/viewmodels/agent_prompt_context import contextPromptText
 
 proc getEnv(name: cstring): cstring {.importjs: "(process.env[#] || '')".}
@@ -147,13 +148,23 @@ proc gitRead(args: openArray[string]): tuple[ok: bool, output: string] =
     var argv: seq[cstring] = @[]
     for a in noIndexLockGitArgs(line): argv.add cstring(a)
     var env: seq[seq[cstring]] = @[]
-    for (name, value) in gitCallEnv(gckRead, []): env.add @[cstring(name), cstring(value)]
+    for (name, value) in gitCallEnv(gckRead, []) & line.env:
+      env.add @[cstring(name), cstring(value)]
     gitStdoutSync(argv, env)
   proc ask(question: GitCommandLine): GitAnswer =
     let raw = start(question)
     if raw.isNull or raw.isUndefined: (code: 1, output: "")
     else: (code: 0, output: $raw.to(cstring))
-  let line = gitCommandLineOf(gckRead, args, question, ask(question))
+  var directory = ""
+  defer: removeOwnDirectory(directory)
+  var line = gitCommandLineOf(gckRead, args, question, ask(question))
+  if comparesFiles(gckRead, args) and gitRefusal().len == 0:
+    var own = ownSettings(args)
+    while own.next.more:
+      own.told(ask(own.next.line))
+    if own.problem.len == 0:
+      directory = makeOwnDirectory(own).directory
+      if directory.len > 0: line = ownCommandLine(own, directory)
   if not line.ok: return (false, "")
   let raw = start(line)
   if raw.isNull or raw.isUndefined: (false, "")

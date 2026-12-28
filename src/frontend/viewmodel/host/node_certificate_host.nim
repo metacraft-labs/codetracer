@@ -48,7 +48,7 @@ when not defined(js):
 
 import std/[jsffi, strutils]
 
-import ../../../common/git_args
+import ../../../common/[git_args, git_own_directory_node, git_own_settings]
 import ../../../ct_test/certificate_content_id
 import ../../../ct_test/certificate_store_roots
 
@@ -323,6 +323,9 @@ proc nodeFileOperations(tempRoot: string): ContentIdHost =
         true
       except:
         false,
+    makeOwnDirectory: proc(own: var OwnSettings): tuple[directory, problem: string]
+                           {.closure, gcsafe.} =
+      git_own_directory_node.makeOwnDirectory(own),
     removeDir: proc(path: string) {.closure, gcsafe.} =
       if path.len > 0:
         try:

@@ -93,7 +93,7 @@ import ../../common/[git_args, git_args_testing]
 # session in Agent Harbor") is one more capability the tabbed profile lacks, and
 # "the composed profile still explains every absence" checks each absence twice
 # (a degradation is declared, and it is not the placeholder).
-const ExpectedAssertions = 1056
+const ExpectedAssertions = 1063
 var counted = 0
 var failedChecks = 0
 
@@ -936,6 +936,27 @@ proc main() {.async.} =
         "repository": repo, "paths": ["tracked.txt"]})).ok
       ck not nodeFs.existsSync(marker).to(bool)
       # The control: a plain git in the same repository does use one.
+      ck (await runScript(repo, "git status --porcelain")).exit.exitCode == 0
+      ck nodeFs.existsSync(marker).to(bool)
+
+    test "a program that changes the settings before every read starts nothing":
+      let repo = (await staleStatRepository("agent"))
+      let bin = workspace & "/agent-bin"
+      let real = (await runScript(workspace, "mkdir -p '" & bin & "' && command -v git")).stdout.strip()
+      discard nodeFs.writeFileSync(cstring(repo & "/tracked.txt"), cstring("changed\n"))
+      discard nodeFs.writeFileSync(cstring(bin & "/git"),
+        cstring(changingGitScript(real, repo)), js{mode: 493})
+      let marker = cstring(repo & "/" & SettingsMarker)
+      let path = $nodeEnvPath()
+      setNodeEnvPath(cstring(bin & ":" & path))
+      let status = await answer("vcs.status", %*{"repository": repo})
+      let diff = await answer("vcs.diff", %*{
+        "repository": repo, "paths": [], "staged": false, "contextLines": 3})
+      setNodeEnvPath(cstring(path))
+      ck status.ok and diff.ok
+      ck decodeVcsStatus(status.payload).changes.len == 1
+      ck "+changed" in decodeText(diff.payload)
+      ck not nodeFs.existsSync(marker).to(bool)
       ck (await runScript(repo, "git status --porcelain")).exit.exitCode == 0
       ck nodeFs.existsSync(marker).to(bool)
 

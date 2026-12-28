@@ -40,35 +40,17 @@ proc runGitAs(kind: GitCallKind; repository: string;
   ##
   ## Every argv starts with `NoIndexLockGitOptions`: a refresh must never
   ## write the index, nor take its lock (see that constant).
-  var asked: GitAnswer
-  let line = gitCommandLineOf(kind, args, question,
-    (asked = askNativeGit(repository, question); asked))
-  if asked.code < 0:
-    return failed[string](pkNotFound, "git is not available", asked.output)
-  if not line.ok:
-    if gitRefusal().len > 0 and kind == gckRead:
-      return failed[string](pkNotSupported, gitRefusal())
-    return failed[string](pkFailed, "git " & args.join(" ") & " failed", line.problem)
-  try:
-    let child = startProcess("git", workingDir = repository,
-                             args = noIndexLockGitArgs(line),
-                             env = gitProcessEnv(kind, args), options = {poUsePath})
-    # READ BEFORE WAITING. A child that writes more than a pipe holds (64 KiB
-    # on Linux) blocks until someone reads, so `waitForExit` first never
-    # returns: `git log --max-count=50` with commit bodies is well past that
-    # on an ordinary repository, and a front-end opened in one hung at
-    # start. stdout is drained to EOF first (git's stderr is a few lines),
-    # then stderr, then the exit code.
-    let output = child.outputStream.readAll()
-    let errText = child.errorStream.readAll()
-    let code = child.waitForExit()
-    child.close()
-    if code != 0:
-      failed[string](pkFailed, "git " & args.join(" ") & " failed", errText)
-    else:
-      succeeded(output)
-  except CatchableError as err:
-    failed[string](pkNotFound, "git is not available", err.msg)
+  let run = runNativeGit(kind, repository, args, NoIndexLockGitOptions)
+  if run.missing:
+    failed[string](pkNotFound, "git is not available", run.problem)
+  elif kind == gckRead and gitRefusal().len > 0:
+    failed[string](pkNotSupported, gitRefusal())
+  elif run.problem.len > 0:
+    failed[string](pkFailed, "git " & args.join(" ") & " failed", run.problem)
+  elif run.code != 0:
+    failed[string](pkFailed, "git " & args.join(" ") & " failed", run.errors)
+  else:
+    succeeded(run.output)
 
 proc runGit*(repository: string; args: seq[string]): PlatformOutcome[string] =
   ## A git that only reads.

@@ -135,34 +135,173 @@ fn git_refusal(version: &str) -> Option<String> {
     Some(format!("CodeTracer needs git 2.36 or newer, and {found}"))
 }
 
-/// The options that give each filter of the repository empty, as
-/// `common/git_args.nim` does: their names are asked first.
-fn without_filters(repo: &Path) -> Result<Vec<String>, Box<dyn Error>> {
-    let keys = git(repo, &["config", "-z", "--name-only", "--list"])?;
-    let mut options = Vec::new();
-    for key in keys.split('\0') {
-        let Some(name) = key
-            .strip_prefix("filter.")
-            .and_then(|rest| rest.rsplit_once('.'))
-            .map(|(name, _)| name)
-        else {
-            continue;
-        };
-        if name.contains('=') {
-            return Err("the repository has a filter whose name holds `=`".into());
-        }
-        for setting in ["clean=", "smudge=", "process=", "required=false"] {
-            options.push("-c".to_string());
-            options.push(format!("filter.{name}.{setting}"));
-        }
+/// The settings that change the answer of a diff, handed over by value, with
+/// the words each may be: `SettingKinds` in `common/git_own_settings.nim`, which
+/// says why. `BOOL` stands for a truth value, `NUMBER` and `PATH` for those.
+const HANDED_OVER: &[(&str, &str)] = &[
+    ("core.filemode", "BOOL"),
+    ("core.ignorecase", "BOOL"),
+    ("core.symlinks", "BOOL"),
+    ("core.precomposeunicode", "BOOL"),
+    ("core.protecthfs", "BOOL"),
+    ("core.protectntfs", "BOOL"),
+    ("core.trustctime", "BOOL"),
+    ("core.checkstat", "BOOL default minimal"),
+    ("core.autocrlf", "BOOL input"),
+    ("core.eol", "BOOL lf crlf native"),
+    ("core.safecrlf", "BOOL warn"),
+    ("core.bigfilethreshold", "NUMBER"),
+    ("core.attributesfile", "PATH"),
+    ("core.sparsecheckout", "BOOL"),
+    ("core.sparsecheckoutcone", "BOOL"),
+    ("index.sparse", "BOOL"),
+    ("core.quotepath", "BOOL"),
+    ("core.abbrev", "NUMBER auto no"),
+    ("diff.renames", "BOOL copies copy"),
+    ("diff.renamelimit", "NUMBER"),
+    ("diff.context", "NUMBER"),
+    ("diff.interhunkcontext", "NUMBER"),
+    ("diff.algorithm", "BOOL default myers minimal patience histogram"),
+    ("diff.mnemonicprefix", "BOOL"),
+    ("diff.noprefix", "BOOL"),
+    ("diff.indentheuristic", "BOOL"),
+    ("diff.suppressblankempty", "BOOL"),
+];
+
+/// A private directory with settings of CodeTracer's own, for one read that
+/// compares files of the folder; `common/git_own_settings.nim` in Rust. Removed
+/// when dropped.
+struct OwnSettings {
+    directory: PathBuf,
+    env: Vec<(&'static str, PathBuf)>,
+}
+
+impl Drop for OwnSettings {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.directory);
     }
-    Ok(options)
+}
+
+impl OwnSettings {
+    fn new(repo: &Path) -> Result<Self, Box<dyn Error>> {
+        let places = git(
+            repo,
+            &[
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-dir",
+                "--git-common-dir",
+                "--show-toplevel",
+                "--show-object-format",
+            ],
+        )?;
+        let lines: Vec<&str> = places.lines().collect();
+        let &[git_dir, common_dir, toplevel, format] = lines.as_slice() else {
+            return Err("the repository's directories could not be read".into());
+        };
+        let mut config = "[diff]\n\tautorefreshindex = false\n[core]\n\tbare = false\n".to_string();
+        match format {
+            "sha1" => config.push_str("\trepositoryformatversion = 0\n"),
+            "sha256" => config.push_str("\trepositoryformatversion = 1\n[extensions]\n\tobjectformat = sha256\n"),
+            _ => return Err("the repository's object format is not known to CodeTracer".into()),
+        }
+        let keys: Vec<String> = HANDED_OVER.iter().map(|(key, _)| key.replace('.', "\\.")).collect();
+        // The first is on every command line of ours, so there is an answer.
+        let wanted = format!("^(core\\.fsmonitor|{})$", keys.join("|"));
+        for record in git(repo, &["config", "-z", "--get-regexp", &wanted])?.split('\0') {
+            let (key, value) = record.split_once('\n').unwrap_or((record, "true"));
+            let Some((_, words)) = HANDED_OVER.iter().find(|(name, _)| *name == key) else {
+                continue;
+            };
+            let word = value.to_ascii_lowercase();
+            let truth = ["true", "false", "yes", "no", "on", "off", "1", "0", ""];
+            let number = word.trim_start_matches('-').trim_end_matches(['k', 'm', 'g']);
+            let known = words.split(' ').any(|kind| match kind {
+                "BOOL" => truth.contains(&word.as_str()),
+                "NUMBER" => number.len() <= 12 && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()),
+                "PATH" => !value.contains('\n'),
+                kind => kind == word,
+            });
+            if !known {
+                return Err(format!("the setting `{key}` has a value CodeTracer does not know").into());
+            }
+            let mut value = value.to_string();
+            if *words == "PATH" {
+                // git takes a relative path from the top of the folder. What is no
+                // ordinary file is not opened.
+                let path = match (value.strip_prefix("~/"), std::env::home_dir()) {
+                    (Some(rest), Some(home)) => home.join(rest),
+                    _ => Path::new(toplevel).join(&value),
+                };
+                if !path.is_file() {
+                    continue;
+                }
+                value = path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+            }
+            if let Some((section, name)) = key.split_once('.') {
+                config.push_str(&format!("[{section}]\n\t{name} = \"{value}\"\n"));
+            }
+        }
+
+        let base = match ct_home::area(ct_home::Area::Cache) {
+            Some(cache) => cache,
+            None => std::env::var_os("XDG_CACHE_HOME")
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .or_else(|| std::env::home_dir().map(|home| home.join(".cache")))
+                .ok_or("there is no folder for CodeTracer's data")?
+                .join("codetracer"),
+        }
+        .join("git");
+        std::fs::create_dir_all(&base)?;
+        let moment = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+        let directory = base.join(format!("read-{}-{}", std::process::id(), moment.as_nanos()));
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        // Fails when it is there already.
+        builder.create(&directory)?;
+        let own = OwnSettings {
+            env: vec![
+                ("GIT_DIR", PathBuf::from(git_dir)),
+                ("GIT_COMMON_DIR", directory.clone()),
+                ("GIT_WORK_TREE", PathBuf::from(toplevel)),
+                ("GIT_OPTIONAL_LOCKS", PathBuf::from("0")),
+                ("GIT_CONFIG_NOSYSTEM", PathBuf::from("1")),
+                ("GIT_CONFIG_GLOBAL", directory.join("none")),
+            ],
+            directory,
+        };
+        for folder in ["refs", "objects/info", "info"] {
+            std::fs::create_dir_all(own.directory.join(folder))?;
+        }
+        std::fs::write(own.directory.join("config"), config)?;
+        std::fs::write(own.directory.join("none"), "")?;
+        let objects = format!("{common_dir}/objects")
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        std::fs::write(
+            own.directory.join("objects/info/alternates"),
+            format!("\"{objects}\"\n"),
+        )?;
+        let attributes = Path::new(common_dir).join("info/attributes");
+        if attributes.is_file() {
+            std::fs::copy(attributes, own.directory.join("info/attributes"))?;
+        }
+        Ok(own)
+    }
 }
 
 /// Run `git` inside `repo` and return its stdout, or an error naming the
 /// command that failed.
 fn git(repo: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+    git_with(repo, args, &[])
+}
+
+/// The same with an environment of `OwnSettings`.
+fn git_with(repo: &Path, args: &[&str], env: &[(&'static str, PathBuf)]) -> Result<String, Box<dyn Error>> {
     let output = Command::new("git")
+        .envs(env.iter().map(|(name, value)| (name, value)))
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_ALLOW_PROTOCOL", ":")
         .arg("-C")
@@ -238,17 +377,25 @@ fn read_diff(args: &ReviewCollectArgs) -> Result<DiffSource, Box<dyn Error>> {
     if let Some(refusal) = git_refusal(&git(repo, &["--version"])?) {
         return Err(refusal.into());
     }
-    let filters = without_filters(repo)?;
-    let mut diff: Vec<&str> = filters.iter().map(String::as_str).collect();
-    diff.extend([
+    // The revisions by their ids: no branch is in the settings of our own.
+    let range = git(repo, &["rev-parse", "--revs-only", spec, "--"])?;
+    let ids: Vec<&str> = range.lines().collect();
+    // `A..B` is printed as `B ^A`, `A...B` as `B A ^base`, one revision alone.
+    let revisions = match (ids.first(), ids.last().and_then(|last| last.strip_prefix('^'))) {
+        (Some(end), Some(start)) => vec![start, *end],
+        (Some(one), None) if ids.len() == 1 => vec![*one],
+        _ => return Err(format!("'{spec}' names no commits to compare").into()),
+    };
+    let own = OwnSettings::new(repo)?;
+    let mut diff = vec![
         "diff",
         "--no-ext-diff",
         "--no-textconv",
         "--submodule=short",
         "--ignore-submodules=dirty",
-        spec,
-    ]);
-    let patch = git(repo, &diff)?;
+    ];
+    diff.extend(revisions);
+    let patch = git_with(repo, &diff, &own.env)?;
     let (commit_sha, base_commit_sha) = resolve_commits(repo, spec);
     Ok(DiffSource {
         patch,
@@ -425,7 +572,31 @@ mod tests {
         };
         let patch = read_diff(&args).expect("the diff is read");
         assert!(patch.patch.contains("+two"), "{}", patch.patch);
+        let left = ct_home::area(ct_home::Area::Cache).map(|cache| cache.join("git"));
+        if let Some(Ok(mut entries)) = left.map(std::fs::read_dir) {
+            assert!(entries.next().is_none(), "the directory is removed");
+        }
         assert!(!marker.exists(), "the repository's helper was used");
+
+        // A range, both ways, is what git prints for it.
+        let shell = |script: &str| {
+            let ran = Command::new("sh").args(["-ec", script]).current_dir(&dir).output();
+            String::from_utf8_lossy(&ran.expect("sh runs").stdout).to_string()
+        };
+        shell("git -c filter.named.clean=cat -c core.fsmonitor=false commit -qam two");
+        for range in ["HEAD~1..HEAD", "HEAD...HEAD~1", "HEAD~1"] {
+            let args = ReviewCollectArgs {
+                repo: Some(dir.clone()),
+                diff_spec: Some(range.to_string()),
+                ..Default::default()
+            };
+            let expected = shell(&format!(
+                "git -c filter.named.clean=cat -c core.fsmonitor=false diff --no-ext-diff --no-textconv {range}"
+            ));
+            let _ = std::fs::remove_file(&marker);
+            assert_eq!(read_diff(&args).expect("the range is read").patch, expected, "{range}");
+            assert!(!marker.exists(), "{range}: the repository's helper was used");
+        }
 
         let control = Command::new("git").arg("-C").arg(&dir).arg("status").output();
         assert!(control.expect("git runs").status.success());
