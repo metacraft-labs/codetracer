@@ -15,6 +15,8 @@
 import std/[monotimes, strformat, strutils, times]
 import ../src/common/rich_html
 
+const RepoRoot = currentSourcePath().parentDir().parentDir()
+
 proc build500LineMarkdown(): string =
   var lines: seq[string] = @[
     "# CodeTracer 500-Line Rich Renderer Benchmark Specification",
@@ -163,7 +165,7 @@ proc runWorkload(name, html: string; iters: int; pack: FontPack): BenchRow =
   result.octantMs = float64(inMicroseconds(getMonoTime() - t0)) / 1000.0 / float64(emIters)
 
 when isMainModule:
-  let pack = loadDefaultFontPack()
+  let pack = loadDefaultFontPack(RepoRoot)
   echo "=== CodeTracer Shared Rich HTML Renderer Benchmark (Release, Warm Glyph Cache) ==="
   echo fmt"TrueType FontPack loaded: {pack.hasTrueType()} ({pack.loadedNames[frSansRegular]} / {pack.loadedNames[frMonoRegular]})"
   echo ""

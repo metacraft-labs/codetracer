@@ -553,18 +553,34 @@ proc findNixStoreFont(filename: string): string =
           if fileExists(cand): return cand
   ""
 
+proc installedFontRoots(): seq[string] =
+  ## Where the packages keep the design system's fonts, seen from the folder of
+  ## the running program: flat in `share/codetracer/fonts` (nix/packages), or
+  ## beside the stylesheets with the design system's own sub-folders
+  ## (scripts/package-design-system-fonts.py), which are next to `bin/` on Linux
+  ## and next to the program on macOS and Windows.
+  ## Nothing when that folder is not known by its full path: a relative one would
+  ## name places in the current folder.
+  let own = getAppDir()
+  if not own.isAbsolute: return @[]
+  @[
+    own.parentDir / "share" / "codetracer" / "fonts",
+    own.parentDir / "frontend" / "styles" / "design-system-fonts",
+    own / "frontend" / "styles" / "design-system-fonts",
+  ]
+
 proc loadDefaultFontPack*(repoRootHint = ""): FontPack =
-  ## Discover CodeTracer's SpaceGrotesk + SpaceMono TTFs, falling back to
-  ## DejaVuSans / DejaVuSansMono on systems without the design-system submodule.
+  ## Discover CodeTracer's SpaceGrotesk + SpaceMono TTFs: in
+  ## `$CODETRACER_FONT_DIR`, in the checkout the caller names, then where the
+  ## installed program keeps them. Falls back to the system's DejaVuSans /
+  ## DejaVuSansMono.
   let pack = FontPack(cache: initTable[GlyphCacheKey, CachedGlyph]())
   let envDir = getEnv("CODETRACER_FONT_DIR")
   var roots: seq[string] = @[]
   if envDir.len > 0: roots.add envDir
   if repoRootHint.len > 0:
     roots.add repoRootHint / "libs/codetracer-design-system"
-  roots.add getCurrentDir() / "libs/codetracer-design-system"
-  roots.add "/tmp/codetracer-seq-v2/libs/codetracer-design-system"
-  roots.add "/home/zahary/m/dev/codetracer/libs/codetracer-design-system"
+  roots.add installedFontRoots()
 
   proc resolveRole(p: FontPack; rList: seq[string]; role: FontRole;
                    relPaths: openArray[string]; sysFallback: string) =
