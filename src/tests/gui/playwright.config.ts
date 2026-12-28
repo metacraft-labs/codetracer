@@ -348,6 +348,17 @@ export default defineConfig({
       // Scrollbar scrubber seek-on-drag tests are marked intentionally failing in
       // the spec comment: the implementation only scrolls, not seeks
       "**/scrollbar/event-log-scrubber-drag.spec.ts",
+      // Agent Harbor inbox tests require FAKE_INBOX_HARBOR_CLI (a Nim binary
+      // built by scripts/test-agent-harbor-inbox-gui.sh), not available on dev machines
+      "**/session-chrome/agent-harbor-inbox.spec.ts",
+      // Agent Harbor sessions tests require AGENT_HARBOR_REAL_SERVER_CLI (a Nim
+      // binary built from nim-agent-harbor's testing/real_server_cli)
+      "**/session-chrome/agent-harbor-sessions.spec.ts",
+      // session-tab-rows also uses the agent-harbor real-server CLI
+      "**/session-chrome/session-tab-rows.spec.ts",
+      // About dialog test requires test-logs/tui-fixtures/calc-* (run `just test-tui` first)
+      // and waits 120s for __ctMenuVM which only loads when the TUI fixture is present
+      "**/session-chrome/about-dialog.spec.ts",
     ],
   }),
 });
