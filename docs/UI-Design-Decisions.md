@@ -4402,6 +4402,36 @@ src/frontend/styles/components/flow.styl :: D-132: no fill, as every tab track
 src/frontend/styles/components/chronology.styl :: border: CONTROL_BORDER_WIDTH solid SEGMENTED_TRACK_BORDER
 ```
 
+### D-133: An extension's icon is a soft tint of its colour, not a solid block
+
+Part 111 (Nikolay, 2026-12-28: "make the avatars closer to our style,
+opacity, border, smoother look").
+
+- **The colour stays, softened.** The marketplace sends each extension its
+  own colour, and it is the extension's identity, so the Extensions page
+  keeps it. But a solid block of it (FG orange, RP rust, GB blue…) was the
+  loudest thing on the page. The monogram now takes the design system's
+  soft look, the same strengths as the brand tint of a control that is on
+  (`ON_TINT_*`, D-103/D-105), worked out from the extension's colour:
+  - fill: the colour at 18% (dark theme) / 12% (light)
+  - a 1px line: the colour at 50% / 40%
+  - initials: the colour mixed toward white (45% colour, dark theme) or
+    toward black (70% colour, light theme), so they read on the tint
+- **Softer corners.** 6px on the 32px list icon (was 4px), 8px on the 48px
+  icon in the detail header (was 6px).
+- **How.** The view sets the colour as `--ct-ext-color` on the monogram, not
+  as its background; the stylesheet mixes it (`color-mix`). With no colour,
+  the brand indigo is used.
+- **Not the people avatar.** The design system's Avatar (round, grey, for a
+  user or an agent) stays for people; an extension is a thing, so its icon
+  keeps the rounded square and its colour.
+
+```guard
+src/frontend/styles/components/extensions_page.styl :: EXT_MONOGRAM_FILL = by-mode(ext-tint(18%), ext-tint(12%))
+src/frontend/styles/components/extensions_page.styl :: EXT_MONOGRAM_LINE = by-mode(ext-tint(50%), ext-tint(40%))
+src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: r.setAttribute(icon, "style", "--ct-ext-color:" &
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have
