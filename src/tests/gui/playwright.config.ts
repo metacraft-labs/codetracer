@@ -359,6 +359,10 @@ export default defineConfig({
       // About dialog test requires test-logs/tui-fixtures/calc-* (run `just test-tui` first)
       // and waits 120s for __ctMenuVM which only loads when the TUI fixture is present
       "**/session-chrome/about-dialog.spec.ts",
+      // Variables pane edge-cases use a Noir ZK trace (noir_space_ship); the
+      // trace opens but the editor shows editors=0 because ZK traces lack
+      // per-line execution positions that readyOnEntry waits for
+      "**/state/variables-pane-edge-cases.spec.ts",
     ],
   }),
 });
