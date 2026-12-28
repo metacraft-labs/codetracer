@@ -26,6 +26,7 @@ when defined(ctWasmCore):
   import isonim/web/frame_renderer
   import ./frame_mock_events
 import ./field_keys
+import ./tab_list_a11y
 
 import isonim/core/[signals, computation]
 import isonim/testing/mock_dom
@@ -534,6 +535,13 @@ proc styleToolbarBtn[R, N](r: R; btn: N; baseClass: string; active: bool) =
   r.setAttribute(btn, "class", baseClass & (if active: " active" else: ""))
   r.setAttribute(btn, "aria-pressed", if active: "true" else: "false")
 
+proc styleRawFilterTab[R, N](r: R; btn: N; active: bool) =
+  ## The Raw view's All / stdout / stderr: tabs (D-134), so `aria-selected`,
+  ## never `aria-pressed`, beside their look (`active`, D-77).
+  mixin setAttribute
+  r.setAttribute(btn, "class", "terminal-raw-filter-btn" & (if active: " active" else: ""))
+  markTab(r, btn, active)
+
 proc cellWidthCss(cells: int): string =
   if cells <= 1:
     "var(--ct-cell-w, 1ch)"
@@ -662,6 +670,9 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   let rawToolbar = el(r, "div", "terminal-raw-toolbar")
   # All / stdout / stderr: one segmented control (D-77).
   let rawFilters = el(r, "div", "terminal-raw-filters")
+  # D-134: a tab list for screen readers (the filters are tabs, not the
+  # pressed toggles they said they were); keyboard_focus moves in it.
+  markTabList(r, rawFilters, "Output shown")
 
   let filterAllBtn = el(r, "button", "terminal-raw-filter-btn")
   r.setAttribute(filterAllBtn, "type", "button")
@@ -786,6 +797,9 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   # clock together, and only then wrap one by one (terminal.styl, part103).
   let toolsGroup = el(r, "div", "ct-term-tools")
   let viewSeg = el(r, "div", "ct-term-view-seg")
+  # D-134: a tab list for screen readers; keyboard_focus moves in it, and
+  # skips Screen while it is disabled.
+  markTabList(r, viewSeg, "Terminal view")
   let screenButton = el(r, "button", "terminal-view-button")
   r.setAttribute(screenButton, "type", "button")
   r.setAttribute(screenButton, "data-view", $tvScreen)
@@ -1032,6 +1046,8 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
                    (if screenShown: " active" else: ""))
     r.setAttribute(linesButton, "class", "terminal-view-button" &
                    (if lineShown: " active" else: ""))
+    markTab(r, screenButton, screenShown)
+    markTab(r, linesButton, lineShown)
 
     r.setAttribute(rawOverlayBtn, "class",
       "ct-switch-button terminal-raw-overlay-btn" &
@@ -1413,9 +1429,9 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     let hexMode = vm.rawHexMode.val
     let focus = vm.currentRRTicks.val
     discard vm.events.val
-    styleToolbarBtn[R, N](r, filterAllBtn, "terminal-raw-filter-btn", filt == rsfAll)
-    styleToolbarBtn[R, N](r, filterOutBtn, "terminal-raw-filter-btn", filt == rsfStdout)
-    styleToolbarBtn[R, N](r, filterErrBtn, "terminal-raw-filter-btn", filt == rsfStderr)
+    styleRawFilterTab[R, N](r, filterAllBtn, filt == rsfAll)
+    styleRawFilterTab[R, N](r, filterOutBtn, filt == rsfStdout)
+    styleRawFilterTab[R, N](r, filterErrBtn, filt == rsfStderr)
     styleToolbarBtn[R, N](r, hexToggleBtn, "terminal-raw-hex-btn", hexMode)
     r.clearChildren(rawBody)
     if not rawShown:
