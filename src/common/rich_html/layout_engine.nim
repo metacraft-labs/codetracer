@@ -2860,7 +2860,9 @@ proc layoutWithBoxes*(nodes: seq[RichNode]; opts: LayoutOptions;
   if ctx.hasBlockSibling:
     ctx.curY += ctx.pendingMarginBottom
 
-  let totalH = max(64, int(ceil(ctx.curY + opts.padY)))
+  # Bounded as a float: a height past the range of `int` has no value there.
+  const MaxPageHeight = 1e9'f32
+  let totalH = max(64, int(min(ceil(ctx.curY + opts.padY), MaxPageHeight)))
   LayoutResult(
     displayList: RichDisplayList(
       width: opts.widthPx,

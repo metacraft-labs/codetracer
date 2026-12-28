@@ -21,6 +21,11 @@ import ./truetype_raster
 # Fast sRGB over-compositing
 # ---------------------------------------------------------------------------
 
+func toPx(v: float32): int {.inline.} =
+  ## A page's number as a pixel position. Bounded as a float: a value past the
+  ## range of `int`, or no number at all, has no value there.
+  if v != v: 0 else: int(clamp(v, -1e9'f32, 1e9'f32))
+
 proc blendPixel(px: var seq[byte]; w, h, x, y: int; col: RgbaColor; cov: uint8) {.inline.} =
   if x < 0 or x >= w or y < 0 or y >= h or cov == 0 or col.a == 0:
     return
@@ -41,10 +46,10 @@ proc blendPixel(px: var seq[byte]; w, h, x, y: int; col: RgbaColor; cov: uint8) 
 
 proc fillRectRaw(px: var seq[byte]; w, h: int; x0, y0, rw, rh: float32; col: RgbaColor) =
   if col.a == 0 or rw <= 0 or rh <= 0: return
-  let ix0 = clamp(int(floor(x0)), 0, w)
-  let iy0 = clamp(int(floor(y0)), 0, h)
-  let ix1 = clamp(int(ceil(x0 + rw)), 0, w)
-  let iy1 = clamp(int(ceil(y0 + rh)), 0, h)
+  let ix0 = clamp(toPx(floor(x0)), 0, w)
+  let iy0 = clamp(toPx(floor(y0)), 0, h)
+  let ix1 = clamp(toPx(ceil(x0 + rw)), 0, w)
+  let iy1 = clamp(toPx(ceil(y0 + rh)), 0, h)
   if col.a == 255:
     for y in iy0 ..< iy1:
       let rowBase = y * w * 4
@@ -77,16 +82,16 @@ proc drawRoundedRect(px: var seq[byte]; w, h: int; x, y, rw, rh, rad: float32;
   let hx = rw * 0.5'f32
   let hy = rh * 0.5'f32
   let pad = strokeW + 2.0'f32
-  let ix0 = clamp(int(floor(x - pad)), 0, w - 1)
-  let iy0 = clamp(int(floor(y - pad)), 0, h - 1)
-  let ix1 = clamp(int(ceil(x + rw + pad)), 0, w - 1)
-  let iy1 = clamp(int(ceil(y + rh + pad)), 0, h - 1)
+  let ix0 = clamp(toPx(floor(x - pad)), 0, w - 1)
+  let iy0 = clamp(toPx(floor(y - pad)), 0, h - 1)
+  let ix1 = clamp(toPx(ceil(x + rw + pad)), 0, w - 1)
+  let iy1 = clamp(toPx(ceil(y + rh + pad)), 0, h - 1)
 
   # Fast interior fill when radius is small and fill is opaque
-  let innerX0 = int(ceil(x + r + strokeW + 1.0'f32))
-  let innerX1 = int(floor(x + rw - r - strokeW - 1.0'f32))
-  let innerY0 = int(ceil(y + r + strokeW + 1.0'f32))
-  let innerY1 = int(floor(y + rh - r - strokeW - 1.0'f32))
+  let innerX0 = toPx(ceil(x + r + strokeW + 1.0'f32))
+  let innerX1 = toPx(floor(x + rw - r - strokeW - 1.0'f32))
+  let innerY0 = toPx(ceil(y + r + strokeW + 1.0'f32))
+  let innerY1 = toPx(floor(y + rh - r - strokeW - 1.0'f32))
 
   for py in iy0 .. iy1:
     let fy = float32(py) + 0.5'f32 - cy
@@ -117,10 +122,10 @@ proc drawCircle(px: var seq[byte]; w, h: int; cx, cy, r: float32;
                 fillCol, strokeCol: RgbaColor; hasFill, hasStroke: bool;
                 strokeW: float32) =
   let pad = r + strokeW + 2.0'f32
-  let ix0 = clamp(int(floor(cx - pad)), 0, w - 1)
-  let iy0 = clamp(int(floor(cy - pad)), 0, h - 1)
-  let ix1 = clamp(int(ceil(cx + pad)), 0, w - 1)
-  let iy1 = clamp(int(ceil(cy + pad)), 0, h - 1)
+  let ix0 = clamp(toPx(floor(cx - pad)), 0, w - 1)
+  let iy0 = clamp(toPx(floor(cy - pad)), 0, h - 1)
+  let ix1 = clamp(toPx(ceil(cx + pad)), 0, w - 1)
+  let iy1 = clamp(toPx(ceil(cy + pad)), 0, h - 1)
   for py in iy0 .. iy1:
     let dy = float32(py) + 0.5'f32 - cy
     for pxI in ix0 .. ix1:
@@ -149,10 +154,10 @@ proc drawSegmentAA(px: var seq[byte]; w, h: int; x0, y0, x1, y1, sw: float32; co
     fillRectRaw(px, w, h, x0 - halfW, min(y0, y1), max(1.0'f32, sw), abs(y1 - y0), col)
     return
   let pad = halfW + 1.5'f32
-  let ix0 = clamp(int(floor(min(x0, x1) - pad)), 0, w - 1)
-  let iy0 = clamp(int(floor(min(y0, y1) - pad)), 0, h - 1)
-  let ix1 = clamp(int(ceil(max(x0, x1) + pad)), 0, w - 1)
-  let iy1 = clamp(int(ceil(max(y0, y1) + pad)), 0, h - 1)
+  let ix0 = clamp(toPx(floor(min(x0, x1) - pad)), 0, w - 1)
+  let iy0 = clamp(toPx(floor(min(y0, y1) - pad)), 0, h - 1)
+  let ix1 = clamp(toPx(ceil(max(x0, x1) + pad)), 0, w - 1)
+  let iy1 = clamp(toPx(ceil(max(y0, y1) + pad)), 0, h - 1)
   let vx = x1 - x0
   let vy = y1 - y0
   let lenSq = max(1e-6'f32, vx * vx + vy * vy)
@@ -177,8 +182,8 @@ proc fillPolygonAA(px: var seq[byte]; w, h: int; pts: seq[RichPoint];
     let sy = p.y - scrollY
     if sy < minY: minY = sy
     if sy > maxY: maxY = sy
-  let iy0 = clamp(int(floor(minY)), 0, h - 1)
-  let iy1 = clamp(int(ceil(maxY)), 0, h - 1)
+  let iy0 = clamp(toPx(floor(minY)), 0, h - 1)
+  let iy1 = clamp(toPx(ceil(maxY)), 0, h - 1)
   var xs: seq[float32] = @[]
   for py in iy0 .. iy1:
     let fy = float32(py) + 0.5'f32
@@ -195,8 +200,8 @@ proc fillPolygonAA(px: var seq[byte]; w, h: int; pts: seq[RichPoint];
     xs.sort()
     var k = 0
     while k + 1 < xs.len:
-      let x0 = clamp(int(floor(xs[k])), 0, w - 1)
-      let x1 = clamp(int(ceil(xs[k + 1])), 0, w - 1)
+      let x0 = clamp(toPx(floor(xs[k])), 0, w - 1)
+      let x1 = clamp(toPx(ceil(xs[k + 1])), 0, w - 1)
       for pxI in x0 .. x1:
         blendPixel(px, w, h, pxI, py, col, 255'u8)
       k += 2
@@ -250,8 +255,8 @@ proc drawTextOp(px: var seq[byte]; w, h: int; op: RichDrawOp;
 
       let g = pack.getGlyph(role, cp, op.fontSize, op.italic)
       if g.width > 0 and g.height > 0:
-        let gx0 = int(round(penX)) + g.bearingX
-        let gy0 = int(round(baseY)) - g.bearingY
+        let gx0 = toPx(round(penX)) + g.bearingX
+        let gy0 = toPx(round(baseY)) - g.bearingY
         for row in 0 ..< g.height:
           let dy = gy0 + row
           if dy < 0 or dy >= h: continue
@@ -286,12 +291,21 @@ proc makeTtfMeasurer*(pack: FontPack): TextMeasurer =
       return fallbackMeasure(text, family, pxSize, bold, italic)
     p.measureTextWidth(text, fontRoleFor(family, bold, italic), pxSize, italic)
 
+const MaxCanvasBytes* = 256 * 1024 * 1024
+  ## The most a page's canvas may take by default: at 760 pixels wide, some
+  ## 88000 rows.
+
 proc rasterizeDisplayList*(dl: RichDisplayList; pack: FontPack;
-                           scrollY = 0; viewHeight = 0): RgbaImage =
+                           scrollY = 0; viewHeight = 0;
+                           maxBytes = MaxCanvasBytes): RgbaImage =
   ## Rasterize `dl` (or its `[scrollY .. scrollY + viewHeight)` slice) to an
-  ## 8-bit anti-aliased `RgbaImage`.
+  ## 8-bit anti-aliased `RgbaImage`. A canvas over `maxBytes` is a
+  ## `ValueError`, raised before anything is allocated.
   let w = max(1, dl.width)
   let h = if viewHeight > 0: viewHeight else: max(1, dl.height)
+  if h > maxBytes div 4 div w:
+    raise newException(ValueError, "a page of " & $w & "x" & $h &
+      " pixels is over the limit of " & $maxBytes & " bytes")
   var px = newSeq[byte](w * h * 4)
 
   # Fill canvas background
@@ -360,5 +374,8 @@ proc renderRichHtmlToPng*(rawHtml: string; outPath: string; widthPx = 760;
                           pack: FontPack = nil; css = ""): string =
   ## Renders sanitized Blessed HTML to PNG via `common/png.writePng`.
   ## Returns "" on success, or an error message.
-  let (_, img) = renderRichHtmlToImage(rawHtml, widthPx, maxHeightPx, themeKind, pack, css)
-  writePng(outPath, img.width, img.height, img.pixels)
+  try:
+    let (_, img) = renderRichHtmlToImage(rawHtml, widthPx, maxHeightPx, themeKind, pack, css)
+    writePng(outPath, img.width, img.height, img.pixels)
+  except ValueError as e:
+    e.msg
