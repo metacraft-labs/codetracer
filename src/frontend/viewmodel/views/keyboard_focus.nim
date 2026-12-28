@@ -70,7 +70,11 @@ when defined(js):
         // tab is pressed, as a click would), so the screen reader hears the
         // new view at once; a disabled tab is skipped. The selected tab is the
         // one Tab stop. (Was `.state-tabs`, the old State tabs, now gone.)
+        // A switched-off tab (D-135: `aria-disabled`, still a focusable
+        // button so its tooltip can say why) is taken out of the Tab order
+        // too, or Tab would stop on a tab that does nothing.
         { box: '[role="tablist"]', item: '[role="tab"]:not([disabled]):not([aria-disabled="true"])',
+          off: '[role="tab"][aria-disabled="true"]',
           axis: 'h', press: true, current: '[aria-selected="true"]' },
         { box: '[id="auto-hide-bottom-strip"]', item: STRIP_ITEM, axis: 'h', current: '.active' },
         { box: '[id="auto-hide-strip-left"], [id="auto-hide-strip-right"]', item: STRIP_ITEM, axis: 'v', current: '.active' },
@@ -207,6 +211,8 @@ when defined(js):
             var stop = items.indexOf(active) >= 0 ? active
               : (c.current && box.querySelector(c.current)) || items[0];
             items.forEach(function (it) { it.setAttribute('tabindex', it === stop ? '0' : '-1'); });
+            // Left out of `items` (arrows skip them), so never a Tab stop either.
+            if (c.off) all(box, c.off).forEach(function (it) { it.setAttribute('tabindex', '-1'); });
             if (c.item === '.jstree-anchor' && items.length) box.setAttribute('tabindex', '-1');
           });
         });
