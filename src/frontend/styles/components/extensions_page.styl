@@ -20,8 +20,12 @@
 //   badges      the design-system badge (`ds-badge()`, D-73)
 //   verified    the design system's success icon, not a typed check mark
 //
-// A monogram's fill is the extension's own colour, sent by the marketplace:
-// it is the extension's identity, so it stays.
+// A monogram's colour is the extension's own, sent by the marketplace: it is
+// the extension's identity, so it stays, but as the design system's soft look
+// (D-133), not a solid block: a faint tint of it as the fill, a 1px line of it,
+// the initials in a light shade of it (a dark one in the light theme). The
+// strengths are the brand tint's (ON_TINT_*, D-103/D-105). The view sets the
+// colour as `--ct-ext-color`.
 
 ext-rem(px)
   unit(px / 16, 'rem')
@@ -32,6 +36,13 @@ EXT_TEXT_WEIGHT = by-mode(300, 400)
 EXT_HEADING_WEIGHT = by-mode(300, 500)
 EXT_DIVIDER = CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
 EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
+
+// The monogram (D-133): `--ct-ext-color` mixed toward the panel.
+ext-tint(pct, toward = transparent)
+  unquote("color-mix(in srgb, var(--ct-ext-color, %s) %s, %s)" % (colors-brand-500 pct toward))
+EXT_MONOGRAM_FILL = by-mode(ext-tint(18%), ext-tint(12%))
+EXT_MONOGRAM_LINE = by-mode(ext-tint(50%), ext-tint(40%))
+EXT_MONOGRAM_TEXT = by-mode(ext-tint(45%, #ffffff), ext-tint(70%, #000000))
 
 .ct-extensions-page
   display: flex
@@ -264,10 +275,13 @@ ext-cat-icon(img)
   align-items: center
   justify-content: center
   flex: 0 0 auto
+  box-sizing: border-box
   width: 2rem
   height: 2rem
-  border-radius: CONTROL_RADIUS
-  color: colors-ui-text-on-action-primary
+  border: CONTROL_BORDER_WIDTH solid EXT_MONOGRAM_LINE
+  border-radius: 0.375rem
+  background-color: EXT_MONOGRAM_FILL
+  color: EXT_MONOGRAM_TEXT
   font-size: ext-rem(type-ui-size-caption-md)
   font-weight: EXT_HEADING_WEIGHT
   letter-spacing: 0.02em
@@ -275,7 +289,7 @@ ext-cat-icon(img)
 .ct-ext-monogram-lg
   width: 3rem
   height: 3rem
-  border-radius: 0.375rem
+  border-radius: 0.5rem
   font-size: ext-rem(type-ui-size-heading-sm)
 
 .ct-ext-card-info
@@ -355,11 +369,20 @@ ext-cat-icon(img)
 // D-102 (Nikolay, 2026-12-22): the extension's icon sits above its name, not
 // beside it, so the name, details and Install button start at the pane's left
 // edge like the tabs and README below them.
+//
+// The panel's divider closes the hero off from the tabs under it, with the
+// Install / Update buttons 24px from the tabs: 12px, the line, 12px (Nikolay,
+// 2026-12-28). The pane's 16px gap less 4px makes the 12px under the line.
 .ct-ext-detail-hero
   display: flex
   flex-direction: column
   gap: 0.75rem
   align-items: flex-start
+  padding-bottom: 0.75rem
+  border-bottom: EXT_DIVIDER
+
+.ct-ext-detail-hero + .ct-ext-tabs
+  margin-top: -0.25rem
 
 .ct-ext-hero-info
   align-self: stretch

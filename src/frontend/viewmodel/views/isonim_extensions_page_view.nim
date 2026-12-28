@@ -367,7 +367,7 @@ proc renderExtensionsPage*[R, E](
 
       let icon = r.createElement("div")
       r.setAttribute(icon, "class", "ct-ext-monogram")
-      r.setAttribute(icon, "style", "background:" & (if item.iconColor.len > 0: item.iconColor else: "#4f8ef7"))
+      r.setAttribute(icon, "style", "--ct-ext-color:" & (if item.iconColor.len > 0: item.iconColor else: "#4f8ef7"))
       r.appendChild(icon, r.createTextNode(monogramFor(item.displayName)))
       r.appendChild(card, icon)
 
@@ -462,7 +462,7 @@ proc renderExtensionsPage*[R, E](
 
     let bigIcon = r.createElement("div")
     r.setAttribute(bigIcon, "class", "ct-ext-monogram ct-ext-monogram-lg")
-    r.setAttribute(bigIcon, "style", "background:" & (if d.iconColor.len > 0: d.iconColor else: "#4f8ef7"))
+    r.setAttribute(bigIcon, "style", "--ct-ext-color:" & (if d.iconColor.len > 0: d.iconColor else: "#4f8ef7"))
     r.appendChild(bigIcon, r.createTextNode(monogramFor(d.displayName)))
     r.appendChild(hero, bigIcon)
 
