@@ -569,6 +569,11 @@ proc buildElbowTConnectorSvg*(stemX, endX, topY, turnY: float;
 proc fdmSyncConnectorEndpoints*(root: dom.Element; gapPx: float) {.importjs: """
   (function(root, gapPx) {
     if (!root) return;
+    // Two passes: every position is read first, then every leader and
+    // connector is written. Reading a position after a write makes the
+    // browser lay the page out again, and doing that once per row cost the
+    // editor's Timeline ~190 ms a redraw; this lays it out once.
+    var writes = [];
     var rows = root.querySelectorAll('.ct-flow-loop-inline-row');
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i];
@@ -576,23 +581,17 @@ proc fdmSyncConnectorEndpoints*(root: dom.Element; gapPx: float) {.importjs: """
       var pill = row.querySelector('.ct-flow-loop-init-cell');
       if (!leader || !pill) continue;
       var pr = pill.getBoundingClientRect();
-      var rr = row.getBoundingClientRect();
       if (pr.width <= 0) continue;
+      var rr = row.getBoundingClientRect();
       var leaderStart = parseFloat(leader.getAttribute('data-leader-start') || '0');
-      var pillLeftLocal = pr.left - rr.left;
-      var w = pillLeftLocal - gapPx - leaderStart;
-      if (w > 4) {
-        leader.style.display = '';
-        leader.style.width = w.toFixed(1) + 'px';
-      } else {
-        leader.style.display = 'none';
-      }
+      writes.push({ leader: leader, w: pr.left - rr.left - gapPx - leaderStart });
     }
     var zones = root.querySelectorAll('.ct-flow-ml-zone');
     for (var z = 0; z < zones.length; z++) {
       var zone = zones[z];
       var zr = zone.getBoundingClientRect();
       if (zr.width <= 0) continue;
+      var svgs = zone.querySelectorAll('svg.ct-omni-connector-svg');
       var subs = zone.querySelectorAll('.ct-flow-loop-var-subline');
       for (var s = 0; s < subs.length; s++) {
         var sub = subs[s];
@@ -603,7 +602,6 @@ proc fdmSyncConnectorEndpoints*(root: dom.Element; gapPx: float) {.importjs: """
         var v = sub.getAttribute('data-flow-var');
         var ri = sub.getAttribute('data-flow-row-index');
         var svg = null;
-        var svgs = zone.querySelectorAll('svg.ct-omni-connector-svg');
         for (var k = 0; k < svgs.length; k++) {
           if (svgs[k].getAttribute('data-connector-var') === v &&
               svgs[k].getAttribute('data-connector-row') === ri) {
@@ -612,25 +610,37 @@ proc fdmSyncConnectorEndpoints*(root: dom.Element; gapPx: float) {.importjs: """
           }
         }
         if (!svg) continue;
-        var stemX = parseFloat(svg.getAttribute('data-stem-x') || 'NaN');
-        var topY = parseFloat(svg.getAttribute('data-top-y') || 'NaN');
-        var turnY = parseFloat(svg.getAttribute('data-turn-y') || 'NaN');
-        if (isNaN(stemX) || isNaN(topY) || isNaN(turnY)) continue;
-        var pillLeftLocal = pr.left - zr.left;
-        var endX = pillLeftLocal - gapPx;
-        var w = Math.max(8, endX - stemX);
-        var h = Math.max(6, turnY - topY);
-        var r = Math.min(6, Math.min(w * 0.45, h * 0.45));
-        svg.setAttribute('width', String(Math.ceil(w + 8)));
-        var path = svg.querySelector('path.ct-omni-connector-path');
-        if (path) {
-          var sx = 5.0;
-          var ex = 5.0 + w;
-          var d = 'M ' + sx.toFixed(1) + ' 3.5 L ' + sx.toFixed(1) + ' ' + (h - r).toFixed(1) +
-                  ' Q ' + sx.toFixed(1) + ' ' + h.toFixed(1) + ' ' + (sx + r).toFixed(1) + ' ' + h.toFixed(1) +
-                  ' L ' + ex.toFixed(1) + ' ' + h.toFixed(1);
-          path.setAttribute('d', d);
+        writes.push({ svg: svg, endX: pr.left - zr.left - gapPx });
+      }
+    }
+    for (var n = 0; n < writes.length; n++) {
+      var wr = writes[n];
+      if (wr.leader) {
+        if (wr.w > 4) {
+          wr.leader.style.display = '';
+          wr.leader.style.width = wr.w.toFixed(1) + 'px';
+        } else {
+          wr.leader.style.display = 'none';
         }
+        continue;
+      }
+      var svg = wr.svg;
+      var stemX = parseFloat(svg.getAttribute('data-stem-x') || 'NaN');
+      var topY = parseFloat(svg.getAttribute('data-top-y') || 'NaN');
+      var turnY = parseFloat(svg.getAttribute('data-turn-y') || 'NaN');
+      if (isNaN(stemX) || isNaN(topY) || isNaN(turnY)) continue;
+      var w = Math.max(8, wr.endX - stemX);
+      var h = Math.max(6, turnY - topY);
+      var r = Math.min(6, Math.min(w * 0.45, h * 0.45));
+      svg.setAttribute('width', String(Math.ceil(w + 8)));
+      var path = svg.querySelector('path.ct-omni-connector-path');
+      if (path) {
+        var sx = 5.0;
+        var ex = 5.0 + w;
+        var d = 'M ' + sx.toFixed(1) + ' 3.5 L ' + sx.toFixed(1) + ' ' + (h - r).toFixed(1) +
+                ' Q ' + sx.toFixed(1) + ' ' + h.toFixed(1) + ' ' + (sx + r).toFixed(1) + ' ' + h.toFixed(1) +
+                ' L ' + ex.toFixed(1) + ' ' + h.toFixed(1);
+        path.setAttribute('d', d);
       }
     }
   })(#, #)

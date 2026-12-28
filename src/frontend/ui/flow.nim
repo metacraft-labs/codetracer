@@ -260,6 +260,11 @@ proc validFlowStepCount*(self: FlowComponent, stepCount: int): bool =
   ## DOM closure) has to be revalidated before it is used as an index.
   not self.flow.isNil and stepCount >= 0 and stepCount < self.flow.steps.len
 
+var flowValuesRenderedHook*: proc(self: FlowComponent) = nil
+  ## Told each time this component has drawn its values — a new flow, a step, a
+  ## loop control move. The editor's Inline and Timeline modes
+  ## (`editor_omniscience_modes`) redraw from it; nil until that module loads.
+
 # thank, God!
 proc resizeLineSlider(self: FlowComponent, position: int)
 proc shrinkLoopIterations*(self: FlowComponent, loopIndex: int)
@@ -1680,7 +1685,7 @@ proc showLoopIteration*(
     # onUpdate handler already calls it after this returns, and a second
     # schedule would queue redundant timers on every slider tick.
 
-proc selectLoopIteration(
+proc selectLoopIteration*(
   self: FlowComponent,
   loopIndex: int,
   iteration: int,
@@ -1715,6 +1720,20 @@ proc selectLoopIteration(
     # the iteration exists.
     self.jumpToFlowStep(loopStep)
 
+
+proc updateLoopControlDom*(self: FlowComponent, position: int)
+
+proc selectLoopPass*(self: FlowComponent, loopIndex, iteration: int) =
+  ## Go to pass `iteration` of loop `loopIndex` exactly as its loop control's
+  ## arrows do — the same position, then the counter refreshed — for a caller
+  ## that knows only the loop and the pass (the Timeline's pass columns,
+  ## `editor_omniscience_modes`).
+  for _, flowLoop in self.flowLoops:
+    if flowLoop.loopStep.loopIndex == loopIndex:
+      let line = flowLoop.loopStep.line
+      self.selectLoopIteration(loopIndex, iteration, line)
+      self.updateLoopControlDom(line)
+      return
 
 proc flowValueMenuItem(self: FlowComponent, entry: FlowValueMenuEntry,
                        name: cstring, beforeValue: FlowValueText,
@@ -4266,6 +4285,9 @@ proc renderActiveLoopIterationValues(self: FlowComponent) =
   for stepCount in vis.activeStepCounts:
     let step = self.flow.steps[stepCount]
     self.renderLoopIterationStepValue(step.loopIndex, step)
+
+  if not flowValuesRenderedHook.isNil:
+    flowValuesRenderedHook(self)
 
 type
   LoopIterationRenderData = ref object
