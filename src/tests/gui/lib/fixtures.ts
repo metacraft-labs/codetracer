@@ -1213,7 +1213,7 @@ function resolveChromiumPath(): string | undefined {
 // Launch strategies
 // ---------------------------------------------------------------------------
 
-interface LaunchResult {
+export interface LaunchResult {
   page: Page;
   electronApp: ElectronApplication | null;
   /** Cleanup function called during teardown. */
@@ -1549,7 +1549,7 @@ function attachErrorCollectors(page: Page, bucket: string[]): void {
   }).catch(() => { /* page may be closed */ });
 }
 
-async function launchTraceElectron(
+export async function launchTraceElectron(
   sourcePath: string,
   recordingLimit = LIMIT_RECORDER_TIMEOUT_MS,
   visualReplayTrace = false,
@@ -1722,7 +1722,7 @@ export async function restartTraceFolderElectron(
  * launched with `CODETRACER_RECORDING_ID` (M-REC-6) so the GUI opens
  * that specific trace.
  */
-async function launchTraceFolderElectron(traceFolderPath: string): Promise<LaunchResult> {
+export async function launchTraceFolderElectron(traceFolderPath: string): Promise<LaunchResult> {
   setupLdLibraryPath();
   clearElectronSingletonLocks();
   const t0 = Date.now();
