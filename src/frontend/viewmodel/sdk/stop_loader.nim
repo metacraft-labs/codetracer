@@ -160,6 +160,19 @@ type
       ## The loader of a mirror's own panes (`MirrorLoadedPanes`): it loads
       ## although the session's role is a mirror's, over the store's
       ## `directBackend`.
+    sendRaised: ref CatchableError
+      ## What the transport raised while a pane's request was being sent,
+      ## until the call that asked it raises it (`raiseSendError`). A load
+      ## runs inside `fromCallbacks`' install, which turns anything raised
+      ## into a failed load; the host must still see a raising transport's
+      ## error, as it is: the terminal hosts' stdio backend raises
+      ## `DapStalledError` when the replay server stops answering and
+      ## `DapInterruptedError` when the user interrupts the wait. A load
+      ## runs within the call that asks it, also from `follow`'s effect,
+      ## whose error isonim raises from the write that moved the debugger.
+      ## Only a host that asks inside its own `batch` defers the load past
+      ## the call; that load fails its pane without raising, and what it
+      ## left is cleared by the next call rather than raised there.
 
 const
   DefaultStopPanes* = {spLocals, spFlow, spDiffFlow, spLowLevelCode}
@@ -316,8 +329,19 @@ proc loadLocals(l: StopLoader; sink: Sink[PaneLoadStatus]) =
     if store.locals.loadedForRRTicks.val != ticks:
       store.locals.locals.val = @[]
       store.locals.watches.val = @[]
+  proc failed(message: string) =
+    clearRowsOfAnotherTick()
+    store.locals.loadingState.val = lsError
+    sink.settle(plsFailed)
   store.locals.loadingState.val = lsLoading
-  onComplete(store.backend.send("ct/load-locals", args),
+  let sending =
+    try: store.backend.send("ct/load-locals", args)
+    except CatchableError as e:
+      # A transport that raises instead of answering: the pane fails, and
+      # the error goes on to the host (`paneLoad`).
+      failed(e.msg)
+      raise
+  onComplete(sending,
     onSuccess = sink.wrap(proc(resp: JsonNode) =
       var answer =
         if responseSucceeded(resp): localsAnswerOf(responseBody(resp))
@@ -333,10 +357,7 @@ proc loadLocals(l: StopLoader; sink: Sink[PaneLoadStatus]) =
       if outcome == plsApplied and not loader.session.stateVM.isNil:
         loader.session.stateVM.updateOriginSummaries(answer.origins)
       sink.settle(outcome)),
-    onError = sink.wrap(proc(message: string) =
-      clearRowsOfAnotherTick()
-      store.locals.loadingState.val = lsError
-      sink.settle(plsFailed)))
+    onError = sink.wrap(failed))
 
 proc loadCallStackFallback(l: StopLoader; sink: Sink[PaneLoadStatus]) =
   ## The call stack, for a recording with no call trace (PLAT-47). An answer
@@ -352,8 +373,16 @@ proc loadCallStackFallback(l: StopLoader; sink: Sink[PaneLoadStatus]) =
       vm.fallbackStack.val = newSeq[string]()
     sink.settle(plsApplied)
     return
-  onComplete(l.session.store.backend.send("stackTrace", %*{
-      "threadId": 1, "startFrame": 0, "levels": CallStackFallbackLevels}),
+  proc failed(message: string) =
+    vm.fallbackStack.val = newSeq[string]()
+    sink.settle(plsFailed)
+  let sending =
+    try: l.session.store.backend.send("stackTrace", %*{
+        "threadId": 1, "startFrame": 0, "levels": CallStackFallbackLevels})
+    except CatchableError as e:
+      failed(e.msg)   # as for the locals
+      raise
+  onComplete(sending,
     onSuccess = sink.wrap(proc(resp: JsonNode) =
       if not responseSucceeded(resp):
         vm.fallbackStack.val = newSeq[string]()
@@ -364,9 +393,7 @@ proc loadCallStackFallback(l: StopLoader; sink: Sink[PaneLoadStatus]) =
         names.add f{"name"}.getStr("")
       vm.fallbackStack.val = names
       sink.settle(plsApplied)),
-    onError = sink.wrap(proc(message: string) =
-      vm.fallbackStack.val = newSeq[string]()
-      sink.settle(plsFailed)))
+    onError = sink.wrap(failed))
 
 proc loadFlow(l: StopLoader; key: string; sink: Sink[PaneLoadStatus]) =
   ## The stop's flow window (`FlowVM.requestWindow`). A replaced load's
@@ -391,11 +418,20 @@ proc loadLowLevelCode(l: StopLoader; sink: Sink[PaneLoadStatus]) =
   ## the current load's answer or refusal reaches the pane.
   let vm = l.session.lowLevelCodeVM
   let fn = l.session.store.asmFunction
+  proc failed(message: string) =
+    vm.setErrorMessage("the low-level code of " & fn.name &
+      " could not be loaded: " & message)
+    sink.settle(plsFailed)
   vm.beginListingLoad()
   # Over the connection of the side that shows the pane: a mirror's own
   # (`MirrorLoadedPanes`), the session's backend everywhere else.
-  onComplete(l.session.store.directBackend.send("ct/load-asm-function",
-                                                asmFunctionArgs(fn)),
+  let sending =
+    try: l.session.store.directBackend.send("ct/load-asm-function",
+                                            asmFunctionArgs(fn))
+    except CatchableError as e:
+      failed(e.msg)   # as for the locals
+      raise
+  onComplete(sending,
     onSuccess = sink.wrap(proc(resp: JsonNode) =
       if vm.generatedAtStop.val.len > 0:
         return  # a generated listing replaced it
@@ -407,10 +443,7 @@ proc loadLowLevelCode(l: StopLoader; sink: Sink[PaneLoadStatus]) =
         return
       vm.applyAsmAnswer(responseBody(resp), fn)
       sink.settle(plsApplied)),
-    onError = sink.wrap(proc(message: string) =
-      vm.setErrorMessage("the low-level code of " & fn.name &
-        " could not be loaded: " & message)
-      sink.settle(plsFailed)))
+    onError = sink.wrap(failed))
 
 proc paneLoad(l: StopLoader; pane: StopPane): AsyncValue[PaneLoadStatus] =
   ## `pane`'s load: an async value whose question is `asked[pane]`. Each
@@ -425,12 +458,18 @@ proc paneLoad(l: StopLoader; pane: StopPane): AsyncValue[PaneLoadStatus] =
       let key = question.get
       fromCallbacks[PaneLoadStatus](proc(
           sink: Sink[PaneLoadStatus]): Uninstall =
-        case pane
-        of spLocals: loader.loadLocals(sink)
-        of spFlow: loader.loadFlow(key, sink)
-        of spCallStackFallback: loader.loadCallStackFallback(sink)
-        of spDiffFlow: loader.loadDiffFlow(sink)
-        of spLowLevelCode: loader.loadLowLevelCode(sink)
+        try:
+          case pane
+          of spLocals: loader.loadLocals(sink)
+          of spFlow: loader.loadFlow(key, sink)
+          of spCallStackFallback: loader.loadCallStackFallback(sink)
+          of spDiffFlow: loader.loadDiffFlow(sink)
+          of spLowLevelCode: loader.loadLowLevelCode(sink)
+        except CatchableError as e:
+          # The pane's own error path has run; `fromCallbacks` would only
+          # fail the load, so the error is kept for the call that asked.
+          loader.sendRaised = e
+          raise
         nil),
     init = proc(question: Option[string]): PaneLoadStatus = plsNone,
     fold = proc(acc: var PaneLoadStatus; chunk: PaneLoadStatus) =
@@ -470,6 +509,14 @@ proc ask(l: StopLoader; pane: StopPane; key: string; sameStopReport: bool) =
     l.retriedFor[pane] = key
   l.loads[pane].refresh(pending = true)
 
+proc raiseSendError(l: StopLoader) =
+  ## Raise what the transport raised while the last question was asked
+  ## (`sendRaised`), once.
+  if not l.sendRaised.isNil:
+    let e = l.sendRaised
+    l.sendRaised = nil
+    raise e
+
 proc loadStop*(l: StopLoader; sameStopReport = false) =
   ## Ask each open pane's question for the stop the store is at, once per
   ## stop. `sameStopReport`: the call is for a move reported at the stop the
@@ -478,12 +525,19 @@ proc loadStop*(l: StopLoader; sameStopReport = false) =
   ## On a transport whose futures settle through the platform callback queue
   ## (std `asyncdispatch`), the answers are applied when that queue is
   ## drained (`drainPlatformCallbacks`).
+  ##
+  ## A transport that RAISES while a pane's request is sent (the terminal
+  ## hosts' stdio backend, on a stall or an interrupt) fails that pane, and
+  ## its error comes out of this call as it is; no later pane is asked at
+  ## this stop. A later call at the same stop asks the failed pane again.
   if l.isNil or not l.mayLoad():
     return
+  l.sendRaised = nil   # not this call's (see `sendRaised`)
   let open = l.openPanes.val
   for pane in StopPane:
     if pane in open:
       l.ask(pane, l.stopKey(pane), sameStopReport)
+      l.raiseSendError()
 
 proc paneSettled*(l: StopLoader; pane: StopPane): bool =
   ## Whether `pane` holds its answer for the stop the store is at NOW: its load
@@ -506,9 +560,11 @@ proc reload*(l: StopLoader; pane: StopPane) =
   ## changing. Does nothing for a pane that is not open.
   if l.isNil or pane notin l.openPanes.val or not l.mayLoad():
     return
+  l.sendRaised = nil   # as in `loadStop`
   let key = l.stopKey(pane)
   if key.len > 0 and l.asked[pane].val == some(key):
     l.loads[pane].refresh(pending = true)
+    l.raiseSendError()   # as from `loadStop`
   else:
     l.loadStop()
 
