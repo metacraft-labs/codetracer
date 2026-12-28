@@ -285,8 +285,11 @@ if [ "$SKIP_BUILD" = "0" ]; then
 	# link, asset, stylesheet `url(...)`, search-index route and redirect stub with
 	# it. Without it a /nightly build would ask the browser for /assets/... and
 	# every asset would 404.
+	# Built with the tools on PATH. CI enters the book's own shell
+	# (docs/book-isonim/shell) around this script; entering a sibling's shell
+	# here would fetch that repository's whole toolchain once more.
 	NEW_OK=1
-	(cd docs/book-isonim && CT_DOCS_BASE_PATH="$BASE_PATH" nix develop ../../../isonim -c just build) || NEW_OK=0
+	(cd docs/book-isonim && CT_DOCS_BASE_PATH="$BASE_PATH" just build) || NEW_OK=0
 	rm -f docs/book-isonim/nim.cfg
 
 	if [ "$NEW_OK" != "1" ]; then

@@ -4588,32 +4588,14 @@ jobs:
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
-      - name: Check out sibling repos for the isonim-docs SSG build
-        # The docs are now built by the isonim-docs SSG consumer at
-        # docs/book-isonim/ (see ci/deploy/docs.sh), whose config.nims
-        # `--path`-switches to sibling checkouts laid out one level above this
-        # repo (book-isonim/../../../<repo>): isonim, isonim-docs,
-        # nim-everywhere, nim-faststreams, nim-stew. actions/checkout can only
-        # write inside the workspace, so clone each sibling next to the
-        # codetracer checkout with the cross-repo installation token minted
-        # above. This mirrors isonim-docs/.github/workflows/ci.yml's
-        # sibling-checkout layout (adjusted for book-isonim's extra depth).
-        #
-        # Sibling revisions default to each repo's default branch, matching
-        # the isonim-docs CI convention; if/when isonim-docs joins the
-        # workspace-lock cross-repo CI, these should move to pinned-lock
-        # resolution instead.
-        env:
-          SIBLING_TOKEN: ${{ steps.ci_token.outputs.token }}
+      - name: Check out the book's siblings at their pinned revisions
+        # The book compiles against checkouts beside this repository
+        # (ci/lib/book-isonim-nimcfg.sh). Their revisions come from this
+        # commit, never from a branch tip; the script says which file pins
+        # which one. They are public, so no token is handed to it.
         run: |
-          set -euo pipefail
-          for repo in isonim isonim-docs nim-everywhere nim-faststreams nim-stew codetracer-design-system; do
-            dest="${GITHUB_WORKSPACE}/../${repo}"
-            rm -rf "$dest"
-            git clone --depth 1 \
-              "https://x-access-token:${SIBLING_TOKEN}@github.com/metacraft-labs/${repo}.git" \
-              "$dest"
-          done
+          nix develop path:docs/book-isonim/shell --command \
+            bash ci/lib/book-isonim-siblings.sh --replace "$GITHUB_WORKSPACE"
 
       - name: Run the book's suites (just test-book-isonim)
         # The book's own tests -- navigation, the CLI reference's pinned facts
@@ -4625,7 +4607,7 @@ jobs:
         # failure here rather than the recipe's local "skip".
         env:
           CT_BOOK_ISONIM_REQUIRED: "1"
-        run: nix develop .#devShells.x86_64-linux.default --command just test-book-isonim
+        run: nix develop path:docs/book-isonim/shell --command just test-book-isonim
 
       - env:
           # docs.sh reads AND pushes gh-pages with this (the job's GITHUB_TOKEN +
@@ -4657,7 +4639,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config init.defaultBranch main
 
-          nix develop .#devShells.x86_64-linux.default --command ./ci/deploy/docs.sh
+          nix develop path:docs/book-isonim/shell --command ./ci/deploy/docs.sh
 
       - name: Link the preview from the pull request
         # Only on a pull request, and only after the publish above succeeded --
@@ -4678,7 +4660,7 @@ jobs:
           # nowhere the reviewer can see it.
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          nix develop .#devShells.x86_64-linux.default --command \
+          nix develop path:docs/book-isonim/shell --command \
             ./ci/deploy/docs-preview-comment.sh published \
             "$PR_NUMBER" "https://docs.codetracer.com/pr/${PR_NUMBER}/" "$HEAD_SHA"
 

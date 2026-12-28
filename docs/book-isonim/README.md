@@ -35,6 +35,19 @@ just dev-docs
 nix develop path:../../../isonim-docs -c just dev-docs
 ```
 
+CI builds, tests and publishes the book in a smaller shell, `./shell`, with only
+the tools those three need, and against the sibling revisions this repository
+pins. To reproduce that build, from the root of a checkout that has no siblings
+beside it yet:
+
+```bash
+nix develop path:docs/book-isonim/shell -c bash ci/lib/book-isonim-siblings.sh .
+nix develop path:docs/book-isonim/shell -c just test-book-isonim
+```
+
+`isonim-docs` is pinned in `shell/flake.lock`. Move it with
+`nix flake update isonim-docs --flake path:docs/book-isonim/shell`.
+
 All commands below assume you are in `codetracer/docs/book-isonim/` and in the
 dev shell.
 
@@ -199,9 +212,11 @@ CT_DOCS_BASE_PATH=/nightly just build     # or /pr/123
 
 ### Rehearsing a deploy
 
-To rehearse one without pushing anything, from the repo root:
+To rehearse one without pushing anything, from the repo root. `docs.sh` builds
+with the tools on PATH, so outside a dev shell enter the small one first:
 
 ```bash
+nix develop path:docs/book-isonim/shell
 DOCS_DEPLOY_DRY_RUN=1 DOCS_DEPLOY_BRANCH=dev ./ci/deploy/docs.sh   # or =stable
 DOCS_DEPLOY_DRY_RUN=1 DOCS_DEPLOY_CHANNEL=preview DOCS_DEPLOY_PR=123 ./ci/deploy/docs.sh
 ```

@@ -5867,11 +5867,10 @@ test-book-isonim:
   # SOMETHING invokes it.
   #
   # The codetracer dev shell already provides a `nim` that compiles the book,
-  # so the plain invocation is tried first. The `nix develop` fallback is for
-  # a bare shell; it is second, not first, because the framework flake resolves
-  # sibling inputs by hash and a workspace whose siblings are ahead of that pin
-  # fails to evaluate at all — which would turn a green suite into an
-  # infrastructure error.
+  # so the plain invocation is tried first. The `nix develop` fallback, into
+  # the book's own small shell, is for a bare shell. CI is already in that
+  # shell (it sets CT_BOOK_SHELL), where a second run could only repeat the
+  # first one's failure.
   # The book compiles against its siblings through a generated nim.cfg, the
   # one the publish uses (ci/lib/book-isonim-nimcfg.sh says why); removed on
   # exit so the tree stays clean.
@@ -5881,8 +5880,11 @@ test-book-isonim:
        --working-directory docs/book-isonim test; then
     exit 0
   fi
-  echo "ambient toolchain could not run the book suites; retrying in the framework dev shell" >&2
-  nix develop path:../isonim-docs -c just \
+  if [ -n "${CT_BOOK_SHELL:-}" ]; then
+    exit 1
+  fi
+  echo "ambient toolchain could not run the book suites; retrying in the book's own shell" >&2
+  nix develop path:docs/book-isonim/shell -c just \
     --justfile docs/book-isonim/Justfile \
     --working-directory docs/book-isonim test
 
