@@ -214,6 +214,23 @@ suite "Headless ViewModel RPC Host (headless_vm_rpc)":
     check chronResp{"ok"}.getBool(false)
     check chronResp["result"]{"items"}.len == 2
 
+    # A lean preset answers from its own ViewModel: a search in the
+    # transactions preset leaves the full Event Log's alone. That preset comes
+    # from a table the host registers, so a host that forgot to would answer
+    # from the Event Log and fail here.
+    let txResp = host.dispatch("vm/chronology", %{
+      "sessionId": %sid,
+      "preset": %"transactions",
+      "search": %"executeBatch",
+    })
+    check txResp{"ok"}.getBool(false)
+    check txResp["result"]{"searchQuery"}.getStr("") == "executeBatch"
+    let fullResp = host.dispatch("vm/chronology", %{
+      "sessionId": %sid,
+      "preset": %"high_level",
+    })
+    check fullResp["result"]{"searchQuery"}.getStr("") == ""
+
     # 6. vm/search-event-log
     let searchResp = host.dispatch("vm/search-event-log", %{
       "sessionId": %sid,

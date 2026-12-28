@@ -2,49 +2,44 @@
 ##
 ## Unified High-Level Event Log / Chronology & Typed Presets model.
 ##
-## HTTP Requests (`cpHttpRequests`), On-Chain Transactions (`cpTransactions`),
-## and the full Event Log (`cpEventLog`) are all filtered views over ONE shared
-## chronological stream of `EventLogRow` values.
+## The full Event Log (`cpEventLog`), HTTP Requests (`cpHttpRequests`) and every
+## registered typed preset are filtered views over ONE shared chronological
+## stream of `EventLogRow` values.
 ##
 ## Pure Nim module (no DOM or JS dependency) so Electron, Web, TUI, GPUI,
 ## ZGUI, and headless C/JS tests share the exact same classification,
 ## chronological interleaving, typed-column projection, and dimming rules.
+##
+## This module is inside the embeddable SDK's import graph, so it knows no
+## event schema of a particular domain beyond HTTP. A domain adds its typed
+## table from outside: it describes the table in a `ChronologyTypedTable` and
+## calls `registerChronologyTable`. `transactions_chronology.nim`, which the
+## desktop imports and an embedder does not, is the first.
 
-import std/[algorithm, sets, strutils]
+import std/[algorithm, options, sequtils, sets, strutils]
 import ../store/[types, replay_data_store]
 import ./blessed_html
 import ./nim_display
 
 type
-  ChronologyPreset* = enum
-    ## Named instantiations of the unified Chronology / Event Log surface.
-    cpEventLog = "event-log"           ## Full controls: High-level | All + category chips
-    cpHttpRequests = "http-requests"   ## Lean preset narrowed to schema "http"
-    cpTransactions = "transactions"    ## Lean preset narrowed to schema "tx"
+  ChronologyPreset* = distinct string
+    ## A named instantiation of the unified Chronology / Event Log surface.
+    ## An open set: a registered `ChronologyTypedTable` brings its own.
 
   ImportanceFilter* = enum
     ## Primary segmented toggle in `cpEventLog`.
     ifHighLevel = "high_level"
     ifAll = "all"
 
-  ChronologyDisplayMode* = enum
+  ChronologyDisplayMode* = distinct string
     ## Automatic projection chosen from preset + active category/schema filter.
-    cdmMixed      ## Uniform chrome: #, Process (if multi), Kind Badge, Body, Status/Duration
-    cdmHttpTable  ## Typed sortable HTTP columns: # | Method | URL | Status | Duration | Size
-    cdmTxTable    ## Typed sortable Tx columns: # | Contract | Call | Status | Gas | Hash
+    ## Open for the same reason `ChronologyPreset` is.
 
-  ChronologySortCol* = enum
-    cscDefault = "default"
-    cscIndex = "index"
-    cscMethod = "method"
-    cscUrl = "url"
-    cscStatus = "status"
-    cscDuration = "duration"
-    cscSize = "size"
-    cscContract = "contract"
-    cscCall = "call"
-    cscGas = "gas"
-    cscHash = "hash"
+  ChronologySortCol* = distinct string
+    ## A sortable column of a typed table, by the name the DOM carries in
+    ## `data-sort-col`. Open for the same reason `ChronologyPreset` is.
+
+  ChronologyColumn* = tuple[col: ChronologySortCol; title, cssClass: string]
 
   ChronologyCategoryChip* = object
     category*: ChronologyCategory
@@ -57,58 +52,158 @@ type
     statusTone*: string
     metricText*: string
 
+  ChronologyCell* = object
+    ## What one typed column shows for one row.
+    text*: string
+    hover*: Option[string]
+      ## The full text as the cell's `title`; `none` puts no `title` on it.
+    tone*: Option[string]
+      ## Set for a status: the tone (`success`, `warning`, `error`, …) of the
+      ## chip drawn inside the cell.
+
+  ChronologyTypedTable* = ref object
+    ## One domain's typed table, described by the module that owns the domain.
+    ## Every proc is required; none may read reactive state.
+    preset*: ChronologyPreset
+      ## The lean preset locked to this table.
+    displayMode*: ChronologyDisplayMode
+    title*: string
+    schema*: string
+      ## The `schemaId`, lower case, that the preset is narrowed to.
+    categories*: set[ChronologyCategory]
+      ## The categories the preset is locked to. The full Event Log shows this
+      ## table when its category filter is exactly this set.
+    columns*: seq[ChronologyColumn]
+      ## `cscIndex` first; `cells` supplies the rest, one each, in this order.
+    statusOptions*: seq[(string, string)]
+      ## The preset's status filter: bucket and label, `""` for no filter.
+    searchPlaceholder*: string
+    countNouns*: tuple[one, many: string]
+    emptyText*: string
+    linePrefix*: string
+      ## Opens a row's one-line summary (`chronologyFullLineSummary`).
+    cells*: proc(row: EventLogRow): seq[ChronologyCell] {.noSideEffect.}
+    bodySummary*: proc(row: EventLogRow): string {.noSideEffect.}
+    status*: proc(row: EventLogRow): tuple[text, tone: string] {.noSideEffect.}
+    metric*: proc(row: EventLogRow): string {.noSideEffect.}
+    matchesStatus*: proc(row: EventLogRow; bucket: string): bool {.noSideEffect.}
+    compare*: proc(a, b: EventLogRow; col: ChronologySortCol): int {.noSideEffect.}
+      ## Order by one of this table's own columns.
+
+func `==`*(a, b: ChronologyPreset): bool {.borrow.}
+func `$`*(a: ChronologyPreset): string {.borrow.}
+func `==`*(a, b: ChronologyDisplayMode): bool {.borrow.}
+func `$`*(a: ChronologyDisplayMode): string {.borrow.}
+func `==`*(a, b: ChronologySortCol): bool {.borrow.}
+func `$`*(a: ChronologySortCol): string {.borrow.}
+
+const
+  cpEventLog* = ChronologyPreset("event-log")
+    ## Full controls: High-level | All + category chips
+  cpHttpRequests* = ChronologyPreset("http-requests")
+    ## Lean preset narrowed to schema "http"
+
+  cdmMixed* = ChronologyDisplayMode("cdmMixed")
+    ## Uniform chrome: #, Process (if multi), Kind Badge, Body, Status/Duration
+  cdmHttpTable* = ChronologyDisplayMode("cdmHttpTable")
+    ## Typed sortable HTTP columns: # | Method | URL | Status | Duration | Size
+
+  cscDefault* = ChronologySortCol("default")
+  cscIndex* = ChronologySortCol("index")
+  cscMethod* = ChronologySortCol("method")
+  cscUrl* = ChronologySortCol("url")
+  cscStatus* = ChronologySortCol("status")
+  cscDuration* = ChronologySortCol("duration")
+  cscSize* = ChronologySortCol("size")
+
 const
   ChronologyCategoryOrder* = [
     ccHttp, ccTx, ccP2p, ccError, ccTrace, ccIo, ccProcess, ccCustom,
   ]
 
-  HttpTypedColumns* = [
-    (col: cscIndex,    title: "#",        cssClass: "ct-chron-col-id"),
-    (col: cscMethod,   title: "Method",   cssClass: "ct-chron-col-method"),
-    (col: cscUrl,      title: "URL",      cssClass: "ct-chron-col-url"),
-    (col: cscStatus,   title: "Status",   cssClass: "ct-chron-col-status"),
-    (col: cscDuration, title: "Duration", cssClass: "ct-chron-col-duration"),
-    (col: cscSize,     title: "Size",     cssClass: "ct-chron-col-size"),
+  HttpTypedColumns*: array[6, ChronologyColumn] = [
+    (cscIndex,    "#",        "ct-chron-col-id"),
+    (cscMethod,   "Method",   "ct-chron-col-method"),
+    (cscUrl,      "URL",      "ct-chron-col-url"),
+    (cscStatus,   "Status",   "ct-chron-col-status"),
+    (cscDuration, "Duration", "ct-chron-col-duration"),
+    (cscSize,     "Size",     "ct-chron-col-size"),
   ]
 
-  TxTypedColumns* = [
-    (col: cscIndex,    title: "#",        cssClass: "ct-chron-col-id"),
-    (col: cscContract, title: "Contract", cssClass: "ct-chron-col-contract"),
-    (col: cscCall,     title: "Call",     cssClass: "ct-chron-col-call"),
-    (col: cscStatus,   title: "Status",   cssClass: "ct-chron-col-status"),
-    (col: cscGas,      title: "Gas",      cssClass: "ct-chron-col-gas"),
-    (col: cscHash,     title: "Hash",     cssClass: "ct-chron-col-hash"),
-  ]
+# ---------------------------------------------------------------------------
+# Registered typed tables
+# ---------------------------------------------------------------------------
 
-  TxStatusFilterOptions* = [
-    ("",         "Status: All"),
-    ("ok",       "OK"),
-    ("reverted", "Reverted"),
-    ("pending",  "Pending"),
-    ("error",    "Error"),
-  ]
+var registeredTables: seq[ChronologyTypedTable]
+  ## Process-wide because it says what this PROGRAM was built with, not what a
+  ## session holds: the modules a front end imports fill it while they are
+  ## initialised, before any session exists, and nothing changes it afterwards.
+
+proc registerChronologyTable*(table: ChronologyTypedTable) =
+  ## Add `table` to the Event Log of this program. Each check below is a defect
+  ## in the caller: two tables that answer to one preset, display mode, schema or
+  ## category would make what a row shows depend on import order, and a table
+  ## with no category or schema would claim the unfiltered Event Log.
+  let name = $table.preset
+  doAssert name.len > 0 and table.preset notin [cpEventLog, cpHttpRequests],
+    "a typed table needs a preset of its own, not '" & name & "'"
+  doAssert ($table.displayMode).len > 0 and
+    table.displayMode notin [cdmMixed, cdmHttpTable],
+    name & ": a typed table needs a display mode of its own"
+  doAssert table.schema.len > 0 and table.schema != "http" and
+    table.schema == table.schema.toLowerAscii(),
+    name & ": the schema must be this table's own, in lower case"
+  doAssert table.categories != {} and ccHttp notin table.categories,
+    name & ": a typed table needs categories of its own"
+  doAssert table.columns.len > 0 and table.columns[0].col == cscIndex,
+    name & ": the first column is `cscIndex`"
+  doAssert not (table.cells.isNil or table.bodySummary.isNil or
+                table.status.isNil or table.metric.isNil or
+                table.matchesStatus.isNil or table.compare.isNil),
+    name & ": every proc of a typed table is required"
+  for t in registeredTables:
+    doAssert t.preset != table.preset and t.displayMode != table.displayMode and
+      t.schema != table.schema and t.categories * table.categories == {},
+      name & ": overlaps the registered table '" & $t.preset & "'"
+  registeredTables.add table
+
+proc chronologyTables*(): seq[ChronologyTypedTable] =
+  registeredTables
+
+proc typedTableOf*(preset: ChronologyPreset): ChronologyTypedTable =
+  ## The table `preset` is locked to, or nil.
+  for t in registeredTables:
+    if t.preset == preset: return t
+
+proc typedTableOf*(mode: ChronologyDisplayMode): ChronologyTypedTable =
+  ## The table `mode` draws, or nil.
+  for t in registeredTables:
+    if t.displayMode == mode: return t
+
+proc typedTableOf*(row: EventLogRow): ChronologyTypedTable =
+  ## The table that knows `row`'s category, or nil.
+  for t in registeredTables:
+    if row.category in t.categories: return t
 
 # ---------------------------------------------------------------------------
 # Preset metadata & display mode resolution
 # ---------------------------------------------------------------------------
 
-func presetTitle*(p: ChronologyPreset): string =
-  case p
-  of cpEventLog: "Event Log"
-  of cpHttpRequests: "HTTP Requests"
-  of cpTransactions: "Transactions"
+proc presetTitle*(p: ChronologyPreset): string =
+  if p == cpEventLog: return "Event Log"
+  if p == cpHttpRequests: return "HTTP Requests"
+  let table = typedTableOf(p)
+  if table.isNil: "" else: table.title
 
-func presetSchema*(p: ChronologyPreset): string =
-  case p
-  of cpEventLog: ""
-  of cpHttpRequests: "http"
-  of cpTransactions: "tx"
+proc presetSchema*(p: ChronologyPreset): string =
+  if p == cpHttpRequests: return "http"
+  let table = typedTableOf(p)
+  if table.isNil: "" else: table.schema
 
-func presetLockedCategories*(p: ChronologyPreset): set[ChronologyCategory] =
-  case p
-  of cpEventLog: {}
-  of cpHttpRequests: {ccHttp}
-  of cpTransactions: {ccTx}
+proc presetLockedCategories*(p: ChronologyPreset): set[ChronologyCategory] =
+  if p == cpHttpRequests: return {ccHttp}
+  let table = typedTableOf(p)
+  if table.isNil: {} else: table.categories
 
 func presetShowsFullControls*(p: ChronologyPreset): bool =
   p == cpEventLog
@@ -148,20 +243,18 @@ func statusToneClass*(tone: string): string =
   of "error": "ct-chron-tone-error"
   else: "ct-chron-tone-neutral"
 
-func resolveDisplayMode*(preset: ChronologyPreset;
+proc resolveDisplayMode*(preset: ChronologyPreset;
                          categories: set[ChronologyCategory];
                          schemaFilter: string): ChronologyDisplayMode =
-  case preset
-  of cpHttpRequests: cdmHttpTable
-  of cpTransactions: cdmTxTable
-  of cpEventLog:
-    let sch = schemaFilter.strip().toLowerAscii()
-    if sch == "http" or categories == {ccHttp}:
-      cdmHttpTable
-    elif sch == "tx" or categories == {ccTx}:
-      cdmTxTable
-    else:
-      cdmMixed
+  if preset == cpHttpRequests: return cdmHttpTable
+  let locked = typedTableOf(preset)
+  if not locked.isNil: return locked.displayMode
+  let sch = schemaFilter.strip().toLowerAscii()
+  if sch == "http" or categories == {ccHttp}: return cdmHttpTable
+  for table in registeredTables:
+    if sch == table.schema or categories == table.categories:
+      return table.displayMode
+  cdmMixed
 
 # ---------------------------------------------------------------------------
 # Field extraction & compact formatting helpers
@@ -195,7 +288,7 @@ func formatChronologySize*(bytes: int): string =
     let rem = (bytes mod (1024 * 1024)) * 10 div (1024 * 1024)
     $mb & "." & $rem & " MB"
 
-func parseLeadingInt(s: string): int64 =
+func parseLeadingInt*(s: string): int64 =
   var digits = ""
   for ch in s.strip():
     if ch in {'0'..'9'}:
@@ -208,25 +301,6 @@ func parseLeadingInt(s: string): int64 =
   else:
     try: parseBiggestInt(digits)
     except ValueError: 0'i64
-
-func formatGas*(raw: string): string =
-  let trimmed = raw.strip()
-  if trimmed.len == 0:
-    return ""
-  # Preserve already-formatted values like "148k gas" or "0.002 ETH".
-  if "gas" in trimmed.toLowerAscii() or "eth" in trimmed.toLowerAscii():
-    return trimmed
-  let n = parseLeadingInt(trimmed)
-  if n <= 0:
-    return trimmed
-  if n >= 1_000_000:
-    let whole = n div 1_000_000
-    let tenths = (n mod 1_000_000) div 100_000
-    $whole & "." & $tenths & "M gas"
-  elif n >= 1_000:
-    $(n div 1_000) & "k gas"
-  else:
-    $n & " gas"
 
 func abbreviateHex*(raw: string; headLen = 6; tailLen = 4): string =
   let s = raw.strip()
@@ -292,57 +366,6 @@ func httpStatusToneOf*(row: EventLogRow): string =
 func httpMethodToneClass*(httpMethod: string): string =
   "request-method-badge request-method-" & httpMethod.toLowerAscii()
 
-# -- On-chain Transaction typed accessors --
-
-func txContractOf*(row: EventLogRow): string =
-  let c = rowFieldAny(row, ["tx.contract", "tx.target", "tx.to", "contract"])
-  if c.len > 0:
-    return c
-  let chain = rowField(row, "tx.chain")
-  if chain.len > 0: chain else: "—"
-
-func txCallOf*(row: EventLogRow): string =
-  let c = rowFieldAny(row, ["tx.call", "tx.method", "tx.function", "call"])
-  if c.len > 0:
-    return c
-  let cleaned = stripAnsiSgr(row.value).strip()
-  if cleaned.len > 0: cleaned else: "tx"
-
-func txStatusOf*(row: EventLogRow): string =
-  if row.isOpen:
-    return "PENDING"
-  if row.statusLabel.len > 0:
-    return row.statusLabel
-  let s = rowField(row, "tx.status")
-  if s.len > 0: s else: "OK"
-
-func txStatusToneOf*(row: EventLogRow): string =
-  if row.isOpen:
-    return "warning"
-  if row.statusTone.len > 0:
-    return row.statusTone
-  let lower = txStatusOf(row).toLowerAscii()
-  if "revert" in lower or "fail" in lower or "err" in lower: "error"
-  elif "pend" in lower or "warn" in lower: "warning"
-  else: "success"
-
-func txGasRawOf*(row: EventLogRow): string =
-  rowFieldAny(row, ["tx.gas", "tx.fee", "gas"])
-
-func txGasIntOf*(row: EventLogRow): int64 =
-  parseLeadingInt(txGasRawOf(row))
-
-func txGasDisplayOf*(row: EventLogRow): string =
-  let g = formatGas(txGasRawOf(row))
-  if g.len > 0: g else: "—"
-
-func txHashOf*(row: EventLogRow): string =
-  rowFieldAny(row, ["tx.hash", "hash"])
-
-func txHashDisplayOf*(row: EventLogRow): string =
-  let h = txHashOf(row)
-  if h.len > 0: abbreviateHex(h, 6, 4) else: "—"
-
 # ---------------------------------------------------------------------------
 # Mixed-mode compact summaries & right-aligned Status / Duration slot
 # ---------------------------------------------------------------------------
@@ -354,16 +377,12 @@ proc chronologyBodySummary*(row: EventLogRow): string =
     let plain = blessedHtmlToPlainText(row.customHtml).replace("\n", " · ").strip()
     if plain.len > 0:
       return plain
+  let table = typedTableOf(row)
+  if not table.isNil:
+    return table.bodySummary(row)
   case row.category
   of ccHttp:
     httpMethodOf(row) & " " & httpUrlOf(row)
-  of ccTx:
-    let call = txCallOf(row)
-    let contract = txContractOf(row)
-    if contract.len > 0 and contract != "—" and contract notin call:
-      call & "(" & abbreviateHex(contract, 4, 2) & ")"
-    else:
-      call
   of ccP2p:
     let topic = rowFieldAny(row, ["p2p.topic", "topic"])
     let peer = rowFieldAny(row, ["p2p.peer", "peer"])
@@ -382,21 +401,21 @@ proc chronologyBodySummary*(row: EventLogRow): string =
     else:
       clean
 
-func chronologyRightSlot*(row: EventLogRow): ChronologyRightSlot =
-  ## Optional right-aligned `Status / Duration` (or `Status / Gas`) slot for
+proc chronologyRightSlot*(row: EventLogRow): ChronologyRightSlot =
+  ## Optional right-aligned `Status / Duration` slot (a typed
+  ## table may put its own metric in the second place) for
   ## uniform mixed-stream rows.
+  let table = typedTableOf(row)
+  if not table.isNil:
+    let status = table.status(row)
+    return ChronologyRightSlot(statusText: status.text, statusTone: status.tone,
+                               metricText: table.metric(row))
   case row.category
   of ccHttp:
     ChronologyRightSlot(
       statusText: httpStatusTextOf(row),
       statusTone: httpStatusToneOf(row),
       metricText: if row.isOpen: "—" else: formatChronologyDuration(row.durationMs),
-    )
-  of ccTx:
-    ChronologyRightSlot(
-      statusText: txStatusOf(row),
-      statusTone: txStatusToneOf(row),
-      metricText: formatGas(txGasRawOf(row)),
     )
   of ccError:
     ChronologyRightSlot(
@@ -412,15 +431,12 @@ func chronologyRightSlot*(row: EventLogRow): ChronologyRightSlot =
     )
 
 proc chronologyFullLineSummary*(row: EventLogRow): string =
-  ## Single-line textual summary (e.g. `POST /api/settle · 200 · 42ms` or
-  ## `TX executeBatch(0x9f..2a) · REVERTED · 148k gas`).
+  ## Single-line textual summary (e.g. `POST /api/settle · 200 · 42ms`).
   let body = chronologyBodySummary(row)
   let slot = chronologyRightSlot(row)
   var parts: seq[string] = @[]
-  if row.category == ccTx:
-    parts.add("TX " & body)
-  else:
-    parts.add(body)
+  let table = typedTableOf(row)
+  parts.add((if table.isNil: "" else: table.linePrefix) & body)
   if slot.statusText.len > 0:
     parts.add(slot.statusText)
   if slot.metricText.len > 0:
@@ -508,8 +524,10 @@ proc rowMatchesStatusBucket(row: EventLogRow; mode: ChronologyDisplayMode;
   let sf = statusFilter.strip().toLowerAscii()
   if sf.len == 0:
     return true
-  case mode
-  of cdmHttpTable:
+  let table = typedTableOf(mode)
+  if not table.isNil:
+    return table.matchesStatus(row, sf)
+  if mode == cdmHttpTable:
     let code = httpStatusCodeOf(row)
     case sf
     of "2xx": code >= 200 and code < 300
@@ -517,47 +535,40 @@ proc rowMatchesStatusBucket(row: EventLogRow; mode: ChronologyDisplayMode;
     of "4xx": code >= 400 and code < 500
     of "5xx": code >= 500 and code < 600
     else: true
-  of cdmTxTable:
-    let st = txStatusOf(row).toLowerAscii()
-    case sf
-    of "ok": st == "ok" or "success" in st or "confirm" in st
-    of "reverted": "revert" in st
-    of "pending": "pend" in st or row.isOpen
-    of "error": "err" in st or "fail" in st or "revert" in st
-    else: sf in st
-  of cdmMixed:
+  else:
     sf in row.statusLabel.toLowerAscii()
 
+proc sortableStatusOf(row: EventLogRow): string =
+  ## The status text two rows without an HTTP code are ordered by.
+  let table = typedTableOf(row)
+  if not table.isNil: table.status(row).text.toLowerAscii()
+  elif row.isOpen: "pending"
+  elif row.statusLabel.len > 0: row.statusLabel.toLowerAscii()
+  else: "ok"
+
 proc compareChronologyRows(a, b: EventLogRow; col: ChronologySortCol): int =
-  case col
-  of cscDefault:
-    result = cmp(a.rrTicks, b.rrTicks)
-    if result == 0: result = cmp(a.eventId, b.eventId)
-  of cscIndex:
+  if col == cscIndex:
     result = cmp(a.eventId, b.eventId)
-  of cscMethod:
+  elif col == cscMethod:
     result = cmp(httpMethodOf(a), httpMethodOf(b))
-  of cscUrl:
+  elif col == cscUrl:
     result = cmp(httpUrlOf(a).toLowerAscii(), httpUrlOf(b).toLowerAscii())
-  of cscStatus:
+  elif col == cscStatus:
     let codeA = httpStatusCodeOf(a)
     let codeB = httpStatusCodeOf(b)
     if codeA > 0 or codeB > 0:
       result = cmp(codeA, codeB)
     else:
-      result = cmp(txStatusOf(a).toLowerAscii(), txStatusOf(b).toLowerAscii())
-  of cscDuration:
+      result = cmp(sortableStatusOf(a), sortableStatusOf(b))
+  elif col == cscDuration:
     result = cmp(a.durationMs, b.durationMs)
-  of cscSize:
+  elif col == cscSize:
     result = cmp(a.responseSize, b.responseSize)
-  of cscContract:
-    result = cmp(txContractOf(a).toLowerAscii(), txContractOf(b).toLowerAscii())
-  of cscCall:
-    result = cmp(txCallOf(a).toLowerAscii(), txCallOf(b).toLowerAscii())
-  of cscGas:
-    result = cmp(txGasIntOf(a), txGasIntOf(b))
-  of cscHash:
-    result = cmp(txHashOf(a).toLowerAscii(), txHashOf(b).toLowerAscii())
+  elif col != cscDefault:
+    for table in registeredTables:
+      if table.columns.anyIt(it.col == col):
+        result = table.compare(a, b, col)
+        break
   if result == 0:
     result = cmp(a.rrTicks, b.rrTicks)
   if result == 0:

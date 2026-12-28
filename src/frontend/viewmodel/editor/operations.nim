@@ -3266,36 +3266,47 @@ proc buildVocabulary(): seq[Declaration] =
     commandDecl("jump-to-value-origin", cJumpToValueOrigin),
   ]
 
-let VocabularyTable = buildVocabulary()
+# Both tables are built when they are first read, not when the module loads.
+# The JavaScript compiler keeps whatever runs at load time, so a page that
+# embeds the debugger without a keyboard would carry every operation, and the
+# find engine with its regular expressions, for nothing.
+var builtVocabulary: seq[Declaration]
+var builtOperations: seq[Operation]
+
+proc vocabularyTable(): lent seq[Declaration] =
+  if builtVocabulary.len == 0: builtVocabulary = buildVocabulary()
+  builtVocabulary
 
 proc vocabulary*(): seq[Declaration] =
   ## **THE 161, AS DATA.** Every question CTUI-9 says a `case` cannot be asked
   ## is a fold over this.
-  VocabularyTable
+  vocabularyTable()
 
 func generatedName*(d: Declaration; form: OpForm): string =
   $form & d.name
 
 proc buildOperations(): seq[Operation] =
   result = @[]
-  for i, d in VocabularyTable:
+  for i, d in vocabularyTable():
     for form in FormsOf[d.category]:
       result.add Operation(name: generatedName(d, form), decl: i,
                            category: d.category, form: form,
                            displayDependent: d.displayDependent, arg: d.arg)
 
-let OperationTable = buildOperations()
+proc operationTable(): lent seq[Operation] =
+  if builtOperations.len == 0: builtOperations = buildOperations()
+  builtOperations
 
 proc operations*(): seq[Operation] =
   ## **THE 245.** Generated from the 161, never enumerated, so the three forms
   ## of a motion cannot disagree about where it lands.
-  OperationTable
+  operationTable()
 
 proc duplicateDeclarationNames*(): seq[string] =
   ## The first question a `case` cannot be asked.
   var seen = initTable[string, int]()
   result = @[]
-  for d in VocabularyTable:
+  for d in vocabularyTable():
     seen[d.name] = seen.getOrDefault(d.name) + 1
   for name, n in seen:
     if n > 1 and name notin result: result.add name
@@ -3308,7 +3319,7 @@ proc duplicateOperationNames*(): seq[string] =
   ## with 139 distinct names.
   var seen = initTable[string, int]()
   result = @[]
-  for op in OperationTable:
+  for op in operationTable():
     seen[op.name] = seen.getOrDefault(op.name) + 1
   for name, n in seen:
     if n > 1 and name notin result: result.add name
@@ -3319,7 +3330,7 @@ proc unimplementedDeclarations*(): seq[string] =
   ## published operation has an implementation"* — CTUI-9's second question,
   ## answerable because the vocabulary is data.
   result = @[]
-  for d in VocabularyTable:
+  for d in vocabularyTable():
     let ok = case d.category
              of ocMotion: d.motion != nil
              of ocObject: d.obj != nil
@@ -3330,18 +3341,18 @@ proc unimplementedDeclarations*(): seq[string] =
 proc operationNamed*(name: string): int =
   ## The index into `operations()`, or -1. A linear scan over 224 entries,
   ## which is what a keymap does once per keystroke.
-  for i, op in OperationTable:
+  for i, op in operationTable():
     if op.name == name: return i
   -1
 
 proc declarationNamed*(name: string): int =
-  for i, d in VocabularyTable:
+  for i, d in vocabularyTable():
     if d.name == name: return i
   -1
 
 proc displayDependentCount*(): int =
   var n = 0
-  for op in OperationTable:
+  for op in operationTable():
     if op.displayDependent: inc n
   n
 
@@ -3437,14 +3448,14 @@ proc applyOperationAt*(st: EditorState; index: int; args: OpArgs;
   ## own words for why that matters: *"an operation a test can only reach
   ## through the keymap is an operation the collaboration and scripting layers
   ## cannot reach either"*.
-  if index < 0 or index >= OperationTable.len:
+  if index < 0 or index >= operationTable().len:
     raise newException(OperationError,
       "no operation at index " & $index & "; the vocabulary holds " &
-      $OperationTable.len)
+      $operationTable().len)
   if depth > MacroDepthLimit:
     return refused(st, rrRecursionLimit)
-  let op = OperationTable[index]
-  let d = VocabularyTable[op.decl]
+  let op = operationTable()[index]
+  let d = vocabularyTable()[op.decl]
   let env = initOpEnv(st.docText, settings, viewportRows, nowMs)
 
   var res = case op.category
@@ -3501,5 +3512,5 @@ proc applyOperation*(st: EditorState; name: string; args: OpArgs;
   if i < 0:
     raise newException(OperationError,
       "no operation named '" & name & "' in a vocabulary of " &
-      $OperationTable.len)
+      $operationTable().len)
   applyOperationAt(st, i, args, settings, viewportRows, 0, nowMs)

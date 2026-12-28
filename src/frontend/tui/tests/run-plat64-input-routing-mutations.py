@@ -137,8 +137,8 @@ ARMS = [
      [(MAP, None)],
      "§5.1: an element declares an operation that does not exist"),
     # ---- the pointer keymap ---------------------------------------------------
-    ("P1", [(ROUTER, "  for source in [lsUser, lsBase]:\n    let km = if source == lsUser: router.userByTable.getOrDefault(PointerTable)",
-             "  for source in [lsBase, lsUser]:\n    let km = if source == lsUser: router.userByTable.getOrDefault(PointerTable)")],
+    ("P1", [(ROUTER, "  resolvePointer([(lsUser, router.userByTable.getOrDefault(PointerTable)),\n                  (lsBase, router.baseByTable.getOrDefault(PointerTable))],",
+             "  resolvePointer([(lsBase, router.baseByTable.getOrDefault(PointerTable)),\n                  (lsUser, router.userByTable.getOrDefault(PointerTable))],")],
      [(UNIT, None), (PLAN, None)],
      "§5.1: the base's pointer row beats the user's"),
     ("P2", [(POINTER, '    BaseRow(chords: "Click", operation: "calltrace.go-to-call",',

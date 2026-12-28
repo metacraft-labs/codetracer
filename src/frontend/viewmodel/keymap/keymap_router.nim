@@ -34,6 +34,7 @@ import ./base_rows
 import ./context_keys
 import ./editing_keymap
 import ./layer_stack
+import ./pointer_routing
 import ./scope_path
 import ./user_keymap
 import ./when_expr
@@ -233,16 +234,8 @@ proc contextFor*(router: KeymapRouter; facts: SessionFacts;
 
 proc scopeFor(router: KeymapRouter; facts: SessionFacts; path: ScopePath;
               navMode: NavigationMode; chordPending: bool): EditingScope =
-  let f = router.factsFor(facts, chordPending)
-  let ctx = contextKeysOf(f, path, router.delivery)
-  var onEditor = false
-  for e in path:
-    if e.kind == ekEditor: onEditor = true
-  EditingScope(model: router.base, product: f.product,
-               pane: (if onEditor: epEditor else: epOtherPane),
-               mode: f.editor.mode, navMode: navMode,
-               textEntry: ctx.values[ckTextInputFocus] == "true",
-               context: ctx)
+  editingScopeOf(router.base, router.delivery, facts, path, navMode,
+                 chordPending)
 
 func tablesInOrder(router: KeymapRouter;
                    path: ScopePath): seq[tuple[table: string, atFocus: bool]] =
@@ -340,16 +333,9 @@ proc routePointer*(router: KeymapRouter; facts: SessionFacts; path: ScopePath;
   ## pointer rows, then the base's, through the one resolver; a gesture has no
   ## pending prefix and types no text.
   let scope = router.scopeFor(facts, path, navMode, false)
-  var layers: seq[ResolutionLayer] = @[]
-  for source in [lsUser, lsBase]:
-    let km = if source == lsUser: router.userByTable.getOrDefault(PointerTable)
-             else: router.baseByTable.getOrDefault(PointerTable)
-    if km.bindingCount == 0: continue
-    let trie = trieFor(km, scope, PointerTable, laterFirst = source == lsUser)
-    if trie.nodeCount > 1:
-      layers.add ResolutionLayer(name: $source & ":" & PointerTable,
-                                 source: source, trie: trie, atFocus: true)
-  resolveLayers(layers, PendingChords(), 0, false, gesture, 0)
+  resolvePointer([(lsUser, router.userByTable.getOrDefault(PointerTable)),
+                  (lsBase, router.baseByTable.getOrDefault(PointerTable))],
+                 scope, gesture)
 
 proc cancelPending*(router: var KeymapRouter) =
   router.pending = PendingChords()

@@ -32,8 +32,7 @@ from ../views/isonim_state_view import variableRowMenuItems
 from ../views/isonim_filesystem_view import fileTreeMenuItems
 from ../views/isonim_low_level_code_view import nil
 from ../views/isonim_request_panel_view import nil
-import ../keymap/[keymap_router, base_keymaps, context_keys, scope_path,
-                  editing_keymap]
+import ../keymap/[pointer_routing, context_keys, scope_path, editing_keymap]
 import ../viewmodels/product_mode
 from ../../../common/key_names import kpNative
 
@@ -202,14 +201,15 @@ proc installSessionPanePresses*(session: proc(): SessionViewModel) =
     let s = if session.isNil: SessionViewModel(nil) else: session()
     paneVMsOf(s))
 
-proc installBasePointerRouting(router: KeymapRouter) =
+proc installBasePointerRouting() =
+  ## Presses through the shipped pointer rows, for a page with no keymap of its
+  ## own. No `KeymapRouter`: see `keymap/pointer_routing`.
+  const delivery = KeyDelivery(frontEnd: feDesktop, platform: pkLinux,
+                               keyProtocol: kpNative)
   installDomPointerRouting(proc(path: ScopePath; gesture: string): EditingResolution =
-    router.routePointer(SessionFacts(product: pmDebug, replayLoaded: true),
-                        path, nmNormal, gesture))
-
-proc baseRouter(): KeymapRouter =
-  initKeymapRouter(bkCua, KeyDelivery(frontEnd: feDesktop, platform: pkLinux,
-                                      keyProtocol: kpNative))
+    routeBasePointer(delivery,
+                     SessionFacts(product: pmDebug, replayLoaded: true),
+                     path, gesture))
 
 proc installPanePointerRoutingWith*(perform: proc(operation: string;
                                                    attr: AttributeReader): bool) =
@@ -222,7 +222,7 @@ proc installPanePointerRoutingWith*(perform: proc(operation: string;
       let op = operation
       registerElementOperation(op, proc(p: ElementPress): bool =
         perform(op, readerOf(p.element)))
-  installBasePointerRouting(baseRouter())
+  installBasePointerRouting()
 
 proc installBaseElementRouting*() =
   ## A page with no keymap of its own whose presses are buttons carrying
@@ -231,7 +231,7 @@ proc installBaseElementRouting*() =
   ## procedures the page registered (`registerElementOperation`). A page
   ## whose presses are routed already keeps its router.
   if not domPointerRoutingInstalled():
-    installBasePointerRouting(baseRouter())
+    installBasePointerRouting()
 
 proc installPanePointerRoutingFor*(vms: proc(): PaneVMs) =
   ## A DOM host that mounts some of the panes over ViewModels of its own (an
@@ -241,7 +241,7 @@ proc installPanePointerRoutingFor*(vms: proc(): PaneVMs) =
   ## root with `data-scope-kind="pane"` and the pane's kind as
   ## `data-scope-id` (`calltrace`, `state`, `eventLog`).
   installPanePresses(vms)
-  installBasePointerRouting(baseRouter())
+  installBasePointerRouting()
 
 proc installPanePointerRouting*(session: proc(): SessionViewModel) =
   ## A DOM host that mounts the session's panes without a keymap of its own
@@ -250,4 +250,4 @@ proc installPanePointerRouting*(session: proc(): SessionViewModel) =
   ## performed over `session`'s ViewModels. The host's pane roots carry
   ## `data-scope-kind="pane"` and the pane's kind as `data-scope-id`.
   installSessionPanePresses(session)
-  installBasePointerRouting(baseRouter())
+  installBasePointerRouting()

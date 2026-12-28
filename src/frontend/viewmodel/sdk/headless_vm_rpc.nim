@@ -49,6 +49,9 @@ import ../viewmodels/[
   debug_controls_vm,
   timeline_vm,
 ]
+# This host answers for the desktop's Event Log, so it registers the same typed
+# tables the desktop does.
+import ../viewmodels/transactions_chronology
 import ./debugger_session
 import ./trace_source
 
@@ -580,15 +583,11 @@ proc handleSequenceJumpMatch(host: VmRpcHost; params: JsonNode): JsonNode =
   okEnvelope(res)
 
 proc pickEventLogVm(session: SessionViewModel; preset: string): EventLogVM =
-  case preset.toLowerAscii()
-  of "http":
-    if not session.httpChronologyVM.isNil: session.httpChronologyVM
-    else: session.eventLogVM
-  of "transactions":
-    if not session.transactionsChronologyVM.isNil: session.transactionsChronologyVM
-    else: session.eventLogVM
+  let name = preset.toLowerAscii()
+  if name == "http" and not session.httpChronologyVM.isNil:
+    session.httpChronologyVM
   else:
-    session.eventLogVM
+    session.typedChronologyVMs.getOrDefault(name, session.eventLogVM)
 
 proc handleChronology(host: VmRpcHost; params: JsonNode): JsonNode =
   let (ok, entry, errMsg) = host.getSessionEntry(params)
