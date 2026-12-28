@@ -144,7 +144,7 @@ test.describe("Build tasks on the desktop", () => {
     await expect(rows.first()).toContainText("fail", { timeout: 15_000 });
     const labels = (await rows.allInnerTexts()).map((t: string) => t.split(/\s+/)[0]);
     expect(labels).toEqual(["fail", "pass", "slow", "clean", "stop", "clear", "history"]);
-    await expect(rows.first()).toContainText(failCommand);
+    await expect(ctPage.locator(".command-result-detail").first()).toContainText(failCommand);
 
     // ENTER: the main process runs the real failing build.
     await ctPage.keyboard.press("Enter");
