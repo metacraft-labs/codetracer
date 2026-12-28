@@ -577,10 +577,6 @@
 # isonim_calltrace_view.nim, and e9baa144198 (CTF-M1 slice 5) agent_activity_feed.nim, unledgered.
 # The stop loader retries a failed flow when a move is reported at the stop it is already at
 # (stop_loader.nim, replay_data_store.nim stopReported, test_stop_loader.nim), unledgered.
-# The locals answer rule (requestLocals, adoptLocalsAnswer, the stop loader's locals
-# load and their suites) moved replay_data_store.nim, stop_loader.nim and
-# test_stop_loader.nim again; the hsf-sdk record stays owed until its full re-grade.
-src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_stop_loader.nim	6e2eedb1765d337b93c2afe181f6a088d4ada2b0b2b961e950c99b5f18d004a4	d3f4a9fdce1354aeb0b78af49b823c0bad84a9fae3a07aa5a3484896a1f161a9
 # ci/lib/test-lane-files.sh moved again: the ct-providers lane lists
 # src/ct_test/ct_test_collects_own_unittest_test.nim; these two re-grades stay owed.
 
@@ -1369,8 +1365,6 @@ src/frontend/tui/tests/plat70b-table-mutation-control.sha256	src/frontend/viewmo
 src/frontend/tui/tests/plat70f-pointer-mutation-control.sha256	src/frontend/viewmodel/views/isonim_state_view.nim	ed0fdcf065073013eba308447a7f8b86b02dd6b523673ff813b27bd08f9776ec	2399b807c18973646a9a9da2f9d3a7c048840312334e0af3d55a5aa0c49a1b60
 src/frontend/tui/tests/plat70f-pointer-mutation-control.sha256	src/frontend/ui/isonim_origin_chain.nim	bd2fdf9ff7fcd03e7259073f9c2892532f78ce3c96a971c6ef989a9b54e510b6	72b98a5a19b6a724415df9edaf74393e574bb95d96eba2b9ff615de6f4e0f124
 src/frontend/tui/tests/plat96-layout-gesture-mutation-control.sha256	libs/ct-docking-layout/src/ct_docking_layout/layout_gestures.nim	adcbc199e2b6016fbaf56e389b2234aebeef7cdaa403496ae83e37baaca61d11	0246dd95a288f0a994bdcf2b130ea75c7a1e1ce37d184cd91bf11c01619bf6ae
-src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/flow_vm.nim	63624b897114fff2d54e1d99d3e0997b9ba4d304c081225b53ac6c60dd013d4d	8d940c115057aa0f0d9523d8f0107205b8b711df85ad51ae163f2630b217842f
-src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/event_log_vm.nim	30f1e6f37cde4bec0486962df2408906d27b3d114e4a3c96d02b5ed9cbf46126	f9b22e62a1b608181eb779f14d778df4ef9f76f0faab842904e54d07ff68b338
 src/frontend/viewmodel/tests/unit/plat18-marshalling-mutation-control.sha256	src/frontend/viewmodel/views/isonim_state_view.nim	ed0fdcf065073013eba308447a7f8b86b02dd6b523673ff813b27bd08f9776ec	2399b807c18973646a9a9da2f9d3a7c048840312334e0af3d55a5aa0c49a1b60
 src/frontend/viewmodel/tests/unit/plat18-marshalling-mutation-control.sha256	src/frontend/viewmodel/views/isonim_calltrace_view.nim	8660cd52b7ebee6dc11784ef0f98049fe59a1051ab6551656983a3f9dbc95278	f43715c604b91a4f24ef33f9e4f36c25be75b416a0a926334834a1744b65279b
 src/frontend/viewmodel/tests/unit/plat28-decoration-mutation-control.sha256	src/frontend/viewmodel/editor/row_projection.nim	012d204b599ddcddb129aa31ab3d217428242bfddf9b553b621901288d591530	8c135317de318e4e673e88aada46dbb3265b73bdce0d68c6656890cd57c056d1
@@ -1400,9 +1394,6 @@ src/frontend/tui/tests/plat58-requests-mutation-control.sha256	src/frontend/view
 src/frontend/tui/tests/plat70b-table-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	01339eefad5bd69ad25443a41990aab6bc74151f220032a9358ae83ddba9e91d	12f735cdddf9ba481f617fb1dae6b402ed865453c8260d498b836b8815b5b4de
 src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	01339eefad5bd69ad25443a41990aab6bc74151f220032a9358ae83ddba9e91d	12f735cdddf9ba481f617fb1dae6b402ed865453c8260d498b836b8815b5b4de
 src/frontend/tui/tests/plat70f-pointer-mutation-control.sha256	src/db-backend/src/db.rs	37cc3dc51b42b9745be8ffc2da6028de505943411ccd6ae95cf21afb5361ff37	390b7f76e4fdfcbd1486a45de90a32991e59cad51d1d1c44d85761305718918a
-src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	e40540a6fec27bf9ea5824c6e0c38840f127955a332b692f51ca670197d39518	f5236a75d8b322044be8b35b71b7ce0b0be4af2afee8f8ddb8b22a93f5c6f00b
-src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	eb6457eea577dfd0506c3333c8a2c1aba0015438e62a22d01e1811eebef45c59	69469d9fcd9c7c358d2e612c03ce9c66477f26f213f4203ce1aff6eb36effae9
-src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/calltrace_vm.nim	12aa59d33d0f5520cf9d494cdfac2e6d0e7321f23d04eb96681aa6383adbc96b	38e42b21c06ec88f1218e03316d7973663bd329be3d762e177fe07e8cfc292ea
 src/frontend/viewmodel/tests/unit/plat12-visualiser-mutation-control.sha256	src/common/value_presentation/presenter.nim	745dc7a5faa621ffcaf03869511f81b45474c96b1b7e52f5110fc378f67c6f16	63bad3fc7824dd0afbc2a54868a4e90809aebfa36808b1900f4ba20f5c3523c5
 src/frontend/viewmodel/tests/unit/plat12-visualiser-mutation-control.sha256	src/common/value_presentation/vocabulary.nim	36af0e461faddf27584de41ec4f134d2b2b08c0883725411b4f06888935e4134	5e99039fd1e82b59844939ddad2ba8034a41100a30e60e23b091362e5db0ed04
 src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/test-lane-files.sh	6d04994a230fd643827a48fb321d45b3b90e42dda309338ec3edba530cec5466	d340ad413632fd4900fc87745a3283bc1399bdb45becf029f0ad5460eac484b9
