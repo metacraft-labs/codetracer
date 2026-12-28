@@ -438,8 +438,33 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
     padding: 0 PANEL_INSET
     box-sizing: border-box
 
+  // D-125, the rows wrap, not their words: in a panel too narrow for a whole
+  // row, its last group moves to the next line, CONTROL_GAP below (row 1:
+  // the views, Raw bytes and the cell picker, `.ct-term-tools`; row 2: the
+  // Precision slider and its "12 writes"); only when that line is too narrow
+  // too do they wrap one by one.  Neither row wrapped: in a 214px panel
+  // Lines, Raw bytes, the cell picker and the Precision slider were cut off
+  // by the dock's edge (part103).  One line keeps its 32px row: 3px above and
+  // below the 26px views control, as when it was centred in a fixed 32px row.
+  .ct-term-scrubber-bar,
+  .ct-term-precision-bar
+    flex-wrap: wrap
+    align-content: center
+    height: auto
+    min-height: TERM_DOCK_ROW_HEIGHT
+    padding-block: 0.1875rem
+
   .ct-term-scrubber-bar
     gap: CONTROL_GAP
+
+  .ct-term-tools
+    display: flex
+    flex-wrap: wrap
+    align-items: center
+    gap: CONTROL_GAP
+    flex: 0 1 auto
+    max-width: 100%
+    min-width: 0
 
   // --- Sliders -------------------------------------------------------------
   .ct-term-track-wrap
@@ -724,12 +749,14 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
     color: colors-ui-text-primary-body-subtle
     user-select: none
 
+  // One piece: it moves to the next line whole rather than shrinking under
+  // its own slider and "12 writes" (part103).
   .ct-term-zoom-group
     display: inline-flex
     align-items: center
     gap: 0.25rem
-    flex: 0 1 auto
-    min-width: 0
+    flex: 0 0 auto
+    max-width: 100%
 
   .ct-term-zoom-icon
     mask-icon(ICON_ZOOM_AREA)
@@ -817,6 +844,18 @@ TERM_DOCK_HEIGHT = 4.5rem + 0.0625rem
   @container (max-width: 30rem)
     .ct-term-row-label,
     .ct-term-clock-meta
+      display: none
+
+    // The row breaks below ~470px (measured 2026-12-27), and the line
+    // between the clock and the views would be left alone at a line's end
+    // or start: it goes with the labels (part103).
+    .ct-term-scrubber-bar > .ct-term-divider
+      display: none
+
+  // Row 2 breaks below ~290px (measured 2026-12-28): its line between the
+  // slider and Precision goes then, for the same reason (part103).
+  @container (max-width: 19rem)
+    .ct-term-precision-bar > .ct-term-divider
       display: none
 
 

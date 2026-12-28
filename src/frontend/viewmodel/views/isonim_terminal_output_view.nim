@@ -776,6 +776,10 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.appendChild(scrubberBar, div1)
 
   # Compact `Alt Screen | Lines` icon segmented toggle
+  # D-125: the views, Raw bytes and the cell picker are one group, so in a
+  # panel too narrow for the whole row they move under the slider and the
+  # clock together, and only then wrap one by one (terminal.styl, part103).
+  let toolsGroup = el(r, "div", "ct-term-tools")
   let viewSeg = el(r, "div", "ct-term-view-seg")
   let screenButton = el(r, "button", "terminal-view-button")
   r.setAttribute(screenButton, "type", "button")
@@ -798,7 +802,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
 
   r.appendChild(viewSeg, screenButton)
   r.appendChild(viewSeg, linesButton)
-  r.appendChild(scrubberBar, viewSeg)
+  r.appendChild(toolsGroup, viewSeg)
 
   # The `Raw bytes` switch (replaces the Coarse Scrubber track background
   # with the live raw byte events). D-127: it turns one setting on and off,
@@ -819,7 +823,7 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.appendChild(rawTrack, el(r, "span", "ct-toggle-thumb"))
   r.appendChild(rawOverlayBtn, rawTrack)
   r.addEventListener(rawOverlayBtn, "click", proc() = vm.toggleRawOverlay())
-  r.appendChild(scrubberBar, rawOverlayBtn)
+  r.appendChild(toolsGroup, rawOverlayBtn)
 
   # Compact `Cell Picker` crosshair SVG icon button (zero emoji)
   let pickerButton = el(r, "button", "ct-term-icon-btn terminal-cell-picker-button")
@@ -829,7 +833,8 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.setAttribute(pickerButton, "aria-label", "Cell Picker")
   attachSvgIcon[R, N](r, pickerButton, "cell-picker")
   r.addEventListener(pickerButton, "click", proc() = vm.toggleCellPicker())
-  r.appendChild(scrubberBar, pickerButton)
+  r.appendChild(toolsGroup, pickerButton)
+  r.appendChild(scrubberBar, toolsGroup)
 
   # === ROW 2: Fine 1-Step Steppers + Scrubber 2 (Precision Zoomed Vicinity) + Slider 3 (Zoom Control) ===
   let precisionBar = el(r, "div", "ct-term-precision-bar")

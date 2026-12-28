@@ -2006,22 +2006,28 @@ proc renderIdleState[R](r: R; vm: AgentActivityVM;
           text AgentIdleHeading
         tdiv(class = "agent-idle-subtitle"):
           text AgentIdleSubtitle
+      # Each chip's words in their own span, so a chip wider than a narrow
+      # panel ends them in "…" (agent_activity.styl); the tooltip holds the
+      # whole suggestion (part103).
       tdiv(class = "agent-idle-suggestions"):
         button(class = "ct-button-md-secondary agent-idle-chip", `type` = "button",
+               title = chip1,
                onclick = proc() =
                  vm.invokeInputChange(callbacks, chip1)
                  callbacks.invokeFocus()):
-          text chip1
+          span(class = "agent-idle-chip-text"): text chip1
         button(class = "ct-button-md-secondary agent-idle-chip", `type` = "button",
+               title = chip2,
                onclick = proc() =
                  vm.invokeInputChange(callbacks, chip2)
                  callbacks.invokeFocus()):
-          text chip2
+          span(class = "agent-idle-chip-text"): text chip2
         button(class = "ct-button-md-secondary agent-idle-chip", `type` = "button",
+               title = chip3,
                onclick = proc() =
                  vm.invokeInputChange(callbacks, chip3)
                  callbacks.invokeFocus()):
-          text chip3
+          span(class = "agent-idle-chip-text"): text chip3
 
 proc renderAgentActivityPanelImpl[R](r: R; vm: AgentActivityVM;
     componentId: int; commandInputId: string;

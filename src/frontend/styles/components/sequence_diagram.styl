@@ -251,21 +251,21 @@ SEQ_ICON_COPIED = embedurl('../../../public/resources/shared/vcs-copy-success.sv
 // Counters (Undelivered / Late / Milestones) and topic chips
 // ---------------------------------------------------------------------------
 
+// D-125, the row wraps, not its words: a counter or a topic chip that does
+// not fit goes to the next line (CONTROL_GAP below).  Both rows used to
+// scroll sideways with the scrollbar hidden, so in a 214px panel Late / SLA
+// was cut and Milestones could not be seen at all (part103).
 .ct-seq-counters,
 .ct-seq-chips
   display: flex
-  flex-wrap: nowrap
+  flex-wrap: wrap
   align-items: center
   gap: CONTROL_GAP
   padding: 0.375rem PANEL_INSET
   flex-shrink: 0
-  overflow-x: auto
-  scrollbar-width: none
+  min-width: 0
   background: colors-ui-surface-base-panel
   border-bottom: SEQ_LINE
-
-  &::-webkit-scrollbar
-    display: none
 
   &:empty
     display: none

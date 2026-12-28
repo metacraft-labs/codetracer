@@ -123,10 +123,12 @@ EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
   overflow: hidden
   text-overflow: ellipsis
   // On a line of its own it may shrink and cut its words with "…" (its
-  // tooltip has the whole notice), down to 10rem, so Refresh can stay
-  // beside it; never wider than the row (part100, D-125).
+  // tooltip has the whole notice), down to 6rem, so Refresh can stay
+  // beside it; never wider than the row (part100, D-125).  The floor was
+  // 10rem: since the notice and Refresh are one group that does not wrap
+  // (D-128), it pushed Refresh 37px past a 184px panel's edge (part103).
   flex: 0 1 auto
-  min-width: unquote("min(10rem, 100%)")
+  min-width: unquote("min(6rem, 100%)")
   max-width: unquote("min(28rem, 100%)")
 
 .ct-ext-banner-text
@@ -144,6 +146,15 @@ EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
 // Keeps the row's layout when there is no message, so nothing jumps.
 .ct-ext-banner-hidden
   visibility: hidden
+
+// Narrower than the notice at its 6rem floor beside Refresh: the group wraps
+// after all, Refresh under the notice, rather than past the panel's edge
+// (D-125's second step; part103).  10.25rem: the 96px floor, the 6px gap and
+// Refresh's 62px, measured 2026-12-28.  (Written out: Stylus does not
+// substitute variables inside `@container`.)
+@container ct-ext-header (max-width: 10.25rem)
+  .ct-ext-title-actions
+    flex-wrap: wrap
 
 .ct-ext-search-row
   display: flex
