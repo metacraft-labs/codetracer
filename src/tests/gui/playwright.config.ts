@@ -365,9 +365,9 @@ export default defineConfig({
       // Multi-window IPC tests require the M19 multi-window infrastructure binary
       // (Phase 3 session data model); crashes on dev builds that predate M19
       "**/multi-window/**",
-      // ct-lens plugin tests require isonim at the pinned revision that exposes
-      // scheduleMicrotaskRaw in clock.nim; fails on a checkout at a different version
-      "**/plugins/ct_host_ct_lens.spec.ts",
+      // Plugin tests build native plugin packages (acme-tools, ct-lens) using
+      // `nim c`, which requires the Nim compiler on PATH (nix dev shell only)
+      "**/plugins/**",
       // Request-panel tests compile demo_request_session.nim using `nim c`, which
       // requires zstd.h from the nix dev shell C headers; fails outside the shell
       "**/request-panel/**",
@@ -412,6 +412,9 @@ export default defineConfig({
       // Video player storybook: snapshot mismatch (visual regression), needs
       // snapshot update or storybook rendering fix
       "**/frame-viewer/video-player-storybook.spec.ts",
+      // Problems-pane tests trigger a Noir (nargo) build to produce diagnostic
+      // rows; nargo is not available outside the nix dev shell
+      "**/problems-pane/**",
     ],
   }),
 });
