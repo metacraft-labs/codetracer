@@ -630,13 +630,18 @@ proc renderNoRepo[R](r: R; vm: VCSVM): auto =
 proc renderGraphLanes[R](r: R; cells: seq[VCSGraphCell];
                           dotLane: int;
                           connectors: seq[VCSGraphConnector];
-                          isFirst: bool): auto =
+                          lineAbove, lineBelow: bool): auto =
   ## Render the branch-lane graph column for one commit row.
   ##
   ## Lane slots (``div.vcs-gc-slot``, 0.5em wide):
-  ##   • ``div.vcs-gc-line``          — full-height bar (gckLine and gckDot).
-  ##   • ``div.vcs-gc-line-bot``      — bottom-half bar only; used on the first
-  ##                                   (newest) commit so no line appears above it.
+  ##   • ``div.vcs-gc-line``          — full-height bar (gckLine, and a gckDot
+  ##                                   with a commit above and below it).
+  ##   • ``div.vcs-gc-line-bot``      — bottom-half bar only: nothing above the
+  ##                                   dot (the newest commit, a branch tip).
+  ##   • ``div.vcs-gc-line-top``      — top-half bar only: nothing below the dot
+  ##                                   (the last commit in the list, a root
+  ##                                   commit), so the line ends at the dot.
+  ##   • no bar                      — a lone commit: nothing above or below.
   ##   • ``div.vcs-gc-dot``           — filled circle centred on the row (gckDot).
   ##   • ``div.vcs-gc-dot-hollow``    — ring-only circle; used when the commit has
   ##                                   at least one connector (branch-out or merge-in).
@@ -671,28 +676,22 @@ proc renderGraphLanes[R](r: R; cells: seq[VCSGraphCell];
       for cell in cells:
         let color = branchColors[cell.colorIdx mod branchColors.len]
         if cell.kind == gckDot:
-          if isHollowDot:
-            # Hollow ring: border carries the branch colour; background (centre)
-            # is left transparent so the dark panel background shows through.
-            # The inline style sets border-color; the CSS class sets border-width/bg.
-            if isFirst:
-              tdiv(class = "vcs-gc-slot"):
-                tdiv(class = "vcs-gc-line-bot",       style = "background:" & color): discard
-                tdiv(class = "vcs-gc-dot vcs-gc-dot-hollow", style = "border-color:" & color): discard
-            else:
-              tdiv(class = "vcs-gc-slot"):
-                tdiv(class = "vcs-gc-line",           style = "background:" & color): discard
-                tdiv(class = "vcs-gc-dot vcs-gc-dot-hollow", style = "border-color:" & color): discard
-          else:
-            # Solid filled dot for regular commits (no branch-outs or merge-ins).
-            if isFirst:
-              tdiv(class = "vcs-gc-slot"):
-                tdiv(class = "vcs-gc-line-bot", style = "background:" & color): discard
-                tdiv(class = "vcs-gc-dot",      style = "background:" & color): discard
-            else:
-              tdiv(class = "vcs-gc-slot"):
-                tdiv(class = "vcs-gc-line", style = "background:" & color): discard
-                tdiv(class = "vcs-gc-dot",  style = "background:" & color): discard
+          # Hollow ring (branch-out / merge-in): the border carries the branch
+          # colour and the centre stays transparent. Solid dot otherwise.
+          let dotClass = (if isHollowDot: "vcs-gc-dot vcs-gc-dot-hollow"
+                          else: "vcs-gc-dot")
+          let dotStyle = (if isHollowDot: "border-color:" & color
+                          else: "background:" & color)
+          tdiv(class = "vcs-gc-slot"):
+            # The line always ends at a dot: no stub above a dot with nothing
+            # before it, none below a dot with nothing after it.
+            if lineAbove and lineBelow:
+              tdiv(class = "vcs-gc-line",     style = "background:" & color): discard
+            elif lineBelow:
+              tdiv(class = "vcs-gc-line-bot", style = "background:" & color): discard
+            elif lineAbove:
+              tdiv(class = "vcs-gc-line-top", style = "background:" & color): discard
+            tdiv(class = dotClass, style = dotStyle): discard
         elif cell.kind == gckLine:
           tdiv(class = "vcs-gc-slot"):
             tdiv(class = "vcs-gc-line", style = "background:" & color): discard
@@ -724,19 +723,24 @@ proc renderGraphLanes[R](r: R; cells: seq[VCSGraphCell];
             tdiv(class = "vcs-gc-conn-l", style = geom): discard
 
 proc computeContinuationCells(cells: seq[VCSGraphCell];
-                               connectors: seq[VCSGraphConnector]): seq[VCSGraphCell] =
+                               connectors: seq[VCSGraphConnector];
+                               dotLineBelow: bool): seq[VCSGraphCell] =
   ## Derive the lane cells that continue below this commit row.
   ## Used to render lane lines through the accordion expanded area so the
   ## graph looks continuous when a commit is expanded.
   ##
   ## Rules per slot:
   ##   gckDot / gckLine → gckLine   (lane continues past this commit)
+  ##   gckDot with no line below (last commit, root) → gckEmpty: the line
+  ##     ended at the dot, so none runs past it through the open commit
   ##   gckEmpty + branch-out connector → gckLine (new branch just opened)
   ##   gckEmpty otherwise → gckEmpty (converging lane ended, or unused slot)
   result = newSeq[VCSGraphCell](cells.len)
   for i, cell in cells:
-    if cell.kind == gckDot or cell.kind == gckLine:
+    if cell.kind == gckLine or (cell.kind == gckDot and dotLineBelow):
       result[i] = VCSGraphCell(kind: gckLine, colorIdx: cell.colorIdx)
+    elif cell.kind == gckDot:
+      discard  # stays gckEmpty: the dot's line ended at the dot
     else:
       for conn in connectors:
         if not conn.isTop and conn.toLane == i:
@@ -836,9 +840,13 @@ proc renderCommitRow[R](r: R; vm: VCSVM; callbacks: VCSCallbacks;
   r.attachCommitClick(headerNode, vm, callbacks, index, commitTarget)
 
   # Graph lanes column — must be appended outside the ui block (see note above).
+  # The dot's line runs up only when a commit above leads into it, and down
+  # only when a commit below follows on it — so it always ends at a dot.
+  let lineAbove = index > 0 and not commit.dotStartsLane
+  let lineBelow = index < vm.commits.val.len - 1 and not commit.dotEndsLane
   r.appendRenderedChild(headerNode,
     renderGraphLanes(r, commit.graphCells, commit.dotLane,
-                     commit.connectors, index == 0))
+                     commit.connectors, lineAbove, lineBelow))
 
   # The expand control, the commit message and the relative timestamp. The
   # header itself opens the commit's diff (`attachCommitClick`), so there is
@@ -870,7 +878,8 @@ proc renderCommitRow[R](r: R; vm: VCSVM; callbacks: VCSCallbacks;
   # Files are looked up from commitFilesMap keyed by index so multiple commits
   # can be expanded simultaneously without overwriting each other's file list.
   if isSelected:
-    let continuationCells = computeContinuationCells(commit.graphCells, commit.connectors)
+    let continuationCells = computeContinuationCells(commit.graphCells,
+                                                     commit.connectors, lineBelow)
 
     # Find this commit's file list in the map.
     var commitFiles: seq[VCSFileRow] = @[]

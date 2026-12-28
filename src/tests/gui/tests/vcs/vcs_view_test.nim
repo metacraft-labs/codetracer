@@ -664,3 +664,88 @@ suite "unified diff — headings and the whole-commit document (#753)":
       document.requestDocumentScroll("b.nim")
       check root.attributes["data-scrolled-to"] == "b.nim"
       dispose()
+
+suite "VCS panel — the commit line always ends at a dot":
+
+  proc commitOnLine(hash: string; startsLane = false;
+                    endsLane = false): VCSCommitRow =
+    VCSCommitRow(hash: hash, message: hash, relativeTime: "1h",
+                 graphCells: @[VCSGraphCell(kind: gckDot, colorIdx: 0)],
+                 dotLane: 0, dotStartsLane: startsLane, dotEndsLane: endsLane)
+
+  proc dotLines(panel: MockNode): seq[string] =
+    ## The line drawn in each commit header's dot slot: "both", "below",
+    ## "above" or "none".
+    for header in findAllByClass(panel, "vcs-commit-graph"):
+      let dot = findByClass(header, "vcs-gc-dot")
+      if dot == nil:
+        continue  # a lane spacer inside an open commit, not a header
+      var slot: MockNode = nil
+      for s in header.children:
+        if findByClass(s, "vcs-gc-dot") != nil:
+          slot = s
+      var kinds: seq[string] = @[]
+      for child in slot.children:
+        kinds.add child.attributes.getOrDefault("class", "")
+      if "vcs-gc-line" in kinds: result.add "both"
+      elif "vcs-gc-line-bot" in kinds: result.add "below"
+      elif "vcs-gc-line-top" in kinds: result.add "above"
+      else: result.add "none"
+
+  test "no line runs past the first or the last commit":
+    createRoot proc(dispose: proc()) =
+      let vm = createVCSVM()
+      let r = MockRenderer()
+      let panel = renderVCSPanel[MockRenderer, MockNode](r, vm, VCSCallbacks())
+      vm.setGitRepoState(true)
+      vm.setCommits(@[commitOnLine("c3"), commitOnLine("c2"),
+                      commitOnLine("c1")], selectedIndices = @[])
+      check dotLines(panel) == @["below", "both", "above"]
+      dispose()
+
+  test "a branch tip has no line above, a root commit none below":
+    createRoot proc(dispose: proc()) =
+      let vm = createVCSVM()
+      let r = MockRenderer()
+      let panel = renderVCSPanel[MockRenderer, MockNode](r, vm, VCSCallbacks())
+      vm.setGitRepoState(true)
+      vm.setCommits(@[commitOnLine("top"),
+                      commitOnLine("root", endsLane = true),
+                      commitOnLine("tip", startsLane = true),
+                      commitOnLine("last")], selectedIndices = @[])
+      check dotLines(panel) == @["below", "above", "below", "above"]
+      dispose()
+
+  test "a single commit is a dot with no line":
+    createRoot proc(dispose: proc()) =
+      let vm = createVCSVM()
+      let r = MockRenderer()
+      let panel = renderVCSPanel[MockRenderer, MockNode](r, vm, VCSCallbacks())
+      vm.setGitRepoState(true)
+      vm.setCommits(@[commitOnLine("only")], selectedIndices = @[])
+      check dotLines(panel) == @["none"]
+      dispose()
+
+  test "an open last commit draws no line beside its files":
+    createRoot proc(dispose: proc()) =
+      let vm = createVCSVM()
+      let r = MockRenderer()
+      let panel = renderVCSPanel[MockRenderer, MockNode](r, vm, VCSCallbacks())
+      vm.setGitRepoState(true)
+      vm.setCommits(@[commitOnLine("c2"), commitOnLine("c1")],
+                    selectedIndices = @[1])
+      vm.setCommitFiles(1, @[])
+      check dotLines(panel) == @["below", "above"]
+      # The open commit's "No changed files" row: an empty lane, no line.
+      let entries = findAllByClass(panel, "vcs-commit-entry")
+      let openRow = findByClass(entries[1], "vcs-accordion-file")
+      check openRow != nil
+      check findAllByClass(openRow, "vcs-gc-line").len == 0
+      # An open commit with a commit after it keeps its line going down.
+      vm.setCommits(@[commitOnLine("c2"), commitOnLine("c1")],
+                    selectedIndices = @[0])
+      vm.setCommitFiles(0, @[])
+      let first = findAllByClass(panel, "vcs-commit-entry")[0]
+      check findAllByClass(findByClass(first, "vcs-accordion-file"),
+                           "vcs-gc-line").len == 1
+      dispose()
