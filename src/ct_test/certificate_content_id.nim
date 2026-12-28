@@ -660,6 +660,20 @@ proc gitCallOf(cwd: string; args: openArray[string]; indexFile = ""): GitCall =
     # event is exactly the race `StatDistrustTime` closes. With it off, git
     # drops the monitor's "valid" marks it read from the copy.
     argv.add ["-c", "core.fsmonitor=false"]
+    # In a sparse checkout git CLEARS the skip-worktree mark of every entry
+    # whose file is present while it reads the index, unless
+    # `sparse.expectFilesOutsideOfPatterns` is true (git-config(1),
+    # https://git-scm.com/docs/git-config#Documentation/git-config.txt-sparseexpectFilesOutsideOfPatterns).
+    # A temporary index is only ever used to compute a content id, and a
+    # tracked file written back outside the patterns is exactly the state
+    # Content-Id §3 says has no id: `ls-files -v` must show its mark so that
+    # the recipe refuses, and every other command of the recipe (`add
+    # --update`, `write-tree`, ...) must read the same marks the detection
+    # read. Without this, `ls-files -v` shows an ordinary entry while `add
+    # --update` still leaves the file out, so the id names the indexed bytes
+    # while the tests read the file. Set here, where the argv is built, so
+    # every host runs git with it.
+    argv.add ["-c", "sparse.expectFilesOutsideOfPatterns=true"]
   GitCall(argv: argv & @args, cwd: cwd, env: env)
 
 proc stepOf(reply: GitReply; args: openArray[string]): GitStep =
@@ -728,7 +742,12 @@ proc detectWorkingTreeConditions(host: ContentIdHost; toplevel, indexFile: strin
   # `ls-files -s -v` lists every index entry with its tag, mode and stage:
   # `<tag> SP <mode> SP <object> SP <stage> TAB <path>`. A lowercase tag is an
   # assume-unchanged entry, an `S`/`s` tag a skip-worktree entry, and a
-  # non-zero stage an unmerged one (git-ls-files(1), "-t" and "-v").
+  # non-zero stage an unmerged one (git-ls-files(1), "-t" and "-v"). The
+  # listing shows skip-worktree marks as the index records them only because
+  # it runs on a temporary index, for which `gitCallOf` sets
+  # `sparse.expectFilesOutsideOfPatterns`; without it git clears the mark of
+  # a present file in a sparse checkout while reading the index, before this
+  # listing could see it.
   let listing = runGit(host, toplevel,
     @["--literal-pathspecs", "ls-files", "-z", "-s", "-v", "--"] & @scope,
     indexFile)
