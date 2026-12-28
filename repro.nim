@@ -1519,9 +1519,10 @@ package codeTracer:
       # ``frontend-public-dist`` action already consumes ``src/public/dist``
       # directly, so the stamp was redundant as well as absent.
       let webpackDist = node(
-        args = @["node_modules/webpack/bin/webpack.js"],
+        args = @["scripts/webpack-build.cjs"],
         actionId = "frontend-webpack-dist",
         extraInputs = @[
+          "scripts/webpack-build.cjs",
           "webpack.config.js",
           "package.json",
           "src/frontend/frontend_imports.js"
