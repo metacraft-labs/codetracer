@@ -259,6 +259,12 @@ export default defineConfig({
       // Needs MCR ring-buffer / rr support (perf_event_paranoid) not set up locally
       "**/frame-viewer/visual-replay-real-recording.spec.ts",
       "**/docs/visual-recording-book-screenshots.spec.ts",
+      // Requires a real Agent Harbor REST server (AGENT_HARBOR_M7_BASE_URL)
+      "**/agentic-coding/agentic-worktree.spec.ts",
+      // Requires CT_LAYOUT_PERF_OUT env var and perf measurement infra
+      "**/benchmarks/layout-renderer/layout-renderer-perf.spec.ts",
+      // Startup budget is too strict for dev builds (no production webpack optimizations)
+      "**/benchmarks/frontend-startup-budget.spec.ts",
     ],
   }),
 });
