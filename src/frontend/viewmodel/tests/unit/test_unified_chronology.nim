@@ -22,7 +22,7 @@ import isonim/testing/mock_dom
 import ../../viewport
 import ../../backend/mock_backend
 import ../../store/[replay_data_store, types]
-import ../../viewmodels/event_log_vm
+import ../../viewmodels/[event_log_vm, transactions_chronology]
 import ../../views/[blessed_html, isonim_chronology_view]
 
 proc drain() =
@@ -227,7 +227,7 @@ suite "Unified High-Level Chronology & Typed Presets":
     httpVm.sortTypedColumn(cscDuration)
     check httpVm.chronologyRows.val[0].durationMs == 120
 
-    let txVm = createTransactionsChronologyVM(store)
+    let txVm = createChronologyVM(store, cpTransactions, ifAll)
     defer: txVm.dispose()
     check txVm.preset == cpTransactions
     check txVm.chronologyDisplayMode.val == cdmTxTable
@@ -332,7 +332,7 @@ suite "Unified High-Level Chronology & Typed Presets":
     seedThreeTierSession(store)
 
     var switchedProc = ""
-    let txVm = createTransactionsChronologyVM(store)
+    let txVm = createChronologyVM(store, cpTransactions, ifAll)
     txVm.onSwitchProcessProc = proc(p: string) = switchedProc = p
     defer: txVm.dispose()
 

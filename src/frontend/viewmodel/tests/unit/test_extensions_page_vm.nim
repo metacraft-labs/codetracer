@@ -342,3 +342,19 @@ suite "Extensions page messages in plain words (D-128)":
                 MsgNoVersion, MsgNotAPackage, MsgFileNotFound, MsgNothingToUpdate, MsgChoiceNotSaved]:
       check "://" notin msg
       check msg.len <= 60
+
+  test "an empty list says why, not always 'match your filter'":
+    # Search first, then Installed (known without the marketplace), then the
+    # marketplace not answering, then the tab itself.
+    check emptyListMessage("zzz", "all", true) == MsgNoSearchMatch
+    check emptyListMessage("", "installed", true) == MsgNoneInstalled
+    check emptyListMessage("", "all", true) == MsgNothingWhileUnreachable
+    check emptyListMessage("", "themes", true) == MsgNothingWhileUnreachable
+    check emptyListMessage("", "updates", false) == MsgAllUpToDate
+    check emptyListMessage("", "all", false) == MsgCatalogEmpty
+    check emptyListMessage("", "Themes", false) == MsgCategoryEmpty
+    check emptyListMessage("  ", "all", false) == MsgCatalogEmpty
+    for msg in [MsgNoSearchMatch, MsgNoneInstalled, MsgNothingWhileUnreachable,
+                MsgAllUpToDate, MsgCatalogEmpty, MsgCategoryEmpty]:
+      check "filter" notin msg
+      check msg.len <= 60

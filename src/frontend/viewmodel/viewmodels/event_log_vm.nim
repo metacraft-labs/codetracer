@@ -741,7 +741,8 @@ type
 
     # -- Unified Chronology / Typed Presets surface --
     preset*: ChronologyPreset
-      ## Named instantiation (`cpEventLog`, `cpHttpRequests`, `cpTransactions`).
+      ## Named instantiation (`cpEventLog`, `cpHttpRequests`, or a
+      ## registered typed table's).
     presetSignal*: Signal[ChronologyPreset]
       ## Reactive mirror of `preset` read by `chronologyDisplayMode` and `chronologyRows`.
     importanceFilter*: Signal[ImportanceFilter]
@@ -757,7 +758,7 @@ type
     statusBucketFilter*: Signal[string]
       ## Status bucket filter used in typed table modes (`""` = all).
     typedSortCol*: Signal[ChronologySortCol]
-      ## Active sortable column in typed table modes (`cdmHttpTable` / `cdmTxTable`).
+      ## Active sortable column in typed table modes (`cdmHttpTable` or a registered table's).
     typedSortAsc*: Signal[bool]
       ## Sort direction for `typedSortCol`.
     chronologyRows*: Memo[seq[EventLogRow]]
@@ -765,7 +766,7 @@ type
       ## filtered by preset/importance/category/schema/search and sorted by `typedSortCol`).
       ## NEVER reads `store.debugger`, strictly preserving the static-row dimming invariant.
     chronologyDisplayMode*: Memo[ChronologyDisplayMode]
-      ## Derived layout mode: `cdmMixed`, `cdmHttpTable`, or `cdmTxTable`.
+      ## Derived layout mode: `cdmMixed`, `cdmHttpTable`, or a registered table's.
     chronologyCategoryChips*: Memo[seq[ChronologyCategoryChip]]
       ## Derived category chips + live counts for `cpEventLog`.
     hasMultipleProcesses*: Memo[bool]
@@ -2294,7 +2295,7 @@ proc toggleChronologyRowExpanded*(vm: EventLogVM; key: string) =
     vm.expandedRowKey.val = key
 
 proc sortTypedColumn*(vm: EventLogVM; col: ChronologySortCol) =
-  ## Click a sortable column header in typed table mode (`cdmHttpTable` / `cdmTxTable`).
+  ## Click a sortable column header in typed table mode (`cdmHttpTable` or a registered table's).
   if vm.typedSortCol.val == col:
     vm.typedSortAsc.val = not vm.typedSortAsc.val
   else:
@@ -2353,7 +2354,7 @@ proc activateChronologyRow*(vm: EventLogVM; row: EventLogRow) =
 proc applyChronologyPreset*(vm: EventLogVM; preset: ChronologyPreset;
                             initialImportance = ifHighLevel) =
   ## Reconfigure an `EventLogVM` instance to a named preset (`cpEventLog`,
-  ## `cpHttpRequests`, `cpTransactions`).
+  ## `cpHttpRequests`, or a registered typed table's).
   batch(proc() =
     vm.preset = preset
     vm.presetSignal.val = preset
@@ -2373,17 +2374,13 @@ proc createChronologyVM*(store: ReplayDataStore;
   ## Instantiate the shared Chronology / Event Log ViewModel with a named preset:
   ## - `cpEventLog`: full controls (`High-level | All` + category chips + mixed/typed)
   ## - `cpHttpRequests`: lean preset narrowed to `http`, typed sortable HTTP columns
-  ## - `cpTransactions`: lean preset narrowed to `tx`, typed sortable Tx columns
+  ## - a registered `ChronologyTypedTable`'s preset: that table's schema and columns
   result = createEventLogVM(store)
   result.applyChronologyPreset(preset, initialImportance)
 
 proc createHttpRequestsChronologyVM*(store: ReplayDataStore): EventLogVM =
   ## Lean `HTTP Requests` preset over the shared Chronology ViewModel.
   createChronologyVM(store, preset = cpHttpRequests, initialImportance = ifAll)
-
-proc createTransactionsChronologyVM*(store: ReplayDataStore): EventLogVM =
-  ## Lean `Transactions` preset over the shared Chronology ViewModel.
-  createChronologyVM(store, preset = cpTransactions, initialImportance = ifAll)
 
 # ---------------------------------------------------------------------------
 # The columns as JSON: one ViewModel's columns given to another

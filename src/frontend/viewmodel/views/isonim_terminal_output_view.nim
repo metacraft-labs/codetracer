@@ -39,6 +39,11 @@ when defined(js):
 import ../store/types
 import ../viewmodels/terminal_output_vm
 
+const
+  TermScreenTip* = "The full screen the program drew"
+  TermScreenUnusedTip* = "This recording never used the full screen"
+  TermLinesTip* = "The output, line by line"
+
 export signals, computation
 
 # ---------------------------------------------------------------------------
@@ -784,16 +789,19 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   let screenButton = el(r, "button", "terminal-view-button")
   r.setAttribute(screenButton, "type", "button")
   r.setAttribute(screenButton, "data-view", $tvScreen)
-  r.setAttribute(screenButton, "title", "Alt Screen view")
-  r.setAttribute(screenButton, "aria-label", "Alt Screen view")
+  # Tooltips in plain words (D-128; Nikolay, 2026-12-28): they said "Alt
+  # Screen view" and "Lines stream view". The spoken name starts with the
+  # tab's own word, so it matches what is on screen.
+  r.setAttribute(screenButton, "title", TermScreenTip)
+  r.setAttribute(screenButton, "aria-label", "Screen view")
   r.appendChild(screenButton, r.createTextNode("Screen"))
   r.addEventListener(screenButton, "click", proc() = vm.setView(tvScreen))
 
   let linesButton = el(r, "button", "terminal-view-button")
   r.setAttribute(linesButton, "type", "button")
   r.setAttribute(linesButton, "data-view", $tvLines)
-  r.setAttribute(linesButton, "title", "Lines stream view")
-  r.setAttribute(linesButton, "aria-label", "Lines stream view")
+  r.setAttribute(linesButton, "title", TermLinesTip)
+  r.setAttribute(linesButton, "aria-label", "Lines view")
   r.appendChild(linesButton, r.createTextNode("Lines"))
   r.addEventListener(linesButton, "click", proc() =
     if vm.paneMode.val == tmdLive:
@@ -1016,11 +1024,10 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     let screenAvailable = offered or isLive
     if screenAvailable:
       r.removeAttribute(screenButton, "disabled")
-      r.setAttribute(screenButton, "title", "Alt Screen view")
+      r.setAttribute(screenButton, "title", TermScreenTip)
     else:
       r.setAttribute(screenButton, "disabled", "")
-      r.setAttribute(screenButton, "title",
-        "Alt Screen view: this recording never switched to the full screen")
+      r.setAttribute(screenButton, "title", TermScreenUnusedTip)
     r.setAttribute(screenButton, "class", "terminal-view-button" &
                    (if screenShown: " active" else: ""))
     r.setAttribute(linesButton, "class", "terminal-view-button" &

@@ -445,10 +445,19 @@ lint_step "a late git fetch gets a freshly minted GitHub token" \
 lint_step "a stale extraHeader cannot outlive its token" \
 	bash ci/test/git-credential-header-test.sh
 
+# A refresh rewrites the token inside the NIX_CONFIG that later steps get.
+lint_step "a token refresh reaches NIX_CONFIG" \
+	bash ci/test/refresh-token-nix-config-test.sh
+
 # A job pushes what it built to the cache, from dev and agents only, and never
 # fails for it.
 lint_step "a build job pushes its closure, best effort, from dev and agents" \
 	bash ci/test/push-built-closure-test.sh
+
+# Without an upload login the cache-push job ends before it sets anything up,
+# or on dev builds and uploads nothing.
+lint_step "cache-push without an upload login skips its work, or only builds on dev" \
+	bash ci/test/cache-push-login-test.sh
 
 # The TUI and GPUI shards sample their top processes by RSS and upload the log
 # when they fail, so an OOM kill at the runner's cap names its culprit.

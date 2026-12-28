@@ -278,6 +278,8 @@ on:
     secrets:
       ATTIC_TOKEN:
         required: false
+      ATTIC_PULL_TOKEN:
+        required: false
       CI_TOKEN_PROVIDER_APP_ID:
         # Optional because some repos carry the App ID as a repository/org
         # VARIABLE rather than a secret (see
@@ -303,6 +305,9 @@ jobs:
     # ruby / js), so it lands 3 of -g2's 4 slots at once; -g2 carries the
     # lighter share of codetracer.yml's build wave to leave room for it.
     runs-on: [self-hosted, linux, x64] # CIP-5 nix job; H4: routed to GPU host gpu-server-002
+    # Self-hosted: a pull request runs here only when its branch is in the
+    # calling repository, never from a fork.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: ${{ inputs.edge }}
     timeout-minutes: 180
 
@@ -591,7 +596,7 @@ jobs:
           app-private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
           siblings: |
             ${{ steps.plan.outputs.self }}

@@ -118,8 +118,10 @@ type
     eventLogVM*: EventLogVM
     httpChronologyVM*: EventLogVM
       ## Lean `HTTP Requests` preset (`cpHttpRequests`) over the shared Chronology VM.
-    transactionsChronologyVM*: EventLogVM
-      ## Lean `Transactions` preset (`cpTransactions`) over the shared Chronology VM.
+    typedChronologyVMs*: OrderedTable[string, EventLogVM]
+      ## One lean Chronology VM for each typed table this program registered
+      ## (`registerChronologyTable`), by the preset's name. Empty in a program
+      ## that registered none.
     sequenceDiagramVM*: SequenceDiagramVM
       ## Strictly backend-windowed multi-process Sequence Diagram VM.
     flowVM*: FlowVM
@@ -395,8 +397,10 @@ proc initializePanelViewModels*(session: SessionViewModel) =
     session.eventLogVM = createEventLogVM(session.store)
   if session.httpChronologyVM.isNil:
     session.httpChronologyVM = createHttpRequestsChronologyVM(session.store)
-  if session.transactionsChronologyVM.isNil:
-    session.transactionsChronologyVM = createTransactionsChronologyVM(session.store)
+  for table in chronologyTables():
+    if $table.preset notin session.typedChronologyVMs:
+      session.typedChronologyVMs[$table.preset] = createChronologyVM(
+        session.store, preset = table.preset, initialImportance = ifAll)
   if session.sequenceDiagramVM.isNil:
     session.sequenceDiagramVM = createSequenceDiagramVM(session.store)
   if session.flowVM.isNil:
@@ -722,8 +726,8 @@ proc dispose*(session: SessionViewModel; disconnectBackend: bool = true) =
     session.eventLogVM.dispose()
   if not session.httpChronologyVM.isNil:
     session.httpChronologyVM.dispose()
-  if not session.transactionsChronologyVM.isNil:
-    session.transactionsChronologyVM.dispose()
+  for typedVM in session.typedChronologyVMs.values:
+    typedVM.dispose()
   if not session.sequenceDiagramVM.isNil:
     session.sequenceDiagramVM.dispose()
   if not session.flowVM.isNil:

@@ -18,8 +18,8 @@
 ##     rows alone;
 ##   * an answer with no `locals` list leaves the rows alone and marks the
 ##     locals loaded, as before (the stand-in transport's empty auto-reply);
-##   * a refusal, a dropped answer or an answer with no list to an older
-##     request that lands after a newer one was sent does not mark the
+##   * a refusal, a failure, a dropped answer or an answer with no list to an
+##     older request that lands after a newer one was sent does not mark the
 ##     locals idle or failed while the newer one loads; an older answer asked
 ##     at the stop still on screen is applied, and its rows mark the locals
 ##     loaded, as before.
@@ -189,12 +189,12 @@ suite "the store decodes the locals its own request asks for":
     check f.store.locals.locals.val.names == @["kept"]
 
 suite "an answer to a request a newer one superseded":
-  # A refusal, a dropped answer or an answer with no list writes the locals'
-  # loading state only for the NEWEST request the store sent: one to an
-  # older request that lands after a newer one left must not mark the
+  # A refusal, a failure, a dropped answer or an answer with no list writes
+  # the locals' loading state only for the NEWEST request the store sent: one
+  # to an older request that lands after a newer one left must not mark the
   # locals idle or failed while the newer one is still loading. An older
-  # answer asked at the stop still on screen is applied, and its rows mark
-  # the locals loaded, as before.
+  # answer asked at the stop still on screen is applied, and its rows mark the
+  # locals loaded, as before.
 
   test "an older answer about a stop since left leaves the newer request loading":
     let f = newFixture()
@@ -210,6 +210,26 @@ suite "an answer to a request a newer one superseded":
     check f.store.locals.loadingState.val == lsIdle
     check f.store.locals.locals.val.names == @["fresh"]
     check f.store.locals.loadedForRRTicks.val == 11'u64
+
+  test "an older request whose future fails leaves the newer request loading":
+    # A failure (the request's future fails: no answer at all) to an older
+    # request writes no `lsError` while a newer one loads; the newest
+    # request's own failure still fails the locals.
+    let f = newFixture()
+    f.mock.deferResponses = true
+    f.store.moveTo(20, 1)
+    f.store.moveTo(21, 2)                     # a newer request is sent
+    check f.mock.pendingDeferredCount == 2
+    f.mock.failDeferred("transport lost")
+    check f.store.locals.loadingState.val == lsLoading
+    f.mock.settleDeferred(localsAnswer(["fresh"]))
+    check f.store.locals.loadingState.val == lsIdle
+    check f.store.locals.locals.val.names == @["fresh"]
+    check f.store.locals.loadedForRRTicks.val == 21'u64
+    f.store.moveTo(22, 3)
+    check f.mock.pendingDeferredCount == 1
+    f.mock.failDeferred("transport lost")
+    check f.store.locals.loadingState.val == lsError
 
   test "an older answer at the same stop is still applied":
     # Same stop, a different watch list: the older answer is still about

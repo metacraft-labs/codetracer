@@ -390,8 +390,10 @@ BF_GPUI_STAMP="build/bin/.codetracer-gpui.build-stamp"
 # The flags that define WHICH program is built. `--mm:orc -d:release` is part
 # of the identity (a debug build is a different artefact), `--hints:off` is
 # not, but passing the full set keeps build and gate on one string.
+# `-d:ctCheckoutFonts`: a program from a checkout takes the design system's fonts
+# from there (`src/common/font_folders.nim`). A package's build leaves it out.
 bf_gpui_nim_args() {
-	printf '%s\n' --mm:orc -d:release --path:src/frontend/viewmodel
+	printf '%s\n' --mm:orc -d:release -d:ctCheckoutFonts --path:src/frontend/viewmodel
 }
 
 # bf_gpui_input_digest <repo-root> [<stamp>] — regenerate and digest the closure.

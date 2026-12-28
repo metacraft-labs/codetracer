@@ -1,9 +1,11 @@
 #!/bin/sh
-# Prove the native packages carry the release AppImage intact, and that the
-# program they install runs.
+# Prove the native packages carry the release AppImage intact, and that every
+# release file opens a recording on a clean system.
 #
 #   ct-verify-packages.sh --version 26.09.1 --appimage CodeTracer.AppImage \
-#       --deb codetracer_26.09.1-1_amd64.deb --rpm codetracer-26.09.1-1.x86_64.rpm
+#       --deb codetracer_26.09.1-1_amd64.deb --rpm codetracer-26.09.1-1.x86_64.rpm \
+#       [--recording <dir> --expect <path:line> --expect-text <source text>] \
+#       [--screenshots <dir>]
 #
 # Two halves, both fatal:
 #
@@ -13,14 +15,20 @@
 #    equal. A package that dropped a directory, or carried different bytes,
 #    fails here, before anyone installs it.
 #
-# 2. The installed program works. Each package is installed by its own
-#    package manager in a clean container -- the .deb with apt in
-#    $CT_DEB_IMAGE (debian:12), the .rpm with dnf in $CT_RPM_IMAGE (fedora:40)
-#    -- and `ct --version` and `ct --help` must succeed, with --version naming
-#    this release. That is the image a package user actually runs, not a copy
-#    of it on the build host.
+# 2. The installed program works. ct-check-installed.sh runs in a clean
+#    container per release file and system: the .deb in $CT_DEB_IMAGES
+#    (debian:12 ubuntu:24.04), the .rpm in $CT_RPM_IMAGES (fedora:40), and the
+#    AppImage in all of them. There `ct --version` names this release, every
+#    shipped program and library finds its libraries, and a recording opens
+#    twice: through the shipped replay-server, and in the desktop window as an
+#    ordinary user starts it. Both must stop at the recording's first step.
+#    Every combination runs, and all that fail are named at the end.
 #
-# Needs: od, unsquashfs, dpkg-deb, rpm2cpio, cpio, sha256sum, GNU find, and
+# The recording is a fixture of the commit being released, because its format
+# changes with the program: src/db-backend/trace, which keeps its source files
+# in files/ as a recorded program does. It starts in `main`, line 18.
+#
+# Needs: od, unsquashfs, dpkg-deb, rpm, rpm2cpio, cpio, sha256sum, GNU find, and
 # docker or podman (CONTAINER_RUNTIME picks one explicitly).
 set -eu
 
@@ -29,8 +37,12 @@ version=''
 appimage=''
 deb=''
 rpm=''
-deb_image="${CT_DEB_IMAGE:-debian:12}"
-rpm_image="${CT_RPM_IMAGE:-fedora:40}"
+deb_images="${CT_DEB_IMAGES:-debian:12 ubuntu:24.04}"
+rpm_images="${CT_RPM_IMAGES:-fedora:40}"
+recording="$HERE_DIR/../../src/db-backend/trace"
+expect='test_code/rust_struct_test.rs:18'
+expect_text='fn main() {'
+screenshots=''
 
 log() { printf 'ct-verify-packages: %s\n' "$*" >&2; }
 die() {
@@ -56,6 +68,22 @@ while [ $# -gt 0 ]; do
 		rpm="$2"
 		shift 2
 		;;
+	--recording)
+		recording="$2"
+		shift 2
+		;;
+	--expect)
+		expect="$2"
+		shift 2
+		;;
+	--expect-text)
+		expect_text="$2"
+		shift 2
+		;;
+	--screenshots)
+		screenshots="$2"
+		shift 2
+		;;
 	*) die "unknown argument: $1" ;;
 	esac
 done
@@ -63,10 +91,17 @@ done
 [ -n "$deb$rpm" ] || die 'nothing to verify: pass --deb and/or --rpm'
 for f in "$deb" "$rpm"; do [ -z "$f" ] || [ -f "$f" ] || die "$f does not exist"; done
 
+[ -d "$recording" ] || die "the recording $recording does not exist"
+
 abspath() { printf '%s/%s\n' "$(CDPATH='' cd -- "$(dirname -- "$1")" && pwd)" "$(basename -- "$1")"; }
 appimage="$(abspath "$appimage")"
 [ -z "$deb" ] || deb="$(abspath "$deb")"
 [ -z "$rpm" ] || rpm="$(abspath "$rpm")"
+recording="$(CDPATH='' cd -- "$recording" && pwd)"
+if [ -n "$screenshots" ]; then
+	mkdir -p "$screenshots"
+	screenshots="$(CDPATH='' cd -- "$screenshots" && pwd)"
+fi
 
 work="$(mktemp -d)"
 trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT INT TERM
@@ -123,32 +158,56 @@ if [ -z "$runtime" ]; then
 fi
 log "install check with $runtime"
 
-# The package directory is mounted read-only; the check script runs as root
-# in the container, exactly as a user's `sudo apt install` would.
-in_container() { # in_container <image> <package> <install command>
-	_dir="$(CDPATH='' cd -- "$(dirname -- "$2")" && pwd)"
-	_pkg="$(basename -- "$2")"
-	log "installing $_pkg in $1"
-	"$runtime" run --rm -v "$_dir:/pkgs:ro" -e "PKG=/pkgs/$_pkg" -e "WANT=$version" "$1" sh -euc "
-    $3
-    command -v ct
-    out=\$(ct --version 2>&1) || { echo \"\$out\"; echo 'ct --version failed'; exit 1; }
-    echo \"\$out\"
-    case \"\$out\" in *\"\$WANT\"*) ;; *) echo \"ct --version does not name \$WANT\"; exit 1 ;; esac
-    ct --help > /dev/null 2>&1 || { ct --help; echo 'ct --help failed'; exit 1; }
-    echo 'installed ct works'
-  " || die "$_pkg did not install a working ct in $1"
+# check_installed <image> <format> <release file> <what to install for the window>
+#
+# Everything is mounted read-only, except the directory for screenshots.
+# Chromium keeps its shared memory in /dev/shm, of which a container gets 64 MB
+# by default.
+failures=''
+runs=0
+check_installed() {
+	runs=$((runs + 1))
+	_name="$(basename -- "$3")"
+	log "checking $_name in $1"
+	set -- "$1" "$2" "$3" "$4" "$(printf '%s' "$_name in $1" | tr -c 'A-Za-z0-9.' '-').png"
+	if "$runtime" run --rm --shm-size 1g \
+		-v "$(dirname -- "$3"):/pkgs:ro" -v "$HERE_DIR:/check:ro" -v "$recording:/recording:ro" \
+		${screenshots:+-v "$screenshots:/screenshots" -e "SCREENSHOT=/screenshots/$5"} \
+		-e "WANT=$version" -e "WINDOW_PACKAGES=$4" \
+		-e RECORDING=/recording -e "EXPECT=$expect" -e "EXPECT_TEXT=$expect_text" \
+		-e OPEN_RECORDING=/check/ct-open-recording.py \
+		"$1" sh /check/ct-check-installed.sh "$2" "/pkgs/$_name" </dev/null; then
+		log "ok  $_name works in $1"
+	else
+		log "FAILED  $_name does not work in $1"
+		failures="$failures
+  $_name in $1"
+	fi
 }
 
-# The install commands are expanded inside the container, where $PKG is set.
-# shellcheck disable=SC2016
+# need_runs <number so far> <what>: an empty list of images must not pass.
+need_runs() { [ "$runs" -gt "$1" ] || die "no system was named to check the $2 on"; }
+
+# A package gets nothing beside its own hard dependencies, so an incomplete list
+# fails here. The AppImage can declare nothing; it gets the dependencies of the
+# package for the same system.
 if [ -n "$deb" ]; then
-	in_container "$deb_image" "$deb" \
-		'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq --no-install-recommends "$PKG"'
+	before="$runs"
+	deb_depends="$(dpkg-deb -f "$deb" Depends)"
+	for image in $deb_images; do
+		check_installed "$image" deb "$deb" ''
+		check_installed "$image" appimage "$appimage" "$deb_depends"
+	done
+	need_runs "$before" .deb
 fi
-# shellcheck disable=SC2016
 if [ -n "$rpm" ]; then
-	in_container "$rpm_image" "$rpm" \
-		'dnf install -y -q --setopt=install_weak_deps=False "$PKG"'
+	before="$runs"
+	rpm_requires="$(rpm -qp --nosignature --requires "$rpm" | grep -v '^rpmlib(' | tr '\n' ' ')"
+	for image in $rpm_images; do
+		check_installed "$image" rpm "$rpm" ''
+		check_installed "$image" appimage "$appimage" "$rpm_requires"
+	done
+	need_runs "$before" .rpm
 fi
-log 'all packages verified'
+[ -z "$failures" ] || die "these release files do not open a recording on a clean system:$failures"
+log "all release files verified: $runs installs on clean systems"

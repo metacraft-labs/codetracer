@@ -1,7 +1,8 @@
 import
   std/[jsffi, jsconsole, strutils],
   lib/[ jslib, electron_lib ],
-  index/[ args, ipc_utils, electron_vars, server_config, config, window ],
+  index/[ args, ipc_utils, electron_vars, server_config, config, window,
+          navigation_guard ],
   index/ipc_subsystems/ui_mcp_bridge,
   ../common/ct_home
 
@@ -12,6 +13,10 @@ data.start = now()
 parseArgs()
 
 when not defined(server):
+  # Before any window exists: no page of ours is replaced by another, and no
+  # link opens anything without the user's yes.
+  installNavigationGuard()
+
   # PLAT-69 (C4): ONE APP IDENTITY, shared with the GPUI front-end, and the
   # one `resources/codetracer.desktop` declares. Electron derives a Linux
   # window's Wayland `app_id` from its desktop-file name, and the desktop is

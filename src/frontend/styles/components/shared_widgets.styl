@@ -265,8 +265,8 @@ dropdown-scroll-lane(reveal = false)
     width: DROPDOWN_LANE_WIDTH
 
 // Segmented tabs — the design system's mode-switcher ("I2 · Mode switcher",
-// CodeTracer Design System node 4342:744): one outlined track, the selected tab
-// raised inside it.  For any control that switches a panel between modes or
+// CodeTracer Design System node 4342:744): one outlined track with no fill
+// (D-132), the selected tab tinted inside it.  For any control that switches a panel between modes or
 // views: State (Locals / Globals / Watches), Search (Command / File / …), Flow
 // (Call / Line / Function).  The event-log filter menu draws the same track
 // with `::before` (event_log.styl) and uses `segmented-tab()` for its tabs.
@@ -289,7 +289,12 @@ SEGMENTED_TRACK_HEIGHT = CONTROL_HEIGHT_XS + SEGMENTED_INSET * 2 + CONTROL_BORDE
 
 segmented-tab-on()
   background-color: ON_TINT_FILL
-  box-shadow: inset 0 0 0 CONTROL_BORDER_WIDTH ON_TINT_LINE
+  // `!important` on the line, as on a button that is on (D-110): a tab
+  // clicked keeps the focus, and the mouse-focus rule (below, "no ring on
+  // a mouse click") takes every box-shadow away, so the selected tab lost
+  // its line until focus moved on (Nikolay, 2026-12-28).  Keyboard focus
+  // still swaps it for the focus ring: `key-focus()` is more specific.
+  box-shadow: inset 0 0 0 CONTROL_BORDER_WIDTH ON_TINT_LINE !important
   color: ON_TINT_TEXT
   // Its icon too, as a button that is on (D-103: "brand text and icon"):
   // in the dark theme D-86's one grey left the selected tab's icon #C8C8C8
@@ -336,11 +341,12 @@ segmented-tabs()
   // The outline wraps the tabs instead of running the panel's width.
   width: fit-content
   padding: SEGMENTED_INSET
-  // The track is recessed: in dark `surface/base/raised` sits below the panel;
-  // in light raised is the lightest surface (menus, D-44), the same as the
-  // selected tab's `surface/base/card`, so the track takes `surface/primary/
-  // tertiary`, one step darker than the panel, and the selected tab shows.
-  background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-primary-tertiary)
+  // D-132: no fill — the outline alone holds the tabs, on the panel's own
+  // colour, and the selected tab's brand tint (D-105) is what shows.  The
+  // track was recessed (D-44: `surface/base/raised` in dark, `surface/primary/
+  // tertiary` in light), a dark slab that read heavier than the buttons
+  // around it (Nikolay, 2026-12-28, after the Extensions trial of 2026-12-27).
+  background-color: transparent
   // The shared control outline (button.styl) — this is where it started —
   // with a darker grey in light, where that one is the track's own colour.
   border: CONTROL_BORDER_WIDTH solid SEGMENTED_TRACK_BORDER

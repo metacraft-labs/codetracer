@@ -265,6 +265,36 @@ suite "HSF-D3: the stop loader loads the low-level code while it is shown":
     check vm.errorMessage.val.contains("no instructions recorded")
     check vm.emptyText == ""
 
+  test "a return to a function before its first listing lands keeps the return's load":
+    # main, then helper, then main again at the same tick, before any answer:
+    # the two visits to main ask the same question, and only the return's
+    # load is current. The first visit's refusal arriving late must not show
+    # an error over the return's load or end it.
+    let mock = newMockBackendService()
+    mock.deferResponses = true
+    let (session, loader) = newSession(mock)
+    let vm = session.lowLevelCodeVM
+    vm.setShown(true)
+    session.store.move(10, "/src/main.py", "main", "4", 4)
+    drainPlatformCallbacks()
+    session.store.move(20, "/src/main.py", "helper", "7", 9)
+    drainPlatformCallbacks()
+    session.store.move(10, "/src/main.py", "main", "4", 4)
+    drainPlatformCallbacks()
+    check mock.asmInFlight == 3
+    mock.settleAsm(%*{"success": false, "message": "no instructions recorded"})
+    drainPlatformCallbacks()
+    check loader.status[spLowLevelCode].val == plsInFlight
+    check vm.errorMessage.val == ""
+    check vm.listingPending.val
+    mock.settleAsm(asmAnswer(instr("ret", 1, "/src/main.py", 9)))   # helper's
+    drainPlatformCallbacks()
+    check vm.instructions.val.len == 0
+    mock.settleAsm(asmAnswer(instr("push", 1, "/src/main.py", 4)))  # the return's
+    drainPlatformCallbacks()
+    check loader.status[spLowLevelCode].val == plsApplied
+    check vm.instructions.val.len == 1 and vm.instructions.val[0].name == "push"
+
   test "a refusal is shown in the pane, not as an empty listing":
     let mock = newMockBackendService()
     let (session, loader) = newSession(mock)

@@ -42,6 +42,18 @@ If the `ct` command is not on your `PATH` after installing the desktop bundle, r
 - **Gentoo:** [github.com/metacraft-labs/metacraft-overlay](https://github.com/metacraft-labs/metacraft-overlay)
 - **Portable AppImage (`x86_64`):** [CodeTracer-latest-amd64.AppImage](https://downloads.codetracer.com/CodeTracer-latest-amd64.AppImage) (mark executable with `chmod +x` and place in `~/.local/bin`).
 
+The AppImage brings its own runtime, but the desktop window uses the system's GTK, NSS, ALSA and
+GBM libraries, which a desktop system normally has. If the window does not start, CodeTracer lists
+the missing libraries; these packages provide them:
+
+| System | Command |
+| --- | --- |
+| Ubuntu 24.04, Debian 13 and later | `sudo apt install libgtk-3-0t64 libnss3 libasound2t64 libgbm1` |
+| Ubuntu 22.04, Debian 12 | `sudo apt install libgtk-3-0 libnss3 libasound2 libgbm1` |
+| Fedora, RHEL | `sudo dnf install gtk3 nss alsa-lib mesa-libgbm` |
+
+The `.deb` and `.rpm` packages install them on their own.
+
 **Nix / NixOS:** Install directly from the `metacraft-labs/nixpkgs` flake:
 
 ```sh

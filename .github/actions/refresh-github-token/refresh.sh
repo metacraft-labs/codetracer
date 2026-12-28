@@ -26,7 +26,7 @@ if [ -n "${NIX_CONFIG:-}" ] && [ -n "${GITHUB_ENV:-}" ] &&
 	# A per-line anchored match, the same as nix.conf's above; ${var//}
 	# cannot anchor to the start of a line inside a multiline value.
 	# shellcheck disable=SC2001
-	new_nix_config="$(sed"s|^\( *access-tokens *= *\).*|\1github.com=$NEW_TOKEN|" <<<"$NIX_CONFIG")"
+	new_nix_config="$(sed "s|^\( *access-tokens *= *\).*|\1github.com=$NEW_TOKEN|" <<<"$NIX_CONFIG")"
 	delimiter="NIX_CONFIG_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 	{
 		echo "NIX_CONFIG<<$delimiter"

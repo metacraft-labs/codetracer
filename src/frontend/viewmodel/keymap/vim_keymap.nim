@@ -537,11 +537,17 @@ const
     FiledDeclaration(decl: "yank-pop", forms: {}, reason: "as `kill-line`, Emacs's kill ring"),
   ]
 
-let VimKeymapTable = buildVimKeymap()
+var vimKeymapBuilt = false
+var builtVimKeymap: EditingKeymap
+  ## Built on the first `vimKeymap()`, for the reason `editor/operations`
+  ## gives for its tables.
 
 proc vimKeymap*(): KeymapDefinition =
   ## **THE VIM MODEL.** Called by name, so a `DIFF-4` arm that made one side
   ## call the other is visible in the source as well as in the answer
   ## (Verification-Harness-Traps §30a).
-  KeymapDefinition(model: bkVim, keymap: VimKeymapTable, filed: VimFiled,
+  if not vimKeymapBuilt:
+    builtVimKeymap = buildVimKeymap()
+    vimKeymapBuilt = true
+  KeymapDefinition(model: bkVim, keymap: builtVimKeymap, filed: VimFiled,
                    macros: VimMacros)

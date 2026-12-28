@@ -15,6 +15,7 @@ from welcome_screen import resetView
 from breakpoint_condition_dialog import showBreakpointConditionDialog
 from std/os import extractFilename
 from ./plugin_hooks import pluginMarksChanged
+from ../lib/electron_presence import inElectron
 from ../view_vocabulary/markdown_text import markdownText
 from ./flow_chip_fit import installChipFit
 import ./editor_chrome
@@ -1601,13 +1602,28 @@ proc monacoClipboardCut(editor: js) {.importjs:
   ## failed to put it on the clipboard would be a delete, and the user asked
   ## for a move.
 
-proc monacoClipboardPaste(editor: js) {.importjs:
+proc monacoInsertClipboardText(editor: js; text: cstring) {.importjs:
+  "(function(e, t){ try { e.focus(); var s = e.getSelection(); if (!s) return; " &
+  "e.executeEdits('ct-context-menu', [{ range: s, text: t, " &
+  "forceMoveMarkers: true }]); } " &
+  "catch (x) { console.error('ct: paste failed', x); } })(#, #)".}
+
+proc monacoPasteFromBrowser(editor: js) {.importjs:
   "(function(e){ try { e.focus(); navigator.clipboard.readText().then(function(t){ " &
   "var s = e.getSelection(); if (!s) return; " &
   "e.executeEdits('ct-context-menu', [{ range: s, text: t, " &
   "forceMoveMarkers: true }]); }).catch(function(x){ " &
   "console.error('ct: the clipboard refused to be read', x); }); } " &
   "catch (x) { console.error('ct: paste failed', x); } })(#)".}
+
+proc monacoClipboardPaste(editor: js) =
+  ## A browser asks its user whether the page may read the clipboard. The
+  ## desktop's page may not (`index/navigation_guard`) and has the application's
+  ## own access to it instead.
+  if inElectron:
+    readClipboard(proc(text: cstring) = editor.monacoInsertClipboardText(text))
+  else:
+    editor.monacoPasteFromBrowser()
 
 type
   EditMenuEntry = object

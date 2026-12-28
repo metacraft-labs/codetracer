@@ -131,7 +131,7 @@ fi
 # ---- 2. this checkout's GPUI front-end, pinned to that shim -----------------
 echo "=== build/bin/codetracer-gpui-window against ${shim}"
 mkdir -p build/bin
-nim c --hints:off --warnings:off --mm:orc -d:release \
+nim c --hints:off --warnings:off --mm:orc -d:release -d:ctCheckoutFonts \
 	--path:src/frontend/viewmodel \
 	--nimcache:build/nimcache/codetracer-gpui-window \
 	"-d:gpuiShimPath=${shim}" \

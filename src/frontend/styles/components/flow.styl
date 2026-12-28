@@ -1613,7 +1613,8 @@ html[data-ct-if-cond-style="underline"]
   gap: 0.125rem
   padding: 0.125rem
   border-radius: 0.3125rem
-  background: colors-ui-surface-primary-tertiary
+  // D-132: no fill, as every tab track (`segmented-tabs()`).
+  background: transparent
   // D-105: the segmented track's outline (shared_widgets.styl), which shows in
   // light; `border/secondary` there is the track's own colour.
   border: 0.0625rem solid SEGMENTED_TRACK_BORDER
@@ -1639,9 +1640,9 @@ html[data-ct-if-cond-style="underline"]
   cursor: pointer
   white-space: nowrap
 
-  &:hover
-    color: colors-ui-text-primary-body
-    background: colors-ui-surface-primary-secondary-hover
+  // No hover of its own (Nikolay, 2026-12-28): under the pointer it takes the
+  // app-wide button hover, the words and icon brighten with no fill, as on
+  // every other tab switcher.  It added a grey fill.
 
   // D-105: the selected tab is the shared segmented tab's (shared_widgets.styl),
   // the brand tint, not a blue of its own.

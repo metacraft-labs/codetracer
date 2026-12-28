@@ -1591,6 +1591,10 @@ test_lane_files() {
 		# for a tab is sent that tab's session, and one window's tab cannot
 		# stop a replay another window shows.
 		echo src/frontend/tests/desktop_window_routing_test.nim
+		# `navigation_guard_test.nim`: what `index/navigation_guard.nim`
+		# answers for each address, navigation and permission a desktop page
+		# asks for.
+		echo src/frontend/tests/navigation_guard_test.nim
 		echo src/frontend/tests/index_server_binds_loopback_test.nim
 		echo src/frontend/tests/facade_endpoint_verbs_test.nim
 		#
@@ -1686,6 +1690,9 @@ test_lane_files() {
 		# with real async handlers that reject, throw, or settle and then fail,
 		# on the JS backend where a rejection arrives as a foreign exception.
 		echo src/frontend/tests/settle_once_test.nim
+		# `child_library_path_test.nim` starts real children through
+		# `lib/electron_lib` and reads the library path each was given.
+		echo src/frontend/tests/child_library_path_test.nim
 		echo src/frontend/tests/concurrent_trace_loads_test.nim
 		# `word_wrap_state_test.nim` saves the editor's remembered word wrap
 		# through the main process's handler (`index/word_wrap_state`) into
@@ -2067,6 +2074,7 @@ test_lane_files() {
 				'/test_every_mountable_pane_has_a_factory_arm\.nim$' \
 				'/test_every_status_surface_has_an_entry_point\.nim$' \
 				'/test_view_census\.nim$' \
+				'/test_no_legacy_apis\.nim$' \
 				'/test_vcs_working_tree\.nim$' \
 				'/test_vcs_content_id\.nim$' \
 				'/test_agent_ui_mcp_config_native\.nim$' \
@@ -2100,6 +2108,8 @@ test_lane_files() {
 		# `test_view_census` (HSF-D6) is a source scan of the same shape as the
 		# two below: it walks `src/frontend` with `std/os`, which the JS target
 		# lacks, and with the walk elided it would pass having read nothing.
+		# `test_no_legacy_apis` (the legacy reactive API gate) is one more of
+		# that shape: it walks the repository's Nim files with `std/os`.
 		# `test_vcs_content_id` (SB-2a) is `test_vcs_working_tree`'s twin: its
 		# claim is the NATIVE facade computing W, H and S against real
 		# repositories it builds with the system git (`std/osproc`), which a
