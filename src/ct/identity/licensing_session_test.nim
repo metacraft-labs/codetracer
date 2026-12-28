@@ -17,7 +17,7 @@ import ../online_sharing/remote_config
 import ./licensing_session
 import ../utilities/[display_text, file_lock]
 
-const ExpectedAssertions = 101
+const ExpectedAssertions = 109
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -110,6 +110,27 @@ if getEnv(HolderEnv, "").len > 0:
   quit(0)
 
 suite "ct login: the device grant for the licensing audience":
+  test "the scopes ask for the user's organisation and the audience":
+    # what every grant sends (the device and the refresh grant both use
+    # `licensingScopes`; their request bodies are checked below): without the
+    # organisation scope the licensing server refuses every token
+    let scopes = licensingScopes(Audience).split(' ')
+    ck "urn:zitadel:iam:user:resourceowner" in scopes
+    ck ("urn:zitadel:iam:org:project:id:" & Audience & ":aud") in scopes
+
+  test "an access token that names the user's organisation is told apart":
+    proc jws(claims: string): string =
+      base64.encode("""{"alg":"RS256","kid":"k"}""", safe = true).strip(
+        leading = false, chars = {'='}) & "." &
+        base64.encode(claims, safe = true).strip(leading = false, chars = {'='}) &
+        ".c2ln"
+    ck accessTokenNamesUserOrganisation(
+      jws("""{"urn:zitadel:iam:user:resourceowner:id":"100000000000000001"}"""))
+    ck not accessTokenNamesUserOrganisation(jws("""{"sub":"1"}"""))
+    ck not accessTokenNamesUserOrganisation(
+      jws("""{"urn:zitadel:iam:user:resourceowner:id":""}"""))
+    ck not accessTokenNamesUserOrganisation("AT-opaque")
+
   test "the request asks for the project audience and carries no secret":
     let rc = freshConfig()
     let fake = newFakeHttp(@[
@@ -123,6 +144,8 @@ suite "ct login: the device grant for the licensing audience":
     let body = fake.requests[1].body
     ck body.contains("client_id=" & ClientId)
     ck body.contains(encodeUrl("urn:zitadel:iam:org:project:id:" & Audience & ":aud"))
+    # the user's organisation, which the licensing server needs in the token
+    ck body.contains(encodeUrl(" urn:zitadel:iam:user:resourceowner"))
     ck body.contains("offline_access")
     ck not body.contains("client_secret")
 
@@ -201,6 +224,8 @@ suite "the access token ct activate presents":
     ck r.bearerToken == "AT-2"
     ck fake.requests[1].body.contains("grant_type=refresh_token")
     ck fake.requests[1].body.contains("refresh_token=" & PlantedRefresh)
+    # a renewed token carries the user's organisation too
+    ck fake.requests[1].body.contains(encodeUrl(" urn:zitadel:iam:user:resourceowner"))
     ck rc.configText.contains(RotatedRefresh)
     ck not rc.configText.contains(PlantedRefresh)
 

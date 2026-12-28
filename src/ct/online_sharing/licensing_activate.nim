@@ -183,6 +183,10 @@ proc fetchLicences(transport: HttpAsyncTransport; serverUrl, accessToken: string
     HttpHeader(name: "Authorization", value: "Bearer " & accessToken),
     HttpHeader(name: "Accept", value: "application/json")]))
 
+const WrongOrganizationDetail = "wrong_organization"
+  ## The licensing server's refusal of a token that does not name the
+  ## organisation of the user it was issued to (`licensingScopes` asks for it).
+
 func invalidTokenDetail(reply: HttpResponse): string =
   ## RFC 6750 §3: the `error_description` of `WWW-Authenticate`.
   for h in reply.headers:
@@ -228,6 +232,30 @@ proc fetchAndInstall(rc: RemoteConfig; transport: HttpAsyncTransport;
     reply = await fetchLicences(transport, access.serverUrl, access.bearerToken)
   if reply.status == 401:
     let detail = invalidTokenDetail(reply)
+    if detail == WrongOrganizationDetail and
+        accessTokenNamesUserOrganisation(access.bearerToken):
+      # The token names the user's organisation and the server serves no
+      # licences to its users: a new sign-in with this account is refused
+      # the same way, so it is neither asked for nor marked lapsed.
+      return withoutAnAnswer(
+        "The licensing server does not serve licences to accounts of the " &
+          "organisation your CodeTracer account belongs to, so signing in " &
+          "again with this account will not change that. Your current " &
+          "licence is kept.",
+        ActivateExitSignIn)
+    if detail == WrongOrganizationDetail:
+      # The token does not name the organisation of the signed-in user. A
+      # sign-in made before the client asked for it holds a refresh token
+      # without that scope, and a renewal keeps the scope it was granted, so
+      # only a new sign-in mends it: said now, and by every later command
+      # (`licensingSessionLapsed`) until one is made.
+      rc.markLicensingSessionLapsed()
+      return withoutAnAnswer(
+        "Your CodeTracer sign-in was made before the licensing server " &
+          "needed the organisation your account belongs to, and renewing " &
+          "it cannot add that. Run `ct login` to sign in again; your " &
+          "current licence is kept.",
+        ActivateExitSignIn)
     return withoutAnAnswer(
       "The licensing server did not accept your sign-in" &
         (if detail.len > 0: " (" & displayText(detail) & ")" else: "") &

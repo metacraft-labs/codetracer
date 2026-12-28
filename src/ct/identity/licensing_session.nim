@@ -41,6 +41,15 @@
 ## `licensing_defaults.nim`; while that is empty nothing is guessed, because a
 ## guessed audience is a token the server refuses, which is the check `aud`
 ## exists to make.
+##
+## THE USER'S ORGANISATION. The client also asks for Zitadel's reserved scope
+## `urn:zitadel:iam:user:resourceowner`, which puts the id of the organisation
+## that owns the signed-in user in the access token
+## (`urn:zitadel:iam:user:resourceowner:id`). The licensing server needs it to
+## decide whose licences the user may fetch, and refuses a token without it.
+## Zitadel adds the claim to an access token only when the scope is requested,
+## and both grants here (the device grant and the refresh grant) send the same
+## scopes. https://zitadel.com/docs/apis/openidoauth/scopes
 
 import std/[asyncdispatch, json, options, os, strutils]
 
@@ -135,10 +144,30 @@ func missingSettings*(s: LicensingSettings): seq[string] =
   if s.audience.len == 0: result.add "the audience"
   if s.serverUrl.len == 0: result.add "the licensing server's URL"
 
+const UserOrganisationScope* = "urn:zitadel:iam:user:resourceowner"
+  ## Asks for the user's organisation in the access token (header).
+
+proc accessTokenNamesUserOrganisation*(accessToken: string): bool =
+  ## Whether an access token carries the user's organisation
+  ## (`urn:zitadel:iam:user:resourceowner:id`, what `UserOrganisationScope`
+  ## asks for). Read without checking the signature: the licensing server
+  ## verified the token and refused it, and this only chooses what the user
+  ## is told about that refusal. An unreadable token answers false.
+  if accessToken.len > MaxCompactJwsLen: return false
+  let parts = accessToken.split('.')
+  if parts.len != 3: return false
+  try:
+    let id = parseJson(decodeSegment(parts[1])){UserOrganisationScope & ":id"}
+    result = id != nil and id.kind == JString and id.getStr.len > 0
+  except CatchableError:
+    result = false
+
 func licensingScopes*(audience: string): string =
-  ## `oidc.DefaultScopes` plus Zitadel's project-audience scope (header).
+  ## `oidc.DefaultScopes` plus Zitadel's project-audience scope and its
+  ## user-organisation scope (header).
   doAssert audience.len > 0, "the licensing audience has no default"
-  DefaultScopes & " urn:zitadel:iam:org:project:id:" & audience & ":aud"
+  DefaultScopes & " urn:zitadel:iam:org:project:id:" & audience & ":aud " &
+    UserOrganisationScope
 
 func settingsOrDefaults*(stored, defaults: LicensingSettings): LicensingSettings =
   ## The stored settings, or the build's when nothing is stored. As one set:
@@ -209,6 +238,13 @@ proc hasLicensingSession*(rc: RemoteConfig): bool =
 proc licensingSessionLapsed*(rc: RemoteConfig): bool =
   ## Whether the issuer refused the stored session the last time it was used.
   rc.readConfigValue(LicensingLapsedKey) == "1"
+
+proc markLicensingSessionLapsed*(rc: RemoteConfig) =
+  ## The stored session cannot be used again, and only `ct login` mends it:
+  ## said by `licensingSessionLapsed` until the next grant succeeds. For a
+  ## refusal by the licensing server that a renewal cannot cure (a session
+  ## signed in before the client asked for what the server now needs).
+  rc.saveConfigValue(LicensingLapsedKey, "1")
 
 proc licensingEmail*(rc: RemoteConfig): string =
   rc.readConfigValue(LicensingEmailKey)

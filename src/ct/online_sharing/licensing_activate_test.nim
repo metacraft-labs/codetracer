@@ -18,7 +18,7 @@ import ./remote_config
 import ./licensing_activate
 import ../identity/licensing_session
 
-const ExpectedAssertions = 95
+const ExpectedAssertions = 111
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -152,6 +152,67 @@ suite "ct activate against the licensing server":
     ck r.lines[0].contains("ct login")
     ck rec.calls == @[("", true)]            # what is here already still applies
     ck not r.lines.join("\n").contains(PlantedRefresh)
+
+  test "a sign-in without the user's organisation asks for a new sign-in, and stays lapsed":
+    # a session signed in before the client asked for the organisation: the
+    # renewal keeps its old scopes, so the retry is refused the same way
+    let rc = signedInConfig()
+    let refusal = response(401, """{"error":"invalid_token","error_description":"wrong_organization"}""",
+      @[HttpHeader(name: "WWW-Authenticate",
+        value: "Bearer error=\"invalid_token\", error_description=\"wrong_organization\"")])
+    let fake = newFakeHttp(@[refusal,
+      response(200, discoveryDoc()), response(200, tokenAnswer("AT-2")),
+      refusal])
+    let rec = Recorded(report: %*{"outcome": "kept", "in_force": licence(3),
+                                  "staged": [], "refused": []})
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                installer(rec), 1_100)
+    ck fake.requests.len == 4
+    ck r.exitCode == ActivateExitSignIn
+    ck r.lines[0].contains("Run `ct login` to sign in again")
+    ck r.lines[0].contains("renewing it cannot add that")
+    ck not r.lines[0].contains("wrong_organization")
+    ck rec.calls == @[("", true)]            # what is here already still applies
+    # every later command says so too, until the next sign-in
+    ck rc.licensingSessionLapsed
+
+  test "a token that names an organisation the server does not serve is not a lapsed sign-in":
+    # the scope was granted, so signing in again cannot help: no `ct login`
+    # advice, and later commands do not say the sign-in lapsed
+    let rc = signedInConfig()
+    let named = b64url("""{"alg":"RS256","kid":"k"}""") & "." &
+      b64url("""{"urn:zitadel:iam:user:resourceowner:id":"100000000000000001"}""") &
+      ".c2ln"
+    let refusal = response(401, "", @[HttpHeader(name: "WWW-Authenticate",
+      value: "Bearer error=\"invalid_token\", error_description=\"wrong_organization\"")])
+    let fake = newFakeHttp(@[refusal,
+      response(200, discoveryDoc()), response(200, tokenAnswer(named)),
+      refusal])
+    let rec = Recorded(report: %*{"outcome": "kept", "in_force": licence(3),
+                                  "staged": [], "refused": []})
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                installer(rec), 1_100)
+    ck fake.requests.len == 4
+    ck r.exitCode == ActivateExitSignIn
+    ck r.lines[0].contains("does not serve licences to accounts of the organisation")
+    ck not r.lines[0].contains("ct login")
+    ck rec.calls == @[("", true)]            # what is here already still applies
+    ck not rc.licensingSessionLapsed
+
+  test "another refused token does not mark the sign-in lapsed":
+    let rc = signedInConfig()
+    let refusal = response(401, "", @[HttpHeader(name: "WWW-Authenticate",
+      value: "Bearer error=\"invalid_token\", error_description=\"wrong_client\"")])
+    let fake = newFakeHttp(@[refusal,
+      response(200, discoveryDoc()), response(200, tokenAnswer("AT-2")),
+      refusal])
+    let rec = Recorded(report: %*{"outcome": "kept", "in_force": licence(3),
+                                  "staged": [], "refused": []})
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                installer(rec), 1_100)
+    ck r.exitCode == ActivateExitSignIn
+    ck r.lines[0].contains("did not accept your sign-in (wrong_client)")
+    ck not rc.licensingSessionLapsed
 
   test "an unavailable server keeps the licence and still applies what is staged":
     let rc = signedInConfig()
