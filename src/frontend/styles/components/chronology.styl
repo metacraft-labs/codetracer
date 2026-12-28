@@ -101,7 +101,8 @@
   min-width: 0
   max-width: 100%
 
-// Recessed-track segmented toggle (`High-level` | `All`) matching state.styl / event_log.styl
+// Segmented toggle (`High-level` | `All`): the shared tab track's look
+// (`segmented-tabs()`, shared_widgets.styl) — outline only, no fill (D-132).
 .ct-chron-importance
   display: inline-flex
   align-items: center
@@ -112,8 +113,8 @@
   height: SEGMENTED_TRACK_HEIGHT
   padding: 0.125rem
   box-sizing: border-box
-  background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-primary-tertiary)
-  border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
+  background-color: transparent
+  border: CONTROL_BORDER_WIDTH solid SEGMENTED_TRACK_BORDER
   border-radius: CONTROL_RADIUS
 
 .ct-chron-imp-tab
