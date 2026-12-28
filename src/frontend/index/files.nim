@@ -27,6 +27,19 @@ proc showSaveDialog(dialog: JsObject, browserWindow: JsObject, options: JsObject
   ## module awaits and neither has a Nim wrapper anywhere else.
 proc getClass(icons: js, name: cstring, options: js): Future[cstring] {.importjs: "#.getClass(#,#)".}
 
+proc customIconForExt(name: string): string =
+  ## Return the icon class for file extensions that ``@exuanbo/file-icons-js``
+  ## does not cover.  Mirrors the ``ICON_MAP`` entries in
+  ## ``ui/filesystem.nim`` for the same extensions (kept in sync by hand).
+  ## Returns "" when the extension has no custom mapping.
+  let dotIdx = name.rfind('.')
+  if dotIdx < 0:
+    return ""
+  let ext = name[dotIdx + 1 .. ^1].toLowerAscii()
+  case ext
+  of "nr": "custom-noir-icon"
+  else: ""
+
 when defined(ctIndex) or defined(ctTest) or defined(ctInCentralExtensionContext):
   proc pathExists*(path: cstring): Future[bool] {.async.} =
     var hasAccess: JsObject
@@ -282,11 +295,17 @@ proc loadFile(
                                      payloadPath: payloadPath))
 
   elif cast[bool](data.isFile()) or cast[bool](data.isSymbolicLink()):
-    let icon = await fileIcons.getClass(name, js{})
+    # ``getClass`` resolves to a CSS class string, or ``false`` (the boolean)
+    # when the library does not recognise the file type.  Stringify so the
+    # Nim ``len`` check works, then reject the ``"false"`` sentinel so the
+    # custom map below gets a clean "no match" signal.
+    let fileIconsClass = $(await fileIcons.getClass(name, js{}))
+    let icon = if fileIconsClass.len > 0 and fileIconsClass != "false": fileIconsClass
+               else: customIconForExt($name)
     res = CodetracerFile(
       text: name,
       children: @[],
-      icon: $icon,
+      icon: icon,
       index: index,
       parentIndices: parentIndices,
       original: CodetracerFileData(text: name, path: path,
