@@ -1,6 +1,7 @@
 ## The fonts of `loadDefaultFontPack` come from `$CODETRACER_FONT_DIR`, the
-## checkout the caller names, and the installed program's own folders. No other
-## folder of CodeTracer fonts is searched.
+## checkout the caller names, and the installed program's own folders; those of
+## the GPUI front-end from the first and the last. No other folder of CodeTracer
+## fonts is searched.
 ##
 ## No mocks: this program is copied into a small installation, started there as
 ## a child with its own environment and working folder, and prints the name and
@@ -10,6 +11,7 @@
 
 import std/[os, osproc, strtabs, strutils, tempfiles, unittest]
 
+import font_folders
 import rich_html/truetype_raster
 
 const
@@ -35,6 +37,16 @@ proc putFace(folder: string; face = RealFace) =
   createDir(folder)
   copyFile(face, folder / FaceName)
 
+template withFontDir(folder: string; body: untyped) =
+  let had = existsEnv("CODETRACER_FONT_DIR")
+  let old = getEnv("CODETRACER_FONT_DIR")
+  putEnv("CODETRACER_FONT_DIR", folder)
+  try:
+    body
+  finally:
+    if had: putEnv("CODETRACER_FONT_DIR", old)
+    else: delEnv("CODETRACER_FONT_DIR")
+
 proc loadedAs(face: string): string = "face=" & FaceName & " " & $getFileSize(face)
 
 suite "where the fonts are looked for":
@@ -52,17 +64,19 @@ suite "where the fonts are looked for":
       copyFile(RealFace, others / name)
     copyFileWithPermissions(getAppFilename(), program)
 
-    proc loaded(hint = ""): string =
+    proc started(args: seq[string]; fontDir: string): string =
       var env = newStringTable()
       for k, v in envPairs():
         env[k] = v
-      env["CODETRACER_FONT_DIR"] = others
-      let args = if hint.len > 0: @[ProbeArg, hint] else: @[ProbeArg]
+      env["CODETRACER_FONT_DIR"] = fontDir
       let (output, code) = execCmdEx(quoteShellCommand(@[program] & args),
                                      env = env, workingDir = work)
       check code == 0
       check "face=" in output
       output.strip
+
+    proc loaded(hint = ""): string =
+      started(if hint.len > 0: @[ProbeArg, hint] else: @[ProbeArg], others)
   teardown:
     removeDir(dir)
 
@@ -106,13 +120,34 @@ suite "where the fonts are looked for":
       # Without one, the monospace face is the proportional one given above.
       found == "face= " & $getFileSize(RealFace)
 
-  when not defined(windows):
-    test "no folder outside the installation":
-      let other = "/tmp" / "codetracer-seq-v2"
-      # One that is there already is not written to or deleted.
-      let mine = not existsOrCreateDir(other)
-      try:
-        if mine: putFace(other / DesignSystem / InDesignSystem, OtherFace)
-        check loaded() != loadedAs(OtherFace)
-      finally:
-        if mine: removeDir(other)
+  test "only the configured and installed folders are searched":
+    for folder in [dir / "elsewhere", dir / "app", dir / "app/bin"]:
+      putFace(folder / DesignSystem / InDesignSystem, OtherFace)
+    check loaded() != loadedAs(OtherFace)
+
+  test "a relative $CODETRACER_FONT_DIR is ignored, with one warning":
+    putFace(work / "given", OtherFace)
+    putFace(dir / "app/share/codetracer/fonts")
+    let output = started(@[ProbeArg], fontDir = "given")
+    check loadedAs(RealFace) in output
+    check output.count("CODETRACER_FONT_DIR=given is ignored") == 1
+
+suite "where the GPUI front-end looks for a font":
+  test "the configured folder, then the package's":
+    withFontDir(getTempDir() / "given"):
+      check designFontCandidates(FaceName)[0 .. 1] == @[
+        getTempDir() / "given" / FaceName,
+        getAppDir().parentDir / "share/codetracer/fonts" / FaceName]
+
+  test "the checkout it was built from only when the build asks for it":
+    for file in [FaceName, "SpaceGrotesk-Regular.otf"]:
+      var fromCheckout = 0
+      for path in designFontCandidates(file):
+        if path.startsWith(RepoRoot / DesignSystem): inc fromCheckout
+      check fromCheckout == (when defined(ctCheckoutFonts): 1 else: 0)
+
+  test "a relative $CODETRACER_FONT_DIR is ignored":
+    withFontDir("given"):
+      for path in designFontCandidates(FaceName):
+        check path.isAbsolute
+        check "given" notin path.splitPath.head.splitPath.tail

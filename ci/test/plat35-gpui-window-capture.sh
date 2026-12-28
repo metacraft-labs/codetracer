@@ -39,7 +39,7 @@ mkdir -p "${OUT}"
 	"cd rust && CARGO_TARGET_DIR='${target}' cargo build -q --features gpui-backend &&
 	 printf '%s' \"\$LD_LIBRARY_PATH\" > '${OUT}/gpui.ld-path'") ||
 	fail "could not build isonim-gpui's windowed shim"
-nim c --hints:off --warnings:off --mm:orc -d:release \
+nim c --hints:off --warnings:off --mm:orc -d:release -d:ctCheckoutFonts \
 	--path:src/frontend/viewmodel \
 	--nimcache:build/nimcache/codetracer-gpui-window \
 	"-d:gpuiShimPath=${shim}" \

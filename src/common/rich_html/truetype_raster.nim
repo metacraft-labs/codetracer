@@ -17,6 +17,8 @@
 
 import std/[algorithm, math, os, strutils, tables]
 
+import ../font_folders
+
 type
   TtfFont* = ref object
     data*: seq[byte]
@@ -559,10 +561,8 @@ proc installedFontRoots(): seq[string] =
   ## beside the stylesheets with the design system's own sub-folders
   ## (scripts/package-design-system-fonts.py), which are next to `bin/` on Linux
   ## and next to the program on macOS and Windows.
-  ## Nothing when that folder is not known by its full path: a relative one would
-  ## name places in the current folder.
-  let own = getAppDir()
-  if not own.isAbsolute: return @[]
+  let own = programFolder()
+  if own.len == 0: return @[]
   @[
     own.parentDir / "share" / "codetracer" / "fonts",
     own.parentDir / "frontend" / "styles" / "design-system-fonts",
@@ -575,7 +575,7 @@ proc loadDefaultFontPack*(repoRootHint = ""): FontPack =
   ## installed program keeps them. Falls back to the system's DejaVuSans /
   ## DejaVuSansMono.
   let pack = FontPack(cache: initTable[GlyphCacheKey, CachedGlyph]())
-  let envDir = getEnv("CODETRACER_FONT_DIR")
+  let envDir = configuredFontDir()
   var roots: seq[string] = @[]
   if envDir.len > 0: roots.add envDir
   if repoRootHint.len > 0:

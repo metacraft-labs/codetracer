@@ -70,7 +70,7 @@ cd "${root}"
 # with is taken over it (`ctf-p1b-web-capture.sh` refuses any other set), and
 # a workspace that holds the private set would otherwise embed that one here
 # (`fixture_source.nim`'s compile-time choice) and compare different data.
-AGENT_HARBOR_FIXTURES=synthetic nim c --hints:off --warnings:off --mm:orc -d:release \
+AGENT_HARBOR_FIXTURES=synthetic nim c --hints:off --warnings:off --mm:orc -d:release -d:ctCheckoutFonts \
 	--path:src/frontend/viewmodel \
 	--nimcache:build/nimcache/codetracer-gpui-story \
 	"-d:gpuiShimPath=${shim}" \

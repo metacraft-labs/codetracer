@@ -34,7 +34,7 @@ BIN="${BIN:-${OUT}/codetracer-gpui-window}"
 mkdir -p "${OUT}"
 echo "tree $(git rev-parse --short=11 HEAD) dirty: $(git status --porcelain --untracked-files=no | tr '\n' ' '); isonim-gpui $(git -C "$I" rev-parse --short HEAD); load $(cut -d' ' -f1-3 /proc/loadavg)"
 if [ ! -x "${BIN}" ] || [ "${REBUILD:-1}" = 1 ]; then
-	ISONIM_GPUI_SRC="${I}/src" nim c --hints:off --warnings:off --mm:orc -d:release \
+	ISONIM_GPUI_SRC="${I}/src" nim c --hints:off --warnings:off --mm:orc -d:release -d:ctCheckoutFonts \
 		--path:src/frontend/viewmodel --nimcache:"${OUT}/nimcache" \
 		-d:gpuiShimPath="${SHIM}" -o:"${BIN}" src/frontend/gpui/main.nim \
 		>"${OUT}/build.log" 2>&1
