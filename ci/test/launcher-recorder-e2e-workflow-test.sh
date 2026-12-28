@@ -773,7 +773,7 @@ check_contract() {
 		passed_secrets="$(caller_secrets "$caller")"
 		while IFS= read -r name; do
 			[ -z "$name" ] && continue
-			if ! cut -f1 <<<"$passed_secrets" | grep -qx -- "$name"; then
+			if ! grep -qx -- "$name" <<<"$(cut -f1 <<<"$passed_secrets")"; then
 				echo "$label: does not pass secret '$name', which the reusable workflow reads; it cannot see the caller's secrets otherwise"
 				bad=1
 			fi

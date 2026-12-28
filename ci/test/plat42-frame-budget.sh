@@ -121,7 +121,7 @@ if [ "${DARWIN}" = "0" ]; then
 	grep -q 'gpui_frame_count' <<<"$(nm -D --defined-only "${WINDOWED_SHIM}" 2>/dev/null)" ||
 		fail "${WINDOWED_SHIM} predates the frame-timing ABI; rebuild it"
 else
-	nm -gU "${WINDOWED_SHIM}" 2>/dev/null | grep -q '_gpui_frame_count$' ||
+	grep -q '_gpui_frame_count$' <<<"$(nm -gU "${WINDOWED_SHIM}" 2>/dev/null)" ||
 		fail "${WINDOWED_SHIM} predates the frame-timing ABI; rebuild it"
 fi
 # A binary built with `-d:gpuiShimPath=<windowed shim>` loads its own shim and

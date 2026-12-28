@@ -77,7 +77,7 @@ if [ "${rc}" = 124 ]; then
 else
 	ok "the runner ended in ${took} s (exit ${rc})"
 fi
-if printf '%s\n' "${out}" | grep -q "test_lane_relay_stub.nim"; then
+if grep -q "test_lane_relay_stub.nim" <<<"${out}"; then
 	ok "it reported its file"
 else
 	bad "it did not report its file:"
