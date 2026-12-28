@@ -42,7 +42,7 @@ ext-tint(pct, toward = transparent)
   unquote("color-mix(in srgb, var(--ct-ext-color, %s) %s, %s)" % (colors-brand-500 pct toward))
 EXT_MONOGRAM_FILL = by-mode(ext-tint(18%), ext-tint(12%))
 EXT_MONOGRAM_LINE = by-mode(ext-tint(50%), ext-tint(40%))
-EXT_MONOGRAM_TEXT = by-mode(ext-tint(45%, #ffffff), ext-tint(70%, #000000))
+EXT_MONOGRAM_TEXT = by-mode(ext-tint(45%, colors-base-white), ext-tint(70%, colors-base-black))
 
 .ct-extensions-page
   // The list | detail split stacks on a narrow page (below).
