@@ -263,11 +263,19 @@ export function javascriptSpecSkipReason(): string | null {
 export function beamRecorderUnavailableReason(): string | null {
   const env = process.env.CODETRACER_BEAM_RECORDER_BIN;
   if (env && fs.existsSync(env)) {
+    // Beam recorder binary is explicitly provided; also need `mix` for project setup.
+    if (findOnPath("mix") === null) {
+      return "mix not on PATH (Beam spec needs Elixir/mix to build the BEAM fixture project)";
+    }
     return null;
   }
   const sibling = path.resolve(__dirname, "../../../../..", "codetracer-beam-recorder");
   const siblingBin = path.join(sibling, "scripts", "prepare-beam-fixtures.sh");
   if (fs.existsSync(siblingBin)) {
+    // Sibling recorder is checked out but the BEAM fixture project needs `mix`.
+    if (findOnPath("mix") === null) {
+      return "mix not on PATH (Beam spec needs Elixir/mix to build the BEAM fixture project)";
+    }
     return null;
   }
   return "codetracer-beam-recorder not found " +
@@ -285,10 +293,18 @@ export function beamSpecSkipReason(): string | null {
 export function phpRecorderUnavailableReason(): string | null {
   const env = process.env.CODETRACER_PHP_RECORDER_PATH;
   if (env && fs.existsSync(env)) {
+    // PHP recorder binary is explicitly provided; also need `php` for the fixture.
+    if (findOnPath("php") === null) {
+      return "php not on PATH (PHP spec needs the php interpreter to run the fixture)";
+    }
     return null;
   }
   const sibling = path.resolve(__dirname, "../../../../..", "codetracer-php-recorder");
   if (fs.existsSync(sibling)) {
+    // Sibling recorder is checked out but we also need `php` itself.
+    if (findOnPath("php") === null) {
+      return "php not on PATH (PHP spec needs the php interpreter to run the fixture)";
+    }
     return null;
   }
   return "codetracer-php-recorder not found " +

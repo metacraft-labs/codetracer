@@ -96,14 +96,19 @@ if (process.platform === "linux" && !process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_
   // (liblldb.so.16 is only on LD_LIBRARY_PATH inside the nix dev shell).
   // Gate both the RR backend path and the native-replay cmd on this check
   // so ct record never invokes the binary on a machine where it cannot run.
+  //
+  // Use a real exec check rather than ldd: ldd resolves against the current
+  // LD_LIBRARY_PATH, which is correct when this config runs, but Electron
+  // strips LD_LIBRARY_PATH before spawning subprocesses on NixOS.  Running
+  // the binary itself with --help catches that failure before the tests do.
   const rrBackendDir = path.join(workspaceRoot, "codetracer-native-backend");
   const ctNativeReplayBin = path.join(rrBackendDir, "target/debug/ct-native-replay");
   let nativeReplayCanLoad = false;
   if (fs.existsSync(ctNativeReplayBin)) {
     try {
       const { execSync } = require("child_process");
-      const lddOut = execSync(`ldd "${ctNativeReplayBin}" 2>&1`, { encoding: "utf8", stdio: "pipe" });
-      nativeReplayCanLoad = !lddOut.includes("not found");
+      execSync(`"${ctNativeReplayBin}" --help 2>&1`, { encoding: "utf8", stdio: "pipe", timeout: 5000 });
+      nativeReplayCanLoad = true;
     } catch {
       nativeReplayCanLoad = false;
     }
@@ -146,17 +151,13 @@ if (process.platform === "linux" && !process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_
     "CODETRACER_RUBY_RECORDER_PATH",
     "codetracer-ruby-recorder/gems/codetracer-ruby-recorder/bin/codetracer-ruby-recorder",
   );
-  // The Python recorder is built against a pinned CPython (3.12) in the
-  // recorder's own venv. The venv exposes a codetracer-python-recorder entry-
-  // point script that is what CODETRACER_PYTHON_RECORDER_PATH must point at.
-  setIfMissing(
-    "CODETRACER_PYTHON_RECORDER_PATH",
-    "codetracer-python-recorder/.venv/bin/codetracer-python-recorder",
-  );
-  // ct checks whether codetracer_python_recorder is importable from the
-  // selected interpreter. Point it to the venv's Python 3.12 so both the
-  // recorder-path check and the module-importability check use the same
-  // CPython minor version the recorder was compiled against.
+  // Point ct at the venv's Python 3.12 so it imports codetracer_python_recorder
+  // as `python3 -m codetracer_python_recorder` (the module-based path).  This
+  // is more reliable than CODETRACER_PYTHON_RECORDER_PATH: that sets an entry-
+  // point script whose shebang names an absolute path into the Nix store; if
+  // the store path disappears (GC, re-creation of the venv) the exec fails with
+  // ENOENT even though the script file still exists, while the interpreter path
+  // stays valid because it is the symlink target, not the store entry.
   setIfMissing(
     "CODETRACER_PYTHON_INTERPRETER",
     "codetracer-python-recorder/.venv/bin/python3",
