@@ -36,6 +36,10 @@
 ##     record` typed in the shell is this CodeTracer's.
 
 import std/[base64, json, options, os, strutils, times]
+when defined(windows):
+  import std/tempfiles
+else:
+  import std/posix
 
 import nim_pty
 
@@ -91,6 +95,16 @@ proc resolveShell(opts: ShellSessionOptions): string =
   if result.len == 0:
     result = findExe("sh")
 
+proc createSessionDir(): string =
+  ## A new folder for one session, never one that was there already; on POSIX
+  ## only its user can enter it (`mkdtemp`: mode 0700).
+  when defined(windows):
+    result = createTempDir("codetracer-shell-", "")
+  else:
+    result = getTempDir() / "codetracer-shell-XXXXXX"
+    if mkdtemp(result.cstring).isNil:
+      raiseOSError(osLastError(), "no folder for the shell session in " & getTempDir())
+
 proc startShellSession*(opts: ShellSessionOptions): ShellSession =
   ## Spawn the shell. Raises `PtyError` / `OSError` when it cannot start.
   let program = resolveShell(opts)
@@ -98,44 +112,50 @@ proc startShellSession*(opts: ShellSessionOptions): ShellSession =
     raise newException(OSError, "no shell to run: neither $SHELL, bash nor sh was found")
   inc sessionCounter
   let id = getCurrentProcessId() * 1000 + sessionCounter
-  let dir = getTempDir() / ("codetracer-shell-" & $id)
-  createDir(dir)
-  let report = dir / "events.jsonl"
-  writeFile(report, "")
-  var env: seq[(string, string)] = @[]
-  var path = getEnv("PATH")
-  if opts.ctBinDir.len > 0:
-    path = opts.ctBinDir & PathSep & path
-  for k, v in envPairs():
-    if k in ["PATH", "TERM", "CODETRACER_SHELL_ID", "CODETRACER_SESSION_ID",
-             "CODETRACER_SHELL_REPORT_FILE", "CODETRACER_SHELL_BASH_LOG_FILE",
-             "CODETRACER_SHELL_SOCKET", "CODETRACER_SHELL_ADDRESS",
-             "CODETRACER_RECORDING",
-             # The front-end's own test marker: it makes `ct record` print a
-             # line for a UI test's harness, which the user's shell is not.
-             "CODETRACER_IN_UI_TEST"]:
-      continue
-    env.add (k, v)
-  env.add ("PATH", path)
-  env.add ("TERM", "xterm-256color")
-  env.add ("CODETRACER_SHELL_ID", $id)
-  env.add ("CODETRACER_SESSION_ID", $id)
-  env.add ("CODETRACER_SHELL_REPORT_FILE", report)
-  env.add ("CODETRACER_SHELL_BASH_LOG_FILE", dir / "line")
-  for (k, v) in opts.extraEnv:
-    var replaced = false
-    for e in env.mitems:
-      if e[0] == k:
-        e[1] = v
-        replaced = true
-    if not replaced:
+  let dir = createSessionDir()
+  try:
+    let report = dir / "events.jsonl"
+    writeFile(report, "")
+    var env: seq[(string, string)] = @[]
+    var path = getEnv("PATH")
+    if opts.ctBinDir.len > 0:
+      path = opts.ctBinDir & PathSep & path
+    for k, v in envPairs():
+      if k in ["PATH", "TERM", "CODETRACER_SHELL_ID", "CODETRACER_SESSION_ID",
+               "CODETRACER_SHELL_REPORT_FILE", "CODETRACER_SHELL_BASH_LOG_FILE",
+               "CODETRACER_SHELL_SOCKET", "CODETRACER_SHELL_ADDRESS",
+               "CODETRACER_RECORDING",
+               # The front-end's own test marker: it makes `ct record` print a
+               # line for a UI test's harness, which the user's shell is not.
+               "CODETRACER_IN_UI_TEST"]:
+        continue
       env.add (k, v)
-  let args = (if opts.args.len == 0: @["-i"] else: opts.args)
-  result = ShellSession(id: id, dir: dir, reportPath: report)
-  result.pty = spawnPty(program, args, env,
-                        SpawnOptions(cols: max(1, opts.cols),
-                                     rows: max(1, opts.rows),
-                                     cwd: opts.cwd))
+    env.add ("PATH", path)
+    env.add ("TERM", "xterm-256color")
+    env.add ("CODETRACER_SHELL_ID", $id)
+    env.add ("CODETRACER_SESSION_ID", $id)
+    env.add ("CODETRACER_SHELL_REPORT_FILE", report)
+    env.add ("CODETRACER_SHELL_BASH_LOG_FILE", dir / "line")
+    for (k, v) in opts.extraEnv:
+      var replaced = false
+      for e in env.mitems:
+        if e[0] == k:
+          e[1] = v
+          replaced = true
+      if not replaced:
+        env.add (k, v)
+    let args = (if opts.args.len == 0: @["-i"] else: opts.args)
+    result = ShellSession(id: id, dir: dir, reportPath: report)
+    result.pty = spawnPty(program, args, env,
+                          SpawnOptions(cols: max(1, opts.cols),
+                                       rows: max(1, opts.rows),
+                                       cwd: opts.cwd))
+  except CatchableError:
+    # What went wrong first is what the caller hears of.
+    let first = getCurrentException()
+    try: removeDir(dir)
+    except CatchableError: discard
+    raise first
 
 proc drainOutput(s: ShellSession; firstWaitMs: int; into: var seq[JsonNode]): bool =
   ## Read what the pty holds — waiting up to `firstWaitMs` for the first byte,
