@@ -95,6 +95,8 @@ type
     graphCells*: seq[VCSGraphCell] ## branch-graph columns for this row
     dotLane*: int                        ## column of the commit dot (-1 = none)
     connectors*: seq[VCSGraphConnector]  ## merge/fork connectors for this row
+    dotStartsLane*: bool ## the dot opens its line (a branch tip): no line above it
+    dotEndsLane*: bool   ## the dot closes its line (a root commit): no line below it
 
   VCSFileRow* = object
     status*: string
@@ -323,7 +325,8 @@ proc `==`*(a, b: VCSCommitRow): bool {.noSideEffect.} =
     a.relativeTime == b.relativeTime and a.date == b.date and
     a.author == b.author and a.fullHash == b.fullHash and
     a.graphCells == b.graphCells and
-    a.dotLane == b.dotLane and a.connectors == b.connectors
+    a.dotLane == b.dotLane and a.connectors == b.connectors and
+    a.dotStartsLane == b.dotStartsLane and a.dotEndsLane == b.dotEndsLane
 
 proc `==`*(a, b: VCSFileRow): bool {.noSideEffect.} =
   a.status == b.status and a.path == b.path and

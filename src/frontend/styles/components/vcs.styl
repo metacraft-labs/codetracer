@@ -430,13 +430,23 @@ vcs-toolbar-label()
   bottom: 0
   width: var(--vcs-gc-stroke)
 
-// Bottom-half-only bar: used on the first (newest) commit so that no line
-// appears above the topmost dot.
+// Bottom-half-only bar: used on the first (newest) commit and on a branch
+// tip so that no line appears above the dot.
 .vcs-gc-line-bot
   position: absolute
   left: calc(50% - var(--vcs-gc-stroke) / 2)
   top: 50%
   bottom: 0
+  width: var(--vcs-gc-stroke)
+
+// Top-half-only bar: the line comes down into the dot and ends there — used
+// on the last commit in the list and on a root commit, so the line always
+// ends at a dot instead of running on below it.
+.vcs-gc-line-top
+  position: absolute
+  left: calc(50% - var(--vcs-gc-stroke) / 2)
+  top: 0
+  bottom: 50%
   width: var(--vcs-gc-stroke)
 
 // Dot centred on the row (gckDot lane).
