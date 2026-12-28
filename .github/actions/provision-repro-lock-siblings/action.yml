@@ -421,6 +421,9 @@ runs:
             nix develop .#ci --command bash -c \
               'cd ci/test/siblings && exec repro develop --all --only="$1" --reset --into="$2"' \
               provision-test-siblings "${test_siblings}" "${siblings_root}"
+            # The recorders among them bring locks of their own, by which
+            # reprobuild judges the same siblings when it compiles a recorder.
+            bash ci/reprobuild-pinned-siblings-reachable.sh "${siblings_root}"
           fi
 
     # One package catalog for the whole graph. reprobuild compiles a solve's

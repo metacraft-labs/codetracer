@@ -1367,7 +1367,29 @@ proc requestWindow*(vm: FlowVM;
   let vmRef = vm
   let done = proc(applied: bool) =
     if not onDone.isNil: onDone(applied)
-  onComplete(store.backend.send("ct/load-flow", args),
+  let failed = proc(message: string) =
+    dec vmRef.repliesOwed
+    if vmRef.sentCallFlows != sentAs:
+      # A newer request owns the panel (see the refusal case below).
+      done(false)
+      return
+    # A failed flow load must not leave the panel claiming to still be
+    # loading forever, and must not leave a stale window's loop shape in
+    # place attributed to the new position.
+    vmRef.loops.val = @[]
+    vmRef.focusedLoop.val = -1
+    vmRef.iterationCount.val = 0
+    vmRef.loadingState.val = lsError
+    done(false)
+  let sending =
+    try: store.backend.send("ct/load-flow", args)
+    except CatchableError as e:
+      # A transport that raises instead of answering (the terminal hosts'
+      # stdio backend, on a stall or an interrupt): the load fails as a
+      # transport failure would, and the error goes on to the caller.
+      failed(e.msg)
+      raise
+  onComplete(sending,
     proc(response: JsonNode) =
       dec vmRef.repliesOwed
       # The window arrives on the queued `ct/updated-flow` event, and the reply
@@ -1412,20 +1434,7 @@ proc requestWindow*(vm: FlowVM;
         return
       vmRef.loadingState.val = lsError
       done(false),
-    proc(message: string) =
-      dec vmRef.repliesOwed
-      if vmRef.sentCallFlows != sentAs:
-        # As above: a newer request owns the panel.
-        done(false)
-        return
-      # A failed flow load must not leave the panel claiming to still be
-      # loading forever, and must not leave a stale window's loop shape in
-      # place attributed to the new position.
-      vmRef.loops.val = @[]
-      vmRef.focusedLoop.val = -1
-      vmRef.iterationCount.val = 0
-      vmRef.loadingState.val = lsError
-      done(false))
+    failed)
 
 proc requestDiffFlow*(vm: FlowVM;
                       onDone: proc(applied: bool) {.closure.} = nil) =
@@ -1445,9 +1454,19 @@ proc requestDiffFlow*(vm: FlowVM;
   inc vm.sentDiffFlows
   inc vm.repliesOwed
   let sentAs = vm.sentDiffFlows
-  onComplete(vm.store.backend.send("ct/load-flow", %*{
-      "flowMode": FlowModeWireDiff,
-      "location": {"path": "", "line": 0, "rrTicks": 0, "callstackDepth": 0}}),
+  let failed = proc(message: string) =
+    dec vmRef.repliesOwed
+    if vmRef.sentDiffFlows == sentAs:
+      vmRef.diffLoadingState.val = lsError
+    done(false)
+  let sending =
+    try: vm.store.backend.send("ct/load-flow", %*{
+        "flowMode": FlowModeWireDiff,
+        "location": {"path": "", "line": 0, "rrTicks": 0, "callstackDepth": 0}})
+    except CatchableError as e:
+      failed(e.msg)   # as in `requestWindow`
+      raise
+  onComplete(sending,
     proc(response: JsonNode) =
       dec vmRef.repliesOwed
       if vmRef.answeredDiffFlows != answeredBefore:
@@ -1467,11 +1486,7 @@ proc requestDiffFlow*(vm: FlowVM;
       if vmRef.sentDiffFlows == sentAs:
         vmRef.diffLoadingState.val = lsError
       done(false),
-    proc(message: string) =
-      dec vmRef.repliesOwed
-      if vmRef.sentDiffFlows == sentAs:
-        vmRef.diffLoadingState.val = lsError
-      done(false))
+    failed)
 
 proc flowEventsOwed*(vm: FlowVM): bool =
   ## Whether a flow request this ViewModel sent may still be answered on a

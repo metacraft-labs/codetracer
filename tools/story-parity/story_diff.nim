@@ -41,7 +41,8 @@ func band(d: int): Band =
 
 proc load(path: string): DecodedPng =
   if not fileExists(path): quit("story_diff: no image at " & path, 2)
-  decodePng(readFile(path))
+  try: decodePng(readFile(path))
+  except PngDecodeError as e: quit("story_diff: " & path & ": " & e.msg, 2)
 
 proc main() =
   var paths: seq[string]

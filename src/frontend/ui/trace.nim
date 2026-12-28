@@ -16,6 +16,7 @@ from ./editor_points import gutterMarkFor, breakpointsInFile, EditorMark, emNone
   emBreakpointTracepoint,
   emBreakpointDisabled, emTracepoint
 import ./presented_value
+import ./trace_table_cells
 from ./plugin_hooks import pluginEditorMarks, PluginEditorMark
 import ./editor_surface
 import ../view_vocabulary/editor_replay_classes
@@ -913,16 +914,8 @@ proc renderTableResults(
 
     if not element.isNil and element.toJs.length.to(int) > 0:
       # traceSession.tracepoints[self.indexInSession].lastRender += results.len
-      var columns = @[
-        js{
-          className: cstring"direct-location-rr-ticks",
-          data: cstring"directLocationRRTicks",
-        },
-        js{
-          className: cstring"trace-values",
-          data: cstring"content",
-        }
-      ]
+      # Every column renders its recorded text escaped (`trace_table_cells`).
+      let columns = traceTableColumns()
 
       self.dataTable.context = element.DataTable(
         js{

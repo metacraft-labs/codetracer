@@ -755,7 +755,7 @@ tooltip is an inverse dark chip; the code editor's ground follows the panel. The
 light palette (`default_white_theme.styl`) names these tokens, never a hex, so a
 change in Figma reaches the app by regenerating the tokens. Because `raised` is
 now the lightest surface, a segmented control's track is `surface/primary/tertiary`
-in light (its selected tab stays `card`; since D-105 the brand tint), and hover panels and menus use a soft
+in light (its selected tab stays `card`; since D-105 the brand tint; since D-132 the track has no fill at all), and hover panels and menus use a soft
 ink shadow instead of the dark theme's heavy black one. Dark is unchanged.
 (Nikolay, 2026-11-18; both orders compared in the app, darker canvas kept,
 Nikolay, 2026-11-19)
@@ -769,8 +769,6 @@ src/frontend/styles/generated/mapped.styl :: colors-ui-surface-action-primary = 
 src/frontend/styles/generated/mapped-light.styl :: colors-editor-surface-primary = colors-neutral-stone-50
 src/frontend/styles/default_white_theme.styl :: BACKGROUND_COLOR=colors-ui-surface-primary-default
 src/frontend/styles/components/button.styl :: color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-color-body)
-src/frontend/styles/components/shared_widgets.styl :: background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-primary-tertiary)
-src/frontend/styles/components/event_log.styl :: background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-primary-tertiary)
 src/frontend/styles/components/auto_hide.styl :: OVERLAY_ELEVATION_SHADOW = by-mode(OVERLAY_ELEVATION_SHADOW_DARK, OVERLAY_ELEVATION_SHADOW_LIGHT)
 src/frontend/styles/components/button.styl :: color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-action-primary-hover)
 ```
@@ -2553,6 +2551,7 @@ work.
 
 6. **Tab moves between components; arrow keys move inside them.** A list, menu, set
    of tabs or dropdown is one Tab stop. Add new ones to `views/keyboard_focus.nim`.
+   A set of tabs needs no entry: any `role="tablist"` is handled there (D-134).
 7. **Entering a component.** Focus lands on the selected item, or the first.
 8. **Order follows the layout.** Left to right, top to bottom, one section at a time.
    Never use a positive `tabindex`.
@@ -4257,9 +4256,24 @@ long?" Half of it was a web address the title row already shows beside
 - **The message and Refresh are one group.** They sit at the right of the
   title row and wrap to a line of their own together, so Refresh never
   stands alone under a message that fitted beside the title (D-125).
+- **An empty list says why.** It said "No extensions match your filter."
+  for every empty list, even under All with nothing typed, so the category
+  tabs looked broken when the marketplace was simply not answering
+  (Nikolay, 2026-12-28). Now, most specific first: a search with no match
+  ("No extensions match your search."), Installed with nothing installed,
+  the marketplace not answering ("Nothing to show until the marketplace
+  answers. Try Refresh."), Updates with none ("Everything is up to date."),
+  then an empty marketplace or category (`emptyListMessage`).
+- **Tooltips too.** The Terminal's view tabs said "Alt Screen view" and
+  "Lines stream view"; now "The full screen the program drew", "This
+  recording never used the full screen" (Screen greyed) and "The output,
+  line by line" (Nikolay, 2026-12-28).
 
 ```guard
 src/frontend/viewmodel/viewmodels/extensions_page_vm.nim :: MsgMarketplaceUnreachable* = "Can't reach the marketplace."
+src/frontend/viewmodel/viewmodels/extensions_page_vm.nim :: proc emptyListMessage*(query, category: string; marketplaceFailed: bool): string =
+src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: r.createTextNode(emptyListMessage(vm))
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: TermLinesTip* = "The output, line by line"
 src/frontend/viewmodel/viewmodels/extensions_page_vm.nim :: proc plainExtensionsError*(raw: string; action: ExtensionsErrorAction;
 src/frontend/ui/extensions_page.nim :: return ExtensionsSearchReply(ok: false, error: MsgMarketplaceUnreachable)
 src/frontend/host/extensions_port_native.nim :: plainExtensionsError(raw, action, integrityFailure)
@@ -4306,6 +4320,7 @@ each, a tick bar the same length on every row, no toolbar and no footer.
   `event_log.styl`, beside the table they copy.
 - **Narrow panes.** Location and Function give way first, down to 48px each,
   so Locals keeps at least 96px; a heading that does not fit ends in "…".
+  Narrower than those floors, every column shrinks (D-131).
 
 `ci/test/panel-spacing.cjs` now treats a full-width strip with a line under
 it and no fill (a table's headings) as the start of the content, as it
@@ -4315,7 +4330,6 @@ column grip happened to start at the strip's top.
 ```guard
 src/frontend/styles/components/event_log.styl :: log-table-heading-label()
 src/frontend/styles/components/event_log.styl :: log-table-footer()
-src/frontend/styles/components/event_log.styl :: TRACE_LOG_COLUMNS = 5rem minmax(3rem, 10rem) minmax(3rem, 11.25rem) minmax(6rem, 1fr)
 src/frontend/viewmodel/views/isonim_trace_log_view.nim :: const TraceLogColumnTitles* = ["Tick", "Location", "Function", "Locals"]
 src/frontend/viewmodel/views/isonim_trace_log_view.nim :: tdiv(class = "ct-flex ct-panel-toolbar traceLog-toolbar"):
 src/frontend/viewmodel/viewmodels/trace_log_vm.nim :: proc tickPercent*(vm: TraceLogVM; entry: TraceLogEntry): float =
@@ -4372,6 +4386,176 @@ src/frontend/styles/components/request_panel.styl :: recessed-band()
 src/frontend/styles/defaults.styl :: recessed-band(on = colors-ui-surface-base-panel)
 src/frontend/styles/components/vcs.styl :: recessed-band()
 src/frontend/styles/components/status_bar.styl :: recessed-band()  // D-130
+```
+
+### D-131: The Trace Log's bars and columns work on every platform
+
+Amends D-129. Part 108; found when part 106 was checked on Linux.
+
+- **The bars know where the recording ends on Linux too.** On Linux the
+  Event Log is drawn by the WebAssembly engine (`-d:ctWasmPanes`), so the
+  page's own store never loaded an event row and never learned where the
+  recording ends: every Trace Log bar was measured against the 100 000-tick
+  placeholder and stayed empty, for good. Now the engine sends the end to the
+  page whenever it learns more (`recordingEnd`), and the page raises its
+  store's end with it (`ReplayDataStore.raiseRecordingEnd`, the same step the
+  Event Log's rows take). As on the Mac, the bars fill once the Event Log has
+  loaded.
+- **The table fits a side strip.** A side strip's pane is about 219px; the
+  columns' floors (80 + 48 + 48 + 96px) were wider than that, so Locals ran
+  past the pane's edge. Each floor is now also a share of the width (tick
+  30%, place 18%, function 18%, locals 34%), whichever is smaller, so the
+  four columns always fit and each ends in "…". From about 270px of table up,
+  nothing changes.
+
+```guard
+src/frontend/styles/components/event_log.styl :: TRACE_LOG_COLUMNS = unquote("minmax(min(5rem, 30%), 5rem) minmax(min(3rem, 18%), 10rem) minmax(min(3rem, 18%), 11.25rem) minmax(min(6rem, 34%), 1fr)")
+src/frontend/viewmodel/store/replay_data_store.nim :: proc raiseRecordingEnd*(store: ReplayDataStore; ticks: uint64) =
+src/frontend/web_core/web_core.nim :: hostActionRaw(cstring($(%*{"recordingEnd": BiggestInt(ending)})))
+src/frontend/ui/panel_host.nim :: replay_data_store.raiseRecordingEnd(session.store, uint64(ending))
+```
+
+### D-132: A tab switcher's track has no fill
+
+Nikolay, 2026-12-28, of the Terminal's Screen | Lines: "this element still
+has a darker fill … adapt it to the new more subtle style." The Extensions
+page had tried tabs with no track fill since 2026-12-27 (a trial on its two
+tab sets only); every other tab switcher still sat in a dark, recessed track
+(D-44: `surface/base/raised` in dark, `surface/primary/tertiary` in light),
+which read as a heavy slab beside the outlined buttons around it.
+
+- **Outline only.** The track keeps its 1px outline (SEGMENTED_TRACK_BORDER,
+  D-105), its 5px corners and its 2px inset, 26px tall; it has no fill, so it
+  sits on the panel's own colour. The selected tab's brand tint (D-105) is
+  the only filled thing in it.
+- **Every tab switcher.** It is set once in `segmented-tabs()`
+  (shared_widgets.styl): the Terminal's Screen | Lines and its Raw view's
+  All / stdout / stderr, Search, Flow's Call / Line / Function, CI, and the
+  Extensions categories and detail tabs (their trial overrides are gone).
+  The three tracks drawn by hand follow it: the Event Log filter menu, Flow's
+  switcher and Chronology's High-level | All (which also takes the shared
+  outline colour).
+- **The selected tab keeps its line after a click.** A tab clicked keeps
+  the focus, and the app-wide "no focus ring on a mouse click" rule took
+  every box-shadow away, so the selected tab lost its brand line (its
+  outline is an inset box-shadow) until focus moved on. The line is now
+  `!important`, as on a button that is on (D-110); the Tab key's blue ring
+  still replaces it (`key-focus()`).
+- **One hover.** An unselected tab under the pointer brightens its words
+  and icon with no fill (the app-wide button hover); the selected tab does
+  not change. Flow's switcher added a grey fill of its own, which matched
+  the old track and would now show as a box; it is gone (Nikolay,
+  2026-12-28).
+- **Amends D-44 and D-105**, which gave the track its recessed fill.
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: D-132: no fill
+src/frontend/styles/components/shared_widgets.styl :: box-shadow: inset 0 0 0 CONTROL_BORDER_WIDTH ON_TINT_LINE !important
+src/frontend/styles/components/event_log.styl :: No fill, as `segmented-tabs()` (shared_widgets.styl, D-132).
+src/frontend/styles/components/flow.styl :: D-132: no fill, as every tab track
+src/frontend/styles/components/chronology.styl :: border: CONTROL_BORDER_WIDTH solid SEGMENTED_TRACK_BORDER
+```
+
+### D-133: An extension's icon is a soft tint of its colour, not a solid block
+
+Part 111 (Nikolay, 2026-12-28: "make the avatars closer to our style,
+opacity, border, smoother look").
+
+- **The colour stays, softened.** The marketplace sends each extension its
+  own colour, and it is the extension's identity, so the Extensions page
+  keeps it. But a solid block of it (FG orange, RP rust, GB blue…) was the
+  loudest thing on the page. The monogram now takes the design system's
+  soft look, the same strengths as the brand tint of a control that is on
+  (`ON_TINT_*`, D-103/D-105), worked out from the extension's colour:
+  - fill: the colour at 18% (dark theme) / 12% (light)
+  - a 1px line: the colour at 50% / 40%
+  - initials: the colour mixed toward white (45% colour, dark theme) or
+    toward black (70% colour, light theme), so they read on the tint
+- **Softer corners.** 6px on the 32px list icon (was 4px), 8px on the 48px
+  icon in the detail header (was 6px).
+- **How.** The view sets the colour as `--ct-ext-color` on the monogram, not
+  as its background; the stylesheet mixes it (`color-mix`). With no colour,
+  the brand indigo is used.
+- **Not the people avatar.** The design system's Avatar (round, grey, for a
+  user or an agent) stays for people; an extension is a thing, so its icon
+  keeps the rounded square and its colour.
+
+```guard
+src/frontend/styles/components/extensions_page.styl :: EXT_MONOGRAM_FILL = by-mode(ext-tint(18%), ext-tint(12%))
+src/frontend/styles/components/extensions_page.styl :: EXT_MONOGRAM_LINE = by-mode(ext-tint(50%), ext-tint(40%))
+src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: r.setAttribute(icon, "style", "--ct-ext-color:" &
+```
+
+### D-134: Every tab switcher tells a screen reader what it is
+
+Part 112 (Nikolay, 2026-12-28: "fix the tabs for screen readers").
+
+A segmented tab switcher (`segmented-tabs()`, D-44/D-105/D-132) is the ARIA
+tabs pattern (https://www.w3.org/WAI/ARIA/apg/patterns/tabs/). Before, a
+screen reader heard only a row of loose buttons, with no word for which one
+was chosen, and the arrow keys did nothing (Focus rule 12 was never applied
+to them).
+
+- **What it says.** The track is a tab list with a name ("Terminal view",
+  "Extension categories", "Search mode"…); each tab is a tab, and the chosen
+  one is "selected". A tab is never also "pressed" (`aria-pressed`, a toggle's
+  state): the CI run-status filters, the Terminal's All / stdout / stderr and
+  the editor's Flow switcher said "pressed" and now say "selected".
+- **How it moves (Focus rules 6, 7, 12).** The set is one Tab stop, on the
+  selected tab. Left and Right move to the next tab and choose it, Home and
+  End go to the first and last; a disabled tab (Terminal Screen, when the
+  recording never used the full screen) is skipped.
+- **Where.** One helper marks them, `views/tab_list_a11y.nim`
+  (`markTabList`, `markTab`, `ariaSelected`); `views/keyboard_focus.nim`
+  handles the keys for every `[role="tablist"]` in the app, so a new tab
+  switcher only needs the markup. Applied to the Extensions categories and
+  detail tabs, Terminal view and output filters, Flow mode, Search mode, CI
+  run status, Chronology importance, the Event Log filter menu, the Agent
+  Activity Changes tabs and the editor's Flow display mode and values.
+- **Looks unchanged.** Only words for screen readers and keys; nothing on
+  screen moves or changes colour.
+
+```guard
+src/frontend/viewmodel/views/tab_list_a11y.nim :: r.setAttribute(list, "role", TabListRole)
+src/frontend/viewmodel/views/tab_list_a11y.nim :: r.setAttribute(tab, "aria-selected", ariaSelected(selected))
+src/frontend/viewmodel/views/keyboard_focus.nim :: { box: '[role="tablist"]', item: '[role="tab"]:not([disabled]):not([aria-disabled="true"])',
+src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: markTabList(r, catBar, "Extension categories")
+src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: markTabList(r, tabBar, "Extension details")
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: markTabList(r, viewSeg, "Terminal view")
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: markTabList(r, rawFilters, "Output shown")
+src/frontend/viewmodel/views/isonim_ci_panel_view.nim :: role = "tab", `aria-selected` = ariaSelected(chosen),
+src/frontend/viewmodel/views/isonim_flow_view.nim :: `aria-selected` = ariaSelected(vm.flowMode.val == fmCall),
+src/frontend/viewmodel/views/isonim_search_view.nim :: `aria-selected` = ariaSelected(vm.mode.val == smCommand),
+src/frontend/viewmodel/views/isonim_chronology_view.nim :: `aria-selected` = ariaSelected(imp == ifHighLevel),
+src/frontend/viewmodel/views/isonim_event_log_filter_dropdown_view.nim :: `aria-selected` = ariaSelected(tab.isSelected),
+src/frontend/viewmodel/views/isonim_agent_harbor_changes_view.nim :: role = "tab", `aria-selected` = ariaSelected(tab.active),
+src/frontend/ui/flow_display_modes_editor.nim :: entry.el.setAttribute(cstring"aria-selected", cstring(ariaSelected(on)))
+```
+
+### D-136: The selected extension also has a 1px line down its left side
+
+Part 114 (Nikolay, 2026-12-28: "add 1px vertical line on the left side of the
+selected for additional marker").
+
+- **What.** The selected row in the Extensions list keeps its selected fill
+  (`surface/primary/secondary-hover`, D-64) and also gets a 1px line down
+  its left side, so the pick reads at a glance, not only by a slightly
+  lighter grey.
+- **Colour.** The brand line that a selected tab or an on-button carries
+  (`ON_TINT_LINE`, D-103/D-132): light indigo at 65% in the dark theme,
+  indigo at 50% in the light theme. Hover does not change it.
+- **One pixel in from the edge.** The panel you are working in draws its 1px
+  frame (`.ct-selected-outline`) on top of the panel's outermost pixel, so a
+  line on that pixel was hidden. The line sits on the next pixel, just inside
+  the frame. When another panel is active (no frame), the edge pixel shows
+  the row's fill and the line is still one pixel in.
+- **How.** Two inset shadows on the row: the top one paints the edge pixel in
+  the row's fill, the one under it the line. No layout change, nothing
+  moves, nothing to animate.
+
+```guard
+src/frontend/styles/components/extensions_page.styl :: EXT_ROW_SELECTED_MARK = inset CONTROL_BORDER_WIDTH 0 0 EXT_ROW_SELECTED_BG, inset (CONTROL_BORDER_WIDTH * 2) 0 0 ON_TINT_LINE
+src/frontend/styles/components/extensions_page.styl :: box-shadow: EXT_ROW_SELECTED_MARK
 ```
 
 ## Standing rules

@@ -47,6 +47,19 @@ All notable changes to this project will be documented in this file.
   carried the output, and not the output itself. Those messages now appear in
   the event log as trace log events.
 
+### Linux packages
+
+- **The desktop window opens again from the AppImage, the `.deb` and the
+  `.rpm`.** In 26.10.1 it ended at start on systems whose C library is not the
+  bundled one, because the launcher pointed Electron at the bundled one.
+- **The `.deb` and the `.rpm` depend on the libraries the desktop window
+  links.** They only recommended them, so the window did not start on a system
+  installed without recommended packages. A headless install brings them too
+  now. The AppImage, which cannot declare anything, lists the libraries that
+  are missing, and the installation page names their packages.
+- **`require "fiddle"` works in the bundled Ruby.** The packages lacked its
+  library.
+
 ## 26.10.1 - 2026-10-01
 
 This is the first published release since 25.11.1 (26.08.1 was tagged but never

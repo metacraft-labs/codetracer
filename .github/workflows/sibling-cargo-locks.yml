@@ -91,7 +91,7 @@ jobs:
         # the check compares against (its checks 2 and 3 need that revision's
         # objects). Its `-nim` half comes with it: the two are one FFI
         # boundary, and the Rust half's build script reads the other.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}

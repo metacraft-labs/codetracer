@@ -8,11 +8,11 @@
 ##   column + `Kind` badge + compact structured summary / sanitized `BlessedHtml`
 ##   body + right-aligned `Status / Duration` slot + expandable detail drawer).
 ##   Automatically morphs into typed sortable columns when narrowed to a single
-##   schema (`http` or `tx`).
+##   schema that has a typed table (`http`, or a registered one).
 ## - `cpHttpRequests`: lean preset narrowed to `http`, projecting typed sortable
 ##   columns (`# | Method | URL | Status | Duration | Size`).
-## - `cpTransactions`: lean preset narrowed to `tx`, projecting typed sortable
-##   columns (`# | Contract | Call | Status | Gas | Hash`).
+## - a registered `ChronologyTypedTable`'s preset: the columns, filters and
+##   texts that table describes. This view knows no such domain itself.
 ##
 ## Static-row dimming invariant (`Event-Log-Pane.md`):
 ## - The row list effect NEVER reads `vm.store.debugger`.
@@ -33,6 +33,7 @@ when defined(js):
 import ../store/types
 import ../viewmodels/event_log_vm
 import ./blessed_html
+import ./tab_list_a11y
 
 export signals, computation, components
 
@@ -104,24 +105,34 @@ proc chronologyRowClass*(vm: EventLogVM; row: EventLogRow; idx: int;
   if row.isOpen:
     result.add " ct-chron-row--open"
 
-func searchPlaceholderFor*(preset: ChronologyPreset): string =
-  case preset
-  of cpEventLog: "Filter events..."
-  of cpHttpRequests: "Find by URL..."
-  of cpTransactions: "Find contract, call, or hash..."
+proc searchPlaceholderFor*(preset: ChronologyPreset): string =
+  let table = typedTableOf(preset)
+  if not table.isNil: table.searchPlaceholder
+  elif preset == cpHttpRequests: "Find by URL..."
+  else: "Filter events..."
 
 proc footerSummaryText*(vm: EventLogVM): string =
   let shown = vm.chronologyRows.val.len
-  case vm.presetSignal.val
-  of cpHttpRequests:
+  let preset = vm.presetSignal.val
+  let table = typedTableOf(preset)
+  if not table.isNil:
+    $shown & " " & (if shown == 1: table.countNouns.one else: table.countNouns.many)
+  elif preset == cpHttpRequests:
     $shown & (if shown == 1: " request" else: " requests")
-  of cpTransactions:
-    $shown & (if shown == 1: " transaction" else: " transactions")
-  of cpEventLog:
+  else:
     let modeTag =
       if vm.importanceFilter.val == ifHighLevel: "high-level "
       else: ""
     $shown & " " & modeTag & (if shown == 1: "event" else: "events")
+
+proc emptyTextFor(vm: EventLogVM): string =
+  let preset = vm.presetSignal.val
+  let table = typedTableOf(preset)
+  if not table.isNil: table.emptyText
+  elif preset == cpHttpRequests: "No HTTP requests match the current filter."
+  elif vm.importanceFilter.val == ifHighLevel:
+    "No high-level events recorded yet. Switch to All to inspect low-level I/O."
+  else: "No events recorded."
 
 # ---------------------------------------------------------------------------
 # Expandable inline detail drawer
@@ -294,20 +305,34 @@ proc renderHttpTypedRow[R, N](r: R; vm: EventLogVM; row: EventLogRow;
     r.appendChild(wrapper, renderDetailDrawer[R, N](r, vm, row))
   wrapper
 
-proc renderTxTypedRow[R, N](r: R; vm: EventLogVM; row: EventLogRow;
-                            idx: int; expanded: bool): N =
+proc renderTypedCell[R, N](r: R; column: ChronologyColumn;
+                           cell: ChronologyCell): N =
+  let cssClass = column.cssClass
+  let content = cell.text
+  if cell.tone.isSome:
+    let toneCls = "ct-chron-status " & statusToneClass(cell.tone.get)
+    ui(r):
+      span(class = cssClass):
+        span(class = toneCls):
+          text content
+  elif cell.hover.isSome:
+    let hover = cell.hover.get
+    ui(r):
+      span(class = cssClass, title = hover):
+        text content
+  else:
+    ui(r):
+      span(class = cssClass):
+        text content
+
+proc renderRegisteredRow[R, N](r: R; vm: EventLogVM; table: ChronologyTypedTable;
+                               row: EventLogRow; idx: int; expanded: bool): N =
+  ## One row of a registered typed table: its id, then the cells it describes.
   mixin appendChild
   let key = chronologyRowKey(row, idx)
-  let contract = txContractOf(row)
-  let contractShort = abbreviateHex(contract, 6, 4)
-  let call = txCallOf(row)
-  let statusTxt = txStatusOf(row)
-  let statusCls = statusToneClass(txStatusToneOf(row))
-  let gasTxt = txGasDisplayOf(row)
-  let hashFull = txHashOf(row)
-  let hashShort = txHashDisplayOf(row)
   let expChar = if expanded: "▾" else: "▸"
-  var rowEl: N
+  let schema = table.schema
+  var rowEl, main: N
 
   let wrapper = ui(r):
     tdiv(class = "ct-chron-row-group", `data-row-key` = key):
@@ -315,28 +340,20 @@ proc renderTxTypedRow[R, N](r: R; vm: EventLogVM; row: EventLogRow;
            class = chronologyRowClass(vm, row, idx, expanded),
            `data-row-index` = $idx,
            `data-rr-ticks` = $row.rrTicks,
-           `data-schema` = "tx"):
+           `data-schema` = schema):
         button(class = "ct-chron-expand-btn",
                title = (if expanded: "Collapse details" else: "Expand details"),
                `aria-expanded` = (if expanded: "true" else: "false"),
                onclick = makeRowExpandHandler(vm, key)):
           text expChar
-        tdiv(class = "ct-chron-row-main",
+        tdiv(ref = main, class = "ct-chron-row-main",
              role = "button", tabindex = "0",
              onclick = makeRowActivateHandler(vm, row, idx)):
           span(class = "ct-chron-col-id"):
             text formatChronId(row, idx)
-          span(class = "ct-chron-col-contract", title = contract):
-            text contractShort
-          span(class = "ct-chron-col-call", title = call):
-            text call
-          span(class = "ct-chron-col-status"):
-            span(class = "ct-chron-status " & statusCls):
-              text statusTxt
-          span(class = "ct-chron-col-gas"):
-            text gasTxt
-          span(class = "ct-chron-col-hash", title = hashFull):
-            text hashShort
+  # `columns` starts with the id column, which every typed table shares.
+  for i, cell in table.cells(row):
+    r.appendChild(main, renderTypedCell[R, N](r, table.columns[i + 1], cell))
 
   attachRowDimmingEffect[R, N](r, rowEl, vm, row, idx, expanded)
   if expanded:
@@ -351,26 +368,28 @@ proc renderToolbarControls[R, N](r: R; vm: EventLogVM; host: N) =
   mixin clearChildren, appendChild
   r.clearChildren(host)
   let preset = vm.presetSignal.val
-  case preset
-  of cpEventLog:
+  let table = typedTableOf(preset)
+  if preset == cpEventLog:
     let imp = vm.importanceFilter.val
     let seg = ui(r):
       tdiv(class = "ct-chron-importance", role = "tablist",
            `aria-label` = "Event importance"):
         button(class = "ct-tab ct-chron-imp-tab",
                role = "tab",
+               `aria-selected` = ariaSelected(imp == ifHighLevel),
                `data-importance` = "high_level",
                `data-selected` = (if imp == ifHighLevel: "true" else: "false"),
                onclick = makeImportanceHandler(vm, ifHighLevel)):
           text "High-level"
         button(class = "ct-tab ct-chron-imp-tab",
                role = "tab",
+               `aria-selected` = ariaSelected(imp == ifAll),
                `data-importance` = "all",
                `data-selected` = (if imp == ifAll: "true" else: "false"),
                onclick = makeImportanceHandler(vm, ifAll)):
           text "All"
     r.appendChild(host, seg)
-  of cpHttpRequests:
+  elif preset == cpHttpRequests:
     let activeMethod = vm.httpMethodFilter.val
     let activeStatus = vm.statusBucketFilter.val
     var bar: N
@@ -397,12 +416,15 @@ proc renderToolbarControls[R, N](r: R; vm: EventLogVM; host: N) =
           text lbl
       r.appendChild(bar, pill)
     r.appendChild(host, wrap)
-  of cpTransactions:
+  elif not table.isNil:
     let activeStatus = vm.statusBucketFilter.val
     var bar: N
     let wrap = ui(r):
       tdiv(ref = bar, class = "ct-chron-lean-filters")
-    for (val, lbl) in TxStatusFilterOptions:
+    for option in table.statusOptions:
+      # Copied: the handler and the attributes below capture them.
+      let val = option[0]
+      let lbl = option[1]
       let isAct = activeStatus == val
       let pill = ui(r):
         button(class = (if isAct: "ct-chron-chip ct-chron-chip--active" else: "ct-chron-chip"),
@@ -450,8 +472,8 @@ proc renderHeaderBar[R, N](r: R; vm: EventLogVM; host: N) =
     span(class = "ct-chron-expand-spacer"): discard
   r.appendChild(host, spacer)
 
-  case mode
-  of cdmMixed:
+  let table = typedTableOf(mode)
+  if mode == cdmMixed:
     let hId = ui(r): span(class = "ct-chron-col-id"): text "#"
     r.appendChild(host, hId)
     if showProc:
@@ -463,20 +485,10 @@ proc renderHeaderBar[R, N](r: R; vm: EventLogVM; host: N) =
     r.appendChild(host, hBody)
     let hRight = ui(r): span(class = "ct-chron-col-right"): text "Status / Time"
     r.appendChild(host, hRight)
-  of cdmHttpTable:
-    for spec in HttpTypedColumns:
-      let col = spec.col
-      let cssClass = spec.cssClass
-      let lbl = sortHeaderLabel(spec.title, activeCol, col, asc)
-      let cell = ui(r):
-        span(class = cssClass & " ct-chron-sortable",
-             role = "button", tabindex = "0",
-             `data-sort-col` = $col,
-             onclick = makeSortHandler(vm, col)):
-          text lbl
-      r.appendChild(host, cell)
-  of cdmTxTable:
-    for spec in TxTypedColumns:
+  else:
+    let columns: seq[ChronologyColumn] =
+      if table.isNil: @HttpTypedColumns else: table.columns
+    for spec in columns:
       let col = spec.col
       let cssClass = spec.cssClass
       let lbl = sortHeaderLabel(spec.title, activeCol, col, asc)
@@ -527,7 +539,7 @@ proc chronSyncScrollActive(vm: EventLogVM): string =
 proc renderChronologyPanel*[R, N](r: R; vm: EventLogVM): N =
   ## Shared Chronology / Event Log / HTTP Requests / Transactions panel view.
   ## Instantiated over ONE `EventLogVM` configured via `cpEventLog`,
-  ## `cpHttpRequests`, or `cpTransactions`.
+  ## `cpHttpRequests`, or a registered typed table's.
   mixin clearChildren, appendChild, addEventListener, setAttribute
   var searchInputEl, toolbarControlsHost, chipsHost, headerHost, bodyHost: N
 
@@ -647,28 +659,21 @@ proc renderChronologyPanel*[R, N](r: R; vm: EventLogVM): N =
     if rows.len == 0:
       let emptyEl = ui(r):
         tdiv(class = "ct-chron-empty"):
-          text (case vm.presetSignal.val
-                of cpHttpRequests: "No HTTP requests match the current filter."
-                of cpTransactions: "No on-chain transactions match the current filter."
-                of cpEventLog:
-                  if vm.importanceFilter.val == ifHighLevel:
-                    "No high-level events recorded yet. Switch to All to inspect low-level I/O."
-                  else:
-                    "No events recorded.")
+          text emptyTextFor(vm)
       r.appendChild(bodyHost, emptyEl)
       return
 
+    let table = typedTableOf(mode)
     for i, row in rows:
       let key = chronologyRowKey(row, i)
       let isExp = expandedKey == key
       let rowNode: N =
-        case mode
-        of cdmMixed:
-          renderMixedRow[R, N](r, vm, row, i, showProc, isExp)
-        of cdmHttpTable:
+        if not table.isNil:
+          renderRegisteredRow[R, N](r, vm, table, row, i, isExp)
+        elif mode == cdmHttpTable:
           renderHttpTypedRow[R, N](r, vm, row, i, isExp)
-        of cdmTxTable:
-          renderTxTypedRow[R, N](r, vm, row, i, isExp)
+        else:
+          renderMixedRow[R, N](r, vm, row, i, showProc, isExp)
       r.appendChild(bodyHost, rowNode)
 
   panel

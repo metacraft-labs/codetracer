@@ -18,6 +18,7 @@ import ../src/common/png
 import ../src/common/terminal_graphics/raster
 
 const
+  RepoRoot = currentSourcePath().parentDir().parentDir()
   FixturesDir = currentSourcePath().parentDir() / "fixtures"
   CorpusPath = FixturesDir / "rich_html_spec_corpus.json"
   GoldenPath = FixturesDir / "chromium_oracle_golden.json"
@@ -134,7 +135,7 @@ proc computeWindowedSsim(imgA, imgB: RgbaImage): float64 =
 
 let corpus = parseJson(readFile(CorpusPath))
 let golden = parseJson(readFile(GoldenPath))
-let pack = loadDefaultFontPack()
+let pack = loadDefaultFontPack(RepoRoot)
 let measurer = makeTtfMeasurer(pack)
 
 var goldenById = initTable[string, JsonNode]()

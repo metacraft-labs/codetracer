@@ -773,7 +773,7 @@ check_contract() {
 		passed_secrets="$(caller_secrets "$caller")"
 		while IFS= read -r name; do
 			[ -z "$name" ] && continue
-			if ! cut -f1 <<<"$passed_secrets" | grep -qx -- "$name"; then
+			if ! grep -qx -- "$name" <<<"$(cut -f1 <<<"$passed_secrets")"; then
 				echo "$label: does not pass secret '$name', which the reusable workflow reads; it cannot see the caller's secrets otherwise"
 				bad=1
 			fi
@@ -784,7 +784,14 @@ check_contract() {
 				echo "$label: passes secret '$key', which the reusable workflow does not declare"
 				bad=1
 			fi
-			if ! grep -qE '^\$\{\{[[:space:]]*secrets\.[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\}\}$' <<<"$value"; then
+			# Two spellings pass a secret: the plain `${{ secrets.NAME }}`, and
+			# the pull-request-gated form of the SAME secret, which passes it on
+			# every event but a pull request and the empty string on those:
+			#   ${{ github.event_name != 'pull_request' && secrets.KEY || '' }}
+			# Anything else -- a literal, `vars.`, or a gated form naming
+			# another secret -- passes no secret, or the wrong one.
+			if ! grep -qE '^\$\{\{[[:space:]]*secrets\.[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\}\}$' <<<"$value" &&
+				[ "$value" != "\${{ github.event_name != 'pull_request' && secrets.$key || '' }}" ]; then
 				echo "$label: passes secret '$key' as '$value', which is not a secrets. expression"
 				bad=1
 			fi
@@ -1918,6 +1925,27 @@ sed_in_place "$MUT/m4-value.yml" "s/^      ATTIC_TOKEN: .*/      ATTIC_TOKEN: ''
 grep -q "^      ATTIC_TOKEN: ''$" "$MUT/m4-value.yml" || mut_bad+=("M4 was not applied (the ATTIC_TOKEN value was not replaced)")
 check_contract "$MUT/reusable.yml" "$MUT/m4-value.yml" "M4" >/dev/null 2>&1 &&
 	mut_bad+=("M4 SURVIVED: a caller passing a secret as a literal was accepted")
+# The pull-request-gated value is accepted only in its exact form, for the
+# secret of the same name: gating another secret, or inverting the condition,
+# is rejected.  And the pull-only token the workflow reads must be passed too.
+cp "$DESKTOP_EDGE" "$MUT/m4-gated-other.yml"
+sed_in_place "$MUT/m4-gated-other.yml" "s/secrets\.ATTIC_TOKEN || ''/secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY || ''/"
+grep -q "^      ATTIC_TOKEN: .*secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY || ''" "$MUT/m4-gated-other.yml" || mut_bad+=("M4 was not applied (the gated ATTIC_TOKEN value was not redirected)")
+check_contract "$MUT/reusable.yml" "$MUT/m4-gated-other.yml" "M4" >/dev/null 2>&1 &&
+	mut_bad+=("M4 SURVIVED: a caller passing ATTIC_TOKEN as another secret's gated value was accepted")
+cp "$DESKTOP_EDGE" "$MUT/m4-gated-inverted.yml"
+sed_in_place "$MUT/m4-gated-inverted.yml" '/^      ATTIC_TOKEN: /s/ != / == /'
+grep -q "^      ATTIC_TOKEN: .*github.event_name == 'pull_request'" "$MUT/m4-gated-inverted.yml" || mut_bad+=("M4 was not applied (the gated ATTIC_TOKEN condition was not inverted)")
+check_contract "$MUT/reusable.yml" "$MUT/m4-gated-inverted.yml" "M4" >/dev/null 2>&1 &&
+	mut_bad+=("M4 SURVIVED: a caller passing ATTIC_TOKEN only on pull requests was accepted")
+cp "$DESKTOP_EDGE" "$MUT/m4-no-pull.yml"
+sed_in_place "$MUT/m4-no-pull.yml" '/^      ATTIC_PULL_TOKEN: /d'
+if cmp -s "$DESKTOP_EDGE" "$MUT/m4-no-pull.yml"; then
+	mut_bad+=("M4 was not applied (the caller passes no ATTIC_PULL_TOKEN entry)")
+else
+	check_contract "$MUT/reusable.yml" "$MUT/m4-no-pull.yml" "M4" >/dev/null 2>&1 &&
+		mut_bad+=("M4 SURVIVED: a caller that does not pass ATTIC_PULL_TOKEN was accepted")
+fi
 awk '
 	/^    secrets:[[:space:]]*$/ { print "    secrets: inherit"; skip=1; next }
 	skip && /^      / { next }

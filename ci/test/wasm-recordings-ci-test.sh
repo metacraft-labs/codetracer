@@ -11,7 +11,7 @@ fail() {
 	exit 1
 }
 [[ -n $lane ]] || fail 'missing wasm-recordings job'
-grep -Fq 'uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev' <<<"$lane" || fail 'missing lock-pinned setup action'
+grep -Eq 'uses: metacraft-labs/metacraft-github-actions/setup-dev-env@[0-9a-f]{40}$' <<<"$lane" || fail 'missing setup action, named by its full commit id'
 grep -Eq "^[[:space:]]+codetracer-trace-format[[:space:]]*$" <<<"$lane" || fail 'missing lock-pinned Rust trace writer'
 for sibling in codetracer-wasm-recorder codetracer-wasm-instrumenter codetracer-trace-format-nim; do
 	grep -Eq "^[[:space:]]+${sibling}[[:space:]]*$" <<<"$lane" || fail "$sibling must resolve from the committed lock"

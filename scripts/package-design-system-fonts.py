@@ -4,6 +4,9 @@
 Usage:
     package-design-system-fonts.py STYLES_DIR [PAGE.html ...]
 
+NOT-A-CI-GATE: a packaging step, not a check -- every package build runs it
+while it assembles the app (the list is under "ONE implementation" below).
+
 WHY.  `src/frontend/styles/generated/fonts.styl` (written by
 `scripts/tokens-to-styl.sh`) points every @font-face at
 `../../../../libs/codetracer-design-system/...`.  That is where the fonts are

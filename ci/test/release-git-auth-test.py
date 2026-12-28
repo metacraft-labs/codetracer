@@ -53,7 +53,7 @@ def auth_errors(job):
         errors.append("release setup enables cache uploads")
     for key, expected in {
         "trusted-public-keys": "${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}",
-        "attic-token": "${{ secrets.ATTIC_TOKEN }}",
+        "attic-token": "${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}",
         "substituters": "${{ vars.ATTIC_SUBSTITUTER }}",
     }.items():
         if inputs.get(key) != expected:

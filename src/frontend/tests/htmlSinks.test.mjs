@@ -131,6 +131,16 @@ console.log = () => {};
 require(probePath);
 console.log = realLog;
 
+// The DataTables the bundle ships (`frontend_imports.js` requires
+// `datatables.net`), bound to this jsdom window: its CommonJS entry builds
+// itself on the global `window` set above, through the same `jquery`.
+const DataTable = require(path.join(REPO, 'node_modules/datatables.net'));
+// DataTables reports a cell it cannot fill through `errMode`, by default a
+// bare `alert()`, which Node does not have. Kept here instead, and asserted
+// empty in arm D: the shipped columns fill every cell.
+const dataTablesWarnings = [];
+DataTable.ext.errMode = (settings, techNote, message) => { dataTablesWarnings.push(message); };
+
 const doc = dom.window.document;
 const menuContainer = doc.getElementById('context-menu-container');
 
@@ -235,6 +245,25 @@ const HOSTILE_OUTPUT = {
 };
 const HOSTILE_OUTPUT_COUNT = 4;
 
+/**
+ * Site 10 — the results table under a log point.  Origin: a row's `content`
+ * as the backend builds it from the recording (`name=value ` per logged
+ * expression, `name=<error: msg> `, or `<error: msg>`): the names, the
+ * values and the error text are all the trace's.  Each cell must read exactly
+ * as written (Event-Log-Pane.md, "Every cell built from recorded data is
+ * shown as text").  Plain bold and italic markup: what is checked is that
+ * each cell shows its recorded text as text.
+ */
+const RECORDED_TRACE_CONTENT = {
+  'a logged value carrying bold markup': 'a<b>c</b>',
+  'an error row as the backend writes it': '<error: x>',
+  'a name=value whose recorded string is italic markup': 'name="<i>v</i>" ',
+  'a logged value that starts with a closing cell tag': '</td><b>x</b>',
+  'a logged value that already looks escaped, which must not be decoded':
+    'a &lt;b&gt; & "c" \'d\'',
+};
+const RECORDED_TRACE_CONTENT_COUNT = 5;
+
 // ---------------------------------------------------------------------------
 
 console.log('\x1b[1mRenderer HTML sinks — path, menu label, program output\x1b[0m');
@@ -249,7 +278,8 @@ describe('C. Controls — the DOM is real, the probe is the shipped code');
 }
 
 for (const name of ['__ctFileConflictOverlay', '__ctFileConflictMarkup',
-                    '__ctShowContextMenu', '__ctAnsiToHtml', '__ctAnsiEscapeFlag']) {
+                    '__ctShowContextMenu', '__ctAnsiToHtml', '__ctAnsiEscapeFlag',
+                    '__ctTraceTableColumns', '__ctTraceTableTextRender']) {
   assertEqual(typeof globalThis[name], 'function',
     `the compiled probe published ${name}`);
 }
@@ -396,6 +426,95 @@ assertEqual(checkedOutput, HOSTILE_OUTPUT_COUNT,
   assertEqual(coloured.textContent, 'red',
     'carrying the text and nothing else');
 }
+
+describe(`D. The results table under a log point — ${RECORDED_TRACE_CONTENT_COUNT} recorded outputs`);
+
+// The test is the shipped column definitions (`ui/trace_table_cells.nim`,
+// which `ui/trace.nim` passes to DataTables) on a REAL DataTables over this
+// jsdom document, and the cells it actually builds
+// (https://datatables.net/reference/option/columns.render).  The twin of each
+// draw is the same columns without their `render`, on the same row: the
+// control, which renders differently.
+assertEqual(typeof DataTable, 'function',
+  'the datatables.net package the bundle requires loaded over this jsdom window');
+
+const traceColumns = [...globalThis.__ctTraceTableColumns()];
+assertEqual(traceColumns.map((c) => c.data).join(','), 'directLocationRRTicks,content',
+  'the shipped trace table has its two columns, ticks and content');
+assert(traceColumns.every((c) => c.render === globalThis.__ctTraceTableTextRender),
+  'and every column renders through the escaping traceTableTextRender');
+const bareTraceColumns = traceColumns.map(({ render, ...rest }) => { void render; return rest; });
+
+/**
+ * Draw `rows` through a real DataTables with `columns`; return each row's
+ * `<td>`s.  The product table is `serverSide`, which changes only WHERE the
+ * rows come from (its `ajax` callback hands DataTables the `ct/updated-table`
+ * response's `data`), not how a cell is rendered.
+ */
+function drawTraceTable(rows, columns) {
+  const table = doc.createElement('table');
+  doc.body.appendChild(table);
+  const api = new DataTable(table, {
+    data: rows, columns, paging: false, searching: false, ordering: false,
+    info: false, deferRender: true,
+  });
+  const cells = [...table.querySelectorAll('tbody tr')]
+    .map((tr) => [...tr.querySelectorAll('td')]);
+  // Detach rather than destroy: `destroy()` restores the ORIGINAL markup,
+  // and the cells read above are the ones DataTables built.
+  table.remove();
+  void api;
+  return cells;
+}
+
+function checkTraceCell(name, shippedCell, bareCell, expected) {
+  // The positive twin: a column without the renderer, same DataTables, same
+  // row, does NOT show the recorded text: the parser makes an element of it.
+  assert(bareCell !== undefined
+      && (bareCell.querySelectorAll('*').length > 0
+          || bareCell.textContent !== expected),
+    `${name}: control: a column without the renderer renders differently`);
+  assertEqual(shippedCell?.querySelectorAll('*').length ?? -1, 0,
+    `${name}: the shipped column renders no element from it`);
+  assert(shippedCell !== undefined && !hasEventHandlerAttr(shippedCell),
+    `${name}: and no event-handler attribute`);
+  assertEqual(shippedCell?.textContent ?? null, expected,
+    `${name}: and reads exactly as recorded`);
+}
+
+let checkedTraceContent = 0;
+for (const [name, content] of Object.entries(RECORDED_TRACE_CONTENT)) {
+  const row = { directLocationRRTicks: 1200, content };
+  const [[, shipped]] = drawTraceTable([row], traceColumns);
+  const [[, bare]] = drawTraceTable([row], bareTraceColumns);
+  checkTraceCell(name, shipped, bare, content);
+  checkedTraceContent++;
+}
+assertEqual(checkedTraceContent, RECORDED_TRACE_CONTENT_COUNT,
+  'every recorded trace output was rendered (no silent skip)');
+
+// The tick column escapes too: no column relies on its field's type.
+{
+  const row = { directLocationRRTicks: '<b>7</b>', content: 'x=1 ' };
+  const [[shipped]] = drawTraceTable([row], traceColumns);
+  const [[bare]] = drawTraceTable([row], bareTraceColumns);
+  checkTraceCell('a tick field carrying markup', shipped, bare, '<b>7</b>');
+}
+
+// The escaping must not cost an ordinary row anything.
+{
+  const [[ticks, content]] = drawTraceTable(
+    [{ directLocationRRTicks: 1200, content: 'x=1 y=2 ' }], traceColumns);
+  assertEqual(ticks?.textContent ?? null, '1200',
+    'an ordinary row still shows its ticks');
+  assertEqual(content?.textContent ?? null, 'x=1 y=2 ',
+    'and its logged values');
+  const [[, missing]] = drawTraceTable([{ directLocationRRTicks: 1 }], traceColumns);
+  assertEqual(missing?.textContent ?? null, '',
+    'and a row with no content draws an empty cell');
+}
+assertEqual(dataTablesWarnings.join(' | '), '',
+  'and DataTables raised no warning drawing any of these rows');
 
 describe('S. Source scan — the sinks stay written this way');
 
@@ -624,6 +743,32 @@ assertEqual(filesMatching(/escape_html\s*=\s*false/), '',
   const viewNim = shipped.get('src/frontend/viewmodel/views/isonim_event_log_view.nim') ?? '';
   assert(viewNim.length > 0 && !/innerHTML|insertAdjacentHTML|verbatim/.test(viewNim),
     'the Event Log view writes no markup: its cells are text nodes');
+}
+
+// --- site 10: DataTables tables, and every column's renderer ----------------
+//
+// Arm D drives the shipped columns.  This keeps them wired: every DataTables
+// table in the shipped front end is in a closed set (today one, the results
+// table under a log point), it takes its columns from `traceTableColumns`,
+// and every column there renders through `traceTableTextRender`.  A new
+// table, or a column without the text renderer, is a red run here.
+{
+  const dataTablesCall = /\.DataTable\(|\.dataTable\(|new DataTable\(/;
+  assert(dataTablesCall.test('element.DataTable(js{columns: columns})'),
+    'the DataTables construction pattern matches a known instance');
+  assertEqual(shippedMatching(dataTablesCall), 'src/frontend/ui/trace.nim',
+    'the only DataTables table in the shipped front end is the results table under a log point');
+  const traceNim = shipped.get('src/frontend/ui/trace.nim') ?? '';
+  assert(/let columns = traceTableColumns\(\)/.test(traceNim)
+      && /^\s+columns: columns,$/m.test(traceNim),
+    'and it takes its columns from traceTableColumns');
+  const cellsNim = shipped.get('src/frontend/ui/trace_table_cells.nim') ?? '';
+  const dataFields = [...cellsNim.matchAll(/data: cstring"(\w+)",\n\s+render: traceTableTextRender,/g)]
+    .map((m) => m[1]);
+  assertEqual(dataFields.join(','), 'directLocationRRTicks,content',
+    'and each of its columns renders through traceTableTextRender');
+  assertEqual((cellsNim.match(/^\s+data:/gm) ?? []).length, dataFields.length,
+    'and it has no column without that renderer');
 }
 
 describe('S2. The other innerHTML sinks — each one\'s input, and what fixes it');
@@ -1242,7 +1387,12 @@ assertEqual(shippedMatchesAcross(/"nodeIntegration": true/g),
 // 180 -> 191 on 2026-12-24: ten pins for the writes triaged that day (gutter
 // icons, storybook helper, review overlay, live-session client) and one for
 // the constant that `new Function` runs.
-const EXPECTED_ASSERTIONS = 191;
+// 191 -> 230: arm D for the results table under a log point (the DataTables
+// control, the two column checks, 4 assertions for each of 5 recorded
+// outputs and for the tick column, the corpus count, three plain-row checks
+// and the no-warning check), its two probe entry points, and five
+// column-wiring assertions in arm S.  Raised in the same diff that adds them.
+const EXPECTED_ASSERTIONS = 230;
 const total = passed + failed;
 console.log(`\n\x1b[1m${total} assertions, ${failed} failed\x1b[0m`);
 // Trap 4b again, at the top level: a silent skip anywhere above moves this.

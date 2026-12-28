@@ -204,6 +204,32 @@ proc settleDeferredAt*(mock: MockBackendService; index: int;
     entry.future.complete(response)
   drainPlatformCallbacks()
 
+proc failDeferredAt*(mock: MockBackendService; index: int; message: string) =
+  ## Fail the `index`-th outstanding deferred `send` (0 is the oldest) with
+  ## `message`, as a lost transport fails it, then let the platform run
+  ## whatever callbacks that unblocked: the sender's `onError` sees `message`.
+  if index < 0 or index >= mock.deferred.len:
+    return
+  let entry = mock.deferred[index]
+  mock.deferred.delete(index)
+  when defined(js):
+    let thenable = entry.thenable
+    let text = cstring(message)
+    {.emit: """
+    var waiters = `thenable`.__ctWaiters;
+    `thenable`.__ctWaiters = [];
+    for (var i = 0; i < waiters.length; i++) {
+      waiters[i].err(new Error(`text`));
+    }
+    """.}
+  else:
+    entry.future.fail(newException(CatchableError, message))
+  drainPlatformCallbacks()
+
+proc failDeferred*(mock: MockBackendService; message: string) =
+  ## Fail the oldest outstanding deferred `send` with `message`.
+  mock.failDeferredAt(0, message)
+
 proc settleDeferred*(mock: MockBackendService; response: JsonNode) =
   ## Answer the oldest outstanding deferred `send` with `response`, then let
   ## the platform run whatever callbacks that unblocked.

@@ -80,9 +80,12 @@ done
 check "the dump was taken while the stalled build was alive (its process is in build-tree.txt)" \
 	"build-tree.txt: $(cat "$diag/daemon-stall/build-tree.txt" 2>/dev/null)" \
 	grep -q "sleep 600" "$diag/daemon-stall/build-tree.txt"
+# $1 = the pid file the fake build wrote: true when it names a pid and that
+# process is gone.
+recorded_pid_gone() { [ -s "$1" ] && ! kill -0 "$(cat "$1")" 2>/dev/null; }
 check "the stalled build is gone after the attempt" \
 	"the fake build's 'sleep 600' (pid $(cat "$work/hang.pid" 2>/dev/null)) is still running" \
-	bash -c '[ -s "$1" ] && ! kill -0 "$(cat "$1")" 2>/dev/null' _ "$work/hang.pid"
+	recorded_pid_gone "$work/hang.pid"
 check "the dump holds the daemon's status and sessions" "repro-daemon.txt: $(cat "$diag/daemon-stall/repro-daemon.txt" 2>/dev/null)" \
 	grep -q "fake repro daemon sessions" "$diag/daemon-stall/repro-daemon.txt"
 check "each attempt's duration is printed" "no per-attempt lines: $out" \

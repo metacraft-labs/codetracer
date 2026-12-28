@@ -51,6 +51,9 @@ from ../viewmodel/views/isonim_event_log_filter_dropdown_view import
   FilterTabRecord, FilterTagRow, FilterKindRecord, FilterDropdownCallbacks,
   FilterDropdownContainerId, mountFilterDropdownInto
 import ../viewmodel/views/isonim_chronology_view
+# Imported for what it registers: the desktop's Event Log has the Transactions
+# table, which the embeddable SDK does not carry.
+import ../viewmodel/viewmodels/transactions_chronology
 when defined(js):
   import isonim/web/web_renderer
   from isonim/core/owner import createRoot
@@ -737,7 +740,7 @@ method register*(self: EventLogComponent, api: MediatorWithSubscribers) =
 
 proc mountChronologyPresetInto*(host: dom_api.Element; vm: EventLogVM): proc() =
   ## Mount the shared unified Chronology view (`cpEventLog`, `cpHttpRequests`,
-  ## or `cpTransactions`) into `host` and return its disposer.
+  ## or a registered typed table's preset) into `host` and return its disposer.
   when defined(js):
     var disposeFn: proc() = proc() = discard
     createRoot proc(dispose: proc()) =

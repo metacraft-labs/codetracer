@@ -252,9 +252,9 @@ for (const { text, markdown } of MARKDOWN_TEXT_CASES) {
   // The arm: the same text unescaped is NOT inert, or this proves nothing.
   if (render({ value: text }).element.querySelectorAll(ACTIVE).length > 0) rawActive++;
 }
-assertEqual(escapedCases, 10, 'every case was rendered (no silent skip)');
-assertEqual(rawActive, 5,
-  'the arm: unescaped, the five cases written with markdown syntax or a URL do draw elements');
+assertEqual(escapedCases, 11, 'every case was rendered (no silent skip)');
+assertEqual(rawActive, 6,
+  'the arm: unescaped, the six cases written with markdown syntax or a URL do draw elements');
 
 // The escape set covers Monaco's own `escapeMarkdownSyntaxTokens` (what its
 // `MarkdownString.appendText` escapes), read from the Monaco this tree ships.
@@ -351,23 +351,95 @@ function filesMatching(pattern) {
 // product does build.  If this list is ever empty the negatives below are
 // meaningless, whatever caused it.
 assertEqual(filesMatching(/[hH]overMessage\s*:/).sort().join(','),
-  'src/frontend/ui/editor.nim,src/frontend/ui/trace.nim',
+  'src/frontend/ui/editor.nim,src/frontend/ui/flow_display_modes_editor.nim,'
+  + 'src/frontend/ui/review_omniscience_overlay.nim,src/frontend/ui/trace.nim',
   'the scan finds the files that build CodeTracer\'s IMarkdownStrings');
 
 // EVERY hover is its text through `markdownText` (arm R): the value is
-// `cstring(markdownText(…))`, or a local `hoverText` built that way.
+// `cstring(markdownText(…))`, or a local whose every definition in that file
+// is built that way.  Any spacing inside `js{ value: … }`: a hover written
+// with a space there is a hover all the same.  The WHOLE text goes through
+// the one call: after `markdownText(`'s own closing parenthesis comes the
+// `cstring`'s and then only the end of the object or of the line, so
+// `cstring(markdownText(name) & " = `" & value & "`")` is refused.  EXPR is
+// the source from the expression on, so a call that spans lines is read whole.
+// Inside the call the scanner knows plain `"…"` strings (with `\` escapes)
+// and parentheses; a char literal, a comment, a raw or triple-quoted string
+// is refused rather than guessed at.
+function isWholeMarkdownText(expr) {
+  const head = 'cstring(markdownText(';
+  if (!expr.startsWith(head)) return false;
+  let depth = 2;
+  let inString = false;
+  for (let i = head.length; i < expr.length; i++) {
+    const c = expr[i];
+    if (inString) {
+      if (c === '\\') i++;
+      else if (c === '"') inString = false;
+      else if (c === '\n') return false;
+      continue;
+    }
+    if (c === "'" || c === '#') return false;
+    if (c === '"') {
+      if (expr.startsWith('"""', i) || /[A-Za-z0-9_]/.test(expr[i - 1])) return false;
+      inString = true;
+    } else if (c === '(') depth++;
+    else if (c === ')' && --depth === 1) {
+      return expr[i + 1] === ')' && /^[ \t]*(?:\}.*|#.*)?$/.test(expr.slice(i + 2).split('\n')[0]);
+    }
+  }
+  return false;
+}
+for (const [expr, whole] of [
+  ['cstring(markdownText(a & " = " & b))', true],
+  ['cstring(markdownText(conditionHover(c)))},', true],
+  ['cstring(markdownText(a & ")" & b))  # note', true],
+  ['cstring(markdownText("at line " & $line &\n    " of " & file))\nlet next = raw', true],
+  ['cstring(markdownText(a) &\n    b)', false],
+  ['cstring(markdownText(a) & " = `" & b & "`")', false],
+  ['cstring(markdownText(a)) & b', false],
+  ['cstring(a & markdownText(b))', false],
+  ["cstring(markdownText(a & '(') & b & markdownText(')'))", false],
+  ['cstring(markdownText(a & # ))\n  b) & c)', false],
+  ['cstring(markdownText(r"x\\") & b & "))"))', false],
+  ['cstring(markdownText("""x)""") & b)', false],
+]) {
+  assertEqual(isWholeMarkdownText(expr), whole, `the whole-text check on \`${expr}\``);
+}
+// Every place in FILE that gives the local NAME a value: a `let`, `var` or
+// `const` (typed or not, exported or not) and a later assignment.
+function definitionsOf(file, name) {
+  const text = sources.get(file);
+  const at = new RegExp(
+    `(?:\\b(?:let|var|const)\\s+${name}\\b\\*?(?:\\s*:[^=\\n]*)?|^[ \\t]*${name})\\s*=(?!=)\\s*`, 'gm');
+  return [...text.matchAll(at)].map((m) => text.slice(m.index + m[0].length));
+}
+for (const [defn, expected] of [
+  ['let v = cstring(markdownText(a))\nlet v: cstring = cstring(raw)\nv = cstring(raw)\nif v == x: discard', 3],
+]) {
+  sources.set('<self-check>', defn);
+  assertEqual(definitionsOf('<self-check>', 'v').length, expected,
+    'the definition finder sees a typed `let` and a reassignment, and not a comparison');
+  sources.delete('<self-check>');
+}
 const hoverSites = [];
 for (const [rel, text] of sources) {
-  for (const m of text.matchAll(/(?:glyphMarginHoverMessage|hoverMessage)\s*:\s*js\{value:\s*([^\n]*)/g)) {
-    hoverSites.push([rel, m[1]]);
+  for (const m of text.matchAll(/(?:glyphMarginHoverMessage|hoverMessage)\s*:\s*js\{\s*value:\s*([^\n]*)/g)) {
+    hoverSites.push([rel, m[1], text.slice(m.index + m[0].length - m[1].length)]);
   }
 }
-assertEqual(hoverSites.length, 3,
-  'the scan finds the three hovers: a column breakpoint\'s, a conditional breakpoint\'s, a plugin marker\'s');
-for (const [rel, value] of hoverSites) {
-  const viaLocal = /^hoverText\}/.test(value) &&
-    /let hoverText = cstring\(markdownText\(/.test(sources.get(rel));
-  assert(/^cstring\(markdownText\(/.test(value) || viaLocal,
+assertEqual(hoverSites.map(([rel]) => rel).sort().join(','),
+  'src/frontend/ui/editor.nim,src/frontend/ui/flow_display_modes_editor.nim,'
+  + 'src/frontend/ui/review_omniscience_overlay.nim,src/frontend/ui/review_omniscience_overlay.nim,'
+  + 'src/frontend/ui/trace.nim,src/frontend/ui/trace.nim',
+  'the scan finds the six hovers: a column breakpoint\'s, a conditional breakpoint\'s, a plugin marker\'s, '
+  + 'and the recorded values of the flow and Omniscience inlays');
+for (const [rel, value, valueOn] of hoverSites) {
+  const local = /^(\w+)\s*\}/.exec(value);
+  const defs = local === null ? []
+    : definitionsOf(rel, local[1]);
+  const viaLocal = defs.length > 0 && defs.every(isWholeMarkdownText);
+  assert(isWholeMarkdownText(valueOn) || viaLocal,
     `${rel}: the hover \`${value.trim()}\` is its text through markdownText`);
 }
 

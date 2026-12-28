@@ -11,6 +11,12 @@ import ../src/common/png
 import ../src/common/terminal_graphics/emit
 import ../src/frontend/tui/markdown_tui
 
+const RepoRoot = currentSourcePath().parentDir().parentDir()
+
+# The editor names no checkout, so its fonts are given the way a user gives them.
+if not existsEnv("CODETRACER_FONT_DIR"):
+  putEnv("CODETRACER_FONT_DIR", RepoRoot / "libs/codetracer-design-system")
+
 suite "Layer 1 — Blessed HTML DOM & Zero-JS Security Sanitizer":
   test "strips script, style, iframe, on* handlers, and dangerous URIs":
     let dirty = """
@@ -202,7 +208,7 @@ Tier 4  Octant
 
 suite "Layer 2 & 3 — Layout Engine, TrueType RGBA Rasterizer & Backends":
   test "TrueType FontPack loads real TTF and renders non-empty anti-aliased PNG":
-    let pack = loadDefaultFontPack()
+    let pack = loadDefaultFontPack(RepoRoot)
     check pack.hasTrueType()
     let html = docToBlessedHtml(dfMarkdown, SampleMarkdownDoc)
     let (dl, img) = renderRichHtmlToImage(html, widthPx = 760, themeKind = rtkDark, pack = pack)
@@ -224,7 +230,7 @@ suite "Layer 2 & 3 — Layout Engine, TrueType RGBA Rasterizer & Backends":
     check decoded.height == img.height
 
   test "Custom HTML Visualizer with SVG chart lowers and rasterizes cleanly":
-    let pack = loadDefaultFontPack()
+    let pack = loadDefaultFontPack(RepoRoot)
     let (dl, img) = renderRichHtmlToImage(SampleCustomVisualizerHtml, widthPx = 780,
                                           themeKind = rtkDark, pack = pack)
     var hasPoly, hasCircle, hasText = false
@@ -238,7 +244,7 @@ suite "Layer 2 & 3 — Layout Engine, TrueType RGBA Rasterizer & Backends":
     check img.height > 300
 
   test "Terminal graphics bridge emits Kitty PNG, Kitty RGBA, Sixel, Octant, and ASCII":
-    let pack = loadDefaultFontPack()
+    let pack = loadDefaultFontPack(RepoRoot)
     let (_, img) = renderRichHtmlToImage(SampleEventLogHtml, widthPx = 420,
                                          maxHeightPx = 220, themeKind = rtkDark, pack = pack)
     let kittyPng = emitRichImageToTui(img, rgmKittyPng, 2, 40, 40, 14)

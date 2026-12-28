@@ -60,6 +60,7 @@ import ./agent_harbor_changes_inbox_words
 import ./agent_harbor_changes_code
 import ./isonim_vcs_view
 import ./agent_harbor_dropdown_view
+import ./tab_list_a11y
 import ../input/element_operations
 from ../keymap/scope_path import ChangesPanelScope
 
@@ -197,7 +198,8 @@ proc renderTab[R](r: R; vm: ChangesVM; tab: ChangesTabView): auto =
   let node = ui(r):
     button(class = "ah-changes-tab" & (if tab.active: " ah-changes-tab-active" else: "") &
                    (if tab.empty: " ah-changes-tab-empty" else: ""),
-           role = "tab", title = tabTitle(tab)):
+           role = "tab", `aria-selected` = ariaSelected(tab.active),
+           title = tabTitle(tab)):
       span(class = "ah-changes-tab-label ah-changes-tab-full"):
         text tab.label
       span(class = "ah-changes-tab-label ah-changes-tab-compact"):
@@ -212,7 +214,8 @@ proc renderTab[R](r: R; vm: ChangesVM; tab: ChangesTabView): auto =
 proc renderTabBar[R, N](r: R; vm: ChangesVM): N =
   var bar: N
   result = ui(r):
-    tdiv(ref = bar, class = "ah-changes-tabs", role = "tablist")
+    tdiv(ref = bar, class = "ah-changes-tabs", role = "tablist",
+         `aria-label` = "Changes")
   for tab in vm.tabs:
     r.appendRendered(bar, renderTab(r, vm, tab))
 

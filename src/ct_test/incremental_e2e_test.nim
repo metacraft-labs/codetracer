@@ -23,8 +23,7 @@
 ##
 ## The recorder is built at most once by the CLI's `ensurePythonRecorderBuilt`
 ## (cached by its on-disk native extension + the `.venv` interpreter). `ct-print`
-## is resolved via `$CT_PRINT` / PATH / the known build path
-## `/tmp/ctprint_build/ct-print`. The production Python recorder builds and
+## is resolved via `$CT_PRINT` / PATH / this program's folder. The production Python recorder builds and
 ## records on this host (arm64 macOS), so this test MUST pass here; a genuine
 ## recorder gate FAILS LOUDLY with the captured diagnostic, never `skip`.
 

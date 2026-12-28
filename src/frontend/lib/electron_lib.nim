@@ -125,7 +125,11 @@ when defined(ctIndex) or defined(ctTest) or
     # originally in src/tester/tester.nim
     # adapted for javascript backend, as in src/tests/gui/lib/fixtures.ts
     # for more info, please read the comment for `setupLdLibraryPath` there
-    nodeProcess.env["LD_LIBRARY_PATH"] = nodeProcess.env["CT_LD_LIBRARY_PATH"]
+    #
+    # The release packages configure none. An absent entry must not be copied: Node stores the text "undefined" for it.
+    let configured = nodeProcess.env[cstring"CT_LD_LIBRARY_PATH"]
+    if not configured.isNil and configured.len > 0:
+      nodeProcess.env[cstring"LD_LIBRARY_PATH"] = configured
 
   proc readProcessOutput*(
       path: cstring,

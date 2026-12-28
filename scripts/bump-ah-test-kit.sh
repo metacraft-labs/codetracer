@@ -5,6 +5,10 @@
 # committing the bump.
 #
 # Usage: scripts/bump-ah-test-kit.sh <full agent-harbor commit sha>
+#
+# NOT-A-CI-GATE: a maintenance tool, not a check -- it downloads a published
+# digest and rewrites nix/ah-test-kit.nix, run by hand (`just bump-ah-test-kit`)
+# when the kit's pin moves.
 set -euo pipefail
 
 commit="${1:-}"

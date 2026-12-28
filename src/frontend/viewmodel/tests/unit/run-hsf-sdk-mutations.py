@@ -173,10 +173,16 @@ ARMS = [
         "J/the-locals-reply-is-discarded-again",
     ),
     Arm(
+        # Re-aimed at the follow effect itself: the loads are async values
+        # now, so no key can be marked as sent without asking. The effect's
+        # first run (the stop the session lands on) loads nothing.
         "R", STOPLOADER,
-        "  l.following = true\n  let loader = l\n",
-        "  l.following = true\n  l.sentFor[spLocals] = l.stopKey(spLocals)\n"
-        "  let loader = l\n",
+        "      let sameStopReport =\n",
+        "      if loader.followedStop.len == 0:\n"
+        "        loader.followedStop = stop\n"
+        "        loader.followedReports = reports\n"
+        "        return\n"
+        "      let sameStopReport =\n",
         K_LANDING,
         "**THE LANDING STOP IS TAKEN AS ALREADY LOADED.** Every later stop is "
         "asked about; the position the session opens at shows no locals",
@@ -323,9 +329,15 @@ ARMS += [
 
 ARMS += [
     Arm(
-        "LC", STORE,
-        "  if isCurrent:\n    store.locals.loadingState.val = lsIdle\n",
-        "  if true:\n    store.locals.loadingState.val = lsIdle\n",
+        # Re-aimed at the stop loader: a replaced locals load's answer is
+        # dropped by its sink (`sink.wrap`) before the store's rule sees it,
+        # so that wrap is what keeps an older answer from ending the newer
+        # load. The store's own requests keep `isCurrent` (arm LR).
+        "LC", STOPLOADER,
+        "    onSuccess = sink.wrap(proc(resp: JsonNode) =\n"
+        "      var answer =\n",
+        "    onSuccess = (proc(resp: JsonNode) =\n"
+        "      var answer =\n",
         K_SUPERSEDED,
         "**AN OLDER LOCALS ANSWER ENDS THE NEWER REQUEST'S LOADING STATE.** A "
         "move sends a new request while the last one is still out; the older "

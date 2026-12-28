@@ -83,7 +83,7 @@ fi
 refuse="$(cd "$repo" && python3 -c 'import sys; sys.path.insert(0,"ci/lib"); import harness_guard as g; raise SystemExit(g.refuse_interrupted_grade("."))' 2>&1)"
 rrc=$?
 if [ "$rrc" = 2 ]; then ok "the next grade refuses (exit 2)"; else bad "the next grade started over a planted tree (exit $rrc)"; fi
-if printf '%s\n' "$refuse" | grep -q "schematabak"; then ok "it names the marker"; else bad "the refusal does not name the marker"; fi
+if grep -q "schematabak" <<<"$refuse"; then ok "it names the marker"; else bad "the refusal does not name the marker"; fi
 
 if [ "$fail" = 0 ]; then echo "mutant-schemata-interrupt: ok"; else echo "mutant-schemata-interrupt: FAILED"; fi
 exit "$fail"
