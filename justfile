@@ -2311,8 +2311,13 @@ test-frontend-js:
   caption_pie_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-caption-pie-test.XXXXXX.js")"
   run_to_cursor_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-run-to-cursor-test.XXXXXX.js")"
   html_sinks_probe="$(mktemp "${TMPDIR:-/tmp}/codetracer-html-sinks-probe.XXXXXX.js")"
+  # htmlSinks.test.mjs writes this file when it has run to its end. The exit
+  # trap fails the lane and names the suite while the file is still empty, so
+  # neither a suite that stops the recipe before it (`set -e`) nor a stop
+  # part-way through it can let the lane end without its result.
+  html_sinks_done="$(mktemp "${TMPDIR:-/tmp}/codetracer-html-sinks-done.XXXXXX")"
   dap_refusal_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-dap-refusal-test.XXXXXX.js")"
-  trap '_ct_rc=$?; rm -f "$nim_sourcemap_test" "$nim_c_listing_test" "$frontend_lang_test" "$scratchpad_dispatch_test" "$target_axes_js_test" "$ipc_registry_test" "$monaco_operations_test" "$desktop_list_operations_test" "$formatted_source_view_test" "$shortcut_presets_test" "$shortcut_dialog_test" "$about_dialog_test" "$debug_toolbar_tooltips_test" "$component_registry_binding_test" "$component_ids_across_sessions_test" "$stop_command_test" "$caption_pie_test" "$run_to_cursor_test" "$html_sinks_probe" "$dap_refusal_test"; ct_remove_scratch_codetracer_home frontend-js; ct_user_state_guard_exit frontend-js "$_ct_rc"' EXIT
+  trap '_ct_rc=$?; rm -f "$nim_sourcemap_test" "$nim_c_listing_test" "$frontend_lang_test" "$scratchpad_dispatch_test" "$target_axes_js_test" "$ipc_registry_test" "$monaco_operations_test" "$desktop_list_operations_test" "$formatted_source_view_test" "$shortcut_presets_test" "$shortcut_dialog_test" "$about_dialog_test" "$debug_toolbar_tooltips_test" "$component_registry_binding_test" "$component_ids_across_sessions_test" "$stop_command_test" "$caption_pie_test" "$run_to_cursor_test" "$html_sinks_probe" "$dap_refusal_test"; if [ ! -s "$html_sinks_done" ]; then echo "test-frontend-js: htmlSinks.test.mjs did not finish with its assertion count right (a suite before it stopped the lane, it stopped part-way, or its count was off), so this lane fails" >&2; _ct_rc=1; fi; rm -f "$html_sinks_done"; ct_remove_scratch_codetracer_home frontend-js; ct_user_state_guard_exit frontend-js "$_ct_rc"' EXIT
   echo "Running Nim Source Map V3 frontend tests..."
   nim -d:nodejs -d:chronicles_enabled=off -d:ctIndex -d:server \
     --out:"$nim_sourcemap_test" js src/frontend/tests/nim_sourcemap_test.nim
@@ -2520,7 +2525,7 @@ test-frontend-js:
   echo "Running renderer HTML sink tests..."
   nim -d:chronicles_enabled=off -d:ctRenderer \
     --out:"$html_sinks_probe" js src/frontend/tests/html_sinks_probe.nim
-  node --no-warnings src/frontend/tests/htmlSinks.test.mjs "$html_sinks_probe"
+  CT_HTML_SINKS_DONE="$html_sinks_done" node --no-warnings src/frontend/tests/htmlSinks.test.mjs "$html_sinks_probe"
   echo ""
   # Renderer modules RUN over jsdom (the `renderer-dom` lane): the web
   # renderer's `ct/load-locals` answers matched to the requests that produced

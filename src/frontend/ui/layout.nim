@@ -36,6 +36,7 @@ import kdom except Location
 # The panel host (Shared-DOM-Front-Ends D4): the factory below mounts the
 # converted panes into the container it creates, and disposes them with it.
 import ./panel_host
+import ./editor_tab_title
 import ./low_level_code_host
 import ../viewmodel/input/dom_pointer
 from ./session_viewmodels import tabScopedKey
@@ -2057,26 +2058,9 @@ proc mountGenericPaneInto(element: Element; state: GoldenItemState) =
     # progress), mounted now into the same container.
     mountPaneForState(state, cast[Element](element.firstChild))
 
-proc editorTabText(label: cstring): cstring =
-  ## An editor tab's text: the last two parts of its path (`src/main.nr`), or
-  ## the event name of an `event:` tab. Shared by both layout renderers.
-  ##
-  ## Editor tab labels carry native absolute paths. Split on both `/` and `\`
-  ## so a Windows path (`D:\repo\src\main.nr`) renders as the `src/main.nr`
-  ## tail instead of the whole path. The split is done with a literal JS regex
-  ## in an `{.emit.}` block: a Nim `cstring` backslash literal round-trips as a
-  ## two-character JS string, so `split("\\")` would never match a single
-  ## separator (see the matching note in `types.baseName`).
-  var labelTokens: seq[cstring]
-  {.emit: """
-  `labelTokens` = (`label` || "").split(/[\\/]/);
-  """.}
-  if not ($label).startsWith("event:"):
-    if labelTokens.len > 1: labelTokens[^2] & cstring"/" & labelTokens[^1]
-    else: labelTokens[^1]
-  else:
-    if labelTokens.len > 1: labelTokens[0] & labelTokens[^1]
-    else: label
+# `editorTabText` and `setEditorTabTitle`, which writes a GoldenLayout editor tab's title as
+# text, live in `ui/editor_tab_title`: `ui/editor` sets that title too, and it cannot import
+# this module.
 
 proc editorComponentFor(state: GoldenItemState): Component =
   ## THE EDITOR THAT ALREADY OWNS THIS PATH, IF THERE IS ONE. `state.label`
@@ -2555,7 +2539,7 @@ proc initGoldenLayout(root: kdom.Element;
       # and a path is not markup.  Written as markup, a source file under a
       # directory named `<img src=x onerror=...>` executes in the Electron
       # renderer the moment its tab is drawn.
-      tab.titleElement.textContent = editorTabText(state.label)
+      setEditorTabTitle(tab.titleElement, state.label)
 
       let editorPathForTab = state.label
       tab.element.addEventListener(cstring"click", proc(event: JsObject) =

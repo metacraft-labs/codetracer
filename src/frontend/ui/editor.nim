@@ -20,6 +20,7 @@ from ../lib/electron_presence import inElectron
 from ../view_vocabulary/markdown_text import markdownText
 from ./flow_chip_fit import installChipFit
 import ./editor_chrome
+import ./editor_tab_title
 from ./origin_chain_runtime import originHopMarksVisible, setOriginHopMarksRestyle
 
 proc findTRNode(node: js): js =
@@ -3990,13 +3991,11 @@ proc initMonacoForEditor(self: EditorViewComponent, host: JsObject) =
     if noteEditorContentChange(tabInfo):
       if wasClean:
         # self.contentItem (GoldenTab) is never assigned; the real tab lives at
-        # self.layoutItem.tab (GoldenContentItem → GoldenTab).  Write the title
-        # as text, in the two-component path format used by layout.nim: a path
-        # is not markup.
+        # self.layoutItem.tab (GoldenContentItem → GoldenTab).  Its title is
+        # written through `setEditorTabTitle`, as text, in the same form the
+        # layout gives it (a Windows path included).
         if not self.layoutItem.isNil and not self.layoutItem.tab.isNil:
-          let parts = ($self.name).split('/')
-          let displayLabel = if parts.len >= 2: parts[^2] & "/" & parts[^1] else: $self.name
-          self.layoutItem.tab.titleElement.textContent = cstring(displayLabel & " *")
+          setEditorTabTitle(self.layoutItem.tab.titleElement, self.name, dirty = true)
       # THE SOURCES MOVED ON, and this is the event that says so. It is placed
       # beside `changed = true` because it is the same fact: everything that
       # makes this tab dirty makes a constraint count taken before it obsolete,
