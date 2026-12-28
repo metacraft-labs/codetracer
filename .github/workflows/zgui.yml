@@ -15,7 +15,8 @@ name: zgui front-end
 #
 # isonim-zgui is private, so the public repro.lock can neither declare nor pin
 # it (ci/test/sibling-provisioning-test.sh UNLOCKED_SIBLINGS); its revision is
-# ci/toolchain.pin's PRIVATE_SIBLING_ISONIM_ZGUI, which each job reads.
+# the one flake.lock locks, which each job reads. Moving that pin (flake.nix and
+# flake.lock) does not start this workflow: start it by hand on `agents` then.
 
 on:
   push:
@@ -125,12 +126,7 @@ jobs:
       - name: Check out the pinned isonim-zgui revision
         run: |
           set -euo pipefail
-          # Bash builtins only: the darwin runner has no sed before the dev shell.
-          ISONIM_ZGUI_REV=""
-          while IFS= read -r line; do
-            [[ "$line" =~ ^PRIVATE_SIBLING_ISONIM_ZGUI=([0-9a-f]{40})$ ]] && ISONIM_ZGUI_REV="${BASH_REMATCH[1]}"
-          done <ci/toolchain.pin
-          [ -n "$ISONIM_ZGUI_REV" ] || { echo "::error::ci/toolchain.pin has no 40-hex PRIVATE_SIBLING_ISONIM_ZGUI"; exit 1; }
+          ISONIM_ZGUI_REV="$(bash ci/lib/flake-lock-revision.sh isonim-zgui)"
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" fetch --quiet origin "${ISONIM_ZGUI_REV}" || true
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" checkout --quiet --detach "${ISONIM_ZGUI_REV}"
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" log --oneline -1
@@ -280,12 +276,7 @@ jobs:
       - name: Check out the pinned isonim-zgui revision
         run: |
           set -euo pipefail
-          # Bash builtins only: the darwin runner has no sed before the dev shell.
-          ISONIM_ZGUI_REV=""
-          while IFS= read -r line; do
-            [[ "$line" =~ ^PRIVATE_SIBLING_ISONIM_ZGUI=([0-9a-f]{40})$ ]] && ISONIM_ZGUI_REV="${BASH_REMATCH[1]}"
-          done <ci/toolchain.pin
-          [ -n "$ISONIM_ZGUI_REV" ] || { echo "::error::ci/toolchain.pin has no 40-hex PRIVATE_SIBLING_ISONIM_ZGUI"; exit 1; }
+          ISONIM_ZGUI_REV="$(bash ci/lib/flake-lock-revision.sh isonim-zgui)"
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" fetch --quiet origin "${ISONIM_ZGUI_REV}" || true
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" checkout --quiet --detach "${ISONIM_ZGUI_REV}"
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" log --oneline -1
@@ -423,12 +414,7 @@ jobs:
       - name: Check out the pinned isonim-zgui revision
         run: |
           set -euo pipefail
-          # Bash builtins only: the darwin runner has no sed before the dev shell.
-          ISONIM_ZGUI_REV=""
-          while IFS= read -r line; do
-            [[ "$line" =~ ^PRIVATE_SIBLING_ISONIM_ZGUI=([0-9a-f]{40})$ ]] && ISONIM_ZGUI_REV="${BASH_REMATCH[1]}"
-          done <ci/toolchain.pin
-          [ -n "$ISONIM_ZGUI_REV" ] || { echo "::error::ci/toolchain.pin has no 40-hex PRIVATE_SIBLING_ISONIM_ZGUI"; exit 1; }
+          ISONIM_ZGUI_REV="$(bash ci/lib/flake-lock-revision.sh isonim-zgui)"
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" fetch --quiet origin "${ISONIM_ZGUI_REV}" || true
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" checkout --quiet --detach "${ISONIM_ZGUI_REV}"
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" log --oneline -1

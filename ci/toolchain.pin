@@ -208,7 +208,7 @@ LOCK_NOIR=6a3d93ddfaf6c3e77d9d24a6923f9802bdf4df5e
 # declared nor pinned there (bbf7dbed4a6; ci/test/sibling-provisioning-test.sh
 # UNLOCKED_SIBLINGS). A lane that needs one names it with an explicit
 # revision. Where flake.lock pins the repo (native-backend, native-recorder,
-# visual-replay) the lane takes flake.lock's revision; those below have no
+# visual-replay, isonim-zgui) the lane takes flake.lock's; those below have no
 # flake input, so their revision lives here. Each line is the ONE home of that
 # revision: every `<name>=<sha>` a workflow writes for it, literal or
 # `|| '<sha>'` fallback, must equal it, and a sibling flake.lock pins must not
@@ -226,8 +226,6 @@ PRIVATE_SIBLING_CODETRACER_SNAPSHOT_CODECS=3e503da83b73e805f30096d4baa45c18d138f
 # codetracer's repro.lock pinned before bbf7dbed4a6 (dev plus the commit that
 # declares the package; the fixtures are dev's).
 PRIVATE_SIBLING_CODETRACER_NATIVE_TEST_PROGRAMS=0d0d64e2ebe2cb261284778fa7959bb7cf761604
-# isonim-zgui, which only the zgui lane (.github/workflows/zgui.yml) clones.
-PRIVATE_SIBLING_ISONIM_ZGUI=62b2671c01c48bdd69291fdf198bfdbcbaa2bbfe
 # The private recordings' CAS remote, from which the desktop and Firefox
 # scenario lanes' Windows portable recording resolves the Microsoft system
 # files it names by reference (ct_stages portableRecording): the commit that

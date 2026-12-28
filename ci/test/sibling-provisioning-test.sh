@@ -720,7 +720,7 @@ declare -A UNLOCKED_SIBLINGS=(
 	["codetracer-launcher"]="private"
 	["codetracer-native-test-programs"]="private"
 	["codetracer-snapshot-codecs"]="private"
-	["isonim-zgui"]="private; the zgui lane clones it at ci/toolchain.pin's PRIVATE_SIBLING_ISONIM_ZGUI"
+	["isonim-zgui"]="private; the zgui lane clones it at the revision flake.lock locks"
 	["codetracer-private-recordings"]="private; the desktop and Firefox scenario lanes clone it at ci/toolchain.pin's PRIVATE_SIBLING_CODETRACER_PRIVATE_RECORDINGS"
 	["codetracer-evm-recorder"]="public, but its tools/source_inputs.nim collides with another recorder's in the provider nimcache, so repro.nim cannot declare it"
 )
@@ -2229,7 +2229,8 @@ fi
 #   * a root flake input        -> flake.lock's locked.rev, and ci/toolchain.pin
 #     (native-backend,             must not carry a second copy of it (1d says
 #      native-recorder,            the same of the `siblings:` SHA entries of
-#      visual-replay)              FLAKE_PINNED_SIBLINGS);
+#      visual-replay,              FLAKE_PINNED_SIBLINGS);
+#      isonim-zgui)
 #   * anything else             -> ci/toolchain.pin's PRIVATE_SIBLING_<NAME>
 #                                  (upper case, '-' -> '_'), which every
 #                                  `<name>=<40-hex>` entry, literal or
@@ -2263,7 +2264,7 @@ private_sibling_pin_mismatches() {
 	local -A pin_rev=()
 	while IFS='=' read -r key want; do
 		# Two lines for one key are two homes: the workflows that read the
-		# pin with `sed -n` get both, and zgui.yml's loop keeps the last.
+		# pin with `sed -n` get both.
 		[ -z "${pin_rev[$key]+set}" ] ||
 			printf 'ci/toolchain.pin: %s appears more than once (%s and %s)\n' "$key" "${pin_rev[$key]}" "$want"
 		pin_rev[$key]="$want"
