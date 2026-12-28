@@ -1675,6 +1675,49 @@ test-hcr-launch-under-hcr *args:
 test-hcr-launch-arms *args:
   bash scripts/hcr6-launch-arms.sh {{args}}
 
+# Open the Playwright UI mode against the current desktop session.
+# On Linux, requires a running display server ($DISPLAY must be set).
+# Accepts optional spec-file arguments to pre-filter the test list.
+# `build-once` runs as a prereq so frontend changes are compiled first (task #317).
+# Siblings are NOT rebuilt here — run `just build-siblings` first if needed.
+[positional-arguments]
+test-gui-ui *args: build-once
+  #!/usr/bin/env bash
+  set -e
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*|*_NT*)
+      ;;
+    *)
+      if [ -z "${DISPLAY:-}" ]; then
+        echo "Error: \$DISPLAY is not set. Run this from a desktop session." >&2
+        exit 1
+      fi
+      ;;
+  esac
+  bash "${CODETRACER_REPO_ROOT_PATH}/ci/lib/npm-install.sh" "${CODETRACER_REPO_ROOT_PATH}/src/tests/gui"
+  cd "${CODETRACER_REPO_ROOT_PATH}/src/tests/gui"
+  npx tsc --noEmit
+  # Playwright's --ui mode opens its own browser window using an internal
+  # registry lookup that ignores PLAYWRIGHT_BROWSERS_PATH's layout when the
+  # revision number embedded in playwright-core doesn't match what the nix
+  # package provides.  Build a thin overlay directory with a symlink at the
+  # exact revision path playwright-core expects, pointing at the real binary.
+  _PW_UI_OVERLAY="$(mktemp -d)"
+  _PW_SRC="${PLAYWRIGHT_BROWSERS_PATH:-}"
+  if [ -n "$_PW_SRC" ]; then
+    # Ask playwright-core which revision it wants.
+    _EXPECTED_PATH="$(node -e "process.stdout.write(require('./node_modules/playwright-core').chromium.executablePath())" 2>/dev/null || true)"
+    # Glob for the actual nix chrome wrapper (avoids find which may not traverse
+    # nix-store directories with --maxdepth reliably).
+    _ACTUAL_BIN="$(ls "${_PW_SRC}"/chromium-[0-9]*/*/chrome 2>/dev/null | grep -v headless | head -1 || true)"
+    if [ -n "$_EXPECTED_PATH" ] && [ -n "$_ACTUAL_BIN" ]; then
+      mkdir -p "$(dirname "$_EXPECTED_PATH" | sed "s|^$_PW_SRC|$_PW_UI_OVERLAY|")"
+      ln -sf "$_ACTUAL_BIN" "$(echo "$_EXPECTED_PATH" | sed "s|^$_PW_SRC|$_PW_UI_OVERLAY|")"
+      export PLAYWRIGHT_BROWSERS_PATH="$_PW_UI_OVERLAY"
+    fi
+  fi
+  CODETRACER_DEV_TOOLS=0 PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true npx playwright test --ui "$@"
+
 # Run GUI tests with windows visible on the current desktop session.
 # On Linux, requires a running display server ($DISPLAY must be set).
 # On Windows, always works (no $DISPLAY needed).

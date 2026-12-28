@@ -246,4 +246,19 @@ export default defineConfig({
   ...(process.env.CODETRACER_DB_TESTS_ONLY === "1" && {
     testIgnore: "**/sudoku/**",
   }),
+  // Tests that throw at module load time when required infra is absent cannot
+  // be excluded with --grep-invert (which only matches registered test names).
+  // Skip them via testIgnore when the env var is set, so a plain `just test-e2e`
+  // on a dev machine doesn't explode before any test runs.
+  ...(process.env.CODETRACER_SKIP_INFRA_TESTS === "1" && {
+    testIgnore: [
+      // macOS-only window-capture: requires CODETRACER_PLAT37E_OUT + ci script
+      "**/visual/plat37-electron-window-capture.spec.ts",
+      // Needs TUI real-terminal fixtures from `just test-tui` (test_plat70i_fit_pty.nim)
+      "**/layout/plat70i-fit-or-scroll.spec.ts",
+      // Needs MCR ring-buffer / rr support (perf_event_paranoid) not set up locally
+      "**/frame-viewer/visual-replay-real-recording.spec.ts",
+      "**/docs/visual-recording-book-screenshots.spec.ts",
+    ],
+  }),
 });

@@ -1554,7 +1554,8 @@ async function launchTraceElectron(
         args: launchArgs,
         // ct does not accept --no-sandbox; we pass it to electron via
         // CODETRACER_ELECTRON_ARGS instead (set by playwright.config.ts).
-        chromiumSandbox: true,
+        // chromiumSandbox was removed from playwright's launch options in 1.61+;
+        // sandbox is always enabled by default.
         env: makeCleanEnv({
           CODETRACER_CALLER_PID: process.pid.toString(),
           // M-REC-6: env-var renamed from CODETRACER_TRACE_ID.  Carries
@@ -1715,7 +1716,8 @@ async function launchTraceFolderElectron(traceFolderPath: string): Promise<Launc
         args: launchArgs,
         // ct does not accept --no-sandbox; we pass it to electron via
         // CODETRACER_ELECTRON_ARGS instead (set by playwright.config.ts).
-        chromiumSandbox: true,
+        // chromiumSandbox was removed from playwright's launch options in 1.61+;
+        // sandbox is always enabled by default.
         env: makeCleanEnv({
           CODETRACER_CALLER_PID: process.pid.toString(),
           // M-REC-6: env-var renamed from CODETRACER_TRACE_ID.  Carries
@@ -2063,7 +2065,7 @@ async function launchWelcomeScreen(
     cwd: codetracerInstallDir,
     args: welcomeArgs,
     // ct does not accept --no-sandbox; passed to electron via CODETRACER_ELECTRON_ARGS.
-    chromiumSandbox: true,
+    // chromiumSandbox removed from playwright launch options in 1.61+; sandbox always on.
     env: makeCleanEnv({
       CODETRACER_NEW_TRACE_POLICY: newTracePolicy,
       ...(testOpenFolderDialogPath
@@ -2116,7 +2118,7 @@ async function launchEditMode(
     cwd: workingDirectory,
     args: editArgs,
     // ct does not accept --no-sandbox; passed to electron via CODETRACER_ELECTRON_ARGS.
-    chromiumSandbox: true,
+    // chromiumSandbox removed from playwright launch options in 1.61+; sandbox always on.
     env: makeCleanEnv({ CODETRACER_NEW_TRACE_POLICY: newTracePolicy }),
   });
 
@@ -2165,7 +2167,7 @@ async function launchDeepReview(jsonPath: string): Promise<LaunchResult> {
     cwd: codetracerInstallDir,
     args: drArgs,
     // ct does not accept --no-sandbox; passed to electron via CODETRACER_ELECTRON_ARGS.
-    chromiumSandbox: true,
+    // chromiumSandbox removed from playwright launch options in 1.61+; sandbox always on.
     env: makeCleanEnv(),
   });
 
