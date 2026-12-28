@@ -73,12 +73,17 @@ cp "${PIN_DIR}/package.json" "${PIN_DIR}/package-lock.json" "${DEST}/"
 
 bash "${REPO_ROOT}/scripts/stage-electron-runtime.sh" "${DEST}/node_modules/electron"
 
+# The launcher sets no LD_LIBRARY_PATH. Electron is a prebuilt program that the
+# SYSTEM's loader starts, with the system's libraries. lib/ holds the glibc the
+# other bundled programs run on (build_appimage.sh), and a libc.so.6 of another
+# build than the loader ends the process before its first line. Nothing Electron
+# starts needs the variable either: every bundled program gets lib/ from its own
+# wrapper, as an argument to the bundled loader, and the system's programs must
+# not see lib/ at all.
 cat <<'EOF' >"${APP_DIR}/bin/electron"
 #!/usr/bin/env bash
 
 ELECTRON_DIR=${HERE:-..}/electron/node_modules/electron/dist
-
-export LD_LIBRARY_PATH="${HERE}/ruby/lib:${HERE}/lib:/usr/lib/:/usr/lib64/:/usr/lib/x86_64-linux-gnu/:${LD_LIBRARY_PATH}"
 
 "${ELECTRON_DIR}"/electron --no-sandbox "$@"
 EOF
