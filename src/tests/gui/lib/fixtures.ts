@@ -94,6 +94,22 @@ async function provisionRecorderForRecording(sourcePath: string, backend?: strin
 
 const isWindows = process.platform === "win32";
 
+// Linux-specific flags for Playwright's chromium.launch() in web-mode tests.
+// Without --no-sandbox chromium crashes immediately in sandboxed / CI
+// environments where user namespaces are restricted.
+// --disable-dev-shm-usage prevents OOM failures on hosts with small /dev/shm.
+// --disable-gpu and --no-zygote suppress the separate GPU/zygote processes that
+// are unneeded in headless tests and can cause crashes on some systems.
+// The Electron path gets equivalent flags through CODETRACER_ELECTRON_ARGS set
+// by makeCtEnv(); that variable is on the ct subprocess env, not process.env,
+// so it never reaches chromium.launch() — these flags are added directly here.
+const WEB_BROWSER_LINUX_ARGS: string[] = !isWindows ? [
+  "--no-sandbox",
+  "--no-zygote",
+  "--disable-gpu",
+  "--disable-dev-shm-usage",
+] : [];
+
 // ---------------------------------------------------------------------------
 // Path constants (shared with ct_helpers.ts)
 // ---------------------------------------------------------------------------
@@ -1816,9 +1832,10 @@ async function launchTraceWeb(
   });
 
   const chromiumPath = resolveChromiumPath();
-  const extraArgs = (process.env.CODETRACER_ELECTRON_ARGS ?? "")
-    .split(/\s+/)
-    .filter(Boolean);
+  const extraArgs = [
+    ...WEB_BROWSER_LINUX_ARGS,
+    ...(process.env.CODETRACER_ELECTRON_ARGS ?? "").split(/\s+/).filter(Boolean),
+  ];
   const browser = await chromium.launch({
     executablePath: chromiumPath,
     args: extraArgs,
@@ -1970,9 +1987,10 @@ async function launchTracePathWeb(tracePath: string): Promise<LaunchResult> {
   await copyCompanionGfxStreamAfterTracePathImport(tracePath, ctStdout, ctProcess);
 
   const chromiumPath = resolveChromiumPath();
-  const extraArgs = (process.env.CODETRACER_ELECTRON_ARGS ?? "")
-    .split(/\s+/)
-    .filter(Boolean);
+  const extraArgs = [
+    ...WEB_BROWSER_LINUX_ARGS,
+    ...(process.env.CODETRACER_ELECTRON_ARGS ?? "").split(/\s+/).filter(Boolean),
+  ];
   const browser = await chromium.launch({
     executablePath: chromiumPath,
     args: extraArgs,
