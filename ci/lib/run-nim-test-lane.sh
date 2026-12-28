@@ -1331,8 +1331,9 @@ ${cfgs}}"
 		lane_score_output "${f}"
 	done
 	# What the program printed after its files ended belongs to none of them;
-	# it is shown, not scored.
-	if [ -s "${bstate}/teardown.out" ]; then
+	# it is shown, not scored. (Each marker starts with a newline, so a quiet
+	# teardown still leaves an empty line or two: those are not shown.)
+	if grep -q '[^[:space:]]' "${bstate}/teardown.out" 2>/dev/null; then
 		echo "  [the batch program's teardown, after its last file:]"
 		sed 's/^/      /' "${bstate}/teardown.out"
 	fi
