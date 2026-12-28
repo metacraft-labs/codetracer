@@ -358,3 +358,37 @@ suite "Extensions page messages in plain words (D-128)":
                 MsgAllUpToDate, MsgCatalogEmpty, MsgCategoryEmpty]:
       check "filter" notin msg
       check msg.len <= 60
+
+suite "Category tabs that would show nothing are off (D-135)":
+  test "a tab is on only when it has something to show":
+    let whole = @[
+      ExtensionCardItem(id: "a.vis", category: "visualizers", latestVersion: "2.0.0"),
+      ExtensionCardItem(id: "a.lang", category: "Languages", latestVersion: "1.0.0"),
+    ]
+    let none = newSeq[InstalledExtensionItem]()
+    # All is always on, even with nothing anywhere.
+    check categoryHasResults("all", @[], none)
+    check categoryHasResults("", @[], none)
+    # Marketplace categories go by the whole catalog.
+    check categoryHasResults("visualizers", whole, none)
+    check categoryHasResults("languages", whole, none)
+    check not categoryHasResults("tools", whole, none)
+    # The marketplace not answering leaves only All (and Installed, if any).
+    check not categoryHasResults("visualizers", @[], none)
+    # Installed / Updates go by what is installed now.
+    check not categoryHasResults("installed", whole, none)
+    check not categoryHasResults("updates", whole, none)
+    let old = @[InstalledExtensionItem(id: "a.vis", version: "1.0.0")]
+    check categoryHasResults("installed", whole, old)
+    check categoryHasResults("updates", whole, old)
+    let current = @[InstalledExtensionItem(id: "a.vis", version: "2.0.0")]
+    check not categoryHasResults("updates", whole, current)
+    # Something installed from outside the marketplace counts for its category.
+    let local = @[InstalledExtensionItem(id: "me.tool", version: "0.1.0", category: "tools")]
+    check categoryHasResults("tools", @[], local)
+
+  test "an off tab says why in plain words":
+    check emptyCategoryReason("installed", false) == MsgNoneInstalled
+    check emptyCategoryReason("updates", true) == MsgAllUpToDate
+    check emptyCategoryReason("tools", false) == "No extensions in this category yet."
+    check emptyCategoryReason("tools", true) == "Can't load extensions right now."

@@ -160,6 +160,11 @@ type
     sortOrder*: Signal[string]
     categories*: Signal[seq[string]]
     catalogItems*: Signal[seq[ExtensionCardItem]]
+    ## The marketplace's whole catalog, as its last answer for "All" with no
+    ## search gave it (empty while it does not answer).  `catalogItems` holds
+    ## only the picked category, so this is what tells which category tabs
+    ## would show anything (D-135).
+    wholeCatalog*: Signal[seq[ExtensionCardItem]]
     installedItems*: Signal[seq[InstalledExtensionItem]]
     selectedExtensionId*: Signal[string]
     selectedDetail*: Signal[Option[ExtensionDetailItem]]
@@ -305,6 +310,11 @@ proc plainExtensionsError*(raw: string; action: ExtensionsErrorAction;
   of eaUpdate: "Couldn't update it. The log has the details."
   of eaChange: "Couldn't change it. The log has the details."
 
+proc mergeCatalogWithInstalled(
+    catalog: seq[ExtensionCardItem];
+    installed: seq[InstalledExtensionItem];
+): seq[ExtensionCardItem]
+
 proc emptyListMessage*(query, category: string; marketplaceFailed: bool): string =
   ## What the list says when it has nothing to show, from the most specific
   ## reason to the least: the search, the Installed tab (known without the
@@ -316,6 +326,36 @@ proc emptyListMessage*(query, category: string; marketplaceFailed: bool): string
   elif cat == "updates": MsgAllUpToDate
   elif cat in ["", "all"]: MsgCatalogEmpty
   else: MsgCategoryEmpty
+
+proc categoryHasResults*(category: string; wholeCatalog: seq[ExtensionCardItem];
+                         installed: seq[InstalledExtensionItem]): bool =
+  ## D-135: would this category tab show anything?  All always can: it is
+  ## where the page starts and where its empty message explains itself.
+  ## Installed and Updates go by what is installed now; a marketplace category
+  ## by the whole catalog, plus what is installed from it.
+  let cat = category.toLowerAscii
+  if cat in ["", "all"]:
+    return true
+  if cat == "installed":
+    return installed.len > 0
+  for card in mergeCatalogWithInstalled(wholeCatalog, installed):
+    if cat == "updates":
+      if card.updateAvailable: return true
+    elif card.category.toLowerAscii == cat:
+      return true
+  false
+
+proc categoryHasResults*(vm: ExtensionsPageVM; category: string): bool =
+  categoryHasResults(category, vm.wholeCatalog.val, vm.installedItems.val)
+
+proc emptyCategoryReason*(category: string; marketplaceFailed: bool): string =
+  ## The tooltip of a category tab that is off (D-135, in D-128's plain words).
+  case category.toLowerAscii
+  of "installed": MsgNoneInstalled
+  of "updates": MsgAllUpToDate
+  else:
+    if marketplaceFailed: "Can't load extensions right now."
+    else: "No extensions in this category yet."
 
 proc emptyListMessage*(vm: ExtensionsPageVM): string =
   emptyListMessage(vm.searchQuery.val, vm.selectedCategory.val,
@@ -532,6 +572,8 @@ proc refreshCatalog*(vm: ExtensionsPageVM) =
     let apiCat = if cat in ["all", "installed", "updates"]: "" else: cat
     let reply = vm.port.searchProc(vm.searchQuery.val, apiCat, vm.sortOrder.val)
     if reply.ok:
+      if apiCat.len == 0 and vm.searchQuery.val.strip.len == 0:
+        vm.wholeCatalog.val = reply.items
       vm.fromCache.val = reply.fromCache
       vm.catalogItems.val = mergeCatalogWithInstalled(reply.items, installed)
       if reply.categories.len > 0:
@@ -541,6 +583,7 @@ proc refreshCatalog*(vm: ExtensionsPageVM) =
         vm.categories.val = cats
     else:
       vm.errorMessage.val = reply.error
+      vm.wholeCatalog.val = @[]
       vm.catalogItems.val = mergeCatalogWithInstalled(@[], installed)
   else:
     vm.catalogItems.val = mergeCatalogWithInstalled(vm.catalogItems.val, installed)
@@ -746,6 +789,7 @@ proc createExtensionsPageVM*(
     let sortOrder = createSignal("downloads")
     let categories = createSignal(DefaultExtensionCategories)
     let catalogItems = createSignal(newSeq[ExtensionCardItem]())
+    let wholeCatalog = createSignal(newSeq[ExtensionCardItem]())
     let installedItems = createSignal(newSeq[InstalledExtensionItem]())
     let selectedExtensionId = createSignal("")
     let selectedDetail = createSignal(none(ExtensionDetailItem))
@@ -796,6 +840,7 @@ proc createExtensionsPageVM*(
       sortOrder: sortOrder,
       categories: categories,
       catalogItems: catalogItems,
+      wholeCatalog: wholeCatalog,
       installedItems: installedItems,
       selectedExtensionId: selectedExtensionId,
       selectedDetail: selectedDetail,

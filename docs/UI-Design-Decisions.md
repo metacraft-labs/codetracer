@@ -4532,6 +4532,42 @@ src/frontend/viewmodel/views/isonim_agent_harbor_changes_view.nim :: role = "tab
 src/frontend/ui/flow_display_modes_editor.nim :: entry.el.setAttribute(cstring"aria-selected", cstring(ariaSelected(on)))
 ```
 
+### D-135: A filter tab that would show nothing is off; All is a word while there is room
+
+Part 113 (Nikolay, 2026-12-28: "make the icon filters that won't give any
+result disabled" and "make the first icon button a text button All if there
+is space, and icon only when the panel is squeezed").
+
+- **Off when empty.** A category tab on the Extensions page that would show
+  an empty list is off: the disabled grey for its name and icon
+  (`text/primary/disabled`, D-20: never the fill, never `opacity`), no hover
+  change, a plain arrow pointer, and a click does nothing. Its tooltip says
+  why in D-128's plain words: "Installed: No extensions installed yet.",
+  "Updates: Everything is up to date.", "Tools: No extensions in this
+  category yet." or, while the marketplace does not answer, "Can't load
+  extensions right now."
+- **How it knows.** The marketplace is asked for one category at a time, so
+  the page keeps its last answer for All with no search (`wholeCatalog`) and
+  checks each tab against it (`categoryHasResults`). Installed and Updates
+  go by what is installed now. The search does not turn tabs off: a search
+  is the server's, and a tab must not flicker while typing.
+- **Always on:** All (where the page starts, and where the empty list says
+  why), and the tab that is picked, even once it has become empty.
+- **`aria-disabled`, not `disabled`.** A disabled button takes no pointer
+  (`button:disabled`, button.styl), so it could not show its tooltip.
+- **All is a word.** The All tab shows "All", not the grid of four squares,
+  wherever there is room: beside the other tabs' icons and names on a wide
+  page, and beside their icons alone on a narrower one. Only when the header
+  is narrower than the icon row with the word in it (11.5rem, 185px) does
+  All turn back into its icon, a 20px square like the others.
+
+```guard
+src/frontend/viewmodel/viewmodels/extensions_page_vm.nim :: proc categoryHasResults*(category: string; wholeCatalog: seq[ExtensionCardItem];
+src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: r.setAttribute(btn, "aria-disabled", "true")
+src/frontend/styles/components/extensions_page.styl :: .ct-ext-categories > button[aria-disabled="true"]
+src/frontend/styles/components/extensions_page.styl :: @container ct-ext-header (max-width: 11.5rem)
+```
+
 ### D-136: The selected extension also has a 1px line down its left side
 
 Part 114 (Nikolay, 2026-12-28: "add 1px vertical line on the left side of the

@@ -233,6 +233,21 @@ ext-cat-icon(img)
   &.ct-ext-cat-icon-themes
     ext-cat-icon(ICON_EXT_THEMES)
 
+// D-135: All is a word, not a picture, while there is room for it: the
+// grid of four squares said nothing a three-letter word does not (Nikolay,
+// 2026-12-28).  Its icon comes back only when the row is squeezed (below).
+.ct-ext-cat-all > .ct-ext-cat-icon
+  display: none
+
+// D-135: a category that would show nothing is off — the disabled grey
+// (D-20: the text and icon change, never the fill), no hover, and the
+// tooltip says why.  The pointer still reaches it, for that tooltip.
+.ct-ext-categories > button[aria-disabled="true"]
+  color: colors-ui-text-primary-disabled !important
+  --ct-icon-color: colors-ui-text-primary-disabled
+  background-color: transparent !important
+  cursor: default
+
 // Installed / Updates: how many, as a quiet number after the name.
 .ct-ext-cat-count
   color: colors-ui-text-primary-body-subtle
@@ -252,6 +267,29 @@ ext-cat-icon(img)
     justify-content: center
     width: CONTROL_HEIGHT_XS
     padding: 0
+
+  // D-135: All keeps its word while the row still fits with it.
+  .ct-ext-categories > .ct-ext-cat-all
+    width: auto
+    padding: 0 0.375rem
+
+    .ct-ext-cat-label
+      display: inline
+
+// D-135: squeezed — no room left for the word; All turns back into its
+// icon, a square like the others.  11.5rem: the icon row with the word in it
+// is 185px (the icons alone 180px),
+// measured 2026-12-28 (written out: Stylus does not fill a variable in).
+@container ct-ext-header (max-width: 11.5rem)
+  .ct-ext-categories > .ct-ext-cat-all
+    width: CONTROL_HEIGHT_XS
+    padding: 0
+
+    .ct-ext-cat-label
+      display: none
+
+    .ct-ext-cat-icon
+      display: inline-block
 
 // ----- Body: list | detail -----------------------------------------------
 
