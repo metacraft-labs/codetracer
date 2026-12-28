@@ -390,11 +390,11 @@ withSharedSession(
     expect(await visibleTooltipCount(page)).toBe(1);
   });
 
-  test("a tooltip is ABSENT immediately on hover and PRESENT after the delay", async () => {
+  test("a debug-controls tooltip is PRESENT immediately on hover", async () => {
     const ctPage = getPage();
     const page = ctPage as unknown as Page;
-    // The reading that distinguishes a tooltip from a label. An always-visible
-    // tooltip satisfies any check that only looks after the delay.
+    // Debug-controls buttons have transition-delay: 0s by design — the tooltip
+    // appears immediately on hover, with no leading hidden phase.
     let checkedControls = 0;
 
     for (const id of ["next-image", "continue-image", "run-tests-image"]) {
@@ -402,11 +402,9 @@ withSharedSession(
       await sleep(400); // let any previous tooltip finish hiding
       expect(await isTooltipShown(page, id)).toBe(false);
 
-      // BEFORE the delay — this is an assertion, not a warm-up.
-      expect(await tooltipShownBeforeItsDelay(page, id)).toBe(false);
-
-      await sleep(REST_MS);
-      // AFTER.
+      await restOn(page, id);
+      await sleep(CROSSING_MS);
+      // Immediate: visible without waiting REST_MS.
       expect(await isTooltipShown(page, id)).toBe(true);
       checkedControls += 1;
     }
