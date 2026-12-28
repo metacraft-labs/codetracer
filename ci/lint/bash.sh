@@ -682,6 +682,13 @@ lint_step "contract suite: .envrc stops without the flake-overrides plugin" \
 lint_step "contract suite: a job that runs nix installs Nix first" \
 	bash ci/test/nix-provisioning-test.sh
 
+# push-install-script publishes install-on-distributions.sh as the public
+# install script, and waits for this job. The suite runs the installer for
+# real, in dry-run, against a local folder of release files served by a stub
+# curl: nothing is downloaded or installed. Bash + coreutils, no gpg.
+lint_step "contract suite: the public installer checks what it downloads" \
+	bash ci/test/install-on-distributions-test.sh
+
 # Naming a private substituter and supplying a credential for it are two edits
 # in two files, and doing only the first costs a 401 from `nix-cache-info`, a
 # disabled cache, and a full source build of everything not on cache.nixos.org.

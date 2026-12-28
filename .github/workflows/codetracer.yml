@@ -1608,7 +1608,11 @@ jobs:
   push-install-script:
     # Signing and publishing jobs run only for release events.
     if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-install-script']) }}
-    needs: select
+    # Waits for lint-bash, which runs the installer it publishes
+    # (ci/test/install-on-distributions-test.sh). With no status function in
+    # `if:`, a skipped, cancelled or failed lint-bash keeps this job from
+    # running.
+    needs: [select, lint-bash]
     runs-on: [self-hosted, linux, x64, ephemeral, incus]  # CIP-5 nix job
     # 200-run window: 43 green, median 1.3m, max 5.6m. As above (~2.7x max).
     timeout-minutes: 15
