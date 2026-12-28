@@ -227,11 +227,14 @@ jobs:
           done
 
       # The packages must install EXACTLY the AppImage's tree, and the program
-      # they install must run. Both are checked against what a package user
-      # gets: the extracted package contents, then a clean debian:12 / fedora:40
-      # container that installs the package with apt / dnf and runs `ct`.
+      # they install must open a recording. Both are checked against what a
+      # user gets: the extracted package contents, then clean debian:12,
+      # ubuntu:24.04 and fedora:40 containers that install the package, or
+      # unpack the AppImage, and open a recording through the shipped
+      # replay-server and in the desktop window. Six installs one after the
+      # other; the limit leaves a broken release the time to name every fault.
       - name: Verify the native packages install the AppImage intact
-        timeout-minutes: 45
+        timeout-minutes: 90
         run: |
           set -euo pipefail
           cd "${GITHUB_WORKSPACE}"
