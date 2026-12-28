@@ -73,7 +73,10 @@ ARMS = [
     ("A3", ARM, "  inc arm.keys",
      "  inc arm.keys\n  arm.doc.state.filters = @[]",
      [SUITE_ARM], "the arm strips the transaction filters: read-only accepts"),
-    ("A4", ARM, "    d = arm.doc, medium = GpuiMedium, mutableHere = true,",
+    # A4 RE-AIMED 2026-12-28: 07ca5df4d gave the arm a read-only mode, so the surface
+    # is mutable `not arm.readOnly` rather than `true`; the defect still pins it
+    # read-only.
+    ("A4", ARM, "    d = arm.doc, medium = GpuiMedium, mutableHere = not arm.readOnly,",
      "    d = arm.doc, medium = GpuiMedium, mutableHere = false,",
      [SUITE_ARM, SUITE_SHIPPED],
      "the surface is read-only again and carries the notice"),
@@ -85,9 +88,11 @@ ARMS = [
      [SUITE_SHIPPED], "an edit is never redrawn in the pane"),
     ("M2", MAIN, "    armEditorPane(r)", "    discard",
      [SUITE_SHIPPED], "the headless keys reach no focused element"),
+    # N1 RE-AIMED 2026-12-28: 07ca5df4d split isDirty over two lines and made a
+    # read-only arm never dirty; the survivor still only restates `!=`.
     ("N1", ARM,
-     "proc isDirty*(arm: GpuiEditArm): bool = arm.text != arm.loadedText",
-     "proc isDirty*(arm: GpuiEditArm): bool = not (arm.text == arm.loadedText)",
+     "  not arm.readOnly and arm.text != arm.loadedText",
+     "  not arm.readOnly and not (arm.text == arm.loadedText)",
      [SUITE_ARM], "behaviour-preserving: the DECLARED SURVIVOR"),
 ]
 DECLARED_SURVIVORS = {"N1"}

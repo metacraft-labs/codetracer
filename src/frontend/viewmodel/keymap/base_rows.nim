@@ -83,18 +83,16 @@ proc operationProblem*(operation: string): string =
     return "'" & name & "' is not an operation"
   ""
 
-proc bindingOf*(base: BaseKeymap; row: BaseRow): EditingBinding =
-  ## One data row → one resolver binding. RAISES on a chord the normaliser
-  ## cannot read, an operation that names nothing, and a `when` the grammar
-  ## refuses — a base whose data is wrong does not load.
+proc rowBinding*(base: BaseKeymap; row: BaseRow;
+                 operation, argument: string): EditingBinding =
+  ## `row` as a binding of `base` to `operation`, its chords and its `when`
+  ## read. It does NOT ask whether `operation` exists: that takes the whole
+  ## operation vocabulary, which `bindingOf` has and a page that only routes
+  ## pointer gestures (`pointer_routing`) must not carry.
   let chords = normalizeChordSequence(row.chords)
   if chords.len == 0:
     raise newException(BaseRowError, $base & ": unreadable chord '" &
                        row.chords & "'")
-  let problem = operationProblem(row.operation)
-  if problem.len > 0:
-    raise newException(BaseRowError, $base & ": " & problem)
-  let (name, arg) = splitOperation(row.operation)
   let parsed = parseWhen(row.whenText)
   if not parsed.ok:
     raise newException(BaseRowError, $base & ": when '" & row.whenText &
@@ -107,8 +105,21 @@ proc bindingOf*(base: BaseKeymap; row: BaseRow): EditingBinding =
                         whenText: row.whenText, cond: parsed.expr,
                         platforms: row.platforms),
     table: table,
-    chords: chords.splitWhitespace(), operation: vocabularyName(name),
-    args: OpArgs(), argument: arg, spelling: row.chords)
+    chords: chords.splitWhitespace(), operation: operation,
+    args: OpArgs(), argument: argument, spelling: row.chords)
+
+proc bindingOf*(base: BaseKeymap; row: BaseRow): EditingBinding =
+  ## One data row → one resolver binding. RAISES on a chord the normaliser
+  ## cannot read, an operation that names nothing, and a `when` the grammar
+  ## refuses — a base whose data is wrong does not load.
+  if normalizeChordSequence(row.chords).len == 0:
+    raise newException(BaseRowError, $base & ": unreadable chord '" &
+                       row.chords & "'")
+  let problem = operationProblem(row.operation)
+  if problem.len > 0:
+    raise newException(BaseRowError, $base & ": " & problem)
+  let (name, arg) = splitOperation(row.operation)
+  rowBinding(base, row, vocabularyName(name), arg)
 
 proc filedFor(base: BaseKeymap; bound: seq[string]): seq[FiledDeclaration] =
   ## KL-2 for a data base: every declaration the base binds no form of is

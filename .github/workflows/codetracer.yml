@@ -192,7 +192,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -282,7 +282,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -398,13 +398,13 @@ jobs:
           token: ${{ steps.ci_token.outputs.token }}
           persist-credentials: false
       - name: Setup dev env and lock-pinned recording dependencies
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
           siblings: |
             codetracer-wasm-recorder
@@ -460,7 +460,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -556,7 +556,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -621,13 +621,13 @@ jobs:
         # Nix steps. The direnv-allow + ct_emulator nimble steps below remain
         # bespoke because they operate inside the cloned native-recorder
         # sibling's own dev env.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
           siblings: |
             # A bare name takes the revision this commit's repro.lock pins. Only a
@@ -735,7 +735,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -840,7 +840,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -938,7 +938,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -1007,7 +1007,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -1063,6 +1063,9 @@ jobs:
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
+          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
+          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
 
       - name: Provision dependency siblings from repro.lock
         # `Setup db-backend siblings` above carries `env-flavor: nix`, so Nix
@@ -1206,7 +1209,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -1222,7 +1225,8 @@ jobs:
       id-token: write
     uses: ./.github/workflows/viewmodel-tests.yml
     secrets:
-      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
+      ATTIC_TOKEN: ${{ github.event_name != 'pull_request' && secrets.ATTIC_TOKEN || '' }}
       CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
       CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
@@ -1235,7 +1239,8 @@ jobs:
       id-token: write
     uses: ./.github/workflows/viewmodel-tests-wasm.yml
     secrets:
-      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
+      ATTIC_TOKEN: ${{ github.event_name != 'pull_request' && secrets.ATTIC_TOKEN || '' }}
       CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
       CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
@@ -1249,7 +1254,8 @@ jobs:
       id-token: write
     uses: ./.github/workflows/viewmodel-tests-wasm-parity.yml
     secrets:
-      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
+      ATTIC_TOKEN: ${{ github.event_name != 'pull_request' && secrets.ATTIC_TOKEN || '' }}
       CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
       CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
@@ -1260,7 +1266,8 @@ jobs:
     # run, for the TUI and GPUI shards.
     uses: ./.github/workflows/ct-build.yml
     secrets:
-      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
+      ATTIC_TOKEN: ${{ github.event_name != 'pull_request' && secrets.ATTIC_TOKEN || '' }}
       CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
       CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
@@ -1274,7 +1281,8 @@ jobs:
     # them build the tools themselves, as before.
     uses: ./.github/workflows/visual-replay-tools.yml
     secrets:
-      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
+      ATTIC_TOKEN: ${{ github.event_name != 'pull_request' && secrets.ATTIC_TOKEN || '' }}
       CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
       CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
@@ -1292,7 +1300,8 @@ jobs:
       actions: read
     uses: ./.github/workflows/tui-tests.yml
     secrets:
-      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
+      ATTIC_TOKEN: ${{ github.event_name != 'pull_request' && secrets.ATTIC_TOKEN || '' }}
       CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
       CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
     with:
@@ -1310,7 +1319,8 @@ jobs:
       actions: read
     uses: ./.github/workflows/scenario-lanes.yml
     secrets:
-      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
+      ATTIC_TOKEN: ${{ github.event_name != 'pull_request' && secrets.ATTIC_TOKEN || '' }}
       CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
       CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
     with:
@@ -1373,6 +1383,9 @@ jobs:
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
+          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
+          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           extra-siblings: |
             nim-faststreams
             nim-stew
@@ -1470,7 +1483,8 @@ jobs:
       actions: read
     uses: ./.github/workflows/screen-oracle.yml
     secrets:
-      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
+      ATTIC_TOKEN: ${{ github.event_name != 'pull_request' && secrets.ATTIC_TOKEN || '' }}
       CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
       CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
@@ -1488,7 +1502,8 @@ jobs:
       actions: read
     uses: ./.github/workflows/gpui-window-captures.yml
     secrets:
-      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
+      ATTIC_TOKEN: ${{ github.event_name != 'pull_request' && secrets.ATTIC_TOKEN || '' }}
       CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
       CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
     with:
@@ -1576,7 +1591,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -1593,7 +1608,11 @@ jobs:
   push-install-script:
     # Signing and publishing jobs run only for release events.
     if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-install-script']) }}
-    needs: select
+    # Waits for lint-bash, which runs the installer it publishes
+    # (ci/test/install-on-distributions-test.sh). With no status function in
+    # `if:`, a skipped, cancelled or failed lint-bash keeps this job from
+    # running.
+    needs: [select, lint-bash]
     runs-on: [self-hosted, linux, x64, ephemeral, incus]  # CIP-5 nix job
     # 200-run window: 43 green, median 1.3m, max 5.6m. As above (~2.7x max).
     timeout-minutes: 15
@@ -1639,7 +1658,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -1694,7 +1713,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -1814,7 +1833,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -1870,7 +1889,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -2132,7 +2151,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -2482,7 +2501,7 @@ jobs:
         # windows-diy provisions the DIY Windows toolchain via env.ps1's
         # ensure-* helpers (nim / rust / capnp / clingo / repro …) and clones the
         # recorder/trace siblings, persisting PATH to GITHUB_ENV/GITHUB_PATH.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
         with:
           env-flavor: windows-diy
           gh-token: ${{ steps.ci_token.outputs.token }}
@@ -2797,7 +2816,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ github.token }}
 
@@ -2930,7 +2949,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ github.token }}
 
@@ -3033,7 +3052,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ github.token }}
 
@@ -3124,7 +3143,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -3604,7 +3623,8 @@ jobs:
       id-token: write
     uses: ./.github/workflows/test-ui-tests.yml
     secrets:
-      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
+      ATTIC_TOKEN: ${{ github.event_name != 'pull_request' && secrets.ATTIC_TOKEN || '' }}
       CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
       CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
@@ -3617,7 +3637,8 @@ jobs:
       id-token: write
     uses: ./.github/workflows/test-ui-tests-rr.yml
     secrets:
-      ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
+      ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
+      ATTIC_TOKEN: ${{ github.event_name != 'pull_request' && secrets.ATTIC_TOKEN || '' }}
       CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
       CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
@@ -3776,13 +3797,13 @@ jobs:
         # `../runquota/...`. Its absence is what made this job
         # die on `cannot open file: runquota_process` (issue #641), fifteen
         # minutes into the Nim compile rather than here.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
           siblings: |
             # BARE, so clone-siblings takes repro.lock's revisions: build-once
@@ -4039,7 +4060,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -4132,13 +4153,13 @@ jobs:
         # `visual-replay-regression-gate` already lists it. Same missing-sibling
         # class as the backend above, uncovered only because fixing the first
         # one let the build run far enough to hit the second.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
           siblings: |
             nim-everywhere
@@ -4294,7 +4315,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -4584,7 +4605,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -4705,7 +4726,7 @@ jobs:
           gh-token: ${{ steps.ci_token.outputs.token }}
           token-owner: metacraft-labs
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
 
       - name: Create tag
@@ -4974,7 +4995,7 @@ jobs:
           gh-token: ${{ steps.ci_token.outputs.token }}
           token-owner: metacraft-labs
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
 
       - name: Download the signed resource tarball

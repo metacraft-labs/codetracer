@@ -29,6 +29,20 @@ Here is a list of our Linux packages:
 > [!TIP]
 > You can place the downloaded app in a location of your choosing (e.g. `~/.local/bin`)
 
+#### Libraries the AppImage needs
+
+The AppImage brings its own runtime, but the desktop window uses the system's GTK, NSS, ALSA and
+GBM libraries, which a desktop system normally has. If the window does not start, CodeTracer lists
+the missing libraries; these packages provide them:
+
+| System | Command |
+| --- | --- |
+| Ubuntu 24.04, Debian 13 and later | `sudo apt install libgtk-3-0t64 libnss3 libasound2t64 libgbm1` |
+| Ubuntu 22.04, Debian 12 | `sudo apt install libgtk-3-0 libnss3 libasound2 libgbm1` |
+| Fedora, RHEL | `sudo dnf install gtk3 nss alsa-lib mesa-libgbm` |
+
+The `.deb` and `.rpm` packages install them on their own.
+
 ### Manually on macOS
 You can download a `.dmg` app bundle from our website:
 

@@ -259,7 +259,7 @@ RESULT_LINE = re.compile(r"^\s*(?:\x1b\[[0-9;]*m)*\[(OK|FAILED)\]\s*"
 V_TAB = "a tab's menu, and a docked pane's label's"
 V_PLAIN = "the editor's menu on a plain line: every entry enabled"
 V_BPLINE = "the editor's menu on a breakpoint's line"
-V_CALL = "a call's menu: its children"
+V_CALL = "a call's menu: the spec's entries, the ones that apply"
 V_VALUES = "an argument's, a variable's and an inline value's menus"
 V_ROWS = "the rows this milestone implements, by front-end"
 V_WORD = "the word a column is in, or ends; none on a separator"
@@ -423,9 +423,13 @@ ARMS = [
         'result.entries.add entry("Enable breakpoint", caEnableBreakpoint)',
         'result.entries.add entry("Disable breakpoint", caEnableBreakpoint)',
         V_BPLINE, "a disabled breakpoint's line offers Disable"),
-    Arm("PC4", PANECLICKS,
-        "            enabled = hasChildren,\n",
-        "            enabled = true,\n",
+    # PC4 RE-AIMED 2026-12-28: d7c373c91 (D-117) moved the call menu to
+    # calltrace_vm.callRowMenuOf, which leaves out an entry that does not
+    # apply instead of disabling it; the defect still offers Expand on a call
+    # with no children.
+    Arm("PC4", CALLTRACEVM,
+        "  if line.hasChildren:\n    result.add entry(cmExpandAllChildren)\n",
+        "  if true:\n    result.add entry(cmExpandAllChildren)\n",
         V_CALL, "a call with no children offers to expand them"),
     Arm("PC5", PANECLICKS,
         '      entry("Toggle value history", caToggleValueHistory),\n',

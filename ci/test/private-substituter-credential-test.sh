@@ -199,15 +199,15 @@ fi
 echo "== Step 1: a caller that drops attic-token is rejected =="
 root="$(make_tree drop-token)"
 mutate "$root/.github/workflows/launcher-recorder-e2e.yml" \
-	'          attic-token: ${{ secrets.ATTIC_TOKEN }}
-' ''
+	"          attic-token: \${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
+" ''
 expect_reject "drop-token" "$root" "launcher-recorder-e2e.yml"
 expect_reject "drop-token" "$root" 'passes no `attic-token`'
 
 echo "== Step 2: a credential taken from vars. is rejected =="
 root="$(make_tree vars-token)"
 mutate "$root/.github/workflows/launcher-recorder-e2e.yml" \
-	'attic-token: ${{ secrets.ATTIC_TOKEN }}' \
+	"attic-token: \${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}" \
 	'attic-token: ${{ vars.ATTIC_TOKEN }}'
 expect_reject "vars-token" "$root" 'does not come from `secrets.`'
 

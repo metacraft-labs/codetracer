@@ -328,10 +328,7 @@
   // the #282828 editor / #1b1b1b panel / #3a3a3a border palette". A file
   // header is a surface, not an accent.
   background-color by-mode(rgba(255, 255, 255, 0.045), colors-ui-surface-base-card) // D-40
-  // A white hairline, invisible on the light ground. White at 10% over the
-  // dark panel is about `border/secondary`'s Dark value, so the light theme
-  // takes that token (`by-mode`, defaults.styl).
-  border-bottom 0.0625rem solid by-mode(rgba(255, 255, 255, 0.10), colors-ui-border-secondary)
+  // No line under the band (D-130: a band shows by its fill alone).
   white-space nowrap
   overflow hidden
   text-overflow ellipsis

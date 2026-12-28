@@ -22,6 +22,7 @@
 import isonim/core/[signals, computation]
 import isonim/dsl/[ui, components]
 import isonim/testing/mock_dom
+import ./tab_list_a11y
 
 when defined(js):
   import isonim/web/web_renderer
@@ -97,7 +98,8 @@ proc kindToggleHandler(cb: FilterDropdownCallbacks; ti, ki: int): proc() =
 proc renderTab[R, N](r: R; tab: FilterTabRecord; index: int;
                      cb: FilterDropdownCallbacks): N =
   ui(r):
-    button(class = "ct-tab",
+    button(class = "ct-tab", role = "tab",
+           `aria-selected` = ariaSelected(tab.isSelected),
            `data-selected` = (if tab.isSelected: "true" else: ""),
            onclick = tabClickHandler(cb, index)):
       text tab.label
@@ -154,7 +156,10 @@ proc renderFilterDropdownPanel*[R, N](r: R;
   var tabsHost, enabledWrapper, listHost: N
   result = ui(r):
     tdiv(class = "dropdown-container"):
-      tdiv(ref = tabsHost, class = "toggle-buttons"):
+      # D-134: the tabs are a tab list for screen readers. The on/off
+      # switch shares the row (it is a switch of its own, not a tab).
+      tdiv(ref = tabsHost, class = "toggle-buttons", role = "tablist",
+           `aria-label` = "Events shown"):
         tdiv(ref = enabledWrapper, class = "toggle-enabled-wrapper"):
           span(class = "ct-toggle-label"):
             text toggleLabel

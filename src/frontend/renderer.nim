@@ -1629,6 +1629,17 @@ proc clipboardCopy*(text: cstring) =
   ## instead of a `TypeError` on an undefined `electron`.
   discard ctPlatform().clipboard.writeText($text)
 
+proc readClipboard*(done: proc(text: cstring)) =
+  ## Hand the clipboard's text to `done`; say in the log when it cannot be read.
+  let pending = ctPlatform().clipboard.readText()
+  proc onText(outcome: PlatformOutcome[string]) =
+    if outcome.ok: done(outcome.value.cstring)
+    else: cerror "clipboard: cannot be read: " & outcome.error.message
+  proc onFailure(message: string) =
+    cerror "clipboard: cannot be read: " & message
+  pending.onComplete(onText, onFailure)
+  drainPlatformCallbacks()
+
 proc clipboardPaste*(data: Data) =
   data.ui.menu.activeDomElement.toJs.focus()
   let activeElement = cast[dom.Node](dom.window.document.activeElement)

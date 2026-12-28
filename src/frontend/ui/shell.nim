@@ -8,6 +8,7 @@ from isonim/core/owner import onCleanup
 from isonim/web/dom_api import nil
 import ./panel_host
 import ./key_router
+from ../lib/electron_presence import inElectron
 from ../viewmodel/session_vm import SessionViewModel
 import ../viewmodel/viewmodels/shell_vm
 import ../viewmodel/views/isonim_shell_view
@@ -284,25 +285,33 @@ proc resizeTerminal(terminal: Terminal, fitAddon: XtermFitAddon) =
   let proposedDimensions = fitAddon.proposeDimensions()
   terminal.resize(proposedDimensions.cols - 5, proposedDimensions.rows)
 
+proc openTerminalLink(event: js; address: cstring) =
+  ## A hyperlink a program put in its output (OSC 8), pressed: the window is
+  ## asked to open it, as for any other link, and the main process asks the user
+  ## (`index/navigation_guard`). xterm's own handler opens an empty window first
+  ## and gives it the address afterwards, which that guard refuses. xterm hands
+  ## over `http` and `https` addresses only.
+  discard domwindow.open(address, cstring"_blank", cstring"noopener")
+
 proc createShell*(self: ShellComponent; host: Element = nil): Terminal =
   ## Open the shell's terminal in `host`, the pane's container (see
   ## `ensureShellContainer` for no host).
   let container = self.ensureShellContainer(host)
   # create terminal object
-  let terminal = createTerminal(
-    xtermLib.Terminal,
-    js{
-      allowProposedApi: true,
-      lineHeight: 1,
-      fontSize: 14,
-      rows: 3,
-      cols: 60,
-      theme: self.themes["default_dark"],
+  let options = js{
+    allowProposedApi: true,
+    lineHeight: 1,
+    fontSize: 14,
+    rows: 3,
+    cols: 60,
+    theme: self.themes["default_dark"],
 
-      scrollback: 0,
-      scrollOnUserInput: false
-    }
-  )
+    scrollback: 0,
+    scrollOnUserInput: false
+  }
+  if inElectron:
+    options.linkHandler = js{activate: openTerminalLink}
+  let terminal = createTerminal(xtermLib.Terminal, options)
 
   let shellprompt = "$ "
 

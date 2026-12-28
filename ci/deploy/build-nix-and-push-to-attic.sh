@@ -7,17 +7,29 @@
 # references every input of the shell, so its closure is exactly what
 # `nix develop` would otherwise build on a cold runner (780 paths, 15.1 GiB for
 # `.#ci`, measured 2026-11-16).
+#
+# Without an upload login (ATTIC_TOKEN empty or unset) it builds the same
+# targets and uploads nothing.
 
 set -euo pipefail
 
 : "${ATTIC_ENDPOINT:?ATTIC_ENDPOINT is required}"
 : "${ATTIC_CACHE:?ATTIC_CACHE is required}"
-: "${ATTIC_TOKEN:?ATTIC_TOKEN is required}"
 
-attic login --set-default codetracer-ci "$ATTIC_ENDPOINT" "$ATTIC_TOKEN"
+if [ -n "${ATTIC_TOKEN:-}" ]; then
+	attic login --set-default codetracer-ci "$ATTIC_ENDPOINT" "$ATTIC_TOKEN"
+fi
 
 # shellcheck source=ci/deploy/attic-push-lib.sh
 . "$(dirname "$0")/attic-push-lib.sh"
+
+upload() {
+	if [ -z "${ATTIC_TOKEN:-}" ]; then
+		echo "== NOT uploaded: no upload login"
+		return 0
+	fi
+	attic_push "$@"
+}
 
 # test-ui-tests builds ct-mcr in codetracer-native-recorder's own dev shell
 # (`nix develop` in the sibling, which sits at the revision codetracer's
@@ -43,7 +55,7 @@ for target in \
 	out="$(nix build --no-link --print-out-paths "${target}")"
 	echo "== pushing ${out}"
 	# shellcheck disable=SC2086 # one store path per line
-	attic_push ${out}
+	upload ${out}
 done
 
 # What #codetracer was BUILT from, not only what it runs with (see
@@ -52,7 +64,7 @@ echo "== pushing #codetracer's build-time inputs"
 mapfile -t build_inputs < <(codetracer_build_closure)
 echo "== ${#build_inputs[@]} realised build-time path(s)"
 if [ "${#build_inputs[@]}" -gt 0 ]; then
-	attic_push "${build_inputs[@]}"
+	upload "${build_inputs[@]}"
 fi
 
 # The flake's inputs too: a runner whose substituters hold a locked input
@@ -61,7 +73,7 @@ echo "== pushing the flake's inputs"
 mapfile -t inputs < <(flake_input_store_paths)
 echo "== ${#inputs[@]} input source(s) present"
 if [ "${#inputs[@]}" -gt 0 ]; then
-	attic_push "${inputs[@]}"
+	upload "${inputs[@]}"
 fi
 
 # The terminal front-end's install component, and with it #codetracer-tui (its
@@ -74,4 +86,4 @@ fi
 echo "== building and pushing #codetracer-tui-component"
 tui_out="$(nix build --no-link --print-out-paths '.?submodules=1#codetracer-tui-component')"
 # shellcheck disable=SC2086 # one store path per line
-attic_push ${tui_out}
+upload ${tui_out}

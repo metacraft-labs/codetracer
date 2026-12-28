@@ -262,6 +262,20 @@ proc mountPanes() =
   if not s.eventLogVM.isNil:
     s.eventLogVM.followStop()
     watchEventLogColumns(s.eventLogVM)
+  if not s.store.isNil:
+    # THE RECORDING'S END GOES TO THE PAGE (D-131). This core loads the Event
+    # Log, so its store is where the end is learned (`raiseEventLogExtent`);
+    # the page's store loads no event rows, and its own panes measure against
+    # the end too — the Trace Log's tick bars. Sent when it grows, never
+    # lowered (`ui/panel_host.shellAction`'s `recordingEnd`).
+    let store = s.store
+    var sentEnd = 0'u64
+    createEffect proc() =
+      let ending = max(store.timeline.val.maxRRTicks,
+                       store.eventLog.maxRRTicks.val)
+      if ending > sentEnd:
+        sentEnd = ending
+        hostActionRaw(cstring($(%*{"recordingEnd": BiggestInt(ending)})))
     # A marker's boundary chip whose counterpart is in another recording
     # makes that recording the active one (`EventLogVM.jumpToCounterpart`).
     # The process tree and its routing are the page's, so the switch goes to

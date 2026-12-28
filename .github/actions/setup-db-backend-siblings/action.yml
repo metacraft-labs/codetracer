@@ -128,7 +128,7 @@ runs:
       # passes when it starts an MCR replay worker. TO REFRESH: copy the
       # revision flake.lock locks (`bash scripts/sibling-pins.sh` prints it);
       # ci/test/sibling-provisioning-test.sh fails while the two differ.
-      uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+      uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
       with:
         env-flavor: ${{ inputs.env-flavor }}
         gh-token: ${{ inputs.gh-token }}

@@ -175,7 +175,9 @@ CI_ACTIVE_MATCH_ROW = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-al
 .ci-auth-cmd
   padding: 0.25rem 0.5rem
   border-radius: CONTROL_RADIUS
-  background-color: colors-ui-surface-input-default
+  // D-130: the command sits on the card, so it goes halfway from the card
+  // to the canvas (was surface/input/default, 2 steps off the card).
+  recessed-box(colors-ui-surface-base-card)
   color: colors-ui-text-primary-body
   font-size: CI_CODE
   white-space: nowrap

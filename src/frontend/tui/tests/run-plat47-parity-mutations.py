@@ -368,10 +368,12 @@ ARMS = [
         G_LAYOUT,
         "the inverse translation gives the editor another share than the "
         "desktop's runtime: the committed shared default is stale"),
+    # G2 RE-AIMED 2026-12-28: 07ca5df4d nests CI into FILES after TESTS; the defect
+    # still drops the TESTS nesting.
     Arm("G2", FRONT,
         "  of DebugMode, CalltraceLayoutMode:\n    @[\n"
-        "      @[ord(Content.TestResults), ord(Content.Filesystem)]\n    ]",
-        "  of DebugMode, CalltraceLayoutMode:\n    @[]",
+        "      @[ord(Content.TestResults), ord(Content.Filesystem)],\n",
+        "  of DebugMode, CalltraceLayoutMode:\n    @[\n",
         C_DERIVE,
         "the desktop's Debug layout no longer nests TESTS into FILES: the "
         "shared default no longer is what the desktop derives"),

@@ -39,12 +39,14 @@ import isonim/web/dom_api as isonim_dom
 import ../lib/[monaco_appearance, monaco_lib]
 import ../stories/flow_display_modes_stories
 import ../view_vocabulary/editor_replay_classes
+from ../view_vocabulary/markdown_text import markdownText
 import ../viewmodel/store/replay_data_store
 from ../viewmodel/viewmodels/diff_document import editorLanguageForPath
 import ../viewmodel/viewmodels/[editor_gutter_lanes, editor_vm, flow_layout,
                                 omniscience_options, omniscience_viewport_protocol]
 export omniscience_options
 import ../viewmodel/views/[isonim_editor_view, isonim_flow_inline_view]
+import ../viewmodel/views/tab_list_a11y
 import ./[editor_surface, flow_loop_slider, flow_value_change_tracker,
           review_diff_editor, shared_editor, shared_editor_facade]
 
@@ -1583,20 +1585,17 @@ proc mountOmniscienceInEditor*(
     surface.setAttribute(cstring"data-flow-display-mode", cstring(modeDataKey(currentMode)))
     surface.setAttribute(cstring"data-flow-filter", cstring(filterDataKey(currentFilter)))
     surface.setAttribute(cstring"data-label-alignment", cstring(alignDataKey(localOpts.labelAlignment)))
+    # D-134: tabs say `aria-selected`, not `aria-pressed` (a toggle's state).
     for entry in modeButtons:
-      if entry.mode == currentMode:
-        fdmAddClass(entry.el, cstring"active")
-        entry.el.setAttribute(cstring"aria-pressed", cstring"true")
-      else:
-        fdmRemoveClass(entry.el, cstring"active")
-        entry.el.setAttribute(cstring"aria-pressed", cstring"false")
+      let on = entry.mode == currentMode
+      if on: fdmAddClass(entry.el, cstring"active")
+      else: fdmRemoveClass(entry.el, cstring"active")
+      entry.el.setAttribute(cstring"aria-selected", cstring(ariaSelected(on)))
     for entry in filterButtons:
-      if entry.flt == currentFilter:
-        fdmAddClass(entry.el, cstring"active")
-        entry.el.setAttribute(cstring"aria-pressed", cstring"true")
-      else:
-        fdmRemoveClass(entry.el, cstring"active")
-        entry.el.setAttribute(cstring"aria-pressed", cstring"false")
+      let on = entry.flt == currentFilter
+      if on: fdmAddClass(entry.el, cstring"active")
+      else: fdmRemoveClass(entry.el, cstring"active")
+      entry.el.setAttribute(cstring"aria-selected", cstring(ariaSelected(on)))
     if not filterGroupEl.isNil:
       fdmSetStyle(filterGroupEl, "display", "inline-flex")
 
@@ -1615,7 +1614,10 @@ proc mountOmniscienceInEditor*(
   if showModeTabs:
     let bar = fdmCreateEl("div", "ct-flow-editor-switcher")
     let modeGrp = fdmCreateEl("div", "ct-flow-switcher-group")
-    modeGrp.setAttribute(cstring"role", cstring"tablist")
+    # D-134: both groups are tab lists, named for screen readers;
+    # keyboard_focus moves in them.
+    modeGrp.setAttribute(cstring"role", cstring(TabListRole))
+    modeGrp.setAttribute(cstring"aria-label", cstring"Display mode")
     proc onPickMode(targetMode: OmniscienceDisplayMode) =
       if currentMode != targetMode:
         currentMode = targetMode
@@ -1625,6 +1627,7 @@ proc mountOmniscienceInEditor*(
       let btn = fdmCreateEl("button", "ct-flow-switcher-btn")
       btn.setAttribute(cstring"type", cstring"button")
       btn.setAttribute(cstring"data-flow-mode-btn", cstring(modeDataKey(m)))
+      btn.setAttribute(cstring"role", cstring(TabRole))
       fdmText(btn, modeLabel(m))
       bindModeChoice(btn, m, onPickMode)
       modeGrp.appendChild(btn)
@@ -1632,6 +1635,8 @@ proc mountOmniscienceInEditor*(
     bar.appendChild(modeGrp)
 
     filterGroupEl = fdmCreateEl("div", "ct-flow-switcher-group ct-flow-filter-group")
+    filterGroupEl.setAttribute(cstring"role", cstring(TabListRole))
+    filterGroupEl.setAttribute(cstring"aria-label", cstring"Values shown")
     proc onPickFilter(targetFilter: FlowValueDisplayFilter) =
       if currentFilter != targetFilter:
         currentFilter = targetFilter
@@ -1641,6 +1646,7 @@ proc mountOmniscienceInEditor*(
       let btn = fdmCreateEl("button", "ct-flow-switcher-btn")
       btn.setAttribute(cstring"type", cstring"button")
       btn.setAttribute(cstring"data-flow-filter-btn", cstring(filterDataKey(f)))
+      btn.setAttribute(cstring"role", cstring(TabRole))
       fdmText(btn, filterLabel(f))
       bindFilterChoice(btn, f, onPickFilter)
       filterGroupEl.appendChild(btn)
@@ -2176,7 +2182,9 @@ proc mountOmniscienceInEditor*(
             if nextCh in {',', ';'}: " ct-flow-inline-tight-r"
             elif nextCh in {')', ']', '}'}: " ct-flow-inline-paren-r"
             else: ""
-          let hoverVal = cstring(inlay.name & " = `" & inlay.fullText & "`")
+          # Plain text in Monaco's markdown hover (`markdownText`): the name
+          # and the value are the recording's.
+          let hoverVal = cstring(markdownText(inlay.name & " = " & inlay.fullText))
 
           proc pushInlayPart(txt, cls: string) =
             decs.add(js{

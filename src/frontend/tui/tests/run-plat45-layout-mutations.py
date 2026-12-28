@@ -228,10 +228,11 @@ ARMS = [
         "window's dock document follows, and the pinned decision notices"),
     Arm("S1b", CTPANES,
         # Re-aimed 2026-12-07: CodeTracer's catalogue (the shared layouts, the capability reports) moved out of the docking core into codetracer_panes.nim; same defect.
-        "      stack([pane(paneTestResults)]),\n"
+        # Re-aimed 2026-12-28: 07ca5df4d stacked CI under TESTS; the defect still swaps the two stacks.
+        "      stack([pane(paneTestResults), pane(paneCi)]),\n"
         "      stack([pane(paneConstraints)])],\n      weight = 18.75)])",
         "      stack([pane(paneConstraints)]),\n"
-        "      stack([pane(paneTestResults)])],\n      weight = 18.75)])",
+        "      stack([pane(paneTestResults), pane(paneCi)])],\n      weight = 18.75)])",
         C_FRESH,
         "a pane moved in the authored bundled tree: the desktop's committed "
         "file is no longer what the tree generates"),

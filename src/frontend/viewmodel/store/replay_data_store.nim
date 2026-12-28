@@ -1851,19 +1851,16 @@ proc adoptLocalsAnswer*(store: ReplayDataStore; answer: LocalsAnswer;
   ##
   ## `isCurrent` says whether the answer belongs to a request its sender
   ## still counts as current: for `requestLocals`, its newest
-  ## (`localsRequestSeq`); for the stop loader, one whose key it still
-  ## holds for the pane (`StopLoader.sentFor`). The key names the stop, the
-  ## watch list and the budget, so a newer request with the same key holds
-  ## it as well, and a request with another key, closing the pane or a
-  ## process switch lets go of it until that key is sent again. For any
-  ## other answer a refusal writes
-  ## no `lsError` and a dropped answer no `lsIdle`, so while a newer request
-  ## is out its `lsLoading` stands. An answer to an older request asked at
-  ## the stop still on screen is applied, as before, whenever it lands, even
-  ## after the newer answer: it is reconciled against the current stop, its
-  ## rows are written over those on screen and `loadedForRRTicks` names
-  ## their tick, and writing rows marks them loaded (`updateLocals`, the one
-  ## row writer).
+  ## (`localsRequestSeq`). For any other answer a refusal writes no
+  ## `lsError` and a dropped answer no `lsIdle`, so while a newer request is
+  ## out its `lsLoading` stands; an answer to an older request asked at the
+  ## stop still on screen is applied whenever it lands, even after the
+  ## newer answer: it is reconciled against the current stop, its rows are
+  ## written over those on screen and `loadedForRRTicks` names their tick,
+  ## and writing rows marks them loaded (`updateLocals`, the one row
+  ## writer). The stop loader passes only its pane's current request's
+  ## answers, always as current: a replaced request's answer never reaches
+  ## this rule (`StopLoader`, "WHICH ANSWER COUNTS").
   ##
   ## Origin summaries are the caller's: they belong to the StateVM, which
   ## the store does not know.
@@ -2445,6 +2442,22 @@ func eventLogRowFromProgramEvent*[E](event: E;
   )
   inferBaseChronologyClassification(result)
 
+proc raiseRecordingEnd*(store: ReplayDataStore; ticks: uint64) =
+  ## Raise the recording's extent to `ticks`: the event log's `maxRRTicks`
+  ## and the timeline's. Raised, never lowered.
+  ##
+  ## Also what a page learns from the WebAssembly core that loads its Event
+  ## Log (`-d:ctWasmPanes`, `ui/panel_host.shellAction`'s `recordingEnd`):
+  ## the page's own store loads no event rows there, so without it the end
+  ## stayed unknown and the Trace Log's tick bars (D-129, D-131) measured
+  ## every stop against the desktop's 100 000 placeholder.
+  if ticks > store.eventLog.maxRRTicks.val:
+    store.eventLog.maxRRTicks.val = ticks
+  if ticks > store.timeline.val.maxRRTicks:
+    var timeline = store.timeline.val
+    timeline.maxRRTicks = ticks
+    store.timeline.val = timeline
+
 proc raiseEventLogExtent(store: ReplayDataStore; rows: openArray[EventLogRow]) =
   ## Raise the recording's extent to the largest `maxRRTicks` of `rows`.
   ##
@@ -2457,11 +2470,7 @@ proc raiseEventLogExtent(store: ReplayDataStore; rows: openArray[EventLogRow]) =
   for row in rows:
     if row.maxRRTicks > maxTicks:
       maxTicks = row.maxRRTicks
-  store.eventLog.maxRRTicks.val = maxTicks
-  if maxTicks > store.timeline.val.maxRRTicks:
-    var timeline = store.timeline.val
-    timeline.maxRRTicks = maxTicks
-    store.timeline.val = timeline
+  store.raiseRecordingEnd(maxTicks)
 
 proc applyEventLogRows*(store: ReplayDataStore;
                         rows: seq[EventLogRow];

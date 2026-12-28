@@ -21,7 +21,10 @@
 #   * it pushes only from the branches the cache is filled from, dev and agents
 #     (GITHUB_REF_NAME; CT_CACHE_PUSH_REFS overrides the list), so a pull
 #     request or a feature branch never writes to the shared cache;
-#   * it needs ATTIC_ENDPOINT, ATTIC_CACHE and ATTIC_TOKEN, and skips without;
+#   * without ATTIC_TOKEN (no upload login, as on a pull request) it uploads
+#     nothing and writes the one line "built, NOT uploaded: no upload login"
+#     to $GITHUB_STEP_SUMMARY; it also needs ATTIC_ENDPOINT and ATTIC_CACHE,
+#     and skips without them;
 #   * each push is retried (attic_push), and the whole run is bounded by
 #     CT_CACHE_PUSH_BUDGET seconds (900): no push starts after it and a
 #     running one is stopped at it (`timeout`), so the job's own time limit
@@ -36,6 +39,15 @@ cd "$(dirname "$0")/../.." || exit 0
 
 say() { echo "push-built-closure: $*" >&2; }
 
+# No upload login (ATTIC_TOKEN empty or unset, as on a pull request): skip the
+# upload quietly, leave one line in the step summary, and keep the step green.
+if [ -z "${ATTIC_TOKEN:-}" ]; then
+	if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+		echo "built, NOT uploaded: no upload login" >>"$GITHUB_STEP_SUMMARY"
+	fi
+	exit 0
+fi
+
 refs="${CT_CACHE_PUSH_REFS:-dev agents}"
 case " ${refs} " in
 *" ${GITHUB_REF_NAME:-} "*) ;;
@@ -44,7 +56,7 @@ case " ${refs} " in
 	exit 0
 	;;
 esac
-for v in ATTIC_ENDPOINT ATTIC_CACHE ATTIC_TOKEN; do
+for v in ATTIC_ENDPOINT ATTIC_CACHE; do
 	if [ -z "${!v:-}" ]; then
 		say "not pushing: ${v} is not set"
 		exit 0

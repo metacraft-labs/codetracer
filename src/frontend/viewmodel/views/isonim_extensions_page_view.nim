@@ -8,6 +8,7 @@ import isonim/core/[signals, computation]
 import isonim/renderers/abstract_renderer
 
 import ../viewmodels/extensions_page_vm
+import ./tab_list_a11y
 
 proc formatDownloads(n: int): string =
   if n >= 1_000_000:
@@ -293,6 +294,8 @@ proc renderExtensionsPage*[R, E](
   let catBar = r.createElement("div")
   r.setAttribute(catBar, "class", "ct-ext-categories")
   r.setAttribute(catBar, "data-testid", "extensions-categories")
+  # D-134: a tab list for screen readers; keyboard_focus moves in it.
+  markTabList(r, catBar, "Extension categories")
   createEffect proc() =
     r.clearChildren(catBar)
     let activeCat = vm.selectedCategory.val
@@ -302,6 +305,7 @@ proc renderExtensionsPage*[R, E](
       let btn = r.createElement("button")
       let cls = if cat == activeCat: "ct-ext-cat-pill active" else: "ct-ext-cat-pill"
       r.setAttribute(btn, "class", cls)
+      markTab(r, btn, cat == activeCat)
       r.setAttribute(btn, "data-testid", "ext-cat-" & cat)
       let label = formatCategoryLabel(cat)
       let count =
@@ -354,7 +358,7 @@ proc renderExtensionsPage*[R, E](
     if items.len == 0:
       let empty = r.createElement("div")
       r.setAttribute(empty, "class", "ct-ext-empty")
-      r.appendChild(empty, r.createTextNode("No extensions match your filter."))
+      r.appendChild(empty, r.createTextNode(emptyListMessage(vm)))
       r.appendChild(listPane, empty)
       return
 
@@ -367,7 +371,7 @@ proc renderExtensionsPage*[R, E](
 
       let icon = r.createElement("div")
       r.setAttribute(icon, "class", "ct-ext-monogram")
-      r.setAttribute(icon, "style", "background:" & (if item.iconColor.len > 0: item.iconColor else: "#4f8ef7"))
+      r.setAttribute(icon, "style", "--ct-ext-color:" & (if item.iconColor.len > 0: item.iconColor else: "#4f8ef7"))
       r.appendChild(icon, r.createTextNode(monogramFor(item.displayName)))
       r.appendChild(card, icon)
 
@@ -447,12 +451,19 @@ proc renderExtensionsPage*[R, E](
     r.clearChildren(detailPane)
     let opt = vm.selectedDetail.val
     if opt.isNone:
+      # Nothing to pick: no hint either; the list says why it is empty.
+      # `is-unpicked` lets a narrow page give the list the height (extensions_page.styl).
+      if vm.visibleItems.val.len == 0:
+        r.setAttribute(detailPane, "class", "ct-ext-detail is-unpicked is-blank")
+        return
+      r.setAttribute(detailPane, "class", "ct-ext-detail is-unpicked")
       let empty = r.createElement("div")
       r.setAttribute(empty, "class", "ct-ext-empty")
       r.appendChild(empty, r.createTextNode("Select an extension to inspect its README, permissions, and versions."))
       r.appendChild(detailPane, empty)
       return
 
+    r.setAttribute(detailPane, "class", "ct-ext-detail")
     let d = opt.get()
     let capturedId = d.id
 
@@ -462,7 +473,7 @@ proc renderExtensionsPage*[R, E](
 
     let bigIcon = r.createElement("div")
     r.setAttribute(bigIcon, "class", "ct-ext-monogram ct-ext-monogram-lg")
-    r.setAttribute(bigIcon, "style", "background:" & (if d.iconColor.len > 0: d.iconColor else: "#4f8ef7"))
+    r.setAttribute(bigIcon, "style", "--ct-ext-color:" & (if d.iconColor.len > 0: d.iconColor else: "#4f8ef7"))
     r.appendChild(bigIcon, r.createTextNode(monogramFor(d.displayName)))
     r.appendChild(hero, bigIcon)
 
@@ -537,6 +548,7 @@ proc renderExtensionsPage*[R, E](
     # Sub-tabs: Overview / Permissions / Versions
     let tabBar = r.createElement("div")
     r.setAttribute(tabBar, "class", "ct-ext-tabs")
+    markTabList(r, tabBar, "Extension details")
     let curTab = vm.activeDetailTab.val
     for (tKind, tLabel, tId) in [
       (edtOverview, "Overview", "overview"),
@@ -545,6 +557,7 @@ proc renderExtensionsPage*[R, E](
     ]:
       let tb = r.createElement("button")
       r.setAttribute(tb, "class", if curTab == tKind: "ct-ext-tab active" else: "ct-ext-tab")
+      markTab(r, tb, curTab == tKind)
       r.setAttribute(tb, "data-testid", "ext-tab-" & tId)
       r.appendChild(tb, r.createTextNode(tLabel))
       r.addEventListener(tb, "click", makeSelectDetailTabHandler(vm, tKind))

@@ -10,6 +10,8 @@ on:
     secrets:
       ATTIC_TOKEN:
         required: false
+      ATTIC_PULL_TOKEN:
+        required: false
       CI_TOKEN_PROVIDER_APP_ID:
         required: false
       CI_TOKEN_PROVIDER_PRIVATE_KEY:
@@ -103,7 +105,7 @@ jobs:
           gh-token: ${{ steps.ci_token.outputs.token }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
 
       - name: Provision dependency siblings from repro.lock

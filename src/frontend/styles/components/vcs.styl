@@ -945,7 +945,7 @@ vcs-toolbar-label()
 // own panel fill.
 .vcs-working-list
   flex: 0 1 auto
-  background: mix-ink(colors-ui-surface-base-panel, colors-ui-surface-base-canvas, 50)
+  recessed-band()  // D-130 takes this step for every such fill
 
 .vcs-file-name
   flex: 1

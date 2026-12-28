@@ -2960,7 +2960,8 @@
 
               # The recipe's flags are `bf_gpui_nim_args`
               # (ci/lib/build-freshness.sh). ci/ is not in this source (see
-              # `src` above), so they are restated here; keep the two equal.
+              # `src` above), so they are restated here; keep the two equal,
+              # but for `-d:ctCheckoutFonts`: a package installs its fonts.
               ${nim-codetracer.out}/bin/nim2 \
                 ${isonimNimPaths} \
                 --mm:orc -d:release --path:src/frontend/viewmodel \

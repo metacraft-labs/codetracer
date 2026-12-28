@@ -8,6 +8,8 @@ on:
     secrets:
       ATTIC_TOKEN:
         required: false
+      ATTIC_PULL_TOKEN:
+        required: false
       CI_TOKEN_PROVIDER_APP_ID:
         required: false
       CI_TOKEN_PROVIDER_PRIVATE_KEY:
@@ -95,13 +97,13 @@ jobs:
         # input alone -- but scripts/require-siblings.sh requires the checkout
         # on every driver so there is a single workspace-completeness rule (see
         # the notes in that script).
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
           nix-develop-args: '.?submodules=1'
           siblings: |
@@ -642,7 +644,7 @@ jobs:
       # browser: the WebAssembly panes are the web front-end's too, and this
       # is the one check that the pane host draws them there.
       - name: The WebAssembly panes draw in the web build, in a browser
-        if: ${{ !cancelled() && matrix.platform == 'nixos' }}
+        if: ${{ !cancelled() && matrix.platform == 'nixos' && steps.ct.outcome == 'success' }}
         run: ./ci/test/ui-tests-db.sh tests/wasm-panes/wasm_panes_draw_the_panes.spec.ts -g "draw Call Trace"
         env:
           CODETRACER_CI_PLATFORM: ${{ matrix.platform }}

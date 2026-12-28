@@ -15,6 +15,10 @@ name: Cache push
 # A push depends only on the shells building, so this workflow builds and
 # pushes and nothing else. It runs on every push to the mainline (`dev`) and
 # the agent mainline (`agents`), and on `workflow_dispatch` to warm the cache.
+#
+# Without an upload login the job builds on `dev` only and uploads nothing: no
+# other job builds #codetracer-tui-component. On any other branch it ends after
+# its first step. ci/test/cache-push-login-test.sh holds both.
 
 on:
   push:
@@ -43,7 +47,31 @@ jobs:
     # is a no-op and the push uploads only what is new.
     timeout-minutes: 360
     steps:
+      # First, before a token is minted or anything is set up. It looks only at
+      # whether the login is empty.
+      - name: Is an upload login given?
+        id: upload_login
+        env:
+          UPLOAD_LOGIN: ${{ secrets.ATTIC_TOKEN }}
+        run: |
+          build=true
+          note=""
+          if [ -z "${UPLOAD_LOGIN:-}" ]; then
+            if [ "$GITHUB_REF" = refs/heads/dev ]; then
+              note="BUILD ONLY, NOT UPLOADED: no upload login (temporary)"
+            else
+              build=false
+              note="NOT BUILT, NOT UPLOADED: no upload login (temporary)"
+            fi
+          fi
+          echo "build=$build" >>"$GITHUB_OUTPUT"
+          if [ -n "$note" ]; then
+            echo "::warning::$note"
+            echo "$note" >>"$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Mint installation token for cross-repo sibling access
+        if: steps.upload_login.outputs.build == 'true'
         id: ci_token
         uses: actions/create-github-app-token@v2
         with:
@@ -52,21 +80,24 @@ jobs:
           owner: metacraft-labs
 
       - name: Checkout
+        if: steps.upload_login.outputs.build == 'true'
         uses: actions/checkout@v5
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
 
       - name: Install Nix
+        if: steps.upload_login.outputs.build == 'true'
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
       # The build outlasts an installation token's hour on a cold store.
       - name: Keep the GitHub token fresh
+        if: steps.upload_login.outputs.build == 'true'
         uses: ./.github/actions/refresh-github-token
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
@@ -77,6 +108,7 @@ jobs:
       # running `nix` reads its access-tokens once, at start (see
       # provision-repro-lock-siblings). `.#ci` carries attic-client.
       - name: Build the dev shells and the package, and push them
+        if: steps.upload_login.outputs.build == 'true'
         env:
           ATTIC_ENDPOINT: ${{ vars.ATTIC_ENDPOINT }}
           ATTIC_CACHE: ${{ vars.ATTIC_CACHE }}

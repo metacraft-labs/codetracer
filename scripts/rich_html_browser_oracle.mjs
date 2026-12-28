@@ -9,6 +9,10 @@
  * Reads:  tests/fixtures/rich_html_spec_corpus.json
  * Writes: tests/fixtures/chromium_oracle_golden.json
  *         tests/fixtures/chromium_card_golden.png (for real-pixel SSIM comparison)
+ *
+ * NOT-A-CI-GATE: a golden generator, not a check -- run by hand when the corpus
+ * changes; tests/test_rich_html_spec_compliance.nim is the gate that reads its
+ * output.
  */
 
 import fs from "node:fs";

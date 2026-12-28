@@ -436,9 +436,12 @@ proc buildKakouneFiled(): seq[FiledDeclaration] =
     FiledDeclaration(decl: "yank-pop", forms: {}, reason: "as `kill-line`, Emacs's kill ring"),
   ]
 
-let
-  KakouneKeymapTable = buildKakouneKeymap()
-  KakouneFiledTable = buildKakouneFiled()
+var
+  kakouneKeymapBuilt = false
+  builtKakouneKeymap: EditingKeymap
+  builtKakouneFiled: seq[FiledDeclaration]
+    ## Built on the first `kakouneKeymap()`, for the reason
+    ## `editor/operations` gives for its tables.
 
 # `kakouneFiled()` WAS HERE AND IS DELETED, for `editing_keymap.anyScope`'s
 # reason: `ci/test/frontend-reachability.sh` put it in the `nothing` bucket and
@@ -450,5 +453,9 @@ let
 proc kakouneKeymap*(): KeymapDefinition =
   ## **THE KAKOUNE MODEL.** Called by name — see `vimKeymap`'s note on why the
   ## two constructors are two names rather than one with a parameter.
-  KeymapDefinition(model: bkKakoune, keymap: KakouneKeymapTable,
-                   filed: KakouneFiledTable)
+  if not kakouneKeymapBuilt:
+    builtKakouneKeymap = buildKakouneKeymap()
+    builtKakouneFiled = buildKakouneFiled()
+    kakouneKeymapBuilt = true
+  KeymapDefinition(model: bkKakoune, keymap: builtKakouneKeymap,
+                   filed: builtKakouneFiled)

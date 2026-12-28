@@ -13,9 +13,10 @@
 # where a reviewer sees it; wiring one up means editing it downward, which the
 # both-directions rule already forces in the same commit.
 #
-# RECORDED-DARK-CEILING: 51
+# RECORDED-DARK-CEILING: 57
 #
-# TWO KINDS OF DARK, AND ONLY ONE OF THEM MAY BE ADDED HERE.
+# TWO KINDS OF DARK, AND ONLY ONE OF THEM MAY BE ADDED HERE (A THIRD, NARROW
+# ONE IS DESCRIBED AFTER THEM).
 #
 #   BLOCKED — the gate cannot be wired today because the capability it needs
 #   does not exist in CI. `browser-seekable-container.sh` and
@@ -28,6 +29,15 @@
 #   were simply not written. `tests-pane-row-controls.sh` (e617829b3) and
 #   `editor-context-menu-modes.sh` (0d76e11dc) were both this. THESE MAY NOT BE
 #   ADDED. The gate lands wired or it does not land.
+#
+#   NOT YET SEEN GREEN — a gate found already dark, whose lane exists, but
+#   which nobody has yet seen pass there, while the lane gates a release
+#   build. Wiring it unseen could stop a release on a gate that was never
+#   green; leaving it out of this list fails the guard. Such an entry is
+#   recorded only with a lane, a step and an issue: it MUST name its lane,
+#   the exact step that wires it with everything that step must supply, and
+#   an issue. It is the UNWIRED kind with a deadline, not an exception to
+#   it: a NEW gate still lands wired.
 #
 # The difference matters because "a reason is recorded" is satisfied by both,
 # and only one deserves it. A list that accepts "I didn't get to it" as a reason
@@ -54,9 +64,8 @@
 #
 # It is not an exemption list. `NOT-A-CI-GATE:` in a file's own header is the
 # exemption, and it means "this is not a gate" — a claim about the file, made in
-# the file, that a reviewer can disagree with. SEVENTEEN files say that about
-# themselves, and the guard prints the count on every run so this sentence
-# cannot drift again. They include a PATH diagnostic, a stylus generator,
+# the file, that a reviewer can disagree with. The guard prints, on every run,
+# how many files say that about themselves (a number written here drifted). They include a PATH diagnostic, a stylus generator,
 # documentation-capture tools, a layout-record capture tool, a cross-repository
 # shim and the two fixtures `sourced-var-collision-gate.sh` scans as text.
 #
@@ -813,3 +822,75 @@ ci/test/build-siblings-runquota-test.sh
 # codetracer cca79ca01, whose code is this entry's commit without this
 # paragraph.
 ci/test/shared-editor-open-perf.sh
+
+# BLOCKED, for three of its four front-ends. The smoke opens a recording in
+# each front-end the flake INSTALLS (nix/packages/default.nix). Two of them,
+# codetracer-gpui and codetracer-zgui, are aarch64-darwin packages that no CI
+# job builds: ci/test/flake-packages-built-test.sh excepts them by name for
+# want of a macOS Nix runner that builds them; its windowed arm needs a
+# logged-in macOS GUI session besides, and Electron has only that arm. The
+# headless `tui` arm is NOT blocked: CI builds codetracer-tui on Linux (the
+# cache-push job), so `--only tui` over that job's result could run today. It
+# is not wired because it has not been seen green there, and it is the next
+# step: a step in the job that builds codetracer-tui running
+# `bash ci/test/packaged-frontends-smoke.sh --only tui --bin-dir <its bin>`.
+# When a job also builds gpui and zgui on aarch64-darwin, the same step there
+# without `--only` completes it; that change deletes this line and lowers the
+# ceiling by one.
+# Issue: codetracer-pm issues/2026-12-28-packaged-frontends-smoke-has-no-lane-no-ci-job-builds-the-macos-front-end-packages.md
+ci/test/packaged-frontends-smoke.sh
+
+# BLOCKED: no CI deployment of a demo's identity service and licensing
+# server. The script is CTSS-M1's acceptance run of `ct login` and
+# `ct activate`, and it runs from the packed demo archive on the demo's host,
+# against that demo's real services, with the demo's descriptor and keyring;
+# without `--approve` it waits for a person to approve the device sign-in.
+# No CI lane has such a deployment to run it against. When one does, a step
+# that runs it with `--approve` against that deployment wires it: delete this
+# line and lower the ceiling by one.
+# Issue: codetracer-pm issues/2026-12-28-ctss-m1-demo-activation-has-no-lane-no-ci-deployment-of-the-demo-services.md
+ci/demo/ctss-m1-demo-activation.sh
+
+# NOT YET SEEN GREEN (the third kind above; 2026-12-28). The three gates
+# below each have a lane that already provides what they need, named in their
+# entries. They were written without a step, and the change that found them
+# could not run them on its host (the io-mon gate needs a `nix build
+# .#codetracer` result, the GUI two a full build and a display), so it did not
+# wire a step it had never seen green into a lane that gates a release. Each
+# is wired, after a green run, by the step named below; that change deletes
+# the line and lowers the ceiling by one.
+# Issue: codetracer-pm issues/2026-12-28-three-gates-wait-for-a-green-run-before-their-lanes-call-them.md
+#
+# Lane: codetracer.yml `nix-build`, after `ci/build/nix.sh` has left `result`:
+# `bash ci/test/package-io-mon-private-test.sh result`.
+ci/test/package-io-mon-private-test.sh
+#
+# Lane: test-ui-tests.yml, nixos leg. That leg's Playwright step ("Run
+# TypeScript Playwright UI tests (DB-based only)", ci/test/ui-tests-db.sh)
+# already runs agent-harbor-inbox.spec.ts, which throws when
+# FAKE_INBOX_HARBOR_CLI is unset, and nothing in the workflow sets it. Wiring
+# means that step's own run gets FAKE_INBOX_HARBOR_CLI, built as this script
+# builds it (`nim c` of src/frontend/test_support/fake_inbox_harbor_cli.nim),
+# not a second step beside it: this script also runs `just build-once` (a
+# second full build in a leg that uses the Nix `result`) and `just test-e2e`,
+# which needs a display that leg provides only inside its own steps.
+scripts/test-agent-harbor-inbox-gui.sh
+#
+# Lane: test-ui-tests.yml, as above, for agent-harbor-sessions.spec.ts, which
+# that step also already runs. Its run needs AH_SERVER_BIN, an Agent Harbor
+# server to start (this script exits 2 without it; viewmodel-tests.yml takes
+# it from `command -v ah`, and scripts/ah-test-inputs.sh can provide one), and
+# the real-server launcher this script compiles from the nim-agent-harbor
+# sibling, which the leg already provisions from repro.lock.
+scripts/test-agent-harbor-sessions-gui.sh
+#
+# NOT YET SEEN GREEN (2026-12-28), like the three above, but held by its host's build queue rather than by a `ct` build: the
+# one evaluation that would show it green waited in the queue and was
+# withdrawn. It only evaluates (the aarch64-darwin packages, from an
+# x86_64-linux runner), but lint-nix stands before the AppImage and dmg builds,
+# so a red there stops a release build.
+# Issue: codetracer-pm issues/2026-12-28-frontend-packages-test-waits-for-a-green-run-before-lint-nix-calls-it.md
+#
+# Lane: codetracer.yml `lint-nix`, a `lint_step` in ci/lint/nix.sh beside
+# `flake-packages-built-test.sh`.
+ci/test/frontend-packages-test.sh

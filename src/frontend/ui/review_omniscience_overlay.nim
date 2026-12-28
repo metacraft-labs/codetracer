@@ -15,6 +15,7 @@ import std/[dom, jsffi, math, sets, strformat, strutils, tables]
 import isonim/web/web_renderer
 import isonim/web/dom_api as isonim_dom
 import ../lib/monaco_lib
+from ../view_vocabulary/markdown_text import markdownText
 import ../viewmodel/viewmodels/[diff_document, flow_layout, omniscience_options,
                                 review_flow_overlay]
 import ../viewmodel/views/isonim_flow_inline_view
@@ -266,7 +267,9 @@ proc placeReviewOmniscience*(
           if nextCh in {',', ';'}: " ct-flow-inline-tight-r"
           elif nextCh in {')', ']', '}'}: " ct-flow-inline-paren-r"
           else: ""
-        let hoverVal = cstring(inlay.name & " = `" & inlay.fullText & "`")
+        # Plain text in Monaco's markdown hover (`markdownText`): the name and
+        # the value are the recording's.
+        let hoverVal = cstring(markdownText(inlay.name & " = " & inlay.fullText))
 
         proc pushPart(anchorCol: int; txt, cls: string) =
           decs.add(js{
@@ -313,7 +316,8 @@ proc placeReviewOmniscience*(
         if v.name in placedNames: continue
         let (mode, rawVal) = filterExprMode(v, opts.valueFilter)
         let prefix = if mode == fvmAfter: "=>" else: "="
-        let hoverVal = cstring(v.name & " = `" & rawVal & "`")
+        # Plain text in Monaco's markdown hover (`markdownText`).
+        let hoverVal = cstring(markdownText(v.name & " = " & rawVal))
         decs.add(js{
           range: js{
             startLineNumber: modelLine,

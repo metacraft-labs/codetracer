@@ -15,7 +15,7 @@
 ##
 ## | Pane                  | Request                          | Applied by |
 ## | --------------------- | -------------------------------- | ---------- |
-## | `spLocals`            | `ct/load-locals`, the GUI's budgets (`localsLoadArgs`) and the state pane's watch list | `ReplayDataStore.adoptLocalsAnswer`, against the stop it was SENT at (PLAT-29): a refusal, a failure or a dropped answer writes the loading state only for a request whose key the loader still holds for the pane (`sentFor`; the key names the stop, the watch list and the budget, so a newer request with the same key holds it as well, and a request with another key, closing the pane or a process switch lets go of it until that key is sent again), and an answer to one whose key it no longer holds, asked at the stop still on screen, is applied and marks the locals loaded, as before; the loader itself clears rows loaded at another tick when a request whose key it holds at the stop is refused or fails; and `StateVM.updateOriginSummaries` |
+## | `spLocals`            | `ct/load-locals`, the GUI's budgets (`localsLoadArgs`) and the state pane's watch list | `ReplayDataStore.adoptLocalsAnswer`, against the stop it was SENT at (PLAT-29): dropped when the debugger has moved since; the loader itself clears rows loaded at another tick when the pane's current load is refused or fails; and `StateVM.updateOriginSummaries` |
 ## | `spCallStackFallback` | `stackTrace`, only when the recording has no call trace | `CalltraceVM.fallbackStack` (PLAT-47) |
 ## | `spFlow`              | `ct/load-flow` with the `call` query at the stop, once per stop and view granularity (`FlowVM.flowMode`) | `FlowVM.applyFlowUpdate` (`FlowVM.requestWindow`) |
 ## | `spDiffFlow`          | `ct/load-flow` with `flowMode: diff`, ONCE per session, when the session has a diff (`FlowVM.diffSession`) | `FlowVM.applyDiffFlowUpdate` (`FlowVM.requestDiffFlow`) |
@@ -33,11 +33,26 @@
 ##
 ## A pane that is not open is not loaded (`setPaneOpen`). A load is issued once
 ## per stop: a second `loadStop` at the same stop and watch list sends nothing,
-## unless the previous attempt failed (UI-Data-Loading-Guidelines Pattern 5).
+## unless the previous attempt failed (UI-Data-Loading-Guidelines Pattern 5),
+## which asks the same question again (`refresh`).
 ## A following loader makes that second `loadStop` when a move is reported at
 ## the stop it is already at (`ReplayDataStore.stopReported`), so a load that
 ## failed is retried by moving there again: once per stop, so a pane that
 ## keeps failing is not re-sent on every report of the same stop.
+##
+## WHICH ANSWER COUNTS. Each pane's load is an async value
+## (`isonim/services/async_value`) whose question is the key of what the pane
+## needs at this stop: the stop identity, and for the locals the watch list and
+## the budget (`stopKey`). Asking another question replaces the pane's load,
+## and the answer of a replaced load is never applied, whatever it says and
+## whenever it arrives. So a return to a stop before the first visit's answer
+## lands (A, then B, then A again) asks again, and the first visit's answer,
+## although it answers an equal question, neither ends the return's load nor
+## overwrites what the return's answer showed. Closing a pane or a process
+## switch withdraws its question the same way. The service calls report
+## through callbacks (`onComplete`, `FlowVM.requestWindow`), adapted with
+## `fromCallbacks`, which drops every call made for a load that is no longer
+## current; a pane's `status` is derived from its value.
 ##
 ## TWO WAYS TO DRIVE IT. `follow` installs an effect that loads on every stop
 ## and watch-list change — what a reactive host wants (the SDK default, see
@@ -58,10 +73,15 @@
 ##
 ## Works on both the C and JS backends.
 
-import std/[json, strutils]
+
+import std/[json, options, strutils]
 
 import isonim/core/[signals, computation, owner, graph, batch, async_compat]
 import isonim/viewmodel
+import isonim/services/[async_value, callbacks, streams]
+
+# `StopLoader.status` holds memos; their readers read them with `val`.
+export computation
 
 import ../backend/backend_service
 import ../collab/runtime_role
@@ -93,8 +113,10 @@ type
       ## no function.
 
   PaneLoadStatus* = enum
-    plsNone       ## nothing issued for the current stop
-    plsInFlight   ## issued, not answered
+    ## What happened to a pane's load, as `StopLoader.status` derives it from
+    ## the pane's async value.
+    plsNone       ## nothing asked: the pane is closed, or has nothing to load
+    plsInFlight   ## asked, not answered
     plsApplied    ## answered and applied to the current stop
     plsDropped    ## answered after the debugger moved on; not applied
     plsFailed     ## the backend refused or the transport failed
@@ -103,11 +125,16 @@ type
     ## The per-stop loads of one session.
     session*: SessionViewModel
     openPanes*: Signal[set[StopPane]]
-    status*: array[StopPane, Signal[PaneLoadStatus]]
-      ## What happened to each pane's load for the stop it was last issued at.
-    sentFor: array[StopPane, string]
-      ## The key (stop identity and watch list) each pane's load was last
-      ## issued for; "" when nothing is held.
+    status*: array[StopPane, Memo[PaneLoadStatus]]
+      ## What happened to each pane's current load, derived from its value.
+    asked: array[StopPane, Signal[Option[string]]]
+      ## Each pane's question: the key (`stopKey`) of what it needs at this
+      ## stop, `none` when it asks nothing (closed, nothing to load, or
+      ## after a process switch).
+    loads: array[StopPane, AsyncValue[PaneLoadStatus]]
+      ## Each pane's load. Its call sends the pane's request and applies the
+      ## answer; asking another question replaces it, and the answer of a
+      ## replaced load is never applied (`fromCallbacks`' `wrap`).
     localsAskedFor: string
       ## The stop and watch list of the last `ct/load-locals`.
     localsAskedBudget: int
@@ -133,6 +160,19 @@ type
       ## The loader of a mirror's own panes (`MirrorLoadedPanes`): it loads
       ## although the session's role is a mirror's, over the store's
       ## `directBackend`.
+    sendRaised: ref CatchableError
+      ## What the transport raised while a pane's request was being sent,
+      ## until the call that asked it raises it (`raiseSendError`). A load
+      ## runs inside `fromCallbacks`' install, which turns anything raised
+      ## into a failed load; the host must still see a raising transport's
+      ## error, as it is: the terminal hosts' stdio backend raises
+      ## `DapStalledError` when the replay server stops answering and
+      ## `DapInterruptedError` when the user interrupts the wait. A load
+      ## runs within the call that asks it, also from `follow`'s effect,
+      ## whose error isonim raises from the write that moved the debugger.
+      ## Only a host that asks inside its own `batch` defers the load past
+      ## the call; that load fails its pane without raising, and what it
+      ## left is cleared by the next call rather than raised there.
 
 const
   DefaultStopPanes* = {spLocals, spFlow, spDiffFlow, spLowLevelCode}
@@ -147,6 +187,9 @@ const
   CallStackFallbackLevels* = 400
     ## Frames asked for by the call-stack fallback — the native hosts'
     ## `RecordingCalltraceLevels`.
+
+proc paneLoad(l: StopLoader; pane: StopPane): AsyncValue[PaneLoadStatus]
+proc statusOf(l: StopLoader; pane: StopPane): Memo[PaneLoadStatus]
 
 proc claimLocalsLoading*(store: ReplayDataStore) =
   ## Make the stop loader the session's one `ct/load-locals` sender: `StateVM`'s
@@ -170,17 +213,18 @@ proc createStopLoader*(session: SessionViewModel;
     "a direct StopLoader loads only the panes a mirror keeps itself"
   session.store.claimLocalsLoading()
   withViewModel proc(dispose: proc()): StopLoader =
-    var status: array[StopPane, Signal[PaneLoadStatus]]
-    for p in StopPane:
-      status[p] = createSignal(plsNone)
-    StopLoader(
+    let l = StopLoader(
       session: session,
       openPanes: createSignal(panes),
-      status: status,
       owner: getOwner(),
       disposeProc: dispose,
       direct: direct,
     )
+    for p in StopPane:
+      l.asked[p] = createSignal(none(string))
+      l.loads[p] = l.paneLoad(p)
+      l.status[p] = l.statusOf(p)
+    l
 
 proc watchList(l: StopLoader): seq[string] =
   if l.session.stateVM.isNil: @[] else: l.session.stateVM.watchExpressions.val
@@ -254,17 +298,21 @@ proc mayLoad(l: StopLoader): bool =
   not l.session.isNil and not l.session.store.isNil and
     (l.direct or mayIssueBackendCommands(l.session.runtimeRole))
 
-proc settle(l: StopLoader; pane: StopPane; key: string;
-            outcome: PaneLoadStatus) =
-  ## Record `outcome` for the load issued at `key`, unless a newer load of the
-  ## same pane has been issued since — its status is the one that matters.
-  if l.sentFor[pane] != key:
-    return
+proc settle(sink: Sink[PaneLoadStatus]; outcome: PaneLoadStatus) =
+  ## End the load `sink` belongs to with `outcome`: a refusal or a failure
+  ## fails the value (`plsFailed`), anything else is its answer.
   if outcome == plsFailed:
-    l.sentFor[pane] = ""  # a later `loadStop` at this stop retries
-  l.status[pane].val = outcome
+    sink.fail("the pane's load failed")
+  else:
+    sink.emit(outcome)
+    sink.finish()
 
-proc loadLocals(l: StopLoader; key: string) =
+proc loadLocals(l: StopLoader; sink: Sink[PaneLoadStatus]) =
+  ## `ct/load-locals` for the stop the store is at, its watch list and
+  ## budget. Called only for the pane's current load, and its callbacks run
+  ## only while it still is (`sink.wrap`), so the answer is always the
+  ## current request's own: the store's rule (`adoptLocalsAnswer`) is told
+  ## so, and still drops an answer for a stop the debugger has left.
   let store = l.session.store
   let ticks = store.debugger.val.rrTicks
   let budget = l.localsBudgetToAsk()
@@ -274,170 +322,251 @@ proc loadLocals(l: StopLoader; key: string) =
   let requestedAt = store.stopStamp()
   let loader = l
   proc clearRowsOfAnotherTick() =
-    ## A request whose key the loader holds at this stop was refused or
-    ## failed. Rows loaded at another tick are not this stop's, so they go
-    ## rather than stand in for it; rows loaded at this tick stay. This is the loader's
-    ## rule: the store's (`adoptLocalsAnswer`) leaves the rows as they are.
+    ## The pane's current request was refused or failed. Rows loaded at
+    ## another tick are not this stop's, so they go rather than stand in
+    ## for it; rows loaded at this tick stay. This is the loader's rule: the
+    ## store's (`adoptLocalsAnswer`) leaves the rows as they are.
     if store.locals.loadedForRRTicks.val != ticks:
       store.locals.locals.val = @[]
       store.locals.watches.val = @[]
+  proc failed(message: string) =
+    clearRowsOfAnotherTick()
+    store.locals.loadingState.val = lsError
+    sink.settle(plsFailed)
   store.locals.loadingState.val = lsLoading
-  onComplete(store.backend.send("ct/load-locals", args),
-    onSuccess = proc(resp: JsonNode) =
-      let isCurrent = loader.sentFor[spLocals] == key
+  let sending =
+    try: store.backend.send("ct/load-locals", args)
+    except CatchableError as e:
+      # A transport that raises instead of answering: the pane fails, and
+      # the error goes on to the host (`paneLoad`).
+      failed(e.msg)
+      raise
+  onComplete(sending,
+    onSuccess = sink.wrap(proc(resp: JsonNode) =
       var answer =
         if responseSucceeded(resp): localsAnswerOf(responseBody(resp))
         else: LocalsAnswer()
       answer.requestedAt = requestedAt
-      if not answer.ok and isCurrent:
+      if not answer.ok:
         clearRowsOfAnotherTick()
       let outcome =
-        case store.adoptLocalsAnswer(answer, ticks, isCurrent)
+        case store.adoptLocalsAnswer(answer, ticks, isCurrent = true)
         of lvRefused: plsFailed
         of lvDropped: plsDropped
         of lvApplied: plsApplied
       if outcome == plsApplied and not loader.session.stateVM.isNil:
         loader.session.stateVM.updateOriginSummaries(answer.origins)
-      loader.settle(spLocals, key, outcome),
-    onError = proc(message: string) =
-      if loader.sentFor[spLocals] == key:
-        clearRowsOfAnotherTick()
-        store.locals.loadingState.val = lsError
-      loader.settle(spLocals, key, plsFailed))
+      sink.settle(outcome)),
+    onError = sink.wrap(failed))
 
-proc loadCallStackFallback(l: StopLoader; key: string) =
+proc loadCallStackFallback(l: StopLoader; sink: Sink[PaneLoadStatus]) =
+  ## The call stack, for a recording with no call trace (PLAT-47). An answer
+  ## is written only while its load is current, so a late answer about a
+  ## stop since left is never shown at this one.
   let vm = l.session.calltraceVM
   if vm.isNil:
-    l.settle(spCallStackFallback, key, plsApplied)
+    sink.settle(plsApplied)
     return
   if l.session.store.calltrace.lines.val.len > 0:
     # A recording WITH a call trace pays nothing; a stale fallback is cleared.
     if vm.fallbackStack.val.len > 0:
       vm.fallbackStack.val = newSeq[string]()
-    l.settle(spCallStackFallback, key, plsApplied)
+    sink.settle(plsApplied)
     return
-  let loader = l
-  onComplete(l.session.store.backend.send("stackTrace", %*{
-      "threadId": 1, "startFrame": 0, "levels": CallStackFallbackLevels}),
-    onSuccess = proc(resp: JsonNode) =
+  proc failed(message: string) =
+    vm.fallbackStack.val = newSeq[string]()
+    sink.settle(plsFailed)
+  let sending =
+    try: l.session.store.backend.send("stackTrace", %*{
+        "threadId": 1, "startFrame": 0, "levels": CallStackFallbackLevels})
+    except CatchableError as e:
+      failed(e.msg)   # as for the locals
+      raise
+  onComplete(sending,
+    onSuccess = sink.wrap(proc(resp: JsonNode) =
       if not responseSucceeded(resp):
         vm.fallbackStack.val = newSeq[string]()
-        loader.settle(spCallStackFallback, key, plsFailed)
+        sink.settle(plsFailed)
         return
       var names: seq[string] = @[]
       for f in responseBody(resp){"stackFrames"}.getElems:
         names.add f{"name"}.getStr("")
       vm.fallbackStack.val = names
-      loader.settle(spCallStackFallback, key, plsApplied),
-    onError = proc(message: string) =
-      vm.fallbackStack.val = newSeq[string]()
-      loader.settle(spCallStackFallback, key, plsFailed))
+      sink.settle(plsApplied)),
+    onError = sink.wrap(failed))
 
-proc loadFlow(l: StopLoader; key: string) =
-  ## The stop's flow window (`FlowVM.requestWindow`).
+proc loadFlow(l: StopLoader; key: string; sink: Sink[PaneLoadStatus]) =
+  ## The stop's flow window (`FlowVM.requestWindow`). A replaced load's
+  ## report (the engine's "superseded" refusal of it, for one) is not this
+  ## load's outcome, and is ignored.
   let loader = l
   let flow = l.session.flowVM
-  l.session.flowVM.requestWindow(proc(applied: bool) =
-    if not applied and flow.lastCallFlowTimedOut and
-        loader.sentFor[spFlow] == key:
+  flow.requestWindow(sink.wrap(proc(applied: bool) =
+    if not applied and flow.lastCallFlowTimedOut:
       loader.timedOutAt[spFlow] = key
-    loader.settle(spFlow, key, if applied: plsApplied else: plsFailed))
+    sink.settle(if applied: plsApplied else: plsFailed)))
 
-proc loadDiffFlow(l: StopLoader; key: string) =
+proc loadDiffFlow(l: StopLoader; sink: Sink[PaneLoadStatus]) =
   ## The trace diff's flow (`FlowVM.requestDiffFlow`): `ct/load-flow` with the
   ## `diff` query, answered on the `ct/updated-flow` event.
-  let loader = l
-  l.session.flowVM.requestDiffFlow(proc(applied: bool) =
-    loader.settle(spDiffFlow, key, if applied: plsApplied else: plsFailed))
+  l.session.flowVM.requestDiffFlow(sink.wrap(proc(applied: bool) =
+    sink.settle(if applied: plsApplied else: plsFailed)))
 
-proc loadLowLevelCode(l: StopLoader; key: string) =
+proc loadLowLevelCode(l: StopLoader; sink: Sink[PaneLoadStatus]) =
   ## The listing of the function the debugger is in. A refusal is shown in
-  ## the pane: an empty listing would read as a function with no code.
+  ## the pane: an empty listing would read as a function with no code. Only
+  ## the current load's answer or refusal reaches the pane.
   let vm = l.session.lowLevelCodeVM
   let fn = l.session.store.asmFunction
-  let loader = l
+  proc failed(message: string) =
+    vm.setErrorMessage("the low-level code of " & fn.name &
+      " could not be loaded: " & message)
+    sink.settle(plsFailed)
   vm.beginListingLoad()
   # Over the connection of the side that shows the pane: a mirror's own
   # (`MirrorLoadedPanes`), the session's backend everywhere else.
-  onComplete(l.session.store.directBackend.send("ct/load-asm-function",
-                                                asmFunctionArgs(fn)),
-    onSuccess = proc(resp: JsonNode) =
-      if loader.sentFor[spLowLevelCode] != key or
-         vm.generatedAtStop.val.len > 0:
-        return  # the debugger moved on, or a generated listing replaced it
+  let sending =
+    try: l.session.store.directBackend.send("ct/load-asm-function",
+                                            asmFunctionArgs(fn))
+    except CatchableError as e:
+      failed(e.msg)   # as for the locals
+      raise
+  onComplete(sending,
+    onSuccess = sink.wrap(proc(resp: JsonNode) =
+      if vm.generatedAtStop.val.len > 0:
+        return  # a generated listing replaced it
       if not responseSucceeded(resp):
         vm.setErrorMessage("the low-level code of " & fn.name &
           " could not be loaded: " &
           resp{"message"}.getStr("the engine refused the request"))
-        loader.settle(spLowLevelCode, key, plsFailed)
+        sink.settle(plsFailed)
         return
       vm.applyAsmAnswer(responseBody(resp), fn)
-      loader.settle(spLowLevelCode, key, plsApplied),
-    onError = proc(message: string) =
-      if loader.sentFor[spLowLevelCode] == key:
-        vm.setErrorMessage("the low-level code of " & fn.name &
-          " could not be loaded: " & message)
-      loader.settle(spLowLevelCode, key, plsFailed))
+      sink.settle(plsApplied)),
+    onError = sink.wrap(failed))
+
+proc paneLoad(l: StopLoader; pane: StopPane): AsyncValue[PaneLoadStatus] =
+  ## `pane`'s load: an async value whose question is `asked[pane]`. Each
+  ## call sends the pane's request for the stop the store is at when it is
+  ## made, through `fromCallbacks`, so every callback of a load that was
+  ## replaced since (by another question, an equal one asked again, a closed
+  ## pane or a process switch) does nothing.
+  let loader = l
+  createAsyncStream[Option[string], PaneLoadStatus, PaneLoadStatus](
+    input = proc(): Option[string] = loader.asked[pane].val,
+    call = proc(question: Option[string]): ServiceStream[PaneLoadStatus] =
+      let key = question.get
+      fromCallbacks[PaneLoadStatus](proc(
+          sink: Sink[PaneLoadStatus]): Uninstall =
+        try:
+          case pane
+          of spLocals: loader.loadLocals(sink)
+          of spFlow: loader.loadFlow(key, sink)
+          of spCallStackFallback: loader.loadCallStackFallback(sink)
+          of spDiffFlow: loader.loadDiffFlow(sink)
+          of spLowLevelCode: loader.loadLowLevelCode(sink)
+        except CatchableError as e:
+          # The pane's own error path has run; `fromCallbacks` would only
+          # fail the load, so the error is kept for the call that asked.
+          loader.sendRaised = e
+          raise
+        nil),
+    init = proc(question: Option[string]): PaneLoadStatus = plsNone,
+    fold = proc(acc: var PaneLoadStatus; chunk: PaneLoadStatus) =
+      acc = chunk)
+
+proc statusOf(l: StopLoader; pane: StopPane): Memo[PaneLoadStatus] =
+  ## `pane`'s status, derived from its question and its value.
+  let loader = l
+  createMemo(proc(): PaneLoadStatus =
+    let load = loader.loads[pane]
+    if loader.asked[pane].val.isNone: plsNone
+    elif load.inFlight: plsInFlight
+    elif load.status == AsyncStatus.failed: plsFailed
+    else: load.val)
+
+proc ask(l: StopLoader; pane: StopPane; key: string; sameStopReport: bool) =
+  ## Ask `pane`'s question `key`: a new question replaces the load in
+  ## progress; the question already asked is asked again only when its load
+  ## failed (a later `loadStop` at the stop retries), once per stop for a
+  ## report of the stop already held, and never after a timeout there.
+  if key.len == 0:
+    # Nothing to load for this pane in this session (`spDiffFlow` outside a
+    # diff session): no question. Clear any stale locals loading state so
+    # the UI never pins "Loading..." when no request will be sent.
+    l.asked[pane].val = none(string)
+    if pane == spLocals and l.session.store.locals.loadingState.val == lsLoading:
+      l.session.store.locals.loadingState.val = lsIdle
+    return
+  if l.asked[pane].val != some(key):
+    l.asked[pane].val = some(key)
+    return
+  if l.status[pane].val != plsFailed:
+    return
+  if sameStopReport:
+    if l.retriedFor[pane] == key or l.timedOutAt[pane] == key:
+      return
+    l.retriedFor[pane] = key
+  l.loads[pane].refresh(pending = true)
+
+proc raiseSendError(l: StopLoader) =
+  ## Raise what the transport raised while the last question was asked
+  ## (`sendRaised`), once.
+  if not l.sendRaised.isNil:
+    let e = l.sendRaised
+    l.sendRaised = nil
+    raise e
 
 proc loadStop*(l: StopLoader; sameStopReport = false) =
-  ## Issue each open pane's load for the stop the store is at, once per stop.
-  ## `sameStopReport`: the call is for a move reported at the stop the store
-  ## already held; a load that FAILED at this stop is then retried once, and
-  ## not again until the debugger has been somewhere else.
+  ## Ask each open pane's question for the stop the store is at, once per
+  ## stop. `sameStopReport`: the call is for a move reported at the stop the
+  ## store already held; a load that FAILED at this stop is then retried
+  ## once, and not again until the debugger has been somewhere else.
   ## On a transport whose futures settle through the platform callback queue
   ## (std `asyncdispatch`), the answers are applied when that queue is
   ## drained (`drainPlatformCallbacks`).
+  ##
+  ## A transport that RAISES while a pane's request is sent (the terminal
+  ## hosts' stdio backend, on a stall or an interrupt) fails that pane, and
+  ## its error comes out of this call as it is; no later pane is asked at
+  ## this stop. A later call at the same stop asks the failed pane again.
   if l.isNil or not l.mayLoad():
     return
+  l.sendRaised = nil   # not this call's (see `sendRaised`)
   let open = l.openPanes.val
   for pane in StopPane:
-    if pane notin open:
-      continue
-    let key = l.stopKey(pane)
-    if l.sentFor[pane] == key:
-      continue
-    if sameStopReport and l.status[pane].val == plsFailed:
-      if l.retriedFor[pane] == key or l.timedOutAt[pane] == key:
-        continue
-      l.retriedFor[pane] = key
-    l.sentFor[pane] = key
-    l.status[pane].val = plsInFlight
-    if key.len == 0:
-      # Nothing to load for this pane in this session (`spDiffFlow` outside a
-      # diff session). Clear any stale locals loading state so the UI never
-      # pins "Loading..." when no request will be sent.
-      if pane == spLocals and not l.session.isNil and not l.session.store.isNil and
-         l.session.store.locals.loadingState.val == lsLoading:
-        l.session.store.locals.loadingState.val = lsIdle
-      continue
-    case pane
-    of spLocals: l.loadLocals(key)
-    of spFlow: l.loadFlow(key)
-    of spCallStackFallback: l.loadCallStackFallback(key)
-    of spDiffFlow: l.loadDiffFlow(key)
-    of spLowLevelCode: l.loadLowLevelCode(key)
+    if pane in open:
+      l.ask(pane, l.stopKey(pane), sameStopReport)
+      l.raiseSendError()
 
 proc paneSettled*(l: StopLoader; pane: StopPane): bool =
   ## Whether `pane` holds its answer for the stop the store is at NOW: its load
-  ## was issued for this stop and answered (applied, dropped or failed), or
-  ## the stop has nothing to load for it, or the pane is closed. A capture
-  ## waits on this before reading a frame that draws the pane, since a flow
-  ## window can take seconds to arrive after the move.
+  ## was asked for this stop and answered (applied or dropped), or the stop
+  ## has nothing to load for it, or the pane is closed. A failed load is not
+  ## settled: a later `loadStop` retries it. A capture waits on this before
+  ## reading a frame that draws the pane, since a flow window can take
+  ## seconds to arrive after the move.
   if l.isNil or pane notin l.openPanes.val:
     return true
   let key = l.stopKey(pane)
-  if l.sentFor[pane] != key:
-    return false          # not yet issued for this stop
-  key.len == 0 or l.status[pane].val in {plsApplied, plsDropped, plsFailed}
+  if key.len == 0:
+    return l.asked[pane].val.isNone
+  l.asked[pane].val == some(key) and
+    l.status[pane].val in {plsApplied, plsDropped}
 
 proc reload*(l: StopLoader; pane: StopPane) =
   ## Load `pane` for the current stop even if it was already loaded there —
   ## for a host that knows the answer may have changed without the stop
   ## changing. Does nothing for a pane that is not open.
-  if l.isNil or pane notin l.openPanes.val:
+  if l.isNil or pane notin l.openPanes.val or not l.mayLoad():
     return
-  l.sentFor[pane] = ""
-  l.loadStop()
+  l.sendRaised = nil   # as in `loadStop`
+  let key = l.stopKey(pane)
+  if key.len > 0 and l.asked[pane].val == some(key):
+    l.loads[pane].refresh(pending = true)
+    l.raiseSendError()   # as from `loadStop`
+  else:
+    l.loadStop()
 
 proc resetForProcessSwitch*(l: StopLoader) =
   ## Forget cached per-stop load keys after switching active process in a
@@ -446,10 +575,9 @@ proc resetForProcessSwitch*(l: StopLoader) =
   if l.isNil:
     return
   for p in StopPane:
-    l.sentFor[p] = ""
+    l.asked[p].val = none(string)
     l.retriedFor[p] = ""
     l.timedOutAt[p] = ""
-    l.status[p].val = plsNone
   l.localsAskedFor = ""
   l.localsAskedBudget = 0
   l.followedStop = ""
@@ -463,8 +591,7 @@ proc setPaneOpen*(l: StopLoader; pane: StopPane; open: bool) =
     return
   if open: panes.incl pane else: panes.excl pane
   if not open:
-    l.sentFor[pane] = ""
-    l.status[pane].val = plsNone
+    l.asked[pane].val = none(string)
     if pane == spLocals and not l.session.isNil and not l.session.store.isNil and
        l.session.store.locals.loadingState.val == lsLoading:
       l.session.store.locals.loadingState.val = lsIdle
@@ -484,7 +611,7 @@ proc follow*(l: StopLoader) =
       # and, for the call-stack fallback, the call trace's presence.
       let stop = stopIdentityOf(loader.session.store.debugger.val)
       # A move to the stop the debugger is already at: retries what failed
-      # there once (`settle` forgets a failed load's key), sends nothing else.
+      # there once, sends nothing else.
       let reports = loader.session.store.stopReported.val
       let sameStopReport =
         stop == loader.followedStop and reports != loader.followedReports

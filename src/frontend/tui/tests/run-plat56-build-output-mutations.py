@@ -267,7 +267,9 @@ ARMS = [
     ("D4", [(DESKTOP_STATUS, "      build: statusBuildModel(),", "      build: StatusBuildModel(),")],
      [(SPEC, None)],
      "§3.10: the desktop's status bar has no build indicator"),
-    ("D5", [(DESKTOP_BUILD, "    else: vm.feedOutput(buildLine, stdout)",
+    # D5 RE-AIMED 2026-12-28: 53f5df489 (D-71) stamps each line with its arrival
+    # time; the defect still sends it to a reader no pane draws.
+    ("D5", [(DESKTOP_BUILD, "    else: vm.feedOutput(buildLine, stdout, dateNowMs())",
              "    else: orphanReader.read(buildLine, stdout)")],
      [(SPEC, None)],
      "the desktop's BUILD panel draws no line"),

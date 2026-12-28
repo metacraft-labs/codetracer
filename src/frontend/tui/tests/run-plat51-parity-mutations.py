@@ -104,7 +104,6 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]            # .../codetracer
 
 # --- subjects ---------------------------------------------------------------
-LAYOUT = "libs/ct-docking-layout/src/ct_docking_layout/layout_model.nim"
 CTPANES = "src/frontend/headless_app/codetracer_panes.nim"
 PMENU = "src/frontend/viewmodel/viewmodels/product_menu.nim"
 SCRUB = "src/frontend/viewmodel/viewmodels/scrollbar_scrubber.nim"
@@ -190,7 +189,9 @@ DE_NEARFIT = CAPTURE + "#fractional.near-fit.Event.Log"
 DE_SAVED = CAPTURE + "#Timeline.tab.is.dropped.on.load"
 DE_CHANGED = CAPTURE + "#carries..value-changed.in.the.accent"
 
-SUBJECTS = [LAYOUT, PMENU, SCRUB, VCH, NAVIGATION, RUNTIME, TSESSION, TEVENT,
+# CTPANES, not LAYOUT, since b7791b238 moved L1-L4 to codetracer_panes.nim
+# (2026-12-28): a subject no arm edits is one the needle scan refuses.
+SUBJECTS = [CTPANES, PMENU, SCRUB, VCH, NAVIGATION, RUNTIME, TSESSION, TEVENT,
             TCALL, TTRACK, TTREE, TGLYPHS, TTOPBAR, TCTX, TFRAME,
             TDRIVER,
             READER, GMAIN, GLEAVES, GLIST, DOMSCRUB, DEVLOG, DCONFIG, DSTATE, ENGINE,

@@ -50,7 +50,8 @@ bash "${ROOT_PATH}"/appimage-scripts/install_ruby.sh
 cat <<'EOF' >"${APP_DIR}/bin/ruby"
 #!/usr/bin/env bash
 
-HERE="${HERE:-..}"
+# AppRun sets HERE. Started without it, this is the package the wrapper is in.
+HERE="${HERE:-$(dirname "$(dirname "$(readlink -f "${0}")")")}"
 
 # TODO: This includes references to x86_64. What about aarch6?
 export RUBYLIB="${HERE}/ruby/lib/ruby/3.3.0:${HERE}/ruby/lib/ruby/3.3.0/x86_64-linux:${RUBYLIB}"
@@ -479,6 +480,11 @@ for pass in 1 2 3 4; do
 	for lib in "${APP_DIR}"/lib/*.so*; do
 		bundle_closure_of "${lib}"
 	done
+	# Ruby's own extensions are loaded by path, so nothing above names them:
+	# `require "fiddle"` needs a libffi that no program links.
+	while IFS= read -r lib; do
+		bundle_closure_of "${lib}"
+	done < <(find "${APP_DIR}/ruby/lib/ruby" -type f -name '*.so')
 	after=$(find "${APP_DIR}/lib" -maxdepth 1 -type f | wc -l | tr -d ' ')
 	echo "closure pass ${pass}: ${before} -> ${after} libs in ${APP_DIR}/lib"
 	[ "${before}" = "${after}" ] && break
