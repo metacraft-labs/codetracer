@@ -279,6 +279,10 @@ export default defineConfig({
       "**/benchmarks/layout-renderer/layout-renderer-perf.spec.ts",
       // Startup budget is too strict for dev builds (no production webpack optimizations)
       "**/benchmarks/frontend-startup-budget.spec.ts",
+      // Requires nargo (Noir compiler) for constraint data ($NARGO not set locally)
+      "**/constraints-pane/**",
+      // Requires system chromium libraries (libnspr4.so) + web deployment infra
+      "**/collaboration/**",
     ],
   }),
 });
