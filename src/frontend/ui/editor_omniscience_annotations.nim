@@ -10,11 +10,14 @@
 ## loop controls name, and — for a line inside a loop — one column per pass,
 ## starting at the selected one, which is what the Timeline's loop table draws.
 ##
-## Pure, and on every backend, so the unit suite can hold it.
+## Pure, and on every backend, so the unit suite can hold it. It lives in
+## `ui/`, not `viewmodel/`, because it builds the review adapter's value types
+## (`ui/review_flow_adapter`); a ViewModel may not import a view
+## (`ci/test/front-end-layering.sh`).
 
 import std/strutils
-import ./[diff_document, flow_layout, review_flow_overlay]
-import ../../ui/review_flow_adapter
+import ../viewmodel/viewmodels/[diff_document, flow_layout, review_flow_overlay]
+import ./review_flow_adapter
 
 const
   EditorTimelineMaxColumns* = 60

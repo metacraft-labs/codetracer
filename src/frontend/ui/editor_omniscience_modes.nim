@@ -22,7 +22,8 @@ from ./review_diff_editor import udContentWidth, udRemoveContentWidget,
   udRemoveViewZone, udCreateDecorationsCollection, udCollectionSet
 from ./flow_display_modes_editor import fdmSyncConnectorEndpoints,
   fdmOnDidScrollChange, fdmRequestAnimFrame, ConnectorLabelGapPx
-import ../viewmodel/viewmodels/[editor_omniscience_annotations, omniscience_options]
+import ../viewmodel/viewmodels/omniscience_options
+import ./editor_omniscience_annotations
 from ../viewmodel/viewmodels/flow_layout import FlowValueDisplayFilter, FlowLayoutWindow
 
 type

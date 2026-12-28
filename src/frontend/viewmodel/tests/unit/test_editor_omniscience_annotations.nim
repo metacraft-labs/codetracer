@@ -1,11 +1,10 @@
 ## The main code editor's Inline and Timeline values
-## (`viewmodels/editor_omniscience_annotations`): what each line carries, and
+## (`ui/editor_omniscience_annotations`): what each line carries, and
 ## which pass of a loop the Timeline's table shows.
 
 import std/unittest
-import ../../viewmodels/[diff_document, editor_omniscience_annotations, flow_layout,
-                         review_flow_overlay]
-import ../../../ui/review_flow_adapter
+import ../../viewmodels/[diff_document, flow_layout, review_flow_overlay]
+import ../../../ui/[editor_omniscience_annotations, review_flow_adapter]
 from ../../json_ints import Tick
 
 proc loopWindow(): FlowLayoutWindow =
