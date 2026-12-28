@@ -4387,6 +4387,11 @@ which read as a heavy slab beside the outlined buttons around it.
   outline is an inset box-shadow) until focus moved on. The line is now
   `!important`, as on a button that is on (D-110); the Tab key's blue ring
   still replaces it (`key-focus()`).
+- **One hover.** An unselected tab under the pointer brightens its words
+  and icon with no fill (the app-wide button hover); the selected tab does
+  not change. Flow's switcher added a grey fill of its own, which matched
+  the old track and would now show as a box; it is gone (Nikolay,
+  2026-12-28).
 - **Amends D-44 and D-105**, which gave the track its recessed fill.
 
 ```guard

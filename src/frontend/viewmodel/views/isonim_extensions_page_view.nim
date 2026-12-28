@@ -448,11 +448,11 @@ proc renderExtensionsPage*[R, E](
     let opt = vm.selectedDetail.val
     if opt.isNone:
       # Nothing to pick: no hint either; the list says why it is empty.
-      # `is-empty` lets a narrow page give the list the height (extensions_page.styl).
+      # `is-unpicked` lets a narrow page give the list the height (extensions_page.styl).
       if vm.visibleItems.val.len == 0:
-        r.setAttribute(detailPane, "class", "ct-ext-detail is-empty is-blank")
+        r.setAttribute(detailPane, "class", "ct-ext-detail is-unpicked is-blank")
         return
-      r.setAttribute(detailPane, "class", "ct-ext-detail is-empty")
+      r.setAttribute(detailPane, "class", "ct-ext-detail is-unpicked")
       let empty = r.createElement("div")
       r.setAttribute(empty, "class", "ct-ext-empty")
       r.appendChild(empty, r.createTextNode("Select an extension to inspect its README, permissions, and versions."))
