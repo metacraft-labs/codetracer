@@ -36,7 +36,8 @@
 
 import std/[asyncdispatch, asyncnet, httpclient, importutils, monotimes, net, os, strutils, times, uri]
 when defined(posix):
-  import std/posix
+  import std/posix except mkdtemp
+  import ../../common/posix_mkdtemp
 else:
   import std/tempfiles
 

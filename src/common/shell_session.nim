@@ -39,7 +39,8 @@ import std/[base64, json, options, os, strutils, times]
 when defined(windows):
   import std/tempfiles
 else:
-  import std/posix
+  import std/posix except mkdtemp
+  import posix_mkdtemp
 
 import nim_pty
 

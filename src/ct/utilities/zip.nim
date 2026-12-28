@@ -2,7 +2,8 @@ import streams, std/[algorithm, os, sets, strutils]
 from std/unicode import nil
 import zip/[zipfiles, libzip]
 when defined(posix):
-  import std/posix
+  import std/posix except mkdtemp
+  import ../../common/posix_mkdtemp
   var O_NOFOLLOW_ZIP {.importc: "O_NOFOLLOW", header: "<fcntl.h>".}: cint
   proc c_rename(source, dest: cstring): cint {.importc: "rename", header: "<stdio.h>".}
 else:
