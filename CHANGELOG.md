@@ -11,7 +11,7 @@ All notable changes to this project will be documented in this file.
   exactly the length its size needs. Anything else is shown as a picture that
   cannot be decoded.
 
-### Reviews (SEC-850)
+### Reviews
 
 - **A review dataset names its agent session; your settings decide how to
   load it.** Opening a review starts only the ACP agent named by your own
