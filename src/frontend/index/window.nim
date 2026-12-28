@@ -115,6 +115,7 @@ proc createMainWindow*(config: Config = nil): js =
       "webPreferences": js{
         "nodeIntegration": true,
         "contextIsolation": false,
+        "webviewTag": false,
         "spellcheck": false
       },
     }

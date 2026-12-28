@@ -1591,6 +1591,10 @@ test_lane_files() {
 		# for a tab is sent that tab's session, and one window's tab cannot
 		# stop a replay another window shows.
 		echo src/frontend/tests/desktop_window_routing_test.nim
+		# `navigation_guard_test.nim`: what `index/navigation_guard.nim`
+		# answers for each address, navigation and permission a desktop page
+		# asks for.
+		echo src/frontend/tests/navigation_guard_test.nim
 		echo src/frontend/tests/index_server_binds_loopback_test.nim
 		echo src/frontend/tests/facade_endpoint_verbs_test.nim
 		#
