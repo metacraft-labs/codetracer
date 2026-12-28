@@ -50,8 +50,22 @@ if (!process.env.CODETRACER_ELECTRON_ARGS) {
     const rrBackendDir = path.join(workspaceRoot, "codetracer-native-backend");
     const ctNativeReplayBin = path.join(rrBackendDir, "target/debug/ct-native-replay");
     if (fs.existsSync(ctNativeReplayBin)) {
-      process.env.CODETRACER_RR_BACKEND_PATH = rrBackendDir;
-      process.env.CODETRACER_RR_BACKEND_PRESENT = "1";
+      // Verify that ct-native-replay can load its shared libraries (e.g. liblldb.so.16
+      // which is only available in the nix dev shell). Skip native tests when it cannot.
+      let canLoad = false;
+      try {
+        const { execSync } = require("child_process");
+        execSync(`ldd "${ctNativeReplayBin}" 2>&1 | grep -v "not found"`, { stdio: "pipe" });
+        // ldd exits non-zero if any library is missing on most systems
+        const result = execSync(`ldd "${ctNativeReplayBin}" 2>&1`, { encoding: "utf8", stdio: "pipe" });
+        canLoad = !result.includes("not found");
+      } catch {
+        canLoad = false;
+      }
+      if (canLoad) {
+        process.env.CODETRACER_RR_BACKEND_PATH = rrBackendDir;
+        process.env.CODETRACER_RR_BACKEND_PRESENT = "1";
+      }
     }
   }
   setIfMissing(

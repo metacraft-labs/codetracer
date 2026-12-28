@@ -254,6 +254,9 @@ fs.writeFileSync(path.join(noirProject, "src", "util.nr"), noirText("Plat55UtilN
 test.describe("The desktop toolbar's Build", () => {
   test.use({ launchMode: "edit", editFolderPath: noirProject });
   test.setTimeout(300_000);
+  // `nargo` is only available when $NARGO points to the pinned binary
+  // (set by the nix dev shell or CI). Skip on dev machines without it.
+  test.skip(!process.env.NARGO, "requires $NARGO to point to the pinned nargo binary");
 
   test("runs the project's build command through the main process", async ({ ctPage }) => {
     await expect(ctPage.locator(".lm_goldenlayout")).toBeVisible({ timeout: 60_000 });
