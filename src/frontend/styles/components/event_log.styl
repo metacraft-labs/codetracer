@@ -843,6 +843,25 @@ label
   position: relative
   container-type: inline-size
   container-name: eventlog-toolbar
+  // D-125: the row wraps, not its pieces.  In a pane too narrow for Find
+  // event's 6rem beside Sync Scroll, Filter and Columns, those move to a
+  // second line whole, instead of the field shrinking under its 6rem and
+  // its words running over Sync Scroll (found 2026-12-28 in a 180px pane,
+  // part119).  The lines sit the toolbar's gap apart.
+  flex-wrap: wrap
+  row-gap: CONTROL_GAP
+  // The shared toolbar's 24px is a minimum here (D-121: toolbar heights are
+  // minimums, never fixed), so a second line makes the toolbar taller
+  // instead of hanging over the table.
+  height: auto
+
+// The field's holder starts at the field's own minimum and grows into the
+// free width, so the line breaks only when the field would get less than its
+// 6rem, never earlier; it was `min-width: 0`, shrinking to nothing under the
+// field.
+.eventLog > .eventLog-toolbar > .ct-chronology-search-wrap
+  flex: 1 1 6rem
+  min-width: unquote("min(6rem, 100%)")
 
 // The search field shares the row with the Messages header since
 // 2026-12-14: it starts at 12rem, takes the free width and keeps at least

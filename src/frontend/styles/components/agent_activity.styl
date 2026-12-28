@@ -909,9 +909,11 @@ agent-remove-icon()
   height: 1rem
   padding: (scale-200 * 0.0625rem)
   flex: 0 0 auto
+  // Just copied: the shared "copied" tick, the indigo ticked box every copy
+  // button shows (D-137, `copied-tick()` in checkmark.styl).  It was a plain
+  // grey tick (agent_user_copy_success*.svg).
   &.copied
-    background-image: AGENT_USER_COPY_SUCCESS_IMG
-    dark-icon(AGENT_USER_COPY_SUCCESS_IMG, calc(100% - 0.25rem) calc(100% - 0.25rem))
+    copied-tick()
 
 .user-name
   margin-left: 0.25em

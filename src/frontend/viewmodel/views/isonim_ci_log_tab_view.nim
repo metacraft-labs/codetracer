@@ -95,6 +95,21 @@ proc renderCiLogTab*[R, N](r: R; vm: EditorVM; uri: string): N =
     # ticks or play marks. Search steps are chevron icon buttons (D-57).
     let controls = ui(r):
       tdiv(class = "ci-virtual-log-controls-inner"):
+        # D-137: Follow output turns one setting on and off, so it is the
+        # shared checkbox with its words, box first (`.ct-check-button`,
+        # checkmark.styl); it was a switch (D-127), and before that a
+        # button that turned brand-tinted when on.  First in the row, before
+        # the buttons ("arrange check box first", Nikolay 2026-12-28).
+        button(class = (if tab.autoTail: "ct-check-button ci-autotail-btn active"
+                        else: "ct-check-button ci-autotail-btn"),
+               `type` = "button", role = "checkbox",
+               `aria-checked` = (if tab.autoTail: "true" else: "false"),
+               onclick = proc() = vm.toggleVirtualAutoTail(uri)):
+          span(class = "ct-checkmark", `aria-hidden` = "true",
+               `data-state` = (if tab.autoTail: "checked" else: "unchecked")):
+            discard
+          span(class = "ct-check-button-label"):
+            text "Follow output"
         if tab.searchQuery.len > 0:
           span(class = "ci-search-badge"):
             text ("Find: " & tab.searchQuery & " (" & matchCountText & ")")
@@ -110,20 +125,6 @@ proc renderCiLogTab*[R, N](r: R; vm: EditorVM; uri: string): N =
           button(class = "ct-button-md-secondary ci-action-btn ci-error-jump-btn",
                  onclick = proc() = discard vm.jumpToNextVirtualError(uri)):
             text ("Next error (" & $errCount & ")")
-        # D-137: Follow output turns one setting on and off, so it is the
-        # shared checkbox with its words, box first (`.ct-check-button`,
-        # checkmark.styl); it was a switch (D-127), and before that a
-        # button that turned brand-tinted when on.
-        button(class = (if tab.autoTail: "ct-check-button ci-autotail-btn active"
-                        else: "ct-check-button ci-autotail-btn"),
-               `type` = "button", role = "checkbox",
-               `aria-checked` = (if tab.autoTail: "true" else: "false"),
-               onclick = proc() = vm.toggleVirtualAutoTail(uri)):
-          span(class = "ct-checkmark", `aria-hidden` = "true",
-               `data-state` = (if tab.autoTail: "checked" else: "unchecked")):
-            discard
-          span(class = "ct-check-button-label"):
-            text "Follow output"
         if tab.traceId.isSome and tab.traceId.get().len > 0:
           button(class = "ct-button-md-secondary ci-action-btn ci-open-trace-btn",
                  onclick = proc() = discard vm.openTraceFromVirtualFile(uri)):

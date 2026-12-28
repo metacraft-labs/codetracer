@@ -261,3 +261,36 @@ CHECK_HOVER = '.ct-checkmark-input:hover + .ct-checkmark, .ct-checkmark-field:ho
   &:disabled
     cursor: default
     opacity: 0.45
+
+
+// ---------------------------------------------------------------------------
+// D-137: the "copied" tick of a copy button
+// ---------------------------------------------------------------------------
+//
+// For the moment after a copy, a copy button's icon is this ticked box: the
+// Checkbox's tick on its fill in the brand tint of a control that is on
+// (`ON_TINT_*`), the same box a ticked checkbox shows, with no line of its
+// own (the button around it frames it).  Every copy button: the Sequence
+// Diagram's Copy Mermaid, the VCS commit tooltip's copy, the Agent Activity
+// message copy (Nikolay, 2026-12-28: "make the VCS and Agent copy ticks
+// indigo too").  They were the VCS panel's green ticked box and a plain grey
+// tick.  Call it on the icon element in its copied state; it replaces the
+// icon picture or mask and draws on `::before`, so it works over an icon
+// drawn by `mask-icon()`, `dark-icon()` or `light-icon()`.
+copied-tick()
+  position: relative
+  background-image: none !important
+  background-color: ON_TINT_FILL !important
+  -webkit-mask-image: none
+  mask-image: none
+  border-radius: 0.125rem
+  opacity: 1
+
+  &::before
+    content: '' !important
+    position: absolute
+    inset: 0
+    pointer-events: none
+    background-color: ON_TINT_TEXT
+    -webkit-mask: CHECKMARK_CHECK_16 center / 100% 100% no-repeat
+    mask: CHECKMARK_CHECK_16 center / 100% 100% no-repeat

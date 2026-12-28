@@ -4115,7 +4115,10 @@ on one line when it fits; otherwise go to 2, 3, 4 rows that stay readable.
   past the pane's edge); Value origin hop card (location + confidence);
   Problems bar (counts + filter buttons); VCS toolbar ("Unified Diff" and
   Refresh: Refresh takes a line of its own, at the left, in a narrow column;
-  a button's label is cut with "…", never broken, part97).
+  a button's label is cut with "…", never broken, part97); the Event Log
+  toolbar (part119: in a pane too narrow for Find event's 6rem beside Sync
+  Scroll, Filter and Columns, those move to a second line and the toolbar
+  grows; before, the field's words ran over Sync Scroll).
 - **Checked automatically.** `ci/test/panel-spacing.cjs` rule 6 opens every
   panel and fails when a text that would fit on one line of its row breaks
   into lines beside a neighbour, as the panel is and with each row squeezed
@@ -4128,6 +4131,7 @@ src/frontend/styles/components/sequence_diagram.styl :: .ct-seq-footer-summary
 src/frontend/styles/components/origin_chain_panel.styl :: flex: 1 1 auto !important
 src/frontend/styles/components/problems.styl :: D-125: the bar wraps, not the words.
 src/frontend/styles/components/vcs.styl :: D-125, the row wraps, not its words
+src/frontend/styles/components/event_log.styl :: D-125: the row wraps, not its pieces.
 ci/test/panel-spacing.cjs :: globalThis.__ctFindSqueezes = function (c) {
 ```
 
@@ -4620,13 +4624,22 @@ these controls switches.
   shared Checkbox (`checkmark.styl`), so every checkbox in the app has it,
   menus included. Disabled and error still win. The box at rest is
   unchanged (the Checkbox page's fill and 1px border).
-- **A "copied" tick beside them is the same tick.** The Sequence Diagram's
-  Copy Mermaid button, icon-only in a narrow toolbar, shows a ticked box for
-  2s after a copy. It is the Checkbox's ticked box in the brand tint, as
-  Follow Playhead and Sync Scroll beside it, but with no line of its own
-  (the button's outline frames it; two lines read as a double border), not the VCS panel's green
-  "copied" tick (Nikolay, 2026-12-28: "make the check for the copy icon
-  button same as the others").
+- **In a toolbar the checkbox comes first.** A checkbox stands before the
+  toolbar's buttons (after its find field, if it has one): the Event Log's
+  Sync Scroll before Filter and Columns, Chronology's Sync Scroll before its
+  controls, the CI log's Follow output before its search steps, Next error
+  and Open trace, as the Sequence Diagram's Follow Playhead and Sync Scroll
+  before Copy Mermaid (Nikolay, 2026-12-28: "arrange check box first").
+- **A "copied" tick is the same tick.** After a copy, every copy button's
+  icon is the Checkbox's tick on its brand-tint fill, as a ticked checkbox,
+  with no line of its own (the button around it frames it; two lines read
+  as a double border): `copied-tick()` in `checkmark.styl`. The Sequence
+  Diagram's Copy Mermaid (icon-only in a narrow toolbar; it was the VCS
+  panel's green tick and sat beside Follow Playhead and Sync Scroll), the
+  VCS commit tooltip's copy (was the green ticked box) and the Agent
+  Activity message copy (was a plain grey tick). Nikolay, 2026-12-28: "make
+  the check for the copy icon button same as the others", "remove the inner
+  border", "make the VCS and Agent copy ticks indigo too".
 - **Kept from D-127.** The words name the setting and never change; the box
   alone says whether it is on. No box, fill or outline of the row's own.
   24px tall (D-121), 6px between box and words, the words at their
@@ -4650,7 +4663,10 @@ these controls switches.
 src/frontend/styles/components/checkmark.styl :: D-137: a checkbox with its words, in a toolbar or a row
 src/frontend/styles/components/checkmark.styl :: --ct-checkmark-bg: ON_TINT_FILL_HOVER
 src/frontend/styles/components/checkmark.styl :: --ct-checkmark-bg: CONTROL_HOVER_FILL
-src/frontend/styles/components/sequence_diagram.styl :: mask: CHECKMARK_CHECK_16 center / 100% 100% no-repeat
+src/frontend/styles/components/checkmark.styl :: copied-tick()
+src/frontend/styles/components/sequence_diagram.styl :: copied-tick()
+src/frontend/styles/components/vcs.styl :: copied-tick()
+src/frontend/styles/components/agent_activity.styl :: copied-tick()
 src/frontend/viewmodel/views/isonim_low_level_code_view.nim :: "low-level-code-sync ct-check-button "
 src/frontend/viewmodel/views/isonim_event_log_view.nim :: "ct-check-button eventLog-sync-scroll-btn"
 src/frontend/viewmodel/views/isonim_chronology_view.nim :: "ct-check-button ct-chron-sync-scroll-btn"
