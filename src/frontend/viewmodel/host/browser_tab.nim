@@ -91,8 +91,17 @@ proc jsOfferDownload(name: cstring; data: JsObject;
 proc jsOpenExternal(url: cstring): JsObject {.importjs: """
 (function (u) {
   try {
-    var opened = window.open(u, '_blank', 'noopener,noreferrer');
-    if (!opened) { return {ok: false, message: 'the browser blocked the pop-up'}; }
+    // `noopener` and `noreferrer` stay on the call itself: the opened page
+    // must never receive a usable `window.opener`, not even for a moment,
+    // and the request must not carry a Referer. Opening first and then
+    // clearing `opener` would leave that window.
+    //
+    // The HTML standard says `window.open` returns null whenever `noopener`
+    // is given, including when the browsing context was created. A blocked
+    // pop-up therefore cannot be told apart from a successful open by the
+    // return value, so a call that does not throw is reported as success.
+    // Exceptions are still failures.
+    window.open(u, '_blank', 'noopener,noreferrer');
     return {ok: true};
   } catch (e) {
     return {ok: false, message: (e && e.message) || String(e)};
