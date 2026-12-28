@@ -126,8 +126,11 @@ globalThis.__ctMeasurePanel = function (c) {
   }
   const rr = row.getBoundingClientRect();
   const top = kind === 'toolbar' ? Math.min(...controls.map(i => i.r.top)) : rr.top;
-  const bottom = kind === 'toolbar' ? Math.max(...controls.map(i => i.r.bottom)) : rr.bottom;
   const inRowSolid = items.filter(i => row.contains(i.el));
+  // A toolbar row ends at the lowest thing in it: a title with a line under
+  // it (the Extensions title over the marketplace's address, part105) is
+  // part of the row, not the content 8px below it.
+  const bottom = kind === 'toolbar' ? Math.max(...controls.map(i => i.r.bottom), ...inRowSolid.map(i => i.r.bottom)) : rr.bottom;
   const below = items.filter(i => !row.contains(i.el) && i.r.top >= bottom - 0.5);
   let nextTop = below.length ? Math.min(...below.map(i => i.r.top)) : null;
   // A card (a filled box with rounded corners) under the row is content: the
