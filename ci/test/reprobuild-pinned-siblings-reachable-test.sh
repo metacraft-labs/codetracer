@@ -17,7 +17,16 @@
 #      reachable, HEAD does not move, and reprobuild's test then passes;
 #   2. a sibling really BEHIND reprobuild's pin: the script fails, names both
 #      revisions, and leaves HEAD alone;
-#   3. the provisioning action runs the script after `repro develop`.
+#   3. the provisioning action runs the script after `repro develop`;
+#   4. a revision that only a recipe's own lock pins (a recorder next to
+#      reprobuild) is made reachable too, whatever fields its entry has, and
+#      the sibling's HEAD stays;
+#   5. a recipe's pin that the sibling is behind, or that exists nowhere, is a
+#      warning: a job need not load that recipe;
+#   6. a recipe's pin of a repository reprobuild does not compile against is
+#      not fetched;
+#   7. the action runs the script again after the test siblings, which bring
+#      the recorders.
 #
 # Pure bash + git over mktemp fixtures (file:// remotes); no nix, no network.
 # Run: bash ci/test/reprobuild-pinned-siblings-reachable-test.sh
@@ -122,6 +131,86 @@ if awk '/repro develop --all --only="\$\{build_inputs\}"/{seen=1} seen && /repro
 	ok "3: provision-repro-lock-siblings runs the script after repro develop"
 else
 	not_ok "3: provision-repro-lock-siblings does not run ci/reprobuild-pinned-siblings-reachable.sh after repro develop"
+fi
+
+# --- 4. a revision only a recipe's lock pins --------------------------------
+# A recipe's checkout whose lock holds TEXT as its deps.
+make_recipe() { # make_recipe ROOT NAME TEXT
+	git init -q "$1/$2"
+	echo 'package fixture:' >"$1/$2/repro.nim"
+	printf '[lock]\ndeps = [%s]\n' "$3" >"$1/$2/repro.lock"
+}
+up="$tmp/up4"
+mapfile -t revs < <(make_upstream "$up")
+root="$tmp/ws4"
+mkdir -p "$root"
+for name in runquota io-mon nim-shm-gset; do
+	git clone -q --depth 1 "file://$up" "$root/$name"
+done
+make_reprobuild "$root" runquota "file://$up" "${revs[2]}"
+make_recipe "$root" recorder "{ name = \"recorder\", self = \"true\", coord_kind = \"vcs\", url = \"file://$up\", revision = \"$(printf 'e%.0s' {1..40})\" },
+  { name = \"runquota\", coord_kind = \"vcs\", url = \"file://$up\", revision = \"${revs[0]}\", tags = \"\" },
+  { name = \"io-mon\", coord_kind = \"vcs\", url = \"file://$up\", ref = \"agents\", revision = \"${revs[1]}\" },
+  { name = \"nim-shm-gset\", ref = \"agents\", coord_kind = \"vcs\", url = \"file://$up\", revision = \"${revs[0]}\" }"
+if reprobuild_accepts "$root/runquota" "${revs[0]}"; then
+	not_ok "4: the fixture's runquota already shows the recorder's pin"
+fi
+if bash "$script" "$root" 2>"$tmp/err4"; then
+	ok "4: the script succeeds"
+else
+	not_ok "4: the script failed: $(cat "$tmp/err4")"
+fi
+for want in "runquota ${revs[0]}" "io-mon ${revs[1]}" "nim-shm-gset ${revs[0]}"; do
+	if reprobuild_accepts "$root/${want% *}" "${want#* }"; then
+		ok "4: ${want% *} shows the recorder's pin"
+	else
+		not_ok "4: ${want% *} lacks the recorder's pin: $(cat "$tmp/err4")"
+	fi
+	if [ "$(git -C "$root/${want% *}" rev-parse HEAD)" != "${revs[2]}" ]; then
+		not_ok "4: HEAD of ${want% *} moved"
+	fi
+done
+
+# --- 5. a recipe's pin that cannot be shown ---------------------------------
+up="$tmp/up5"
+mapfile -t revs < <(make_upstream "$up")
+root="$tmp/ws5"
+mkdir -p "$root"
+git clone -q "file://$up" "$root/runquota"
+git -C "$root/runquota" checkout -q --detach "${revs[0]}"
+git clone -q --depth 1 "file://$up" "$root/io-mon"
+make_reprobuild "$root" runquota "file://$up" "${revs[0]}"
+gone="$(printf 'd%.0s' {1..40})"
+make_recipe "$root" recorder "{ name = \"runquota\", coord_kind = \"vcs\", url = \"file://$up\", revision = \"${revs[2]}\" }, { name = \"io-mon\", coord_kind = \"vcs\", url = \"file://$up\", revision = \"$gone\" }"
+if bash "$script" "$root" 2>"$tmp/err5"; then
+	ok "5: a recipe's pin that cannot be shown does not fail the step"
+else
+	not_ok "5: the step failed: $(cat "$tmp/err5")"
+fi
+if grep '^::warning::' "$tmp/err5" | grep -q "recorder.*${revs[2]:0:12}" && grep '^::warning::' "$tmp/err5" | grep -q "recorder.*${gone:0:12}"; then
+	ok "5: both pins are named with their recipe"
+else
+	not_ok "5: the warnings do not name the pins: $(cat "$tmp/err5")"
+fi
+
+# --- 6. a repository reprobuild does not compile against ----------------------
+root="$tmp/ws6"
+mkdir -p "$root"
+git clone -q --depth 1 "file://$up" "$root/codetracer"
+make_reprobuild "$root" runquota "file://$up" "${revs[0]}"
+make_recipe "$root" recorder "{ name = \"codetracer\", coord_kind = \"vcs\", url = \"file://$up\", revision = \"${revs[0]}\" }"
+bash "$script" "$root" 2>"$tmp/err6" || not_ok "6: the script failed: $(cat "$tmp/err6")"
+if [ "$(git -C "$root/codetracer" rev-parse --is-shallow-repository)" = true ]; then
+	ok "6: codetracer's own checkout is left as it is"
+else
+	not_ok "6: codetracer's whole history was fetched"
+fi
+
+# --- 7. the action runs it again after the test siblings --------------------
+if awk '/Provisioning the test siblings from/{seen=1} seen && /reprobuild-pinned-siblings-reachable\.sh/{found=1} END{exit !found}' "$action"; then
+	ok "7: the script runs after the test siblings"
+else
+	not_ok "7: nothing runs the script after the test siblings"
 fi
 
 if [ "$fails" -ne 0 ]; then
