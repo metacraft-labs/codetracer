@@ -84,10 +84,17 @@ type
     viewport*: Signal[Viewport]
       ## The rows the view shows (`setViewport`).
     viewportGate: ViewportGate
+    searchQuery*: Signal[string]
+      ## The toolbar's Find field (D-129): the rows shown are the ones whose
+      ## location, function or locals contain it, case ignored. Empty: all.
 
     # -- Derived state --
     isEmpty*: Memo[bool]
     rowCount*: Memo[int]
+    shownRows*: Memo[seq[int]]
+      ## The indices into `entries` of the rows the pane shows, in order:
+      ## every row, or under a search the matching ones. A row's position on
+      ## screen is its place in this list; its identity stays its index.
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -120,6 +127,46 @@ proc rrTicksScale*(rrTicks, minRRTicks, maxRRTicks: int): int =
     elif offset > span: span
     else: offset
   result = clamped * 100 div span
+
+proc entryMatches*(entry: TraceLogEntry; query: string): bool =
+  ## Whether `entry` is shown under the Find text `query` (D-129): its
+  ## location, function or locals contain it, case ignored.
+  if query.len == 0:
+    return true
+  let q = query.toLowerAscii
+  fileLineText(entry).toLowerAscii.contains(q) or
+    entry.functionName.toLowerAscii.contains(q) or
+    entry.localsText.toLowerAscii.contains(q)
+
+proc tickPercent*(vm: TraceLogVM; entry: TraceLogEntry): float =
+  ## Where the stop's tick is on the recording, 0-100, for its tick bar,
+  ## measured as the Event Log measures its rows (`isonim_event_log_view.
+  ## tickPercent`): against the replay's timeline, so the two tables' bars
+  ## agree. The row's own extent stands in only while the recording's end is
+  ## unknown: the desktop fills it with a 100 000 placeholder
+  ## (`types.nim`), against which every bar was a dot.
+  var lo = float(entry.minRRTicks)
+  var hi = float(entry.maxRRTicks)
+  if not vm.isNil and not vm.store.isNil:
+    let timeline = vm.store.timeline.val
+    let logEnd = vm.store.eventLog.maxRRTicks.val
+    let recordingEnd = max(timeline.maxRRTicks, logEnd)
+    if recordingEnd > 0'u64:
+      lo = float(timeline.minRRTicks)
+      hi = float(recordingEnd)
+  let t = float(entry.rrTicks)
+  if hi <= lo or t < lo: 0.0
+  else: min(100.0, (t - lo) * 100.0 / (hi - lo))
+
+proc matchCountLabel*(vm: TraceLogVM): string =
+  ## The Find field's count, as the Event Log's (`filteredRowCountLabel`):
+  ## "3 / 42" while a search hides rows, "N matches" otherwise.
+  let shown = vm.shownRows.val.len
+  let total = vm.entries.val.len
+  if total > 0 and shown != total:
+    $shown & " / " & $total
+  else:
+    $shown & (if shown == 1: " match" else: " matches")
 
 # ---------------------------------------------------------------------------
 # Actions
@@ -162,6 +209,14 @@ proc addEntry*(vm: TraceLogVM; entry: TraceLogEntry) =
   existing.add(entry)
   existing.sort(cmpByRRTicks)
   vm.entries.val = existing
+
+proc setSearchQuery*(vm: TraceLogVM; query: string) =
+  ## Find in the log (D-129): show only the rows that contain `query`. It is
+  ## the pane's own view state, as its scroll is, so a mirror keeps its own.
+  vm.searchQuery.val = query
+
+proc clearSearchQuery*(vm: TraceLogVM) =
+  vm.setSearchQuery("")
 
 proc setViewport*(vm: TraceLogVM; v: Viewport) =
   ## The rows the view shows — the ONE way a view tells this ViewModel what
@@ -284,6 +339,7 @@ proc createTraceLogVM*(store: ReplayDataStore): TraceLogVM =
     let entries = createSignal(newSeq[TraceLogEntry]())
     let selectedIndex = createSignal(NO_SELECTED_INDEX)
     let viewport = createSignal(Viewport())
+    let searchQuery = createSignal("")
     let viewportGate = newViewportGate(
       proc(): ViewportScheduler =
         if store.isNil: nil else: store.viewportScheduler,
@@ -295,14 +351,24 @@ proc createTraceLogVM*(store: ReplayDataStore): TraceLogVM =
     let rowCount = createMemo[int] proc(): int =
       entries.val.len
 
+    let shownRows = createMemo[seq[int]] proc(): seq[int] =
+      let q = searchQuery.val
+      let rows = entries.val
+      result = newSeqOfCap[int](rows.len)
+      for i, row in rows:
+        if row.entryMatches(q):
+          result.add i
+
     let vm = TraceLogVM(
       store: store,
       entries: entries,
       selectedIndex: selectedIndex,
       viewport: viewport,
       viewportGate: viewportGate,
+      searchQuery: searchQuery,
       isEmpty: isEmpty,
       rowCount: rowCount,
+      shownRows: shownRows,
       disposeProc: dispose,
     )
 
@@ -317,12 +383,18 @@ proc createTraceLogVM*(store: ReplayDataStore): TraceLogVM =
         let rows = entries.val
         if w.count <= 0 or rows.len == 0:
           return
+        # The window is in positions on screen; under a search those are
+        # places in `shownRows`, not indices into `entries`.
+        let shown = shownRows.val
+        var inWindow = newSeq[bool](rows.len)
+        for p in max(0, w.start) ..< min(shown.len, w.start + w.count):
+          inWindow[shown[p]] = true
         var ordinals = initTable[int, int]()
         var spans = initTable[int, (int, int)]()
         for i, row in rows:
           let ord = ordinals.getOrDefault(row.tracepointId, 0)
           ordinals[row.tracepointId] = ord + 1
-          if i < w.start or i >= w.start + w.count or row.localsLoaded:
+          if not inWindow[i] or row.localsLoaded:
             continue
           let (a, b) = spans.getOrDefault(row.tracepointId, (high(int), -1))
           spans[row.tracepointId] = (min(a, ord), max(b, ord))
