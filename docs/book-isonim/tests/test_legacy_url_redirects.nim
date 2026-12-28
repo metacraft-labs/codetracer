@@ -43,9 +43,10 @@ suite "legacy mdBook *.html URLs and moved clean routes redirect cleanly":
       let stubPath = publicDir() / oldRel
       check fileExists(stubPath)
       let html = readFile(stubPath)
-      check metaRefreshTarget(html) == cleanUrl
-      check html.contains("rel=\"canonical\" href=\"" & stripFragment(cleanUrl) & "\"")
-      check html.contains("location.replace(\"" & cleanUrl & "\")")
+      check metaRefreshTarget(html) == cleanUrl & "/"
+      check html.contains("rel=\"canonical\" href=\"" & cleanUrl & "/\"")
+      check html.contains("location.replace(\"" & cleanUrl & "/\" + location.hash)")
+      check not html.contains("noindex")
 
   test "overview, introduction, fragment, and contributor remaps hold":
     var byOld = initTable[string, string]()
@@ -64,8 +65,8 @@ suite "legacy mdBook *.html URLs and moved clean routes redirect cleanly":
       "https://github.com/metacraft-labs/codetracer/blob/stable/docs/contributors/building-docs.md"
     # Fragment-safe canonical on variable-rename-list stub
     let vrlHtml = readFile(publicDir() / "usage_guide/variable-rename-list.html")
-    check metaRefreshTarget(vrlHtml) == "/live_replay/browser_js_apps#variable-rename-list"
-    check vrlHtml.contains("rel=\"canonical\" href=\"/live_replay/browser_js_apps\"")
+    check metaRefreshTarget(vrlHtml) == "/live_replay/browser_js_apps/#variable-rename-list"
+    check vrlHtml.contains("rel=\"canonical\" href=\"/live_replay/browser_js_apps/\"")
 
   test "the real generated site is present (build ran)":
     check dirExists(publicDir())
@@ -98,7 +99,20 @@ suite "legacy mdBook *.html URLs and moved clean routes redirect cleanly":
       let stubPath = publicDir() / r.oldRelPath
       check r.oldRelPath.endsWith("/index.html")
       check fileExists(stubPath)
-      check metaRefreshTarget(readFile(stubPath)) == r.newRoute
+      check metaRefreshTarget(readFile(stubPath)) == pageAddress(r.newRoute)
+
+  test "no stub sends the reader to the address it is itself served at":
+    # GitHub Pages serves `a/b.html` for `/a/b`, before `a/b/index.html`.
+    var keptAddress = 0
+    for r in redirects & movedRouteRedirects():
+      if not r.needsStub: continue
+      let target = metaRefreshTarget(readFile(publicDir() / r.oldRelPath))
+      checkpoint r.oldUrl & " -> " & target
+      check target != r.oldUrl
+      check target != r.oldUrl.changeFileExt("")
+      if r.oldUrl.changeFileExt("") == r.newRoute: inc keptAddress
+    # Pages that kept their address are the ones that can loop.
+    check keptAddress > 0
 
   test "no legacy URL is left without a redirect":
     var realRoutes = initHashSet[string]()
@@ -113,7 +127,7 @@ suite "legacy mdBook *.html URLs and moved clean routes redirect cleanly":
       if r.needsStub:
         let stubPath = publicDir() / r.oldRelPath
         check fileExists(stubPath)
-        check metaRefreshTarget(readFile(stubPath)) == r.newRoute
+        check metaRefreshTarget(readFile(stubPath)) == pageAddress(r.newRoute)
       else:
         check r.oldRelPath == "index.html"
         check r.newRoute == "/"

@@ -222,12 +222,12 @@ suite "LiveDiff has its own section (DS-1)":
     let stub = publicDir() / "usage_guide" / "deep_review" / "index.html"
     check fileExists(stub)
     let html = readFile(stub)
-    check metaRefreshTarget(html) == "/live_diff"
-    check html.contains("rel=\"canonical\" href=\"/live_diff\"")
-    check html.contains("location.replace(\"/live_diff\")")
+    check metaRefreshTarget(html) == "/live_diff/"
+    check html.contains("rel=\"canonical\" href=\"/live_diff/\"")
+    check html.contains("location.replace(\"/live_diff/\" + location.hash)")
     let legacySectionStub = publicDir() / "deep_review" / "index.html"
     check fileExists(legacySectionStub)
-    check metaRefreshTarget(readFile(legacySectionStub)) == "/live_diff"
+    check metaRefreshTarget(readFile(legacySectionStub)) == "/live_diff/"
     # ...and the belt-and-braces manifest agrees with the stub.
     check readFile(publicDir() / "_redirects").contains(
       "/usage_guide/deep_review /live_diff 301")
@@ -246,7 +246,7 @@ suite "LiveDiff has its own section (DS-1)":
       discard generateRedirects(outDir, consumerDir() / "../book/src/SUMMARY.md", base)
       let stub = outDir / "usage_guide" / "deep_review" / "index.html"
       check fileExists(stub)
-      check metaRefreshTarget(readFile(stub)) == base & "/live_diff"
+      check metaRefreshTarget(readFile(stub)) == base & "/live_diff/"
       check readFile(outDir / "_redirects").contains(
         base & "/usage_guide/deep_review " & base & "/live_diff 301")
 

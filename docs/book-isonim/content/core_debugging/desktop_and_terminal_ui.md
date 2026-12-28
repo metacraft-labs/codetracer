@@ -77,6 +77,10 @@ A window opened on a project folder (`ct edit <folder>`) contacts that server to
 
 ## Served Web UI (`ct host` / `--ui=webui`)
 
+:::note
+Open only recordings you made yourself. Run `ct host` only while you need it, and stop it afterwards.
+:::
+
 Serve a recording on a remote machine or local port and inspect it from any browser:
 
 ```sh

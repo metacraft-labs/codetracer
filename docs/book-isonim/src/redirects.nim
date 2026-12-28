@@ -236,16 +236,21 @@ proc metaRefreshStub*(targetUrl: string): string =
   ## Self-contained HTML redirect stub supporting both site-relative and
   ## absolute `https://` destinations. Preserves `#fragment` in refresh,
   ## `location.replace`, and fallback `<a>`, while stripping `#fragment` from
-  ## `<link rel="canonical">`.
+  ## `<link rel="canonical">`. The script also hands on the fragment the reader
+  ## came with, so a link to a section still arrives there.
+  ##
+  ## The stub carries no `noindex`: it can be served at an address the site map
+  ## lists (see `pageAddress`), and `noindex` there would hide the page.
   let canonical = stripFragment(targetUrl)
+  let keepFragment = canonical == targetUrl and not isExternalTarget(targetUrl)
   "<!doctype html>\n" &
   "<html lang=\"en\">\n<head>\n" &
   "<meta charset=\"utf-8\">\n" &
   "<meta http-equiv=\"refresh\" content=\"0; url=" & targetUrl & "\">\n" &
   "<link rel=\"canonical\" href=\"" & canonical & "\">\n" &
-  "<meta name=\"robots\" content=\"noindex, follow\">\n" &
   "<title>Redirecting…</title>\n" &
-  "<script>location.replace(\"" & targetUrl & "\");</script>\n" &
+  "<script>location.replace(\"" & targetUrl & "\"" &
+    (if keepFragment: " + location.hash" else: "") & ");</script>\n" &
   "</head>\n<body>\n" &
   "<p>This page has moved to <a href=\"" & targetUrl & "\">" & targetUrl & "</a>.</p>\n" &
   "</body>\n</html>\n"
@@ -270,6 +275,19 @@ proc resolveRedirectTarget*(newRoute, base: string): string =
   if isExternalTarget(newRoute): newRoute
   else: base & newRoute
 
+proc pageAddress*(target: string): string =
+  ## The address GitHub Pages serves a page at: the route with a trailing "/",
+  ## placed before any `#fragment`. External targets are returned unchanged.
+  ##
+  ## A stub must never send the reader to the route without the slash. For
+  ## `/reference/ct_cli` GitHub Pages serves `reference/ct_cli.html` before it
+  ## looks at `reference/ct_cli/index.html`; when a page kept its address, that
+  ## `.html` file IS the stub, and it would redirect to itself for ever.
+  if isExternalTarget(target): return target
+  let route = stripFragment(target)
+  if route.endsWith("/"): target
+  else: route & "/" & target[route.len .. ^1]
+
 proc generateRedirects*(publicDir, summaryPath: string;
                         basePath = ""): RedirectCounts =
   ## Write meta-refresh stubs for every legacy `*.html` path and every moved
@@ -289,7 +307,7 @@ proc generateRedirects*(publicDir, summaryPath: string;
       clobbered.add r.oldUrl
       return false
     createDir(outPath.parentDir())
-    writeFile(outPath, metaRefreshStub(target))
+    writeFile(outPath, metaRefreshStub(pageAddress(target)))
     true
 
   for r in legacyRedirects(summaryPath, base):

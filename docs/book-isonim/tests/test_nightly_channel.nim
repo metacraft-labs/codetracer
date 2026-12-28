@@ -30,7 +30,7 @@ suite "the nightly channel is built under its URL prefix":
       createDir(outDir)
       discard generateRedirects(outDir, summaryPath(), spelling)
       check metaRefreshTarget(readFile(outDir / "getting_started" / "python.html")) ==
-        "/nightly/languages/python"
+        "/nightly/languages/python/"
       check readFile(outDir / "_redirects").contains(
         "/nightly/installation.html /nightly/get_started/installation 301")
     removeDir(outDir)
@@ -56,7 +56,7 @@ suite "the nightly channel is built under its URL prefix":
 
     let stub = outDir / "getting_started" / "python.html"
     check fileExists(stub)
-    check metaRefreshTarget(readFile(stub)) == "/nightly/languages/python"
+    check metaRefreshTarget(readFile(stub)) == "/nightly/languages/python/"
 
     let contribStub = outDir / "CONTRIBUTING.html"
     check fileExists(contribStub)
@@ -66,7 +66,7 @@ suite "the nightly channel is built under its URL prefix":
     for moved in movedRoutesFor("/nightly"):
       let movedStub = outDir / moved.oldRoute[1 .. ^1] / "index.html"
       check fileExists(movedStub)
-      let expected = resolveRedirectTarget(moved.newRoute, "/nightly")
+      let expected = pageAddress(resolveRedirectTarget(moved.newRoute, "/nightly"))
       check metaRefreshTarget(readFile(movedStub)) == expected
 
     let manifest = readFile(outDir / "_redirects")
@@ -84,7 +84,7 @@ suite "the nightly channel is built under its URL prefix":
 
     discard generateRedirects(outDir, summaryPath())
     check metaRefreshTarget(readFile(outDir / "getting_started" / "python.html")) ==
-      "/languages/python"
+      "/languages/python/"
     check metaRefreshTarget(readFile(outDir / "CONTRIBUTING.html")) ==
       "https://github.com/metacraft-labs/codetracer/blob/stable/CONTRIBUTING.md"
     check readFile(outDir / "_redirects").contains(

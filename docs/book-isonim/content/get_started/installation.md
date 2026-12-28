@@ -9,6 +9,10 @@ persona: P1
 
 Install the CodeTracer Desktop GUI, Terminal UI, and `ct` CLI on Linux, macOS, or Windows. CodeTracer runs entirely in user space and requires no custom kernel module or kernel extension.
 
+:::note
+Open only recordings you made yourself. Run `ct host` only while you need it, and stop it afterwards.
+:::
+
 ## Quick install (Linux and macOS)
 
 Run the official installer script in your terminal:
@@ -37,8 +41,7 @@ If the `ct` command is not on your `PATH` after installing the desktop bundle, r
 
 ### Linux
 
-- **Ubuntu / Debian (`apt`):** [deb.metacraft-labs.com](https://deb.metacraft-labs.com/)
-- **Fedora / RHEL (`dnf` / `rpm`):** [rpm.metacraft-labs.com](https://rpm.metacraft-labs.com/)
+- **Ubuntu / Debian (`apt`)** and **Fedora / RHEL (`dnf` / `rpm`):** run the installer from [get.codetracer.com](https://get.codetracer.com/). It adds the `deb.metacraft-labs.com` or `rpm.metacraft-labs.com` package repository.
 - **Arch Linux (AUR):** [aur.archlinux.org/packages/codetracer](https://aur.archlinux.org/packages/codetracer)
 - **Gentoo:** [github.com/metacraft-labs/metacraft-overlay](https://github.com/metacraft-labs/metacraft-overlay)
 - **Portable AppImage (`x86_64`):** [CodeTracer-latest-amd64.AppImage](https://downloads.codetracer.com/CodeTracer-latest-amd64.AppImage) (mark executable with `chmod +x` and place in `~/.local/bin`).

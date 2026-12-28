@@ -123,6 +123,9 @@ adds the pair to `_redirects`, both carrying the channel prefix. The list is
 new section is otherwise just a directory plus a `sectionOrder` entry in
 `src/docs_config.nim`.
 
+`just check-pages` opens every page and every old address of the built site by
+the rules of GitHub Pages and fails when one redirects to itself or answers 404.
+
 ## Changing the look (design system)
 
 The book is themed by the **shared** design system at

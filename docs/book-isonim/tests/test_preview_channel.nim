@@ -33,7 +33,7 @@ suite "a pull request's docs preview is built under its own URL prefix":
 
       discard redirectsInto(outDir, spelling)
       check metaRefreshTarget(readFile(outDir / "getting_started" / "python.html")) ==
-        "/pr/7/languages/python"
+        "/pr/7/languages/python/"
       check readFile(outDir / "_redirects").contains(
         "/pr/7/installation.html /pr/7/get_started/installation 301")
     removeDir(outDir)
@@ -48,11 +48,11 @@ suite "a pull request's docs preview is built under its own URL prefix":
       let movedStub = outDir / moved.oldRoute[1 .. ^1] / "index.html"
       check fileExists(movedStub)
       check metaRefreshTarget(readFile(movedStub)) ==
-        resolveRedirectTarget(moved.newRoute, "/pr/4242")
+        pageAddress(resolveRedirectTarget(moved.newRoute, "/pr/4242"))
 
     let stub = outDir / "getting_started" / "python.html"
     check fileExists(stub)
-    check metaRefreshTarget(readFile(stub)) == "/pr/4242/languages/python"
+    check metaRefreshTarget(readFile(stub)) == "/pr/4242/languages/python/"
 
     for line in manifestLines(outDir):
       let parts = line.split(' ')
@@ -82,8 +82,8 @@ suite "a pull request's docs preview is built under its own URL prefix":
           check field notin sevenUrls
 
     let stubRel = "getting_started" / "python.html"
-    check metaRefreshTarget(readFile(dirSeven / stubRel)) == "/pr/7/languages/python"
-    check metaRefreshTarget(readFile(dirEight / stubRel)) == "/pr/8/languages/python"
+    check metaRefreshTarget(readFile(dirSeven / stubRel)) == "/pr/7/languages/python/"
+    check metaRefreshTarget(readFile(dirEight / stubRel)) == "/pr/8/languages/python/"
 
   test "a preview differs from the released channel only in where it is hosted":
     let released = bookDocsConfig()

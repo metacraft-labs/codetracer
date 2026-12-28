@@ -32,6 +32,13 @@ test: build check-ssr
     nim c -r tests/test_live_diff_section.nim
     nim c -r tests/test_legacy_url_redirects.nim
     nim c -r tests/test_publish_output_shape.nim
+    just check-pages
+
+# Open every page of the built `public/` tree, by the address rules of GitHub
+# Pages, and fail when one redirects to itself or answers 404. The published
+# site: `scripts/check_published_pages.py --url https://docs.codetracer.com --package-links`.
+check-pages:
+    python3 -I scripts/check_published_pages.py --public public
 
 build:
     nim c -r --hints:off -o:build/build src/build.nim
