@@ -19,6 +19,7 @@ when defined(js):
   import isonim/web/dom_api as isonim_dom
 
 import ../viewmodels/ci_panel_vm
+import ./tab_list_a11y
 
 export signals, computation, components
 
@@ -214,8 +215,10 @@ proc renderFilterChip[R, N](r: R; vm: CiPanelVM; chipStatus, label: string; chos
   ## loop iterations (avoids shared-env closure capture in Nim JS/C).
   mixin setAttribute
   let chip = ui(r):
+    # D-134: a tab (`aria-selected`), not a pressed toggle (`aria-pressed`):
+    # one of the run-status choices, in the filters' tab list.
     button(class = (if chosen: "ci-filter-chip active" else: "ci-filter-chip"),
-           `aria-pressed` = (if chosen: "true" else: "false"),
+           role = "tab", `aria-selected` = ariaSelected(chosen),
            onclick = proc() = vm.setStatusFilter(chipStatus)):
       text label
   r.setAttribute(chip, "data-ct-ci-filter-status", label)
@@ -247,7 +250,8 @@ proc renderCiPanel*[R, N](r: R; vm: CiPanelVM): N =
                onclick = proc() = vm.triggerRefresh()):
           span(class = "ci-refresh-icon", `aria-hidden` = "true"):
             discard
-      tdiv(ref = filtersHost, class = "ci-panel-filters"):
+      tdiv(ref = filtersHost, class = "ci-panel-filters", role = "tablist",
+           `aria-label` = "Run status"):
         discard
       tdiv(ref = authCardNode, class = "ci-auth-card hidden"):
         discard

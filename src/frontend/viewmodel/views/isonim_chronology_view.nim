@@ -33,6 +33,7 @@ when defined(js):
 import ../store/types
 import ../viewmodels/event_log_vm
 import ./blessed_html
+import ./tab_list_a11y
 
 export signals, computation, components
 
@@ -375,12 +376,14 @@ proc renderToolbarControls[R, N](r: R; vm: EventLogVM; host: N) =
            `aria-label` = "Event importance"):
         button(class = "ct-tab ct-chron-imp-tab",
                role = "tab",
+               `aria-selected` = ariaSelected(imp == ifHighLevel),
                `data-importance` = "high_level",
                `data-selected` = (if imp == ifHighLevel: "true" else: "false"),
                onclick = makeImportanceHandler(vm, ifHighLevel)):
           text "High-level"
         button(class = "ct-tab ct-chron-imp-tab",
                role = "tab",
+               `aria-selected` = ariaSelected(imp == ifAll),
                `data-importance` = "all",
                `data-selected` = (if imp == ifAll: "true" else: "false"),
                onclick = makeImportanceHandler(vm, ifAll)):

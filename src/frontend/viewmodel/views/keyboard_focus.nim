@@ -9,8 +9,9 @@
 ##     menu and the design system's shared Dropdown (`.ah-dropdown`). Opening moves to the chosen row, else the first; Up, Down, Home and
 ##     End move; Escape closes; closing returns to the trigger; focus leaving
 ##     closes it, without moving the focus from where it went;
-##   * roving composites: the Variables tabs and list controls, the strip tabs,
-##     the Event Log's header and rows, and the file tree.
+##   * roving composites: every tab switcher (any `[role="tablist"]`, D-134;
+##     `tab_list_a11y.nim` marks them), the Variables list controls, the strip
+##     tabs, the Event Log's header and rows, and the file tree.
 ##
 ## A view's elements carry `role="button"` and a tab stop, so `isonim_activation`
 ## presses them with Enter or Space.
@@ -28,7 +29,7 @@ when defined(js):
       ".agent-model-dropdown, .agent-branch-dropdown, .agent-settings-dropdown-list, " &
       ".ah-dropdown-menu"
     CompositeItemSelector* =
-      ".state-tabs button, #auto-hide-bottom-strip .auto-hide-strip-tab, " &
+      "[role=\"tablist\"] > [role=\"tab\"], #auto-hide-bottom-strip .auto-hide-strip-tab, " &
       "#auto-hide-bottom-strip .auto-hide-strip-tab-hide, " &
       "#auto-hide-strip-left .auto-hide-strip-tab, #auto-hide-strip-left .auto-hide-strip-tab-hide, " &
       "#auto-hide-strip-right .auto-hide-strip-tab, #auto-hide-strip-right .auto-hide-strip-tab-hide, " &
@@ -65,7 +66,12 @@ when defined(js):
       var COLUMN_ITEM = '.eventLog-column-check, .eventLog-column-handle';
       var STRIP_ITEM = '.auto-hide-strip-tab, .auto-hide-strip-tab-hide';
       var COMPOSITES = [
-        { box: '.state-tabs', item: 'button', axis: 'h', press: true, current: '.active' },
+        // Every tab switcher (D-134). Left and Right move and choose (the
+        // tab is pressed, as a click would), so the screen reader hears the
+        // new view at once; a disabled tab is skipped. The selected tab is the
+        // one Tab stop. (Was `.state-tabs`, the old State tabs, now gone.)
+        { box: '[role="tablist"]', item: '[role="tab"]:not([disabled]):not([aria-disabled="true"])',
+          axis: 'h', press: true, current: '[aria-selected="true"]' },
         { box: '[id="auto-hide-bottom-strip"]', item: STRIP_ITEM, axis: 'h', current: '.active' },
         { box: '[id="auto-hide-strip-left"], [id="auto-hide-strip-right"]', item: STRIP_ITEM, axis: 'v', current: '.active' },
         { box: '.eventLog-column-header', item: '.eventLog-cell', axis: 'h' },
@@ -224,10 +230,15 @@ when defined(js):
           moveFocus(ev, next);
           if (c.press) {
             var index = items.indexOf(next);
-            var sel = c.box;
+            // The view may redraw the tabs, or the whole list, on the click.
+            // Find the list again by its place among all such lists: the box
+            // selector matches every tab list in the app, so the first one on
+            // the document is not necessarily this one.
+            var boxAt = all(document, c.box).indexOf(box);
             next.click();
             afterRender(function () {
-              var b = document.querySelector(sel);
+              if (document.contains(next)) return;
+              var b = all(document, c.box)[boxAt];
               var now = b ? all(b, c.item)[index] : null;
               if (now) now.focus();
             });

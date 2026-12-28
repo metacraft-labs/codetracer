@@ -2551,6 +2551,7 @@ work.
 
 6. **Tab moves between components; arrow keys move inside them.** A list, menu, set
    of tabs or dropdown is one Tab stop. Add new ones to `views/keyboard_focus.nim`.
+   A set of tabs needs no entry: any `role="tablist"` is handled there (D-134).
 7. **Entering a component.** Focus lands on the selected item, or the first.
 8. **Order follows the layout.** Left to right, top to bottom, one section at a time.
    Never use a positive `tabindex`.
@@ -4430,6 +4431,52 @@ opacity, border, smoother look").
 src/frontend/styles/components/extensions_page.styl :: EXT_MONOGRAM_FILL = by-mode(ext-tint(18%), ext-tint(12%))
 src/frontend/styles/components/extensions_page.styl :: EXT_MONOGRAM_LINE = by-mode(ext-tint(50%), ext-tint(40%))
 src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: r.setAttribute(icon, "style", "--ct-ext-color:" &
+```
+
+### D-134: Every tab switcher tells a screen reader what it is
+
+Part 112 (Nikolay, 2026-12-28: "fix the tabs for screen readers").
+
+A segmented tab switcher (`segmented-tabs()`, D-44/D-105/D-132) is the ARIA
+tabs pattern (https://www.w3.org/WAI/ARIA/apg/patterns/tabs/). Before, a
+screen reader heard only a row of loose buttons, with no word for which one
+was chosen, and the arrow keys did nothing (Focus rule 12 was never applied
+to them).
+
+- **What it says.** The track is a tab list with a name ("Terminal view",
+  "Extension categories", "Search mode"…); each tab is a tab, and the chosen
+  one is "selected". A tab is never also "pressed" (`aria-pressed`, a toggle's
+  state): the CI run-status filters, the Terminal's All / stdout / stderr and
+  the editor's Flow switcher said "pressed" and now say "selected".
+- **How it moves (Focus rules 6, 7, 12).** The set is one Tab stop, on the
+  selected tab. Left and Right move to the next tab and choose it, Home and
+  End go to the first and last; a disabled tab (Terminal Screen, when the
+  recording never used the full screen) is skipped.
+- **Where.** One helper marks them, `views/tab_list_a11y.nim`
+  (`markTabList`, `markTab`, `ariaSelected`); `views/keyboard_focus.nim`
+  handles the keys for every `[role="tablist"]` in the app, so a new tab
+  switcher only needs the markup. Applied to the Extensions categories and
+  detail tabs, Terminal view and output filters, Flow mode, Search mode, CI
+  run status, Chronology importance, the Event Log filter menu, the Agent
+  Activity Changes tabs and the editor's Flow display mode and values.
+- **Looks unchanged.** Only words for screen readers and keys; nothing on
+  screen moves or changes colour.
+
+```guard
+src/frontend/viewmodel/views/tab_list_a11y.nim :: r.setAttribute(list, "role", TabListRole)
+src/frontend/viewmodel/views/tab_list_a11y.nim :: r.setAttribute(tab, "aria-selected", ariaSelected(selected))
+src/frontend/viewmodel/views/keyboard_focus.nim :: { box: '[role="tablist"]', item: '[role="tab"]:not([disabled]):not([aria-disabled="true"])',
+src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: markTabList(r, catBar, "Extension categories")
+src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: markTabList(r, tabBar, "Extension details")
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: markTabList(r, viewSeg, "Terminal view")
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: markTabList(r, rawFilters, "Output shown")
+src/frontend/viewmodel/views/isonim_ci_panel_view.nim :: role = "tab", `aria-selected` = ariaSelected(chosen),
+src/frontend/viewmodel/views/isonim_flow_view.nim :: `aria-selected` = ariaSelected(vm.flowMode.val == fmCall),
+src/frontend/viewmodel/views/isonim_search_view.nim :: `aria-selected` = ariaSelected(vm.mode.val == smCommand),
+src/frontend/viewmodel/views/isonim_chronology_view.nim :: `aria-selected` = ariaSelected(imp == ifHighLevel),
+src/frontend/viewmodel/views/isonim_event_log_filter_dropdown_view.nim :: `aria-selected` = ariaSelected(tab.isSelected),
+src/frontend/viewmodel/views/isonim_agent_harbor_changes_view.nim :: role = "tab", `aria-selected` = ariaSelected(tab.active),
+src/frontend/ui/flow_display_modes_editor.nim :: entry.el.setAttribute(cstring"aria-selected", cstring(ariaSelected(on)))
 ```
 
 ### D-136: The selected extension also has a 1px line down its left side
