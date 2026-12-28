@@ -263,6 +263,16 @@ const
   MsgFileNotFound* = "File not found."
   MsgNothingToUpdate* = "Nothing to update."
   MsgChoiceNotSaved* = "Couldn't save your choice."
+  # The list's empty message names the real reason (D-128). It said "No
+  # extensions match your filter." for every empty list, even under All with
+  # nothing typed, when the marketplace could not be reached (Nikolay,
+  # 2026-12-28: "why is the filter navigation broken?").
+  MsgNoSearchMatch* = "No extensions match your search."
+  MsgNoneInstalled* = "No extensions installed yet."
+  MsgNothingWhileUnreachable* = "Nothing to show until the marketplace answers. Try Refresh."
+  MsgAllUpToDate* = "Everything is up to date."
+  MsgCatalogEmpty* = "The marketplace has no extensions yet."
+  MsgCategoryEmpty* = "No extensions in this category yet."
 
 proc plainExtensionsError*(raw: string; action: ExtensionsErrorAction;
                            integrityFailure = false): string =
@@ -294,6 +304,22 @@ proc plainExtensionsError*(raw: string; action: ExtensionsErrorAction;
   of eaInstall: "Couldn't install it. The log has the details."
   of eaUpdate: "Couldn't update it. The log has the details."
   of eaChange: "Couldn't change it. The log has the details."
+
+proc emptyListMessage*(query, category: string; marketplaceFailed: bool): string =
+  ## What the list says when it has nothing to show, from the most specific
+  ## reason to the least: the search, the Installed tab (known without the
+  ## marketplace), the marketplace not answering, then the tab itself.
+  let cat = category.toLowerAscii
+  if query.strip.len > 0: MsgNoSearchMatch
+  elif cat == "installed": MsgNoneInstalled
+  elif marketplaceFailed: MsgNothingWhileUnreachable
+  elif cat == "updates": MsgAllUpToDate
+  elif cat in ["", "all"]: MsgCatalogEmpty
+  else: MsgCategoryEmpty
+
+proc emptyListMessage*(vm: ExtensionsPageVM): string =
+  emptyListMessage(vm.searchQuery.val, vm.selectedCategory.val,
+                   vm.errorMessage.val.len > 0)
 
 proc compareVersionsSimple(a, b: string): int =
   proc parseNums(s: string): seq[int] =

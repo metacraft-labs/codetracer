@@ -1613,7 +1613,8 @@ html[data-ct-if-cond-style="underline"]
   gap: 0.125rem
   padding: 0.125rem
   border-radius: 0.3125rem
-  background: colors-ui-surface-primary-tertiary
+  // D-132: no fill, as every tab track (`segmented-tabs()`).
+  background: transparent
   // D-105: the segmented track's outline (shared_widgets.styl), which shows in
   // light; `border/secondary` there is the track's own colour.
   border: 0.0625rem solid SEGMENTED_TRACK_BORDER

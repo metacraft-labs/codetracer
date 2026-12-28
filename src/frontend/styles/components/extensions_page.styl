@@ -34,6 +34,9 @@ EXT_DIVIDER = CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
 EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
 
 .ct-extensions-page
+  // The list | detail split stacks on a narrow page (below).
+  container-type: inline-size
+  container-name: ct-ext-page
   display: flex
   flex-direction: column
   height: 100%
@@ -143,9 +146,12 @@ EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
 .ct-ext-banner-error
   ds-badge-type('error')
 
-// Keeps the row's layout when there is no message, so nothing jumps.
+// No message, no room taken.  It was only made invisible, keeping its 6rem
+// floor, which pushed Refresh 60px past a 422px page's edge whenever the
+// marketplace answered (Nikolay, 2026-12-28).  Refresh sits at the row's
+// right end, so it does not move when a message appears beside it.
 .ct-ext-banner-hidden
-  visibility: hidden
+  display: none
 
 // Narrower than the notice at its 6rem floor beside Refresh: the group wraps
 // after all, Refresh under the notice, rather than past the panel's edge
@@ -176,8 +182,6 @@ EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
   segmented-tabs()
   max-width: 100%
   box-sizing: border-box
-  // TRIAL (Nikolay, 2026-12-27): no dark track under the tabs.
-  background-color: transparent
 
   > button
     gap: 0.25rem
@@ -243,6 +247,28 @@ ext-cat-icon(img)
   min-height: 0
   overflow-y: auto
   border-right: EXT_DIVIDER
+
+// A narrow page stacks the list over the detail instead of squeezing the
+// detail into a strip beside the list's 16rem floor, where its hint broke one
+// word a line (Nikolay, 2026-12-28; a 363px side panel left it 107px).
+// 36rem = the list's 16rem + a 20rem detail.  The literal because Stylus does
+// not fill a variable into `@container`.  While nothing is picked, the detail
+// is only its hint line and the list takes the rest; with nothing to pick it
+// is hidden (`is-blank`, the list says why).
+@container ct-ext-page (max-width: 36rem)
+  .ct-ext-body
+    grid-template-columns: minmax(0, 1fr)
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr)
+
+    &:has(> .ct-ext-detail.is-empty)
+      grid-template-rows: minmax(0, 1fr) auto
+
+  .ct-ext-list
+    border-right: none
+    border-bottom: EXT_DIVIDER
+
+.ct-ext-detail.is-blank
+  display: none
 
 // One extension: a panel row.
 .ct-ext-card
@@ -388,8 +414,11 @@ ext-cat-icon(img)
 
 .ct-ext-tabs
   segmented-tabs()
-  // TRIAL (Nikolay, 2026-12-27): no dark track, like the categories above.
-  background-color: transparent
+  // A narrow page wraps the tabs onto a second line, as the CI filters do,
+  // instead of cutting "Versions (1)" at the edge (D-125, D-121 rule 6).
+  flex-wrap: wrap
+  max-width: 100%
+  box-sizing: border-box
 
 .ct-ext-tab-body
   display: flex

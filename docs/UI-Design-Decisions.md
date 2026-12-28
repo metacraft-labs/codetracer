@@ -755,7 +755,7 @@ tooltip is an inverse dark chip; the code editor's ground follows the panel. The
 light palette (`default_white_theme.styl`) names these tokens, never a hex, so a
 change in Figma reaches the app by regenerating the tokens. Because `raised` is
 now the lightest surface, a segmented control's track is `surface/primary/tertiary`
-in light (its selected tab stays `card`; since D-105 the brand tint), and hover panels and menus use a soft
+in light (its selected tab stays `card`; since D-105 the brand tint; since D-132 the track has no fill at all), and hover panels and menus use a soft
 ink shadow instead of the dark theme's heavy black one. Dark is unchanged.
 (Nikolay, 2026-11-18; both orders compared in the app, darker canvas kept,
 Nikolay, 2026-11-19)
@@ -769,8 +769,6 @@ src/frontend/styles/generated/mapped.styl :: colors-ui-surface-action-primary = 
 src/frontend/styles/generated/mapped-light.styl :: colors-editor-surface-primary = colors-neutral-stone-50
 src/frontend/styles/default_white_theme.styl :: BACKGROUND_COLOR=colors-ui-surface-primary-default
 src/frontend/styles/components/button.styl :: color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-color-body)
-src/frontend/styles/components/shared_widgets.styl :: background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-primary-tertiary)
-src/frontend/styles/components/event_log.styl :: background-color: by-mode(colors-ui-surface-base-raised, colors-ui-surface-primary-tertiary)
 src/frontend/styles/components/auto_hide.styl :: OVERLAY_ELEVATION_SHADOW = by-mode(OVERLAY_ELEVATION_SHADOW_DARK, OVERLAY_ELEVATION_SHADOW_LIGHT)
 src/frontend/styles/components/button.styl :: color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-action-primary-hover)
 ```
@@ -4257,9 +4255,24 @@ long?" Half of it was a web address the title row already shows beside
 - **The message and Refresh are one group.** They sit at the right of the
   title row and wrap to a line of their own together, so Refresh never
   stands alone under a message that fitted beside the title (D-125).
+- **An empty list says why.** It said "No extensions match your filter."
+  for every empty list, even under All with nothing typed, so the category
+  tabs looked broken when the marketplace was simply not answering
+  (Nikolay, 2026-12-28). Now, most specific first: a search with no match
+  ("No extensions match your search."), Installed with nothing installed,
+  the marketplace not answering ("Nothing to show until the marketplace
+  answers. Try Refresh."), Updates with none ("Everything is up to date."),
+  then an empty marketplace or category (`emptyListMessage`).
+- **Tooltips too.** The Terminal's view tabs said "Alt Screen view" and
+  "Lines stream view"; now "The full screen the program drew", "This
+  recording never used the full screen" (Screen greyed) and "The output,
+  line by line" (Nikolay, 2026-12-28).
 
 ```guard
 src/frontend/viewmodel/viewmodels/extensions_page_vm.nim :: MsgMarketplaceUnreachable* = "Can't reach the marketplace."
+src/frontend/viewmodel/viewmodels/extensions_page_vm.nim :: proc emptyListMessage*(query, category: string; marketplaceFailed: bool): string =
+src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: r.createTextNode(emptyListMessage(vm))
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: TermLinesTip* = "The output, line by line"
 src/frontend/viewmodel/viewmodels/extensions_page_vm.nim :: proc plainExtensionsError*(raw: string; action: ExtensionsErrorAction;
 src/frontend/ui/extensions_page.nim :: return ExtensionsSearchReply(ok: false, error: MsgMarketplaceUnreachable)
 src/frontend/host/extensions_port_native.nim :: plainExtensionsError(raw, action, integrityFailure)
@@ -4346,6 +4359,42 @@ src/frontend/styles/components/event_log.styl :: TRACE_LOG_COLUMNS = unquote("mi
 src/frontend/viewmodel/store/replay_data_store.nim :: proc raiseRecordingEnd*(store: ReplayDataStore; ticks: uint64) =
 src/frontend/web_core/web_core.nim :: hostActionRaw(cstring($(%*{"recordingEnd": BiggestInt(ending)})))
 src/frontend/ui/panel_host.nim :: replay_data_store.raiseRecordingEnd(session.store, uint64(ending))
+```
+
+### D-132: A tab switcher's track has no fill
+
+Nikolay, 2026-12-28, of the Terminal's Screen | Lines: "this element still
+has a darker fill … adapt it to the new more subtle style." The Extensions
+page had tried tabs with no track fill since 2026-12-27 (a trial on its two
+tab sets only); every other tab switcher still sat in a dark, recessed track
+(D-44: `surface/base/raised` in dark, `surface/primary/tertiary` in light),
+which read as a heavy slab beside the outlined buttons around it.
+
+- **Outline only.** The track keeps its 1px outline (SEGMENTED_TRACK_BORDER,
+  D-105), its 5px corners and its 2px inset, 26px tall; it has no fill, so it
+  sits on the panel's own colour. The selected tab's brand tint (D-105) is
+  the only filled thing in it.
+- **Every tab switcher.** It is set once in `segmented-tabs()`
+  (shared_widgets.styl): the Terminal's Screen | Lines and its Raw view's
+  All / stdout / stderr, Search, Flow's Call / Line / Function, CI, and the
+  Extensions categories and detail tabs (their trial overrides are gone).
+  The three tracks drawn by hand follow it: the Event Log filter menu, Flow's
+  switcher and Chronology's High-level | All (which also takes the shared
+  outline colour).
+- **The selected tab keeps its line after a click.** A tab clicked keeps
+  the focus, and the app-wide "no focus ring on a mouse click" rule took
+  every box-shadow away, so the selected tab lost its brand line (its
+  outline is an inset box-shadow) until focus moved on. The line is now
+  `!important`, as on a button that is on (D-110); the Tab key's blue ring
+  still replaces it (`key-focus()`).
+- **Amends D-44 and D-105**, which gave the track its recessed fill.
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: D-132: no fill
+src/frontend/styles/components/shared_widgets.styl :: box-shadow: inset 0 0 0 CONTROL_BORDER_WIDTH ON_TINT_LINE !important
+src/frontend/styles/components/event_log.styl :: No fill, as `segmented-tabs()` (shared_widgets.styl, D-132).
+src/frontend/styles/components/flow.styl :: D-132: no fill, as every tab track
+src/frontend/styles/components/chronology.styl :: border: CONTROL_BORDER_WIDTH solid SEGMENTED_TRACK_BORDER
 ```
 
 ## Standing rules
