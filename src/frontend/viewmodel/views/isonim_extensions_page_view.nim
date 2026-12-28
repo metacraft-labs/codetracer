@@ -173,6 +173,9 @@ proc renderMarkdownReadme[R, E](r: R; container: E; md: string) =
 
 proc makeSelectCategoryHandler(vm: ExtensionsPageVM; cat: string): proc() =
   result = proc() =
+    # D-135: a tab that would show nothing is off; it says why on hover.
+    if vm.selectedCategory.val != cat and not vm.categoryHasResults(cat):
+      return
     vm.selectCategory(cat)
 
 proc makeSelectExtensionHandler(vm: ExtensionsPageVM; extId: string): proc() =
@@ -301,11 +304,18 @@ proc renderExtensionsPage*[R, E](
     let activeCat = vm.selectedCategory.val
     let instN = vm.installedCount.val
     let updN = vm.updatesCount.val
+    let marketplaceFailed = vm.errorMessage.val.len > 0
     for cat in vm.categories.val:
       let btn = r.createElement("button")
-      let cls = if cat == activeCat: "ct-ext-cat-pill active" else: "ct-ext-cat-pill"
+      var cls = if cat == activeCat: "ct-ext-cat-pill active" else: "ct-ext-cat-pill"
+      # D-135: All shows its word while there is room (extensions_page.styl).
+      if cat == "all": cls.add " ct-ext-cat-all"
       r.setAttribute(btn, "class", cls)
       markTab(r, btn, cat == activeCat)
+      # D-135: a tab that would show nothing is off.  `aria-disabled`, not
+      # `disabled`: a disabled button takes no pointer, so it could not say
+      # why on hover.  The tab picked stays on, even once it is empty.
+      let off = cat != activeCat and not vm.categoryHasResults(cat)
       r.setAttribute(btn, "data-testid", "ext-cat-" & cat)
       let label = formatCategoryLabel(cat)
       let count =
@@ -316,7 +326,11 @@ proc renderExtensionsPage*[R, E](
       # also the tooltip, for a narrow page where only the icons show (the
       # shared tooltip stays quiet while the label is on screen, D-28).
       r.setAttribute(btn, "title",
-        if count.len > 0: label & " (" & count & ")" else: label)
+        if off: label & ": " & emptyCategoryReason(cat, marketplaceFailed)
+        elif count.len > 0: label & " (" & count & ")"
+        else: label)
+      if off:
+        r.setAttribute(btn, "aria-disabled", "true")
       r.setAttribute(btn, "aria-label", label)
       let icon = r.createElement("span")
       r.setAttribute(icon, "class",
