@@ -1851,19 +1851,16 @@ proc adoptLocalsAnswer*(store: ReplayDataStore; answer: LocalsAnswer;
   ##
   ## `isCurrent` says whether the answer belongs to a request its sender
   ## still counts as current: for `requestLocals`, its newest
-  ## (`localsRequestSeq`); for the stop loader, one whose key it still
-  ## holds for the pane (`StopLoader.sentFor`). The key names the stop, the
-  ## watch list and the budget, so a newer request with the same key holds
-  ## it as well, and a request with another key, closing the pane or a
-  ## process switch lets go of it until that key is sent again. For any
-  ## other answer a refusal writes
-  ## no `lsError` and a dropped answer no `lsIdle`, so while a newer request
-  ## is out its `lsLoading` stands. An answer to an older request asked at
-  ## the stop still on screen is applied, as before, whenever it lands, even
-  ## after the newer answer: it is reconciled against the current stop, its
-  ## rows are written over those on screen and `loadedForRRTicks` names
-  ## their tick, and writing rows marks them loaded (`updateLocals`, the one
-  ## row writer).
+  ## (`localsRequestSeq`). For any other answer a refusal writes no
+  ## `lsError` and a dropped answer no `lsIdle`, so while a newer request is
+  ## out its `lsLoading` stands; an answer to an older request asked at the
+  ## stop still on screen is applied whenever it lands, even after the
+  ## newer answer: it is reconciled against the current stop, its rows are
+  ## written over those on screen and `loadedForRRTicks` names their tick,
+  ## and writing rows marks them loaded (`updateLocals`, the one row
+  ## writer). The stop loader passes only its pane's current request's
+  ## answers, always as current: a replaced request's answer never reaches
+  ## this rule (`StopLoader`, "WHICH ANSWER COUNTS").
   ##
   ## Origin summaries are the caller's: they belong to the StateVM, which
   ## the store does not know.

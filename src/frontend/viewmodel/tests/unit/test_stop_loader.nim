@@ -527,12 +527,11 @@ suite "HSF-S1: an answer is applied to the stop it was asked at":
     check session.store.locals.locals.val.len == 0
 
 suite "a locals request a newer one superseded":
-  # A refusal or a dropped answer writes the locals' loading state only for a
-  # `ct/load-locals` whose key the loader still holds: one to an older request
-  # that lands after a newer one with another key was sent must not mark the
-  # locals idle or failed while the newer one loads. An older answer asked at
-  # the stop still on screen is applied, and its rows mark the locals loaded, as
-  # before.
+  # A newer request replaces the pane's load, and the answer, refusal or
+  # failure of the request it replaced is not applied at all: it must not
+  # mark the locals idle or failed while the newer one loads, nor write rows
+  # the newer request's question (a new stop, or a new watch list at the
+  # same stop) has made stale.
 
   proc twoRequests(mock: MockBackendService; session: SessionViewModel;
                    loader: StopLoader; moveFirst: bool) =
@@ -567,23 +566,22 @@ suite "a locals request a newer one superseded":
     check session.store.locals.loadedForRRTicks.val == 21
     check loader.status[spLocals].val == plsApplied
 
-  test "an older answer at the same stop is still applied":
-    # The older answer is about the stop on screen, so its rows are written;
-    # writing rows marks them loaded (`updateLocals`, the store's one row
-    # writer), so the loading state here is the row writer's.
+  test "an older answer at the same stop is not applied: the newer request replaced it":
+    # The older request asked without the watch expression the newer one
+    # names, so its rows would show the stop without it.
     let mock = newMockBackendService(autoRespond = true)
     let session = newLoaderSession(mock)
     session.store.moveTo(20, 1)
     let loader = createStopLoader(session, {spLocals})
     twoRequests(mock, session, loader, moveFirst = false)
     mock.settleDeferred(localsAnswer("older"))
-    check session.store.locals.loadingState.val == lsIdle
-    check session.store.locals.locals.val.len == 1
-    check session.store.locals.loadedForRRTicks.val == 20
+    check session.store.locals.loadingState.val == lsLoading
+    check session.store.locals.locals.val.len == 0
     check loader.status[spLocals].val == plsInFlight
     mock.settleDeferred(localsAnswer("x", "y"))
     check session.store.locals.loadingState.val == lsIdle
     check session.store.locals.locals.val.len == 2
+    check session.store.locals.loadedForRRTicks.val == 20
     check loader.status[spLocals].val == plsApplied
 
   test "an older refusal leaves the newer request loading; the newest one's fails it":
@@ -690,6 +688,125 @@ suite "a locals load that fails at a stop not yet loaded":
     check session.store.locals.locals.val.len == 2
     check session.store.locals.loadingState.val == lsError
     check loader.status[spLocals].val == plsFailed
+
+proc stackAnswer(names: varargs[string]): JsonNode =
+  ## A whole `stackTrace` response naming one frame per name.
+  var frames = newJArray()
+  for n in names:
+    frames.add %*{"name": n}
+  %*{"success": true, "body": {"stackFrames": frames}}
+
+proc returnVisit(mock: MockBackendService; session: SessionViewModel;
+                 loader: StopLoader) =
+  ## Stop A (tick 20), then B (tick 21), then A again, each loaded before any
+  ## answer arrives: three loads of every open pane left unanswered, in that
+  ## order (0 = A's first visit, 1 = B, 2 = the return to A). The two visits
+  ## to A ask the same question; only the loader's own sends are held, the
+  ## other panels' effects answer each move at once.
+  mock.deferResponses = true
+  loader.loadStop()
+  mock.deferResponses = false
+  session.store.moveTo(21, 2)
+  mock.deferResponses = true
+  loader.loadStop()
+  mock.deferResponses = false
+  session.store.moveTo(20, 1)
+  mock.deferResponses = true
+  loader.loadStop()
+  doAssert mock.pendingDeferredCount == 3
+
+suite "a return to a stop before the first visit's answer lands":
+  # The first visit and the return ask the same question, but only the
+  # return's load is the pane's current one: the first visit's answer
+  # arrives for a load that was replaced (by B's) and must neither end the
+  # return's load nor replace what the return's own answer put on screen.
+
+  test "locals: the first visit's late answer leaves the return's load loading":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spLocals})
+    returnVisit(mock, session, loader)
+    mock.settleDeferredAt(0, localsAnswer("first-visit"))
+    check session.store.locals.loadingState.val == lsLoading
+    check loader.status[spLocals].val == plsInFlight
+    check not loader.paneSettled(spLocals)
+    mock.settleDeferredAt(1, localsAnswer("return"))     # the return's answer
+    check session.store.locals.loadingState.val == lsIdle
+    check loader.status[spLocals].val == plsApplied
+    check session.store.locals.locals.val.len == 1
+    check loader.paneSettled(spLocals)
+
+  test "locals: the first visit's late answer leaves the return's rows applied":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spLocals})
+    returnVisit(mock, session, loader)
+    mock.settleDeferredAt(2, localsAnswer("return"))
+    check loader.status[spLocals].val == plsApplied
+    mock.settleDeferredAt(0, localsAnswer("first", "visit"))
+    check loader.status[spLocals].val == plsApplied
+    check session.store.locals.locals.val.len == 1
+    check session.store.locals.loadingState.val == lsIdle
+
+  test "locals: the first visit's late refusal leaves the return's load and the rows":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    session.store.updateLocals(@[Variable(name: "kept", value: "1")])
+    let loader = createStopLoader(session, {spLocals})
+    returnVisit(mock, session, loader)
+    mock.settleDeferredAt(0, %*{"success": false, "message": "busy"})
+    check session.store.locals.loadingState.val == lsLoading
+    check loader.status[spLocals].val == plsInFlight
+    check session.store.locals.locals.val.len == 1
+    # Not forgotten as failed: the next load at this stop sends nothing.
+    loader.loadStop()
+    check mock.sent("ct/load-locals") == 3
+
+  test "locals: the first visit's failed request leaves the return's load loading":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spLocals})
+    returnVisit(mock, session, loader)
+    mock.failDeferredAt(0, "connection lost")
+    check session.store.locals.loadingState.val == lsLoading
+    check loader.status[spLocals].val == plsInFlight
+    loader.loadStop()
+    check mock.sent("ct/load-locals") == 3
+
+  test "flow: the first visit's refusal leaves the return's window in flight":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spFlow})
+    returnVisit(mock, session, loader)
+    mock.settleDeferredAt(0, %*{"success": false, "message":
+      "superseded: a newer ct/load-flow for the same flow mode arrived " &
+      "before this one started"})
+    check loader.status[spFlow].val == plsInFlight
+    check not loader.paneSettled(spFlow)
+    # Not forgotten as failed: the next load at this stop sends nothing.
+    loader.loadStop()
+    check mock.sent("ct/load-flow") == 3
+
+  test "call stack: an answer about a stop since left is not shown at the return":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newLoaderSession(mock)
+    session.store.moveTo(20, 1)
+    let loader = createStopLoader(session, {spCallStackFallback})
+    returnVisit(mock, session, loader)
+    mock.settleDeferredAt(1, stackAnswer("atB"))          # B's answer
+    check session.calltraceVM.fallbackStack.val.len == 0
+    check loader.status[spCallStackFallback].val == plsInFlight
+    mock.settleDeferredAt(0, stackAnswer("first"))        # A's first visit
+    check session.calltraceVM.fallbackStack.val.len == 0
+    check loader.status[spCallStackFallback].val == plsInFlight
+    mock.settleDeferredAt(0, stackAnswer("evaluate", "main"))  # the return
+    check session.calltraceVM.fallbackStack.val == @["evaluate", "main"]
+    check loader.status[spCallStackFallback].val == plsApplied
 
 proc watchRows(store: ReplayDataStore): seq[string] =
   ## The watch answers the Variables pane lists after the variables
