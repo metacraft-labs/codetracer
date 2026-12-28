@@ -110,7 +110,7 @@ while [ $# -gt 0 ]; do
 		shift 2
 		;;
 	-h | --help)
-		sed -n '2,58p' "$0"
+		sed -n '2,65p' "$0"
 		exit 0
 		;;
 	*) die "unknown argument: $1" ;;
