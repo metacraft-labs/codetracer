@@ -290,7 +290,7 @@ suite "IsoNim Event Log Filter Dropdown — structure":
     let panel = renderFilterDropdownPanel[MockRenderer, MockNode](r, @[
       FilterTabRecord(label: "Trace events", isSelected: false),
       FilterTabRecord(label: "Recorded events", isSelected: true)], @[])
-    let tabs = panel.findByClass("toggle-buttons")
+    let tabs = panel.findByClass("ct-filter-tabs")
     check tabs.children[0].textContent == "Trace events"
     check tabs.children[0].attributes["data-selected"] == ""
     check tabs.children[1].textContent == "Recorded events"
@@ -340,7 +340,7 @@ suite "IsoNim Event Log Filter Dropdown — events":
       FilterTabRecord(label: "Recorded events")], @[],
       cb = FilterDropdownCallbacks(
         onTabClick: proc(i: int) = clicked = i))
-    panel.findByClass("toggle-buttons").children[1].fireEvent("click")
+    panel.findByClass("ct-filter-tabs").children[1].fireEvent("click")
     check clicked == 1
 
   test "toggling a tag reports the row index":
@@ -388,7 +388,7 @@ suite "IsoNim Event Log Filter Dropdown — events":
     let panel = renderFilterDropdownPanel[MockRenderer, MockNode](r, @[
       FilterTabRecord(label: "Trace events")], @[
       tagRow("A", "checked", [("a0", "checked")])])
-    panel.findByClass("toggle-buttons").children[0].fireEvent("click")
+    panel.findByClass("ct-filter-tabs").children[0].fireEvent("click")
     panel.findByClass("ct-toggle").fireEvent("click")
     let row = panel.findByClass("dropdown-list-row")
     row.findByClass("ct-checkmark-input").fireEvent("change")

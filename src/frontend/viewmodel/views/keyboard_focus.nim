@@ -11,7 +11,8 @@
 ##     closes it, without moving the focus from where it went;
 ##   * roving composites: every tab switcher (any `[role="tablist"]`, D-134;
 ##     `tab_list_a11y.nim` marks them), the Variables list controls, the strip
-##     tabs, the Event Log's header and rows, and the file tree.
+##     tabs, the Event Log's header and rows, the Event Log Filter menu's
+##     boxes, and the file tree.
 ##
 ## A view's elements carry `role="button"` and a tab stop, so `isonim_activation`
 ## presses them with Enter or Space.
@@ -34,6 +35,10 @@ when defined(js):
       "#auto-hide-strip-left .auto-hide-strip-tab, #auto-hide-strip-left .auto-hide-strip-tab-hide, " &
       "#auto-hide-strip-right .auto-hide-strip-tab, #auto-hide-strip-right .auto-hide-strip-tab-hide, " &
       ".eventLog-column-header .eventLog-cell, .eventLog-rows .eventLog-row, " &
+      "#category-image-list .ct-checkmark-input, " &
+      # The Event Log's `Filter` button: ↓ opens its menu
+      # (event_log_filter_dropdown_setup.nim, issue 1075).
+      "[id=\"category-image\"], " &
       ".isonim-state .value-history-button, .isonim-state .ct-origin-badge"
       ## Elements whose arrow keys are handled here. The router leaves them be.
 
@@ -79,6 +84,9 @@ when defined(js):
         { box: '[id="auto-hide-bottom-strip"]', item: STRIP_ITEM, axis: 'h', current: '.active' },
         { box: '[id="auto-hide-strip-left"], [id="auto-hide-strip-right"]', item: STRIP_ITEM, axis: 'v', current: '.active' },
         { box: '.eventLog-column-header', item: '.eventLog-cell', axis: 'h' },
+        // The Event Log Filter menu's boxes: one Tab stop, ↑ ↓ between them,
+        // Space ticks (issue 1075).
+        { box: '[id="category-image-list"]', item: '.ct-checkmark-input', axis: 'v' },
         { box: '.eventLog-rows', item: '.eventLog-row', axis: 'v' },
         { box: '.isonim-state', item: '.value-history-button, .ct-origin-badge', axis: 'both' },
         { box: '.filesystem', item: '.jstree-anchor' }
@@ -131,7 +139,13 @@ when defined(js):
             if (globalThis.__ctCloseReportPanel) globalThis.__ctCloseReportPanel();
             return null;
           } },
-        { open: '[id="category-image"].open', blur: true }
+        // The Event Log's Filter menu: closed, the focus back on `Filter`
+        // (event_log_filter_dropdown_setup.nim, issue 1075). It used to follow the
+        // button's focus, so closing was a blur.
+        { open: '[id="category-image"].open', close: function () {
+            if (globalThis.__ctCloseEventLogFilter) globalThis.__ctCloseEventLogFilter();
+            return null;
+          } }
       ];
       // tooltips.nim reads it too: an open dropdown's button shows no tooltip (D-35).
       globalThis.__ctDropdowns = DROPDOWNS;

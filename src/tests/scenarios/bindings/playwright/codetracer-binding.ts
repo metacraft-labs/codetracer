@@ -2781,7 +2781,7 @@ function readSurfacePw6(root: any): void {
   const filterDd = eventLog?.children.find((c: any) => c.role === "dropdown" && c.props.name === "Filter");
   const filterList = document.querySelector("#category-image-list") as HTMLElement | null;
   if (filterDd && filterList && filterList.parentElement) {
-    const presets = Array.from(filterList.parentElement.querySelectorAll(".toggle-buttons > button.ct-tab")) as HTMLElement[];
+    const presets = Array.from(filterList.parentElement.querySelectorAll(".toggle-buttons button.ct-tab")) as HTMLElement[];
     const items = presets.filter(vis).map((b) => node("dropdown-item", b, {
       label: text(b), shortcut: "", folder: false, selected: b.getAttribute("data-selected") === "true", checked: false,
     }, [["label", text(b)]]));

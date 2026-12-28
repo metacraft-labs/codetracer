@@ -6,7 +6,8 @@
 ##
 ## Extracted from `ui/event_log.nim` so both the desktop UI and the VS Code
 ## webview panel can call `setupFilterDropdown` without the desktop needing to
-## import `renderer.nim` or Monaco.
+## import `renderer.nim` or Monaco. It is the only copy: the desktop kept its
+## own until issue 1075, and the two had drifted apart.
 
 when not defined(js):
   {.error: "event_log_filter_dropdown_setup runs in a JS context only".}
@@ -197,6 +198,145 @@ const FilterDropdownTriggerGap* = 6.0
   ## so it cannot read that value.
 
 # ---------------------------------------------------------------------------
+# Keyboard and focus (#1075)
+# ---------------------------------------------------------------------------
+#
+# The menu follows the Focus rules (docs/UI-Design-Decisions.md) like every
+# other dropdown:
+#
+#   * it opens when it is asked to: a click, Enter or Space on `Filter`, or ↓.
+#     Tabbing past `Filter` on the way to something else no longer opens it;
+#   * opening puts the focus on the chosen tab (rule 7);
+#   * inside, ← → move between the tabs (keyboard_focus, D-134), Tab moves on
+#     to the switch and then to the boxes, ↑ ↓ move between the boxes, and
+#     Space ticks one;
+#   * the menu is attached at the end of the page, not beside `Filter`, so Tab
+#     is steered here: from `Filter` into the menu, from the menu's last stop
+#     to whatever follows `Filter`, and Shift+Tab from its first stop back to
+#     `Filter`;
+#   * Escape closes it and returns to `Filter` (rule 10); focus leaving both
+#     the menu and `Filter` closes it (rule 11).
+#
+# Before, it opened when `Filter` got the focus and closed when `Filter` lost
+# it, so the keyboard could never get inside.
+
+const MenuStops = "[role=\"tab\"], .ct-toggle-input, .ct-checkmark-input"
+  ## What the keyboard can land on inside the menu, in page order.
+
+proc menuStopIndex(menu: Element): int {.importjs: """
+  (function (m, sel) {
+    return Array.prototype.indexOf.call(m.querySelectorAll(sel), document.activeElement);
+  })(#, '""" & MenuStops & """')""".}
+  ## Where the focus is among the menu's stops; -1 when it is not in the menu.
+
+proc focusMenuStop(menu: Element; index: int) {.importjs: """
+  (function (m, i, sel) {
+    var stops = m.querySelectorAll(sel);
+    var el = stops[Math.min(i, stops.length - 1)];
+    if (el) el.focus();
+  })(#, #, '""" & MenuStops & """')""".}
+
+proc focusChosenTab(menu: Element) {.importjs: """
+  (function (m) {
+    var to = m.querySelector('[role="tab"][aria-selected="true"]') ||
+             m.querySelector('[role="tab"]') || m.querySelector('.ct-toggle-input');
+    if (to) to.focus();
+  })(#)""".}
+  ## Opening lands on the chosen tab, else the first (Focus rule 7).
+
+proc menuEdge(menu: Element): int {.importjs: """
+  (function (m, sel) {
+    // The stops Tab can reach: keyboard_focus has already set each roving
+    // group's one stop (its Tab handler runs first, in the capture phase).
+    var stops = Array.prototype.filter.call(m.querySelectorAll(sel), function (e) {
+      return e.tabIndex >= 0 && !e.disabled;
+    });
+    var at = stops.indexOf(document.activeElement);
+    if (at < 0) return 0;
+    return at === 0 ? -1 : at === stops.length - 1 ? 1 : 0;
+  })(#, '""" & MenuStops & """')""".}
+  ## -1 on the first stop Tab reaches in the menu, 1 on the last, else 0.
+
+proc focusAfter(button: Element) {.importjs: """
+  (function (b) {
+    // The control Tab would reach after `b` if the menu were not open: the
+    // next one in page order that takes the focus, outside the menu.
+    var all = Array.prototype.filter.call(
+      document.querySelectorAll('button, input, select, textarea, a[href], [tabindex]'),
+      function (e) {
+        return e.tabIndex >= 0 && !e.disabled && e.getClientRects().length > 0 &&
+               !e.closest('[id="dropdown-container-id"]');
+      });
+    var next = all[all.indexOf(b) + 1];
+    (next || b).focus();
+  })(#)""".}
+
+proc focusIsWithin(button, menu: Element): bool {.importjs: """
+  (function (b, m) {
+    var a = document.activeElement;
+    return !!a && (b.contains(a) || (!!m && m.contains(a)));
+  })(#, #)""".}
+
+proc afterFrame(fn: proc()) {.importjs: "requestAnimationFrame(#)".}
+
+proc keepInWindow(el: Element) {.importjs:
+  "(window.__ctKeepInWindow && window.__ctKeepInWindow(#))".}
+  ## ui/keep_in_window's check (D-63), called through the hook it installs, so
+  ## this shared file does not import the desktop's `ui/` (the VS Code panel
+  ## runs it too; without the hook it does nothing).
+
+proc setGlobalCloser(fn: proc()) {.importjs: "globalThis.__ctCloseEventLogFilter = #".}
+  ## keyboard_focus's Escape calls it (its DROPDOWNS list, `category-image`).
+
+type OpenMenu = object
+  button: Element
+  close: proc(focusButton: bool)
+
+var openMenu: OpenMenu
+  ## The one open filter menu, if any. The menu's container is shared by every
+  ## Event Log pane (one id), so its own listeners act on whichever is open.
+
+proc menuContainer(): Element =
+  ## The menu's container, made once: appended to the page and positioned under
+  ## the button that opens it.
+  result = document.getElementById(cstring FilterDropdownContainerId)
+  if not result.isNil:
+    return
+  result = document.createElement(cstring"div")
+  result.setAttribute(cstring"id", cstring FilterDropdownContainerId)
+  result.setAttribute(cstring"class", cstring"dropdown-container")
+  result.style.display = "none"
+  let menu = result
+  # A press inside does not move the focus, so a box clicked with the mouse
+  # leaves the focus where it was and the menu open.
+  menu.addEventListener(cstring"mousedown", proc(e: Event) =  # ir1-gate: propagation
+    e.preventDefault())
+  menu.addEventListener(cstring"keydown", proc(e: Event) =
+    let ev = cast[KeyboardEvent](e)
+    if ev.key != "Tab" or openMenu.button.isNil:
+      return
+    let edge = menuEdge(menu)
+    if ev.shiftKey and edge == -1:
+      # Back to `Filter`; the menu stays open, and Tab comes back in.
+      e.preventDefault()
+      openMenu.button.focus()
+    elif not ev.shiftKey and edge == 1:
+      # On past the menu, to what follows `Filter` on the page.
+      e.preventDefault()
+      let button = openMenu.button
+      openMenu.close(false)
+      focusAfter(button))
+  menu.addEventListener(cstring"focusout", proc(e: Event) =
+    let button = openMenu.button
+    if button.isNil: return
+    # Decided a frame later: a pick draws the menu again and removes the
+    # element that had the focus before `showDropdown` puts it back.
+    afterFrame(proc() =
+      if openMenu.button == button and not focusIsWithin(button, menu):
+        openMenu.close(false)))
+  document.body.appendChild(menu)
+
+# ---------------------------------------------------------------------------
 # Filter button setup
 # ---------------------------------------------------------------------------
 
@@ -204,13 +344,16 @@ proc setupFilterDropdown*(host: Element; vm: EventLogVM) =
   ## Wire the pane's filter button (`#category-image`) to the event-kind
   ## drop-down. The drop-down's container is appended once to the document
   ## (hidden) and placed under the button each time it opens; its content is
-  ## remounted from the ViewModel's selection on every change.
+  ## remounted from the ViewModel's selection on every change. How the
+  ## keyboard reaches it: "Keyboard and focus", above.
   let filterBtn = host.querySelector(cstring"#category-image")
   if filterBtn.isNil:
     console.warn(cstring"event_log: the filter button is not in the pane")
     return
+  if filterBtn.hasAttribute(cstring"data-ct-filter-menu"):
+    return  # already wired; a second set of listeners would open it twice
+  filterBtn.setAttribute(cstring"data-ct-filter-menu", cstring"wired")
   var open = false
-  var focused = false
 
   proc showDropdown()
 
@@ -245,16 +388,10 @@ proc setupFilterDropdown*(host: Element; vm: EventLogVM) =
 
   proc showDropdown() =
     let selection = vm.selectionOf
-    var container = document.getElementById(cstring FilterDropdownContainerId)
-    if container.isNil:
-      # Created once; a mousedown inside it does not blur the filter button,
-      # which keeps the menu open while a box is checked.
-      container = document.createElement(cstring"div")
-      container.setAttribute(cstring"id", cstring FilterDropdownContainerId)
-      container.setAttribute(cstring"class", cstring"dropdown-container")
-      container.addEventListener(cstring"mousedown", proc(e: Event) =  # ir1-gate: propagation
-        e.preventDefault())
-      document.body.appendChild(container)
+    let container = menuContainer()
+    # The menu is drawn again on every pick; the focus goes back to the same
+    # place in the new one (a tab, the switch or a box), not to the button.
+    let focusedAt = menuStopIndex(container)
     var rows: seq[FilterTagRow] = @[]
     for tag in EventTag:
       var kinds: seq[FilterKindRecord] = @[]
@@ -277,11 +414,20 @@ proc setupFilterDropdown*(host: Element; vm: EventLogVM) =
     let rect = filterBtn.getBoundingClientRect()
     container.style.position = "absolute"
     container.style.top = &"{rect.bottom + FilterDropdownTriggerGap}px"
-    container.style.left = &"{rect.left}px"
     container.style.zIndex = "1000".cstring
     container.style.display = "block"
+    # Right edge on the button's right edge, as the Columns menu beside it:
+    # the button sits at the toolbar's right end since 2026-12-14 (Find event,
+    # Filter, Columns), and a menu hung from its LEFT edge ran off the window.
+    # Measured once shown; never past the window's left edge.
+    let menuWidth = container.getBoundingClientRect().width
+    container.style.left = &"{max(0.0, rect.right - menuWidth)}px"
+    # And inside the window, as every drop-down (D-63, ui/keep_in_window):
+    # this list has no shared reveal, so it asks for the check itself.
+    keepInWindow(container)
     filterBtn.classList.add(cstring"open")
-    filterBtn.focus()
+    if focusedAt >= 0:
+      focusMenuStop(container, focusedAt)
 
   proc hideDropdown() =
     let container = document.getElementById(cstring FilterDropdownContainerId)
@@ -289,17 +435,39 @@ proc setupFilterDropdown*(host: Element; vm: EventLogVM) =
       container.style.display = "none"
     filterBtn.classList.remove(cstring"open")
 
-  filterBtn.addEventListener(cstring"focus", proc(e: Event) =
-    focused = true
-    showDropdown())
-  filterBtn.addEventListener(cstring"blur", proc(e: Event) =
-    if open or focused:
-      focused = false
-      open = false
-      hideDropdown())
+  proc closeMenu(focusButton: bool) =
+    if not open: return
+    open = false
+    if openMenu.button == filterBtn:
+      openMenu = OpenMenu()
+    hideDropdown()
+    if focusButton:
+      filterBtn.focus()
+
+  proc openMenuIn() =
+    ## Opens the menu and puts the focus on the chosen tab.
+    if not openMenu.button.isNil and openMenu.button != filterBtn:
+      openMenu.close(false)  # another pane's menu: one at a time
+    open = true
+    openMenu = OpenMenu(button: filterBtn, close: closeMenu)
+    setGlobalCloser(proc() = closeMenu(true))
+    showDropdown()
+    focusChosenTab(menuContainer())
+
+  # A click, or Enter / Space (which click a button), opens and closes it.
   filterBtn.addEventListener(cstring"click", proc(e: Event) =
-    open = not open
-    if not open and focused:
-      cast[Element](e.target).blur())
-  # Escape closes it with every other drop-down (`views/keyboard_focus`), by
-  # blurring the button: the button holds the focus while the menu is open.
+    if open: closeMenu(false)
+    else: openMenuIn())
+  filterBtn.addEventListener(cstring"keydown", proc(e: Event) =
+    let ev = cast[KeyboardEvent](e)
+    if ev.key == "ArrowDown" or (ev.key == "Tab" and not ev.shiftKey and open):
+      # ↓ opens it (or goes back into it); Tab from `Filter` goes into the
+      # open menu rather than past it.
+      e.preventDefault()
+      if open: focusChosenTab(menuContainer())
+      else: openMenuIn())
+  filterBtn.addEventListener(cstring"focusout", proc(e: Event) =
+    if not open: return
+    afterFrame(proc() =
+      if open and not focusIsWithin(filterBtn, menuContainer()):
+        closeMenu(false)))

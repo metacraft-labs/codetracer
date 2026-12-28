@@ -354,6 +354,12 @@ table.dataTable tbody tr:not(.active):hover
     border: CONTROL_BORDER_WIDTH solid SEGMENTED_TRACK_BORDER
     border-radius: CONTROL_RADIUS
 
+  // The tabs' own group, there only for screen readers (a tab list that
+  // holds just the tabs, #1075): it takes no box of its own, so the grid
+  // above still places each tab and the switch as before.
+  .ct-filter-tabs
+    display: contents
+
   // Enable/disable toggle — pushed to the far right
   //
   // The switch is the same as the Agent Activity settings' "Network access"
