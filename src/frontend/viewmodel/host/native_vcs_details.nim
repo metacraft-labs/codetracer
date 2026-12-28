@@ -15,6 +15,7 @@ import std/[os, osproc, streams, strutils]
 
 import ../platform/outcome
 import ../platform/vcs
+import ../../../common/git_process_env
 import ./native_vcs
 
 type
@@ -23,10 +24,12 @@ type
 proc runGit(repository: string; args: seq[string]): (bool, string) =
   ## `args` run by the system git, with the shared `NoIndexLockGitOptions`
   ## prefix every front-end git call carries (`platform/vcs`).
+  let line = nativeGitLine(repository, args)
+  if not line.ok: return (false, line.problem)
   try:
     let child = startProcess("git", workingDir = repository,
-                             args = noIndexLockGitArgs(args),
-                             options = {poUsePath})
+                             args = noIndexLockGitArgs(line),
+                             env = gitProcessEnv(gckRead, args), options = {poUsePath})
     let output = child.outputStream.readAll()
     discard child.errorStream.readAll()
     let code = child.waitForExit()

@@ -67,7 +67,8 @@
 ## the full index listing per git call, on the very thread it was meant to
 ## spare.
 
-import std/[algorithm, sequtils, strutils]
+import std/[algorithm, sequtils, sets, strutils]
+import ../common/git_args
 
 # ---------------------------------------------------------------------------
 # Content ids: form and classification (Content-Id §1)
@@ -599,6 +600,7 @@ const
     ("GIT_GLOB_PATHSPECS", "0"),
     ("GIT_NOGLOB_PATHSPECS", "0"),
     ("GIT_ICASE_PATHSPECS", "0"),
+    ("GIT_LITERAL_PATHSPECS", "0"),
     # Read-only commands such as `git status` opportunistically rewrite the
     # index they read. They only ever read a temporary copy here, but no
     # optional write is wanted anywhere in this recipe.
@@ -645,8 +647,8 @@ const StatDistrustTime* = 1'i64
   ## check is a file whose mtime is exactly the epoch (0), with every other
   ## compared stat field unchanged.
 
-proc gitCallOf(cwd: string; args: openArray[string]; indexFile = ""): GitCall =
-  ## The exact command ``runGit`` runs for ``args``.
+proc gitCallOf(cwd: string; line: GitCommandLine; indexFile = ""): GitCall =
+  ## The exact command ``runGit`` runs for ``line``.
   var env = PathspecEnvironment
   var argv = @["git"]
   if indexFile.len > 0:
@@ -655,11 +657,11 @@ proc gitCallOf(cwd: string; args: openArray[string]; indexFile = ""): GitCall =
     # a `sharedindex.*` file into the repository's git directory (and expire
     # old ones there). A temporary index is always written whole instead.
     argv.add ["-c", "core.splitIndex=false"]
-    # A filesystem monitor lets git skip the stat check entirely for entries
-    # it last reported unchanged, and a monitor that has not yet delivered an
-    # event is exactly the race `StatDistrustTime` closes. With it off, git
-    # drops the monitor's "valid" marks it read from the copy.
-    argv.add ["-c", "core.fsmonitor=false"]
+    # The filesystem monitor is off for every call (`git_args`). Here that
+    # also matters for the answer: a monitor lets git skip the stat check
+    # entirely for entries it last reported unchanged, and one that has not yet
+    # delivered an event is exactly the race `StatDistrustTime` closes. With it
+    # off, git drops the monitor's "valid" marks it read from the copy.
     # In a sparse checkout git CLEARS the skip-worktree mark of every entry
     # whose file is present while it reads the index, unless
     # `sparse.expectFilesOutsideOfPatterns` is true (git-config(1),
@@ -674,7 +676,7 @@ proc gitCallOf(cwd: string; args: openArray[string]; indexFile = ""): GitCall =
     # while the tests read the file. Set here, where the argv is built, so
     # every host runs git with it.
     argv.add ["-c", "sparse.expectFilesOutsideOfPatterns=true"]
-  GitCall(argv: argv & @args, cwd: cwd, env: env)
+  GitCall(argv: argv & line.args, cwd: cwd, env: env)
 
 proc stepOf(reply: GitReply; args: openArray[string]): GitStep =
   ## Turn every way a git command can fail into a sentence.
@@ -689,10 +691,57 @@ proc stepOf(reply: GitReply; args: openArray[string]): GitStep =
                    reply.stderr.strip())
   GitStep(ok: true, stdout: reply.stdout)
 
+proc askGit*(host: ContentIdHost; cwd: string; question: GitCommandLine): GitAnswer =
+  ## One question of `git_args.gitCommandLineOf`, asked through ``host``.
+  let reply = host.git(gitCallOf(cwd, question))
+  (code: (if reply.complete: reply.exitCode else: -1), output: reply.stdout)
+
+proc askGitVersion(host: ContentIdHost) =
+  if needsGitVersion(gckRead, []):
+    rememberGitVersion(askGit(host, "", gitVersionLine()))
+
+proc readGit*(host: ContentIdHost; cwd: string; args: openArray[string];
+              env: seq[(string, string)] = @[]): GitReply =
+  ## One read through ``host``. A call that is not to be made is a reply that
+  ## says why.
+  let line = gitCommandLineOf(gckRead, args, question, askGit(host, cwd, question))
+  if not line.ok:
+    return GitReply(exitCode: 1, stderr: line.problem, complete: true)
+  host.git(GitCall(argv: @["git"] & line.args, cwd: cwd, env: env))
+
+proc filterAnswers(host: ContentIdHost; cwd: string):
+    tuple[answers: seq[GitAnswer]; failure: string] =
+  ## The settings of the repository in ``cwd`` and of each one checked out inside
+  ## it, which this recipe's commands read as well: every one may define filters
+  ## (`git_args`).
+  var pending = @[cwd]
+  while pending.len > 0:
+    let dir = pending.pop()
+    result.answers.add askGit(host, dir, gitFilterNamesLine())
+    let args = @["ls-files", "-z", "-s"]
+    let listing = stepOf(host.git(gitCallOf(dir, gitCommandLineFor(gckRead, args))), args)
+    if not listing.ok:
+      return (@[], listing.failure)
+    for record in listing.stdout.split('\0'):
+      if not record.startsWith("160000 "): continue
+      let nested = dir & "/" & record[record.find('\t') + 1 .. ^1]
+      if host.pathExists(nested & "/.git"):
+        pending.add nested
+
 proc runGit(host: ContentIdHost; cwd: string; args: openArray[string];
             indexFile = ""): GitStep =
   ## Run one git command and turn every way it can fail into a sentence.
-  stepOf(host.git(gitCallOf(cwd, args, indexFile)), args)
+  var answers: seq[GitAnswer]
+  askGitVersion(host)
+  if readsFilters(gckRead, args) and gitRefusal().len == 0:
+    let asked = filterAnswers(host, cwd)
+    if asked.failure.len > 0:
+      return GitStep(failure: asked.failure)
+    answers = asked.answers
+  let line = gitCommandLineFor(gckRead, args, answers)
+  if not line.ok:
+    return GitStep(failure: "`git " & args.join(" ") & "` was not run: " & line.problem)
+  stepOf(host.git(gitCallOf(cwd, line, indexFile)), args)
 
 proc blobReadArgs(objectId: string): seq[string] =
   ## The command that reads one blob's content for ``manifest-v1-sha256``.
@@ -821,6 +870,33 @@ proc detectWorkingTreeConditions(host: ContentIdHost; toplevel, indexFile: strin
     if paths.len > 0:
       states.add NoContentIdState(condition: condition, paths: sortedUnique(paths))
   (true, states, "")
+
+proc filteredFile(host: ContentIdHost; toplevel: string):
+    tuple[path, filter, failure: string] =
+  ## A tracked file one of the repository's filters applies to, or an empty path.
+  let names = gitFilterNames(askGit(host, toplevel, gitFilterNamesLine()))
+  if not names.ok:
+    return ("", "", names.problem)
+  for name in names.names:
+    var plain = name.len > 0
+    for ch in name:
+      if ch notin {'a'..'z', 'A'..'Z', '0'..'9', '-', '_'}: plain = false
+    if plain:
+      let used = runGit(host, toplevel,
+        @["ls-files", "-z", "--", ":(top,attr:filter=" & name & ")"])
+      if not used.ok: return ("", "", used.failure)
+      let paths = nulRecords(used.stdout)
+      if paths.len > 0: return (paths[0], name, "")
+    else:
+      # A name a pathspec cannot spell: any file with some filter counts.
+      let all = runGit(host, toplevel, @["ls-files", "-z", "--", ":(top)"])
+      if not all.ok: return ("", "", all.failure)
+      let without = runGit(host, toplevel,
+        @["ls-files", "-z", "--", ":(top,attr:!filter)"])
+      if not without.ok: return ("", "", without.failure)
+      let free = nulRecords(without.stdout).toHashSet
+      for path in nulRecords(all.stdout):
+        if path notin free: return (path, name, "")
 
 proc detectUnmerged(host: ContentIdHost; toplevel, indexFile: string;
                     scope: openArray[string]):
@@ -952,6 +1028,10 @@ proc computeContentId*(host: ContentIdHost; repository: string;
     if problem.len > 0:
       return failed(problem)
 
+  askGitVersion(host)
+  if gitRefusal().len > 0:
+    return cannotCompute(algorithm, gitRefusal())
+
   let top = runGit(host, repository, @["rev-parse", "--show-toplevel"])
   if not top.ok:
     return failed("`" & repository & "` is not inside a git working tree: " &
@@ -1029,6 +1109,16 @@ proc computeContentId*(host: ContentIdHost; repository: string;
         if not aged.ok:
           return failed("could not set the temporary index's modification " &
                         "time: " & aged.error)
+        # CodeTracer runs no filter (`git_args`), and a commit does. Where one
+        # applies, the id would name other bytes than the commit records.
+        let filtered = filteredFile(host, toplevel)
+        if filtered.failure.len > 0:
+          return failed(filtered.failure)
+        if filtered.path.len > 0:
+          return cannotCompute(algorithm,
+            "`" & filtered.path & "` goes through a git filter (" &
+            filtered.filter & ") when it is committed, which CodeTracer does " &
+            "not run, so the content a commit would record is not known")
         # No pathspec: since git 2.0 `add --update` without one covers the
         # whole tree, which is what `-- :/` in §4.1 spells, and it stays so
         # under an inherited GIT_LITERAL_PATHSPECS that would make `:/` a

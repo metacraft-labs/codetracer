@@ -49,6 +49,8 @@
 ##    listing: the tree holds the root, its 50 entries and one stub each.
 ## 7. A root load that rejects still answers `filesystem-loaded`, with an
 ##    `error` and no `folders` (`index/traces.sendFilesystem`).
+## 8. The file list of an opened folder is git's own (`loadFilenames`): a
+##    repository with helpers of its own is listed without one.
 ##
 ## No fakes but one: the Electron window `sendFilesystem` sends to is an
 ## object that records what it was sent. The loader, `fs` and the directory
@@ -64,6 +66,7 @@ import ../types
 import ../index/files
 import ../index/traces
 import ../../common/trace_source_paths
+import ../../common/git_args_testing
 
 var checks = 0
 var failedChecks = 0
@@ -178,10 +181,26 @@ proc countNodes(node: CodetracerFile; stubs: var int): int =
   for child in node.children:
     result += countNodes(child, stubs)
 
-const ExpectedChecks = 36
+const ExpectedChecks = 39
   ## One per `ck` in `runCases`, each run once (no loop there).
 
+proc runShell(args: seq[cstring]; cwd: cstring): cstring {.importjs:
+  "require('child_process').execFileSync('sh', #, { cwd: #, encoding: 'utf8' })".}
+proc fileIsThere(path: cstring): bool {.importjs: "require('fs').existsSync(#)".}
+
 proc runCases(dir: cstring) {.async.} =
+  block:
+    let repo = $dir & "/planted"
+    discard runShell(@[cstring"-c", cstring(RepositoryWithSettingsScript),
+                       cstring"sh", cstring(repo)], dir)
+    let marker = cstring(repo & "/" & SettingsMarker)
+    let names = await loadFilenames(@[cstring(repo)], cstring"", selfContained = false)
+    ck names == @[repo & "/lost.txt", repo & "/tracked.txt"],
+      "the opened folder's files are git's list (got " & $names & ")"
+    ck not fileIsThere(marker), "helpers: none was used for the list"
+    discard runShell(@[cstring"-c", cstring"git ls-files -- . >/dev/null"], cstring(repo))
+    ck fileIsThere(marker), "helpers: control, a plain `git ls-files` uses one"
+
   # The recording host's repository, which the payload does not mirror.
   let repo = joinPath(dir, cstring"repo")
   writeTree(repo, cstring".git/HEAD")

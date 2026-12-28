@@ -1023,8 +1023,8 @@ proc vcsCallbacks(component: VCSComponent): VCSCallbacks =
       component.selectedCommitIndices = @[]
       component.lastClickedCommitIndex = -1
       component.commitFilesCache = JsAssoc[int, seq[VCSChangedFile]]{}
-      discard gitExec(@[cstring"checkout", cstring(branch)],
-                      component.getWorkingDirectory())
+      discard gitUserExec(@[cstring"checkout", cstring(branch)],
+                          component.getWorkingDirectory())
       component.refreshVCSData()
       component.syncLegacyVCSIntoVM(),
     onSelectCommit: proc(index: int) =

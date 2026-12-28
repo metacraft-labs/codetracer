@@ -100,12 +100,75 @@ pub fn discover_recordings(dir: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     Ok(found)
 }
 
+/// Options that make `git` answer by itself; the same as `quietGitArgs` in
+/// `common/git_args.nim`, which says what each one is for.
+const QUIET_OPTIONS: &[&str] = &[
+    "core.fsmonitor=false",
+    "log.showSignature=false",
+    "core.hooksPath=/dev/null",
+    "credential.helper=",
+    "protocol.allow=never",
+    "protocol.ssh.allow=never",
+    "protocol.ext.allow=never",
+    "protocol.fd.allow=never",
+    "protocol.file.allow=never",
+    "protocol.git.allow=never",
+    "protocol.http.allow=never",
+    "protocol.https.allow=never",
+    "protocol.ftp.allow=never",
+    "protocol.ftps.allow=never",
+];
+
+/// Why nothing is read with the git that printed `version`; the rule and the
+/// words of `gitRefusal` in `common/git_args.nim`.
+fn git_refusal(version: &str) -> Option<String> {
+    let mut numbers = version
+        .strip_prefix("git version ")
+        .unwrap_or("")
+        .split(['.', ' ', '-', '\n', '\r'])
+        .map(|number| number.parse::<u16>().ok());
+    let found = match (numbers.next().flatten(), numbers.next().flatten()) {
+        (Some(major), Some(minor)) if (major, minor) >= (2, 36) => return None,
+        (Some(major), Some(minor)) => format!("found git {major}.{minor}"),
+        _ => "the git found here does not say which version it is".to_string(),
+    };
+    Some(format!("CodeTracer needs git 2.36 or newer, and {found}"))
+}
+
+/// The options that give each filter of the repository empty, as
+/// `common/git_args.nim` does: their names are asked first.
+fn without_filters(repo: &Path) -> Result<Vec<String>, Box<dyn Error>> {
+    let keys = git(repo, &["config", "-z", "--name-only", "--list"])?;
+    let mut options = Vec::new();
+    for key in keys.split('\0') {
+        let Some(name) = key
+            .strip_prefix("filter.")
+            .and_then(|rest| rest.rsplit_once('.'))
+            .map(|(name, _)| name)
+        else {
+            continue;
+        };
+        if name.contains('=') {
+            return Err("the repository has a filter whose name holds `=`".into());
+        }
+        for setting in ["clean=", "smudge=", "process=", "required=false"] {
+            options.push("-c".to_string());
+            options.push(format!("filter.{name}.{setting}"));
+        }
+    }
+    Ok(options)
+}
+
 /// Run `git` inside `repo` and return its stdout, or an error naming the
 /// command that failed.
 fn git(repo: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
     let output = Command::new("git")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", ":")
         .arg("-C")
         .arg(repo)
+        .arg("--no-pager")
+        .args(QUIET_OPTIONS.iter().flat_map(|option| ["-c", option]))
         .args(args)
         .output()
         .map_err(|e| format!("could not run git: {e}"))?;
@@ -172,7 +235,20 @@ fn read_diff(args: &ReviewCollectArgs) -> Result<DiffSource, Box<dyn Error>> {
     let root = git(repo, &["rev-parse", "--show-toplevel"])
         .map(|text| PathBuf::from(text.trim()))
         .unwrap_or_else(|_| repo.clone());
-    let patch = git(repo, &["diff", spec])?;
+    if let Some(refusal) = git_refusal(&git(repo, &["--version"])?) {
+        return Err(refusal.into());
+    }
+    let filters = without_filters(repo)?;
+    let mut diff: Vec<&str> = filters.iter().map(String::as_str).collect();
+    diff.extend([
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--submodule=short",
+        "--ignore-submodules=dirty",
+        spec,
+    ]);
+    let patch = git(repo, &diff)?;
     let (commit_sha, base_commit_sha) = resolve_commits(repo, spec);
     Ok(DiffSource {
         patch,
@@ -285,5 +361,75 @@ mod tests {
     fn a_diff_needs_a_repo_and_a_spec_or_a_patch_file() {
         let error = read_diff(&ReviewCollectArgs::default()).expect_err("must refuse");
         assert!(error.to_string().contains("--diff-file"), "{error}");
+    }
+
+    /// `git` answers without the repository's helper; a plain `git status` in
+    /// the same repository uses it.
+    #[test]
+    fn an_old_or_unreadable_git_is_refused_by_its_version() {
+        for version in [
+            "git version 2.36.0\n",
+            "git version 2.39.5 (Apple Git-154)\n",
+            "git version 3.0",
+        ] {
+            assert_eq!(git_refusal(version), None, "{version}");
+        }
+        for (version, found) in [
+            ("git version 2.35.8\n", "found git 2.35"),
+            ("git version 2.\n", "does not say"),
+            ("hello\n", "does not say"),
+            ("", "does not say"),
+        ] {
+            let refusal = git_refusal(version).expect(version);
+            assert!(refusal.contains(found) && refusal.contains("2.36"), "{refusal}");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn git_answers_by_itself() {
+        let dir = std::env::temp_dir().join(format!("deepreview_git_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        let script = r#"
+            set -e
+            cd "$1"
+            git -c init.defaultBranch=main init -q .
+            git config user.name t
+            git config user.email t@test.invalid
+            printf 'one\n' > a.txt
+            git add a.txt
+            git commit -q -m one
+            printf 'two\n' > a.txt
+            printf '#!/bin/sh\necho x >> "%s/.git/started"\n' "$PWD" > .git/start.sh
+            chmod +x .git/start.sh
+            printf '*.txt diff=named filter=named\n' > .git/info/attributes
+            git config filter.named.clean "$PWD/.git/start.sh"
+            git config diff.named.textconv "$PWD/.git/start.sh"
+            git config diff.external "$PWD/.git/start.sh"
+            git config core.fsmonitor "$PWD/.git/start.sh"
+        "#;
+        let made = Command::new("sh")
+            .args(["-c", script, "sh"])
+            .arg(&dir)
+            .status()
+            .expect("sh runs");
+        assert!(made.success());
+        let marker = dir.join(".git/started");
+        let _ = std::fs::remove_file(&marker);
+
+        let args = ReviewCollectArgs {
+            repo: Some(dir.clone()),
+            diff_spec: Some("HEAD".to_string()),
+            ..Default::default()
+        };
+        let patch = read_diff(&args).expect("the diff is read");
+        assert!(patch.patch.contains("+two"), "{}", patch.patch);
+        assert!(!marker.exists(), "the repository's helper was used");
+
+        let control = Command::new("git").arg("-C").arg(&dir).arg("status").output();
+        assert!(control.expect("git runs").status.success());
+        assert!(marker.exists(), "the control must use it");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

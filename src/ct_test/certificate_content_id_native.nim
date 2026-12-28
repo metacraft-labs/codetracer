@@ -8,6 +8,7 @@
 import std/[os, tempfiles, times]
 
 import runquota_process
+import ../common/git_args
 
 import certificate_content_id
 
@@ -22,6 +23,8 @@ const
 proc nativeGitRunner(captureLimit: int): ContentGitRunner =
   result = proc(call: GitCall): GitReply {.closure, gcsafe.} =
     var env: seq[string]
+    for (key, value) in gitCallEnv(gckRead, call.argv[1 .. ^1]):
+      env.add key & "=" & value
     for (key, value) in call.env:
       env.add key & "=" & value
     try:

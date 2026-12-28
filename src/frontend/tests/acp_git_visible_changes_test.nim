@@ -43,6 +43,7 @@
 include ../index/ipc_subsystems/acp_ipc
 
 import std/[algorithm, sequtils]
+import ../../common/git_args_testing
 
 var checks = 0
 var failedChecks = 0
@@ -163,8 +164,25 @@ proc runCases() =
   discard git(repo, "status", "--porcelain")
   ck indexInode(repo) != before,
      "control: a plain `git status` does rewrite this index"
+  # The same reads in a repository with helpers of its own.
+  let settings = workspace & "/settings"
+  discard execFileRaw(cstring"sh", @[cstring"-c",
+    cstring(RepositoryWithSettingsScript), cstring"sh", cstring(settings)],
+    cstring(workspace))
+  proc started(): bool =
+    nodeFs.existsSync(cstring(settings & "/" & SettingsMarker)).to(bool)
+  chdir(cstring(settings))
+  try:
+    ck gitVisibleChanges().mapIt($it) == @[settings & "/tracked.txt"],
+       "settings: the changed file is listed"
+    discard gitFileAtHead(cstring(settings & "/lost.txt"))
+    ck not started(), "helpers: none was used"
+  finally:
+    chdir(original)
+  discard git(settings, "status", "--porcelain")
+  ck started(), "helpers: control, a plain `git status` uses one"
 
-const ExpectedChecks = 8
+const ExpectedChecks = 11
 
 try:
   runCases()

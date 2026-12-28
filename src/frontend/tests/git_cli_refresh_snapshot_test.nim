@@ -210,7 +210,10 @@ proc runCases() {.async.} =
       ($which).strip()
     let slowBin = workspace & "/slow-bin"
     makeDir(slowBin)
-    writeText(slowBin & "/git", "#!/bin/sh\nsleep 0.2\nexec '" & gitPath & "' \"$@\"\n")
+    # The short question before `status` (which filters the settings name) is
+    # not slowed down: the ticks below count the two reads.
+    writeText(slowBin & "/git",
+      "#!/bin/sh\ncase \" $* \" in *\" --name-only --list \"*) ;; *) sleep 0.2 ;; esac\nexec '" & gitPath & "' \"$@\"\n")
     discard nodeFs.chmodSync(cstring(slowBin & "/git"), 0o755)
     let savedPath = $getEnv(cstring"PATH")
     setEnv(cstring"PATH", cstring(slowBin & ":" & savedPath))
@@ -399,7 +402,8 @@ proc runCases() {.async.} =
        answers[1][0] == EmptyRefreshSnapshot,
        "folderless before the follow-up: both answers are not current (" &
        $answers.len & " answers)"
-    ck invoked() == 2,
+    # Two reads, and the question about the filters that goes before `status`.
+    ck invoked() == 3,
        "folderless before the follow-up: only the first check's two reads ran git (" &
        $invoked() & " invocations)"
 

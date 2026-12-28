@@ -22,9 +22,13 @@ from ../platform_host import
   capProcessArbitraryPrograms, capVcsRead, capVcsWrite, ProcessSpec, Platform,
   PlatformOutcome, PlatformFutureT, ProcessRunResult, Nothing, process, fs, vcs,
   succeededExit, onComplete, pkTimeout, pkFailed, noIndexLockGitArgs, `$`,
+  GitCallKind, gitCallEnv, GitAnswer, GitCommandLine, gitCommandLineFor,
+  GitFilterNamesArgs, readsFilters, ok, needsGitVersion, rememberGitVersion,
+  gitRefusal,
   VcsStatus, resolvedErr, drainPlatformCallbacks
 
 import std/tables
+import ../../common/git_version_queue
 
 import ../viewmodel/viewmodels/no_project_folder
 export no_project_folder.NoProjectFolderText
@@ -99,7 +103,8 @@ proc remember(key: string; value: tuple[output: string, ok: bool]) =
     gitRedraw()
 
 
-proc runGit(args: seq[cstring]; cwd: cstring): tuple[output: string, ok: bool] =
+proc runGit(args: seq[cstring]; cwd: cstring;
+            kind: GitCallKind): tuple[output: string, ok: bool] =
   ## One git invocation, through the platform facade.
   ##
   ## NS1: this used to be `require('child_process').execFileSync` inline, which
@@ -143,7 +148,27 @@ proc runGit(args: seq[cstring]; cwd: cstring): tuple[output: string, ok: bool] =
   var plain: seq[string] = @[]
   for arg in args:
     plain.add $arg
-  let argv = noIndexLockGitArgs(plain)
+  var answers: seq[GitAnswer]
+  if needsGitVersion(kind, plain):
+    let asked = runGit(@[cstring"--version"], cwd, gckRead)
+    if not asked.ok:
+      return ("", false)
+    rememberGitVersion((code: 0, output: asked.output))
+  if kind == gckRead and gitRefusal().len > 0:
+    return ("", false)
+  if readsFilters(kind, plain):
+    # The names of the repository's filters first, by the same way: not there
+    # yet, or not to be had, is the answer of this call too.
+    var question: seq[cstring] = @[]
+    for a in GitFilterNamesArgs: question.add cstring(a)
+    let asked = runGit(question, cwd, gckRead)
+    if not asked.ok:
+      return ("", false)
+    answers.add (code: 0, output: asked.output)
+  let line = gitCommandLineFor(kind, plain, answers)
+  if not line.ok:
+    return ("", false)
+  let argv = noIndexLockGitArgs(line)
   let key = memoKey("run", args, cwd)
   if gitInFlight.hasKey(key):
     # A call for this exact question is already out. Issuing a second one here
@@ -155,6 +180,7 @@ proc runGit(args: seq[cstring]; cwd: cstring): tuple[output: string, ok: bool] =
   let future = ctPlatform().process.run(ProcessSpec(
     command: "git",
     args: argv,
+    env: gitCallEnv(kind, plain),
     workingDir: (if cwd.isNil: "" else: $cwd),
     timeoutMs: gitTimeoutMs))
   let outcome = ctAwaitSync(future)
@@ -179,9 +205,16 @@ proc runGit(args: seq[cstring]; cwd: cstring): tuple[output: string, ok: bool] =
   if gitMemo.hasKey(key): gitMemo[key] else: ("", false)
 
 proc gitExec*(args: seq[cstring], cwd: cstring): cstring =
-  ## Run a git command in the given working directory.
+  ## Run a git command that only reads in the given working directory.
   ## Returns the trimmed stdout output, or an empty string on error.
-  let (output, ok) = runGit(args, cwd)
+  let (output, ok) = runGit(args, cwd, gckRead)
+  if not ok:
+    return cstring""
+  output.strip().cstring
+
+proc gitUserExec*(args: seq[cstring], cwd: cstring): cstring =
+  ## `gitExec` for a command the user started that changes something.
+  let (output, ok) = runGit(args, cwd, gckUser)
   if not ok:
     return cstring""
   output.strip().cstring
@@ -202,7 +235,8 @@ proc gitExec*(args: seq[cstring], cwd: cstring): cstring =
 # `execFileSync`.
 # ---------------------------------------------------------------------------
 
-proc gitReadLater*(args: seq[cstring]; cwd: cstring; done: proc(output: cstring)) =
+proc gitReadLater*(args: seq[cstring]; cwd: cstring; done: proc(output: cstring);
+                   answers: seq[GitAnswer] = @[]) =
   ## Run one git command in `cwd` and call `done` exactly once with what
   ## `gitExec` would have returned for it.
   ##
@@ -222,11 +256,35 @@ proc gitReadLater*(args: seq[cstring]; cwd: cstring; done: proc(output: cstring)
   var plain: seq[string] = @[]
   for arg in args:
     plain.add $arg
+  if needsGitVersion(gckRead, plain):
+    afterGitVersion(
+      proc(told: proc(answer: GitAnswer; problem: string)) =
+        gitReadLater(@[cstring"--version"], cwd, proc(output: cstring) =
+          told((code: (if output.len > 0: 0 else: 1), output: $output), "")),
+      proc(problem: string) =
+        if problem.len > 0: answer(cstring"")
+        else: gitReadLater(args, cwd, answer, answers))
+    return
+  if readsFilters(gckRead, plain) and answers.len == 0 and gitRefusal().len == 0:
+    # The names of the repository's filters first.
+    var question: seq[cstring] = @[]
+    for a in GitFilterNamesArgs: question.add cstring(a)
+    gitReadLater(question, cwd, proc(output: cstring) =
+      if output.len == 0:
+        answer(cstring"")   # every repository has settings: none is no answer
+      else:
+        gitReadLater(args, cwd, answer, @[(code: 0, output: $output)]))
+    return
+  let line = gitCommandLineFor(gckRead, plain, answers)
+  if not line.ok:
+    answer(cstring"")
+    return
   let future =
     try:
       ctPlatform().process.runLater(ProcessSpec(
         command: "git",
-        args: noIndexLockGitArgs(plain),
+        args: noIndexLockGitArgs(line),
+        env: gitCallEnv(gckRead, plain),
         workingDir: (if cwd.isNil: "" else: $cwd),
         timeoutMs: gitTimeoutMs))
     except:
@@ -511,7 +569,7 @@ proc gitFileText*(revision, path, cwd: cstring): cstring =
   # file's content is not a command's output — a blob whose last line is blank
   # must come back with it.
   let (output, ok) = runGit(
-    @[cstring"show", cstring($revision & ":" & $path)], cwd)
+    @[cstring"show", cstring($revision & ":" & $path)], cwd, gckRead)
   if not ok:
     return cstring""
   cstring(stripTrailingNewline(output))

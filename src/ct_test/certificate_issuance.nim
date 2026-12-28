@@ -170,6 +170,7 @@ import std/[algorithm, atomics, options, os, sequtils, sets, strutils, tables,
 
 import contracts
 import certificate
+import ../common/git_args
 import ../common/project_definitions/model as project_model
 import incremental/native_readfiles
 import incremental/io_mon_capture
@@ -465,8 +466,7 @@ proc probeGit(host: ContentIdHost; cwd: string;
               args: openArray[string]): GitReply =
   ## One read-only git call. ``GIT_OPTIONAL_LOCKS=0`` stops ``git status``
   ## from opportunistically rewriting the user's index while it reads it.
-  host.git(GitCall(argv: @["git"] & @args, cwd: cwd,
-                   env: @[("GIT_OPTIONAL_LOCKS", "0")]))
+  readGit(host, cwd, args, @[("GIT_OPTIONAL_LOCKS", "0")])
 
 proc replyProblem(args: openArray[string]; reply: GitReply): string =
   ## Why ``reply`` is not an answer, or ``""`` when it is one.

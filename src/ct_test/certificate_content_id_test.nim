@@ -21,6 +21,7 @@ import std/[algorithm, os, osproc, random, sequtils, streams, strutils, times,
 
 import certificate_content_id
 import certificate_content_id_native
+import ../common/git_args_testing
 
 const
   EmptyTreeSha1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -188,6 +189,46 @@ proc sparseRepo(mode: seq[string]): string =
 # ---------------------------------------------------------------------------
 
 suite "content ids (Content-Id.md)":
+
+  test "an id is computed without the repository's helpers":
+    let repo = suiteDir / "settings"
+    let (made, code) = execCmdEx("sh -c " & quoteShell(RepositoryWithSettingsScript) &
+                                 " sh " & quoteShell(repo))
+    checkpoint(made)
+    check code == 0
+    for state in [workingTreeState(), indexState(), commitState("HEAD")]:
+      let computed = computeContentId(host, repo, state, caGitTreeSha1)
+      checkpoint(computed.reason)
+      check computed.outcome == cioComputed
+    check not fileExists(repo / SettingsMarker)
+    # The control: a plain git in the same repository does use one.
+    discard execCmdEx("git -C " & quoteShell(repo) & " status --porcelain")
+    check fileExists(repo / SettingsMarker)
+
+  test "a working tree with files that go through a filter has no id here":
+    # A commit would record what the filter makes of them, and CodeTracer runs
+    # none. The staged content is what the index holds, so it has one.
+    let repo = suiteDir / "filtered"
+    let (made, code) = execCmdEx("sh -c " & quoteShell(RepositoryWithSettingsScript) &
+                                 " sh " & quoteShell(repo) & " filter")
+    checkpoint(made)
+    check code == 0
+    let worktree = computeContentId(host, repo, workingTreeState(), caGitTreeSha1)
+    check worktree.outcome == cioCannotCompute
+    checkpoint(worktree.reason)
+    check "goes through a git filter (a.b)" in worktree.reason
+    check computeContentId(host, repo, indexState(), caGitTreeSha1).outcome == cioComputed
+    check not fileExists(repo / SettingsMarker)
+    # A filter the user has and this repository does not use changes nothing.
+    let plain = newRepo()
+    put(plain, "a.txt", "a1\n")
+    commitAll(plain)
+    discard git(plain, "config", "filter.lfs.clean", "false")
+    check computeContentId(host, plain, workingTreeState(), caGitTreeSha1).outcome ==
+      cioComputed
+    put(plain, ".gitattributes", "*.txt filter=lfs\n")
+    check computeContentId(host, plain, workingTreeState(), caGitTreeSha1).outcome ==
+      cioCannotCompute
 
   test "the content id is the tree a commit of the tested state records":
     let repo = newRepo()

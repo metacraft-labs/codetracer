@@ -46,6 +46,11 @@ import std/[algorithm, strutils]
 
 import ./outcome
 import ./capabilities
+import ../../../common/git_args
+export GitCallKind, gitCallEnv, GitAnswer, GitCommandLine, gitCommandLineOf,
+  gitCommandLineFor, gitFilterNamesLine, GitFilterNamesArgs, readsFilters,
+  gitVersionLine, GitVersionArgs, needsGitVersion, rememberGitVersion, gitRefusal,
+  git_args.ok, git_args.args, git_args.problem
 import ../../../ct_test/certificate_content_id
 
 export outcome
@@ -343,13 +348,15 @@ const
     ## is why the prefix goes on every invocation rather than on a list of
     ## "read" subcommands that would need keeping in step with every caller.
 
-func noIndexLockGitArgs*(args: openArray[string]): seq[string] =
+func noIndexLockGitArgs*(line: GitCommandLine): seq[string] =
   ## `args` — a git command line WITHOUT the program name, the subcommand
   ## first — preceded by `NoIndexLockGitOptions`. The one way the front-ends
   ## and the container facade build a git argv, so no call site can forget
-  ## the options (see `NoIndexLockGitOptions` for why they matter).
+  ## the options (see `NoIndexLockGitOptions` for why they matter). Also
+  ## `common/git_args`' arguments of the `kind` the caller names: no default, so
+  ## none is taken for a read by omission. Start it with `gitCallEnv`.
   result = @NoIndexLockGitOptions
-  result.add args
+  result.add line.args
 
 proc contentIdRefusal*(profile: PlatformProfile): PlatformOutcome[VcsContentId] =
   ## The refusal of a host whose profile lacks `ContentIdRequires`, naming
@@ -406,7 +413,7 @@ proc contentIdOver*(host: ContentIdHost; profile: PlatformProfile;
     # must not read as a missing git). Judged by git ANSWERING, not by one
     # host's spelling of "could not launch": node reports a missing program
     # as a spawn error, the native process bridge as exit status 127.
-    let probe = host.git(GitCall(argv: @["git", "--version"], cwd: ""))
+    let probe = readGit(host, "", GitVersionArgs)
     if probe.exitCode != 0 or not probe.stdout.startsWith("git version"):
       return succeeded(cannotComputeContentId(algorithm,
         "git cannot be run on this host" &
@@ -535,9 +542,9 @@ proc declaredScopesOver*(host: ContentIdHost; profile: PlatformProfile;
   ## `git config` exits 1 when no key matches: nothing is declared.
   if not profile.hasAll(DeclaredScopesRequires):
     return declaredScopesRefusal(profile)
-  var argv = @["git"]
-  argv.add DeclaredScopesGitArgs
-  let reply = host.git(GitCall(argv: argv, cwd: repository))
+  let reply = readGit(host, repository, DeclaredScopesGitArgs)
+  if gitRefusal().len > 0:
+    return failed[VcsDeclaredScopes](pkNotSupported, gitRefusal())
   if reply.exitCode < 0:
     return failed[VcsDeclaredScopes](pkFailed,
       "git could not be run to read the declared certificate scopes",

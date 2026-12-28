@@ -48,6 +48,7 @@ when not defined(js):
 
 import std/[jsffi, strutils]
 
+import ../../../common/git_args
 import ../../../ct_test/certificate_content_id
 import ../../../ct_test/certificate_store_roots
 
@@ -243,6 +244,8 @@ proc spawnArguments(call: GitCall): tuple[argv: seq[cstring];
                                           env: seq[seq[cstring]]] =
   for a in call.argv:
     result.argv.add cstring(a)
+  for (key, value) in gitCallEnv(gckRead, call.argv[1 .. ^1]):
+    result.env.add @[cstring(key), cstring(value)]
   for (key, value) in call.env:
     result.env.add @[cstring(key), cstring(value)]
 

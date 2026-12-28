@@ -3,6 +3,7 @@ import
   electron_vars, config, tab_answers, window_routing, source_reads,
   ../[ types, lang ],
   ../lib/[ jslib, electron_lib ],
+  ../../common/git_args,
   ../../common/[ ct_logging, trace_source_paths ]
 
 type FileFilter = ref object
@@ -887,6 +888,31 @@ proc collectDirectoryFilenamesRelative(
       return
     await collectDirectoryFilenamesRelative(root, nodePath.join(path, entry), res, limit)
 
+proc execFileText(program: cstring, args: seq[cstring], cwd: cstring,
+                  env: seq[seq[cstring]]): Future[JsObject] {.importjs: """
+(new Promise(resolve => {
+  require('child_process').execFile(#, #, { cwd: #, maxBuffer: 5000000,
+      env: Object.assign({}, process.env, Object.fromEntries(#)) },
+    (err, stdout) => resolve(err ? null : stdout));
+}))""".}
+
+proc gitText(path: cstring, args: seq[string]): Future[JsObject] {.async.} =
+  ## What git prints for a read in the folder `path`; null when it failed or was
+  ## not made.
+  if needsGitVersion(gckRead, args):
+    let version = await gitText(path, @GitVersionArgs)
+    if not version.isNull:
+      rememberGitVersion((code: 0, output: $version.to(cstring)))
+  let line = gitCommandLineFor(gckRead, args)
+  if not line.ok:
+    return jsNull
+  var argv: seq[cstring] = @[]
+  for arg in line.args: argv.add cstring(arg)
+  var env: seq[seq[cstring]] = @[]
+  for (name, value) in gitCallEnv(gckRead, args):
+    env.add @[cstring(name), cstring(value)]
+  return await execFileText(cstring"git", argv, path, env)
+
 proc loadFilenames*(paths: seq[cstring], traceFolder: cstring, selfContained: bool): Future[seq[string]] {.async.} =
   var res: seq[string] = @[]
 
@@ -897,15 +923,12 @@ proc loadFilenames*(paths: seq[cstring], traceFolder: cstring, selfContained: bo
       # to a local owned cstring before passing into the closures.
       let path = pathLent
       try:
-        let repoCheck =
-          await childProcessExec(cstring(&"git rev-parse --show-toplevel"), js{cwd: path})
-        let errRoot = repoCheck[2]
-        if errRoot.isNil:
+        let repoCheck = await gitText(path, @["rev-parse", "--show-toplevel"])
+        if not repoCheck.isNull:
           let pathPrefix = path.stripLastChar(cstring"/")
-          let (stdout, stderr, err) =
-            await childProcessExec(cstring(&"git ls-files -- ."), js{cwd: path})
-          if err.isNil:
-            res = res.concat(($stdout).splitLines().filterIt(it.len > 0).mapIt($pathPrefix & "/" & it))
+          let listed = await gitText(path, @["ls-files", "--", "."])
+          if not listed.isNull:
+            res = res.concat(($listed.to(cstring)).splitLines().filterIt(it.len > 0).mapIt($pathPrefix & "/" & it))
       except:
         discard
     if res.len == 0:

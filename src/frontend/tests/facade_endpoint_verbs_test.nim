@@ -87,12 +87,13 @@ import ../viewmodel/host/container_platform
 import ../index/facade_endpoint
 import ../index/content_id_service
 import ../index/content_id_worker
+import ../../common/[git_args, git_args_testing]
 
 # +2 on 2026-12-03: `capOpenAgentHarborTask` (b6cc0b052, "open an Agent Harbor
 # session in Agent Harbor") is one more capability the tabbed profile lacks, and
 # "the composed profile still explains every absence" checks each absence twice
 # (a degradation is declared, and it is not the placeholder).
-const ExpectedAssertions = 1033
+const ExpectedAssertions = 1056
 var counted = 0
 var failedChecks = 0
 
@@ -163,6 +164,8 @@ proc nodeRequire(module: cstring): JsObject {.importjs: "require(#)".}
 proc setEnv(name, value: cstring) {.importjs: "process.env[#] = #".}
 
 proc unsetEnv(name: cstring) {.importjs: "delete process.env[#]".}
+proc nodeEnvPath(): cstring {.importjs: "(process.env.PATH)".}
+proc setNodeEnvPath(value: cstring) {.importjs: "(process.env.PATH = #)".}
 proc isMainThread(): bool {.importjs: "require('worker_threads').isMainThread".}
 proc thisBundle(): cstring {.importjs: "(__filename)@".}
 
@@ -916,6 +919,58 @@ proc main() {.async.} =
       ck indexInode(diffRepo) == diffBefore
       ck not nodeFs.existsSync(cstring(diffRepo & "/.git/index.lock")).to(bool)
       ck (await controlRewritesIndex(diffRepo, diffBefore))
+
+    test "no verb uses the repository's helpers":
+      let repo = workspace & "/settings-repo"
+      ck (await runScript(workspace, "set -- sh '" & repo & "'; shift\n" &
+                          RepositoryWithSettingsScript)).exit.exitCode == 0
+      let marker = cstring(repo & "/" & SettingsMarker)
+      let status = decodeVcsStatus(
+        (await payloadOf("vcs.status", %*{"repository": repo})))
+      ck status.changes.len == 1
+      ck "+three" in decodeText((await payloadOf("vcs.diff", %*{
+        "repository": repo, "paths": [], "staged": false, "contextLines": 3})))
+      ck (await answer("vcs.stage", %*{
+        "repository": repo, "paths": ["tracked.txt"]})).ok
+      ck (await answer("vcs.unstage", %*{
+        "repository": repo, "paths": ["tracked.txt"]})).ok
+      ck not nodeFs.existsSync(marker).to(bool)
+      # The control: a plain git in the same repository does use one.
+      ck (await runScript(repo, "git status --porcelain")).exit.exitCode == 0
+      ck nodeFs.existsSync(marker).to(bool)
+
+    test "with a git that is too old no verb reads, and says which it found":
+      let repo = workspace & "/settings-repo"
+      let bin = workspace & "/old-bin"
+      ck (await runScript(workspace, "mkdir -p '" & bin & "' && printf " &
+        "'#!/bin/sh\\necho \"$*\" >> \"%s/asked\"\\necho git version nonsense\\n' '" &
+        workspace & "' > '" & bin & "/git' && chmod +x '" & bin & "/git'")).exit.exitCode == 0
+      let path = $nodeEnvPath()
+      setNodeEnvPath(cstring(bin & ":" & path))
+      forgetGitVersion()
+      var frames: seq[ReplyFrame]
+      frames.add (await answer("vcs.status", %*{"repository": repo}))
+      frames.add (await answer("vcs.isRepository", %*{"path": repo}))
+      frames.add (await answer("vcs.diff", %*{
+        "repository": repo, "paths": [], "staged": false, "contextLines": 3}))
+      setNodeEnvPath(cstring(path))
+      forgetGitVersion()
+      for frame in frames:
+        ck not frame.ok
+        ck "needs git 2.36 or newer" in frame.errorMessage
+        ck "does not say which version" in frame.errorMessage
+      let asked = $(nodeFs.readFileSync(cstring(workspace & "/asked"), cstring"utf8").to(cstring))
+      ck asked.count('\n') == 1 and "--version" in asked
+
+    test "vcs.commit runs the project's pre-commit hook, which may clone":
+      let repo = (await staleStatRepository("hooked"))
+      ck (await runScript(repo, "printf '#!/bin/sh\\ngit clone -q \"file://$PWD/.git\" .git/cloned && touch .git/hook-ran\\n' " &
+        "> .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && " &
+        "git config user.name t && git config user.email t@test.invalid && " &
+        "echo two > tracked.txt && git add tracked.txt")).exit.exitCode == 0
+      ck (await answer("vcs.commit", %*{"repository": repo,
+        "message": "with the hook", "authorName": "", "authorEmail": ""})).ok
+      ck nodeFs.existsSync(cstring(repo & "/.git/hook-ran")).to(bool)
 
   # ---------------------------------------------------------------------------
   # 5b. vcs.contentId — SB-2a: the content facts W, H and S, and the store roots

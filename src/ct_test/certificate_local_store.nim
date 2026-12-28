@@ -87,6 +87,7 @@ import certificate_content_id
 import certificate_content_id_native
 import certificate_store
 import certificate_store_roots_native
+import ../common/git_args
 
 export certificate_store_roots_native
 
@@ -551,9 +552,8 @@ proc isInside(path, ancestor: string): bool =
 proc repositoryToplevel(workspaceRoot: string): string =
   ## The repository's top level, or ``""`` when there is none.
   let host = nativeContentIdHost()
-  let reply = host.git(GitCall(
-    argv: @["git", "rev-parse", "--show-toplevel"], cwd: workspaceRoot,
-    env: @[("GIT_OPTIONAL_LOCKS", "0")]))
+  let reply = readGit(host, workspaceRoot, ["rev-parse", "--show-toplevel"],
+                      @[("GIT_OPTIONAL_LOCKS", "0")])
   if reply.exitCode != 0 or not reply.complete:
     return ""
   reply.stdout.strip()

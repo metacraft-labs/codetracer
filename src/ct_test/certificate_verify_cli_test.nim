@@ -44,6 +44,7 @@ import certificate_store
 import certificate_content_id
 import certificate_content_id_native
 import certificate_verify_cli
+import ../common/git_args_testing
 import ct_test
 
 const
@@ -313,6 +314,23 @@ proc contentDir(store: Store; content: string): string =
 # ---------------------------------------------------------------------------
 
 suite "ct test verify (CTC-3f)":
+
+  test "verifying uses no helper of the repository":
+    let repo = scratchRoot / "settings"
+    let made = runIn(scratchRoot, "sh",
+                     ["-c", RepositoryWithSettingsScript, "sh", repo])
+    checkpoint(made.stderr)
+    check made.code == 0
+    # Nothing covers it, which is known only after its content was read.
+    for state in [@["--worktree"], @["--staged"], @["--commit", "HEAD"]]:
+      let (ran, report) = verifyJson(repo, state)
+      checkpoint(state.join(" ") & ": " & ran.stderr)
+      check ran.code != 0
+      check report{"content"}.getStr.len > 0
+      check not fileExists(repo / SettingsMarker)
+    # The control: a plain git in the same repository does use one.
+    discard gitOk(repo, "status", "--porcelain")
+    check fileExists(repo / SettingsMarker)
 
   test "the usage text documents verify, its exit codes and the one-line hook":
     let usage = ctTestUsageMessage()

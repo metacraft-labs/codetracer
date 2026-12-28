@@ -53,6 +53,9 @@
 ## directory exists" answers the wrong question.
 
 import std/[monotimes, os, osproc, streams, strutils, times]
+
+import ./git_args
+import ./git_process_env
 when defined(windows):
   import std/winlean
 else:
@@ -164,9 +167,15 @@ proc codetracerCheckoutRoot*(): string =
       return ""
     dir = parent
 
+proc startGit(root: string; line: GitCommandLine): Process =
+  startProcess("git", workingDir = root, args = line.args,
+               env = gitProcessEnv(gckRead, []),
+               options = {poUsePath, poStdErrToStdOut})
+
 proc gitOutput(root: string; args: seq[string]): tuple[output: string, code: int] =
-  let p = startProcess("git", workingDir = root, args = args,
-    options = {poUsePath, poStdErrToStdOut})
+  let line = nativeGitLine(root, args)
+  if not line.ok: return (line.problem, 1)
+  let p = startGit(root, line)
   defer: p.close()
   result.output = p.outputStream.readAll()
   result.code = p.waitForExit()
@@ -204,8 +213,9 @@ proc replaySourceFingerprint*(root: string): string =
     var input = ""
     for i in 2 ..< args.len:
       input.add(args[i] & '\0' & hashes[i - 2] & '\n')
-    let p = startProcess("git", workingDir = root,
-      args = ["hash-object", "--stdin"], options = {poUsePath})
+    let line = nativeGitLine(root, @["hash-object", "--stdin"])
+    if not line.ok: return ""
+    let p = startGit(root, line)
     defer: p.close()
     p.inputStream.write(input)
     p.inputStream.close()

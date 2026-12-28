@@ -16,6 +16,7 @@ import ../platform/outcome
 import ../platform/capabilities
 import ../platform/vcs
 import ../../../ct_test/certificate_content_id_native
+import ../../../common/git_process_env
 
 export vcs
 
@@ -30,7 +31,8 @@ const GitLogFormat* =
   ## One commit per record (`%x1e`), its fields split by `%x1f`, as
   ## `parseGitLog` reads them.
 
-proc runGit*(repository: string; args: seq[string]): PlatformOutcome[string] =
+proc runGitAs(kind: GitCallKind; repository: string;
+              args: seq[string]): PlatformOutcome[string] =
   ## `git <args>` in `repository`, to completion: its output, or why not.
   ## A plain call with no futures and no closures, so the VCS pane's read can
   ## run it on a thread of its own (`vcs_refresh_worker`) as well as through
@@ -38,10 +40,19 @@ proc runGit*(repository: string; args: seq[string]): PlatformOutcome[string] =
   ##
   ## Every argv starts with `NoIndexLockGitOptions`: a refresh must never
   ## write the index, nor take its lock (see that constant).
+  var asked: GitAnswer
+  let line = gitCommandLineOf(kind, args, question,
+    (asked = askNativeGit(repository, question); asked))
+  if asked.code < 0:
+    return failed[string](pkNotFound, "git is not available", asked.output)
+  if not line.ok:
+    if gitRefusal().len > 0 and kind == gckRead:
+      return failed[string](pkNotSupported, gitRefusal())
+    return failed[string](pkFailed, "git " & args.join(" ") & " failed", line.problem)
   try:
     let child = startProcess("git", workingDir = repository,
-                             args = noIndexLockGitArgs(args),
-                             options = {poUsePath})
+                             args = noIndexLockGitArgs(line),
+                             env = gitProcessEnv(kind, args), options = {poUsePath})
     # READ BEFORE WAITING. A child that writes more than a pipe holds (64 KiB
     # on Linux) blocks until someone reads, so `waitForExit` first never
     # returns: `git log --max-count=50` with commit bodies is well past that
@@ -58,6 +69,14 @@ proc runGit*(repository: string; args: seq[string]): PlatformOutcome[string] =
       succeeded(output)
   except CatchableError as err:
     failed[string](pkNotFound, "git is not available", err.msg)
+
+proc runGit*(repository: string; args: seq[string]): PlatformOutcome[string] =
+  ## A git that only reads.
+  runGitAs(gckRead, repository, args)
+
+proc runUserGit*(repository: string; args: seq[string]): PlatformOutcome[string] =
+  ## A git that the user started and that changes something.
+  runGitAs(gckUser, repository, args)
 
 proc parseGitLog*(text: string): seq[VcsCommit] =
   ## The commits of a `git log` written with `GitLogFormat`.
@@ -82,9 +101,12 @@ proc nativeVcs*(profile: PlatformProfile): VcsFacade =
   ## callers below, which is where the contract lives.
   result = unavailableVcs(profile)
   let git = runGit
+  let userGit = runUserGit
 
   result.isRepository = proc(path: string): PlatformFuture[PlatformOutcome[bool]] =
     let res = git(path, @["rev-parse", "--is-inside-work-tree"])
+    if gitRefusal().len > 0:
+      return resolvedErr[bool](pkNotSupported, gitRefusal())
     resolvedOk(res.ok and res.value.strip() == "true")
 
   result.repositoryRoot = proc(path: string): PlatformFuture[PlatformOutcome[string]] =
@@ -153,17 +175,17 @@ proc nativeVcs*(profile: PlatformProfile): VcsFacade =
 
   result.stage = proc(repository: string;
                       paths: seq[string]): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(repository, @["add", "--"] & paths)
+    let res = userGit(repository, @["add", "--"] & paths)
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
   result.unstage = proc(repository: string;
                         paths: seq[string]): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(repository, @["restore", "--staged", "--"] & paths)
+    let res = userGit(repository, @["restore", "--staged", "--"] & paths)
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
   result.discardChanges = proc(repository: string;
                                paths: seq[string]): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(repository, @["restore", "--"] & paths)
+    let res = userGit(repository, @["restore", "--"] & paths)
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
   result.applyPatch = proc(repository, patch: string;
@@ -176,8 +198,8 @@ proc nativeVcs*(profile: PlatformProfile): VcsFacade =
       # whatever the options say, and one way of building argv is one place
       # the options cannot be forgotten.
       let child = startProcess("git", workingDir = repository,
-                               args = noIndexLockGitArgs(args),
-                               options = {poUsePath})
+                               args = noIndexLockGitArgs(gitCommandLineFor(gckUser, args)),
+                               env = gitProcessEnv(gckUser, args), options = {poUsePath})
       child.inputStream.write(patch)
       child.inputStream.close()
       # Drained before waiting, for the reason `git` above gives.
@@ -195,7 +217,7 @@ proc nativeVcs*(profile: PlatformProfile): VcsFacade =
     var args = @["commit", "-m", message]
     if authorName.len > 0 and authorEmail.len > 0:
       args.add "--author=" & authorName & " <" & authorEmail & ">"
-    let res = git(repository, args)
+    let res = userGit(repository, args)
     if not res.ok:
       return resolved(failed[VcsCommit](res.error))
     let head = git(repository, @["rev-parse", "HEAD"])
@@ -204,14 +226,14 @@ proc nativeVcs*(profile: PlatformProfile): VcsFacade =
     resolvedOk(VcsCommit(id: head.value.strip(), subject: message))
 
   result.initRepository = proc(path: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(path, @["init", "-q"])
+    let res = userGit(path, @["init", "-q"])
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
   result.fetch = proc(repository, remote: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(repository, @["fetch", remote])
+    let res = userGit(repository, @["fetch", remote])
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
   result.push = proc(repository, remote,
                      refspec: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(repository, @["push", remote, refspec])
+    let res = userGit(repository, @["push", remote, refspec])
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
