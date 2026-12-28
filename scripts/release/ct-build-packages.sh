@@ -51,11 +51,18 @@
 #
 # ## Dependencies
 #
-# The tree bundles its own glibc, loader and libraries, so the only hard
-# dependency is bash (AppRun and the bin/ wrappers are bash scripts). Electron
-# loads the host's GTK, NSS, ALSA and X libraries for the desktop UI. Those are
-# Recommends rather than Depends, so a headless install of the command-line
-# tools can skip them (apt --no-install-recommends, dnf --setopt=install_weak_deps=False).
+# AppRun and the bin/ wrappers are bash scripts, and the bundled programs bring
+# their own glibc, loader and libraries. Electron does not: the system's loader
+# starts it with the system's libraries. Every library it links is a hard
+# dependency, because without any one of them the desktop window does not start.
+# The .deb names packages: the first alternative is the name since Debian 13
+# and Ubuntu 24.04, the second the one before. The .rpm names the libraries
+# themselves, which hold on every rpm distribution. What Electron loads only
+# when a feature asks for it (notifications, the secret store, idle time,
+# opening links) is recommended.
+#
+# ct-check-installed.sh installs the package with its hard dependencies alone
+# and fails if Electron then misses a library.
 set -eu
 
 HERE_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
@@ -191,8 +198,8 @@ Priority: optional
 Architecture: $deb_arch
 Maintainer: $maintainer
 Installed-Size: $_kb
-Depends: bash
-Recommends: libgtk-3-0t64 | libgtk-3-0, libnss3, libasound2t64 | libasound2, libgbm1, libxss1, libxtst6, libnotify4, libsecret-1-0, libatspi2.0-0t64 | libatspi2.0-0, xdg-utils
+Depends: bash, libasound2t64 | libasound2, libatk-bridge2.0-0t64 | libatk-bridge2.0-0, libatk1.0-0t64 | libatk1.0-0, libatspi2.0-0t64 | libatspi2.0-0, libc6, libcairo2, libcups2t64 | libcups2, libdbus-1-3, libexpat1, libgbm1, libgcc-s1, libglib2.0-0t64 | libglib2.0-0, libgtk-3-0t64 | libgtk-3-0, libnspr4, libnss3, libpango-1.0-0, libudev1, libx11-6, libxcb1, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxrandr2
+Recommends: libnotify4, libsecret-1-0, libxss1, libxtst6, xdg-utils
 Homepage: $homepage
 Description: $summary
  CodeTracer records a program's execution and lets you move backward and
@@ -234,15 +241,39 @@ Source0:        tree.tar
 BuildArch:      $rpm_arch
 AutoReqProv:    no
 Requires:       bash
-Recommends:     gtk3
-Recommends:     nss
-Recommends:     alsa-lib
-Recommends:     mesa-libgbm
+Requires:       libX11.so.6()(64bit)
+Requires:       libXcomposite.so.1()(64bit)
+Requires:       libXdamage.so.1()(64bit)
+Requires:       libXext.so.6()(64bit)
+Requires:       libXfixes.so.3()(64bit)
+Requires:       libXrandr.so.2()(64bit)
+Requires:       libasound.so.2()(64bit)
+Requires:       libatk-1.0.so.0()(64bit)
+Requires:       libatk-bridge-2.0.so.0()(64bit)
+Requires:       libatspi.so.0()(64bit)
+Requires:       libc.so.6()(64bit)
+Requires:       libcairo.so.2()(64bit)
+Requires:       libcups.so.2()(64bit)
+Requires:       libdbus-1.so.3()(64bit)
+Requires:       libexpat.so.1()(64bit)
+Requires:       libgbm.so.1()(64bit)
+Requires:       libgcc_s.so.1()(64bit)
+Requires:       libgio-2.0.so.0()(64bit)
+Requires:       libglib-2.0.so.0()(64bit)
+Requires:       libgobject-2.0.so.0()(64bit)
+Requires:       libgtk-3.so.0()(64bit)
+Requires:       libnspr4.so()(64bit)
+Requires:       libnss3.so()(64bit)
+Requires:       libnssutil3.so()(64bit)
+Requires:       libpango-1.0.so.0()(64bit)
+Requires:       libsmime3.so()(64bit)
+Requires:       libudev.so.1()(64bit)
+Requires:       libxcb.so.1()(64bit)
+Requires:       libxkbcommon.so.0()(64bit)
 Recommends:     libXScrnSaver
 Recommends:     libXtst
 Recommends:     libnotify
 Recommends:     libsecret
-Recommends:     at-spi2-core
 Recommends:     xdg-utils
 
 %description

@@ -56,7 +56,7 @@
 # What stays here is the part that is genuinely AppImage-specific: the
 # destination layout (`${APP_DIR}/electron/node_modules/electron`, which
 # `ci/test/electron-supply-chain.sh` looks for by name) and the Linux launcher
-# below, with its LD_LIBRARY_PATH and its `--no-sandbox`.
+# below, with its `--no-sandbox`.
 
 set -euo pipefail
 
@@ -80,12 +80,26 @@ bash "${REPO_ROOT}/scripts/stage-electron-runtime.sh" "${DEST}/node_modules/elec
 # starts needs the variable either: every bundled program gets lib/ from its own
 # wrapper, as an argument to the bundled loader, and the system's programs must
 # not see lib/ at all.
+#
+# 127 is the loader's answer when a library is missing. It names only the first
+# one, and an AppImage has no package manager to install them, so the launcher
+# lists them all.
 cat <<'EOF' >"${APP_DIR}/bin/electron"
 #!/usr/bin/env bash
 
 ELECTRON_DIR=${HERE:-..}/electron/node_modules/electron/dist
 
 "${ELECTRON_DIR}"/electron --no-sandbox "$@"
+status=$?
+
+if [ "${status}" = 127 ]; then
+  missing="$(ldd "${ELECTRON_DIR}/electron" 2>/dev/null | sed -n 's/^[[:space:]]*\(.*\) => not found$/  \1/p')"
+  if [ -n "${missing}" ]; then
+    printf 'CodeTracer: the desktop window needs these system libraries, which are not installed:\n%s\n' "${missing}" >&2
+    printf 'The installation page names the packages: https://docs.codetracer.com/\n' >&2
+  fi
+fi
+exit "${status}"
 EOF
 
 chmod +x "${APP_DIR}/bin/electron"
