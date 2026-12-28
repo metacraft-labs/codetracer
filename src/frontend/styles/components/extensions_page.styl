@@ -14,6 +14,7 @@
 //               categories as sub-tabs (`segmented-tabs()`)
 //   list        panel rows: edge to edge, LIST_HOVER_BG under the pointer,
 //               the selected row `surface/primary/secondary-hover` (D-64)
+//               plus a 1px brand line down its left edge (D-136)
 //   detail      Install / Update are the primary button, everything else the
 //               secondary button (`ct-button-*` classes, set in the view);
 //               Overview / Permissions / Versions are sub-tabs too
@@ -36,6 +37,15 @@ EXT_TEXT_WEIGHT = by-mode(300, 400)
 EXT_HEADING_WEIGHT = by-mode(300, 500)
 EXT_DIVIDER = CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
 EXT_ROW_SELECTED_BG = colors-ui-surface-primary-secondary-hover
+// D-136: the selected row's extra marker, the brand line a selected tab or an
+// on-button carries (ON_TINT_LINE, D-103/D-132), 1px down the row's left side.
+// It sits one pixel in from the edge: the panel you are working in draws its
+// 1px frame (`.ct-selected-outline`, SELECTED_PANEL_BORDER in golden_layout)
+// ON its own outermost pixel, so a line there was hidden under the frame. The
+// top shadow paints that edge pixel in the row's fill, the one under it the
+// line in the next pixel; with no frame (another panel is active) the edge
+// pixel just shows the row's fill.
+EXT_ROW_SELECTED_MARK = inset CONTROL_BORDER_WIDTH 0 0 EXT_ROW_SELECTED_BG, inset (CONTROL_BORDER_WIDTH * 2) 0 0 ON_TINT_LINE
 
 // The monogram (D-133): `--ct-ext-color` mixed toward the panel.
 ext-tint(pct, toward = transparent)
@@ -295,6 +305,7 @@ ext-cat-icon(img)
   &.selected,
   &.selected:hover
     background-color: EXT_ROW_SELECTED_BG
+    box-shadow: EXT_ROW_SELECTED_MARK
 
 .ct-ext-monogram
   display: flex

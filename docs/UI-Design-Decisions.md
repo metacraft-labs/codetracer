@@ -4432,6 +4432,32 @@ src/frontend/styles/components/extensions_page.styl :: EXT_MONOGRAM_LINE = by-mo
 src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: r.setAttribute(icon, "style", "--ct-ext-color:" &
 ```
 
+### D-136: The selected extension also has a 1px line down its left side
+
+Part 114 (Nikolay, 2026-12-28: "add 1px vertical line on the left side of the
+selected for additional marker").
+
+- **What.** The selected row in the Extensions list keeps its selected fill
+  (`surface/primary/secondary-hover`, D-64) and also gets a 1px line down
+  its left side, so the pick reads at a glance, not only by a slightly
+  lighter grey.
+- **Colour.** The brand line that a selected tab or an on-button carries
+  (`ON_TINT_LINE`, D-103/D-132): light indigo at 65% in the dark theme,
+  indigo at 50% in the light theme. Hover does not change it.
+- **One pixel in from the edge.** The panel you are working in draws its 1px
+  frame (`.ct-selected-outline`) on top of the panel's outermost pixel, so a
+  line on that pixel was hidden. The line sits on the next pixel, just inside
+  the frame. When another panel is active (no frame), the edge pixel shows
+  the row's fill and the line is still one pixel in.
+- **How.** Two inset shadows on the row: the top one paints the edge pixel in
+  the row's fill, the one under it the line. No layout change, nothing
+  moves, nothing to animate.
+
+```guard
+src/frontend/styles/components/extensions_page.styl :: EXT_ROW_SELECTED_MARK = inset CONTROL_BORDER_WIDTH 0 0 EXT_ROW_SELECTED_BG, inset (CONTROL_BORDER_WIDTH * 2) 0 0 ON_TINT_LINE
+src/frontend/styles/components/extensions_page.styl :: box-shadow: EXT_ROW_SELECTED_MARK
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have
