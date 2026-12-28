@@ -97,7 +97,7 @@ AH_TESTS_SUB_INSET_NARROW = "calc(%s + %s)" % (PANEL_INSET AH_TESTS_SUB_INDENT_N
   flex-shrink: 0
   display: flex
   flex-direction: column
-  background: colors-ui-surface-base-card
+  recessed-band()  // D-130 (was base/card, 2 steps off the panel)
 
 .ah-tests-band
   display: flex
@@ -381,7 +381,7 @@ AH_TESTS_SUB_INSET_NARROW = "calc(%s + %s)" % (PANEL_INSET AH_TESTS_SUB_INDENT_N
   min-height: 1.625rem
   min-width: 0
   padding: 0 PANEL_INSET
-  background: colors-ui-surface-base-card
+  recessed-band()  // D-130 (was base/card, 2 steps off the panel)
   font-size: ah-rem(type-ui-size-caption-md)
   color: colors-ui-text-primary-label
   user-select: none

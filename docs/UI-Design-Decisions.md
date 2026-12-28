@@ -4335,6 +4335,59 @@ src/frontend/viewmodel/views/isonim_trace_log_view.nim :: tdiv(class = "ct-flex 
 src/frontend/viewmodel/viewmodels/trace_log_vm.nim :: proc tickPercent*(vm: TraceLogVM; entry: TraceLogEntry): float =
 ```
 
+### D-130: A fill must show
+
+Nikolay, 2026-12-28, on the CI panel's "Sign in to CodeTracer CI" card:
+the box behind `mcl auth login` was "slightly, almost invisible darker"; find
+every such fill and make it "a bit darker so it's not in the spectrum where
+it's there but not visible enough". The box was `surface/input/default`
+(#242424) on the card's `surface/base/card` (#262626): 2 steps of 255. The
+dark greys `base/panel` #282828, `base/card` #262626 and `input/default`
+#242424 sit 2 steps apart, so a fill-only box made from one of them on
+another cannot be seen.
+
+The rule: a box that has no border and must still show as a box (a command
+to type, a list well, a header band) takes `recessed-fill(on)`
+(`defaults.styl`). It sits halfway (`RECESSED_STEP`, 50 %) from the surface
+under it to `surface/base/canvas`, in both themes: #222222 on a dark panel,
+#212121 on a dark card, #EAE8E6 on a light panel, #ECEAE8 on a light card.
+That is the step the VCS working list and the BUILD history already took
+(the full canvas read too dark there), now one helper. The box also gets a
+very faint 1px line, drawn inside it so nothing moves (Nikolay, same day:
+"add lighter very subtle border"): `recessed-edge(on)`, halfway from
+`border/secondary` back to the surface under it — #313131 on a dark panel,
+a little lighter than the box; #DFDDDA on a light panel, a little darker,
+as a lighter line would not show there. Use the `recessed-box(on)` mixin,
+which sets both. A band that runs the panel's whole width (a table's header
+row, a group's header, a list well) keeps the fill but has no line at all,
+around it or under it (Nikolay, same day: "leave the fill remove the
+border"): `recessed-band(on)`. So the Requests table header is now the
+darker band with no line under it, and the Problems and Unified Diff file
+headers keep their own fills and lose the line under them. A box with a border
+(cards, fields, the Trace Log counter, the process picker, the code
+editor's find box) shows by its line and keeps its fill.
+
+Changed: the CI sign-in command, the Call Trace search results, the
+Agent Harbor Tests bands and file group headers; the VCS working list and
+the BUILD history list now name the helper (same colour, no line); the
+Requests header band. The Event Log / Trace Log headings keep D-129 (no fill,
+a line under them). The Chronology view's header has the same faint band but
+nothing in the app opens that view, so it is left.
+
+```guard
+src/frontend/styles/defaults.styl :: recessed-fill(on = colors-ui-surface-base-panel)
+src/frontend/styles/defaults.styl :: RECESSED_STEP = 50
+src/frontend/styles/defaults.styl :: mix-ink(colors-ui-border-secondary, on, 50)
+src/frontend/styles/defaults.styl :: box-shadow: inset 0 0 0 0.0625rem recessed-edge(on)
+src/frontend/styles/components/ci_panel.styl :: recessed-box(colors-ui-surface-base-card)
+src/frontend/styles/components/calltrace.styl :: recessed-box()  // D-130
+src/frontend/styles/components/agent_harbor_tests.styl :: recessed-band()  // D-130
+src/frontend/styles/components/request_panel.styl :: recessed-band()
+src/frontend/styles/defaults.styl :: recessed-band(on = colors-ui-surface-base-panel)
+src/frontend/styles/components/vcs.styl :: recessed-band()
+src/frontend/styles/components/status_bar.styl :: recessed-band()  // D-130
+```
+
 ### D-131: The Trace Log's bars and columns work on every platform
 
 Amends D-129. Part 108; found when part 106 was checked on Linux.
@@ -4540,6 +4593,10 @@ no guard. Reviewers and agents apply them by hand.
   a filled triangle or a typed "▶" / "▾" (D-57).
 - **Drop-downs:** every menu opens inside the app's window, never past its edge.
   Give a new one the shared `dropdown-surface()` look and it does (D-63).
+- **Fills:** a box with no border takes `recessed-box()`: a fill halfway from the
+  surface under it to the canvas and a very faint 1px line inside it; a
+  full-width band takes `recessed-band()`, the fill with no line; never a grey 2–4 steps off its surface,
+  which is there but can't be seen (D-130).
 - **On/off settings:** a control that turns one setting on and off is the
   shared switch with its words (`.ct-switch-button`), never a button whose
   words or tint change (D-127).
