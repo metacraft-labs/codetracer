@@ -1462,11 +1462,11 @@
     "codetracer-trace-format": {
       "flake": false,
       "locked": {
-        "lastModified": 1795988207,
-        "narHash": "sha256-MDqCWOGYtrP+dB4/s/zYGy218XkEISaffaLmvbEihsg=",
+        "lastModified": 1797600345,
+        "narHash": "sha256-dx1ecrBOhatEesAOcz5SpsJtIqn/2S7IWhdp7reCU1s=",
         "owner": "metacraft-labs",
         "repo": "codetracer-trace-format",
-        "rev": "977a7be0331f7c91f3bd98eb8df7e36847df7e42",
+        "rev": "59047be984e2fab48f51a7f1f272aa2964584d06",
         "type": "github"
       },
       "original": {
