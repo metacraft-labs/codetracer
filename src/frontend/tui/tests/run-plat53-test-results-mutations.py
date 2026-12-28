@@ -186,9 +186,8 @@ ARMS = [
              "                           TestsNameStyle)")],
      [(TBL, None)],
      "§8.4: the passed and failed marks are not in the success / error colours"),
-    ("T3", [(TUI_PANE, "      if col == a:", "      if col == a + 2:")],
-     [(TBL, None)],
-     "§8.4: a press on `⟳` is read as a press on `⏵`"),
+    # T3 RETIRED 2026-12-28: 27aac3f24 (the single smart button) removed the `⟳`
+    # control it confused with `⏵`.
     ("T4", [(RUNTIME, "  if control.enabled:", "  if true:")],
      [(TBL, TBL_HOST)],
      "§3: a disabled control runs anyway instead of saying why"),
@@ -280,8 +279,9 @@ ARMS = [
              "    discard")],
      [(TBL, TBL_HOVER)],
      "§9.6: the hovered title never reaches the status line"),
-    ("K1", [(RUNTIME, "                             behaviour: (if event.ctrl: TestsRedirectBehaviour",
-             "                             behaviour: (if false: TestsRedirectBehaviour")],
+    # K1 RE-AIMED 2026-12-28: 27aac3f24 re-indented the call (29 -> 27 spaces).
+    ("K1", [(RUNTIME, "                           behaviour: (if event.ctrl: TestsRedirectBehaviour",
+             "                           behaviour: (if false: TestsRedirectBehaviour")],
      [(TBL, TBL_CTRL), (PTY, PTY_TAB)],
      "§9.3: the terminal drops Ctrl off a ⏵ press"),
     ("K2", [(SOURCE, "      s.vm.setRedirectHeld(true)", "      s.vm.setRedirectHeld(false)")],
@@ -317,7 +317,10 @@ ARMS = [
      [(DSPEC, None)],
      "§9.3: the desktop's palette command writes the wrong destination"),
     # ---- §9.3: the palette pair and Ctrl+Enter; §9.7: the context menu -----
-    ("R10", [(VM, "  vm.hasCommandPolicy = true", "  vm.hasCommandPolicy = false")],
+    # R10 RE-AIMED 2026-12-28: 27aac3f24's trmOpenInCurrentTab sets the same flag, so
+    # the needle quotes runTestIn's assignment with the line after it.
+    ("R10", [(VM, "  vm.hasCommandPolicy = true\n  vm.commandPolicy = policy",
+              "  vm.hasCommandPolicy = false\n  vm.commandPolicy = policy")],
      [(VMT, None), (TBL, TBL_RUN)],
      "§9.3: the palette pair's destination is not held through its dispatch"),
     ("R11", [(VM, "  if vm.hasCommandPolicy:\n    return vm.commandPolicy",

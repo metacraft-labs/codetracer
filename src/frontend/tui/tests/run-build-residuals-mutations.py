@@ -242,9 +242,9 @@ ARMS = [
              "    self.results = @[]")],
      [(SPEC, None)],
      "§3.11: the desktop's picker lists no task"),
-    ("D6", [(DESKTOP_BUILD, "    elif buildReveal.pending:", "    elif false:")],
-     [(SPEC, None)],
-     "§3.8: the desktop never puts the panel away"),
+    # D6 RETIRED 2026-12-28: 53f5df489 (D-71) removed the behaviour it broke -- a
+    # task build's success no longer puts the BUILD panel away, and
+    # build-tasks.spec.ts now asserts the panel stays.
     ("D7", [(DESKTOP_UI, '    discard build.runDesktopBuildLine(":build:"),',
              '    discard build.runDesktopBuildLine(":build: history"),')],
      [(SPEC, None)],

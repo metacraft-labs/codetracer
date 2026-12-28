@@ -504,9 +504,10 @@ ARMS = [
         "GPUI's State pane titles itself again under its strip"),
 
     # --- 3. a lone editor's tab is its file ----------------------------------
+    # ET1 RE-AIMED 2026-12-28: 8975581ba nested the assignment one level deeper.
     Arm("ET1", SHELL,
-        "    if file.len > 0:\n      lone = file\n",
-        "    if false:\n      lone = file\n",
+        "      if file.len > 0:\n        lone = file\n",
+        "      if false:\n        lone = file\n",
         P_STRIPS,
         "the terminal's lone editor tab names the pane, not its file"),
     # ET2 RE-AIMED 2026-10-17: the label is the file's folder and name now

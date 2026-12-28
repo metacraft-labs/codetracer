@@ -59,6 +59,21 @@ STATUS_ITEM = ("*::installed and granted, one process runs history and watch; "
 F7_WATCH = ("*::F7 watches what the step changed; "
             "the plugin's visualiser renders Python's None")
 
+# The session-start loop's lines before M10's register call (see M10).
+M10_SESSION_START = (
+    "  p.load = loadPluginPackages(discoverInstalledPlugins(startDir))\n"
+    "  for e in p.load.problems:\n"
+    "    p.problems.add render(e)\n"
+    "  var installed: seq[string]\n"
+    "  var packageOf: Table[string, string]\n"
+    "  for lp in p.load.packages:\n"
+    "    p.sup.addPackage(lp.installed.dir, lp.package)\n"
+    "    for pp in lp.package.plugins:\n"
+    "      let id = pp.parsed.manifest.id\n"
+    "      installed.add id\n"
+    "      packageOf[id] = lp.installed.component.name\n"
+)
+
 ARMS = [
     ("M1", [(LENS, "  if st.path == result.file and st.functionFirst > 0 and",
              "  if false and st.functionFirst > 0 and")],
@@ -105,8 +120,13 @@ ARMS = [
               "    if true:")],
      [(SUITE, PANE_JUMP)],
      "a call activated in the docked pane is ignored"),
-    ("M10", [(PROCS, "      p.host.register(pp.text, lp.installed.manifestPath,\n"
+    # M10 RE-AIMED 2026-12-28: 8975581ba's reloadInstalledPlugins repeats the
+    # register loop, so the needle quotes the session-start loop from its
+    # first line; the reload copy is left alone.
+    ("M10", [(PROCS, M10_SESSION_START +
+                     "      p.host.register(pp.text, lp.installed.manifestPath,\n"
                      "                      activationFor(p, id))",
+              M10_SESSION_START +
               "      let sup = p.sup\n"
               "      p.host.register(pp.text, lp.installed.manifestPath,\n"
               "        proc(ctx: PluginContext) =\n"

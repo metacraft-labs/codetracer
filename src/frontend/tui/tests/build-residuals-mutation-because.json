@@ -21,7 +21,6 @@
   "D3": "Error: expect(received).toBe(expected) // Object.is equality",
   "D4": "Error: expect(locator).toBeAttached() failed",
   "D5": "Error: expect(locator).toContainText(expected) failed",
-  "D6": "Error: expect(locator).toHaveCount(expected) failed",
   "D7": "Error: expect(locator).toHaveValue(expected) failed",
   "D8": "Error: expect(received).toContain(expected) // indexOf",
   "D9": "Error: expect(received).toContain(expected) // indexOf",
