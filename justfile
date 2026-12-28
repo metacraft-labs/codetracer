@@ -11,7 +11,7 @@
 #         NEXTEST_TEST_THREADS / RUST_TEST_THREADS from the grant and caps an
 #         explicit -j
 #   rq1   `runquota run --width 1 --`  a command pinned to one worker
-#                                  (playwright --workers=1)
+#                                  (playwright --workers=$CODETRACER_TEST_WORKERS, default 1)
 #   rqj   `runquota jobserver --`  tools that follow a make jobserver
 #                                  (cargo build)
 #
@@ -2624,11 +2624,11 @@ test-e2e *args:
   # this recipe, so the whole suite is type-checked once per run, whatever
   # subset of it the arguments select.
   npx tsc --noEmit
-  CODETRACER_DEV_TOOLS=0 {{rq1}} npx playwright test --workers=1 "$@"
+  CODETRACER_DEV_TOOLS=0 {{rq1}} npx playwright test --workers="${CODETRACER_TEST_WORKERS:-1}" "$@"
 
 dev-tools-test-e2e *args:
   cd ${CODETRACER_REPO_ROOT_PATH}/src/tests/gui && \
-    CODETRACER_DEV_TOOLS=1 {{rq1}} npx playwright test --workers=1 \
+    CODETRACER_DEV_TOOLS=1 {{rq1}} npx playwright test --workers="${CODETRACER_TEST_WORKERS:-1}" \
       {{args}}
 
 # Show accumulated test timing statistics.
