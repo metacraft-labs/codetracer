@@ -16,7 +16,7 @@
 ## moments tell is `layout_story_data.nim`'s, which re-exports this module.
 
 import std/strutils
-import ../viewmodel/viewmodels/sessions_bar_setting
+import ../../common/view_vocabulary/sessions_bar_setting
 
 export sessions_bar_setting
 

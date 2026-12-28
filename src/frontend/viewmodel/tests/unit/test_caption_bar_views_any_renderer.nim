@@ -28,7 +28,8 @@ import isonim/viewmodel
 
 import backend/[backend_service, mock_backend]
 import store/replay_data_store
-import viewmodels/[command_palette_vm, debug_controls_vm, sessions_bar_fit]
+import viewmodels/[command_palette_vm, debug_controls_vm]
+import ../../../../common/view_vocabulary/sessions_bar_fit
 import views/[debug_control_marks, isonim_command_palette_view,
   isonim_debug_controls_view, isonim_debug_shell_view, isonim_session_tabs_view]
 

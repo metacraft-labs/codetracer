@@ -17,7 +17,7 @@ from ./agent_harbor_changes_inbox_words import InboxNextOperation,
 from ../input/element_press import OperationAttribute
 from ../viewmodels/agent_harbor_sessions_bar_words import AutoSwitchIndicatorText,
   AutoSwitchIndicatorTitle
-import ../viewmodels/sessions_bar_fit
+import ../../../common/view_vocabulary/sessions_bar_fit
 
 # The generic procs expand the DSL at their caller.
 export signals, computation, components

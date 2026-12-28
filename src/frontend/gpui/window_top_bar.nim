@@ -36,7 +36,7 @@ from ../styles/generated/design_tokens import DesignMode
 from ./chrome import chromeOf, crTabActiveBackground, crTabStripBackground
 from ../styles/agent_harbor_palette import AhPalette, ahPalette,
   PieInks, pieInks, PieTabPx
-import ../viewmodel/viewmodels/sessions_bar_fit
+import ../../common/view_vocabulary/sessions_bar_fit
 
 export session_tabs, tables, sessions_bar_fit
 

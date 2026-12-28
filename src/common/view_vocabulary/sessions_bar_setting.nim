@@ -1,4 +1,4 @@
-## viewmodels/sessions_bar_setting.nim
+## common/view_vocabulary/sessions_bar_setting.nim
 ##
 ## Where the Agent Harbor sessions bar is drawn, and what it does with the
 ## sessions that do not fit: the two top-level entries of a configuration

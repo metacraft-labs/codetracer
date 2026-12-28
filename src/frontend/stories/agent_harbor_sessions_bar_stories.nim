@@ -28,7 +28,7 @@
 import nim_agents_isonim_viewmodels/agent_harbor/[data_source, fixture_source,
                                                    synthetic_fleet, session_tabs_vm,
                                                    inbox_vm, synthetic_inbox]
-import ../viewmodel/viewmodels/sessions_bar_setting
+import ../../common/view_vocabulary/sessions_bar_setting
 import ../../common/key_names
 import ./agent_harbor_stories
 

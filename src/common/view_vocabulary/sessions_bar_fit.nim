@@ -1,4 +1,4 @@
-## viewmodels/sessions_bar_fit.nim
+## common/view_vocabulary/sessions_bar_fit.nim
 ##
 ## Which session tabs the sessions bar draws where: on the bar's own line,
 ## on extra rows beside it, or behind its `+N` chip. One answer every

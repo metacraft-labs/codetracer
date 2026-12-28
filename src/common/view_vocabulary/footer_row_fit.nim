@@ -1,8 +1,8 @@
-## viewmodels/footer_row_fit.nim
+## common/view_vocabulary/footer_row_fit.nim
 ##
 ## How the status line's own words share its row: the note (what a key just
 ## did), the location and the certificate label. The rule lives here, in the
-## viewmodel layer, so every front-end reads one copy of it: the GPUI window
+## shared view vocabulary, so every front-end reads one copy of it: the GPUI window
 ## draws its status bar with it (`gpui/window_geometry.nim` re-exports it),
 ## and the sessions bar (`sessions_bar_fit.statusBarBarArea`) takes only the
 ## room the status line's words leave, on the web and in the terminal as in

@@ -51,7 +51,7 @@ import ./app/pane_names
 # The status line's note, location and certificate share its row by one rule
 # every front-end reads (the sessions bar takes only the room they leave), so
 # it lives in the viewmodel layer and is re-exported here for the window.
-import ../viewmodel/viewmodels/footer_row_fit
+import ../../common/view_vocabulary/footer_row_fit
 
 export layout_model, layout_interaction, footer_row_fit, codetracer_panes
 

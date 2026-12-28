@@ -12,7 +12,7 @@
 import std/os
 
 import ../../common/config
-import ../viewmodel/viewmodels/sessions_bar_setting
+import ../../common/view_vocabulary/sessions_bar_setting
 
 export sessions_bar_setting
 

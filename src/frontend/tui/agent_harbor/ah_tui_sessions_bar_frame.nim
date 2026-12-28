@@ -55,7 +55,7 @@ from ../../stories/agent_harbor_gaze_stories import GazeStoryStatusItemsTui
 from ../../viewmodel/views/agent_harbor_words import hiddenSessions
 from ../../viewmodel/viewmodels/transport_icons import TransportControls, imUnicode,
   glyphFor
-import ../../viewmodel/viewmodels/sessions_bar_fit
+import ../../../common/view_vocabulary/sessions_bar_fit
 from ../app/views/top_bar import omnibarDesktopCells, controlCells, MenuButtonGlyph,
   TopBarPlaceholder
 from ../app/views/glyph_table import canonical, grOmnibar

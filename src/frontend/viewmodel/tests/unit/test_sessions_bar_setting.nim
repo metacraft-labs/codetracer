@@ -8,7 +8,7 @@
 ## written out by hand.
 
 import std/[strutils, unittest]
-import ../../viewmodels/sessions_bar_setting
+import ../../../../common/view_vocabulary/sessions_bar_setting
 
 proc read(text: string): tuple[setting: SessionsBarSetting; problems: seq[string]] =
   sessionsBarSettingOfConfigText(text)

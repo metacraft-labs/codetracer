@@ -61,7 +61,7 @@ import ../theme/roles
 import ./header
 import ./styled_row
 from ./pie_glyph import pieText
-import ../../../viewmodel/viewmodels/sessions_bar_fit
+import ../../../../common/view_vocabulary/sessions_bar_fit
 export sessions_bar_fit
 from ../../../styles/agent_harbor_palette import ahPalette, pieInks
 

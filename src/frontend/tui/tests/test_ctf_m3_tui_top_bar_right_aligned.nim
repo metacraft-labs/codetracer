@@ -1,6 +1,6 @@
 ## CTF-M3 slice 4e, the terminal: the top bar's session strip right-aligned
 ## and spilling onto extra rows (ACI-AREQ9 and ACI-AREQ10), through the
-## shared sessions-bar fit (`viewmodel/viewmodels/sessions_bar_fit.nim`, its
+## shared sessions-bar fit (`common/view_vocabulary/sessions_bar_fit.nim`, its
 ## rules 7 and 8), as the web's strip and GPUI's caption bar do:
 ##   - the tabs, the "+", the Agent Harbor item and the inbox group end one
 ##     cell before the row's end and grow leftwards, docked to each other;

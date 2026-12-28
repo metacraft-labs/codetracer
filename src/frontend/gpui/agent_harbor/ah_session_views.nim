@@ -28,7 +28,7 @@ from ../../viewmodel/views/agent_harbor_words import
   AgentHarborTabsErrorText, AgentHarborTabsEmptyText, HiddenSummary, HiddenSeverity,
   hiddenSessions, chipTitle, chipPie, countsFloor
 
-from ../../viewmodel/viewmodels/sessions_bar_fit import SessionsBarChipGapPx
+from ../../../common/view_vocabulary/sessions_bar_fit import SessionsBarChipGapPx
 import ./ah_theme
 import ./ah_pie
 

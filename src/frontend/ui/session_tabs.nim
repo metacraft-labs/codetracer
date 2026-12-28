@@ -19,7 +19,7 @@ import
   ../types,
   ../event_helpers,
   ../viewmodel/viewmodels/nim_tracing_vm,
-  ../viewmodel/viewmodels/sessions_bar_fit,
+  ../../common/view_vocabulary/sessions_bar_fit,
   ../viewmodel/views/isonim_session_tabs_view
 
 export cleanPathBaseName

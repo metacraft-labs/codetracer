@@ -10,7 +10,7 @@
 ## index is worked out by hand from them in the comments.
 
 import std/[algorithm, sequtils, unittest]
-import ../../viewmodels/sessions_bar_fit
+import ../../../../common/view_vocabulary/sessions_bar_fit
 
 const
   Gap = 4

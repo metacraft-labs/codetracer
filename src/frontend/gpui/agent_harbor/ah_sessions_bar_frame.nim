@@ -72,7 +72,7 @@ from ../../viewmodel/views/agent_harbor_words import hiddenSessions
 from ../../viewmodel/viewmodels/omnibar_vm import OmnibarPlaceholder
 import ../../viewmodel/views/debug_control_marks
 from ../../viewmodel/viewmodels/transport_icons import TransportControls
-import ../../viewmodel/viewmodels/sessions_bar_fit
+import ../../../common/view_vocabulary/sessions_bar_fit
 import ../window_geometry
 import ../window_top_bar
 import ./ah_theme

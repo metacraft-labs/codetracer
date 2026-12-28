@@ -2,7 +2,7 @@
 ## the same tabs in the same places in the web, GPUI and the terminal.**
 ##
 ## Each host fits the bar's tabs with the one shared fit
-## (`viewmodel/viewmodels/sessions_bar_fit.fitSessionsBar`), but each builds
+## (`common/view_vocabulary/sessions_bar_fit.fitSessionsBar`), but each builds
 ## the fit's input itself: the room its line and a row leave, and the width
 ## it counts each tab at. Two hosts that counted the active tab differently,
 ## or gave the line a different room, would draw a different number of tabs

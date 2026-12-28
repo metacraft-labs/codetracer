@@ -63,7 +63,7 @@ when defined(js):
   import isonim/web/dom_api as isonim_dom
 
 import nim_agents_isonim_viewmodels/agent_harbor/[session_tabs_vm, initiative_tabs_vm]
-import ../viewmodels/sessions_bar_fit
+import ../../../common/view_vocabulary/sessions_bar_fit
 import ./isonim_session_tabs_view
 import ./isonim_agent_harbor_session_tabs_view
 
