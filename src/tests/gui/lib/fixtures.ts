@@ -2424,12 +2424,15 @@ export const test = base.extend<
 
       if (needsRR && !process.env.CODETRACER_RR_BACKEND_PATH && !process.env.CODETRACER_RR_BACKEND_PRESENT) {
         testInfo.skip(true, "requires ct-native-replay (RR-based language)");
+        return;
       }
       if (needsRR && process.env.CODETRACER_DB_TESTS_ONLY === "1") {
         testInfo.skip(true, "RR test skipped — running DB-based tests only");
+        return;
       }
       if (!needsRR && process.env.CODETRACER_RR_TESTS_ONLY === "1") {
         testInfo.skip(true, "DB-based test skipped — running RR tests only");
+        return;
       }
 
       // RR-based tests need more time: compile + rr/ttd record + Electron + UI.

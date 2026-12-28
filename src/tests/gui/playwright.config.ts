@@ -63,39 +63,50 @@ if (process.platform === "linux" && !process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_
     }
   }
 
-  setIfMissing(
-    "CODETRACER_CT_NATIVE_REPLAY_CMD",
-    "codetracer-native-backend/target/debug/ct-native-replay",
-  );
-  setIfMissing(
-    "CT_RR_EXE",
-    "codetracer-native-backend/target/debug/rr",
-  );
+  // Check whether ct-native-replay can actually load its shared libraries
+  // (liblldb.so.16 is only on LD_LIBRARY_PATH inside the nix dev shell).
+  // Gate both the RR backend path and the native-replay cmd on this check
+  // so ct record never invokes the binary on a machine where it cannot run.
+  const rrBackendDir = path.join(workspaceRoot, "codetracer-native-backend");
+  const ctNativeReplayBin = path.join(rrBackendDir, "target/debug/ct-native-replay");
+  let nativeReplayCanLoad = false;
+  if (fs.existsSync(ctNativeReplayBin)) {
+    try {
+      const { execSync } = require("child_process");
+      const lddOut = execSync(`ldd "${ctNativeReplayBin}" 2>&1`, { encoding: "utf8", stdio: "pipe" });
+      nativeReplayCanLoad = !lddOut.includes("not found");
+    } catch {
+      nativeReplayCanLoad = false;
+    }
+  }
+
+  // Only advertise ct-native-replay if it can actually run outside the nix shell.
+  if (nativeReplayCanLoad) {
+    setIfMissing(
+      "CODETRACER_CT_NATIVE_REPLAY_CMD",
+      "codetracer-native-backend/target/debug/ct-native-replay",
+    );
+    setIfMissing(
+      "CT_RR_EXE",
+      "codetracer-native-backend/target/debug/rr",
+    );
+  } else {
+    // Clear CODETRACER_CT_NATIVE_REPLAY_CMD so ct record does not try to call a
+    // binary that cannot load liblldb (e.g. outside the nix dev shell on NixOS).
+    // The binary may EXIST but fail at runtime — existence check is not enough.
+    delete process.env.CODETRACER_CT_NATIVE_REPLAY_CMD;
+    delete process.env.CT_RR_EXE;
+  }
+
   // The ctPage fixture (lib/fixtures.ts) gates RR-based language tests on
   // CODETRACER_RR_BACKEND_PATH (the native-backend checkout directory) or
   // CODETRACER_RR_BACKEND_PRESENT=1. Set both when the sibling is checked out
   // and ct-native-replay has been built, so native-language tests run without
   // manual env setup. detect-siblings.sh sets these the same way.
   if (!process.env.CODETRACER_RR_BACKEND_PATH && !process.env.CODETRACER_RR_BACKEND_PRESENT) {
-    const rrBackendDir = path.join(workspaceRoot, "codetracer-native-backend");
-    const ctNativeReplayBin = path.join(rrBackendDir, "target/debug/ct-native-replay");
-    if (fs.existsSync(ctNativeReplayBin)) {
-      // Verify that ct-native-replay can load its shared libraries (e.g. liblldb.so.16
-      // which is only available in the nix dev shell). Skip native tests when it cannot.
-      let canLoad = false;
-      try {
-        const { execSync } = require("child_process");
-        execSync(`ldd "${ctNativeReplayBin}" 2>&1 | grep -v "not found"`, { stdio: "pipe" });
-        // ldd exits non-zero if any library is missing on most systems
-        const result = execSync(`ldd "${ctNativeReplayBin}" 2>&1`, { encoding: "utf8", stdio: "pipe" });
-        canLoad = !result.includes("not found");
-      } catch {
-        canLoad = false;
-      }
-      if (canLoad) {
-        process.env.CODETRACER_RR_BACKEND_PATH = rrBackendDir;
-        process.env.CODETRACER_RR_BACKEND_PRESENT = "1";
-      }
+    if (nativeReplayCanLoad) {
+      process.env.CODETRACER_RR_BACKEND_PATH = rrBackendDir;
+      process.env.CODETRACER_RR_BACKEND_PRESENT = "1";
     }
   }
   setIfMissing(
