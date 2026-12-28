@@ -190,6 +190,17 @@ verify_artifacts() {
 	fi
 }
 
+# A build step has no network on macOS, so Cargo cannot download a crate
+# there. Put every crate the committed lock files name into Cargo's cache
+# first; `--locked` refuses to change a lock file.
+prefetch_crates() {
+	local crate
+	for crate in ci/lib/repro-cargo-probe src/backend-manager src/db-backend src/plugin-host/engine; do
+		cargo fetch --locked --manifest-path "${repo_root}/${crate}/Cargo.toml"
+	done
+}
+
+prefetch_crates
 start_runquotad
 run_reprobuild auto "1/2"
 verify_artifacts auto
