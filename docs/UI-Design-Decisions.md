@@ -1348,7 +1348,7 @@ work. (Nikolay, 2026-12-14.)
 
 ```guard
 src/frontend/ui/keep_in_window.nim :: if (ev.animationName === REVEAL && ev.target instanceof Element) place(ev.target);
-src/frontend/ui/event_log.nim :: keepInWindow(container)
+src/frontend/viewmodel/views/event_log_filter_dropdown_setup.nim :: keepInWindow(container)
 src/frontend/ui_js.nim :: installKeepInWindow()
 src/frontend/styles/components/shared_widgets.styl :: animation: ct-dropdown-reveal 120ms ease-out
 ```
@@ -4515,6 +4515,18 @@ to them).
   Activity Changes tabs and the editor's Flow display mode and values.
 - **Looks unchanged.** Only words for screen readers and keys; nothing on
   screen moves or changes colour.
+- **The Event Log Filter menu** (part 116, issue #1075). It opened when
+  `Filter` got the focus and closed when `Filter` lost it, so the keyboard
+  could never get inside, and its switch was hidden from screen readers. Now
+  it is a dropdown like the others: a click, Enter, Space or ↓ opens it on
+  the chosen tab (Tabbing past `Filter` no longer opens it); ← → move between
+  the tabs, Tab goes on to the switch and the boxes, ↑ ↓ move between the
+  boxes; Tab from the last stop goes on to what follows `Filter`; Escape or
+  focus leaving closes it. Its tabs are a tab list of their own (the switch
+  is beside it, not in it), and the real boxes and switch carry the state
+  that is drawn. The desktop now runs the shared
+  `event_log_filter_dropdown_setup.nim`, which the VS Code panel already
+  used; its own copy is gone.
 
 ```guard
 src/frontend/viewmodel/views/tab_list_a11y.nim :: r.setAttribute(list, "role", TabListRole)
@@ -4531,6 +4543,12 @@ src/frontend/viewmodel/views/isonim_chronology_view.nim :: `aria-selected` = ari
 src/frontend/viewmodel/views/isonim_event_log_filter_dropdown_view.nim :: `aria-selected` = ariaSelected(tab.isSelected),
 src/frontend/viewmodel/views/isonim_agent_harbor_changes_view.nim :: role = "tab", `aria-selected` = ariaSelected(tab.active),
 src/frontend/ui/flow_display_modes_editor.nim :: entry.el.setAttribute(cstring"aria-selected", cstring(ariaSelected(on)))
+src/frontend/viewmodel/views/event_log_filter_dropdown_setup.nim :: if ev.key == "ArrowDown" or (ev.key == "Tab" and not ev.shiftKey and open):
+src/frontend/viewmodel/views/event_log_filter_dropdown_setup.nim :: focusChosenTab(menuContainer())
+src/frontend/viewmodel/views/isonim_event_log_filter_dropdown_view.nim :: tdiv(ref = tabsHost, class = "ct-filter-tabs", role = "tablist",
+src/frontend/viewmodel/views/isonim_event_log_filter_dropdown_view.nim :: `aria-label` = FilterSwitchLabel)
+src/frontend/viewmodel/views/isonim_event_log_filter_dropdown_view.nim :: syncFilterInputStates(container)
+src/frontend/ui/event_log.nim :: from ../viewmodel/views/event_log_filter_dropdown_setup import setupFilterDropdown
 ```
 
 ### D-135: A filter tab that would show nothing is off; All is a word while there is room

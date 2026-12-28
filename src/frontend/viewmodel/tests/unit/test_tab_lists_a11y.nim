@@ -118,7 +118,30 @@ suite "D-134: every tab switcher is a tab list for screen readers":
     let panel = renderFilterDropdownPanel[MockRenderer, MockNode](MockRenderer(), @[
       FilterTabRecord(label: "Trace events", isSelected: false),
       FilterTabRecord(label: "Recorded events", isSelected: true)], @[])
-    checkTabList(panel, "toggle-buttons", "Events shown", 2, "Recorded events")
+    checkTabList(panel, "ct-filter-tabs", "Events shown", 2, "Recorded events")
+
+  test "Event Log filter menu: the tab list holds only the tabs; the switch is heard (#1075)":
+    let panel = renderFilterDropdownPanel[MockRenderer, MockNode](MockRenderer(), @[
+      FilterTabRecord(label: "Trace events", isSelected: true),
+      FilterTabRecord(label: "Recorded events", isSelected: false)], @[],
+      filtersEnabled = true)
+    # Nothing but tabs in the tab list.
+    let list = findByClass(panel, "ct-filter-tabs")
+    check not list.isNil
+    if not list.isNil:
+      for c in list.children:
+        if c.kind == mnkElement:
+          check c.attr("role") == TabRole
+    # The switch is a named switch, and nothing around it hides it.
+    let track = findByClass(panel, "ct-toggle")
+    let sw = findByClass(panel, "ct-toggle-input")
+    check not track.isNil and not sw.isNil
+    if not track.isNil and not sw.isNil:
+      check not track.attributes.hasKey("aria-hidden")
+      check sw.attr("role") == "switch"
+      check sw.attr("aria-label") == FilterSwitchLabel
+    # And it is not inside the tab list.
+    check findByClass(list, "ct-toggle-input").isNil
 
   test "ariaSelected says true or false, nothing else":
     check ariaSelected(true) == "true"

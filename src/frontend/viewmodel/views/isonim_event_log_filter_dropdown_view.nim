@@ -65,6 +65,8 @@ export signals, computation, components
 const
   FilterDropdownContainerId* = "dropdown-container-id"
   FilterDropdownListId* = "category-image-list"
+  FilterSwitchLabel* = "Filter events"
+    ## The on/off switch's name for screen readers (#1075).
 
 # ---------------------------------------------------------------------------
 # Nil-safe callback helpers
@@ -153,33 +155,61 @@ proc renderFilterDropdownPanel*[R, N](r: R;
   ## a stable host (``mountFilterDropdownInto``).
   let checkedAttr = if filtersEnabled: "true" else: "false"
   let toggleLabel = if filtersEnabled: "On" else: "Off"
-  var tabsHost, enabledWrapper, listHost: N
+  var tabsHost, listHost: N
   result = ui(r):
     tdiv(class = "dropdown-container"):
-      # D-134: the tabs are a tab list for screen readers. The on/off
-      # switch shares the row (it is a switch of its own, not a tab).
-      tdiv(ref = tabsHost, class = "toggle-buttons", role = "tablist",
-           `aria-label` = "Events shown"):
-        tdiv(ref = enabledWrapper, class = "toggle-enabled-wrapper"):
-          span(class = "ct-toggle-label"):
+      # The row: the tabs, then the on/off switch (event_log.styl lays them
+      # out on one grid). D-134: the tabs are a tab list for screen readers,
+      # in a group of their own (`display: contents`, so the grid still places
+      # them), so the switch is not read as one of the tabs (#1075).
+      tdiv(class = "toggle-buttons"):
+        tdiv(ref = tabsHost, class = "ct-filter-tabs", role = "tablist",
+             `aria-label` = "Events shown"):
+          discard
+        tdiv(class = "toggle-enabled-wrapper"):
+          # The words say what the switch says; a screen reader hears the
+          # switch itself ("Filter events, switch, on"), so not these too.
+          span(class = "ct-toggle-label", `aria-hidden` = "true"):
             text toggleLabel
+          # Only the drawing is hidden from screen readers, not the switch
+          # inside it: `aria-hidden` here hid the switch too (#1075). Its
+          # on/off state is set from `data-checked` when the menu is mounted
+          # (`mountFilterDropdownInto`). Space on it clicks it, and the click
+          # reaches this handler.
           span(class = "ct-toggle",
                `data-checked` = checkedAttr,
                `data-size`    = "sm",
-               `aria-hidden`  = "true",
                onclick        = proc() = cb.invokeToggleEnabled()):
-            input(class = "ct-toggle-input", `type` = "checkbox", role = "switch")
-            span(class = "ct-toggle-thumb"):
+            input(class = "ct-toggle-input", `type` = "checkbox", role = "switch",
+                  `aria-label` = FilterSwitchLabel)
+            span(class = "ct-toggle-thumb", `aria-hidden` = "true"):
               discard
       ul(ref = listHost, class = "dropdown-list", id = FilterDropdownListId):
         discard
-  # The tabs come before the on/off toggle.
   for i, tab in tabs:
-    r.insertBefore(tabsHost, renderTab[R, N](r, tab, i, cb), enabledWrapper)
+    r.appendChild(tabsHost, renderTab[R, N](r, tab, i, cb))
   for i, row in rows:
     r.appendChild(listHost, renderTagRow[R, N](r, row, i, cb))
 
 when defined(js):
+  proc syncFilterInputStates(menu: isonim_dom.Element) {.importjs: """
+    (function (m) {
+      // The boxes and the switch are drawn from `data-state` / `data-checked`
+      // (checkmark.styl, toggle.styl); the real inputs a screen reader reads
+      // were never ticked, so every box sounded unticked (issue 1075). A native
+      // checkbox's state is a property, not an attribute, so it is set here.
+      m.querySelectorAll('.ct-checkmark-input').forEach(function (input) {
+        var box = input.nextElementSibling;
+        var state = box ? box.getAttribute('data-state') : '';
+        input.checked = state === 'checked';
+        input.indeterminate = state === 'indeterminate';
+      });
+      var sw = m.querySelector('.ct-toggle-input');
+      var track = sw ? sw.closest('.ct-toggle') : null;
+      if (sw && track) sw.checked = track.getAttribute('data-checked') === 'true';
+    })(#)""".}
+    ## Ticks the menu's real checkboxes and switch to match what is drawn.
+
   proc mountFilterDropdownInto*(container: isonim_dom.Element;
                                 tabs: seq[FilterTabRecord];
                                 rows: seq[FilterTagRow];
@@ -207,3 +237,4 @@ when defined(js):
     # (added once on creation) are preserved across refreshes.
     while not isonim_dom.isNodeNil(panelNode.firstChild):
       discard isonim_dom.appendChild(containerNode, panelNode.firstChild)
+    syncFilterInputStates(container)
