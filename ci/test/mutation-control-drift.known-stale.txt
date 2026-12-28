@@ -1462,3 +1462,13 @@ src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/v
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/event_log_vm.nim	f9b22e62a1b608181eb779f14d778df4ef9f76f0faab842904e54d07ff68b338	e4ee77a29c0eb9fbdb404ca8e7491f3ec2d023616660bafbdc98aa6644257306
 # # The stop loader and the flow window let a raising transport's error reach the host again (each pane runs its error path, and loadStop raises it); the arms whose needles sit in these subjects owe a re-grade.
 src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/flow_vm.nim	8d940c115057aa0f0d9523d8f0107205b8b711df85ad51ae163f2630b217842f	d975200b8c8616a82593cb5e4ef9a40312f56c1447029a3851fdbad5c38d7ca2
+# The facade change (keymaps and transactions out of the SDK facade) re-recorded these
+# controls' digests without a re-grade; the parent digests are restored and the
+# controls are owed until re-graded.
+ci/test/plat70c-find-mutation-control.sha256	src/frontend/viewmodel/keymap/vim_keymap.nim	8e40f5491c1b8bae589feb6917fc32386ed71c4efb7147a3faf278d274689736	b703cb05070fd4f42d704f3751e49d3e14cc891c7f5961fb58fc5f1f1c2adbd1
+ci/test/plat70c-find-mutation-control.sha256	src/frontend/viewmodel/keymap/kakoune_keymap.nim	9f7f54a15e453c3c646234e9a4ec13268d8395698dfae3bc09975a3c5f85814a	79642d74e39062eb3ed0d1a721b74197824bb3f8a148210228def2b353fca92c
+src/frontend/tui/tests/plat43-selector-mutation-control.sha256	src/frontend/viewmodel/keymap/keymap_router.nim	5aa56d7fc405efc67a11f057aa79cfdbfb817022055c34f6f5712254138ff772	82cc80c7ffbf8ec765a1acc5489ddfa29ac2999617aa64391b5d09f7896ff541
+src/frontend/viewmodel/tests/unit/plat31-keymap-mutation-control.sha256	src/frontend/viewmodel/keymap/vim_keymap.nim	8e40f5491c1b8bae589feb6917fc32386ed71c4efb7147a3faf278d274689736	b703cb05070fd4f42d704f3751e49d3e14cc891c7f5961fb58fc5f1f1c2adbd1
+src/frontend/viewmodel/tests/unit/plat31-keymap-mutation-control.sha256	src/frontend/viewmodel/keymap/kakoune_keymap.nim	9f7f54a15e453c3c646234e9a4ec13268d8395698dfae3bc09975a3c5f85814a	79642d74e39062eb3ed0d1a721b74197824bb3f8a148210228def2b353fca92c
+src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/viewmodel/keymap/keymap_router.nim	5aa56d7fc405efc67a11f057aa79cfdbfb817022055c34f6f5712254138ff772	82cc80c7ffbf8ec765a1acc5489ddfa29ac2999617aa64391b5d09f7896ff541
+src/frontend/viewmodel/tests/unit/plat8-io-mutation-control.sha256	ci/test/sdk-facade-boundary.sh	778a7bf0ac698a4a8abd835f9da72d5b3fdbaea1474d482697409713b515c55d	207efebc50c1c58146836d2ac584a89cf90dbce51c48f548c7dafc8962434805
