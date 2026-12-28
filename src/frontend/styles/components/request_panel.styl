@@ -67,9 +67,9 @@
   letter-spacing: 0.06em
   text-transform: uppercase
   color: colors-ui-text-primary-label
-  // #262626 (surface/base/card) — the table header band (Nikolay, 2026-10-15).
-  background: colors-ui-surface-base-card
-  border-bottom: 0.0625rem solid colors-ui-border-secondary
+  // The table header band (Nikolay, 2026-10-15), darker since D-130: it was
+  // surface/base/card, 2 steps off the panel.  A band has no line under it.
+  recessed-band()
   flex-shrink: 0
   user-select: none
 
