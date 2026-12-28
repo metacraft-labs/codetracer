@@ -1417,8 +1417,8 @@ src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	src/tests/g
 # those bytes. 2026-12-28, batched TUI lanes: run-nim-test-lane.sh and
 # test-lane-files.sh moved again (one program per lane directory); these lines and
 # the test-lane-files.sh lines above were updated in place.
-src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	e40bcf6a393c1295ef9d6d643356649e593cd84a6fd43fa5fafc97d8606f4314
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	e40bcf6a393c1295ef9d6d643356649e593cd84a6fd43fa5fafc97d8606f4314
+src/frontend/tui/tests/plat70e-origin-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	7cfa70021840851e9eb9d2f28471203bd5dd9c2a18d5b0ed8dc5efda8752c879
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/lib/run-nim-test-lane.sh	8e5eb0f614bbe69899a3a704227243ea8629c0f1e221989889730fe0c7562213	7cfa70021840851e9eb9d2f28471203bd5dd9c2a18d5b0ed8dc5efda8752c879
 # Re-grades owed for the entries below.
 src/frontend/tui/tests/plat41-pane-mutation-control.sha256	src/common/trace_source_paths.nim	fb67e65c46297b36f3227a2c896785a2d0cd2effa2e699f575f6443fd0c8b669	589e335e0af56fc34f851363d0a97b791a230344047c8c16b9c4dbd4a9536e83
 src/frontend/tui/tests/plat53-test-results-mutation-control.sha256	src/frontend/index/traces.nim	0edbc074907e16de563028961bc116c9a1718f4ac9480d1ded33ca94ad8adb20	501d901f882962862e0f7c3664effed5710ad276c6d3b599298554691959c316

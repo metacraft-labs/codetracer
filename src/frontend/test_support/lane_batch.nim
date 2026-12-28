@@ -127,6 +127,9 @@ when not defined(js) and not defined(emscripten):
         ## 0: nothing is bounded.
       watchdog: Thread[void]
       watchdogStarted = false
+      timedOut: Atomic[bool]
+        ## Set by the watchdog when a bound ran out: the file it ended is
+        ## over, even if it finishes during the grace before the SIGKILL.
 
     proc watch() {.thread.} =
       # Polls rather than sleeping until the deadline, because each boundary
@@ -155,6 +158,7 @@ when not defined(js) and not defined(emscripten):
         sleep(1000)
         let d = fileDeadline.load()
         if d > 0 and getMonoTime().ticks >= d:
+          timedOut.store(true)
           discard posix.write(1, msg.cstring, msg.len)
           discard posix.signal(SIGTERM, SIG_IGN)
           discard posix.kill(0, SIGTERM)
@@ -224,7 +228,17 @@ when not defined(js) and not defined(emscripten):
           createDir(moved)
         putEnv(v, moved)
 
+  proc holdIfTimedOut() =
+    # A file that ran out of time and then finished inside the watchdog's
+    # grace must not end, and the program must not move on to the next
+    # file: it waits here for the SIGKILL, as a program of its own would
+    # already be dead.
+    when compileOption("threads"):
+      while timedOut.load():
+        sleep(1000)
+
   proc closeCurrent() =
+    holdIfTimedOut()
     if currentPath.len == 0:
       return
     let rc = getProgramResult()
@@ -281,6 +295,7 @@ when not defined(js) and not defined(emscripten):
     marker("##CT-LANE-BATCH-COMPLETE")
 
   proc atExit() {.noconv.} =
+    holdIfTimedOut()
     # Registered first, so it runs LAST (exit procedures run in reverse
     # order of registration), after anything a suite or std/unittest added.
     if not finished and currentPath.len > 0:

@@ -73,7 +73,7 @@ own_rule="$(sed -n '/^test_lane_file_own_process_reason() {/,/^}/p' "${repo_root
 (cd "${fake}" && git init -q . 2>/dev/null)
 
 cat >"${fake}/ci/lib/test-lane-files.sh" <<LANES
-test_lane_ids() { printf '%s\n' b-pass b-fail b-result b-abort b-require b-startup b-compile b-own b-twodirs b-leak b-exit b-teardown b-hang b-cfg b-alarm b-plain; }
+test_lane_ids() { printf '%s\n' b-pass b-fail b-result b-abort b-require b-startup b-compile b-own b-twodirs b-leak b-exit b-teardown b-hang b-late b-cfg b-alarm b-plain; }
 test_lane_recipe() { echo ""; }
 test_lane_file_skip_reason() { :; }
 test_lane_backend() { echo "c"; }
@@ -98,6 +98,7 @@ test_lane_files() {
 	b-leak) echo \$t/test_leaks.nim; echo \$t/test_after_leak.nim ;;
 	b-exit) echo \$t/test_a.nim; echo \$t/test_exit_hook.nim ;;
 	b-teardown) echo \$t/test_teardown_report.nim; echo \$t/test_a.nim ;;
+	b-late) echo \$t/test_a.nim; echo \$t/test_late.nim; echo \$t/test_c.nim ;;
 	b-alarm) echo \$t/test_arms_alarm.nim; echo \$t/test_after_alarm.nim ;;
 	b-cfg) echo \$t/test_a.nim; echo src/fx/cfgdir/test_f.nim; echo src/fx/cfgdir/test_g.nim ;;
 	b-hang) echo \$t/test_a.nim; echo \$t/test_hangs.nim; echo \$t/test_c.nim ;;
@@ -217,7 +218,9 @@ FIX
 cat >"${fake}/src/fx/tests/test_after_alarm.nim" <<'FIX'
 import std/[os, unittest]
 suite "after alarm":
-  test "outlives the previous file's alarm": (sleep(4000); check true)
+  test "outlives the previous file's alarm":
+    sleep(4000)
+    check true
 FIX
 # A directory whose nim.cfg defines what its files assert: the batch program
 # would not read it, so each of its files is a program of its own.
@@ -239,6 +242,15 @@ suite "hangs":
   test "sleeps past the lane's per-file bound, with a child of its own":
     discard startProcess("sleep", args = ["9871"], options = {poUsePath})
     sleep(600_000)
+FIX
+# Runs past the bound and finishes a little later, inside the watchdog's
+# grace before its SIGKILL: as a program of its own it would already be dead.
+cat >"${fake}/src/fx/tests/test_late.nim" <<'FIX'
+import std/[os, unittest]
+suite "late":
+  test "finishes two seconds after the lane's per-file bound":
+    sleep(12_000)
+    check true
 FIX
 cat >"${fake}/src/fx/tests/test_broken.nim" <<'FIX'
 import std/unittest
@@ -428,6 +440,18 @@ if [ "${rc}" = 1 ] && [ "${left}" = 0 ] && grep -q 'test_hangs.nim .*' "${scratc
 	t_pass "a file that hangs times out on its own bound inside a batch, with its children; the files after it run"
 else
 	t_fail "a hanging file in a batch (rc=${rc}, compiles=$(calls), children left running: ${left})"
+fi
+
+# 5d. A file that finishes after its bound, inside the watchdog's grace, still
+#     fails as a timeout, and the file after it runs (it was never reached).
+rc="$(run_lane env CT_LANE_TIMEOUT=10 bash ci/lib/run-nim-test-lane.sh b-late)"
+if [ "${rc}" = 1 ] && ! grep -qE 'test_late.nim \.\.\. OK' "${scratch}/out" &&
+	grep -q 'did not finish within CT_LANE_TIMEOUT=10' "${scratch}/out" &&
+	grep -qE 'test_c.nim \.\.\. OK' "${scratch}/out" &&
+	grep -q 'b-late: 2 file(s) passed, 1 failed' "${scratch}/out"; then
+	t_pass "a file that finishes after its bound, before the kill, still fails as a timeout"
+else
+	t_fail "a file that finishes inside the timeout grace (rc=${rc}, compiles=$(calls))"
 fi
 
 # 6. Two directories in one lane: one batch each, in lane order of their

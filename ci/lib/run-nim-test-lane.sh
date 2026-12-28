@@ -1097,11 +1097,15 @@ lane_batch_quote() { # a Nim string literal
 # last file, its exit procedures and destructors). Teardown output is no
 # file's: a file is scored from the lines between its own markers only.
 lane_batch_sections() {
+	# A TIMEOUT is final: whatever the program printed after it, in the grace
+	# before the watchdog's SIGKILL, is not read (a file that finished late
+	# does not pass; a file begun late was never reached).
 	awk -v dir="$2" '
+		dead { next }
 		/^##CT-LANE-FILE-BEGIN / { k++; st[k] = "open"; after = 0; printf "" > (dir "/" k ".out"); next }
 		/^##CT-LANE-FILE-END rc=/ { if (k > 0) { split($2, a, "="); st[k] = "end " a[2]; after = 1 } next }
 		/^##CT-LANE-FILE-ABORTED / { if (k > 0) st[k] = "aborted"; next }
-		/^##CT-LANE-FILE-TIMEOUT$/ { if (k > 0 && st[k] == "open") st[k] = "timeout"; next }
+		/^##CT-LANE-FILE-TIMEOUT$/ { if (k > 0 && st[k] == "open") { st[k] = "timeout"; dead = 1 } next }
 		/^##CT-LANE-BATCH-COMPLETE$/ { next }
 		{
 			if (k == 0) print > (dir "/preamble.out")
