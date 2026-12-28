@@ -9,10 +9,6 @@ persona: P1
 
 Install the CodeTracer Desktop GUI, Terminal UI, and `ct` CLI on Linux, macOS, or Windows. CodeTracer runs entirely in user space and requires no custom kernel module or kernel extension.
 
-:::note
-Open only recordings you made yourself. Run `ct host` only while you need it, and stop it afterwards.
-:::
-
 ## Quick install (Linux and macOS)
 
 Run the official installer script in your terminal:
