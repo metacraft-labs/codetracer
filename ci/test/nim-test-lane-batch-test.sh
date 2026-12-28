@@ -249,7 +249,7 @@ cat >"${fake}/src/fx/tests/test_late.nim" <<'FIX'
 import std/[os, unittest]
 suite "late":
   test "finishes two seconds after the lane's per-file bound":
-    sleep(12_000)
+    sleep(62_000)
     check true
 FIX
 cat >"${fake}/src/fx/tests/test_broken.nim" <<'FIX'
@@ -428,12 +428,12 @@ fi
 # 5c. A file that hangs is stopped by the lane's per-file bound inside the
 #     batch, fails as a timeout (status 124, as on its own; not as a crash),
 #     and the files after it still run.
-rc="$(run_lane env CT_LANE_TIMEOUT=20 bash ci/lib/run-nim-test-lane.sh b-hang)"
+rc="$(run_lane env CT_LANE_TIMEOUT=60 bash ci/lib/run-nim-test-lane.sh b-hang)"
 sleep 1
 left="$(pgrep -fx 'sleep 9871' | wc -l)"
 pkill -fx 'sleep 9871' 2>/dev/null
 if [ "${rc}" = 1 ] && [ "${left}" = 0 ] && grep -q 'test_hangs.nim .*' "${scratch}/out" &&
-	grep -q 'did not finish within CT_LANE_TIMEOUT=20' "${scratch}/out" &&
+	grep -q 'did not finish within CT_LANE_TIMEOUT=60' "${scratch}/out" &&
 	grep -qE 'test_hangs.nim \.\.\. DID NOT RUN \(exit 124' "${scratch}/out" &&
 	grep -qE 'test_c.nim \.\.\. OK' "${scratch}/out" &&
 	grep -q 'b-hang: 2 file(s) passed, 1 failed' "${scratch}/out"; then
@@ -444,9 +444,11 @@ fi
 
 # 5d. A file that finishes after its bound, inside the watchdog's grace, still
 #     fails as a timeout, and the file after it runs (it was never reached).
-rc="$(run_lane env CT_LANE_TIMEOUT=10 bash ci/lib/run-nim-test-lane.sh b-late)"
+#     The bound is 60 s, here and in 5c: it bounds each compile too, and on a
+#     loaded host a fixture's compile took over 10 s, and over 20 s alone.
+rc="$(run_lane env CT_LANE_TIMEOUT=60 bash ci/lib/run-nim-test-lane.sh b-late)"
 if [ "${rc}" = 1 ] && ! grep -qE 'test_late.nim \.\.\. OK' "${scratch}/out" &&
-	grep -q 'did not finish within CT_LANE_TIMEOUT=10' "${scratch}/out" &&
+	grep -q 'did not finish within CT_LANE_TIMEOUT=60' "${scratch}/out" &&
 	grep -qE 'test_c.nim \.\.\. OK' "${scratch}/out" &&
 	grep -q 'b-late: 2 file(s) passed, 1 failed' "${scratch}/out"; then
 	t_pass "a file that finishes after its bound, before the kill, still fails as a timeout"
