@@ -39,6 +39,7 @@ import isonim/web/dom_api as isonim_dom
 import ../lib/[monaco_appearance, monaco_lib]
 import ../stories/flow_display_modes_stories
 import ../view_vocabulary/editor_replay_classes
+from ../view_vocabulary/markdown_text import markdownText
 import ../viewmodel/store/replay_data_store
 from ../viewmodel/viewmodels/diff_document import editorLanguageForPath
 import ../viewmodel/viewmodels/[editor_gutter_lanes, editor_vm, flow_layout,
@@ -2166,7 +2167,9 @@ proc mountOmniscienceInEditor*(
             if nextCh in {',', ';'}: " ct-flow-inline-tight-r"
             elif nextCh in {')', ']', '}'}: " ct-flow-inline-paren-r"
             else: ""
-          let hoverVal = cstring(inlay.name & " = `" & inlay.fullText & "`")
+          # Plain text in Monaco's markdown hover (`markdownText`): the name
+          # and the value are the recording's.
+          let hoverVal = cstring(markdownText(inlay.name & " = " & inlay.fullText))
 
           proc pushInlayPart(txt, cls: string) =
             decs.add(js{

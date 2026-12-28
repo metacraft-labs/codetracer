@@ -38,5 +38,9 @@
   {
     "text": "a < b && c.d == \"x|y\"",
     "markdown": "a&nbsp;\\<&nbsp;b&nbsp;\\&\\&&nbsp;c\\.d&nbsp;==&nbsp;\"x\\|y\""
+  },
+  {
+    "text": "total = `1` [note](https://example.invalid/a) ![c](d) `x`",
+    "markdown": "total&nbsp;=&nbsp;\\`1\\`&nbsp;\\[note\\]\\(https\\://example\\.invalid/a\\)&nbsp;\\!\\[c\\]\\(d\\)&nbsp;\\`x\\`"
   }
 ]

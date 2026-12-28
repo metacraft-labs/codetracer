@@ -16,7 +16,7 @@ template ck(cond: untyped) =
 suite "markdownText: a hover's text renders as its characters":
   test "every case in the shared file":
     let cases = parseJson(CasesJson)
-    ck cases.len == 10
+    ck cases.len == 11
     for c in cases:
       checkpoint(c["text"].getStr)
       ck markdownText(c["text"].getStr) == c["markdown"].getStr
@@ -31,4 +31,4 @@ suite "markdownText: a hover's text renders as its characters":
 
   test "every assertion ran":
     echo "CHECKS: " & $countedAssertions
-    check countedAssertions == 14
+    check countedAssertions == 15
