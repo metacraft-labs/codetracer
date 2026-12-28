@@ -227,8 +227,12 @@
     # gate compiles reprobuild against this repo's pins in develop mode, and
     # scripts/test-reprobuild-dependency-pins.sh fails a behind pin. A
     # reprobuild pin bump therefore usually moves this input (and repro.lock's
-    # runquota) too. At reprobuild f1c24c41 that is runquota 8d9564b7, and
-    # this input is locked at it.
+    # runquota) too. At reprobuild f1c24c41 that is runquota 8d9564b7. This
+    # input is ahead of it, at 8461a395: 8d9564b7's lock is on catalog
+    # ce609df3 and repro.lock here is on 841891bc, which
+    # ci/repro-lock-catalog-agreement.sh refuses. 7b29ef2c is the first
+    # runquota on 841891bc, and 8461a395 the first after it that ct_test
+    # compiles against (its `waitForCompletion` is GC-safe again).
     runquota = {
       url = "github:metacraft-labs/runquota/agents";
       inputs.nixos-modules.follows = "nix-blockchain-development/nixos-modules";
