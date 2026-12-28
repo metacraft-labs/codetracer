@@ -110,20 +110,20 @@ proc renderCiLogTab*[R, N](r: R; vm: EditorVM; uri: string): N =
           button(class = "ct-button-md-secondary ci-action-btn ci-error-jump-btn",
                  onclick = proc() = discard vm.jumpToNextVirtualError(uri)):
             text ("Next error (" & $errCount & ")")
-        # D-127: Follow output turns one setting on and off, so it is the
-        # shared switch with its words (`.ct-switch-button`, toggle.styl),
-        # not a button that turned brand-tinted when on.
-        button(class = (if tab.autoTail: "ct-switch-button ci-autotail-btn active"
-                        else: "ct-switch-button ci-autotail-btn"),
-               `type` = "button", role = "switch",
+        # D-137: Follow output turns one setting on and off, so it is the
+        # shared checkbox with its words, box first (`.ct-check-button`,
+        # checkmark.styl); it was a switch (D-127), and before that a
+        # button that turned brand-tinted when on.
+        button(class = (if tab.autoTail: "ct-check-button ci-autotail-btn active"
+                        else: "ct-check-button ci-autotail-btn"),
+               `type` = "button", role = "checkbox",
                `aria-checked` = (if tab.autoTail: "true" else: "false"),
                onclick = proc() = vm.toggleVirtualAutoTail(uri)):
-          span(class = "ct-switch-button-label"):
+          span(class = "ct-checkmark", `aria-hidden` = "true",
+               `data-state` = (if tab.autoTail: "checked" else: "unchecked")):
+            discard
+          span(class = "ct-check-button-label"):
             text "Follow output"
-          span(class = "ct-toggle", `data-size` = "sm", `aria-hidden` = "true",
-               `data-checked` = (if tab.autoTail: "true" else: "false")):
-            span(class = "ct-toggle-thumb"):
-              discard
         if tab.traceId.isSome and tab.traceId.get().len > 0:
           button(class = "ct-button-md-secondary ci-action-btn ci-open-trace-btn",
                  onclick = proc() = discard vm.openTraceFromVirtualFile(uri)):

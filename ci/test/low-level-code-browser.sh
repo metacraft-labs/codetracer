@@ -128,9 +128,9 @@ tally="$(python3 -c "import json;t=json.load(open('${cache}/probe.one.json'))['f
 # (main.nr:10 inlined into utils.nr:7). A view that stamped one rung on every
 # row would satisfy an existence check and have lost all the information.
 if [ "${tally}" = "exact=2,merged=15" ]; then ck ok "fidelity on screen is exact=2, merged=15 — the model's own answer"; else ck no "fidelity tally is ${tally}, expected exact=2,merged=15"; fi
-# D-127: the sync control is a switch with its words ("Sync"); its state is
-# the switch (aria-checked), not words that change.
-if [ "$(j syncChecked)" = "true" ]; then ck ok "the sync switch draws its default-on state"; else ck no "the sync switch draws its default-on state"; fi
+# D-137: the sync control is a checkbox with its words ("Sync"; a switch
+# under D-127); its state is the box (aria-checked), not words that change.
+if [ "$(j syncChecked)" = "true" ]; then ck ok "the sync checkbox draws its default-on state"; else ck no "the sync checkbox draws its default-on state"; fi
 if [ "$(j pageErrors)" = "[]" ]; then ck ok "no page errors"; else ck no "no page errors: $(j pageErrors)"; fi
 pc="$(j paintedChars)"
 if [ "${pc:-0}" -gt 200 ]; then ck ok "${pc} characters painted"; else ck no "only ${pc} characters painted"; fi

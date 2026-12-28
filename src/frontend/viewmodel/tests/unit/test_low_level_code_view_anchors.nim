@@ -50,7 +50,7 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 86  # D-127: the sync switch case checks its state 4 more ways
+const ExpectedAssertions = 86  # D-127/D-137: the sync checkbox case checks its state 4 more ways
 
 # ---------------------------------------------------------------------------
 
@@ -291,25 +291,26 @@ suite "NS4 view: the sync toggle has a visible state (§3, §9.4)":
     let panel = renderLowLevelCodePanel[MockRenderer, MockNode](r, vm)
 
     counted vm.syncSettings.val.enabled          # defaults ON, per §3
-    # D-127: a switch with its words. The words name the setting and stay;
-    # the STATE is the switch (`aria-checked`, the track's `data-checked`).
+    # D-137: a checkbox with its words (D-127: a switch). The words name the
+    # setting and stay; the STATE is the box (`aria-checked`, the box's
+    # `data-state`).
     counted textOf(panel, "low-level-code-sync") == "Sync"
-    counted attrOf(panel, "low-level-code-sync", "role") == "switch"
+    counted attrOf(panel, "low-level-code-sync", "role") == "checkbox"
     counted attrOf(panel, "low-level-code-sync", "aria-checked") == "true"
-    counted attrOf(panel, "ct-toggle", "data-checked") == "true"
+    counted attrOf(panel, "ct-checkmark", "data-state") == "checked"
     counted "sync-on" in classOf(panel, "low-level-code-sync")
 
     vm.setSyncEnabled(false)
     # The state CHANGED where it is seen. A toggle with no visible state is
     # the failure §3 is guarding against.
     counted attrOf(panel, "low-level-code-sync", "aria-checked") == "false"
-    counted attrOf(panel, "ct-toggle", "data-checked") == "false"
+    counted attrOf(panel, "ct-checkmark", "data-state") == "unchecked"
     counted "sync-off" in classOf(panel, "low-level-code-sync")
 
     # And it is reactive rather than snapshotted: back on.
     vm.setSyncEnabled(true)
     counted attrOf(panel, "low-level-code-sync", "aria-checked") == "true"
-    counted attrOf(panel, "ct-toggle", "data-checked") == "true"
+    counted attrOf(panel, "ct-checkmark", "data-state") == "checked"
 
 suite "Low-level syntax highlighting, blank C rows, and formatted C StopLocation (GCL-A35, GCL-A36)":
 

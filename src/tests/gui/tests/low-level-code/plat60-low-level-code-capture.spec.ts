@@ -127,11 +127,11 @@ test.describe("PLAT-60: the desktop's Low Level Code view, captured", () => {
     const start = await where(ctPage);
     const listing = await readListing(ctPage);
     const header = await ctPage.evaluate(() => ({
-      // D-127: the switch's state, in the words the other front ends draw.
+      // D-127/D-137: the checkbox's state, in the words the other front ends draw.
       sync: (() => {
         const el = document.querySelector(".low-level-code .low-level-code-sync");
         if (!el) return "";
-        return el.getAttribute("role") === "switch"
+        return ["switch", "checkbox"].includes(el.getAttribute("role") || "")
           ? (el.getAttribute("aria-checked") === "true" ? "sync on" : "sync off")
           : (el.textContent || "").trim();
       })(),

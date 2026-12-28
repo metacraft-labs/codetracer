@@ -609,21 +609,20 @@ proc renderStepper[R, N](r: R; vm: InboxVM): N =
         text position
       button(ref = next, class = "ah-step ah-step-next", title = stepperTitle(true)):
         text NextArrow
-      # D-127: a switch with its words, not a button whose words said
+      # D-137: a checkbox with its words (D-127: a switch), not a button whose words said
       # "Auto-switch: on" / "Auto-switch: off".
       button(ref = autoButton,
-             class = "ct-switch-button ah-auto-switch" & (if on: " ah-auto-switch-on" else: ""),
-             `type` = "button", role = "switch",
+             class = "ct-check-button ah-auto-switch" & (if on: " ah-auto-switch-on" else: ""),
+             `type` = "button", role = "checkbox",
              `aria-checked` = (if on: "true" else: "false"),
              title = AutoSwitchTitle, `data-ah-auto-switch` = (if on: "on" else: "off")):
-        span(class = "ct-switch-button-label ah-auto-full"):
+        span(class = "ct-checkmark", `aria-hidden` = "true",
+             `data-state` = (if on: "checked" else: "unchecked")):
+          discard
+        span(class = "ct-check-button-label ah-auto-full"):
           text AutoSwitchName
-        span(class = "ct-switch-button-label ah-auto-compact"):
+        span(class = "ct-check-button-label ah-auto-compact"):
           text AutoName
-        span(class = "ct-toggle", `data-size` = "sm", `aria-hidden` = "true",
-             `data-checked` = (if on: "true" else: "false")):
-          span(class = "ct-toggle-thumb"):
-            discard
   r.setFlag(prev, "disabled", not canPrev)
   r.setFlag(next, "disabled", not canNext)
   # Previous and Next carry the operations their keys run (`[` and `]`).
@@ -837,18 +836,17 @@ proc renderAgentHarborInboxPopover*[R, N](r: R; vm: InboxVM;
       r.appendRendered(head, p)
     var toggle: N
     let t = ui(r):
-      # D-127: a switch with its words.
+      # D-137: a checkbox with its words, box first.
       button(ref = toggle,
-             class = "ct-switch-button ah-auto-switch" & (if on: " ah-auto-switch-on" else: ""),
-             `type` = "button", role = "switch",
+             class = "ct-check-button ah-auto-switch" & (if on: " ah-auto-switch-on" else: ""),
+             `type` = "button", role = "checkbox",
              `aria-checked` = (if on: "true" else: "false"),
              title = AutoSwitchTitle, `data-ah-auto-switch` = (if on: "on" else: "off")):
-        span(class = "ct-switch-button-label"):
+        span(class = "ct-checkmark", `aria-hidden` = "true",
+             `data-state` = (if on: "checked" else: "unchecked")):
+          discard
+        span(class = "ct-check-button-label"):
           text AutoSwitchName
-        span(class = "ct-toggle", `data-size` = "sm", `aria-hidden` = "true",
-             `data-checked` = (if on: "true" else: "false")):
-          span(class = "ct-toggle-thumb"):
-            discard
     r.appendRendered(head, t)
     r.presses(toggle, InboxToggleAutoSwitchOperation, proc() = vm.setAutoSwitch(not on))
   r.appendRendered(body, renderAgentHarborInboxPanel[R, N](r, vm, ctx, stepper = false))

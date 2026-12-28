@@ -119,7 +119,7 @@ suite "the Low Level Code pane sets source lines as text":
       ck tabEl.queryAll(cstring".lm-tab-sync-toggle").len == 0
       let syncBtns = panel.queryAll(cstring".low-level-code-header > button.low-level-code-sync")
       ck syncBtns.len == 1
-      # D-127: a switch with its words; the words stay "Sync", the state
+      # D-137: a checkbox with its words (D-127: a switch); the words stay "Sync", the state
       # is `aria-checked`.
       ck $syncBtns[0].textOf == "Sync"
       ck $syncBtns[0].getAttribute(cstring"aria-checked") == "true"

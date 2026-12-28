@@ -38,7 +38,7 @@ const result = await page.evaluate(() => {
     firstRowText: rows.length ? rows[0].innerText.replace(/\s+/g,' ').trim().slice(0,120) : '',
     lastRowText: rows.length ? rows[rows.length-1].innerText.replace(/\s+/g,' ').trim().slice(0,120) : '',
     syncText: sync ? sync.textContent : null,
-    // D-127: a switch with its words ("Sync"); its state is aria-checked.
+    // D-137: a checkbox with its words ("Sync"); its state is aria-checked.
     syncChecked: sync ? sync.getAttribute('aria-checked') : null,
     syncClass: sync ? sync.className : null,
     noticeText: notice ? notice.textContent : null,

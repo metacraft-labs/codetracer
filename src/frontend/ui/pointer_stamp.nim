@@ -321,7 +321,7 @@ const
     # so that link rests at the default.
     (cstring".ah-dropdown-trigger", hkControl, false),
     (cstring".ah-tests-check", hkControl, false),
-    (cstring".ah-tests-switch", hkControl, false),
+    (cstring".ah-tests-platform-box", hkControl, false),
     (cstring".ah-tests-legend-toggle", hkControl, false),
     (cstring".ah-tests-group-head", hkExpander, false),
     (cstring".ah-tests-group-head-static", hkNone, false),

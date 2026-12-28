@@ -239,15 +239,16 @@ proc renderCheckbox[R, N](r: R; label, title, operation: string; checked: bool;
         text label
   r.press(result, operation, run)
 
-proc renderSwitch[R, N](r: R; on: bool; title, operation: string; run: proc()): N =
-  ## The design system's Switch (`.ct-toggle`, `toggle.styl`), small: its
-  ## track and thumb, carrying `operation`; no native input.
+proc renderPlatformBox[R, N](r: R; on: bool; title, operation: string; run: proc()): N =
+  ## D-137: a platform is on or off, one setting, so its control is the
+  ## design system's Checkbox box (`.ct-checkmark`, `checkmark.styl`), before
+  ## the platform's name, carrying `operation`; no native input.  It was the
+  ## small Switch (`.ct-toggle`).
   result = ui(r):
-    span(class = "ct-toggle ah-tests-switch", `data-size` = "sm",
-         `data-checked` = (if on: "true" else: "false"), role = "switch",
+    span(class = "ct-checkmark ah-tests-platform-box",
+         `data-state` = (if on: "checked" else: "unchecked"), role = "checkbox",
          tabindex = "0", title = title, `aria-checked` = (if on: "true" else: "false")):
-      span(class = "ct-toggle-thumb"):
-        discard
+      discard
   r.press(result, operation, run)
 
 proc renderRunBand[R, N](r: R; vm: TestRunsVM): N =
@@ -331,7 +332,7 @@ proc renderPlatformHead[R, N](r: R; vm: TestRunsVM; head: PlatformHeadView): N =
   r.tagFacts(result, [("platform", key), ("enabled", $on),
                       ("record", (if head.recordReason.len > 0: "no" else: "yes"))])
   let target = vm
-  r.appendRendered(line, renderSwitch[R, N](r, on, switchTitle(head),
+  r.appendRendered(line, renderPlatformBox[R, N](r, on, switchTitle(head),
     TestsSwitchPlatformOperation, proc() = target.setPlatform(key, not on)))
   let label = ui(r):
     span(`data-ah-cut` = "line", class = "ah-tests-platform-label", title = head.label):
