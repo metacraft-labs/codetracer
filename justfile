@@ -1227,7 +1227,18 @@ ensure-storybook-static *args:
   done
 
   if [ "$needs_storybook" -eq 1 ]; then
-    just storybook-build
+    # When CODETRACER_SKIP_INFRA_TESTS=1 and the static tree already exists,
+    # skip the storybook rebuild.  storybook-build runs `repro build` as a
+    # recipe-outputs step; that compilation can fail on a workspace whose
+    # sibling repro.nim files use a newer reprobuild API than the installed
+    # binary.  The static tree is sufficient for the storybook spec files that
+    # remain in the testIgnore-exempt suite under CODETRACER_SKIP_INFRA_TESTS.
+    if [ "${CODETRACER_SKIP_INFRA_TESTS:-0}" = "1" ] && \
+       [ -f storybook/storybook-static/index.html ]; then
+      : # already built; skip for infra-skipped run
+    else
+      just storybook-build
+    fi
   fi
 
 serve-docs hostname="localhost" port="3000":
