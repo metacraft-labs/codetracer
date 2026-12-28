@@ -21,6 +21,36 @@ if (!process.env.CODETRACER_ELECTRON_ARGS) {
     "--no-sandbox --no-zygote --disable-gpu --disable-gpu-compositing --disable-dev-shm-usage";
 }
 
+// On Linux, the full Playwright chromium bundle (chromium-NNN/chrome-linux64/chrome)
+// dynamically links system libraries (libnspr4.so, libatk-bridge etc.) that are
+// only on LD_LIBRARY_PATH inside the nix dev shell.  The headless shell bundle
+// (chromium_headless_shell-NNN) uses fewer system dependencies and works outside
+// the dev shell.  If PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH is not already set and
+// the headless shell is installed, use it for all web-mode chromium.launch() calls
+// (resolveChromiumPath() in fixtures.ts reads this variable first).
+if (process.platform === "linux" && !process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
+  const homeDir = process.env.HOME || "";
+  const browserCache = path.join(homeDir, ".cache", "ms-playwright");
+  if (fs.existsSync(browserCache)) {
+    const headlessDir = fs
+      .readdirSync(browserCache)
+      .filter((d: string) => d.startsWith("chromium_headless_shell-"))
+      .sort()
+      .pop();
+    if (headlessDir) {
+      const shellExe = path.join(
+        browserCache,
+        headlessDir,
+        "chrome-headless-shell-linux64",
+        "chrome-headless-shell",
+      );
+      if (fs.existsSync(shellExe)) {
+        process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = shellExe;
+      }
+    }
+  }
+}
+
 (function resolveToolPathsFromSiblings() {
   const workspaceRoot = path.resolve(__dirname, "../../../..");
 
