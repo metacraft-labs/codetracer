@@ -271,6 +271,7 @@ solana
 stabilises
 stabilising
 steppable
+styl
 stylus
 subgoal
 subgoals
