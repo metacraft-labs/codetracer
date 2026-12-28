@@ -317,6 +317,17 @@ export default defineConfig({
       // engine binary (godot.linuxbsd.template_debug.x86_64.hcrq/hcrgpu) that
       // is only available in the HCR build pipeline, not on dev machines
       "**/hcr-live-edit/**",
+      // Native low-level code capture requires rr + liblldb.so.16 (only in nix dev shell)
+      "**/low-level-code/plat60-native-low-level-code-capture.spec.ts",
+      // Semantic-tokens Nim tests require building ct-mcr (native recorder), which
+      // requires the full nix dev shell with the native recorder build toolchain
+      "**/macro_expansion/semantic-tokens.spec.ts",
+      // Multi-window IPC tests require the M19 multi-window infrastructure binary
+      // (Phase 3 session data model); crashes on dev builds that predate M19
+      "**/multi-window/**",
+      // ct-lens plugin tests require isonim at the pinned revision that exposes
+      // scheduleMicrotaskRaw in clock.nim; fails on a checkout at a different version
+      "**/plugins/ct_host_ct_lens.spec.ts",
     ],
   }),
 });
