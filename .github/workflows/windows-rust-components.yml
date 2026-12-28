@@ -103,7 +103,7 @@ jobs:
 
       - name: Setup dev env
         id: dev_env
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
         with:
           env-flavor: reprobuild
           consumer-directory: wr3-${{ github.run_id }}-${{ github.run_attempt }}/codetracer
@@ -131,10 +131,10 @@ jobs:
           siblings: |
             reprobuild-packages
 
-      # setup-dev-env@dev installs the pin of metacraft-github-actions `dev`;
-      # codetracer's locks record the pin of the revision flake.lock locks. The
-      # two agree only while that revision carries dev's pin, so a `dev` bump
-      # that codetracer has not taken yet would build with a reprobuild its
+      # setup-dev-env installs the pin of the metacraft-github-actions commit
+      # named above; codetracer's locks record the pin of the revision
+      # flake.lock locks. The two agree only while both commits carry the same
+      # pin, so raising one of them alone would build with a reprobuild the
       # locks do not name. `repro-commit` is the commit setup-dev-env actually
       # installed; `--print-rev` is the one the locks record. python3 comes from
       # the dev environment (repro.nim `uses:`), hence dev-exec.
@@ -150,7 +150,7 @@ jobs:
             exit 1
           fi
           if [ "$INSTALLED_REPRO_COMMIT" != "$locked" ]; then
-            echo "::error::setup-dev-env@dev installed Reprobuild $INSTALLED_REPRO_COMMIT (the pin on metacraft-github-actions dev), but codetracer's flake.lock, repro.lock and locks/*.lock record $locked (the pin at the metacraft-github-actions revision flake.lock locks). Take dev's pin: nix flake update metacraft-github-actions, then align the locks as scripts/check-reprobuild-matches-org-pin.sh prints."
+            echo "::error::setup-dev-env installed Reprobuild $INSTALLED_REPRO_COMMIT (the pin of the metacraft-github-actions commit this workflow names), but codetracer's flake.lock, repro.lock and locks/*.lock record $locked (the pin at the metacraft-github-actions revision flake.lock locks). Bring both to one pin: nix flake update metacraft-github-actions, or name another commit here, then align the locks as scripts/check-reprobuild-matches-org-pin.sh prints."
             exit 1
           fi
           echo "Installed Reprobuild $INSTALLED_REPRO_COMMIT is the pin codetracer's locks record."

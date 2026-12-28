@@ -97,7 +97,7 @@ jobs:
         # input alone -- but scripts/require-siblings.sh requires the checkout
         # on every driver so there is a single workspace-completeness rule (see
         # the notes in that script).
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}

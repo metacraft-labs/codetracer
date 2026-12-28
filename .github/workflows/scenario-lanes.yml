@@ -139,7 +139,7 @@ jobs:
         # ci/test/visual-replay-tools.sh, the BEAM recorder, and reprobuild for
         # the HCR scenarios (their flame demo is a test sibling, provisioned by
         # provision-repro-lock-siblings below).
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
