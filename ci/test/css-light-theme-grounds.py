@@ -192,8 +192,9 @@ MIN_TEXT_CONTRAST = 4.5
 # The last column preserves the dark stylesheet's existing appearance; the
 # light column is resolved from the design system, never copied from output.
 # (D-127: "Hide watches from other processes" is no longer a button with its
-# own outline and "on" fill: it is the shared switch with its words,
-# `.ct-switch-button` + `.ct-toggle` in toggle.styl, whose colours D-105 pins.)
+# own outline and "on" fill: it is the shared checkbox with its words
+# (D-137, was a switch), `.ct-check-button` + `.ct-checkmark` in
+# checkmark.styl, whose colours the design system's Checkbox page pins.)
 WATCH_COLOURS = [
     (".isonim-state .value-watch.watch-invalid .value-expanded-text", "color",
      "colors-ui-text-primary-body-subtle", "#b4b4b4"),

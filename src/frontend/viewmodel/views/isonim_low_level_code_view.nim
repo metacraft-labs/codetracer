@@ -135,13 +135,14 @@ proc fidelityClass*(f: MappingFidelity): string =
   "low-level-code-instruction-fidelity fidelity-" & label(f).replace(" ", "-")
 
 proc syncToggleClass*(enabled: bool): string =
-  ## D-127: the shared switch with its words (`.ct-switch-button`,
-  ## toggle.styl); `sync-on` / `sync-off` stay as the state hooks.
-  "low-level-code-sync ct-switch-button " & (if enabled: "sync-on" else: "sync-off")
+  ## D-137: the shared checkbox with its words, box first
+  ## (`.ct-check-button`, checkmark.styl; a switch under D-127);
+  ## `sync-on` / `sync-off` stay as the state hooks.
+  "low-level-code-sync ct-check-button " & (if enabled: "sync-on" else: "sync-off")
 
 const SyncSwitchWords* = "Sync"
-  ## D-127: the words beside the switch. They name the setting and never
-  ## change; the switch shows whether it is on. (The terminal and native
+  ## D-127/D-137: the words after the checkbox. They name the setting and
+  ## never change; the box shows whether it is on. (The terminal and native
   ## renderers still say `sync on` / `sync off`: `syncToggleLabel`.)
 
 proc noticeClass*(vm: LowLevelCodeVM): string =
@@ -294,21 +295,20 @@ proc renderLowLevelCodePanel*[R, N](r: R; vm: LowLevelCodeVM): N =
           text mappingNotice(vm)
         # The Sync switch: the header row's last item, at its right end. It
         # used to be added to the GoldenLayout tab beside the pin; Nikolay
-        # moved it here (part 59, D-101). D-127: a switch with its words, not
+        # moved it here (part 59, D-101). D-137: a checkbox with its words (D-127: a switch), not
         # a button whose words say "sync on" / "sync off" (Nikolay,
         # 2026-12-27). Still a <button>, so the pointer router's
         # `data-ct-low-level-sync` and the keyboard reach it as before.
         button(class = syncToggleClass(vm.syncSettings.val.enabled),
-               `type` = "button", role = "switch",
+               `type` = "button", role = "checkbox",
                `data-ct-low-level-sync` = "true",
                `aria-checked` = (if vm.syncSettings.val.enabled: "true" else: "false"),
                title = "Keep this listing in step with the editor"):
-          span(class = "ct-switch-button-label"):
+          span(class = "ct-checkmark", `aria-hidden` = "true",
+               `data-state` = (if vm.syncSettings.val.enabled: "checked" else: "unchecked")):
+            discard
+          span(class = "ct-check-button-label"):
             text SyncSwitchWords
-          span(class = "ct-toggle", `data-size` = "sm", `aria-hidden` = "true",
-               `data-checked` = (if vm.syncSettings.val.enabled: "true" else: "false")):
-            span(class = "ct-toggle-thumb"):
-              discard
       tdiv(ref = emptySlot, class = "low-level-code-empty-slot"):
         discard
       tdiv(ref = listContainer, class = "low-level-code-instructions"):

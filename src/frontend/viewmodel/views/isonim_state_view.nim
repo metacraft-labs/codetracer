@@ -112,10 +112,10 @@ proc hasOtherProcessWatches(vm: StateVM): bool =
   false
 
 proc hideToggleClass(vm: StateVM): string =
-  ## D-127: the shared switch with its words (`.ct-switch-button`,
-  ## toggle.styl); `active` stays as the state hook.
-  if vm.hideOtherProcessWatches.val: "ct-switch-button hide-other-process-watches active"
-  else: "ct-switch-button hide-other-process-watches"
+  ## D-137: the shared checkbox with its words, box first
+  ## (`.ct-check-button`, checkmark.styl); `active` stays as the state hook.
+  if vm.hideOtherProcessWatches.val: "ct-check-button hide-other-process-watches active"
+  else: "ct-check-button hide-other-process-watches"
 
 proc hideToggleChecked(vm: StateVM): string =
   if vm.hideOtherProcessWatches.val: "true" else: "false"
@@ -951,19 +951,18 @@ proc renderStatePanel*[R, N](r: R; vm: StateVM): N =
   let panel = ui(r):
     tdiv(class = "component-container active-state state-component isonim-state"):
       tdiv(class = "variables-toolbar"):
-        # D-127: a switch with its words, not a button that turned
+        # D-137: a checkbox with its words (D-127: a switch), not a button that turned
         # brand-tinted when on.
         button(class = hideToggleClass(vm),
-               `type` = "button", role = "switch",
+               `type` = "button", role = "checkbox",
                `aria-checked` = hideToggleChecked(vm),
                display = (if hasOtherProcessWatches(vm): "inline-flex" else: "none"),
                onclick = onToggleHideOtherProcessWatches(vm)):
-          span(class = "ct-switch-button-label"):
+          span(class = "ct-checkmark", `aria-hidden` = "true",
+               `data-state` = (if hideToggleChecked(vm) == "true": "checked" else: "unchecked")):
+            discard
+          span(class = "ct-check-button-label"):
             text "Hide watches from other processes"
-          span(class = "ct-toggle", `data-size` = "sm", `aria-hidden` = "true",
-               `data-checked` = hideToggleChecked(vm)):
-            span(class = "ct-toggle-thumb"):
-              discard
       tdiv(id = "gdb-evaluate", class = "watch-input-container"):
         form(ref = formEl):
           input(ref = inputEl,

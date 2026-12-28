@@ -200,9 +200,6 @@ seq-chevron-button(img)
   &[data-active="true"]
     control-button-active()
 
-// The VCS panel's "copied" tick (vcs.styl, `.copied`).
-SEQ_ICON_COPIED = embedurl('../../../public/resources/shared/vcs-copy-success.svg')
-
 // Copy Mermaid's two faces: its words, and the design-system copy icon
 // (`icons-lg=copy`) in the button's text colour, hidden while the words fit.
 .ct-seq-mermaid-icon
@@ -229,12 +226,30 @@ SEQ_ICON_COPIED = embedurl('../../../public/resources/shared/vcs-copy-success.sv
     min-width: CONTROL_HEIGHT_MD
     padding: 0
 
-  // Just copied: for 2s the copy icon is the VCS panel's "copied" tick, in
-  // the success colour, as the words read "Copied Mermaid" (part100).
+  // Just copied: for 2s the copy icon is a ticked box, as the words read
+  // "Copied Mermaid" (part100).  D-137 (Nikolay, 2026-12-28: "make the check
+  // for the copy icon button same as the others"): the same ticked box as the
+  // Follow Playhead and Sync Scroll checkboxes beside it — the design
+  // system's 16px Checkbox fill in the brand tint of a control that is on
+  // (`ON_TINT_*`, checkmark.styl) and its tick — not the VCS panel's green
+  // "copied" tick, which read as a third, different checkbox on this line.
   .ct-seq-toolbar .ct-seq-mermaid-btn[data-copied="true"] .ct-seq-mermaid-icon
-    -webkit-mask-image: SEQ_ICON_COPIED
-    mask-image: SEQ_ICON_COPIED
-    background: colors-ui-icon-success-primary
+    position: relative
+    -webkit-mask-image: none
+    mask-image: none
+    background: ON_TINT_FILL
+    border-radius: 0.125rem
+    // No line of its own: the button's outline already frames it, and a
+    // second line inside it read as a double border (Nikolay, 2026-12-28:
+    // "remove the inner border").
+
+    &::before
+      content: ''
+      position: absolute
+      inset: 0
+      background-color: ON_TINT_TEXT
+      -webkit-mask: CHECKMARK_CHECK_16 center / 100% 100% no-repeat
+      mask: CHECKMARK_CHECK_16 center / 100% 100% no-repeat
 
 // "● Live" while the program is still being recorded; nothing otherwise.  The
 // hiding comes after `ds-badge()`, whose `display: inline-flex` used to win

@@ -2971,10 +2971,10 @@ export function readSurfacePw4(root: any): void {
     const syncEl = (tabSync && vis(tabSync)) ? tabSync : llc.querySelector(".low-level-code-sync");
     const v = node("low-level-code", llc, {
       count: 0, focused: within(llc.closest("[data-scope-kind='pane']") ?? llc),
-      // D-127: the web header shows a switch with its words ("Sync"), so its
-      // state is read from the switch and said in the scenarios' shared words,
+      // D-137: the web header shows a checkbox with its words ("Sync"; a
+      // switch under D-127), so its state is read from the box and said in the scenarios' shared words,
       // the ones the terminal and native front ends draw.
-      sync: syncEl && syncEl.getAttribute("role") === "switch"
+      sync: syncEl && ["switch", "checkbox"].includes(syncEl.getAttribute("role") || "")
         ? (syncEl.getAttribute("aria-checked") === "true" ? "sync on" : "sync off")
         : text(syncEl),
       stepping: text(llc.querySelector(".low-level-code-stepping")),

@@ -2273,14 +2273,11 @@ for edge in left right bottom
 .agent-settings-toggle-row
   display: flex
   align-items: center
-  justify-content: space-between
   padding-top: 0.25em
 
-// "Network access" is the shared switch (`.ct-toggle`, toggle.styl), small.
-// Its sizes are in em, so the toggle is set to the root size here: 32 × 18px,
-// on whole pixels, instead of a part-pixel switch at the panel's 14px.
-.agent-settings-toggle-row .ct-toggle
-  font-size: 1rem
+// D-137: "Network access" is the shared checkbox with its words, box first
+// (`.ct-check-button`, checkmark.styl), its own 12px words.  It was the
+// label, then the switch at the row's right end.
 
 .agent-settings-agents-row
   display: flex

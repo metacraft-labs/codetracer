@@ -197,7 +197,11 @@ AH_TESTS_SUB_INSET_NARROW = "calc(%s + %s)" % (PANEL_INSET AH_TESTS_SUB_INDENT_N
   min-height: 1.5rem
   min-width: 0
 
-.ah-tests-switch
+// D-137: the platform's checkbox (was a switch).  The box itself is the
+// control, so it takes the pointer (`.ct-checkmark` lets it through).
+.ah-tests-platform-box
+  pointer-events: auto
+  cursor: pointer
 
   &:focus-visible
     outline: 0.0625rem solid colors-ui-border-focus

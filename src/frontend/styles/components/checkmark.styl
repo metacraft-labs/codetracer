@@ -1,4 +1,6 @@
 @import "../generated/index"
+@import "widget_constants"
+@import "font_stacks"
 
 /* checkmark.styl
 
@@ -73,7 +75,7 @@ CHECKMARK_BAR_24 = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/
   box-shadow: inset 0 0 0 0.0625rem var(--ct-checkmark-border)
   vertical-align: middle
   pointer-events: none
-  transition: background-color 0.14s ease, box-shadow 0.14s ease
+  transition: background-color BUTTON_TRANSITION_TIMING, box-shadow BUTTON_TRANSITION_TIMING
 
   &::before
     content: ''
@@ -140,12 +142,37 @@ CHECKMARK_BAR_24 = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/
   line-height: 1.2
 
 
-// Hover — over the box, its label, or the menu row it sits in.
-.ct-checkmark-input:hover + .ct-checkmark:not([data-error="true"])
-.ct-checkmark-field:hover .ct-checkmark:not([data-error="true"])
-.ct-menu-item:hover .ct-checkmark:not([data-error="true"])
-  --ct-checkmark-bg: colors-ui-surface-primary-default-hover
+// D-137: the box's hover and "on" are the buttons' (Nikolay, 2026-12-28:
+// "make the check box hover and active states same as the buttons",
+// button.styl):
+//   hover   the buttons' hover fill (`CONTROL_HOVER_FILL`: white at 8 % in
+//           the dark theme, `surface/primary/default-hover` in the light),
+//           the border a step lighter, the mark `icon/…/default-hover`.
+//   on      (checked or indeterminate) the brand tint of a button that is on
+//           (D-103, `ON_TINT_*`): see-through brand fill, brand line, the
+//           mark in the on button's text colour; under the pointer the fill
+//           grows stronger (`ON_TINT_FILL_HOVER`), as an on button's does.
+// Error and disabled still win (below / inside `.ct-checkmark`).
+CHECK_ON = '.ct-checkmark[data-state="checked"], .ct-checkmark[data-state="indeterminate"], .ct-checkmark-input:checked + .ct-checkmark, .ct-checkmark-input:indeterminate + .ct-checkmark'
+CHECK_HOVER = '.ct-checkmark-input:hover + .ct-checkmark, .ct-checkmark-field:hover .ct-checkmark, .ct-menu-item:hover .ct-checkmark, .ct-check-button:hover:not(:disabled) .ct-checkmark, .ct-checkmark[role="checkbox"]:hover'
+
+// Hover — over the box, its label, the row it sits in, or the menu row.
+:is({CHECK_HOVER}):not([data-error="true"])
+  --ct-checkmark-bg: CONTROL_HOVER_FILL
   --ct-checkmark-border: colors-ui-border-primary-hover
+  --ct-checkmark-icon: colors-ui-icon-primary-default-hover
+
+// On — the brand tint.
+:is({CHECK_ON}):not([data-error="true"])
+  --ct-checkmark-bg: ON_TINT_FILL
+  --ct-checkmark-border: ON_TINT_LINE
+  --ct-checkmark-icon: ON_TINT_TEXT
+
+// On, under the pointer — the tint's stronger fill.
+:is({CHECK_ON}):is({CHECK_HOVER}):not([data-error="true"])
+  --ct-checkmark-bg: ON_TINT_FILL_HOVER
+  --ct-checkmark-border: ON_TINT_LINE
+  --ct-checkmark-icon: ON_TINT_TEXT
 
 
 // Focused — keyboard focus on the real input, which is visually hidden, so
@@ -160,6 +187,77 @@ CHECKMARK_BAR_24 = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/
 .ct-checkmark-field[data-disabled="true"] .ct-checkmark
 .ct-menu-item--disabled .ct-checkmark
 .ct-checkmark[data-disabled="true"]
-  --ct-checkmark-bg: colors-ui-surface-primary-disabled
-  --ct-checkmark-border: transparent
-  --ct-checkmark-icon: colors-ui-icon-primary-disabled
+  // `!important`: the hover and "on" looks above are written with `:is()`,
+  // which takes its strongest selector's weight, so they would outweigh
+  // these; a disabled box shows neither (D-137).
+  --ct-checkmark-bg: colors-ui-surface-primary-disabled !important
+  --ct-checkmark-border: transparent !important
+  --ct-checkmark-icon: colors-ui-icon-primary-disabled !important
+
+
+// ---------------------------------------------------------------------------
+// D-137: a checkbox with its words, in a toolbar or a row
+// ---------------------------------------------------------------------------
+//
+// A control that turns ONE setting on and off — Sync, Sync Scroll, Follow
+// Playhead, Follow output, Hide watches from other processes, Auto-switch,
+// Raw bytes, Network access, a test platform — is this checkbox, the box
+// first and its words after it (Nikolay, 2026-12-28: "Switcher use when there
+// is 2 states that the user can switch to. If its one state - check box").
+// It was the switch with its words (D-127).  The words say what the setting
+// is and never change; the box says whether it is on.
+//
+// Markup (the whole row is one click target and one keyboard stop):
+//
+//   <button class="ct-check-button …" type="button" role="checkbox"
+//           aria-checked="true|false">
+//     <span class="ct-checkmark" data-state="checked|unchecked"
+//           aria-hidden="true"></span>
+//     <span class="ct-check-button-label">Sync</span>
+//   </button>
+//
+// No box, fill or outline of its own: the checkbox is the state.  24px tall,
+// the toolbar row's control height (D-121); 6px between the box and the
+// words, the toolbar's gap between controls.  The words take their toolbar's
+// size (set by the panel), the dark theme's 300 (typography.md).  The box is
+// the design system's 16px one, fixed in rem so a 14px toolbar and a 12px
+// one draw the same box.
+
+.ct-check-button
+  display: inline-flex
+  align-items: center
+  gap: 0.375rem
+  flex: 0 0 auto !important
+  height: CONTROL_HEIGHT_MD
+  padding: 0 !important
+  margin: 0
+  border: 0 !important
+  border-radius: CONTROL_RADIUS !important
+  background: transparent !important
+  box-shadow: none
+  color: colors-ui-text-primary-body-subtle
+  font-family: FONT_UI
+  font-size: 0.75rem
+  font-weight: by-mode(300, 400)
+  font-style: normal
+  line-height: 1
+  white-space: nowrap
+  user-select: none
+  cursor: pointer
+
+  .ct-check-button-label
+    font: inherit
+    color: inherit
+    white-space: nowrap
+
+  // Under the pointer the words brighten (the buttons' hover text) and the
+  // box takes its hover step (above), wherever on the row the pointer is.
+  &:hover:not(:disabled)
+    color: colors-ui-text-primary-body
+
+  &:focus-visible
+    key-focus()
+
+  &:disabled
+    cursor: default
+    opacity: 0.45

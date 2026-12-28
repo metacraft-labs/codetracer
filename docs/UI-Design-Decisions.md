@@ -2948,8 +2948,9 @@ Now it follows the Step List (D-96), its closest sibling:
 - **Pill.** The mapping word (`exact`, `coarse`, `merged`,
   `compiler-generated`, `unmapped`) is the round pill (`ds-badge()`, D-90),
   neutral, with no dot.
-- **Sync toggle.** Since D-127 it is the shared switch with its word "Sync"
-  (`.ct-switch-button`), not a button. (Before: a 24px button, 20px until
+- **Sync toggle.** Since D-137 it is the shared checkbox with its word
+  "Sync", box first (`.ct-check-button`); D-127 made it a switch, not a
+  button. (Before: a 24px button, 20px until
   D-121, whose words said "sync on" / "sync off", in the shared active
   outline while on.) It sits at the right end of
   the panel's own header row, for a disassembly and for Generated C alike, not
@@ -2981,7 +2982,7 @@ src/frontend/styles/codetracer.styl :: @import "components/low_level_code"
 src/frontend/styles/components/low_level_code.styl :: padding: 0 PANEL_INSET
 src/frontend/styles/components/low_level_code.styl :: LL_CODE = unit(type-editor-size-body-md / 16, 'rem')
 src/frontend/styles/components/low_level_code.styl :: ds-badge(false)
-src/frontend/styles/components/low_level_code.styl :: D-127: the shared switch with its words
+src/frontend/styles/components/low_level_code.styl :: shared checkbox with its words (`.ct-check-button`, checkmark.styl)
 src/frontend/styles/components/low_level_code.styl :: editor-execution-pointer()
 src/frontend/styles/components/low_level_code.styl :: background-color: colors-ui-surface-base-panel
 src/frontend/viewmodel/views/isonim_low_level_code_view.nim :: button(class = syncToggleClass(vm.syncSettings.val.enabled),
@@ -3044,7 +3045,8 @@ in D-105), the caption bar
 (D-55) took it in D-110.
 
 (Since D-127 the Sync Scroll buttons, Follow Playhead and the other controls
-that only turn one setting on and off are switches, not buttons.)
+that only turn one setting on and off are not buttons; since D-137 they are
+checkboxes with their words, box first.)
 Buttons that drew their own "on" look now use the shared one: the Sync Scroll
 buttons (Event Log, Chronology, Sequence Diagram — Chronology's also takes the
 shared button look at rest and on hover, as its Event Log twin), the Agent
@@ -3371,7 +3373,7 @@ other controls that still drew an older "on". They take the same tint
   picker, the VCS panel's branch button and the new-recording form's recorder
   dropdown
 - Variables' "Hide watches from other processes" toggle (it was the card fill;
-  since D-127 it is a switch, not a button)
+  since D-127 not a button; since D-137 a checkbox with its words)
 - the Agent prompt's "+" while its menu is open (it was the hover fill)
 
 `control-active-line()` and `button-active-line()` are removed: nothing uses
@@ -3395,7 +3397,7 @@ src/frontend/styles/components/chronology.styl :: .ct-chron-chip--active
 src/frontend/styles/components/button.styl :: box-shadow: inset 0 0 0 CONTROL_BORDER_WIDTH ON_TINT_LINE !important
 src/frontend/styles/components/calltrace.styl :: control-button-active()
 src/frontend/styles/components/vcs.styl :: control-button-active()
-src/frontend/styles/components/state.styl :: "Hide watches from other processes": D-127
+src/frontend/styles/components/state.styl :: "Hide watches from other processes": D-137
 src/frontend/styles/components/welcome_screen.styl :: control-button-active()
 src/frontend/styles/components/agent_harbor_composer.styl :: control-button-active()
 ```
@@ -4178,6 +4180,10 @@ src/frontend/styles/components/shared_widgets.styl :: --ct-icon-color: ON_TINT_T
 
 ### D-127: A control that turns one setting on and off is a switch
 
+> **Amended by D-137 (2026-12-28):** such a control is now a checkbox with
+> its words, box first, not a switch. The rest below still holds (one
+> control, words that never change, no box of its own, where it applies).
+
 Nikolay, 2026-12-27, of the Low Level Code header's "sync on" button: "make
 this component a switcher, not a button." A button that only turns a setting
 on and off told its state two ways at once, neither clearly: its words
@@ -4215,16 +4221,7 @@ reads the same way.
   shared scenarios read the same on every front end.
 
 ```guard
-src/frontend/styles/components/toggle.styl :: D-127: a switch with its words, in a toolbar or a row
-src/frontend/viewmodel/views/isonim_low_level_code_view.nim :: "low-level-code-sync ct-switch-button "
-src/frontend/viewmodel/views/isonim_event_log_view.nim :: "ct-switch-button eventLog-sync-scroll-btn"
-src/frontend/viewmodel/views/isonim_chronology_view.nim :: "ct-switch-button ct-chron-sync-scroll-btn"
-src/frontend/viewmodel/views/isonim_sequence_diagram_view.nim :: "ct-switch-button ct-seq-follow-btn"
-src/frontend/viewmodel/views/isonim_sequence_diagram_view.nim :: "ct-switch-button ct-seq-sync-scroll-btn"
-src/frontend/viewmodel/views/isonim_ci_log_tab_view.nim :: "ct-switch-button ci-autotail-btn"
-src/frontend/viewmodel/views/isonim_state_view.nim :: "ct-switch-button hide-other-process-watches"
-src/frontend/viewmodel/views/isonim_agent_harbor_inbox_view.nim :: "ct-switch-button ah-auto-switch"
-src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: "ct-switch-button terminal-raw-overlay-btn"
+src/frontend/styles/components/toggle.styl :: D-137 (amends D-127)
 ```
 
 ### D-128: A message says what happened in plain words, and what to do
@@ -4594,6 +4591,79 @@ src/frontend/styles/components/extensions_page.styl :: EXT_ROW_SELECTED_MARK = i
 src/frontend/styles/components/extensions_page.styl :: box-shadow: EXT_ROW_SELECTED_MARK
 ```
 
+### D-137: One setting on or off is a checkbox, box first; a switch only between two states
+
+Part 118. Nikolay, 2026-12-28, of the Sequence Diagram's "Follow Playhead"
+and "Sync Scroll" switches: "Make these check boxes instead of switchers.
+Place the check box first from the left then the description. For all such
+cases use check box. Switcher use when there is 2 states that the user can
+switch to. If its one state - check box." Amends D-127, which had made
+these controls switches.
+
+- **One setting on or off is a checkbox.** The box first, then its words;
+  the whole row is one click target and one keyboard stop:
+  `.ct-check-button` (`checkmark.styl`), a
+  `<button role="checkbox" aria-checked>` holding the design system's
+  Checkbox box (`.ct-checkmark`, 16px, `data-state="checked|unchecked"`)
+  and `.ct-check-button-label`.
+- **A switch only between two named states.** The switch (`.ct-toggle`,
+  D-105) stays in the design system for a control that flips between two
+  states the user picks between. A single setting is not that.
+- **The box's hover and "on" are the buttons'.** (Nikolay, 2026-12-28:
+  "make the check box hover and active states same as the buttons".) Under
+  the pointer the box takes the buttons' hover fill (`CONTROL_HOVER_FILL`:
+  white at 8 % in the dark theme, `surface/primary/default-hover` in the
+  light), its border a step lighter. Ticked (or the indeterminate bar), it
+  takes the brand tint of a button that is on (D-103, `ON_TINT_*`): brand
+  fill, brand line, the mark in the on button's text colour; under the
+  pointer the fill grows stronger, as an on button's does. This is the
+  shared Checkbox (`checkmark.styl`), so every checkbox in the app has it,
+  menus included. Disabled and error still win. The box at rest is
+  unchanged (the Checkbox page's fill and 1px border).
+- **A "copied" tick beside them is the same tick.** The Sequence Diagram's
+  Copy Mermaid button, icon-only in a narrow toolbar, shows a ticked box for
+  2s after a copy. It is the Checkbox's ticked box in the brand tint, as
+  Follow Playhead and Sync Scroll beside it, but with no line of its own
+  (the button's outline frames it; two lines read as a double border), not the VCS panel's green
+  "copied" tick (Nikolay, 2026-12-28: "make the check for the copy icon
+  button same as the others").
+- **Kept from D-127.** The words name the setting and never change; the box
+  alone says whether it is on. No box, fill or outline of the row's own.
+  24px tall (D-121), 6px between box and words, the words at their
+  toolbar's size and 300 in the dark theme. Under the pointer the words
+  brighten and the box takes its hover step; keyboard focus is the shared
+  focus line.
+- **Where it applies today.** Low Level Code "Sync"; "Sync Scroll" in the
+  Event Log, Chronology and Sequence Diagram; Sequence Diagram "Follow
+  Playhead"; the CI log's "Follow output"; Variables' "Hide watches from
+  other processes"; the Agent inbox's "Auto-switch" (panel and pop-over);
+  the Terminal scrubber's "Raw bytes"; Agent Activity settings' "Network
+  access" (was its words, then a switch at the row's right end); each
+  platform in Agent Harbor Tests (the box before the platform's name).
+- **Not yet.** The Event Log Filter menu's "On / Off" switch becomes a
+  checkbox once part 116, which rewrites that menu, is merged.
+- **The terminal and native front ends** keep their words ("sync on",
+  "Auto-switch: on"), as under D-127. The web test binding reads the box's
+  state and says it in those words.
+
+```guard
+src/frontend/styles/components/checkmark.styl :: D-137: a checkbox with its words, in a toolbar or a row
+src/frontend/styles/components/checkmark.styl :: --ct-checkmark-bg: ON_TINT_FILL_HOVER
+src/frontend/styles/components/checkmark.styl :: --ct-checkmark-bg: CONTROL_HOVER_FILL
+src/frontend/styles/components/sequence_diagram.styl :: mask: CHECKMARK_CHECK_16 center / 100% 100% no-repeat
+src/frontend/viewmodel/views/isonim_low_level_code_view.nim :: "low-level-code-sync ct-check-button "
+src/frontend/viewmodel/views/isonim_event_log_view.nim :: "ct-check-button eventLog-sync-scroll-btn"
+src/frontend/viewmodel/views/isonim_chronology_view.nim :: "ct-check-button ct-chron-sync-scroll-btn"
+src/frontend/viewmodel/views/isonim_sequence_diagram_view.nim :: "ct-check-button ct-seq-follow-btn"
+src/frontend/viewmodel/views/isonim_sequence_diagram_view.nim :: "ct-check-button ct-seq-sync-scroll-btn"
+src/frontend/viewmodel/views/isonim_ci_log_tab_view.nim :: "ct-check-button ci-autotail-btn"
+src/frontend/viewmodel/views/isonim_state_view.nim :: "ct-check-button hide-other-process-watches"
+src/frontend/viewmodel/views/isonim_agent_harbor_inbox_view.nim :: "ct-check-button ah-auto-switch"
+src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: "ct-check-button terminal-raw-overlay-btn"
+src/frontend/viewmodel/views/isonim_agent_activity_view.nim :: "ct-check-button agent-settings-toggle"
+src/frontend/viewmodel/views/isonim_agent_harbor_tests_view.nim :: "ct-checkmark ah-tests-platform-box"
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have
@@ -4634,8 +4704,9 @@ no guard. Reviewers and agents apply them by hand.
   full-width band takes `recessed-band()`, the fill with no line; never a grey 2–4 steps off its surface,
   which is there but can't be seen (D-130).
 - **On/off settings:** a control that turns one setting on and off is the
-  shared switch with its words (`.ct-switch-button`), never a button whose
-  words or tint change (D-127).
+  shared checkbox with its words, box first (`.ct-check-button`), never a
+  switch and never a button whose words or tint change (D-137, amends
+  D-127). A switch only for a control that flips between two named states.
 - **Select boxes:** never a browser `<select>`; use the design system's
   Dropdown (`renderAgentHarborDropdown`) with `select-trigger()`. Checked (D-88).
 

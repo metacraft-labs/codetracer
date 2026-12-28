@@ -125,3 +125,19 @@ DIALOG_RADIUS = 1rem
 // button.styl, for the same reason. The path is relative to this directory,
 // as button.styl's icons are.
 ICON_PLAY = embedurl('../../../public/resources/shared/build_play.svg') // icons-lg=play
+
+// D-137: what the shared Checkbox (checkmark.styl) borrows from the buttons —
+// their hover fill, their timing and the keyboard focus line.  checkmark.styl
+// is also built into the dialog window's sheet (subwindow.styl), which does
+// not load button.styl, so these sit here too.  button.styl defines each
+// again, identically (its guards read them there); change both together.
+KEY_FOCUS_WIDTH = 0.09375rem
+KEY_FOCUS_COLOR = by-mode(colors-blue-500, colors-blue-600)
+
+key-focus()
+  outline: KEY_FOCUS_WIDTH solid KEY_FOCUS_COLOR !important
+  outline-offset: -(KEY_FOCUS_WIDTH) !important
+  box-shadow: none !important
+
+BUTTON_TRANSITION_TIMING = 100ms ease
+CONTROL_HOVER_FILL = by-mode(alpha(colors-base-white, 0.08), colors-ui-surface-primary-default-hover)

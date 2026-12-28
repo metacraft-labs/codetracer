@@ -826,24 +826,23 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
   r.appendChild(viewSeg, linesButton)
   r.appendChild(toolsGroup, viewSeg)
 
-  # The `Raw bytes` switch (replaces the Coarse Scrubber track background
-  # with the live raw byte events). D-127: it turns one setting on and off,
-  # so it is the shared switch with its words (`.ct-switch-button`,
-  # toggle.styl), not an icon-and-"Raw" button tinted when on (Nikolay,
-  # 2026-12-27). The effect below sets only its state.
-  let rawOverlayBtn = el(r, "button", "ct-switch-button terminal-raw-overlay-btn")
+  # The `Raw bytes` checkbox (replaces the Coarse Scrubber track background
+  # with the live raw byte events). It turns one setting on and off, so it
+  # is the shared checkbox with its words, box first (D-137,
+  # `.ct-check-button`, checkmark.styl); it was a switch (D-127) and before
+  # that an icon-and-"Raw" button tinted when on. The effect below sets only
+  # its state.
+  let rawOverlayBtn = el(r, "button", "ct-check-button terminal-raw-overlay-btn")
   r.setAttribute(rawOverlayBtn, "type", "button")
-  r.setAttribute(rawOverlayBtn, "role", "switch")
+  r.setAttribute(rawOverlayBtn, "role", "checkbox")
   r.setAttribute(rawOverlayBtn, "data-raw-toggle", "overlay")
   r.setAttribute(rawOverlayBtn, "title", "Replace Coarse Scrubber track with Raw byte-event stream")
-  let rawLabel = el(r, "span", "ct-switch-button-label")
+  let rawTrack = el(r, "span", "ct-checkmark")
+  r.setAttribute(rawTrack, "aria-hidden", "true")
+  r.appendChild(rawOverlayBtn, rawTrack)
+  let rawLabel = el(r, "span", "ct-check-button-label")
   r.appendChild(rawLabel, r.createTextNode("Raw bytes"))
   r.appendChild(rawOverlayBtn, rawLabel)
-  let rawTrack = el(r, "span", "ct-toggle")
-  r.setAttribute(rawTrack, "data-size", "sm")
-  r.setAttribute(rawTrack, "aria-hidden", "true")
-  r.appendChild(rawTrack, el(r, "span", "ct-toggle-thumb"))
-  r.appendChild(rawOverlayBtn, rawTrack)
   r.addEventListener(rawOverlayBtn, "click", proc() = vm.toggleRawOverlay())
   r.appendChild(toolsGroup, rawOverlayBtn)
 
@@ -1050,12 +1049,12 @@ proc renderTerminalOutputPanel*[R, N](r: R; vm: TerminalOutputVM): N =
     markTab(r, linesButton, lineShown)
 
     r.setAttribute(rawOverlayBtn, "class",
-      "ct-switch-button terminal-raw-overlay-btn" &
+      "ct-check-button terminal-raw-overlay-btn" &
       (if rawOn or rawFullShown: " active" else: ""))
     r.setAttribute(rawOverlayBtn, "aria-checked",
       if rawOn or rawFullShown: "true" else: "false")
-    r.setAttribute(rawTrack, "data-checked",
-      if rawOn or rawFullShown: "true" else: "false")
+    r.setAttribute(rawTrack, "data-state",
+      if rawOn or rawFullShown: "checked" else: "unchecked")
     r.setAttribute(scrubberBar, "class",
       "ct-term-scrubber-bar" & (if rawOn: " raw-translucent" else: ""))
     r.setAttribute(rawStrip, "class",

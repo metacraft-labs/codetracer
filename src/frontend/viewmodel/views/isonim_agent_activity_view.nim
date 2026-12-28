@@ -1626,8 +1626,8 @@ const SettingsPermissionsOptions = ["Ask before commands", "Allow all", "Deny al
 # ---------------------------------------------------------------------------
 
 proc settingsToggleClass(on: bool): string =
-  if on: "ct-toggle agent-settings-toggle agent-settings-toggle--on"
-  else: "ct-toggle agent-settings-toggle"
+  if on: "ct-check-button agent-settings-toggle agent-settings-toggle--on"
+  else: "ct-check-button agent-settings-toggle"
 
 proc settingsAgentChipText(selectedModel: string): string =
   (if selectedModel.len > 0: selectedModel else: "Claude·Sonnet") & " ×1"
@@ -1785,17 +1785,20 @@ proc renderSettingsPanel[R](r: R; vm: AgentActivityVM;
           span(class = "agent-settings-label"): text "Runtime"
         tdiv(ref = twocolRef, class = "agent-settings-two-col")
         tdiv(class = "agent-settings-toggle-row"):
-          span(class = "agent-settings-label"): text "Network access"
-          # The shared switch (`.ct-toggle`, toggle.styl), small.  Its hidden
-          # checkbox is the Tab stop, and Space on it clicks through to here.
-          span(class = settingsToggleClass(vm.settingsNetworkAccess.val),
-               `data-size` = "sm",
-               `data-checked` = (if vm.settingsNetworkAccess.val: "true" else: "false"),
-               onclick = proc() =
-                 vm.settingsNetworkAccess.val = not vm.settingsNetworkAccess.val):
-            input(class = "ct-toggle-input", `type` = "checkbox", role = "switch",
-                  `aria-label` = "Network access")
-            span(class = "ct-toggle-thumb")
+          # D-137: one setting on and off, so the shared checkbox with its
+          # words, box first (`.ct-check-button`, checkmark.styl); it was the
+          # switch after the words.  The whole row is one click and one Tab
+          # stop.
+          button(class = settingsToggleClass(vm.settingsNetworkAccess.val),
+                 `type` = "button", role = "checkbox",
+                 `aria-checked` = (if vm.settingsNetworkAccess.val: "true" else: "false"),
+                 onclick = proc() =
+                   vm.settingsNetworkAccess.val = not vm.settingsNetworkAccess.val):
+            span(class = "ct-checkmark", `aria-hidden` = "true",
+                 `data-state` = (if vm.settingsNetworkAccess.val: "checked" else: "unchecked")):
+              discard
+            span(class = "ct-check-button-label"):
+              text "Network access"
       tdiv(class = "agent-settings-section"):
         span(class = "agent-settings-section-header"): text "DELIVERY"
         tdiv(ref = modeFieldRef, class = "agent-settings-field"):
