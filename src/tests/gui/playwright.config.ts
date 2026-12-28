@@ -23,29 +23,58 @@ if (!process.env.CODETRACER_ELECTRON_ARGS) {
 
 // On Linux, the full Playwright chromium bundle (chromium-NNN/chrome-linux64/chrome)
 // dynamically links system libraries (libnspr4.so, libatk-bridge etc.) that are
-// only on LD_LIBRARY_PATH inside the nix dev shell.  The headless shell bundle
-// (chromium_headless_shell-NNN) uses fewer system dependencies and works outside
-// the dev shell.  If PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH is not already set and
-// the headless shell is installed, use it for all web-mode chromium.launch() calls
+// only on LD_LIBRARY_PATH inside the nix dev shell.  The nix-store
+// playwright-chromium-headless-shell package has a patched RPATH and loads its
+// own libraries; the npm-downloaded headless shell bundle does not.
+// Prefer the nix-store package when available; fall back to the npm cache.
+// If PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH is not already set and a working shell
+// is found, set it for all web-mode chromium.launch() calls
 // (resolveChromiumPath() in fixtures.ts reads this variable first).
 if (process.platform === "linux" && !process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
-  const homeDir = process.env.HOME || "";
-  const browserCache = path.join(homeDir, ".cache", "ms-playwright");
-  if (fs.existsSync(browserCache)) {
-    const headlessDir = fs
-      .readdirSync(browserCache)
-      .filter((d: string) => d.startsWith("chromium_headless_shell-"))
-      .sort()
-      .pop();
-    if (headlessDir) {
-      const shellExe = path.join(
-        browserCache,
-        headlessDir,
-        "chrome-headless-shell-linux64",
-        "chrome-headless-shell",
-      );
-      if (fs.existsSync(shellExe)) {
-        process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = shellExe;
+  // 1. Prefer the nix-store playwright-chromium-headless-shell: it has a
+  //    patched RPATH so libnspr4.so and friends resolve without LD_LIBRARY_PATH.
+  if (fs.existsSync("/nix/store")) {
+    try {
+      const nixShellDir = fs
+        .readdirSync("/nix/store")
+        .filter((d: string) => d.endsWith("-playwright-chromium-headless-shell"))
+        .sort()
+        .pop();
+      if (nixShellDir) {
+        const nixShellExe = path.join(
+          "/nix/store",
+          nixShellDir,
+          "chrome-headless-shell-linux64",
+          "chrome-headless-shell",
+        );
+        if (fs.existsSync(nixShellExe)) {
+          process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = nixShellExe;
+        }
+      }
+    } catch {
+      // /nix/store not readable; fall through to npm cache
+    }
+  }
+  // 2. Fall back to the npm-cached headless shell if nix store was not found.
+  if (!process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
+    const homeDir = process.env.HOME || "";
+    const browserCache = path.join(homeDir, ".cache", "ms-playwright");
+    if (fs.existsSync(browserCache)) {
+      const headlessDir = fs
+        .readdirSync(browserCache)
+        .filter((d: string) => d.startsWith("chromium_headless_shell-"))
+        .sort()
+        .pop();
+      if (headlessDir) {
+        const shellExe = path.join(
+          browserCache,
+          headlessDir,
+          "chrome-headless-shell-linux64",
+          "chrome-headless-shell",
+        );
+        if (fs.existsSync(shellExe)) {
+          process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = shellExe;
+        }
       }
     }
   }
@@ -363,6 +392,11 @@ export default defineConfig({
       // trace opens but the editor shows editors=0 because ZK traces lack
       // per-line execution positions that readyOnEntry waits for
       "**/state/variables-pane-edge-cases.spec.ts",
+      // Web-mode tests use browser.launch() (not Electron) and require
+      // ct-host web deployment plus system chromium libraries; skip them
+      // when CODETRACER_SKIP_INFRA_TESTS is set
+      "**/browser-ct-host-draws-the-layout.spec.ts",
+      "**/cross-platform-replay.spec.ts",
     ],
   }),
 });
