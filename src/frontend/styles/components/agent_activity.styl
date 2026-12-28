@@ -254,9 +254,14 @@ agent-remove-icon()
       // border: 0.0625em solid #0E7490 !important
       outline: 0 !important
 
+// D-125, the row wraps, not its words: in a panel too narrow for the whole
+// toolbar (its names already gone below 24rem, see the `@container` rule
+// below), the buttons that do not fit go to a second line, 6px below.  It
+// never wrapped: in a 105px panel Send and the model button ran past the
+// panel's edge (part103).
 .agent-buttons-container
   display: flex
-  flex-wrap: nowrap
+  flex-wrap: wrap
   align-items: stretch
   // 6px between the controls (Nikolay, 2026-10-12), matching their 6px corners.
   gap: 0.375rem
@@ -1658,6 +1663,13 @@ agent-remove-icon()
   flex-wrap: wrap
   gap: CONTROL_GAP
   justify-content: center
+  // The whole width, never wider: the chips wrap inside it, and a chip still
+  // too wide for a narrow panel shrinks and ends its words in "…" (below).
+  // As wide as its longest chip, it ran past the panel's edge (part103).
+  width: 100%
+  min-width: 0
+  container-type: inline-size
+  container-name: agent-suggestions
 
 // The suggestion chips keep their pill shape (Nikolay, 2026-11-05), and take
 // everything else from the shared button: the markup gives them
@@ -1670,6 +1682,26 @@ agent-remove-icon()
   font-family: inherit
   padding: 0 1rem
   white-space: nowrap
+  // Never wider than the panel: a chip too long for it ends its words in
+  // "…", and its tooltip holds the whole suggestion (part103, D-125).  Its
+  // own width is where it starts (the shared `button` rule's 1.75em start
+  // would put two squeezed chips on one line), and it may shrink from there.
+  // `!important` only to outrank that rule's own.
+  flex: 0 1 auto !important
+  min-width: 0
+  max-width: 100%
+
+.agent-idle-chip-text
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis
+
+// Too narrow for the longest chip (171px): 8px sides instead of 16px, so a
+// squeezed chip keeps room for its first words before the "…".  (Written
+// out: Stylus does not substitute variables inside `@container`.)
+@container agent-suggestions (max-width: 11rem)
+  .agent-idle-chip
+    padding: 0 0.5rem
 
 // D-83: the suggestion chips sit on the lighter tertiary surface (doubled
 // class: it must outrank the shared secondary rule, button.styl).

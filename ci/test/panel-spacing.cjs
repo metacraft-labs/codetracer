@@ -17,7 +17,8 @@
  *      is not scrolled, is not.  Sideways too: no button, field or switch
  *      runs past the right or left edge of a box that hides its overflow
  *      (a toolbar that does not wrap pushes its last controls under the
- *      panel's edge).  Checked at the panel's place in the layout and
+ *      panel's edge); a list that scrolls sideways with its bar shown is
+ *      within reach, one with its bar hidden is not.  Checked at the panel's place in the layout and
  *      filled to the window.
  *   6. The row wraps, not the words (D-125): no text breaks into several
  *      lines while a neighbour still sits beside it on the same line, when
@@ -215,13 +216,20 @@ globalThis.__ctFindCuts = function (c) {
     // box that hides its overflow and does not scroll sideways can't be
     // reached — the Sequence Diagram's toolbar never wrapped, so in a 225px
     // panel its Sync Scroll and Copy Mermaid ran under the panel's edge.
-    // Real controls only (not `role=button` list rows): a long text or a
+    // Sliders too (part103: the Terminal's Precision slider ran past the
+    // dock's edge unseen).  Real controls only (not `role=button` list rows): a long text or a
     // Call Trace row cut with "…", or a list that scrolls
     // sideways (D-123) is fine.
-    if (!el.matches('input, button, select, textarea, [role=switch]')) continue;
+    if (!el.matches('input, button, select, textarea, [role=switch], [role=slider]')) continue;
     const rr = el.getBoundingClientRect();
     for (let a = el.parentElement; a && a !== c.parentElement; a = a.parentElement) {
       const as = getComputedStyle(a);
+      // A box that scrolls sideways with its bar shown (the panes draw one,
+      // ui/panel_scrollbars.nim) keeps the control within reach: the
+      // Variables rows below ~180px (D-120).  One that hides its bar
+      // (`scrollbar-width: none`) does not: the Sequence Diagram's counters
+      // scrolled out of sight that way until part103.
+      if ((as.overflowX === 'auto' || as.overflowX === 'scroll') && as.scrollbarWidth !== 'none') break;
       if (as.overflowX !== 'hidden' && as.overflowX !== 'clip') continue;
       const ar = a.getBoundingClientRect();
       const left = ar.left + (parseFloat(as.borderLeftWidth) || 0);
