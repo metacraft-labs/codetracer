@@ -9402,7 +9402,7 @@ suite "IsoNim Trace Log Panel — structure":
 
       dispose()
 
-  test "header columns label rr-ticks / Location / Function / Locals":
+  test "header columns label Tick / Location / Function / Locals (D-129)":
     createRoot proc(dispose: proc()) =
       let (store, _) = makeStoreWithMock()
       let vm = createTraceLogVM(store)
@@ -9418,7 +9418,9 @@ suite "IsoNim Trace Log Panel — structure":
       check locCols.len == 1
       check fnCols.len == 1
       check localsCols.len == 1
-      check cols[0].textContent == "rr-ticks"
+      # The Event Log's names: the time column is "Tick" in both logs; the
+      # upper case is the style's.
+      check cols[0].textContent == "Tick"
       check locCols[0].textContent == "Location"
       check fnCols[0].textContent == "Function"
       check localsCols[0].textContent == "Locals"
@@ -9514,8 +9516,8 @@ suite "IsoNim Trace Log Panel — row rendering":
       let row = body.children[0]
       let indicator = findByClass(row, "event-rr-ticks-line")
       check indicator != nil
-      # 500 in [0, 1000] -> 50%
-      check "50%" in indicator.attributes["style"]
+      # 500 in [0, 1000] -> half the bar filled
+      check indicator.attributes["style"] == "width: 50.0%"
 
       dispose()
 
@@ -9769,6 +9771,113 @@ suite "IsoNim Trace Log Panel — vm":
   test "rowClass adds the selected modifier when selected":
     check isonim_trace_log_view.rowClass(false) == "trace-log-row"
     check isonim_trace_log_view.rowClass(true) == "trace-log-row selected"
+
+# ---------------------------------------------------------------------------
+# D-129: the Event Log's table — Find, the footer, the tick bar's extent
+# ---------------------------------------------------------------------------
+
+suite "IsoNim Trace Log Panel — the Event Log's table (D-129)":
+
+  test "the toolbar holds the Event Log's Find field":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createTraceLogVM(store)
+      let r = MockRenderer()
+      let panel = renderTraceLogPanel[MockRenderer, MockNode](r, vm)
+      let toolbar = findByClass(panel, "ct-panel-toolbar")
+      check toolbar != nil
+      let field = findByClass(toolbar, "traceLog-search-field")
+      check field != nil
+      check field.attributes["placeholder"] == FindPlaceholder
+      dispose()
+
+  test "Find shows only the rows that contain the text, case ignored":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createTraceLogVM(store)
+      let r = MockRenderer()
+      let panel = renderTraceLogPanel[MockRenderer, MockNode](r, vm)
+      vm.addEntry(makeTraceEntry(100, locals = "counter=1002"))
+      vm.addEntry(makeTraceEntry(200, functionName = "Checkout",
+                                 locals = "counter=1004"))
+      vm.addEntry(makeTraceEntry(300, path = "src/pay.rb", line = 7))
+      let body = findByClass(panel, "trace-log-table-body")
+      check body.children.len == 3
+
+      vm.setSearchQuery("CHECKOUT")
+      check vm.shownRows.val == @[1]
+      check body.children.len == 1
+      check vm.matchCountLabel() == "1 / 3"
+
+      vm.setSearchQuery("pay.rb:7")
+      check vm.shownRows.val == @[2]
+
+      vm.clearSearchQuery()
+      check body.children.len == 3
+      check vm.matchCountLabel() == "3 matches"
+      dispose()
+
+  test "a row found by Find still goes to its own stop":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createTraceLogVM(store)
+      let r = MockRenderer()
+      let panel = renderTraceLogPanel[MockRenderer, MockNode](r, vm)
+      vm.addEntry(makeTraceEntry(100, locals = "a=1", eventId = 11))
+      vm.addEntry(makeTraceEntry(200, locals = "b=2", eventId = 22))
+      vm.setSearchQuery("b=2")
+      let body = findByClass(panel, "trace-log-table-body")
+      check body.children.len == 1
+      vm.selectEntry(1)
+      # The one row shown is entry 1, so it is the selected one.
+      check "selected" in body.children[0].attributes["class"]
+      dispose()
+
+  test "a search that hides every row says so":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createTraceLogVM(store)
+      let r = MockRenderer()
+      let panel = renderTraceLogPanel[MockRenderer, MockNode](r, vm)
+      vm.addEntry(makeTraceEntry(100))
+      let empty = findByClass(panel, "trace-log-empty")
+      check "hidden" in empty.attributes["class"]
+      vm.setSearchQuery("nothing like this")
+      check "hidden" notin empty.attributes["class"]
+      check empty.textContent == NoMatchText
+      vm.clearSearchQuery()
+      check "hidden" in empty.attributes["class"]
+      dispose()
+
+  test "the footer counts the rows shown":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createTraceLogVM(store)
+      let r = MockRenderer()
+      let panel = renderTraceLogPanel[MockRenderer, MockNode](r, vm)
+      vm.addEntry(makeTraceEntry(100, locals = "a=1"))
+      vm.addEntry(makeTraceEntry(200, locals = "b=2"))
+      let footer = findByClass(panel, "data-tables-footer")
+      check footer != nil
+      check findByClass(footer, "data-tables-footer-rows-count").textContent == "2"
+      vm.setSearchQuery("b=2")
+      check findByClass(footer, "data-tables-footer-rows-count").textContent == "1"
+      dispose()
+
+  test "the tick bar measures against the recording's end, not the placeholder":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createTraceLogVM(store)
+      # The desktop's legacy rows carry a 100 000 placeholder end.
+      let entry = makeTraceEntry(500, minRRTicks = 0, maxRRTicks = 100_000)
+      check vm.tickPercent(entry) == 0.5
+      # Once the recording's end is known (the Event Log learns it), the bar
+      # is measured as the Event Log's are.
+      var timeline = store.timeline.val
+      timeline.maxRRTicks = 2000'u64
+      store.timeline.val = timeline
+      check vm.tickPercent(entry) == 25.0
+      dispose()
 
 # ===========================================================================
 # Filesystem panel tests

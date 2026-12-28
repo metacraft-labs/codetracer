@@ -4267,6 +4267,60 @@ src/frontend/viewmodel/views/isonim_extensions_page_view.nim :: r.setAttribute(t
 src/frontend/styles/components/extensions_page.styl :: .ct-ext-title-actions
 ```
 
+### D-129: The Trace Log and the Event Log are one kind of table
+
+Nikolay, 2026-12-28: "trace log and event log should have similar design
+no?" Both list moments of the recording (a tick, a place, some text), a
+click on a row goes there, and the Event Log even shows the Trace Log's
+stops as its `trace:` rows. They looked like two products: the Trace Log
+had white mixed-case headings named "rr-ticks", 13px rows with a line under
+each, a tick bar the same length on every row, no toolbar and no footer.
+
+- **One table, each log's own columns.** The Trace Log is drawn as the Event
+  Log is, and keeps the columns that make it worth having: Tick, Location,
+  Function, Locals (the Event Log's are Tick, #, Location, Output).
+- **The same headings.** Small upper-case Space Grotesk in the label grey, on
+  a 28px strip with no fill and a 1px line under it, 8px under the toolbar.
+  The time column is "Tick" in both.
+- **The same rows.** 26px: the 16px code text on a 24px line (the size the
+  Event Log, Call Trace, Variables and the editor use), then the tick's 2px
+  bar on the row's bottom edge. No line between rows; the list hover; the
+  row you went to in the editor's selection colour, as the Event Log's
+  current event.
+- **The same tick bar.** A grey bar of the whole recording, filled up to the
+  stop, measured against the recording's end as the Event Log measures it.
+  The Trace Log's rows had measured against a 100 000-tick placeholder, so
+  every bar looked the same.
+- **The same toolbar and footer.** The shared panel toolbar row (D-121) with
+  the Event Log's Find field (here "Find result": the rows whose place,
+  function or locals contain the text, with the "1 / 5" count and the clear
+  ×), and the Rows footer ("Rows 1 to 5 of 5", the first field scrolls to a
+  row). The Trace Log has no Filter (it has no kinds) and no Columns button
+  (four columns, all needed).
+- **The same empty message,** centred over the list under the headings
+  (D-78). A search that hides every row says "Nothing matches the search."
+- **Written once.** The headings and the footer are Stylus mixins in
+  `event_log.styl` (`log-table-heading`, `log-table-heading-label`,
+  `log-table-footer`) that both tables use; the Find field's rules name both
+  panels. The Trace Log's rules moved from `tracepoint.styl` to
+  `event_log.styl`, beside the table they copy.
+- **Narrow panes.** Location and Function give way first, down to 48px each,
+  so Locals keeps at least 96px; a heading that does not fit ends in "…".
+
+`ci/test/panel-spacing.cjs` now treats a full-width strip with a line under
+it and no fill (a table's headings) as the start of the content, as it
+already treated a filled band; before, the Event Log passed only because a
+column grip happened to start at the strip's top.
+
+```guard
+src/frontend/styles/components/event_log.styl :: log-table-heading-label()
+src/frontend/styles/components/event_log.styl :: log-table-footer()
+src/frontend/styles/components/event_log.styl :: TRACE_LOG_COLUMNS = 5rem minmax(3rem, 10rem) minmax(3rem, 11.25rem) minmax(6rem, 1fr)
+src/frontend/viewmodel/views/isonim_trace_log_view.nim :: const TraceLogColumnTitles* = ["Tick", "Location", "Function", "Locals"]
+src/frontend/viewmodel/views/isonim_trace_log_view.nim :: tdiv(class = "ct-flex ct-panel-toolbar traceLog-toolbar"):
+src/frontend/viewmodel/viewmodels/trace_log_vm.nim :: proc tickPercent*(vm: TraceLogVM; entry: TraceLogEntry): float =
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have

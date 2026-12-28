@@ -139,10 +139,18 @@ globalThis.__ctMeasurePanel = function (c) {
   for (const el of c.querySelectorAll('*')) {
     if (row.contains(el) || skip(el) || !vis(el)) continue;
     const cs = getComputedStyle(el), er = el.getBoundingClientRect();
+    const band = er.width >= cr.width - 2 * 8 - 1;
+    // A table's headings (a full-width strip with a line under it and no
+    // fill, as the Event Log's and the Trace Log's, D-129) are content from
+    // the strip's top, not from the small words centred in it.
+    const ruled = cs.borderBottomStyle !== 'none' && parseFloat(cs.borderBottomWidth) > 0 && cs.borderBottomColor !== 'rgba(0, 0, 0, 0)';
+    if (band && ruled && er.height >= 16 && er.height <= 40 && er.top >= bottom - 0.5) {
+      if (nextTop == null || er.top < nextTop) nextTop = er.top;
+      continue;
+    }
     if (cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent') continue;
     // A full-width filled band (a group header, as Find in Files' file
     // header) is content from its edge too, like a card.
-    const band = er.width >= cr.width - 2 * 8 - 1;
     if (!(parseFloat(cs.borderTopLeftRadius) > 0 || band) || er.height < 16 || er.width < 64) continue;
     if (er.top >= bottom - 0.5 && (nextTop == null || er.top < nextTop)) nextTop = er.top;
   }
