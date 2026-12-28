@@ -50,7 +50,8 @@ bash "${ROOT_PATH}"/appimage-scripts/install_ruby.sh
 cat <<'EOF' >"${APP_DIR}/bin/ruby"
 #!/usr/bin/env bash
 
-HERE="${HERE:-..}"
+# AppRun sets HERE. Started without it, this is the package the wrapper is in.
+HERE="${HERE:-$(dirname "$(dirname "$(readlink -f "${0}")")")}"
 
 # TODO: This includes references to x86_64. What about aarch6?
 export RUBYLIB="${HERE}/ruby/lib/ruby/3.3.0:${HERE}/ruby/lib/ruby/3.3.0/x86_64-linux:${RUBYLIB}"

@@ -87,7 +87,9 @@ bash "${REPO_ROOT}/scripts/stage-electron-runtime.sh" "${DEST}/node_modules/elec
 cat <<'EOF' >"${APP_DIR}/bin/electron"
 #!/usr/bin/env bash
 
-ELECTRON_DIR=${HERE:-..}/electron/node_modules/electron/dist
+# AppRun sets HERE. Started without it, this is the package the launcher is in.
+HERE="${HERE:-$(dirname "$(dirname "$(readlink -f "${0}")")")}"
+ELECTRON_DIR="${HERE}/electron/node_modules/electron/dist"
 
 "${ELECTRON_DIR}"/electron --no-sandbox "$@"
 status=$?
