@@ -4603,6 +4603,11 @@ jobs:
         # the isonim-docs CI convention; if/when isonim-docs joins the
         # workspace-lock cross-repo CI, these should move to pinned-lock
         # resolution instead.
+        #
+        # isonim-docs `dev` does not contain f6b81cbf, where the static
+        # client keeps the site prefix on search links. `agents` does.
+        # That revision imports `isonim/content/frontmatter`, which isonim
+        # `dev` does not ship, so isonim is cloned from `agents` as well.
         env:
           SIBLING_TOKEN: ${{ steps.ci_token.outputs.token }}
         run: |
@@ -4610,7 +4615,11 @@ jobs:
           for repo in isonim isonim-docs nim-everywhere nim-faststreams nim-stew codetracer-design-system; do
             dest="${GITHUB_WORKSPACE}/../${repo}"
             rm -rf "$dest"
-            git clone --depth 1 \
+            branch_args=()
+            case "$repo" in
+              isonim|isonim-docs) branch_args=(--branch agents) ;;
+            esac
+            git clone --depth 1 "${branch_args[@]}" \
               "https://x-access-token:${SIBLING_TOKEN}@github.com/metacraft-labs/${repo}.git" \
               "$dest"
           done
