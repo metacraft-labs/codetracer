@@ -64,6 +64,12 @@ proc roBindClick(el: dom.Element; cb: proc()) {.importjs: """
   })(#, #)
 """.}
 
+proc passClick(onSelect: proc(loopId, iter: int); loopId, iter: int): proc() =
+  ## One pass cell's click. Made here, one call per cell, and not inline in the
+  ## loop over the cells: a Nim closure made inside a loop shares that loop's
+  ## variables, so every cell selected the LAST pass.
+  result = proc() = onSelect(loopId, iter)
+
 func reviewDiffSurfaceClass*(doc: DiffDocument; modelLine: int): string =
   if modelLine <= 0 or modelLine > doc.lines.len:
     return ""
@@ -364,7 +370,10 @@ proc placeReviewOmniscience*(
                                fallbackVal: FlowExprValueInput;
                                idx: int): dom.Element =
       if ann.loop > 0 and ann.columns.len > 0:
-        let scrollBox = roCreateEl("div", "ct-flow-loop-scroll-box")
+        # `ct-flow-loop-table-scroll` places the table on the right, as the
+        # stories' Timeline does; `ct-flow-loop-scroll-box` only carries the
+        # diff washes and has no layout of its own.
+        let scrollBox = roCreateEl("div", "ct-flow-loop-table-scroll ct-flow-loop-scroll-box")
         roSetStyle(scrollBox, "left", fmt"{tableStartPx}px")
         roSetStyle(scrollBox, "width", fmt"{tableViewportPx:.1f}px")
         let trackEl = roCreateEl("div", "ct-flow-loop-cells-track")
@@ -392,9 +401,7 @@ proc placeReviewOmniscience*(
             roText(cell, foundText)
           roStopMouseDown(cell)
           if not onSelectLoopIter.isNil:
-            let capLoop = ann.loop
-            let capIter = col.iteration
-            roBindClick(cell, proc() = onSelectLoopIter(capLoop, capIter))
+            roBindClick(cell, passClick(onSelectLoopIter, ann.loop, col.iteration))
           trackEl.appendChild(cell)
         scrollBox.appendChild(trackEl)
         scrollBox
@@ -432,6 +439,26 @@ proc placeReviewOmniscience*(
           fdmScheduleValueChangePulse(chip, cstring(FlowValueChangedClass))
         valWrap
 
+    # Every position the rows need is read BEFORE any widget or zone is added.
+    # Asking the editor for a position right after adding one makes it lay
+    # itself out again first; read per row, interleaved with the adds, that
+    # cost the main editor's Timeline ~150 ms a redraw.
+    var offsetCache = initTable[(int, int), float]()
+    proc offsetAt(line, col: int): float =
+      if (line, col) notin offsetCache:
+        offsetCache[(line, col)] = fdmGetOffsetForColumn(editor, line, col)
+      offsetCache[(line, col)]
+    for ann in visible:
+      let srcText = doc.lines[ann.modelLine - 1].text
+      let exprVals = chipsToFlowExprValues(ann.values)
+      if exprVals.len == 0: continue
+      discard offsetAt(ann.modelLine, srcText.len + 1)
+      for ma in computeMultilineAnnotations(
+          srcText, exprVals, charWidthPx = cw, filter = opts.valueFilter,
+          maxValueChars = DefaultFlowInlineMaxChars, includeName = false):
+        if ma.foundInSource:
+          discard offsetAt(ann.modelLine, ma.targetCol + 1)
+
     for ann in visible:
       let modelLine = ann.modelLine
       let srcText = doc.lines[modelLine - 1].text
@@ -445,7 +472,7 @@ proc placeReviewOmniscience*(
         maxValueChars = DefaultFlowInlineMaxChars, includeName = false)
       if mlAnns.len == 0: continue
 
-      let lineEndPx = fdmGetOffsetForColumn(editor, modelLine, srcText.len + 1)
+      let lineEndPx = offsetAt(modelLine, srcText.len + 1)
       let firstEstW = estimateLabelPillWidth(mlAnns[0].name, cw)
       let availGap = float(tableStartPx) - lineEndPx
       let canRenderInline = (mlAnns.len == 1) and (availGap >= firstEstW + 16.0)
@@ -514,7 +541,7 @@ proc placeReviewOmniscience*(
 
           let chipEstW = estimateLabelPillWidth(ma.name, cw)
           if ma.foundInSource:
-            let varX = fdmGetOffsetForColumn(editor, modelLine, ma.targetCol + 1)
+            let varX = offsetAt(modelLine, ma.targetCol + 1)
             let stemX = varX + cw * 0.5
             let rowCenterY = float(topPx) + float(ReviewTimelineBoxH) * 0.5
             let elbowEnd = labelRightPx - chipEstW - ConnectorLabelGapPx

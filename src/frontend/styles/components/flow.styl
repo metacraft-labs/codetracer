@@ -2698,3 +2698,23 @@ html[data-ct-if-cond-style="underline"]
 
   .ct-flow-loop-inline-leader
     border-top-color: by-mode(rgba(134, 239, 172, 0.34), rgba(22, 101, 52, 0.30))
+
+// The main editor's Inline and Timeline modes (right-click menu, "Omniscience ·
+// This Editor"; `ui/editor_omniscience_modes.nim`) draw their own values, so
+// the Default chips beside each line step aside. The loop controls stay: they
+// still choose which pass the overlay shows.
+.code-editor .monaco-editor[data-omniscience-mode="inline"] .flow-content-widget:not(.flow-view-zone),
+.code-editor .monaco-editor[data-omniscience-mode="timeline"] .flow-content-widget:not(.flow-view-zone)
+  display: none !important
+
+// The shared overlay's loop table (the editor's Timeline and the Unified
+// Diff's) writes each pass's whole value into its cell, unlike the stories'
+// table, which shortens it to fit first. A centring flex box cuts a value that
+// is too wide at both ends; a block ends it in "…" and keeps its start.
+.ct-flow-loop-scroll-box .ct-flow-loop-val-cell
+  display: block
+  line-height: 1.375rem
+  text-align: center
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
