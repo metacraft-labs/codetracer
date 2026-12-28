@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Pictures
+
+- **A picture's size is judged before it is decoded.** A PNG frame or value
+  may take at most 128 MiB, as pixels or as image data, and its image data has
+  exactly the length its size needs. Anything else is shown as a picture that
+  cannot be decoded.
+
 ### Reviews (SEC-850)
 
 - **A review dataset names its agent session; your settings decide how to

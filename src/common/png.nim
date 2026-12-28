@@ -56,6 +56,8 @@
 
 import std/strutils
 
+import ./raw_inflate
+
 const
   PngSignature = "\x89PNG\r\n\x1A\n"
     ## RFC 2083 §3.1. The high bit catches a 7-bit transport, `\r\n` and
@@ -319,6 +321,10 @@ type
     rgba*: seq[uint8]
       ## RGBA8888, row-major, no padding — `encodePng`'s input shape.
 
+const MaxDecodedPngBytes* = DefaultMaxInflatedBytes
+  ## The most a picture may take, as pixels or as image data, by default: an
+  ## 8K frame fits.
+
 proc fail(msg: string) {.noreturn.} =
   raise newException(PngDecodeError, "png: " & msg)
 
@@ -381,11 +387,18 @@ const
   CodeLengthOrder = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14,
                      1, 15]
 
+proc needRoom(output: seq[uint8]; more, expected: int) =
+  ## Refuses `more` bytes when the header's size leaves no room for them, so
+  ## a stream never grows the output past the size its picture has.
+  if more > expected - output.len:
+    fail("more image data than the " & $expected & " bytes the size needs")
+
 proc inflateBlock(r: var BitReader; output: var seq[uint8];
-                  lit, dist: Huffman) =
+                  lit, dist: Huffman; expected: int) =
   while true:
     let sym = r.decodeSym(lit)
     if sym < 256:
+      needRoom(output, 1, expected)
       output.add uint8(sym)
     elif sym == 256:
       return
@@ -397,12 +410,14 @@ proc inflateBlock(r: var BitReader; output: var seq[uint8];
       if di >= DistBase.len: fail("an invalid distance code")
       let d = DistBase[di] + r.bits(DistExtra[di])
       if d > output.len: fail("a distance before the start of the output")
+      needRoom(output, length, expected)
       let start = output.len - d
       for k in 0 ..< length:
         output.add output[start + k]
 
-proc inflate(data: seq[uint8]): seq[uint8] =
-  ## RFC 1950 (the zlib wrapper) around RFC 1951 (DEFLATE).
+proc inflate(data: seq[uint8]; expected: int): seq[uint8] =
+  ## RFC 1950 (the zlib wrapper) around RFC 1951 (DEFLATE). Exactly `expected`
+  ## bytes: a longer stream is refused where it passes them.
   if data.len < 6: fail("the zlib stream is too short")
   let cmf = int(data[0])
   let flg = int(data[1])
@@ -426,6 +441,7 @@ proc inflate(data: seq[uint8]): seq[uint8] =
       if (len xor 0xFFFF) != nlen: fail("a stored block's length check fails")
       r.pos += 4
       if r.pos + len > data.len: fail("a stored block is cut off")
+      needRoom(result, len, expected)
       for k in 0 ..< len: result.add data[r.pos + k]
       r.pos += len
     of 1:
@@ -440,7 +456,7 @@ proc inflate(data: seq[uint8]): seq[uint8] =
         for i in 0 ..< 30: d[i] = 5
         fixedDist = huffman(d)
         built = true
-      r.inflateBlock(result, fixedLit, fixedDist)
+      r.inflateBlock(result, fixedLit, fixedDist, expected)
     of 2:
       let hlit = r.bits(5) + 257
       let hdist = r.bits(5) + 1
@@ -470,7 +486,7 @@ proc inflate(data: seq[uint8]): seq[uint8] =
             lengths[i] = val
             inc i
       r.inflateBlock(result, huffman(lengths[0 ..< hlit]),
-                     huffman(lengths[hlit .. ^1]))
+                     huffman(lengths[hlit .. ^1]), expected)
     else:
       fail("a reserved block type")
     if final == 1:
@@ -480,10 +496,52 @@ proc inflate(data: seq[uint8]): seq[uint8] =
   let want = uint32(data[r.pos]) shl 24 or uint32(data[r.pos + 1]) shl 16 or
              uint32(data[r.pos + 2]) shl 8 or uint32(data[r.pos + 3])
   if adler32(result) != want: fail("the Adler-32 check fails")
+  if result.len != expected:
+    fail("the image data is " & $result.len & " bytes, not " & $expected)
 
 proc be32(s: openArray[uint8]; at: int): int =
   int(s[at]) shl 24 or int(s[at + 1]) shl 16 or int(s[at + 2]) shl 8 or
     int(s[at + 3])
+
+proc dimension(s: openArray[uint8]; at: int): int =
+  ## A width or height. PNG's four-byte lengths stop at 2^31 - 1, which is
+  ## also what a 32-bit `int` holds.
+  if s[at] >= 0x80'u8: fail("a width or height of 2^31 or more")
+  be32(s, at)
+
+proc boundedProduct(a, b, limit: int): int =
+  ## `a * b`, refused when it is over `limit`. The comparison is a division,
+  ## so it holds in a build without overflow checks too.
+  if b > 0 and a > limit div b:
+    fail("a size over the limit of " & $limit & " bytes")
+  a * b
+
+const Adam7 = [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+               (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)]
+  ## The interlacing passes: first column, first row, column and row step.
+
+proc passExtent(size, first, step: int): int =
+  ## How many of `size` columns (or rows) a pass has.
+  if size <= first: 0 else: (size - first - 1) div step + 1
+
+proc rowBytes(pixels, bitsPerPixel: int): int =
+  ## The bytes of one row of samples, without its filter byte.
+  (pixels div 8) * bitsPerPixel + ((pixels mod 8) * bitsPerPixel + 7) div 8
+
+proc imageDataLen(width, height, bitsPerPixel: int; interlaced: bool;
+                  limit: int): int =
+  ## The length of the image data a picture of this size has: a filter byte
+  ## and the samples for every row of every pass. Refuses a size whose image
+  ## data, or whose RGBA8888 pixels, are over `limit` bytes.
+  discard boundedProduct(boundedProduct(width, height, limit), RgbaChannels, limit)
+  if not interlaced:
+    return boundedProduct(height, 1 + rowBytes(width, bitsPerPixel), limit)
+  for (x0, y0, dx, dy) in Adam7:
+    let pw = passExtent(width, x0, dx)
+    if pw > 0:
+      result += boundedProduct(passExtent(height, y0, dy),
+                               1 + rowBytes(pw, bitsPerPixel), limit)
+      if result > limit: fail("a size over the limit of " & $limit & " bytes")
 
 proc paeth(a, b, c: int): int =
   let p = a + b - c
@@ -492,9 +550,12 @@ proc paeth(a, b, c: int): int =
   let pc = abs(p - c)
   if pa <= pb and pa <= pc: a elif pb <= pc: b else: c
 
-proc decodePng*(data: openArray[uint8]): DecodedPng =
+proc decodePng*(data: openArray[uint8];
+                limit = MaxDecodedPngBytes): DecodedPng =
   ## A PNG file's pixels, as RGBA8888. Raises `PngDecodeError` naming what
-  ## is wrong with a file it cannot read.
+  ## is wrong with a file it cannot read, which includes a size over `limit`
+  ## bytes and image data of another length than the size needs. The size is
+  ## judged before any memory is taken for the picture.
   if data.len < 8 or (block:
       var bad = false
       for i in 0 ..< 8:
@@ -510,7 +571,7 @@ proc decodePng*(data: openArray[uint8]): DecodedPng =
   var sawEnd = false
   while pos + 12 <= data.len:
     let len = be32(data, pos)
-    if len < 0 or pos + 12 + len > data.len: fail("a chunk runs past the file")
+    if len < 0 or len > data.len - pos - 12: fail("a chunk runs past the file")
     var kind = ""
     for i in 0 ..< 4: kind.add char(data[pos + 4 + i])
     var crcInput = newString(4 + len)
@@ -520,8 +581,9 @@ proc decodePng*(data: openArray[uint8]): DecodedPng =
     let body = pos + 8
     case kind
     of "IHDR":
-      width = be32(data, body)
-      height = be32(data, body + 4)
+      if len != 13: fail("IHDR is " & $len & " bytes, not 13")
+      width = dimension(data, body)
+      height = dimension(data, body + 4)
       depth = int(data[body + 8])
       colorType = int(data[body + 9])
       if data[body + 10] != 0 or data[body + 11] != 0:
@@ -535,8 +597,11 @@ proc decodePng*(data: openArray[uint8]): DecodedPng =
       case colorType
       of 3:
         for i in 0 ..< min(len, palette.len): palette[i][3] = data[body + i]
-      of 0: transGrey = int(data[body]) shl 8 or int(data[body + 1])
+      of 0:
+        if len < 2: fail("tRNS is " & $len & " bytes, not 2")
+        transGrey = int(data[body]) shl 8 or int(data[body + 1])
       of 2:
+        if len < 6: fail("tRNS is " & $len & " bytes, not 6")
         for k in 0 .. 2:
           transRgb[k] = int(data[body + k * 2]) shl 8 or int(data[body + k * 2 + 1])
       else: discard
@@ -567,17 +632,18 @@ proc decodePng*(data: openArray[uint8]): DecodedPng =
   if not legal: fail("bit depth " & $depth & " with colour type " & $colorType)
   if colorType == 3 and palette.len == 0: fail("a palette image with no PLTE")
   if interlace notin [0, 1]: fail("interlace method " & $interlace)
-  let raw = inflate(idat)
   let bitsPerPixel = channels * depth
+  let raw = inflate(idat, imageDataLen(width, height, bitsPerPixel,
+                                       interlace == 1, limit))
   let bpp = max(1, bitsPerPixel div 8)
   var img = DecodedPng(width: width, height: height,
                        rgba: newSeq[uint8](width * height * 4))
   var at = 0
   proc pass(x0, y0, dx, dy: int) =
-    let pw = (width - x0 + dx - 1) div dx
-    let ph = (height - y0 + dy - 1) div dy
+    let pw = passExtent(width, x0, dx)
+    let ph = passExtent(height, y0, dy)
     if pw <= 0 or ph <= 0: return
-    let stride = (pw * bitsPerPixel + 7) div 8
+    let stride = rowBytes(pw, bitsPerPixel)
     var prev = newSeq[uint8](stride)
     var line = newSeq[uint8](stride)
     for row in 0 ..< ph:
@@ -639,11 +705,9 @@ proc decodePng*(data: openArray[uint8]): DecodedPng =
   if interlace == 0:
     pass(0, 0, 1, 1)
   else:
-    for (x0, y0, dx, dy) in [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8),
-                             (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2),
-                             (0, 1, 1, 2)]:
+    for (x0, y0, dx, dy) in Adam7:
       pass(x0, y0, dx, dy)
   img
 
-proc decodePng*(data: string): DecodedPng =
-  decodePng(data.toOpenArrayByte(0, data.len - 1))
+proc decodePng*(data: string; limit = MaxDecodedPngBytes): DecodedPng =
+  decodePng(data.toOpenArrayByte(0, data.len - 1), limit)
