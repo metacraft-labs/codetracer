@@ -192,7 +192,7 @@ if [ -f "$we/codetracer/scripts/provision-flake-only-siblings.sh" ]; then
 	grep -qxF "clone git@example.invalid:org/$first.git cfg=" "$we/trace" || problems+=("ssh was not tried")
 	grep -qxF "clone https://example.invalid/org/$first cfg=" "$we/trace" || problems+=("the plain https clone was not tried")
 	grep -qF 'gh auth git-credential' "$we/trace" && problems+=("used gh's credentials although gh is not logged in")
-	left="$(cd "$we" && ls -d codetracer-native-* codetracer-visual-replay *.provisioning.* 2>/dev/null || true)"
+	left="$(cd "$we" && ls -d -- codetracer-native-* codetracer-visual-replay *.provisioning.* 2>/dev/null || true)"
 	[ -z "$left" ] || problems+=("left a directory behind: $left")
 	if [ "${#problems[@]}" -eq 0 ]; then
 		ok "(D) with no credentials the step fails naming the sibling, its revision, what was tried and the fix, and leaves nothing behind"
