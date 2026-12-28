@@ -17,6 +17,7 @@ import ../types
 import ../viewmodel/views/context_menu_bridge
 import ../ui/file_conflict_dialog
 import ../lib/ansi_html
+import ../ui/trace_table_cells
 
 proc setGlobal(name: cstring; value: js) {.importjs: "globalThis[#] = #;".}
 
@@ -53,3 +54,15 @@ setGlobal(cstring"__ctFileConflictMarkup", toJs(probeFileConflictMarkup))
 setGlobal(cstring"__ctShowContextMenu", toJs(probeShowContextMenu))
 setGlobal(cstring"__ctAnsiToHtml", toJs(probeAnsiToHtml))
 setGlobal(cstring"__ctAnsiEscapeFlag", toJs(probeAnsiEscapeFlag))
+
+# --- the results table under a log point -------------------------------------
+
+proc probeTraceTableColumns(): JsObject =
+  ## The shipped column definitions, exactly as `ui/trace.nim` hands them to
+  ## DataTables; the test installs them on a real DataTables instance.
+  toJs(traceTableColumns())
+
+setGlobal(cstring"__ctTraceTableColumns", toJs(probeTraceTableColumns))
+# The shipped `render` callback, unwrapped, so the test can check that every
+# column carries it.
+setGlobal(cstring"__ctTraceTableTextRender", toJs(traceTableTextRender))
