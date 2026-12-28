@@ -1152,8 +1152,28 @@ function resolveChromiumPath(): string | undefined {
     if (!fs.existsSync(browsersDir)) {
       continue;
     }
-    const chromiumDir = fs
-      .readdirSync(browsersDir)
+    const dirs = fs.readdirSync(browsersDir);
+    if (!isWindows) {
+      // On Linux, prefer the headless shell: it has no system-library
+      // dependencies (libnspr4.so etc.) that the full chromium needs.
+      const headlessDir = dirs
+        .filter((d: string) => d.startsWith("chromium_headless_shell-"))
+        .sort()
+        .pop();
+      if (headlessDir) {
+        const headlessBase = path.join(browsersDir, headlessDir);
+        const headlessSubdir = fs
+          .readdirSync(headlessBase)
+          .find((d: string) => d.startsWith("chrome-headless-shell-linux"));
+        if (headlessSubdir) {
+          const exe = path.join(headlessBase, headlessSubdir, "chrome-headless-shell");
+          if (fs.existsSync(exe)) {
+            return exe;
+          }
+        }
+      }
+    }
+    const chromiumDir = dirs
       .filter((d: string) => d.startsWith("chromium-") && !d.includes("headless"))
       .sort()
       .pop();
