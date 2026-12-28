@@ -83,6 +83,8 @@ type GraphRow = object
   cells: seq[VCSGraphCell]
   dotLane: int                       ## column of the commit dot (-1 = none)
   connectors: seq[VCSGraphConnector] ## bezier connectors for this row
+  dotStartsLane: bool ## no lane led into the dot (branch tip): no line above it
+  dotEndsLane: bool   ## the commit has no parent (root): no line below it
 
 proc computeGraphRows(commits: seq[VCSCommit]): seq[GraphRow] =
   ## Assign branch-graph columns to each commit, computing merge/fork connectors.
@@ -123,7 +125,8 @@ proc computeGraphRows(commits: seq[VCSCommit]): seq[GraphRow] =
         else:
           convergeLanes.add(j) ## branch that merges back here
 
-    # No lane claimed us → new branch tip.
+    # No lane claimed us → new branch tip: its line starts at the dot.
+    let startsLane = myLane < 0
     # Reuse the first freed (empty) slot before appending a new column so
     # that lane positions stay stable and the graph doesn't grow unboundedly.
     if myLane < 0:
@@ -210,7 +213,9 @@ proc computeGraphRows(commits: seq[VCSCommit]): seq[GraphRow] =
         colorIdx: extraColor,
       ))
 
-    result[i] = GraphRow(cells: row, dotLane: myLane, connectors: connectors)
+    result[i] = GraphRow(cells: row, dotLane: myLane, connectors: connectors,
+                         dotStartsLane: startsLane,
+                         dotEndsLane: commit.parents.len == 0)
 
     # Trailing compaction: trim empty slots from the END of the lane array
     # only.  Interior empty slots are kept in place so that active lanes to
@@ -580,6 +585,8 @@ proc commitRows(self: VCSComponent): seq[VCSCommitRow] =
       graphCells: gr.cells,
       dotLane: gr.dotLane,
       connectors: gr.connectors,
+      dotStartsLane: gr.dotStartsLane,
+      dotEndsLane: gr.dotEndsLane,
     ))
 
 proc syncLegacyVCSIntoVM*(self: VCSComponent) =
