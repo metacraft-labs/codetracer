@@ -192,6 +192,15 @@ suite "PNG decoder: sizes and data lengths":
       check refusal(pngOf(pngChunk("IHDR", full[0 ..< n]))).contains("IHDR is")
     check refusal(pngOf(pngChunk("IHDR", full & "\x00"))).contains("IHDR is")
 
+  test "a header that is not the first chunk, or not the only one, is refused":
+    let head = pngChunk("IHDR", header(2, 1, 8, Grey))
+    let tiny = pngChunk("IHDR", header(1, 1, 8, Grey))
+    let data = pngChunk("IDAT", zlibStored("\x00\x05\x09"))
+    check decodePng(pngOf(head, pngChunk("tEXt", "a\x00b"), data)).width == 2
+    check refusal(pngOf(pngChunk("tEXt", "a\x00b"), head, data)).contains("the first chunk")
+    check refusal(pngOf(tiny, head, data)).contains("a second IHDR")
+    check refusal(pngOf(head, data, tiny)).contains("a second IHDR")
+
   test "a transparency chunk too short for its colour type is refused":
     for (colorType, need) in [(Grey, 2), (Rgb, 6)]:
       for n in 0 ..< need:

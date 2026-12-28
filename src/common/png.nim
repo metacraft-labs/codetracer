@@ -579,9 +579,11 @@ proc decodePng*(data: openArray[uint8];
     if crc32(crcInput) != uint32(be32(data, pos + 8 + len)):
       fail("chunk " & kind & "'s CRC does not match")
     let body = pos + 8
+    if pos == 8 and kind != "IHDR": fail("the first chunk is " & escape(kind) & ", not IHDR")
     case kind
     of "IHDR":
       if len != 13: fail("IHDR is " & $len & " bytes, not 13")
+      if pos != 8: fail("a second IHDR")
       width = dimension(data, body)
       height = dimension(data, body + 4)
       depth = int(data[body + 8])
