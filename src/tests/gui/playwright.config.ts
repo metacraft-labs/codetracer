@@ -417,6 +417,11 @@ export default defineConfig({
       // (ZK execution traces lack per-line execution positions needed for
       // step-into to change the active file or call depth)
       "**/program_specific_tests/noir_comprehensive.spec.ts",
+      // Blockchain trace smoke tests load pre-recorded traces from sibling
+      // recorder test-programs (move, cardano/aiken). The trace files are
+      // produced by the recorder's own CI and are not available on dev machines
+      // that only have the recorder source checked out.
+      "**/program_specific_tests/blockchain_trace_smoke.spec.ts",
       // HMR tests run `bash scripts/build-once.sh` during the test to trigger
       // a hot-reload; this requires the nix dev shell with nim + reprobuild
       "**/hmr/**",
