@@ -141,7 +141,7 @@ test.describe("Keyboard shortcuts", () => {
 
     // Read the initial position from the gutter highlight's line number
     const positionBefore = await ctPage.evaluate(() => {
-      const gutter = document.querySelector(".monaco-editor .gutter:has(> .gutter-highlight-active)");
+      const gutter = document.querySelector(".monaco-editor .line-numbers:has(.gutter-highlight-active)");
       return gutter ? gutter.getBoundingClientRect().top : -1;
     });
 
@@ -151,7 +151,7 @@ test.describe("Keyboard shortcuts", () => {
     await assertArrowVisible(ctPage);
 
     const positionAfterF10 = await ctPage.evaluate(() => {
-      const gutter = document.querySelector(".monaco-editor .gutter:has(> .gutter-highlight-active)");
+      const gutter = document.querySelector(".monaco-editor .line-numbers:has(.gutter-highlight-active)");
       return gutter ? gutter.getBoundingClientRect().top : -1;
     });
 
@@ -161,7 +161,7 @@ test.describe("Keyboard shortcuts", () => {
     await assertArrowVisible(ctPage);
 
     const positionAfterNext = await ctPage.evaluate(() => {
-      const gutter = document.querySelector(".monaco-editor .gutter:has(> .gutter-highlight-active)");
+      const gutter = document.querySelector(".monaco-editor .line-numbers:has(.gutter-highlight-active)");
       return gutter ? gutter.getBoundingClientRect().top : -1;
     });
 
