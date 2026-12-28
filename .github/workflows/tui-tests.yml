@@ -58,7 +58,7 @@ jobs:
     # lanes (NIM_TEST_LANE_SHARD, ci/test/nim-test-lane-shard-test.sh) and its
     # slice of the terminal scenario lane (SCENARIO_LANE_SHARD; shard 1's slice
     # is the lighter one, since shard 1 also runs the whole-lane checks and
-    # CTF-P1b). Since 2026-11 both lanes are batched (test_lane_is_batched in
+    # CTF-P1b). Since 2026-12 both Nim lanes are batched (test_lane_is_batched in
     # ci/lib/test-lane-files.sh): a shard compiles each directory's files as
     # one program, so the shared module graph is analysed once per shard and
     # directory instead of once per file. The shard count and the timeout

@@ -1092,15 +1092,22 @@ lane_batch_quote() { # a Nim string literal
 # lane_batch_sections OUTPUT_FILE DIR: splits a batch's output into
 # DIR/<index>.out (the lines of the index-th BEGIN section, 1-based) and
 # DIR/<index>.state ("end <rc>", "aborted", "timeout", or "open"), plus
-# DIR/preamble.out.
+# DIR/preamble.out (before the first BEGIN) and DIR/teardown.out (after an
+# END and before the next BEGIN: in practice the program's teardown after the
+# last file, its exit procedures and destructors). Teardown output is no
+# file's: a file is scored from the lines between its own markers only.
 lane_batch_sections() {
 	awk -v dir="$2" '
-		/^##CT-LANE-FILE-BEGIN / { k++; st[k] = "open"; printf "" > (dir "/" k ".out"); next }
-		/^##CT-LANE-FILE-END rc=/ { if (k > 0) { split($2, a, "="); st[k] = "end " a[2] } next }
+		/^##CT-LANE-FILE-BEGIN / { k++; st[k] = "open"; after = 0; printf "" > (dir "/" k ".out"); next }
+		/^##CT-LANE-FILE-END rc=/ { if (k > 0) { split($2, a, "="); st[k] = "end " a[2]; after = 1 } next }
 		/^##CT-LANE-FILE-ABORTED / { if (k > 0) st[k] = "aborted"; next }
 		/^##CT-LANE-FILE-TIMEOUT$/ { if (k > 0 && st[k] == "open") st[k] = "timeout"; next }
 		/^##CT-LANE-BATCH-COMPLETE$/ { next }
-		{ if (k == 0) print > (dir "/preamble.out"); else print > (dir "/" k ".out") }
+		{
+			if (k == 0) print > (dir "/preamble.out")
+			else if (after) print > (dir "/teardown.out")
+			else print > (dir "/" k ".out")
+		}
 		END { for (i = 1; i <= k; i++) print st[i] > (dir "/" i ".state") }
 	' "$1"
 }
@@ -1269,6 +1276,20 @@ ${cfgs}}"
 		done
 		return 0
 	fi
+	# A CASE MARKER IN THE TEARDOWN. An exit procedure that reports a failed
+	# case (a leak check printing `[FAILED]`) belongs to whichever file
+	# registered it, which the teardown cannot say; as a program of its own
+	# that file fails on it. Charging it to the last file would fail the
+	# wrong one, and dropping it would pass the right one, so the files are
+	# run one by one, which names it.
+	if [ "${all_ended}" -eq 1 ] && grep -q '\[FAILED\]' "${bstate}/teardown.out" 2>/dev/null; then
+		echo "  [the batch program reported a failed case after all ${n} file(s) had ended, which no file's section holds; running them one by one to say which]"
+		for f in "$@"; do
+			lane_file_roots_reset "${f}"
+			lane_run_one_file "${f}"
+		done
+		return 0
+	fi
 
 	local -a unreached=()
 	i=0
@@ -1287,10 +1308,11 @@ ${cfgs}}"
 		case "${state}" in
 		"end "*) rc="${state#end }" ;;
 		timeout)
-			# The boundary's watchdog ended the program at this file's bound,
-			# with the status `timeout` gives a program of its own.
-			rc="${batch_rc}"
-			[ "${rc}" -eq 0 ] && rc=124
+			# The boundary's watchdog ended the program at this file's bound.
+			# The program dies by its signal (the watchdog's group kill), so
+			# the batch's status is 128+N; the file is scored with the status
+			# `timeout` gives a program of its own that ran out of time, 124.
+			rc=124
 			output="${output}"$'\n'"(this file did not finish within CT_LANE_TIMEOUT=${lane_timeout} s; the batch program was stopped in it, exit status ${batch_rc})"
 			;;
 		*)
@@ -1304,6 +1326,12 @@ ${cfgs}}"
 		esac
 		lane_score_output "${f}"
 	done
+	# What the program printed after its files ended belongs to none of them;
+	# it is shown, not scored.
+	if [ -s "${bstate}/teardown.out" ]; then
+		echo "  [the batch program's teardown, after its last file:]"
+		sed 's/^/      /' "${bstate}/teardown.out"
+	fi
 	# The files the batch never reached run in a NEW batch of their own (one
 	# file: a program of its own). Each restart is one more compile, never
 	# more than one per file, so the worst case is the per-file cost; the

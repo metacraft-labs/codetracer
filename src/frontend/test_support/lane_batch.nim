@@ -46,9 +46,10 @@
 ##     the next file, which as a program of its own never had it;
 ##   * arms the lane's per-file time bound (`CT_LANE_BATCH_FILE_TIMEOUT`, the
 ##     runner's `CT_LANE_TIMEOUT`): a watchdog thread prints
-##     `##CT-LANE-FILE-TIMEOUT` and kills the program and everything it
-##     started when a file runs longer, as `timeout` does to a program of its
-##     own, so one hung file costs its own bound and not the whole batch's.
+##     `##CT-LANE-FILE-TIMEOUT` and stops the program and everything it
+##     started when a file runs longer (SIGTERM to the group, as `timeout`
+##     sends to a program of its own, then SIGKILL after a short grace), so
+##     one hung file costs its own bound and not the whole batch's.
 ##     The final boundary arms one more bound for the program's teardown;
 ##   * prints the next file's BEGIN marker.
 ##
@@ -132,21 +133,32 @@ when not defined(js) and not defined(emscripten):
       # moves the deadline. It writes with write(2), not through `stdout`: it
       # runs beside the file's own thread.
       #
-      # Then it kills its PROCESS GROUP, as `timeout` does for a program of
+      # Then it signals its PROCESS GROUP, as `timeout` does for a program of
       # its own: a hung suite is usually waiting on a child (a DAP server, a
       # recorder, a pty program), and that child must not outlive the file
-      # into the next batch or past the lane. This is safe because the bound
-      # is armed only when the runner set `CT_LANE_BATCH_FILE_TIMEOUT`, and
-      # the runner always starts the batch under `timeout`, which leads a
-      # process group of its own: the group is the batch and what it started,
-      # never the runner. `exitnow` is the fallback if the kill is refused; no
-      # exit procedure of a suite stuck in its own code runs either way.
-      const msg = "\n##CT-LANE-FILE-TIMEOUT\n"
+      # into the next batch or past the lane. First SIGTERM, which `timeout`
+      # sends, so a child that cleans up on it (a recorder, a server's
+      # socket) gets to; this program ignores it, to stay alive for the
+      # second step. After `TermGraceSeconds`, SIGKILL for whatever is left,
+      # this program included. This is safe because the bound is armed only
+      # when the runner set `CT_LANE_BATCH_FILE_TIMEOUT`, and the runner
+      # always starts the batch under `timeout`, which leads a process group
+      # of its own: the group is the batch and what it started, never the
+      # runner. The batch therefore ends by SIGKILL (status 137); the runner
+      # scores the file 124, the status a program of its own gets from
+      # `timeout`. `exitnow` is the fallback if the kill is refused; no exit
+      # procedure of a suite stuck in its own code runs either way.
+      const
+        msg = "\n##CT-LANE-FILE-TIMEOUT\n"
+        TermGraceSeconds = 5
       while true:
         sleep(1000)
         let d = fileDeadline.load()
         if d > 0 and getMonoTime().ticks >= d:
           discard posix.write(1, msg.cstring, msg.len)
+          discard posix.signal(SIGTERM, SIG_IGN)
+          discard posix.kill(0, SIGTERM)
+          sleep(TermGraceSeconds * 1000)
           discard posix.kill(0, SIGKILL)
           exitnow(124)
 

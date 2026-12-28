@@ -759,6 +759,9 @@ test_lane_is_batched() {
 #     that file, and the files it never reached are compiled as a new batch;
 #   * it carries a per-file configuration (`<file>.nims`, `<file>.nim.cfg`),
 #     which only applies when it is the main module;
+#   * a directory between it and the repository root holds a `nim.cfg`: the
+#     batch program carries the directories' `config.nims` files over, not
+#     their `nim.cfg`, so such a file would compile under other settings;
 #   * it branches on `isMainModule`, which a file imported into a batch
 #     program is not: its cases would compile away;
 #   * it says so: a line `## ct-lane: own-process — <reason>` in the file, for
@@ -767,12 +770,22 @@ test_lane_is_batched() {
 # A match inside a comment errs towards a program of its own, which costs time
 # and never correctness.
 test_lane_file_own_process_reason() {
-	local file="$1" base="${1%.nim}" declared
+	local file="$1" base="${1%.nim}" declared d cfg=""
 	declared="$(grep -m1 -oE '^##[[:space:]]*ct-lane:[[:space:]]*own-process.*' "${file}" 2>/dev/null)"
+	d="$(dirname "${file}")"
+	while [ -n "${d}" ] && [ "${d}" != "." ] && [ "${d}" != "/" ]; do
+		if [ -e "${d}/nim.cfg" ]; then
+			cfg="${d}/nim.cfg"
+			break
+		fi
+		d="$(dirname "${d}")"
+	done
 	if [ -n "${declared}" ]; then
 		printf '%s\n' "declared: ${declared#*own-process}"
-	elif [ -e "${base}.nims" ] || [ -e "${file}.cfg" ] || [ -e "${base}.nim.cfg" ]; then
+	elif [ -e "${base}.nims" ] || [ -e "${base}.nim.cfg" ]; then
 		echo "has a per-file configuration"
+	elif [ -n "${cfg}" ]; then
+		echo "its directory chain has a nim.cfg (${cfg}), which a batch does not carry over"
 	elif grep -qE '\b(paramStr|paramCount|commandLineParams|getAppFilename|getAppDir)\b' "${file}" 2>/dev/null; then
 		echo "reads its own command line or executable"
 	elif grep -qE '\b(querySetting|querySettingSeq)\b|compilesettings' "${file}" 2>/dev/null; then

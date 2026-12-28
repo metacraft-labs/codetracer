@@ -73,7 +73,7 @@ own_rule="$(sed -n '/^test_lane_file_own_process_reason() {/,/^}/p' "${repo_root
 (cd "${fake}" && git init -q . 2>/dev/null)
 
 cat >"${fake}/ci/lib/test-lane-files.sh" <<LANES
-test_lane_ids() { printf '%s\n' b-pass b-fail b-result b-abort b-require b-startup b-compile b-own b-twodirs b-leak b-exit b-hang b-plain; }
+test_lane_ids() { printf '%s\n' b-pass b-fail b-result b-abort b-require b-startup b-compile b-own b-twodirs b-leak b-exit b-teardown b-hang b-cfg b-alarm b-plain; }
 test_lane_recipe() { echo ""; }
 test_lane_file_skip_reason() { :; }
 test_lane_backend() { echo "c"; }
@@ -97,6 +97,9 @@ test_lane_files() {
 	b-twodirs) echo \$t/test_a.nim; echo src/fx/other/test_d.nim; echo \$t/test_c.nim; echo src/fx/other/test_e.nim ;;
 	b-leak) echo \$t/test_leaks.nim; echo \$t/test_after_leak.nim ;;
 	b-exit) echo \$t/test_a.nim; echo \$t/test_exit_hook.nim ;;
+	b-teardown) echo \$t/test_teardown_report.nim; echo \$t/test_a.nim ;;
+	b-alarm) echo \$t/test_arms_alarm.nim; echo \$t/test_after_alarm.nim ;;
+	b-cfg) echo \$t/test_a.nim; echo src/fx/cfgdir/test_f.nim; echo src/fx/cfgdir/test_g.nim ;;
 	b-hang) echo \$t/test_a.nim; echo \$t/test_hangs.nim; echo \$t/test_c.nim ;;
 	esac
 }
@@ -195,6 +198,38 @@ addExitProc(proc() {.noconv.} = exitnow(7))
 suite "exit hook":
   test "passes, and the process then exits 7": check true
 FIX
+# Reports a failed case from an exit procedure, after its cases passed, and
+# exits 0: as a program of its own the file fails on that line. In a batch the
+# line comes after the LAST file's END marker, which is not this file.
+cat >"${fake}/src/fx/tests/test_teardown_report.nim" <<'FIX'
+import std/[exitprocs, unittest]
+addExitProc(proc() {.noconv.} = echo "  [FAILED] teardown leak check")
+suite "teardown report":
+  test "passes, and the teardown then reports a failure": check true
+FIX
+# Leaves an alarm pending, as a suite whose watchdog it never disarms does;
+# SIGALRM's default action ends the process. The next file outlives it.
+cat >"${fake}/src/fx/tests/test_arms_alarm.nim" <<'FIX'
+import std/[posix, unittest]
+suite "arms alarm":
+  test "leaves an alarm pending": check posix.alarm(2) == 0
+FIX
+cat >"${fake}/src/fx/tests/test_after_alarm.nim" <<'FIX'
+import std/[os, unittest]
+suite "after alarm":
+  test "outlives the previous file's alarm": (sleep(4000); check true)
+FIX
+# A directory whose nim.cfg defines what its files assert: the batch program
+# would not read it, so each of its files is a program of its own.
+mkdir -p "${fake}/src/fx/cfgdir"
+echo 'define:fxNimCfg' >"${fake}/src/fx/cfgdir/nim.cfg"
+for n in test_f test_g; do
+	cat >"${fake}/src/fx/cfgdir/${n}.nim" <<'FIX'
+import std/unittest
+suite "nim.cfg":
+  test "sees its directory's nim.cfg": check defined(fxNimCfg)
+FIX
+done
 # Never finishes: the lane's per-file bound (CT_LANE_TIMEOUT) must stop it,
 # in a batch as on its own, and not the batch's whole budget. It waits on a
 # child, as a hung suite usually does, and the child must be stopped with it.
@@ -365,14 +400,29 @@ else
 	t_fail "a failing exit after the last file (rc=${rc}, compiles=$(calls))"
 fi
 
+# 5b'. An exit procedure's failed case, printed after every file ended: it is
+#      not the last file's, so the files run one by one, and the one that
+#      registered it fails while the last one passes.
+rc="$(lane b-teardown)"
+if [ "${rc}" = 1 ] && [ "$(calls_of ct_lane_batch_main)" = 1 ] && [ "$(calls)" = 3 ] &&
+	grep -qE 'test_teardown_report.nim \.\.\. .*FAILED' "${scratch}/out" &&
+	grep -qE 'test_a.nim \.\.\. OK' "${scratch}/out" &&
+	grep -q 'b-teardown: 1 file(s) passed, 1 failed' "${scratch}/out"; then
+	t_pass "a failed case reported in the teardown fails the file that reports it, not the last file"
+else
+	t_fail "a failed case in the teardown (rc=${rc}, compiles=$(calls))"
+fi
+
 # 5c. A file that hangs is stopped by the lane's per-file bound inside the
-#     batch, fails as a timeout, and the files after it still run.
+#     batch, fails as a timeout (status 124, as on its own; not as a crash),
+#     and the files after it still run.
 rc="$(run_lane env CT_LANE_TIMEOUT=20 bash ci/lib/run-nim-test-lane.sh b-hang)"
 sleep 1
 left="$(pgrep -fx 'sleep 9871' | wc -l)"
 pkill -fx 'sleep 9871' 2>/dev/null
 if [ "${rc}" = 1 ] && [ "${left}" = 0 ] && grep -q 'test_hangs.nim .*' "${scratch}/out" &&
 	grep -q 'did not finish within CT_LANE_TIMEOUT=20' "${scratch}/out" &&
+	grep -qE 'test_hangs.nim \.\.\. DID NOT RUN \(exit 124' "${scratch}/out" &&
 	grep -qE 'test_c.nim \.\.\. OK' "${scratch}/out" &&
 	grep -q 'b-hang: 2 file(s) passed, 1 failed' "${scratch}/out"; then
 	t_pass "a file that hangs times out on its own bound inside a batch, with its children; the files after it run"
@@ -424,6 +474,27 @@ if [ "${rc}" = 0 ] && [ "$(calls)" = 3 ] && [ "$(calls_of 'test_args.nim')" = 1 
 	t_pass "a file that reads its own command line, or runs only as main, gets a program of its own"
 else
 	t_fail "a file that reads its own command line gets a program of its own (rc=${rc}, compiles=$(calls))"
+fi
+
+# 6c. An alarm one file left pending does not fire inside the next file.
+rc="$(lane b-alarm)"
+if [ "${rc}" = 0 ] && [ "$(calls)" = 1 ] &&
+	grep -q 'b-alarm: 2 file(s) passed, 0 failed' "${scratch}/out"; then
+	t_pass "an alarm a file left pending does not fire in the next file"
+else
+	t_fail "a pending alarm is cancelled between files (rc=${rc}, compiles=$(calls))"
+fi
+
+# 7a. A directory with a nim.cfg: its files are programs of their own, and
+#     see it; the file outside it still batches (here: alone, so on its own).
+rc="$(lane b-cfg)"
+if [ "${rc}" = 0 ] && [ "$(calls_of 'test_f.nim')" = 1 ] && [ "$(calls_of 'test_g.nim')" = 1 ] &&
+	[ "$(calls_of ct_lane_batch_main)" = 0 ] &&
+	grep -q 'its directory chain has a nim.cfg' "${scratch}/out" &&
+	grep -q 'b-cfg: 3 file(s) passed, 0 failed' "${scratch}/out"; then
+	t_pass "a file under a directory with a nim.cfg gets a program of its own"
+else
+	t_fail "a file under a nim.cfg directory (rc=${rc}, compiles=$(calls))"
 fi
 
 # 8. The generated batch sources do not outlive the lane.
