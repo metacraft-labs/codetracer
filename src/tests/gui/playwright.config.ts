@@ -415,6 +415,9 @@ export default defineConfig({
       // Problems-pane tests trigger a Noir (nargo) build to produce diagnostic
       // rows; nargo is not available outside the nix dev shell
       "**/problems-pane/**",
+      // Test-results-pane tests: all require nargo (Noir compiler) to run
+      // ct test run against a real Noir project; not available in this env
+      "**/test-results-pane/**",
       // Noir comprehensive tests: step-into does not navigate for ZK traces
       // (ZK execution traces lack per-line execution positions needed for
       // step-into to change the active file or call depth)
