@@ -2123,9 +2123,19 @@ proc layoutTable(ctx: LayoutCtx; table: RichNode; x, maxW: float32; st: Computed
   var headerRows: seq[seq[RichNode]] = @[]
   var bodyRows: seq[seq[RichNode]] = @[]
 
+  const MaxColumns = 1000   # what HTML allows a colspan to be
   func cellColspan(cell: RichNode): int =
-    try: max(1, parseInt(cell.attrs.getOrDefault("colspan", "1").strip()))
+    try: clamp(parseInt(cell.attrs.getOrDefault("colspan", "1").strip()), 1, MaxColumns)
     except ValueError: 1
+  func columnsOf(row: seq[RichNode]): int =
+    ## The columns of `row`: a column for every cell, and up to `MaxColumns`
+    ## with what the cells span.
+    for c in row: result += cellColspan(c)
+    min(result, max(MaxColumns, row.len))
+  func spanAt(row: seq[RichNode]; idx, col, colCount: int): int =
+    ## The columns cell `idx` has from `col` on: what it spans, less what the
+    ## cells after it need for one each.
+    clamp(colCount - col - (row.high - idx), 1, cellColspan(row[idx]))
 
   proc collectRows(parent: RichNode; inHead: bool) =
     for ch in parent.children:
@@ -2149,14 +2159,8 @@ proc layoutTable(ctx: LayoutCtx; table: RichNode; x, maxW: float32; st: Computed
 
   collectRows(table, false)
   var colCount = 0
-  for r in headerRows:
-    var sumC = 0
-    for c in r: sumC += cellColspan(c)
-    colCount = max(colCount, sumC)
-  for r in bodyRows:
-    var sumC = 0
-    for c in r: sumC += cellColspan(c)
-    colCount = max(colCount, sumC)
+  for r in headerRows: colCount = max(colCount, columnsOf(r))
+  for r in bodyRows: colCount = max(colCount, columnsOf(r))
   if colCount == 0: return
 
   let (tableOuterW, _) = resolveBoxWidth(st, maxW)
@@ -2167,8 +2171,8 @@ proc layoutTable(ctx: LayoutCtx; table: RichNode; x, maxW: float32; st: Computed
   for i in 0 ..< colCount: colWeights[i] = 8.0'f32
   proc sampleRow(r: seq[RichNode]) =
     var col = 0
-    for cell in r:
-      let span = cellColspan(cell)
+    for idx, cell in r:
+      let span = spanAt(r, idx, col, colCount)
       if span == 1 and col < colCount:
         let l = float32(clamp(textContent(cell).strip().len, 8, 30))
         if l > colWeights[col]: colWeights[col] = l
@@ -2204,9 +2208,9 @@ proc layoutTable(ctx: LayoutCtx; table: RichNode; x, maxW: float32; st: Computed
     var col = 0
     var cx = tableX
     var cellBoxes: seq[tuple[cell: RichNode; x, w: float32; st: ComputedStyle]] = @[]
-    for cell in cells:
+    for idx, cell in cells:
       if col >= colCount: break
-      let span = min(cellColspan(cell), colCount - col)
+      let span = spanAt(cells, idx, col, colCount)
       var cw = 0.0'f32
       for sIdx in 0 ..< span:
         cw += colWidths[col + sIdx]
