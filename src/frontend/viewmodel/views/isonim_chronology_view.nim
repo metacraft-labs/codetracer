@@ -566,9 +566,8 @@ proc renderChronologyPanel*[R, N](r: R; vm: EventLogVM): N =
                  display = chronSearchClearDisplay(vm),
                  onclick = proc() = vm.clearSearchQuery()):
             text "×"
-        tdiv(ref = toolbarControlsHost, class = "ct-chron-toolbar-controls"):
-          discard
-        # D-137: the shared checkbox with its words, as its Event Log twin.
+        # D-137: the shared checkbox with its words, as its Event Log twin,
+        # before the toolbar's buttons ("arrange check box first").
         button(class = "ct-check-button ct-chron-sync-scroll-btn",
                `type` = "button", role = "checkbox",
                title = "Synchronize timeline scrolling between Event Log and Sequence Diagram",
@@ -581,6 +580,8 @@ proc renderChronologyPanel*[R, N](r: R; vm: EventLogVM): N =
             discard
           span(class = "ct-check-button-label"):
             text "Sync Scroll"
+        tdiv(ref = toolbarControlsHost, class = "ct-chron-toolbar-controls"):
+          discard
       tdiv(ref = chipsHost, class = "ct-chron-chips"):
         discard
       tdiv(ref = headerHost, class = "ct-chron-header"):

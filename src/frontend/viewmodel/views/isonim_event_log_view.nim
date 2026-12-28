@@ -905,12 +905,8 @@ proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
                  display = eventLogSearchClearDisplay(vm),
                  onclick = proc() = vm.clearSearchQuery()):
             text "×"
-        button(id = "category-image",
-               class = "ct-button-md-secondary " & EventLogFilterButtonClass,
-               title = "Filter", `aria-label` = "Filter", tabindex = "0"):
-          span(class = EventLogToolbarLabelClass):
-            text EventLogFilterButtonText
-          span(class = EventLogFilterIconClass, `aria-hidden` = "true"): discard
+        # D-137: a checkbox comes before the toolbar's buttons (Nikolay,
+        # 2026-12-28: "arrange check box first").
         button(class = eventLogSyncScrollClass(vm),
                `type` = "button", role = "checkbox",
                title = "Synchronize timeline scrolling between Event Log and Sequence Diagram",
@@ -923,6 +919,12 @@ proc renderEventLogPanel*[R, N](r: R; vm: EventLogVM;
             discard
           span(class = "ct-check-button-label"):
             text "Sync Scroll"
+        button(id = "category-image",
+               class = "ct-button-md-secondary " & EventLogFilterButtonClass,
+               title = "Filter", `aria-label` = "Filter", tabindex = "0"):
+          span(class = EventLogToolbarLabelClass):
+            text EventLogFilterButtonText
+          span(class = EventLogFilterIconClass, `aria-hidden` = "true"): discard
         button(class = columnsButtonClass(vm),
                title = "Show, hide or move the event log's columns",
                `aria-label` = EventLogColumnsButtonText,

@@ -674,16 +674,11 @@ vcs-toolbar-label()
   &:hover
     opacity: 1
 
+  // Just copied: the shared "copied" tick, the indigo ticked box every copy
+  // button shows (D-137, `copied-tick()` in checkmark.styl).  It was the
+  // green ticked box (vcs-copy-success.svg).
   &.copied
-    background-image: url("../../public/resources/shared/vcs-copy-success.svg")
-    // The green tick keeps its picture in the dark theme (a status, D-86).
-    if not BUTTON_IS_LIGHT
-      background-image: url("../../public/resources/shared/vcs-copy-success.svg") !important
-
-      &::before
-        content: none
-    light-icon(url("../../public/resources/shared/vcs-copy-success.svg"), contain, colors-ui-icon-success-primary) // D-42
-    opacity: 1
+    copied-tick()
 
 // Inline file rows inside an expanded accordion entry.
 .vcs-accordion-files

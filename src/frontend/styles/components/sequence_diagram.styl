@@ -234,22 +234,7 @@ seq-chevron-button(img)
   // (`ON_TINT_*`, checkmark.styl) and its tick — not the VCS panel's green
   // "copied" tick, which read as a third, different checkbox on this line.
   .ct-seq-toolbar .ct-seq-mermaid-btn[data-copied="true"] .ct-seq-mermaid-icon
-    position: relative
-    -webkit-mask-image: none
-    mask-image: none
-    background: ON_TINT_FILL
-    border-radius: 0.125rem
-    // No line of its own: the button's outline already frames it, and a
-    // second line inside it read as a double border (Nikolay, 2026-12-28:
-    // "remove the inner border").
-
-    &::before
-      content: ''
-      position: absolute
-      inset: 0
-      background-color: ON_TINT_TEXT
-      -webkit-mask: CHECKMARK_CHECK_16 center / 100% 100% no-repeat
-      mask: CHECKMARK_CHECK_16 center / 100% 100% no-repeat
+    copied-tick()
 
 // "● Live" while the program is still being recorded; nothing otherwise.  The
 // hiding comes after `ds-badge()`, whose `display: inline-flex` used to win
