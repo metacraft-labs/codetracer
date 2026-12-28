@@ -16,9 +16,14 @@
 # in ci/, or in any workflow ever called this recipe, so "hand-run gate" and
 # "never run" were indistinguishable for ten suites and 63 cases. They all
 # pass; nobody knew, because nobody was asking. codetracer's
-# `ci/test/test-lane-coverage.sh` now counts these ten files as covered BY that
+# `ci/test/test-lane-coverage.sh` now counts these files as covered BY that
 # recipe, so deleting the caller makes the guard go red instead of making the
 # suites silently disappear again.
+#
+# The built-client suite runs last: it reads the unprefixed `public/` tree the
+# `build` dependency wrote, then rebuilds that tree under `/nightly` and
+# restores the unprefixed build so a later reader of `public/` still sees the
+# released channel.
 test: build check-ssr
     nim c -r tests/test_no_legacy_apis.nim
     nim c -r tests/test_nav_order_matches_summary.nim
@@ -32,6 +37,7 @@ test: build check-ssr
     nim c -r tests/test_live_diff_section.nim
     nim c -r tests/test_legacy_url_redirects.nim
     nim c -r tests/test_publish_output_shape.nim
+    nim c -r tests/test_built_client.nim
 
 build:
     nim c -r --hints:off -o:build/build src/build.nim
