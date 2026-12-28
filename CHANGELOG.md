@@ -52,6 +52,8 @@ All notable changes to this project will be documented in this file.
 - **The desktop window opens again from the AppImage, the `.deb` and the
   `.rpm`.** In 26.10.1 it ended at start on systems whose C library is not the
   bundled one, because the launcher pointed Electron at the bundled one.
+- **`require "fiddle"` works in the bundled Ruby.** The packages lacked its
+  library.
 
 ## 26.10.1 - 2026-10-01
 

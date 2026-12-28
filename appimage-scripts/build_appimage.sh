@@ -479,6 +479,11 @@ for pass in 1 2 3 4; do
 	for lib in "${APP_DIR}"/lib/*.so*; do
 		bundle_closure_of "${lib}"
 	done
+	# Ruby's own extensions are loaded by path, so nothing above names them:
+	# `require "fiddle"` needs a libffi that no program links.
+	while IFS= read -r lib; do
+		bundle_closure_of "${lib}"
+	done < <(find "${APP_DIR}/ruby/lib/ruby" -type f -name '*.so')
 	after=$(find "${APP_DIR}/lib" -maxdepth 1 -type f | wc -l | tr -d ' ')
 	echo "closure pass ${pass}: ${before} -> ${after} libs in ${APP_DIR}/lib"
 	[ "${before}" = "${after}" ] && break
