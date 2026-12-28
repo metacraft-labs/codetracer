@@ -4306,6 +4306,7 @@ each, a tick bar the same length on every row, no toolbar and no footer.
   `event_log.styl`, beside the table they copy.
 - **Narrow panes.** Location and Function give way first, down to 48px each,
   so Locals keeps at least 96px; a heading that does not fit ends in "…".
+  Narrower than those floors, every column shrinks (D-131).
 
 `ci/test/panel-spacing.cjs` now treats a full-width strip with a line under
 it and no fill (a table's headings) as the start of the content, as it
@@ -4315,10 +4316,36 @@ column grip happened to start at the strip's top.
 ```guard
 src/frontend/styles/components/event_log.styl :: log-table-heading-label()
 src/frontend/styles/components/event_log.styl :: log-table-footer()
-src/frontend/styles/components/event_log.styl :: TRACE_LOG_COLUMNS = 5rem minmax(3rem, 10rem) minmax(3rem, 11.25rem) minmax(6rem, 1fr)
 src/frontend/viewmodel/views/isonim_trace_log_view.nim :: const TraceLogColumnTitles* = ["Tick", "Location", "Function", "Locals"]
 src/frontend/viewmodel/views/isonim_trace_log_view.nim :: tdiv(class = "ct-flex ct-panel-toolbar traceLog-toolbar"):
 src/frontend/viewmodel/viewmodels/trace_log_vm.nim :: proc tickPercent*(vm: TraceLogVM; entry: TraceLogEntry): float =
+```
+
+### D-131: The Trace Log's bars and columns work on every platform
+
+Amends D-129. Part 108; found when part 106 was checked on Linux.
+
+- **The bars know where the recording ends on Linux too.** On Linux the
+  Event Log is drawn by the WebAssembly engine (`-d:ctWasmPanes`), so the
+  page's own store never loaded an event row and never learned where the
+  recording ends: every Trace Log bar was measured against the 100 000-tick
+  placeholder and stayed empty, for good. Now the engine sends the end to the
+  page whenever it learns more (`recordingEnd`), and the page raises its
+  store's end with it (`ReplayDataStore.raiseRecordingEnd`, the same step the
+  Event Log's rows take). As on the Mac, the bars fill once the Event Log has
+  loaded.
+- **The table fits a side strip.** A side strip's pane is about 219px; the
+  columns' floors (80 + 48 + 48 + 96px) were wider than that, so Locals ran
+  past the pane's edge. Each floor is now also a share of the width (tick
+  30%, place 18%, function 18%, locals 34%), whichever is smaller, so the
+  four columns always fit and each ends in "…". From about 270px of table up,
+  nothing changes.
+
+```guard
+src/frontend/styles/components/event_log.styl :: TRACE_LOG_COLUMNS = unquote("minmax(min(5rem, 30%), 5rem) minmax(min(3rem, 18%), 10rem) minmax(min(3rem, 18%), 11.25rem) minmax(min(6rem, 34%), 1fr)")
+src/frontend/viewmodel/store/replay_data_store.nim :: proc raiseRecordingEnd*(store: ReplayDataStore; ticks: uint64) =
+src/frontend/web_core/web_core.nim :: hostActionRaw(cstring($(%*{"recordingEnd": BiggestInt(ending)})))
+src/frontend/ui/panel_host.nim :: replay_data_store.raiseRecordingEnd(session.store, uint64(ending))
 ```
 
 ## Standing rules

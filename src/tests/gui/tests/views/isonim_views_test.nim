@@ -9879,6 +9879,23 @@ suite "IsoNim Trace Log Panel — the Event Log's table (D-129)":
       check vm.tickPercent(entry) == 25.0
       dispose()
 
+  test "the end a WebAssembly core sends measures the bars, raised never lowered (D-131)":
+    createRoot proc(dispose: proc()) =
+      let (store, _) = makeStoreWithMock()
+      let vm = createTraceLogVM(store)
+      let entry = makeTraceEntry(500, minRRTicks = 0, maxRRTicks = 100_000)
+      # Under `-d:ctWasmPanes` the page's store loads no event rows; the core
+      # that does sends the end (`recordingEnd`), and the page raises it.
+      store.raiseRecordingEnd(2000'u64)
+      check store.eventLog.maxRRTicks.val == 2000'u64
+      check store.timeline.val.maxRRTicks == 2000'u64
+      check vm.tickPercent(entry) == 25.0
+      # A smaller end (an older message) does not shrink the recording.
+      store.raiseRecordingEnd(1000'u64)
+      check store.timeline.val.maxRRTicks == 2000'u64
+      check vm.tickPercent(entry) == 25.0
+      dispose()
+
 # ===========================================================================
 # Filesystem panel tests
 # ===========================================================================

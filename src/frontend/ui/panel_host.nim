@@ -621,6 +621,10 @@ when defined(ctWasmPanes):
     ##   `switchProcess` — a recording to make the tab's active one, from a
     ##     marker chip whose counterpart is there (`EventLogVM.jumpToCounterpart`),
     ##     as a click in the process tree does.
+    ##   `recordingEnd` — where the recording ends, as the core's store
+    ##     learned it from the Event Log it loads (D-131): the page's store
+    ##     takes it, so the shell's Trace Log measures its tick bars as the
+    ##     Event Log does.
     let j = try: parseJson($json) except CatchableError: newJObject()
     let session =
       if sessionObj.isNil or sessionObj.isUndefined: shownSession
@@ -632,6 +636,11 @@ when defined(ctWasmPanes):
       session.stateVM.onShowOriginProc(o{"expression"}.getStr,
         vm_types.Location(file: o{"file"}.getStr, line: o{"line"}.getInt,
                           column: o{"column"}.getInt))
+    if j.hasKey("recordingEnd") and not session.isNil and
+        not session.store.isNil:
+      let ending = j["recordingEnd"].getBiggestInt(0)
+      if ending > 0:
+        replay_data_store.raiseRecordingEnd(session.store, uint64(ending))
     if j.hasKey("switchProcess") and not session.isNil:
       let runToEntry = not j{"skipRunToEntry"}.getBool(false)
       session.onSwitchProcess(j["switchProcess"].getStr, runToEntry = runToEntry)

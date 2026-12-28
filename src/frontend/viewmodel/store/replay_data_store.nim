@@ -2445,6 +2445,22 @@ func eventLogRowFromProgramEvent*[E](event: E;
   )
   inferBaseChronologyClassification(result)
 
+proc raiseRecordingEnd*(store: ReplayDataStore; ticks: uint64) =
+  ## Raise the recording's extent to `ticks`: the event log's `maxRRTicks`
+  ## and the timeline's. Raised, never lowered.
+  ##
+  ## Also what a page learns from the WebAssembly core that loads its Event
+  ## Log (`-d:ctWasmPanes`, `ui/panel_host.shellAction`'s `recordingEnd`):
+  ## the page's own store loads no event rows there, so without it the end
+  ## stayed unknown and the Trace Log's tick bars (D-129, D-131) measured
+  ## every stop against the desktop's 100 000 placeholder.
+  if ticks > store.eventLog.maxRRTicks.val:
+    store.eventLog.maxRRTicks.val = ticks
+  if ticks > store.timeline.val.maxRRTicks:
+    var timeline = store.timeline.val
+    timeline.maxRRTicks = ticks
+    store.timeline.val = timeline
+
 proc raiseEventLogExtent(store: ReplayDataStore; rows: openArray[EventLogRow]) =
   ## Raise the recording's extent to the largest `maxRRTicks` of `rows`.
   ##
@@ -2457,11 +2473,7 @@ proc raiseEventLogExtent(store: ReplayDataStore; rows: openArray[EventLogRow]) =
   for row in rows:
     if row.maxRRTicks > maxTicks:
       maxTicks = row.maxRRTicks
-  store.eventLog.maxRRTicks.val = maxTicks
-  if maxTicks > store.timeline.val.maxRRTicks:
-    var timeline = store.timeline.val
-    timeline.maxRRTicks = maxTicks
-    store.timeline.val = timeline
+  store.raiseRecordingEnd(maxTicks)
 
 proc applyEventLogRows*(store: ReplayDataStore;
                         rows: seq[EventLogRow];
