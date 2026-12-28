@@ -21,6 +21,7 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::materialized_source::is_materialized_recording;
 
@@ -254,8 +255,13 @@ impl OwnSettings {
         }
         .join("git");
         std::fs::create_dir_all(&base)?;
-        let moment = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
-        let directory = base.join(format!("read-{}-{}", std::process::id(), moment.as_nanos()));
+        static COUNT: AtomicU64 = AtomicU64::new(0);
+        let directory = base.join(format!(
+            "read-{}-{}-{}",
+            std::process::id(),
+            crate::wall_clock::monotonic_ms(),
+            COUNT.fetch_add(1, Ordering::Relaxed)
+        ));
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
