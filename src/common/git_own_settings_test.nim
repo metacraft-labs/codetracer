@@ -11,6 +11,8 @@ import std/[os, osproc, sequtils, streams, strtabs, strutils, tempfiles, times,
             unittest]
 
 import git_args, git_own_settings, git_process_env
+when defined(posix):
+  from std/posix import umask
 
 let scratch = createTempDir("git-own-", "")
 putEnv("GIT_CONFIG_GLOBAL", scratch / "user-config")
@@ -254,6 +256,28 @@ suite "the directory":
     let config = readFile(made / "config")
     check "filter" notin config and "fsmonitor" notin config
     removeDir(made)
+
+  when defined(posix):
+    test "the directory is its user's alone while git runs, under any umask":
+      let repo = folder("mode")
+      sh(repo, "git init -q .; echo a >a.txt; git add .; git commit -qm 1")
+      let (bin, log) = (folder("mode-bin"), scratch / "modes")
+      writeFile(bin / "git", "#!/bin/sh\n[ -z \"$GIT_COMMON_DIR\" ] || " &
+        "ls -ld \"$GIT_COMMON_DIR\" >>" & quoteShell(log) & "\n" &
+        "exec " & quoteShell(findExe("git")) & " \"$@\"\n")
+      setFilePermissions(bin / "git", {fpUserRead, fpUserWrite, fpUserExec})
+      let path = getEnv("PATH")
+      let mask = umask(0o022)
+      putEnv("PATH", bin & PathSep & path)
+      let ran = runNativeGit(gckRead, repo, Reads[0])
+      putEnv("PATH", path)
+      discard umask(mask)
+      check ran.problem == "" and ran.code == 0
+      let modes = readFile(log).strip.splitLines
+      check modes.len == 1
+      for line in modes:
+        checkpoint(line)
+        check line.startsWith("drwx------")
 
   test "what is not known is refused, with its name":
     let repo = folder("unknown")

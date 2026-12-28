@@ -5,10 +5,10 @@
 ## API and every other host (Electron, a facade endpoint) drives the same
 ## code. This module only answers the host's questions; it decides nothing.
 
-import std/[os, tempfiles, times]
+import std/[os, times]
 
 import runquota_process
-import ../common/[git_args, git_own_settings, git_process_env]
+import ../common/[git_args, git_own_settings, git_process_env, private_dir]
 
 import certificate_content_id
 
@@ -53,7 +53,7 @@ proc nativeContentIdHost*(captureLimit = ContentIdCaptureLimit): ContentIdHost =
     git: nativeGitRunner(captureLimit),
     makeTempDir: proc(): HostFileResult {.closure, gcsafe.} =
       try:
-        HostFileResult(ok: true, path: createTempDir("ct-content-id-", ""))
+        HostFileResult(ok: true, path: createPrivateDir("ct-content-id-", getTempDir()))
       except CatchableError as err:
         HostFileResult(error: err.msg),
     copyFile: proc(source, destination: string): HostFileResult {.closure, gcsafe.} =
@@ -78,7 +78,7 @@ proc nativeContentIdHost*(captureLimit = ContentIdCaptureLimit): ContentIdHost =
     makeOwnDirectory: proc(own: var OwnSettings): tuple[directory, problem: string]
                            {.closure, gcsafe.} =
       try:
-        result.directory = createTempDir("read-", "", ownGitDirectories())
+        result.directory = createPrivateDir("read-", ownGitDirectories())
         makeOwnDirectory(own, result.directory)
       except CatchableError as err:
         result.problem = err.msg

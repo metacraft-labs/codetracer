@@ -1,8 +1,8 @@
 ## common/git_process_env.nim — git started with `std/osproc`: the environment of
 ## `git_args.gitCallEnv` in this process's own, and the questions before a call.
 
-import std/[os, osproc, streams, strtabs, strutils, tempfiles]
-import ./[ct_home, git_args, git_own_settings]
+import std/[os, osproc, streams, strtabs, strutils]
+import ./[ct_home, git_args, git_own_settings, private_dir]
 
 proc gitProcessEnv*(kind: GitCallKind; args: openArray[string]): StringTableRef =
   result = newStringTable(modeCaseSensitive)
@@ -125,7 +125,7 @@ proc runNativeGit*(kind: GitCallKind; repository: string;
   if own.problem.len > 0: return NativeGitRun(problem: own.problem)
   var directory = ""
   try:
-    directory = createTempDir("read-", "", ownGitDirectories())
+    directory = createPrivateDir("read-", ownGitDirectories())
     makeOwnDirectory(own, directory)
     result = runLine(repository, ownCommandLine(own, directory), kind, args, options)
   except CatchableError as err:

@@ -87,13 +87,13 @@ import ../viewmodel/host/container_platform
 import ../index/facade_endpoint
 import ../index/content_id_service
 import ../index/content_id_worker
-import ../../common/[git_args, git_args_testing]
+import ../../common/[git_args, git_args_testing, git_own_settings]
 
 # +2 on 2026-12-03: `capOpenAgentHarborTask` (b6cc0b052, "open an Agent Harbor
 # session in Agent Harbor") is one more capability the tabbed profile lacks, and
 # "the composed profile still explains every absence" checks each absence twice
 # (a degradation is declared, and it is not the placeholder).
-const ExpectedAssertions = 1063
+const ExpectedAssertions = 1072
 var counted = 0
 var failedChecks = 0
 
@@ -959,6 +959,50 @@ proc main() {.async.} =
       ck not nodeFs.existsSync(marker).to(bool)
       ck (await runScript(repo, "git status --porcelain")).exit.exitCode == 0
       ck nodeFs.existsSync(marker).to(bool)
+
+    test "a branch name that is a shell command stays a name":
+      # What `git_cli` sends to a container: `sh` with a script and the
+      # arguments beside it. Nothing on the way joins them.
+      let repo = workspace & "/branch-name"
+      const name = "$(>ran-1)`>ran-2`;>ran-3|>ran-4"
+      ck (await runScript(workspace, "git init -q -b main '" & repo & "' && cd '" & repo &
+        "' && echo a >a.txt && git add . && git -c user.name=t -c user.email=t@t.invalid " &
+        "commit -qm 1 && echo b >a.txt")).exit.exitCode == 0
+
+      proc runArguments(command: string; arguments: seq[string];
+                        env: seq[tuple[key, value: string]]):
+          Future[ProcessRunResult] {.async.} =
+        var pairs = newJArray()
+        for (key, value) in env: pairs.add %*{"key": key, "value": value}
+        return decodeProcessRunResult((await payloadOf("process.run", %*{"spec": {
+          "command": command, "args": arguments, "workingDir": repo,
+          "clearEnv": false, "stdinText": "", "timeoutMs": 0, "env": pairs}})))
+
+      proc started(): Future[string] {.async.} =
+        return (await runScript(repo, "ls | grep ran- | tr '\n' ' '")).stdout.strip()
+
+      ck (await runArguments("git", @["checkout", "-q", "-b", name], @[])).exit.exitCode == 0
+      var own = ownSettings(["status", "--porcelain=v2", "--branch"])
+      while own.next.more:
+        let asked = await runArguments("git", own.next.line.args,
+                                       gitCallEnv(gckRead, own.next.line.args))
+        own.told((code: asked.exit.exitCode, output: asked.stdout))
+      let (arguments, line) = ownScriptArguments(own)
+      ck line.ok
+      let ran = await runArguments("sh", arguments,
+        gitCallEnv(gckRead, ["status"]) & line.env &
+        @[(key: "XDG_CACHE_HOME", value: workspace & "/branch-cache")])
+      ck ran.exit.exitCode == 0
+      ck ("# branch.head " & name) in ran.stdout and "a.txt" in ran.stdout
+      # The verbs, which start git without a shell.
+      let status = decodeVcsStatus((await payloadOf("vcs.status", %*{"repository": repo})))
+      ck status.branch == name and status.changes.len == 1
+      ck "+b" in decodeText((await payloadOf("vcs.diff", %*{
+        "repository": repo, "paths": [], "staged": false, "contextLines": 3})))
+      ck (await started()) == ""
+      # The control: joined into one line, all four start.
+      discard await runScript(repo, "echo " & name)
+      ck (await started()) == "ran-1 ran-2 ran-3 ran-4"
 
     test "with a git that is too old no verb reads, and says which it found":
       let repo = workspace & "/settings-repo"

@@ -170,7 +170,7 @@ import std/[algorithm, atomics, options, os, sequtils, sets, strutils, tables,
 
 import contracts
 import certificate
-import ../common/git_args
+import ../common/[git_args, private_dir]
 import ../common/project_definitions/model as project_model
 import incremental/native_readfiles
 import incremental/io_mon_capture
@@ -649,7 +649,7 @@ proc startReadCapture(session: var ReadCaptureSession;
          IoMonSnoopEnvVar
        else: "no interpose shim; set $" & IoMonShimEnvVar) & ")"
   try:
-    session.dir = createTempDir("ct-test-reads-", "")
+    session.dir = createPrivateDir("ct-test-reads-", getTempDir())
   except OSError as err:
     return "no directory for the capture could be created: " & err.msg
   session.snoopCli = snoop

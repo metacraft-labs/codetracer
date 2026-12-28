@@ -21,7 +21,9 @@ import std/[algorithm, os, osproc, random, sequtils, streams, strutils, times,
 
 import certificate_content_id
 import certificate_content_id_native
-import ../common/git_args_testing
+import ../common/[git_args, git_args_testing, git_own_settings, git_process_env]
+when defined(posix):
+  from std/posix import umask
 
 const
   EmptyTreeSha1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -1005,5 +1007,23 @@ suite "manifest-v1-sha256 reads every blob":
     check failed.outcome == cioFailed
     check "planted" in failed.reason
     check hostLitter().len == 0
+
+  when defined(posix):
+    test "the directories are the user's alone, under any umask":
+      let repo = newRepo()
+      put(repo, "a.txt", "a\n")
+      commitAll(repo)
+      var own = ownSettings(["status"])
+      while own.next.more: own.told(askNativeGit(repo, own.next.line))
+      let hosted = nativeContentIdHost()
+      let mask = umask(0o022)
+      let temporary = hosted.makeTempDir()
+      let made = hosted.makeOwnDirectory(own)
+      discard umask(mask)
+      check temporary.ok and made.problem == ""
+      for directory in [temporary.path, made.directory]:
+        checkpoint(directory)
+        check getFilePermissions(directory) == {fpUserRead, fpUserWrite, fpUserExec}
+        hosted.removeDir(directory)
 
 removeDir(suiteDir)
