@@ -3,7 +3,7 @@
 # install-on-distributions.sh, against a local folder of release files.
 #
 # The installer is what `curl -fsSL https://get.codetracer.com/sh | sh` runs,
-# and push-install-script publishes it on every push to dev, stable and main.
+# and it is published to the download host as install.sh.
 # This runs it for real, with --dry-run, and with a stub `curl` first on PATH
 # that answers each https URL from a folder built here: nothing is downloaded
 # and nothing on the host is installed or changed. `gpg` is kept off PATH.

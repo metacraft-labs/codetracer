@@ -1544,7 +1544,10 @@ jobs:
 
   push-gpg-public-key:
     # Signing and publishing jobs run only for release events.
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-gpg-public-key']) }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     needs: [select, check-release-public-key]
     runs-on: [self-hosted, linux, x64, ephemeral, incus]  # CIP-5 nix job
     # 200-run window: 42 green, median 1.4m, max 5.7m. 15m is ~2.6x the slowest
@@ -1608,7 +1611,10 @@ jobs:
 
   push-install-script:
     # Signing and publishing jobs run only for release events.
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-install-script']) }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     # Waits for lint-bash, which runs the installer it publishes
     # (ci/test/install-on-distributions-test.sh). With no status function in
     # `if:`, a skipped, cancelled or failed lint-bash keeps this job from
@@ -1962,7 +1968,10 @@ jobs:
     # stable (or main, should it be created and admitted), so no pull request or
     # dispatch build is ever signed. Uploads come after the key is gone.
     needs: [select, appimage-build]
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     # Download, check, sign and upload: minutes, not a build.
     timeout-minutes: 20
@@ -2282,7 +2291,10 @@ jobs:
     # stable (or main, should it be created and admitted), so no pull request or
     # dispatch build is ever signed. Uploads come after the key is gone.
     needs: [select, dmg-build]
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     # Download, check, sign and upload: minutes, not a build.
     timeout-minutes: 20
@@ -2602,7 +2614,10 @@ jobs:
     # (which does not exist today), so no pull request or dispatch build is ever
     # signed. Uploads come after the key is gone.
     needs: [select, windows-installer-build]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     # Download, check, sign and upload: minutes, not a build.
     timeout-minutes: 30
@@ -4697,7 +4712,10 @@ jobs:
 
   push-tag:
     # Signing and publishing jobs run only for release events.
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-tag']) }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 200-run window: only 2 green (1.5m, 1.6m) -- a thin sample, but the job is a
     # single annotated-tag push. 15m is ~9x the slower of the two.
@@ -4794,7 +4812,10 @@ jobs:
     # Packs resources/ for the release and hands it to sign-release-resources.
     # It waits for the signed AppImage and dmg, which create-release promotes.
     needs: [select, push-tag, sign-appimage, sign-dmg]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-tag.outputs.tag != '' }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     # A checkout and one tar: a few minutes.
     timeout-minutes: 10
@@ -4832,7 +4853,10 @@ jobs:
     # (which does not exist today), so no pull request or dispatch build is ever
     # signed. Uploads come after the key is gone.
     needs: [push-tag, release-resources]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-tag.outputs.tag != '' }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     # Download, check, sign and upload: minutes, not a build.
     timeout-minutes: 15
@@ -4974,7 +4998,10 @@ jobs:
     needs: [select, push-tag, sign-release-resources]
     # Signing runs only on a push to main (sign-release-resources), so a
     # dispatch on a tag ref no longer creates a release.
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['create-release']) && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-tag.outputs.tag != '' && !github.event['codetracer-ci'] }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     permissions:
       contents: "write"
     steps:
