@@ -187,7 +187,9 @@ jobs:
         # fix.  ci/test/direnv-provenance-test.sh keeps every direnv call site
         # on a dev shell this repo defines.
         run: |
-          nix develop .#devShells.x86_64-linux.default --command \
+          # On an empty store this compiles the dev shell, and the runner may
+          # have no more than 10 GiB.
+          nix develop .#devShells.x86_64-linux.default --max-jobs 2 --cores 4 --command \
             direnv allow "$(pwd)/../codetracer-native-recorder"
 
       - name: Resolve ct_emulator nimble dependencies
@@ -242,7 +244,7 @@ jobs:
           # then found nothing, rebuilt outside this repo's LLDB shell, and died
           # with "unable to locate shared library of liblldb" (run 35707046571).
           # Build where the next step looks, and check it is there.
-          bash ci/lib/build-quietly.sh ct-native-replay nix develop "$CLONE_DIR" --command \
+          bash ci/lib/build-quietly.sh ct-native-replay nix develop "$CLONE_DIR" --max-jobs 2 --cores 4 --command \
             bash -c "cd '$CLONE_DIR' && CARGO_TARGET_DIR='$CLONE_DIR/target' cargo build"
           if [ ! -x "$CLONE_DIR/target/debug/ct-native-replay" ]; then
             echo "::error::cargo build succeeded but $CLONE_DIR/target/debug/ct-native-replay is missing"

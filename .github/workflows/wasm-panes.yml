@@ -61,8 +61,10 @@ jobs:
     runs-on: [self-hosted, linux, x64]
     # Setup is the ViewModel jobs' (provisioning siblings 3-37 minutes in
     # run 45590873552); the build itself took 5 minutes on a loaded
-    # workstation (load average ~100 on 24 CPUs).
-    timeout-minutes: 60
+    # workstation (load average ~100 on 24 CPUs). A runner with an empty store
+    # compiles the dev shell first: more than 57 minutes in one job, and more
+    # than 86 in tui-build's.
+    timeout-minutes: 240
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
