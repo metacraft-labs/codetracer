@@ -528,6 +528,11 @@ lint_step "a stalled build-once is bounded, dumped and retried without the daemo
 lint_step "build-once takes CLI_SPEC_SRC from the checkout it builds" \
 	bash ci/test/build-once-cli-spec-src-test.sh
 
+# repro's build actions have no network: build-once fetches every crate of the
+# recipe's cargo builds before it starts repro.
+lint_step "build-once fetches the recipe's crates before the build" \
+	bash ci/test/build-once-crates-test.sh
+
 # The IsoNim Editor instance is built from the sibling checkout; one older than
 # repro.lock's revision is named instead of failing to compile.
 lint_step "the IsoNim Editor instance says when the IsoNim checkout is too old" \

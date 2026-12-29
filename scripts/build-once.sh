@@ -805,6 +805,31 @@ PY
 			"--log=${CODETRACER_REPROBUILD_LOG:-quiet}"
 		)
 	fi
+	# A build action has no network, so cargo cannot download a crate there.
+	# Every crate the recipe's four cargo builds lock is put into cargo's own
+	# cache first (`--locked` refuses to change a lock file). `--offline` comes
+	# first, so a machine that has them all asks nobody. A failure is only
+	# reported: a cargo action whose result is cached needs no crate, and one
+	# that lacks a crate names it. The part builds below compile no Rust.
+	# ci/test/build-once-crates-test.sh holds this.
+	ct_fetch_crates() {
+		local crate manifest
+		command -v cargo >/dev/null 2>&1 || {
+			echo "build-once: no cargo on PATH; the crates are not fetched ahead of the build" >&2
+			return 0
+		}
+		for crate in ci/lib/repro-cargo-probe src/backend-manager src/db-backend src/plugin-host/engine; do
+			manifest="$CT_ROOT/$crate/Cargo.toml"
+			[ -f "$manifest" ] || continue
+			cargo fetch --quiet --locked --offline --manifest-path "$manifest" >/dev/null 2>&1 ||
+				CARGO_NET_RETRY=1 CARGO_HTTP_TIMEOUT=15 cargo fetch --quiet --locked --manifest-path "$manifest" ||
+				echo "build-once: WARNING: the crates of $crate could not all be fetched" >&2
+		done
+	}
+	if [ "${CODETRACER_REPROBUILD_PARTIAL:-0}" != 1 ]; then
+		ct_fetch_crates
+	fi
+
 	"$repro_bin" "${CODETRACER_REPROBUILD_COMMAND:-build}" "${ct_repro_targets[@]}" \
 		${ct_lock_args[@]+"${ct_lock_args[@]}"} \
 		"${ct_repro_flags[@]}" || ct_repro_status=$?
