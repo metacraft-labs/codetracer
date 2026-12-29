@@ -2031,6 +2031,8 @@ proc configure(data: Data) =
     # `keybindings.json` (re)load re-reads them.
     wireDebugToolbarShortcuts()
     if not data.ui.menu.isNil: data.ui.menu.requestMenuRender()
+    # The shortcuts dialog, if open, shows the new chords (D-138).
+    refreshShortcutsDialog()
 
   domwindow.onresize = proc(e: js) =
     if not data.isNil and not data.ui.isNil and not data.ui.layout.isNil:
