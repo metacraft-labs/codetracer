@@ -406,7 +406,7 @@ test_lane_description() {
 	docking-layout) echo "the docking-layout package's own suites (libs/ct-docking-layout/tests), compiled with nothing of CodeTracer's on the path" ;;
 	vm-unit-js) echo "the same ViewModel unit suites, JS backend via node" ;;
 	vm-unit-wasm) echo "the same ViewModel unit suites, WASM backend (nim c --cpu:wasm32 via Emscripten) under node" ;;
-	plugin-tls) echo "plugins' TLS connections against a real TLS server (needs -d:ssl and openssl)" ;;
+	plugin-tls) echo "plugins' and the Agent Harbor source's TLS connections against real TLS servers (needs -d:ssl and openssl)" ;;
 	plugin-host-wasm) echo "WebAssembly plugins in one real ct-plugin-host (needs just build-plugin-host and emcc)" ;;
 	vm-collab-units) echo "collaboration ViewModel unit suites" ;;
 	vm-collab-integration) echo "collaboration integration + soak suites" ;;
@@ -2099,9 +2099,11 @@ test_lane_files() {
 		# lane imports a JS-only module, and proves the discovery on synthetic
 		# suites nobody listed.
 		_tlf_vm_unit_candidates | _tlf_js_only_suites reject |
-			_tlf_reject '/test_plugin_tls\.nim$' '/test_plugin_host_wasm\.nim$'
-		# `test_plugin_tls` opens real TLS connections, which need a build with
-		# an SSL backend and OpenSSL at run time: it is `plugin-tls`'s.
+			_tlf_reject '/test_plugin_tls\.nim$' '/test_plugin_host_wasm\.nim$' \
+				'/test_agent_harbor_tls_name\.nim$'
+		# `test_plugin_tls` and `test_agent_harbor_tls_name` open real TLS
+		# connections, which need a build with an SSL backend and OpenSSL at
+		# run time: they are `plugin-tls`'s.
 		;;
 
 	plugin-host-wasm)
@@ -2122,6 +2124,10 @@ test_lane_files() {
 		# libraries at run time (`test_lane_run_library_path`), which no other
 		# ViewModel suite does.
 		echo src/frontend/viewmodel/tests/unit/test_plugin_tls.nim
+		# The Agent Harbor source of the native front-ends against a real TLS
+		# server whose certificate names another host. The same two needs, and
+		# `unshare` for its trust store.
+		echo src/frontend/viewmodel/tests/unit/test_agent_harbor_tls_name.nim
 		;;
 
 	vm-unit-js)
