@@ -36,7 +36,7 @@
 use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 
 mod path_tools;
 use path_tools::{bash_command, which_on_path};
@@ -57,16 +57,127 @@ struct PrivateEmulatorBuild {
     wasm_cflags: Vec<String>,
 }
 
+/// Set for the inner run of this script, the one that builds the emulator.
+const EMULATOR_RUN: &str = "CT_DB_BACKEND_BUILD_EMULATOR";
+
+/// The parts of the emulator's build, as a failure names them.
+const GENERATING: &str = "generating its C";
+const COMPILING: &str = "compiling its C";
+const LINKING: &str = "linking its library";
+const IMPORT_LIBRARY: &str = "making its import library";
+
+/// Where the inner run records the part it is at, in OUT_DIR.
+const EMULATOR_PART: &str = "mcr-emulator-build.part";
+
 fn main() {
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    if env::var_os(EMULATOR_RUN).is_some() {
+        build_emulator(&resolve_recorder_root(&manifest_dir));
+        return;
+    }
     emit_replay_provenance();
     println!("cargo:rerun-if-changed=build.rs");
+    // Refuses a missing sibling here, where its remedy is printed.
+    resolve_recorder_root(&manifest_dir);
+    build_emulator_reported_in_one_line();
+}
 
+/// Build the emulator in a second run of this script and report it in one line.
+///
+/// Everything the emulator's build prints -- its generator, the compilers, the
+/// linker, cc, this script's own panics -- goes to `mcr-emulator-build.log` in
+/// OUT_DIR, which only this user can read. A failure names the part that failed
+/// and its exit code, and, outside a workflow, that file. A success hands
+/// cargo the inner run's directives and this script's own warnings, and leaves
+/// no log. The second run is what makes this hold for every tool the build
+/// starts, on every host. `ci/test/emulator-build-output-test.sh` holds it.
+fn build_emulator_reported_in_one_line() {
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let log_path = out_dir.join("mcr-emulator-build.log");
+    let directives_path = out_dir.join("mcr-emulator-build.directives");
+    let part_path = out_dir.join(EMULATOR_PART);
+    let _ = std::fs::remove_file(&part_path);
+
+    let status = Command::new(env::current_exe().expect("this script's own path"))
+        .env(EMULATOR_RUN, "1")
+        .stdout(create_private_file(&directives_path))
+        .stderr(create_private_file(&log_path))
+        .status()
+        .expect("run this script again");
+    let directives = std::fs::read(&directives_path).unwrap_or_default();
+    let _ = std::fs::remove_file(&directives_path);
+
+    if status.success() {
+        for line in String::from_utf8_lossy(&directives).lines() {
+            // This script's directives alone: cc hands every line of a
+            // compiler's stderr over as a warning.
+            let ours = ["cargo:rerun-if-", "cargo:rustc-", "cargo:warning=db-backend"];
+            if ours.iter().any(|directive| line.starts_with(directive)) {
+                println!("{line}");
+            }
+        }
+        let _ = std::fs::remove_file(&log_path);
+        let _ = std::fs::remove_file(&part_path);
+        return;
+    }
+
+    // What the tools wrote to stdout belongs in the log too.
+    if let Ok(mut log) = std::fs::OpenOptions::new().append(true).open(&log_path) {
+        use std::io::Write;
+        let _ = log.write_all(&directives);
+    }
+    let mut part = std::fs::read_to_string(&part_path).unwrap_or_else(|_| "starting".to_owned());
+    if !part.ends_with(')') {
+        part = format!("{part} ({})", exit_code(status));
+    }
+    eprintln!("db-backend: the MCR emulator's build failed at: {part}");
+    if env::var("GITHUB_ACTIONS").as_deref() != Ok("true") {
+        eprintln!("db-backend: its output is in {}", log_path.display());
+    }
+    std::process::exit(1);
+}
+
+/// An empty file that only this user can read.
+fn create_private_file(path: &Path) -> std::fs::File {
+    // A file left by an earlier run keeps its mode when it is truncated.
+    let _ = std::fs::remove_file(path);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).expect("create a file in OUT_DIR")
+}
+
+fn exit_code(status: ExitStatus) -> String {
+    status
+        .code()
+        .map_or_else(|| "killed by a signal".to_owned(), |code| format!("exit {code}"))
+}
+
+/// Record the part of the emulator's build that starts now.
+fn begin_part(part: &str) {
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let _ = std::fs::write(out_dir.join(EMULATOR_PART), part);
+}
+
+/// Stop unless `status` is a success, recording `part` and the exit code for
+/// the one line that is printed; `detail` goes to the log.
+fn require_success(status: ExitStatus, part: &str, detail: &str) {
+    if !status.success() {
+        begin_part(&format!("{part} ({})", exit_code(status)));
+        panic!("{detail}: {status}");
+    }
+}
+
+fn build_emulator(recorder_root: &Path) {
     let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
 
-    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let recorder_root = resolve_recorder_root(&manifest_dir);
     let emulator_dir = recorder_root.join("ct_emulator");
+    begin_part("reading its build settings");
     let private_build = load_private_emulator_build(&emulator_dir);
 
     // Windows: link the real Nim MCR emulator as `mcr_emulator.dll`. The
@@ -285,6 +396,7 @@ fn build_windows(private_build: &PrivateEmulatorBuild) {
     }
     track_generated_c(&native_c_dir, regenerated);
 
+    begin_part(COMPILING);
     let nim_lib = read_nim_lib_path(&native_c_dir);
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
@@ -328,6 +440,7 @@ fn build_windows(private_build: &PrivateEmulatorBuild) {
     // needs `libgcc_s_seh-1.dll` next to the executable, which our
     // toolchain doesn't ship. The existing monitor shim build hit the
     // same issue.
+    begin_part(LINKING);
     let dll_path = link_shared_windows(&object_files, &out_dir, &private_build.link_name);
 
     let parent = dll_path.parent().expect("dll has parent");
@@ -378,11 +491,8 @@ fn build_windows(private_build: &PrivateEmulatorBuild) {
     }
 
     println!(
-        "cargo:warning=db-backend: linked Nim MCR emulator ({} TUs) into {} \
-         (deployed to {})",
-        object_files.len(),
-        dll_name,
-        dest.display()
+        "cargo:warning=db-backend: linked Nim MCR emulator ({} TUs)",
+        object_files.len()
     );
 }
 
@@ -472,11 +582,10 @@ fn compile_c_to_obj_windows(
     }
     cmd.arg("-o").arg(&obj_arg).arg(&src_arg);
     let status = cmd.status().expect("invoke gcc");
-    assert!(
-        status.success(),
-        "failed compiling {} via {}",
-        src.display(),
-        gcc.display()
+    require_success(
+        status,
+        COMPILING,
+        &format!("failed compiling {} via {}", src.display(), gcc.display()),
     );
     obj
 }
@@ -525,11 +634,10 @@ fn link_shared_windows(objects: &[PathBuf], out_dir: &Path, link_name: &str) -> 
     cmd.arg("-lws2_32");
 
     let status = cmd.status().expect("invoke gcc linker");
-    assert!(
-        status.success(),
-        "failed linking {} via {}",
-        dll_path.display(),
-        gcc.display()
+    require_success(
+        status,
+        LINKING,
+        &format!("failed linking {} via {}", dll_path.display(), gcc.display()),
     );
 
     // Build an MSVC-format import library. Prefer `lib.exe` (cleanest
@@ -544,11 +652,14 @@ fn link_shared_windows(objects: &[PathBuf], out_dir: &Path, link_name: &str) -> 
                 .arg(format!("/out:{}", implib_msvc_arg.display()))
                 .status()
                 .expect("invoke lib.exe");
-            assert!(
-                status.success(),
-                "lib.exe failed to produce {} from {}",
-                implib_msvc_path.display(),
-                def_path.display()
+            require_success(
+                status,
+                IMPORT_LIBRARY,
+                &format!(
+                    "lib.exe failed to produce {} from {}",
+                    implib_msvc_path.display(),
+                    def_path.display()
+                ),
             );
         } else if let Some(dlltool) = which_on_path("dlltool.exe") {
             let status = Command::new(&dlltool)
@@ -562,11 +673,14 @@ fn link_shared_windows(objects: &[PathBuf], out_dir: &Path, link_name: &str) -> 
                 .arg("i386:x86-64")
                 .status()
                 .expect("invoke dlltool");
-            assert!(
-                status.success(),
-                "dlltool failed to produce {} from {}",
-                implib_msvc_path.display(),
-                def_path.display()
+            require_success(
+                status,
+                IMPORT_LIBRARY,
+                &format!(
+                    "dlltool failed to produce {} from {}",
+                    implib_msvc_path.display(),
+                    def_path.display()
+                ),
             );
         } else {
             panic!(
@@ -595,6 +709,7 @@ fn build_native(private_build: &PrivateEmulatorBuild, target_arch: &str) {
     }
     track_generated_c(&native_c_dir, regenerated);
 
+    begin_part(COMPILING);
     let nim_lib = read_nim_lib_path(&native_c_dir);
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
@@ -622,6 +737,7 @@ fn build_native(private_build: &PrivateEmulatorBuild, target_arch: &str) {
         native_c_dir.display()
     );
 
+    begin_part(LINKING);
     let so_path = link_shared(&object_files, &out_dir, target_arch, private_build);
 
     let parent = so_path.parent().expect("so has parent");
@@ -655,10 +771,8 @@ fn build_native(private_build: &PrivateEmulatorBuild, target_arch: &str) {
     deploy_shared_beside_binaries(&so_path);
 
     println!(
-        "cargo:warning=db-backend: linked Nim MCR emulator ({} TUs) from {} as {}",
-        object_files.len(),
-        native_c_dir.display(),
-        so_path.display()
+        "cargo:warning=db-backend: linked Nim MCR emulator ({} TUs)",
+        object_files.len()
     );
 }
 
@@ -696,7 +810,7 @@ fn compile_c_to_obj_native(
     let mut cmd = compiler.to_command();
     cmd.arg("-c").arg(src).arg("-o").arg(&obj);
     let status = cmd.status().expect("invoke C compiler");
-    assert!(status.success(), "failed compiling {}", src.display());
+    require_success(status, COMPILING, &format!("failed compiling {}", src.display()));
     obj
 }
 
@@ -769,7 +883,7 @@ fn link_shared(
         cmd.arg(format!("-Wl,--version-script,{}", version_script.display()));
     }
     let status = cmd.status().expect("invoke linker");
-    assert!(status.success(), "failed linking {}", so_path.display());
+    require_success(status, LINKING, &format!("failed linking {}", so_path.display()));
     so_path
 }
 
@@ -835,6 +949,7 @@ fn build_wasm32(private_build: &PrivateEmulatorBuild) {
     }
     track_generated_c(&wasm_c_dir, regenerated);
 
+    begin_part(COMPILING);
     let nim_lib = read_nim_lib_path(&wasm_c_dir);
 
     // wasm-sysroot path lives next to the consumer crate (db-backend),
@@ -904,12 +1019,12 @@ fn build_wasm32(private_build: &PrivateEmulatorBuild) {
         build.flag_if_supported(flag);
     }
     build.files(&sources);
+    begin_part(COMPILING);
     build.compile(&private_build.link_name);
 
     println!(
-        "cargo:warning=db-backend: linked Nim MCR emulator ({} TUs) from {} into wasm32 static archive",
-        sources.len(),
-        wasm_c_dir.display()
+        "cargo:warning=db-backend: linked Nim MCR emulator ({} TUs) into wasm32 static archive",
+        sources.len()
     );
 }
 
@@ -936,11 +1051,14 @@ fn load_private_emulator_build(emulator_dir: &Path) -> PrivateEmulatorBuild {
             .arg("print-env")
             .output()
             .unwrap_or_else(|e| panic!("failed to run {} print-env: {e}", env_script.display()));
-        assert!(
-            output.status.success(),
-            "{} print-env failed with status {}",
-            env_script.display(),
-            output.status
+        require_success(
+            output.status,
+            "reading its build settings",
+            &format!(
+                "{} print-env failed: {}",
+                env_script.display(),
+                String::from_utf8_lossy(&output.stderr)
+            ),
         );
         let stdout = String::from_utf8_lossy(&output.stdout);
         for line in stdout.lines() {
@@ -1047,6 +1165,7 @@ fn load_private_emulator_build(emulator_dir: &Path) -> PrivateEmulatorBuild {
 /// `cargo build` process — which `bash` then inherits.
 fn regenerate_c(emulator_dir: &Path, script_path: &Path, output_dir: &Path) {
     println!("cargo:rerun-if-env-changed=CODETRACER_DB_BACKEND_SKIP_DIRENV");
+    begin_part(GENERATING);
     let script_name = script_path
         .file_name()
         .and_then(|s| s.to_str())
@@ -1120,6 +1239,7 @@ fn regenerate_c(emulator_dir: &Path, script_path: &Path, output_dir: &Path) {
     match status {
         Ok(s) if s.success() => {}
         Ok(s) => {
+            begin_part(&format!("{GENERATING} ({})", exit_code(s)));
             if cfg!(target_os = "windows") {
                 panic!(
                     "{script_name} exited with status {s}; \
@@ -1477,8 +1597,7 @@ fn read_nim_lib_path(c_dir: &Path) -> PathBuf {
             }
             println!(
                 "cargo:warning=db-backend build.rs: ignoring stale .nim_lib_path \
-                 (no nimbase.h at {}); re-deriving from the nim executable",
-                candidate.display()
+                 (it has no nimbase.h); re-deriving from the nim executable"
             );
         }
     }

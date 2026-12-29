@@ -191,7 +191,8 @@ jobs:
 
       - name: Resolve ct_emulator nimble dependencies
         run: |
-          nix develop .#devShells.x86_64-linux.default -c \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default -c \
             direnv exec "${{ github.workspace }}/../codetracer-native-recorder" \
               bash -c 'cd "${{ github.workspace }}/../codetracer-native-recorder/ct_emulator" && nimble install --depsOnly -y'
 

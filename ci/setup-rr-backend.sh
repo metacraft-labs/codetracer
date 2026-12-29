@@ -206,29 +206,30 @@ clone_rr_backend() {
 
 	git clone "${base}metacraft-labs/codetracer-native-backend.git" "$CLONE_DIR"
 
+	local quietly
+	quietly="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/build-quietly.sh"
 	(
 		cd "$CLONE_DIR"
 		# A ref the clone does not have is a refusal. This used to fall back to
 		# `main`, so a mistyped or unpublished pin built a tree nobody chose
 		# while the job reported the ref it was asked for -- contradicting the
 		# "no main fallback" promise at the top of this file.
-		git checkout "$ref" || {
+		git checkout --quiet "$ref" || {
 			echo "Error: ref '$ref' does not exist in codetracer-native-backend; refusing to build another tree in its place." >&2
 			echo "  Check the pin (RR_BACKEND_REF, or the workspace lock) and that the commit is published." >&2
 			exit 1
 		}
 
 		# Initialize submodules and explicitly rewrite their URLs
-		git submodule init
+		git submodule --quiet init
 		for url in $(git config --get-regexp '^submodule\..*\.url$' | grep -E 'git@github\.com:|https://github\.com/' | cut -d' ' -f1); do
 			old_url=$(git config --get "$url")
 			new_url=$(echo "$old_url" |
 				sed "s|git@github.com:|${base}|" |
 				sed "s|https://github.com/|${base}|")
-			echo "Rewriting submodule URL: $url"
 			git config "$url" "$new_url"
 		done
-		git submodule update --recursive
+		"$quietly" "ct-native-replay's submodules" git submodule update --recursive
 	)
 }
 

@@ -25,11 +25,12 @@ command -v just >/dev/null || {
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-export GITHUB_ACTIONS=true RUNNER_TEMP="$work/runner-temp"
+export GITHUB_ACTIONS=true RUNNER_TEMP="$work/runner-temp" HOME="$work/test-home"
+kept_here="$HOME/.local/state/codetracer-build-output"
 marker=PLANTED-WARNING-7f3a
 
 # The stand-in build: a warning that quotes its source, on both streams.
-mkdir -p "$work/bin" "$RUNNER_TEMP"
+mkdir -p "$work/bin" "$RUNNER_TEMP" "$HOME"
 cat >"$work/build" <<SH
 #!/usr/bin/env bash
 echo "src/planted.c:12:3: warning: unused variable '$marker'"
@@ -48,9 +49,9 @@ reported() {
 	grep -qE "^$name: $verdict \(exit $want, [0-9]+ s\)\$" "$out" || why="$why; no '$name: $verdict (exit $want, N s)' line"
 	[ -s "$work/built" ] || why="$why; the planted build did not run"
 	! grep -q "$marker" "$out" || why="$why; the build's output is in the step's output"
-	grep -rq "$marker" "$RUNNER_TEMP" || why="$why; the build's output is in no file"
+	grep -rqs "$marker" "$kept_here" "$RUNNER_TEMP" || why="$why; the build's output is in no file"
 	if [ -z "$why" ]; then ok "$what"; else fail "$what${why}: $(head -c 600 "$out")"; fi
-	rm -rf "$work/built" "$RUNNER_TEMP"
+	rm -rf "$work/built" "$RUNNER_TEMP" "$kept_here"
 	mkdir -p "$RUNNER_TEMP"
 }
 
@@ -61,7 +62,7 @@ for want in 0 7; do
 	rc=0
 	bash ci/lib/build-quietly.sh "a tool" "$work/build" >"$work/out" 2>&1 || rc=$?
 	[ "$(wc -l <"$work/out")" -eq 1 ] || fail "build-quietly.sh printed more than one line"
-	mode="$(find "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -type d ! -perm 700)"
+	mode="$(find "$kept_here" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -type d ! -perm 700 2>/dev/null)"
 	[ -z "$mode" ] || fail "the output folder can be read by others: $mode"
 	reported "build-quietly.sh" "a tool" "$rc" "$want" "$work/out"
 
@@ -173,6 +174,134 @@ for want in 0 7; do
 	rm -f "$backend/flake.nix"
 done
 
+echo "== where a workflow's output is kept"
+kept="$work/home/.local/state/codetracer-build-output"
+mkdir -p "$kept/old-1-job" "$kept/new-1-job"
+touch -d '8 days ago' "$kept/old-1-job"
+# shellcheck disable=SC2016 # expanded by the inner bash
+(umask 022 && env HOME="$work/home" GITHUB_ACTIONS=true GITHUB_RUN_ID=41 GITHUB_RUN_ATTEMPT=2 GITHUB_JOB=lane RUNNER_TEMP="$work/rt" \
+	ci/lib/build-quietly.sh "a tool" bash -c 'echo planted; : >"$1"' made "$work/made") >"$work/out" 2>&1
+file="$(find "$kept/41-2-lane" -type f -name 'a-tool.*')"
+if [ "$(cat "$file")" = planted ] && [ "$(stat -c %a "$kept" "$kept/41-2-lane" "$file" | tr '\n' ' ')" = "700 700 600 " ] && [ ! -e "$work/rt" ]; then
+	ok "one folder for the run and job, for this user alone, outside RUNNER_TEMP"
+else
+	fail "not kept as described: $(find "$work/home" -printf '%m %P\n')"
+fi
+if [ ! -e "$kept/old-1-job" ] && [ -e "$kept/new-1-job" ]; then ok "a folder older than seven days is removed, a newer one stays"; else fail "wrong folders removed: $(ls "$kept")"; fi
+if [ "$(stat -c %a "$work/made")" = 644 ]; then ok "what the build makes keeps its permissions"; else fail "the build ran with another umask"; fi
+
+# Without a writable home it is a new folder under RUNNER_TEMP.
+mkdir -p "$work/rt"
+: >"$work/no-home"
+HOME="$work/no-home" RUNNER_TEMP="$work/rt" ci/lib/build-quietly.sh "a tool" echo planted >"$work/out" 2>&1
+if [ "$(cat "$work/rt"/build-output.*/output.log)" = planted ] && [ "$(stat -c %a "$work/rt"/build-output.*)" = 700 ] && [ "$(wc -l <"$work/out")" -eq 1 ]; then
+	ok "without a writable home, a folder for this user alone under RUNNER_TEMP"
+else
+	fail "without a writable home: $(cat "$work/out")"
+fi
+
+echo "== the visual replay's own tests, one line each"
+sed -n "/<<'VISUAL_REPLAY_COMMAND'/,/^VISUAL_REPLAY_COMMAND/p" ci/test/visual-replay-gate.sh | sed '1d;$d' >"$work/gate-body.sh"
+mkdir -p "$work/gate/scripts" "$work/gate-bin"
+# shellcheck disable=SC2016 # the stand-in's own text
+echo 'visual_replay_run_nim_suite() { shift; "$@"; }' >"$work/gate-lib.sh"
+for tool in nimble just; do printf '#!/usr/bin/env bash\necho %s\n' "$marker" >"$work/gate-bin/$tool"; done
+cp "$work/gate-bin/just" "$work/gate/scripts/install-native-replay-companion.sh"
+cp "$work/build" "$work/gate-bin/nim"
+chmod +x "$work/gate-bin"/* "$work/gate/scripts"/*
+for want in 0 7; do
+	: >"$work/results"
+	rc=0
+	(cd "$work/gate" && env PLANTED_RC="$want" PATH="$work/gate-bin:$PATH" REPO_ROOT="$repo" BUILD_QUIETLY="$repo/ci/lib/build-quietly.sh" \
+		CODETRACER_VISUAL_REPLAY_GATE_LIB="$work/gate-lib.sh" VISUAL_REPLAY_RESULTS="$work/results" bash "$work/gate-body.sh") >"$work/out" 2>&1 || rc=$?
+	names="$(sed -nE "s/^(test_[a-z_]+): (pass|fail) \(exit $want, .*/\1/p" "$work/results" | wc -l)"
+	if [ "$rc" -eq "$want" ] && [ "$names" -eq $((want == 0 ? 7 : 1)) ] && [ ! -s "$work/out" ] && ! grep -q "$marker" "$work/results"; then
+		ok "exit $want: $names named, nothing printed"
+	else
+		fail "exit $rc, not $want; $names named: $(cat "$work/out" "$work/results")"
+	fi
+done
+rm -rf "$work/built" "$kept_here"
+
+echo "== the zgui lane's failures"
+# lane_excerpt and lane_full_output as the runner defines them.
+awk '/^lane_quiet=0/ { p = 1 } p { print } /^lane_full_output/ { e = 1 } e && /^}/ { exit }' ci/lib/run-nim-test-lane.sh >"$work/lane.sh"
+for lane in zgui gpui; do
+	# shellcheck disable=SC2016 # expanded by the inner bash
+	env HOME="$work/home" GITHUB_ACTIONS=true GITHUB_RUN_ID=42 GITHUB_JOB="$lane" lane="$lane" repo_root="$repo" bash -c '
+		source "$1"
+		echo planted-source | lane_excerpt
+		lane_full_output a.nim "compiler output" planted-source' lane "$work/lane.sh" >"$work/out" 2>&1
+	case "$lane:$(grep -c planted-source "$work/out"):$(cat "$kept/42-0-$lane"/* 2>/dev/null | grep -c planted-source)" in
+	zgui:0:1) ok "in a workflow the zgui lane keeps the text" ;;
+	gpui:2:0) ok "another lane prints it" ;;
+	*) fail "$lane lane: $(cat "$work/out")" ;;
+	esac
+done
+# In the functions that compile, run and score a file or a batch, with pipelines
+# joined: the captured text is printed through these functions alone.
+prints="$(awk '/^lane_(score_output|run_one_file|run_batch[a-z_]*)\(\)/ { p = 1 } p && !/^[ \t]*#/ { line = line $0; if (sub(/[|\\]$/, "|", line)) next; print line; line = "" } /^}/ { p = 0 }' ci/lib/run-nim-test-lane.sh |
+	grep -E 'printf .%s.n. "\$\{(compile_output|output|kf_out)\}"' | grep -vE '="\$\(|\$\(printf|>"\$\{bout\}"$')"
+if [ "$(wc -l <<<"$prints")" -ge 10 ] && ! grep -vE 'lane_excerpt *$' <<<"$prints" &&
+	! grep -nE "sed .*teardown\.out" ci/lib/run-nim-test-lane.sh &&
+	! grep -nE '(echo|printf) .*\$\([^)]*\$\{(compile_output|output|kf_out)' ci/lib/run-nim-test-lane.sh; then
+	ok "every excerpt goes through lane_excerpt"
+else
+	fail "an excerpt goes round lane_excerpt"
+fi
+
+echo "== every command that enters one of these repositories"
+if python3 -I ci/test/quiet-siblings.py >"$work/out" 2>&1; then ok "$(cat "$work/out")"; else fail "in the open:"$'\n'"$(cat "$work/out")"; fi
+# Each way in, planted in a tree of its own, is found.
+mkdir -p "$work/tree/ci" "$work/tree/.github/workflows"
+: >"$work/tree/justfile"
+: >"$work/tree/ci/none"
+mkdir "$work/tree/scripts"
+: >"$work/tree/scripts/none"
+git -C "$work/tree" init -q
+cat >"$work/tree/ci/planted.sh" <<'SH'
+(cd ../codetracer-native-recorder && just build)
+nix develop ../codetracer-native-backend --command cargo test
+dir="$PWD/../isonim-zgui"
+deep="$dir/rust"
+cargo build --manifest-path "$deep/Cargo.toml"
+direnv exec "$dir" true
+(
+	cd "$dir"
+	export X=1
+	cargo test
+)
+just --justfile "$dir/justfile" test
+cargo build
+cd ../isonim && just test
+bash ../codetracer-native-recorder/ct_emulator/build_native_api.sh
+../codetracer-launcher/build.sh
+nim c ../codetracer-native-recorder/ct_cli/src/ct_cli.nim
+git -C "$dir" log --oneline -1
+git -C "$dir" checkout main
+git -C "$dir" checkout --quiet main
+(
+	cd "$dir"
+	bash build.sh
+	./build.sh
+	python3 x.py
+)
+echo done
+cargo test --manifest-path "$native_backend_repo/Cargo.toml"
+echo "run: cd $dir && just test"
+echo "$(cd "$dir" && just version)"
+SH
+# shellcheck disable=SC2016 # a workflow's own expression
+printf 'jobs:\n  a:\n    steps:\n      - name: x\n        working-directory: ../codetracer-visual-replay\n        run: just test\n      - run: git -C "${{ github.workspace }}/../codetracer-rr" submodule update\n' >"$work/tree/.github/workflows/planted.yml"
+git -C "$work/tree" add -A
+python3 -I ci/test/quiet-siblings.py --root "$work/tree" >"$work/out" 2>&1
+found="$(grep -oE 'planted\.(sh|yml):[0-9]+' "$work/out" | tr '\n' ' ')"
+if [ "$found" = "planted.yml:6 planted.yml:7 $(printf 'planted.sh:%s ' 1 2 5 6 10 12 15 16 17 18 19 23 24 25 28 30)" ]; then
+	ok "each planted way in is found, and nothing else"
+else
+	fail "found: $found"
+fi
+
 echo "== every build of these tools goes through build-quietly.sh"
 # logical_lines FILE: one line for each command, continuations joined, comments
 # dropped.
@@ -184,25 +313,27 @@ logical_lines() {
 # in_the_open: the lines of stdin that build one of these tools and are not run
 # by the wrapper. build-siblings.sh's table entry is run by its own logging,
 # which ci/test/sibling-build-failure-test.sh holds; the replay gate's
-# `just build-ct-mcr` is inside the one command it runs quietly; a
+# `quietly` is a function over the wrapper; a
 # --print-out-paths line reads the paths of a package built the line before;
 # cross-repo-tests.yml's build in codetracer's own shell is the shell trace
 # writer's.
 # shellcheck disable=SC2016 # patterns over the scripts' own text
 in_the_open() {
-	local packages='nix build [^|;&]*(#ct-native-replay|#codetracer(-host-image)?["'"'"' ]|#codetracer(-host-image)?$|"\$\{target\}")'
+	local packages='nix build [^|;&]*(#ct-native-replay|#codetracer(-host-image)?["'"'"' ]|#codetracer(-host-image)?$|"\$CT_NIX_PACKAGE"|"\$\{target\}")'
 	local recipes='just[^|;&]* build-ct-mcr|just build-mcr|just sign-macos-binary|just "?\$backend_target|\$just_bin.? \$backend_target|cd "\$sibling" && just |backend/target" .*just build'
 	local compilers='cargo build --bin ct-native-replay|(CLONE_DIR\}?|rr_repo|zgui_rust\}?)["'"'"'] && [^)]*cargo build|codetracer-visual-replay-shell|-o:ct_mcr\.exe|-o:ct_interpose/|codetracer-launcher-shell|-d:zguiShimPath|lane-provision\.sh: [[:space:]]*nix develop --no-write-lock-file --command bash -c .$|#sessionctl'
 	local rest='\$\{?backend\}?" submodule update|(native_replay|CODETRACER_NATIVE_REPLAY)\}?" license generate|visual_(replay|record)_command"$'
 	grep -E -- "$packages|$recipes|$compilers|$rest" |
-		grep -vE 'build-quietly\.sh|"?\$\{?quietly\}?"|BUILD_QUIETLY|--print-out-paths|^\.github/workflows/cross-repo-tests\.yml: +nix develop \.#devShells|echo |read -r|^scripts/build-siblings\.sh:[^:]*"just build-ct-mcr"|^ci/test/visual-replay-gate\.sh: just build-ct-mcr$'
+		grep -vE 'build-quietly\.sh|"?\$\{?quietly\}?"|BUILD_QUIETLY|--print-out-paths|^\.github/workflows/cross-repo-tests\.yml: +nix develop \.#devShells|echo |read -r|^scripts/build-siblings\.sh:[^:]*"just build-ct-mcr"|^ci/test/visual-replay-gate\.sh: quietly '
 }
-files="$(git ls-files .github ci scripts justfile | grep -vE -- '-test\.(sh|py)$|\.(md|txt|json|tsv)$')"
+files="$(git ls-files .github ci scripts justfile | grep -vE -- '-test\.(sh|py)$|/quiet-siblings\.py$|\.(md|txt|json|tsv)$')"
 all="$(while IFS= read -r f; do logical_lines "$f"; done <<<"$files")"
 
-# The scan sees each wrapped build once its wrapper is taken away.
+# The scan sees each wrapped build once its wrapper is taken away. The steps
+# that fetch the emulator's dependencies or submodules are quiet-siblings.py's, and the lane
+# runner's `cat` and the definition of the gate's `quietly` build nothing.
 # shellcheck disable=SC2016 # patterns over the scripts' own text
-wrapped="$(grep -cE '(build-quietly\.sh"?|"\$\{?quietly\}?"|"\$BUILD_QUIETLY") +("[^"]*"|[a-z_-]+) ' <<<"$all")"
+wrapped="$(grep -vE "the emulator's dependencies|run-nim-test-lane\.sh: .* cat |cargo fetch\" cat |native-backend\" submodule |git submodule update --recursive|\"\\\$@\"" <<<"$all" | grep -cE '(build-quietly\.sh"?|"\$\{?quietly\}?"|"\$BUILD_QUIETLY") +("[^"]*"|[a-z_-]+) ')"
 # shellcheck disable=SC2016 # patterns over the scripts' own text
 bare="$(sed -E 's/(bash )?[^ ]*(build-quietly\.sh"?|"\$\{?quietly\}?"|"\$BUILD_QUIETLY") +("[^"]*"|[a-z_-]+) +//' <<<"$all" | in_the_open | wc -l)"
 if [ "$wrapped" -ge 20 ] && [ "$bare" -eq "$wrapped" ]; then

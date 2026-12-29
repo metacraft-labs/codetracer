@@ -43,7 +43,7 @@ done
 
 if [ -n "${CT_NIX_PACKAGE:-}" ]; then
 	echo "using the package $CT_NIX_PACKAGE ..."
-	nix build -L "$CT_NIX_PACKAGE" --out-link "$WORK/package"
+	"$REPO_ROOT/ci/lib/build-quietly.sh" "the codetracer package" nix build -L "$CT_NIX_PACKAGE" --out-link "$WORK/package"
 else
 	echo "building the codetracer package's bin/ (ct, with its completion) ..."
 	nix build --impure -L \

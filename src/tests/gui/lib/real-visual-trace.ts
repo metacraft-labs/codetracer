@@ -239,8 +239,7 @@ function buildGlSceneFixtureIfNeeded(): void {
       `Failed to build fallback GL scene fixture; compiler exited with status ${result.status}.\n`
       + `Command: ${formatCommand("cc", args)}\n`
       + `Working directory: ${glDir}\n`
-      + `stdout:\n${compactOutput(result.stdout)}\n`
-      + `stderr:\n${compactOutput(result.stderr)}`,
+      + toolOutput(result),
     );
   }
   if (!fs.existsSync(glScene)) {
@@ -281,8 +280,7 @@ function extractGfxStreamForAvailability(tracePath: string, tempRoot: string): v
     throw new Error(
       `Failed to extract fallback visual replay stream; MCR exited with status ${result.status}.\n`
       + `Command: ${formatCommand(ctMcr, args)}\n`
-      + `stdout:\n${compactOutput(result.stdout)}\n`
-      + `stderr:\n${compactOutput(result.stderr)}`,
+      + toolOutput(result),
     );
   }
 
@@ -400,8 +398,7 @@ function configureVisualReplayTestLicense(tempRoot: string): void {
     throw new Error(
       `Failed to generate visual replay test license; helper exited with status ${result.status}.\n`
       + `Command: ${formatCommand(ctNativeReplay, args)}\n`
-      + `stdout:\n${compactOutput(result.stdout)}\n`
-      + `stderr:\n${compactOutput(result.stderr)}`,
+      + toolOutput(result),
     );
   }
   if (!fs.existsSync(licenseFile)) {
@@ -465,6 +462,13 @@ function configureVisualReplayToolEnv(visualTrace: RealVisualTrace): void {
 
 function formatCommand(command: string, args: string[]): string {
   return [command, ...args].map((part) => JSON.stringify(part)).join(" ");
+}
+
+/** A failed tool's output, for the error's text; a workflow gets the exit status alone. */
+function toolOutput(result: { stdout: unknown; stderr: unknown }): string {
+  if (process.env.GITHUB_ACTIONS === "true") return "";
+  return `stdout:\n${compactOutput(result.stdout as string)}\n`
+    + `stderr:\n${compactOutput(result.stderr as string)}`;
 }
 
 function compactOutput(output: string | undefined): string {
@@ -541,8 +545,7 @@ function recordGlFixtureTrace(): RealVisualTrace {
     throw new Error(
       `Failed to record fallback visual trace; MCR exited with status ${result.status}.\n`
       + `Command: ${formatCommand(ctMcr, args)}\n`
-      + `stdout:\n${compactOutput(result.stdout)}\n`
-      + `stderr:\n${compactOutput(result.stderr)}`,
+      + toolOutput(result),
     );
   }
   if (!fs.existsSync(tracePath)) {
@@ -606,8 +609,7 @@ function recordDarwinVisualFixtureTrace(): RealVisualTrace {
       `Failed to record Darwin visual fixture; recorder exited with status ${result.status}.\n`
       + `Command: ${formatCommand("bash", args)}\n`
       + `Working directory: ${visualReplayRepo}\n`
-      + `stdout:\n${compactOutput(result.stdout)}\n`
-      + `stderr:\n${compactOutput(result.stderr)}`,
+      + toolOutput(result),
     );
   }
   if (!fs.existsSync(tracePath)) {

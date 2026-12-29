@@ -673,7 +673,8 @@ jobs:
         # codetracer_trace_writer_nim's build.rs does in the trace-
         # format crate.
         run: |
-          nix develop .#devShells.x86_64-linux.default -c \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default -c \
             direnv exec "${{ github.workspace }}/../codetracer-native-recorder" \
               bash -c 'cd "${{ github.workspace }}/../codetracer-native-recorder/ct_emulator" && nimble install --depsOnly -y'
 
@@ -1773,7 +1774,8 @@ jobs:
         # ct_emulator (inside the recorder's direnv env so nim/nimble resolve
         # from the recorder's flake) is idempotent -- same fixup lint-rust does.
         run: |
-          nix develop .#devShells.x86_64-linux.default -c \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default -c \
             direnv exec "${{ github.workspace }}/../codetracer-native-recorder" \
               bash -c 'cd "${{ github.workspace }}/../codetracer-native-recorder/ct_emulator" && nimble install --depsOnly -y'
 
@@ -1919,7 +1921,8 @@ jobs:
         # ``results`` package (ct_emulator.nimble ``requires "results"``);
         # install it once inside the recorder's direnv env, same as lint-rust.
         run: |
-          nix develop .#devShells.x86_64-linux.default -c \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default -c \
             direnv exec "${{ github.workspace }}/../codetracer-native-recorder" \
               bash -c 'cd "${{ github.workspace }}/../codetracer-native-recorder/ct_emulator" && nimble install --depsOnly -y'
 
@@ -3843,7 +3846,9 @@ jobs:
         # build in run 44081496736). Checked out, Nix reads them in place. Here,
         # because libs/rr is private and the gate step runs with no credential
         # but the lldb-sys header (ci/test/native-backend-submodules-test.sh).
-        run: git -C "${{ github.workspace }}/../codetracer-native-backend" submodule update --init --recursive
+        run: |
+          ci/lib/build-quietly.sh "ct-native-replay's submodules" \
+            git -C "${{ github.workspace }}/../codetracer-native-backend" submodule update --init --recursive
 
       - name: Build ct for the gate and the Visual Replay capture
         # Its own step, so the capture below can wait on it (the gate rebuilds).
@@ -3958,14 +3963,14 @@ jobs:
           mkdir -p "${STAGE}/sibling/tests/output" \
                    "${STAGE}/sibling/bench-results" \
                    "${STAGE}/tmp"
-          if [ -d ../codetracer-visual-replay/tests/output ]; then
-            cp -a ../codetracer-visual-replay/tests/output/. \
-                  "${STAGE}/sibling/tests/output/" 2>/dev/null || true
-          fi
-          if [ -d ../codetracer-visual-replay/bench-results ]; then
-            cp -a ../codetracer-visual-replay/bench-results/. \
-                  "${STAGE}/sibling/bench-results/" 2>/dev/null || true
-          fi
+          # Of the sibling's folders, the pictures and frames only.
+          for dir in tests/output bench-results; do
+            [ -d "../codetracer-visual-replay/${dir}" ] || continue
+            find "../codetracer-visual-replay/${dir}" -type f \
+              \( -name '*.png' -o -name '*.ppm' -o -name '*.rgba' \) -printf '%P\0' |
+              tar -C "../codetracer-visual-replay/${dir}" --null -T - -cf - |
+              tar -C "${STAGE}/sibling/${dir}" -xf - || true
+          done
           shopt -s nullglob
           for f in /tmp/*_diff.rgba /tmp/*_sw.rgba /tmp/*_hw.rgba; do
             cp -a "$f" "${STAGE}/tmp/" 2>/dev/null || true

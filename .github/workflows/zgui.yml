@@ -129,7 +129,7 @@ jobs:
           ISONIM_ZGUI_REV="$(bash ci/lib/flake-lock-revision.sh isonim-zgui)"
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" fetch --quiet origin "${ISONIM_ZGUI_REV}" || true
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" checkout --quiet --detach "${ISONIM_ZGUI_REV}"
-          git -C "${GITHUB_WORKSPACE}/../isonim-zgui" log --oneline -1
+          git -C "${GITHUB_WORKSPACE}/../isonim-zgui" rev-parse HEAD
 
       - name: Build ct (the calc fixture is recorded with ct)
         env:
@@ -279,7 +279,7 @@ jobs:
           ISONIM_ZGUI_REV="$(bash ci/lib/flake-lock-revision.sh isonim-zgui)"
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" fetch --quiet origin "${ISONIM_ZGUI_REV}" || true
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" checkout --quiet --detach "${ISONIM_ZGUI_REV}"
-          git -C "${GITHUB_WORKSPACE}/../isonim-zgui" log --oneline -1
+          git -C "${GITHUB_WORKSPACE}/../isonim-zgui" rev-parse HEAD
 
       # The floor gate's contract suite first: if it cannot refuse a raised
       # floor, the harness's verdict below means nothing. Node only, seconds.
@@ -417,7 +417,7 @@ jobs:
           ISONIM_ZGUI_REV="$(bash ci/lib/flake-lock-revision.sh isonim-zgui)"
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" fetch --quiet origin "${ISONIM_ZGUI_REV}" || true
           git -C "${GITHUB_WORKSPACE}/../isonim-zgui" checkout --quiet --detach "${ISONIM_ZGUI_REV}"
-          git -C "${GITHUB_WORKSPACE}/../isonim-zgui" log --oneline -1
+          git -C "${GITHUB_WORKSPACE}/../isonim-zgui" rev-parse HEAD
 
       - name: The calc recording, from the Linux job
         uses: actions/download-artifact@v4
@@ -467,8 +467,7 @@ jobs:
             (
               while sleep 300; do
                 echo "== $(date -u +%H:%M:%S) processes"
-                # shellcheck disable=SC2009 # one listing filtered by several names
-                ps -axo pid,etime,pcpu,rss,command | grep -E "[c]argo|[r]ustc|[n]ix|[n]im |[c]c |[c]lang|[l]d " | cut -c1-220 | head -25 || true
+                ps -axo pid,etime,pcpu,rss,comm | grep -E "cargo|rustc|nix|nim$|cc$|clang|ld$" | cut -c1-220 | head -25 || true
               done
             ) >>"$log" 2>&1 &
             heartbeat=$!

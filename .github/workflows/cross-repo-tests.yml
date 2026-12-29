@@ -192,7 +192,8 @@ jobs:
         # ``direnv exec "$RECORDER_DIR"`` loads.
         run: |
           RECORDER_DIR="$(pwd)/../codetracer-native-recorder"
-          nix develop .#devShells.x86_64-linux.default --command \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default --command \
             direnv exec "$RECORDER_DIR" \
               bash -c "cd '$RECORDER_DIR/ct_emulator' && nimble install --depsOnly -y"
 
@@ -401,7 +402,8 @@ jobs:
         # environment so nim/nimble come from the recorder's flake.
         run: |
           RECORDER_DIR="${{ github.workspace }}/../codetracer-native-recorder"
-          nix develop .#devShells.x86_64-linux.default --command \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default --command \
             direnv exec "$RECORDER_DIR" \
               bash -c "cd '$RECORDER_DIR/ct_emulator' && nimble install --depsOnly -y"
 
