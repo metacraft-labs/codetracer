@@ -4955,8 +4955,13 @@ a hole cut into it.
   resting fill — the 18 variants of status default and error that used
   `surface/primary/default` — is bound to `surface/field/panel`: #282828 in
   Dark, #F7F6F4 in Light, the same pair the code draws with `by-mode()`.
-  Hover and disabled keep their bindings. The page still draws a ticked box
-  without D-137's brand tint; that is older drift, not this decision's.
+  Hover and disabled keep their bindings. The ticked and half-ticked boxes
+  now carry D-137's brand tint there too (Nikolay, 2026-12-29: "update the
+  Figma ticked checkbox to the brand tint"): at rest, under the pointer and
+  focused they are bound to D-103's variables, `surface/on-tint/default`
+  (`surface/on-tint/hover` under the pointer), `border/on-tint` and
+  `text/on-tint` for the mark, the code's `ON_TINT_*`; the focused box keeps
+  its focus outline. Error and disabled are unchanged, as in the code.
 
 ```guard
 src/frontend/styles/components/checkmark.styl :: --ct-checkmark-bg: by-mode(colors-ui-surface-primary-secondary, colors-ui-surface-primary-default)
