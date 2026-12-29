@@ -25,8 +25,6 @@ on:
 permissions:
   contents: read
   id-token: write
-  # ci/wait-for-run-artifact.sh lists this run's artifacts and jobs.
-  actions: read
 
 jobs:
   tui-tests:
@@ -50,7 +48,8 @@ jobs:
     # 430m on such a host, more than ci/verdict/job-timeouts.py allows (a
     # bound must be tighter than GitHub's 360m default), so this is that
     # ceiling: 355m. It fits a host at ordinary load; tighten it once the job
-    # has run on a warm cache.
+    # has run on a warm cache. The shards that build the visual replay tools
+    # spend 50 minutes on them cold, 130 on a loaded host.
     timeout-minutes: 355
     # Eight shards: Tier 1 and Tier 2 compile ~225 Nim files one by one (1-6
     # min each), which one job could not finish inside 355 minutes (run
@@ -101,7 +100,7 @@ jobs:
 
       - name: Generate CI token
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
@@ -110,7 +109,7 @@ jobs:
       - name: Checkout
         # Recursive: `tui-prereqs` builds the grammar archive the TUI links from
         # the `libs/tree-sitter-*` submodules.
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
@@ -206,7 +205,7 @@ jobs:
         # design. ct-build.yml runs build-once once per run (this job `needs:`
         # it), where each of the 8 shards would otherwise rebuild the tree.
         id: ct
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ct-build-products
           path: ${{ runner.temp }}/ct-build
@@ -222,7 +221,7 @@ jobs:
 
       - name: Restore the ct-build products again, the first download being incomplete
         if: ${{ steps.unpack.outcome == 'failure' }}
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ct-build-products
           path: ${{ runner.temp }}/ct-build-retry
@@ -230,6 +229,13 @@ jobs:
       - name: Unpack the second download
         if: ${{ steps.unpack.outcome == 'failure' }}
         run: bash ci/unpack-ct-build-products.sh "${RUNNER_TEMP}/ct-build-retry"
+
+      - name: Build the emulator's library
+        # The products leave it out; replay-server loads it from beside itself.
+        env:
+          CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
+          CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
+        run: nix develop .#devShells.x86_64-linux.default --command bash ci/build/emulator-library.sh
 
       - name: Build the GPUI front-end the cross-front-end suites drive
         # Four files in these lanes hold the terminal to the same answers as
@@ -298,18 +304,12 @@ jobs:
         # ct_gfx_player, ct-native-replay with its test licence and ct-mcr,
         # and the variables that name them (CODETRACER_CT_GFX_PLAYER_CMD and
         # the rest), through the one action every job that opens a visual
-        # recording uses: this run's visual-replay-tools artifact when it is
-        # there, else built here. The tools job runs beside ct-build and is
-        # not a `needs` of this job, so the shards that do not use its tools
-        # start when ct-build ends; this one waits for the artifact here,
-        # after its own provisioning, which normally outlasts the tools job.
+        # recording uses, which builds them here.
         if: ${{ !cancelled() && steps.ct.outcome == 'success' && steps.player.outputs.needed == 'true' }}
         uses: ./.github/actions/provide-visual-replay-tools
         with:
-          wait-for-artifact: 'true'
           # This job clones none of the siblings the tools are built from;
-          # with these the action clones them when the artifact is missing
-          # (run 46108634099: the host had stopped the tools job).
+          # with these the action clones them.
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
@@ -378,7 +378,7 @@ jobs:
 
       - name: Upload the terminal captures
         if: ${{ !cancelled() && matrix.shard == 1 }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ctf-p1b-tui-captures
           path: build/ctf-p1b/tui/
@@ -386,7 +386,7 @@ jobs:
 
       - name: Upload test logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tui-test-logs-${{ matrix.shard }}
           path: test-logs/
@@ -396,7 +396,7 @@ jobs:
         # What held the memory when the job failed or was cancelled; an OOM kill
         # lands as either.
         if: ${{ failure() || cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memory-samples-tui-${{ matrix.shard }}
           path: ${{ runner.temp }}/memory-samples.log

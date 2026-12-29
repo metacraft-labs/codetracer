@@ -3766,11 +3766,11 @@ private_key_control() (
 # Include the real mint's id and input block: neighbouring caller inputs must
 # neither supply a mutation anchor nor satisfy a missing key on the mint.
 # shellcheck disable=SC2016
-workflow_key_prefix=$'id: ci_token\n        uses: actions/create-github-app-token@v2\n        with:\n          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}\n          '
+workflow_key_prefix=$'id: ci_token\n        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2\n        with:\n          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}\n          '
 # shellcheck disable=SC2016
-write_key_prefix=$'id: packages_token\n        uses: actions/create-github-app-token@v2\n        with:\n          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}\n          '
+write_key_prefix=$'id: packages_token\n        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2\n        with:\n          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}\n          '
 # shellcheck disable=SC2016
-action_key_prefix=$'id: token\n      uses: actions/create-github-app-token@v2\n      with:\n        app-id: ${{ inputs.app-id }}\n        '
+action_key_prefix=$'id: token\n      uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2\n      with:\n        app-id: ${{ inputs.app-id }}\n        '
 key_control_defects=()
 for kind in workflow composite later-mint; do
 	case "$kind" in

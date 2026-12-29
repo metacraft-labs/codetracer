@@ -358,7 +358,10 @@ done
 # 61 -> 58: `appimage-lib-check`, `dmg-lib-check` and `appimage-cross-distro`
 # take the build job's workflow artifact instead of fetching with
 # `nix shell nixpkgs#awscli2`, and run no nix any more.
-readonly EXPECTED_NIX_JOBS=58
+#
+# 58 -> 57: the visual-replay-tools job is gone; the shards that use those
+# tools build them.
+readonly EXPECTED_NIX_JOBS=57
 
 if [ "${#nix_jobs[@]}" -eq "$EXPECTED_NIX_JOBS" ]; then
 	ok "the scanner still classifies the nix-using jobs (${#nix_jobs[@]})"

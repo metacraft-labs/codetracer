@@ -35,7 +35,7 @@ jobs:
     timeout-minutes: 5
     name: UI design decisions are in the code
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
 

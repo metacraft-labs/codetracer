@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# unpack-ct-build-products.sh DIR [ARCHIVE] -- check, then unpack, an archive a
-# once-per-run job uploads (DIR/ARCHIVE, default ct-build-products.tar.gz: the
-# ct-build job's; visual-replay-tools.tar.gz is the visual-replay-tools job's)
-# beside the sibling checkouts.
+# unpack-ct-build-products.sh DIR -- check, then unpack, the archive the
+# ct-build job uploads (DIR/ct-build-products.tar.gz) beside the sibling
+# checkouts.
 #
 # actions/download-artifact can end "successfully" with a short file: GPUI
 # shard 15 and TUI shard 7 of run 44269676398 spent 20 minutes downloading the
@@ -12,8 +11,8 @@
 # good archive unpacks as before. ci/test/unpack-ct-build-products-test.sh
 # holds both.
 set -euo pipefail
-dir="${1:?usage: unpack-ct-build-products.sh DIR [ARCHIVE]}"
-archive="${dir}/${2:-ct-build-products.tar.gz}"
+dir="${1:?usage: unpack-ct-build-products.sh DIR}"
+archive="${dir}/ct-build-products.tar.gz"
 dest="${CT_BUILD_PRODUCTS_DEST:-..}"
 if [ ! -s "$archive" ]; then
 	echo "unpack-ct-build-products: ${archive} is missing or empty" >&2
@@ -28,13 +27,12 @@ fi
 tar -xzf "$archive" -C "$dest"
 echo "unpacked ${archive} ($(stat -c %s "$archive") bytes)"
 
-# The once-per-run jobs record the Nix store closure their binaries run
+# ct-build records the Nix store closure its binaries run
 # against (ci/build/record-runtime-closure.sh) as a nix-runtime-closure.txt
 # in what they pack. build-once links ct through repro's own Nix tool
 # provisioning, against a glibc and libraries the dev shell does not pull in,
 # and in run 44612896066 every GPUI shard's `ct record` exited 127 on the
-# missing glibc-2.40-66 loader; the visual-replay tools likewise name
-# glibc-2.40-224, lldb and vulkan-loader. Whatever of a closure this store
+# missing glibc-2.40-66 loader. Whatever of a closure this store
 # lacks is realised here (it is substitutable); what cannot be is named, since
 # a later step will fail on it.
 missing=()

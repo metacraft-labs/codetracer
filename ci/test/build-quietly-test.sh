@@ -333,7 +333,7 @@ all="$(while IFS= read -r f; do logical_lines "$f"; done <<<"$files")"
 # that fetch the emulator's dependencies or submodules are quiet-siblings.py's, and the lane
 # runner's `cat` and the definition of the gate's `quietly` build nothing.
 # shellcheck disable=SC2016 # patterns over the scripts' own text
-wrapped="$(grep -vE "the emulator's dependencies|run-nim-test-lane\.sh: .* cat |cargo fetch\" cat |native-backend\" submodule |git submodule update --recursive|\"\\\$@\"" <<<"$all" | grep -cE '(build-quietly\.sh"?|"\$\{?quietly\}?"|"\$BUILD_QUIETLY") +("[^"]*"|[a-z_-]+) ')"
+wrapped="$(grep -vE "the emulator's (dependencies|library)|run-nim-test-lane\.sh: .* cat |cargo fetch\" cat |native-backend\" submodule |git submodule update --recursive|\"\\\$@\"" <<<"$all" | grep -cE '(build-quietly\.sh"?|"\$\{?quietly\}?"|"\$BUILD_QUIETLY") +("[^"]*"|[a-z_-]+) ')"
 # shellcheck disable=SC2016 # patterns over the scripts' own text
 bare="$(sed -E 's/(bash )?[^ ]*(build-quietly\.sh"?|"\$\{?quietly\}?"|"\$BUILD_QUIETLY") +("[^"]*"|[a-z_-]+) +//' <<<"$all" | in_the_open | wc -l)"
 if [ "$wrapped" -ge 20 ] && [ "$bare" -eq "$wrapped" ]; then

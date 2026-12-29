@@ -13,6 +13,7 @@
 
 import std/[hashes, json, os, osproc, strutils]
 
+import running_pids
 import wasm_host_fixture
 export wasm_host_fixture.pluginHostBin, wasm_host_fixture.RepoRoot
 
@@ -91,11 +92,8 @@ proc lensPids*(root = ""): seq[int] =
   ## Every running `ct-lens-plugins` started from a component installed under
   ## `root` (every one on the machine when `root` is empty). A suite passes
   ## its own root: other suites on a shared host run the package too.
-  let pattern = (if root.len > 0: root & "/" else: "") & LensComponent & "/bin/" &
-                LensExecutable
-  let (o, _) = execCmdEx("pgrep -f " & quoteShell(pattern))
-  for l in o.splitLines:
-    if l.strip.len > 0: result.add parseInt(l.strip)
+  pidsRunning((if root.len > 0: root & "/" else: "") & LensComponent & "/bin/" &
+              LensExecutable)
 
 # ---------------------------------------------------------------------------
 # A git repository with a known history, for the line-history plugin
