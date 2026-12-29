@@ -81,6 +81,10 @@ on:
         # The private substituter's read token, for the dev shell. Reaches
         # this workflow through the caller's `secrets: inherit`.
         required: false
+      ATTIC_PULL_TOKEN:
+        # The pull-only token of the same substituter, used in place of
+        # ATTIC_TOKEN when set; a pull request reads only this one.
+        required: false
 
 permissions:
   contents: read
@@ -211,7 +215,7 @@ jobs:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           # The substituter is private: without its token nix reads it
           # anonymously, gets 401 and builds the dev shell from source.
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
           siblings: |
             ${{ steps.plan.outputs.self }}
