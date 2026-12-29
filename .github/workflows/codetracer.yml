@@ -5403,10 +5403,12 @@ jobs:
       # `contents: read` only, so this must be named here or every poll 403s
       # and the watchdog retries forever without ever reaching a verdict.
       actions: read
-    # Must exceed --deadline-minutes, or the job is killed before it can
-    # report. It exits as soon as nothing is queued, so a healthy run releases
-    # this runner early rather than holding it for the ceiling.
-    timeout-minutes: 300
+    # Must exceed --stop-after-minutes plus --deadline-minutes: a stall that is
+    # being timed when the watch would end is still timed to its deadline, and
+    # the job must live to report it. It exits as soon as nothing is queued, so
+    # a healthy run releases this runner early rather than holding it for the
+    # ceiling.
+    timeout-minutes: 330
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0

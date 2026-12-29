@@ -592,8 +592,9 @@ question: is anything servicing THIS run, or are all its jobs `queued` with
 none `in_progress`? It watches for a runner-provisioning outage, not for a job
 that holds a runner and will not give it back. It never looks at another run
 and never looks at a concurrency group, so it cannot see the condition these
-bounds address. Its own 300-minute bound is likewise not a duration: it polls
-until the run is fully scheduled, which is why its greens run 77-122 minutes.
+bounds address. Its own 330-minute bound is likewise not a duration: it polls
+until the run is fully scheduled, or for 285 minutes, and only a stall it is
+timing at that moment keeps it longer.
 
 The bounds above are the structural answer to "how long can one run hold this
 group", and they answer it WITHOUT a watchdog. With every job bounded and
