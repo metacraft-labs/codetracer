@@ -13,6 +13,8 @@
 #                     to be generated again.
 #   path              what it covers (a submodule path, a vendored file or
 #                     directory). Used by the coverage check.
+#   covers            further copies of it in this repository (the desktop's own
+#                     copies of the design system's fonts).
 #   license           its SPDX expression.
 #   license_files     its license files, relative to this repository.
 #   notice            the copyright lines, where its license files carry none
@@ -64,6 +66,7 @@ first_party = [
   "nim-cli-spec",
   "nim-entrypoints",
   "nim-everywhere",
+  "nim-exec-protocols",
   "nim-libvterm",
   "nim-pty",
   "nim-shm-gset",
@@ -421,6 +424,14 @@ name = "Space Grotesk"
 version = "design system"
 ecosystem = "font"
 path = "libs/codetracer-design-system/SpaceGrotesk_Complete"
+covers = [
+  "src/public/resources/fonts/SpaceGrotesk-Bold.woff2",
+  "src/public/resources/fonts/SpaceGrotesk-Light.woff2",
+  "src/public/resources/fonts/SpaceGrotesk-Medium.woff2",
+  "src/public/resources/fonts/SpaceGrotesk-OFL.txt",
+  "src/public/resources/fonts/SpaceGrotesk-Regular.woff2",
+  "src/public/resources/fonts/SpaceGrotesk-SemiBold.woff2",
+]
 license = "OFL-1.1"
 license_files = [
   "libs/codetracer-design-system/SpaceGrotesk_Complete/License/OFL.txt",
@@ -431,6 +442,13 @@ name = "Space Mono"
 version = "design system"
 ecosystem = "font"
 path = "libs/codetracer-design-system/SpaceGrotesk_Complete/Fonts/Space_Mono"
+covers = [
+  "src/public/resources/fonts/SpaceMono-Bold.ttf",
+  "src/public/resources/fonts/SpaceMono-BoldItalic.ttf",
+  "src/public/resources/fonts/SpaceMono-Italic.ttf",
+  "src/public/resources/fonts/SpaceMono-OFL.txt",
+  "src/public/resources/fonts/SpaceMono-Regular.ttf",
+]
 license = "OFL-1.1"
 license_files = [
   "libs/codetracer-design-system/SpaceGrotesk_Complete/Fonts/Space_Mono/OFL.txt",
@@ -441,6 +459,12 @@ name = "Fira Mono"
 version = "design system"
 ecosystem = "font"
 path = "libs/codetracer-design-system/Fira_Mono"
+covers = [
+  "src/public/resources/fonts/FiraMono-Bold.ttf",
+  "src/public/resources/fonts/FiraMono-Medium.ttf",
+  "src/public/resources/fonts/FiraMono-OFL.txt",
+  "src/public/resources/fonts/FiraMono-Regular.ttf",
+]
 license = "OFL-1.1"
 license_files = ["libs/codetracer-design-system/Fira_Mono/OFL.txt"]
 
