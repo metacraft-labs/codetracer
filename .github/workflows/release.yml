@@ -63,6 +63,13 @@ permissions:
 # this fingerprint, and so does the publish job, from the committed key.
 env:
   RELEASE_KEY_FINGERPRINT: 03894920AC595EDF9B795B0DA9417A0B6297F790
+  # What plain `ct login` signs in with: public identifiers, set as repository
+  # variables and nowhere else (appimage-scripts/licensing_values.sh). A real
+  # release is refused while one is missing.
+  CT_LICENSING_ISSUER: ${{ vars.CT_LICENSING_ISSUER }}
+  CT_LICENSING_CLIENT_ID: ${{ vars.CT_LICENSING_CLIENT_ID }}
+  CT_LICENSING_AUDIENCE: ${{ vars.CT_LICENSING_AUDIENCE }}
+  CT_LICENSING_SERVER: ${{ vars.CT_LICENSING_SERVER }}
 
 # The AppImage build runs on `eph-linux-x64-release`, the release lane (infra
 # lib/infra-constants.nix `releaseLane`), which a tag push can reach by name and
@@ -113,6 +120,12 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "::notice::CodeTracer $version (publish=$publish)"
+
+      # Here as well as in the build, which would say it hours later.
+      - name: Check the licensing sign-in values
+        env:
+          CT_REQUIRE_LICENSING_DEFAULTS: ${{ steps.plan.outputs.publish }}
+        run: bash appimage-scripts/licensing_values.sh
 
   linux:
     name: Linux (x86_64) release build
@@ -206,6 +219,7 @@ jobs:
 
       - name: Build the AppImage
         env:
+          CT_REQUIRE_LICENSING_DEFAULTS: ${{ needs.plan.outputs.publish }}
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
         run: |
           set -euo pipefail

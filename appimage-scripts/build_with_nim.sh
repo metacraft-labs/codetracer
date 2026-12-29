@@ -17,8 +17,13 @@ echo "${APP_DIR}"
 
 # --passL:"${APP_DIR}/lib/libsqlite3.so.0" \
 
+# What plain `ct login` signs in with, from the release step's settings.
+source "${ROOT_PATH}/appimage-scripts/licensing_values.sh"
+licensing_values
+
 # codetracer
 nim -d:release \
+	"${LICENSING_VALUES[@]}" \
 	--d:asyncBackend=asyncdispatch \
 	--dynlibOverride:std -d:staticStd \
 	--mm:refc --hints:on --warnings:off \
