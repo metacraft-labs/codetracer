@@ -349,6 +349,25 @@ fn waits_on_a_busy_worker(worker_name: &str, raw_json: &str) -> bool {
         || kind == "SearchCalls"
 }
 
+/// Tell worker `pid`, which has said that it listens (`motion_interrupt`), to
+/// interrupt the motion it is running.
+#[cfg(unix)]
+fn interrupt_motion(name: &str, index: usize, pid: u32) {
+    info!("pause: interrupting worker {name}[{index}] pid {pid}");
+    // SAFETY: `kill` with a valid signal number has no memory-safety
+    // preconditions.
+    unsafe {
+        libc::kill(pid as libc::pid_t, libc::SIGUSR1);
+    }
+}
+
+/// There is no `SIGUSR1` here: nothing is sent and nothing is ended, and the
+/// motion runs to where it was going.
+#[cfg(not(unix))]
+fn interrupt_motion(name: &str, index: usize, pid: u32) {
+    info!("pause: worker {name}[{index}] pid {pid} cannot be interrupted on this system; its motion runs to its end");
+}
+
 /// Whether a serialized replay query moves the replay (see
 /// [`waits_on_a_busy_worker`]).
 fn is_motion(raw_json: &str) -> bool {
@@ -1298,8 +1317,9 @@ impl ReplayWorker {
         let mut progress = WorkerProgress::deferred(worker_pid);
         // A DAP `pause` raised while this MOTION runs (`move_cancel`): the
         // worker is told once, by `SIGUSR1`, to interrupt the replay where it
-        // has got to; it then answers the motion as usual, from there.
-        let interruptible = is_motion(&raw_json) && self.motion_interrupt == Some(true);
+        // has got to; it then answers the motion as usual, from there. Where
+        // there is no such signal the log says once that the motion runs on.
+        let interruptible = is_motion(&raw_json) && (cfg!(not(unix)) || self.motion_interrupt == Some(true));
         let mut interrupt_sent = false;
         let mut line = Vec::new();
         // The wait is read in short slices, and between them the worker's
@@ -1324,12 +1344,7 @@ impl ReplayWorker {
                         if interruptible && !interrupt_sent && crate::move_cancel::requested() {
                             interrupt_sent = true;
                             if let Some(pid) = worker_pid {
-                                info!("pause: interrupting worker {}[{}] pid {pid}", self.name, self.index);
-                                // SAFETY: `kill` with a valid signal number has no
-                                // memory-safety preconditions.
-                                unsafe {
-                                    libc::kill(pid as libc::pid_t, libc::SIGUSR1);
-                                }
+                                interrupt_motion(&self.name, self.index, pid);
                             }
                         }
                         if waits_on_busy {
@@ -3398,12 +3413,6 @@ while True:
             .unwrap_or_else(|| panic!("expected a ReplayWorkerDied, got: {err}"))
     }
 
-    /// A flow superseded while its worker is busy with a query does not wait
-    /// for the answer (up to the read timeout, which a step over a large call
-    /// of an MCR recording reaches): the query returns at once naming the
-    /// superseding request, the worker is killed and reaped, and no later
-    /// query starts a new one (`flow_supersession`).
-    #[cfg(unix)]
     /// A call search replays the whole recording, so its worker is waited on
     /// while it works, whichever worker runs it; a plain read is not.
     #[test]
@@ -3419,6 +3428,63 @@ while True:
         assert!(!waits_on_a_busy_worker("stable", &query(ReplayQuery::LoadCallstack)));
     }
 
+    /// A `pause` raised while a motion runs reaches a worker that listens for
+    /// it, once, and the worker's answer is the motion's. CONTROL: a worker
+    /// that has not said that it listens is sent nothing (the signal would end
+    /// it) and answers when it is done.
+    #[cfg(unix)]
+    #[test]
+    fn a_pause_signals_a_listening_worker_once_and_no_other() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = std::env::temp_dir().join(format!("ct_pause_signal_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let paused = |listens: bool, then: &str| {
+            let ready = dir.join(format!("ready-{listens}"));
+            let raised = dir.join(format!("raised-{listens}"));
+            let script = then
+                .replace("READY", &format!("'{}'", ready.display()))
+                .replace("RAISED", &format!("'{}'", raised.display()));
+            let mut worker = worker_that_reads_one_query_then(&script, "stable");
+            worker.motion_interrupt = Some(listens);
+            let flag = Arc::new(AtomicBool::new(false));
+            crate::move_cancel::set(Some(flag.clone()));
+            // Raised only when the worker is in its motion, its trap set.
+            let pause = thread::spawn(move || {
+                for _ in 0..2000 {
+                    if ready.exists() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                flag.store(true, Ordering::Relaxed);
+                std::fs::write(raised, "").unwrap();
+            });
+            let answer = worker.dispatch_replay_query(ReplayQuery::Step {
+                action: Action::Next,
+                forward: true,
+            });
+            crate::move_cancel::set(None);
+            pause.join().unwrap();
+            answer.map_err(|e| e.to_string())
+        };
+        // Answers with the number of signals, a second after the first.
+        let counts = "n=0; trap 'n=$((n+1))' USR1; : >READY; \
+                      while [ $n = 0 ]; do sleep 0.05; done; sleep 1; echo \"signals $n\" >&0";
+        // Answers a second after the pause was raised, whatever came of it.
+        let untouched = ": >READY; while [ ! -e RAISED ]; do sleep 0.05; done; sleep 1; echo untouched >&0";
+        assert_eq!(paused(true, counts).as_deref(), Ok("signals 1"));
+        assert_eq!(paused(false, untouched).as_deref(), Ok("untouched"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A flow superseded while its worker is busy with a query does not wait
+    /// for the answer (up to the read timeout, which a step over a large call
+    /// of an MCR recording reaches): the query returns at once naming the
+    /// superseding request, the worker is killed and reaped, and no later
+    /// query starts a new one (`flow_supersession`).
+    #[cfg(unix)]
     #[test]
     fn a_superseded_flow_stops_its_busy_worker_at_once() {
         use crate::flow_supersession::FlowCancel;
