@@ -201,6 +201,14 @@ CH_SWATCH = 1.25rem
     ds-badge()
     ds-badge-type('info')
 
+  // D-139: on a row that changes colour the pill steps darker, so it keeps
+  // its edge (the row's hover and chosen greys are next to the pill's).
+  .cell-history-entry:hover,
+  .cell-history-entry.selected
+    .cell-history-kind-chip,
+    .cell-history-graphics-badge
+      ds-badge-on-row()
+
   .cell-history-actions
     display: inline-flex
     align-items: center

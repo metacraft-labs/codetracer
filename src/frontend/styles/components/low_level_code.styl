@@ -341,6 +341,16 @@ LL_CROSS_REF_BG = mix-ink(colors-ui-surface-base-panel, colors-editor-action-pri
   &:empty
     display: none
 
+// D-139: on a row that changes colour the pill steps darker; the hover and
+// chosen greys are the pill's own grey or next to it, and it vanished
+// (Nikolay, 2026-12-29).
+.low-level-code .low-level-code-instruction:hover,
+.low-level-code .low-level-code-instruction.active-instruction,
+.low-level-code .low-level-code-instruction.cross-referenced,
+.low-level-code .low-level-code-instruction.execution-pointer
+  .low-level-code-instruction-fidelity
+    ds-badge-on-row()
+
 // `×1024` vs `≈×1024`: the run count, secondary program data.
 .low-level-code-instruction-count
   text-align: right

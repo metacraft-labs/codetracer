@@ -542,6 +542,12 @@ AH_TESTS_SUB_INSET_NARROW = "calc(%s + %s)" % (PANEL_INSET AH_TESTS_SUB_INDENT_N
   min-width: 0
   overflow: hidden
 
+// D-139: on a row that changes colour the pill steps darker, so it keeps its
+// edge (the row's hover and chosen greys are next to the pill's).
+.ah-tests-line:hover .ah-tests-chip,
+.ah-tests-line.selected .ah-tests-chip
+  ds-badge-on-row()
+
 .ah-tests-duration
   flex-shrink: 0
   display: none
