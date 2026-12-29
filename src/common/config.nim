@@ -73,7 +73,11 @@ type
 
   EditorGutterConfigObj* = object
     ## Editor gutter indicators and controls.
+    style* {.defaultVal: "rail".}: string
+      ## rail | nested | ide-full | compact (`editor_chrome_settings.GutterStyle`;
+      ## the editor reads the word, this schema only has to accept it).
     showGitChanges* {.defaultVal: true.}: bool
+    showDiagnostics* {.defaultVal: true.}: bool
     showFoldControls* {.defaultVal: "mouseover".}: string
       ## mouseover | always | never
     highlightActiveLineNumber* {.defaultVal: true.}: bool
@@ -232,8 +236,8 @@ type
         )
       ),
       gutter: EditorGutterConfigObj(
-        showGitChanges: true, showFoldControls: "mouseover",
-        highlightActiveLineNumber: true
+        style: "rail", showGitChanges: true, showDiagnostics: true,
+        showFoldControls: "mouseover", highlightActiveLineNumber: true
       ),
       statusBar: EditorStatusBarConfigObj(
         visible: true, compact: false,
@@ -268,9 +272,9 @@ type
     ## (`ct/launch/ui_dispatch.configuredUiValue`) because it runs
     ## before any configuration is loaded; but NimYAML loads this schema
     ## strictly, so a user who writes `ui: tui` into their config would
-    ## otherwise make `loadConfig` throw -- and its recovery path COPIES
-    ## THE DEFAULT CONFIG OVER THEIR FILE.  A setting the product
-    ## publishes must not be able to delete the file it is written in.
+    ## otherwise fail to load, and `ct` would then run on the shipped
+    ## default, ignoring every other setting in their file.  A setting the
+    ## product publishes must be one its own schema accepts.
     ui* {.defaultVal: "".}:                               string
 
     ## The desktop's editor pane draws the shared editing core (the editor the
@@ -391,6 +395,28 @@ proc parseConfig*(raw: string): Config =
   result[] = config
   result.shortcutMap = initShortcutMap(config.bindings)
 
+proc withDiscoveredReplay(c: Config): Config =
+  ## `c`, with `ct-native-replay` from `CODETRACER_CT_NATIVE_REPLAY_CMD`, or
+  ## else from PATH, when the configuration names no rr backend of its own.
+  result = c
+  if result.rrBackend.path == "":
+    var nativeReplayPath = getEnv("CODETRACER_CT_NATIVE_REPLAY_CMD")
+    if nativeReplayPath.len == 0:
+      nativeReplayPath = findExe("ct-native-replay")
+    if nativeReplayPath != "" and fileExists(nativeReplayPath):
+      result.rrBackend.enabled = true
+      result.rrBackend.path = nativeReplayPath
+
+proc configProblem*(file: string; e: ref Exception): string =
+  ## Where and why `file` did not load: `<file>:<line>:<column>: <message>`
+  ## for a YAML or schema error (NimYAML's message names the unknown key:
+  ## `Unknown field: "style"`), `<file>: <message>` otherwise.
+  if e of YamlLoadingError:
+    let mark = (ref YamlLoadingError)(e).mark
+    file & ":" & $mark.line & ":" & $mark.column & ": " & e.msg
+  else:
+    file & ": " & e.msg
+
 proc loadConfig*(folder: string, inTest: bool): Config =
   ## The user's configuration (`findUserConfig`), created from the shipped
   ## default when absent. `folder` is NOT consulted: it is kept
@@ -428,52 +454,17 @@ proc loadConfig*(folder: string, inTest: bool): Config =
     echo "error: ", e.msg
     quit(1)
   try:
-    var c = parseConfig(raw)
-
-    # Auto-discover ct-native-replay if not configured: check
-    # CODETRACER_CT_NATIVE_REPLAY_CMD first (set by test fixtures and
-    # playwright.config.ts), then fall back to PATH.
-    if c.rrBackend.path == "":
-      var nativeReplayPath = getEnv("CODETRACER_CT_NATIVE_REPLAY_CMD")
-      if nativeReplayPath.len == 0:
-        nativeReplayPath = findExe("ct-native-replay")
-      if nativeReplayPath != "" and fileExists(nativeReplayPath):
-        c.rrBackend.enabled = true
-        c.rrBackend.path = nativeReplayPath
-
-    return c
-  except Exception as e:
-    echo "ERROR: loading config: ", e.msg
-    echo "  if the schema has changed, and you have an existing config file, you might get an error here"
-    # echo "  you can manually adapt your config file or"
-    # echo "  you can reset it by deleting $HOME/.config/codetracer/.config.yaml"
-    let backupFilePath = userConfigDir / "backup_config.yaml"
-    let backup = copyIntoConfigFile(file, backupFilePath)
-    if backup.ok:
-      echo fmt"   for now we now have directly copied your existing config file to {backupFilePath}"
-    else:
-      echo "ERROR: couldn't backup your existing config file; error: ", backup.message
-    # In place, through any symlink: a stowed `.config.yaml` gets the default
-    # content in its dotfiles copy and stays linked.
-    let replaced = copyIntoConfigFile(configDir / defaultConfigPath, file)
-    if replaced.ok:
-      echo "  REPLACED with new up to date default config file"
-    else:
-      echo "ERROR: couldn't replace the config file: ", replaced.message
-    # Re-parse the (now-replaced) default config so we return a valid Config
-    # rather than nil. Config is a ref type; falling off without a return here
-    # returns nil, and the first field access in any caller is a SIGSEGV.
-    try:
-      var defaultRaw = readFile(file)
-      var c = parseConfig(defaultRaw)
-      if c.rrBackend.path == "":
-        var nativeReplayPath = getEnv("CODETRACER_CT_NATIVE_REPLAY_CMD")
-        if nativeReplayPath.len == 0:
-          nativeReplayPath = findExe("ct-native-replay")
-        if nativeReplayPath != "" and fileExists(nativeReplayPath):
-          c.rrBackend.enabled = true
-          c.rrBackend.path = nativeReplayPath
-      return c
-    except Exception as e2:
-      echo "ERROR: even the replaced default config fails to load: ", e2.msg
-      quit(1)
+    return parseConfig(raw).withDiscoveredReplay
+  except CatchableError as e:
+    stderr.writeLine "error: your CodeTracer configuration did not load: ",
+                     configProblem(file, e)
+    stderr.writeLine "  CodeTracer uses its default settings for this run. ",
+                     file, " was not changed: correct or remove that entry ",
+                     "to use your settings again."
+  let defaultFile = configDir / defaultConfigPath
+  try:
+    return parseConfig(readFile(defaultFile)).withDiscoveredReplay
+  except CatchableError as e:
+    stderr.writeLine "error: the shipped default configuration did not load either: ",
+                     configProblem(defaultFile, e)
+    quit(1)
