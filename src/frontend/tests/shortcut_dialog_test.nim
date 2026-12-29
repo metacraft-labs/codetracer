@@ -69,7 +69,25 @@ template counted(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 871
+const ExpectedAssertions = 1536
+  ## D-138 no label, no box: 1561 → 1536 — the "Stepping keys" label and the
+  ## row that held it are gone from the no-markup walk (fewer nodes, text
+  ## and attributes); the screen-reader name test adds 3.
+  ## D-138 "with Fn": 1583 → 1561 — a platform hint is one text node where
+  ## the warning sign was a span with a role and a label, and each note under
+  ## the list is one line where it was a sign, the keys and the sentence (the
+  ## no-markup walk visits fewer nodes); the hint, desktop and full-list
+  ## tests add theirs.
+  ## D-138 stepping box: 1556 → 1583 — the "Stepping keys" box and the
+  ## Stepping list as a group in the no-markup walk, the None sentence said
+  ## once, and letter keys kept out of the Stepping list.
+  ## D-138 regrouping: 1538 → 1556 — the groups (the reference's rows sit in
+  ## ShortcutCategories' order), Letter keys, the one ×, layerPlace in place of
+  ## layerHeading, and the footer Close gone from the no-markup walk.
+  ## D-138: 871 → 1538 — the no-markup walk counts every node and attribute,
+  ## and the redesigned dialog has more of both (header, search field, key
+  ## caps, sections, notes): 652; its own suite (key caps read whole, names in
+  ## words, each platform note once): 15.
   ## PLAT-68: 809 → 825 — the rows are read from the router, per preset's
   ## include set, and the whole-run check after the last test asserts every move of a bound preset has
   ## a chord there. 825 → 871: the shortcut reference's own case (10), and
@@ -101,6 +119,13 @@ proc attrValues(node: DialogNode; name: string): seq[string] =
   for found in nodesWithAttr(node, name):
     result.add found.attrValue(name)
 
+proc kbdText(n: DialogNode): string =
+  ## A chord element's text, read whole: D-138 draws a chord as key caps
+  ## (`[Shift]+[F8]`), the "+" and the space between chords real text, so
+  ## the caps joined are the chord.
+  result = n.text
+  for c in n.children: result.add kbdText(c)
+
 proc allText(node: DialogNode): string =
   var acc = ""
   walk(node, proc(n: DialogNode) =
@@ -131,7 +156,7 @@ suite "the keyboard shortcuts dialog":
         var chordText = ""
         for cell in matching[0].children:
           if cell.tag == "kbd":
-            chordText = cell.text
+            chordText = kbdText(cell)
         counted chordText == describeChord(config(action), mac = false)
         counted chordText.len > 0
 
@@ -183,7 +208,7 @@ suite "the keyboard shortcuts dialog":
       var chords: seq[string] = @[]
       walk(dialog, proc(n: DialogNode) =
         if n.tag == "kbd":
-          chords.add n.text)
+          chords.add kbdText(n))
       counted chords.len == PresetActions.len
       rendered.add chords.join(",")
       # The LABELS are the same across presets; only the chords move.
@@ -201,7 +226,9 @@ suite "the keyboard shortcuts dialog":
     counted nodesWithAttr(dialog, "data-kb-action").len == 0
     let text = allText(dialog)
     counted "No stepping shortcuts are bound" in text
-    counted "toolbar buttons still work" in text
+    counted "toolbar buttons" in text and "still work" in text
+    # Said once: under the presets, not again in place of the list (D-138).
+    counted text.count("No stepping shortcuts are bound") == 1
     # It still offers every preset, so the choice is reversible from inside it.
     let offered = dialog.attrValues("data-kb-preset").toHashSet
     counted offered.len == 4
@@ -273,9 +300,9 @@ suite "the keyboard shortcuts dialog":
     var macChords: seq[string] = @[]
     var pcChords: seq[string] = @[]
     walk(buildShortcutDialog(config, spChorded, mac = true),
-         proc(n: DialogNode) = (if n.tag == "kbd": macChords.add n.text))
+         proc(n: DialogNode) = (if n.tag == "kbd": macChords.add kbdText(n)))
     walk(buildShortcutDialog(config, spChorded, mac = false),
-         proc(n: DialogNode) = (if n.tag == "kbd": pcChords.add n.text))
+         proc(n: DialogNode) = (if n.tag == "kbd": pcChords.add kbdText(n)))
     counted macChords.len == PresetActions.len
     counted pcChords.len == PresetActions.len
     for chord in macChords:
@@ -301,6 +328,141 @@ suite "the keyboard shortcuts dialog":
         counted not n.tag.contains('<')
         for (_, value) in n.attrs:
           counted not value.contains('<'))
+
+suite "D-138: how the dialog reads":
+
+  test "key caps still read as the whole chord":
+    for chord in ["F8", "Shift+F8", "Ctrl+K Ctrl+W", "Ctrl+Shift+Left", "Ctrl++"]:
+      checkpoint(chord)
+      counted kbdText(chordCaps(chord, "kb-chord")) == chord
+
+  test "an operation with no reading name is said in words":
+    counted humanName("editor.move-char-left") == "Move char left"
+    counted humanName("debugger.step-over") == "Step over"
+    counted humanName("session.re-record") == "Re-record"
+    counted layerPlace("base:global") == ""
+    counted layerPlace("base:editor") == "in the editor"
+    counted layerPlace("user:editor") == "yours · in the editor"
+    counted scopeSummary("window:window / tab:tab:1 / pane:editor / editor:editor:/a/b/main.rb") == "Editor · main.rb"
+
+  test "shortcuts are sorted into groups, the debugger's first":
+    counted shortcutCategory("debugger.step-over") == "Debugging"
+    counted shortcutCategory("editor.toggle-breakpoint") == "Debugging"
+    counted shortcutCategory("flow.set-inline") == "Values in code"
+    counted shortcutCategory("palette.quick-open-file") == "General"
+    counted shortcutCategory("navigation.back") == "Navigation"
+    counted shortcutCategory("search.find-in-files") == "Search"
+    counted shortcutCategory("move-word-start-left") == "Cursor and selection"
+    counted shortcutCategory("add-cursor-below") == "Multiple cursors"
+    counted shortcutCategory("fold-all") == "Folding"
+    counted shortcutCategory("session-tabs.close") == "Tabs"
+    counted shortcutCategory("layout.zoom") == "Panes and layout"
+    counted shortcutCategory("window.zoom-in") == "View"
+    counted shortcutCategory("build.run") == "Build and test"
+    counted ShortcutCategories[0] == "Debugging"
+    for op in ["debugger.step-over", "flow.set-inline", "layout.zoom",
+               "clipboard-copy", "something.unknown"]:
+      counted shortcutCategory(op) in ShortcutCategories
+
+  test "a one-key binding is listed under Letter keys":
+    for key in ["n", "r f", "g g", "Shift+G", "/", "{"]:
+      checkpoint(key)
+      counted isLetterKey(key)
+      counted referenceCategory("debugger.step-over", key) == "Letter keys"
+    for key in ["F10", "Ctrl+F10", "Shift+F8", "Enter", "Ctrl+K Ctrl+W", ""]:
+      checkpoint(key)
+      counted not isLetterKey(key)
+    counted referenceCategory("debugger.step-over", "F10") == "Debugging"
+    counted "Letter keys" in ShortcutCategories
+
+  test "the Stepping list holds the preset's keys, never a letter key":
+    ## With None and the code focused, the router's chord for Step over is
+    ## the letter `n`: it belongs to no preset and is listed under Letter
+    ## keys, so the Stepping list leaves it out.
+    let letters = proc(a: ClientAction): string = "n"
+    counted shortcutDialogRows(letters, mac = false).len == 0
+    let fkeys = proc(a: ClientAction): string = "F10"
+    counted shortcutDialogRows(fkeys, mac = false).len == PresetActions.len
+
+  test "one way to close it with the mouse: the ×":
+    let dialog = buildShortcutDialog(chordOfPreset(spCodeTracer), spCodeTracer,
+                                     mac = false)
+    counted nodesWithAttr(dialog, "data-kb-close").len == 1
+    counted nodesWithAttr(dialog, "data-kb-close")[0].attrValue("aria-label") == "Close"
+
+  test "each platform note is said once, under the list":
+    let dialog = buildShortcutDialog(chordOfPreset(spCodeTracer), spCodeTracer,
+                                     mac = true)
+    var seen: seq[string] = @[]
+    for n in nodesWithAttr(dialog, "data-kb-hazard-note"):
+      let kind = n.attrValue("data-kb-hazard-note")
+      counted kind notin seen
+      seen.add kind
+    counted seen.len > 0
+
+  test "a key the platform gets in the way of says so in words, not a sign":
+    ## D-138 (Nikolay, 2026-12-29): the warning sign beside a Mac F-key is
+    ## now "with Fn", and the note under the list carries no sign either.
+    let dialog = buildShortcutDialog(chordOfPreset(spCodeTracer), spCodeTracer,
+                                     mac = true, desktop = true)
+    var hints = 0
+    var signs = 0
+    walk(dialog, proc(n: DialogNode) =
+      if n.attrValue("class") == "kb-key-hint":
+        inc hints
+        check n.text == "with Fn"
+      if n.attrValue("class") == "kb-hazard": inc signs)
+    counted hints == nodesWithAttr(dialog, "data-kb-hazard").len
+    counted hints > 0
+    counted signs == 0
+    counted "System Settings" in allText(dialog)
+
+  test "the desktop app warns of no browser: only the Mac's Fn is left":
+    ## F5, F11 and F12 reach the desktop app (no browser reload, full screen
+    ## or developer tools above it), so it never says "browser".
+    for id in boundPresets:
+      for mac in [false, true]:
+        let dialog = buildShortcutDialog(chordOfPreset(id), id, mac,
+                                         desktop = true)
+        counted "browser" notin allText(dialog)
+        counted presetWhy(id, desktop = true) in allText(dialog)
+        for kind in attrValues(dialog, "data-kb-hazard"):
+          counted mac and kind == hazardMarker(chMacFunctionRow)
+    # On a Mac EVERY F-key passes through the function row, F5 and F11 too.
+    counted dialogHazard("F11", mac = true, desktop = true) == chMacFunctionRow
+    counted dialogHazard("F5", mac = true, desktop = true) == chMacFunctionRow
+    counted dialogHazard("Shift+F8", mac = false, desktop = true) == chNone
+    counted dialogHazard("Ctrl+P", mac = true, desktop = true) == chNone
+    # The browser build keeps its own warnings.
+    counted dialogHazard("F11", mac = false, desktop = false) == chBrowserReserved
+
+  test "an F-key in the full list says “with Fn” on a Mac, and only there":
+    let lines = @[
+      ReferenceLine(layer: "base:global", keyText: "F3",
+                    operation: "search.find-next", label: "Find next"),
+      ReferenceLine(layer: "base:global", keyText: "Ctrl+P",
+                    operation: "go-to-file", label: "Go to file")]
+    for mac in [false, true]:
+      let dialog = buildShortcutDialog(chordOfPreset(spChorded), spChorded,
+                                       mac, reference = lines)
+      let hinted = nodesWithAttr(dialog, "data-kb-ref-hint")
+      counted hinted.len == (if mac: 1 else: 0)
+      if mac:
+        counted hinted[0].attrValue("data-kb-ref-key") == "F3"
+
+  test "the presets are named for a screen reader, not on screen":
+    ## Nikolay, 2026-12-29: "remove the title 'Stepping keys'". The tabs keep
+    ## the name where a screen reader needs it.
+    let dialog = buildShortcutDialog(chordOfPreset(spCodeTracer), spCodeTracer,
+                                     mac = false)
+    let groups = nodesWithAttr(dialog, "role")
+    var named = 0
+    for n in groups:
+      if n.attrValue("role") == "radiogroup":
+        inc named
+        counted n.attrValue("aria-label") == "Stepping keys"
+    counted named == 1
+    counted "Stepping keys" notin allText(dialog)
 
 suite "which preset is in force, and why":
 
@@ -431,6 +593,19 @@ suite "which preset is in force, and why":
     counted shadowed.len == 1
     counted shadowed[0].attrValue("data-kb-ref-shadowed-by") == "your row 1"
     counted "shadowed by your row 1" in allText(shadowed[0])
+    # Inside the reference every row sits in a group with a heading, and the
+    # groups follow ShortcutCategories' order within each layer.
+    let groups = nodesWithAttr(dialog, "data-kb-category")
+    counted groups.len > 0
+    var lastLayer = ""
+    var lastAt = -1
+    for g in groups:
+      let at = ShortcutCategories.find(g.attrValue("data-kb-category"))
+      counted at >= 0
+      if g.attrValue("data-kb-ref-layer-title") == lastLayer:
+        counted at > lastAt
+      lastLayer = g.attrValue("data-kb-ref-layer-title")
+      lastAt = at
     # The layers appear in resolution order, each once.
     var order: seq[string] = @[]
     for r in rows:

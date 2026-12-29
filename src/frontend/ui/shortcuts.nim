@@ -24,6 +24,8 @@
 ## router RUNS (`key_router.chordForAction`), and whose stepping presets are
 ## `keybindings.json` include sets now.
 
+from ../lib/electron_presence import inElectron
+
 import
   jsffi,
   std/[strutils, options],
@@ -37,7 +39,8 @@ import
   ./shortcut_presets,
   ./shortcut_dialog,
   ./shortcut_preference,
-  ./key_router
+  ./key_router,
+  ../viewmodel/views/dismissals
 
 export key_router
 
@@ -59,6 +62,11 @@ proc isMacPlatform*(): bool =
 
 const ShortcutDialogHostId = "keyboard-shortcuts-dialog"
 
+var dismissalRegistered = false
+
+proc shortcutsDialogOpen*(): bool =
+  not getElementById(ShortcutDialogHostId).isNil
+
 proc closeShortcutsDialog*() =
   ## Remove the dialog if it is open. Idempotent, because both the close button
   ## and a second press of the opening chord land here.
@@ -66,51 +74,123 @@ proc closeShortcutsDialog*() =
   if not existing.isNil and not existing.parentNode.isNil:
     existing.parentNode.removeChild(existing)
 
-proc openShortcutsDialog*() =
-  ## Show what is bound, and offer the stepping presets.
+proc filterShortcuts(host: Element; query: string) =
+  ## D-138: the search field narrows the lists to the rows whose name, keys
+  ## or group hold what was typed; a group left empty hides with its heading,
+  ## and when nothing matches one sentence says so.
+  let q = query.strip.toLowerAscii
+  let dialog = host.querySelector(".kb-dialog")
+  if q.len > 0: dialog.classList.add("is-searching")
+  else: dialog.classList.remove("is-searching")
+  proc filterRows(container: Element): int =
+    for node in container.querySelectorAll("[data-kb-search]"):
+      let el = cast[Element](node)
+      if el.classList.contains("kb-dup"):
+        continue
+      if q.len == 0 or q in $el.getAttribute("data-kb-search"):
+        el.removeAttribute("hidden")
+        inc result
+      else:
+        el.setAttribute("hidden", "")
+  var total = 0
+  let stepping = host.querySelector(".kb-stepping")
+  if not stepping.isNil:
+    let shown = filterRows(stepping)
+    if q.len > 0 and shown == 0: stepping.setAttribute("hidden", "")
+    else: stepping.removeAttribute("hidden")
+    total += shown
+  for node in host.querySelectorAll(".kb-group"):
+    let group = cast[Element](node)
+    let shown = filterRows(group)
+    if shown == 0: group.setAttribute("hidden", "")
+    else: group.removeAttribute("hidden")
+    total += shown
+  let none = host.querySelector(".kb-no-match")
+  if not none.isNil:
+    if q.len > 0 and total == 0:
+      none.textContent = cstring("No shortcuts match “" & query.strip & "”.")
+      none.removeAttribute("hidden")
+    else:
+      none.setAttribute("hidden", "")
+
+proc openShortcutsDialog*(query = ""; focusPreset = false)
+
+proc choosePreset(chosen: ShortcutPresetId; query: string) =
+  ## A preset is a `keybindings.json` include set (`stepping:<id>`): choosing
+  ## one asks the main process to write it into the file (replacing the
+  ## previous one); the file's reload re-keys the window and
+  ## `refreshShortcutsDialog` redraws the open dialog with its chords. The
+  ## dialog stays open, the choice marked at once.
+  storePreset(chosen)
+  if not data.ipc.isNil:
+    data.ipc.send(cstring"CODETRACER::keybindings-import",
+                  js{preset: cstring($chosen), replace: true})
+  openShortcutsDialog(query, focusPreset = true)
+
+proc openShortcutsDialog*(query = ""; focusPreset = false) =
+  ## Show what is bound, and offer the stepping presets (D-138: the design
+  ## system's dialog — panel surface, 16px corners, a dimmed backdrop, the
+  ## dialog ×, a search field, Close at the foot).
   ##
-  ## The chords are the ones the router RUNS (`chordForAction`). A preset is
-  ## a `keybindings.json` include set (`stepping:<id>`): choosing one asks the
-  ## main process to write it into the file (replacing the previous one), and
-  ## the file's reload re-keys the window and redraws the dialog.
+  ## The chords are the ones the router RUNS (`chordForAction`).
   closeShortcutsDialog()
+  if not dismissalRegistered:
+    dismissalRegistered = true
+    registerDismissal(proc(): bool =
+      if not shortcutsDialogOpen():
+        return false
+      closeShortcutsDialog()
+      true)
   let mac = isMacPlatform()
   let active = activePreset()
   let (reference, scopeText) = shortcutReferenceHere()
   let tree = buildShortcutDialog(proc(action: ClientAction): string =
                                    $chordForAction(action),
                                  active, mac, keybindingsNotes,
-                                 reference, scopeText)
-  let host = mountShortcutDialog(tree)
+                                 reference, scopeText,
+                                 desktop = inElectron)
+  let host = kdom.document.createElement("div")
+  host.class = "kb-backdrop"
   host.setAttribute("id", ShortcutDialogHostId)
-  # Over the window, as a dialog: no stylesheet styles it, so appended as it
-  # was it landed below the layout, out of sight and out of reach.
-  host.setAttribute("style", "position: fixed; top: 8vh; left: 50%; " &
-    "transform: translateX(-50%); z-index: 10000; max-height: 84vh; " &
-    "overflow: auto; min-width: 440px; padding: 16px 20px; " &
-    "background: var(--bg-primary, #1e1e1e); color: var(--text-primary, #ddd); " &
-    "border: 1px solid var(--border-color, #555); border-radius: 16px; " &
-    "box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5)")
+  host.appendChild(mountShortcutDialog(tree))
 
-  # The preset buttons and the close button, wired by the attribute the builder
-  # stamped rather than by position — so reordering the picker cannot silently
-  # rewire it.
+  # The preset buttons and the close buttons, wired by the attribute the
+  # builder stamped rather than by position — so reordering the picker cannot
+  # silently rewire it.
+  let search = cast[InputElement](host.querySelector("[data-kb-search-field]"))
   let presetButtons = host.querySelectorAll("[data-kb-preset]")
   for index in 0 ..< presetButtons.len:
     closureScope:
       let button = cast[Element](presetButtons[index])
       let chosen = parsePresetId($button.getAttribute("data-kb-preset"))
       button.addEventListener("click", proc(ev: Event) =
-        storePreset(chosen)
-        if not data.ipc.isNil:
-          data.ipc.send(cstring"CODETRACER::keybindings-import",
-                        js{preset: cstring($chosen), replace: true})
-        closeShortcutsDialog())
+        choosePreset(chosen, $search.value))
   for node in host.querySelectorAll("[data-kb-close]"):
     cast[Element](node).addEventListener("click", proc(ev: Event) =
       closeShortcutsDialog())
+  search.addEventListener("input", proc(ev: Event) =
+    filterShortcuts(host, $search.value))
 
   kdom.document.body.appendChild(host)
+  if query.len > 0:
+    search.value = cstring(query)
+    filterShortcuts(host, query)
+  if focusPreset:
+    let picked = host.querySelector("[data-kb-selected]")
+    if not picked.isNil: picked.focus()
+  else:
+    search.focus()
+
+proc refreshShortcutsDialog*() =
+  ## A `keybindings.json` (re)load changed the chords: redraw the dialog if it
+  ## is open, keeping what was typed in its search field.
+  let host = getElementById(ShortcutDialogHostId)
+  if host.isNil:
+    return
+  let search = host.querySelector("[data-kb-search-field]")
+  let query = if search.isNil: "" else: $cast[InputElement](search).value
+  openShortcutsDialog(query, focusPreset = not search.isNil and
+                      kdom.document.activeElement != search)
 
 var pointerInstalled = false
 

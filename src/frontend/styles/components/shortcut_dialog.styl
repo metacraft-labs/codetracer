@@ -1,0 +1,390 @@
+@import "../generated/index"
+@import "font_stacks"
+@import "widget_constants"
+// The Keyboard shortcuts dialog (D-138), built by src/frontend/ui/shortcut_dialog.nim
+// and opened by ui/shortcuts.openShortcutsDialog.
+//
+// It had no stylesheet at all: the browser's own headings, a white "Close"
+// button, the preset buttons' name and sentence run together, and the binding
+// list as raw text, all inside a box styled inline from Nim. Now it is the
+// app's dialog (D-80, plugin_dialog.styl): panel surface, 16px corners
+// (DIALOG_RADIUS), a dimmed backdrop; the title row carries the dialog ×,
+// the only close button (Esc closes too), then a search field and the lists
+// that scroll under them.
+//
+// A reference to read, so it reads at 16px (Nikolay, 2026-12-29: "if it's
+// 14, make it 16"): rows are 32px, a name at 16px and its keys as caps on
+// the right, 24px tall in the code font at 14px. The shortcuts sit in
+// groups (Debugging, Navigation, Search, Editing, …, as other editors sort
+// theirs), each in a box with 12px corners, its title in 14px capitals
+// centred on the box's top line, 48px between boxes.
+
+KB_ROW_HEIGHT = 2rem
+// The dialog's padding: every section's left and right edge.
+KB_PAD = 1.5rem
+// The list's scrollbar sits this far in from the dialog's border (Nikolay,
+// 2026-12-29: "move the scrollbar on the right 1px from the edge").
+KB_SCROLLBAR_INSET = 0.0625rem
+KB_CAP_HEIGHT = CONTROL_HEIGHT_MD
+// The room above a group heading: what tells one kind of shortcut from the
+// next at a glance.
+KB_GROUP_GAP = 3rem
+// A group's box: 12px corners (Nikolay, 2026-12-29), and the height of the
+// title that sits on its top line.
+KB_GROUP_RADIUS = 0.75rem
+KB_GROUP_HEAD_HEIGHT = 1.5rem
+
+// The backdrop: the whole window, dimmed as the plugin dialog's ::backdrop.
+.kb-backdrop
+  position: fixed
+  inset: 0
+  z-index: 10000
+  display: flex
+  align-items: center
+  justify-content: center
+  background: alpha(colors-base-black, 0.42)
+
+.kb-dialog
+  box-sizing: border-box
+  display: flex
+  flex-direction: column
+  width: 44rem
+  max-width: calc(100vw - 3rem)
+  // A set height, so the search field stays put while the lists shrink under
+  // it as you type.
+  height: unquote("min(52rem, calc(100vh - 3rem))")
+  padding: KB_PAD
+  border: 0.0625rem solid colors-ui-border-secondary
+  border-radius: DIALOG_RADIUS
+  background: colors-ui-surface-base-panel
+  color: colors-ui-text-primary-body
+  font-family: FONT_UI
+  font-size: 1rem
+  // Running interface text: 300 dark, 400 light (typography.md).
+  font-weight: by-mode(300, 400)
+  line-height: 1.5rem
+  // A still box: the one shadow costs nothing after it is drawn.
+  box-shadow: 0 0.75rem 2rem alpha(colors-base-black, 0.35)
+
+// Title row: the title, and the dialog × at the right (D-80) — the one way
+// to close it with the mouse.
+.kb-header
+  display: flex
+  align-items: center
+  gap: CONTROL_GAP
+  margin-bottom: 1rem
+
+.kb-title
+  flex: 1 1 auto
+  margin: 0
+  // header/heading-lg: 20px; weight 300 dark, 500 light (D-80).
+  font-size: 1.25rem
+  line-height: 1.75rem
+  font-weight: by-mode(300, 500)
+  color: colors-ui-text-primary-headings
+
+// The dialog's ×: the design system's full-size close (close-lg, a 12px ×
+// in its 16px frame) where the panels use the 8px close-sm, and on hover the
+// button fills a shade lighter, every button's hover fill (CONTROL_HOVER_FILL,
+// D-103) (Nikolay, 2026-12-29: "make the close icon 16x16px and make a hover
+// on the button fill, slightly lighter"). The dialog × elsewhere stays
+// fill-less (D-80); here the fill shows on the dialog's panel surface.
+.kb-x.ct-panel-close.ct-dialog-close
+  flex: none
+
+  &::before
+    mask-icon(ICON_CLOSE_LG, 1rem)
+
+  &:hover:not(:disabled)
+    background-color: CONTROL_HOVER_FILL !important
+
+// The search field: the panels' search field (magnifier), full width, 32px
+// tall with 16px text to match the lists under it.
+.kb-search
+  flex: none
+  box-sizing: border-box
+  width: 100%
+  height: CONTROL_HEIGHT_XL
+  max-height: CONTROL_HEIGHT_XL
+  margin: 0
+  font-size: 1rem
+
+  // The field's clear ×: the design system's close icon in the icon grey,
+  // not the browser's blue one.
+  &::-webkit-search-cancel-button
+    -webkit-appearance: none
+    width: 1rem
+    height: 1rem
+    cursor: pointer
+    background-color: colors-ui-icon-primary-subtle
+    -webkit-mask: ICON_CLOSE_SM center / 1rem no-repeat
+
+  &::-webkit-search-cancel-button:hover
+    background-color: colors-ui-icon-primary-subtle-hover
+
+// Under the field: where "here" is (pane · file), so the list below makes
+// sense.
+.kb-scope
+  flex: none
+  margin: 0.5rem 0 0
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+  font-size: 0.875rem
+  line-height: 1.25rem
+  color: colors-ui-text-primary-caption-subtle
+
+  &:empty
+    display: none
+
+// The lists scroll; the title and the field stay in view.
+.kb-body
+  flex: 1 1 auto
+  min-height: 0
+  overflow-y: auto
+  margin-top: 0.5rem
+  // ONE RIGHT EDGE FOR EVERY SECTION. The list runs out to 1px inside the
+  // dialog's border, so the scrollbar (the app's, PANEL_SCROLLBAR_SIZE) sits
+  // there; the padding left over brings the boxes back to the search field's
+  // right edge. The scrollbar's room is kept even when the list is too short
+  // to scroll, so nothing moves sideways as you type.
+  margin-right: -(KB_PAD - KB_SCROLLBAR_INSET)
+  padding-right: KB_PAD - KB_SCROLLBAR_INSET - PANEL_SCROLLBAR_SIZE
+  scrollbar-gutter: stable
+
+.kb-section
+  &[hidden]
+    display: none
+
+// A group: Stepping, then Debugging, Navigation, Search, … Each is a box of
+// its own, 12px corners, the shared control outline; its title sits on the
+// top line, which breaks around it (Nikolay, 2026-12-29). 48px between one
+// box and the next ("more space between the categories"), so one kind of
+// shortcut stands apart from the next.
+.kb-group,
+.kb-stepping-list
+  position: relative
+  margin-top: KB_GROUP_GAP
+  padding: 1.25rem 0.75rem 0.5rem
+  border: CONTROL_BORDER_WIDTH solid CONTROL_BORDER_COLOR
+  border-radius: KB_GROUP_RADIUS
+
+  &[hidden]
+    display: none
+
+// The title on the line: centred on the top border, the dialog's own surface
+// behind it, so the line stops either side of the words.
+.kb-group-head
+  position: absolute
+  top: -(KB_GROUP_HEAD_HEIGHT / 2) - (CONTROL_BORDER_WIDTH / 2)
+  // Centred on the line (Nikolay, 2026-12-29).
+  left: 0
+  right: 0
+  width: max-content
+  max-width: calc(100% - 2rem)
+  margin: 0 auto
+  box-sizing: border-box
+  display: flex
+  align-items: baseline
+  gap: 0.5rem
+  height: KB_GROUP_HEAD_HEIGHT
+  padding: 0 0.5rem
+  background: colors-ui-surface-base-panel
+  white-space: nowrap
+
+// The title on the line: capitals at 14px (Nikolay, 2026-12-29), a touch of
+// letter spacing so the capitals don't crowd.
+.kb-group-title
+  margin: 0
+  font-size: 0.875rem
+  line-height: 1.25rem
+  text-transform: uppercase
+  letter-spacing: 0.04em
+  font-weight: by-mode(300, 500)
+  color: colors-ui-text-primary-headings
+
+// "in the editor", "yours · in the editor": which layer the group comes from.
+.kb-group-where
+  font-size: 0.875rem
+  line-height: 1.25rem
+  color: colors-ui-text-primary-caption-subtle
+
+// The stepping keys setting: the four presets centred, the chosen preset's
+// sentence under them. No box and no label (Nikolay, 2026-12-29: "remove the
+// border … remove the title"): the sentence and the Stepping box under it
+// say what the tabs choose.
+.kb-chooser
+  display: flex
+  flex-direction: column
+  align-items: center
+  margin-top: 1.5rem
+
+// The four presets: the shared tab-switcher track (D-132, D-105), sized up
+// to the dialog's 16px text.
+
+.kb-presets
+  segmented-tabs()
+
+  > .kb-preset
+    height: CONTROL_HEIGHT_LG
+    padding: 0 0.875rem
+    font-size: 1rem
+    line-height: 1.5rem
+
+  > .kb-preset[data-kb-selected]
+    segmented-tab-on()
+
+// The chosen preset's sentence, centred under the tabs.
+.kb-preset-why
+  margin: 0.75rem 0 0
+  text-align: center
+  font-size: 0.875rem
+  line-height: 1.25rem
+  color: colors-ui-text-primary-caption-subtle
+
+.kb-dialog.is-searching
+  .kb-chooser,
+  .kb-hazard-notes
+    display: none
+
+// One binding: its name, then (if the platform gets in the way) a hint like
+// "with Fn", then its keys at the right.
+.kb-row,
+.kb-ref-row
+  display: flex
+  align-items: center
+  gap: CONTROL_GAP
+  min-height: KB_ROW_HEIGHT
+  // The hover runs 8px past the text either side and stops 4px short of the
+  // box's line; the text stays where it was.
+  margin: 0 -0.5rem
+  padding: 0 0.5rem
+
+  // The panels' row hover (D-64): one quiet fill, square corners, nothing
+  // else changes, no animation. It helps the eye from a name across to its
+  // keys (Nikolay, 2026-12-29), though a row does nothing when clicked.
+  &:hover
+    background: LIST_HOVER_BG
+
+  &[hidden]
+    display: none
+
+// A debugger row the Stepping list already shows: kept in the list (it is
+// part of the layer), drawn once.
+.kb-ref-row.kb-dup
+  display: none
+
+.kb-label,
+.kb-ref-label
+  flex: 1 1 auto
+  min-width: 0
+  overflow: hidden
+  text-overflow: ellipsis
+  white-space: nowrap
+
+.kb-ref-shadow
+  flex: none
+  font-size: 0.875rem
+  color: colors-ui-text-primary-caption-subtle
+
+.kb-ref-row[data-kb-ref-shadowed-by] .kb-ref-key .kb-key
+  text-decoration: line-through
+  color: colors-ui-text-primary-caption-subtle
+
+// The key caps.
+.kb-chord,
+.kb-ref-key
+  flex: none
+  display: inline-flex
+  align-items: center
+  gap: 0.25rem
+  font-family: inherit
+  white-space: nowrap
+  // Only the caps draw: the app's general `kbd` look (a dark box) is off.
+  margin: 0
+  padding: 0
+  border: none
+  border-radius: 0
+  background: none
+  box-shadow: none
+  color: inherit
+
+.kb-key
+  display: inline-flex
+  align-items: center
+  box-sizing: border-box
+  height: KB_CAP_HEIGHT
+  min-width: KB_CAP_HEIGHT
+  justify-content: center
+  padding: 0 0.5rem
+  border-radius: CONTROL_RADIUS
+  recessed-box()
+  font-family: FONT_CODE
+  font-size: 0.875rem
+  line-height: 1.25rem
+  font-weight: 400
+  color: colors-ui-text-primary-label
+
+// The "+" between caps and the space between chords: real text (a screen
+// reader and a scenario read `Shift+F8`), drawn small and quiet.
+.kb-plus
+  font-size: 0.875rem
+  color: colors-ui-text-primary-caption-subtle
+
+.kb-then
+  display: inline-block
+  width: 0.375rem
+
+// The platform hint beside a key ("with Fn"): quiet interface words, not a
+// sign. D-138: the warning sign read as "broken" on every Mac stepping row.
+.kb-key-hint
+  flex: none
+  font-family: FONT_UI
+  font-size: 0.875rem
+  line-height: 1.25rem
+  font-weight: by-mode(300, 400)
+  color: colors-ui-text-primary-caption-subtle
+  white-space: nowrap
+
+// How to do without the hint, said once under the Stepping list.
+.kb-hazard-notes
+  display: flex
+  flex-direction: column
+  gap: 0.5rem
+  margin-top: 0.75rem
+
+  &:empty
+    display: none
+
+.kb-hazard-note
+  margin: 0
+  font-size: 0.875rem
+  line-height: 1.25rem
+  color: colors-ui-text-primary-caption-subtle
+
+.kb-no-match
+  margin: 0.75rem 0
+  color: colors-ui-text-primary-caption-subtle
+
+.kb-no-match[hidden]
+  display: none
+
+// What the last keybindings.json load said (a row that did not load, a
+// shadowed row): a warning, above everything.
+.kb-notes
+  display: flex
+  flex-direction: column
+  gap: 0.25rem
+  padding-top: 1rem
+
+  &:empty
+    display: none
+
+.kb-note
+  padding: 0.5rem 0.75rem
+  border-radius: CONTROL_RADIUS
+  border: 0.0625rem solid colors-ui-border-warning
+  color: colors-ui-text-warning-primary
+  font-size: 0.875rem
+  line-height: 1.25rem
