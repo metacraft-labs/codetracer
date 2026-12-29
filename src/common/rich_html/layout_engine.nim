@@ -1177,6 +1177,9 @@ func rootComputedStyle*(opts: LayoutOptions): ComputedStyle =
     opacity: 1.0'f32,
   )
 
+const MaxFontSize = 10_000'f32
+  ## The largest font size, in pixels, as browsers have it; an `int` everywhere.
+
 proc resolveComputedStyle*(node: RichNode; ancestors: seq[RichNode];
                            parentStyle: ComputedStyle;
                            opts: LayoutOptions): ComputedStyle =
@@ -1310,7 +1313,7 @@ proc resolveComputedStyle*(node: RichNode; ancestors: seq[RichNode];
       else:
         let parsed = tryParseCssLength(low, parentStyle.fontSize, remBase, parentStyle.fontSize)
         if parsed.ok and parsed.px > 0.0'f32:
-          result.fontSize = parsed.px
+          result.fontSize = min(parsed.px, MaxFontSize)
     of "color":
       if low == "inherit":
         result.color = parentStyle.color

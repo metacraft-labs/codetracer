@@ -19,6 +19,18 @@ proc table(cells: string): RichDisplayList =
   layoutRichHtml("<table><tr>" & cells & "</tr><tr><td>a</td><td>b</td></tr></table>",
                  defaultLayoutOptions(760, rtkDark), makeTtfMeasurer(nil))
 
+suite "a font size":
+  test "is at most ten thousand pixels, wherever it is":
+    proc sizes(page: string): seq[int] =
+      for op in layoutRichHtml(page, defaultLayoutOptions(760, rtkDark), makeTtfMeasurer(nil)).ops:
+        if op.kind == ropText: result.add op.fontSize
+    check sizes("<p style=\"font-size:400px\">x</p>") == @[400]
+    for value in ["10001px", "1e10px", "1e30px", "1e38em", "99999999999999999999%"]:
+      for html in ["<ol><li>x</li></ol>", "<ul><li>x</li></ul>", "<p>x <code>c</code></p>", "<table><tr><td>x</td></tr></table>",
+                   "<pre>x</pre>", "<h1>x</h1>"]:
+        checkpoint value & " " & html
+        for size in sizes("<div style=\"font-size:" & value & "\">" & html & "</div>"): check size in 0 .. 10_000
+
 suite "a style sheet":
   proc sheet(selectors, declarations: int): string =
     repeat("a,", selectors - 1) & "a{" & repeat("color:#112233;", declarations) & "}"
