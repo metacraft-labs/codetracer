@@ -405,6 +405,9 @@ lint_step "workflow files stay under GitHub's size limit" \
 lint_step "third-party actions are named by their full commits" \
 	bash ci/test/action-pins-test.sh
 
+lint_step "every App token names its repositories and only reads" \
+	bash ci/test/app-token-scope-test.sh
+
 lint_step "a prefetch of the flake inputs is not repeated for 404s alone" \
 	bash ci/test/prefetch-flake-inputs-test.sh
 

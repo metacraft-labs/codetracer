@@ -98,9 +98,9 @@
 #      clones authenticate with, and how many of them a job mints. See the
 #      section header further down for the full rationale -- in brief, one
 #      installation token per job, minted with the per-repo app-id and
-#      private-key secrets (or inputs.private-key inside a composite), org-scoped
-#      by `owner:`, with `permission-contents: read` when `repositories:`
-#      narrows it, and every consuming step naming a mint step that exists in
+#      private-key secrets (or inputs.private-key inside a composite), for the
+#      repositories its `repositories:` names, with `permission-contents: read`,
+#      and every consuming step naming a mint step that exists in
 #      its own job.
 #   6b. A checkout that pulls `submodules:` passes a `token:`. A submodule
 #      checkout is a clone of OTHER repositories and `libs/tree-sitter-nim` is
@@ -3386,23 +3386,21 @@ flush_mint_step() {
 	if [ "$mint_owner" -eq 0 ]; then
 		mint_bad_scope+=("$wf_name:$mint_line: job '$scope' mints without 'owner: metacraft-labs'")
 	fi
-	# The org-wide shape is for READ tokens, the ones that clone siblings: the
-	# installation is org-scoped, so leaving `repositories:` out is what lets a
-	# new sibling need no workflow edit. A token that asks for a WRITE
-	# permission is the opposite case. Left org-wide it could write to every
-	# repository the App is installed on, so it must name the repositories it
-	# writes to -- release.yml's dispatch to metacraft-desktop-packages, with
-	# `permission-contents: write`, is the shape. A read token may name its
-	# repositories too, as php-recorder-downstream.yml does. It then asks for
+	# Every token names its repositories: without `repositories:` it covers the
+	# whole installation. A private sibling a job starts to clone is added to
+	# the job's lists; a public one needs no entry. A token that reads asks for
 	# `contents: read`, because without a permission input it would carry every
-	# permission of the App. Each kind is held to its own rule; none is waved
-	# through.
+	# permission of the App. ci/test/app-token-scope.py holds the rest of the
+	# rule: the actions that are handed the App's key, and which mints may ask
+	# for a WRITE permission.
 	if [ "$mint_write" -eq 1 ]; then
 		write_mint_steps=$((write_mint_steps + 1))
 		if [ "$mint_repositories" -eq 0 ]; then
 			mint_bad_scope+=("$wf_name:$mint_line: job '$scope' mints a WRITE token ($mint_write_permission) for the whole installation; name its target with 'repositories:'")
 		fi
-	elif [ "$mint_repositories" -eq 1 ] && [ "$mint_contents_read" -eq 0 ]; then
+	elif [ "$mint_repositories" -eq 0 ]; then
+		mint_bad_scope+=("$wf_name:$mint_line: job '$scope' mints for the whole installation; name what it reads with 'repositories:'")
+	elif [ "$mint_contents_read" -eq 0 ]; then
 		mint_bad_scope+=("$wf_name:$mint_line: job '$scope' names 'repositories:' without 'permission-contents: read'")
 	fi
 
@@ -3743,14 +3741,11 @@ else
 fi
 
 if [ "${#mint_bad_scope[@]}" -eq 0 ]; then
-	ok "every mint step is scoped by construction: read tokens org-wide or contents: read on named repositories, the $write_mint_steps write token(s) narrowed to their target"
+	ok "every mint step is scoped by construction: contents: read on named repositories, the $write_mint_steps write token(s) narrowed to their target"
 else
-	fail "every mint step is scoped by construction: read tokens org-wide or contents: read on named repositories, write tokens narrowed to their target" \
-		"the App installation is org-scoped, so 'owner: metacraft-labs' with no" \
-		"'repositories:' is what makes a READ credential need no workflow edit as" \
-		"siblings are added. One that names its repositories also asks for" \
-		"'permission-contents: read'. A WRITE credential always names them: org-wide" \
-		"it can write everywhere the App is installed" \
+	fail "every mint step is scoped by construction: contents: read on named repositories, write tokens narrowed to their target" \
+		"name the private repositories the job reads with 'repositories:' (public" \
+		"ones need no entry) and ask for 'permission-contents: read'" \
 		"${mint_bad_scope[@]}"
 fi
 
@@ -3887,7 +3882,7 @@ else
 	fail "the private-key scanner accepts real workflows and composites and rejects missing or wrong-source keys in each mint" "${key_control_defects[@]}"
 fi
 
-# The scope rule, on copies of the two mints that name repositories.
+# The scope rule, on copies of two mints.
 scope_control() ( # SOURCE ORIGINAL REPLACEMENT WANTED-DEFECTS
 	local text fixture
 	text="$(<"$1")"
@@ -3913,6 +3908,7 @@ for control in \
 	"$php_lane|$read_line||1" \
 	"$php_lane|$read_line|${read_line/contents/actions}|1" \
 	"$php_lane|          owner: metacraft-labs"$'\n'"||1" \
+	"$php_lane|          repositories:|          names:|1" \
 	"$LOCK_ACTION|        $LOCK_ACTION_CONTENTS_READ||1"; do
 	# The composite's expression holds `||`, so the fields are cut from the ends.
 	source="${control%%|*}" want="${control##*|}" rest="${control#*|}"
@@ -3924,9 +3920,9 @@ for control in \
 	detail="$(scope_control "$source" "$original" "$replacement" "$want")" || scope_control_defects+=("${source##*/}, ${original//$'\n'/}: $detail")
 done
 if [ "${#scope_control_defects[@]}" -eq 0 ]; then
-	ok "the scope scanner rejects named repositories without contents: read, and a mint without its owner"
+	ok "the scope scanner rejects a mint without repositories, without contents: read or without its owner"
 else
-	fail "the scope scanner rejects named repositories without contents: read, and a mint without its owner" "${scope_control_defects[@]}"
+	fail "the scope scanner rejects a mint without repositories, without contents: read or without its owner" "${scope_control_defects[@]}"
 fi
 
 # ---------------------------------------------------------------------------
