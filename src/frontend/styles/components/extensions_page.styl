@@ -431,6 +431,12 @@ ext-cat-icon(img)
 .ct-ext-badge-disabled
   ds-badge-type('neutral')
 
+// D-139: on a row that changes colour the pill steps darker, so it keeps its
+// edge (the row's hover and chosen greys are next to the pill's).
+.ct-ext-card:hover .ct-ext-badge,
+.ct-ext-card.selected .ct-ext-badge
+  ds-badge-on-row()
+
 // ----- Detail -------------------------------------------------------------
 
 .ct-ext-detail

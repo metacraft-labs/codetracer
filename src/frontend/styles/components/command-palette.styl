@@ -250,10 +250,11 @@ COMMAND_EMPTY_SIDE = "calc(%s + 0.4375rem)" % DROPDOWN_INSET
       font-weight: 400
 
     // On the chosen or hovered row the pill keeps its edge: its fill is the
-    // chosen row's grey, so there it takes the list's.
+    // chosen row's grey, so there it steps darker (D-139; it took the list's
+    // own ground before, the first pill to do this).
     &.ct-menu-item--chosen .command-result-tag,
     &:hover .command-result-tag
-      background: colors-ui-surface-base-raised
+      ds-badge-on-row()
 
     // The letters the query matched, in the brand text colour (D-112).  The
     // old view drew them as `<b>` in this colour; the IsoNim view printed the

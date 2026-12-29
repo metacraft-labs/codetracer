@@ -88,8 +88,9 @@
 //                  inside 1.875em padding-left region) with a small gap.
 // width          — fixed, so the field can place its text a known distance
 //                  after the badge (FIF_BADGE_GAP, below).  Sized to hold the
-//                  label (74.5px as it drew by its own width) on a whole pixel.
-// height: 1em    — compact, does NOT fill the full input height.
+//                  label (74.5px at 10px; D-141 keeps capitals at 10px) on
+//                  a whole pixel.
+// height         — the pill's 18px (D-90); does NOT fill the input height.
 // top/transform  — vertically centred inside the input row.
 FIF_BADGE_LEFT = 2rem
 FIF_BADGE_WIDTH = 4.75rem
@@ -106,10 +107,10 @@ FIF_BADGE_GAP = 0.5rem
   justify-content: center
   box-sizing: border-box
   width: FIF_BADGE_WIDTH
-  height: 1rem
+  height: 1.125rem // the pill height (D-90)
   padding: 0 0.4em
   border-radius: 999rem // D-90: a pill is fully round; a button keeps 4px
-  font-size: 0.75em
+  font-size: 0.625rem // D-141: a pill in CAPITALS is 10px (capitals read larger); the rest are 12px
   font-weight: 500 // Nikolay, 2026-12-27, part96; was 600
   letter-spacing: 0.06em
   text-transform: uppercase

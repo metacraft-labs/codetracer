@@ -4862,6 +4862,70 @@ src/frontend/ui/shortcuts.nim :: registerDismissal(proc(): bool =
 src/frontend/ui_js.nim :: refreshShortcutsDialog()
 ```
 
+### D-139: A pill on a row that changes colour steps darker
+
+Part 121. Nikolay, 2026-12-29, on the Low Level Code listing: "The hover is
+too close to the pill, so the contrast is bad on hover with the pill. On some
+other panels there is a solution for that. The pill gets darker on hover,
+confirm and establish solution for this kind of contrast issues."
+
+Measured in the app (dark): the panel is #282828, the pill (D-90,
+`surface/primary/tertiary`) #333333, a row under the pointer (D-64,
+`LIST_HOVER_BG`) #2F2F2F and the chosen row (`surface/primary/secondary-hover`)
+#333333. So on a hovered row the "unmapped" pill was 4 shades off its row,
+and on a chosen row it was the same grey and vanished. Confirmed: the
+Command Palette already darkened its pill there (to the list's own ground),
+while the Call Trace process picker did the opposite (it went lighter, to
+`surface/primary/tertiary-hover`). Two answers to one problem; this is the one.
+
+- **The rule.** A pill on a row that changes colour (under the pointer,
+  chosen, the debugger's line, a cross-reference) steps DARKER there, in both
+  themes, so it keeps its edge. At rest it keeps D-90's grey.
+- **The colour.** Dark: the recessed fill (D-130, `recessed-fill()`), #222222,
+  13 shades under a hovered row and 17 under a chosen one. Light: the pill
+  grey's hover shade, `surface/primary/tertiary-hover` (#C5C2BC), 35 and 20
+  under the rows; the recessed fill would be the row's own grey there. No new
+  colour: both come from the `mapped` tokens.
+- **One helper.** `ds-badge-on-row()` in `shared_widgets.styl` (the fill alone:
+  `ds-badge-on-row-fill()`). A panel lists its rows' changed states and calls
+  it on the pill inside:
+
+      .my-row:hover, .my-row.selected
+        .my-pill
+          ds-badge-on-row()
+
+- **Where (10 places).** Low Level Code (the mapping word: hover, chosen,
+  cross-referenced, the debugger's line), Step List (call/return word: hover,
+  current step), Cell History (kind and image pills), Pixel History (pass
+  pill), Extensions list (Installed / Update / Disabled), CI rows (trace
+  pill), Sequence Diagram (a participant's language), Agent Harbor tests
+  (chips on a hovered or chosen test), and the two that had their own answer:
+  Command Palette (was the list's ground) and Call Trace process picker (was
+  lighter).
+- **Checked, not changed.** Pills whose fill is not the row grey keep their
+  look: Chronology and Event Log (raised/card fills, already darker than the
+  row), Origin Chain and Requests (information tint), Agent Harbor inbox chips
+  (`surface/primary/secondary`, already darker than the inbox row), the
+  gutter card badge (a card, not a row), Verification chips (not in rows).
+  Agent Activity's tool-call row changes its outline, not its fill.
+- **A new pill on a row** calls `ds-badge-on-row()` for every state where the
+  row's fill changes.
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: by-mode(recessed-fill(), colors-ui-surface-primary-tertiary-hover)
+src/frontend/styles/components/shared_widgets.styl :: background: ds-badge-on-row-fill()
+src/frontend/styles/components/low_level_code.styl :: .low-level-code .low-level-code-instruction.execution-pointer
+src/frontend/styles/components/step_list.styl :: .active-step-line .step-line-kind
+src/frontend/styles/components/cell_history.styl :: ds-badge-on-row()
+src/frontend/styles/components/pixel_history.styl :: ds-badge-on-row()
+src/frontend/styles/components/extensions_page.styl :: .ct-ext-card.selected .ct-ext-badge
+src/frontend/styles/components/ci_panel.styl :: .ci-row.selected .ci-trace-pill
+src/frontend/styles/components/sequence_diagram.styl :: .ct-seq-participant:hover .ct-seq-lang-pill
+src/frontend/styles/components/agent_harbor_tests.styl :: .ah-tests-line.selected .ah-tests-chip
+src/frontend/styles/components/command-palette.styl :: ds-badge-on-row()
+src/frontend/styles/components/calltrace.styl :: ds-badge-on-row()
+```
+
 ### D-140: An unticked checkbox has no dark fill
 
 Part 122. Nikolay, 2026-12-29, on the Sync checkbox: "the check fill is too
@@ -4896,6 +4960,51 @@ a hole cut into it.
 
 ```guard
 src/frontend/styles/components/checkmark.styl :: --ct-checkmark-bg: by-mode(colors-ui-surface-primary-secondary, colors-ui-surface-primary-default)
+```
+
+### D-141: Pill text is 12px; a pill in capitals is 10px
+
+Part 121. Nikolay, 2026-12-29, after asking the size of Low Level Code's
+"unmapped" pill (10px): "make the pill text 12px everywhere". Amends D-90,
+which set the pill label at 10px (`label/sm`); 12px is the interface's
+smallest text everywhere else (D-117), and 10px read too small beside 14px
+code.
+
+- **The shared pill** (`ds-badge()`, `shared_widgets.styl`) writes its word at
+  12px, `label/md` (was `label/sm`, 10px). Weight unchanged (300 dark, 400
+  light). The capsule stays 18px tall, so the word now has 3px above and below.
+  That covers about 25 pills: Low Level Code, Step List, Cell History, Pixel
+  History, Extensions, CI, Command Palette, Call Trace process picker, Frame
+  Viewer, Video Player, Verification, Sequence Diagram.
+- **A pill in CAPITALS stays 10px** (Nikolay, 2026-12-29: "Make the pill with
+  UPPERCASE text 10px"): capitals fill the line, so at 12px they shout next
+  to the sentence-case pills. Three pills set `text-transform: uppercase`:
+  Chronology's event badge, Requests' method badge (GET, POST) and Find in
+  Files' field badge. They write 0.625rem (10px); Requests' was 0.9167em
+  (11px). No other pill's word is written in capitals ("Live", "Read-only").
+- **Hand-written pills** that set their own 10–11px now write 0.75rem (12px):
+  the Chronology / Event Log search counts, Chronology process pill and its
+  "before/after" badge, the Sequence Diagram tag, the editor's gutter card
+  badge, Agent Activity's tool-call status and Agent Workspace's coverage and
+  flow badges.
+  Those that size to their text grow by about 2px. Pills that were already
+  12px (Agent Harbor chips, Agent Activity's decision badge, Value origin's
+  cross-process badge) are unchanged.
+- **Find in Files' badge** keeps its 4.75rem width (its capitals stay 10px)
+  and takes the pill's 18px height (was 16px).
+- **Buttons that look like pills** (`ds-badge-button()`) were already 12px.
+- **Figma:** the library `badge` (4137:55) still has 10px text until it is
+  updated to match.
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: font-size: unit(type-ui-size-label-md / 16, 'rem')
+src/frontend/styles/components/chronology.styl :: font-size: 0.625rem // D-141: a pill in CAPITALS is 10px
+src/frontend/styles/components/request_panel.styl :: font-size: 0.625rem // D-141: a pill in CAPITALS is 10px
+src/frontend/styles/components/search_results.styl :: font-size: 0.625rem // D-141: a pill in CAPITALS is 10px
+src/frontend/styles/components/search_results.styl :: height: 1.125rem // the pill height (D-90)
+src/frontend/styles/components/text_editor.styl :: font-size: 0.75rem // D-141: pill text is 12px
+src/frontend/styles/components/sequence_diagram.styl :: font-size: 0.75rem // D-141: pill text is 12px
+src/frontend/styles/components/event_log.styl :: font-size: 0.75rem // D-141: pill text is 12px
 ```
 
 ## Standing rules

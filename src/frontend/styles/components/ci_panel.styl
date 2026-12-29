@@ -109,6 +109,12 @@ CI_ACTIVE_MATCH_ROW = mix-ink(colors-ui-surface-base-panel, colors-ui-surface-al
 .ci-pill-ro
   ds-badge('.ci-no-dot')
 
+// D-139: on a row that changes colour the pill steps darker, so it keeps its
+// edge (the row's hover and chosen greys are next to the pill's).
+.ci-row:hover .ci-trace-pill,
+.ci-row.selected .ci-trace-pill
+  ds-badge-on-row()
+
 .ci-refresh-btn
   flex: 0 0 auto !important
   display: inline-flex

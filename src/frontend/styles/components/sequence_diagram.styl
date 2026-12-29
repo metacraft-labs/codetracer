@@ -52,7 +52,7 @@ seq-tag(type = 'neutral')
   border-radius: 999rem
   background: colors-ui-surface-primary-tertiary
   font-family: FONT_UI
-  font-size: 0.625rem
+  font-size: 0.75rem // D-141: pill text is 12px
   font-weight: SEQ_WEIGHT
   font-variant-numeric: tabular-nums
   line-height: 1
@@ -576,6 +576,11 @@ seq-chevron-button(img)
 
   &::before
     display: none
+
+// D-139: on a row that changes colour the pill steps darker, so it keeps its
+// edge (the row's hover and chosen greys are next to the pill's).
+.ct-seq-participant:hover .ct-seq-lang-pill
+  ds-badge-on-row()
 
 .ct-seq-participant-count
   font-family: FONT_UI

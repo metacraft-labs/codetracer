@@ -1167,7 +1167,9 @@ details[open] > summary::before
 //   edge    no outline, ever (a secondary button is an outline)
 //   fill    `surface/primary/tertiary`; the type colours the dot and the label
 //           only — never the brand fill of a primary button
-//   text    10px (`label/sm`), sentence case; 4px between dot and label
+//   text    12px (`label/md`; D-141, was 10px `label/sm`), sentence case;
+//           a pill written in CAPITALS sets 10px itself (D-141);
+//           4px between dot and label
 //
 // One pill for every panel: Cell History, the Frame Viewer's connection state,
 // Pixel History, the Video Player's speed, Extensions, the Sequence Diagram.
@@ -1194,7 +1196,9 @@ ds-badge(dot = '&::before')
   background: colors-ui-surface-primary-tertiary
   color: colors-ui-text-primary-body-subtle
   font-family: FONT_UI
-  font-size: unit(type-ui-size-label-sm / 16, 'rem')
+  // D-141: 12px, the interface's smallest text (D-117); 10px was too small
+  // beside 14px code (Nikolay, 2026-12-29).  The capsule stays 18px.
+  font-size: unit(type-ui-size-label-md / 16, 'rem')
   font-weight: by-mode(300, 400)
   line-height: 1
   white-space: nowrap
@@ -1226,6 +1230,26 @@ ds-badge-type(type)
     color: colors-ui-text-warning-primary
   else if type == 'error'
     color: colors-ui-text-error-primary
+
+// D-139: a pill on a row that changes colour (under the pointer, chosen, the
+// debugger's line) steps DARKER, in both themes, so it keeps its edge.  The
+// rows' hover and chosen greys sit right next to the pill's own grey (dark:
+// hover #2F2F2F, chosen #333333, pill #333333), so the pill melted into the
+// row: Low Level Code's "unmapped" was 4 shades off a hovered row and the same
+// grey as a chosen one (Nikolay, 2026-12-29).  Dark: the recessed fill (D-130,
+// #222222), 13–17 shades under the row.  Light: the pill grey's hover shade
+// (#C5C2BC), 20–35 under the row; the recessed fill would be the row's own
+// grey there.  The Command Palette did this first (its own dark grey); the
+// Call Trace process picker went lighter instead; both now use this.
+//
+//   .my-row:hover, .my-row.selected
+//     .my-pill
+//       ds-badge-on-row()
+ds-badge-on-row-fill()
+  by-mode(recessed-fill(), colors-ui-surface-primary-tertiary-hover)
+
+ds-badge-on-row()
+  background: ds-badge-on-row-fill()
 
 // D-90: a BUTTON that carries a status dot and word (the Video Player's live
 // mode, a Sequence milestone): after `ds-badge(dot)`, it turns the capsule back
