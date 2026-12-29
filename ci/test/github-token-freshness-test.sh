@@ -192,6 +192,21 @@ refresher=""
 check "a list that names nothing stops the refresher before any mint" "rc=$rc, requests: $(cat "$d/requests" 2>/dev/null)" \
 	test "$rc" -ne 0 -a ! -e "$d/requests"
 
+echo "the shared actions hand their list to each mint"
+has_line() { grep -qxF -- "$2" "$1"; }
+action=.github/actions/refresh-github-token/action.yml
+# shellcheck disable=SC2016
+for line in \
+	'        repositories: ${{ inputs.repositories }}' \
+	"        permission-contents: \${{ inputs.repositories != '' && 'read' || '' }}" \
+	'        GITHUB_TOKEN_REPOSITORIES: ${{ inputs.repositories }}'; do
+	check "refresh-github-token has '${line#"${line%%[! ]*}"}'" "$action lacks '$line'" has_line "$action" "$line"
+done
+action=.github/actions/provide-visual-replay-tools/action.yml
+# shellcheck disable=SC2016
+line='        repositories: ${{ inputs.repositories }}'
+check "provide-visual-replay-tools hands its list to refresh-github-token" "$action lacks '$line'" has_line "$action" "$line"
+
 echo
 if [ "$failures" -gt 0 ]; then
 	echo "$failures failure(s)"
