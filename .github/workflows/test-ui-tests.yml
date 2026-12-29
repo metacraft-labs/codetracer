@@ -652,6 +652,29 @@ jobs:
       # Electron. Every one of those surfaced -- when it surfaced at all -- as
       # a suite-wide timeout an hour into the run, or as a user report weeks
       # after release. See ci/test/css-contrast-guards.sh.
+      - name: The tools for the cross-process recording
+        # scripts/materialize-recording.sh refuses without ct-instrument and
+        # session-manager. The first is built here; the second is the one the
+        # packaged ct runs, in the prefix its wrapper names. The Playwright
+        # suite below makes the same recording.
+        if: ${{ !cancelled() && matrix.platform == 'nixos' && steps.ct.outcome == 'success' }}
+        run: |
+          bash ci/test/scenario-lane-provision.sh instrument
+          prefix=""
+          while IFS= read -r line; do
+            case "$line" in
+            "export CODETRACER_PREFIX='"*"'")
+              prefix="${line#*\'}"
+              prefix="${prefix%\'}"
+              ;;
+            esac
+          done <result/bin/ct
+          if [ -z "$prefix" ] || [ ! -x "$prefix/bin/session-manager" ]; then
+            echo "::error::no session-manager in the packaged ct's prefix '$prefix'"
+            exit 1
+          fi
+          echo "CODETRACER_RECORD_WEB_BIN=$prefix/bin/session-manager" >>"$GITHUB_ENV"
+
       - name: The packaged app draws its panes with the WebAssembly core
         # The shipped default, in real Electron: the nix-built ct (result/)
         # opens a recording made ahead of time, and its WebAssembly core must
@@ -673,11 +696,14 @@ jobs:
               src/tests/scenarios/wasm-panes/packaged-app-draws-its-panes-with-the-core.yaml'
 
       - name: Stylesheet guards (footer visibility + contrast, build panel contrast)
+        # With a ct, this and the suite below run whatever an earlier check said.
+        if: ${{ !cancelled() && (steps.ct.outcome == 'success' || steps.ct-darwin.outcome == 'success') }}
         run: ./ci/test/css-contrast-guards.sh
         env:
           CODETRACER_CI_PLATFORM: ${{ matrix.platform }}
 
       - name: Run TypeScript Playwright UI tests (DB-based only)
+        if: ${{ !cancelled() && (steps.ct.outcome == 'success' || steps.ct-darwin.outcome == 'success') }}
         run: ./ci/test/ui-tests-db.sh
         env:
           CODETRACER_CI_PLATFORM: ${{ matrix.platform }}
