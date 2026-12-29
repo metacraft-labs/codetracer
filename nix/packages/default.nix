@@ -1173,6 +1173,8 @@
             buildInputs = [ ];
 
             nativeCheckInputs = [
+              # deepreview::cli's tests make a repository and read its diff.
+              pkgs.gitMinimal
               pkgs.python3
               pkgs.ruby
               noir
