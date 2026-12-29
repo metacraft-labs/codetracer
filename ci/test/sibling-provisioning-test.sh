@@ -1525,20 +1525,22 @@ fi
 # So the action now orders its own steps so that no unbounded work can sit
 # between a token's mint and its use, whatever the caller did before:
 #
-#   * it declares required `app-id` and `private-key` inputs and NO `gh-token`
-#     input -- a caller-minted token is exactly the stale one;
+#   * it takes `app-id` and `private-key`, or an optional `gh-token` that wins
+#     over them; with neither it fails in its first step;
 #   * it realises the `.#ci` dev shell in a step of its own, BEFORE it mints;
 #   * it mints the clone's token with `actions/create-github-app-token`,
 #     org-scoped, and the very next step is the clone;
 #   * that clone runs inside a step that `uses:` the shared git-auth action,
 #     pinned to a 40-hex commit (it handles the job's credential, so it
-#     changes only by an edit here), given the action's own mint output, and
+#     changes only by an edit here), given `gh-token` or else the action's own
+#     mint output, and
 #     nothing in the action falls back to numbered git configuration;
-#   * every workflow step that uses the action passes the per-repo App
-#     secrets and no `gh-token:`.
+#   * with `gh-token` it mints nothing and starts no refresher;
+#   * every workflow step of this repository that uses the action passes the
+#     per-repo App secrets and no `gh-token:`.
 #
-# The ordering check fails on the tree that had the defect: the action took
-# `gh-token`, minted nothing, and realised the shell inside git-auth.
+# The ordering check fails on an action that mints nothing of its own and
+# realises the shell inside git-auth.
 readonly GIT_AUTH_ACTION_RE='^metacraft-labs/metacraft-github-actions/git-auth@[0-9a-f]{40}$'
 # shellcheck disable=SC2016
 readonly LOCK_ACTION_APP_ID='app-id: ${{ inputs.app-id }}'
@@ -1552,32 +1554,124 @@ readonly CALLER_APP_ID='app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}'
 # shellcheck disable=SC2016
 readonly CALLER_PRIVATE_KEY='private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}'
 
-lock_action_input_defects=()
-if [ -f "$LOCK_ACTION" ]; then
+# lock_token_input_defects FILE: one line for each way FILE (the action)
+# leaves its `gh-token` input unused, or its credential inputs undeclared.
+lock_token_input_defects() {
+	local file="$1" inputs decl input name step script rc token app want tmp_env
+	tmp_env="$(mktemp)"
+	local no_token="      if: \${{ inputs.gh-token == '' }}"
+	# shellcheck disable=SC2016
+	local either='${{ inputs.gh-token || steps.sibling_token.outputs.token }}'
 	# The inputs block: from `inputs:` to the next top-level key.
-	lock_action_inputs="$(sed -n '/^inputs:/,/^[a-z]/p' "$LOCK_ACTION")"
-	for input in app-id private-key; do
-		decl="$(sed -n "/^  $input:/,/^  [a-z]/p" <<<"$lock_action_inputs")"
+	inputs="$(sed -n '/^inputs:/,/^[a-z]/p' "$file")"
+	for input in app-id private-key gh-token; do
+		decl="$(sed -n "/^  $input:/,/^  [a-z]/p" <<<"$inputs")"
 		if [ -z "$decl" ]; then
-			lock_action_input_defects+=("it declares no '$input' input")
-		elif ! grep -Eq '^    required: true[[:space:]]*$' <<<"$decl"; then
-			lock_action_input_defects+=("its '$input' input is not 'required: true'")
+			echo "it declares no '$input' input"
+		elif ! grep -Eq '^    required: false[[:space:]]*$' <<<"$decl" || ! grep -Eq '^    default: ""[[:space:]]*$' <<<"$decl"; then
+			echo "its '$input' input is not optional with an empty default"
 		fi
 	done
-	if grep -Eq '^  gh-token:' <<<"$lock_action_inputs"; then
-		lock_action_input_defects+=("it declares a 'gh-token' input: a token the caller minted has already aged by the caller's setup, and expires inside a cold dev-shell realisation")
-	fi
+	for name in "Keep the token fresh for the rest of the job" "Mint the clone's installation token"; do
+		step="$(lock_action_step "$file" "$name")"
+		grep -qxF -- "$no_token" <<<"$step" || echo "step '$name' also runs when gh-token is given"
+	done
+	step="$(lock_action_step "$file" "Clone the lock-pinned dependency siblings")"
+	grep -qxF -- "        gh-token: $either" <<<"$step" || echo "the clone is not given '$either'"
+	step="$(lock_action_step "$file" "Give later steps the fresh token")"
+	grep -qxF -- "        NEW_TOKEN: $either" <<<"$step" || echo "later steps are not given '$either'"
+	# shellcheck disable=SC2016
+	grep -qxF -- '        GIVEN_TOKEN: ${{ inputs.gh-token }}' <<<"$step" || echo "the step for later steps does not read gh-token"
+	# Its script, with a stand-in `nix`: git's variable gets a caller's token,
+	# and is left alone without one.
+	script="$(sed -n '/^      run: |$/,$p' <<<"$step" | sed '1d; s/^        //')"
+	for token in given ""; do
+		: >"$tmp_env"
+		# shellcheck disable=SC2329
+		(nix() { :; } && export -f nix && GIVEN_TOKEN="$token" NEW_TOKEN=x CT_PROVISION_DIR=/nonexistent MCL_COMPAT_GITHUB_TOKEN=old GITHUB_ENV="$tmp_env" bash -c "$script") >/dev/null 2>&1
+		[ "$(cat "$tmp_env")" = "${token:+MCL_COMPAT_GITHUB_TOKEN=$token}" ] || echo "git's token for later steps is wrong with gh-token='$token'"
+	done
+	rm -f "$tmp_env"
+	# Only the two steps above are conditional, and one step starts a refresher.
+	[ "$(grep -cE '^(    - |      )if:' "$file")" -eq 2 ] || echo "a step other than the mint and the refresher has a condition"
+	[ "$(grep -vE '^[[:space:]]*#' "$file" | grep -c 'keep-refreshing\.sh"')" -eq 1 ] || echo "not exactly one step starts the refresher"
+	# The first step's own script, for each combination of the two credentials.
+	step="$(lock_action_step "$file" "Check that there is a credential")"
+	grep -qxF -- "        HAS_TOKEN: \${{ inputs.gh-token != '' }}" <<<"$step" &&
+		grep -qxF -- "        HAS_APP: \${{ inputs.app-id != '' && inputs.private-key != '' }}" <<<"$step" ||
+		echo "the credential check does not read the three inputs"
+	script="$(sed -n '/^      run: |$/,$p' <<<"$step" | sed '1d; s/^        //')"
+	[ -n "$script" ] || echo "the credential check has no script"
+	while read -r token app want; do
+		rc=0
+		HAS_TOKEN="$token" HAS_APP="$app" bash -c "$script" >/dev/null 2>&1 || rc=$?
+		[ "$rc" -eq "$want" ] || echo "the credential check exits $rc, not $want, with gh-token=$token and App credentials=$app"
+	done <<-'CASES'
+		true false 0
+		true true 0
+		false true 0
+		false false 1
+	CASES
+}
+# lock_action_step FILE NAME: the text of the action's step of that name,
+# comment lines dropped.
+lock_action_step() {
+	awk -v name="    - name: $2" '
+		/^[ \t]*#/ { next }
+		$0 == name { p = 1; print; next }
+		p && /^    - / { exit }
+		p { print }' "$1"
+}
+lock_action_input_defects=()
+if [ -f "$LOCK_ACTION" ]; then
+	mapfile -t lock_action_input_defects < <(lock_token_input_defects "$LOCK_ACTION")
 else
 	lock_action_input_defects+=("$LOCK_ACTION does not exist")
 fi
 if [ "${#lock_action_input_defects[@]}" -eq 0 ]; then
-	ok "provision-repro-lock-siblings takes required app-id and private-key inputs and no gh-token"
+	ok "provision-repro-lock-siblings uses gh-token when it is given, else the App credentials, and fails with neither"
 else
-	fail "provision-repro-lock-siblings takes required app-id and private-key inputs and no gh-token" \
-		"the action mints the clone's token itself, after the dev shell is" \
-		"realised, so a caller can only hand it the App's credentials" \
+	fail "provision-repro-lock-siblings uses gh-token when it is given, else the App credentials, and fails with neither" \
+		"with gh-token it mints no token and starts no refresher, and the clone and later steps get that token" \
 		"${lock_action_input_defects[@]}"
 fi
+
+# The same check on copies of the action that leave the token unused in one
+# place each: every one of them is found.
+lock_token_control_defects=()
+if [ -f "$LOCK_ACTION" ]; then
+	lock_token_control="$(mktemp -d)"
+	lock_token_controls=0
+	while IFS= read -r edit; do
+		lock_token_controls=$((lock_token_controls + 1))
+		sed "$edit" "$LOCK_ACTION" >"$lock_token_control/action.yml"
+		if cmp -s "$LOCK_ACTION" "$lock_token_control/action.yml"; then
+			lock_token_control_defects+=("this edit changes nothing: $edit")
+		elif [ -z "$(lock_token_input_defects "$lock_token_control/action.yml")" ]; then
+			lock_token_control_defects+=("not found after: $edit")
+		fi
+	done <<-'EDITS'
+		s/^        gh-token: .*/        gh-token: ${{ steps.sibling_token.outputs.token }}/
+		s/^        NEW_TOKEN: .*/        NEW_TOKEN: ${{ steps.sibling_token.outputs.token }}/
+		/^    - name: Mint the clone's/,/uses:/{/^      if:/d}
+		/^    - name: Keep the token fresh/,/shell:/{/^      if:/d}
+		s/^  gh-token:$/  token:/
+		s/^          exit 1$/          exit 0/
+		s/^        HAS_TOKEN: .*/        HAS_TOKEN: false/
+		s/^        GIVEN_TOKEN: .*/        GIVEN_TOKEN: ""/
+		s/^    - name: Give later steps the fresh token$/&\n      if: ${{ inputs.gh-token == '' }}/
+		s/^    - name: Clone the lock-pinned dependency siblings$/&\n      if: ${{ inputs.gh-token == '' }}/
+		s/^    - name: Check that there is a credential$/&\n      if: ${{ inputs.app-id != '' }}/
+		s/^    - name: Seed isonim .*/    - run: bash "x\/keep-refreshing.sh" \&\n&/
+	EDITS
+	rm -rf "$lock_token_control"
+fi
+if [ "${lock_token_controls:-0}" -eq 12 ] && [ "${#lock_token_control_defects[@]}" -eq 0 ]; then
+	ok "each of $lock_token_controls copies of the action that leaves gh-token unused somewhere is found"
+else
+	fail "each copy of the action that leaves gh-token unused somewhere is found" "${lock_token_control_defects[@]+"${lock_token_control_defects[@]}"}"
+fi
+unset -f lock_token_input_defects lock_action_step
 
 # Walk the runs: section step by step. A step starts at `    - ` (four spaces,
 # the composite's step indent); its keys sit at six and its `with:` keys at
@@ -1670,8 +1764,8 @@ for ((i = 0; i < lock_step_count; i++)); do
 	fi
 done
 
-# The clone's credential: the shared git-auth action, given the action's own
-# mint output.
+# The clone's credential: the shared git-auth action, given the caller's
+# gh-token or else the action's own mint output.
 lock_action_auth_defects=()
 # Every distinct git-auth pin a `repro develop` step uses; checked below
 # against the metacraft-github-actions sibling.
@@ -1695,9 +1789,9 @@ else
 		lock_action_auth_defects+=("the action's mint step has no id:, so nothing can name its token")
 	else
 		# shellcheck disable=SC2016
-		expected_token='${{ steps.'"${ls_id[mint_step]}"'.outputs.token }}'
+		expected_token='${{ inputs.gh-token || steps.'"${ls_id[mint_step]}"'.outputs.token }}'
 		[ "${ls_token[develop_step]}" = "$expected_token" ] ||
-			lock_action_auth_defects+=("the git-auth step is given 'gh-token: ${ls_token[develop_step]:-<none>}', not the action's own '$expected_token'")
+			lock_action_auth_defects+=("the git-auth step is given 'gh-token: ${ls_token[develop_step]:-<none>}', not '$expected_token'")
 		[ "${ls_mint_ok[mint_step]}" = 1 ] ||
 			lock_action_auth_defects+=("the mint step does not mint from '$LOCK_ACTION_APP_ID' and '$LOCK_ACTION_PRIVATE_KEY' with 'owner: metacraft-labs'")
 	fi
@@ -1707,9 +1801,9 @@ for numbered in ${numbered_lines[@]+"${numbered_lines[@]}"}; do
 done
 lock_action_auth_defects+=(${lock_order_defects[@]+"${lock_order_defects[@]}"})
 if [ "${#lock_action_auth_defects[@]}" -eq 0 ]; then
-	ok "its clone runs through the pinned metacraft-github-actions/git-auth action with the token it mints"
+	ok "its clone runs through the pinned metacraft-github-actions/git-auth action with gh-token or the token it mints"
 else
-	fail "its clone runs through the pinned metacraft-github-actions/git-auth action with the token it mints" \
+	fail "its clone runs through the pinned metacraft-github-actions/git-auth action with gh-token or the token it mints" \
 		"reprobuild scrubs the job's numbered GIT_CONFIG_* credential, so a" \
 		"private build input clones only when the token reaches it as a private" \
 		"GIT_CONFIG_GLOBAL file, which the shared git-auth action writes" \
@@ -1798,7 +1892,7 @@ record_lock_caller() {
 	[ "$caller_app_id" -eq 1 ] && [ "$caller_private_key" -eq 1 ] ||
 		lock_bad_callers+=("$wf_name:$caller_line: does not pass '$CALLER_APP_ID' and '$CALLER_PRIVATE_KEY'")
 	[ "$caller_gh_token" -eq 0 ] ||
-		lock_bad_callers+=("$wf_name:$caller_line: still passes 'gh-token:', which the action no longer takes")
+		lock_bad_callers+=("$wf_name:$caller_line: passes 'gh-token:'; a workflow of this repository passes the App credentials, from which the action mints and renews the token")
 }
 for wf in "$WORKFLOW_DIR"/*.yml "$WORKFLOW_DIR"/*.yaml; do
 	[ -f "$wf" ] || continue
@@ -4180,7 +4274,9 @@ echo
 # that only goes down (1d).
 # 60 -> 61 (2026-12-26): the scope rule's controls, for a read token that names
 # its repositories.
-readonly EXPECTED_ASSERTIONS=61
+# 61 -> 62 (2026-12-29): the action takes an optional gh-token, and copies of it
+# that leave the token unused in one place each are found.
+readonly EXPECTED_ASSERTIONS=62
 if [ "$assertions" -ne "$EXPECTED_ASSERTIONS" ]; then
 	printf 'FAIL: ran %d assertions, expected %d\n' "$assertions" "$EXPECTED_ASSERTIONS"
 	failures=$((failures + 1))
