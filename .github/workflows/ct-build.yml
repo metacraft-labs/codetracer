@@ -45,14 +45,14 @@ jobs:
     steps:
       - name: Generate CI token
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
@@ -142,7 +142,7 @@ jobs:
 
       - name: Upload the build-once stall diagnostics
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: build-once-diagnostics
           path: ${{ runner.temp }}/build-once-diagnostics
@@ -176,7 +176,7 @@ jobs:
           ls -la "${RUNNER_TEMP}/ct-build-products.tar.gz"
 
       - name: Upload the products
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ct-build-products
           path: ${{ runner.temp }}/ct-build-products.tar.gz

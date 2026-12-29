@@ -52,7 +52,7 @@ jobs:
           }
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # No later step in this job talks to a git remote, so the token has
           # nothing to do after the checkout and should not outlive it: these
@@ -63,7 +63,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable on 2026-12-29
 
       - name: Provision MSVC build environment
         # The eph-win-x64 DIY runner does not auto-configure the MSVC / Windows

@@ -134,7 +134,7 @@ jobs:
 
       - name: Mint installation token for cross-repo sibling access
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
@@ -143,7 +143,7 @@ jobs:
       - name: Checkout the library under test (the workspace root)
         # `github.sha` inside a reusable workflow is the CALLER's commit: the
         # pushed commit, or the pull request's merge commit.
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ github.sha }}
           token: ${{ steps.ci_token.outputs.token }}

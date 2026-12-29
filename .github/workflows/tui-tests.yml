@@ -100,7 +100,7 @@ jobs:
 
       - name: Generate CI token
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
@@ -109,7 +109,7 @@ jobs:
       - name: Checkout
         # Recursive: `tui-prereqs` builds the grammar archive the TUI links from
         # the `libs/tree-sitter-*` submodules.
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
@@ -205,7 +205,7 @@ jobs:
         # design. ct-build.yml runs build-once once per run (this job `needs:`
         # it), where each of the 8 shards would otherwise rebuild the tree.
         id: ct
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ct-build-products
           path: ${{ runner.temp }}/ct-build
@@ -221,7 +221,7 @@ jobs:
 
       - name: Restore the ct-build products again, the first download being incomplete
         if: ${{ steps.unpack.outcome == 'failure' }}
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ct-build-products
           path: ${{ runner.temp }}/ct-build-retry
@@ -371,7 +371,7 @@ jobs:
 
       - name: Upload the terminal captures
         if: ${{ !cancelled() && matrix.shard == 1 }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ctf-p1b-tui-captures
           path: build/ctf-p1b/tui/
@@ -379,7 +379,7 @@ jobs:
 
       - name: Upload test logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tui-test-logs-${{ matrix.shard }}
           path: test-logs/
@@ -389,7 +389,7 @@ jobs:
         # What held the memory when the job failed or was cancelled; an OOM kill
         # lands as either.
         if: ${{ failure() || cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memory-samples-tui-${{ matrix.shard }}
           path: ${{ runner.temp }}/memory-samples.log

@@ -87,14 +87,14 @@ jobs:
     steps:
       - name: Generate CI token
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
@@ -293,7 +293,7 @@ jobs:
         # windowed shim and virtual pointer. Each shard used to run
         # build-once itself, 24-43 minutes on a cold garm VM.
         id: ct
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ct-build-products
           path: ${{ runner.temp }}/ct-build
@@ -309,7 +309,7 @@ jobs:
 
       - name: Restore the ct-build products again, the first download being incomplete
         if: ${{ steps.unpack.outcome == 'failure' }}
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ct-build-products
           path: ${{ runner.temp }}/ct-build-retry
@@ -423,7 +423,7 @@ jobs:
         # Read by the ViewModel job's screen oracle (PLAT-39) beside its own
         # Electron frames; frames are never committed.
         if: ${{ !cancelled() && steps.plat35_gpui.outcome == 'success' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: plat35-gpui-window-frames
           path: build/plat35/gpui-window/*.png
@@ -488,7 +488,7 @@ jobs:
         # Frames and regions, whatever the step above managed: one it did
         # not take is missing from the union, and the judge fails it by name.
         if: ${{ !cancelled() && steps.ctf_p1b.outcome != 'skipped' && matrix.shard >= 3 }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ctf-p1b-gpui-captures-${{ matrix.shard }}
           path: |
@@ -520,7 +520,7 @@ jobs:
         # most needed; and every window lane's own output directory, since a
         # lane that fails here is diagnosed from its run log and frames.
         if: ${{ (failure() || cancelled()) && matrix.shard == 1 }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gpui-window-captures
           path: |
@@ -540,7 +540,7 @@ jobs:
 
       - name: Upload the terminal emulators' captures
         if: ${{ failure() && steps.real_emulators.outcome == 'failure' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tui-real-emulators
           path: build/real-emulators/out/
@@ -551,7 +551,7 @@ jobs:
         # What held the memory when the job failed or was cancelled; an OOM kill
         # lands as either.
         if: ${{ failure() || cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: memory-samples-gpui-${{ matrix.shard }}
           path: ${{ runner.temp }}/memory-samples.log
@@ -579,14 +579,14 @@ jobs:
     steps:
       - name: Generate CI token
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
@@ -608,7 +608,7 @@ jobs:
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
       - name: Restore every shard's CTF-P1b captures
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: ctf-p1b-gpui-captures-*
           merge-multiple: true
@@ -619,7 +619,7 @@ jobs:
 
       - name: Upload the frames and the parity reports
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ctf-p1b-gpui-layout
           path: |

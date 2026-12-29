@@ -402,6 +402,9 @@ lint_step "contract suite: the sibling Cargo.lock guard runs on agents" \
 lint_step "workflow files stay under GitHub's size limit" \
 	bash ci/test/workflow-file-size-test.sh
 
+lint_step "third-party actions are named by their full commits" \
+	bash ci/test/action-pins-test.sh
+
 # A CI job runs a scenario lane in shards (SCENARIO_LANE_SHARD); the shards
 # must cover the lane exactly, or a scenario silently stops running.
 lint_step "scenario lane shards cover their lane exactly" \
