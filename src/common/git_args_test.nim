@@ -730,7 +730,8 @@ suite "the callers":
                           ".cts", ".mts", ".tsx", ".py", ".sh", ".bash"] or
          "/tests/" in "/" & name or "_test." in name or "/test_" in name or
          "/stories/" in name or "/fixtures/" in name or "/node_modules/" in name or
-         "/target/" in name or name.startsWith("build-") or "/third_party/" in name:
+         "/target/" in name or name.startsWith("build-") or "/third_party/" in name or
+         "/dist/" in "/" & name:   # webpack's output, in a tree that has been built
         continue
       let text = readFile(path)
       if "git" notin text and "\"it" notin text: continue
@@ -763,6 +764,14 @@ suite "the callers":
     check found("a('git', b); // 'git'\n`git log`", ".tsx") == @["git", "git log"]
     check found("Command::new(\"git\"); // \"git\"", ".rs") == @["git"]
     check found("# git a\n  git log\n", ".sh") == @["git log"]
+
+  test "the search leaves out what a build writes":
+    let tree = scratch / "built"
+    for name in ["ui/a.js", "public/dist/a.js", "dist/a.js", "build-debug/a.js",
+                 "ui/node_modules/a.js"]:
+      createDir(tree / name.parentDir)
+      writeFile(tree / name, "run('git status')\n")
+    check toSeq(gitPlaces(tree)).mapIt(it.file) == @["ui/a.js"]
 
   test "every statement that names git as a program is a known one":
     # `git_program_lines.txt` says of each what it is. A new or a changed one is
