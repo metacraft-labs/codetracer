@@ -198,6 +198,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p test-logs
+          # On an empty store this compiles the dev shells, the siblings' own
+          # included, and one build per core passes the runner's memory cap.
+          export NIX_CONFIG="${NIX_CONFIG:-}"$'\n''max-jobs = 3'$'\n''cores = 4'
           nix develop '.?submodules=1' --command \
             just test-mcr-dap-flow 2>&1 | tee test-logs/mcr-dap-flow.log
 

@@ -319,7 +319,7 @@ jobs:
     # The thirteen recorder builds dominate; most of their dependency trees are
     # large (cairo-lang, fuel-vm, solana sbpf, aiken, sui, miden, revm). Bounded
     # so a hung build frees the runner.
-    timeout-minutes: 210
+    timeout-minutes: 300
 
     steps:
       - name: Mint installation token for cross-repo sibling access
@@ -391,9 +391,11 @@ jobs:
             codetracer-shell-recorders=${{ github.event.inputs.shell_recorders_ref || 'agents' }}
 
       - name: Build shell trace writer
+        # On an empty store this step compiles the dev shell, and one build
+        # per core passes the runner's memory cap.
         run: |
           CLONE_DIR="$(pwd)/../codetracer-shell-recorders"
-          nix develop .#devShells.x86_64-linux.default --command \
+          nix develop .#devShells.x86_64-linux.default --max-jobs 3 --cores 4 --command \
             bash -c "cd '$CLONE_DIR' && cargo build"
 
       - name: Allow direnv in cloned codetracer-native-recorder
@@ -565,7 +567,11 @@ jobs:
         # targets; codetracer's shell only supplies direnv and just.
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-        run: nix develop .#devShells.x86_64-linux.default --command just build-recorder-siblings
+        # The recorders' own shells are entered from inside this one, so the
+        # limit goes through the environment.
+        run: |
+          export NIX_CONFIG="${NIX_CONFIG:-}"$'\n''max-jobs = 3'$'\n''cores = 4'
+          nix develop .#devShells.x86_64-linux.default --command just build-recorder-siblings
 
       - name: Run recorder integration tests
         # Graceful skipping OFF (the recipe sets it): every recorder these tests

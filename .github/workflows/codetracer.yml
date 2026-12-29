@@ -4600,10 +4600,9 @@ jobs:
     # it, publish-docs, has the token that writes and runs none of this code.
     needs: [select, docs-scope]
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
-    # 200-run window: 14 green, median 4.5m, max 5.3m. 20m is ~3.8x the slowest
-    # green; headroom is for the gh-pages push, which contends with its own
-    # `docs-gh-pages-*` group below.
-    timeout-minutes: 20
+    # Median 4.5m, max 5.3m over 14 green runs. On a slow runner the book's
+    # suites alone, which compile their Nim each time, passed 20m.
+    timeout-minutes: 90
     # The docs site is INDEPENDENT content: it is built by its own isonim-docs
     # SSG consumer (docs/book-isonim via ci/deploy/docs.sh) and consumes NO
     # artifact from the app build or the attic-cache push. It must therefore not
