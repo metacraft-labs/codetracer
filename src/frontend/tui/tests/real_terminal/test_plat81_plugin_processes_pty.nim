@@ -20,6 +20,7 @@ import nim_libvterm
 import ../fixtures/fixture_provider
 import ./lifecycle_support
 import ../../../viewmodel/tests/unit/plugin_process_fixture
+import ../../../viewmodel/tests/unit/running_pids
 import ./screen_tick
 
 const
@@ -190,10 +191,7 @@ proc terminalPid(): int =
 proc pluginPids(home: string): seq[int] =
   ## The plugin processes of THIS test's install, by their executable's path
   ## under `home`: other suites on the same machine run the same package.
-  let (o, _) = execCmdEx("pgrep -f " & quoteShell(home / "components" /
-                         "acme-tools@1.0.0/bin/acme-tools-plugins"))
-  for l in o.splitLines:
-    if l.strip.len > 0: result.add parseInt(l.strip)
+  pidsRunning(home / "components" / "acme-tools@1.0.0/bin/acme-tools-plugins")
 
 proc spawnTui(home: string; extra: seq[string] = @[]): TuiTestSession =
   let calc = requireFixture(fixtureSpec("calc"))
@@ -219,6 +217,22 @@ proc newHome(manifest = ""; settings: JsonNode = nil): string =
     writeFile(result / "user-root" / "plugin-settings.json", $settings)
 
 suite "Extensibility-Model §11 on a real terminal":
+
+  test "the count is of processes that run the package, not of ones that name it":
+    let home = createTempDir("plat81-pids-", "")
+    let program = home / "components" / "acme-tools@1.0.0/bin/acme-tools-plugins"
+    createDir(program.parentDir)
+    createSymlink(findExe("sh"), program)
+    # Each waits on its stdin, a builtin: no child of its own.
+    let runs = startProcess(program, args = ["-c", "read -r line"])
+    let names = startProcess(findExe("sh"), args = ["-c", "read -r line", program])
+    defer:
+      for p in [runs, names]:
+        p.terminate()
+        discard p.waitForExit()
+        p.close()
+      removeDir(home)
+    check pluginPids(home) == @[runs.processID]
 
   test "installing is not accepting; granted, one process runs both plugins and draws their panes":
     let home = newHome()
