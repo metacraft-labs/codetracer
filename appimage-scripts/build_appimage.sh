@@ -62,10 +62,11 @@ EOF
 
 # ruby recorder — prefer sibling repo, fall back to submodule (deprecated)
 WORKSPACE_ROOT="$(cd "${ROOT_PATH}/.." 2>/dev/null && pwd)"
-bash "${ROOT_PATH}"/appimage-scripts/bundle_ruby_recorder.sh "${APP_DIR}" \
+CURRENT_NIX_SYSTEM=$(nix eval --impure --raw --expr 'builtins.currentSystem')
+RUBY_RECORDER_NATIVE=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.ruby-recorder-native")
+bash "${ROOT_PATH}"/appimage-scripts/bundle_ruby_recorder.sh "${APP_DIR}" "${RUBY_RECORDER_NATIVE}" \
 	"${WORKSPACE_ROOT}/codetracer-ruby-recorder" "${ROOT_PATH}/libs/codetracer-ruby-recorder"
 
-CURRENT_NIX_SYSTEM=$(nix eval --impure --raw --expr 'builtins.currentSystem')
 CURRENT_ARCH=$(uname -m)
 
 # Copy over needed Nim libs

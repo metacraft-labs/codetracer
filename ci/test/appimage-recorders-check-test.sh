@@ -68,10 +68,7 @@ fresh() {
 	ln -s "$(command -v ruby)" "${app}/bin/ruby"
 	ln -s "$(command -v nargo)" "${app}/bin/nargo"
 	ln -s "$(command -v wazero)" "${app}/bin/wazero"
-	bash "${root}/appimage-scripts/bundle_ruby_recorder.sh" "${app}" "${work}/absent" "${work}/clone" || exit 2
-	local target="${app}/${extension}"
-	mkdir -p "${target}"
-	cp -L "${native}/gems/ext/native_tracer/target/release/codetracer_ruby_recorder.so" "${target}/"
+	bash "${root}/appimage-scripts/bundle_ruby_recorder.sh" "${app}" "${native}" "${work}/absent" "${work}/clone" || exit 2
 	chmod -R u+w "${app}"
 }
 extension=codetracer-ruby-recorder/gems/codetracer-ruby-recorder/ext/native_tracer/target/release
@@ -121,7 +118,7 @@ refuses "an extension that is a link into the build directory" "links into the b
 
 mkdir -p "${work}/empty/bin"
 status=0
-bash "${root}/appimage-scripts/bundle_ruby_recorder.sh" "${work}/empty" "${work}/absent" >"${work}/log" 2>&1 || status=$?
+bash "${root}/appimage-scripts/bundle_ruby_recorder.sh" "${work}/empty" "${native}" "${work}/absent" >"${work}/log" 2>&1 || status=$?
 if [ "${status}" -eq 1 ] && grep -qF "${work}/absent" "${work}/log" && [ ! -e "${work}/empty/codetracer-ruby-recorder" ]; then
 	ok "no Ruby recorder checkout stops the build"
 else
