@@ -4663,12 +4663,11 @@ jobs:
       contents: "write"
       pull-requests: "write"
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        # GitHub free plan restricts org-level secrets with visibility
-        # ALL from being readable inside private repos, so we mint
-        # per-run installation tokens from the repo-local
-        # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
-        # secrets via the CI Token Provider GitHub App.
+      - name: Mint a read-only token for the checkout and Nix
+        # Everything this job fetches is public: the submodules, the book's
+        # siblings and the inputs of its shell. The token only has to read
+        # this repository, and public ones need no entry. The job's own token
+        # can write, so only the steps that publish get it.
         id: ci_token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
@@ -4683,6 +4682,10 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          # The checkout keeps no credential. No later step needs one from it:
+          # the siblings are fetched anonymously, docs.sh pushes with its own
+          # DEPLOY_TOKEN, and the preview comment has its own GITHUB_TOKEN.
+          persist-credentials: false
 
       - name: Install Nix
         uses: ./.github/actions/setup-nix
