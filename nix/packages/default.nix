@@ -2620,7 +2620,7 @@
           meta.mainProgram = "ct";
 
           # For `ci/test/nix-package-bin-slice.nix`, which lays out the same
-          # `bin/` and `lib/` without the heavy runtime closure.
+          # `bin/` and `libexec/codetracer/` without the heavy runtime closure.
           passthru.ctIoMon = ct-io-mon;
 
           # Nim tracing (Trace Static Block / Trace Macro Execution) needs the
