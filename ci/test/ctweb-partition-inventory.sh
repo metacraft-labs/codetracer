@@ -72,7 +72,7 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 #                                                window can send.
 #   frontend/platform_host.nim                2  the host-module switch and the
 #                                                bootstrap that matches it
-#   frontend/ui/layout.nim                    3  the `panel_transfer` import and
+#   frontend/ui/layout.nim                    6  the `panel_transfer` import and
 #                                                its call sites: the panel
 #                                                attach handler, and +1 RECORDED
 #                                                2026-12-01 (landed `b36dc812f`,
@@ -81,6 +81,15 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 #                                                menu entries. Both call into
 #                                                `panel_transfer`, whose
 #                                                {.error.} is §7.5's trade.
+#                                                6: +3 RECORDED 2026-12-29
+#                                                (landed `c71b86614` and
+#                                                `1690d9ae2`): the same menu
+#                                                entries and attach handler on
+#                                                the native layout renderer, and
+#                                                `windowHasTab`, which both
+#                                                renderers' handlers ask. The
+#                                                same trade: all three exist for
+#                                                `panel_transfer`.
 #   frontend/ui/session_tabs.nim              0  NOT RECORDED: `b36dc812f` and
 #                                                `234a6bcc6` added three branches
 #                                                for a session tab's Open in New
@@ -134,7 +143,7 @@ frontend/subwindow.nim 1
 frontend/ui/agentic_worktree_test_hooks.nim 1
 frontend/entries/vscode_host.nim 1
 frontend/headless_app/generate_default_layout.nim 1
-frontend/ui/layout.nim 3
+frontend/ui/layout.nim 6
 frontend/ui/panel_transfer.nim 1
 frontend/ui_js.nim 9
 frontend/viewmodel/plugin_host/process_link.nim 1

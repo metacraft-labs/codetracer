@@ -189,6 +189,10 @@ pkgs.mkShell {
     # nothing.
     pre-commit
     prek
+
+    # `ci/test/plat37-parity-test.py` has the parity grader read real PNGs,
+    # which it decodes with ffmpeg.
+    ffmpeg-headless
   ];
 
   shellHook = ''

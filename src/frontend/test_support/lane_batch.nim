@@ -160,7 +160,12 @@ when not defined(js) and not defined(emscripten):
         if d > 0 and getMonoTime().ticks >= d:
           timedOut.store(true)
           discard posix.write(1, msg.cstring, msg.len)
-          discard posix.signal(SIGTERM, SIG_IGN)
+          # sigaction rather than signal(): posix.signal's return type differs
+          # between Nim versions, and `discard` of a void call does not compile.
+          var ignoreTerm: Sigaction
+          ignoreTerm.sa_handler = SIG_IGN
+          discard sigemptyset(ignoreTerm.sa_mask)
+          discard posix.sigaction(SIGTERM, ignoreTerm, nil)
           discard posix.kill(0, SIGTERM)
           sleep(TermGraceSeconds * 1000)
           discard posix.kill(0, SIGKILL)

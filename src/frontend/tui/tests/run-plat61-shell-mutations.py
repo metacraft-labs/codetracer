@@ -179,7 +179,10 @@ ARMS = [
     ("E3", [(EMU, "      s.scrollback.setLen(0)", "      discard")],
      [(VMU, None)],
      "§7.1: ED 3 does not drop the kept lines"),
-    ("E4", [(EMU, "      if c == '\\x07':\n        result.add AnsiToken(kind: atEsc, ch: ']', text: sc.osc)",
+    ("E4", [(EMU, "      if c == '\\x07':\n        result.add AnsiToken(kind: atEsc, ch: ']', text: sc.osc,\n"
+                   "                             byteOffset: sc.seqStartOffset,\n"
+                   "                             byteLen: idx - sc.seqStartOffset + 1,\n"
+                   "                             payloadBytes: sc.osc.len)",
              "      if c == '\\x07':\n        discard")],
      [(VMU, None), (TBL, None)],
      "§7.4: a BEL-ended OSC string (the action mark) is never surfaced"),
