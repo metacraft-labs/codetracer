@@ -4862,6 +4862,42 @@ src/frontend/ui/shortcuts.nim :: registerDismissal(proc(): bool =
 src/frontend/ui_js.nim :: refreshShortcutsDialog()
 ```
 
+### D-140: An unticked checkbox has no dark fill
+
+Part 122. Nikolay, 2026-12-29, on the Sync checkbox: "the check fill is too
+dark find a lighter color from our design system". The shared checkbox's
+empty box was filled with `surface/primary/default`, the Figma Checkbox
+page's value. In the dark theme that token is the canvas colour (#1B1B1B),
+the darkest background in the app, so on a panel (#282828) the box read as
+a hole cut into it.
+
+- **Dark theme: the panel's shade.** The unticked box fills with
+  `surface/primary/secondary` (#282828), the panel's own colour, so only its
+  1px outline (`border/primary`) shows. Chosen from three design-system
+  fills shown side by side: `surface/input/default` (#242424, the text
+  fields') was still dark; `surface/primary/tertiary` (#333333) raised the
+  box and left the hover only a small step above it. Same direction as
+  D-132: a control's track or box carries no dark fill of its own.
+- **Light theme unchanged.** The box keeps `surface/primary/default`, the
+  near-white it already had.
+- **Everything else unchanged.** Hover (the buttons' hover fill, D-137),
+  ticked (the brand tint, D-103), disabled and error keep their looks.
+- **Every checkbox.** The fill is set once, on the shared `.ct-checkmark`
+  (`checkmark.styl`); no checkbox draws its own box, so the change reaches
+  every one (toolbars, menus, dialogs, Agent Harbor). In a menu, on the
+  darker raised surface (#161616), the box shows a shade lighter than the
+  menu.
+- **Figma.** On the ❖ Checkbox page (node 69:2282, set 598:2395) the box's
+  resting fill — the 18 variants of status default and error that used
+  `surface/primary/default` — is bound to `surface/field/panel`: #282828 in
+  Dark, #F7F6F4 in Light, the same pair the code draws with `by-mode()`.
+  Hover and disabled keep their bindings. The page still draws a ticked box
+  without D-137's brand tint; that is older drift, not this decision's.
+
+```guard
+src/frontend/styles/components/checkmark.styl :: --ct-checkmark-bg: by-mode(colors-ui-surface-primary-secondary, colors-ui-surface-primary-default)
+```
+
 ## Standing rules
 
 These apply to all new UI work. A source check cannot judge them, so they have
