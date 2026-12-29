@@ -2,8 +2,7 @@
  "_comment": [
   "PLAT-49 part B — the desktop's panes and session tabs, read from the real Electron app on calc.",
   "Produced by src/tests/gui/tests/visual/plat49-panes-capture.spec.ts",
-  "(`bash scripts/plat49-capture-electron.sh`).",
-  "2026-11-01: footer.statusParts no longer lists the test-only move counter (span.test-movement, x 327 w 16 \"14\"). That one entry was removed by hand, not by a re-capture: the fixture now hides the counter in every launch, so a fresh capture omits it, but this host cannot re-capture at the lane's 1900x1400 window. Nothing else moves without it: in this capture and in a macOS capture taken with the counter hidden, the strip sits at (width - 358) / 2, status-right at width - w and the file info at x 10, so no other box depends on the counter. Every other value is the capture as recorded."
+  "(`bash scripts/plat49-capture-electron.sh`)."
  ],
  "calltrace": [
   {
@@ -12,8 +11,8 @@
    "args": "()",
    "returnText": "0",
    "selected": false,
-   "argColour": "rgb(187, 247, 208)",
-   "returnColour": "rgb(191, 219, 254)"
+   "argColour": "rgb(200, 200, 200)",
+   "returnColour": "rgb(253, 186, 116)"
   },
   {
    "toggle": "expanded",
@@ -21,8 +20,8 @@
    "args": "()",
    "returnText": "",
    "selected": true,
-   "argColour": "rgb(187, 247, 208)",
-   "returnColour": "rgb(191, 219, 254)"
+   "argColour": "rgb(200, 200, 200)",
+   "returnColour": "rgb(253, 186, 116)"
   },
   {
    "toggle": "expanded",
@@ -30,8 +29,8 @@
    "args": "()",
    "returnText": "@[5, 7, 42, 17, 2]",
    "selected": false,
-   "argColour": "rgb(187, 247, 208)",
-   "returnColour": "rgb(191, 219, 254)"
+   "argColour": "rgb(200, 200, 200)",
+   "returnColour": "rgb(253, 186, 116)"
   },
   {
    "toggle": "expanded",
@@ -39,8 +38,8 @@
    "args": "(expression: \"2 + 3\")",
    "returnText": "5",
    "selected": false,
-   "argColour": "rgb(187, 247, 208)",
-   "returnColour": "rgb(191, 219, 254)"
+   "argColour": "rgb(200, 200, 200)",
+   "returnColour": "rgb(253, 186, 116)"
   },
   {
    "toggle": "expanded",
@@ -48,8 +47,8 @@
    "args": "(symbol: \"+\", left: 2, right: 3)",
    "returnText": "5",
    "selected": false,
-   "argColour": "rgb(187, 247, 208)",
-   "returnColour": "rgb(191, 219, 254)"
+   "argColour": "rgb(200, 200, 200)",
+   "returnColour": "rgb(253, 186, 116)"
   },
   {
    "toggle": "leaf",
@@ -57,8 +56,8 @@
    "args": "(left: 2, right: 3)",
    "returnText": "5",
    "selected": false,
-   "argColour": "rgb(187, 247, 208)",
-   "returnColour": "rgb(191, 219, 254)"
+   "argColour": "rgb(200, 200, 200)",
+   "returnColour": "rgb(253, 186, 116)"
   },
   {
    "toggle": "expanded",
@@ -66,8 +65,8 @@
    "args": "(expression: \"10 - 4 + 1\")",
    "returnText": "7",
    "selected": false,
-   "argColour": "rgb(187, 247, 208)",
-   "returnColour": "rgb(191, 219, 254)"
+   "argColour": "rgb(200, 200, 200)",
+   "returnColour": "rgb(253, 186, 116)"
   },
   {
    "toggle": "expanded",
@@ -75,8 +74,8 @@
    "args": "(symbol: \"-\", left: 10, right: 4)",
    "returnText": "6",
    "selected": false,
-   "argColour": "rgb(187, 247, 208)",
-   "returnColour": "rgb(191, 219, 254)"
+   "argColour": "rgb(200, 200, 200)",
+   "returnColour": "rgb(253, 186, 116)"
   },
   {
    "toggle": "leaf",
@@ -84,8 +83,8 @@
    "args": "(left: 10, right: 4)",
    "returnText": "6",
    "selected": false,
-   "argColour": "rgb(187, 247, 208)",
-   "returnColour": "rgb(191, 219, 254)"
+   "argColour": "rgb(200, 200, 200)",
+   "returnColour": "rgb(253, 186, 116)"
   },
   {
    "toggle": "expanded",
@@ -93,8 +92,8 @@
    "args": "(symbol: \"+\", left: 6, right: 1)",
    "returnText": "7",
    "selected": false,
-   "argColour": "rgb(187, 247, 208)",
-   "returnColour": "rgb(191, 219, 254)"
+   "argColour": "rgb(200, 200, 200)",
+   "returnColour": "rgb(253, 186, 116)"
   },
   {
    "toggle": "leaf",
@@ -102,8 +101,8 @@
    "args": "(left: 6, right: 1)",
    "returnText": "7",
    "selected": false,
-   "argColour": "rgb(187, 247, 208)",
-   "returnColour": "rgb(191, 219, 254)"
+   "argColour": "rgb(200, 200, 200)",
+   "returnColour": "rgb(253, 186, 116)"
   },
   {
    "toggle": "expanded",
@@ -111,8 +110,8 @@
    "args": "(expression: \"6 * 7\")",
    "returnText": "42",
    "selected": false,
-   "argColour": "rgb(187, 247, 208)",
-   "returnColour": "rgb(191, 219, 254)"
+   "argColour": "rgb(200, 200, 200)",
+   "returnColour": "rgb(253, 186, 116)"
   }
  ],
  "eventLog": {
@@ -150,7 +149,7 @@
     "shown": true
    },
    {
-    "title": "",
+    "title": "kind",
     "cls": "eventLog-event eventLog-cell",
     "shown": true
    },
@@ -169,7 +168,7 @@
   "headerBefore": [
    "tick",
    "#",
-   "",
+   "kind",
    "output"
   ],
   "options": [
@@ -203,7 +202,7 @@
    "tick",
    "#",
    "location",
-   "",
+   "kind",
    "output"
   ],
   "optionsAfterShowLocation": [
@@ -238,31 +237,31 @@
    "#",
    "location",
    "output",
-   ""
+   "kind"
   ],
   "headerRestored": [
    "tick",
    "#",
-   "",
+   "kind",
    "output"
   ],
   "openAfterSecondClick": false
  },
  "cellPx": {
-  "width": 9.63,
+  "width": 9.79,
   "height": 22
  },
  "footer": {
   "statusBox": {
    "x": 0,
-   "y": 1368,
-   "w": 1900,
+   "y": 1139,
+   "w": 2138,
    "h": 32
   },
   "stripBox": {
-   "x": 771,
-   "y": 1372,
-   "w": 358,
+   "x": 898,
+   "y": 1143,
+   "w": 342,
    "h": 24
   },
   "labels": [
@@ -276,78 +275,120 @@
     "id": "file-info-status",
     "cls": "",
     "x": 10,
-    "w": 317,
-    "text": "Python\nUTF-8"
+    "w": 520,
+    "text": "DEBUG · RO\nPython\nUTF-8\nSpaces: 4\nLF"
+   },
+   {
+    "id": "",
+    "cls": "status-mode-pill status-inline",
+    "x": 10,
+    "w": 88,
+    "text": "DEBUG · RO"
    },
    {
     "id": "",
     "cls": "file-info-status-language status-inline",
-    "x": 10,
-    "w": 40,
+    "x": 106,
+    "w": 49,
     "text": "Python"
    },
    {
     "id": "",
     "cls": "separate-bar",
-    "x": 59,
+    "x": 164,
     "w": 1,
     "text": ""
    },
    {
     "id": "",
     "cls": "file-info-status-encoding status-inline",
-    "x": 69,
-    "w": 38,
+    "x": 174,
+    "w": 40,
     "text": "UTF-8"
+   },
+   {
+    "id": "",
+    "cls": "status-indentation status-buffer-fact status-inline",
+    "x": 223,
+    "w": 65,
+    "text": "Spaces: 4"
+   },
+   {
+    "id": "",
+    "cls": "status-line-endings status-buffer-fact status-inline",
+    "x": 297,
+    "w": 15,
+    "text": "LF"
    },
    {
     "id": "auto-hide-bottom-strip",
     "cls": "auto-hide-bottom-strip has-tabs",
-    "x": 771,
-    "w": 358,
+    "x": 898,
+    "w": 342,
     "text": "BUILD\nPROBLEMS\nFIND IN FILES\nREQUESTS"
    },
    {
     "id": "",
     "cls": "auto-hide-strip-tab",
-    "x": 775,
-    "w": 58,
+    "x": 902,
+    "w": 54,
     "text": "BUILD"
    },
    {
     "id": "",
     "cls": "auto-hide-strip-tab",
-    "x": 837,
-    "w": 89,
+    "x": 960,
+    "w": 87,
     "text": "PROBLEMS"
    },
    {
     "id": "",
     "cls": "auto-hide-strip-tab",
-    "x": 930,
-    "w": 106,
+    "x": 1051,
+    "w": 98,
     "text": "FIND IN FILES"
    },
    {
     "id": "",
     "cls": "auto-hide-strip-tab",
-    "x": 1039,
-    "w": 86,
+    "x": 1153,
+    "w": 83,
     "text": "REQUESTS"
    },
    {
     "id": "",
     "cls": "status-right",
-    "x": 1810,
-    "w": 90,
-    "text": "No certificates"
+    "x": 1900,
+    "w": 196,
+    "text": "No certificates\nShare"
    },
    {
     "id": "",
     "cls": "test-certificate-status status-inline test-certificate-none",
-    "x": 1810,
-    "w": 82,
+    "x": 1900,
+    "w": 110,
     "text": "No certificates"
+   },
+   {
+    "id": "ct-collab-status-host",
+    "cls": "ct-collab-status-host",
+    "x": 2019,
+    "w": 69,
+    "text": "Share"
+   },
+   {
+    "id": "auto-hide-collapsed-icon-zone-right",
+    "cls": "collapsed-icon-zone has-icons",
+    "x": 2096,
+    "w": 42,
+    "text": ""
+   },
+   {
+    "id": "",
+    "cls": "collapsed-icon auto-hide-restore-button sidebar-open sidebar-right",
+    "x": 2108,
+    "w": 24,
+    "text": ""
    }
   ],
   "overlayAfter120ms": false,
@@ -357,16 +398,16 @@
   "overlayAfterLeave": false,
   "dockedAfterClick": true,
   "overlayAfterClick": false,
-  "layoutHeightBefore": 1334,
-  "layoutHeightDocked": 1054,
+  "layoutHeightBefore": 1105,
+  "layoutHeightDocked": 825,
   "dockedBox": {
    "x": 4,
-   "y": 1088,
-   "w": 1892,
+   "y": 859,
+   "w": 2130,
    "h": 280
   },
   "dockedAfterSecondClick": false,
-  "layoutHeightAfter": 1334,
+  "layoutHeightAfter": 1105,
   "labelsInsideStatusBar": true
  },
  "dropZones": {
@@ -434,64 +475,64 @@
    "layout": {
     "x": 4,
     "y": 34,
-    "w": 1892,
-    "h": 1334
+    "w": 2102,
+    "h": 1105
    },
    "right": {
-    "x": 1847,
+    "x": 2057,
     "y": 35,
     "w": 49,
-    "h": 1333
+    "h": 1104
    },
    "left": {
     "x": 5,
     "y": 35,
     "w": 49,
-    "h": 1333
+    "h": 1104
    },
    "top": {
     "x": 5,
     "y": 35,
-    "w": 1891,
+    "w": 2101,
     "h": 49
    },
    "bottom": {
     "x": 5,
-    "y": 1319,
-    "w": 1891,
+    "y": 1090,
+    "w": 2101,
     "h": 49
    },
    "probe": {
     "right": {
-     "x": 1851,
-     "y": 1049,
+     "x": 2061,
+     "y": 878,
      "along": [
-      731,
-      1367
+      617,
+      1138
      ]
     },
     "left": {
      "x": 49,
-     "y": 717,
+     "y": 602,
      "along": [
       66,
-      1367
+      1138
      ]
     },
     "top": {
-     "x": 950,
+     "x": 1055,
      "y": 74,
      "along": [
       54,
-      1845
+      2055
      ]
     },
     "bottom": {
-     "x": 950,
-     "y": 1323,
+     "x": 1055,
+     "y": 1094,
      "along": [
       54,
-      1845
+      2055
      ]
     }
    }
@@ -506,11 +547,11 @@
    "lastFullHeight": true,
    "lastShare": 0.27,
    "probe": {
-    "x": 1851,
-    "y": 1049,
+    "x": 2061,
+    "y": 878,
     "along": [
-     731,
-     1367
+     617,
+     1138
     ]
    }
   }
@@ -519,10 +560,10 @@
   "barClassSingle": "session-tab-bar single-session",
   "addTitle": "New tab",
   "addBox": {
-   "x": 1179,
-   "y": 6,
-   "w": 26,
-   "h": 26
+   "x": 2003,
+   "y": 5,
+   "w": 28,
+   "h": 28
   },
   "addVisibleWithOneSession": true,
   "tabs": [
@@ -530,23 +571,23 @@
     "label": "main.py",
     "active": false,
     "close": true,
-    "x": 1179,
+    "x": 1671,
     "w": 160,
-    "background": "rgb(51, 51, 51)",
-    "colour": "rgb(243, 243, 243)",
-    "radius": "6px",
-    "marginRight": "4px"
+    "background": "rgba(65, 65, 65, 0.357)",
+    "colour": "rgb(176, 176, 176)",
+    "radius": "4px",
+    "marginRight": "6px"
    },
    {
     "label": "Trace 2",
     "active": true,
     "close": true,
-    "x": 1343,
+    "x": 1837,
     "w": 160,
     "background": "rgb(60, 60, 60)",
     "colour": "rgb(255, 255, 255)",
-    "radius": "6px",
-    "marginRight": "4px"
+    "radius": "4px",
+    "marginRight": "6px"
    }
   ],
   "barClassMulti": "session-tab-bar"

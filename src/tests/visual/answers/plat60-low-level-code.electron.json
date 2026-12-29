@@ -18,7 +18,7 @@
    "kind": "instruction",
    "offset": "StepId(1)",
    "name": "<no instructions>",
-   "source": "src/main.nr:12",
+   "source": "main.nr:12",
    "active": false,
    "executing": false
   },
@@ -31,7 +31,7 @@
    "kind": "instruction",
    "offset": "StepId(6)",
    "name": "<no instructions>",
-   "source": "src/main.nr:13",
+   "source": "main.nr:13",
    "active": true,
    "executing": true
   },
@@ -44,7 +44,7 @@
    "kind": "instruction",
    "offset": "<no step id>",
    "name": "<no instructions>",
-   "source": "src/main.nr:14",
+   "source": "main.nr:14",
    "active": false,
    "executing": false
   },
@@ -57,7 +57,7 @@
    "kind": "instruction",
    "offset": "StepId(670)",
    "name": "<no instructions>",
-   "source": "src/main.nr:15",
+   "source": "main.nr:15",
    "active": false,
    "executing": false
   }
@@ -102,7 +102,7 @@
    "kind": "instruction",
    "offset": "StepId(1)",
    "name": "<no instructions>",
-   "source": "src/main.nr:12",
+   "source": "main.nr:12",
    "active": false,
    "executing": false
   },
@@ -115,7 +115,7 @@
    "kind": "instruction",
    "offset": "StepId(5)",
    "name": "<no instructions>",
-   "source": "src/main.nr:13",
+   "source": "main.nr:13",
    "active": false,
    "executing": false
   },
@@ -128,7 +128,7 @@
    "kind": "instruction",
    "offset": "<no step id>",
    "name": "<no instructions>",
-   "source": "src/main.nr:14",
+   "source": "main.nr:14",
    "active": false,
    "executing": false
   },
@@ -141,7 +141,7 @@
    "kind": "instruction",
    "offset": "StepId(670)",
    "name": "<no instructions>",
-   "source": "src/main.nr:15",
+   "source": "main.nr:15",
    "active": true,
    "executing": true
   }
