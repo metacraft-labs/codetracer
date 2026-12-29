@@ -405,6 +405,9 @@ lint_step "workflow files stay under GitHub's size limit" \
 lint_step "third-party actions are named by their full commits" \
 	bash ci/test/action-pins-test.sh
 
+lint_step "a prefetch of the flake inputs is not repeated for 404s alone" \
+	bash ci/test/prefetch-flake-inputs-test.sh
+
 # A CI job runs a scenario lane in shards (SCENARIO_LANE_SHARD); the shards
 # must cover the lane exactly, or a scenario silently stops running.
 lint_step "scenario lane shards cover their lane exactly" \

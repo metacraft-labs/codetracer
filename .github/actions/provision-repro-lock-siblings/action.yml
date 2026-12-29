@@ -349,7 +349,8 @@ runs:
     # input the evaluation reaches only late (it builds as it evaluates) got
     # "401 Bad credentials" 81 minutes in (codetracer-python-recorder's
     # tarball, macOS, run 43765077986). Best effort: a Nix without
-    # `flake prefetch-inputs` fetches them lazily, as before.
+    # `flake prefetch-inputs` fetches them lazily, as before, and so it does
+    # with a private input that `repositories` leaves out.
     - name: Realise the CI dev shell
       shell: bash
       working-directory: ${{ inputs.codetracer-dir || github.workspace }}
@@ -367,7 +368,7 @@ runs:
             sleep $((attempt * 30))
           done
         }
-        retry_net nix flake prefetch-inputs || echo "nix flake prefetch-inputs failed or is unsupported; inputs are fetched lazily" >&2
+        bash "${CT_PROVISION_DIR}/ci/prefetch-flake-inputs.sh"
         # GC ROOTS FOR THE JOB'S DEV SHELLS, in RUNNER_TEMP (the runner empties
         # it when the job ends). `nix develop --command` replaces itself with
         # the command, so the store paths a long build runs from are rooted by
