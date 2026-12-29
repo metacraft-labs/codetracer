@@ -311,4 +311,28 @@ suite "the directory":
       p.close()
     check toSeq(walkDir(scratch / "cache/codetracer/git")).len == 0
 
+  test "there, the directory's place is CodeTracer's cache":
+    let repo = scratch / "plain"
+    var own = ownSettings(Reads[0])
+    while own.next.more: own.told(askNativeGit(repo, own.next.line))
+    let (arguments, line) = ownScriptArguments(own)
+    for (ctHome, xdg, place) in [
+        (scratch / "ct", scratch / "xdg", scratch / "ct/cache/git"),
+        ("", scratch / "xdg", scratch / "xdg/codetracer/git"),
+        ("ct", "xdg", scratch / "home/.cache/codetracer/git")]:
+      let env = gitProcessEnv(gckRead, Reads[0])
+      for (name, value) in line.env: env[name] = value
+      env["HOME"] = scratch / "home"
+      env["CODETRACER_HOME"] = ctHome
+      env["XDG_CACHE_HOME"] = xdg
+      let p = startProcess("sh", workingDir = repo, args = arguments, env = env,
+                           options = {poUsePath})
+      check p.outputStream.readAll() == plain(repo, Reads[0])
+      check p.waitForExit() == 0
+      p.close()
+      checkpoint(place)
+      check dirExists(place) and toSeq(walkDir(place)).len == 0
+      removeDir(scratch / "home"); removeDir(scratch / "ct"); removeDir(scratch / "xdg")
+    check not dirExists(repo / "ct") and not dirExists(repo / "xdg")
+
 removeDir(scratch)

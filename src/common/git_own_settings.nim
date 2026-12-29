@@ -252,9 +252,14 @@ proc ownCommandLine*(own: OwnSettings; directory: string): GitCommandLine =
   ownCommandLine(own, directory, own.args)
 
 const
+  # The directory's place is `ct_home.ctCacheDir`'s, there: `CODETRACER_HOME`,
+  # `XDG_CACHE_HOME`, the home; a relative value of either is ignored.
   OwnDirectoryScript = """
 umask 077
-base="${XDG_CACHE_HOME:-$HOME/.cache}/codetracer/git"
+base="$HOME/.cache/codetracer"
+case ${XDG_CACHE_HOME-} in /*) base="$XDG_CACHE_HOME/codetracer" ;; esac
+case ${CODETRACER_HOME-} in /*) base="$CODETRACER_HOME/cache" ;; esac
+base="$base/git"
 mkdir -p "$base" && directory="$(mktemp -d "$base/read-XXXXXX")" || exit 125
 trap 'rm -rf "$directory"' EXIT
 trap 'exit 125' HUP INT TERM
