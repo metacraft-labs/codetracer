@@ -112,9 +112,12 @@ check "without the job netrc: the header is kept" "blanked with no netrc for the
 	test "$(grep -c '^GIT_CONFIG_VALUE_0=' "$work/github_env")" = 0
 
 echo "refresh.sh leaves a blanked header blank"
+# The credential directory is this test's own: refresh.sh rewrites the one it is
+# given, and a CI job's holds the token that the job's later `nix` calls send.
+printf 'access-tokens = github.com=stale-token\n' >"$work/cred/nix-access-tokens.conf"
 refresh() {
 	: >"$work/github_env"
-	env HOME="$work" GITHUB_ENV="$work/github_env" GITHUB_WORKSPACE="$work/seed" NEW_TOKEN=new-token \
+	env HOME="$work" MCL_JOB_CREDENTIALS_DIR="$work/cred" GITHUB_ENV="$work/github_env" GITHUB_WORKSPACE="$work/seed" NEW_TOKEN=new-token \
 		GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/metacraft-labs/.extraHeader" \
 		GIT_CONFIG_VALUE_0="$1" bash .github/actions/refresh-github-token/refresh.sh >/dev/null
 }
@@ -124,6 +127,8 @@ check "a blank entry is not written back" "refresh.sh restored the header: $(cat
 refresh "AUTHORIZATION: basic $(basic stale-token)"
 check "a set entry is still refreshed" "refresh.sh no longer refreshes a set header" \
 	grep -qx "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic $(basic new-token)" "$work/github_env"
+check "the new token went into this test's credential directory" "refresh.sh wrote to another one" \
+	grep -qx "access-tokens = github.com=new-token" "$work/cred/nix-access-tokens.conf"
 
 echo
 if [ "$failures" -gt 0 ]; then
