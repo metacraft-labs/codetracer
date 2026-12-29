@@ -375,7 +375,8 @@ jobs:
           CT_VSCODE_SRC_CACHE: ${{ github.workspace }}/../ct-vscode-src-cache
 
   wasm-recordings:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['wasm-recordings']) }}
+    # Not for a pull request from a fork: this is our own machine.
+    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['wasm-recordings']) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: select
     name: WebAssembly boundary recording fixtures
     runs-on: [self-hosted, linux, x64]
@@ -384,24 +385,17 @@ jobs:
       CARGO_BUILD_JOBS: '2'
       GOMAXPROCS: '2'
     steps:
-      - name: Generate CI token
-        id: ci_token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
           persist-credentials: false
       - name: Setup dev env and lock-pinned recording dependencies
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
         with:
           env-flavor: nix
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
@@ -429,7 +423,8 @@ jobs:
         run: nix develop .#ci --command just verify-wasm-recordings
 
   dev-shell-hygiene:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['dev-shell-hygiene']) }}
+    # Not for a pull request from a fork: this is our own machine.
+    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['dev-shell-hygiene']) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: select
     runs-on: [self-hosted, linux, x64]
     # NEW, NO SAMPLE YET. Three gates that `shell-gate-coverage.sh` reported as
@@ -441,19 +436,11 @@ jobs:
     timeout-minutes: 45
     name: Dev shell hygiene and the local web front door
     steps:
-      - name: Generate CI token
-        id: ci_token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
           persist-credentials: false
 
       - name: Install Nix
@@ -462,7 +449,7 @@ jobs:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
 
       # Entering the dev shell from ANOTHER repository writes nothing there
       # (no `node_modules` link, no hook config): the header of
@@ -802,7 +789,8 @@ jobs:
         run: nix develop . --command just test-reprobuild-hcr-in-codetracer
 
   reprobuild-linux-smoke:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['reprobuild-linux-smoke']) }}
+    # Not for a pull request from a fork: this is our own machine.
+    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['reprobuild-linux-smoke']) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: select
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
     # 200-run window: 48 green, median 1.8m, max 5.1m -- measured before the
@@ -812,23 +800,10 @@ jobs:
     # time still in that build. 30m covers the slowest green with margin.
     timeout-minutes: 30
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        # GitHub free plan restricts org-level secrets with visibility
-        # ALL from being readable inside private repos, so we mint
-        # per-run installation tokens from the repo-local
-        # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
-        # secrets via the CI Token Provider GitHub App.
-        id: ci_token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
           # Do not leave the installation token in `.git/config` for the rest
           # of the job: these runners reuse their work tree. Nothing here needs
           # the persisted header -- `submodules:` is fetched by actions/checkout
@@ -843,7 +818,7 @@ jobs:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
 
       - name: Run Reprobuild Linux smoke
         run: nix develop . --command just test-reprobuild-linux-smoke
@@ -1530,19 +1505,6 @@ jobs:
     # green; the tail is the keyserver round trip.
     timeout-minutes: 15
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        # GitHub free plan restricts org-level secrets with visibility
-        # ALL from being readable inside private repos, so we mint
-        # per-run installation tokens from the repo-local
-        # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
-        # secrets via the CI Token Provider GitHub App.
-        id: ci_token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -1553,7 +1515,7 @@ jobs:
           # (`nix develop` is unaffected either way -- Nix's fetcher does not
           # read gitconfig; its credentials come from netrc/access-tokens.)
           persist-credentials: false
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
 
       - name: Install Nix
         # WITHOUT THIS, THIS JOB USES WHATEVER NIX THE RUNNER IMAGE SHIPS.
@@ -1573,7 +1535,7 @@ jobs:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
 
       - name: "Upload public key"
         # Only from a push to a signing branch: a pull request can change the
@@ -1600,19 +1562,6 @@ jobs:
     # 200-run window: 43 green, median 1.3m, max 5.6m. As above (~2.7x max).
     timeout-minutes: 15
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        # GitHub free plan restricts org-level secrets with visibility
-        # ALL from being readable inside private repos, so we mint
-        # per-run installation tokens from the repo-local
-        # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
-        # secrets via the CI Token Provider GitHub App.
-        id: ci_token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -1623,7 +1572,7 @@ jobs:
           # (`nix develop` is unaffected either way -- Nix's fetcher does not
           # read gitconfig; its credentials come from netrc/access-tokens.)
           persist-credentials: false
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
 
       - name: Install Nix
         # WITHOUT THIS, THIS JOB USES WHATEVER NIX THE RUNNER IMAGE SHIPS.
@@ -1643,7 +1592,7 @@ jobs:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
 
       - name: Upload script
         env:
@@ -4010,7 +3959,8 @@ jobs:
   # recording assertions into no-ops.
   # ---------------------------------------------------------------------------
   ct-test-release-gate:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['ct-test-release-gate']) }}
+    # Not for a pull request from a fork: this is our own machine.
+    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['ct-test-release-gate']) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: select
     # Moved -g2 -> -g1 as the counterweight to test-ui-tests-rr (22.1 min)
     # landing on -g2 in this same commit; without it the always-on subset skews
@@ -4027,23 +3977,11 @@ jobs:
     timeout-minutes: 45
     name: ct-test release gate (M16 provider matrix)
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        # GitHub free plan restricts org-level secrets with visibility ALL from
-        # being readable inside private repos, so we mint per-run installation
-        # tokens from the repo-local CI_TOKEN_PROVIDER_APP_ID +
-        # CI_TOKEN_PROVIDER_PRIVATE_KEY secrets via the CI Token Provider App.
-        id: ci_token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
           # Do not leave the installation token in `.git/config` for the rest
           # of the job: these runners reuse their work tree. Nothing here needs
           # the persisted header -- `submodules:` is fetched by actions/checkout
@@ -4058,7 +3996,7 @@ jobs:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
 
       - name: Provision dependency siblings from repro.lock
         # The gate's last two suites are ViewModel tests under
@@ -4068,8 +4006,7 @@ jobs:
         # because the action reaches ``repro`` through this repo's dev shell.
         uses: ./.github/actions/provision-repro-lock-siblings
         with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          gh-token: ${{ github.token }}
 
       - name: Run the M16 ct-test release gate
         # The ct_test sources import runquota_process; the dev shell exports
@@ -5915,16 +5852,6 @@ jobs:
     # logic were broken, not the mechanism that bounds the wait.
     timeout-minutes: 20
     steps:
-      - name: Mint installation token
-        # Org-scoped: it fetches the private siblings' pinned commits and, in
-        # record-store mode, clones the manifests repo.
-        id: ci_token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout
         # depth 2 so HEAD's first parent is present: record-store mode probes
         # it as the second candidate. Committed mode reads only HEAD's tree.
@@ -5940,6 +5867,17 @@ jobs:
           store="$(bash ci/verdict/workspace-lock-freshness.sh --print-lock-store)"
           echo "lock-store: ${store}"
           echo "lock_store=${store}" >> "$GITHUB_OUTPUT"
+
+      - name: Mint a token for the manifests repo (record-store only)
+        if: steps.store.outputs.lock_store == 'record-store'
+        id: ci_token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          owner: metacraft-labs
+          repositories: metacraft-manifests
+          permission-contents: read
 
       - name: Clone the manifests repo (record-store only)
         if: steps.store.outputs.lock_store == 'record-store'
@@ -5962,14 +5900,15 @@ jobs:
 
       - name: Assert this commit's workspace lock pins every declared sibling
         env:
-          GH_TOKEN: ${{ steps.ci_token.outputs.token }}
+          # Every sibling repro.lock pins is public.
+          GH_TOKEN: ${{ steps.ci_token.outputs.token || github.token }}
           LOCK_STORE: ${{ steps.store.outputs.lock_store }}
         run: |
           set -uo pipefail
           if [ "${LOCK_STORE}" = "committed" ]; then
             # The commit's own repro.lock, exactly as clone-siblings reads it.
             # --verify-remote fetches each pinned commit (shallow, treeless)
-            # from the url the lock records, with the installation token.
+            # from the url the lock records, with the token above.
             bash ci/verdict/workspace-lock-freshness.sh \
               --lock-store committed \
               --verify-remote \
