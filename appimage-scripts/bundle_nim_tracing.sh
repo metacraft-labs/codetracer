@@ -83,7 +83,9 @@ for binary in "${BINARIES[@]}"; do
 		case "${rpath_dir}" in
 		/nix/store/*-glibc-* | "") continue ;;
 		esac
-		for lib in "${rpath_dir}"/lib{pcre,ssl,crypto,gcc_s}.so*; do
+		# libgcc_s by its runtime name only: gcc's `libgcc_s.so` is a linker
+		# script, and build_appimage.sh patches every library in lib/.
+		for lib in "${rpath_dir}"/lib{pcre,ssl,crypto}.so* "${rpath_dir}"/libgcc_s.so.1; do
 			[ -f "${lib}" ] && cp -n -L "${lib}" "${APP_DIR}/lib/"
 		done
 	done

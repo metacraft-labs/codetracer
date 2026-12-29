@@ -59,6 +59,12 @@ case "${MODE}" in
 	nim_fork=$(nix build --no-link --print-out-paths "${ROOT_DIR}#packages.${SYSTEM}.nim-fork")
 	nimlangserver=$(nix build --no-link --print-out-paths "${ROOT_DIR}#packages.${SYSTEM}.nimlangserver")
 	bash "${ROOT_DIR}/appimage-scripts/bundle_nim_tracing.sh" "${app_dir}" "${nim_fork}" "${nimlangserver}"
+	# build_appimage.sh rewrites the RPATH of every library in lib/ afterwards
+	# and stops at a file that is none.
+	[ -e "${app_dir}/lib/libgcc_s.so.1" ] || fail "libgcc_s.so.1 was not bundled"
+	for lib in "${app_dir}"/lib/*.so*; do
+		patchelf --print-rpath "${lib}" >/dev/null 2>&1 || fail "${lib##*/} in lib/ is not a shared library"
+	done
 	# AppRun exactly as build_appimage.sh writes it, ending in `env` instead
 	# of `ct`.
 	env_bin=$(command -v env)
