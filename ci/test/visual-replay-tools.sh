@@ -50,14 +50,14 @@ mkdir -p "${license_dir}"
 	--license-file "${license_dir}/visual-replay-test.license.dat" \
 	--env-file "${license_dir}/visual-replay-test.env"
 
-# CT_VISUAL_REPLAY_TOOLS_PREBUILT=1: the job restored ct_gfx_player, its
-# companion and ct-mcr from the visual-replay-tools job (built once per run), so
-# they are not rebuilt here. Only that flag, never a binary merely being
+# CT_VISUAL_REPLAY_TOOLS_PREBUILT=1: an earlier step of this job built
+# ct_gfx_player, its companion and ct-mcr (the provide-visual-replay-tools
+# action), so they are not rebuilt here. Only that flag, never a binary merely being
 # present, skips the build: a persistent runner keeps an older build from
 # another revision in the same paths.
 if [ "${CT_VISUAL_REPLAY_TOOLS_PREBUILT:-}" = 1 ] && [ -x "${visual}/ct_gfx_player" ] &&
 	[ -x "${recorder}/ct_cli/ct_cli" ]; then
-	echo "visual-replay-tools: ct_gfx_player and ct-mcr are prebuilt (the visual-replay-tools job)"
+	echo "visual-replay-tools: ct_gfx_player and ct-mcr are prebuilt (an earlier step of this job)"
 	[ -x "${visual}/ct-native-replay" ] || cp "${native_replay}" "${visual}/ct-native-replay"
 else
 	(cd "${visual}" && CODETRACER_NATIVE_REPLAY="${native_replay}" "${quietly}" "ct_gfx_player and ct-mcr" nix develop --command bash -c \

@@ -84,7 +84,7 @@ export GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false
 # while `command -v python3` said yes throughout. Requirements are declared here
 # in the form `require-tools.sh` can actually check.
 lint_step "tools this stage invokes are present" \
-	bash ci/lib/require-tools.sh shellcheck bash just git python3 python3:yaml node awk diff sort comm timeout openssl sha256sum curl pre-commit prek direnv
+	bash ci/lib/require-tools.sh shellcheck bash just git python3 python3:yaml node awk diff sort comm timeout openssl sha256sum curl pre-commit prek direnv jq yq
 
 # In parallel, a few files per shellcheck: with `external-sources=true` every
 # script re-analyses what it sources, so single files take 10-30 s, and one
@@ -402,6 +402,9 @@ lint_step "contract suite: the sibling Cargo.lock guard runs on agents" \
 lint_step "workflow files stay under GitHub's size limit" \
 	bash ci/test/workflow-file-size-test.sh
 
+lint_step "third-party actions are named by their full commits" \
+	bash ci/test/action-pins-test.sh
+
 # A CI job runs a scenario lane in shards (SCENARIO_LANE_SHARD); the shards
 # must cover the lane exactly, or a scenario silently stops running.
 lint_step "scenario lane shards cover their lane exactly" \
@@ -498,10 +501,8 @@ lint_step "a short ct-build products download is retried" \
 lint_step "the Windows bootstrap cannot open the PowerShell debugger" \
 	bash ci/test/windows-debugger-guard-test.sh
 
-# A shard that uses the visual replay tools waits for their artifact itself,
-# and stops waiting when the tools job failed or the bound passes.
-lint_step "a shard waits for the visual replay tools only while waiting can help" \
-	bash ci/test/wait-for-run-artifact-test.sh
+lint_step "a filtered dispatch runs the jobs and legs it names" \
+	bash ci/test/ci-job-select-test.sh
 
 # Every job that hands trace-format-nim codetracer's libraries lists
 # libs/nim-result last, so `import results` is not stew's legacy copy.

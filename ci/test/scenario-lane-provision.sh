@@ -9,8 +9,8 @@
 # the codetracer checkout. What the job does not build here: `ct` and
 # replay-server (build-once's src/build-debug-repro, restored from the
 # ct-build job, where the stages and the Playwright binding look first), and
-# ct-native-replay, ct_gfx_player and ct-mcr (restored from the
-# visual-replay-tools job, or built by ci/test/visual-replay-tools.sh).
+# ct-native-replay, ct_gfx_player and ct-mcr (built by
+# ci/test/visual-replay-tools.sh).
 #
 #   beam    the BEAM recorder in its target/debug, with elixir and erl from
 #           ITS dev shell appended to $GITHUB_PATH (codetracer's dev shell

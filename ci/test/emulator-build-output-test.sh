@@ -155,6 +155,19 @@ silent "a build that passes"
 left="$(find "$crate/target" -name 'mcr-emulator-build.*')"
 if [ -z "$left" ]; then ok "a build that passes leaves no log"; else fail "a build that passes left $left"; fi
 
+echo "== the library on its own (ci/build/emulator-library.sh)"
+mkdir -p "$work/dest" "$work/none"
+build none true bash ci/build/emulator-library.sh "$work/dest"
+if [ "$rc" -eq 0 ] && [ "$(find "$work/dest" -type f -printf '%f\n' | sed 's/\.[a-z]*$//')" = libmcr_emulator ]; then
+	ok "it builds the library and puts it, and nothing else, in the folder named"
+else
+	fail "exit $rc, in the folder: $(ls "$work/dest"); $(tail -n 3 "$work/out")"
+fi
+silent "the library alone"
+build compiler true bash ci/build/emulator-library.sh "$work/none"
+if [ "$rc" -ne 0 ] && [ -z "$(ls "$work/none")" ]; then ok "a failed compile fails it and leaves no library"; else fail "a failed compile: exit $rc, in the folder: $(ls "$work/none")"; fi
+silent "the library alone, failing"
+
 [ "$failures" -eq 0 ] || {
 	echo "emulator-build-output-test: $failures check(s) failed"
 	exit 1

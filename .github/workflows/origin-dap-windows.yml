@@ -63,7 +63,7 @@ jobs:
 
       - name: Generate CI token
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
@@ -75,7 +75,7 @@ jobs:
       # fallback, the next step proves it, and the step after fetches only the
       # submodules this job uses. ci/test/origin-dap-gate.sh holds all three.
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: false
           token: ${{ steps.ci_token.outputs.token }}
@@ -112,7 +112,7 @@ jobs:
         # Written by origin-dap-windows-toolchain on scheduled and dispatched
         # runs. A miss is not an error here: env.ps1 then installs the
         # components itself.
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}\ct-diy
           key: windows-diy-origin-dap-v3-${{ hashFiles('non-nix-build/windows/toolchain-versions.env', 'non-nix-build/windows/ensure-*.ps1') }}
@@ -172,7 +172,7 @@ jobs:
         # so a restore before it (gzip) never matched a store saved after it
         # (zstd), and every run missed (runs 45736854050 and 45775567755).
         id: sccache_cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}\sccache
           key: sccache-db-backend-windows-v2-origin-dap-windows-${{ hashFiles('non-nix-build/windows/toolchain-versions.env', 'non-nix-build/windows/ensure-*.ps1') }}-${{ hashFiles('src/db-backend/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -181,7 +181,7 @@ jobs:
             sccache-db-backend-windows-v2-origin-dap-windows-${{ hashFiles('non-nix-build/windows/toolchain-versions.env', 'non-nix-build/windows/ensure-*.ps1') }}-
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable on 2026-12-29
 
       - name: Provision verified origin-DAP toolchain
         shell: powershell
@@ -267,7 +267,7 @@ jobs:
 
       - name: Restore the locked Python recorder's wheel
         id: recorder_wheel_cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}\py-recorder-wheel
           key: ${{ steps.recorder_wheel.outputs.key }}
@@ -317,7 +317,7 @@ jobs:
 
       - name: Save the locked Python recorder's wheel
         if: steps.recorder_wheel_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}\py-recorder-wheel
           key: ${{ steps.recorder_wheel.outputs.key }}
@@ -378,7 +378,7 @@ jobs:
 
       - name: Save db-backend's compiler cache
         if: always() && steps.sccache_stats.outputs.misses != '' && steps.sccache_stats.outputs.misses != '0'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ${{ runner.temp }}\sccache
           key: sccache-db-backend-windows-v2-origin-dap-windows-${{ hashFiles('non-nix-build/windows/toolchain-versions.env', 'non-nix-build/windows/ensure-*.ps1') }}-${{ hashFiles('src/db-backend/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}

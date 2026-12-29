@@ -1475,3 +1475,7 @@ src/frontend/viewmodel/tests/unit/plat8-io-mutation-control.sha256	ci/test/sdk-f
 # 2026-12-28, the sessions-bar fit moved to src/common/view_vocabulary: one import
 # line of each subject below changed and nothing else in it.
 src/frontend/gpui/tests/plat20-mutation-control.sha256	src/frontend/gpui/window_geometry.nim	0b7d1df71d6c7668de576db718300187b0d94441f14b0ef722c2fea139b3a553	7d7feb29aedf491cb08fe70f84803629f776c45d015757230c2528c86c6ba46c
+
+# The plugin process counts are read from /proc, by program (running_pids.nim); the
+# re-grade of the plat81 control is owed.
+src/frontend/tui/tests/plat81-plugin-process-mutation-control.sha256	src/frontend/tui/tests/real_terminal/test_plat81_plugin_processes_pty.nim	9c92c525f723ff9a72a66377111f71cd74dedc5ec095144d834e7ed130de535a	1915c26a9c86959af89c53555cdfe3e646f7349bc191851ad40eea6d5637fb16

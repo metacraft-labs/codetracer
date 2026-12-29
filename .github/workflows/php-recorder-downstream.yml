@@ -163,7 +163,7 @@ jobs:
       - name: Checkout the recorder under test (the workspace root)
         # `github.sha` inside a reusable workflow is the CALLER's commit: the
         # pushed commit, or the pull request's merge commit.
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ github.sha }}
           token: ${{ steps.ci_token.outputs.token }}
