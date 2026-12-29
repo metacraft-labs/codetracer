@@ -4768,15 +4768,30 @@ jobs:
           persist-credentials: false
 
       - name: Is the pull request still open?
-        # It may have been closed during the build. Its preview is then removed
-        # already, and must not come back. A pull request closed after this
-        # step is cleaned up after this job: both hold the same group.
+        # It may have been closed during the build. Its preview must then not
+        # come back. A pull request closed after this step is cleaned up after
+        # this job: both hold the same group.
         if: ${{ github.event_name == 'pull_request' }}
         id: pr
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: ./ci/deploy/docs-preview-comment.sh is-open "$PR_NUMBER" >>"$GITHUB_OUTPUT"
+
+      - name: Remove the preview of a closed pull request
+        # Usually docs-preview-cleanup.yml has done it, and this changes
+        # nothing. But a group keeps only its newest waiting run, so this job
+        # may have replaced a cleanup that was still waiting.
+        if: ${{ steps.pr.outputs.open == 'false' }}
+        env:
+          DEPLOY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCS_DEPLOY_CHANNEL: preview-cleanup
+          DOCS_DEPLOY_PR: ${{ github.event.pull_request.number }}
+          DOCS_DEPLOY_BRANCH: ${{ github.event.pull_request.base.ref }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ./ci/deploy/docs.sh
+          ./ci/deploy/docs-preview-comment.sh removed "$DOCS_DEPLOY_PR"
 
       - name: Publish the built book
         # docs.sh says what it reads of the build and what it refuses.
