@@ -5735,7 +5735,8 @@ test-identity-live-device-grant:
 # `test-lane-coverage.sh` would never have asked for a lane for it.
 # Plugins' TLS connections (PLAT-8): a real TLS server, certificates minted per
 # run, a plugin connecting through `connectTcp(tls = true)`; the chain AND the
-# name are checked. Needs `openssl` and `python3`.
+# name are checked. The Agent Harbor source likewise, against a server whose
+# certificate names another host. Needs `openssl`, `python3` and `unshare`.
 test-plugin-tls:
   #!/usr/bin/env bash
   set -euo pipefail
