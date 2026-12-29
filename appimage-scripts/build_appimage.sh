@@ -62,18 +62,8 @@ EOF
 
 # ruby recorder — prefer sibling repo, fall back to submodule (deprecated)
 WORKSPACE_ROOT="$(cd "${ROOT_PATH}/.." 2>/dev/null && pwd)"
-if [ -d "${WORKSPACE_ROOT}/codetracer-ruby-recorder" ]; then
-	cp -Lr "${WORKSPACE_ROOT}/codetracer-ruby-recorder" "${APP_DIR}/"
-elif [ -d "${ROOT_PATH}/libs/codetracer-ruby-recorder" ]; then
-	cp -Lr "${ROOT_PATH}/libs/codetracer-ruby-recorder" "${APP_DIR}/"
-else
-	echo "WARNING: codetracer-ruby-recorder not found; AppImage will lack Ruby tracing support"
-fi
-
-# Make the ruby recorder discoverable via PATH (in ${APP_DIR}/bin/)
-if [ -x "${APP_DIR}/codetracer-ruby-recorder/gems/codetracer-ruby-recorder/bin/codetracer-ruby-recorder" ]; then
-	ln -sf "../codetracer-ruby-recorder/gems/codetracer-ruby-recorder/bin/codetracer-ruby-recorder" "${APP_DIR}/bin/codetracer-ruby-recorder"
-fi
+bash "${ROOT_PATH}"/appimage-scripts/bundle_ruby_recorder.sh "${APP_DIR}" \
+	"${WORKSPACE_ROOT}/codetracer-ruby-recorder" "${ROOT_PATH}/libs/codetracer-ruby-recorder"
 
 CURRENT_NIX_SYSTEM=$(nix eval --impure --raw --expr 'builtins.currentSystem')
 CURRENT_ARCH=$(uname -m)
@@ -624,6 +614,11 @@ done
 # program that prints them is the one the image ships, started as a user
 # starts it.
 sh "${ROOT_PATH}"/scripts/release/ct-stage-completion.sh "${APP_DIR}/usr/share" "${APP_DIR}/AppRun"
+
+# Each bundled recorder records a program, or there is no package. On the
+# finished tree: the library paths are rewritten and the wrappers are in place.
+# The .deb and .rpm carry this tree (scripts/release/ct-build-packages.sh).
+bash "${ROOT_PATH}"/appimage-scripts/check_recorders.sh "${APP_DIR}"
 
 # Measure the staged tree before it is sealed. This is the only moment the
 # artefact's contents are readable without unpacking a squashfs: `cleanup` on

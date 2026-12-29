@@ -4522,6 +4522,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: nix develop .#devShells.x86_64-linux.default --command just test-packaged-io-mon-capture
 
+      - name: No Linux package is made without its recorders
+        # The check `appimage-scripts/build_appimage.sh` runs on its finished
+        # tree, on a small tree with the real recorders: it passes, and it
+        # fails without each of them, without the Ruby recorder's native
+        # extension and with a wazero built without cgo.
+        if: ${{ !cancelled() }}
+        run: nix develop .#devShells.x86_64-linux.default --command just test-appimage-recorders-check
+
       - name: Show the pinned conformance walk
         # The lane prints one headline per suite; this re-runs the walker the
         # lane already built, so the log names the pin it walked and its case
