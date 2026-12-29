@@ -280,8 +280,14 @@ LL_CROSS_REF_BG = mix-ink(colors-ui-surface-base-panel, colors-editor-action-pri
 // Shared design-system syntax tokens (`colors-editor-syntax-*`) for C,
 // disassembly, and circuit opcode spans inside `.low-level-code`.
 .low-level-code
-  .ll-tok-muted
-    opacity: 0.52
+  // Quiet text (generated-C bookkeeping calls, a disassembly line's trailing
+  // note, the "<no instructions>" placeholder) takes the caption grey at full
+  // strength, as the "<no step id>" placeholder beside it and the TUI / GPUI
+  // panes do. It was its syntax colour at 52 % opacity: 1.8:1 for the
+  // placeholder, 2.7:1 for keywords and numbers, under AA's 4.5:1 (D-78's
+  // floor; part123). Two classes, so it outranks the syntax colours below.
+  .ll-tok.ll-tok-muted
+    color: colors-ui-text-primary-caption
 
   .ll-tok-tcKeyword
     color: colors-editor-syntax-keyword

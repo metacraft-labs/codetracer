@@ -1994,6 +1994,19 @@ the same fix (Nikolay, 2026-12-17): the body text dims to 60 % (was 50 %,
 4.47:1; now about 5.8:1), and coloured words (green 2.4:1, yellow 2.88:1)
 show in that dimmed body colour until printed.
 
+The Instructions (low-level code) panel's quiet text failed it too, in both
+themes (Nikolay, 2026-12-29, part123): the `<no instructions>` placeholder,
+generated-C bookkeeping calls and a disassembly line's trailing note were
+their syntax colour at 52 % opacity (placeholder 1.8:1 dark / 2.1:1 light,
+keywords and numbers 2.7:1, the best 4.7:1). Quiet text now takes the
+caption grey at full strength (7.1:1 dark, 6.0:1 light), as the
+`<no step id>` placeholder beside it and the TUI and GPUI panes already did.
+
+```guard
+src/frontend/styles/components/low_level_code.styl :: .ll-tok.ll-tok-muted
+src/frontend/styles/components/low_level_code.styl :: color: colors-ui-text-primary-caption
+```
+
 **Standing rule, now checked (Nikolay, 2026-12-19).** Every panel's empty
 message sits in the middle of the panel: centred across, and centred down the
 space the panel's header rows (toolbar, search, column headings) leave above
