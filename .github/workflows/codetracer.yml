@@ -4716,7 +4716,17 @@ jobs:
           CT_BOOK_ISONIM_REQUIRED: "1"
         run: nix develop path:docs/book-isonim/shell --command just test-book-isonim
 
-      - env:
+      - name: Build the book
+        # A step of its own, without DEPLOY_TOKEN: the build compiles and runs
+        # the siblings' code.
+        env:
+          DOCS_DEPLOY_PR: ${{ github.event.pull_request.number }}
+        run: nix develop path:docs/book-isonim/shell --command ./ci/deploy/docs.sh build
+
+      - name: Publish the built book
+        # Runs git and docs.sh, nothing of the build and nothing of the
+        # siblings; docs.sh says what it reads and what it refuses.
+        env:
           # docs.sh reads AND pushes gh-pages with this (the job's GITHUB_TOKEN +
           # the contents:write permission above) -- the same reliable mechanism
           # the isonim/isonim-docs docs deploys use. It is now used for both
@@ -4741,12 +4751,7 @@ jobs:
           # published path comes from the event payload GitHub itself
           # populated.
           DOCS_DEPLOY_PR: ${{ github.event.pull_request.number }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git config init.defaultBranch main
-
-          nix develop path:docs/book-isonim/shell --command ./ci/deploy/docs.sh
+        run: nix develop path:docs/book-isonim/shell --command ./ci/deploy/docs.sh publish
 
       - name: Link the preview from the pull request
         # Only on a pull request, and only after the publish above succeeded --
