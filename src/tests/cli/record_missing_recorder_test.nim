@@ -258,7 +258,9 @@ type
     ## A Python program and three stand-in recorders for it.  Each appends the
     ## command line it was asked to RECORD with to ``log``, under its own name.
     dir, home, program, log: string
-    interpreter: string   ## answers `ct`'s import check, records with `-m`
+    interpreter: string
+      ## answers `ct`'s import check, and records when it is given the program
+      ## text that starts the recorder's module; logged as "interpreter module"
     standalone: string    ## a recorder executable that is not on PATH
     pathDir: string       ## a PATH holding `codetracer-python-recorder`
 
@@ -281,15 +283,22 @@ proc pythonFixture(dir: string, staleVersion = 0): PythonFixture =
     createDir(exe.parentDir)
     # The version is answered only through the arguments the real command
     # needs, so an interpreter asked for its OWN version is told apart.
-    let prefix = if name == "interpreter": "-m codetracer_python_recorder " else: ""
+    let ownVersion =
+      if name == "interpreter": "Python 3.12" else: name & "-recorder 9.9"
     writeFile(exe, "#!/bin/sh\n" &
+      "who='" & name & "'; version='" & ownVersion & "'\n" &
       "if [ \"$1\" = \"-c\" ]; then\n" &
-      "  echo 'CODETRACER_PYTHON_RECORDER_CHECK::{\"status\": \"ok\"}'; exit 0\n" &
+      "  case \"$2\" in\n" &
+      "    *CODETRACER_PYTHON_RECORDER_CHECK::*)\n" &
+      "      echo 'CODETRACER_PYTHON_RECORDER_CHECK::{\"status\": \"ok\"}'; exit 0;;\n" &
+      "    *'from codetracer_python_recorder.cli import main'*)\n" &
+      "      who='" & name & " module'; version='" & name & "-recorder 9.9'\n" &
+      "      shift 2;;\n" &
+      "    *) echo \"unexpected program text: $2\"; exit 4;;\n" &
+      "  esac\n" &
       "fi\n" &
-      "if [ \"$*\" = \"" & prefix & "--version\" ]; then echo '" & name &
-        "-recorder 9.9'; exit 0; fi\n" &
-      "if [ \"$1\" = \"--version\" ]; then echo 'Python 3.12'; exit 0; fi\n" &
-      "echo \"" & name & " $*\" >> " & quoteShell(result.log) & "\n" &
+      "if [ \"$*\" = \"--version\" ]; then echo \"$version\"; exit 0; fi\n" &
+      "echo \"$who $*\" >> " & quoteShell(result.log) & "\n" &
       "out=\"\"\n" &
       "while [ $# -gt 0 ]; do\n" &
       "  if [ \"$1\" = \"--out-dir\" ]; then out=\"$2\"; fi\n" &
@@ -616,7 +625,7 @@ suite "ct record missing-recorder diagnostics":
       if ran.len == 1:
         check ran[0].startsWith(expected & " ")
         check "--out-dir" in ran[0]
-        check ("-m codetracer_python_recorder" in ran[0]) == (expected == "interpreter")
+        check ran[0].startsWith("interpreter module ") == (expected == "interpreter")
 
   test "Python: a wrong CODETRACER_PYTHON_RECORDER_PATH is an error naming it, not a fall-through":
     require fileExists(ct)
@@ -720,6 +729,22 @@ suite "ct record missing-recorder diagnostics":
     # The recorder's version, not the interpreter's.
     check (fx.interpreter & " -m codetracer_python_recorder --version` reports: " &
            "interpreter-recorder 9.9") in output
+    check "first on PATH" notin output
+    # `ct` starts the module with a program text; that is not for reading.
+    check "sys.path" notin output
+
+  test "Python: a stale recorder named by the override is not blamed on PATH":
+    require fileExists(ct)
+    let fx = pythonFixture(scratch / "python-stale-override", staleVersion = 4)
+    let (output, exitCode) = runWithoutRecorders(
+      ct, fx.program, fx.dir / "out", emptyDir,
+      setVars = @[("CODETRACER_HOME", fx.home),
+                  ("CODETRACER_PYTHON_RECORDER_PATH", fx.standalone)])
+    checkpoint("ct output:\n" & output)
+    check exitCode != 0
+    check "the recorder is out of date" in output
+    check "override-recorder 9.9" in output
+    check "set CODETRACER_PYTHON_RECORDER_PATH=" in output
     check "first on PATH" notin output
 
   test "no trace is registered for a recording that never happened":

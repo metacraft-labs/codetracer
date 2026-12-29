@@ -819,7 +819,8 @@ command -v ct-native-replay &>/dev/null && export CODETRACER_RR_BACKEND_PRESENT=
 command -v wazero &>/dev/null && export CODETRACER_WASM_RECORDER_PRESENT=1
 
 # Note: `ct` runs the Python recorder as a module of
-# CODETRACER_PYTHON_INTERPRETER (exported above), and falls back to a
+# CODETRACER_PYTHON_INTERPRETER (exported above only when the recorder's
+# checkout and its venv are both there), and falls back to a
 # codetracer-python-recorder on PATH only when no interpreter is named
 # (src/ct/trace/python_recorder.nim). The venv setup in the nix shell hook
 # handles installing the module.

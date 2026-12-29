@@ -304,7 +304,7 @@ given `--allow-host-source-reads`.
 | Variable                        | Description                                                             |
 | ------------------------------- | ----------------------------------------------------------------------- |
 | `CODETRACER_PYTHON_INTERPRETER` | Path to the Python interpreter for recording                            |
-| `CODETRACER_PYTHON_RECORDER_PATH` | Path to a `codetracer-python-recorder` executable to use instead of the recorder installed for the interpreter |
+| `CODETRACER_PYTHON_RECORDER_PATH` | Absolute path to a `codetracer-python-recorder` executable to use instead of the recorder installed for the interpreter |
 | `CODETRACER_NOIR_EXE_PATH`      | Path to the Noir tracer binary                                          |
 | `CODETRACER_WASM_VM_PATH`       | Path to the WASM VM binary (wazero)                                     |
 | `CODETRACER_RECORDING`          | Set to `1` during recording                                             |

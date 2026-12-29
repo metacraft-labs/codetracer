@@ -16,13 +16,15 @@
 ## The order:
 ##
 ## 1. ``CODETRACER_PYTHON_RECORDER_PATH``, an executable.  When it is set it
-##    decides: a path that does not exist or is not executable is an error
-##    naming the variable, never a reason to try the next step.  A DIRECTORY is
+##    decides: a path that is relative, does not exist or is not executable is
+##    an error naming the variable, never a reason to try the next step.  (A
+##    relative path would name another file in each directory `ct` is run
+##    from.)  A DIRECTORY is
 ##    the exception.  Test and CI tooling uses the same variable for the
 ##    recorder's repository, so it is an answer to another question: it is
 ##    reported (``PythonRecorder.note``) and the search goes on.
-## 2. ``<interpreter> -m codetracer_python_recorder``, when the interpreter
-##    can import the module.  An interpreter the user NAMED (an environment
+## 2. The module ``codetracer_python_recorder`` of an interpreter that can import
+##    it, started by ``PythonRecorderLauncher``.  An interpreter the user NAMED (an environment
 ##    variable, or ``db-backend-record --python-interpreter``) also decides:
 ##    recording under a different Python than the one asked for would be the
 ##    same silent fall-through.
@@ -42,12 +44,73 @@ const
   PythonRecorderModule* = "codetracer_python_recorder"
   PythonRecorderCommandName* = "codetracer-python-recorder"
   PythonRecorderEnvVar* = "CODETRACER_PYTHON_RECORDER_PATH"
+  InterpreterOption = "--python-interpreter"
   PythonInterpreterEnvVars* = [
     "CODETRACER_PYTHON_INTERPRETER",
     "PYTHON_EXECUTABLE",
     "PYTHONEXECUTABLE",
     "PYTHON"
   ]
+  PythonWithoutCwd = """
+import sys
+cwd_first = sys.path[:1] == [""]
+if cwd_first:
+    del sys.path[0]
+"""
+    ## What every program `ct` passes to ``python -c`` starts with.  ``-c`` and
+    ## ``-m`` put the current directory first on ``sys.path``.  It is there for
+    ## the recorded program's own files; the recorder's modules are loaded
+    ## without it.  ``sys`` is built in, so importing it needs no path.
+    ## ``cwd_first`` is false when the user has already switched that
+    ## entry off (``PYTHONSAFEPATH``).
+  PythonRecorderLateImports = """
+def _ct_load_early(name):
+    try:
+        __import__(name)
+    except ImportError:
+        sys.modules[name] = None
+_ct_load_early("pkgutil")
+if "--unittest" in sys.argv:
+    _ct_load_early("unittest")
+if "--pytest" in sys.argv:
+    _ct_load_early("pytest")
+    for _ct_plugin in getattr(sys.modules.get("_pytest.config"), "default_plugins", ()):
+        _ct_load_early("_pytest." + _ct_plugin)
+    for _ct_name in ("pdb", "readline", "pygments"):
+        _ct_load_early(_ct_name)
+"""
+    ## The modules the recorder imports only after it has started, while the
+    ## current directory is back on ``sys.path``: loaded here, before it is.
+    ## A submodule is found through its package, so only top-level names are
+    ## listed.  Measured with codetracer-python-recorder 0.3.0 and pytest 8.4
+    ## (the modules new in ``sys.modules`` between this point and the end of a
+    ## recording, on the normal, error and exit paths): ``pkgutil`` (``runpy``,
+    ## when the program starts); ``unittest`` for ``--unittest``; for
+    ## ``--pytest``, pytest, its built-in plugins, and what they load while
+    ## running (``pdb``, ``readline``, ``pygments``).  A module that cannot be
+    ## imported is recorded as missing (``None``), so the later import fails
+    ## the same way as the early one.
+    ## Third-party pytest plugins are not loaded here: that would bypass
+    ## ``-p no:<plugin>`` and ``PYTEST_DISABLE_PLUGIN_AUTOLOAD``.
+    ## ``python_recorder_test`` checks the list against the installed recorder.
+  PythonRecorderLauncher* = PythonWithoutCwd & """
+from codetracer_python_recorder.cli import main
+""" & PythonRecorderLateImports & """
+if cwd_first:
+    import os
+    sys.path.insert(0, os.getcwd())
+sys.argv[0] = "codetracer-python-recorder"
+sys.exit(main())
+"""
+    ## ``python -m codetracer_python_recorder``, except that the current
+    ## directory is off ``sys.path`` while the recorder's own modules load.  It
+    ## is then put back where ``-m`` has it, because the program or the tests
+    ## being recorded may be found through it.  ``cli.main`` is also what the
+    ## ``codetracer-python-recorder`` command calls.
+    ##
+    ## Not ``python -P -m``: ``-P`` stays in force for the recorded program,
+    ## which then cannot import a file beside it, and Python before 3.11 does
+    ## not know the option.
   PythonRecorderCheckPrefix* = "CODETRACER_PYTHON_RECORDER_CHECK::"
     ## Marks the import check's answer in the interpreter's output, which may
     ## also carry whatever the user's site customisation prints.
@@ -131,7 +194,7 @@ proc resolvePythonInterpreter(named: string): PythonInterpreter =
   ## ``named`` is the ``--python-interpreter`` value ("" when not given).  A
   ## named interpreter must resolve; the search of ``PATH`` is only for a user
   ## who named none.
-  var candidates: seq[(string, string)] = @[("--python-interpreter", named)]
+  var candidates: seq[(string, string)] = @[(InterpreterOption, named)]
   for envName in PythonInterpreterEnvVars:
     candidates.add((envName, getEnv(envName, "")))
 
@@ -154,7 +217,7 @@ proc resolvePythonInterpreter(named: string): PythonInterpreter =
 proc checkModule(interpreter: string): ModuleCheck =
   ## Ask ``interpreter`` to import the recorder.  Importing, rather than only
   ## finding it, is what catches an extension built for another Python.
-  let script = """
+  let script = PythonWithoutCwd & """
 import importlib, importlib.util, json, traceback
 
 result = {"status": "ok"}
@@ -199,11 +262,30 @@ print("$2" + json.dumps(result))
   # No answer at all: not a Python 3, or it died before the `print`.
   ModuleCheck(status: msError, diagnostics: lines.join("\n"))
 
+proc overrideExecutable(path: string): string =
+  ## The file that starting ``path`` runs.  On Windows a program is usually
+  ## named without its extension, and ``fileExists`` does not add one.
+  when defined(windows):
+    if not fileExists(path):
+      for extension in ExeExts:
+        if fileExists(path & "." & extension):
+          return path & "." & extension
+  path
+
 proc overrideProblem(path: string): string =
   ## Why ``path``, which is not a directory, cannot be started as the recorder;
   ## "" when it can.
+  if not path.isAbsolute:
+    return "that is a relative path, which would name another file in each " &
+      "directory `ct` is run from"
   if not fileExists(path):
     return "there is no such file"
+  when defined(windows):
+    # Windows has no executable bit (`getFilePermissions` always reports one):
+    # the extension decides.
+    let extension = path.splitFile.ext.strip(chars = {'.'}).toLowerAscii
+    if extension notin ExeExts:
+      return "that is not a program (.exe, .cmd or .bat)"
   try:
     if {fpUserExec, fpGroupExec, fpOthersExec} * getFilePermissions(path) == {}:
       return "that file is not executable"
@@ -215,14 +297,15 @@ func overridePath(value: string): string =
   stripEnclosingQuotes(value.strip())
 
 proc resolveOverride(value: string): PythonRecorder =
-  let path = expandTilde(overridePath(value))
+  let path = overrideExecutable(expandTilde(overridePath(value)))
   let problem = overrideProblem(path)
   if problem.len == 0:
-    return PythonRecorder(command: RecorderCommand(exe: absolutePath(path)))
+    return PythonRecorder(
+      command: RecorderCommand(exe: path, fromOverride: true))
   PythonRecorder(errorLines: @[
     "error: " & PythonRecorderEnvVar & " is set to '" & value & "', but " &
       problem & ".",
-    "help: set it to the recorder's executable (a file named `" &
+    "help: set it to the absolute path of the recorder's executable (a file named `" &
       PythonRecorderCommandName & "` in the `bin` directory of the Python " &
       "environment it is installed in), or unset it to use the recorder " &
       "installed for your Python interpreter."])
@@ -256,7 +339,8 @@ proc resolveInstalled(namedInterpreter: string): PythonRecorder =
     if check.status == msPresent:
       return PythonRecorder(
         command: RecorderCommand(exe: interpreter.path,
-                                 args: @["-m", PythonRecorderModule]),
+                                 args: @["-c", PythonRecorderLauncher],
+                                 shownArgs: @["-m", PythonRecorderModule]),
         interpreter: interpreter.path)
 
   if interpreter.namedBy.len == 0:
@@ -277,7 +361,11 @@ proc resolveInstalled(namedInterpreter: string): PythonRecorder =
     if check.diagnostics.len > 0:
       result.errorLines.add(check.diagnostics)
     result.errorLines.add(
-      if interpreter.namedBy.len > 0:
+      if interpreter.namedBy == InterpreterOption:
+        # `ct` passes the interpreter it has chosen, so the user may never
+        # have typed the option.
+        "note: that interpreter was passed to `db-backend-record`."
+      elif interpreter.namedBy.len > 0:
         "note: that interpreter was chosen by " & interpreter.namedBy & "."
       else:
         "note: that interpreter was found on PATH, and no `" &
