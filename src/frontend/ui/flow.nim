@@ -89,7 +89,7 @@ from ../viewmodel/viewmodels/flow_layout import
   FlowSourceToken, tokenizeSourceExpressions, passOfStep,
   stepIndexForTicks, orderIterationSteps, activeLoopBodyLineVisibility, firstBodyStepIn,
   closestIterationStepCount, FlowLayoutLoop, FlowLayoutStep, FlowLayoutWindow,
-  FlowLayoutEvent, FlowValueText, groupStepsByLine,
+  FlowLayoutEvent, FlowValueText, groupStepsByLine, passStepForLine, NoStep,
   textOf, truncatedOf, tooltipOf
 from isonim/web/dom_api import nil
 
@@ -4128,12 +4128,15 @@ proc getClosestIterationStepCount*(self: FlowComponent, loop: FlowLayoutLoop, st
     FlowLayoutLoop(stepCounts: loop.stepCounts), stepCount)
 
 proc updateIterationStepCount*(self: FlowComponent, line: int, stepCount: int, loopId: int, iteration: int): int =
-  var table = self.flow.passTable(loopId, iteration)
-
-  if table.hasKey(line):
-    return table[line]
-  else:
+  ## `flow_layout.passStepForLine`: the selected pass's step for `line`, and
+  ## NO_STEP_COUNT for a line of this loop that the pass did not run. It used
+  ## to fall back to `stepCount`, the step the tick search chose, which for
+  ## such a line is a step of another pass: its value stood beside the code as
+  ## if it were this pass's.
+  if self.flow.isNil:
     return stepCount
+  let chosen = passStepForLine(self.flow[], loopId, iteration, line, stepCount)
+  if chosen == NoStep: NO_STEP_COUNT else: chosen
 
 proc getCurrentStepCount*(self: FlowComponent, line: int): int =
   try:
