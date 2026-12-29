@@ -173,9 +173,10 @@ A push to `main` publishes nothing. All channels commit to the same `gh-pages`
 branch and each run replaces **only its own subtree**, so the other channels
 survive untouched; the deploy is a fast-forward push, never a force-push.
 
-CI builds and publishes in two steps. `docs.sh build` compiles and runs code
-from the book's siblings, so it refuses to start while the publishing token is
-set. `docs.sh publish` has the token and runs git and the script itself. It
+CI builds and publishes in two jobs. `build-docs` runs `docs.sh build`, which
+compiles and runs code from the book's siblings, so it only has a token that
+reads. `publish-docs` downloads the result on another machine and runs
+`docs.sh publish` with the token that writes. That
 refuses a build for another channel or commit, and one that holds links, special
 files, anything called `.git` or another channel's directory.
 

@@ -42,14 +42,17 @@ set -euo pipefail
 # now the SAFER behaviour rather than the riskier one.
 #
 # TWO PHASES. Building runs the code of the book's siblings, publishing holds
-# a token that can write to this repository, and CI keeps the two apart:
+# a token that can write to this repository, and CI keeps the two apart, in
+# two jobs on two machines:
 #
 #   docs.sh build     builds, and refuses to start while DEPLOY_TOKEN is set
 #   docs.sh publish   publishes that build and runs nothing of it. It reads
 #                     docs/book-isonim/public, docs/book/book-old (released
 #                     channel only) and the note `build` left about what it
 #                     built, and refuses a tree that could lead it elsewhere
-#                     (see `check_build_tree`)
+#                     (see `check_build_tree`). DOCS_DEPLOY_BUILT names the
+#                     folder that holds the build in place of docs/: where the
+#                     publishing job downloaded it, outside its checkout
 #
 # Without a phase the script does both, for a rehearsal or a cleanup.
 #
@@ -262,7 +265,11 @@ fi
 
 # What `build` built, for `publish` to compare: a build for another channel or
 # another commit must not be published as this one.
-BUILD_NOTE="$REPO_ROOT/docs/book-isonim/build/docs-build-note"
+BUILT="$REPO_ROOT/docs"
+if [ "$PHASE" = "publish" ] && [ -n "${DOCS_DEPLOY_BUILT:-}" ]; then
+	BUILT="$DOCS_DEPLOY_BUILT"
+fi
+BUILD_NOTE="$BUILT/book-isonim/build/docs-build-note"
 BUILD_ID="channel=$CHANNEL base=${BASE_PATH:-/} commit=${GITHUB_SHA:-local}"
 if [ "$SKIP_BUILD" = "0" ]; then
 	[ -z "${DEPLOY_TOKEN:-}" ] ||
@@ -345,8 +352,8 @@ if [ "$SKIP_BUILD" = "0" ]; then
 	echo "docs.sh: new isonim book built OK."
 fi
 
-BOOK_DIR="$REPO_ROOT/docs/book-isonim/public"
-OLD_BOOK_DIR="$REPO_ROOT/docs/book/book-old"
+BOOK_DIR="$BUILT/book-isonim/public"
+OLD_BOOK_DIR="$BUILT/book/book-old"
 if [ "$REMOVE_ONLY" = "0" ]; then
 	[ -d "$BOOK_DIR" ] || die "$BOOK_DIR does not exist (the SSG build produced no output)"
 	if [ "$CHANNEL" = "released" ]; then
@@ -354,15 +361,8 @@ if [ "$REMOVE_ONLY" = "0" ]; then
 	fi
 fi
 
-if [ "$PHASE" = "build" ]; then
-	mkdir -p "$(dirname "$BUILD_NOTE")"
-	printf '%s\n' "$BUILD_ID" >"$BUILD_NOTE"
-	echo "docs.sh: built, nothing published ($BUILD_ID)."
-	exit 0
-fi
-
 check_build_tree() {
-	# $1 = a tree the build wrote, $2 = its place below the repository root;
+	# $1 = a tree the build wrote, $2 = its place below $BUILT;
 	# the rest = names its top level must not hold. The tree is copied into the
 	# staging repository, so:
 	#   * it has to be where it is expected, not behind a link;
@@ -373,7 +373,7 @@ check_build_tree() {
 	#   * it holds no other channel's directory, which it would be merged into.
 	local dir="$1" place="$2" bad name
 	shift 2
-	[ "$(cd -P "$dir" && pwd)" = "$(cd -P "$REPO_ROOT" && pwd)/$place" ] ||
+	[ "$(cd -P "$dir" && pwd)" = "$(cd -P "$BUILT" && pwd)/$place" ] ||
 		die "'$place' is reached through a link; refusing to publish it"
 	bad="$(find "$dir" \( ! -type f ! -type d -o -iname .git \) -print)"
 	[ -z "$bad" ] || die "the build holds links, special files or a .git; refusing to publish it: $bad"
@@ -383,11 +383,19 @@ check_build_tree() {
 }
 if [ "$REMOVE_ONLY" = "0" ]; then
 	if [ "$CHANNEL" = "released" ]; then
-		check_build_tree "$BOOK_DIR" docs/book-isonim/public old "${PRESERVE[@]}"
-		check_build_tree "$OLD_BOOK_DIR" docs/book/book-old
+		check_build_tree "$BOOK_DIR" book-isonim/public old "${PRESERVE[@]}"
+		check_build_tree "$OLD_BOOK_DIR" book/book-old
 	else
-		check_build_tree "$BOOK_DIR" docs/book-isonim/public
+		check_build_tree "$BOOK_DIR" book-isonim/public
 	fi
+fi
+if [ "$PHASE" = "build" ]; then
+	# Checked above already here: the upload between CI's two jobs replaces a
+	# link by what it points at.
+	mkdir -p "$(dirname "$BUILD_NOTE")"
+	printf '%s\n' "$BUILD_ID" >"$BUILD_NOTE"
+	echo "docs.sh: built, nothing published ($BUILD_ID)."
+	exit 0
 fi
 if [ "$PHASE" = "publish" ]; then
 	# The user's git settings may have been written by the build; none is
@@ -482,6 +490,15 @@ seed_baseline() {
 	else
 		die "could not reach '$REMOTE' to read gh-pages (git ls-remote exit $rc)."
 	fi
+}
+
+check_baseline() {
+	# The fetched tree is written to by name (robots.txt, CNAME, .nojekyll) and
+	# its subtrees are removed and refilled, so a link in it would take those
+	# writes elsewhere. No channel publishes one.
+	local bad
+	bad="$(find "$PUBLISH" -path "$PUBLISH/.git" -prune -o ! -type f ! -type d -print)"
+	[ -z "$bad" ] || die "gh-pages holds links or special files; refusing to write to it, remove them there first: $bad"
 }
 
 ensure_root_robots_disallow() {
@@ -595,6 +612,7 @@ assemble() {
 	rm -rf "$PUBLISH"
 	mkdir -p "$PUBLISH"
 	seed_baseline
+	check_baseline
 	swap_owned_subtree
 	git -C "$PUBLISH" add -A
 	if git -C "$PUBLISH" diff --cached --quiet; then

@@ -792,6 +792,50 @@ else
 	sed 's/^/        /' "$TEST_ROOT/run.log" >&2
 fi
 
+begin "the publishing job takes the build from a folder outside its checkout"
+make_fake_repo "$TEST_ROOT/repo"
+echo "<html>built by the job before</html>" >"$PUBLIC/index.html"
+run_phase build "${NIGHTLY[@]}" || fail "the stubbed build failed"
+BUILT="$TEST_ROOT/built"
+rm -rf "$BUILT"
+mv "$TEST_ROOT/repo/docs" "$BUILT"
+mkdir -p "$TEST_ROOT/repo/docs"
+if run_phase publish "${NIGHTLY[@]}" DOCS_DEPLOY_BUILT="$BUILT" &&
+	assert_identical "$BUILT/book-isonim/public" "$(checkout_published)/nightly" "the published /nightly"; then
+	pass "the downloaded build is published"
+else
+	fail "the downloaded build was not published"
+	sed 's/^/        /' "$TEST_ROOT/run.log" >&2
+fi
+ln -s "$TEST_ROOT/outside" "$BUILT/book-isonim/public/x.html"
+assert_phase_refused "a link in the downloaded build" "$odd" publish "${NIGHTLY[@]}" DOCS_DEPLOY_BUILT="$BUILT"
+rm "$BUILT/book-isonim/public/x.html"
+mkdir "$BUILT/book-isonim/public/.git"
+assert_phase_refused "a .git in the downloaded build" "$odd" publish "${NIGHTLY[@]}" DOCS_DEPLOY_BUILT="$BUILT"
+rmdir "$BUILT/book-isonim/public/.git"
+
+begin "a link already on gh-pages is not written through"
+# robots.txt, CNAME and .nojekyll are written, and subtrees replaced, by name
+# in the fetched tree.
+git clone -q -b gh-pages "$REMOTE_URL" "$TEST_ROOT/plant"
+for planted in CNAME robots.txt pr; do
+	git -C "$TEST_ROOT/plant" fetch -q origin gh-pages
+	git -C "$TEST_ROOT/plant" reset -q --hard origin/gh-pages
+	good="$(git -C "$TEST_ROOT/plant" rev-parse HEAD)"
+	rm -rf "${TEST_ROOT:?}/plant/$planted"
+	ln -s "$TEST_ROOT/outside" "$TEST_ROOT/plant/$planted"
+	git -C "$TEST_ROOT/plant" add -A
+	git -C "$TEST_ROOT/plant" -c user.name=t -c user.email=t@example.invalid commit -q --no-gpg-sign -m "plant $planted"
+	git -C "$TEST_ROOT/plant" push -q origin HEAD:gh-pages
+	assert_phase_refused "a planted link '$planted'" "gh-pages holds links" publish "${NIGHTLY[@]}" DOCS_DEPLOY_BUILT="$BUILT"
+	git -C "$BARE" update-ref refs/heads/gh-pages "$good"
+done
+if [ "$(cat "$TEST_ROOT/outside")" = "untouched" ]; then
+	pass "nothing was written through it"
+else
+	fail "a file outside the staging tree was changed"
+fi
+
 echo
 if [ "$FAILURES" -gt 0 ]; then
 	echo "docs deploy channel tests: $FAILURES failure(s)." >&2

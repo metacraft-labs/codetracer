@@ -4568,7 +4568,9 @@ jobs:
             }
             core.setOutput('publish', touched.length > 0 ? 'true' : 'false');
 
-  build-and-deploy-docs:
+  build-docs:
+    # Builds and tests the book, with a token that only reads. The job after
+    # it, publish-docs, has the token that writes and runs none of this code.
     needs: [select, docs-scope]
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 200-run window: 14 green, median 4.5m, max 5.3m. 20m is ~3.8x the slowest
@@ -4586,7 +4588,7 @@ jobs:
     # read-through cache that works whether or not cache-push.yml has
     # populated it.
     #
-    # THREE PUBLISH CHANNELS, one job, chosen by the event and the branch
+    # THREE PUBLISH CHANNELS, one pair of jobs, chosen by the event and the branch
     # (`ci/deploy/docs.sh` derives the channel; see its header):
     #
     #   stable       -> docs.codetracer.com/          (the released book, plus /old)
@@ -4621,7 +4623,98 @@ jobs:
     # change" gate: on a pull request it is false unless the diff touches
     # `docs/` or the deploy script, so such a run publishes nothing AND
     # comments nothing. On a branch push it is always true.
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['build-and-deploy-docs']) && (!github.event['codetracer-ci'] && needs.docs-scope.outputs.publish == 'true' && ( github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/dev' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) )) }}
+    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['build-docs']) && (!github.event['codetracer-ci'] && needs.docs-scope.outputs.publish == 'true' && ( github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/dev' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) )) }}
+    # One build at a time per channel: publish-docs then starts in the order of
+    # the builds, so an older one cannot be published over a newer one.
+    concurrency:
+      group: >-
+        docs-build-${{
+          github.event_name == 'pull_request'
+            && format('pr-{0}', github.event.pull_request.number)
+            || github.ref_name
+        }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Mint a read-only token for the checkout and Nix
+        # Everything this job fetches is public: the submodules, the book's
+        # siblings and the inputs of its shell. The token only has to read
+        # this repository, and public ones need no entry.
+        id: ci_token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          owner: metacraft-labs
+          repositories: codetracer
+          permission-contents: read
+
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          submodules: recursive
+          token: ${{ steps.ci_token.outputs.token }}
+          # The checkout keeps no credential. No later step needs one from it:
+          # the siblings are fetched anonymously, and publishing is another
+          # job's.
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: ./.github/actions/setup-nix
+        with:
+          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
+          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
+          gh-token: ${{ steps.ci_token.outputs.token }}
+
+      - name: Check out the book's siblings at their pinned revisions
+        # The book compiles against checkouts beside this repository
+        # (ci/lib/book-isonim-nimcfg.sh). Their revisions come from this
+        # commit, never from a branch tip; the script says which file pins
+        # which one. They are public, so no token is handed to it.
+        run: |
+          nix develop path:docs/book-isonim/shell --command \
+            bash ci/lib/book-isonim-siblings.sh --replace "$GITHUB_WORKSPACE"
+
+      - name: Run the book's suites (just test-book-isonim)
+        # The book's own tests -- navigation, the CLI reference's pinned facts
+        # (the `ct test` section among them), links -- against the siblings
+        # checked out above. Before the publish, so a book whose tests are red
+        # is not published, and on every pull request that changes `docs/`
+        # (the `docs-scope` gate above), the promotion pull request included.
+        # CT_BOOK_ISONIM_REQUIRED makes a missing isonim-docs sibling a
+        # failure here rather than the recipe's local "skip".
+        env:
+          CT_BOOK_ISONIM_REQUIRED: "1"
+        run: nix develop path:docs/book-isonim/shell --command just test-book-isonim
+
+      - name: Build the book
+        env:
+          DOCS_DEPLOY_PR: ${{ github.event.pull_request.number }}
+        run: nix develop path:docs/book-isonim/shell --command ./ci/deploy/docs.sh build
+
+      - name: Hand the book to publish-docs
+        # With hidden files: publish-docs refuses a build that holds a `.git`,
+        # and could not see one that was left out here.
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: built-docs
+          path: |
+            docs/book-isonim/public
+            docs/book-isonim/build/docs-build-note
+            docs/book/book-old
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-docs:
+    # The only job that writes gh-pages. It runs git and this repository's two
+    # deploy scripts, on a machine that never ran the build.
+    needs: [select, build-docs]
+    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['publish-docs']) && needs.build-docs.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     # PER-CHANNEL concurrency groups, not one shared group.
     #
     # All channels commit to the same `gh-pages` branch, so a single shared
@@ -4656,77 +4749,40 @@ jobs:
     permissions:
       # `contents: write` publishes gh-pages. `pull-requests: write` posts the
       # single preview comment, and is the narrowest grant that can: GitHub has
-      # no finer scope for "edit one comment". It is deliberately NOT a
-      # separate job -- splitting one out would duplicate the whole nix +
-      # sibling-checkout preamble, and this job already holds `contents:
-      # write`, which is strictly the more powerful of the two.
+      # no finer scope for "edit one comment".
       contents: "write"
       pull-requests: "write"
     steps:
-      - name: Mint a read-only token for the checkout and Nix
-        # Everything this job fetches is public: the submodules, the book's
-        # siblings and the inputs of its shell. The token only has to read
-        # this repository, and public ones need no entry. The job's own token
-        # can write, so only the steps that publish get it.
-        id: ci_token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+      - name: Download the built book
+        # Outside the checkout, and before it: nothing in the download can take
+        # the place of a script that runs below.
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-          repositories: codetracer
-          permission-contents: read
+          name: built-docs
+          path: ${{ runner.temp }}/built-docs
 
-      - name: Checkout
+      - name: Checkout the deploy scripts
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          submodules: recursive
-          token: ${{ steps.ci_token.outputs.token }}
-          # The checkout keeps no credential. No later step needs one from it:
-          # the siblings are fetched anonymously, docs.sh pushes with its own
-          # DEPLOY_TOKEN, and the preview comment has its own GITHUB_TOKEN.
+          submodules: false
           persist-credentials: false
 
-      - name: Install Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
-          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
-
-      - name: Check out the book's siblings at their pinned revisions
-        # The book compiles against checkouts beside this repository
-        # (ci/lib/book-isonim-nimcfg.sh). Their revisions come from this
-        # commit, never from a branch tip; the script says which file pins
-        # which one. They are public, so no token is handed to it.
-        run: |
-          nix develop path:docs/book-isonim/shell --command \
-            bash ci/lib/book-isonim-siblings.sh --replace "$GITHUB_WORKSPACE"
-
-      - name: Run the book's suites (just test-book-isonim)
-        # The book's own tests -- navigation, the CLI reference's pinned facts
-        # (the `ct test` section among them), links -- against the siblings
-        # checked out above. Before the publish, so a book whose tests are red
-        # is not published, and on every pull request that changes `docs/`
-        # (the `docs-scope` gate above), the promotion pull request included.
-        # CT_BOOK_ISONIM_REQUIRED makes a missing isonim-docs sibling a
-        # failure here rather than the recipe's local "skip".
+      - name: Is the pull request still open?
+        # It may have been closed during the build. Its preview is then removed
+        # already, and must not come back. A pull request closed after this
+        # step is cleaned up after this job: both hold the same group.
+        if: ${{ github.event_name == 'pull_request' }}
+        id: pr
         env:
-          CT_BOOK_ISONIM_REQUIRED: "1"
-        run: nix develop path:docs/book-isonim/shell --command just test-book-isonim
-
-      - name: Build the book
-        # A step of its own, without DEPLOY_TOKEN: the build compiles and runs
-        # the siblings' code.
-        env:
-          DOCS_DEPLOY_PR: ${{ github.event.pull_request.number }}
-        run: nix develop path:docs/book-isonim/shell --command ./ci/deploy/docs.sh build
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: ./ci/deploy/docs-preview-comment.sh is-open "$PR_NUMBER" >>"$GITHUB_OUTPUT"
 
       - name: Publish the built book
-        # Runs git and docs.sh, nothing of the build and nothing of the
-        # siblings; docs.sh says what it reads and what it refuses.
+        # docs.sh says what it reads of the build and what it refuses.
+        if: ${{ steps.pr.outputs.open != 'false' }}
         env:
+          DOCS_DEPLOY_BUILT: ${{ runner.temp }}/built-docs
           # docs.sh reads AND pushes gh-pages with this (the job's GITHUB_TOKEN +
           # the contents:write permission above) -- the same reliable mechanism
           # the isonim/isonim-docs docs deploys use. It is now used for both
@@ -4751,7 +4807,7 @@ jobs:
           # published path comes from the event payload GitHub itself
           # populated.
           DOCS_DEPLOY_PR: ${{ github.event.pull_request.number }}
-        run: nix develop path:docs/book-isonim/shell --command ./ci/deploy/docs.sh publish
+        run: ./ci/deploy/docs.sh publish
 
       - name: Link the preview from the pull request
         # Only on a pull request, and only after the publish above succeeded --
@@ -4763,7 +4819,7 @@ jobs:
         # exactly one preview comment rather than one per push. It names the
         # head commit so a reviewer can tell whether what they are looking at
         # includes the push they just made.
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' && steps.pr.outputs.open != 'false' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -4772,8 +4828,7 @@ jobs:
           # nowhere the reviewer can see it.
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          nix develop path:docs/book-isonim/shell --command \
-            ./ci/deploy/docs-preview-comment.sh published \
+          ./ci/deploy/docs-preview-comment.sh published \
             "$PR_NUMBER" "https://docs.codetracer.com/pr/${PR_NUMBER}/" "$HEAD_SHA"
 
   push-tag:
@@ -5718,7 +5773,7 @@ jobs:
 
       - name: Self-test the docs publish channels
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        # `build-and-deploy-docs` writes three channels -- the released site,
+        # `publish-docs` writes three channels -- the released site,
         # the nightly book and one preview per open pull request -- into ONE
         # `gh-pages` branch, each run replacing only its own subtree. Nothing
         # in a green CI run would notice if that stopped being true: the
