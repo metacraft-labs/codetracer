@@ -19,6 +19,7 @@
 
 import { test, expect } from "../../lib/fixtures";
 import type { Page } from "@playwright/test";
+import { withSharedSession } from "../../lib/shared-ct-session";
 
 async function focusEditor(ctPage: Page) {
   // Focus the input, not the centre of the potentially clipped view-lines
@@ -94,42 +95,44 @@ async function countStepRequests(ctPage: Page): Promise<number> {
   });
 }
 
-test.describe("FU-E — Rapid DAP step serialization", () => {
-  test.describe.configure({ mode: "serial" });
-  test.setTimeout(120_000);
-  test.use({
-    sourcePath: "py_console_logs/main.py",
-    launchMode: "trace",
-  });
+withSharedSession(
+  "FU-E — Rapid DAP step serialization",
+  { sourcePath: "py_console_logs/main.py", launchMode: "trace" },
+  (getPage) => {
+    test.describe.configure({ mode: "serial" });
+    test.setTimeout(120_000);
 
-  test("five in-flight F10 presses emit exactly one DAP step request", async ({ ctPage }) => {
-    await expect(ctPage.locator(".monaco-editor").first()).toBeVisible({ timeout: 60_000 });
-    await focusEditor(ctPage);
-    // Initial ``runToEntry`` seeds `data.status.stableBusy = true`; wait
-    // until the first `CtCompleteMove` flips it.
-    await waitStableBusyFalse(ctPage);
-    await resetRequestLog(ctPage);
+    test("five in-flight F10 presses emit exactly one DAP step request", async () => {
+      const ctPage = getPage();
+      await expect(ctPage.locator(".monaco-editor").first()).toBeVisible({ timeout: 60_000 });
+      await focusEditor(ctPage);
+      // Initial ``runToEntry`` seeds `data.status.stableBusy = true`; wait
+      // until the first `CtCompleteMove` flips it.
+      await waitStableBusyFalse(ctPage);
+      await resetRequestLog(ctPage);
 
-    expect(await pressF10Burst(ctPage, 5)).toEqual([true, true, true, true, true]);
-    expect(await countStepRequests(ctPage)).toBe(1);
-    await waitStableBusyFalse(ctPage);
-    // Dropped presses must not have queued work to send on completion.
-    expect(await countStepRequests(ctPage)).toBe(1);
-  });
+      expect(await pressF10Burst(ctPage, 5)).toEqual([true, true, true, true, true]);
+      expect(await countStepRequests(ctPage)).toBe(1);
+      await waitStableBusyFalse(ctPage);
+      // Dropped presses must not have queued work to send on completion.
+      expect(await countStepRequests(ctPage)).toBe(1);
+    });
 
-  test("F10 is accepted again after the previous step completes", async ({ ctPage }) => {
-    await expect(ctPage.locator(".monaco-editor").first()).toBeVisible({ timeout: 60_000 });
-    await focusEditor(ctPage);
-    await waitStableBusyFalse(ctPage);
-    await resetRequestLog(ctPage);
+    test("F10 is accepted again after the previous step completes", async () => {
+      const ctPage = getPage();
+      await expect(ctPage.locator(".monaco-editor").first()).toBeVisible({ timeout: 60_000 });
+      await focusEditor(ctPage);
+      await waitStableBusyFalse(ctPage);
+      await resetRequestLog(ctPage);
 
-    expect(await pressF10Burst(ctPage, 5, true)).toEqual([true, true, true, true, true]);
-    expect(await countStepRequests(ctPage)).toBe(1);
-    await waitStableBusyFalse(ctPage); // CtCompleteMove released the guard.
-    expect(await countStepRequests(ctPage)).toBe(1);
-    expect(await pressF10Burst(ctPage, 1)).toEqual([true]);
-    expect(await countStepRequests(ctPage)).toBe(2);
-    await waitStableBusyFalse(ctPage);
-    expect(await countStepRequests(ctPage)).toBe(2);
-  });
-});
+      expect(await pressF10Burst(ctPage, 5, true)).toEqual([true, true, true, true, true]);
+      expect(await countStepRequests(ctPage)).toBe(1);
+      await waitStableBusyFalse(ctPage); // CtCompleteMove released the guard.
+      expect(await countStepRequests(ctPage)).toBe(1);
+      expect(await pressF10Burst(ctPage, 1)).toEqual([true]);
+      expect(await countStepRequests(ctPage)).toBe(2);
+      await waitStableBusyFalse(ctPage);
+      expect(await countStepRequests(ctPage)).toBe(2);
+    });
+  },
+);

@@ -1037,6 +1037,33 @@ func iterationStepAt*(window: FlowLayoutWindow;
       return NoStep
   NoStep
 
+func passStepForLine*(window: FlowLayoutWindow;
+                      loopIndex, iteration, line, intervalStep: int): int =
+  ## The step whose values stand beside `line` while pass `iteration` of loop
+  ## `loopIndex` is selected, given `intervalStep`, the step the line's own
+  ## tick search chose (`stepIndexForTicks`).
+  ##
+  ## The pass's own step when the pass ran the line. When it did not, and the
+  ## line is one of THIS loop's lines (the interval step is this loop's),
+  ## `NoStep`: the pass has no value for the line, and the interval step is a
+  ## step of ANOTHER pass, usually the previous one. Showing it put a wrong
+  ## value beside the code, where the rule is "not available, never wrong"
+  ## (Omniscience-Flow.md, "A loop line the selected pass did not run"): a
+  ## line after a `continue`, an arm the pass did not take, a pass the walker
+  ## split. A line outside the loop keeps its interval step, and so does a
+  ## selection that names no pass of the window.
+  if loopIndex < 0 or loopIndex >= window.loops.len:
+    return intervalStep
+  if iteration < 0 or iteration >= window.loops[loopIndex].iterationSteps.len:
+    return intervalStep
+  let own = window.iterationStepAt(loopIndex, iteration, line)
+  if own != NoStep:
+    return own
+  if intervalStep >= 0 and intervalStep < window.steps.len and
+     window.steps[intervalStep].loopIndex == loopIndex:
+    return NoStep
+  intervalStep
+
 func firstBodyStepForIteration*(window: FlowLayoutWindow;
                                 loopIndex, iteration: int): int =
   ## The first statement *inside* the loop body on this pass, or `NoStep`.
@@ -2922,4 +2949,3 @@ proc passAtTick*(window: FlowLayoutWindow; ticks: int): int =
       latest = i
   if latest >= 0:
     result = passOfStep(window, window.steps[latest])
-

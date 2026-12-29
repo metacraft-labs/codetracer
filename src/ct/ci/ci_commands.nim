@@ -9,6 +9,8 @@ import std/[json, options, os, osproc, posix, streams,
             strformat, strtabs, strutils, sysrand, tables, times]
 import ../online_sharing/[api_client, remote_config]
 import ../utilities/zip
+from ../../common/git_args import args, ok, GitCallKind
+from ../../common/git_process_env import gitProcessEnv, nativeGitLine
 from ../utilities/bounded_http import newPrivateTempDir
 import ci_state, ci_api_client, ci_safe_file, mcl_credentials, bpf_monitor
 when defined(linux):
@@ -177,7 +179,10 @@ proc detectGitInfo(dir: string): tuple[repo, commit, branch: string] =
 
   proc runGit(args: seq[string]): string =
     try:
-      let cmd = startProcess(gitExe, args = args, workingDir = dir,
+      let line = nativeGitLine(dir, args)
+      if not line.ok: return ""
+      let cmd = startProcess(gitExe, args = line.args, workingDir = dir,
+                             env = gitProcessEnv(gckRead, args),
                              options = {poStdErrToStdOut})
       let output = cmd.outputStream.readAll().strip()
       let exitCode = waitForExit(cmd)

@@ -673,7 +673,8 @@ jobs:
         # codetracer_trace_writer_nim's build.rs does in the trace-
         # format crate.
         run: |
-          nix develop .#devShells.x86_64-linux.default -c \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default -c \
             direnv exec "${{ github.workspace }}/../codetracer-native-recorder" \
               bash -c 'cd "${{ github.workspace }}/../codetracer-native-recorder/ct_emulator" && nimble install --depsOnly -y'
 
@@ -1543,7 +1544,10 @@ jobs:
 
   push-gpg-public-key:
     # Signing and publishing jobs run only for release events.
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-gpg-public-key']) }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     needs: [select, check-release-public-key]
     runs-on: [self-hosted, linux, x64, ephemeral, incus]  # CIP-5 nix job
     # 200-run window: 42 green, median 1.4m, max 5.7m. 15m is ~2.6x the slowest
@@ -1607,7 +1611,10 @@ jobs:
 
   push-install-script:
     # Signing and publishing jobs run only for release events.
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-install-script']) }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     # Waits for lint-bash, which runs the installer it publishes
     # (ci/test/install-on-distributions-test.sh). With no status function in
     # `if:`, a skipped, cancelled or failed lint-bash keeps this job from
@@ -1773,7 +1780,8 @@ jobs:
         # ct_emulator (inside the recorder's direnv env so nim/nimble resolve
         # from the recorder's flake) is idempotent -- same fixup lint-rust does.
         run: |
-          nix develop .#devShells.x86_64-linux.default -c \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default -c \
             direnv exec "${{ github.workspace }}/../codetracer-native-recorder" \
               bash -c 'cd "${{ github.workspace }}/../codetracer-native-recorder/ct_emulator" && nimble install --depsOnly -y'
 
@@ -1919,7 +1927,8 @@ jobs:
         # ``results`` package (ct_emulator.nimble ``requires "results"``);
         # install it once inside the recorder's direnv env, same as lint-rust.
         run: |
-          nix develop .#devShells.x86_64-linux.default -c \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default -c \
             direnv exec "${{ github.workspace }}/../codetracer-native-recorder" \
               bash -c 'cd "${{ github.workspace }}/../codetracer-native-recorder/ct_emulator" && nimble install --depsOnly -y'
 
@@ -1959,7 +1968,10 @@ jobs:
     # stable (or main, should it be created and admitted), so no pull request or
     # dispatch build is ever signed. Uploads come after the key is gone.
     needs: [select, appimage-build]
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     # Download, check, sign and upload: minutes, not a build.
     timeout-minutes: 20
@@ -2279,7 +2291,10 @@ jobs:
     # stable (or main, should it be created and admitted), so no pull request or
     # dispatch build is ever signed. Uploads come after the key is gone.
     needs: [select, dmg-build]
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     # Download, check, sign and upload: minutes, not a build.
     timeout-minutes: 20
@@ -2599,7 +2614,10 @@ jobs:
     # (which does not exist today), so no pull request or dispatch build is ever
     # signed. Uploads come after the key is gone.
     needs: [select, windows-installer-build]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     # Download, check, sign and upload: minutes, not a build.
     timeout-minutes: 30
@@ -3843,7 +3861,9 @@ jobs:
         # build in run 44081496736). Checked out, Nix reads them in place. Here,
         # because libs/rr is private and the gate step runs with no credential
         # but the lldb-sys header (ci/test/native-backend-submodules-test.sh).
-        run: git -C "${{ github.workspace }}/../codetracer-native-backend" submodule update --init --recursive
+        run: |
+          ci/lib/build-quietly.sh "ct-native-replay's submodules" \
+            git -C "${{ github.workspace }}/../codetracer-native-backend" submodule update --init --recursive
 
       - name: Build ct for the gate and the Visual Replay capture
         # Its own step, so the capture below can wait on it (the gate rebuilds).
@@ -3958,14 +3978,14 @@ jobs:
           mkdir -p "${STAGE}/sibling/tests/output" \
                    "${STAGE}/sibling/bench-results" \
                    "${STAGE}/tmp"
-          if [ -d ../codetracer-visual-replay/tests/output ]; then
-            cp -a ../codetracer-visual-replay/tests/output/. \
-                  "${STAGE}/sibling/tests/output/" 2>/dev/null || true
-          fi
-          if [ -d ../codetracer-visual-replay/bench-results ]; then
-            cp -a ../codetracer-visual-replay/bench-results/. \
-                  "${STAGE}/sibling/bench-results/" 2>/dev/null || true
-          fi
+          # Of the sibling's folders, the pictures and frames only.
+          for dir in tests/output bench-results; do
+            [ -d "../codetracer-visual-replay/${dir}" ] || continue
+            find "../codetracer-visual-replay/${dir}" -type f \
+              \( -name '*.png' -o -name '*.ppm' -o -name '*.rgba' \) -printf '%P\0' |
+              tar -C "../codetracer-visual-replay/${dir}" --null -T - -cf - |
+              tar -C "${STAGE}/sibling/${dir}" -xf - || true
+          done
           shopt -s nullglob
           for f in /tmp/*_diff.rgba /tmp/*_sw.rgba /tmp/*_hw.rgba; do
             cp -a "$f" "${STAGE}/tmp/" 2>/dev/null || true
@@ -4225,7 +4245,12 @@ jobs:
           # scripts/build-siblings.sh captures each recorder build into
           # .tools/build-siblings-logs/<repo>.log (LOG_DIR in that script);
           # without them a sibling build failure reports only its exit code.
-          path: .tools/build-siblings-logs/
+          # The siblings build-siblings.sh names without their output stay out.
+          path: |
+            .tools/build-siblings-logs/
+            !.tools/build-siblings-logs/codetracer-native-backend*
+            !.tools/build-siblings-logs/codetracer-native-recorder*
+            !.tools/build-siblings-logs/codetracer-visual-replay*
           retention-days: 14
           if-no-files-found: ignore
 
@@ -4687,7 +4712,10 @@ jobs:
 
   push-tag:
     # Signing and publishing jobs run only for release events.
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-tag']) }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 200-run window: only 2 green (1.5m, 1.6m) -- a thin sample, but the job is a
     # single annotated-tag push. 15m is ~9x the slower of the two.
@@ -4784,7 +4812,10 @@ jobs:
     # Packs resources/ for the release and hands it to sign-release-resources.
     # It waits for the signed AppImage and dmg, which create-release promotes.
     needs: [select, push-tag, sign-appimage, sign-dmg]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-tag.outputs.tag != '' }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     # A checkout and one tar: a few minutes.
     timeout-minutes: 10
@@ -4822,7 +4853,10 @@ jobs:
     # (which does not exist today), so no pull request or dispatch build is ever
     # signed. Uploads come after the key is gone.
     needs: [push-tag, release-resources]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-tag.outputs.tag != '' }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     # Download, check, sign and upload: minutes, not a build.
     timeout-minutes: 15
@@ -4964,7 +4998,10 @@ jobs:
     needs: [select, push-tag, sign-release-resources]
     # Signing runs only on a push to main (sign-release-resources), so a
     # dispatch on a tag ref no longer creates a release.
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['create-release']) && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-tag.outputs.tag != '' && !github.event['codetracer-ci'] }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     permissions:
       contents: "write"
     steps:

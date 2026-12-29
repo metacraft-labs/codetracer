@@ -396,12 +396,14 @@ proc parseConfig*(raw: string): Config =
   result.shortcutMap = initShortcutMap(config.bindings)
 
 proc withDiscoveredReplay(c: Config): Config =
-  ## `c`, with `ct-native-replay` found on PATH when the configuration names
-  ## no rr backend of its own.
+  ## `c`, with `ct-native-replay` from `CODETRACER_CT_NATIVE_REPLAY_CMD`, or
+  ## else from PATH, when the configuration names no rr backend of its own.
   result = c
   if result.rrBackend.path == "":
-    let nativeReplayPath = findExe("ct-native-replay")
-    if nativeReplayPath != "":
+    var nativeReplayPath = getEnv("CODETRACER_CT_NATIVE_REPLAY_CMD")
+    if nativeReplayPath.len == 0:
+      nativeReplayPath = findExe("ct-native-replay")
+    if nativeReplayPath != "" and fileExists(nativeReplayPath):
       result.rrBackend.enabled = true
       result.rrBackend.path = nativeReplayPath
 

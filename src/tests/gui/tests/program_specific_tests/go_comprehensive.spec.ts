@@ -22,7 +22,7 @@ function goSpecSkipReason(): string | null {
   return rrToolchainUnavailableReason();
 }
 
-test.use({ sourcePath: "go_sudoku_solver", launchMode: "trace" });
+test.use({ sourcePath: "go_sudoku_solver/sudoku.go", launchMode: "trace", recordBackend: "rr" });
 test.setTimeout(240_000);
 
 test.beforeAll(() => {

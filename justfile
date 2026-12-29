@@ -11,7 +11,7 @@
 #         NEXTEST_TEST_THREADS / RUST_TEST_THREADS from the grant and caps an
 #         explicit -j
 #   rq1   `runquota run --width 1 --`  a command pinned to one worker
-#                                  (playwright --workers=1)
+#                                  (playwright --workers=$CODETRACER_TEST_WORKERS, default 1)
 #   rqj   `runquota jobserver --`  tools that follow a make jobserver
 #                                  (cargo build)
 #
@@ -938,7 +938,7 @@ test-reprobuild-hcr-in-codetracer:
     exit 0
   fi
   if [ "$(uname -s)" = "Darwin" ] && [ -z "${CT_NATIVE_REPLAY_PATH:-}" ] && [ -z "${CT_NATIVE_REPLAY_BIN:-}" ] && [ -z "${CODETRACER_CT_NATIVE_REPLAY_CMD:-}" ] && [ -x "$native_backend/target/debug/ct-native-replay" ]; then
-    (cd "$native_backend" && just sign-macos-binary)
+    (cd "$native_backend" && "$repo_root/ci/lib/build-quietly.sh" "ct-native-replay's signature" just sign-macos-binary)
   fi
   if [ -z "${CT_NATIVE_REPLAY_PATH:-}" ] && [ -z "${CT_NATIVE_REPLAY_BIN:-}" ] && [ -z "${CODETRACER_CT_NATIVE_REPLAY_CMD:-}" ] && [ -x "$native_backend/target/debug/ct-native-replay" ]; then
     export CT_NATIVE_REPLAY_PATH="$native_backend/target/debug/ct-native-replay"
@@ -1227,7 +1227,18 @@ ensure-storybook-static *args:
   done
 
   if [ "$needs_storybook" -eq 1 ]; then
-    just storybook-build
+    # When CODETRACER_SKIP_INFRA_TESTS=1 and the static tree already exists,
+    # skip the storybook rebuild.  storybook-build runs `repro build` as a
+    # recipe-outputs step; that compilation can fail on a workspace whose
+    # sibling repro.nim files use a newer reprobuild API than the installed
+    # binary.  The static tree is sufficient for the storybook spec files that
+    # remain in the testIgnore-exempt suite under CODETRACER_SKIP_INFRA_TESTS.
+    if [ "${CODETRACER_SKIP_INFRA_TESTS:-0}" = "1" ] && \
+       [ -f storybook/storybook-static/index.html ]; then
+      : # already built; skip for infra-skipped run
+    else
+      just storybook-build
+    fi
   fi
 
 serve-docs hostname="localhost" port="3000":
@@ -1675,6 +1686,49 @@ test-hcr-launch-under-hcr *args:
 test-hcr-launch-arms *args:
   bash scripts/hcr6-launch-arms.sh {{args}}
 
+# Open the Playwright UI mode against the current desktop session.
+# On Linux, requires a running display server ($DISPLAY must be set).
+# Accepts optional spec-file arguments to pre-filter the test list.
+# `build-once` runs as a prereq so frontend changes are compiled first (task #317).
+# Siblings are NOT rebuilt here — run `just build-siblings` first if needed.
+[positional-arguments]
+test-gui-ui *args: build-once
+  #!/usr/bin/env bash
+  set -e
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*|*_NT*)
+      ;;
+    *)
+      if [ -z "${DISPLAY:-}" ]; then
+        echo "Error: \$DISPLAY is not set. Run this from a desktop session." >&2
+        exit 1
+      fi
+      ;;
+  esac
+  bash "${CODETRACER_REPO_ROOT_PATH}/ci/lib/npm-install.sh" "${CODETRACER_REPO_ROOT_PATH}/src/tests/gui"
+  cd "${CODETRACER_REPO_ROOT_PATH}/src/tests/gui"
+  npx tsc --noEmit
+  # Playwright's --ui mode opens its own browser window using an internal
+  # registry lookup that ignores PLAYWRIGHT_BROWSERS_PATH's layout when the
+  # revision number embedded in playwright-core doesn't match what the nix
+  # package provides.  Build a thin overlay directory with a symlink at the
+  # exact revision path playwright-core expects, pointing at the real binary.
+  _PW_UI_OVERLAY="$(mktemp -d)"
+  _PW_SRC="${PLAYWRIGHT_BROWSERS_PATH:-}"
+  if [ -n "$_PW_SRC" ]; then
+    # Ask playwright-core which revision it wants.
+    _EXPECTED_PATH="$(node -e "process.stdout.write(require('./node_modules/playwright-core').chromium.executablePath())" 2>/dev/null || true)"
+    # Glob for the actual nix chrome wrapper (avoids find which may not traverse
+    # nix-store directories with --maxdepth reliably).
+    _ACTUAL_BIN="$(ls "${_PW_SRC}"/chromium-[0-9]*/*/chrome 2>/dev/null | grep -v headless | head -1 || true)"
+    if [ -n "$_EXPECTED_PATH" ] && [ -n "$_ACTUAL_BIN" ]; then
+      mkdir -p "$(dirname "$_EXPECTED_PATH" | sed "s|^$_PW_SRC|$_PW_UI_OVERLAY|")"
+      ln -sf "$_ACTUAL_BIN" "$(echo "$_EXPECTED_PATH" | sed "s|^$_PW_SRC|$_PW_UI_OVERLAY|")"
+      export PLAYWRIGHT_BROWSERS_PATH="$_PW_UI_OVERLAY"
+    fi
+  fi
+  CODETRACER_DEV_TOOLS=0 PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true npx playwright test --ui "$@"
+
 # Run GUI tests with windows visible on the current desktop session.
 # On Linux, requires a running display server ($DISPLAY must be set).
 # On Windows, always works (no $DISPLAY needed).
@@ -1993,7 +2047,7 @@ tail pid_or_current_or_last kind process="default" instance_index="0":
   tail -f ${log_file_path}
 
 build-nix:
-  nix build --print-build-logs '.?submodules=1#codetracer' --show-trace --keep-failed
+  ci/lib/build-quietly.sh "the codetracer package" nix build --print-build-logs '.?submodules=1#codetracer' --show-trace --keep-failed
 
 attic-push-nix-package:
   attic push ${ATTIC_CACHE:?} $(nix build --print-out-paths ".?submodules=1#codetracer")
@@ -2311,8 +2365,13 @@ test-frontend-js:
   caption_pie_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-caption-pie-test.XXXXXX.js")"
   run_to_cursor_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-run-to-cursor-test.XXXXXX.js")"
   html_sinks_probe="$(mktemp "${TMPDIR:-/tmp}/codetracer-html-sinks-probe.XXXXXX.js")"
+  # htmlSinks.test.mjs writes this file when it has run to its end. The exit
+  # trap fails the lane and names the suite while the file is still empty, so
+  # neither a suite that stops the recipe before it (`set -e`) nor a stop
+  # part-way through it can let the lane end without its result.
+  html_sinks_done="$(mktemp "${TMPDIR:-/tmp}/codetracer-html-sinks-done.XXXXXX")"
   dap_refusal_test="$(mktemp "${TMPDIR:-/tmp}/codetracer-dap-refusal-test.XXXXXX.js")"
-  trap '_ct_rc=$?; rm -f "$nim_sourcemap_test" "$nim_c_listing_test" "$frontend_lang_test" "$scratchpad_dispatch_test" "$target_axes_js_test" "$ipc_registry_test" "$monaco_operations_test" "$desktop_list_operations_test" "$formatted_source_view_test" "$shortcut_presets_test" "$shortcut_dialog_test" "$about_dialog_test" "$debug_toolbar_tooltips_test" "$component_registry_binding_test" "$component_ids_across_sessions_test" "$stop_command_test" "$caption_pie_test" "$run_to_cursor_test" "$html_sinks_probe" "$dap_refusal_test"; ct_remove_scratch_codetracer_home frontend-js; ct_user_state_guard_exit frontend-js "$_ct_rc"' EXIT
+  trap '_ct_rc=$?; rm -f "$nim_sourcemap_test" "$nim_c_listing_test" "$frontend_lang_test" "$scratchpad_dispatch_test" "$target_axes_js_test" "$ipc_registry_test" "$monaco_operations_test" "$desktop_list_operations_test" "$formatted_source_view_test" "$shortcut_presets_test" "$shortcut_dialog_test" "$about_dialog_test" "$debug_toolbar_tooltips_test" "$component_registry_binding_test" "$component_ids_across_sessions_test" "$stop_command_test" "$caption_pie_test" "$run_to_cursor_test" "$html_sinks_probe" "$dap_refusal_test"; if [ ! -s "$html_sinks_done" ]; then echo "test-frontend-js: htmlSinks.test.mjs did not finish with its assertion count right (a suite before it stopped the lane, it stopped part-way, or its count was off), so this lane fails" >&2; _ct_rc=1; fi; rm -f "$html_sinks_done"; ct_remove_scratch_codetracer_home frontend-js; ct_user_state_guard_exit frontend-js "$_ct_rc"' EXIT
   echo "Running Nim Source Map V3 frontend tests..."
   nim -d:nodejs -d:chronicles_enabled=off -d:ctIndex -d:server \
     --out:"$nim_sourcemap_test" js src/frontend/tests/nim_sourcemap_test.nim
@@ -2520,7 +2579,7 @@ test-frontend-js:
   echo "Running renderer HTML sink tests..."
   nim -d:chronicles_enabled=off -d:ctRenderer \
     --out:"$html_sinks_probe" js src/frontend/tests/html_sinks_probe.nim
-  node --no-warnings src/frontend/tests/htmlSinks.test.mjs "$html_sinks_probe"
+  CT_HTML_SINKS_DONE="$html_sinks_done" node --no-warnings src/frontend/tests/htmlSinks.test.mjs "$html_sinks_probe"
   echo ""
   # Renderer modules RUN over jsdom (the `renderer-dom` lane): the web
   # renderer's `ct/load-locals` answers matched to the requests that produced
@@ -2565,11 +2624,11 @@ test-e2e *args:
   # this recipe, so the whole suite is type-checked once per run, whatever
   # subset of it the arguments select.
   npx tsc --noEmit
-  CODETRACER_DEV_TOOLS=0 {{rq1}} npx playwright test --workers=1 "$@"
+  CODETRACER_DEV_TOOLS=0 {{rq1}} npx playwright test --workers="${CODETRACER_TEST_WORKERS:-1}" "$@"
 
 dev-tools-test-e2e *args:
   cd ${CODETRACER_REPO_ROOT_PATH}/src/tests/gui && \
-    CODETRACER_DEV_TOOLS=1 {{rq1}} npx playwright test --workers=1 \
+    CODETRACER_DEV_TOOLS=1 {{rq1}} npx playwright test --workers="${CODETRACER_TEST_WORKERS:-1}" \
       {{args}}
 
 # Show accumulated test timing statistics.
@@ -6315,10 +6374,11 @@ build-zgui:
   if [ -n "${CODETRACER_GPUI_RUNTIME_LIB_PATH:-}" ]; then
     export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-rpath,${CODETRACER_GPUI_RUNTIME_LIB_PATH}"
   fi
-  (cd "${zgui_rust}" && cargo build --release --locked)
+  quietly="$PWD/ci/lib/build-quietly.sh"
+  (cd "${zgui_rust}" && "$quietly" "the zgui shim" cargo build --release --locked)
   shim="${zgui_rust}/target/release/libzgui_nim_shim.so"
   [ -e "${shim}" ] || shim="${zgui_rust}/target/release/libzgui_nim_shim.dylib"
-  nim c --hints:off --mm:orc -d:release --path:src/frontend/viewmodel \
+  "$quietly" codetracer-zgui nim c --hints:off --mm:orc -d:release --path:src/frontend/viewmodel \
     -d:zguiShimPath="${shim}" \
     --nimcache:build/nimcache/codetracer-zgui \
     -o:build/bin/codetracer-zgui \
@@ -7921,6 +7981,8 @@ ensure-ct-mcr:
         exit 0
     fi
     sibling="$CT_CODETRACER_NATIVE_RECORDER_SIBLING"
+    # One line in the output, whatever the build prints.
+    quietly="$PWD/ci/lib/build-quietly.sh"
     # The recorder's own ``just build-ct-mcr`` is the build, on every
     # platform. There is no reprobuild target called ``ct-mcr``: ``repro
     # build ct-mcr`` fails with ``unknown_target``, so it cannot be the
@@ -7932,12 +7994,12 @@ ensure-ct-mcr:
         # nimble/MSBuild calls can run in-place. Check this branch
         # BEFORE direnv: direnv on Windows DIY would try to enter the
         # sibling's Nix dev shell, which isn't viable.
-        cd "$sibling" && just build-ct-mcr-windows
+        cd "$sibling" && "$quietly" ct-mcr just build-ct-mcr-windows
     elif command -v direnv >/dev/null 2>&1 && [ -f "$sibling/.envrc" ]; then
         direnv allow "$sibling"
-        repro exec "$sibling" -- just -f "$sibling/Justfile" build-ct-mcr
+        "$quietly" ct-mcr repro exec "$sibling" -- just -f "$sibling/Justfile" build-ct-mcr
     else
-        cd "$sibling" && just build-ct-mcr
+        cd "$sibling" && "$quietly" ct-mcr just build-ct-mcr
     fi
 
 # Build ct-native-replay from the sibling codetracer-native-backend
@@ -7979,6 +8041,8 @@ ensure-ct-native-replay:
         exit 0
     fi
     sibling="$CT_CODETRACER_NATIVE_BACKEND_SIBLING"
+    # One line in the output, whatever the build prints.
+    quietly="$PWD/ci/lib/build-quietly.sh"
     # Pick the backend just target that produces a working
     # ct-native-replay on this platform (see recipe header).
     case "$(uname -s)" in
@@ -8014,7 +8078,7 @@ ensure-ct-native-replay:
         # for this branch to succeed; env.ps1 does NOT provision rust
         # today. The recipe still wires correctly; a missing cargo
         # surfaces a clear "command not found" rather than a silent skip.
-        cd "$sibling" && just build
+        cd "$sibling" && "$quietly" ct-native-replay just build
     elif command -v nix >/dev/null 2>&1 && [ -f "$sibling/flake.nix" ] && \
          ( ( cd "$sibling" && nix develop '.?submodules=1' --command true >/dev/null 2>&1 ) || \
            ( cd "$sibling" && nix develop '.' --command true >/dev/null 2>&1 ) ); then
@@ -8070,7 +8134,7 @@ ensure-ct-native-replay:
         # CT_GCROOT_DIR; see provision-repro-lock-siblings).
         gcroot=()
         [ -n "${CT_GCROOT_DIR:-}" ] && gcroot=(--profile "${CT_GCROOT_DIR}/codetracer-native-backend-shell")
-        ( cd "$sibling" && nix develop "$backend_flake_ref" ${gcroot[@]+"${gcroot[@]}"} --command bash -c \
+        ( cd "$sibling" && "$quietly" ct-native-replay nix develop "$backend_flake_ref" ${gcroot[@]+"${gcroot[@]}"} --command bash -c \
             "unset CXXFLAGS CC CXX; '$just_bin' $backend_target" )
     elif command -v just >/dev/null 2>&1; then
         # Fallback: the sibling dev shell could not be evaluated, but we are
@@ -8080,9 +8144,9 @@ ensure-ct-native-replay:
         # set CT_NATIVE_REPLAY_RPATH + the liblldb symlink so the resulting
         # binary is runtime-loadable. (On Linux ``build`` links liblldb
         # directly; no extra wiring needed.)
-        ( cd "$sibling" && just "$backend_target" )
+        ( cd "$sibling" && "$quietly" ct-native-replay just "$backend_target" )
     else
-        cd "$sibling" && cargo build --bin ct-native-replay
+        cd "$sibling" && "$quietly" ct-native-replay cargo build --bin ct-native-replay
     fi
 
 # Run the DAP-flow integration tests (Ada / C / C++ / D / Fortran / Go /

@@ -21,6 +21,9 @@ import std/[algorithm, os, osproc, random, sequtils, streams, strutils, times,
 
 import certificate_content_id
 import certificate_content_id_native
+import ../common/[git_args, git_args_testing, git_own_settings, git_process_env]
+when defined(posix):
+  from std/posix import umask
 
 const
   EmptyTreeSha1 = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -150,9 +153,25 @@ proc scopedBySpecRecipe(repo, tree: string; scope: openArray[string]): string =
     "/scoped git update-index -z --index-info && " &
     "GIT_INDEX_FILE=" & scratch & "/scoped git write-tree")
 
-proc treePaths(repo, tree: string): seq[string] =
+proc recorded(repo: string): string {.discardable.} =
+  ## The tree of the working tree's tracked files, written into the repository
+  ## by git itself. A computation leaves no object there.
+  let index = repo / ".git/recorded"
+  copyFile(repo / ".git/index", index)
+  let made = shell(repo, "export GIT_INDEX_FILE=.git/recorded; git add --update; git write-tree")
+  removeFile(index)
+  made
+
+proc treePaths(repo, tree: string; scope: openArray[string]): seq[string] =
+  ## The files of the scoped `tree`, which the specification's recipe writes into
+  ## the repository.
+  check scopedBySpecRecipe(repo, recorded(repo), scope) == tree
   git(repo, "ls-tree", "-r", "--name-only", "--full-tree", tree).splitLines()
     .filterIt(it.len > 0)
+
+proc putExecutable(path, content: string) =
+  writeFile(path, content)
+  setFilePermissions(path, {fpUserRead, fpUserWrite, fpUserExec})
 
 proc digestOf(id: string): string = id[id.find(':') + 1 .. ^1]
 
@@ -188,6 +207,46 @@ proc sparseRepo(mode: seq[string]): string =
 # ---------------------------------------------------------------------------
 
 suite "content ids (Content-Id.md)":
+
+  test "an id is computed without the repository's helpers":
+    let repo = suiteDir / "settings"
+    let (made, code) = execCmdEx("sh -c " & quoteShell(RepositoryWithSettingsScript) &
+                                 " sh " & quoteShell(repo))
+    checkpoint(made)
+    check code == 0
+    for state in [workingTreeState(), indexState(), commitState("HEAD")]:
+      let computed = computeContentId(host, repo, state, caGitTreeSha1)
+      checkpoint(computed.reason)
+      check computed.outcome == cioComputed
+    check not fileExists(repo / SettingsMarker)
+    # The control: a plain git in the same repository does use one.
+    discard execCmdEx("git -C " & quoteShell(repo) & " status --porcelain")
+    check fileExists(repo / SettingsMarker)
+
+  test "a working tree with files that go through a filter has no id here":
+    # A commit would record what the filter makes of them, and CodeTracer runs
+    # none. The staged content is what the index holds, so it has one.
+    let repo = suiteDir / "filtered"
+    let (made, code) = execCmdEx("sh -c " & quoteShell(RepositoryWithSettingsScript) &
+                                 " sh " & quoteShell(repo) & " filter")
+    checkpoint(made)
+    check code == 0
+    let worktree = computeContentId(host, repo, workingTreeState(), caGitTreeSha1)
+    check worktree.outcome == cioCannotCompute
+    checkpoint(worktree.reason)
+    check "goes through a git filter (a.b)" in worktree.reason
+    check computeContentId(host, repo, indexState(), caGitTreeSha1).outcome == cioComputed
+    check not fileExists(repo / SettingsMarker)
+    # A filter the user has and this repository does not use changes nothing.
+    let plain = newRepo()
+    put(plain, "a.txt", "a1\n")
+    commitAll(plain)
+    discard git(plain, "config", "filter.lfs.clean", "false")
+    check computeContentId(host, plain, workingTreeState(), caGitTreeSha1).outcome ==
+      cioComputed
+    put(plain, ".gitattributes", "*.txt filter=lfs\n")
+    check computeContentId(host, plain, workingTreeState(), caGitTreeSha1).outcome ==
+      cioCannotCompute
 
   test "the content id is the tree a commit of the tested state records":
     let repo = newRepo()
@@ -270,12 +329,13 @@ suite "content ids (Content-Id.md)":
     # is the tree object at the scoped directory, which has lost its path.
     check srcDb != libDb
     let wholeTree = digestOf(whole)
+    check recorded(repo) == wholeTree
     let subtree = git(repo, "rev-parse", wholeTree & ":src/db")
     check digestOf(srcDb) != subtree
     check digestOf(libDb) != subtree
-    check treePaths(repo, digestOf(srcDb)) == @["src/db/query.c", "src/db/schema.sql"]
+    check treePaths(repo, digestOf(srcDb), ["src/db"]) == @["src/db/query.c", "src/db/schema.sql"]
     # `src/db` names a path component: `src/dbx` is not in it.
-    check "src/dbx/extra.c" notin treePaths(repo, digestOf(srcDb))
+    check "src/dbx/extra.c" notin treePaths(repo, digestOf(srcDb), ["src/db"])
     # The library's scoping agrees with §4.1's recipe run verbatim.
     check digestOf(srcDb) == scopedBySpecRecipe(repo, wholeTree, ["src/db"])
     check digestOf(idOf(repo, scope = ["README.md", "src/db"])) ==
@@ -294,9 +354,9 @@ suite "content ids (Content-Id.md)":
     put(repo, "x", "matched by [x] as a glob\n")
     discard git(repo, "add", "-A")
     let star = idOf(repo, scope = ["a*"])
-    check treePaths(repo, digestOf(star)) == @["a*"]
+    check treePaths(repo, digestOf(star), ["a*"]) == @["a*"]
     let bracket = idOf(repo, scope = ["[x]"])
-    check treePaths(repo, digestOf(bracket)) == @["[x]"]
+    check treePaths(repo, digestOf(bracket), ["[x]"]) == @["[x]"]
     # Every pattern-like or magic-looking name, a non-ASCII name, and a
     # directory whose name is a string prefix of its siblings', each agrees
     # with §4.1's recipe and selects exactly what it names.
@@ -310,14 +370,15 @@ suite "content ids (Content-Id.md)":
     put(repo, "src/db/g.c", "sibling directory\n")
     discard git(repo, "add", "-A")
     let whole = digestOf(idOf(repo))
+    check recorded(repo) == whole
     for (scope, paths) in [("a*", @["a*"]), ("a?", @["a?"]), ("[x]", @["[x]"]),
                            (":foo", @[":foo"]), (":(glob)x", @[":(glob)x"]),
                            ("café.txt", @["café.txt"]),
                            ("src/d", @["src/d/f.c"])]:
       let scoped = digestOf(idOf(repo, scope = [scope]))
+      check scoped == scopedBySpecRecipe(repo, whole, [scope])
       check git(repo, "-c", "core.quotePath=false", "ls-tree", "-r",
                 "--name-only", "--full-tree", scoped).splitLines() == paths
-      check scoped == scopedBySpecRecipe(repo, whole, [scope])
     check digestOf(idOf(repo, scope = ["a*", ":foo", "src/d"])) ==
       scopedBySpecRecipe(repo, whole, ["a*", ":foo", "src/d"])
     # Under an inherited GIT_GLOB_PATHSPECS the scope still means the file.
@@ -536,6 +597,18 @@ suite "content ids (Content-Id.md)":
       check modified.outcome == cioNoContentId
       check modified.conditionsOf == @[ncSubmoduleModified]
       check modified.pathsOf(ncSubmoduleModified) == @["vendor/dep"]
+      # Found without what the submodule's own settings name.
+      let marker = repo / "helper-started"
+      putExecutable(repo / "helper.sh", "#!/bin/sh\necho x >>" & quoteShell(marker) & "\ncat\n")
+      discard shell(repo / "vendor/dep", "echo '* filter=own' >\"$(git rev-parse --git-path info/attributes)\"; " &
+        "git config filter.own.clean ../../helper.sh; git config core.fsmonitor ../../helper.sh")
+      check w(repo).pathsOf(ncSubmoduleModified) == @["vendor/dep"]
+      check not fileExists(marker)
+      discard shell(repo, "git status --porcelain </dev/null")
+      check fileExists(marker)
+      discard shell(repo / "vendor/dep", "git config --unset filter.own.clean; " &
+        "git config --unset core.fsmonitor; rm \"$(git rev-parse --git-path info/attributes)\"; " &
+        "rm ../../helper.sh ../../helper-started")
       check w(repo, scope = ["main.c"]).outcome == cioComputed
       # An untracked file inside it is not modified content.
       discard git(repo / "vendor/dep", "checkout", "--", "dep.c")
@@ -547,6 +620,7 @@ suite "content ids (Content-Id.md)":
       discard git(repo / "vendor/dep", "commit", "-q", "-am", "edit")
       let moved = idOf(repo)
       check moved != clean
+      check recorded(repo) == digestOf(moved)
       check git(repo, "rev-parse", digestOf(moved) & ":vendor/dep") ==
         git(repo / "vendor/dep", "rev-parse", "HEAD")
 
@@ -933,5 +1007,23 @@ suite "manifest-v1-sha256 reads every blob":
     check failed.outcome == cioFailed
     check "planted" in failed.reason
     check hostLitter().len == 0
+
+  when defined(posix):
+    test "the directories are the user's alone, under any umask":
+      let repo = newRepo()
+      put(repo, "a.txt", "a\n")
+      commitAll(repo)
+      var own = ownSettings(["status"])
+      while own.next.more: own.told(askNativeGit(repo, own.next.line))
+      let hosted = nativeContentIdHost()
+      let mask = umask(0o022)
+      let temporary = hosted.makeTempDir()
+      let made = hosted.makeOwnDirectory(own)
+      discard umask(mask)
+      check temporary.ok and made.problem == ""
+      for directory in [temporary.path, made.directory]:
+        checkpoint(directory)
+        check getFilePermissions(directory) == {fpUserRead, fpUserWrite, fpUserExec}
+        hosted.removeDir(directory)
 
 removeDir(suiteDir)

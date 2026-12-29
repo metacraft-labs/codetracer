@@ -261,7 +261,7 @@ jobs:
         # isonim-gpui's shim is built in its own shell above.
         # `ci/test/launcher-suites-build-launcher-test.py` fails when a job runs
         # a launcher suite without cloning and building the launcher first.
-        run: (cd ../codetracer-launcher && nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-launcher-shell" --command just build)
+        run: (cd ../codetracer-launcher && bash "$GITHUB_WORKSPACE/ci/lib/build-quietly.sh" "the launcher" nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-launcher-shell" --command just build)
 
       - name: Does this shard need the visual replay player?
         # For its scenario slice (a scenario using `visual-recording`) or its

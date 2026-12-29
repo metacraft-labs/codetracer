@@ -96,6 +96,8 @@ check_tui_build() {
 
 lint_step "db-backend: dap_types.rs matches the generator" check_dap_types
 lint_step "db-backend: cargo check (warnings are errors)" check_db_backend_build
+lint_step "db-backend: the emulator's build is reported in one line" \
+	bash ci/test/emulator-build-output-test.sh
 lint_step "db-backend: no println!/eprintln! outside CLI output" check_db_backend_print_lint
 lint_step "backend-manager: cargo check (warnings are errors)" check_backend_manager_build
 lint_step "backend-manager: cargo clippy (warnings are errors)" check_backend_manager_clippy

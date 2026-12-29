@@ -348,7 +348,8 @@ jobs:
           set -euo pipefail
           cd "${CT_DIR}"
           RECORDER_DIR="$(cd .. && pwd)/codetracer-native-recorder"
-          nix develop '.?submodules=1#ci' --command \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop '.?submodules=1#ci' --command \
             direnv exec "${RECORDER_DIR}" \
               bash -c "cd '${RECORDER_DIR}/ct_emulator' && nimble install --depsOnly -y"
 

@@ -410,8 +410,14 @@ cargo_fetch_output=""
 if ! cargo_fetch_output="$(
 	cargo fetch --manifest-path "$native_backend_repo/Cargo.toml" 2>&1
 )"; then
-	printf '%s\n' "$cargo_fetch_output" |
-		redact_cargo_fetch_output >&2
+	# In a workflow the text is kept in build-quietly.sh's folder.
+	if [ "${GITHUB_ACTIONS:-}" = true ]; then
+		printf '%s\n' "$cargo_fetch_output" | redact_cargo_fetch_output |
+			"$(dirname "${BASH_SOURCE[0]}")/../lib/build-quietly.sh" "native-backend cargo fetch" cat >/dev/null
+	else
+		printf '%s\n' "$cargo_fetch_output" |
+			redact_cargo_fetch_output >&2
+	fi
 	rm -f "$cargo_lock_committed"
 	echo "Visual replay CI could not prefetch the native-backend Cargo graph." >&2
 	exit 1

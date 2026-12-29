@@ -338,7 +338,8 @@ if nim c --hints:off --warnings:off --nimcache:"$WORK_DIR/nimcache" \
 		bad "capabilities failed the launcher-parser conformance check"
 	fi
 else
-	sed -n '1,60p' "$WORK_DIR/caps-check-build.log" >&2
+	# In a workflow the log stays on the machine.
+	[[ ${GITHUB_ACTIONS:-} == true ]] || sed -n '1,60p' "$WORK_DIR/caps-check-build.log" >&2
 	bad "capability checker failed to compile against codetracer-launcher/src/caps.nim"
 fi
 

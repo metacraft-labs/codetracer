@@ -21,7 +21,7 @@ function nimSpecSkipReason(): string | null {
   return rrToolchainUnavailableReason();
 }
 
-test.use({ sourcePath: "nim_sudoku_solver", launchMode: "trace" });
+test.use({ sourcePath: "nim_sudoku_solver/main.nim", launchMode: "trace", recordBackend: "rr" });
 test.setTimeout(240_000);
 
 test.beforeAll(() => {

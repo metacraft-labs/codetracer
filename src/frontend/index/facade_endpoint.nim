@@ -116,7 +116,8 @@ import ../viewmodel/platform/settings
 import ../viewmodel/platform/endpoint_codec
 import ../viewmodel/host/node_certificate_host
 import ./content_id_service
-import ../../common/config_file_write
+import ../../common/[config_file_write, git_own_directory_node,
+  git_own_settings, git_version_queue]
 
 export endpoint_codec
 
@@ -882,30 +883,96 @@ proc hProcessWhich(ep: FacadeEndpoint; args: JsonNode): VerbReply =
 type
   GitOutcome = object
     ok: bool
+    exitCode: int
+      ## Below 0 when git did not run.
     output: string
     kind: PlatformErrorKind
     message: string
 
-proc gitLater(repository: string; args: seq[string]; stdinText: string;
-              done: proc(outcome: GitOutcome)) =
+proc runGitLine(kind: GitCallKind; repository: string; args: seq[string];
+                line: GitCommandLine; stdinText: string;
+                done: proc(outcome: GitOutcome)) =
+  ## `line`, the command line of `args`.
+  if not line.ok:
+    done(GitOutcome(ok: false, kind: pkFailed, exitCode: -1,
+                    message: "git " & args.join(" ") & " failed: " & line.problem))
+    return
+  var spec = processSpec("git", noIndexLockGitArgs(line),
+                         workingDir = repository)
+  spec.env = gitCallEnv(kind, args) & line.env
+  spec.stdinText = stdinText
+  runSpecLater(spec, proc(outcome: RunOutcome) =
+    if not outcome.ran:
+      done(GitOutcome(ok: false, kind: pkNotFound, exitCode: -1, message: outcome.message))
+    elif outcome.result.exit.exitCode != 0:
+      done(GitOutcome(
+        ok: false, kind: pkFailed, exitCode: outcome.result.exit.exitCode,
+        output: outcome.result.stdout,
+        message: "git " & args.join(" ") & " failed: " &
+          outcome.result.stderr.strip()))
+    else:
+      done(GitOutcome(ok: true, output: outcome.result.stdout)))
+
+proc gitLater(kind: GitCallKind; repository: string; args: seq[string];
+              stdinText: string; done: proc(outcome: GitOutcome);
+              answers: seq[GitAnswer] = @[]) =
   ## `args` run by the container's git, with the shared
   ## `NoIndexLockGitOptions` prefix (`platform/vcs`): the client's pane
   ## refreshes through these verbs every few seconds, and a refresh must never
   ## write the user's index nor take its lock. `done` is called once, when git
   ## has exited, through `runSpecLater`: nothing waits for it.
-  var spec = processSpec("git", noIndexLockGitArgs(args),
-                         workingDir = repository)
-  spec.stdinText = stdinText
-  runSpecLater(spec, proc(outcome: RunOutcome) =
-    if not outcome.ran:
-      done(GitOutcome(ok: false, kind: pkNotFound, message: outcome.message))
-    elif outcome.result.exit.exitCode != 0:
-      done(GitOutcome(
-        ok: false, kind: pkFailed,
-        message: "git " & args.join(" ") & " failed: " &
-          outcome.result.stderr.strip()))
-    else:
-      done(GitOutcome(ok: true, output: outcome.result.stdout)))
+  if needsGitVersion(kind, args):
+    afterGitVersion(
+      proc(told: proc(answer: GitAnswer; problem: string)) =
+        gitLater(gckRead, repository, @GitVersionArgs, "",
+          proc(outcome: GitOutcome) =
+            told((code: (if outcome.ok: 0 else: 1), output: outcome.output),
+                 outcome.message)),
+      proc(problem: string) =
+        if problem.len > 0:
+          done(GitOutcome(ok: false, kind: pkNotFound, message: problem))
+        else:
+          gitLater(kind, repository, args, stdinText, done, answers))
+    return
+  if kind == gckRead and gitRefusal().len > 0:
+    done(GitOutcome(ok: false, kind: pkNotSupported, message: gitRefusal()))
+    return
+  if readsFilters(kind, args) and answers.len == 0:
+    # The names of the repository's filters first.
+    gitLater(gckRead, repository, @GitFilterNamesArgs, "",
+      proc(outcome: GitOutcome) =
+        if not outcome.ok:
+          done(outcome)
+        else:
+          gitLater(kind, repository, args, stdinText, done,
+                   @[(code: 0, output: outcome.output)]))
+    return
+  if comparesFiles(kind, args):
+    var own = ownSettings(args)
+    proc step() =
+      ## The questions of `git_own_settings`, one after the other, and the read.
+      let question = own.next
+      if question.more:
+        runGitLine(gckRead, repository, args, question.line, "", proc(outcome: GitOutcome) =
+          if outcome.exitCode < 0:
+            done(outcome)
+          else:
+            own.told((code: outcome.exitCode, output: outcome.output))
+            step())
+        return
+      let made = if own.problem.len > 0: (directory: "", problem: own.problem)
+                 else: makeOwnDirectory(own)
+      if made.problem.len > 0:
+        done(GitOutcome(ok: false, kind: pkFailed,
+                        message: "git " & args.join(" ") & " failed: " & made.problem))
+        return
+      runGitLine(kind, repository, args, ownCommandLine(own, made.directory), stdinText,
+        proc(outcome: GitOutcome) =
+          removeOwnDirectory(made.directory)
+          done(outcome))
+    step()
+    return
+  runGitLine(kind, repository, args, gitCommandLineFor(kind, args, answers), stdinText, done)
 
 proc settleGuarded(settle: proc(reply: VerbReply);
                    answer: proc(): VerbReply) =
@@ -920,13 +987,13 @@ proc settleGuarded(settle: proc(reply: VerbReply);
     reply = replyErr(pkFailed, getCurrentExceptionMsg())
   settle(reply)
 
-proc gitReply(repository: string; args: seq[string];
+proc gitReply(kind: GitCallKind; repository: string; args: seq[string];
               answer: proc(output: string): VerbReply;
               stdinText = ""): PlatformFuture[VerbReply] =
   ## The verb that is ONE git run: git's failure is the reply as it stands,
   ## and its stdout on success goes through `answer`.
   replyLater(proc(settle: proc(reply: VerbReply)) =
-    gitLater(repository, args, stdinText, proc(outcome: GitOutcome) =
+    gitLater(kind, repository, args, stdinText, proc(outcome: GitOutcome) =
       if not outcome.ok:
         settle(replyErr(outcome.kind, outcome.message))
       else:
@@ -938,22 +1005,25 @@ proc answersText(output: string): VerbReply = replyOk(encodeText(output))
 proc hVcsIsRepository(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
   let path = argText(args, "path")
   replyLater(proc(settle: proc(reply: VerbReply)) =
-    gitLater(path, @["rev-parse", "--is-inside-work-tree"], "",
+    gitLater(gckRead, path, @["rev-parse", "--is-inside-work-tree"], "",
       proc(outcome: GitOutcome) =
         # A non-repository is a `false`, not a failure — `native_vcs` answers
         # the same way, and a caller asking "is this a repository" has
         # already accounted for "no".
+        if gitRefusal().len > 0:
+          settle(replyErr(pkNotSupported, gitRefusal()))
+          return
         settle(replyOk(encodeFlag(outcome.ok and
                                   outcome.output.strip() == "true")))))
 
 proc hVcsRepositoryRoot(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
   let path = argText(args, "path")
-  gitReply(path, @["rev-parse", "--show-toplevel"],
+  gitReply(gckRead, path, @["rev-parse", "--show-toplevel"],
     proc(output: string): VerbReply = replyOk(encodeText(output.strip())))
 
 proc hVcsStatus(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
   let repository = argText(args, "repository")
-  gitReply(repository, @["status", "--porcelain=v2", "--branch"],
+  gitReply(gckRead, repository, @["status", "--porcelain=v2", "--branch"],
     proc(output: string): VerbReply =
       replyOk(encodeVcsStatus(parsePorcelainV2(output))))
 
@@ -981,7 +1051,7 @@ proc hVcsLog(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
   if path.len > 0:
     arguments.add "--"
     arguments.add path
-  gitReply(repository, arguments,
+  gitReply(gckRead, repository, arguments,
     proc(output: string): VerbReply = replyOk(encodeVcsCommits(parseLog(output))))
 
 proc hVcsReadBlob(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
@@ -997,15 +1067,15 @@ proc hVcsReadBlob(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply]
         replyFromNode("read the working-tree copy of", path, a))
     newCompletedFuture(replyOk(encodeText($(a.value.to(cstring)))))
   of vbsIndex:
-    gitReply(repository, @["show", ":" & path], answersText)
+    gitReply(gckRead, repository, @["show", ":" & path], answersText)
   of vbsHead:
-    gitReply(repository, @["show", "HEAD:" & path], answersText)
+    gitReply(gckRead, repository, @["show", "HEAD:" & path], answersText)
 
 proc hVcsReadBlobAt(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
   let repository = argText(args, "repository")
   let path = argText(args, "path")
   let revision = argText(args, "revision")
-  gitReply(repository, @["show", revision & ":" & path], answersText)
+  gitReply(gckRead, repository, @["show", revision & ":" & path], answersText)
 
 proc hVcsDiff(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
   let repository = argText(args, "repository")
@@ -1017,7 +1087,7 @@ proc hVcsDiff(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
   if paths.len > 0:
     arguments.add "--"
     for p in paths: arguments.add p
-  gitReply(repository, arguments, answersText)
+  gitReply(gckRead, repository, arguments, answersText)
 
 proc replyOfOutcome[T](outcome: PlatformOutcome[T];
                        encode: proc(value: T): JsonNode): VerbReply =
@@ -1075,17 +1145,17 @@ proc hVcsDeclaredScopes(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[Verb
 proc hVcsStage(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
   let repository = argText(args, "repository")
   let paths = decodeTextSeq(jrequire(args, "paths"))
-  gitReply(repository, @["add", "--"] & paths, answersNothing)
+  gitReply(gckUser, repository, @["add", "--"] & paths, answersNothing)
 
 proc hVcsUnstage(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
   let repository = argText(args, "repository")
   let paths = decodeTextSeq(jrequire(args, "paths"))
-  gitReply(repository, @["restore", "--staged", "--"] & paths, answersNothing)
+  gitReply(gckUser, repository, @["restore", "--staged", "--"] & paths, answersNothing)
 
 proc hVcsDiscardChanges(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
   let repository = argText(args, "repository")
   let paths = decodeTextSeq(jrequire(args, "paths"))
-  gitReply(repository, @["restore", "--"] & paths, answersNothing)
+  gitReply(gckUser, repository, @["restore", "--"] & paths, answersNothing)
 
 proc hVcsApplyPatch(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
   let repository = argText(args, "repository")
@@ -1095,7 +1165,7 @@ proc hVcsApplyPatch(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbRepl
   if reverse: arguments.add "--reverse"
   arguments.add "-"
   replyLater(proc(settle: proc(reply: VerbReply)) =
-    gitLater(repository, arguments, patch, proc(outcome: GitOutcome) =
+    gitLater(gckUser, repository, arguments, patch, proc(outcome: GitOutcome) =
       if not outcome.ok:
         # `pkConflict` rather than `pkFailed`, as `native_vcs` has it: a patch
         # that does not apply is a state disagreement the caller can act on,
@@ -1116,11 +1186,11 @@ proc hVcsCommit(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
   # Two runs, the second only once the first has exited 0: the id is read
   # back from the repository rather than parsed out of `commit`'s chatter.
   replyLater(proc(settle: proc(reply: VerbReply)) =
-    gitLater(repository, arguments, "", proc(committed: GitOutcome) =
+    gitLater(gckUser, repository, arguments, "", proc(committed: GitOutcome) =
       if not committed.ok:
         settle(replyErr(committed.kind, committed.message))
         return
-      gitLater(repository, @["rev-parse", "HEAD"], "", proc(head: GitOutcome) =
+      gitLater(gckRead, repository, @["rev-parse", "HEAD"], "", proc(head: GitOutcome) =
         if not head.ok:
           settle(replyErr(head.kind, head.message))
         else:
@@ -1130,18 +1200,18 @@ proc hVcsCommit(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
 
 proc hVcsInitRepository(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
   let path = argText(args, "path")
-  gitReply(path, @["init", "-q"], answersNothing)
+  gitReply(gckUser, path, @["init", "-q"], answersNothing)
 
 proc hVcsFetch(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
   let repository = argText(args, "repository")
   let remote = argText(args, "remote")
-  gitReply(repository, @["fetch", remote], answersNothing)
+  gitReply(gckUser, repository, @["fetch", remote], answersNothing)
 
 proc hVcsPush(ep: FacadeEndpoint; args: JsonNode): PlatformFuture[VerbReply] =
   let repository = argText(args, "repository")
   let remote = argText(args, "remote")
   let refspec = argText(args, "refspec")
-  gitReply(repository, @["push", remote, refspec], answersNothing)
+  gitReply(gckUser, repository, @["push", remote, refspec], answersNothing)
 
 # ---------------------------------------------------------------------------
 # Settings.

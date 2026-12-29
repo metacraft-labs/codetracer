@@ -21,16 +21,9 @@ import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR
 import { LayoutPage } from "../../page-objects/layout-page";
 import { pressGlyph, glyphMarksOn } from "../../lib/glyph-column";
 import { retry } from "../../lib/retry-helpers";
+import { withSharedSession } from "../../lib/shared-ct-session";
 
-test.use({ sourcePath: "noir_space_ship/", launchMode: "trace" });
 test.setTimeout(120_000);
-
-// Wait for all panes and the call-trace store before each test.
-test.beforeEach(async ({ ctPage }) => {
-  await readyOnEntry(ctPage);
-  const layout = new LayoutPage(ctPage);
-  await layout.waitForAllComponentsLoaded();
-});
 
 /** Read the active line from the Monaco gutter. */
 async function activeLine(ctPage: Page): Promise<number> {
@@ -42,183 +35,210 @@ async function activeLine(ctPage: Page): Promise<number> {
   });
 }
 
-// ---------------------------------------------------------------------------
-// Run-to-entry
-// ---------------------------------------------------------------------------
+// page.reload() between tests (provided by withSharedSession) restarts the
+// renderer, clearing breakpoints and resetting the execution pointer to tick 0.
+// This makes the breakpoint test safe to run in a shared session.
+withSharedSession(
+  "core debug workflow",
+  { sourcePath: "noir_space_ship/", launchMode: "trace" },
+  (getPage) => {
+    test.describe.configure({ mode: "serial" });
 
-test("run-to-entry button stops at entry point", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
+    // Wait for all panes and the call-trace store before each test.
+    test.beforeEach(async () => {
+      const ctPage = getPage();
+      await readyOnEntry(ctPage);
+      const layout = new LayoutPage(ctPage);
+      await layout.waitForAllComponentsLoaded();
+    });
 
-  await layout.clickRunToEntryButton();
-  await ctPage.waitForTimeout(600);
+    // ---------------------------------------------------------------------------
+    // Run-to-entry
+    // ---------------------------------------------------------------------------
 
-  // Execution-pointer arrow must be visible in the gutter.
-  await expect(
-    ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
-  ).toBeVisible({ timeout: 10_000 });
+    test("run-to-entry button stops at entry point", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
 
-  const line = await activeLine(ctPage);
-  expect(line, "active line must be a valid line number after run-to-entry").toBeGreaterThan(0);
-});
+      await layout.clickRunToEntryButton();
+      await ctPage.waitForTimeout(600);
 
-// ---------------------------------------------------------------------------
-// Step Over
-// ---------------------------------------------------------------------------
+      // Execution-pointer arrow must be visible in the gutter.
+      await expect(
+        ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
+      ).toBeVisible({ timeout: 10_000 });
 
-test("step over (F10) advances the execution pointer by at least one line", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  await layout.clickRunToEntryButton();
-  await ctPage.waitForTimeout(500);
+      const line = await activeLine(ctPage);
+      expect(line, "active line must be a valid line number after run-to-entry").toBeGreaterThan(0);
+    });
 
-  const lineBefore = await activeLine(ctPage);
-  expect(lineBefore, "run-to-entry must land on a valid line").toBeGreaterThan(0);
+    // ---------------------------------------------------------------------------
+    // Step Over
+    // ---------------------------------------------------------------------------
 
-  await layout.clickNextButton();
-  await ctPage.waitForTimeout(600);
+    test("step over (F10) advances the execution pointer by at least one line", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      await layout.clickRunToEntryButton();
+      await ctPage.waitForTimeout(500);
 
-  const lineAfter = await activeLine(ctPage);
-  expect(lineAfter, "line after step-over must be valid").toBeGreaterThan(0);
+      const lineBefore = await activeLine(ctPage);
+      expect(lineBefore, "run-to-entry must land on a valid line").toBeGreaterThan(0);
 
-  // After a step, the pointer must have moved (unless it stayed due to
-  // a multi-step jump back to the same line, which is rare in noir_space_ship).
-  // We just verify the arrow is still drawn.
-  await expect(
-    ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
-  ).toBeVisible({ timeout: 5_000 });
-});
+      await layout.clickNextButton();
+      await ctPage.waitForTimeout(600);
 
-// ---------------------------------------------------------------------------
-// Step Into
-// ---------------------------------------------------------------------------
+      const lineAfter = await activeLine(ctPage);
+      expect(lineAfter, "line after step-over must be valid").toBeGreaterThan(0);
 
-test("step into (F11) enters a callee", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  await layout.clickRunToEntryButton();
-  await ctPage.waitForTimeout(500);
+      // After a step, the pointer must have moved (unless it stayed due to
+      // a multi-step jump back to the same line, which is rare in noir_space_ship).
+      // We just verify the arrow is still drawn.
+      await expect(
+        ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
+      ).toBeVisible({ timeout: 5_000 });
+    });
 
-  // Step over a few times to reach a call site in main.nr.
-  for (let i = 0; i < 3; i++) {
-    await layout.clickNextButton();
-    await ctPage.waitForTimeout(400);
-  }
+    // ---------------------------------------------------------------------------
+    // Step Into
+    // ---------------------------------------------------------------------------
 
-  // Step into the next call.
-  await layout.clickStepInButton();
-  await ctPage.waitForTimeout(600);
+    test("step into (F11) enters a callee", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      await layout.clickRunToEntryButton();
+      await ctPage.waitForTimeout(500);
 
-  await expect(
-    ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
-  ).toBeVisible({ timeout: 10_000 });
-});
+      // Step over a few times to reach a call site in main.nr.
+      for (let i = 0; i < 3; i++) {
+        await layout.clickNextButton();
+        await ctPage.waitForTimeout(400);
+      }
 
-// ---------------------------------------------------------------------------
-// Step Out
-// ---------------------------------------------------------------------------
+      // Step into the next call.
+      await layout.clickStepInButton();
+      await ctPage.waitForTimeout(600);
 
-test("step out returns to the caller after step-in", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  await layout.clickRunToEntryButton();
-  await ctPage.waitForTimeout(500);
+      await expect(
+        ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
+      ).toBeVisible({ timeout: 10_000 });
+    });
 
-  // Step into a function.
-  await layout.clickStepInButton();
-  await ctPage.waitForTimeout(500);
+    // ---------------------------------------------------------------------------
+    // Step Out
+    // ---------------------------------------------------------------------------
 
-  // Step out returns to the caller.
-  await layout.clickStepOutButton();
-  await ctPage.waitForTimeout(600);
+    test("step out returns to the caller after step-in", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      await layout.clickRunToEntryButton();
+      await ctPage.waitForTimeout(500);
 
-  await expect(
-    ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
-  ).toBeVisible({ timeout: 10_000 });
-});
+      // Step into a function.
+      await layout.clickStepInButton();
+      await ctPage.waitForTimeout(500);
 
-// ---------------------------------------------------------------------------
-// Breakpoint: set → Continue stops on it
-// ---------------------------------------------------------------------------
+      // Step out returns to the caller.
+      await layout.clickStepOutButton();
+      await ctPage.waitForTimeout(600);
 
-test("breakpoint set on a line causes Continue to stop there", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  await layout.clickRunToEntryButton();
-  await ctPage.waitForTimeout(500);
+      await expect(
+        ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
+      ).toBeVisible({ timeout: 10_000 });
+    });
 
-  // Set a breakpoint on line 6 of shield.nr (the damage computation).
-  const BREAKPOINT_LINE = 6;
-  await pressGlyph(ctPage, BREAKPOINT_LINE);
+    // ---------------------------------------------------------------------------
+    // Breakpoint: set → Continue stops on it
+    // ---------------------------------------------------------------------------
 
-  // Wait for the glyph to show the breakpoint marker.
-  await retry(
-    async () =>
-      (await glyphMarksOn(ctPage, BREAKPOINT_LINE)).some((m) => m.includes("breakpoint")),
-    { maxAttempts: 30, delayMs: 300 },
-  );
+    test("breakpoint set on a line causes Continue to stop there", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      await layout.clickRunToEntryButton();
+      await ctPage.waitForTimeout(500);
 
-  await layout.clickContinueButton();
-  await ctPage.waitForTimeout(1_000);
+      // Set a breakpoint on line 6 of shield.nr (the damage computation).
+      const BREAKPOINT_LINE = 6;
+      await pressGlyph(ctPage, BREAKPOINT_LINE);
 
-  // After Continue, the pointer must be on line 6 or the glyph-highlight must
-  // show we stopped (the execution-pointer arrow is present).
-  await expect(
-    ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
-  ).toBeVisible({ timeout: 20_000 });
+      // Wait for the glyph to show the breakpoint marker.
+      await retry(
+        async () =>
+          (await glyphMarksOn(ctPage, BREAKPOINT_LINE)).some((m) => m.includes("breakpoint")),
+        { maxAttempts: 30, delayMs: 300 },
+      );
 
-  const stoppedLine = await activeLine(ctPage);
-  expect(stoppedLine, "stopped line must be valid").toBeGreaterThan(0);
-});
+      await layout.clickContinueButton();
+      await ctPage.waitForTimeout(1_000);
 
-// ---------------------------------------------------------------------------
-// Variables pane reflects state
-// ---------------------------------------------------------------------------
+      // After Continue, the pointer must be on line 6 or the glyph-highlight must
+      // show we stopped (the execution-pointer arrow is present).
+      await expect(
+        ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
+      ).toBeVisible({ timeout: 20_000 });
 
-test("variables pane shows locals after stepping", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  await layout.clickRunToEntryButton();
-  await ctPage.waitForTimeout(500);
+      const stoppedLine = await activeLine(ctPage);
+      expect(stoppedLine, "stopped line must be valid").toBeGreaterThan(0);
+    });
 
-  for (let i = 0; i < 5; i++) {
-    await layout.clickNextButton();
-    await ctPage.waitForTimeout(350);
-  }
+    // ---------------------------------------------------------------------------
+    // Variables pane reflects state
+    // ---------------------------------------------------------------------------
 
-  const statePanes = await layout.programStateTabs(true);
-  expect(statePanes.length, "at least one state pane must be open").toBeGreaterThan(0);
+    test("variables pane shows locals after stepping", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      await layout.clickRunToEntryButton();
+      await ctPage.waitForTimeout(500);
 
-  const vars = await statePanes[0].programStateVariables();
-  expect(vars.length, "at least one variable must be visible after stepping").toBeGreaterThan(0);
-});
+      for (let i = 0; i < 5; i++) {
+        await layout.clickNextButton();
+        await ctPage.waitForTimeout(350);
+      }
 
-// ---------------------------------------------------------------------------
-// Call trace
-// ---------------------------------------------------------------------------
+      const statePanes = await layout.programStateTabs(true);
+      expect(statePanes.length, "at least one state pane must be open").toBeGreaterThan(0);
 
-test("call trace pane shows at least one function call", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  await layout.clickRunToEntryButton();
-  await ctPage.waitForTimeout(500);
+      const vars = await statePanes[0].programStateVariables();
+      expect(vars.length, "at least one variable must be visible after stepping").toBeGreaterThan(0);
+    });
 
-  // Step a bit so the call trace populates.
-  for (let i = 0; i < 4; i++) {
-    await layout.clickNextButton();
-    await ctPage.waitForTimeout(400);
-  }
+    // ---------------------------------------------------------------------------
+    // Call trace
+    // ---------------------------------------------------------------------------
 
-  const callTraceTabs = await layout.callTraceTabs();
-  if (callTraceTabs.length > 0) {
-    // The call trace pane must have rendered something (non-empty DOM).
-    const pane = callTraceTabs[0];
-    await expect(pane.root).toBeVisible({ timeout: 5_000 });
-  } else {
-    // If no call trace tab is open in the default layout, skip gracefully.
-    test.skip(true, "no call trace tab in default layout — skipping call trace check");
-  }
-});
+    test("call trace pane shows at least one function call", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      await layout.clickRunToEntryButton();
+      await ctPage.waitForTimeout(500);
 
-// ---------------------------------------------------------------------------
-// Event log
-// ---------------------------------------------------------------------------
+      // Step a bit so the call trace populates.
+      for (let i = 0; i < 4; i++) {
+        await layout.clickNextButton();
+        await ctPage.waitForTimeout(400);
+      }
 
-test("event log tab is present and accessible", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  const eventLogs = await layout.eventLogTabs();
-  expect(eventLogs.length, "at least one event log tab must be in the default layout").toBeGreaterThan(0);
-});
+      const callTraceTabs = await layout.callTraceTabs();
+      if (callTraceTabs.length > 0) {
+        // The call trace pane must have rendered something (non-empty DOM).
+        const pane = callTraceTabs[0];
+        await expect(pane.root).toBeVisible({ timeout: 5_000 });
+      } else {
+        // If no call trace tab is open in the default layout, skip gracefully.
+        test.skip(true, "no call trace tab in default layout — skipping call trace check");
+      }
+    });
+
+    // ---------------------------------------------------------------------------
+    // Event log
+    // ---------------------------------------------------------------------------
+
+    test("event log tab is present and accessible", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      const eventLogs = await layout.eventLogTabs();
+      expect(eventLogs.length, "at least one event log tab must be in the default layout").toBeGreaterThan(0);
+    });
+  },
+);

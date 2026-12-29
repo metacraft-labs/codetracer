@@ -755,7 +755,8 @@ jobs:
         # build.rs panics. Mirrors the equivalent step in cross-repo-tests.yml.
         run: |
           RECORDER_DIR="$(pwd)/../codetracer-native-recorder"
-          nix develop .#ci --command \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#ci --command \
             direnv exec "$RECORDER_DIR" \
               bash -c "cd '$RECORDER_DIR/ct_emulator' && nimble install --depsOnly -y"
 

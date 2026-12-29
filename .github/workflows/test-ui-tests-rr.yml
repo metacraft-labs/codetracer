@@ -180,7 +180,7 @@ jobs:
         # pins (sibling-provisioning-test holds the spellings to it), and
         # overriding them changed Noir's derivation, which then built from
         # source for 1h36m on a cold runner (run 43935388749, cancelled).
-        run: nix build --print-build-logs '.?submodules=1#codetracer'
+        run: bash ci/lib/build-quietly.sh "the codetracer package" nix build --print-build-logs '.?submodules=1#codetracer'
 
       - name: Push the build to the cache
         # #codetracer and the realised paths it was built from, so the next run

@@ -46,6 +46,8 @@ import ../../platform/vcs
 import ../../host/desktop_native
 import ../../host/native_vcs
 import ../../host/native_vcs_details
+import ../../../../common/[git_args, git_args_testing]
+import ../../host/vcs_refresh_worker
 
 var CHECKS = 0
 template ck(cond: untyped) =
@@ -255,6 +257,78 @@ suite "PLAT-47 deliverable 4: one working tree for every VCS pane":
       ck diff.ok and diff.value.len == 0
     leavesTheIndexAlone("the native front-ends' file-click diff") do (repo: string):
       ck workingTreeFileDiff(repo, "tracked.txt", "M") == ""
+
+  test "reads and staging use no helper of the repository":
+    # The control is the same repository read by a plain git, which does.
+    let repo = createTempDir("vcs-settings-", "") / "repo"
+    let (made, code) = execCmdEx("sh -c " & quoteShell(RepositoryWithSettingsScript) &
+                                 " sh " & quoteShell(repo))
+    checkpoint(made)
+    ck code == 0
+    let marker = repo / SettingsMarker
+    let facade = nativeVcs(NativeVcsProfile)
+    let status = awaitSync(facade.status(repo))
+    ck status.ok and status.value.changes.len == 1
+    ck awaitSync(facade.log(repo, 10, "")).ok
+    let diff = awaitSync(facade.diff(repo, @["tracked.txt"], false, 3))
+    ck diff.ok and "+three" in diff.value
+    ck "+three" in workingTreeFileDiff(repo, "tracked.txt", "M")
+    ck commitChangedFiles(repo, "HEAD").len == 1
+    # Not fetched from the remote the settings name: refused instead.
+    ck not runGit(repo, @["show", "HEAD:lost.txt"]).ok
+    ck awaitSync(facade.stage(repo, @["tracked.txt"])).ok
+    ck awaitSync(facade.unstage(repo, @["tracked.txt"])).ok
+    ck not fileExists(marker)
+    discard execCmdEx("git -C " & quoteShell(repo) & " status --porcelain")
+    ck fileExists(marker)
+    removeDir(repo.parentDir)
+
+  test "without git, every read says that there is none":
+    let repo = createTempDir("vcs-no-git-", "")
+    let path = getEnv("PATH")
+    putEnv("PATH", repo)
+    let answers = [runGit(repo, @["status"]), runGit(repo, @["rev-parse", "HEAD"])]
+    putEnv("PATH", path)
+    for answer in answers:
+      ck not answer.ok
+      ck answer.error.message == "git is not available"
+    removeDir(repo)
+
+  test "with a git that is too old the pane says which version it found":
+    let bin = createTempDir("vcs-old-git-", "")
+    writeFile(bin / "git", "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/asked\"\n" &
+                           "echo git version 2.35.1\n")
+    setFilePermissions(bin / "git", {fpUserRead, fpUserWrite, fpUserExec})
+    let path = getEnv("PATH")
+    putEnv("PATH", bin & PathSep & path)
+    forgetGitVersion()
+    for read in [readRepository(nativeVcs(NativeVcsProfile), bin, 5),
+                 readNative(bin, 5), readNative(bin, 5)]:
+      let vm = createVCSVM()
+      vm.applyRefreshRead(read)
+      ck not vm.isGitRepo.val
+      ck "needs git 2.36 or newer, and found git 2.35" in vm.errorMessage.val
+    putEnv("PATH", path)
+    forgetGitVersion()
+    ck readFile(bin / "asked").count('\n') == 1
+    removeDir(bin)
+
+  test "a commit runs the project's pre-commit hook, which may clone":
+    let repo = fixtureRepo()
+    let (setUp, code) = execCmdEx("cd " & quoteShell(repo) &
+      " && git config user.name t && git config user.email t@test.invalid" &
+      " && mkdir -p .git/hooks && printf '#!/bin/sh\\ngit clone -q \"file://$PWD/.git\" .git/cloned && touch .git/hook-ran\\n'" &
+      " > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit" &
+      " && git config --unset core.hooksPath; true")
+    checkpoint(setUp)
+    ck code == 0
+    let facade = nativeVcs(NativeVcsProfile)
+    ck awaitSync(facade.stage(repo, @["notes.txt"])).ok
+    ck not fileExists(repo / ".git/hook-ran")
+    ck awaitSync(facade.commit(repo, "with the hook", "", "")).ok
+    ck fileExists(repo / ".git/hook-ran")
+    ck dirExists(repo / ".git/cloned/.git")
+    removeDir(repo.parentDir)
 
   test "a directory that is not a repository says so and lists nothing":
     let dir = createTempDir("plat47-novcs-", "")

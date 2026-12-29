@@ -38,21 +38,31 @@ proc stagedLines*(licence: string): seq[string] =
       (if w.expiresAt == 0: "no expiry" else: day(w.expiresAt)) &
       ", used when the present one ends"
 
+proc nativeStatus*(): tuple[exitCode: int, lines: seq[string]] =
+  ## Runs `ct-native-replay license status`, which prints for itself. `lines`
+  ## is what to say when it could not be run.
+  let replay = nativeReplayExecutable()
+  if replay.len == 0:
+    return (1, nativePartMissingLines())
+  try:
+    let p = startProcess(replay, args = @["license", "status"],
+                         options = {poParentStreams})
+    result.exitCode = p.waitForExit()
+    p.close()
+  except CatchableError as e:
+    result = (1, @["error: ct-native-replay could not be run (" & replay &
+      "): " & e.msg.splitLines()[0]])
+
 proc checkLicenseLocally(rc: RemoteConfig) =
   echo signInLine(rc)
   let licence = licencePath()
   for line in stagedLines(licence): echo line
   echo ""
-  let replay = nativeReplayExecutable()
-  if replay.len == 0:
-    echo "error: ct-native-replay was not found; it decides the licence. " &
-      "Reinstall CodeTracer or set " & NativeReplayPathEnv & "."
-    quit(1)
-  let p = startProcess(replay, args = @["license", "status"],
-                       options = {poParentStreams})
-  let code = p.waitForExit()
-  p.close()
-  quit(code)
+  # The program writes to the same stream itself.
+  stdout.flushFile()
+  let status = nativeStatus()
+  for line in status.lines: echo line
+  quit(status.exitCode)
 
 proc checkLicenseCommand*(remoteConfig: RemoteConfig, cliToken = "",
     cliBaseUrl = "") =

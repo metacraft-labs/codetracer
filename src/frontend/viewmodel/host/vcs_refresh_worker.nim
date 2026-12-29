@@ -59,6 +59,11 @@ proc readNative*(directory: string; commitCount: int): VcsRefreshRead =
   if directory.len == 0:
     return
   let inside = runGit(directory, @["rev-parse", "--is-inside-work-tree"])
+  if not inside.ok and inside.error.kind == pkNotSupported:
+    # Not known whether there is a repository: the pane shows why.
+    result.repository = true
+    result.status = failed[VcsStatus](inside.error)
+    return
   result.repository = inside.ok and inside.value.strip() == "true"
   if not result.repository:
     return

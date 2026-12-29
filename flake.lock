@@ -7183,11 +7183,11 @@
     "isonim-gpui": {
       "flake": false,
       "locked": {
-        "lastModified": 1795939755,
-        "narHash": "sha256-DifTOt1jqh7pbw8MDCB0iFWrgrTCroJBR3d/Ttzx9V8=",
+        "lastModified": 1796468952,
+        "narHash": "sha256-OoyTWZa+/GdJF+JISnCXonFUWxMIJLWlQyfchUs/XNw=",
         "owner": "metacraft-labs",
         "repo": "isonim-gpui",
-        "rev": "1be560b4345913481fe6ea3330dc59ce092125a7",
+        "rev": "2b7deaeb6de1b14f46eea9888d7da1bdb5753826",
         "type": "github"
       },
       "original": {

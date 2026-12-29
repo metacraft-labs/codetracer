@@ -12,6 +12,8 @@ import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR
 import { LayoutPage } from "../../page-objects/layout-page";
 import { assertEditorLoadsFile, assertEventLogPopulated } from "../../lib/language-smoke-test-helpers";
 import { pythonSpecSkipReason } from "../../lib/value-origin-fixtures";
+import { pressGlyph, glyphMarksOn } from "../../lib/glyph-column";
+import { retry } from "../../lib/retry-helpers";
 
 test.use({ sourcePath: "py_sudoku_solver/main.py", launchMode: "trace" });
 test.setTimeout(180_000);
@@ -127,26 +129,25 @@ test.describe("python_comprehensive — sudoku solver debugging workflow", () =>
     await layout.clickRunToEntryButton();
     await ctPage.waitForTimeout(500);
 
-    // Record the initial line so we can verify we moved.
-    const startLine = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
+    // Set a breakpoint on line 18 (validate_board function body — a line that
+    // the sudoku solver's trace reliably passes through).
+    const BREAKPOINT_LINE = 18;
+    await pressGlyph(ctPage, BREAKPOINT_LINE);
 
-    // Step forward to get a valid current line, then continue.
-    for (let i = 0; i < 3; i++) {
-      await layout.clickNextButton();
-      await ctPage.waitForTimeout(400);
-    }
+    // Wait for the glyph margin to show the breakpoint marker.
+    await retry(
+      async () =>
+        (await glyphMarksOn(ctPage, BREAKPOINT_LINE)).some((m) => m.includes("breakpoint")),
+      { maxAttempts: 30, delayMs: 300 },
+    );
 
     await layout.clickContinueButton();
-    await ctPage.waitForTimeout(2_000);
 
-    // Arrow must be visible — either we stopped at a breakpoint or end-of-trace.
-    // A missing arrow means the trace ended which is acceptable too,
-    // so just check the page is still responsive.
-    const bodyPresent = await ctPage.locator("body").isVisible();
-    expect(bodyPresent, "page should still be present after continue").toBe(true);
+    // After Continue, the execution-pointer arrow must be visible — it stopped
+    // at the breakpoint or at the end of the trace.
+    await expect(
+      ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
+    ).toBeVisible({ timeout: 20_000 });
   });
 
   test("call trace pane shows function entries after stepping", async ({ ctPage }) => {

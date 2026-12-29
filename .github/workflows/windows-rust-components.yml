@@ -218,7 +218,7 @@ jobs:
           cd "$backend"
           # The tests look for it under the sibling's own target/, not under a
           # runner-wide CARGO_TARGET_DIR.
-          CARGO_TARGET_DIR="$backend/target" dev-exec just build
+          CARGO_TARGET_DIR="$backend/target" bash ../codetracer/ci/lib/build-quietly.sh ct-native-replay dev-exec just build
           if [ ! -f "$backend/target/debug/ct-native-replay.exe" ]; then
             echo "::error::just build succeeded but target/debug/ct-native-replay.exe is missing; the TTD tests cannot replay."
             exit 1

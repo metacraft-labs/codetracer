@@ -8,7 +8,10 @@ import
   ../../viewmodel/agent_ui_mcp_config,
   ./ui_mcp_bridge
 
-from ../../viewmodel/platform/vcs import noIndexLockGitArgs
+from ../../viewmodel/platform/vcs import noIndexLockGitArgs, GitCallKind, gitCallEnv,
+  GitAnswer, GitCommandLine, gitCommandLineOf, gitCommandLineFor,
+  gitFilterNamesLine, readsFilters, ok, env, comparesFiles, gitRefusal
+import ../../../common/[git_own_directory_node, git_own_settings]
 from ../../viewmodel/viewmodels/agent_prompt_context import contextPromptText
 
 proc getEnv(name: cstring): cstring {.importjs: "(process.env[#] || '')".}
@@ -126,23 +129,44 @@ proc writeFileUtf8(path: cstring, content: cstring): Future[void] {.importjs: "r
 # a read must never write the user's index nor take its lock — a CodeTracer
 # killed while git held `.git/index.lock` left the checkout unusable (VCS-Panel
 # .md, "Reading the repository never takes the index lock").
-proc gitStdoutSync(args: seq[cstring]): JsObject {.importjs: """
-(function(a) {
+proc gitStdoutSync(args: seq[cstring]; env: seq[seq[cstring]]): JsObject {.importjs: """
+(function(a, e) {
   try {
     const r = require('child_process').spawnSync('git', a,
-      { encoding: 'utf8', timeout: 10000, cwd: process.cwd() });
+      { encoding: 'utf8', timeout: 10000, cwd: process.cwd(),
+        env: Object.assign({}, process.env, Object.fromEntries(e)) });
     return (!r.error && r.status === 0) ? (r.stdout || '') : null;
-  } catch (e) { return null; }
-})(#)""".}
+  } catch (_) { return null; }
+})(#, #)""".}
 proc resolveFromCwd(p: cstring): cstring {.importjs: "require('path').resolve(process.cwd(), #)".}
 proc relativeToCwd(p: cstring): cstring {.importjs: "require('path').relative(process.cwd(), #)".}
 
 proc gitRead(args: openArray[string]): tuple[ok: bool, output: string] =
   ## git's stdout for `args`, run in this process's working directory; not
   ## ok when git could not be run, timed out (10 s) or exited non-zero.
-  var argv: seq[cstring] = @[]
-  for a in noIndexLockGitArgs(args): argv.add cstring(a)
-  let raw = gitStdoutSync(argv)
+  proc start(line: GitCommandLine): JsObject =
+    var argv: seq[cstring] = @[]
+    for a in noIndexLockGitArgs(line): argv.add cstring(a)
+    var env: seq[seq[cstring]] = @[]
+    for (name, value) in gitCallEnv(gckRead, []) & line.env:
+      env.add @[cstring(name), cstring(value)]
+    gitStdoutSync(argv, env)
+  proc ask(question: GitCommandLine): GitAnswer =
+    let raw = start(question)
+    if raw.isNull or raw.isUndefined: (code: 1, output: "")
+    else: (code: 0, output: $raw.to(cstring))
+  var directory = ""
+  defer: removeOwnDirectory(directory)
+  var line = gitCommandLineOf(gckRead, args, question, ask(question))
+  if comparesFiles(gckRead, args) and gitRefusal().len == 0:
+    var own = ownSettings(args)
+    while own.next.more:
+      own.told(ask(own.next.line))
+    if own.problem.len == 0:
+      directory = makeOwnDirectory(own).directory
+      if directory.len > 0: line = ownCommandLine(own, directory)
+  if not line.ok: return (false, "")
+  let raw = start(line)
   if raw.isNull or raw.isUndefined: (false, "")
   else: (true, $raw.to(cstring))
 

@@ -99,6 +99,11 @@ import ../lib/jslib
 import ../types
 import ../ui/git_cli
 import ../ui/vcs_reload
+import ../../common/git_args
+
+const RunsPerReload = 9
+  ## The reload's six reads, and the three questions that go before `status`
+  ## (`common/git_own_settings`).
 
 var checks = 0
 var failedChecks = 0
@@ -384,7 +389,10 @@ proc runCases() {.async.} =
     ck stdinKind == pkNotSupported, "process.runLater: stdin text is refused, not dropped"
 
   block:
-    let slowBin = wrapperBin("slow-bin", "sleep 0.2\nexec '" & gitPath & "' \"$@\"\n")
+    let slowBin = wrapperBin("slow-bin",
+      # The three short questions before `status` are not slowed down: the ticks
+      # below count the reads.
+      "case \" $* \" in *\" --show-object-format \"*|*\" --get-regexp \"*|*\" for-each-ref \"*) ;; *) sleep 0.2 ;; esac\nexec '" & gitPath & "' \"$@\"\n")
     let savedPath = $getEnv(cstring"PATH")
     setEnv(cstring"PATH", cstring(slowBin & ":" & savedPath))
     let slow = await gather(targetFor(repo))
@@ -393,8 +401,9 @@ proc runCases() {.async.} =
     ck not slow.answeredInline and slow.ticks >= 10,
        "a slow git: the event loop ticked while the reload read (" & $slow.ticks & " ticks)"
     # Six 0.2 s reads one after the other would leave ~240 ticks; side by
-    # side they leave ~40. 70 is the line, with slack for a busy host.
-    ck slow.ticks < 70,
+    # side they leave ~40, and the questions before `status` a few more. 100 is
+    # the line, with slack for a busy host.
+    ck slow.ticks < 100,
        "a slow git: the six reads of the first round ran side by side (" &
        $slow.ticks & " ticks)"
     # An expanded commit adds one round: ~80 ticks, where eight reads in
@@ -610,7 +619,7 @@ proc runCases() {.async.} =
     ck reload.inFlight and reload.followUp and applied.len == 0,
        "three requests during a reload are queued, not run"
     await settle()
-    ck applied.len == 2 and invoked() == 12 and
+    ck applied.len == 2 and invoked() == 2 * RunsPerReload and
        applied[0].target == applied[1].target,
        "they make exactly one more reload, and the superseded one is applied first (" &
        $applied.len & " applies, " & $invoked() & " git runs)"
@@ -622,7 +631,7 @@ proc runCases() {.async.} =
     cwd = other
     await settle()
     ck applied.len == 1 and applied[0].target.workingDirectory == other and
-       invoked() == 12 and panel.currentBranch == cstring"main" and
+       invoked() == 2 * RunsPerReload and panel.currentBranch == cstring"main" and
        panel.commits.len == 1,
        "an answer for a directory the panel left is discarded and read again"
     cwd = repo
@@ -644,7 +653,7 @@ proc runCases() {.async.} =
     requestPanelReload(reload, tgt, fl, apply)
     folderless = true
     await settle()
-    ck applied.len == 0 and invoked() == 6,
+    ck applied.len == 0 and invoked() == RunsPerReload,
        "an answer after the session became folderless is discarded, not read again (" &
        $invoked() & " git runs)"
     folderless = false
@@ -660,7 +669,7 @@ proc runCases() {.async.} =
     requestPanelReload(reload, tgt, fl, apply)
     reload.releaseInFlight()
     await settle()
-    ck applied.len == 0 and invoked() == 6 and not reload.inFlight and
+    ck applied.len == 0 and invoked() == RunsPerReload and not reload.inFlight and
        not reload.followUp and not reload.released,
        "a released reload is not applied and its queued follow-up does not run (" &
        $invoked() & " git runs)"
@@ -673,7 +682,7 @@ proc runCases() {.async.} =
     reload.releaseInFlight()
     requestPanelReload(reload, tgt, fl, apply)
     await settle()
-    ck applied.len == 1 and invoked() == 12,
+    ck applied.len == 1 and invoked() == 2 * RunsPerReload,
        "a request after the release reads again and is applied (" &
        $applied.len & " applies, " & $invoked() & " git runs)"
 
@@ -685,7 +694,7 @@ proc runCases() {.async.} =
     VcsPanelReload(nil).releaseInFlight()
     requestPanelReload(reload, tgt, fl, apply)
     await settle()
-    ck applied.len == 1 and invoked() == 6 and not reload.released,
+    ck applied.len == 1 and invoked() == RunsPerReload and not reload.released,
        "a release with nothing in flight is a no-op"
 
   # -- claim 4 ----------------------------------------------------------
@@ -705,7 +714,7 @@ proc runCases() {.async.} =
     requestPanelReload(reload, tgt, fl, apply)
     folderless = true
     await settle()
-    ck applied.len == 0 and invoked() == 6 and not reload.inFlight and
+    ck applied.len == 0 and invoked() == RunsPerReload and not reload.inFlight and
        not reload.followUp,
        "folderless before the follow-up: only the first reload's reads ran git (" &
        $invoked() & " invocations)"
@@ -739,7 +748,18 @@ proc runCases() {.async.} =
     ck start >= 0 and adopt >= 0 and firstWrite > adopt,
        "agentic_session_launcher.syncVcs releases the panel's load before writing it"
 
-const ExpectedChecks = 71
+  block:
+    # A git that is too old: the panel says so in the place of its content.
+    forgetGitVersion()
+    rememberGitVersion((code: 0, output: "git version 2.35.1\n"))
+    let state = panelStateOf(VcsReloadReads())
+    ck not state.isGitRepo and "needs git 2.36" in $state.errorMessage and
+       "found git 2.35" in $state.errorMessage, "an old git is named in the panel"
+    forgetGitVersion()
+    ck $panelStateOf(VcsReloadReads()).errorMessage == NotAGitRepositoryText,
+       "a folder without a repository is still named as before"
+
+const ExpectedChecks = 73
 
 proc main() {.async.} =
   try:

@@ -144,7 +144,7 @@ test.describe("Build tasks on the desktop", () => {
     await expect(rows.first()).toContainText("fail", { timeout: 15_000 });
     const labels = (await rows.allInnerTexts()).map((t: string) => t.split(/\s+/)[0]);
     expect(labels).toEqual(["fail", "pass", "slow", "clean", "stop", "clear", "history"]);
-    await expect(rows.first()).toContainText(failCommand);
+    await expect(ctPage.locator(".command-result-detail").first()).toContainText(failCommand);
 
     // ENTER: the main process runs the real failing build.
     await ctPage.keyboard.press("Enter");
@@ -254,6 +254,9 @@ fs.writeFileSync(path.join(noirProject, "src", "util.nr"), noirText("Plat55UtilN
 test.describe("The desktop toolbar's Build", () => {
   test.use({ launchMode: "edit", editFolderPath: noirProject });
   test.setTimeout(300_000);
+  // `nargo` is only available when $NARGO points to the pinned binary
+  // (set by the nix dev shell or CI). Skip on dev machines without it.
+  test.skip(!process.env.NARGO, "requires $NARGO to point to the pinned nargo binary");
 
   test("runs the project's build command through the main process", async ({ ctPage }) => {
     await expect(ctPage.locator(".lm_goldenlayout")).toBeVisible({ timeout: 60_000 });

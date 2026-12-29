@@ -327,7 +327,7 @@ test.describe("Independent sidebar presentation", () => {
     await waitForDefaultBottomTabs(ctPage, WAIT_TIMEOUT_MS);
 
     // Keep the right panel docked while changing the left presentation.
-    await ctPage.locator("#auto-hide-strip-right .auto-hide-strip-tab").click();
+    await ctPage.locator("#auto-hide-strip-right .auto-hide-strip-tab").first().click();
     await expect(dockedContainer(ctPage, "right")).toHaveClass(/docked-open/);
     await ctPage.getByRole("button", { name: "Use minimal left sidebar", exact: true }).click();
     await modes(ctPage, true, false);

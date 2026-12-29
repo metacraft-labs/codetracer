@@ -348,6 +348,7 @@ impl FlowPreloader {
                         Position(location.function_first),
                         Position(location.function_last),
                         &PathBuf::from(path_str),
+                        None,
                     );
                 }
             }
@@ -496,6 +497,43 @@ pub struct CallFlowPreloader<'a> {
     /// `&'a FlowPreloader`. It is per walk, not per session, so a source
     /// rewritten on disk between two flow loads is read again by the next one.
     walk_expr_loader: ExprLoader,
+    /// Per loop of this window (its place in `FlowViewUpdate::loops`), what
+    /// the recording has shown about where its passes begin; see
+    /// `process_loops`.
+    loop_pass_marks: HashMap<usize, LoopPassMarks>,
+    /// Steps of another file were walked past (and not drawn) since the last
+    /// step this window drew.
+    foreign_steps_since_last_step: bool,
+}
+
+/// What the walk has seen of one loop's passes.
+///
+/// Recorders differ in when they step on a loop's header, and only the steps
+/// after a header visit from the body tell them apart. A recorder that steps
+/// on the header at every pass gives, within one entry of the loop, a visit
+/// followed by more of the body (the next pass) and, at the end, a visit
+/// followed by a line outside the loop (the exit). One that steps on it only
+/// on the way in and out never gives the first. One that steps on it only on
+/// the way in can still seem to come back to it, when the loop is the first
+/// statement of an enclosing loop's body and that loop's next pass begins on
+/// this header, but then never gives the second.
+#[derive(Debug, Default, Clone)]
+struct LoopPassMarks {
+    /// Both were seen within one entry: the header marks every pass, and
+    /// from here on it alone does.
+    header_comes_back: bool,
+    /// The pass the visit that entered the loop opened (the loop's first
+    /// visit, or a later entry from outside it).
+    entry_pass: usize,
+    /// The passes the visits of the header from the body opened since that
+    /// entry, in order.
+    return_passes: Vec<usize>,
+    /// Since that entry, a visit of the header from the body was followed by
+    /// a line of the body.
+    return_then_body: bool,
+    /// The last step drawn was a visit of the header from the body; the next
+    /// step says which kind it was.
+    return_pending: bool,
 }
 
 impl<'a> CallFlowPreloader<'a> {
@@ -529,6 +567,8 @@ impl<'a> CallFlowPreloader<'a> {
                 CoreTrace::default(),
                 flow_preloader.expr_loader.source_access().clone(),
             ),
+            loop_pass_marks: HashMap::new(),
+            foreign_steps_since_last_step: false,
         }
     }
 
@@ -1051,6 +1091,8 @@ impl<'a> CallFlowPreloader<'a> {
         self.next_step_location = None;
         self.stop_position = None;
         self.pending_branches.clear();
+        self.loop_pass_marks.clear();
+        self.foreign_steps_since_last_step = false;
     }
 
     fn load_view_update(&mut self, replay: &mut dyn ReplaySession) -> Result<FlowViewUpdate, Box<dyn Error>> {
@@ -1380,6 +1422,10 @@ impl<'a> CallFlowPreloader<'a> {
                         "  a different call key now: tracked is: {:?} new is: {:?}",
                         tracked_call_key, new_call_key
                     );
+                    // The call is over, so every loop of it was left: a loop
+                    // that is the call's last statement settles here.
+                    let path_buf = PathBuf::from(&self.location.path);
+                    flow_view_update = self.settle_header_returns(flow_view_update, None, &path_buf);
                 }
                 if !progressing {
                     info!("  not progressing in stepping anymore");
@@ -1411,6 +1457,7 @@ impl<'a> CallFlowPreloader<'a> {
             // guard's subject.
             if self.mode == FlowMode::Call && !step_belongs_to_window_file(&self.location.path, &new_location.path) {
                 foreign_file_steps += 1;
+                self.foreign_steps_since_last_step = true;
                 if foreign_file_steps == 1 {
                     info!(
                         "  flow: skipping step from {}:{} — the window is a view of {}; \
@@ -1471,6 +1518,7 @@ impl<'a> CallFlowPreloader<'a> {
                 path_buf,
                 step_count,
             );
+            self.foreign_steps_since_last_step = false;
             flow_view_update = self.log_expressions(
                 flow_view_update,
                 Position(new_location.line),
@@ -1543,6 +1591,144 @@ impl<'a> CallFlowPreloader<'a> {
         Ok((flow_view_update, max_seen_ticks, call_entry_path, call_entry_line))
     }
 
+    /// Read what follows a visit of a loop's header from its body (see
+    /// [`LoopPassMarks`]), for every loop whose last drawn step was one.
+    /// When the walk leaves the loop after such a visit, and within the same
+    /// entry another one was followed by the body, the header marks every
+    /// pass: each run of passes between two header visits since the entry
+    /// was one pass, split by the backward-jump rule at a statement written
+    /// over several lines, and is folded back into its first pass.
+    ///
+    /// `line` is the step after such a visit; `None` when the walk left the
+    /// call, which leaves every loop of it. Only a call flow settles: a diff
+    /// flow's steps come from several files, whose line numbers do not say
+    /// whether a step is in this loop, so its passes stay as the
+    /// backward-jump rule cuts them.
+    fn settle_header_returns(
+        &mut self,
+        mut flow_view_update: FlowViewUpdate,
+        line: Option<Position>,
+        path_buf: &PathBuf,
+    ) -> FlowViewUpdate {
+        if self.mode != FlowMode::Call {
+            return flow_view_update;
+        }
+        let pending: Vec<usize> = self
+            .loop_pass_marks
+            .iter()
+            .filter(|(_, marks)| marks.return_pending)
+            .map(|(idx, _)| *idx)
+            .collect();
+        for idx in pending {
+            let first = flow_view_update.loops[idx].first;
+            let last = flow_view_update.loops[idx].last.0;
+            let body_first = self
+                .flow_preloader
+                .expr_loader
+                .loop_body_first(first, path_buf)
+                .map_or(first.0 + 1, |body_first| body_first.0);
+            if line.is_some_and(|line| first.0 <= line.0 && line.0 < body_first) {
+                // Still the header's own lines: the same visit.
+                continue;
+            }
+            let Some(marks) = self.loop_pass_marks.get_mut(&idx) else {
+                continue;
+            };
+            marks.return_pending = false;
+            if line.is_some_and(|line| body_first <= line.0 && line.0 <= last) {
+                marks.return_then_body = true;
+                continue;
+            }
+            if !marks.return_then_body || marks.header_comes_back {
+                continue;
+            }
+            // The walk left the loop: the header marks every pass.
+            marks.header_comes_back = true;
+            let mut bounds = vec![marks.entry_pass];
+            bounds.append(&mut marks.return_passes);
+            let end = flow_view_update.loop_iteration_steps[idx].len();
+            // The later runs first, so the earlier ones' indices still hold.
+            for k in (0..bounds.len()).rev() {
+                let run_last = bounds.get(k + 1).map_or(end - 1, |next| next - 1);
+                Self::merge_pass_range(
+                    &mut flow_view_update,
+                    &mut self.pending_branches,
+                    idx,
+                    bounds[k],
+                    run_last,
+                );
+            }
+        }
+        flow_view_update
+    }
+
+    /// Fold passes `into + 1 ..= last` of loop `idx` back into pass `into`,
+    /// and renumber the passes after them.
+    ///
+    /// Used when the recording has shown that the loop's header marks its
+    /// passes: a pass the backward-jump rule opened between two header
+    /// visits was one statement over several lines. Its lines go back into
+    /// `into` (a line met in both keeps the later step, as within one pass);
+    /// so do its branch states, except that a state inferred later never
+    /// overrides a branch seen `Taken`. Every step, pass tick and pending
+    /// branch verdict that named a folded pass names `into`, and those that
+    /// named a later pass name it by its new number.
+    fn merge_pass_range(
+        flow_view_update: &mut FlowViewUpdate,
+        pending_branches: &mut [PendingBranch],
+        idx: usize,
+        into: usize,
+        last: usize,
+    ) {
+        if last <= into || last >= flow_view_update.loop_iteration_steps[idx].len() {
+            return;
+        }
+        info!("    merge passes {}..={last} of loop {idx} into {into}", into + 1);
+        let removed = last - into;
+        let folded: Vec<LoopIterationSteps> = flow_view_update.loop_iteration_steps[idx]
+            .drain(into + 1..=last)
+            .collect();
+        for pass in folded {
+            flow_view_update.loop_iteration_steps[idx][into]
+                .table
+                .extend(pass.table);
+        }
+        let folded: Vec<BranchesTaken> = flow_view_update.branches_taken[idx].drain(into + 1..=last).collect();
+        for pass in folded {
+            let target = &mut flow_view_update.branches_taken[idx][into];
+            for (line, state) in pass.table {
+                if target.table.get(&line) != Some(&BranchState::Taken) {
+                    target.table.insert(line, state);
+                }
+            }
+            target.extents.extend(pass.extents);
+        }
+        flow_view_update.loops[idx]
+            .rr_ticks_for_iterations
+            .drain(into + 1..=last);
+        flow_view_update.loops[idx].iteration = Iteration(flow_view_update.loops[idx].iteration.0 - removed as i64);
+        let renumber = |pass: usize| -> usize {
+            if pass <= into {
+                pass
+            } else if pass <= last {
+                into
+            } else {
+                pass - removed
+            }
+        };
+        let loop_base = flow_view_update.loops[idx].base.clone();
+        for step in flow_view_update.steps.iter_mut() {
+            if step.r#loop == loop_base && step.iteration.0 > into as i64 {
+                step.iteration = Iteration(renumber(step.iteration.0 as usize) as i64);
+            }
+        }
+        for pending in pending_branches.iter_mut() {
+            if pending.cell.0 == idx {
+                pending.cell.1 = renumber(pending.cell.1);
+            }
+        }
+    }
+
     fn innermost_loop_index(loops: &[Loop], line: Position) -> Option<usize> {
         loops
             .iter()
@@ -1562,6 +1748,7 @@ impl<'a> CallFlowPreloader<'a> {
         path_buf: &PathBuf,
         step_count: i64,
     ) -> FlowViewUpdate {
+        flow_view_update = self.settle_header_returns(flow_view_update, Some(line), path_buf);
         if let Some(loop_shape) = self.flow_preloader.expr_loader.get_loop_shape(line, path_buf) {
             info!("  loop shape {:?}", loop_shape);
             if loop_shape.first.0 == line.0 {
@@ -1572,14 +1759,46 @@ impl<'a> CallFlowPreloader<'a> {
                     .skip(1)
                     .find(|(_, lp)| lp.first.0 == line.0)
                     .map(|(idx, _)| idx);
-                if let Some(idx) = existing_idx {
+                let prev_step_line = flow_view_update.steps.iter().rev().nth(1).map(|s| s.position.0);
+                let body_first = self
+                    .flow_preloader
+                    .expr_loader
+                    .loop_body_first(loop_shape.first, path_buf)
+                    .map_or(loop_shape.first.0 + 1, |body_first| body_first.0);
+                // A header written over several lines can be met again before
+                // the body runs (`10, 11, 10` for `for k in range(\n n):`),
+                // and a recorder can report the header line twice in a row.
+                // Coming back from the header's own lines, it is still the
+                // pass the first visit opened. Not so when steps of another
+                // file came between (a body that is a macro's or template's
+                // expansion): each such visit is a pass.
+                let still_on_header = !self.foreign_steps_since_last_step
+                    && prev_step_line.is_some_and(|prev| loop_shape.first.0 <= prev && prev < body_first);
+                if let Some(idx) = existing_idx.filter(|_| !still_on_header) {
+                    // From the body, or from outside the loop (an entry).
+                    let from_body = prev_step_line
+                        .is_some_and(|prev| body_first <= prev && prev <= flow_view_update.loops[idx].last.0);
+                    let mut marks = self.loop_pass_marks.remove(&idx).unwrap_or_default();
                     flow_view_update.loops[idx].iteration.inc();
                     flow_view_update.loop_iteration_steps[idx].push(LoopIterationSteps::default());
                     flow_view_update.branches_taken[idx].push(BranchesTaken::default());
                     flow_view_update.loops[idx]
                         .rr_ticks_for_iterations
                         .push(RRTicks(step_id.0));
+                    let opened = flow_view_update.loop_iteration_steps[idx].len() - 1;
+                    if !from_body {
+                        marks.entry_pass = opened;
+                        marks.return_passes.clear();
+                        marks.return_then_body = false;
+                        marks.return_pending = false;
+                    } else if !marks.header_comes_back {
+                        marks.return_passes.push(opened);
+                        marks.return_pending = true;
+                    }
+                    self.loop_pass_marks.insert(idx, marks);
                     info!("    add iteration");
+                } else if existing_idx.is_some() {
+                    info!("    header again before the body: same pass");
                 } else {
                     // A loop is named by its POSITION in this update's `loops`,
                     // which is what a step's `loop`, `loop_iteration_steps` and
@@ -1614,19 +1833,27 @@ impl<'a> CallFlowPreloader<'a> {
         }
 
         if let Some(idx) = Self::innermost_loop_index(&flow_view_update.loops, line) {
-            // Bytecode runtimes such as PHP 8.x `foreach` often jump directly back to the
-            // first body line on subsequent iterations without re-executing `loop.first`.
-            // Detect a body wrap-around whenever we revisit a line already recorded in the
-            // active iteration's table (excluding consecutive steps on the same line) so each
-            // pass gets its own iteration slot instead of painting passes on top of each other.
+            // A loop whose header the recorder does not step on again (PHP
+            // 8.x `foreach` jumps from the end of its body straight back to
+            // its first body line; a `do` loop tests at its end) has no other
+            // mark of a new pass than a backward jump onto a line the pass
+            // has already run, and without it the passes paint over each
+            // other. A statement over several lines makes the same jump
+            // (CPython reports a call over lines 5..7 as `5, 6, 7, 5`), so
+            // the rule holds only until the recording shows that the header
+            // marks every pass (`settle_header_returns`), which folds back
+            // the passes the rule opened since the loop's entry; from there
+            // on the header alone marks a pass.
             let is_header = flow_view_update.loops[idx].first.0 == line.0;
-            if !is_header && idx < flow_view_update.loop_iteration_steps.len() {
+            let header_comes_back = self.loop_pass_marks.get(&idx).is_some_and(|m| m.header_comes_back);
+            if !is_header && !header_comes_back && idx < flow_view_update.loop_iteration_steps.len() {
                 let already_visited_in_iter = flow_view_update.loop_iteration_steps[idx]
                     .last()
                     .map(|st| st.table.contains_key(&(line.0 as usize)))
                     .unwrap_or(false);
                 let prev_step_line = flow_view_update.steps.iter().rev().nth(1).map(|s| s.position.0);
-                if already_visited_in_iter && prev_step_line != Some(line.0) {
+                let jumped_back = prev_step_line.is_some_and(|prev| prev > line.0);
+                if already_visited_in_iter && jumped_back {
                     flow_view_update.loops[idx].iteration.inc();
                     flow_view_update.loop_iteration_steps[idx].push(LoopIterationSteps::default());
                     flow_view_update.branches_taken[idx].push(BranchesTaken::default());
@@ -2518,11 +2745,14 @@ mod tests {
 
         fn load_value(
             &mut self,
-            _expression: &str,
+            expression: &str,
             _depth_limit: Option<usize>,
             _lang: Lang,
         ) -> Result<ValueRecordWithType, Box<dyn Error>> {
-            unimplemented!()
+            // A scripted walk's lines name no variable it knows: the flow
+            // shows no value for them, as for a name a replay cannot load.
+            assert!(!self.script.is_empty(), "only a scripted double's walk loads values");
+            Err(format!("the scripted walk knows no variable `{expression}`").into())
         }
 
         fn load_return_value(
@@ -3200,6 +3430,222 @@ mod tests {
             steps.iter().map(|step| step.rr_ticks.0).collect::<Vec<_>>(),
             vec![5570, 5570, 5570],
             "all rendered steps belong to the call at target tick 5570"
+        );
+    }
+
+    /// A loop with a call over lines 4..6 in its body, for the walks below.
+    const PASS_LOOP_SOURCE: &str = "def f(n):\n    t = 0\n    for i in range(n):\n        t = max(\n            t,\n            i)\n        t += 1\n    return t\n";
+
+    /// Walk `lines` (a line of `f.py`, or `None` for a step in another file)
+    /// as one call of `f`, and return the passes of its loop: per pass, the
+    /// lines it holds.
+    fn loop_passes_of_walk(lines: &[Option<i64>]) -> Vec<Vec<usize>> {
+        loop_passes_of_walk_in(PASS_LOOP_SOURCE, 3, lines)
+    }
+
+    /// `loop_passes_of_walk` over `source`, for the loop whose header is at
+    /// line `header`. Every step drawn in that loop must name a pass that
+    /// holds its line, and the loop's pass counter its last pass.
+    #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    fn loop_passes_of_walk_in(source_text: &str, header: i64, lines: &[Option<i64>]) -> Vec<Vec<usize>> {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("f.py");
+        let other = dir.path().join("g.py");
+        std::fs::write(&source, source_text).unwrap();
+        std::fs::write(&other, "def g():\n    pass\n").unwrap();
+        let at = |path: &Path, line: i64, ticks: i64, key: &str| Location {
+            path: path.to_string_lossy().into_owned(),
+            line,
+            rr_ticks: RRTicks(ticks),
+            key: key.to_string(),
+            ..Location::default()
+        };
+        let mut walk: Vec<Location> = lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| match line {
+                Some(line) => at(&source, *line, 100 + i as i64, "0"),
+                None => at(&other, 2, 100 + i as i64, "0"),
+            })
+            .collect();
+        walk.push(at(&source, 1, 100 + lines.len() as i64, "1"));
+        let request = walk[0].clone();
+        let mut flow_preloader = FlowPreloader::reading_host();
+        flow_preloader.expr_loader.load_file(&source).expect("f.py parses");
+        let mut replay = MockReplay::scripted(walk);
+        let mut preloader = CallFlowPreloader::new(
+            &flow_preloader,
+            request.clone(),
+            HashSet::new(),
+            HashSet::new(),
+            FlowMode::Call,
+            TraceKind::Recreator,
+        );
+        let update = preloader.load_flow(request, &mut replay);
+        assert!(!update.error, "{}", update.error_message);
+        let view = &update.view_updates[0];
+        let idx = view
+            .loops
+            .iter()
+            .position(|l| l.first.0 == header)
+            .unwrap_or_else(|| panic!("the loop at line {header} is registered: {:?}", view.loops));
+        assert_eq!(
+            view.loop_iteration_steps[idx].len(),
+            view.loops[idx].rr_ticks_for_iterations.len(),
+            "one pass tick per pass"
+        );
+        assert_eq!(
+            view.loop_iteration_steps[idx].len(),
+            view.branches_taken[idx].len(),
+            "one branch table per pass"
+        );
+        assert_eq!(
+            view.loops[idx].iteration.0 as usize,
+            view.loop_iteration_steps[idx].len() - 1,
+            "the pass counter names the last pass"
+        );
+        for step in view.steps.iter().filter(|step| step.r#loop == view.loops[idx].base) {
+            let pass = step.iteration.0 as usize;
+            assert!(
+                view.loop_iteration_steps[idx]
+                    .get(pass)
+                    .is_some_and(|table| table.table.contains_key(&(step.position.0 as usize))),
+                "step {} on line {} names pass {pass}, which does not hold its line: {:?}",
+                step.step_count.0,
+                step.position.0,
+                view.loop_iteration_steps[idx]
+            );
+        }
+        view.loop_iteration_steps[idx]
+            .iter()
+            .map(|pass| {
+                let mut lines: Vec<usize> = pass.table.keys().copied().collect();
+                lines.sort();
+                lines
+            })
+            .collect()
+    }
+
+    /// A header the recorder steps on at every pass marks the passes, and a
+    /// call over several lines (`4, 5, 6, 4`, as CPython reports it) stays
+    /// in its pass.
+    #[test]
+    fn a_statement_over_several_lines_stays_in_its_pass_when_the_header_marks_passes() {
+        let pass = [Some(3), Some(4), Some(5), Some(6), Some(4), Some(7)];
+        let walk: Vec<Option<i64>> = [&pass[..], &pass[..], &[Some(3), Some(8)][..]].concat();
+        assert_eq!(
+            loop_passes_of_walk(&walk),
+            vec![vec![3, 4, 5, 6, 7], vec![3, 4, 5, 6, 7], vec![3]],
+            "two passes and the exit visit"
+        );
+    }
+
+    /// A header the recorder steps on only on the way in and on the way out
+    /// does not mark passes: the backward jump does, and the exit visit, the
+    /// one time the walk comes back to the header from the body, must not
+    /// fold the passes together.
+    #[test]
+    fn a_header_stepped_only_on_entry_and_exit_leaves_the_passes_apart() {
+        let walk = [3, 4, 7, 4, 7, 4, 7, 3, 8].map(Some);
+        assert_eq!(
+            loop_passes_of_walk(&walk),
+            vec![vec![3, 4, 7], vec![4, 7], vec![4, 7], vec![3]],
+            "three passes and the exit visit"
+        );
+    }
+
+    /// A header met again after steps of another file (a body that is a
+    /// macro's or template's expansion) opens a pass at each visit; a header
+    /// reported twice in a row with nothing between is one visit.
+    #[test]
+    fn a_header_met_again_after_another_files_steps_is_a_new_pass() {
+        let walk = [Some(3), None, Some(3), None, Some(3), Some(8)];
+        assert_eq!(loop_passes_of_walk(&walk), vec![vec![3], vec![3], vec![3]]);
+        let walk = [3, 3, 4, 7, 3, 3, 4, 7, 3, 8].map(Some);
+        assert_eq!(
+            loop_passes_of_walk(&walk),
+            vec![vec![3, 4, 7], vec![3, 4, 7], vec![3]],
+            "a doubled header is one visit"
+        );
+    }
+
+    /// A loop that is the first statement of an enclosing loop's body, under
+    /// a recorder that steps on a header only on the way in: the enclosing
+    /// loop's next pass begins on the inner header, which looks like a visit
+    /// from the inner body. The walk never leaves the inner loop right after
+    /// one, so nothing marks the header as marking passes, and the inner
+    /// loop's real passes (opened by the backward jump) stay apart.
+    #[test]
+    fn an_enclosing_loops_next_pass_on_an_inner_header_leaves_the_inner_passes_apart() {
+        let source = "def f(n):\n    t = 0\n    for i in range(n):\n        for j in range(n):\n            t = max(\n                t,\n                j)\n            t += 1\n    return t\n";
+        let inner_pass = [5, 6, 7, 8];
+        let mut walk = vec![3, 4];
+        for outer in 0..3 {
+            if outer > 0 {
+                walk.push(4);
+            }
+            walk.extend(inner_pass);
+            walk.extend(inner_pass);
+        }
+        walk.push(9);
+        let walk: Vec<Option<i64>> = walk.into_iter().map(Some).collect();
+        let passes = loop_passes_of_walk_in(source, 4, &walk);
+        assert_eq!(
+            passes,
+            vec![
+                vec![4, 5, 6, 7, 8],
+                vec![5, 6, 7, 8],
+                vec![4, 5, 6, 7, 8],
+                vec![5, 6, 7, 8],
+                vec![4, 5, 6, 7, 8],
+                vec![5, 6, 7, 8],
+            ],
+            "two inner passes for each of three outer passes"
+        );
+    }
+
+    /// A loop that is its call's last statement: the walk leaves the call
+    /// right after the header's exit visit, which is as good as a line after
+    /// the loop.
+    #[test]
+    fn a_loop_that_ends_its_call_still_keeps_a_statement_in_its_pass() {
+        let pass = [Some(3), Some(4), Some(5), Some(6), Some(4), Some(7)];
+        let walk: Vec<Option<i64>> = [&pass[..], &pass[..], &[Some(3)][..]].concat();
+        assert_eq!(
+            loop_passes_of_walk(&walk),
+            vec![vec![3, 4, 5, 6, 7], vec![3, 4, 5, 6, 7], vec![3]],
+            "two passes and the exit visit"
+        );
+    }
+
+    /// An inner loop under a recorder that steps on every header at every
+    /// pass: its exit visit is followed by the enclosing loop's header, and
+    /// a call over several lines stays in its pass in both entries.
+    #[test]
+    fn an_inner_loop_keeps_a_statement_in_its_pass_when_its_header_marks_passes() {
+        let source = "def f(n):\n    t = 0\n    for i in range(n):\n        for j in range(n):\n            t = max(\n                t,\n                j)\n            t += 1\n    return t\n";
+        let inner_pass = [5, 6, 7, 5, 8];
+        let mut walk = vec![3];
+        for _outer in 0..2 {
+            walk.push(4);
+            walk.extend(inner_pass);
+            walk.push(4);
+            walk.extend(inner_pass);
+            walk.extend([4, 3]);
+        }
+        walk.push(9);
+        let walk: Vec<Option<i64>> = walk.into_iter().map(Some).collect();
+        assert_eq!(
+            loop_passes_of_walk_in(source, 4, &walk),
+            vec![
+                vec![4, 5, 6, 7, 8],
+                vec![4, 5, 6, 7, 8],
+                vec![4],
+                vec![4, 5, 6, 7, 8],
+                vec![4, 5, 6, 7, 8],
+                vec![4],
+            ],
+            "per entry: two passes and the exit visit"
         );
     }
 }

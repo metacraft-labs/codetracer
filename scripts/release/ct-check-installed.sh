@@ -200,14 +200,14 @@ else
 fi
 useradd -m tester
 cp -R "$RECORDING" /home/tester/recording
-install -m 0644 "$OPEN_RECORDING" /home/tester/open-recording.py
+install -m 0644 "$OPEN_RECORDING" /home/tester/ct-open-recording.py
 chown -R tester /home/tester
 
 # as_user <command line>: a login of an ordinary user, with nothing of root's
 # environment. The values reach the shell as its arguments.
 as_user() { su - tester -s /bin/sh -c "$1"; }
 quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
-open="python3 ~/open-recording.py"
+open="python3 ~/ct-open-recording.py"
 what="--recording ~/recording --expect $(quote "$EXPECT")"
 
 say 'opening the recording with the shipped replay-server'

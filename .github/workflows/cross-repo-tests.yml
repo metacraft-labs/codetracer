@@ -192,7 +192,8 @@ jobs:
         # ``direnv exec "$RECORDER_DIR"`` loads.
         run: |
           RECORDER_DIR="$(pwd)/../codetracer-native-recorder"
-          nix develop .#devShells.x86_64-linux.default --command \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default --command \
             direnv exec "$RECORDER_DIR" \
               bash -c "cd '$RECORDER_DIR/ct_emulator' && nimble install --depsOnly -y"
 
@@ -231,7 +232,7 @@ jobs:
           # then found nothing, rebuilt outside this repo's LLDB shell, and died
           # with "unable to locate shared library of liblldb" (run 35707046571).
           # Build where the next step looks, and check it is there.
-          nix develop "$CLONE_DIR" --command \
+          bash ci/lib/build-quietly.sh ct-native-replay nix develop "$CLONE_DIR" --command \
             bash -c "cd '$CLONE_DIR' && CARGO_TARGET_DIR='$CLONE_DIR/target' cargo build"
           if [ ! -x "$CLONE_DIR/target/debug/ct-native-replay" ]; then
             echo "::error::cargo build succeeded but $CLONE_DIR/target/debug/ct-native-replay is missing"
@@ -401,7 +402,8 @@ jobs:
         # environment so nim/nimble come from the recorder's flake.
         run: |
           RECORDER_DIR="${{ github.workspace }}/../codetracer-native-recorder"
-          nix develop .#devShells.x86_64-linux.default --command \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default --command \
             direnv exec "$RECORDER_DIR" \
               bash -c "cd '$RECORDER_DIR/ct_emulator' && nimble install --depsOnly -y"
 

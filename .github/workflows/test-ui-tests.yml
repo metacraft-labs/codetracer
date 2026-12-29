@@ -177,7 +177,7 @@ jobs:
         # pins (sibling-provisioning-test holds the spellings to it), and
         # overriding them changed Noir's derivation, which then built from
         # source for 1h36m on a cold runner (run 43935388749, cancelled).
-        run: nix build --print-build-logs '.?submodules=1#codetracer'
+        run: bash ci/lib/build-quietly.sh "the codetracer package" nix build --print-build-logs '.?submodules=1#codetracer'
 
       - name: Push the build to the cache
         # #codetracer and the realised paths it was built from, so the next run
@@ -333,7 +333,7 @@ jobs:
           # for git/python/clang etc.  This only has to make reachable the one
           # command that exists nowhere else.
           PATH="$PATH:/usr/bin" \
-            nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-native-recorder-shell" --no-write-lock-file --command just build-ct-mcr
+            bash "$GITHUB_WORKSPACE/ci/lib/build-quietly.sh" ct-mcr nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-native-recorder-shell" --no-write-lock-file --command just build-ct-mcr
 
       - name: Build ct_gfx_player via codetracer-visual-replay nix develop
         # Both legs: the macOS Playwright suite needs it, and so does the
@@ -348,7 +348,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "${{ github.workspace }}/../codetracer-visual-replay"
-          nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-visual-replay-shell" --no-write-lock-file --command just build
+          bash "$GITHUB_WORKSPACE/ci/lib/build-quietly.sh" ct_gfx_player nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-visual-replay-shell" --no-write-lock-file --command just build
 
       - name: Build CodeTracer (nix dev shell)
         id: ct-darwin

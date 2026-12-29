@@ -151,7 +151,7 @@ const
     BaseRow(chords: "Shift+Insert", operation: "editor.clipboard-paste",
             whenText: Writable, platforms: {pkLinux, pkWindows}),
     BaseRow(chords: "Ctrl+S", operation: "editor.save",
-            whenText: Writable),
+            whenText: "editorFocus && productMode == edit"),
     BaseRow(chords: "Ctrl+Shift+S", operation: "editor.save-as",
             whenText: "editorFocus && productMode == edit"),
     BaseRow(chords: "Ctrl+K S", operation: "editor.save",

@@ -49,6 +49,7 @@ import
   # ONE LAYOUT PER MODE. `applyModeLayout` below is this module's only caller;
   # everything about where a mode's arrangement lives is in there.
   ui/mode_layouts,
+  ui/editor_tab_title,  # writes an editor tab's GoldenLayout title as text
   # WHAT A READ-ONLY TRANSITION MUST DO, decided in an importless module so it
   # can be exercised headlessly. `Mode-Transitions.md` §5a states the transition
   # as an arrival; it was implemented as a diff, and the two disagree exactly
@@ -2030,6 +2031,8 @@ proc configure(data: Data) =
     # `keybindings.json` (re)load re-reads them.
     wireDebugToolbarShortcuts()
     if not data.ui.menu.isNil: data.ui.menu.requestMenuRender()
+    # The shortcuts dialog, if open, shows the new chords (D-138).
+    refreshShortcutsDialog()
 
   domwindow.onresize = proc(e: js) =
     if not data.isNil and not data.ui.isNil and not data.ui.layout.isNil:
@@ -5131,13 +5134,11 @@ proc onSavedFile(sender: js, response: jsobject(name=cstring)) =
         data.services.search.pathsPrepared.add(fuzzysort.prepare(response.name))
         data.services.search.paths[response.name] = true
       # editor.contentItem (GoldenTab) is never assigned and is always nil;
-      # the real tab is at editor.layoutItem.tab.  Reset the title directly, as
-      # text (a path is not markup), using the same two-component path format
-      # that layout.nim sets during tab initialisation.
-      let nameParts = ($response.name).split('/')
-      let displayLabel = if nameParts.len >= 2: nameParts[^2] & "/" & nameParts[^1] else: $response.name
+      # the real tab is at editor.layoutItem.tab.  Its title is reset through
+      # `setEditorTabTitle`, the one writer of editor tab titles, as text and in
+      # the same form the layout gives it (a Windows path included).
       if not editor.layoutItem.isNil and not editor.layoutItem.tab.isNil:
-        editor.layoutItem.tab.titleElement.textContent = cstring(displayLabel)
+        setEditorTabTitle(editor.layoutItem.tab.titleElement, response.name)
       if not editor.contentItem.isNil:
         editor.contentItem.config.componentState.label = response.name
         editor.contentItem.config.componentState.fullPath = response.name

@@ -24,7 +24,7 @@ CodeTracer provides dedicated recorders for zero-knowledge circuit languages, EV
 - **[Solana (SBF)](/languages/smart_contracts_and_zk/solana)** — `codetracer-solana-recorder` for SBF programs and Anchor IDL decoding.
 - **[Arbitrum Stylus](/languages/smart_contracts_and_zk/stylus)** — `ct arb record` / `ct arb replay` / `ct arb explorer`.
 - **[Sway (FuelVM)](/languages/smart_contracts_and_zk/sway)** — `codetracer-fuel-recorder` for Sway projects and Fuel transactions.
-- **[Aiken (Cardano)](/languages/smart_contracts_and_zk/aiken)** — `codetracer-cardano-recorder` for Cardano UPLC scripts.
+- **[Aiken (Cardano)](/languages/smart_contracts_and_zk/aiken)** — `codetracer-cardano-recorder` records a simulation of Aiken source code.
 - **[Cadence (Flow)](/languages/smart_contracts_and_zk/cadence)** — `codetracer-flow-recorder` for Flow Cadence contracts.
 - **[PolkaVM (ink!)](/languages/smart_contracts_and_zk/polkavm)** — `codetracer-polkavm-recorder` for PolkaVM and ink! contracts.
 - **[Tolk (TON)](/languages/smart_contracts_and_zk/tolk)** — `codetracer-ton-recorder` for Tolk/FunC contracts and `@ton/sandbox`.

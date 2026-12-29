@@ -23,7 +23,7 @@ test.describe("python_smoke — basic debugging workflow", () => {
     await readyOnEntry(ctPage);
     // The READY_ON_ENTRY_SELECTOR guarantees the arrow is visible.
     await expect(
-      ctPage.locator(".monaco-editor .gutter:has(> .gutter-highlight-active)"),
+      ctPage.locator(".monaco-editor .line-numbers:has(.gutter-highlight-active)"),
     ).toBeVisible({ timeout: 5_000 });
   });
 

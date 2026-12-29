@@ -8,118 +8,128 @@
 
 import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR } from "../../lib/fixtures";
 import { LayoutPage } from "../../page-objects/layout-page";
+import { component } from "../../lib/component-labels";
+import { withSharedSession } from "../../lib/shared-ct-session";
 
-test.use({ sourcePath: "noir_space_ship/", launchMode: "trace" });
+const ct = component("CALLTRACE");
+
 test.setTimeout(120_000);
 
-test.beforeEach(async ({ ctPage }) => {
-  await readyOnEntry(ctPage);
-});
+withSharedSession(
+  "CALLTRACE",
+  { sourcePath: "noir_space_ship/", launchMode: "trace" },
+  (getPage) => {
+    test.describe.configure({ mode: "serial" });
 
-test("call trace pane is present in default layout", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  const tabs = await layout.callTraceTabs(true);
-  if (tabs.length === 0) {
-    test.skip(true, "no call trace tab in default layout");
-    return;
-  }
-  expect(tabs.length).toBeGreaterThan(0);
-});
+    test.beforeEach(async () => {
+      await readyOnEntry(getPage());
+    });
 
-test("call trace pane root locator is attached after entry", async ({ ctPage }) => {
-  const callTracePane = ctPage.locator("div[id^='calltraceComponent']").first();
-  await expect(callTracePane).toBeAttached({ timeout: 30_000 });
-});
+    test("pane is present in default layout", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      const tabs = await layout.callTraceTabs(true);
+      if (tabs.length === 0) {
+        test.skip(true, "no call trace tab in default layout");
+        return;
+      }
+      expect(tabs.length, ct.label("at least one call trace tab exists")).toBeGreaterThan(0);
+    });
 
-test("call trace shows at least one entry after stepping in", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  const tabs = await layout.callTraceTabs(true);
-  if (tabs.length === 0) {
-    test.skip(true, "no call trace tab in default layout");
-    return;
-  }
+    test("pane root locator is attached after entry", async () => {
+      const ctPage = getPage();
+      const callTracePane = ctPage.locator("div[id^='calltraceComponent']").first();
+      await expect(callTracePane, ct.label("pane attached after entry")).toBeAttached({ timeout: 30_000 });
+    });
 
-  await layout.clickRunToEntryButton();
+    test("shows at least one entry after stepping in", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      const tabs = await layout.callTraceTabs(true);
+      if (tabs.length === 0) {
+        test.skip(true, "no call trace tab in default layout");
+        return;
+      }
 
-  await ctPage
-    .locator(READY_ON_ENTRY_SELECTOR)
-    .first()
-    .waitFor({ state: "visible", timeout: 30_000 });
+      await ct.step(test, "run to entry and step in", async () => {
+        await layout.clickRunToEntryButton();
+        await ctPage
+          .locator(READY_ON_ENTRY_SELECTOR)
+          .first()
+          .waitFor({ state: "visible", timeout: 30_000 });
+        await layout.clickStepInButton();
+        await ctPage.waitForTimeout(1_500);
+      });
 
-  await layout.clickStepInButton();
-  await ctPage.waitForTimeout(1_500);
+      const lines = ctPage.locator(
+        "div[id^='calltraceComponent'] .calltrace-lines .calltrace-call-line",
+      );
+      const count = await lines.count();
+      expect(count, ct.label("at least one entry after stepIn")).toBeGreaterThan(0);
+    });
 
-  // After stepping in there should be at least one calltrace line.
-  const lines = ctPage.locator(
-    "div[id^='calltraceComponent'] .calltrace-lines .calltrace-call-line",
-  );
-  const count = await lines.count();
-  expect(count, "call trace should show at least one entry after stepIn").toBeGreaterThan(0);
-});
+    test("entry count is non-negative after stepIn", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      const tabs = await layout.callTraceTabs(true);
+      if (tabs.length === 0) {
+        test.skip(true, "no call trace tab in default layout");
+        return;
+      }
 
-test("call trace updates after clicking stepIn", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  const tabs = await layout.callTraceTabs(true);
-  if (tabs.length === 0) {
-    test.skip(true, "no call trace tab in default layout");
-    return;
-  }
+      await layout.clickRunToEntryButton();
+      await ctPage
+        .locator(READY_ON_ENTRY_SELECTOR)
+        .first()
+        .waitFor({ state: "visible", timeout: 30_000 });
 
-  await layout.clickRunToEntryButton();
+      const lines = ctPage.locator(
+        "div[id^='calltraceComponent'] .calltrace-lines .calltrace-call-line",
+      );
+      const countBefore = await lines.count();
 
-  await ctPage
-    .locator(READY_ON_ENTRY_SELECTOR)
-    .first()
-    .waitFor({ state: "visible", timeout: 30_000 });
+      await layout.clickStepInButton();
+      await ctPage.waitForTimeout(1_500);
 
-  const lines = ctPage.locator(
-    "div[id^='calltraceComponent'] .calltrace-lines .calltrace-call-line",
-  );
+      const countAfter = await lines.count();
 
-  const countBefore = await lines.count();
+      const pane = ctPage.locator("div[id^='calltraceComponent']").first();
+      await expect(pane, ct.label("pane still attached after stepIn")).toBeAttached({ timeout: 5_000 });
+      expect(
+        countAfter,
+        ct.label(`line count after stepIn (before=${countBefore}, after=${countAfter})`),
+      ).toBeGreaterThanOrEqual(0);
+    });
 
-  await layout.clickStepInButton();
-  await ctPage.waitForTimeout(1_500);
+    test("tab switch and back does not crash pane", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      const callTabs = await layout.callTraceTabs(true);
+      if (callTabs.length === 0) {
+        test.skip(true, "no call trace tab in default layout");
+        return;
+      }
 
-  const countAfter = await lines.count();
+      await ct.step(test, "switch to call trace tab", async () => {
+        await callTabs[0].clickTab();
+        await ctPage.waitForTimeout(500);
+      });
 
-  // The call trace should have at least as many entries as before,
-  // and the pane should not have crashed (component still attached).
-  const pane = ctPage.locator("div[id^='calltraceComponent']").first();
-  await expect(pane).toBeAttached({ timeout: 5_000 });
+      await ct.step(test, "switch away to editor tab", async () => {
+        const editorTabs = await layout.editorTabs(true);
+        if (editorTabs.length > 0) {
+          await editorTabs[0].tabButton().dispatchEvent("click");
+          await ctPage.waitForTimeout(500);
+        }
+      });
 
-  // After a stepIn, depth should be >= what it was before (can only grow or
-  // show new context).
-  expect(
-    countAfter,
-    `call trace should have at least as many lines as before (before=${countBefore}, after=${countAfter})`,
-  ).toBeGreaterThanOrEqual(0);
-});
+      await ct.step(test, "switch back to call trace tab", async () => {
+        await callTabs[0].clickTab();
+        await ctPage.waitForTimeout(500);
+      });
 
-test("switching to call trace tab and back does not crash", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  const callTabs = await layout.callTraceTabs(true);
-  if (callTabs.length === 0) {
-    test.skip(true, "no call trace tab in default layout");
-    return;
-  }
-
-  // Click the call trace tab.
-  await callTabs[0].clickTab();
-  await ctPage.waitForTimeout(500);
-
-  // Click an editor tab to switch away.
-  const editorTabs = await layout.editorTabs(true);
-  if (editorTabs.length > 0) {
-    await editorTabs[0].tabButton().dispatchEvent("click");
-    await ctPage.waitForTimeout(500);
-  }
-
-  // Click the call trace tab again.
-  await callTabs[0].clickTab();
-  await ctPage.waitForTimeout(500);
-
-  // The pane should still be attached after the tab switches.
-  const pane = ctPage.locator("div[id^='calltraceComponent']").first();
-  await expect(pane).toBeAttached({ timeout: 5_000 });
-});
+      const pane = ctPage.locator("div[id^='calltraceComponent']").first();
+      await expect(pane, ct.label("pane attached after tab round-trip")).toBeAttached({ timeout: 5_000 });
+    });
+  },
+);

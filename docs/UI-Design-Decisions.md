@@ -2135,7 +2135,10 @@ and the terminal's text. Now (Nikolay, 2026-12-17):
   24px below the content, 6px apart. The dialog's main action is primary
   (Allow on a grant screen), every other secondary; with no main action,
   Close is primary. The primary button takes the focus on opening, so Enter
-  never runs a destructive action by accident.
+  never runs a destructive action by accident. Except Keyboard shortcuts
+  (D-138, Nikolay 2026-12-29: "there are 2 close buttons, why?"): a
+  reference to read with nothing to confirm, it has no foot; its × and
+  Escape close it.
 - **Recovery words.** On the desktop the recovery dialog writes its own text:
   title "Keyboard taken back from a plugin" (or "from plugins"), a sentence
   saying what happened and what to do, one row per plugin with
@@ -2160,7 +2163,8 @@ and the terminal's text. Now (Nikolay, 2026-12-17):
   dialog, "File changed on disk", the breakpoint condition, Live edit (HCR),
   Report a problem, Keyboard shortcuts and About. One value, `DIALOG_RADIUS`
   in `button.styl` (the design system has no 16px radius token; its scale
-  goes 14, 18); the two dialogs styled inline in Nim write 16px. Not dialog
+  goes 14, 18); About, still styled inline in Nim, writes 16px (Keyboard
+  shortcuts has its stylesheet since D-138). Not dialog
   windows, so not changed: the editor's Find box, the Agent Harbor composer
   sheet (a dropdown surface) and the small separate windows.
 - **A dialog window's × is the panel tab's ×** (Nikolay, 2026-12-17): the
@@ -2206,7 +2210,7 @@ src/frontend/styles/components/file_conflict_dialog.styl :: border-radius DIALOG
 src/frontend/styles/components/text_editor.styl :: border-radius: DIALOG_RADIUS
 src/frontend/styles/components/hcr_live_edit_panel.styl :: border-radius DIALOG_RADIUS
 src/frontend/styles/components/status_bar.styl :: border-radius: DIALOG_RADIUS
-src/frontend/ui/shortcuts.nim :: border-radius: 16px;
+src/frontend/styles/components/shortcut_dialog.styl :: border-radius: DIALOG_RADIUS
 src/frontend/ui/about_dialog.nim :: border-radius: 16px;
 src/frontend/styles/components/button.styl :: color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-action-primary)
 src/frontend/styles/generated/mapped.styl :: colors-ui-surface-action-primary = colors-brand-600
@@ -4696,6 +4700,166 @@ src/frontend/viewmodel/views/isonim_agent_harbor_inbox_view.nim :: "ct-check-but
 src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: "ct-check-button terminal-raw-overlay-btn"
 src/frontend/viewmodel/views/isonim_agent_activity_view.nim :: "ct-check-button agent-settings-toggle"
 src/frontend/viewmodel/views/isonim_agent_harbor_tests_view.nim :: "ct-checkmark ah-tests-platform-box"
+```
+
+### D-138: The Keyboard shortcuts dialog is a design-system dialog you can search
+
+Part 120. Nikolay, 2026-12-29: "redesign the keyboard shortcuts dialog",
+after the 2026-12-28 check of areas never reviewed found it had no
+stylesheet at all: the browser's own headings, a white "Close" button, each
+preset's name and sentence run together ("CodeTracerWhat CodeTracer has
+always bound…"), and the binding list as raw text ("move-char-left",
+"base:editor", the full focus path as a heading). The spec
+(`GUI/Keyboard-Shortcuts-System.md`, "Shortcut discovery") asks for "a
+searchable shortcuts reference panel … all available shortcuts, their
+current bindings, and which ones are active in the current context".
+
+- **The app's dialog (D-80).** Panel surface, `border/secondary`, 16px
+  corners (`DIALOG_RADIUS`), 24px padding, a dimmed backdrop (black at
+  42 %), 44rem wide and a set height (52rem, less on a short window), so the
+  search field stays put while the lists shrink as you type. The title
+  (20px, heading-lg, 300 dark / 500 light) and the dialog × (D-80) on one
+  row, then the search field, a line saying where "here" is ("Shortcuts
+  that work here: Editor · main.rb"), then the lists, which scroll.
+  `shortcut_dialog.styl`; the inline style the dialog was opened with is
+  gone.
+- **One close button.** The × in the title row; Escape closes too. No Close
+  at the foot (Nikolay, 2026-12-29: "there are 2 close buttons, why?"): the
+  dialog is a reference with nothing to confirm, so D-80's "with no main
+  action, Close is primary" does not apply to it.
+  The × is the design system's full-size close icon (`close-lg`: a 12px ×
+  in its 16px frame, where panels use the 8px `close-sm`), and on hover the
+  24px button fills a shade lighter in dark, a shade darker in light: every
+  button's hover fill, `CONTROL_HOVER_FILL` (D-103) (Nikolay, 2026-12-29:
+  "make the close icon 16x16px and make a hover on the button fill"). Other
+  dialogs' × keep D-80's fill-less hover.
+- **16px to read** (Nikolay, 2026-12-29: "if it's 14 make it 16"). Names,
+  the search field and the preset tabs at 16px; group titles (14px
+  capitals, on their box's line), notes, the preset's sentence and "where"
+  words at 14px; rows 32px; key caps 24px tall
+  with the code font at 14px.
+- **Search first.** The panels' search field (magnifier, D-39) under the
+  title, focused on opening. Typing narrows both lists to the rows whose
+  name or keys hold the text; a group or section left empty hides with its
+  heading; nothing left says "No shortcuts match “…”." While searching, the
+  preset switcher and the notes step aside. The field's clear × is the
+  design system's close icon in the icon grey. Escape closes the dialog
+  (`dismissals`).
+- **The stepping keys choice comes first, on its own.** First in the
+  lists: the four presets (CodeTracer, VS Code, Browser-safe, None) as one
+  tab-switcher track (D-132, the selected preset in the brand tint, D-105),
+  centred, the chosen preset's sentence centred under them. No box and no
+  visible label (Nikolay, 2026-12-29: "remove the border of this section,
+  center the tabs, remove the title"): the sentence and the Stepping box
+  under it say what the tabs choose; a screen reader still hears the tabs
+  named "Stepping keys". Under the box the nine
+  moves are a list group like the others, headed "Stepping", with the
+  platform notes at its foot. A "Stepping" heading used to sit above the
+  tabs and read as their title, and with None it headed nothing (Nikolay,
+  2026-12-29: "What is this 'Stepping' title?"). With None there is no
+  list and one sentence, the preset's own ("No stepping shortcuts are
+  bound. The toolbar buttons and letter keys still work."); it
+  used to be said twice. The Stepping list holds the chosen preset's keys
+  only: a one-key binding (`n`, `r c`) belongs to no preset and is listed
+  under Letter keys (with None and the code focused it showed `c`, `n`, `s`
+  under "No stepping shortcuts are bound").
+- **Then every shortcut here, in groups** (Nikolay, 2026-12-29: "organize
+  them in some logic, use other IDEs for ideas"). Every binding live where
+  the focus was (the spec's shortcut reference), sorted the way VS Code's
+  and JetBrains' keyboard references sort theirs: Debugging, Letter keys,
+  Values in code, General, Navigation, Search, Editing, Cursor and
+  selection, Multiple cursors, Folding, Tabs, Panes and layout, View, Build
+  and test, Lists, Other (`ShortcutCategories`, `shortcutCategory`). Each
+  group is a box of its own: the shared control outline, 12px corners, 48px
+  between boxes ("add more space between the categories"). Its title, in 14px capitals, sits centred on the box's top
+  line, which breaks around it, with where it works in quiet words beside
+  it ("in the editor", "yours · in the editor") (Nikolay, 2026-12-29: "each group …
+  surrounded by border 12px corner radius and the title on the border").
+  The layers keep the spec's order (your rows first, §5.1), each
+  once; inside a layer the groups follow that list. "Letter keys" holds the
+  one-key bindings (`n`, `g g`, `Shift+G`, `/`), which work only while you
+  aren't typing (CUA-Keymap.md §4): listed apart, as editors list their
+  Vim-style keys apart. A debugger row the Stepping list already shows is
+  not drawn twice.
+- **Choosing a preset keeps the dialog open.** The choice is marked at once
+  and the dialog redraws with the new keys when `keybindings.json` reloads
+  (`refreshShortcutsDialog`, from `onKeymapChanged`). It used to close.
+- **One left and one right edge for every section** (Nikolay, 2026-12-29:
+  "align all sections"). The title, the search field, the scope line, the
+  presets (centred on the same middle) and every group box share the
+  dialog's 24px padding on both sides. The scrollbar sits 1px inside the
+  dialog's border ("move the scrollbar on the right 1px from the edge"),
+  outside the boxes, and its room is kept when the list is too short to
+  scroll, so nothing shifts sideways as you search.
+- **A row lights up under the pointer** (Nikolay, 2026-12-29: "add hover
+  effect on the rows"): the panels' row hover, `LIST_HOVER_BG` (D-64), square
+  corners, running 8px past the text either side and stopping short of the
+  box's line, so the eye can follow a name across to its keys. It is the one
+  exception to D-64's "a row that does nothing when clicked has no hover":
+  these rows do nothing when clicked, and are read across a wide gap.
+- **A row is a name and its keys.** The name at the left, the keys at the
+  right as key caps: one recessed box per key (D-130), a quiet "+" between
+  keys. The "+" and the
+  space between two-step chords stay real text, so a row still reads
+  `Shift+F8` whole. An operation with no reading name of its own is said in
+  words (`move-char-left` → "Move char left", "Re-record"). A key another row replaces
+  is struck through, with "shadowed by your row N" (the spec's word, §5.6).
+- **"with Fn", in words, not a warning sign.** On a Mac every F-key is a
+  media key first, so its row says "with Fn" in quiet caption text just
+  before the key caps — in the Stepping list and in the full list. Under the
+  Stepping list one plain line says how to do without it ("To press F-keys
+  without Fn, turn on “Use F1, F2, etc. keys as standard function keys” in
+  System Settings › Keyboard."). The warning sign is gone: on a Mac it sat
+  on every stepping row, read as "broken", and said nothing until the line
+  under the list was found (Nikolay, 2026-12-29: "replace it with 'with
+  Fn'").
+- **The desktop app says nothing about a browser.** Nothing above the
+  desktop app takes F5, F11 or F12, so there it never warns "taken by the
+  browser" or "replaces reload", and the presets' sentences leave the
+  browser out ("What CodeTracer has always bound: the function keys.").
+  The browser build keeps those hints, as the same quiet words.
+- **What did not load is a warning box** at the top of the lists (the
+  `keybindings.json` load report, PLAT-68), in the warning text and line.
+- **Keys keep this machine's names.** The stepping keys as before
+  (`describeChord`: Cmd / Option on a Mac). The reference keeps the router's
+  `Ctrl` on a Mac too, because there it IS the Control key (checked
+  2026-12-29: Ctrl+P opens Go to File, Cmd+P does not); only `Alt` reads
+  "Option", the same key.
+- **No browser tooltips.** The names, presets and hints carry no `title`;
+  what a tooltip said is on the page (the preset's sentence, the notes).
+
+```guard
+src/frontend/styles/codetracer.styl :: @import "components/shortcut_dialog"
+src/frontend/styles/components/shortcut_dialog.styl :: The Keyboard shortcuts dialog (D-138)
+src/frontend/styles/components/shortcut_dialog.styl :: border-radius: DIALOG_RADIUS
+src/frontend/styles/components/shortcut_dialog.styl :: segmented-tabs()
+src/frontend/styles/components/shortcut_dialog.styl :: recessed-box()
+src/frontend/styles/components/shortcut_dialog.styl :: -webkit-mask: ICON_CLOSE_SM center / 1rem no-repeat
+src/frontend/ui/shortcut_dialog.nim :: proc chordCaps*(chord, cls: string): DialogNode =
+src/frontend/ui/shortcut_dialog.nim :: proc hazardNote*(h: ChordHazard): string =
+src/frontend/ui/shortcut_dialog.nim :: "ct-input-panel ct-input-search-image kb-search"
+src/frontend/styles/components/shortcut_dialog.styl :: KB_GROUP_GAP = 3rem
+src/frontend/styles/components/shortcut_dialog.styl :: background: LIST_HOVER_BG
+src/frontend/styles/components/shortcut_dialog.styl :: justify-content: center
+src/frontend/styles/components/shortcut_dialog.styl :: font-size: 1rem
+src/frontend/ui/shortcut_dialog.nim :: const ShortcutCategories* = [
+src/frontend/ui/shortcut_dialog.nim :: proc referenceCategory*(operation, keyText: string): string =
+src/frontend/ui/shortcut_dialog.nim :: ("role", "radiogroup"), ("aria-label", "Stepping keys")])
+src/frontend/ui/shortcut_dialog.nim :: ("data-kb-close", "true")
+src/frontend/ui/shortcut_dialog.nim :: of chMacFunctionRow: "with Fn"
+src/frontend/ui/shortcut_dialog.nim :: proc dialogHazard*(chord: string; mac, desktop: bool): ChordHazard =
+src/frontend/ui/shortcuts.nim :: desktop = inElectron)
+src/frontend/styles/components/shortcut_dialog.styl :: .kb-key-hint
+src/frontend/styles/components/shortcut_dialog.styl :: KB_GROUP_RADIUS = 0.75rem
+src/frontend/styles/components/shortcut_dialog.styl :: padding-right: KB_PAD - KB_SCROLLBAR_INSET - PANEL_SCROLLBAR_SIZE
+src/frontend/styles/components/shortcut_dialog.styl :: scrollbar-gutter: stable
+src/frontend/styles/components/shortcut_dialog.styl :: mask-icon(ICON_CLOSE_LG, 1rem)
+src/frontend/styles/components/button.styl :: ICON_CLOSE_LG = embedurl('../../../public/resources/shared/close_lg.svg') // icons-lg=close-lg
+src/frontend/styles/components/shortcut_dialog.styl :: background: colors-ui-surface-base-panel
+src/frontend/ui/shortcuts.nim :: proc filterShortcuts(host: Element; query: string) =
+src/frontend/ui/shortcuts.nim :: proc refreshShortcutsDialog*() =
+src/frontend/ui/shortcuts.nim :: registerDismissal(proc(): bool =
+src/frontend/ui_js.nim :: refreshShortcutsDialog()
 ```
 
 ## Standing rules
