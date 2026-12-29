@@ -230,6 +230,13 @@ jobs:
         if: ${{ steps.unpack.outcome == 'failure' }}
         run: bash ci/unpack-ct-build-products.sh "${RUNNER_TEMP}/ct-build-retry"
 
+      - name: Build the emulator's library
+        # The products leave it out; replay-server loads it from beside itself.
+        env:
+          CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
+          CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
+        run: nix develop .#devShells.x86_64-linux.default --command bash ci/build/emulator-library.sh
+
       - name: Build the GPUI front-end the cross-front-end suites drive
         # Four files in these lanes hold the terminal to the same answers as
         # the GPUI front-end and run the SHIPPED `build/bin/codetracer-gpui`

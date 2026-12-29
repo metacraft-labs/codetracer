@@ -162,6 +162,9 @@ jobs:
         # nix-runtime-closure.txt lists the store paths those binaries run
         # against, which a shard realises after unpacking: ct is linked
         # through repro's own Nix provisioning, not the dev shell's.
+        # The archive holds public builds only (ci/build/public-products.py).
+        # The emulator's library stays out; the jobs that restore the products
+        # build it (ci/build/emulator-library.sh).
         run: |
           nix develop .#devShells.x86_64-linux.default --command bash ci/build/record-runtime-closure.sh \
             src/build-debug-repro/nix-runtime-closure.txt \
@@ -169,11 +172,13 @@ jobs:
             ../isonim-gpui/rust/target/windowed/debug/libgpui_nim_shim.so \
             ../isonim-gpui/build/virtual-pointer
           cd ..
-          tar -czf "${RUNNER_TEMP}/ct-build-products.tar.gz" \
+          tar --exclude='*mcr_emulator*' -czf "${RUNNER_TEMP}/ct-build-products.tar.gz" \
             codetracer/src/build-debug-repro \
             isonim-gpui/rust/target/windowed/debug/libgpui_nim_shim.so \
             isonim-gpui/build/virtual-pointer
           ls -la "${RUNNER_TEMP}/ct-build-products.tar.gz"
+          cd "${GITHUB_WORKSPACE}"
+          nix develop .#devShells.x86_64-linux.default --command python3 ci/build/public-products.py "${RUNNER_TEMP}/ct-build-products.tar.gz"
 
       - name: Upload the products
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

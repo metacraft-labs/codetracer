@@ -76,6 +76,13 @@ jobs:
       - name: Unpack them beside the siblings
         run: bash ci/unpack-ct-build-products.sh "${RUNNER_TEMP}/ct-build"
 
+      - name: Build the emulator's library
+        # The products leave it out; replay-server loads it from beside itself.
+        env:
+          CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
+          CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
+        run: nix develop .#devShells.x86_64-linux.default --command bash ci/build/emulator-library.sh
+
       - name: The Electron frames (PLAT-35's capture)
         # Its own Xvfb at -dpi 96; records the `calc` fixture when absent.
         run: nix develop .#devShells.x86_64-linux.default --command just plat35-capture-electron
