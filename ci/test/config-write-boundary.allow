@@ -6,6 +6,7 @@
 # Matching is by the source TEXT, not the line number, so unrelated edits
 # above a write do not invalidate it.
 
+src/ct/online_sharing/licence_renewal.nim	writeFile(stamp, $nowUnix)	when `ct` last tried a background renewal or kept the sign-in fresh, read and written by `ct` alone: CodeTracer-owned runtime state, never a user-managed file
 src/ct_test/run_store.nim	writeFile(store.dbPath, $(%*{	ct-test's run database and per-run output logs: CodeTracer-owned runtime state, never a user-managed file
 src/ct_test/run_store.nim	writeFile(record.outputLogPath,	ct-test's run database and per-run output logs: CodeTracer-owned runtime state, never a user-managed file
 src/ct_test/run_store.nim	removeFile(path)	ct-test's run database and per-run output logs: CodeTracer-owned runtime state, never a user-managed file
