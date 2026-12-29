@@ -2,8 +2,9 @@ name: Refresh the GitHub token
 description: >
   Mint a new GitHub App installation token and put it everywhere the job's
   earlier setup stored the previous one: nix.conf's access-tokens, the Nix
-  netrc, the git extraHeader that setup-dev-env exports through GITHUB_ENV,
-  and the credential actions/checkout persisted in the checkout.
+  netrc, the git extraHeader and the compatibility token that setup-dev-env
+  exports through GITHUB_ENV, and the credential actions/checkout persisted in
+  the checkout.
 
   Installation tokens expire after one hour, and the release build's steps
   add up to far more than that on a cold runner. A dry run of the 26.10.1
