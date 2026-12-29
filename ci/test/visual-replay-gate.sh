@@ -217,9 +217,9 @@ VISUAL_REPLAY_COMMAND
 	trap 'cat "$VISUAL_REPLAY_RESULTS"; rm -f "$VISUAL_REPLAY_RESULTS"' EXIT
 	if [[ ${CODETRACER_VISUAL_REPLAY_USE_NIX:-1} == "1" ]] && command -v nix >/dev/null 2>&1; then
 		LP_NUM_THREADS="${LP_NUM_THREADS:-1}" "$BUILD_QUIETLY" "codetracer-visual-replay build and tests" \
-			nix develop '.?submodules=1' --command bash -lc "$visual_replay_command"
+			nix develop '.?submodules=1' --command bash -c "$visual_replay_command"
 	else
-		LP_NUM_THREADS="${LP_NUM_THREADS:-1}" "$BUILD_QUIETLY" "codetracer-visual-replay build and tests" bash -lc "$visual_replay_command"
+		LP_NUM_THREADS="${LP_NUM_THREADS:-1}" "$BUILD_QUIETLY" "codetracer-visual-replay build and tests" bash -c "$visual_replay_command"
 	fi
 )
 
@@ -234,7 +234,7 @@ mkdir -p "$REAL_VISUAL_TRACE_DIR"
 
 # shellcheck disable=SC2016
 # The $VAR references inside the heredoc-style string are intentionally
-# unexpanded — they are expanded by the inner ``bash -lc`` invocation
+# unexpanded — they are expanded by the inner ``bash -c`` invocation
 # below using the environment exported on the calling line.
 real_visual_record_command='set -euo pipefail
 cd "$VISUAL_REPLAY_REPO"
@@ -254,16 +254,16 @@ if [[ ${CODETRACER_VISUAL_REPLAY_USE_NIX:-1} == "1" ]] && command -v nix >/dev/n
 	VISUAL_REPLAY_REPO="$VISUAL_REPLAY_REPO" \
 		REAL_VISUAL_TRACE="$REAL_VISUAL_TRACE" \
 		REAL_VISUAL_OUTPUT_BASE="$REAL_VISUAL_OUTPUT_BASE" \
-		"$BUILD_QUIETLY" "GL recording" nix develop "${VISUAL_REPLAY_REPO}/.?submodules=1" --command bash -lc "$real_visual_record_command"
+		"$BUILD_QUIETLY" "GL recording" nix develop "${VISUAL_REPLAY_REPO}/.?submodules=1" --command bash -c "$real_visual_record_command"
 else
 	# shellcheck disable=SC2097,SC2098
 	# Same env-propagation pattern as the nix branch above — bash
 	# forwards the per-command assignments to the immediate ``bash
-	# -lc`` child.
+	# -c`` child.
 	VISUAL_REPLAY_REPO="$VISUAL_REPLAY_REPO" \
 		REAL_VISUAL_TRACE="$REAL_VISUAL_TRACE" \
 		REAL_VISUAL_OUTPUT_BASE="$REAL_VISUAL_OUTPUT_BASE" \
-		"$BUILD_QUIETLY" "GL recording" bash -lc "$real_visual_record_command"
+		"$BUILD_QUIETLY" "GL recording" bash -c "$real_visual_record_command"
 fi
 
 echo "###############################################################################"
