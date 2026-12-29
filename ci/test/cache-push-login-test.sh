@@ -181,7 +181,8 @@ status() { # COMMAND...: prints its exit status
 
 expect "with a login the script succeeds" 0 "$(status run_script "$login")"
 cp "$work/nix.log" "$work/targets"
-targets="$(wc -l <"$work/targets" | tr -d ' ')"
+# The script builds a target quietly first and then asks for its path.
+targets="$(sort -u "$work/targets" | wc -l | tr -d ' ')"
 if [ "$targets" -ge 5 ] && grep -q 'codetracer-tui-component' "$work/targets"; then
 	ok "with a login it builds $targets targets"
 else

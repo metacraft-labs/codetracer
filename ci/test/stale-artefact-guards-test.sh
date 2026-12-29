@@ -2093,6 +2093,8 @@ for sourced in "${XREPO_SOURCED[@]}"; do
 	mkdir -p "${XREPO}/$(dirname -- "${sourced}")"
 	cp "${SUITE_ROOT}/${sourced}" "${XREPO}/${sourced}"
 done
+# And the one it runs: every build and lane goes through it.
+cp "${SUITE_ROOT}/ci/lib/build-quietly.sh" "${XREPO}/ci/lib/build-quietly.sh"
 
 for stub in cargo rustc rr; do
 	# shellcheck disable=SC2016

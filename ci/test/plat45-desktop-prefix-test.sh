@@ -55,9 +55,12 @@ chmod +x "$work/stub-bin/repro"
 # A scratch checkout with what the script reads, and nothing it does not.
 make_checkout() {
 	local root="$1"
-	mkdir -p "$root/scripts" "$root/src/config" "$root/src/frontend" \
+	mkdir -p "$root/scripts" "$root/ci/lib" "$root/src/config" "$root/src/frontend" \
 		"$root/libs/nim-chronicles"
 	cp "$script" "$root/scripts/plat45-desktop-prefix.sh"
+	# The WebAssembly panes' build, stubbed: it leaves the directory it is asked for.
+	# shellcheck disable=SC2016
+	printf '#!/bin/sh\nmkdir -p "$1"\n' >"$root/ci/lib/web-core-build.sh"
 	: >"$root/libs/nim-chronicles/chronicles.nim"
 	echo "theme: default_dark" >"$root/src/config/default_config.yaml"
 	echo '{}' >"$root/src/config/default_layout.json"
