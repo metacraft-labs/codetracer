@@ -36,6 +36,11 @@ done
 # forks, chooses whether the job runs at all. It skips no step of a run that happens, so it is not what this check forbids.
 selector="    if: \${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['wasm-recordings']) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}"
 steps="$(grep -vxF -- "$selector" <<<"$lane")"
+# Neither does the last step, which only removes cargo's output.
+clear_step="      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh"
+steps="${steps/"$clear_step"/}"
 if grep -Eq 'continue-on-error:|if:|\|\|[[:space:]]*(true|:)' <<<"$steps"; then
 	fail 'the required fixture lane must not suppress failures or skip steps'
 fi

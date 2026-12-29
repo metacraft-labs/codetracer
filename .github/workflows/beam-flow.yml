@@ -63,6 +63,9 @@ permissions:
 jobs:
   beam-flow-dap:
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
+    env:
+      # The suites read no debug information of this repository's own binaries.
+      CARGO_PROFILE_DEV_DEBUG: "0"
 
     steps:
       - name: Generate CI token
@@ -97,6 +100,9 @@ jobs:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
           persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Setup dev env
         # setup-dev-env installs Nix (with the Attic substituter/keys) and
@@ -221,3 +227,7 @@ jobs:
           path: target/beam-flow-ci-logs/
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh

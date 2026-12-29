@@ -14,7 +14,8 @@
 # `if:` lets it run after a failure (`!cancelled()` or `always()`, without
 # `failure()`) must name `steps.ct` / `steps.ct-darwin` in that `if:`. Uploads,
 # cache saves, cache pushes and summaries (`Upload`/`Save`/`Push`/`Show` steps)
-# are exempt: they do not run ct.
+# are exempt: they do not run ct. So is "Clear this job's build folders", which
+# only removes cargo's output (ci/lib/clear-build-folders.sh).
 #
 # The negative control strips the gate back off the live file and requires the
 # checker to name every step it just lost, so the check is shown to be able to
@@ -35,6 +36,8 @@ def close(st):
         return
     if re.match(r'(Upload|Save|Push|Show)\b', st.get('name', '')):
         return
+    if (st.get('name'), st.get('run')) == ("Clear this job's build folders", 'bash ci/lib/clear-build-folders.sh'):
+        return
     if not re.search(r'steps\.ct(-darwin)?\.outcome', cond):
         bad.append(f"{job}: {st.get('name')} (L{st['line']}): {cond}")
 for n, line in enumerate(open(sys.argv[1]), 1):
@@ -50,7 +53,7 @@ for n, line in enumerate(open(sys.argv[1]), 1):
         continue
     if step is None:
         continue
-    m = re.match(r'^        (name|id|if):\s*(.*)$', line)
+    m = re.match(r'^        (name|id|if|run):\s*(.*)$', line)
     if m:
         k, v = m.group(1), m.group(2).strip()
         if k == 'id' and v in ('ct', 'ct-darwin'):

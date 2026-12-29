@@ -112,6 +112,9 @@ jobs:
           token: ${{ steps.ci_token.outputs.token }}
           persist-credentials: false
 
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
       - name: Setup dev env
         # setup-dev-env installs Nix (with the Attic substituter/keys) and
         # clones the cross-repo siblings adjacent to this checkout at their
@@ -299,18 +302,9 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      # The runner keeps its checkout after the job, so the build folders would
-      # hold its disk until the next one.
-      - name: Remove this job's build folders
+      - name: Clear this job's build folders
         if: always()
-        run: |
-          echo "CARGO_TARGET_DIR: ${CARGO_TARGET_DIR:-unset, cargo builds in the checkout}"
-          rm -rf -- src/db-backend/target src/backend-manager/target
-          # The clone this job builds beside the checkout, never through a link.
-          clone="$GITHUB_WORKSPACE/../codetracer-native-backend"
-          if [ -d "$clone" ] && [ ! -L "$clone" ] && [ ! -L "$clone/target" ]; then
-            rm -rf -- "$clone/target"
-          fi
+        run: bash ci/lib/clear-build-folders.sh
 
   # The db-backend tests that record through a SIBLING recorder that
   # codetracer's dev shell does not ship: Bash and Zsh, PHP, the value-origin
@@ -329,6 +323,9 @@ jobs:
   # recorders instead of adding a job (and a Linux x64 queue slot) of its own.
   recorder-tests:
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
+    env:
+      # The suites read no debug information of this repository's own binaries.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     # The thirteen recorder builds dominate; most of their dependency trees are
     # large (cairo-lang, fuel-vm, solana sbpf, aiken, sui, miden, revm). Bounded
     # so a hung build frees the runner.
@@ -358,6 +355,9 @@ jobs:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
           persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Setup dev env
         # THE SIBLING SET THIS JOB NEEDS IS NOT THE SHELL RECORDERS' SIBLING
@@ -606,3 +606,7 @@ jobs:
           path: target/cross-test-logs/
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh

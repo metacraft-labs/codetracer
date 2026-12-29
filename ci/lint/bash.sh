@@ -505,6 +505,11 @@ lint_step "native-backend's submodules are checked out before the visual replay 
 lint_step "the replay and recording tools' builds are reported in one line" \
 	bash ci/test/build-quietly-test.sh
 
+# A job that builds this repository's Rust crates clears their target folders
+# after its checkout and as its last step.
+lint_step "the jobs clear the build folders they fill" \
+	bash ci/test/clear-build-folders-test.sh
+
 # A short ct-build products download is caught before extraction and
 # downloaded again, rather than failing the shard in tar.
 lint_step "a short ct-build products download is retried" \

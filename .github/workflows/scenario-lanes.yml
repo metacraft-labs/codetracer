@@ -145,6 +145,9 @@ jobs:
           token: ${{ steps.ci_token.outputs.token }}
           persist-credentials: false
 
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
       - name: Setup dev env
         # Nix, and the siblings cloned beside this checkout: bare names at the
         # revisions this commit's repro.lock pins, the private ones at their
@@ -521,3 +524,7 @@ jobs:
         with:
           build-dir: build
           name: scenario-runs-${{ matrix.leg }}
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh

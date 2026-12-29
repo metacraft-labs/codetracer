@@ -405,6 +405,9 @@ jobs:
           submodules: recursive
           token: ${{ github.token }}
           persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
       - name: Setup dev env and lock-pinned recording dependencies
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
         with:
@@ -439,6 +442,10 @@ jobs:
         run: nix develop .#ci --command cargo build --locked --manifest-path src/backend-manager/Cargo.toml
       - name: Re-record and verify the boundary fixtures
         run: nix develop .#ci --command just verify-wasm-recordings
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
 
   dev-shell-hygiene:
     # Not for a pull request from a fork: this is our own machine.
@@ -627,6 +634,9 @@ jobs:
           # as the visual-replay gate; the long form is in that job.
           persist-credentials: false
 
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
       - name: Setup dev env
         # setup-dev-env installs Nix (with the Attic substituter/keys) and
         # clones the cross-repo siblings adjacent to this checkout at the
@@ -711,6 +721,10 @@ jobs:
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
         run: nix develop .#devShells.x86_64-linux.default -c ./ci/lint/rust.sh
 
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
+
   reprobuild-macos-smoke:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['reprobuild-macos-smoke']) }}
     needs: select
@@ -756,6 +770,9 @@ jobs:
           # a remote is handed the token explicitly (`gh-token:`). Same reasoning
           # as the visual-replay gate; the long form is in that job.
           persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Install Nix
         uses: ./.github/actions/setup-nix
@@ -831,6 +848,10 @@ jobs:
 
       - name: Run Reprobuild HCR in CodeTracer test (macOS arm64)
         run: nix develop . --command just test-reprobuild-hcr-in-codetracer
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
 
   reprobuild-linux-smoke:
     # Not for a pull request from a fork: this is our own machine.
@@ -919,6 +940,9 @@ jobs:
     needs: select
     name: origin-DAP (materialized Python, macOS)
     runs-on: aarch64-darwin  # CIP-5: nix macOS job -> self-hosted m3 (aarch64-darwin)
+    env:
+      # The suites read no debug information of this repository's own binaries.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     # 200-run window: 50 green, median 4.2m, max 15.8m. Set off the max (~2.2x):
     # the p90 is 12.1m, so the tail is real and a median-based bound would fire.
     timeout-minutes: 35
@@ -957,6 +981,9 @@ jobs:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
 
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
       - name: Install Nix
         uses: ./.github/actions/setup-nix
         with:
@@ -979,6 +1006,10 @@ jobs:
           CT_TEST_LANGS: python
         run: nix develop . --command just test-origin-dap
 
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
+
   # M12: Definition of the eventual macOS nightly routed matrix — currently
   # Python, Ruby and JavaScript. This workflow has only push and PR triggers,
   # so the guarded job remains inactive until a scheduled or manual trigger
@@ -987,6 +1018,9 @@ jobs:
     needs: select
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['origin-dap-macos-nightly']) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: aarch64-darwin  # CIP-5: nix macOS job -> self-hosted m3 (aarch64-darwin)
+    env:
+      # The suites read no debug information of this repository's own binaries.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     # NO GREEN SAMPLE. This job is `workflow_dispatch`-only and has never run
     # green in the window; its 3 records are failures at 5.5m, which is a LOWER
     # bound (they die early), not a duration. Bound chosen by sibling analogy:
@@ -1028,6 +1062,9 @@ jobs:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
 
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
       - name: Install Nix
         uses: ./.github/actions/setup-nix
         with:
@@ -1048,6 +1085,10 @@ jobs:
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
           CT_TEST_LANGS: all
         run: nix develop . --command just test-origin-dap
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
 
   # M29 cross-process value-origin envelope. Drives the 2-trace + 3-trace
   # DAP suites and the gated 3-trace Playwright specs through the single
@@ -1090,6 +1131,9 @@ jobs:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
           persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Setup db-backend siblings
         uses: ./.github/actions/setup-db-backend-siblings
@@ -1201,6 +1245,10 @@ jobs:
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
           CT_CROSS_PROCESS_REQUIRED: "1"
         run: nix develop .#devShells.x86_64-linux.default --command just test-cross-process
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
 
   ct-host-container-gate:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['ct-host-container-gate']) }}
@@ -1729,6 +1777,9 @@ jobs:
           token: ${{ steps.ci_token.outputs.token }}
           persist-credentials: false
 
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
       - name: Setup db-backend siblings
         uses: ./.github/actions/setup-db-backend-siblings
         with:
@@ -1833,6 +1884,10 @@ jobs:
         # (src/build-debug-repro).
         run: "nix develop .#devShells.x86_64-linux.default --command bash ci/test/products-parity.sh"
 
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
+
   nix-build:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['nix-build']) }}
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
@@ -1921,6 +1976,9 @@ jobs:
           token: ${{ steps.ci_token.outputs.token }}
           persist-credentials: false
 
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
       - name: Setup db-backend siblings
         # ``./ci/build/appimage.sh`` -> ``build_db_backend.sh`` runs
         # ``cargo build`` in src/db-backend, whose build.rs needs the
@@ -2000,6 +2058,10 @@ jobs:
           path: CodeTracer.AppImage
           if-no-files-found: error
           retention-days: 3
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
 
   sign-appimage:
     # Signs the AppImage with the release key in a job of its own, on a fresh
@@ -3217,6 +3279,9 @@ jobs:
           token: ${{ steps.ci_token.outputs.token }}
           persist-credentials: false
 
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
       - name: Install Nix
         # Both legs drive the tests through ``nix develop`` now. On the
         # self-hosted eph-linux-x64 / aarch64-darwin runners nix is already
@@ -3716,6 +3781,10 @@ jobs:
           # codetracer's vendored copies, as every other db-backend lane does.
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
 
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
+
   test-ui-tests:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['test-ui-tests']) }}
     needs: select
@@ -3890,6 +3959,9 @@ jobs:
           #     extraHeader; every other git-touching step runs with its working
           #     directory inside a *sibling* repo provisioned by setup-dev-env.
           persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Setup dev env
         # setup-dev-env installs Nix (with the Attic substituter/keys) and
@@ -4101,6 +4173,10 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
+
   # ---------------------------------------------------------------------------
   # ct-test gates.
   #
@@ -4218,6 +4294,9 @@ jobs:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
           persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Setup dev env
         # ci/test/ct-providers.sh requires three recorder siblings checked out
@@ -4350,6 +4429,10 @@ jobs:
             !.tools/build-siblings-logs/codetracer-visual-replay*
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
 
   ct-test-certificates:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['ct-test-certificates']) }}

@@ -91,6 +91,9 @@ jobs:
           token: ${{ steps.ci_token.outputs.token }}
           persist-credentials: false
 
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
       - name: Setup dev env and the db-backend siblings
         # Installs Nix (with the Attic substituter/keys) and clones the
         # db-backend siblings -- codetracer-trace-format{,-nim} and
@@ -406,3 +409,7 @@ jobs:
             test-logs/test-tui-native.log
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh

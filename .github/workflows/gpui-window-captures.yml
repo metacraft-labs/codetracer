@@ -119,6 +119,9 @@ jobs:
           nohup bash ci/lib/memory-sampler.sh "${{ runner.temp }}/memory-samples.log" 15 >/dev/null 2>&1 &
           echo "memory sampler started (pid $!)"
 
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
       - name: Read the isonim-gpui pin
         # The ONE pin this repo keeps for isonim-gpui is flake.lock's; the
         # clone below takes it from there rather than from a second copy of
@@ -598,6 +601,10 @@ jobs:
           path: ${{ runner.temp }}/memory-samples.log
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
 
   ctf-p1b-gpui-layout:
     # CTF-P1b and CTF-P1c: the GPUI story captures, taken in shares by

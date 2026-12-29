@@ -79,6 +79,9 @@ jobs:
           token: ${{ steps.ci_token.outputs.token }}
           persist-credentials: false
 
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
       - name: Clone codetracer-trace-format-nim sibling
         # Nine ViewModel suites -- the eight request-panel ones plus
         # request_span_conformance_test -- ``import codetracer_ctfs/container``
@@ -682,3 +685,7 @@ jobs:
           name: viewmodel-test-logs
           path: test-logs/
           retention-days: 30
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh

@@ -88,6 +88,9 @@ jobs:
           token: ${{ steps.ci_token.outputs.token }}
           persist-credentials: false
 
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
       - name: Setup dev env
         # setup-dev-env (nix) installs Nix via the shared setup-nix (a fast
         # no-op on the self-hosted eph-linux-x64 / aarch64-darwin runners,
@@ -708,3 +711,7 @@ jobs:
         env:
           CODETRACER_CI_PLATFORM: ${{ matrix.platform }}
           CODETRACER_DB_TESTS_ONLY: "1"
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
