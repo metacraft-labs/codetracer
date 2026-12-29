@@ -470,7 +470,7 @@ agent-remove-icon()
 
   .agent-thought-timestamp
     font-size: 0.75rem
-    color: #727272
+    color: colors-grey-400
     margin-left: auto
     padding-left: 1em
 
@@ -1398,7 +1398,7 @@ agent-remove-icon()
 
 // Subtle editor target-line focus pulse when the agent drives the debugger (GAP-2 / GAP-4)
 .ct-agent-focus-pulse
-  background: rgba(colors-brand-500, 0.22)
+  background: alpha-tint(colors-brand-500, 22%)
   box-shadow: inset 0.1875rem 0 0 0 colors-ui-border-focus
   animation: ct-agent-focus-pulse-anim 1.4s ease-out 1
 
@@ -1411,13 +1411,13 @@ agent-remove-icon()
 
 @keyframes ct-agent-focus-pulse-anim
   0%
-    background: rgba(colors-brand-500, 0.42)
+    background: alpha-tint(colors-brand-500, 42%)
     box-shadow: inset 0.25rem 0 0 0 colors-ui-border-focus
   40%
-    background: rgba(colors-brand-500, 0.26)
+    background: alpha-tint(colors-brand-500, 26%)
     box-shadow: inset 0.1875rem 0 0 0 colors-ui-border-focus
   100%
-    background: rgba(colors-brand-500, 0)
+    background: alpha-tint(colors-brand-500, 0%)
     box-shadow: inset 0.1875rem 0 0 0 transparent
 
 .component-wrapper
@@ -1990,8 +1990,8 @@ AGENT_SHEET_SLIDE = 0.2s cubic-bezier(0.2, 0, 0, 1)
 AGENT_SHEET_SLIDE_OUT = 0.2s cubic-bezier(0.4, 0, 1, 1)
 AGENT_SHEET_VEIL = by-mode(rgba(0, 0, 0, 0.32), rgba(29, 28, 26, 0.16))
 // The slide-in panels' raised shadow (auto_hide.styl, D-44), cast upwards.
-AGENT_SHEET_SHADOW_DARK = 0 -0.5rem 2rem rgba(0, 0, 0, 0.55), 0 -0.125rem 0.5rem rgba(0, 0, 0, 0.45)
-AGENT_SHEET_SHADOW_LIGHT = 0 0 0 0.0625rem rgba(29, 28, 26, 0.08), 0 -0.5rem 1.5rem rgba(29, 28, 26, 0.1), 0 -0.125rem 0.25rem rgba(29, 28, 26, 0.06)
+AGENT_SHEET_SHADOW_DARK = 0 -0.5rem 2rem alpha-tint(colors-base-black, 55%), 0 -0.125rem 0.5rem alpha-tint(colors-base-black, 45%)
+AGENT_SHEET_SHADOW_LIGHT = 0 0 0 0.0625rem alpha-tint(colors-neutral-stone-1000, 8%), 0 -0.5rem 1.5rem alpha-tint(colors-neutral-stone-1000, 10%), 0 -0.125rem 0.25rem alpha-tint(colors-neutral-stone-1000, 6%)
 AGENT_SHEET_SHADOW = by-mode(AGENT_SHEET_SHADOW_DARK, AGENT_SHEET_SHADOW_LIGHT)
 
 agent-sheet-veil()

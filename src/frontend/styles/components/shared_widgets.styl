@@ -11,7 +11,7 @@
 // collapsing the distinction DROPDOWN_SCROLLBAR_SIZE exists to draw.
 PANEL_SCROLLBAR_SIZE = 0.5rem
 PANEL_SCROLLBAR_THUMB = by-mode(rgba(140, 140, 140, 0.08), rgba(29, 28, 26, 0.11))
-PANEL_SCROLLBAR_THUMB_HOVER = by-mode(rgba(180, 180, 180, 0.18), rgba(29, 28, 26, 0.22))
+PANEL_SCROLLBAR_THUMB_HOVER = by-mode(alpha-tint(colors-grey-200, 18%), alpha-tint(colors-neutral-stone-1000, 22%))
 // While dragged the thumb keeps its hover colour (Nikolay, 2026-12-15): one
 // lighter step for both, so grabbing the bar does not jump to a third tone.
 PANEL_SCROLLBAR_THUMB_ACTIVE = PANEL_SCROLLBAR_THUMB_HOVER
@@ -734,7 +734,7 @@ CAPTION_BAR_HEIGHT = unquote("var(--caption-bar-height)")
 // Monaco decoration lifetime set by highlightLine() in renderer.nim.
 @keyframes ct-line-flash
   0%
-    background-color: rgba(251, 146, 60, 0.55)
+    background-color: alpha-tint(colors-orange-400, 55%)
   40%
     background-color: rgba(251, 146, 60, 0.20)
   100%

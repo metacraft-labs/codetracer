@@ -132,13 +132,13 @@
   width: 0.0625rem
   pointer-events: none
   z-index: 4
-  background-color: by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.13))
+  background-color: by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 13%))
 
 .monaco-editor.vs-dark .margin .ct-gutter-separator
-  background-color: rgba(255, 255, 255, 0.08)
+  background-color: alpha-tint(colors-base-white, 8%)
 
 .monaco-editor.vs .margin .ct-gutter-separator
-  background-color: rgba(0, 0, 0, 0.13)
+  background-color: alpha-tint(colors-base-black, 13%)
 
 .monaco-editor .margin.margin-scrolled .ct-gutter-separator
   background-color: var(--vscode-editorGroup-border, rgba(128, 128, 128, 0.28))
@@ -1069,10 +1069,10 @@ LINE_NUMBER_OPACITY = by-mode(0.6, 0.8)
     background: transparent
 
   &.diff-added-gutter .diff-line:before
-    background: by-mode(#4ADE80, #16A34A)
+    background: by-mode(colors-green-400, colors-green-600)
 
   &.diff-modified-gutter .diff-line:before
-    background: by-mode(#60A5FA, #2563EB)
+    background: by-mode(colors-blue-400, colors-blue-600)
 
   &.diff-deleted-gutter .diff-line:before
     background: by-mode(#F85149, #DC2626)
@@ -1352,7 +1352,7 @@ editor-execution-pointer()
   align-items: flex-start
   justify-content: center
   padding-top: 15vh
-  background: rgba(0, 0, 0, 0.25)
+  background: alpha-tint(colors-base-black, 25%)
 
 .breakpoint-condition-dialog
   min-width: 28em
@@ -1360,7 +1360,7 @@ editor-execution-pointer()
   border-radius: DIALOG_RADIUS
   background: colors-ui-surface-base-panel
   color: colors-ui-text-primary-body
-  box-shadow: 0 0.5em 2em rgba(0, 0, 0, 0.4)
+  box-shadow: 0 0.5em 2em alpha-tint(colors-base-black, 40%)
 
   h2
     margin: 0 0 0.25em 0
@@ -1675,7 +1675,7 @@ else
   // A conditional breakpoint: the dot with a hollow centre
   // (Breakpoints-And-Tracepoints.md § Conditional breakpoints).
   &.gutter-glyph-conditional:before
-    box-shadow: inset 0 0 0 0.2em rgba(0, 0, 0, 0.45)
+    box-shadow: inset 0 0 0 0.2em alpha-tint(colors-base-black, 45%)
 
   &.gutter-glyph-tracepoint:before
     background: colors-ui-border-action
@@ -1872,8 +1872,8 @@ else
   justify-content: space-between
   gap: 0.6rem
   padding: 0.42rem 0.75rem
-  border-bottom: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.11))
-  background: by-mode(rgba(255, 255, 255, 0.02), rgba(0, 0, 0, 0.025))
+  border-bottom: 0.0625rem solid by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 11%))
+  background: by-mode(alpha-tint(colors-base-white, 2%), alpha-tint(colors-base-black, 2.5%))
   flex: 0 0 auto
   flex-wrap: wrap
 
@@ -1919,7 +1919,7 @@ else
   &.is-active
     background: by-mode(rgba(250, 204, 21, 0.16), rgba(180, 83, 9, 0.14))
     border-color: by-mode(rgba(250, 204, 21, 0.55), rgba(180, 83, 9, 0.55))
-    color: by-mode(#FEF08A, #78350F)
+    color: by-mode(colors-yellow-200, colors-amber-900)
     font-weight: 600
 
 .ct-gutter-story-meta
@@ -1976,7 +1976,7 @@ else
   min-width: 0
   min-height: 0
   border-radius: 0.45rem
-  border: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.09), rgba(0, 0, 0, 0.12))
+  border: 0.0625rem solid by-mode(alpha-tint(colors-base-white, 9%), alpha-tint(colors-base-black, 12%))
   background: colors-ui-surface-base-panel
   overflow: hidden
 
@@ -1986,8 +1986,8 @@ else
   justify-content: space-between
   gap: 0.5rem
   padding: 0.4rem 0.65rem
-  border-bottom: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.1))
-  background: by-mode(rgba(255, 255, 255, 0.025), rgba(0, 0, 0, 0.025))
+  border-bottom: 0.0625rem solid by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 10%))
+  background: by-mode(alpha-tint(colors-base-white, 2.5%), alpha-tint(colors-base-black, 2.5%))
   flex: 0 0 auto
 
 .ct-gutter-card-title-group
@@ -2015,7 +2015,7 @@ else
   font-size: 0.66rem
   padding: 0.1rem 0.38rem
   border-radius: 999rem // D-90: a pill is fully round
-  background: by-mode(rgba(255, 255, 255, 0.07), rgba(0, 0, 0, 0.06))
+  background: by-mode(alpha-tint(colors-base-white, 7%), alpha-tint(colors-base-black, 6%))
   color: colors-ui-text-primary-body-subtle
   flex: 0 0 auto
 
@@ -2031,8 +2031,8 @@ else
   justify-content: space-between
   gap: 0.45rem
   padding: 0.34rem 0.65rem
-  border-top: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.1))
-  background: by-mode(rgba(255, 255, 255, 0.02), rgba(0, 0, 0, 0.02))
+  border-top: 0.0625rem solid by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 10%))
+  background: by-mode(alpha-tint(colors-base-white, 2%), alpha-tint(colors-base-black, 2%))
   flex: 0 0 auto
   white-space: nowrap
   overflow: hidden
@@ -2043,7 +2043,7 @@ else
   justify-content: space-between
   gap: 0.45rem
   padding: 0.4rem 0.65rem
-  border: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.09), rgba(0, 0, 0, 0.12))
+  border: 0.0625rem solid by-mode(alpha-tint(colors-base-white, 9%), alpha-tint(colors-base-black, 12%))
   border-radius: 0.4rem
   background: colors-ui-surface-base-panel
   flex: 0 0 auto
@@ -2059,7 +2059,7 @@ else
 .ct-gutter-matrix-divider
   width: 0.0625rem
   height: 1rem
-  background: by-mode(rgba(255, 255, 255, 0.14), rgba(0, 0, 0, 0.15))
+  background: by-mode(alpha-tint(colors-base-white, 14%), alpha-tint(colors-base-black, 15%))
   flex: 0 0 auto
 
 .ct-gutter-legend-chip

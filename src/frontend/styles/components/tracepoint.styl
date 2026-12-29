@@ -87,7 +87,7 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
         background: linear-gradient(to right, by-mode(#171b22, #e5ecf6) 0, by-mode(#171b22, #e5ecf6) var(--ct-gutter-sep-left, 100%), transparent var(--ct-gutter-sep-left, 100%)) !important
 
       .margin .ct-gutter-separator
-        background: by-mode(rgba(99, 102, 241, 0.35), rgba(79, 70, 229, 0.28)) !important
+        background: by-mode(alpha-tint(colors-brand-500, 35%), alpha-tint(colors-brand-600, 28%)) !important
 
   .editor-traces
     display: flex
@@ -540,7 +540,7 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
   stroke-opacity: 0.6
 
 .nodes circle
-  stroke: #fff
+  stroke: colors-base-white
   stroke-width: 0.09375rem
 
 .trace-slot
