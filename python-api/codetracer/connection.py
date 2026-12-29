@@ -28,6 +28,55 @@ from typing import Any, Callable, Optional, Union
 from codetracer.exceptions import TraceError
 
 
+def _peer_uid(sock: socket.socket) -> int:
+    """Return the user id of the process at the other end of a connected Unix socket.
+
+    On Linux this is ``SO_PEERCRED`` on the client socket, which the kernel
+    fills in with the credentials of the listening process.  On macOS and the
+    BSDs it is ``getpeereid(2)``.  The daemon makes the same check on its side
+    (``src/backend-manager/src/backend_manager.rs``).  The client talks only to a
+    process of its own user, and checks this before the first request.
+
+    It is a separate function so that tests can substitute the peer's uid
+    without a second user account.
+    """
+    if sys.platform.startswith("linux"):
+        import struct
+
+        raw = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        _pid, uid, _gid = struct.unpack("3i", raw)
+        return uid
+    import ctypes
+    import ctypes.util
+
+    libc = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
+    uid = ctypes.c_uint(0)
+    gid = ctypes.c_uint(0)
+    if libc.getpeereid(sock.fileno(), ctypes.byref(uid), ctypes.byref(gid)) != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+    return int(uid.value)
+
+
+def _verify_peer(sock: socket.socket, where: str) -> None:
+    """Raise :class:`TraceError` unless the peer of a connected socket is this user.
+
+    Shared by every site that trusts a Unix socket: the daemon path, the
+    inherited descriptor, and the headless ViewModel RPC socket.
+    ``where`` names the socket in the error message.  The caller owns
+    ``sock`` and must close it when this raises.
+    """
+    try:
+        peer = _peer_uid(sock)
+    except OSError as e:
+        raise TraceError(f"Cannot verify the peer of {where}: {e}") from e
+    if peer != os.geteuid():
+        raise TraceError(
+            f"Refusing {where}: its peer runs as uid {peer}, "
+            f"not as this user (uid {os.geteuid()})"
+        )
+
+
 # ---------------------------------------------------------------------------
 # Where the daemon listens
 # ---------------------------------------------------------------------------
@@ -292,6 +341,14 @@ class DaemonConnection:
                     f"Cannot use the daemon connection on descriptor "
                     f"{self._socket_fd}: {e}"
                 ) from e
+            # The client talks only to a process of its own user, on an
+            # inherited descriptor too.
+            try:
+                _verify_peer(self._sock, f"the daemon connection on descriptor {self._socket_fd}")
+            except TraceError:
+                self._sock.close()
+                self._sock = None
+                raise
             self._sock.setblocking(True)
             return
         self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -302,6 +359,14 @@ class DaemonConnection:
             raise TraceError(
                 f"Cannot connect to daemon at {self._socket_path}: {e}"
             ) from e
+        # The client talks only to a process of its own user, and checks this
+        # before the first request.
+        try:
+            _verify_peer(self._sock, f"the daemon socket {self._socket_path}")
+        except TraceError:
+            self._sock.close()
+            self._sock = None
+            raise
 
     def send(self, message: dict) -> None:
         """Send a Content-Length framed JSON message to the daemon.
@@ -529,7 +594,6 @@ class VmHostConnection:
             self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             try:
                 self._sock.connect(str(self._socket_path))
-                self._sock_file = self._sock.makefile("rwb")
             except OSError as e:
                 self._sock = None
                 self._sock_file = None
@@ -537,6 +601,16 @@ class VmHostConnection:
                     f"Cannot connect to headless ViewModel RPC host at "
                     f"{self._socket_path}: {e}"
                 ) from e
+            # Same peer check as the daemon socket, before any RPC.
+            try:
+                _verify_peer(
+                    self._sock, f"the headless ViewModel RPC socket {self._socket_path}"
+                )
+            except TraceError:
+                self._sock.close()
+                self._sock = None
+                raise
+            self._sock_file = self._sock.makefile("rwb")
             return
         raise TraceError(
             "VmHostConnection requires one of socket_path=, command=, or handler="
