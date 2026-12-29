@@ -155,6 +155,7 @@ jobs:
           repositories: |
             codetracer-native-backend
             codetracer-native-recorder
+            codetracer-rr
             codetracer-visual-replay
             isonim-zgui
             lldb-sys.rs
@@ -278,6 +279,7 @@ jobs:
           repositories: |
             codetracer-native-backend
             codetracer-native-recorder
+            codetracer-rr
             codetracer-visual-replay
             isonim-zgui
             lldb-sys.rs

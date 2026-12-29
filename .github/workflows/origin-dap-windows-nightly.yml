@@ -67,6 +67,8 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-native-recorder
+          permission-contents: read
 
       # Not `submodules: recursive`: on an ephemeral runner that cloned and
       # checked out all 37 submodules one after another, 13 of the Checkout

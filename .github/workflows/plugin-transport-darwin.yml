@@ -24,14 +24,6 @@ jobs:
     # its siblings before the suite started, and was cancelled at 60.
     timeout-minutes: 180
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        id: ci_token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Evict stale git credentials from this runner's persistent home
         # Before any git operation: a stale owner-scoped extraHeader in this
         # reused runner's ~/.gitconfig outranks checkout's fresh one. A remote
@@ -43,7 +35,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
 
       - name: Install Nix
         uses: ./.github/actions/setup-nix
@@ -51,13 +43,12 @@ jobs:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
 
       - name: Provision dependency siblings from repro.lock
         uses: ./.github/actions/provision-repro-lock-siblings
         with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          gh-token: ${{ github.token }}
 
       - name: Measure the plugin transport (release build)
         run: |

@@ -105,6 +105,16 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-launcher
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-pm
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
+          permission-contents: read
 
       - name: Checkout
         # Recursive: `tui-prereqs` builds the grammar archive the TUI links from
@@ -191,6 +201,15 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-launcher
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-pm
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
           # From the test lock, ci/test/siblings/repro.lock. The scenario lane
           # builds its runner and backend from the first two (ci/test/scenarios.sh);
           # `ci/lib/test-lane-files.sh` compiles every `tui-real-terminal` file with
@@ -312,6 +331,15 @@ jobs:
           # with these the action clones them.
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-launcher
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-pm
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
 
       - name: TUI Tier 1 — the suites that need no terminal
         # NOT the Tier-1 suites that open an rr recording of a native program

@@ -66,6 +66,14 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
+          permission-contents: read
 
       - name: Evict stale git credentials from this runner's persistent home
         # Before any git operation: a stale owner-scoped extraHeader in this
@@ -209,6 +217,13 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
           keep-refreshing: "true"
 
       # --- macOS setup ---
@@ -247,6 +262,13 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
           # The scenario runner and its Playwright arm, for "The packaged app
           # draws its panes with the WebAssembly core".
           test-siblings: DemoVideoScript,DemoVideoScript-Playwright
@@ -423,6 +445,13 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
 
       - name: Clone python-recorder (macOS)
         if: matrix.platform == 'macos'
@@ -533,6 +562,13 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
 
       - name: Clone codetracer-js-recorder sibling
         # NOT gated to macOS, unlike the two clones above, and not for symmetry
