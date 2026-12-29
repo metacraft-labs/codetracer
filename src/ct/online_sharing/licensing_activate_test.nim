@@ -15,10 +15,10 @@ import ../../common/assertion_tally
 import nim_everywhere/http
 import nim_everywhere/platform
 import ./remote_config
-import ./licensing_activate
+import ./[check_license_command, licensing_activate]
 import ../identity/licensing_session
 
-const ExpectedAssertions = 121
+const ExpectedAssertions = 129
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -131,6 +131,7 @@ suite "ct activate against the licensing server":
     ck r.lines[0] == "Your account (fictional.buyer@example.com) holds no " &
       "CodeTracer licence yet."
     ck r.lines[1].contains("ct login")
+    ck r.lines[1].contains("the account you bought it with")
     ck r.lines[1].contains("free tier")
 
   test "a refused token is renewed once, then the customer is asked to sign in":
@@ -348,7 +349,30 @@ suite "ct activate against the licensing server":
     ck r.lines[0].contains("is unavailable right now")
     ck r.lines[1 .. ^1] == nativePartMissingLines()
     ck nativePartMissingLines()[0].contains("ct-native-replay")
-    ck nativePartMissingLines()[1].contains("run `ct activate` again")
+    ck nativePartMissingLines()[1].contains("run `ct activate`")
+    # `ct check-license` says the same, and fails.
+    ck nativeStatus() == (1, nativePartMissingLines())
+    # A refused sign-in keeps its own exit status and comes first.
+    let refused = response(401, "", newSeq[HttpHeader]())
+    let refusing = newFakeHttp(@[refused, response(200, discoveryDoc()),
+                                 response(200, tokenAnswer("AT-2")), refused])
+    let s = waitFor activateFromLicensingServer(signedInConfig(),
+      refusing.asyncTransport(), nativeReplayInstaller(), 1_100)
+    ck s.exitCode == ActivateExitSignIn
+    ck s.lines[0].contains("did not accept your sign-in")
+    ck s.lines[1 .. ^1] == nativePartMissingLines()
+
+  test "a wrong path to ct-native-replay is an error of ct check-license, not a crash":
+    let named = getEnv(NativeReplayPathEnv)
+    let nowhere = getTempDir() / "ct-no-such-folder" / "ct-native-replay"
+    putEnv(NativeReplayPathEnv, nowhere)
+    defer:
+      if named.len > 0: putEnv(NativeReplayPathEnv, named)
+      else: delEnv(NativeReplayPathEnv)
+    let status = nativeStatus()
+    ck status.exitCode == 1
+    ck status.lines.len == 1
+    ck status.lines[0].contains("could not be run (" & nowhere & ")")
 
   test "a failed install is not said twice":
     let rc = signedInConfig()

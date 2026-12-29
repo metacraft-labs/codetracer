@@ -91,9 +91,9 @@ func nativePartMissingLines*(): seq[string] =
   ## `ct-native-replay`. It is installed separately, so reinstalling
   ## CodeTracer may not bring it. Nothing is said about the account's
   ## licence: only that program can judge one.
-  @["CodeTracer's native replay backend (ct-native-replay) is not installed " &
-      "on this computer. It checks your licence and works under it.",
-    "Install it, then run `ct activate` again. If it is installed already, " &
+  @["CodeTracer needs a separate program, ct-native-replay, to check and use " &
+      "your licence, and it is not installed on this computer.",
+    "Install it, then run `ct activate`. If it is installed already, " &
       "add it to PATH or set " & NativeReplayPathEnv & " to its full path."]
 
 proc nativeReplayInstaller*(stagedLimitMs = StagedLimitMs;
@@ -154,8 +154,8 @@ proc reportLines(report: JsonNode; email: string; servedStreams: int): ActivateR
       result.lines.add "Your account" &
         (if email.len > 0: " (" & email & ")" else: "") &
         " holds no CodeTracer licence yet."
-      result.lines.add "If you bought one, sign in with `ct login` using the " &
-        "email address you bought it with. CodeTracer runs on the free tier meanwhile."
+      result.lines.add "If you bought one, run `ct login` and sign in with the " &
+        "account you bought it with. CodeTracer runs on the free tier meanwhile."
     else:
       result.lines.add "The licensing server offered no licence CodeTracer can use now."
   else:
