@@ -1,7 +1,5 @@
 {
   "devDependencies": {
-    "@wdio/cli": "^9.27.0",
-    "cspell": "^10.7.0",
-    "markdownlint-cli2": "^0.25.0"
+    "@wdio/cli": "^9.27.0"
   }
 }
