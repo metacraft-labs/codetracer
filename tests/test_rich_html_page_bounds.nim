@@ -8,14 +8,51 @@
 ##   fails.
 ## falsifying_mutation: drop the check in `rasterizeDisplayList` -- "a page's
 ##   canvas" fails.
+## falsifying_mutation: give each selector of a list a rule of its own --
+##   "a style sheet" fails.
 ## negative_control: the first test of each suite, an ordinary page.
 
-import std/[os, strutils, unittest]
+import std/[os, sequtils, strutils, unittest]
 import ../src/common/rich_html
 
 proc table(cells: string): RichDisplayList =
   layoutRichHtml("<table><tr>" & cells & "</tr><tr><td>a</td><td>b</td></tr></table>",
                  defaultLayoutOptions(760, rtkDark), makeTtfMeasurer(nil))
+
+suite "a style sheet":
+  proc sheet(selectors, declarations: int): string =
+    repeat("a,", selectors - 1) & "a{" & repeat("color:#112233;", declarations) & "}"
+  proc colourOf(css, body: string): RgbaColor =
+    var opts = defaultLayoutOptions(760, rtkDark)
+    opts.cssRules = parseLightweightCss(css)
+    for op in layoutRichHtml(body, opts, makeTtfMeasurer(nil)).ops:
+      if op.kind == ropText: return op.color
+
+  test "keeps the declarations of a list of selectors once":
+    let before = getTotalMem()
+    let rules = parseLightweightCss(sheet(3000, 1000))
+    check rules.len >= 1
+    check getTotalMem() - before < 64 * 1024 * 1024
+    # And an element that all of them match has them once.
+    var opts = defaultLayoutOptions(760, rtkDark)
+    opts.cssRules = rules
+    let dl = layoutRichHtml("<a href=\"#\">x</a>", opts, makeTtfMeasurer(nil))
+    check dl.ops.anyIt(it.kind == ropText and it.color == rgba(0x11, 0x22, 0x33))
+    check getTotalMem() - before < 64 * 1024 * 1024
+
+  test "gives them the weight of the strongest selector that matches":
+    const body = "<p id=\"x\" class=\"c\">text</p>"
+    let (red, blue) = (rgba(255, 0, 0), rgba(0, 0, 255))
+    for list in ["p, #x", "#x, p", "p, .none, #x, .c"]:
+      checkpoint list
+      check colourOf(list & " {color: #ff0000} .c {color: #0000ff}", body) == red
+    # A stronger one that does not match counts for nothing.
+    for list in ["p, #other", "#other, p"]:
+      checkpoint list
+      check colourOf(list & " {color: #ff0000} .c {color: #0000ff}", body) == blue
+    # Of equals the later one counts, and one that matches nothing changes nothing.
+    check colourOf("p, .c {color: #ff0000} div, .c {color: #0000ff}", body) == blue
+    check colourOf("p {color: #0000ff} div, #other {color: #ff0000}", body) == blue
 
 suite "a column span":
   test "spans its columns":
