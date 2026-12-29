@@ -731,8 +731,18 @@ nim_flag_divergence_actual() {
 # developer lane is the `build-tui` just recipe. These lines say only that it is
 # not a build-graph target; the drift that matters for it, the derivation against the
 # recipe, is check (I''') below.
+#
+# The `codetracer-gpui` and `codetracer-zgui` entries are the same case: ORC
+# builds of the windowed front-ends that no recipe action in `repro.nim` makes.
 nim_flag_divergence_recorded() {
 	cat <<'RECORDED'
+codetracer-gpui -d:chronicles_line_numbers=true
+codetracer-gpui -d:chronicles_sinks=json
+codetracer-gpui -d:chronicles_timestamps=UnixTime
+codetracer-gpui -d:debug
+codetracer-gpui -d:nimNoLentIterators
+codetracer-gpui -d:ssl
+codetracer-gpui --mm:refc
 codetracer-tui -d:chronicles_line_numbers=true
 codetracer-tui -d:chronicles_sinks=json
 codetracer-tui -d:chronicles_timestamps=UnixTime
@@ -740,6 +750,13 @@ codetracer-tui -d:debug
 codetracer-tui -d:nimNoLentIterators
 codetracer-tui -d:ssl
 codetracer-tui --mm:refc
+codetracer-zgui -d:chronicles_line_numbers=true
+codetracer-zgui -d:chronicles_sinks=json
+codetracer-zgui -d:chronicles_timestamps=UnixTime
+codetracer-zgui -d:debug
+codetracer-zgui -d:nimNoLentIterators
+codetracer-zgui -d:ssl
+codetracer-zgui --mm:refc
 ct -d:nimNoLentIterators
 ct-plugin-host -d:chronicles_line_numbers=true
 ct-plugin-host -d:chronicles_sinks=json

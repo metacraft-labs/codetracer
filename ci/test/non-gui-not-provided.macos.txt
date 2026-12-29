@@ -34,7 +34,9 @@
 #   - the blockchain and PHP recorders, and forc / cargo-build-sbf, which the
 #     dev shell ships only on Linux (nix/shells/main.nix): the recorder-tests
 #     lane;
-#   - the shell recorders (Bash, Zsh): the recorder-tests lane.
+#   - the shell recorders (Bash, Zsh): the recorder-tests lane;
+#   - /proc: compact_profile_peak_memory_test reads its peak from
+#     /proc/self/status. The Linux leg of this job runs it.
 #
 # Format and checks: as in non-gui-not-provided.linux.txt
 # (ci/test/lane-not-provided-test.sh).
@@ -51,6 +53,8 @@ binary(nim_mcr_streaming_flow_test)     | ct-mcr, ct-native-replay | mcr-dap-flo
 binary(pascal_mcr_streaming_flow_test)  | ct-mcr, ct-native-replay | mcr-dap-flow (Linux)
 binary(rust_mcr_streaming_flow_test)    | ct-mcr, ct-native-replay | mcr-dap-flow (Linux)
 binary(mcr_streaming_unified_reader_test) | ct-mcr, ct-native-replay | mcr-dap-flow (Linux)
+
+binary(compact_profile_peak_memory_test) | /proc/self/status | test-non-gui (nixos)
 
 binary(origin_aiken_dap_test)           | codetracer-cardano-recorder | recorder-tests (cross-repo-tests.yml, Linux)
 binary(origin_cairo_dap_test)           | codetracer-cairo-recorder | recorder-tests (cross-repo-tests.yml, Linux)
