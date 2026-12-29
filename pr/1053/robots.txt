@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+Sitemap: https://docs.codetracer.com/pr/1053/sitemap.xml
+# Agent discovery (llmstxt.org): https://docs.codetracer.com/pr/1053/llms.txt

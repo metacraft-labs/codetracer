@@ -1,0 +1,11 @@
+/*
+  Link: </pr/1053/llms.txt>; rel="describedby"; type="text/plain", </pr/1053/llms.txt>; rel="llms-txt", </pr/1053/llms-full.txt>; rel="llms-full-txt"
+
+/pr/1053/llms.txt
+  Content-Type: text/plain; charset=utf-8
+
+/pr/1053/llms-full.txt
+  Content-Type: text/plain; charset=utf-8
+
+/pr/1053/*.md
+  Content-Type: text/markdown; charset=utf-8
