@@ -611,8 +611,9 @@ resolve_rr_backend_path() {
 	return 1
 }
 
-# backend-manager-rr: build replay-server where real_recording_integration's
-# `find_db_backend()` looks first, and print its path.
+# Build replay-server where real_recording_integration's `find_db_backend()`
+# looks first, and print its path. backend-manager-rr finds it there; the
+# native backend's suites are handed the path.
 #
 # The tests run in the debug profile, so replay-server is built in it too.
 # `find_db_backend()` tries the test binary's own target directory (the shared
@@ -621,7 +622,7 @@ resolve_rr_backend_path() {
 # there would outrank a fresh release one. Building debug into the directory
 # cargo itself reports, and checking that it is the one the probe reaches
 # first, keeps the replay engine under test the one just built.
-build_replay_server_for_backend_manager() {
+build_replay_server() {
 	local exe expected
 	exe="$(cd "$REPO_ROOT/src/db-backend" &&
 		cargo build --bin replay-server --message-format=json-render-diagnostics |
@@ -686,7 +687,7 @@ run_test() {
 			rr_backend="$(resolve_rr_backend_path)" ||
 				die "no codetracer-native-backend checkout found; backend-manager's rr tests need CODETRACER_RR_BACKEND_PATH to name it"
 			echo "CODETRACER_RR_BACKEND_PATH=$rr_backend"
-			replay_server="$(build_replay_server_for_backend_manager)" ||
+			replay_server="$(build_replay_server)" ||
 				die "could not build replay-server where the backend-manager tests look for it"
 			echo "replay-server: $replay_server"
 			cd "$REPO_ROOT/src/backend-manager" || die "no src/backend-manager"
@@ -773,6 +774,17 @@ run_test() {
 				"$REPO_ROOT" 'src/db-backend/src/*.rs' 'src/db-backend/build.rs' \
 				'src/db-backend/Cargo.toml' 'src/db-backend/Cargo.lock'
 			env_vars+=("DB_BACKEND_BIN=$db_backend_bin")
+		else
+			# No desktop build here, as in the workflow: the suites fail at
+			# once without a replay server, so build it from this checkout.
+			local replay_server
+			if ! replay_server="$(build_replay_server)"; then
+				log "FAILED: $selector (could not build replay-server)"
+				FAILED+=("$selector")
+				OVERALL_EXIT=1
+				return
+			fi
+			env_vars+=("REPLAY_SERVER_BIN=$replay_server")
 		fi
 
 		local rr_repo

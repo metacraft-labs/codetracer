@@ -139,7 +139,8 @@ done
 echo "== the suites run-cross-repo-tests.sh runs inside the native backend"
 # run_test and its two lookups as the script defines them, over a backend
 # whose `cargo test` is the planted build: with a flake.nix, through a stand-in
-# `nix`, and without. The step prints and uploads the suite's log.
+# `nix`, and without. The step prints and uploads the suite's log. The build
+# runs only when the suite was handed the replay server.
 {
 	echo 'set -uo pipefail'
 	for fn in log timestamp selector_test_location selector_to_rr_test_file run_test; do
@@ -148,13 +149,16 @@ echo "== the suites run-cross-repo-tests.sh runs inside the native backend"
 	# shellcheck disable=SC2016 # expanded by the script written here
 	echo 'find_rr_backend_repo() { echo "$BACKEND"; }
 warn() { echo "$*" >&2; }
+build_replay_server() { echo /planted/replay-server; }
 CT_NATIVE_REPLAY_PATH=/none SOFT_MODE= OVERALL_EXIT=0 PASSED=() FAILED=() SKIPPED=()
 run_test "$1"
 exit "$OVERALL_EXIT"'
 } >"$work/run-suite.sh"
 backend="$work/flow-backend"
 mkdir -p "$backend" "$work/flow-bin"
-printf '#!/usr/bin/env bash\nexec "%s/build"\n' "$work" | tee "$work/flow-bin/cargo" >"$work/flow-bin/nix"
+# shellcheck disable=SC2016 # expanded by the stand-in
+printf '#!/usr/bin/env bash\ncase "$* REPLAY_SERVER_BIN=${REPLAY_SERVER_BIN:-}" in\n*REPLAY_SERVER_BIN=/planted/replay-server*) exec "%s/build" ;;\nesac\nexit 9\n' "$work" |
+	tee "$work/flow-bin/cargo" >"$work/flow-bin/nix"
 chmod +x "$work/flow-bin/cargo" "$work/flow-bin/nix"
 for want in 0 7; do
 	export PLANTED_RC="$want"
