@@ -426,7 +426,7 @@ resolve_ct_native_replay() {
 		# anyway.
 		if [[ ${CI:-} == "true" ]]; then
 			log "CI mode: building ct-native-replay in $rr_repo ..."
-			(cd "$rr_repo" && cargo build)
+			(cd "$rr_repo" && "$REPO_ROOT/ci/lib/build-quietly.sh" ct-native-replay cargo build)
 		fi
 
 		local bin
@@ -463,7 +463,7 @@ resolve_ct_native_replay() {
 		fi
 
 		log "Building ct-native-replay ..."
-		(cd "$CLONE_DIR" && cargo build)
+		(cd "$CLONE_DIR" && "$REPO_ROOT/ci/lib/build-quietly.sh" ct-native-replay cargo build)
 
 		local bin
 		if bin="$(find_binary_in_repo "$CLONE_DIR")"; then
@@ -782,12 +782,20 @@ run_test() {
 			env_prefix+="export ${ev}; "
 		done
 
+		# In a workflow the log, whose tail is printed below and which is
+		# uploaded, holds the suite's name, result, exit status and duration;
+		# what the suite and its build print stays in a file on the machine.
+		local -a quietly=()
+		if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+			quietly=("$REPO_ROOT/ci/lib/build-quietly.sh" "$selector")
+		fi
+
 		(
 			cd "$rr_repo"
 			if [[ -f flake.nix ]]; then
-				nix develop --command bash -c "${env_prefix}cargo test --test $test_file -- --nocapture"
+				"${quietly[@]}" nix develop --command bash -c "${env_prefix}cargo test --test $test_file -- --nocapture"
 			else
-				env "${env_vars[@]}" cargo test --test "$test_file" -- --nocapture
+				"${quietly[@]}" env "${env_vars[@]}" cargo test --test "$test_file" -- --nocapture
 			fi
 		) >"$log_file" 2>&1 || exit_code=$?
 	fi

@@ -113,6 +113,8 @@ provide_instrument() {
 }
 
 hcr() {
+	local quietly
+	quietly="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib" && pwd)/build-quietly.sh"
 	local rev="${HCR_ENGINE_REV:?the codetracer-godot revision}"
 	local engine="$ws/codetracer-engine-godot"
 	local bin="$engine/bin/godot.linuxbsd.template_debug.x86_64.hcrgpu"
@@ -136,7 +138,7 @@ hcr() {
 	fi
 	# shellcheck disable=SC2016 # expanded by the inner bash, in the flame demo's shell
 	(cd "$ws/codetracer-flame-demo" && git submodule update --init --depth 1 third_party/godot-cpp &&
-		nix develop --no-write-lock-file --command bash -c '
+		"$quietly" "the flame demo's extension" nix develop --no-write-lock-file --command bash -c '
 			set -euo pipefail
 			cmake -S gdextension -B gdextension/build-hcr -DCMAKE_BUILD_TYPE=RelWithDebInfo \
 				-DGODOTCPP_TARGET=template_debug -DGODOTCPP_BUILD_PROFILE="$PWD/gdextension/build_profile.json" \

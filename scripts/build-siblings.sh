@@ -170,6 +170,17 @@ case "$toolchain_timeout" in
 '' | *[!0-9]* | 0) toolchain_timeout=1200 ;;
 esac
 
+# output_stays_in_its_log <key>: true in a workflow for a sibling whose build is
+# reported there by name, state and exit status alone. Its log file stays on
+# the machine, and BUILD_SIBLINGS_VERBOSE=1 does not stream it.
+output_stays_in_its_log() {
+	[ "${GITHUB_ACTIONS:-}" = true ] || return 1
+	case "$1" in
+	codetracer-native-backend* | codetracer-native-recorder* | codetracer-visual-replay*) return 0 ;;
+	esac
+	return 1
+}
+
 # print_log_tail <label> <log>: the last $fail_tail_lines lines of <log>,
 # prefixed so they stand apart from this script's own messages. Diagnostics
 # only; callers decide the exit status.
@@ -869,7 +880,7 @@ build_sibling() {
 	# there -- and ci/lib/sibling-build-failure.sh tails the file the FAIL row
 	# names.
 	local see="see $log"
-	if [ "${BUILD_SIBLINGS_VERBOSE:-0}" = "1" ]; then
+	if [ "${BUILD_SIBLINGS_VERBOSE:-0}" = "1" ] && ! output_stays_in_its_log "$key"; then
 		see="output streamed above"
 		# Expand positional arguments in the activated child shell.
 		# shellcheck disable=SC2016
@@ -1484,6 +1495,7 @@ printf "  %d pass, %d already built, %d missing, %d failed\n" \
 if [ "$fail_count" -gt 0 ] && [ "$fail_tail_lines" -gt 0 ]; then
 	for repo in $(printf '%s\n' "${!RESULT_STATE[@]}" | sort); do
 		[ "${RESULT_STATE[$repo]}" = "FAIL" ] || continue
+		output_stays_in_its_log "$repo" && continue
 		log="${RESULT_LOG[$repo]:-}"
 		echo "" >&2
 		if [ -z "$log" ]; then

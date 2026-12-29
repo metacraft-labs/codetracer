@@ -4225,7 +4225,12 @@ jobs:
           # scripts/build-siblings.sh captures each recorder build into
           # .tools/build-siblings-logs/<repo>.log (LOG_DIR in that script);
           # without them a sibling build failure reports only its exit code.
-          path: .tools/build-siblings-logs/
+          # The siblings build-siblings.sh names without their output stay out.
+          path: |
+            .tools/build-siblings-logs/
+            !.tools/build-siblings-logs/codetracer-native-backend*
+            !.tools/build-siblings-logs/codetracer-native-recorder*
+            !.tools/build-siblings-logs/codetracer-visual-replay*
           retention-days: 14
           if-no-files-found: ignore
 

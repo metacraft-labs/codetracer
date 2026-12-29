@@ -115,7 +115,7 @@ jobs:
         shell: bash
         run: |
           cd "${{ github.workspace }}/../codetracer-native-recorder/ct_cli"
-          nim c --cc:vcc \
+          bash "$GITHUB_WORKSPACE/ci/lib/build-quietly.sh" ct-mcr nim c --cc:vcc \
             --path:../ct_time_model/src --path:../ct_events/src \
             --path:../ct_ringbuf/src --path:../ct_runtime/src \
             --path:../ct_recorder/src --path:../ct_replayer/src \
@@ -128,7 +128,7 @@ jobs:
         shell: bash
         run: |
           cd "${{ github.workspace }}/../codetracer-native-recorder"
-          nim c --app:lib --cc:vcc --mm:orc \
+          bash "$GITHUB_WORKSPACE/ci/lib/build-quietly.sh" ct_interpose nim c --app:lib --cc:vcc --mm:orc \
             -o:ct_interpose/ct_interpose.dll \
             ct_interpose/src/ct_interpose/library_init_windows.nim
 

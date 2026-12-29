@@ -231,7 +231,7 @@ jobs:
           # then found nothing, rebuilt outside this repo's LLDB shell, and died
           # with "unable to locate shared library of liblldb" (run 35707046571).
           # Build where the next step looks, and check it is there.
-          nix develop "$CLONE_DIR" --command \
+          bash ci/lib/build-quietly.sh ct-native-replay nix develop "$CLONE_DIR" --command \
             bash -c "cd '$CLONE_DIR' && CARGO_TARGET_DIR='$CLONE_DIR/target' cargo build"
           if [ ! -x "$CLONE_DIR/target/debug/ct-native-replay" ]; then
             echo "::error::cargo build succeeded but $CLONE_DIR/target/debug/ct-native-replay is missing"

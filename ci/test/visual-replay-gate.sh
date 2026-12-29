@@ -50,6 +50,10 @@ cd "$REPO_ROOT"
 
 bash ci/test/visual-replay-gate-test.sh
 
+# The builds and tests of the sibling repositories are reported in one line
+# each; their output goes to a file.
+BUILD_QUIETLY="${REPO_ROOT}/ci/lib/build-quietly.sh"
+
 echo "###############################################################################"
 echo "Checking required visual replay tests and build siblings"
 echo "###############################################################################"
@@ -157,9 +161,9 @@ if [[ -z ${CODETRACER_NATIVE_REPLAY:-} ]]; then
 			# `--target-dir target`: the binary is read from target/debug above,
 			# whatever CARGO_TARGET_DIR the caller exports.
 			if command -v nix >/dev/null 2>&1; then
-				nix develop '.?submodules=1' --command cargo build --bin ct-native-replay --target-dir target
+				"$BUILD_QUIETLY" ct-native-replay nix develop '.?submodules=1' --command cargo build --bin ct-native-replay --target-dir target
 			else
-				cargo build --bin ct-native-replay --target-dir target
+				"$BUILD_QUIETLY" ct-native-replay cargo build --bin ct-native-replay --target-dir target
 			fi
 		)
 	fi
@@ -168,7 +172,7 @@ fi
 
 VISUAL_REPLAY_LICENSE_DIR="${TMPDIR:-/tmp}/ct-visual-replay-gate-license"
 mkdir -p "$VISUAL_REPLAY_LICENSE_DIR"
-"$CODETRACER_NATIVE_REPLAY" license generate-visual-replay-test-license \
+"$BUILD_QUIETLY" "visual replay test licence" "$CODETRACER_NATIVE_REPLAY" license generate-visual-replay-test-license \
 	--license-file "$VISUAL_REPLAY_LICENSE_DIR/visual-replay-test.license.dat" \
 	--env-file "$VISUAL_REPLAY_LICENSE_DIR/visual-replay-test.env"
 # shellcheck disable=SC1091
@@ -205,9 +209,10 @@ VISUAL_REPLAY_COMMAND
 
 	export CODETRACER_VISUAL_REPLAY_GATE_LIB="${REPO_ROOT}/ci/test/visual-replay-gate-lib.sh"
 	if [[ ${CODETRACER_VISUAL_REPLAY_USE_NIX:-1} == "1" ]] && command -v nix >/dev/null 2>&1; then
-		LP_NUM_THREADS="${LP_NUM_THREADS:-1}" nix develop '.?submodules=1' --command bash -lc "$visual_replay_command"
+		LP_NUM_THREADS="${LP_NUM_THREADS:-1}" "$BUILD_QUIETLY" "codetracer-visual-replay build and tests" \
+			nix develop '.?submodules=1' --command bash -lc "$visual_replay_command"
 	else
-		LP_NUM_THREADS="${LP_NUM_THREADS:-1}" bash -lc "$visual_replay_command"
+		LP_NUM_THREADS="${LP_NUM_THREADS:-1}" "$BUILD_QUIETLY" "codetracer-visual-replay build and tests" bash -lc "$visual_replay_command"
 	fi
 )
 
@@ -242,7 +247,7 @@ if [[ ${CODETRACER_VISUAL_REPLAY_USE_NIX:-1} == "1" ]] && command -v nix >/dev/n
 	VISUAL_REPLAY_REPO="$VISUAL_REPLAY_REPO" \
 		REAL_VISUAL_TRACE="$REAL_VISUAL_TRACE" \
 		REAL_VISUAL_OUTPUT_BASE="$REAL_VISUAL_OUTPUT_BASE" \
-		nix develop "${VISUAL_REPLAY_REPO}/.?submodules=1" --command bash -lc "$real_visual_record_command"
+		"$BUILD_QUIETLY" "GL recording" nix develop "${VISUAL_REPLAY_REPO}/.?submodules=1" --command bash -lc "$real_visual_record_command"
 else
 	# shellcheck disable=SC2097,SC2098
 	# Same env-propagation pattern as the nix branch above — bash
@@ -251,7 +256,7 @@ else
 	VISUAL_REPLAY_REPO="$VISUAL_REPLAY_REPO" \
 		REAL_VISUAL_TRACE="$REAL_VISUAL_TRACE" \
 		REAL_VISUAL_OUTPUT_BASE="$REAL_VISUAL_OUTPUT_BASE" \
-		bash -lc "$real_visual_record_command"
+		"$BUILD_QUIETLY" "GL recording" bash -lc "$real_visual_record_command"
 fi
 
 echo "###############################################################################"

@@ -485,6 +485,11 @@ lint_step "a refused foreign Repro hook names both builds and the remedy" \
 lint_step "native-backend's submodules are checked out before the visual replay policy" \
 	bash ci/test/native-backend-submodules-test.sh
 
+# A build of the replay and recording tools is reported in one line; what the
+# compiler prints goes to a file.
+lint_step "the replay and recording tools' builds are reported in one line" \
+	bash ci/test/build-quietly-test.sh
+
 # A short ct-build products download is caught before extraction and
 # downloaded again, rather than failing the shard in tar.
 lint_step "a short ct-build products download is retried" \

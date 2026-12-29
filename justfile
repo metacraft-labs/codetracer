@@ -938,7 +938,7 @@ test-reprobuild-hcr-in-codetracer:
     exit 0
   fi
   if [ "$(uname -s)" = "Darwin" ] && [ -z "${CT_NATIVE_REPLAY_PATH:-}" ] && [ -z "${CT_NATIVE_REPLAY_BIN:-}" ] && [ -z "${CODETRACER_CT_NATIVE_REPLAY_CMD:-}" ] && [ -x "$native_backend/target/debug/ct-native-replay" ]; then
-    (cd "$native_backend" && just sign-macos-binary)
+    (cd "$native_backend" && "$repo_root/ci/lib/build-quietly.sh" "ct-native-replay's signature" just sign-macos-binary)
   fi
   if [ -z "${CT_NATIVE_REPLAY_PATH:-}" ] && [ -z "${CT_NATIVE_REPLAY_BIN:-}" ] && [ -z "${CODETRACER_CT_NATIVE_REPLAY_CMD:-}" ] && [ -x "$native_backend/target/debug/ct-native-replay" ]; then
     export CT_NATIVE_REPLAY_PATH="$native_backend/target/debug/ct-native-replay"
@@ -1993,7 +1993,7 @@ tail pid_or_current_or_last kind process="default" instance_index="0":
   tail -f ${log_file_path}
 
 build-nix:
-  nix build --print-build-logs '.?submodules=1#codetracer' --show-trace --keep-failed
+  ci/lib/build-quietly.sh "the codetracer package" nix build --print-build-logs '.?submodules=1#codetracer' --show-trace --keep-failed
 
 attic-push-nix-package:
   attic push ${ATTIC_CACHE:?} $(nix build --print-out-paths ".?submodules=1#codetracer")
@@ -6319,10 +6319,11 @@ build-zgui:
   if [ -n "${CODETRACER_GPUI_RUNTIME_LIB_PATH:-}" ]; then
     export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-rpath,${CODETRACER_GPUI_RUNTIME_LIB_PATH}"
   fi
-  (cd "${zgui_rust}" && cargo build --release --locked)
+  quietly="$PWD/ci/lib/build-quietly.sh"
+  (cd "${zgui_rust}" && "$quietly" "the zgui shim" cargo build --release --locked)
   shim="${zgui_rust}/target/release/libzgui_nim_shim.so"
   [ -e "${shim}" ] || shim="${zgui_rust}/target/release/libzgui_nim_shim.dylib"
-  nim c --hints:off --mm:orc -d:release --path:src/frontend/viewmodel \
+  "$quietly" codetracer-zgui nim c --hints:off --mm:orc -d:release --path:src/frontend/viewmodel \
     -d:zguiShimPath="${shim}" \
     --nimcache:build/nimcache/codetracer-zgui \
     -o:build/bin/codetracer-zgui \
@@ -7925,6 +7926,8 @@ ensure-ct-mcr:
         exit 0
     fi
     sibling="$CT_CODETRACER_NATIVE_RECORDER_SIBLING"
+    # One line in the output, whatever the build prints.
+    quietly="$PWD/ci/lib/build-quietly.sh"
     # The recorder's own ``just build-ct-mcr`` is the build, on every
     # platform. There is no reprobuild target called ``ct-mcr``: ``repro
     # build ct-mcr`` fails with ``unknown_target``, so it cannot be the
@@ -7936,12 +7939,12 @@ ensure-ct-mcr:
         # nimble/MSBuild calls can run in-place. Check this branch
         # BEFORE direnv: direnv on Windows DIY would try to enter the
         # sibling's Nix dev shell, which isn't viable.
-        cd "$sibling" && just build-ct-mcr-windows
+        cd "$sibling" && "$quietly" ct-mcr just build-ct-mcr-windows
     elif command -v direnv >/dev/null 2>&1 && [ -f "$sibling/.envrc" ]; then
         direnv allow "$sibling"
-        repro exec "$sibling" -- just -f "$sibling/Justfile" build-ct-mcr
+        "$quietly" ct-mcr repro exec "$sibling" -- just -f "$sibling/Justfile" build-ct-mcr
     else
-        cd "$sibling" && just build-ct-mcr
+        cd "$sibling" && "$quietly" ct-mcr just build-ct-mcr
     fi
 
 # Build ct-native-replay from the sibling codetracer-native-backend
@@ -7983,6 +7986,8 @@ ensure-ct-native-replay:
         exit 0
     fi
     sibling="$CT_CODETRACER_NATIVE_BACKEND_SIBLING"
+    # One line in the output, whatever the build prints.
+    quietly="$PWD/ci/lib/build-quietly.sh"
     # Pick the backend just target that produces a working
     # ct-native-replay on this platform (see recipe header).
     case "$(uname -s)" in
@@ -8018,7 +8023,7 @@ ensure-ct-native-replay:
         # for this branch to succeed; env.ps1 does NOT provision rust
         # today. The recipe still wires correctly; a missing cargo
         # surfaces a clear "command not found" rather than a silent skip.
-        cd "$sibling" && just build
+        cd "$sibling" && "$quietly" ct-native-replay just build
     elif command -v nix >/dev/null 2>&1 && [ -f "$sibling/flake.nix" ] && \
          ( ( cd "$sibling" && nix develop '.?submodules=1' --command true >/dev/null 2>&1 ) || \
            ( cd "$sibling" && nix develop '.' --command true >/dev/null 2>&1 ) ); then
@@ -8074,7 +8079,7 @@ ensure-ct-native-replay:
         # CT_GCROOT_DIR; see provision-repro-lock-siblings).
         gcroot=()
         [ -n "${CT_GCROOT_DIR:-}" ] && gcroot=(--profile "${CT_GCROOT_DIR}/codetracer-native-backend-shell")
-        ( cd "$sibling" && nix develop "$backend_flake_ref" ${gcroot[@]+"${gcroot[@]}"} --command bash -c \
+        ( cd "$sibling" && "$quietly" ct-native-replay nix develop "$backend_flake_ref" ${gcroot[@]+"${gcroot[@]}"} --command bash -c \
             "unset CXXFLAGS CC CXX; '$just_bin' $backend_target" )
     elif command -v just >/dev/null 2>&1; then
         # Fallback: the sibling dev shell could not be evaluated, but we are
@@ -8084,9 +8089,9 @@ ensure-ct-native-replay:
         # set CT_NATIVE_REPLAY_RPATH + the liblldb symlink so the resulting
         # binary is runtime-loadable. (On Linux ``build`` links liblldb
         # directly; no extra wiring needed.)
-        ( cd "$sibling" && just "$backend_target" )
+        ( cd "$sibling" && "$quietly" ct-native-replay just "$backend_target" )
     else
-        cd "$sibling" && cargo build --bin ct-native-replay
+        cd "$sibling" && "$quietly" ct-native-replay cargo build --bin ct-native-replay
     fi
 
 # Run the DAP-flow integration tests (Ada / C / C++ / D / Fortran / Go /

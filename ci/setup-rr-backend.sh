@@ -234,8 +234,11 @@ clone_rr_backend() {
 
 build_rr_support() {
 	echo "Building ct-native-replay via nix build..."
+	# One line for each attempt; what the build prints goes to a file.
+	local quietly
+	quietly="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/build-quietly.sh"
 
-	nix build \
+	"$quietly" ct-native-replay nix build \
 		"${CLONE_DIR}?submodules=1#ct-native-replay" \
 		--override-input rr-soft "path:${CLONE_DIR}/libs/rr" \
 		--override-input delve-patched "path:${CLONE_DIR}/libs/delve" \
@@ -247,7 +250,7 @@ build_rr_support() {
 			# job's GIT_CONFIG_* credentials, and lldb-sys is a private git
 			# dependency ("failed to acquire username/password from local
 			# configuration" once the runner's cargo cache lacked its rev).
-			nix develop "${CLONE_DIR}" --command \
+			"$quietly" ct-native-replay nix develop "${CLONE_DIR}" --command \
 				bash -c "cd '${CLONE_DIR}' && CARGO_NET_GIT_FETCH_WITH_CLI=true cargo build"
 		}
 

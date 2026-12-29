@@ -629,13 +629,14 @@ step_build_launcher() {
 			fi
 			echo "step 1: building the launcher ($LAUNCHER_REPO/build.sh)"
 			if ! (cd "$LAUNCHER_REPO" && ./build.sh) >"$WORK_DIR/launcher-build.log" 2>&1; then
-				sed -n '1,60p' "$WORK_DIR/launcher-build.log" >&2
+				# In a workflow the log stays on the machine.
+				[[ ${GITHUB_ACTIONS:-} == true ]] || sed -n '1,60p' "$WORK_DIR/launcher-build.log" >&2
 				die "codetracer-launcher/build.sh failed (log: $WORK_DIR/launcher-build.log).
   It needs a musl toolchain or zig on PATH; neither was found and could not be
   materialised from nixpkgs.  This is a hard failure: a launcher that did not
   build cannot be the entry point of the test."
 			fi
-			tail -n 3 "$WORK_DIR/launcher-build.log" | sed 's/^/  | /'
+			[[ ${GITHUB_ACTIONS:-} == true ]] || tail -n 3 "$WORK_DIR/launcher-build.log" | sed 's/^/  | /'
 		fi
 	fi
 

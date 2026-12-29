@@ -133,11 +133,12 @@ if [[ ",$arms," == *",zgui,"* ]]; then
 	if [ -n "${CODETRACER_GPUI_RUNTIME_LIB_PATH:-}" ]; then
 		export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-rpath,${CODETRACER_GPUI_RUNTIME_LIB_PATH}"
 	fi
-	(cd "$zgui_rust" && cargo build --release --locked)
+	quietly="$repo/ci/lib/build-quietly.sh"
+	(cd "$zgui_rust" && "$quietly" "the zgui shim" cargo build --release --locked)
 	target="${CARGO_TARGET_DIR:-$zgui_rust/target}"
 	shim="$target/release/libzgui_nim_shim.so"
 	[ -e "$shim" ] || shim="$target/release/libzgui_nim_shim.dylib"
-	nim c --hints:off --mm:orc -d:release --path:src/frontend/viewmodel \
+	"$quietly" codetracer-zgui-story nim c --hints:off --mm:orc -d:release --path:src/frontend/viewmodel \
 		-d:zguiShimPath="$shim" --nimcache:"$out/nimcache/zgui-story" \
 		-o:"$out/bin/codetracer-zgui-story" src/frontend/zgui/story_host.nim
 	# The shim links the windowing and font libraries the dev shell's GPUI
