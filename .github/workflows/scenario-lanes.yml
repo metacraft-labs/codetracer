@@ -120,6 +120,17 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-flame-demo
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-private-recordings
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
+          permission-contents: read
 
       - name: Evict stale git credentials from this runner's persistent home
         # Before any git operation: a stale owner-scoped extraHeader in this
@@ -132,6 +143,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup dev env
         # Nix, and the siblings cloned beside this checkout: bare names at the
@@ -238,6 +250,16 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-flame-demo
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-private-recordings
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
           keep-refreshing: "true"
 
       - name: Provision dependency siblings from repro.lock
@@ -248,6 +270,16 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-flame-demo
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-private-recordings
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
           # From the test lock, ci/test/siblings/repro.lock: the runner and the
           # desktop arm (ci/test/scenarios.sh) and the blockchain recorders the
           # lane's scenarios record with (built only on the shards that use
@@ -303,6 +335,16 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-flame-demo
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-private-recordings
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
 
       - name: The portable recordings start from their START boundary
         # A committed Windows portable recording whose boundary this ct-mcr
@@ -323,6 +365,16 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-flame-demo
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-private-recordings
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
 
       - name: Clone codetracer-js-recorder sibling
         if: ${{ !cancelled() && steps.ct.outcome == 'success' }}

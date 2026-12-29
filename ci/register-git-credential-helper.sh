@@ -6,6 +6,14 @@
 # this one survives a refresh, and the helper reads the netrc it refreshes.
 # Idempotent: a second call finds its entry and changes nothing.
 #
+# IT HAS TO BE ASKED FIRST. git takes the first helper that gives a password,
+# and setup-dev-env's compatibility mode registers one that answers with a
+# variable, which a running step keeps for as long as it runs. So when other
+# helpers for github.com are registered, the list is started anew (an empty
+# value resets it) with this one in front and the others behind it, in their
+# order. While the netrc has no github.com entry this one says nothing and the
+# next is asked, as before.
+#
 # It also BLANKS the job's github.com extraHeader entries, and drops the one
 # actions/checkout persisted in this checkout, when the job netrc the helper
 # reads is there. git sends an extraHeader with every request and never falls
@@ -41,19 +49,33 @@ if [ -n "${MCL_JOB_CREDENTIALS_DIR:-}" ] && [ -r "${MCL_JOB_CREDENTIALS_DIR}/net
 		echo "dropped the checkout's persisted github.com extraheader: the helper answers instead"
 	fi
 else
-	echo "no job netrc (\$MCL_JOB_CREDENTIALS_DIR/netrc): keeping the extraHeader entries"
+	echo "no netrc in MCL_JOB_CREDENTIALS_DIR: keeping the extraHeader entries"
 fi
 
+# The helpers git would ask for github.com now, in its order.
+helpers=()
 for ((i = 0; i < count; i++)); do
 	k="GIT_CONFIG_KEY_$i" v="GIT_CONFIG_VALUE_$i"
-	if [ "${!k:-}" = "$key" ] && [ "${!v:-}" = "$helper" ]; then
-		echo "git credential helper for github.com already registered"
-		exit 0
-	fi
+	[ "${!k:-}" = "$key" ] || continue
+	if [ -n "${!v:-}" ]; then helpers+=("${!v}"); else helpers=(); fi
 done
-{
+if [ "${#helpers[@]}" -gt 0 ] && [ "${helpers[0]}" = "$helper" ]; then
+	echo "git credential helper for github.com already registered"
+	exit 0
+fi
+
+add() {
 	echo "GIT_CONFIG_KEY_$count=$key"
-	echo "GIT_CONFIG_VALUE_$count=$helper"
-	echo "GIT_CONFIG_COUNT=$((count + 1))"
+	echo "GIT_CONFIG_VALUE_$count=$1"
+	count=$((count + 1))
+}
+{
+	[ "${#helpers[@]}" -eq 0 ] || add ""
+	add "$helper"
+	# The `+` form: bash 3.2 (macOS) calls an empty array unset under `set -u`.
+	for h in ${helpers[@]+"${helpers[@]}"}; do
+		[ "$h" = "$helper" ] || add "$h"
+	done
+	echo "GIT_CONFIG_COUNT=$count"
 } >>"${GITHUB_ENV:?}"
 echo "registered the job-netrc git credential helper for github.com"

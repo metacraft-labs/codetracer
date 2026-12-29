@@ -41,21 +41,16 @@ permissions:
 jobs:
   scenario-inventory:
     name: Scenario inventory and lint
+    # Not for a pull request from a fork: this is our own machine.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job: the linter needs Nim and Node from nixpkgs
-    timeout-minutes: 20
+    # 20, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 140
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        id: ci_token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
           persist-credentials: false
 
       - name: Install Nix
@@ -64,7 +59,7 @@ jobs:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
 
       - name: Every UI test is classified in the scenario inventory
         # The runner (NixOS) has no python3 of its own.

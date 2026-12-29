@@ -342,12 +342,17 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+          permission-contents: read
 
       - name: Checkout codetracer
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Resolve the sibling pins this commit specifies
         # The three siblings below are BUILD INPUTS of the bundle this job
@@ -643,6 +648,9 @@ jobs:
             cp cut dirname grep head ls mkdir rm sed tail tee tr wc
 
           echo "the runner's own PATH carries every tool this job asks it for"
+
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
 
       - name: Realise the .#ci shell — direnv, the tool contract, repro's compiler
         # THIS IS THE STEP THAT PAYS FOR `.#ci`, AND EVERYTHING THAT NEEDS

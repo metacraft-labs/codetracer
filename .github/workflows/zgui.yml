@@ -51,7 +51,8 @@ jobs:
   linux:
     name: zgui lane (x86_64-linux)
     runs-on: [self-hosted, linux, x64]
-    timeout-minutes: 150
+    # 150, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 270
     steps:
       - name: Mint installation token for cross-repo sibling access
         id: ci_token
@@ -60,6 +61,13 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            isonim-zgui
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -85,6 +93,12 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            isonim-zgui
 
       - name: Setup db-backend siblings
         uses: ./.github/actions/setup-db-backend-siblings
@@ -106,6 +120,12 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            isonim-zgui
 
       - name: Mint a token for the clone below
         id: late_token
@@ -113,6 +133,12 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            isonim-zgui
 
       - name: Clone isonim-zgui
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -210,6 +236,13 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            isonim-zgui
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -235,6 +268,12 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            isonim-zgui
 
       - name: Setup db-backend siblings
         uses: ./.github/actions/setup-db-backend-siblings
@@ -256,6 +295,12 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            isonim-zgui
 
       - name: Mint a token for the clone below
         id: late_token
@@ -263,6 +308,12 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            isonim-zgui
 
       - name: Clone isonim-zgui
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -348,6 +399,10 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            isonim-zgui
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -373,6 +428,9 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            isonim-zgui
 
       - name: Setup db-backend siblings
         uses: ./.github/actions/setup-db-backend-siblings
@@ -394,6 +452,9 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            isonim-zgui
 
       - name: Mint a token for the clone below
         id: late_token
@@ -401,6 +462,9 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            isonim-zgui
 
       - name: Clone isonim-zgui
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev

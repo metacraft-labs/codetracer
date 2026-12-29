@@ -14,6 +14,33 @@ if [ -f "$conf" ] && grep -q '^ *access-tokens *=' "$conf"; then
 	echo "refreshed access-tokens in $conf"
 fi
 
+cred_dir="${MCL_JOB_CREDENTIALS_DIR:-}"
+
+# setup-dev-env's compatibility mode (metacraft-github-actions setup-dev-env/
+# compat-token.cjs, for a caller that names no `repositories`) hands its token
+# to later steps in the environment alone: MCL_COMPAT_GITHUB_TOKEN, which its
+# git credential helper answers with, and NIX_CONFIG. A variable helps the
+# steps after this one. A step that is already running keeps its environment,
+# so such a job also gets the files below, which git, through
+# ci/git-credential-job-netrc.sh, and Nix read anew each time. The other hosts'
+# tokens go into the file too: its access-tokens line replaces NIX_CONFIG's.
+if [ -n "${MCL_COMPAT_GITHUB_TOKEN:-}" ]; then
+	if [ -n "${GITHUB_ENV:-}" ]; then
+		echo "MCL_COMPAT_GITHUB_TOKEN=$NEW_TOKEN" >>"$GITHUB_ENV"
+		echo "refreshed setup-dev-env's compatibility token for later steps"
+	fi
+	if [ -n "$cred_dir" ] && [ -d "$cred_dir" ]; then
+		(
+			umask 077
+			[ -f "$cred_dir/netrc" ] || : >"$cred_dir/netrc"
+			if ! grep -q '^[[:space:]]*access-tokens[[:space:]]*=' "$cred_dir/nix-access-tokens.conf" 2>/dev/null; then
+				tokens="$(sed -n 's/^ *access-tokens *= *//p' <<<"${NIX_CONFIG:-}" | tail -n 1)"
+				printf 'access-tokens = %s\n' "$tokens" >>"$cred_dir/nix-access-tokens.conf"
+			fi
+		)
+	fi
+fi
+
 # NIX_CONFIG: setup-nix also exports the job's Nix settings, access-tokens
 # included, through GITHUB_ENV, and Nix applies NIX_CONFIG after nix.conf, so
 # a stale token there wins over the one refreshed above. TUI job 127318265290
@@ -27,6 +54,13 @@ if [ -n "${NIX_CONFIG:-}" ] && [ -n "${GITHUB_ENV:-}" ] &&
 	# cannot anchor to the start of a line inside a multiline value.
 	# shellcheck disable=SC2001
 	new_nix_config="$(sed "s|^\( *access-tokens *= *\).*|\1github.com=$NEW_TOKEN|" <<<"$NIX_CONFIG")"
+	# In compatibility mode the file has the last word, so a step that outlives
+	# this token reads the next one. The line above still counts if it is gone.
+	if [ -n "${MCL_COMPAT_GITHUB_TOKEN:-}" ] && [ -f "$cred_dir/nix-access-tokens.conf" ]; then
+		include="!include $cred_dir/nix-access-tokens.conf"
+		new_nix_config="$(grep -vxF "$include" <<<"$new_nix_config")
+$include"
+	fi
 	delimiter="NIX_CONFIG_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 	{
 		echo "NIX_CONFIG<<$delimiter"
@@ -46,7 +80,6 @@ fi
 # got "401 Bad credentials" after a refresh. Same edits as `rotate`: the
 # github.com entry and a github.com/metacraft-labs prefix get the new token,
 # every other host and machine is kept, and each file is replaced atomically.
-cred_dir="${MCL_JOB_CREDENTIALS_DIR:-}"
 if [ -n "$cred_dir" ] && [ -f "$cred_dir/nix-access-tokens.conf" ]; then
 	tokens_file="$cred_dir/nix-access-tokens.conf"
 	tmp="$(mktemp "$tokens_file.tmp.XXXXXXXX")"

@@ -40,12 +40,18 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-pm
+            codetracer-rr
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup db-backend siblings
         uses: ./.github/actions/setup-db-backend-siblings
@@ -62,6 +68,10 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-pm
+            codetracer-rr
           # The oracle's pixel readers (GuiAssert) and its case floor
           # (codetracer-pm), at the test lock's pins.
           test-siblings: GuiAssert,codetracer-pm

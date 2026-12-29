@@ -14,13 +14,21 @@ trap 'rm -rf "$work"' EXIT
 real_just="$(command -v just)"
 real_bash="$(command -v bash)"
 export real_bash
-mkdir -p "$work/bin" "$work/tree/src/tests/gui" "$work/tree/ci/lib"
+mkdir -p "$work/bin" "$work/tree/src/tests/gui" "$work/tree/ci/lib" "$work/tree/scripts"
 # A `calc` recording, so plat35-capture-electron forwards its arguments
 # instead of first recording the fixture with the terminal lanes' provider
 # (fa64b72e146), whose sources this scratch tree does not carry.
 mkdir -p "$work/tree/test-logs/tui-fixtures/calc-argument-test"
 cp "$repo/justfile" "$work/tree/justfile"
 cp "$repo/ci/lib/npm-install.sh" "$work/tree/ci/lib/"
+# The lease wrapper of the recipes, stubbed: it runs the command after `--`.
+cat >"$work/tree/scripts/runquota-bridge.sh" <<'EOF'
+#!/bin/sh
+while [ "$1" != -- ]; do shift; done
+shift
+exec "$@"
+EOF
+chmod +x "$work/tree/scripts/runquota-bridge.sh"
 cat >"$work/bin/npm" <<'EOF'
 #!/usr/bin/env bash
 exit 0

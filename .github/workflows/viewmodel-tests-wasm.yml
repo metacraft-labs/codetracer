@@ -64,12 +64,20 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-pm
+            codetracer-rr
+            codetracer-visual-replay
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Clone codetracer-trace-format-nim sibling
         # Nine ViewModel suites -- the eight request-panel ones plus
@@ -210,6 +218,12 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-pm
+            codetracer-rr
+            codetracer-visual-replay
 
       - name: Clone codetracer-native-recorder
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -229,6 +243,12 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-pm
+            codetracer-rr
+            codetracer-visual-replay
 
       # ----------------------------------------------------------------
       # PLAT-17: the THIRD backend.

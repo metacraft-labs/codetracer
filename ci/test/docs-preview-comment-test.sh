@@ -118,6 +118,9 @@ class Handler(BaseHTTPRequestHandler):
         state = self._record("GET")
         if state["fail_status"]:
             return self._send(state["fail_status"], {"message": "injected failure"})
+        m = re.match(r"/repos/[^/]+/[^/]+/pulls/(\d+)$", self.path)
+        if m:
+            return self._send(200, {"number": int(m.group(1)), "state": state.get("pr_state")})
         m = re.match(r"/repos/[^/]+/[^/]+/issues/(\d+)/comments", self.path)
         if not m:
             return self._send(404, {"message": "no route"})
@@ -317,6 +320,20 @@ else
 		fail "the log does not name the status"
 	fi
 fi
+reset_state
+
+begin "is-open tells an open pull request from a closed one"
+for state in open closed; do
+	jq --arg s "$state" '.pr_state = $s' "$STATE" >"$STATE.new" && mv "$STATE.new" "$STATE"
+	want="open=true"
+	[ "$state" = "open" ] || want="open=false"
+	assert_eq "$(bash "$SCRIPT" is-open 42)" "$want" "state '$state' gives $want"
+done
+jq '.pr_state = null' "$STATE" >"$STATE.new" && mv "$STATE.new" "$STATE"
+if run_script is-open 42; then fail "an answer without a state was accepted"; else pass "an answer without a state fails the step"; fi
+jq '.fail_status = 403' "$STATE" >"$STATE.new" && mv "$STATE.new" "$STATE"
+if run_script is-open 42; then fail "a 403 was taken for an answer"; else pass "a 403 fails the step"; fi
+assert_eq "$(requests_of POST)$(requests_of PATCH)" 00 "it writes nothing"
 reset_state
 
 begin "unusable arguments are refused"

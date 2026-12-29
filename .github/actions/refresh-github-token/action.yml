@@ -2,8 +2,9 @@ name: Refresh the GitHub token
 description: >
   Mint a new GitHub App installation token and put it everywhere the job's
   earlier setup stored the previous one: nix.conf's access-tokens, the Nix
-  netrc, the git extraHeader that setup-dev-env exports through GITHUB_ENV,
-  and the credential actions/checkout persisted in the checkout.
+  netrc, the git extraHeader and the compatibility token that setup-dev-env
+  exports through GITHUB_ENV, and the credential actions/checkout persisted in
+  the checkout.
 
   Installation tokens expire after one hour, and the release build's steps
   add up to far more than that on a cold runner. A dry run of the 26.10.1
@@ -18,6 +19,16 @@ inputs:
   private-key:
     description: The GitHub App private key (the CI_TOKEN_PROVIDER_PRIVATE_KEY secret).
     required: true
+  repositories:
+    description: >
+      The metacraft-labs repositories the new token may read, separated by
+      newlines or commas: `contents: read` on these and nothing else. The
+      token replaces the job's, so name every private repository a later step
+      reads; public ones need no entry. Every token keep-refreshing mints gets
+      the same list. Empty: every repository of the App's installation, with
+      the App's permissions.
+    required: false
+    default: ""
   keep-refreshing:
     description: >
       "true" also starts keep-refreshing.sh in the background, which mints a
@@ -45,6 +56,8 @@ runs:
         app-id: ${{ inputs.app-id }}
         private-key: ${{ inputs.private-key }}
         owner: metacraft-labs
+        repositories: ${{ inputs.repositories }}
+        permission-contents: ${{ inputs.repositories != '' && 'read' || '' }}
 
     - name: Replace the stored token
       shell: bash
@@ -58,6 +71,7 @@ runs:
       env:
         APP_ID: ${{ inputs.app-id }}
         APP_PRIVATE_KEY: ${{ inputs.private-key }}
+        GITHUB_TOKEN_REPOSITORIES: ${{ inputs.repositories }}
       run: |
         log="$RUNNER_TEMP/keep-refreshing-github-token.log"
         nohup nix shell nixpkgs#openssl nixpkgs#curl nixpkgs#jq -c \

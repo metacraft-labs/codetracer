@@ -32,9 +32,9 @@ for command in \
 	grep -Fxq -- "$command" <<<"$lane" || fail "missing required command: $command"
 done
 # The job-level selector every codetracer.yml job carries since 4fa52c6a06b
-# (a dispatch can run named jobs only) chooses whether the job runs at all. It
-# skips no step of a run that happens, so it is not what this check forbids.
-selector="    if: \${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['wasm-recordings']) }}"
+# (a dispatch can run named jobs only), with its rule against pull requests from
+# forks, chooses whether the job runs at all. It skips no step of a run that happens, so it is not what this check forbids.
+selector="    if: \${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['wasm-recordings']) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}"
 steps="$(grep -vxF -- "$selector" <<<"$lane")"
 if grep -Eq 'continue-on-error:|if:|\|\|[[:space:]]*(true|:)' <<<"$steps"; then
 	fail 'the required fixture lane must not suppress failures or skip steps'

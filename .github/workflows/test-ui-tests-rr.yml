@@ -55,7 +55,8 @@ jobs:
     # the filter no-ops. Both GPU guests do expose them -- that was measured
     # when the hold was written.
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
-    timeout-minutes: 120
+    # 120, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 240
     steps:
       - name: Record when the job started
         # For the cache push, whose budget is capped at what the job's time
@@ -74,12 +75,21 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup dev env and the db-backend siblings
         # Installs Nix (with the Attic substituter/keys) and clones the
@@ -131,6 +141,13 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
 
       - name: Stage codetracer-trace-format into libs/
         # The flake override below points at ./libs/codetracer-trace-format;
@@ -192,7 +209,7 @@ jobs:
         # (ci/test/push-built-closure-test.sh).
         # Right after the build, so a job that then runs out of time has
         # still pushed; a warm cache leaves little to upload. The budget is
-        # capped at what the job's 120 minutes leave (CT_JOB_TIMEOUT_MINUTES,
+        # capped at what the job's 240 minutes leave (CT_JOB_TIMEOUT_MINUTES,
         # held equal to timeout-minutes by push-built-closure-test.sh).
         if: ${{ !cancelled() && steps.ct_build.outcome == 'success' && (github.ref_name == 'dev' || github.ref_name == 'agents') }}
         continue-on-error: true
@@ -201,7 +218,7 @@ jobs:
           ATTIC_ENDPOINT: ${{ vars.ATTIC_ENDPOINT }}
           ATTIC_CACHE: ${{ vars.ATTIC_CACHE }}
           ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
-          CT_JOB_TIMEOUT_MINUTES: 120
+          CT_JOB_TIMEOUT_MINUTES: 240
         run: bash ci/deploy/push-built-closure.sh --codetracer --flake-inputs
 
       # The build above can outlast the job's first token on a cold runner.
@@ -211,6 +228,13 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
           keep-refreshing: "true"
 
       - name: Setup rr-backend
@@ -331,7 +355,7 @@ jobs:
         # `extra-siblings`, and isonim-tui et al. from the lock-provisioned
         # siblings. The recipe builds the grammar archive the TUI links
         # (`tui-prereqs`) from the recursive checkout's `libs/tree-sitter-*`.
-        # COST, against this job's 120m bound: one suite today, so the grammar
+        # COST, against this job's 240m bound: one suite today, so the grammar
         # archive, one Nim compile and one rr recording. Measured 2026-11-09 on
         # nixos-ci-bare-002 at codetracer a17bbdf7a plus this change, with the
         # archive already built and no recording (rr unusable there): 69 s. The

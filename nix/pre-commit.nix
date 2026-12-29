@@ -59,6 +59,10 @@
     # above. The corpus needs both.
     "^src/frontend/viewmodel/tests/corpus/vimrc/.*\\.vim$"
 
+    # The font families' licence texts, byte for byte as their authors publish
+    # them (CRLF line ends, trailing blanks, one without a final newline).
+    "^src/public/resources/fonts/(FiraMono|SpaceGrotesk|SpaceMono)-OFL\\.txt$"
+
     # PLAT-47'S LEXER SAMPLES, where the bytes are compared against a capture.
     #
     # Each `sample.<ext>` is lexer INPUT, not a program: it is never run, and

@@ -228,7 +228,7 @@ echo "== the zgui lane's failures"
 awk '/^lane_quiet=0/ { p = 1 } p { print } /^lane_full_output/ { e = 1 } e && /^}/ { exit }' ci/lib/run-nim-test-lane.sh >"$work/lane.sh"
 for lane in zgui gpui; do
 	# shellcheck disable=SC2016 # expanded by the inner bash
-	env HOME="$work/home" GITHUB_ACTIONS=true GITHUB_RUN_ID=42 GITHUB_JOB="$lane" lane="$lane" repo_root="$repo" bash -c '
+	env HOME="$work/home" GITHUB_ACTIONS=true GITHUB_RUN_ID=42 GITHUB_RUN_ATTEMPT=0 GITHUB_JOB="$lane" lane="$lane" repo_root="$repo" bash -c '
 		source "$1"
 		echo planted-source | lane_excerpt
 		lane_full_output a.nim "compiler output" planted-source' lane "$work/lane.sh" >"$work/out" 2>&1

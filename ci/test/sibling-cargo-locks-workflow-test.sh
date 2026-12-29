@@ -147,7 +147,10 @@ def check(path, tracked):
     job = key_line(job_lines, "sibling-cargo-locks", 2)
     own_job = block(job_lines, job, 2) if job >= 0 else []
     guard = key_line(own_job, "if", 4)
-    expected = "if: ${{ github.ref != 'refs/heads/agents' }}"
+    expected = (
+        "if: ${{ github.ref != 'refs/heads/agents' && (github.event_name != 'pull_request' || "
+        "github.event.pull_request.head.repo.full_name == github.repository) }}"
+    )
     if guard < 0 or own_job[guard].strip() != expected:
         errors.append("missing agent-only manual role guard")
     return errors

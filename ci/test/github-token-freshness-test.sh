@@ -73,11 +73,18 @@ stop_refresher() {
 	refresher=""
 }
 
-# Waits up to $2 seconds for the netrc to hand out token $3.
+# Whether the refresher has finished its first $2 attempts. It logs one line
+# after each, when refresh.sh has written everything. refresh.sh writes the
+# netrc before the mint time, so a new token there is not the end of it.
+attempts_done() {
+	[ "$(grep -cE 'refreshed the GitHub token|could not refresh' "$1/refresher.log")" -ge "$2" ]
+}
+# Waits up to $2 seconds for the netrc to hand out token $3 (tok<N>, from
+# attempt N) and for that attempt to be finished.
 wait_for_token() {
 	local d="$1" limit="$2" want="$3" i
 	for ((i = 0; i < limit * 4; i++)); do
-		grep -q "password $want\$" "$d/cred/netrc" && return 0
+		grep -q "password $want\$" "$d/cred/netrc" && attempts_done "$d" "${want#tok}" && return 0
 		sleep 0.25
 	done
 	return 1
@@ -131,6 +138,10 @@ echo "$(($(date +%s) - 3000))" >"$d/cred/github-token-minted-at"
 out="$(helper "$d" CT_GITHUB_TOKEN_MAX_AGE=2700 CT_GITHUB_TOKEN_WAIT=10 2>"$d/helper.err")"
 check "tok2, minted on request, handed out" "helper handed out '$out' for a 50-minute-old token ($(cat "$d/helper.err"))" \
 	same "$out" "$(printf 'username=x-access-token\npassword=tok2')"
+for _ in $(seq 1 20); do
+	attempts_done "$d" 2 && break
+	sleep 0.25
+done
 check "the refresher logged the request" "the refresher did not see the request" grep -q "asked for it" "$d/refresher.log"
 stop_refresher
 
@@ -191,6 +202,21 @@ wait "$refresher" || rc=$?
 refresher=""
 check "a list that names nothing stops the refresher before any mint" "rc=$rc, requests: $(cat "$d/requests" 2>/dev/null)" \
 	test "$rc" -ne 0 -a ! -e "$d/requests"
+
+echo "the shared actions hand their list to each mint"
+has_line() { grep -qxF -- "$2" "$1"; }
+action=.github/actions/refresh-github-token/action.yml
+# shellcheck disable=SC2016
+for line in \
+	'        repositories: ${{ inputs.repositories }}' \
+	"        permission-contents: \${{ inputs.repositories != '' && 'read' || '' }}" \
+	'        GITHUB_TOKEN_REPOSITORIES: ${{ inputs.repositories }}'; do
+	check "refresh-github-token has '${line#"${line%%[! ]*}"}'" "$action lacks '$line'" has_line "$action" "$line"
+done
+action=.github/actions/provide-visual-replay-tools/action.yml
+# shellcheck disable=SC2016
+line='        repositories: ${{ inputs.repositories }}'
+check "provide-visual-replay-tools hands its list to refresh-github-token" "$action lacks '$line'" has_line "$action" "$line"
 
 echo
 if [ "$failures" -gt 0 ]; then

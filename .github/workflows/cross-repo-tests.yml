@@ -98,12 +98,19 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            lldb-sys.rs
+          permission-contents: read
 
       - name: Checkout codetracer
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup dev env
         # setup-dev-env installs Nix (with the Attic substituter/keys) and
@@ -134,6 +141,9 @@ jobs:
             codetracer-trace-format
             codetracer-trace-format-nim
             codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
       - name: Unfold native-backend submodules into parent index
         # codetracer-native-backend's flake.nix has
         # ``rr-soft.url = "path:libs/rr"`` and ``delve-patched.url =
@@ -177,7 +187,9 @@ jobs:
         # fix.  ci/test/direnv-provenance-test.sh keeps every direnv call site
         # on a dev shell this repo defines.
         run: |
-          nix develop .#devShells.x86_64-linux.default --command \
+          # On an empty store this compiles the dev shell, and the runner may
+          # have no more than 10 GiB.
+          nix develop .#devShells.x86_64-linux.default --max-jobs 2 --cores 4 --command \
             direnv allow "$(pwd)/../codetracer-native-recorder"
 
       - name: Resolve ct_emulator nimble dependencies
@@ -232,7 +244,7 @@ jobs:
           # then found nothing, rebuilt outside this repo's LLDB shell, and died
           # with "unable to locate shared library of liblldb" (run 35707046571).
           # Build where the next step looks, and check it is there.
-          bash ci/lib/build-quietly.sh ct-native-replay nix develop "$CLONE_DIR" --command \
+          bash ci/lib/build-quietly.sh ct-native-replay nix develop "$CLONE_DIR" --max-jobs 2 --cores 4 --command \
             bash -c "cd '$CLONE_DIR' && CARGO_TARGET_DIR='$CLONE_DIR/target' cargo build"
           if [ ! -x "$CLONE_DIR/target/debug/ct-native-replay" ]; then
             echo "::error::cargo build succeeded but $CLONE_DIR/target/debug/ct-native-replay is missing"
@@ -307,7 +319,7 @@ jobs:
     # The thirteen recorder builds dominate; most of their dependency trees are
     # large (cairo-lang, fuel-vm, solana sbpf, aiken, sui, miden, revm). Bounded
     # so a hung build frees the runner.
-    timeout-minutes: 210
+    timeout-minutes: 300
 
     steps:
       - name: Mint installation token for cross-repo sibling access
@@ -322,12 +334,17 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+          permission-contents: read
 
       - name: Checkout codetracer
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup dev env
         # THE SIBLING SET THIS JOB NEEDS IS NOT THE SHELL RECORDERS' SIBLING
@@ -374,9 +391,11 @@ jobs:
             codetracer-shell-recorders=${{ github.event.inputs.shell_recorders_ref || 'agents' }}
 
       - name: Build shell trace writer
+        # On an empty store this step compiles the dev shell, and one build
+        # per core passes the runner's memory cap.
         run: |
           CLONE_DIR="$(pwd)/../codetracer-shell-recorders"
-          nix develop .#devShells.x86_64-linux.default --command \
+          nix develop .#devShells.x86_64-linux.default --max-jobs 3 --cores 4 --command \
             bash -c "cd '$CLONE_DIR' && cargo build"
 
       - name: Allow direnv in cloned codetracer-native-recorder
@@ -417,6 +436,9 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
 
       # The recorder siblings, cloned with `clone-repo` after the late token
       # above. Each is cloned at its `dev` branch tip, NOT at a lock revision:
@@ -545,7 +567,11 @@ jobs:
         # targets; codetracer's shell only supplies direnv and just.
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-        run: nix develop .#devShells.x86_64-linux.default --command just build-recorder-siblings
+        # The recorders' own shells are entered from inside this one, so the
+        # limit goes through the environment.
+        run: |
+          export NIX_CONFIG="${NIX_CONFIG:-}"$'\n''max-jobs = 3'$'\n''cores = 4'
+          nix develop .#devShells.x86_64-linux.default --command just build-recorder-siblings
 
       - name: Run recorder integration tests
         # Graceful skipping OFF (the recipe sets it): every recorder these tests

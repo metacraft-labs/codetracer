@@ -1088,7 +1088,7 @@
 {"ecosystem":"npm","name":"negotiator","version":"1.0.0","license":"MIT","noticeId":"n360"},
 {"ecosystem":"cargo","name":"new_debug_unreachable","version":"1.0.6","license":"MIT","noticeId":"n361"},
 {"ecosystem":"nim","name":"Nim","version":"2.3.1","license":"MIT","noticeId":"n362"},
-{"ecosystem":"nim","name":"nim-chronicles","version":"706c8f92cf09","license":"MIT OR Apache-2.0","noticeId":"n363"},
+{"ecosystem":"nim","name":"nim-chronicles","version":"fbaaac9e6712","license":"MIT OR Apache-2.0","noticeId":"n363"},
 {"ecosystem":"nim","name":"nim-chronos","version":"14ebf269e932","license":"MIT OR Apache-2.0","noticeId":"n363"},
 {"ecosystem":"nim","name":"nim-confutils","version":"7ac80e942f9d","license":"MIT OR Apache-2.0","noticeId":"n363"},
 {"ecosystem":"nim","name":"nim-faststreams","version":"149990d978d8","license":"MIT OR Apache-2.0","noticeId":"n364"},
@@ -2236,6 +2236,6 @@
 {"ecosystem":"cargo","name":"tree-sitter-tolk","version":"0.4.5"},
 {"ecosystem":"cargo","name":"tree-sitter-tracepoint","version":"0.1.0"},
 {"ecosystem":"cargo","name":"zgui-nim-shim","version":"0.0.1"},
-{"ecosystem":"nim","name":"nim-cli-spec","version":"4b25b3fda304"}
+{"ecosystem":"nim","name":"nim-cli-spec","version":"5817bafe7289"}
 ]
 }

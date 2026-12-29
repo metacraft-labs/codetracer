@@ -28,7 +28,8 @@ jobs:
     # alphabetical list) when the job's 120 minutes ran out. 37 + ~100 for
     # the whole gate, and 1.1x for a slower runner: 150. Its setup is the WASM
     # job's (comments there).
-    timeout-minutes: 150
+    # 150, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 270
     name: ViewModel headless tests (WASM parity gate)
     steps:
       - name: Generate CI token
@@ -38,12 +39,15 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-pm
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Clone codetracer-trace-format-nim sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -85,6 +89,7 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: codetracer-pm
 
       - name: PLAT-17 gate — the WASM lane's counts EQUAL native's
         # Uniform-WASM-Core.md §2.1.4: per file, the wasm lane's case and

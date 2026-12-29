@@ -86,12 +86,17 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+          permission-contents: read
 
       - name: Checkout codetracer
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup dev env
         # setup-dev-env installs Nix (with the Attic substituter/keys) and
@@ -145,6 +150,9 @@ jobs:
             codetracer-trace-format=${{ github.event.inputs.trace_format_ref || '' }}
             codetracer-trace-format-nim
 
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
       - name: Swap libs/codetracer-trace-format for the pinned sibling clone
         # The beam recorder's trace shim reuses the shared CTFS writer at
         # the in-repo path libs/codetracer-trace-format. setup-dev-env
@@ -170,7 +178,9 @@ jobs:
           export TMPDIR="${{ github.workspace }}/../tmp"
           mkdir -p "$TMPDIR"
           export CODETRACER_BEAM_RECORDER_PATH="${{ github.workspace }}/../codetracer-beam-recorder"
-          nix develop '.?submodules=1' --command \
+          # On an empty store this compiles the dev shell. With Nix's defaults
+          # that many cargo builds at once went past the runner's 24 GiB.
+          nix develop --max-jobs 3 --cores 4 '.?submodules=1' --command \
             bash -lc './ci/test/beam-flow-cross-repo.sh verify_beam_flow_zero_test_guard'
 
       - name: Run BEAM (Elixir + Erlang) DAP flow integration

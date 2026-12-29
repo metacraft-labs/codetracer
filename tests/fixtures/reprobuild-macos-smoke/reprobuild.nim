@@ -2,7 +2,7 @@ import repro_dsl_stdlib
 
 package reprobuildMacosSmoke:
   uses:
-    "gcc >=1"
+    "clang >=1"
     "sh >=1"
 
   executable shell:
@@ -13,7 +13,7 @@ package reprobuildMacosSmoke:
           position = 0
 
   executable cCompiler:
-    name "gcc"
+    name "clang"
     cli:
       subcmd "-o":
         pos args is seq[string],
@@ -26,7 +26,7 @@ package reprobuildMacosSmoke:
 
     let hello = buildAction(
       "compile-hello",
-      reprobuildMacosSmoke.executable("gcc").subcmd_2d_o(
+      reprobuildMacosSmoke.executable("clang").subcmd_2d_o(
         args = @["build/hello", "src/hello.c"]),
       deps = @["build-dir"],
       inputs = @["src/hello.c"],

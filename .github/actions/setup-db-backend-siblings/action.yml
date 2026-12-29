@@ -148,3 +148,8 @@ runs:
           codetracer-trace-format-nim
           codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
           ${{ inputs.extra-siblings }}
+
+    - name: Fetch the Nim source
+      if: inputs.env-flavor == 'nix'
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../../../ci/fetch-nim-source.sh"

@@ -59,8 +59,10 @@ jobs:
     name: Terminal front-end and plugin host (x86_64-linux)
     runs-on: [self-hosted, linux, x64]
     # Setup is the ViewModel jobs' (provisioning siblings 3-37 minutes in
-    # run 45590873552), then one `just build-tui` and three suites.
-    timeout-minutes: 90
+    # run 45590873552), then one `just build-tui` and three suites. A runner
+    # with an empty store compiles the dev shell first: more than 86 minutes in
+    # run 52569208426.
+    timeout-minutes: 240
     steps:
       - name: Generate CI token
         id: ci_token
@@ -69,6 +71,8 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-pm
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -106,6 +110,7 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: codetracer-pm
 
       - name: Assert every sibling the terminal front-end imports is staged for its Nix package
         # Static over the imports, repro.lock and nix/packages/default.nix.

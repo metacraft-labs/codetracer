@@ -115,9 +115,12 @@ debug="$ws/codetracer/src/build-debug-repro"
 mkdir -p "$debug/bin" "$debug/wasm-panes" "$ws/codetracer/ci/build" "$ws/codetracer/ci/test" "$ws/isonim-gpui/rust/target/windowed/debug" "$ws/isonim-gpui/build" "$work/packbin"
 cp ci/build/*.py "$ws/codetracer/ci/build/" 2>/dev/null || true
 cp ci/test/quiet-siblings.py "$ws/codetracer/ci/test/"
+# An ELF header that says it has no sections: the packing step reads the
+# sections of what it packs, and refuses a file it cannot read.
+elf() { printf '\177ELF\2\1\1' && head -c 57 /dev/zero; }
 for f in "$debug/bin/ct" "$debug/bin/replay-server" "$debug/bin/libmcr_emulator.so" \
 	"$ws/isonim-gpui/rust/target/windowed/debug/libgpui_nim_shim.so" "$ws/isonim-gpui/build/virtual-pointer"; do
-	printf '\177ELF planted' >"$f"
+	{ elf && printf planted; } >"$f"
 done
 printf '\0asm planted' >"$debug/wasm-panes/core_wasm.wasm"
 echo '{}' >"$debug/index.js"
@@ -151,7 +154,7 @@ for kind in 'bin/helper|\177ELF' 'lib/plugin.so|\177ELF' 'public/dist/data.bin|\
 done
 
 # What a listed file holds: an absolute path into a private checkout fails.
-holds() { printf '\177ELF\0%s\0' "$1" >"$debug/bin/ct"; }
+holds() { { elf && printf '\0%s\0' "$1"; } >"$debug/bin/ct"; }
 for path in /w/codetracer-native-recorder/ct_emulator/build /w/codetracer/../isonim-zgui/src/a.nim; do
 	holds "$path"
 	if ! pack "$work/pack.sh" && grep -q 'bin/ct holds a path into a checkout' "$work/out"; then

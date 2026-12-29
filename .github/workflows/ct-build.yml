@@ -40,7 +40,8 @@ jobs:
     # Revisit once infra finds the slow host: metacraft-pm issue
     # 2026-11-17-one-garm-runner-ran-the-same-dev-shell-provisioning-eight-to-
     # fifteen-times-slower-than-its-siblings.md (recorded at 4ffa812).
-    timeout-minutes: 180
+    # 180, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 300
     name: Build ct and the windowed GPUI shim (once per run)
     steps:
       - name: Generate CI token
@@ -50,12 +51,19 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Read the isonim-gpui pin
         # The ONE pin this repo keeps for isonim-gpui is flake.lock's; the
@@ -113,6 +121,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
           # From the test lock, ci/test/siblings/repro.lock: the scenario lane builds
           # its runner and backend from these (ci/test/scenarios.sh).
           test-siblings: DemoVideoScript,DemoVideoScript-GuiAssert,GuiAssert

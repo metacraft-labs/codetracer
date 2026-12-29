@@ -405,6 +405,18 @@ lint_step "workflow files stay under GitHub's size limit" \
 lint_step "third-party actions are named by their full commits" \
 	bash ci/test/action-pins-test.sh
 
+lint_step "every App token names its repositories and only reads" \
+	bash ci/test/app-token-scope-test.sh
+
+lint_step "the shared build products hold no path into a quiet checkout" \
+	bash ci/test/public-products-test.sh
+
+lint_step "a prefetch of the flake inputs is not repeated for 404s alone" \
+	bash ci/test/prefetch-flake-inputs-test.sh
+
+lint_step "the Nim source is fetched from GitHub before the first build" \
+	bash ci/test/fetch-nim-source-test.sh
+
 # A CI job runs a scenario lane in shards (SCENARIO_LANE_SHARD); the shards
 # must cover the lane exactly, or a scenario silently stops running.
 lint_step "scenario lane shards cover their lane exactly" \
@@ -518,6 +530,11 @@ lint_step "a stalled build-once is bounded, dumped and retried without the daemo
 # never compiles io-mon's CLI against another checkout's clispec.
 lint_step "build-once takes CLI_SPEC_SRC from the checkout it builds" \
 	bash ci/test/build-once-cli-spec-src-test.sh
+
+# repro's build actions have no network: build-once fetches every crate of the
+# recipe's cargo builds before it starts repro.
+lint_step "build-once fetches the recipe's crates before the build" \
+	bash ci/test/build-once-crates-test.sh
 
 # The IsoNim Editor instance is built from the sibling checkout; one older than
 # repro.lock's revision is named instead of failing to compile.

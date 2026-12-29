@@ -37,10 +37,12 @@ case "$1" in
  *) exit 2 ;;
 esac
 TOOL
-# The build driver: publishes a bundle into both places, or fails as asked.
+# The build driver: publishes a bundle into both places, or fails as asked. Its
+# version is a current one: for an older one build-once.sh looks for a real
+# repro in the Nix store and runs that.
 cat >"$work/bin/repro" <<'TOOL'
 #!/usr/bin/env bash
-[ "${1:-}" != --version ] || { echo 'repro test-stub'; exit 0; }
+[ "${1:-}" != --version ] || { echo 'repro 0.2.999 test-stub'; exit 0; }
 if [ "$FAIL_AT" = repro ]; then
  echo 'Nim compile: Disk quota exceeded' >&2
  exit 73

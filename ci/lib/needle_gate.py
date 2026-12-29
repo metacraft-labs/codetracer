@@ -38,9 +38,14 @@ LOST = [re.compile(r"^\s*NEEDLE FAIL ([A-Za-z][A-Za-z0-9]*\d+[a-z]?)\b"),
         re.compile(r"^\s*([A-Z][A-Za-z0-9]*\d+[a-z]?)\s+(?:LOST|AMBIGUOUS|MISSING|NOT FOUND)\b")]
 
 
+# Harnesses whose control file carries a longer name than the script does.
+HARNESS_NAMES = {"plat5-interaction": "plat5"}
+
+
 def harness_of(root: Path, control: str) -> Path:
     c = Path(control)
     name = c.name[:-len("-mutation-control.sha256")]
+    name = HARNESS_NAMES.get(name, name)
     return root / c.parent / f"run-{name}-mutations.py"
 
 

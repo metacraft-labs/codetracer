@@ -98,9 +98,9 @@
 #      clones authenticate with, and how many of them a job mints. See the
 #      section header further down for the full rationale -- in brief, one
 #      installation token per job, minted with the per-repo app-id and
-#      private-key secrets (or inputs.private-key inside a composite), org-scoped
-#      by `owner:`, with `permission-contents: read` when `repositories:`
-#      narrows it, and every consuming step naming a mint step that exists in
+#      private-key secrets (or inputs.private-key inside a composite), for the
+#      repositories its `repositories:` names, with `permission-contents: read`,
+#      and every consuming step naming a mint step that exists in
 #      its own job.
 #   6b. A checkout that pulls `submodules:` passes a `token:`. A submodule
 #      checkout is a clone of OTHER repositories and `libs/tree-sitter-nim` is
@@ -1553,6 +1553,8 @@ readonly LOCK_ACTION_CONTENTS_READ="permission-contents: \${{ inputs.repositorie
 readonly CALLER_APP_ID='app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}'
 # shellcheck disable=SC2016
 readonly CALLER_PRIVATE_KEY='private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}'
+# shellcheck disable=SC2016
+readonly CALLER_JOB_TOKEN='gh-token: ${{ github.token }}'
 
 # lock_token_input_defects FILE: one line for each way FILE (the action)
 # leaves its `gh-token` input unused, or its credential inputs undeclared.
@@ -1882,26 +1884,34 @@ else
 		"${git_auth_pin_defects[@]}"
 fi
 
-# Every caller hands the action the App's credentials and no token of its own.
+# Every caller hands the action the App's credentials, or `github.token` when
+# the job reads public repositories only: that one lasts as long as the job.
+# Any other token could end before the job does, and nothing would renew it.
 # Callers are workflow steps with `uses:
 # ./.github/actions/provision-repro-lock-siblings`; the step ends at the next
 # line indented no deeper than its `- ` marker.
 lock_callers=0
 lock_bad_callers=()
 record_lock_caller() {
+	if [ "$caller_job_token" -eq 1 ]; then
+		[ "$caller_gh_token" -eq 1 ] && [ "$caller_app_id" -eq 0 ] && [ "$caller_private_key" -eq 0 ] ||
+			lock_bad_callers+=("$wf_name:$caller_line: passes the job's token and another credential")
+		return 0
+	fi
 	[ "$caller_app_id" -eq 1 ] && [ "$caller_private_key" -eq 1 ] ||
 		lock_bad_callers+=("$wf_name:$caller_line: does not pass '$CALLER_APP_ID' and '$CALLER_PRIVATE_KEY'")
 	[ "$caller_gh_token" -eq 0 ] ||
-		lock_bad_callers+=("$wf_name:$caller_line: passes 'gh-token:'; a workflow of this repository passes the App credentials, from which the action mints and renews the token")
+		lock_bad_callers+=("$wf_name:$caller_line: passes 'gh-token:'; a workflow of this repository passes the App credentials, from which the action mints and renews the token, or '$CALLER_JOB_TOKEN'")
 }
-for wf in "$WORKFLOW_DIR"/*.yml "$WORKFLOW_DIR"/*.yaml; do
-	[ -f "$wf" ] || continue
+scan_lock_callers() { # FILE
+	local wf="$1" wf_name in_caller caller_line caller_app_id caller_private_key caller_gh_token caller_job_token caller_indent line_no line stripped indent
 	wf_name="${wf##*/}"
 	in_caller=0
 	caller_line=0
 	caller_app_id=0
 	caller_private_key=0
 	caller_gh_token=0
+	caller_job_token=0
 	caller_indent=0
 	line_no=0
 	while IFS= read -r line || [ -n "$line" ]; do
@@ -1924,6 +1934,7 @@ for wf in "$WORKFLOW_DIR"/*.yml "$WORKFLOW_DIR"/*.yaml; do
 			case "$stripped" in
 			"$CALLER_APP_ID") caller_app_id=1 ;;
 			"$CALLER_PRIVATE_KEY") caller_private_key=1 ;;
+			"$CALLER_JOB_TOKEN") caller_gh_token=1 caller_job_token=1 ;;
 			'gh-token:'*) caller_gh_token=1 ;;
 			esac
 		fi
@@ -1935,6 +1946,7 @@ for wf in "$WORKFLOW_DIR"/*.yml "$WORKFLOW_DIR"/*.yaml; do
 			caller_app_id=0
 			caller_private_key=0
 			caller_gh_token=0
+			caller_job_token=0
 			# The step's keys sit where `uses:` does, even when it is the
 			# step's first key and carries the `- ` marker.
 			caller_indent="$indent"
@@ -1943,17 +1955,50 @@ for wf in "$WORKFLOW_DIR"/*.yml "$WORKFLOW_DIR"/*.yaml; do
 		esac
 	done <"$wf"
 	[ "$in_caller" -eq 0 ] || record_lock_caller
+}
+for wf in "$WORKFLOW_DIR"/*.yml "$WORKFLOW_DIR"/*.yaml; do
+	[ ! -f "$wf" ] || scan_lock_callers "$wf"
 done
-unset -f record_lock_caller
 if [ "$lock_callers" -gt 0 ] && [ "${#lock_bad_callers[@]}" -eq 0 ]; then
-	ok "all $lock_callers callers of provision-repro-lock-siblings pass the App's credentials"
+	ok "all $lock_callers callers of provision-repro-lock-siblings pass the App's credentials or the job's token"
 else
-	fail "every caller of provision-repro-lock-siblings passes the App's credentials" \
+	fail "every caller of provision-repro-lock-siblings passes the App's credentials or the job's token" \
 		"a composite action cannot read secrets, so the App id and key reach the" \
 		"action's own mint step only as inputs; an empty one fails that mint" \
 		"found $lock_callers caller(s)" \
 		"${lock_bad_callers[@]+"${lock_bad_callers[@]}"}"
 fi
+
+# The scan of the callers, on a step with each set of inputs.
+lock_caller_control() ( # WANTED-DEFECTS INPUT...
+	local want="$1" fixture
+	shift
+	fixture="$(mktemp -d)" || return 1
+	trap 'rm -rf "$fixture"' EXIT
+	{
+		printf '      - uses: ./.github/actions/provision-repro-lock-siblings\n        with:\n'
+		printf '          %s\n' "$@"
+	} >"$fixture/w.yml"
+	lock_bad_callers=()
+	scan_lock_callers "$fixture/w.yml"
+	[ "${#lock_bad_callers[@]}" -eq "$want" ] || printf '%s: %s defect(s), not %s\n' "$*" "${#lock_bad_callers[@]}" "$want"
+)
+# shellcheck disable=SC2016
+lock_caller_defects="$(
+	lock_caller_control 0 "$CALLER_APP_ID" "$CALLER_PRIVATE_KEY"
+	lock_caller_control 0 "$CALLER_JOB_TOKEN"
+	lock_caller_control 1 "$CALLER_APP_ID"
+	lock_caller_control 1 'root-default-shell: "false"'
+	lock_caller_control 2 'gh-token: ${{ steps.ci_token.outputs.token }}'
+	lock_caller_control 1 "$CALLER_APP_ID" "$CALLER_PRIVATE_KEY" 'gh-token: ${{ steps.ci_token.outputs.token }}'
+	lock_caller_control 1 "$CALLER_APP_ID" "$CALLER_PRIVATE_KEY" "$CALLER_JOB_TOKEN"
+)"
+if [ -z "$lock_caller_defects" ]; then
+	ok "the scan of the callers rejects a missing credential, a token nothing renews, and two credentials"
+else
+	fail "the scan of the callers rejects a missing credential, a token nothing renews, and two credentials" "$lock_caller_defects"
+fi
+unset -f record_lock_caller scan_lock_callers lock_caller_control
 
 # ... and each of them at an IMMUTABLE revision. A branch name here would be
 # the same defect the ceiling above exists to prevent, arriving through the
@@ -3341,23 +3386,21 @@ flush_mint_step() {
 	if [ "$mint_owner" -eq 0 ]; then
 		mint_bad_scope+=("$wf_name:$mint_line: job '$scope' mints without 'owner: metacraft-labs'")
 	fi
-	# The org-wide shape is for READ tokens, the ones that clone siblings: the
-	# installation is org-scoped, so leaving `repositories:` out is what lets a
-	# new sibling need no workflow edit. A token that asks for a WRITE
-	# permission is the opposite case. Left org-wide it could write to every
-	# repository the App is installed on, so it must name the repositories it
-	# writes to -- release.yml's dispatch to metacraft-desktop-packages, with
-	# `permission-contents: write`, is the shape. A read token may name its
-	# repositories too, as php-recorder-downstream.yml does. It then asks for
+	# Every token names its repositories: without `repositories:` it covers the
+	# whole installation. A private sibling a job starts to clone is added to
+	# the job's lists; a public one needs no entry. A token that reads asks for
 	# `contents: read`, because without a permission input it would carry every
-	# permission of the App. Each kind is held to its own rule; none is waved
-	# through.
+	# permission of the App. ci/test/app-token-scope.py holds the rest of the
+	# rule: the actions that are handed the App's key, and which mints may ask
+	# for a WRITE permission.
 	if [ "$mint_write" -eq 1 ]; then
 		write_mint_steps=$((write_mint_steps + 1))
 		if [ "$mint_repositories" -eq 0 ]; then
 			mint_bad_scope+=("$wf_name:$mint_line: job '$scope' mints a WRITE token ($mint_write_permission) for the whole installation; name its target with 'repositories:'")
 		fi
-	elif [ "$mint_repositories" -eq 1 ] && [ "$mint_contents_read" -eq 0 ]; then
+	elif [ "$mint_repositories" -eq 0 ]; then
+		mint_bad_scope+=("$wf_name:$mint_line: job '$scope' mints for the whole installation; name what it reads with 'repositories:'")
+	elif [ "$mint_contents_read" -eq 0 ]; then
 		mint_bad_scope+=("$wf_name:$mint_line: job '$scope' names 'repositories:' without 'permission-contents: read'")
 	fi
 
@@ -3698,14 +3741,11 @@ else
 fi
 
 if [ "${#mint_bad_scope[@]}" -eq 0 ]; then
-	ok "every mint step is scoped by construction: read tokens org-wide or contents: read on named repositories, the $write_mint_steps write token(s) narrowed to their target"
+	ok "every mint step is scoped by construction: contents: read on named repositories, the $write_mint_steps write token(s) narrowed to their target"
 else
-	fail "every mint step is scoped by construction: read tokens org-wide or contents: read on named repositories, write tokens narrowed to their target" \
-		"the App installation is org-scoped, so 'owner: metacraft-labs' with no" \
-		"'repositories:' is what makes a READ credential need no workflow edit as" \
-		"siblings are added. One that names its repositories also asks for" \
-		"'permission-contents: read'. A WRITE credential always names them: org-wide" \
-		"it can write everywhere the App is installed" \
+	fail "every mint step is scoped by construction: contents: read on named repositories, write tokens narrowed to their target" \
+		"name the private repositories the job reads with 'repositories:' (public" \
+		"ones need no entry) and ask for 'permission-contents: read'" \
 		"${mint_bad_scope[@]}"
 fi
 
@@ -3842,7 +3882,7 @@ else
 	fail "the private-key scanner accepts real workflows and composites and rejects missing or wrong-source keys in each mint" "${key_control_defects[@]}"
 fi
 
-# The scope rule, on copies of the two mints that name repositories.
+# The scope rule, on copies of two mints.
 scope_control() ( # SOURCE ORIGINAL REPLACEMENT WANTED-DEFECTS
 	local text fixture
 	text="$(<"$1")"
@@ -3868,6 +3908,7 @@ for control in \
 	"$php_lane|$read_line||1" \
 	"$php_lane|$read_line|${read_line/contents/actions}|1" \
 	"$php_lane|          owner: metacraft-labs"$'\n'"||1" \
+	"$php_lane|          repositories:|          names:|1" \
 	"$LOCK_ACTION|        $LOCK_ACTION_CONTENTS_READ||1"; do
 	# The composite's expression holds `||`, so the fields are cut from the ends.
 	source="${control%%|*}" want="${control##*|}" rest="${control#*|}"
@@ -3879,9 +3920,9 @@ for control in \
 	detail="$(scope_control "$source" "$original" "$replacement" "$want")" || scope_control_defects+=("${source##*/}, ${original//$'\n'/}: $detail")
 done
 if [ "${#scope_control_defects[@]}" -eq 0 ]; then
-	ok "the scope scanner rejects named repositories without contents: read, and a mint without its owner"
+	ok "the scope scanner rejects a mint without repositories, without contents: read or without its owner"
 else
-	fail "the scope scanner rejects named repositories without contents: read, and a mint without its owner" "${scope_control_defects[@]}"
+	fail "the scope scanner rejects a mint without repositories, without contents: read or without its owner" "${scope_control_defects[@]}"
 fi
 
 # ---------------------------------------------------------------------------
@@ -4276,7 +4317,9 @@ echo
 # its repositories.
 # 61 -> 62 (2026-12-29): the action takes an optional gh-token, and copies of it
 # that leave the token unused in one place each are found.
-readonly EXPECTED_ASSERTIONS=62
+# 62 -> 63 (2026-12-29): a caller of that action may pass `github.token` instead
+# of the App credentials, and the scan of the callers has its controls.
+readonly EXPECTED_ASSERTIONS=63
 if [ "$assertions" -ne "$EXPECTED_ASSERTIONS" ]; then
 	printf 'FAIL: ran %d assertions, expected %d\n' "$assertions" "$EXPECTED_ASSERTIONS"
 	failures=$((failures + 1))

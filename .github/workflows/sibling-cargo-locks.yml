@@ -66,24 +66,19 @@ permissions:
 jobs:
   sibling-cargo-locks:
     # Dispatch accepts a ref, so enforce the same no-CI agent role manually.
-    if: ${{ github.ref != 'refs/heads/agents' }}
+    # And not for a pull request from a fork: this is our own machine.
+    if: ${{ github.ref != 'refs/heads/agents' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
-    timeout-minutes: 30
+    # 30, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 150
     name: Cargo.locks agree with the pinned trace-format
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        id: ci_token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout codetracer
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
+          persist-credentials: false
 
       - name: Setup dev env
         # BARE entries: `setup-dev-env` resolves them from this commit's own
@@ -94,7 +89,7 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
         with:
           env-flavor: nix
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
@@ -102,6 +97,9 @@ jobs:
           siblings: |
             codetracer-trace-format
             codetracer-trace-format-nim
+
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
 
       - name: Fill the cargo registry index
         # The check re-resolves each lock OFFLINE, from the local registry

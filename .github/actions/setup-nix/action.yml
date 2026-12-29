@@ -47,3 +47,7 @@ runs:
         # store UPLOADS from twenty-four more jobs. This change is about making
         # the cache READABLE; widening who writes to it is a separate decision.
         attic-token: ${{ inputs.attic-token }}
+
+    - name: Fetch the Nim source
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../../../ci/fetch-nim-source.sh"

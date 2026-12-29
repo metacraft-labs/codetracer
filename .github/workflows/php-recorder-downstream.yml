@@ -155,6 +155,7 @@ jobs:
           repositories: |
             codetracer-native-backend
             codetracer-native-recorder
+            codetracer-rr
             codetracer-visual-replay
             isonim-zgui
             lldb-sys.rs
@@ -167,6 +168,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Clone codetracer at that revision
         uses: metacraft-labs/metacraft-github-actions/git-auth@a190f3a8b37c5a239d88b8c964b6d13f64fbaa0d
@@ -278,6 +280,7 @@ jobs:
           repositories: |
             codetracer-native-backend
             codetracer-native-recorder
+            codetracer-rr
             codetracer-visual-replay
             isonim-zgui
             lldb-sys.rs

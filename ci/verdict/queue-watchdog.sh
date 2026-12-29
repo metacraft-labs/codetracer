@@ -84,6 +84,11 @@
 #                          failed.
 #   --deadline-minutes N   how long the stall must persist. Default 30.
 #   --interval-seconds N   polling interval. Default 30.
+#   --stop-after-minutes N stop watching after N minutes with exit 0, unless a
+#                          stall is being timed. Jobs that wait for `needs:`
+#                          count as queued, so a healthy long run would
+#                          otherwise keep this job until its own time limit.
+#                          Default: watch until nothing is queued.
 #
 # EXIT CODES
 #   0  the run is being serviced (or finished)
@@ -99,6 +104,7 @@ SELF_JOB_NAME="${GITHUB_JOB:-queue-watchdog}"
 POLL=0
 DEADLINE_MINUTES=30
 INTERVAL_SECONDS=30
+STOP_AFTER_MINUTES=""
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -120,6 +126,14 @@ while [[ $# -gt 0 ]]; do
 		;;
 	--interval-seconds)
 		INTERVAL_SECONDS="${2:-}"
+		shift 2
+		;;
+	--stop-after-minutes)
+		STOP_AFTER_MINUTES="${2:-}"
+		if [[ ! ${STOP_AFTER_MINUTES} =~ ^[0-9]+$ ]]; then
+			echo "queue-watchdog: --stop-after-minutes must be a whole number, got '${STOP_AFTER_MINUTES}'" >&2
+			exit 3
+		fi
 		shift 2
 		;;
 	-h | --help)
@@ -253,6 +267,7 @@ fi
 
 deadline_seconds=$((DEADLINE_MINUTES * 60))
 stalled_since=""
+watching_since="$(date +%s)"
 
 emit "queue-watchdog: watching ${GITHUB_REPOSITORY} run ${GITHUB_RUN_ID}"
 emit "queue-watchdog: fails if jobs stay queued with nothing running for ${DEADLINE_MINUTES}m"
@@ -296,6 +311,10 @@ while :; do
 			exit 0
 		fi
 		echo "queue-watchdog: ${RUNNING} running, ${QUEUED} queued"
+		if [[ -n ${STOP_AFTER_MINUTES} && $(($(date +%s) - watching_since)) -ge $((STOP_AFTER_MINUTES * 60)) ]]; then
+			emit "queue-watchdog: no stall in ${STOP_AFTER_MINUTES}m — ${RUNNING} running, ${QUEUED} queued; no longer watching"
+			exit 0
+		fi
 	fi
 
 	sleep "${INTERVAL_SECONDS}"

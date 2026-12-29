@@ -4727,6 +4727,14 @@ test-release-recipes-ship-io-mon:
 test-packaged-io-mon-capture:
   bash ci/test/packaged-io-mon-capture.sh --all
 
+# A Linux package is not made without a recorder that records: the check
+# build_appimage.sh runs on its finished tree, seen to pass and to fail on a
+# small one (no recorder, no native extension, a wazero built without cgo).
+# Needs nix, go, rustc, nargo, wazero, ruby and the Ruby and wasm recorder
+# siblings.
+test-appimage-recorders-check:
+  bash ci/test/appimage-recorders-check-test.sh
+
 # `ct` installed through its Nix package into a scratch profile completes in a
 # fresh bash, zsh and fish: the package installs `ct completion <shell>`'s
 # scripts under its `share/`, and the shells find them through the profile
