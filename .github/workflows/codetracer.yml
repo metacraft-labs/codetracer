@@ -161,7 +161,8 @@ jobs:
     # Run 44269676398 took 14.5m (6.5m setup, ~8m of suites); on 44379188088
     # a garm runner spent 9.5m on setup and the 15m limit cut the suites off
     # mid-way. 30m is ~2x the slowest measured body plus setup.
-    timeout-minutes: 30
+    # 30, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 150
     steps:
       - name: Mint installation token for cross-repo sibling access
         # GitHub free plan restricts org-level secrets with visibility
@@ -257,7 +258,8 @@ jobs:
     # by that runner's measured speed puts a complete stage at ~30m; 45m is
     # 1.5x that. It is a HANG bound, so it should be re-derived from green runs
     # once there are some -- and lowered if they come in well under it.
-    timeout-minutes: 45
+    # 45, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 165
     steps:
       - name: Mint installation token for cross-repo sibling access
         # GitHub free plan restricts org-level secrets with visibility
@@ -391,7 +393,8 @@ jobs:
     needs: select
     name: WebAssembly boundary recording fixtures
     runs-on: [self-hosted, linux, x64]
-    timeout-minutes: 120
+    # 120, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 240
     env:
       CARGO_BUILD_JOBS: '2'
       GOMAXPROCS: '2'
@@ -448,7 +451,8 @@ jobs:
     # this runner class) and one serves the web front door's Functions with
     # the `.#ci` shell's pinned wrangler on localhost. 45m is a first bound,
     # to be tightened from the first green runs.
-    timeout-minutes: 45
+    # 45, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 165
     name: Dev shell hygiene and the local web front door
     steps:
       - name: Checkout
@@ -526,7 +530,8 @@ jobs:
     # The ct-mcr test recorder and the license check left those inputs when
     # backend-manager's check phase stopped running the CPUID-faulting
     # recording test; the limit is kept until the lane is measured again.
-    timeout-minutes: 90
+    # 90, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 210
     steps:
       - name: Mint installation token for cross-repo sibling access
         # GitHub free plan restricts org-level secrets with visibility
@@ -589,7 +594,8 @@ jobs:
     # ct_emulator nimble dependencies: 24m of setup on PR #903 (14m and 10m),
     # which left the old 30m bound too little for the lints themselves. 50m
     # covers that setup plus the slowest green.
-    timeout-minutes: 50
+    # 50, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 170
     steps:
       - name: Mint installation token for cross-repo sibling access
         # GitHub free plan restricts org-level secrets with visibility
@@ -836,7 +842,8 @@ jobs:
     # green in 7.7m (dev 3266ab28aa) and 12.6m (PR #903's first run), and
     # cancelled at the old 15m on dev ef129742ac and twice on PR #903, each
     # time still in that build. 30m covers the slowest green with margin.
-    timeout-minutes: 30
+    # 30, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 150
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -1059,7 +1066,8 @@ jobs:
     # so the 9.7m worst failure is a LOWER bound on green, not a duration.
     # 45m is ~4.6x that lower bound -- deliberately generous, because the
     # unmeasured tail is the part that does the work.
-    timeout-minutes: 45
+    # 45, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 165
     name: cross-process value-origin (Linux)
     steps:
       - name: Generate CI token
@@ -1218,7 +1226,8 @@ jobs:
     # deploy-web-codetracer.yml) bracket; the VM boot, the ~400 MB import and
     # the gate's own waits add minutes, not tens. 120m covers a cold build
     # with room, and is still a bound rather than the 360m default.
-    timeout-minutes: 120
+    # 120, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 240
     name: ct host serves from an Incus container (Linux, KVM)
     steps:
       - name: Mint installation token for cross-repo sibling access
@@ -1360,7 +1369,8 @@ jobs:
     # reusing the smoke's bundle and daemon; count it as 18. 45 + 15 + 18 is
     # 78; 120 leaves half again for sibling provisioning and a cold Nix store.
     # Tighten it from the first green runs.
-    timeout-minutes: 120
+    # 120, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 240
     name: IsoNim Editor instance smoke
     # WHY THIS JOB EXISTS. `scripts/isonim-editor-codetracer.sh --smoke` is a
     # check: it builds StoryBook and the IsoNim Editor instance over the same
@@ -1683,7 +1693,8 @@ jobs:
     # 200-run window: 14 green, median 7.3m, max 8.0m. Very tight distribution,
     # so 30m is ~3.8x the slowest green -- headroom is for a cold Nix cache,
     # which this window never sampled.
-    timeout-minutes: 30
+    # 30, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 150
     needs:
       - select
       - lint-bash
@@ -1827,7 +1838,8 @@ jobs:
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 200-run window: 7 green, median 8.7m, max 10.9m. Only 7 greens, so the bound
     # is set wide (~3.2x max) rather than trusting a small sample's tail.
-    timeout-minutes: 35
+    # 35, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 155
     needs:
       - select
       - lint-bash
@@ -1873,7 +1885,8 @@ jobs:
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
     # 200-run window: 13 green, median 9.7m, max 18.8m. Set off the max (~2.1x);
     # the p90 of 17.0m shows the cold-cache arm is a normal outcome, not a fluke.
-    timeout-minutes: 40
+    # 40, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 160
     needs:
       - select
       - lint-bash
@@ -2977,7 +2990,8 @@ jobs:
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
     # 200-run window: 5 green, median 1.1m, max 1.2m. 15m is ~12x the slowest
     # green; the floor dominates because the job itself is seconds of work.
-    timeout-minutes: 15
+    # 15, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 135
     needs:
       - select
       - appimage-build
@@ -3060,7 +3074,8 @@ jobs:
     # 200-run window: 22 green across the five distro legs, median 9.9m,
     # slowest leg 12.5m (ubuntu:24.04). 40m is ~3.2x the slowest leg.
     # One bound covers the matrix, so it is set off the SLOWEST leg.
-    timeout-minutes: 40
+    # 40, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 160
     needs:
       - select
       - appimage-build
@@ -3149,7 +3164,8 @@ jobs:
     # (max 13.0m) so they are lower bounds; more usefully, a CANCELLED macOS leg
     # was still executing at 40.1m, which is a hard lower bound on how long a
     # healthy run can take. 60m clears that with ~1.5x margin.
-    timeout-minutes: 60
+    # 60, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 180
     # macOS tests are new and may have pre-existing failures; don't block PRs
     continue-on-error: ${{ matrix.platform == 'macos' }}
     # NOTE: this job deliberately does NOT declare `needs: [lint-bash,
@@ -4128,7 +4144,8 @@ jobs:
     # #903's runs, provisioning in up to 15.3m, were cancelled mid-gate, as
     # dev ef129742ac was. 45m covers the slowest provisioning seen plus the
     # gate, with margin.
-    timeout-minutes: 45
+    # 45, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 165
     name: ct-test release gate (M16 provider matrix)
     steps:
       - name: Checkout
@@ -4175,7 +4192,8 @@ jobs:
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
     # NO GREEN SAMPLE: 0 success in 46 records. Failures stop at step 6 of 11
     # (the provider gate itself), so 19.3m is a LOWER bound. 60m is ~3.1x it.
-    timeout-minutes: 60
+    # 60, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 180
     name: ct-test cross-language provider gate
     steps:
       - name: Mint installation token for cross-repo sibling access
@@ -4345,7 +4363,8 @@ jobs:
     # the second run of PR #903) and were cancelled at the old 30m in the lane,
     # as dev's own run on ef129742ac was. 45m covers the slowest provisioning
     # seen plus the lane, with a margin.
-    timeout-minutes: 45
+    # 45, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 165
     name: ct-test certificates and conformance vectors
     env:
       # A fixed nimcache root so the step after the lane can find the

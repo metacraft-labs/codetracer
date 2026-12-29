@@ -615,7 +615,8 @@ jobs:
     # Unmeasured until its first green run: provisioning as screen-oracle's
     # (up to ~55m on a cold garm VM), then the lane's compile and run, a few
     # minutes over its two test files. Tighten from the first green run.
-    timeout-minutes: 90
+    # 90, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 210
     name: CTF-P1b's GPUI story captures against the web layout
     steps:
       - name: Generate CI token

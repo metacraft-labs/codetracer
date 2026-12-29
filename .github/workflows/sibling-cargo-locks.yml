@@ -69,7 +69,8 @@ jobs:
     # And not for a pull request from a fork: this is our own machine.
     if: ${{ github.ref != 'refs/heads/agents' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
-    timeout-minutes: 30
+    # 30, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 150
     name: Cargo.locks agree with the pinned trace-format
     steps:
       - name: Checkout codetracer

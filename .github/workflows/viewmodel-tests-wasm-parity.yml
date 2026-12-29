@@ -28,7 +28,8 @@ jobs:
     # alphabetical list) when the job's 120 minutes ran out. 37 + ~100 for
     # the whole gate, and 1.1x for a slower runner: 150. Its setup is the WASM
     # job's (comments there).
-    timeout-minutes: 150
+    # 150, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 270
     name: ViewModel headless tests (WASM parity gate)
     steps:
       - name: Generate CI token

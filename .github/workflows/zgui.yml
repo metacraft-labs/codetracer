@@ -51,7 +51,8 @@ jobs:
   linux:
     name: zgui lane (x86_64-linux)
     runs-on: [self-hosted, linux, x64]
-    timeout-minutes: 150
+    # 150, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 270
     steps:
       - name: Mint installation token for cross-repo sibling access
         id: ci_token
