@@ -57,9 +57,11 @@ done
 for tool in nim node nix xcrun; do
 	printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/$tool"
 done
+# The stubs' version is a current one: for an older one build-once.sh looks for
+# a real repro in the Nix store and runs that.
 cat >"$work/bin/repro" <<'TOOL'
 #!/usr/bin/env bash
-if [ "${1:-}" = --version ]; then echo 'repro pinned-stub'; exit 0; fi
+if [ "${1:-}" = --version ]; then echo 'repro 0.2.999 pinned-stub'; exit 0; fi
 printf 'pinned\n' >"$TEST_RAN"
 exit 71
 TOOL
@@ -88,7 +90,7 @@ cat >"$work/stub.c" <<'C'
 #include <string.h>
 int main(int argc, char **argv) {
 	if (argc > 1 && strcmp(argv[1], "--version") == 0) {
-		puts("repro sibling-stub");
+		puts("repro 0.2.999 sibling-stub");
 		return 0;
 	}
 	const char *ran = getenv("TEST_RAN");
@@ -182,7 +184,7 @@ build_sibling
 run_driver "$work/bin:$PATH"
 expect_ran sibling 72 'fresh sibling at the pin'
 expect_log "build-once: repro: $rb/build/bin/repro" 'fresh sibling at the pin'
-expect_log 'repro sibling-stub' 'fresh sibling at the pin'
+expect_log 'repro 0.2.999 sibling-stub' 'fresh sibling at the pin'
 # The failure names the binary, not only what it refused.
 expect_log "repro build exited 72; the tool was $rb/build/bin/repro" 'failed sibling build'
 echo 'PASS: a fresh sibling build at the pin is used and named'

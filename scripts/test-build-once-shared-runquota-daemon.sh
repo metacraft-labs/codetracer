@@ -120,11 +120,13 @@ for tool in nim tup nix xcrun; do
 done
 chmod +x "$ct/scripts/"*.sh "$work/bin/"*
 
-# The stand-in `repro`. It records the endpoint it used and takes a lease.
+# The stand-in `repro`. It records the endpoint it used and takes a lease. Its
+# version is a current one: for an older one build-once.sh looks for a real
+# repro in the Nix store and runs that.
 cat >"$work/bin/repro" <<'TOOL'
 #!/usr/bin/env bash
 set -euo pipefail
-if [ "${1:-}" = --version ]; then echo 'repro stand-in'; exit 0; fi
+if [ "${1:-}" = --version ]; then echo 'repro 0.2.999 stand-in'; exit 0; fi
 # repro's discovery: an explicit endpoint wins, otherwise the host's.
 endpoint="${RUNQUOTA_SOCKET:-$TEST_HOST_SOCKET}"
 printf '%s\n' "$endpoint" >"$TEST_WORK/endpoint.$TEST_RUN"
