@@ -174,6 +174,12 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-visual-replay
+            isonim-zgui
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -264,6 +270,8 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-pm
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -302,6 +310,7 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: codetracer-pm
           root-default-shell: "false"  # lint-nim enters only the lint shell
 
       - name: Mint a token for the clone below
@@ -314,6 +323,7 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: codetracer-pm
 
       - name: Clone codetracer-pm sibling
         # `ci/test/cua-keymap-extractor.sh` (PLAT-68's CUA keymap step in
@@ -525,6 +535,8 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-native-recorder
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -586,6 +598,10 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -700,6 +716,13 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
+          permission-contents: read
 
       - name: Evict stale git credentials from this runner's persistent home
         # Before any git operation: a stale owner-scoped extraHeader in this
@@ -745,6 +768,12 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
 
       - name: Clone codetracer-native-recorder
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -890,6 +919,8 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-native-recorder
+          permission-contents: read
 
       - name: Evict stale git credentials from this runner's persistent home
         # Before any git operation: a stale owner-scoped extraHeader in this
@@ -959,6 +990,8 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-native-recorder
+          permission-contents: read
 
       - name: Evict stale git credentials from this runner's persistent home
         # Before any git operation: a stale owner-scoped extraHeader in this
@@ -1027,6 +1060,12 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -1051,6 +1090,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
 
       - name: Mint a token for the clones below
         # An installation token lives an hour, and the clones below come after
@@ -1062,6 +1106,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
 
       # The envelope records the three-tier demo from this tree, and
       # scripts/materialize-recording.sh refuses without `ct-instrument` and a
@@ -1172,6 +1221,10 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            isonim-platform
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -1319,6 +1372,12 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -1367,6 +1426,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
 
       - name: Build ct and the frontend stylesheets
         # The editor's preview frames and StoryBook link the built stylesheets
@@ -1628,6 +1692,12 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -1656,6 +1726,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
 
       - name: Mint a token for the clone below
         # An installation token lives an hour, and the clone below comes after
@@ -1667,6 +1742,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
 
       - name: Clone runquota sibling
         # The build (`just build-once`) compiles `ct`, and src/ct/codetracer.nim
@@ -1755,6 +1835,8 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-native-recorder
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -1800,6 +1882,10 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -1837,6 +1923,9 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
 
       - name: Allow direnv in cloned codetracer-native-recorder
         # db-backend's build.rs invokes ``direnv exec <recorder-root> bash
@@ -2071,6 +2160,11 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-visual-replay
+          permission-contents: read
 
       - name: Evict stale git credentials from this runner's persistent home
         # Before any git operation: a stale owner-scoped extraHeader in this
@@ -2430,6 +2524,11 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-visual-replay
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -3065,6 +3164,12 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            lldb-sys.rs
+          permission-contents: read
 
       - name: Evict stale git credentials from this runner's persistent home
         # Before any git operation: a stale owner-scoped extraHeader in this
@@ -3100,6 +3205,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            lldb-sys.rs
 
       # --- macOS setup ---
       # No open-coded just / Python / Rust / cargo-nextest toolchain steps and
@@ -3140,6 +3250,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            lldb-sys.rs
 
       - name: Clone codetracer-native-recorder
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -3294,6 +3409,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            lldb-sys.rs
 
       # ---------------------------------------------------------------------
       # codetracer-js-recorder. This lane runs `./ci/test/non-gui.sh` ->
@@ -3383,6 +3503,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            lldb-sys.rs
 
       # ---------------------------------------------------------------------
       # codetracer-wasm-instrumenter. Seven db-backend integration tests in
@@ -3615,6 +3740,14 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
+          permission-contents: read
           skip-token-revoke: false
 
       - name: Sweep stale git lock files from the persistent work directory
@@ -3705,7 +3838,7 @@ jobs:
           # runner. This is ordinary least-persistence hygiene — the same reason
           # actions/checkout v6 moved the credential out of `.git/config`
           # entirely — and NOT a boundary the private-Cargo preflight depends
-          # on: that header carries the org-wide CI App token, which by policy
+          # on: that header carries the CI App token, which by policy
           # also authenticates the private lldb-sys dependency, so its presence
           # is never a leak and the preflight no longer asserts anything about
           # it. See the long note in
@@ -4031,6 +4164,13 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
+          permission-contents: read
           skip-token-revoke: false
 
       - name: Checkout
@@ -4193,6 +4333,8 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-native-recorder
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -4272,6 +4414,7 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: codetracer-native-recorder
 
       - name: Run the ct-test-certificates lane
         # No CT_TEST_CERTIFICATE_VECTORS: setting it would walk an exported
@@ -4532,6 +4675,8 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -4651,6 +4796,8 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer
+          permission-contents: write
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -4712,10 +4859,9 @@ jobs:
           # metacraft-labs-ci-token-provider App installation (app id 3115338)
           # carries `contents: write` at the org level -- confirmed against
           # `GET /orgs/metacraft-labs/installations`. `create-github-app-token`
-          # is called above with no `permissions:` input, so the minted token
-          # inherits the installation's full permission set, contents:write
-          # included, and the persisted `extraheader` push below authenticates
-          # with it. If the tag push nonetheless 403s, re-check that permission
+          # is asked above for `contents: write` on this repository, and the
+          # persisted `extraheader` push below authenticates with that token.
+          # If the tag push nonetheless 403s, re-check that permission
           # set (it may have been narrowed) rather than reintroducing a PAT --
           # the old PAT was already inert and restoring it would not help.
           git tag -a "$YEAR.$MONTH.$BUILD" -m "Release $YEAR.$MONTH.$BUILD" || echo "Tag already exists"
@@ -4930,6 +5076,8 @@ jobs:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -5296,7 +5444,7 @@ jobs:
         # shrink-only ceiling; the `workspace-lock-freshness` job checks that
         # the lock pins every bare one.
         #
-        # WHICH CREDENTIAL: one org-scoped installation token per job, minted
+        # WHICH CREDENTIAL: at most one installation token per job, minted
         # from the per-repo secret. The org-variable form of the app id
         # resolves only because this repo is public and evaluates to the empty
         # string anywhere else; a job that minted two tokens made it ambiguous
