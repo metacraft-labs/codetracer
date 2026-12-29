@@ -136,6 +136,47 @@ for variable in \
 done
 
 echo '###############################################################################'
+echo "A multiprocessing 'spawn' program: plain python, the old -m launch, ct record"
+echo '###############################################################################'
+
+# `ct record` starts the recorder with `python -c <launcher>`, not `python -m`.
+# A `spawn` child re-imports the program's `__main__` from its file to find
+# the function it runs, so a launch that loses track of the program's file
+# breaks it. The program's own lines must be the same in all three.
+SPAWN_DIR=$(mktemp -d -t codetracer-python-recorder-spawn-XXXXXX)
+cat >"${SPAWN_DIR}/spawn_program.py" <<'SPAWN'
+import multiprocessing as mp
+
+
+def square(x):
+    return x * x
+
+
+if __name__ == "__main__":
+    mp.set_start_method("spawn")
+    with mp.Pool(2) as pool:
+        print("squares:", pool.map(square, range(6)))
+    child = mp.Process(target=square, args=(3,))
+    child.start()
+    child.join()
+    print("child exitcode:", child.exitcode)
+SPAWN
+spawn_lines() { grep -E '^(squares|child exitcode):' || true; }
+SPAWN_PLAIN=$(cd "${SPAWN_DIR}" && "${VENV_DIR}/bin/python" spawn_program.py | spawn_lines)
+SPAWN_OLD=$(cd "${SPAWN_DIR}" && "${VENV_DIR}/bin/python" -m codetracer_python_recorder \
+	--out-dir "${SPAWN_DIR}/old" spawn_program.py | spawn_lines)
+SPAWN_NEW=$(cd "${SPAWN_DIR}" && CODETRACER_PYTHON_INTERPRETER="${VENV_DIR}/bin/python" \
+	"${CT_BIN}" record -o="${SPAWN_DIR}/new" spawn_program.py | spawn_lines)
+echo "plain: ${SPAWN_PLAIN//$'\n'/ | }"
+echo "old -m: ${SPAWN_OLD//$'\n'/ | }"
+echo "ct record: ${SPAWN_NEW//$'\n'/ | }"
+if [[ -z ${SPAWN_PLAIN} || ${SPAWN_PLAIN} != "${SPAWN_OLD}" || ${SPAWN_PLAIN} != "${SPAWN_NEW}" ]]; then
+	echo "error: the spawn program's output differs between plain python, the -m launch and ct record"
+	exit 1
+fi
+rm -rf "${SPAWN_DIR}"
+
+echo '###############################################################################'
 echo "Verifying failure mode when recorder module is missing"
 echo '###############################################################################'
 

@@ -76,6 +76,12 @@ type
     ## recorder when the program is a language runtime (`python -m <module>`).
     exe*: string                  ## "" == no recorder
     args*: seq[string]            ## argv before the recorder's own arguments
+    shownArgs*: seq[string]
+      ## what a message prints in place of ``args``, when ``args`` holds a
+      ## program text; empty == ``args`` itself.  Never executed.
+    fromOverride*: bool
+      ## the recorder's override variable named ``exe``.  ``PATH`` was not
+      ## consulted then, so changing it would change nothing.
 
   RecorderArtifact* = object
     kind*: RecorderArtifactKind
@@ -84,6 +90,8 @@ type
     path*: string       ## resolved absolute path, or "" when not found
     args*: seq[string]
       ## see ``RecorderCommand.args``; ``path`` is then the runtime
+    shownArgs*: seq[string]   ## see ``RecorderCommand.shownArgs``
+    fromOverride*: bool       ## see ``RecorderCommand.fromOverride``
     loaded*: bool
       ## the recorder is a shared object the RUNTIME loads (PHP's
       ## ``codetracer.so``), not a program `ct` runs: there is no
@@ -768,7 +776,11 @@ proc recorderRequirements*(sel: RecorderSelector,
       recorderPath = mcrRecorderExe()
   of raRr, raTtd, raUnknown:
     discard
-  result.add(recorderArtifact(tool, recorderPath, recorderArgs))
+  var artifact = recorderArtifact(tool, recorderPath, recorderArgs)
+  if sel.language == slPython and sel.approach == raInstrumentedRuntime:
+    artifact.shownArgs = pythonRecorder.shownArgs
+    artifact.fromOverride = pythonRecorder.fromOverride
+  result.add(artifact)
 
 proc missingArtifacts*(sel: RecorderSelector,
                        pythonRecorder = RecorderCommand()):
@@ -855,8 +867,10 @@ proc recorderOverrideHint(recorder: RecorderArtifact, which: string): string =
       if recorder.path.len > 0: recorder.path.extractFilename
       else: recorder.label.split(' ')[0]
     return "set " & recorder.envVar & "=/path/to/" & file
-  # A recorder run as a runtime's module is not found on PATH, so PATH cannot
-  # replace it; the runtime's own copy can be.
+  # PATH cannot replace a recorder that the override named...
+  if recorder.fromOverride:
+    return "set " & recorder.envVar & "=/path/to/" & recorder.label
+  # ...nor one run as a runtime's module; the runtime's own copy can be.
   let pathHint =
     if recorder.args.len > 0:
       "install " & which & " for `" & recorder.path & "`"
@@ -896,7 +910,8 @@ proc staleRecorderMessage*(recorderName: string, recorder: RecorderArtifact,
   ##
   ## PURE: the caller runs ``--version``; nothing here touches the machine.
   let exe = (@[if recorder.path.len > 0: recorder.path else: recorder.label] &
-             recorder.args).join(" ")
+             (if recorder.shownArgs.len > 0: recorder.shownArgs
+              else: recorder.args)).join(" ")
   let readableText = readableVersionsText(readable)
   let ctIsBehind = readable.len > 0 and found > max(readable)
   result.add("error: the " & recorderName & " recorder `" & exe &

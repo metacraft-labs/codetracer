@@ -1078,6 +1078,40 @@ suite "the refused-version message names the stale party (#909)":
     check "for `/venv/bin/python`" in text
     check "on PATH" notin text
 
+  test "what a message shows of a recorder is not the program text that starts it":
+    let s = sel(LangPythonDb)
+    let tool = recorderToolFor(s)
+    let viaModule = RecorderCommand(
+      exe: "/venv/bin/python", args: @["-c", "PROGRAM TEXT"],
+      shownArgs: @["-m", "codetracer_python_recorder"])
+    # Started with the text...
+    check recorderInvocation(s, Program, TraceFolder,
+      RecorderOptions(pythonRecorder: viaModule)).args[0 .. 1] == viaModule.args
+    # ...asked for its version with the text, and shown without it.
+    let artifact = recorderRequirements(s, viaModule)[^1]
+    check artifact.args == viaModule.args
+    let text = staleRecorderMessage("Python", artifact, "recorder 0.1",
+                                    "CTFS container", 4, @[5, 6],
+                                    tool.sibling, tool.installHint).join("\n")
+    checkpoint(text)
+    check "`/venv/bin/python -m codetracer_python_recorder --version` reports" in text
+    check "PROGRAM TEXT" notin text
+
+  test "PATH is offered for a recorder found there, not for one the override named":
+    let s = sel(LangPythonDb)
+    let tool = recorderToolFor(s)
+    for fromOverride in [false, true]:
+      checkpoint("from the override: " & $fromOverride)
+      let artifact = recorderRequirements(s, RecorderCommand(
+        exe: "/opt/bin/codetracer-python-recorder",
+        fromOverride: fromOverride))[^1]
+      let text = staleRecorderMessage("Python", artifact, "recorder 0.1",
+                                      "CTFS container", 4, @[5, 6],
+                                      tool.sibling, tool.installHint).join("\n")
+      checkpoint(text)
+      check "set CODETRACER_PYTHON_RECORDER_PATH=" in text
+      check ("first on PATH" in text) == (not fromOverride)
+
   test "a version above what ct reads: ct is out of date, and the advice is to update ct (#909 review)":
     # The recorder is NEWER than this `ct`.  Telling the user the recorder
     # is out of date and to point at "a current" one sends them to replace
