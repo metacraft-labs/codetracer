@@ -45,8 +45,7 @@ proc checkLicenseLocally(rc: RemoteConfig) =
   echo ""
   let replay = nativeReplayExecutable()
   if replay.len == 0:
-    echo "error: ct-native-replay was not found; it decides the licence. " &
-      "Reinstall CodeTracer or set " & NativeReplayPathEnv & "."
+    for line in nativePartMissingLines(): echo line
     quit(1)
   let p = startProcess(replay, args = @["license", "status"],
                        options = {poParentStreams})

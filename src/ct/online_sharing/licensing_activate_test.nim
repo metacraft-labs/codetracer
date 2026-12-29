@@ -18,7 +18,7 @@ import ./remote_config
 import ./licensing_activate
 import ../identity/licensing_session
 
-const ExpectedAssertions = 111
+const ExpectedAssertions = 121
 var counted = 0
 template ck(cond: untyped) =
   inc counted
@@ -321,6 +321,44 @@ suite "ct activate against the licensing server":
                                                 broken, 1_100)
     ck r.exitCode == ActivateExitFailed
     ck r.lines[0].contains("ct-native-replay was not found")
+
+  test "without ct-native-replay the customer is told once what is missing and what to do":
+    # The production installer, on a computer whose PATH does not hold it.
+    let path = getEnv("PATH")
+    let named = getEnv(NativeReplayPathEnv)
+    let empty = getTempDir() / ("ct-no-native-part-" & $getCurrentProcessId())
+    createDir(empty)
+    putEnv("PATH", empty)
+    delEnv(NativeReplayPathEnv)
+    defer:
+      putEnv("PATH", path)
+      if named.len > 0: putEnv(NativeReplayPathEnv, named)
+      removeDir(empty)
+    for answer in [OneStream, NoStream]:
+      let fake = newFakeHttp(@[response(200, answer)])
+      let r = waitFor activateFromLicensingServer(signedInConfig(),
+        fake.asyncTransport(), nativeReplayInstaller(), 1_100)
+      ck r.exitCode == ActivateExitFailed
+      ck r.lines == nativePartMissingLines()
+    # What went wrong before it is still said, first.
+    let fake = newFakeHttp(@[response(503, "")])
+    let r = waitFor activateFromLicensingServer(signedInConfig(),
+      fake.asyncTransport(), nativeReplayInstaller(), 1_100)
+    ck r.exitCode == ActivateExitFailed
+    ck r.lines[0].contains("is unavailable right now")
+    ck r.lines[1 .. ^1] == nativePartMissingLines()
+    ck nativePartMissingLines()[0].contains("ct-native-replay")
+    ck nativePartMissingLines()[1].contains("run `ct activate` again")
+
+  test "a failed install is not said twice":
+    let rc = signedInConfig()
+    let fake = newFakeHttp(@[response(200, OneStream)])
+    let broken: Installer = proc(answer: string; stagedOnly: bool): InstallRun =
+      InstallRun(exitCode: -1, output: "ct-native-replay could not be run")
+    let r = waitFor activateFromLicensingServer(rc, fake.asyncTransport(),
+                                                broken, 1_100)
+    ck r.lines == @["The licence could not be installed: " &
+      "ct-native-replay could not be run"]
 
   test "an answer the installer refuses does not keep a staged renewal waiting":
     let rc = signedInConfig()

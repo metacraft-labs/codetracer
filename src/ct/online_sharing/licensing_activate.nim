@@ -41,6 +41,8 @@ type
   InstallRun* = object
     exitCode*: int
     output*: string
+    missing*: bool
+      ## There is no `ct-native-replay` to run.
 
   Installer* = proc(answer: string; stagedOnly: bool): InstallRun
     ## Runs `ct-native-replay license install`. Injected so a test can supply
@@ -84,15 +86,23 @@ proc nativeReplayExecutable*(): string =
   if result.len == 0:
     result = findExe("ct-native-replay")
 
+func nativePartMissingLines*(): seq[string] =
+  ## What `ct activate` and `ct check-license` say on a computer without
+  ## `ct-native-replay`. It is installed separately, so reinstalling
+  ## CodeTracer may not bring it. Nothing is said about the account's
+  ## licence: only that program can judge one.
+  @["CodeTracer's native replay backend (ct-native-replay) is not installed " &
+      "on this computer. It checks your licence and works under it.",
+    "Install it, then run `ct activate` again. If it is installed already, " &
+      "add it to PATH or set " & NativeReplayPathEnv & " to its full path."]
+
 proc nativeReplayInstaller*(stagedLimitMs = StagedLimitMs;
                             installLimitMs = InstallLimitMs): Installer =
   ## The production installer: `ct-native-replay license install`.
   result = proc(answer: string; stagedOnly: bool): InstallRun =
     let exe = nativeReplayExecutable()
     if exe.len == 0:
-      return InstallRun(exitCode: -1, output:
-        "the CodeTracer replay backend (ct-native-replay) was not found; " &
-        "add it to PATH or point " & NativeReplayPathEnv & " at it")
+      return InstallRun(exitCode: -1, missing: true)
     let args = if stagedOnly: @["license", "install", "--staged-only"]
                else: @["license", "install"]
     try:
@@ -164,6 +174,9 @@ proc reportLines(report: JsonNode; email: string; servedStreams: int): ActivateR
 proc runInstaller(installer: Installer; answer: string; stagedOnly: bool;
                   email: string; servedStreams: int): ActivateResult =
   let run = installer(answer, stagedOnly)
+  if run.missing:
+    return ActivateResult(exitCode: ActivateExitFailed,
+                          lines: nativePartMissingLines())
   var report: JsonNode
   try:
     report = parseJson(run.output.strip())
@@ -284,7 +297,9 @@ proc fetchAndInstall(rc: RemoteConfig; transport: HttpAsyncTransport;
   result = runInstaller(installer, reply.body, false, email, served)
   if result.exitCode == ActivateExitFailed:
     # The answer could not be installed; what is already here still can be.
-    result.lines.add runInstaller(installer, "", true, email, served).lines
+    # Where the reason stops both, it is said once.
+    for line in runInstaller(installer, "", true, email, served).lines:
+      if line notin result.lines: result.lines.add line
 
 proc activateFromLicensingServer*(rc: RemoteConfig; transport: HttpAsyncTransport;
                                   installer: Installer; nowUnix: int64
