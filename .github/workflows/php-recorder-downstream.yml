@@ -168,6 +168,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Clone codetracer at that revision
         uses: metacraft-labs/metacraft-github-actions/git-auth@a190f3a8b37c5a239d88b8c964b6d13f64fbaa0d

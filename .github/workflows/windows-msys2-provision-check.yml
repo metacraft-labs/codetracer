@@ -46,6 +46,8 @@ jobs:
       # it falls back to the REST API. This job does not need submodules, so a
       # shallow default checkout is enough.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       # Cheap and hermetic, and it runs the bounds' own tests on a REAL Windows
       # host rather than only on Linux pwsh. If the negative tests behave

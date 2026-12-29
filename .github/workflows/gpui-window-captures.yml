@@ -107,6 +107,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Sample memory in the background
         # The top processes by resident memory every 15 seconds, to a file this
@@ -632,6 +633,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup db-backend siblings
         uses: ./.github/actions/setup-db-backend-siblings

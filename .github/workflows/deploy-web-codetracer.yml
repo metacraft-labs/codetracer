@@ -352,6 +352,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Resolve the sibling pins this commit specifies
         # The three siblings below are BUILD INPUTS of the bundle this job

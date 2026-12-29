@@ -143,6 +143,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup dev env
         # Nix, and the siblings cloned beside this checkout: bare names at the

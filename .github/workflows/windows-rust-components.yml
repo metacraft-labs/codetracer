@@ -105,6 +105,7 @@ jobs:
           path: wr3-${{ github.run_id }}-${{ github.run_attempt }}/codetracer
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup dev env
         id: dev_env

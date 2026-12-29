@@ -69,6 +69,7 @@ jobs:
             .github/workflows/codetracer.yml
             ci/ci-job-select.sh
           sparse-checkout-cone-mode: false
+          persist-credentials: false
       - id: select
         env:
           JOBS: ${{ inputs.jobs }}
@@ -1072,6 +1073,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup db-backend siblings
         uses: ./.github/actions/setup-db-backend-siblings
@@ -1233,6 +1235,7 @@ jobs:
           # and the image build is `.?submodules=1`.
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Install Nix
         uses: ./.github/actions/setup-nix
@@ -1384,6 +1387,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       # Every authenticated clone is in this block, at the top of the job: the
       # installation token minted above expires an hour after it is minted.
@@ -1704,6 +1708,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup db-backend siblings
         uses: ./.github/actions/setup-db-backend-siblings
@@ -1843,6 +1848,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Install Nix
         uses: ./.github/actions/setup-nix
@@ -1892,6 +1898,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup db-backend siblings
         # ``./ci/build/appimage.sh`` -> ``build_db_backend.sh`` runs
@@ -2177,6 +2184,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Install Nix
         uses: ./.github/actions/setup-nix
@@ -2535,6 +2543,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup dev env
         # windows-diy provisions the DIY Windows toolchain via env.ps1's
@@ -3182,6 +3191,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Install Nix
         # Both legs drive the tests through ``nix develop`` now. On the
@@ -4178,6 +4188,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup dev env
         # ci/test/ct-providers.sh requires three recorder siblings checked out
@@ -4343,6 +4354,7 @@ jobs:
           # suites compile against.
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Clone test-certificates-spec sibling
         # The conformance-vector walker reads the standard's vectors at the
@@ -4882,11 +4894,11 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
       - name: Install Nix and configure private repository authentication
         # The shared action keeps the Git credential in job-scoped headers,
         # scoped to our organization, and removes stale token-bearing rewrites
-        # from reused runner homes. Keep checkout's credentials above: the tag
-        # push authenticates through its repository-local header.
+        # from reused runner homes.
         uses: metacraft-labs/metacraft-github-actions/setup-nix@a190f3a8b37c5a239d88b8c964b6d13f64fbaa0d
         with:
           gh-token: ${{ steps.ci_token.outputs.token }}
@@ -4898,6 +4910,8 @@ jobs:
       - name: Create tag
         if: ${{ github.ref == 'refs/heads/main' }}
         id: tag
+        env:
+          TAG_PUSH_TOKEN: ${{ steps.ci_token.outputs.token }}
         run: |
           YEAR=$(bash -c 'grep "CodeTracerYear\*" src/ct/version.nim | sed "s/.*CodeTracerYear\* = //g"')
           MONTH=$(bash -c "printf '%02d' \$(grep \"CodeTracerMonth\*\" src/ct/version.nim | sed \"s/.*CodeTracerMonth\* = //g\")")
@@ -4907,43 +4921,21 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config init.defaultBranch main
 
-          # `origin` is deliberately NOT re-pointed at a credentialed URL.
-          #
-          # It used to be, at `CODETRACER_PUSH_GITHUB_TOKEN` -- a long-lived
-          # PAT, and the last rotation-bearing GitHub credential in this
-          # workflow. That userinfo could never be the credential that pushed.
-          # The `Checkout` step above runs with `persist-credentials` at its
-          # default of true, so actions/checkout leaves
-          # `http.https://github.com/.extraheader` in `.git/config` carrying
-          # the App installation token, and Git prefers a configured
-          # Authorization header over userinfo in the remote URL.
-          #
-          # That preference is total, not merely a first choice, which is what
-          # makes deleting the line safe rather than a gamble. Against a server
-          # that answers 401, `git push` retries with the SAME header and then
-          # gives up; the userinfo is never put on the wire at all, so it is not
-          # a fallback either. (Reproducible without any real credential: point
-          # a checkout at a local HTTP server with both an `extraHeader` and
-          # userinfo configured, and read the `Authorization` it receives.)
-          #
-          # So the App token was already performing this push, and removing the
-          # rewrite changes which credential authenticates not at all -- it only
-          # stops expanding a PAT into `.git/config` on a self-hosted runner
-          # that reuses its workspace. `persist-credentials` must therefore STAY
-          # enabled on the checkout above: here the persisted header is
-          # load-bearing, which is the opposite of the situation in most jobs.
+          # The push asks this helper for the App token. git gets the text of
+          # the helper on its command line, with the variable's name in it; the
+          # token itself goes through the helper's output.
           #
           # VERIFIED 2026-08, for whoever runs the next release. The
           # metacraft-labs-ci-token-provider App installation (app id 3115338)
           # carries `contents: write` at the org level -- confirmed against
           # `GET /orgs/metacraft-labs/installations`. `create-github-app-token`
-          # is asked above for `contents: write` on this repository, and the
-          # persisted `extraheader` push below authenticates with that token.
-          # If the tag push nonetheless 403s, re-check that permission
-          # set (it may have been narrowed) rather than reintroducing a PAT --
-          # the old PAT was already inert and restoring it would not help.
+          # is asked above for `contents: write` on this repository. If the tag
+          # push nonetheless 403s, re-check that permission set (it may have
+          # been narrowed) rather than reintroducing a PAT.
+          # shellcheck disable=SC2016 # expanded by the shell git starts
+          helper='!f() { test "$1" = get && printf "username=x-access-token\npassword=%s\n" "$TAG_PUSH_TOKEN"; }; f'
           git tag -a "$YEAR.$MONTH.$BUILD" -m "Release $YEAR.$MONTH.$BUILD" || echo "Tag already exists"
-          (git push origin "$YEAR.$MONTH.$BUILD" && echo "tag=$YEAR.$MONTH.$BUILD" >> $GITHUB_OUTPUT) || echo "Tag already exists"
+          (git -c credential.helper= -c credential.helper="$helper" push origin "$YEAR.$MONTH.$BUILD" && echo "tag=$YEAR.$MONTH.$BUILD" >> $GITHUB_OUTPUT) || echo "Tag already exists"
 
   release-resources:
     # Packs resources/ for the release and hands it to sign-release-resources.
@@ -5161,6 +5153,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Install Nix and configure private repository authentication
         # The shared action keeps the Git credential in job-scoped headers,
@@ -5621,6 +5614,12 @@ jobs:
         # python3 and PyYAML.
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: python3 ci/test/late-clone-token-test.py
+
+      - name: Every checkout says persist-credentials false
+        # A step that needs a token takes it in its own `env:`. python3 and
+        # PyYAML.
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 ci/test/checkout-credential-test.py
 
       - name: Every pin of the release key names the committed key
         # The committed public key, RELEASE_KEY_FINGERPRINT in this workflow and
@@ -6085,6 +6084,7 @@ jobs:
         with:
           submodules: false
           fetch-depth: 2
+          persist-credentials: false
 
       - name: Which lock store does CI read?
         id: store

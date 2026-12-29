@@ -484,6 +484,7 @@ jobs:
           ref: ${{ github.sha }}
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Resolve the codetracer revision under test
         # SIBLING PINNING (2026-11-24). Every repo this gate clones is pinned by

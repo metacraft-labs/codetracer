@@ -46,6 +46,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Clone codetracer-trace-format-nim sibling
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev

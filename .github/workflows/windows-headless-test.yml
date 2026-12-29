@@ -79,6 +79,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Disable TTD validation for the Windows DIY bootstrap
         # setup-dev-env (windows-diy) sources env.ps1 inside the composite;

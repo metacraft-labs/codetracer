@@ -81,6 +81,7 @@ jobs:
         with:
           submodules: false
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Verify the checkout is a Git repository
         # actions/checkout falls back to downloading a tarball over the REST

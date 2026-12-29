@@ -86,6 +86,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Install Nix
         uses: ./.github/actions/setup-nix

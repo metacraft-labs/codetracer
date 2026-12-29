@@ -62,6 +62,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Read the isonim-gpui pin
         # The ONE pin this repo keeps for isonim-gpui is flake.lock's; the

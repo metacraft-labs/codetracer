@@ -88,6 +88,7 @@ jobs:
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup dev env and the db-backend siblings
         # Installs Nix (with the Attic substituter/keys) and clones the
