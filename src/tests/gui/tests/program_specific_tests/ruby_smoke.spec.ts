@@ -22,7 +22,7 @@ test.describe("ruby_smoke — basic debugging workflow", () => {
   test("editor opens at entry point with execution-pointer arrow", async ({ ctPage }) => {
     await readyOnEntry(ctPage);
     await expect(
-      ctPage.locator(".monaco-editor .gutter:has(> .gutter-highlight-active)"),
+      ctPage.locator(".monaco-editor .line-numbers:has(.gutter-highlight-active)"),
     ).toBeVisible({ timeout: 5_000 });
   });
 

@@ -119,7 +119,7 @@ type
 
 const DesktopDockDimensions* = DockDimensions(
   borderWidth: 4, borderGrabWidth: 8, headerHeight: 32,
-  minItemWidth: 10, minItemHeight: 0, componentMinSize: 200)
+  minItemWidth: 10, minItemHeight: 0, componentMinSize: 50)
   ## The dimensions the desktop's GoldenLayout runs with:
   ## `src/config/default_layout.json`'s `borderWidth`, the grab width and
   ## header height `layout.initLayout` sets before loading a layout (8, and
@@ -127,12 +127,9 @@ const DesktopDockDimensions* = DockDimensions(
   ## minimum sizes (`ResolvedLayoutConfig.Dimensions.defaults`). The native
   ## renderer reads the ones the window's layout config actually carries.
   ##
-  ## `componentMinSize` is CodeTracer's, not GoldenLayout's: on every
-  ## `stateChanged` the desktop sets each component item's `minSize` to
-  ## 200 px (`layout.enforceMinStackWidth`). Its 50 px for a column is never
-  ## taken — it tests `isColumn` on the GoldenLayout instance, which has no
-  ## such field — so a pane's minimum is 200 px across a row and down a
-  ## column alike.
+  ## `componentMinSize` is CodeTracer's, not GoldenLayout's: `MIN_STACK_PX`
+  ## in `layout.nim` is 50 px, enforced on every `stateChanged` via
+  ## `enforceMinStackWidth`. Both rows and columns use 50 px.
 
 proc elem(kind: DockElemKind; tag: string; classes: openArray[string];
           width = -1; height = -1; leaf = -1; x = -1; y = -1): DockElem =

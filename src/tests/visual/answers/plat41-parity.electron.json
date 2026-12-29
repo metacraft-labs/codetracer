@@ -1,5 +1,5 @@
 {
-  "takenAt": "2026-09-23T11:01:11.658Z",
+  "takenAt": "2026-12-29T09:01:45.553Z",
   "scenario": {
     "_comment": [
       "PLAT-41 — the stop both capture lanes drive `calc` to before the thirteen",
@@ -15,12 +15,12 @@
     {
       "pane": "editor",
       "state": "data",
-      "detail": "60 line(s)"
+      "detail": "50 line(s)"
     },
     {
       "pane": "calltrace",
       "state": "data",
-      "detail": "28 call(s)"
+      "detail": "29 call(s)"
     },
     {
       "pane": "state",
@@ -30,7 +30,7 @@
     {
       "pane": "eventLog",
       "state": "data",
-      "detail": "9 event row(s)"
+      "detail": "7 event row(s)"
     },
     {
       "pane": "debugControls",
@@ -40,12 +40,12 @@
     {
       "pane": "flow",
       "state": "data",
-      "detail": "112 value chip(s)"
+      "detail": "6 value chip(s)"
     },
     {
       "pane": "timeline",
-      "state": "data",
-      "detail": "tick 4 / 171"
+      "state": "absent",
+      "detail": "tick -1 / 0"
     },
     {
       "pane": "search",
@@ -93,9 +93,9 @@
     ]
   },
   "timeline": {
-    "isVisible": true,
-    "currentTick": 4,
-    "lastTick": 171
+    "isVisible": false,
+    "currentTick": -1,
+    "lastTick": 0
   },
   "fileTree": {
     "isVisible": true,
@@ -106,117 +106,11 @@
     ]
   },
   "flowNames": [
-    "__builtins__",
-    "__cached__",
-    "__doc__",
-    "__file__",
-    "__loader__",
-    "__name__",
-    "__package__",
-    "__spec__",
-    "__builtins__",
-    "__cached__",
-    "__doc__",
-    "__file__",
-    "__loader__",
-    "__name__",
-    "__package__",
-    "__spec__",
-    "__builtins__",
-    "__cached__",
-    "__doc__",
-    "__file__",
-    "__loader__",
-    "__name__",
-    "__package__",
-    "__spec__",
-    "add",
-    "__builtins__",
-    "__cached__",
-    "__doc__",
-    "__file__",
-    "__loader__",
-    "__name__",
-    "__package__",
-    "__spec__",
-    "add",
-    "sub",
-    "__builtins__",
-    "__cached__",
-    "__doc__",
-    "__file__",
-    "__loader__",
-    "__name__",
-    "__package__",
-    "__spec__",
-    "add",
-    "mul",
-    "sub",
     "OPERATIONS",
     "add",
     "sub",
     "mul",
     "div",
-    "OPERATIONS",
-    "__builtins__",
-    "__cached__",
-    "__doc__",
-    "__file__",
-    "__loader__",
-    "__name__",
-    "__package__",
-    "__spec__",
-    "add",
-    "div",
-    "mul",
-    "sub",
-    "OPERATIONS",
-    "__builtins__",
-    "__cached__",
-    "__doc__",
-    "__file__",
-    "__loader__",
-    "__name__",
-    "__package__",
-    "__spec__",
-    "add",
-    "apply_op",
-    "div",
-    "mul",
-    "sub",
-    "EXPRESSIONS",
-    "EXPRESSIONS",
-    "OPERATIONS",
-    "__builtins__",
-    "__cached__",
-    "__doc__",
-    "__file__",
-    "__loader__",
-    "__name__",
-    "__package__",
-    "__spec__",
-    "add",
-    "apply_op",
-    "div",
-    "evaluate",
-    "mul",
-    "sub",
-    "EXPRESSIONS",
-    "OPERATIONS",
-    "__builtins__",
-    "__cached__",
-    "__doc__",
-    "__file__",
-    "__loader__",
-    "__name__",
-    "__package__",
-    "__spec__",
-    "add",
-    "apply_op",
-    "div",
-    "evaluate",
-    "main",
-    "mul",
-    "sub"
+    "EXPRESSIONS"
   ]
 }

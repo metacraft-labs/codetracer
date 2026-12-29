@@ -1,4 +1,14 @@
 # Codebase insights
+- 2026-12-28: `window.toggleTracepoint(path, line)` (ui_js.nim:6962) calls
+  `data.ui.editors[path].toggleTrace(...)` without a nil guard. If the file has
+  not been opened as an editor tab yet, `data.ui.editors[path]` is `undefined`
+  and `toggleTrace` crashes at `editorUI.lastTraceToggleTime` (trace.nim:2393).
+  Nim fix needed: add a nil check in `toggleTracepoint` and open the tab when
+  `data.ui.editors[path]` is nil. Test-side workaround: open the file via the
+  filesystem pane before calling `toggleTracepoint`. See
+  src/tests/gui/tests/editor/tracepoints.spec.ts `openFileViaFilesystem`.
+  Also: `glyphMarksOn` reads from `data.services.editor.active`, so the target
+  file must be the active editor for glyph checks to see its decorations.
 - 2026-07-04: macOS reprobuild monitoring cannot safely byte-copy Apple
   platform binaries into sandbox tool directories. SIP/system binaries such as
   `/usr/bin/iconutil`, `/usr/bin/hdiutil`, `/usr/bin/sw_vers`, and

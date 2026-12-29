@@ -11,7 +11,7 @@
 #         NEXTEST_TEST_THREADS / RUST_TEST_THREADS from the grant and caps an
 #         explicit -j
 #   rq1   `runquota run --width 1 --`  a command pinned to one worker
-#                                  (playwright --workers=1)
+#                                  (playwright --workers=$CODETRACER_TEST_WORKERS, default 1)
 #   rqj   `runquota jobserver --`  tools that follow a make jobserver
 #                                  (cargo build)
 #
@@ -1227,7 +1227,18 @@ ensure-storybook-static *args:
   done
 
   if [ "$needs_storybook" -eq 1 ]; then
-    just storybook-build
+    # When CODETRACER_SKIP_INFRA_TESTS=1 and the static tree already exists,
+    # skip the storybook rebuild.  storybook-build runs `repro build` as a
+    # recipe-outputs step; that compilation can fail on a workspace whose
+    # sibling repro.nim files use a newer reprobuild API than the installed
+    # binary.  The static tree is sufficient for the storybook spec files that
+    # remain in the testIgnore-exempt suite under CODETRACER_SKIP_INFRA_TESTS.
+    if [ "${CODETRACER_SKIP_INFRA_TESTS:-0}" = "1" ] && \
+       [ -f storybook/storybook-static/index.html ]; then
+      : # already built; skip for infra-skipped run
+    else
+      just storybook-build
+    fi
   fi
 
 serve-docs hostname="localhost" port="3000":
@@ -1674,6 +1685,49 @@ test-hcr-launch-under-hcr *args:
 # neither claimed, and one that passed with its subject absent.
 test-hcr-launch-arms *args:
   bash scripts/hcr6-launch-arms.sh {{args}}
+
+# Open the Playwright UI mode against the current desktop session.
+# On Linux, requires a running display server ($DISPLAY must be set).
+# Accepts optional spec-file arguments to pre-filter the test list.
+# `build-once` runs as a prereq so frontend changes are compiled first (task #317).
+# Siblings are NOT rebuilt here — run `just build-siblings` first if needed.
+[positional-arguments]
+test-gui-ui *args: build-once
+  #!/usr/bin/env bash
+  set -e
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*|*_NT*)
+      ;;
+    *)
+      if [ -z "${DISPLAY:-}" ]; then
+        echo "Error: \$DISPLAY is not set. Run this from a desktop session." >&2
+        exit 1
+      fi
+      ;;
+  esac
+  bash "${CODETRACER_REPO_ROOT_PATH}/ci/lib/npm-install.sh" "${CODETRACER_REPO_ROOT_PATH}/src/tests/gui"
+  cd "${CODETRACER_REPO_ROOT_PATH}/src/tests/gui"
+  npx tsc --noEmit
+  # Playwright's --ui mode opens its own browser window using an internal
+  # registry lookup that ignores PLAYWRIGHT_BROWSERS_PATH's layout when the
+  # revision number embedded in playwright-core doesn't match what the nix
+  # package provides.  Build a thin overlay directory with a symlink at the
+  # exact revision path playwright-core expects, pointing at the real binary.
+  _PW_UI_OVERLAY="$(mktemp -d)"
+  _PW_SRC="${PLAYWRIGHT_BROWSERS_PATH:-}"
+  if [ -n "$_PW_SRC" ]; then
+    # Ask playwright-core which revision it wants.
+    _EXPECTED_PATH="$(node -e "process.stdout.write(require('./node_modules/playwright-core').chromium.executablePath())" 2>/dev/null || true)"
+    # Glob for the actual nix chrome wrapper (avoids find which may not traverse
+    # nix-store directories with --maxdepth reliably).
+    _ACTUAL_BIN="$(ls "${_PW_SRC}"/chromium-[0-9]*/*/chrome 2>/dev/null | grep -v headless | head -1 || true)"
+    if [ -n "$_EXPECTED_PATH" ] && [ -n "$_ACTUAL_BIN" ]; then
+      mkdir -p "$(dirname "$_EXPECTED_PATH" | sed "s|^$_PW_SRC|$_PW_UI_OVERLAY|")"
+      ln -sf "$_ACTUAL_BIN" "$(echo "$_EXPECTED_PATH" | sed "s|^$_PW_SRC|$_PW_UI_OVERLAY|")"
+      export PLAYWRIGHT_BROWSERS_PATH="$_PW_UI_OVERLAY"
+    fi
+  fi
+  CODETRACER_DEV_TOOLS=0 PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true npx playwright test --ui "$@"
 
 # Run GUI tests with windows visible on the current desktop session.
 # On Linux, requires a running display server ($DISPLAY must be set).
@@ -2570,11 +2624,11 @@ test-e2e *args:
   # this recipe, so the whole suite is type-checked once per run, whatever
   # subset of it the arguments select.
   npx tsc --noEmit
-  CODETRACER_DEV_TOOLS=0 {{rq1}} npx playwright test --workers=1 "$@"
+  CODETRACER_DEV_TOOLS=0 {{rq1}} npx playwright test --workers="${CODETRACER_TEST_WORKERS:-1}" "$@"
 
 dev-tools-test-e2e *args:
   cd ${CODETRACER_REPO_ROOT_PATH}/src/tests/gui && \
-    CODETRACER_DEV_TOOLS=1 {{rq1}} npx playwright test --workers=1 \
+    CODETRACER_DEV_TOOLS=1 {{rq1}} npx playwright test --workers="${CODETRACER_TEST_WORKERS:-1}" \
       {{args}}
 
 # Show accumulated test timing statistics.
