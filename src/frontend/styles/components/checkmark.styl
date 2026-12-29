@@ -18,6 +18,7 @@
  *
  *   status    fill                       border                mark
  *   default   surface/primary/default    border/primary        icon/primary/default
+ *             (dark theme: surface/primary/secondary, D-140 — see below)
  *   hover     surface/primary/default-…  border/primary/hover  icon/primary/default
  *   focused   none                       border/contrast       icon/primary/default
  *   disabled  surface/primary/disabled   none                  icon/primary/disabled
@@ -55,7 +56,12 @@ CHECKMARK_BAR_24 = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/
   --ct-checkmark-check: CHECKMARK_CHECK_16
   --ct-checkmark-bar: CHECKMARK_BAR_16
 
-  --ct-checkmark-bg: colors-ui-surface-primary-default
+  // D-140: in the dark theme the empty box takes the panel's own shade,
+  // `surface/primary/secondary`, so only its outline shows.  The Figma
+  // page's `surface/primary/default` is the canvas colour there (#1B1B1B),
+  // and on a panel the box read as a hole (Nikolay, 2026-12-29: "the check
+  // fill is too dark").  The light theme keeps `surface/primary/default`.
+  --ct-checkmark-bg: by-mode(colors-ui-surface-primary-secondary, colors-ui-surface-primary-default)
   --ct-checkmark-border: colors-ui-border-primary
   --ct-checkmark-icon: colors-ui-icon-primary-default
 
