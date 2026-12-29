@@ -50,8 +50,8 @@
 #     git (65)  awk (9)  node (7)  diff (6)  python3 (4)  nimsuggest (2)
 #     timeout (1)  sha256sum (1)  plus shellcheck and bash themselves
 #
-# and NOT `nix`, `jq`, `yq` or `cargo`, which appear nowhere in command
-# position in that set.
+# `ci/test/ci-job-select-test.sh` adds `jq` and `yq` through the script it runs.
+# NOT `nix` or `cargo`, which appear nowhere in command position in that set.
 #
 # THAT RULE HAS ONE BLIND SPOT AND IT HAS NOW COST A RED LANE: a rule about
 # COMMANDS cannot see a LIBRARY. `python3` is in command position and PyYAML
@@ -142,6 +142,11 @@ pkgs.mkShell {
     # traces in Git LFS: without git-lfs on PATH, a checkout of the submodule
     # and every `git status` over it fail ("git-lfs: command not found").
     git-lfs
+
+    # `ci/ci-job-select.sh`, which `ci/test/ci-job-select-test.sh` runs, reads
+    # codetracer.yml with the Go `yq` (`-o=json`) and `jq`.
+    jq
+    yq-go
 
     # `ci/test/envrc-flake-overrides-plugin-test.sh` runs the committed .envrc
     # under the real direnv and its stdlib, to prove a plugin that fails to

@@ -47,7 +47,6 @@ EXCEPTIONS = [
     (CI + "release.yml", r"direnv allow ", ALLOW),
     (CI + "cross-repo-tests.yml", r'^RAW="\$\(nix develop "\$CLONE_DIR"', READS),
     (CI + "cross-repo-tests.yml", r"cd '\$CLONE_DIR' && cargo build", "CLONE_DIR is codetracer-shell-recorders in this job"),
-    (CI + "visual-replay-tools.yml", r"record-runtime-closure\.sh", "writes store paths to a file in the checkout and builds nothing"),
     ("ci/setup-rr-backend.sh", r"^git submodule --quiet init$", "prints nothing"),
     ("ci/test/visual-replay-private-cargo-preflight.sh", r"^cargo fetch .* 2>&1$", "read into a variable, which goes through the wrapper"),
     ("ci/setup-rr-backend.sh", r'^raw="\$\(nix develop "\$\{CLONE_DIR\}"', READS),

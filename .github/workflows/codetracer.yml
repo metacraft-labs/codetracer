@@ -1272,33 +1272,14 @@ jobs:
       CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
       CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
-  visual-replay-tools:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['visual-replay-tools']) }}
-    needs: select
-    # The job is in visual-replay-tools.yml: ct-native-replay, ct_gfx_player
-    # and ct-mcr, once per run and in parallel with ct-build, for GPUI shard 1
-    # and the TUI shard that opens a visual recording. The shards need it but
-    # run without it (`needs.ct-build.result` below): a missing artifact makes
-    # them build the tools themselves, as before.
-    uses: ./.github/workflows/visual-replay-tools.yml
-    secrets:
-      ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
-      ATTIC_TOKEN: ${{ github.event_name != 'pull_request' && secrets.ATTIC_TOKEN || '' }}
-      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-
   tui-tests:
     # The job is in tui-tests.yml; it takes ct from ct-build. The shards that
-    # use the visual replay tools wait for visual-replay-tools' artifact
-    # themselves (ci/wait-for-run-artifact.sh): as a `needs` it held every
-    # shard back until the tools job ended, 43 minutes after ct-build in run
-    # 44384977215.
+    # use the visual replay tools build them.
     needs: [select, ct-build]
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['tui-tests']) && (!cancelled() && needs.ct-build.result == 'success') }}
     permissions:
       contents: read
       id-token: write
-      actions: read
     uses: ./.github/workflows/tui-tests.yml
     secrets:
       ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
@@ -1310,14 +1291,13 @@ jobs:
 
   scenario-lanes:
     # The job is in scenario-lanes.yml: the desktop and Firefox scenario lanes,
-    # in shards. It takes ct from ct-build; its legs wait for
-    # visual-replay-tools' artifact themselves (ci/wait-for-run-artifact.sh).
+    # in shards. It takes ct from ct-build; each leg builds the visual
+    # replay tools.
     needs: [select, ct-build]
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['scenario-lanes']) && (!cancelled() && needs.ct-build.result == 'success') }}
     permissions:
       contents: read
       id-token: write
-      actions: read
     uses: ./.github/workflows/scenario-lanes.yml
     secrets:
       ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
@@ -1491,16 +1471,12 @@ jobs:
 
   gpui-window-captures:
     # The job is in gpui-window-captures.yml; it takes ct from ct-build. The shards that
-    # use the visual replay tools wait for visual-replay-tools' artifact
-    # themselves (ci/wait-for-run-artifact.sh): as a `needs` it held every
-    # shard back until the tools job ended, 43 minutes after ct-build in run
-    # 44384977215.
+    # use the visual replay tools build them.
     needs: [select, ct-build]
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['gpui-window-captures']) && (!cancelled() && needs.ct-build.result == 'success') }}
     permissions:
       contents: read
       id-token: write
-      actions: read
     uses: ./.github/workflows/gpui-window-captures.yml
     secrets:
       ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}

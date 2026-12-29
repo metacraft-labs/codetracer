@@ -25,8 +25,6 @@ on:
 permissions:
   contents: read
   id-token: write
-  # ci/wait-for-run-artifact.sh lists this run's artifacts and jobs.
-  actions: read
 
 jobs:
   gpui-window-captures:
@@ -50,7 +48,11 @@ jobs:
     # before them, then 40 minutes of captures, ~300 of ~1,400). The captures
     # are now dealt over shards 3-20 and judged by `ctf-p1b-gpui-layout`; the
     # emulators run on shard 2.
-    timeout-minutes: 150
+    # A shard that uses the visual replay tools (shard 1 always does) builds
+    # them: 50 minutes cold in run 45822112077, 40 of them ct_cli's release
+    # compile, which ran past two hours on a loaded host (run 46108428242).
+    # 133 + 50 is 183m, and 133 + 130 is 263m on such a host; 300m covers both.
+    timeout-minutes: 300
     # The GPUI scenario lane does not fit one 90-minute job (70 runs at about
     # 6 minutes each, run 43806398582), so it runs as 20 shards: 10 left each
     # shard about 8 runs of 5-11 minutes, about 55 minutes before a cold
@@ -322,7 +324,7 @@ jobs:
         # moved gpui/visual-replay-video-player from shard 1 to shard 5, which
         # restored no tools, and it failed "MISSING-PREREQ SKIP: the visual
         # replay player (ct_gfx_player) is not installed" (run 44874859112).
-        # Shard 1 still takes the tools for its window captures.
+        # Shard 1 also builds the tools, for its window captures.
         if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
         id: player
         run: |
@@ -335,7 +337,6 @@ jobs:
           native="$(nix develop .#devShells.x86_64-linux.default --command bash ci/test/scenario-slice-uses-stage.sh gpui "${{ matrix.shard }}/20" native-recording | tail -n 1)"
           [[ $native =~ ^needed=(true|false)$ ]] || { echo "scenario-slice-uses-stage printed '${native}', not needed=true|false" >&2; exit 1; }
           echo "native=${native#needed=}" | tee -a "$GITHUB_OUTPUT"
-          if [ "${{ matrix.shard }}" = 1 ]; then echo "tools=true"; else echo "tools=${result#needed=}"; fi | tee -a "$GITHUB_OUTPUT"
 
       - name: Refresh the GitHub token for the rr setup
         # The token minted at the top can be over an hour old here.
@@ -351,7 +352,7 @@ jobs:
         # `ct-native-replay record` under rr and the scenario replays it
         # (src/frontend/tui/tests/fixtures/native_recording.nim): rr on the
         # PATH and ct-native-replay built, as `test-ui-tests-rr` sets them up
-        # for its native lanes. Before the visual replay tools are restored,
+        # for its native lanes. Before the visual replay tools are built,
         # because this clones ../codetracer-native-backend afresh. Only on the
         # shard whose slice holds such a scenario.
         # ci/test/native-recording-suites-run-where-rr-is-test.py fails a job
@@ -372,54 +373,19 @@ jobs:
             fi
           done
 
-      - name: Wait for the visual replay tools
-        # The tools job runs beside ct-build and is not a `needs` of this
-        # job, so that the shards that do not use its tools start when
-        # ct-build ends. This one waits for its artifact here, after its own
-        # provisioning, which normally outlasts the tools job; when the job
-        # failed, or the bound passes, it does not wait and the restore below
-        # is skipped, so ci/test/visual-replay-tools.sh builds the tools here.
-        if: ${{ !cancelled() && steps.ct.outcome == 'success' && steps.player.outputs.tools == 'true' }}
-        id: vr_wait
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: nix develop .#ci --command bash ci/wait-for-run-artifact.sh visual-replay-tools "visual-replay-tools /" 3600
-
-      - name: Restore the visual replay tools from the visual-replay-tools job
-        # ct-native-replay, ct_gfx_player and ct-mcr, built once per run in
-        # parallel with ct-build (visual-replay-tools.yml), rather than in this
-        # job (about 22 minutes for ct-mcr alone in GPUI shard 1 of run
-        # 44269676398). Best effort: when the artifact is missing or short,
-        # ci/test/visual-replay-tools.sh builds them here as before.
-        if: ${{ !cancelled() && steps.ct.outcome == 'success' && steps.player.outputs.tools == 'true' && steps.vr_wait.outcome == 'success' }}
-        id: vr_tools
-        continue-on-error: true
-        uses: actions/download-artifact@v4
+      - name: Build the visual replay tools for this shard
+        # For the slice's visual-recording scenarios, which read
+        # CODETRACER_CT_GFX_PLAYER_CMD and the test licence from the job's
+        # environment, and for shard 1's window captures. A failure here
+        # fails the step only where a scenario needs the tools: shard 1's
+        # other captures run without them, and plat59 builds them again or
+        # fails by name.
+        if: ${{ !cancelled() && steps.ct.outcome == 'success' && (matrix.shard == 1 || steps.player.outputs.needed == 'true') }}
+        continue-on-error: ${{ steps.player.outputs.needed != 'true' }}
+        uses: ./.github/actions/provide-visual-replay-tools
         with:
-          name: visual-replay-tools
-          path: ${{ runner.temp }}/visual-replay-tools
-
-      - name: Unpack the visual replay tools
-        if: ${{ !cancelled() && steps.ct.outcome == 'success' && steps.player.outputs.tools == 'true' && steps.vr_tools.outcome == 'success' }}
-        continue-on-error: true
-        run: |
-          bash ci/unpack-ct-build-products.sh "${RUNNER_TEMP}/visual-replay-tools" visual-replay-tools.tar.gz
-          echo "CT_VISUAL_REPLAY_TOOLS_PREBUILT=1" >>"$GITHUB_ENV"
-          # plat45's featureless shim, when the tools job packed it.
-          if [ -e ../isonim-gpui/rust/target/debug/libgpui_nim_shim.so ]; then
-            echo "CT_GPUI_FEATURELESS_SHIM_PREBUILT=1" >>"$GITHUB_ENV"
-          fi
-
-      - name: Build the visual replay player for this shard's visual-recording scenarios
-        # The stage reads CODETRACER_CT_GFX_PLAYER_CMD and the test licence
-        # helper from this env file; with the tools restored above it reuses
-        # them, else it builds them.
-        if: ${{ !cancelled() && steps.ct.outcome == 'success' && steps.player.outputs.needed == 'true' }}
-        run: |
-          nix develop .#devShells.x86_64-linux.default --command bash ci/test/visual-replay-tools.sh "$RUNNER_TEMP/visual-replay.env"
-          # shellcheck disable=SC1091
-          ( . "$RUNNER_TEMP/visual-replay.env"; env | grep -E '^(CODETRACER_|CT_)' ) >> "$GITHUB_ENV"
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
       - name: Build the windowed GPUI front-end the scenario lane opens
         # Linked here, against the restored shim, because the front-end pins
@@ -504,8 +470,9 @@ jobs:
         # `ctf-p1b-gpui-layout` job below judges the union of the shares
         # against the web layout. Bounded here so a slow share fails by name:
         # ~10 minutes of windows plus the story host's and the capture
-        # driver's builds; the shards' other steps finish within 88m, which
-        # leaves 62 of the job's 150
+        # driver's builds; the shards' other steps finish within 88m, and
+        # those of a shard that builds the visual replay tools within 218m,
+        # which leaves 82 of the job's 300
         # (ci/test/ctf-p1b-gpui-capture-shards-test.sh holds both).
         id: ctf_p1b
         if: ${{ !cancelled() && steps.ct.outcome == 'success' && matrix.shard >= 3 }}
