@@ -318,6 +318,41 @@ pub struct BackendManager {
     replay_slots: Vec<ReplaySlot>,
     /// The next `seq` for the manager's own requests to a restarted replay.
     next_internal_seq: i64,
+    /// Directory of this manager's replay sockets (`<id>.sock`) in unit
+    /// tests.  Production always uses `<tmp>/session-manager/<pid>`; a test
+    /// manager gets a folder of its own below it, so two managers in one
+    /// process cannot bind or remove the same path.
+    #[cfg(all(test, unix))]
+    test_replay_socket_dir: TestReplaySocketDir,
+}
+
+/// The replay-socket directory of one unit-test manager: named on first use,
+/// removed with the manager.  It lies below the production directory, so it
+/// follows CodeTracer's temporary folder and stays short enough for a socket.
+#[cfg(all(test, unix))]
+#[derive(Debug, Default)]
+struct TestReplaySocketDir(std::sync::OnceLock<PathBuf>);
+
+#[cfg(all(test, unix))]
+impl TestReplaySocketDir {
+    fn path(&self) -> Result<PathBuf, Box<dyn Error>> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        if let Some(dir) = self.0.get() {
+            return Ok(dir.clone());
+        }
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = BackendManager::production_replay_socket_dir()?.join(format!("t{n}"));
+        Ok(self.0.get_or_init(|| dir).clone())
+    }
+}
+
+#[cfg(all(test, unix))]
+impl Drop for TestReplaySocketDir {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.get() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
 }
 
 /// Check whether `path` is a file whose first 5 bytes match the CTFS magic
@@ -436,6 +471,32 @@ async fn accept_unless_exited<T>(
 // TODO: cleanup on exit
 // TODO: Handle signals
 impl BackendManager {
+    /// Production replay-socket directory: `<tmp>/session-manager/<pid>`.
+    ///
+    /// Kept as its own function so the production path stays the historical
+    /// join, byte for byte, whether or not a unit-test manager overrides it.
+    #[cfg(unix)]
+    fn production_replay_socket_dir() -> Result<PathBuf, Box<dyn Error>> {
+        Ok(CODETRACER_PATHS
+            .lock()?
+            .tmp_path
+            .join("session-manager")
+            .join(std::process::id().to_string()))
+    }
+
+    /// Directory of this manager's replay sockets (`<id>.sock`).
+    #[cfg(unix)]
+    fn replay_socket_dir(&self) -> Result<PathBuf, Box<dyn Error>> {
+        #[cfg(test)]
+        {
+            self.test_replay_socket_dir.path()
+        }
+        #[cfg(not(test))]
+        {
+            Self::production_replay_socket_dir()
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Legacy single-client constructor — UNCHANGED from the original code.
     // -----------------------------------------------------------------------
@@ -454,6 +515,8 @@ impl BackendManager {
             manager_receiver: None,
             manager_sender: None,
             daemon_state: None,
+            #[cfg(all(test, unix))]
+            test_replay_socket_dir: TestReplaySocketDir::default(),
         }));
 
         let res1 = res.clone();
@@ -816,6 +879,8 @@ impl BackendManager {
                 next_daemon_seq: DAEMON_SEQ_BASE,
                 self_ref: std::sync::Weak::new(),
             }),
+            #[cfg(all(test, unix))]
+            test_replay_socket_dir: TestReplaySocketDir::default(),
         }));
 
         // Channel for the per-client read tasks to forward (client_id, message)
@@ -2874,13 +2939,7 @@ impl BackendManager {
         cmd: &str,
         args: &[&str],
     ) -> Result<(UnboundedSender<Value>, UnboundedReceiver<Value>), Box<dyn Error>> {
-        let socket_dir: std::path::PathBuf;
-        {
-            let path = &CODETRACER_PATHS.lock()?.tmp_path;
-            socket_dir = path
-                .join("session-manager")
-                .join(std::process::id().to_string());
-        }
+        let socket_dir = self.replay_socket_dir()?;
 
         create_dir_all(&socket_dir).await?;
 
@@ -3216,12 +3275,7 @@ impl BackendManager {
         }
         #[cfg(unix)]
         {
-            let socket = CODETRACER_PATHS
-                .lock()?
-                .tmp_path
-                .join("session-manager")
-                .join(std::process::id().to_string())
-                .join(format!("{id}.sock"));
+            let socket = self.replay_socket_dir()?.join(format!("{id}.sock"));
             match remove_file(socket).await {
                 Ok(()) => {}
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -5408,7 +5462,9 @@ impl BackendManager {
                 self.send_py_structured_error(
                     seq,
                     "ct/py-add-tracepoint",
-                    &format!("add_tracepoint({source_path:?}) anchor drifted: source file not found"),
+                    &format!(
+                        "add_tracepoint({source_path:?}) anchor drifted: source file not found"
+                    ),
                     json!({
                         "errorKind": "anchor_drift",
                         "anchorStatus": "unmatched",
@@ -5434,11 +5490,8 @@ impl BackendManager {
                         } => (*resolved_line as isize) - (*original_line as isize),
                         _ => 0,
                     };
-                    anchor_status_meta = Some((
-                        resolution.status_str().to_string(),
-                        resolved_line,
-                        delta,
-                    ));
+                    anchor_status_meta =
+                        Some((resolution.status_str().to_string(), resolved_line, delta));
                     resolved_line as i64
                 }
                 None => {
@@ -7517,15 +7570,14 @@ impl BackendManager {
         }
 
         // Determine whether this is a `session.toml` manifest or a single trace.
-        let manifest_path: Option<PathBuf> = if raw_path.is_file()
-            && raw_path.extension().is_some_and(|ext| ext == "toml")
-        {
-            Some(raw_path.clone())
-        } else if raw_path.is_dir() && raw_path.join("session.toml").is_file() {
-            Some(raw_path.join("session.toml"))
-        } else {
-            None
-        };
+        let manifest_path: Option<PathBuf> =
+            if raw_path.is_file() && raw_path.extension().is_some_and(|ext| ext == "toml") {
+                Some(raw_path.clone())
+            } else if raw_path.is_dir() && raw_path.join("session.toml").is_file() {
+                Some(raw_path.join("session.toml"))
+            } else {
+                None
+            };
 
         let manifest_info = match &manifest_path {
             Some(mp) => match crate::session_api::SessionManifestInfo::load(mp) {
@@ -7636,7 +7688,10 @@ impl BackendManager {
         )
         .await
         {
-            warn!("DAP init failed for session {}: {e}", launch_target.display());
+            warn!(
+                "DAP init failed for session {}: {e}",
+                launch_target.display()
+            );
             let _ = self.stop_replay(backend_id).await;
             self.send_py_command_error(
                 seq,
@@ -7911,7 +7966,8 @@ impl BackendManager {
                 warn!("Failed to register multi-process session {session_key}: {e}");
             }
             for m in &members {
-                let member_key = SessionKey::new(m.trace_path.clone(), session_key.host_source_reads);
+                let member_key =
+                    SessionKey::new(m.trace_path.clone(), session_key.host_source_reads);
                 ds.py_bridge.member_routes.insert(
                     member_key,
                     crate::session_api::MemberRoute {
@@ -8007,8 +8063,7 @@ impl BackendManager {
                         Ok((ms.backend_id, member))
                     }
                     None => {
-                        let avail: Vec<&str> =
-                            ms.members.iter().map(|m| m.role.as_str()).collect();
+                        let avail: Vec<&str> = ms.members.iter().map(|m| m.role.as_str()).collect();
                         Err(format!(
                             "unknown session role {target_token:?}; available roles: {avail:?}"
                         ))
@@ -8935,7 +8990,10 @@ impl BackendManager {
             .and_then(|a| a.get("path"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        let line = args.and_then(|a| a.get("line")).and_then(Value::as_i64).unwrap_or(0);
+        let line = args
+            .and_then(|a| a.get("line"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
 
         let session_key = SessionKey::for_request(&trace_path_str, args);
         let backend_id = match self.backend_id_for_trace(&session_key) {
@@ -9004,7 +9062,10 @@ impl BackendManager {
             .and_then(|a| a.get("path"))
             .and_then(Value::as_str)
             .unwrap_or("");
-        let line = args.and_then(|a| a.get("line")).and_then(Value::as_i64).unwrap_or(0);
+        let line = args
+            .and_then(|a| a.get("line"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
 
         let session_key = SessionKey::for_request(&trace_path_str, args);
         let backend_id = match self.backend_id_for_trace(&session_key) {
@@ -9218,9 +9279,7 @@ impl BackendManager {
             .map(|ds| {
                 ds.clients
                     .iter()
-                    .filter(|(cid, h)| {
-                        h.script.is_none() && Some(**cid) != requesting_client
-                    })
+                    .filter(|(cid, h)| h.script.is_none() && Some(**cid) != requesting_client)
                     .count()
             })
             .unwrap_or(0);
@@ -9273,9 +9332,15 @@ impl BackendManager {
             .cloned()
             .unwrap_or_else(|| json!([]));
 
-        let resolved_room = explicit_room.unwrap_or_else(|| format!("codetracer://local/{session_id}"));
-        let sep = if resolved_room.contains('?') { '&' } else { '?' };
-        let deep_link = format!("{resolved_room}{sep}session={session_id}&role={role}&ticks={ticks}");
+        let resolved_room =
+            explicit_room.unwrap_or_else(|| format!("codetracer://local/{session_id}"));
+        let sep = if resolved_room.contains('?') {
+            '&'
+        } else {
+            '?'
+        };
+        let deep_link =
+            format!("{resolved_room}{sep}session={session_id}&role={role}&ticks={ticks}");
 
         // Notify any connected UI clients via a `ct/ui-handoff` DAP event.
         if let Some(ds) = self.daemon_state.as_ref() {
@@ -10484,6 +10549,8 @@ mod py_run_tracepoints_answer_tests {
             selected: 0,
             manager_receiver: None,
             manager_sender: None,
+            #[cfg(unix)]
+            test_replay_socket_dir: super::TestReplaySocketDir::default(),
             daemon_state: Some(DaemonState {
                 clients: HashMap::from([(
                     CLIENT,
@@ -10624,7 +10691,8 @@ mod py_run_tracepoints_answer_tests {
 mod dispatch_step_tests {
     use super::*;
 
-    // Managers in one process derive their socket names from PID and slot.
+    // Serializes tests that start real replay processes.  Socket paths
+    // themselves are per manager (`BackendManager::test_replay_socket_dir`).
     #[cfg(unix)]
     pub(super) static REPLAY_TEST_LOCK: Mutex<()> = Mutex::const_new(());
 
@@ -10655,6 +10723,8 @@ mod dispatch_step_tests {
             selected: 0,
             manager_receiver: None,
             manager_sender: None,
+            #[cfg(unix)]
+            test_replay_socket_dir: TestReplaySocketDir::default(),
             daemon_state: Some(DaemonState {
                 clients: map,
                 request_client_map: HashMap::new(),
@@ -10706,6 +10776,7 @@ mod dispatch_step_tests {
         }
         impl Drop for Cleanup {
             fn drop(&mut self) {
+                let socket_dir = self.0.replay_socket_dir().unwrap();
                 for (id, child) in self.0.children.iter_mut().enumerate() {
                     if let Some(child) = child {
                         let pid = child.id();
@@ -10718,13 +10789,7 @@ mod dispatch_step_tests {
                             }
                         }
                     }
-                    let socket = CODETRACER_PATHS
-                        .lock()
-                        .unwrap()
-                        .tmp_path
-                        .join("session-manager")
-                        .join(std::process::id().to_string())
-                        .join(format!("{id}.sock"));
+                    let socket = socket_dir.join(format!("{id}.sock"));
                     let _ = std::fs::remove_file(socket);
                 }
             }
@@ -10809,12 +10874,9 @@ mod dispatch_step_tests {
                 .unwrap();
             let child_gone = unsafe { libc::kill(pid, 0) } == -1
                 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-            let socket = CODETRACER_PATHS
-                .lock()
+            let socket = manager
+                .replay_socket_dir()
                 .unwrap()
-                .tmp_path
-                .join("session-manager")
-                .join(std::process::id().to_string())
                 .join(format!("{backend_id}.sock"));
             let socket_gone = !socket.exists();
             let sessions_gone = manager
@@ -10973,12 +11035,9 @@ mod dispatch_step_tests {
                     .await
             };
             assert!(result.is_err(), "the nonexistent executable must fail");
-            let socket = CODETRACER_PATHS
-                .lock()
+            let socket = manager
+                .replay_socket_dir()
                 .unwrap()
-                .tmp_path
-                .join("session-manager")
-                .join(std::process::id().to_string())
                 .join(format!("{id}.sock"));
             let absent = !socket.exists();
             let _ = std::fs::remove_file(&socket);
@@ -11166,7 +11225,27 @@ mod dispatch_step_tests {
         assert!(drain(&mut rx[0]).is_empty());
         assert_eq!(drain(&mut rx[1]).len(), 1);
     }
+
+    /// Production still names replay sockets
+    /// `<tmp>/session-manager/<pid>/<id>.sock`.
+    #[cfg(unix)]
+    #[test]
+    fn production_replay_sockets_stay_under_tmp_session_manager_pid() {
+        let dir = BackendManager::production_replay_socket_dir().unwrap();
+        let expected = CODETRACER_PATHS
+            .lock()
+            .unwrap()
+            .tmp_path
+            .join("session-manager")
+            .join(std::process::id().to_string());
+        assert_eq!(dir, expected);
+        assert_eq!(
+            dir.join(0.to_string() + ".sock"),
+            expected.join(0.to_string() + ".sock")
+        );
+    }
 }
+
 /// Desktop-Self-Diagnostics §3 on real processes: a replay killed with
 /// SIGKILL is restarted alone, in its slot, with its session set up again,
 /// while its sibling keeps running; a replay the manager stops is not.
@@ -11197,6 +11276,7 @@ while True:
             manager_receiver: None,
             manager_sender: Some(tx),
             daemon_state: None,
+            test_replay_socket_dir: TestReplaySocketDir::default(),
         };
         (manager, rx)
     }
@@ -11300,6 +11380,35 @@ while True:
             "no failure is reported for a stopped replay: {later:?}"
         );
         manager.stop_replay(a).await.expect("stop a");
+    }
+
+    /// Two managers in one process each start a replay in slot 0. Stopping
+    /// one must leave the other's socket, and each manager takes its own
+    /// directory with it.
+    #[tokio::test]
+    async fn stopping_one_managers_replay_keeps_the_socket_of_another() {
+        let _serial = super::dispatch_step_tests::REPLAY_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().expect("log dir");
+        let log_dir = dir.path().to_string_lossy().into_owned();
+        let ((mut a, _a_events), (mut b, _b_events)) = (single_client(), single_client());
+        for manager in [&mut a, &mut b] {
+            let id = manager
+                .start_replay("python3", &["-c", STAND_IN, &log_dir])
+                .await
+                .expect("replay");
+            assert_eq!(id, 0);
+        }
+        let a_dir = a.replay_socket_dir().unwrap();
+        let b_dir = b.replay_socket_dir().unwrap();
+        assert!(a_dir.join("0.sock").exists() && b_dir.join("0.sock").exists());
+
+        a.stop_replay(0).await.expect("stop a");
+        assert!(!a_dir.join("0.sock").exists(), "a's socket is removed");
+        assert!(b_dir.join("0.sock").exists(), "b's socket is left alone");
+
+        b.stop_replay(0).await.expect("stop b");
+        drop((a, b));
+        assert!(!a_dir.exists() && !b_dir.exists(), "no directory is left");
     }
 }
 
@@ -11421,6 +11530,8 @@ mod py_session_wiring_tests {
             selected: 0,
             manager_receiver: None,
             manager_sender: None,
+            #[cfg(unix)]
+            test_replay_socket_dir: TestReplaySocketDir::default(),
             daemon_state: Some(DaemonState {
                 clients,
                 request_client_map: HashMap::new(),
@@ -11435,7 +11546,14 @@ mod py_session_wiring_tests {
             }),
         };
 
-        (manager, client_rxs, backend_rx, session_key, api_key, worker_key)
+        (
+            manager,
+            client_rxs,
+            backend_rx,
+            session_key,
+            api_key,
+            worker_key,
+        )
     }
 
     fn drain(rx: &mut UnboundedReceiver<Value>) -> Vec<Value> {
@@ -11609,7 +11727,10 @@ mod py_session_wiring_tests {
         assert_eq!(answers.len(), 1);
         assert_eq!(answers[0]["success"], json!(true));
         assert_eq!(answers[0]["body"]["history"][0]["ticks"], json!(99));
-        assert_eq!(answers[0]["body"]["history"][0]["variable"], json!("balance"));
+        assert_eq!(
+            answers[0]["body"]["history"][0]["variable"],
+            json!("balance")
+        );
 
         // Non-materialized load-history refusal returns structured RefusalError payload (code 6206).
         manager
@@ -11636,7 +11757,10 @@ mod py_session_wiring_tests {
         );
         let answers = drain(&mut rxs[0]);
         assert_eq!(answers[0]["success"], json!(false));
-        assert_eq!(answers[0]["body"]["refusal"], json!("backendLacksValueHistory"));
+        assert_eq!(
+            answers[0]["body"]["refusal"],
+            json!("backendLacksValueHistory")
+        );
         assert_eq!(answers[0]["body"]["refusalCode"], json!("6206"));
         assert!(!answers[0]["body"]["hint"].as_str().unwrap_or("").is_empty());
 
@@ -11694,8 +11818,14 @@ mod py_session_wiring_tests {
         assert_eq!(answers[0]["body"]["applied"], json!(true));
         assert_eq!(answers[0]["body"]["markersRegistered"], json!(1));
         assert_eq!(answers[0]["body"]["markers_added"], json!(1));
-        assert_eq!(answers[0]["body"]["diagnostics"][0]["status"], json!("exact"));
-        assert_eq!(answers[0]["body"]["diagnostics"][0]["resolvedLine"], json!(3));
+        assert_eq!(
+            answers[0]["body"]["diagnostics"][0]["status"],
+            json!("exact")
+        );
+        assert_eq!(
+            answers[0]["body"]["diagnostics"][0]["resolvedLine"],
+            json!(3)
+        );
         assert_eq!(
             std::fs::read_to_string(&src_file).unwrap(),
             original_src,
@@ -11837,11 +11967,16 @@ mod py_session_wiring_tests {
             .await;
         let answers = drain(&mut rxs[0]);
         assert_eq!(answers[0]["success"], json!(true));
-        assert_eq!(answers[0]["body"]["expansions"][0]["name"], json!("defineCounters"));
-        assert!(answers[0]["body"]["expansions"][0]["expandedCode"]
-            .as_str()
-            .unwrap()
-            .contains("var c1 = 0"));
+        assert_eq!(
+            answers[0]["body"]["expansions"][0]["name"],
+            json!("defineCounters")
+        );
+        assert!(
+            answers[0]["body"]["expansions"][0]["expandedCode"]
+                .as_str()
+                .unwrap()
+                .contains("var c1 = 0")
+        );
 
         manager
             .dispatch_client_message(
@@ -11960,10 +12095,12 @@ mod py_session_wiring_tests {
             answers[0]["body"]["roomUrl"],
             json!("https://app.codetracer.com/room/demo")
         );
-        assert!(answers[0]["body"]["deepLink"]
-            .as_str()
-            .unwrap()
-            .contains("role=api&ticks=42"));
+        assert!(
+            answers[0]["body"]["deepLink"]
+                .as_str()
+                .unwrap()
+                .contains("role=api&ticks=42")
+        );
     }
 
     #[test]
