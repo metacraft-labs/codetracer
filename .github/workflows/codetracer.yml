@@ -5425,7 +5425,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           bash ci/verdict/queue-watchdog.sh --poll \
-            --deadline-minutes 30 --interval-seconds 30
+            --deadline-minutes 30 --interval-seconds 30 --stop-after-minutes 285
 
   ci-contract-suites:
     needs: select
