@@ -537,6 +537,9 @@ static NODE_NAMES: Lazy<HashMap<Lang, NodeNames>> = Lazy::new(|| {
 pub struct FileInfo {
     loop_shapes: Vec<LoopShape>,
     position_loops: HashMap<Position, LoopShapeId>,
+    /// The line each loop's `body` node starts on, keyed like
+    /// `position_loops`, for the loops whose header spans several lines.
+    loop_body_first: HashMap<Position, Position>,
     variables: HashMap<Position, Vec<String>>,
     functions: HashMap<Position, Vec<(String, Position, Position)>>,
     source_code: String,
@@ -557,6 +560,7 @@ impl FileInfo {
         FileInfo {
             loop_shapes: vec![LoopShape::default()],
             position_loops: HashMap::new(),
+            loop_body_first: HashMap::new(),
             variables: HashMap::new(),
             functions: HashMap::new(),
             file_lines: vec!["".to_string()],
@@ -2873,7 +2877,13 @@ impl ExprLoader {
                 self.loop_index = 1;
             }
         } else if NODE_NAMES[&lang].loops.contains(&node.kind().to_string()) && start != end {
-            self.register_loop(start, end, path)
+            // Where the body begins, when the header is written over several
+            // lines; see `loop_body_first`.
+            let body_first = node
+                .child_by_field_name("body")
+                .map(|body| self.get_first_line(&body))
+                .filter(|body_first| body_first.0 > start.0 + 1);
+            self.register_loop(start, end, path, body_first)
         } else if lang == Lang::RubyDb && node.kind() == "call" {
             if let Some(block_node) = node.child_by_field_name("block")
                 && let Some(method_node) = node.child_by_field_name("method")
@@ -2883,7 +2893,7 @@ impl ExprLoader {
                 if method_name == "each" {
                     let start = self.get_first_line(&block_node);
                     let end = self.get_last_line(&block_node);
-                    self.register_loop(start, end, path);
+                    self.register_loop(start, end, path, None);
                 }
             }
         } else if NODE_NAMES[&lang].if_conditions.contains(&node.kind().to_string()) {
@@ -3182,7 +3192,7 @@ impl ExprLoader {
         // && !file_info.active_loops.contains(start)
     }
 
-    pub fn register_loop(&mut self, start: Position, end: Position, path: &PathBuf) {
+    pub fn register_loop(&mut self, start: Position, end: Position, path: &PathBuf, body_first: Option<Position>) {
         let lang = self.get_current_language(path);
         // Ruby blocks begin at their first body line. Rust's parsed start is
         // already the loop header: the first body statement may have no
@@ -3210,7 +3220,29 @@ impl ExprLoader {
                 .unwrap()
                 .position_loops
                 .insert(start_with_offset, loop_shape.base);
+            if let Some(body_first) = body_first {
+                self.processed_files
+                    .get_mut(path)
+                    .unwrap()
+                    .loop_body_first
+                    .insert(start_with_offset, body_first);
+            }
         }
+    }
+
+    /// The first line of the body of the loop whose header is `header`, when
+    /// the header is written over several lines (`for i in range(` / `n):`).
+    /// CPython reports such a header as `10, 11, 10` before the first pass:
+    /// the lines from the header to the one before the body are all the
+    /// header. It is the line the grammar's `body` node starts on: for a
+    /// brace language that is the line of the opening `{`, which may still
+    /// hold header text (`i++) {`). `None` when that is the header's own line
+    /// or the next one, and for a loop the parser did not register.
+    pub fn loop_body_first(&self, header: Position, path: &PathBuf) -> Option<Position> {
+        self.processed_files
+            .get(path)
+            .and_then(|file| file.loop_body_first.get(&header))
+            .copied()
     }
 
     // line: &Line
@@ -5200,6 +5232,29 @@ fn compute_reward(stake: u128, rate: u128) -> u128 {
     fn get_current_language_maps_php_extension() {
         let loader = ExprLoader::reading_host(CoreTrace::default());
         assert_eq!(loader.get_current_language(Path::new("src/pricing.php")), Lang::Php);
+    }
+
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn a_loop_header_over_several_lines_knows_where_its_body_begins() {
+        let py = "def f(n):\n    t = 0\n    for k in range(\n            n):\n        t += k\n    while (t > 0 and\n           n > 0):\n        t -= 1\n    for j in range(n):\n        t += j\n    return t\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("loops.py");
+        std::fs::write(&path, py).unwrap();
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
+        loader.load_file(&path).expect("load loops.py");
+        let body: Vec<Option<i64>> = [3, 6, 9]
+            .iter()
+            .map(|&h| {
+                assert!(
+                    loader.get_loop_shape(Position(h), &path).is_some(),
+                    "no loop at line {h}"
+                );
+                loader.loop_body_first(Position(h), &path).map(|b| b.0)
+            })
+            .collect();
+        // A header of one line has no span to record.
+        assert_eq!(body, vec![Some(5), Some(8), None]);
     }
 
     #[cfg(feature = "syntax-highlight")]

@@ -1,0 +1,6 @@
+[package]
+name = "noir_loop_pass_split"
+type = "bin"
+authors = [""]
+
+[dependencies]
