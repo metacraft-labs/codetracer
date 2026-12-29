@@ -155,11 +155,11 @@ codetracer-cairo-recorder version
 
 ### codetracer-cardano-recorder
 
-Traces Aiken smart contracts on Cardano (UPLC CEK machine).
+Records a simulation of Aiken source code, and checks the execution budget of Cardano transactions. It has no `--format` flag and always writes a `.ct` file.
 
 ```sh
 codetracer-cardano-recorder record <aiken-file> [options]
-codetracer-cardano-recorder replay [options]
+codetracer-cardano-recorder replay --live --tx-hash <HASH>
 codetracer-cardano-recorder version
 ```
 **record** — Record an Aiken source file.
@@ -169,14 +169,12 @@ codetracer-cardano-recorder version
 | `<aiken-file>`        | Path to the `.ak` source file              |
 | `-o, --out-dir <DIR>` | Output directory (default: `./ct-traces/`) |
 
-**replay** — Replay an on-chain Cardano transaction.
+**replay** — Compare the execution budget of a Cardano mainnet transaction with the one it declares. It prints the result and writes no recording yet.
 
-| Flag                     | Description                                          |
-| ------------------------ | ---------------------------------------------------- |
-| `--tx-hash <HASH>`       | Transaction hash (64 hex characters)                 |
-| `--blockfrost-key <KEY>` | Blockfrost API key (or `BLOCKFROST_API_KEY` env var) |
-| `-o, --out-dir <DIR>`    | Output directory (default: `./ct-traces/`)           |
-
+| Flag               | Description                                                                                                                      |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `--tx-hash <HASH>` | Transaction hash (64 hex characters)                                                                                             |
+| `--live`           | Read the transaction from the chain through Koios (no API key); without it, only the examples in the recorder's source are found |
 
 ### codetracer-flow-recorder
 
