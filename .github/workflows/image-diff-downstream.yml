@@ -213,5 +213,6 @@ jobs:
         run: |
           set -euo pipefail
           cd "${CT_DIR}"
+          if [ -f ci/fetch-nim-source.sh ]; then bash ci/fetch-nim-source.sh; fi
           nix develop --no-update-lock-file '.?submodules=1#ci' --command \
             just test-image-diff-consumers --expect-image-diff-rev "${SELF_SHA}"

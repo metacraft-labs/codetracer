@@ -649,6 +649,9 @@ jobs:
 
           echo "the runner's own PATH carries every tool this job asks it for"
 
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
       - name: Realise the .#ci shell — direnv, the tool contract, repro's compiler
         # THIS IS THE STEP THAT PAYS FOR `.#ci`, AND EVERYTHING THAT NEEDS
         # THAT SHELL REALISED IS DONE HERE SO IT IS PAID FOR ONCE.

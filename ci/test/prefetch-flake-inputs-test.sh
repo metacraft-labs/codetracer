@@ -75,7 +75,7 @@ case_of a-failure-without-a-message "silent" 9 3 "30 60" "$lazily" "$outside"
 action=.github/actions/provision-repro-lock-siblings/action.yml
 # shellcheck disable=SC2016
 if grep -qxF '        bash "${CT_PROVISION_DIR}/ci/prefetch-flake-inputs.sh"' "$action" &&
-	! grep -v '^ *#' "$action" | grep -q 'nix flake prefetch-inputs'; then
+	! grep -q 'nix flake prefetch-inputs' <<<"$(grep -v '^ *#' "$action")"; then
 	echo "  ok   $action fetches through the script"
 else
 	echo "  FAIL $action does not fetch through the script"

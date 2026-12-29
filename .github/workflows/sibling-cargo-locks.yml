@@ -97,6 +97,9 @@ jobs:
             codetracer-trace-format
             codetracer-trace-format-nim
 
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
       - name: Fill the cargo registry index
         # The check re-resolves each lock OFFLINE, from the local registry
         # index, and a fresh runner has none (in `just test` it is `test-rust`

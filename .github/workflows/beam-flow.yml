@@ -150,6 +150,9 @@ jobs:
             codetracer-trace-format=${{ github.event.inputs.trace_format_ref || '' }}
             codetracer-trace-format-nim
 
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
       - name: Swap libs/codetracer-trace-format for the pinned sibling clone
         # The beam recorder's trace shim reuses the shared CTFS writer at
         # the in-repo path libs/codetracer-trace-format. setup-dev-env

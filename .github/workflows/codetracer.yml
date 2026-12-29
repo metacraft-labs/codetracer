@@ -416,6 +416,10 @@ jobs:
             codetracer-wasm-instrumenter
             codetracer-trace-format
             codetracer-trace-format-nim
+
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
       - name: Assert the fixture CI contract
         run: bash ci/test/wasm-recordings-ci-test.sh
       # Each producer owns its compiler and trace-writer dependencies.
@@ -640,6 +644,10 @@ jobs:
             codetracer-trace-format
             codetracer-trace-format-nim
             codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
+
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
       # MEASURE THE FETCH ENVIRONMENT BEFORE NIX TOUCHES THE NETWORK, and
       # before the FIRST `nix develop` in this job rather than before the
       # lint one -- a job whose earlier `nix develop` dies never reaches a
@@ -3920,6 +3928,9 @@ jobs:
             codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
             codetracer-native-test-programs=0d0d64e2ebe2cb261284778fa7959bb7cf761604
 
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
       - name: Check out codetracer-native-backend's submodules
         # setup-dev-env clones the sibling without them. Where the gate has to
         # build ct-native-replay (a runner with no build of it in the sibling's
@@ -4268,6 +4279,10 @@ jobs:
             codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
             codetracer-native-backend=599b25facf20c1d811ac08a840c69f6219ac248c
             codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
+
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
       - name: Allow direnv in the cloned recorder siblings
         # scripts/build-siblings.sh runs every sibling build as
         # `direnv exec <repo> …` so the repo's own flake pins its toolchain. A

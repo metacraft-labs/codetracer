@@ -141,6 +141,9 @@ jobs:
             codetracer-trace-format
             codetracer-trace-format-nim
             codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
       - name: Unfold native-backend submodules into parent index
         # codetracer-native-backend's flake.nix has
         # ``rr-soft.url = "path:libs/rr"`` and ``delve-patched.url =

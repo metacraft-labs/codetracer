@@ -414,6 +414,9 @@ lint_step "the shared build products hold no path into a quiet checkout" \
 lint_step "a prefetch of the flake inputs is not repeated for 404s alone" \
 	bash ci/test/prefetch-flake-inputs-test.sh
 
+lint_step "the Nim source is fetched from GitHub before the first build" \
+	bash ci/test/fetch-nim-source-test.sh
+
 # A CI job runs a scenario lane in shards (SCENARIO_LANE_SHARD); the shards
 # must cover the lane exactly, or a scenario silently stops running.
 lint_step "scenario lane shards cover their lane exactly" \

@@ -134,6 +134,9 @@ jobs:
             codetracer-image-diff
             runquota
 
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
       - name: Stage codetracer-trace-format into libs/
         # The nix flake build below overrides the codetracer-trace-format input
         # with the in-repo path ./libs/codetracer-trace-format; mirror the

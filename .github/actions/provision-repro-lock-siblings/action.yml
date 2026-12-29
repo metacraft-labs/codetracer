@@ -369,6 +369,7 @@ runs:
           done
         }
         bash "${CT_PROVISION_DIR}/ci/prefetch-flake-inputs.sh"
+        bash "${CT_PROVISION_DIR}/ci/fetch-nim-source.sh"
         # GC ROOTS FOR THE JOB'S DEV SHELLS, in RUNNER_TEMP (the runner empties
         # it when the job ends). `nix develop --command` replaces itself with
         # the command, so the store paths a long build runs from are rooted by
