@@ -548,6 +548,13 @@ resolve_rr_backend_lib_path
 # ---------------------------------------------------------------------------
 mkdir -p "$LOG_DIR"
 
+# In a workflow this repository's crates are built without debug information,
+# which takes a large part of their target folders and which no suite reads.
+# The programs the suites record are compiled with their own `-g`.
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+	export CARGO_PROFILE_DEV_DEBUG=0
+fi
+
 # Returns "db-backend" or "rr-backend" depending on where the test lives
 selector_test_location() {
 	case "$1" in
@@ -792,6 +799,8 @@ run_test() {
 
 		(
 			cd "$rr_repo"
+			# The native backend keeps the profile its binary was built with.
+			unset CARGO_PROFILE_DEV_DEBUG
 			if [[ -f flake.nix ]]; then
 				"${quietly[@]}" nix develop --command bash -c "${env_prefix}cargo test --test $test_file -- --nocapture"
 			else

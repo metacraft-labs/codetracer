@@ -299,6 +299,19 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # The runner keeps its checkout after the job, so the build folders would
+      # hold its disk until the next one.
+      - name: Remove this job's build folders
+        if: always()
+        run: |
+          echo "CARGO_TARGET_DIR: ${CARGO_TARGET_DIR:-unset, cargo builds in the checkout}"
+          rm -rf -- src/db-backend/target src/backend-manager/target
+          # The clone this job builds beside the checkout, never through a link.
+          clone="$GITHUB_WORKSPACE/../codetracer-native-backend"
+          if [ -d "$clone" ] && [ ! -L "$clone" ] && [ ! -L "$clone/target" ]; then
+            rm -rf -- "$clone/target"
+          fi
+
   # The db-backend tests that record through a SIBLING recorder that
   # codetracer's dev shell does not ship: Bash and Zsh, PHP, the value-origin
   # tests for Aiken, Cairo, Circom, Leo, Solana and Sway (plus the Cairo GLI
