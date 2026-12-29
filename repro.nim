@@ -2879,7 +2879,6 @@ package codeTracer:
     # the declaration only orders the edge before its first monitored run.
     const SiblingProvisioningWorkflowInputs = [
       ".github/workflows/beam-flow.yml",
-      ".github/workflows/cla.yml",
       ".github/workflows/codetracer.yml",
       ".github/workflows/cross-repo-tests.yml",
       ".github/workflows/deploy-get.yml",

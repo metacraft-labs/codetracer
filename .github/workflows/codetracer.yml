@@ -4652,9 +4652,8 @@ jobs:
     # WHY A SEPARATE JOB AND NOT A FIRST STEP. A job-level `if:` is evaluated
     # before a runner is allocated; a step-level one is not. Deciding this in a
     # step would have every pull request occupy one of the six self-hosted
-    # `eph-linux-x64` slots just to conclude it had nothing to do -- the same
-    # waste `cla.yml` documents having had to fix. This job needs no Nix and no
-    # checkout, so it runs on the free hosted class.
+    # `eph-linux-x64` slots just to conclude it had nothing to do. This job
+    # needs no Nix and no checkout, so it runs on the free hosted class.
     runs-on: ubuntu-latest
     # 200-run window: 53 green, median 0.1m, max 0.7m. Pure path filtering.
     # 15m is the floor and is ~20x the slowest green.
@@ -4742,8 +4741,7 @@ jobs:
     # executing attacker-controlled build code with a token that can write to
     # `gh-pages` -- the classic supply-chain hole. `pull_request_target` is NOT
     # the answer: it would hand that write token to exactly the same untrusted
-    # code. (`cla.yml` uses `pull_request_target` safely because it never
-    # checks out or runs the pull request's code; this job does both.)
+    # code.
     #
     # So fork pull requests get NO preview and NO explanatory comment. The
     # comment is not withheld out of preference -- with a read-only token this
