@@ -12,6 +12,7 @@ on:
       - 'ci/lib/not-provided-filter.sh'
       - 'scripts/resolve-sibling-rev.sh'
       - 'scripts/run-cross-repo-tests.sh'
+      - 'ci/lib/recorder-lock-sibling.sh'
       - 'ci/test/build-recorder-siblings.sh'
       - '.github/workflows/cross-repo-tests.yml'
   push:
@@ -25,6 +26,7 @@ on:
       - 'ci/lib/not-provided-filter.sh'
       - 'scripts/resolve-sibling-rev.sh'
       - 'scripts/run-cross-repo-tests.sh'
+      - 'ci/lib/recorder-lock-sibling.sh'
       - 'ci/test/build-recorder-siblings.sh'
       - '.github/workflows/cross-repo-tests.yml'
   workflow_dispatch:
