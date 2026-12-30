@@ -792,7 +792,8 @@ jobs:
         # ct_interpose imports ../nim-stackable-hooks, and its ct_cli
         # ../codetracer-trace-format-nim and ../codetracer-visual-replay) and
         # ../codetracer-native-backend, whose Cargo workspace takes crates from
-        # ../codetracer-trace-format.
+        # ../codetracer-trace-format. Both HCR tests hand Reprobuild the sources
+        # of ../reprobuild-test-adapters.
         # Unprovisioned, it built whatever an earlier job left in this reused
         # workspace (run 44864106832).
         id: hcr_pins
@@ -801,6 +802,7 @@ jobs:
           native_recorder=flake:codetracer-native-recorder
           native_backend=flake:codetracer-native-backend
           stackable_hooks=lock:nim-stackable-hooks
+          test_adapters=lock:reprobuild-test-adapters
           trace_format=lock:codetracer-trace-format
           trace_format_nim=lock:codetracer-trace-format-nim
           visual_replay=flake:codetracer-visual-replay
@@ -842,6 +844,15 @@ jobs:
           repo: metacraft-labs/nim-stackable-hooks
           ref: ${{ steps.hcr_pins.outputs.stackable_hooks }}
           path: ${{ github.workspace }}/../nim-stackable-hooks
+          gh-token: ${{ steps.late_token.outputs.token }}
+          submodules: 'false'
+
+      - name: Clone reprobuild-test-adapters
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/reprobuild-test-adapters
+          ref: ${{ steps.hcr_pins.outputs.test_adapters }}
+          path: ${{ github.workspace }}/../reprobuild-test-adapters
           gh-token: ${{ steps.late_token.outputs.token }}
           submodules: 'false'
 
