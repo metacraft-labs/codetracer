@@ -5,7 +5,7 @@
 # dark ground anywhere except the media stages that are dark in both modes,
 # and draws no text or outline too pale to read on those light grounds.
 #
-# Three layers, all in the .py: the six main grounds must paint their token's
+# Three layers, all in the .py: the main grounds must paint their token's
 # value in each mode, and then EVERY background of the light sheet (each
 # colour in background, background-color and background-image: hex, rgb(a),
 # gradient stops, var() fallbacks, and the custom properties backgrounds read)
@@ -56,6 +56,7 @@ python3 -I "${here}/css-light-theme-grounds-control-icon-states.py" # planted ic
 styles_dir="${repo_root}/src/frontend/styles"
 python3 -I "${here}/css-light-theme-grounds-control-ink-by-role.py" # planted INK_BY_ROLE controls; no stylus needed
 
+python3 -I "${here}/css-light-theme-grounds-control-stale-lists.py" # planted stale-list controls; no stylus needed
 if ! command -v stylus >/dev/null 2>&1; then
 	echo "css-light-theme-grounds: stylus is not on PATH." >&2
 	echo "  Run this inside the dev shell: nix develop --command just test-css-light-theme-grounds" >&2

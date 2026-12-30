@@ -37,13 +37,14 @@ which carries every ``mapped`` colour token resolved in both modes and which
 ``ci/test/design-tokens-fresh.sh`` holds to the pinned design system.
 
 Then the editor: Monaco's own surface is transparent over its pane (the
-``.monaco-editor-background`` rule in ``components/text_editor.styl``), so the
-editor's ground IS the panel ground, and the light theme's default text
+``.monaco-editor-background`` rule in ``components/text_editor.styl``), and
+so is its gutter in both modes (``TRANSPARENT_GROUNDS``), so the editor's
+ground IS the panel ground, and the light theme's default text
 (``codetracerWhite.json``'s default token rule) must be readable on it —
 WCAG 2.x AA for body text, 4.5:1.
 
 Then EVERY ground (added for GitHub issue #858).  The grounds above are the
-six the window is mostly made of, and fixing them left dozens of rules that
+ones the window is mostly made of, and fixing them left dozens of rules that
 still painted dark under the light theme: they carried hard-coded hex
 (``#3c3c3c`` session tabs, ``#252526`` diff menu, ``var(--bg-hover,
 #2a2b34)`` agent panels, ...) instead of a token, so no token change could
@@ -183,10 +184,20 @@ GROUNDS = [
      "the splitters between panels"),
     (".lm_tab", "background-color", "colors-ui-surface-base-panel",
      "a pane tab"),
-    (".margin-view-overlays div", "background-color", "colors-ui-surface-base-panel",
-     "the editor's gutter"),
     (".event-selected", "background", "colors-editor-surface-select",
      "a selected row (the call trace's, the event log's)"),
+]
+
+# (selector, property, what it is): rules that must paint NOTHING in either
+# mode, so the ground under them shows through.  The editor's gutter was a
+# GROUNDS entry in the panel token; it is transparent on purpose since the
+# editor's active-line and gutter parity work (text_editor.styl), so the
+# exec-row highlight runs unbroken across the gutter over the panel ground
+# (`.lm_content`, above).  A gutter that paints a colour again, in either
+# sheet, fails here.
+TRANSPARENT_GROUNDS = [
+    (".margin-view-overlays div", "background-color",
+     "the editor's gutter, over the panel ground"),
 ]
 
 EDITOR_GROUND_SELECTOR = ".lm_content"
@@ -216,25 +227,18 @@ WATCH_COLOURS = [
 # near the line.
 DARK_LUMINANCE = 0.05
 
-# Surfaces that are dark in BOTH modes on purpose, as any media viewer's
-# stage is: a video or a captured frame is shown on near-black whatever the
-# chrome around it paints, so its own pixels are judged against the ground
-# they were recorded on.  The last two are controls drawn ON media rather
-# than beside it — the loupe's pixel readout floats over the video stage, the
-# remove chip over a pasted image's thumbnail — so they keep a dark chip with
-# light text that reads over any pixels, in either mode.  Keys are the
-# COMPILED selectors, matched exactly; see check 4 in the header.
+# Surfaces that are dark in BOTH modes on purpose.  The video loupe's
+# canvas shows magnified pixels, judged against the ground they were
+# recorded on; the remove chip floats over a pasted image's thumbnail, so it
+# keeps a dark chip with light text that reads over any pixels; the Tooltip
+# is an inverse chip.  (The media stages themselves, the Video Player's and
+# the Frame Viewer's, and the loupe's readout, are no longer here: since the
+# D-72 and D-73 restyles they paint `surface/base/canvas` and the raised box
+# in each mode, so they follow the mode like any other surface.)  Keys are
+# the COMPILED selectors, matched exactly; see check 4 in the header.
 MODE_INDEPENDENT = {
-    ".video-player-component .video-player-stage":
-        "the video stage (components/video_player.styl)",
     ".video-player-component .video-player-loupe-canvas":
         "the video loupe's magnified pixels (components/video_player.styl)",
-    ".frame-viewer-component .frame-viewer-frame-stage":
-        "the captured-frame stage (components/frame_viewer.styl)",
-    ".frame-viewer-component .frame-viewer-image":
-        "the captured frame (components/frame_viewer.styl)",
-    ".video-player-component .video-player-loupe-readout":
-        "the loupe's pixel readout, over the video stage (components/video_player.styl)",
     ".agent-ha-container .agent-paste-thumb .agent-paste-remove:hover":
         "the remove chip over a pasted image's thumbnail (components/agent_activity.styl)",
     ".custom-tooltip":
@@ -269,37 +273,20 @@ MIN_FOREGROUND_CONTRAST = 3.0
 
 # Where the DOM puts a foreground on a surface its selector does not name.
 # A compiled selector says which ancestors it requires, and nothing else, so
-# the overlay text of a video stage (`.video-player-component
-# .video-player-empty`) cannot be seen to sit on that stage
-# (`.video-player-component .video-player-stage`, dark in both modes, see
-# MODE_INDEPENDENT).  Each entry names the surface the element is a child of
-# in the markup, and the foreground is then graded against THAT surface's
-# paint: it is not exempted, it must still read there.  Keys and values are
-# compiled selectors, matched exactly.  Self-checking: an entry whose key no
-# longer appears in the light sheet, or that no longer turns any colour from
+# a notice that is a child of a stage cannot be seen to sit on it.  Each
+# entry names the surface the element is a child of in the markup, and the
+# foreground is then graded against THAT surface's paint: it is not
+# exempted, it must still read there.  Keys and values are compiled
+# selectors, matched exactly.  Self-checking: an entry whose key no longer
+# appears in the light sheet, or that no longer turns any colour from
 # failing on the window ground to passing on its surface, fails.
-SITS_ON = {
-    # viewmodel/views/isonim_video_player_view.nim: the empty and loading
-    # notices and the startup chip are children of the stage.
-    ".video-player-component .video-player-empty":
-        ".video-player-component .video-player-stage",
-    ".video-player-component .video-player-loading":
-        ".video-player-component .video-player-stage",
-    ".video-player-component .video-player-startup":
-        ".video-player-component .video-player-stage",
-    # The label is a child of the startup chip. (The spinner beside it is the
-    # loading indicator, D-87: its robot is ink, not a foreground graded here.)
-    ".video-player-component .video-player-startup-label":
-        ".video-player-component .video-player-startup",
-    # The loupe is a child of the stage; its canvas's ring is drawn on it.
-    ".video-player-component .video-player-loupe-canvas":
-        ".video-player-component .video-player-stage",
-    # The RGBA line is a readout chip itself (`video-player-loupe-readout
-    # video-player-loupe-rgba` on one element), so it has the readout's
-    # ground.
-    ".video-player-component .video-player-loupe-rgba":
-        ".video-player-component .video-player-loupe-readout",
-}
+#
+# Empty since the Video Player's stage paints `surface/base/canvas` (D-73):
+# its notices, its startup box and its loupe, which were listed here as
+# children of a stage dark in both modes, now read on the panel ground as
+# well, so no entry changes a verdict (the loupe's white ring is a role,
+# INK_BY_ROLE), and the RGBA readout line and the startup label are gone.
+SITS_ON = {}
 
 # Foreground rules whose markup nothing in the frontend renders, so a pale
 # colour in them never meets a pixel.  Each is the compiled selector of an
@@ -380,6 +367,14 @@ INK_BY_ROLE = {
     "body:has(#auto-hide-docked-bottom.docked-open .agent-settings-host:not(:empty)) #auto-hide-bottom-strip .auto-hide-strip-tab.active .auto-hide-strip-tab-hide:hover":
         VEILED_TAB_HIDE_ICON,
 }
+# The magnifier loupe's ring (video_player.styl, D-40) stays white in both
+# themes because it sits on the video's pixels, not on the stage around
+# them, which now paints `surface/base/canvas`; the loupe follows the
+# pointer over the frame.  Its canvas is MODE_INDEPENDENT; the ring is its
+# edge, which is graded on what surrounds it, so it is listed by role.
+INK_BY_ROLE[".video-player-component .video-player-loupe-canvas"] = (
+    "the video loupe's white ring, drawn over the video's pixels (D-40, "
+    "components/video_player.styl)")
 INK_BY_ROLE_HITS = set()
 
 # The progress pie's idle wedge: an icon's fill (the idle role's ink is the
@@ -1397,6 +1392,19 @@ def check_every_foreground(light_decls, dark_decls, tokens, failures, repo_root)
               f"on its ground")
 
 
+def check_transparent_grounds(sheets, failures):
+    """Each TRANSPARENT_GROUNDS rule paints `transparent` in both sheets."""
+    for selector, prop, what in TRANSPARENT_GROUNDS:
+        for mode in ("dark", "light"):
+            got = winning(sheets[mode], selector, prop)
+            if got != "transparent":
+                failures.append(f"{mode} stylesheet paints {what} (`{selector} {{ {prop} }}`) "
+                                f"{got!s}, not transparent: the ground under it no longer "
+                                f"shows through")
+            else:
+                print(f"  ok   {mode:5} {selector} {{ {prop}: transparent }}  ({what})")
+
+
 def check_watch_colours(sheets, tokens, failures):
     """Require each shipped watch declaration, in its role's colour per mode."""
     for selector, prop, token, dark in WATCH_COLOURS:
@@ -1450,6 +1458,7 @@ def main():
                 f"{mode} stylesheet paints {what} (`{selector} {{ {prop} }}`) "
                 f"{got!s}, not {var}'s {mode.capitalize()} value {want}{why}")
 
+    check_transparent_grounds(sheets, failures)
     check_watch_colours(sheets, tokens, failures)
 
     # The editor's ground: Monaco transparent over its pane, the pane's ground
