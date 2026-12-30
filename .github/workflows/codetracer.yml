@@ -1940,8 +1940,9 @@ jobs:
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
     # 200-run window: 13 green, median 9.7m, max 18.8m. Set off the max (~2.1x);
     # the p90 of 17.0m shows the cold-cache arm is a normal outcome, not a fluke.
-    # 40, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
-    timeout-minutes: 160
+    # 40, plus 120 for a shell compiled on an empty store (docs/ci-server.md),
+    # plus 60 for five distributions at up to 12.5 minutes each.
+    timeout-minutes: 220
     needs:
       - select
       - lint-bash
@@ -2050,8 +2051,36 @@ jobs:
           sum="$(sha256sum CodeTracer.AppImage)"
           echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
 
-      - name: Hand the AppImage to the signing job and the checks
+      - name: ct starts from the AppImage
+        # Extracted, not mounted: these runners have no FUSE.
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          chmod +x ./CodeTracer.AppImage
+          ./CodeTracer.AppImage --version
+
+      - name: Record -> replay smoke on the packaged AppImage
+        # Informational, NOT a gate: records a tiny Noir package and reads it
+        # back with the SHIPPED ct and its bundled recorder. Catches packaging
+        # regressions that `--version` cannot, a missing or mis-linked recorder.
+        # A known bug here may ship in an internal release.
+        continue-on-error: true
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          CT: ${{ github.workspace }}/CodeTracer.AppImage --appimage-extract-and-run
+        run: bash scripts/test-packaged-record-replay.sh
+
+      - name: The AppImage runs on other distributions
+        # The build host has the libraries the AppImage was built against; five
+        # stock images don't, so they catch a glibc symbol version or a missing
+        # patchelf entry. In Docker, which every runner of this class has.
+        run: bash scripts/test-appimage-cross-distro.sh ./CodeTracer.AppImage
+
+      - name: Hand the AppImage to the signing job
         # sign-appimage signs it on a fresh runner; this job never sees the key.
+        # Off with sign-appimage. Only a release uploads its packages
+        # (ci/test/packages-uploaded-for-releases-only-test.py).
+        if: ${{ false }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: codetracer-appimage
@@ -2329,10 +2358,10 @@ jobs:
         # This is the only moment it exists, and it is BEFORE the upload, so a
         # bundle that would dangle on a user's Mac cannot be published.
         #
-        # `dmg-lib-check` cannot substitute for this: it runs on the same
-        # self-hosted aarch64-darwin host that built the bundle, where the
-        # /nix/store path in the old symlink RESOLVES. That is precisely how a
-        # bundle with no dependency tree passed every release check.
+        # Starting ct below cannot substitute for this: it happens on the host
+        # that built the bundle, where the /nix/store path in the old symlink
+        # RESOLVES. That is precisely how a bundle with no dependency tree
+        # passed every release check.
         run: |
           nix develop . --command bash -c '
             set -eu
@@ -2383,8 +2412,39 @@ jobs:
           sum="$(nix develop . --command sha256sum non-nix-build/CodeTracer.dmg)"
           echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
 
-      - name: Hand the dmg to the signing job and the checks
+      - name: Unpack the dmg as a user would
+        run: |
+          set -euo pipefail
+          # hdiutil exists only in /usr/bin, which this runner's PATH lacks.
+          # Appended, so that the dev shell's tools keep winning.
+          export PATH="$PATH:/usr/bin"
+          mountpoint="$(mktemp -d "${RUNNER_TEMP:-/tmp}/codetracer-dmg-XXXXXX")"
+          # Detached on every exit: a leaked mount outlives the job here and
+          # makes the next run's attach fail.
+          trap 'hdiutil detach "$mountpoint" -force >/dev/null 2>&1 || true' EXIT
+          hdiutil attach non-nix-build/CodeTracer.dmg -mountpoint "$mountpoint" -nobrowse -readonly
+          rm -rf ./unpacked-dmg
+          mkdir -p ./unpacked-dmg
+          # -R keeps the mode bits; -p would add the image's ownership.
+          cp -R "$mountpoint"/*.app ./unpacked-dmg/
+          test -x ./unpacked-dmg/CodeTracer.app/Contents/MacOS/bin/ct \
+            || { echo "::error::the DMG ships bin/ct without an executable bit"; exit 1; }
+
+      - name: ct starts from the dmg
+        run: ./unpacked-dmg/CodeTracer.app/Contents/MacOS/bin/ct --version
+
+      - name: Record -> replay smoke on the packaged dmg
+        # Informational, NOT a gate, as for the AppImage in appimage-build.
+        continue-on-error: true
+        env:
+          CT: ${{ github.workspace }}/unpacked-dmg/CodeTracer.app/Contents/MacOS/bin/ct
+        run: bash scripts/test-packaged-record-replay.sh
+
+      - name: Hand the dmg to the signing job
         # sign-dmg signs it on a fresh runner; this job never sees the key.
+        # Off with sign-dmg. Only a release uploads its packages
+        # (ci/test/packages-uploaded-for-releases-only-test.py).
+        if: ${{ false }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: codetracer-dmg
@@ -2709,6 +2769,9 @@ jobs:
           echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Upload installer artifact
+        # Off with windows-installer-publish. Only a release uploads its packages
+        # (ci/test/packages-uploaded-for-releases-only-test.py).
+        if: ${{ false }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: codetracer-setup-exe
@@ -2898,311 +2961,6 @@ jobs:
             aws --endpoint-url="$ENDPOINT" s3 cp CodeTracer-Setup.exe.asc \
               "s3://$BUCKET/CodeTracer-$slot-win-x64.exe.asc" --checksum-algorithm CRC32
           done
-
-  dmg-lib-check:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['dmg-lib-check']) }}
-    # CIP-5 Wave 4: migrated to the self-hosted nix-darwin runner. The DIY
-    # `brew install awscli` / `brew install sevenzip` steps are gone; the dmg
-    # comes from dmg-build as a workflow artifact and is extracted with
-    # `hdiutil`. This job only
-    # downloads + extracts + smoke-runs the dmg, so it needs no
-    # Homebrew build toolchain.
-    runs-on: aarch64-darwin  # CIP-5: nix macOS job -> self-hosted m3 (aarch64-darwin)
-    # NO GREEN SAMPLE: 0 success in 7 records (failures at 0.8m, cancels at 0.0m).
-    # Bound by sibling: `appimage-lib-check` is the same shape (walk a built
-    # bundle's dynamic deps) and measures 1.2m max green, bounded at 15m. 20m
-    # here for the slower macOS runner. Not measured on this job.
-    timeout-minutes: 20
-    needs:
-      - select
-      - dmg-build
-    steps:
-
-      - name: Evict stale git credentials from this runner's persistent home
-        # Before any git operation: a stale owner-scoped extraHeader in this
-        # reused runner's ~/.gitconfig outranks checkout's fresh one. A remote
-        # action, so it needs no checkout; the rationale is in its action.yml.
-        uses: metacraft-labs/metacraft-github-actions/evict-stale-git-credentials@2c12f82a56d5000bd47c42ad8c25a3596820057c
-
-      - name: Checkout
-        # Only so that `uses: ./.github/actions/setup-nix` below resolves; no
-        # other step in this job reads the tree. No submodules and no token:
-        # this repository is public and nothing here talks to a remote, and
-        # these runners reuse their work tree, so a persisted credential would
-        # outlive the job that minted nothing.
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          persist-credentials: false
-
-      - name: Install Nix
-        # WITHOUT THIS, THIS JOB USES WHATEVER NIX THE RUNNER IMAGE SHIPS.
-        # `eph-linux-x64`'s ambient nix.conf does not enable the experimental
-        # features `nix develop` / `nix shell` need, so the step below died with
-        #
-        #     error: experimental Nix feature 'nix-command' is disabled;
-        #     add '--extra-experimental-features nix-command' to enable it
-        #
-        # in every one of the last twelve completed `dev` runs. Every other nix
-        # job in this workflow provisions Nix first; these did not, and the
-        # omission is invisible in review because `nix develop` reads as
-        # self-contained. `ci/test/nix-provisioning-test.sh` now fails when a
-        # job runs nix without provisioning it.
-        uses: ./.github/actions/setup-nix
-        with:
-          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
-          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ github.token }}
-
-      - name: Download the dmg
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: codetracer-dmg
-          path: .
-
-      - name: Extract dmg
-        # WHY `hdiutil` AND NOT `7z x`.
-        #
-        # This step used to run `nix shell nixpkgs#p7zip --command 7z x
-        # ./CodeTracer.dmg`, and the "Check if ct starts" step below then died:
-        #
-        #     .../<step>.sh: line 1: ./CodeTracer/CodeTracer.app/Contents/MacOS/bin/ct: Permission denied
-        #     ##[error]Process completed with exit code 126.
-        #
-        # Run 33742876598, job 100624879771, on m3-mcl-005. Exit 126 is
-        # "found but not executable", not "not found" and not a crash of `ct`:
-        # 7z reported `Everything is Ok` and unpacked all 32177 files first.
-        #
-        # 7z reads the DMG's HFS+ image as an archive and does not restore
-        # POSIX mode bits, so every extracted file lands non-executable. That
-        # makes the check unable to pass no matter what the DMG contains, which
-        # is why this is an instrument defect and not a packaging one.
-        #
-        # It went unseen because it was unreachable: `dmg-lib-check` needs
-        # `dmg-build`, and 33742876598 is the first run in ~30 where dmg-build
-        # reached a runner at all. The step is as old as the job; the exposure
-        # is new.
-        #
-        # `hdiutil attach` mounts the real HFS+ volume with its permissions
-        # intact, so the executable bit is the one the DMG actually ships. That
-        # matters beyond making the check pass: `chmod +x` after 7z would also
-        # turn the job green, but it would forge the very property this job
-        # exists to assert, and a genuinely non-executable `ct` in a shipped
-        # DMG would then pass unnoticed. This way the check still fails if the
-        # artifact is really broken.
-        #
-        # `-nobrowse` keeps the volume out of Finder; `-readonly` avoids any
-        # write-back to the artifact we just gpg-verified. The contents are
-        # copied out to ./CodeTracer so the paths every later step uses are
-        # unchanged, and the volume is detached before those steps run so
-        # nothing holds a mount on this persistent runner.
-        run: |
-          set -euo pipefail
-          # THIRD confirmed instance of one root cause: this step's shell is the
-          # devShell's bash, and on a nix-darwin self-hosted runner its PATH has
-          # no /usr/bin. `hdiutil` exists ONLY at /usr/bin/hdiutil -- no nixpkgs
-          # input provides it -- so the first version of this step died with
-          #
-          #     .../<step>.sh: line 6: hdiutil: command not found
-          #     ##[error]Process completed with exit code 127.
-          #
-          # (run 33750724496, job 100642345443, on m3-mcl-004), which is the
-          # same 127 that `codesign` and then `sw_vers` produced earlier today
-          # in the ct-mcr and build-once steps. APPEND, never prepend, so the
-          # devShell toolchain keeps winning for git/python/clang.
-          export PATH="$PATH:/usr/bin"
-          mountpoint="$(mktemp -d "${RUNNER_TEMP:-/tmp}/codetracer-dmg-XXXXXX")"
-          # Detach on every exit path: a leaked mount outlives the job on these
-          # persistent macOS runners and the next run's attach then fails.
-          trap 'hdiutil detach "$mountpoint" -force >/dev/null 2>&1 || true' EXIT
-          hdiutil attach ./CodeTracer.dmg -mountpoint "$mountpoint" -nobrowse -readonly
-          rm -rf ./CodeTracer
-          mkdir -p ./CodeTracer
-          # -R preserves the mode bits; -p would also preserve them but drags in
-          # ownership, which cannot be reproduced off the image.
-          cp -R "$mountpoint"/*.app ./CodeTracer/
-          test -x ./CodeTracer/CodeTracer.app/Contents/MacOS/bin/ct \
-            || { echo "::error::the DMG ships bin/ct without an executable bit"; exit 1; }
-
-      - name: Check if ct starts
-        run: |
-          ./CodeTracer/CodeTracer.app/Contents/MacOS/bin/ct --version
-
-      - name: Record -> replay smoke on the packaged dmg
-        # Informational, NOT a gate (continue-on-error): records a tiny Noir
-        # package and reads it back with the SHIPPED ct + bundled recorder
-        # (nargo / wazero / db-backend-record). Catches packaging regressions
-        # that `--version` cannot -- a missing or mis-linked bundled recorder.
-        # A known bug here may ship in an internal release and be fixed by a
-        # follow-up; it must not block the release from cutting.
-        continue-on-error: true
-        env:
-          CT: ${{ github.workspace }}/CodeTracer/CodeTracer.app/Contents/MacOS/bin/ct
-        run: bash scripts/test-packaged-record-replay.sh
-
-  appimage-lib-check:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['appimage-lib-check']) }}
-    # CIP-5 Wave 4: migrated to the self-hosted NixOS runner. The DIY
-    # `sudo snap install aws-cli` step is gone (the AppImage now comes from
-    # appimage-build as a workflow artifact), and the `sudo apt-get install fuse
-    # libfuse2` step is dropped entirely: the ephemeral NixOS runner has no
-    # fusermount setuid wrapper / /dev/fuse, so we smoke-run the AppImage with
-    # `APPIMAGE_EXTRACT_AND_RUN=1` (self-extract, no FUSE) — the same mode
-    # nix/shells/ci-base.nix documents for AppImages on these runners.
-    runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
-    # 200-run window: 5 green, median 1.1m, max 1.2m. 15m is ~12x the slowest
-    # green; the floor dominates because the job itself is seconds of work.
-    # 15, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
-    timeout-minutes: 135
-    needs:
-      - select
-      - appimage-build
-    steps:
-      - name: Checkout
-        # Only so that `uses: ./.github/actions/setup-nix` below resolves; no
-        # other step in this job reads the tree. No submodules and no token:
-        # this repository is public and nothing here talks to a remote, and
-        # these runners reuse their work tree, so a persisted credential would
-        # outlive the job that minted nothing.
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          persist-credentials: false
-
-      - name: Install Nix
-        # WITHOUT THIS, THIS JOB USES WHATEVER NIX THE RUNNER IMAGE SHIPS.
-        # `eph-linux-x64`'s ambient nix.conf does not enable the experimental
-        # features `nix develop` / `nix shell` need, so the step below died with
-        #
-        #     error: experimental Nix feature 'nix-command' is disabled;
-        #     add '--extra-experimental-features nix-command' to enable it
-        #
-        # in every one of the last twelve completed `dev` runs. Every other nix
-        # job in this workflow provisions Nix first; these did not, and the
-        # omission is invisible in review because `nix develop` reads as
-        # self-contained. `ci/test/nix-provisioning-test.sh` now fails when a
-        # job runs nix without provisioning it.
-        uses: ./.github/actions/setup-nix
-        with:
-          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
-          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ github.token }}
-
-      - name: Download the AppImage
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: codetracer-appimage
-          path: .
-
-      - name: Check if ct starts
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: |
-          chmod +x ./CodeTracer.AppImage
-          ./CodeTracer.AppImage --version
-
-      - name: Record -> replay smoke on the packaged AppImage
-        # Informational, NOT a gate (continue-on-error): records a tiny Noir
-        # package and reads it back with the SHIPPED ct + bundled recorder
-        # (nargo / wazero / db-backend-record). Catches packaging regressions
-        # that `--version` cannot -- a missing or mis-linked bundled recorder.
-        # A known bug here may ship in an internal release and be fixed by a
-        # follow-up; it must not block the release from cutting.
-        continue-on-error: true
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: "1"
-          CT: ${{ github.workspace }}/CodeTracer.AppImage --appimage-extract-and-run
-        run: bash scripts/test-packaged-record-replay.sh
-
-  # Cross-distro AppImage smoke.  ubuntu-latest (the appimage-lib-check
-  # runner above) shares too many runtime libs with the build host to
-  # catch glibc/libgcc/libstdc++ symbol-version regressions or a missing
-  # patchelf entry.  This matrix runs `--version`, `--help`, and a tiny
-  # `ct record` of a Python script on five distinct base images via
-  # Docker, using AppImage's `--appimage-extract-and-run` mode so we
-  # don't need FUSE in the runner.  See
-  # scripts/test-appimage-cross-distro.sh.
-  appimage-cross-distro:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['appimage-cross-distro']) }}
-    # Self-hosted: this job's core is a 5-distro Docker matrix
-    # (scripts/test-appimage-cross-distro.sh pulls ubuntu/debian/fedora/arch
-    # images and runs the AppImage inside each), so it needs an in-guest Docker
-    # daemon. Every `eph-linux-x64` container now provides one: the runner-image
-    # consolidation folded the retired nested golden's capability into the single
-    # `gosti-linux-runner` image (security.nesting + nested KVM + docker/fuse3
-    # baked), so nested Docker is no longer a separate class. The AppImage comes
-    # from appimage-build as a workflow artifact.
-    runs-on: [self-hosted, linux, x64]
-    # 200-run window: 22 green across the five distro legs, median 9.9m,
-    # slowest leg 12.5m (ubuntu:24.04). 40m is ~3.2x the slowest leg.
-    # One bound covers the matrix, so it is set off the SLOWEST leg.
-    # 40, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
-    timeout-minutes: 160
-    needs:
-      - select
-      - appimage-build
-    strategy:
-      fail-fast: false
-      matrix:
-        distro:
-          - ubuntu:22.04
-          - ubuntu:24.04
-          - debian:12
-          - fedora:40
-          - archlinux:latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          # No later step in this job talks to a git remote, so the token has
-          # nothing to do after the checkout and should not outlive it: these
-          # runners reuse their work tree, and actions/checkout otherwise
-          # leaves the credential in `.git/config` for whatever runs next.
-          # (`nix develop` is unaffected either way -- Nix's fetcher does not
-          # read gitconfig; its credentials come from netrc/access-tokens.)
-          persist-credentials: false
-
-      - name: Install Nix
-        # WITHOUT THIS, THIS JOB USES WHATEVER NIX THE RUNNER IMAGE SHIPS.
-        # `eph-linux-x64`'s ambient nix.conf does not enable the experimental
-        # features `nix develop` / `nix shell` need, so the step below died with
-        #
-        #     error: experimental Nix feature 'nix-command' is disabled;
-        #     add '--extra-experimental-features nix-command' to enable it
-        #
-        # in every one of the last twelve completed `dev` runs. Every other nix
-        # job in this workflow provisions Nix first; these did not, and the
-        # omission is invisible in review because `nix develop` reads as
-        # self-contained. `ci/test/nix-provisioning-test.sh` now fails when a
-        # job runs nix without provisioning it.
-        #
-        # This step (and a since-removed "Install AWS CLI" step) used to be
-        # gated to `refs/tags/` while the Download AppImage + Smoke-test steps
-        # that DEPEND on them were not, so on every branch (main/dev) run those
-        # two ran without aws/nix installed and the job died at
-        # `aws: command not found` — the AppImage's off-nix portability went
-        # untested. Ungating them was necessary but NOT sufficient: the job
-        # kept dying at the identical `aws: command not found` afterwards, for
-        # a second and unrelated reason. The AppImage now comes from
-        # appimage-build as a workflow artifact, with no aws at all.
-        uses: ./.github/actions/setup-nix
-        with:
-          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
-          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ github.token }}
-
-      - name: Download the AppImage
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: codetracer-appimage
-          path: .
-
-      - name: Smoke-test on ${{ matrix.distro }}
-        run: |
-          bash scripts/test-appimage-cross-distro.sh \
-            --distro ${{ matrix.distro }} \
-            ./CodeTracer.AppImage
 
   test-non-gui:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['test-non-gui']) }}
@@ -5723,6 +5481,10 @@ jobs:
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: python3 ci/test/launcher-suites-build-launcher-test.py
 
+      - name: Only a release uploads a package
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 ci/test/packages-uploaded-for-releases-only-test.py
+
       - name: A long build's dev shell is GC-rooted for the job
         # `nix develop --command` roots nothing while the command runs; a host
         # collecting below min-free deleted Nim's lib/ under a build (macOS
@@ -6073,9 +5835,6 @@ jobs:
       - nix-build
       - appimage-build
       - dmg-build
-      - appimage-lib-check
-      - appimage-cross-distro
-      - dmg-lib-check
       - test-non-gui
       - test-ui-tests
       - test-ui-tests-rr

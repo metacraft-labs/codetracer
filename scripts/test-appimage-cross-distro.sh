@@ -11,10 +11,10 @@
 #   end-to-end testing on a non-Nix host catches a missed binary, a stale
 #   patchelf list, or a glibc/libgcc symbol-version regression.
 #
-#   Without this script, the only cross-distro check is `appimage-lib-check`
-#   running `./CodeTracer.AppImage --version` on ubuntu-latest.  That misses
-#   anything Ubuntu also happens to ship (e.g. a stray glibc 2.39 symbol
-#   wouldn't show until someone tried the binary on Debian 12 / glibc 2.36).
+#   Without this script, the AppImage is only started on the host that built
+#   it.  That misses anything the host also happens to have (e.g. a stray glibc
+#   2.39 symbol wouldn't show until someone tried the binary on Debian 12 /
+#   glibc 2.36).
 #
 # What it does
 #   For each distro listed in DEFAULT_DISTROS (or whatever you pass via

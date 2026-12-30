@@ -36,9 +36,9 @@
 #
 # ## Why CI could not see it
 #
-# `dmg-build` and `dmg-lib-check` (.github/workflows/codetracer.yml) both run on
-# `aarch64-darwin` — the SAME self-hosted host. The store path in that symlink
-# exists there. `dmg-lib-check`'s `ct --version` runs a native binary that never
+# `dmg-build` (.github/workflows/codetracer.yml) starts the packaged app on the
+# `aarch64-darwin` host that built it. The store path in that symlink
+# exists there. Its `ct --version` runs a native binary that never
 # touches node_modules, and the record->replay smoke is `continue-on-error`. So
 # a bundle that cannot resolve a single JavaScript dependency on a user's Mac
 # passed every release check. A guard for this has to assert about PATHS INSIDE

@@ -2,12 +2,6 @@
   "appimage-build": {
     "result": "skipped"
   },
-  "appimage-cross-distro": {
-    "result": "skipped"
-  },
-  "appimage-lib-check": {
-    "result": "skipped"
-  },
   "build-python-packages": {
     "result": "skipped"
   },
@@ -18,9 +12,6 @@
     "result": "skipped"
   },
   "dmg-build": {
-    "result": "skipped"
-  },
-  "dmg-lib-check": {
     "result": "skipped"
   },
   "lint-bash": {

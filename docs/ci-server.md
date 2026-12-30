@@ -574,10 +574,10 @@ wider than a naive reading would give:
     durations are used below only to check that a bound clears them by a wide
     margin, never as the duration itself.
 
-TEN JOBS HAVE NO GREEN SAMPLE AT ALL in this window, which is a finding in its
+NINE JOBS HAVE NO GREEN SAMPLE AT ALL in this window, which is a finding in its
 own right and is recorded on each of them rather than papered over:
 `origin-dap-macos-nightly`, `cross-process-linux`, `viewmodel-tests`,
-`dmg-lib-check`, `test-non-gui` (both legs), `test-ui-tests` (both legs),
+`test-non-gui` (both legs), `test-ui-tests` (both legs),
 `ct-test-providers`, `push-to-attic`, `create-release`, `ci-verdict`. Of
 these, `push-to-attic` and `create-release` have no sample of ANY kind -- only
 zero-length cancellations, meaning they never started. (`push-to-attic` has
