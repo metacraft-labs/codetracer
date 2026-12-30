@@ -410,14 +410,22 @@ flip line 182 to a constant.
 
 ### Large jobs in pairs
 
-The rr UI tests, the two ViewModel suites and the visual replay gate write more
-than 20 GB each, and together they can fill a runner host's disk. Each pair
-shares a job-level concurrency group named after the run, so one of the two
-waits until the other has ended, whatever its result: `test-ui-tests-rr` with
-`viewmodel-tests`, `visual-replay-regression-gate` with `viewmodel-tests-wasm`.
+The rr suites, the two ViewModel suites and the visual replay gate write more
+than 20 GB each, and together they can fill a runner host's disk. Two pairs
+share a job-level concurrency group, so one of the two waits until the other has
+ended, whatever its result:
+
+- `visual-replay-regression-gate` with `viewmodel-tests-wasm`, in a group named
+  after the run;
+- `test-ui-tests-rr` with `rr-backend-tests`, in a group named after the commit,
+  because they are in two workflows. Both run on the hosts themselves
+  (`bare-metal`), where rr keeps the processor it recorded on, and end with an
+  error when less than 45 GB of the disk is free.
+
 A group is used rather than `needs:`, so a dispatch of one job does not start
 the other. A group must hold two jobs only: GitHub keeps one waiting job per
-group and cancels an older one that waits.
+group and cancels an older one that waits. So do not start a second run of a
+commit while both rr jobs of the first are still open.
 
 ## The codetracer workflow: sibling refs and the Windows bootstrap
 

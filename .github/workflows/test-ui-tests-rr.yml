@@ -54,7 +54,17 @@ jobs:
     # /sys/devices/cpu_core and cpu_atom, or cpu_groups() comes back empty and
     # the filter no-ops. Both GPU guests do expose them -- that was measured
     # when the hold was written.
-    runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
+    #
+    # `bare-metal`: not in a container. rr replays on the processor it recorded
+    # on, Incus moves a container's processors when others start or stop, and rr
+    # has no other processor to offer: unbound replay is the same CLEAN_FATAL.
+    runs-on: [self-hosted, linux, x64, bare-metal, rr-hw-counters]
+    # Not for a pull request from a fork: this is our own machine.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    # Not beside rr-backend-tests, which builds as much on the same disk:
+    # docs/ci-server.md, "Large jobs in pairs".
+    concurrency:
+      group: rr-bare-metal-${{ github.sha }}
     # 120, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
     timeout-minutes: 240
     steps:
@@ -93,6 +103,13 @@ jobs:
 
       - name: Clear the build folders an earlier job left
         run: bash ci/lib/clear-build-folders.sh
+
+      # The build writes more than 20 GB, and other jobs share this disk.
+      - name: Check that the machine has room for the build
+        run: |
+          free="$(df -BG --output=avail . | tail -1 | tr -dc 0-9)"
+          echo "free: ${free} GB"
+          [ "$free" -ge 45 ] || { echo "::error::this job needs 45 GB of free disk, the runner has ${free}"; exit 1; }
 
       - name: Setup dev env and the db-backend siblings
         # Installs Nix (with the Attic substituter/keys) and clones the

@@ -1363,9 +1363,6 @@ jobs:
   viewmodel-tests:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['viewmodel-tests']) }}
     needs: select
-    # One of two large jobs at a time: docs/ci-server.md, "Large jobs in pairs".
-    concurrency:
-      group: large-a-${{ github.run_id }}
     # The job is in .github/workflows/viewmodel-tests.yml.
     permissions:
       contents: read
@@ -3614,9 +3611,6 @@ jobs:
   test-ui-tests-rr:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['test-ui-tests-rr']) }}
     needs: select
-    # One of two large jobs at a time: docs/ci-server.md, "Large jobs in pairs".
-    concurrency:
-      group: large-a-${{ github.run_id }}
     # The job is in .github/workflows/test-ui-tests-rr.yml.
     permissions:
       contents: read

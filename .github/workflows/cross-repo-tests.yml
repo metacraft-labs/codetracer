@@ -89,6 +89,10 @@ jobs:
     runs-on: [self-hosted, linux, x64, bare-metal, rr-hw-counters]
     # Not for a pull request from a fork: this is our own machine.
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    # Not beside test-ui-tests-rr, which builds as much on the same disk:
+    # docs/ci-server.md, "Large jobs in pairs".
+    concurrency:
+      group: rr-bare-metal-${{ github.sha }}
 
     steps:
       - name: Mint installation token for cross-repo sibling access
