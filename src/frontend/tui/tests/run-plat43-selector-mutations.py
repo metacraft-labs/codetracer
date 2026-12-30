@@ -21,6 +21,13 @@ THE DISCIPLINE, inherited clause by clause from the harnesses before it:
   * **RESTORE IS VERIFIED PER ARM**; a failed restore aborts the run.
   * **ONE DECLARED SURVIVOR**, behaviour-preserving, so a harness that reddens
     everything it touches is visible.
+  * **AN ARM WITH NO RECORDED `because` IS NOT KILLED**: a grade fails it
+    until `--derive` records one, so a reason deleted from the JSON cannot
+    pass as "killed for any reason".
+  * **EVERY CASE RAN** (`EXPECTED_CASES`): a suite run that exits 0 having
+    reported another number of cases than declared is not GREEN, so a
+    baseline or the survivor that ran part of its suite is caught
+    (`ci/lib/harness_guard.py`).
 
 Usage:
     run-plat43-selector-mutations.py                 # grade every arm
@@ -58,6 +65,12 @@ SUITE_SOURCES = "src/frontend/tui/tests/test_plat43_selector_sources.nim"
 
 SUBJECTS = [SELECTION, PREFERENCE, RUNTIME, BINDING, CORE, CUA, ROUTER]
 SUITES = [SUITE_SELECTOR, SUITE_SOURCES]
+
+# The cases each suite run must report, keyed (suite, filter) like the other
+# harnesses (this one runs no filter). Counted from the suites' `test` blocks:
+# 12 and 6, as the baselines of 2026-12-28 reported. A suite that gains or
+# loses a case changes its control digest, and this number with it.
+EXPECTED_CASES = {(SUITE_SELECTOR, None): 12, (SUITE_SOURCES, None): 6}
 
 
 def tui_flags():
@@ -198,7 +211,9 @@ def run_suite(suite):
     failures = [ln.strip().split("Check failed: ", 1)[1]
                 for ln in out.splitlines() if "Check failed: " in ln]
     if p.returncode == 0:
-        return "GREEN", failures
+        short = case_count_shortfall(unittest_cases_ran(out),
+                                     EXPECTED_CASES.get((suite, None)))
+        return (WRONG_CASE_COUNT, [short]) if short else ("GREEN", failures)
     if not failures:
         return (classify_unfinished_run(out) if "Error:" in out
                 else "RED"), failures
@@ -222,6 +237,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
 from harness_guard import run_log_tag, start_run_log  # noqa: E402
 from harness_guard import classify_unfinished_run  # noqa: E402
+from harness_guard import WRONG_CASE_COUNT, case_count_shortfall  # noqa: E402
+from harness_guard import undeclared_case_counts, unittest_cases_ran  # noqa: E402
 
 
 def main():
@@ -247,10 +264,17 @@ def main():
     if not needle_scan() or not controls_match():
         print("the tree is not at the control bytes; nothing was mutated.")
         return 3
+    undeclared = undeclared_case_counts([(s, None) for s in SUITES],
+                                        EXPECTED_CASES)
+    if undeclared:
+        print("REFUSED: no expected case count for "
+              + ", ".join(s for s, _ in undeclared) + "; nothing was mutated.")
+        return 2
     for suite in SUITES:
-        verdict, _ = run_suite(suite)
+        verdict, why = run_suite(suite)
         if verdict != "GREEN":
-            print(f"ABORT: baseline {suite} is {verdict}.")
+            print(f"ABORT: baseline {suite} is {verdict}"
+                  + (f": {why[0]}" if verdict == WRONG_CASE_COUNT else "") + ".")
             return 1
     print("baseline GREEN")
     because = json.loads(BECAUSE.read_text()) if BECAUSE.exists() else {}
@@ -275,8 +299,10 @@ def main():
             mark = "SURVIVED (declared)" if ok else f"MISDIRECTED ({verdict})"
         elif verdict == "RED":
             want = because.get(arm_id)
-            ok = a.derive or want is None or want == first
-            mark = "KILLED" if ok else f"KILLED BY THE WRONG CHECK: {first!r}"
+            ok = a.derive or (want is not None and want == first)
+            mark = ("KILLED" if ok else
+                    "RED WITH NO RECORDED REASON (--derive)" if want is None
+                    else f"KILLED BY THE WRONG CHECK: {first!r}")
         else:
             ok = False
             mark = verdict if verdict != "GREEN" else "SURVIVED — NOT ENFORCED"

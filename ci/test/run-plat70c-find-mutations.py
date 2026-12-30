@@ -23,7 +23,10 @@ clause for clause: committed control digests over subjects AND suites (§16c),
 a needle scan that gates re-recording (§39a), `because` derived from a run,
 rc 124 is a hang (§1), per-arm restore verification, one declared
 behaviour-preserving survivor, and `ci/lib/harness_guard.py`'s argument rule
-before anything is touched.
+before anything is touched. Two more, from the same module: an arm that goes
+RED with no recorded `because` is NOT killed (a grade fails it until
+`--derive` records one), and every (suite, filter) run reports exactly the
+cases `EXPECTED_CASES` declares for it, or it is not GREEN.
 
 The milestone's arms (PLAT-70 "Mutation-harness expectations", C) are C1 –
 C9; the rest hold the other parts of the delivery to their tests.
@@ -90,6 +93,20 @@ SUITES = [VMU, TBL, PTY, PLAN, SPEC]
 
 PTY_CUA = "*::Ctrl+F seeds; typing highlights matchesOf's spans after every key (FS-3)"
 PTY_VIM = "*::Vim: * moves whole-word, n continues, # goes back, g* matches inside"
+
+# The cases each graded (suite, filter) run must report, counted from the
+# suites by hand (never read back from a run). VMU: 27 `test` blocks and one
+# more per (base, macro) pair its loop names (4). A filter that names one test
+# runs one case. SPEC: the spec's two `test(...)` blocks, as Playwright's
+# `N passed` reports them.
+EXPECTED_CASES = {
+    (VMU, None): 31,
+    (TBL, None): 8,
+    (PTY, PTY_CUA): 1,
+    (PTY, PTY_VIM): 1,
+    (PLAN, None): 5,
+    (SPEC, None): 2,
+}
 
 # (id, [(subject, find, replace), ...], [(suite, filter), ...], what it breaks)
 ARMS = [
@@ -360,9 +377,14 @@ def run_spec(suite):
         return "HUNG", []
     out = (p.stdout or "") + (p.stderr or "")
     keep_run_output(suite, out)
-    if p.returncode == 0:
-        return ("GREEN", []) if " passed" in out else ("RAN-NOTHING", [])
     plain = re.sub(r"\x1b\[[0-9;]*m", "", out)
+    if p.returncode == 0:
+        passed = re.findall(r"\b(\d+) passed\b", plain)
+        if not passed:
+            return "RAN-NOTHING", []
+        short = case_count_shortfall(int(passed[-1]),
+                                     EXPECTED_CASES.get((suite, None)))
+        return (WRONG_CASE_COUNT, [short]) if short else ("GREEN", [])
     first = [ln.strip() for ln in plain.splitlines()
              if ln.strip().startswith("Error:")][:1]
     return "RED", first
@@ -391,8 +413,12 @@ def run_suite(suite, test_filter):
     failures = [portable_cause(ln.strip().split("Check failed: ", 1)[1])
                 for ln in out.splitlines() if "Check failed: " in ln]
     if p.returncode == 0:
-        ran = out.count("[OK]")
-        return ("GREEN", failures) if ran > 0 else ("RAN-NOTHING", [])
+        ran = unittest_cases_ran(out)
+        if ran == 0:
+            return "RAN-NOTHING", []
+        short = case_count_shortfall(ran,
+                                     EXPECTED_CASES.get((suite, test_filter)))
+        return (WRONG_CASE_COUNT, [short]) if short else ("GREEN", failures)
     # A base that does not hold together does not LOAD: the suite dies before
     # its first case, on the loader's own diagnostic — a kill by the
     # product's check, graded as one, on that line.
@@ -413,8 +439,8 @@ def grade(suites):
     first, verdict = "", "GREEN"
     for s, flt in suites:
         v, f = run_suite(s, flt)
-        if v in ("HUNG", *UNFINISHED_RUN, "RAN-NOTHING"):
-            return v, ""
+        if v in ("HUNG", *UNFINISHED_RUN, "RAN-NOTHING", WRONG_CASE_COUNT):
+            return v, (f[0] if v == WRONG_CASE_COUNT and f else "")
         if v == "RED":
             verdict = "RED"
             if not first and f:
@@ -426,6 +452,8 @@ sys.path.insert(0, str(REPO / "ci" / "lib"))
 from harness_guard import refuse_undeclared_arms  # noqa: E402
 from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
 from harness_guard import keep_run_output, run_log_start, run_log_tag  # noqa: E402
+from harness_guard import WRONG_CASE_COUNT, case_count_shortfall  # noqa: E402
+from harness_guard import undeclared_case_counts, unittest_cases_ran  # noqa: E402
 
 
 def main():
@@ -450,6 +478,14 @@ def main():
         return 3
     only = set(filter(None, a.only.split(",")))
     selected = [arm for arm in ARMS if not only or arm[0] in only]
+    undeclared = undeclared_case_counts(
+        sorted({(s, flt) for arm in selected for s, flt in arm[2]},
+               key=lambda r: (r[0], r[1] or "")), EXPECTED_CASES)
+    if undeclared:
+        print("REFUSED: no expected case count for "
+              + "; ".join(f"{s} [{flt or 'all'}]" for s, flt in undeclared)
+              + "; nothing was mutated.")
+        return 2
     needs_binary = any(s in PTY_SUITES for arm in selected for s, _ in arm[2])
     needs_gpui = any(s in GPUI_SUITES for arm in selected for s, _ in arm[2])
     needs_desktop = any(s in DESKTOP_SUITES for arm in selected
@@ -514,8 +550,10 @@ def main():
             mark = "SURVIVED (declared)" if ok else f"MISDIRECTED ({verdict})"
         elif verdict == "RED":
             want = because.get(arm_id)
-            ok = a.derive or want is None or want == first
-            mark = "KILLED" if ok else f"KILLED BY THE WRONG CHECK: {first!r}"
+            ok = a.derive or (want is not None and want == first)
+            mark = ("KILLED" if ok else
+                    "RED WITH NO RECORDED REASON (--derive)" if want is None
+                    else f"KILLED BY THE WRONG CHECK: {first!r}")
         else:
             ok = False
             mark = verdict if verdict != "GREEN" else "SURVIVED — NOT ENFORCED"

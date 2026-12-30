@@ -410,6 +410,53 @@ def classify_unfinished_run(out):
     return None
 
 
+# EVERY CASE A GRADED RUN SHOULD RUN, RAN.
+#
+# A harness read "exit 0 and at least one `[OK]`" as GREEN. A suite run that
+# reported fewer cases than it has — a filter that now matches fewer names, a
+# case compiled out by a `when`, a generating loop that yields fewer — passed
+# as a full baseline, and a declared survivor that ran half its suite passed
+# as "survived". Both certify less than the arms were graded against, and
+# nothing said so. So a harness that grades by case-reporting runs declares,
+# for each (suite, filter) it runs, the number of cases that run must report
+# (its `EXPECTED_CASES`), and:
+#
+#   * a graded (suite, filter) with no declared number is refused before
+#     anything is mutated (`undeclared_case_counts`);
+#   * a run that exits 0 having reported another number is not GREEN but
+#     WRONG_CASE_COUNT (`case_count_shortfall`), which aborts a baseline and
+#     fails an arm or a declared survivor, as an unfinished run does.
+#
+# The number is written by hand, checked against the suite's own cases, never
+# read back from a run: a count taken from a run would bless the very
+# shortfall it is meant to catch.
+WRONG_CASE_COUNT = "WRONG-CASE-COUNT"
+
+_RESULT_LINE = re.compile(r"^\s*\[(?:OK|FAILED)\]\s", re.M)
+
+
+def unittest_cases_ran(out: str) -> int:
+    """The cases a std/unittest run reports as run: its `[OK]` and `[FAILED]`
+    result lines, each at the start of a line. A `[SKIPPED]` case did not
+    run, and a `[OK]` printed inside a message is not a result."""
+    return len(_RESULT_LINE.findall(out))
+
+
+def case_count_shortfall(ran: int, expected) -> str:
+    """'' when a run reported exactly the cases expected of it, else why not."""
+    if expected is None:
+        return "no expected case count is declared for this run"
+    if ran != expected:
+        return f"ran {ran} case(s), expected {expected}"
+    return ""
+
+
+def undeclared_case_counts(pairs, expected: dict) -> list:
+    """The graded runs, `(suite, filter)` as `expected` keys them, that have
+    no declared case count, in the order given."""
+    return [p for p in pairs if p not in expected]
+
+
 def lane_run_env(lane, needs_gpui_shim=False, root=None, environ=None):
     """`(env, problem)`: the environment a suite of test lane `lane` RUNS with,
     or `(None, why)` when it cannot run as the lane runs it.
@@ -799,9 +846,35 @@ def _self_test() -> int:
             print(f"harness_guard self-test: classify_unfinished_run "
                   f"{out.splitlines()[0]!r} -> {got}, want {want}")
             failed += 1
+    # The case count: only result lines count, a skipped case is not run, a
+    # missing number and a short run are both refused, and a run that
+    # reported every case passes.
+    count_cases = [
+        ("  [OK] a\n  [FAILED] b\n  [OK] c", 3),
+        ("  [OK] a\n  [SKIPPED] b", 1),
+        ("note: the log said [OK] earlier\n  [OK] a", 1),
+        ("", 0),
+    ]
+    for out, want in count_cases:
+        got = unittest_cases_ran(out)
+        if got != want:
+            print(f"harness_guard self-test: unittest_cases_ran {out!r} -> "
+                  f"{got}, want {want}")
+            failed += 1
+    shortfall_cases = [((12, 12), False), ((11, 12), True), ((13, 12), True),
+                       ((12, None), True), ((0, 0), False)]
+    for (ran, expected), refused in shortfall_cases:
+        if bool(case_count_shortfall(ran, expected)) != refused:
+            print(f"harness_guard self-test: case_count_shortfall({ran}, "
+                  f"{expected}) refused={not refused}, want {refused}")
+            failed += 1
+    if undeclared_case_counts([("a", None), ("b", "f")], {("a", None): 1}) \
+            != [("b", "f")]:
+        print("harness_guard self-test: undeclared_case_counts missed a run")
+        failed += 1
     if failed == 0:
         print(f"harness_guard self-test: "
-              f"{len(cases) + 1 + len(subject_cases) + 2 + len(timeout_cases) + 3 + 6 + 2 + len(run_cases)}"
+              f"{len(cases) + 1 + len(subject_cases) + 2 + len(timeout_cases) + 3 + 6 + 2 + len(run_cases) + len(count_cases) + len(shortfall_cases) + 1}"
               " cases as required")
     return 1 if failed else 0
 

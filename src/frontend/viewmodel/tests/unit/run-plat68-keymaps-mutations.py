@@ -13,7 +13,10 @@ committed control digests over subjects AND suites (§16c), a needle scan that
 gates re-recording (§39a), `because` derived from a run, rc 124 is a hang
 (§1), per-arm restore verification, one declared behaviour-preserving
 survivor, and `ci/lib/harness_guard.py`'s argument rule before anything is
-touched.
+touched. Two more, from the same module: an arm that goes RED with no
+recorded `because` is NOT killed (a grade fails it until `--derive` records
+one), and every run reports exactly the cases `EXPECTED_CASES` declares for
+its (suite, filter), or it is not GREEN.
 
 THREE THINGS PARTICULAR TO THIS MILESTONE:
 
@@ -521,6 +524,88 @@ ARMS = [
      "a printable key in a text field is not typed (no text-entry shadow)"),
 ]
 DECLARED_SURVIVORS = {"N1", "C1", "C2"}
+
+# The cases each run must report: the baseline runs every graded suite whole
+# (filter None), an arm runs its (suite, filter). Counted by hand from the
+# suites, never read back from a run. A filter is std/unittest's: the part
+# after `::` is a prefix when it ends in `*`, else the whole name. Generated
+# cases: BASES has 29 `test` blocks and two per base for CUA and Emacs (4);
+# DIFF13 has 7 and one per (base, user file) pair in each of two suites
+# (2 x 4 x 2), and its GPUI `cua:` filter names the one without the user's
+# file. EXTRACTOR's cases are the chord alternatives it re-extracts: every
+# alternative, on linux and win, of each §3/§4 row with a Src and a VS Code
+# keybinding in CUA_SPEC (371 over 132 rows at the revision of 2026-12-30;
+# a re-grade against other bytes declares the number they give), each of
+# which a green run counts as reproduced. ORACLE's `GREEN` runs it whole.
+EXPECTED_CASES = {
+    (BASES, None): 33,
+    (DECODING, None): 21,
+    (DIALOG_T, None): 17,
+    (DIALOG_T, '*::the shortcut reference*'): 1,
+    (DIFF13, None): 23,
+    (DIFF13, '*::closing the palette hands the focus back*'): 1,
+    (DIFF13, DIFF13_GPUI_CUA): 1,
+    (DIFF13, DIFF13_DECODE): 1,
+    (EXTRACTOR, None): 371,
+    (GPUIC, None): 10,
+    (GPUIC, '*::Ctrl+S in a replay saves nothing*'): 1,
+    (GPUIC, '*::F12 in Edit mode*'): 1,
+    (GPUIC, '*::a user row with no `when` takes Enter*'): 1,
+    (GPUIC, '*::the find field: n is typed*'): 1,
+    (GPUIC, '*::writable, n is typed*'): 1,
+    (GPUIK, None): 28,
+    (GPUIK, '*::Alt pressed and released alone*'): 1,
+    (GPUIK, '*::Alt+D opens Debug*'): 1,
+    (GPUIK, '*::Enter opens the tracepoint editor*'): 1,
+    (GPUIK, '*::Home is smart*'): 1,
+    (GPUIK, '*::Shift+Down selects*'): 1,
+    (GPUIK, '*::a letter steps while the read-only editor*'): 1,
+    (GPUIK, '*::a pointer drag*'): 1,
+    (GPUIK, '*::its ground differs*'): 1,
+    (LAYERS, None): 34,
+    (LAYERS, '*::Enter opens the tracepoint editor under every base*'): 1,
+    (LAYERS, "*::a focused field's own row with a true `when` takes its character"): 1,
+    (LAYERS, '*::closing the owner pops its layer'): 1,
+    (LAYERS, '*::inside a base the inner scope goes first'): 1,
+    (LAYERS, '*::letters step in the read-only editor*'): 1,
+    (LAYERS, '*::one planted row per kind*'): 1,
+    (LAYERS, '*::two user rows for one chord in one scope*'): 1,
+    (MENU, None): 13,
+    (MENU, '*::Alt+<mnemonic> opens that folder*'): 1,
+    (MENU, '*::a key, a second modifier or a pointer press*'): 1,
+    (MENU_ACCEL_T, None): 8,
+    (MENU_ACCEL_T, '*::a row rebinding Step Over, and F10 removed'): 1,
+    (MENU_ACCEL_T, "*::index/menu.nim's macOS arm"): 1,
+    (MENU_ACCEL_T, '*::what has no accelerator'): 1,
+    (MONACO_T, None): 4,
+    (NOCONF, None): 8,
+    (ORACLE, None): 10,
+    (ORACLE, 'GREEN'): 10,
+    (PROPAGATION, None): 12,
+    (PTY, None): 10,
+    (PTY, '*::`--keymap` holds for one session and is not stored'): 1,
+    (PTY, SEQUENCE): 1,
+    (PTY, RESTORED): 1,
+    (PTYB, None): 17,
+    (PTYB, '*::Alt+` opens the menu*'): 1,
+    (PTYB, '*::CUA shows its name, never NORMAL*'): 1,
+    (PTYB, '*::Enter opens the tracepoint editor*'): 1,
+    (PTYB, '*::F10 steps; with the read-only editor focused*'): 1,
+    (PTYB, "*::Shift+End selects to the line's end*"): 1,
+    (PTYB, '*::Smart Home*'): 1,
+    (PTYB, '*::a LATE clipboard answer is not typed into the document*'): 1,
+    (PTYB, '*::a pointer drag*'): 1,
+    (PTYB, "*::kitty's TERM: a paste does not ask*"): 1,
+    (PTYB, '*::paste asks the terminal*'): 1,
+    (PTYB, "*::the selected tab's ground*"): 1,
+    (PTYC, None): 14,
+    (PTYC, "*::Vim's g ends at 1000 ms*"): 1,
+    (PTYC, '*::a user row with no `when` takes Enter*'): 1,
+    (PTYC, "*::find is its owner's*"): 2,
+    (PTYC, '*::the find field takes n*'): 1,
+    (PTYC, '*::with find open the reference lists its layer first*'): 1,
+    (PTYC, '*::writable, n is typed*'): 1,
+}
 IN_BINARY = {NAMES, KEYMAP, SELECTION, WHEN, CUA, RESTORE, ROUTER, STACK,
              CORE, EDITOR_POINTER, ROLES, TUI_MAIN, DRIVER, MOTIONS, RUNTIME, PRODUCT_MENU,
              TOP_BAR, OPERATIONS, CAPS}
@@ -658,7 +743,10 @@ def run_suite(suite, test_filter):
         failures = [ln.strip() for ln in out.splitlines()
                     if ln.startswith(("NOT REPRODUCED:", "NOT IN"))]
         if p.returncode == 0:
-            return "GREEN", failures
+            done = re.findall(r"(\d+) row chords reproduced", out)
+            short = case_count_shortfall(int(done[-1]) if done else 0,
+                                         EXPECTED_CASES.get((suite, None)))
+            return (WRONG_CASE_COUNT, [short]) if short else ("GREEN", failures)
         return ("RED", failures) if failures else ("DID-NOT-RUN", [])
     NIMCACHE.mkdir(parents=True, exist_ok=True)
     stem = Path(suite).stem
@@ -729,8 +817,12 @@ def run_suite(suite, test_filter):
     failures = [ln.strip().split("Check failed: ", 1)[1]
                 for ln in out.splitlines() if "Check failed: " in ln]
     if p.returncode == 0:
-        ran = out.count("[OK]")
-        return ("GREEN", failures) if ran > 0 else ("RAN-NOTHING", [])
+        ran = unittest_cases_ran(out)
+        if ran == 0:
+            return "RAN-NOTHING", []
+        short = case_count_shortfall(ran,
+                                     EXPECTED_CASES.get((suite, test_filter)))
+        return (WRONG_CASE_COUNT, [short]) if short else ("GREEN", failures)
     # A base that does not hold together does not LOAD (`base_rows
     # .definitionOf` raises at module init): the suite dies before its first
     # case, on the loader's own diagnostic. That is a kill — by the product's
@@ -767,8 +859,9 @@ def grade(suites):
     first, verdict = "", "GREEN"
     for s, flt in suites:
         v, f = run_suite(s, flt)
-        if v in ("HUNG", *UNFINISHED_RUN, "DID-NOT-RUN", "RAN-NOTHING"):
-            return v, ""
+        if v in ("HUNG", *UNFINISHED_RUN, "DID-NOT-RUN", "RAN-NOTHING",
+                 WRONG_CASE_COUNT):
+            return v, (f[0] if v == WRONG_CASE_COUNT and f else "")
         if flt == "GREEN":
             if v != "GREEN":
                 return "MISAIMED", f"{Path(s).name} went red: " + \
@@ -785,6 +878,8 @@ sys.path.insert(0, str(REPO / "ci" / "lib"))
 from harness_guard import build_timeout, refuse_undeclared_arms  # noqa: E402
 from harness_guard import run_log_tag, start_run_log  # noqa: E402
 from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
+from harness_guard import WRONG_CASE_COUNT, case_count_shortfall  # noqa: E402
+from harness_guard import undeclared_case_counts, unittest_cases_ran  # noqa: E402
 
 
 def main():
@@ -812,6 +907,14 @@ def main():
         return 3
     only = set(filter(None, a.only.split(",")))
     selected = [arm for arm in ARMS if not only or arm[0] in only]
+    runs = {(s, None) for arm in selected for s, _ in arm[2]} |         {(s, flt) for arm in selected for s, flt in arm[2]}
+    undeclared = undeclared_case_counts(
+        sorted(runs, key=lambda r: (r[0], r[1] or "")), EXPECTED_CASES)
+    if undeclared:
+        print("REFUSED: no expected case count for "
+              + "; ".join(f"{s} [{flt or 'all'}]" for s, flt in undeclared)
+              + "; nothing was mutated.")
+        return 2
     needs_binary = any(s in (PTY, PTYB, PTYC) for arm in selected for s, _ in arm[2])
     needs_gpui = any(s in GPUI_SUITES for arm in selected for s, _ in arm[2])
     binary_digest = None
@@ -872,8 +975,10 @@ def main():
             mark = "SURVIVED (declared)" if ok else f"MISDIRECTED ({verdict})"
         elif verdict == "RED":
             want = because.get(arm_id)
-            ok = a.derive or want is None or want == first
-            mark = "KILLED" if ok else f"KILLED BY THE WRONG CHECK: {first!r}"
+            ok = a.derive or (want is not None and want == first)
+            mark = ("KILLED" if ok else
+                    "RED WITH NO RECORDED REASON (--derive)" if want is None
+                    else f"KILLED BY THE WRONG CHECK: {first!r}")
         else:
             ok = False
             mark = verdict if verdict != "GREEN" else "SURVIVED — NOT ENFORCED"
