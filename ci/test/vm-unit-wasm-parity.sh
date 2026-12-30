@@ -154,6 +154,7 @@ EXPECTED_WASM_EXCLUSIONS=(
 	src/frontend/viewmodel/tests/unit/test_sdk_facade_boundary.nim
 	src/frontend/viewmodel/tests/unit/test_vcs_working_tree.nim
 	src/frontend/viewmodel/tests/unit/test_vcs_content_id.nim
+	src/frontend/viewmodel/tests/unit/test_native_ci_host.nim
 )
 
 failures=0
