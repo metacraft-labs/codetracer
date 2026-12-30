@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 #
-# dev-shell-contract-compilers-test.sh -- forc, miden, cargo-build-sbf and sui
-# are in devShells.full and not in devShells.default, the two shells differ in
-# nothing else, and what compiles contracts enters `full`.
+# dev-shell-contract-compilers-test.sh -- circom, cargo-stylus, forc, miden,
+# cargo-build-sbf and sui are in devShells.full and in neither
+# devShells.default nor devShells.ci, `full` and `default` differ in nothing
+# else, and what compiles contracts enters `full`.
 #
 # A machine without our binary cache builds a dev shell from source, and these
-# four are most of that work (`contractCompilers` in nix/shells/main.nix). One
-# of them back in `default` would cost every job hours; one missing from `full`
+# are most of that work (`contractCompilers` in nix/shells/main.nix). One of
+# them back in `default` or `ci` would cost every job hours; one missing from `full`
 # would leave the recorder tests without a compiler.
 #
 # Evaluates the shells and builds nothing.
@@ -15,7 +16,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-COMPILERS=(cargo-build-sbf forc miden sui)
+COMPILERS=(cargo-build-sbf cargo-stylus circom forc miden sui)
 failures=0
 check() { # check NAME CONDITION...
 	local name="$1"
@@ -33,13 +34,17 @@ packages_of() {
 }
 default="$(packages_of default)"
 full="$(packages_of full)"
+ci="$(packages_of ci)"
 hook_of() { nix eval --raw "$REPO#devShells.x86_64-linux.$1.shellHook"; }
 
 check "both shells were read" test "$(wc -l <<<"$default")" -gt 50
-check "full is default and the four compilers" \
+check "full is default and the compilers" \
 	test "$(comm -13 <(echo "$default") <(echo "$full"))" = "$(printf '%s\n' "${COMPILERS[@]}")"
 check "default has nothing that full lacks" \
 	test -z "$(comm -23 <(echo "$default") <(echo "$full"))"
+check "ci was read" test "$(wc -l <<<"$ci")" -gt 50
+check "ci has none of the compilers" \
+	test -z "$(comm -12 <(echo "$ci") <(printf '%s\n' "${COMPILERS[@]}"))"
 check "both shells run the same hook" test "$(hook_of default)" = "$(hook_of full)"
 
 # Who needs them: the recorder lanes, the scenario lanes and a developer.

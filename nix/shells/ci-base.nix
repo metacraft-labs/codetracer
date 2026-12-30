@@ -412,8 +412,8 @@ with pkgs;
     # CI lanes that ship in this repo. Add new ones here as they
     # come online; keep the dev-only lang compilers in main.nix.
     ourPkgs.noir # codetracer-noir-recorder runtime
-    ourPkgs.circom # codetracer-circom-recorder runtime
-    ourPkgs.cargo-stylus # M28 (Stylus three-way parity)
+    # circom and cargo-stylus are in devShells.full: `contractCompilers` in
+    # ./main.nix.
     ourPkgs.wazero # wasm + Stylus replay recorder (origin and flow tests)
     foundry # M28: cast / forge / anvil
     solc # codetracer-evm-recorder compiles Solidity (the Solidity scenarios record with it)

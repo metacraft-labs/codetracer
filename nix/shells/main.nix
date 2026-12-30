@@ -12,8 +12,8 @@
 #   - LSP / editor integrations (nim-langserver, rust-analyzer, …)
 #   - Multi-language compilers we don't yet exercise in any CI lane
 #     (lean4, fpc, gfortran, ldc, crystal, gnat, gprbuild — keep them
-#     here so `ct record` works locally for these languages; forc,
-#     miden, cargo-build-sbf and sui are in `devShells.full`, see
+#     here so `ct record` works locally for these languages; circom,
+#     cargo-stylus, forc, miden, cargo-build-sbf and sui are in `devShells.full`, see
 #     `contractCompilers` below). The ones that build on
 #     Darwin (fpc, gfortran, ldc, crystal) are in the shared list;
 #     the rest stay gated behind `!stdenv.isDarwin` with per-item
@@ -29,9 +29,10 @@
   inputs',
   self',
   config,
-  # forc, miden, cargo-build-sbf and sui. On a machine that has to build this
-  # shell, these four are 5,560 of its 6,613 packages (measured in run
-  # 52652192322), and only the lanes that compile contracts use them. So they
+  # circom, cargo-stylus, forc, miden, cargo-build-sbf and sui. On a machine
+  # that has to build this shell, the last four are 5,560 of its 6,613 packages
+  # and the first two some 580 of the rest (measured in run 52652192322), and
+  # only the lanes that compile contracts use them. So they
   # are in `devShells.full` and not in `devShells.default`; .envrc enters `full`.
   # ci/test/dev-shell-contract-compilers-test.sh
   contractCompilers ? false,
@@ -141,6 +142,10 @@ mkShell {
       # lddtree is built for nixpkgs' default Python; see `binariesOnly` in
       # ../python.nix.
       (pythonEnv.binariesOnly "pax-utils-bin" [ pax-utils ])
+    ]
+    ++ pkgs.lib.optionals contractCompilers [
+      ourPkgs.circom # codetracer-circom-recorder runtime
+      ourPkgs.cargo-stylus # deploys a Stylus contract to record its fixture
     ]
     ++ pkgs.lib.optionals (contractCompilers && !stdenv.isDarwin) [
       # Blockchain recorder runtimes — not packaged for Darwin.

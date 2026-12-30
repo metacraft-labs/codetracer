@@ -16,8 +16,8 @@
 #     extension), codetracer-beam-recorder, codetracer-js-recorder,
 #     codetracer-wasm-instrumenter (`ct-instrument`);
 #   - from the dev shell: cargo + the wasm32-wasip1 / wasm32-unknown-unknown
-#     targets, wazero, nargo, circom, cargo-stylus, node / npx, black, ruby,
-#     python, go, gcc / clang, nim.
+#     targets, wazero, nargo, node / npx, black, ruby, python, go, gcc / clang,
+#     nim.
 #
 # Not on this leg, and the tests that need them:
 #

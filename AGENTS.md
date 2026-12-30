@@ -490,9 +490,10 @@ explicit Nix invocation without changing direnv trust:
 nix develop '.?submodules=1' --override-input nix-blockchain-development path:../nix-blockchain-development -c bash
 ```
 
-`nix develop` alone enters the default shell. Compiling Sway, Miden, Solana or
-Sui contracts needs `nix develop .#full`, which adds `forc`, `miden`,
-`cargo-build-sbf` and `sui`; direnv enters that one.
+`nix develop` alone enters the default shell. Compiling Circom, Stylus, Sway,
+Miden, Solana or Sui contracts needs `nix develop .#full`, which adds `circom`,
+`cargo-stylus`, `forc`, `miden`, `cargo-build-sbf` and `sui`; direnv enters that
+one.
 
 ### Capturing the development environment for repeated commands
 

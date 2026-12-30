@@ -51,8 +51,8 @@
 #      host answers. It is the one assertion that can notice the CDN adopting
 #      the same policy.
 #   7. The one package this repository consumes from a FOREIGN flake's package
-#      set -- `metacraft-labs.cargo-stylus`, which `nix/shells/ci-base.nix` puts
-#      in the `ci` dev shell -- fetches no crate from the host that 403s, and
+#      set -- `metacraft-labs.cargo-stylus`, a runtime dependency of the package
+#      and in the `full` dev shell -- fetches no crate from the host that 403s, and
 #      the reach mechanism that gets it there costs nothing: its store path is
 #      the one the un-overridden attribute produces. An overlay declared here
 #      cannot reach that package set, so this assertion covers a mechanism the
@@ -71,7 +71,7 @@
 #   to build them from source" -- was WRONG about the half of them that matters,
 #   and CI is what proved it. It holds for stock nixpkgs build tools. It does
 #   NOT hold for metacraft-labs' OWN packages, which cache.nixos.org has never
-#   heard of: `metacraft-labs.cargo-stylus` is in the `ci` dev shell, its
+#   heard of: `metacraft-labs.cargo-stylus` was in the `ci` dev shell, its
 #   `nix-blockchain-development` package set carries NO overlay, and its 546
 #   crate fetches all went to the host that 403s. Two LRC edges died there in
 #   `nix develop '.?submodules=1#ci'` -- runs 34834104633 (js,
