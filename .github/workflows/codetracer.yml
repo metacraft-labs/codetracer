@@ -784,15 +784,21 @@ jobs:
 
       - name: Read the HCR tests' sibling pins
         # The HCR MCR DAP test builds ../codetracer-native-recorder (whose
-        # ct_interpose imports ../nim-stackable-hooks) and
-        # ../codetracer-native-backend. Unprovisioned, it built whatever an
-        # earlier job left in this reused workspace (run 44864106832).
+        # ct_interpose imports ../nim-stackable-hooks, and its ct_cli
+        # ../codetracer-trace-format-nim and ../codetracer-visual-replay) and
+        # ../codetracer-native-backend, whose Cargo workspace takes crates from
+        # ../codetracer-trace-format.
+        # Unprovisioned, it built whatever an earlier job left in this reused
+        # workspace (run 44864106832).
         id: hcr_pins
         run: >-
           nix develop . --command bash ci/lib/sibling-pin-outputs.sh
           native_recorder=flake:codetracer-native-recorder
           native_backend=flake:codetracer-native-backend
           stackable_hooks=lock:nim-stackable-hooks
+          trace_format=lock:codetracer-trace-format
+          trace_format_nim=lock:codetracer-trace-format-nim
+          visual_replay=flake:codetracer-visual-replay
 
       - name: Mint a token for the clones below
         id: late_token
@@ -831,6 +837,33 @@ jobs:
           repo: metacraft-labs/nim-stackable-hooks
           ref: ${{ steps.hcr_pins.outputs.stackable_hooks }}
           path: ${{ github.workspace }}/../nim-stackable-hooks
+          gh-token: ${{ steps.late_token.outputs.token }}
+          submodules: 'false'
+
+      - name: Clone codetracer-trace-format
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/codetracer-trace-format
+          ref: ${{ steps.hcr_pins.outputs.trace_format }}
+          path: ${{ github.workspace }}/../codetracer-trace-format
+          gh-token: ${{ steps.late_token.outputs.token }}
+          submodules: 'false'
+
+      - name: Clone codetracer-trace-format-nim
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/codetracer-trace-format-nim
+          ref: ${{ steps.hcr_pins.outputs.trace_format_nim }}
+          path: ${{ github.workspace }}/../codetracer-trace-format-nim
+          gh-token: ${{ steps.late_token.outputs.token }}
+          submodules: 'false'
+
+      - name: Clone codetracer-visual-replay
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/codetracer-visual-replay
+          ref: ${{ steps.hcr_pins.outputs.visual_replay }}
+          path: ${{ github.workspace }}/../codetracer-visual-replay
           gh-token: ${{ steps.late_token.outputs.token }}
           submodules: 'false'
 
