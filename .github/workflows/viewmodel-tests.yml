@@ -28,7 +28,9 @@ jobs:
     # steps 25, editor-model 11. The 90 minutes measured before (runs
     # 45069526428, 45118976975) were the length of a job whose first red
     # suite skipped every step after it. 240 is 1.25x the measured run.
-    timeout-minutes: 240
+    # Raised to 355, the most the check allows, while a shell compiled on an
+    # empty store takes about three hours (docs/ci-server.md).
+    timeout-minutes: 355
     name: ViewModel headless tests (native + JS)
     steps:
       - name: Generate CI token

@@ -65,8 +65,9 @@ jobs:
     # docs/ci-server.md, "Large jobs in pairs".
     concurrency:
       group: rr-bare-metal-${{ github.sha }}
-    # 120, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
-    timeout-minutes: 240
+    # 120, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    # Cut to 355: the check allows less than GitHub's own 360.
+    timeout-minutes: 355
     steps:
       - name: Record when the job started
         # For the cache push, whose budget is capped at what the job's time
@@ -247,7 +248,7 @@ jobs:
         # (ci/test/push-built-closure-test.sh).
         # Right after the build, so a job that then runs out of time has
         # still pushed; a warm cache leaves little to upload. The budget is
-        # capped at what the job's 240 minutes leave (CT_JOB_TIMEOUT_MINUTES,
+        # capped at what the job's 355 minutes leave (CT_JOB_TIMEOUT_MINUTES,
         # held equal to timeout-minutes by push-built-closure-test.sh).
         if: ${{ !cancelled() && steps.ct_build.outcome == 'success' && (github.ref_name == 'dev' || github.ref_name == 'agents') }}
         continue-on-error: true
@@ -256,7 +257,7 @@ jobs:
           ATTIC_ENDPOINT: ${{ vars.ATTIC_ENDPOINT }}
           ATTIC_CACHE: ${{ vars.ATTIC_CACHE }}
           ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
-          CT_JOB_TIMEOUT_MINUTES: 240
+          CT_JOB_TIMEOUT_MINUTES: 355
         run: bash ci/deploy/push-built-closure.sh --codetracer --flake-inputs
 
       # The build above can outlast the job's first token on a cold runner.

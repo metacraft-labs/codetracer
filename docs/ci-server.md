@@ -564,9 +564,11 @@ seconds of work, because below that the bound would be measuring runner setup.
 
 A SHELL COMPILED ON AN EMPTY STORE COMES ON TOP. An ephemeral Linux runner may
 start with an empty Nix store, and compiling the dev shell there was still going
-on after 86 minutes in run 52569208426 (2026-12-29). The jobs that say
-"plus 120" above their bound add those minutes to the number their comment
-derives. Take them off again when such a runner fetches the shell from a cache.
+on after 176 minutes in run 52652192322 (2026-12-30), with 6,617 packages built.
+The jobs that say "plus 240" above their bound add those minutes to the number
+their comment derives, up to 355: `ci/verdict/job-timeouts.py` refuses 360,
+GitHub's own default. Take them off again when such a runner fetches the shell
+from a cache.
 
 ERRING GENEROUS, DELIBERATELY. A timeout that fires on healthy work is worse
 than no timeout: it converts a slow green into a red and teaches people to

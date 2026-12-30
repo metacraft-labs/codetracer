@@ -90,8 +90,8 @@ jobs:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     # Realising the ci dev shell on a cold runner dominates; bounded so a hung
     # step frees the runner.
-    # 60, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
-    timeout-minutes: 180
+    # 60, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 300
 
     steps:
       - name: Plan the workspace layout

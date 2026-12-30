@@ -45,7 +45,9 @@ jobs:
     # Raised to 210m with the scenario lanes, which have since moved to
     # scenario-lanes.yml; kept, as the macOS leg's dev-shell build alone has
     # run past 150 (run 45755922336).
-    timeout-minutes: 210
+    # Raised to 355, the most the check allows, while a shell compiled on an
+    # empty store takes about three hours (docs/ci-server.md).
+    timeout-minutes: 355
     # macOS tests are new and may have pre-existing failures; don't block PRs
     continue-on-error: ${{ matrix.platform == 'macos' }}
     steps:
@@ -204,7 +206,7 @@ jobs:
         # (ci/test/push-built-closure-test.sh).
         # Right after the build, so a job that then runs out of time has
         # still pushed; a warm cache leaves little to upload. The budget is
-        # capped at what the job's 210 minutes leave (CT_JOB_TIMEOUT_MINUTES,
+        # capped at what the job's 355 minutes leave (CT_JOB_TIMEOUT_MINUTES,
         # held equal to timeout-minutes by push-built-closure-test.sh).
         if: ${{ !cancelled() && matrix.platform == 'nixos' && steps.ct.conclusion == 'success' && (github.ref_name == 'dev' || github.ref_name == 'agents') }}
         continue-on-error: true
@@ -213,7 +215,7 @@ jobs:
           ATTIC_ENDPOINT: ${{ vars.ATTIC_ENDPOINT }}
           ATTIC_CACHE: ${{ vars.ATTIC_CACHE }}
           ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
-          CT_JOB_TIMEOUT_MINUTES: 210
+          CT_JOB_TIMEOUT_MINUTES: 355
         run: bash ci/deploy/push-built-closure.sh --codetracer --flake-inputs
 
       # The build above can outlast the job's first token on a cold runner.

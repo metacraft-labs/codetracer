@@ -54,7 +54,9 @@ jobs:
     # replay-server it uses, so it starts near +142 and ends near +145 (2.5 min
     # in run 47040486993). The desktop reference steps after it have not yet
     # been measured on this job.
-    timeout-minutes: 180
+    # Raised to 355, the most the check allows, while a shell compiled on an
+    # empty store takes about three hours (docs/ci-server.md).
+    timeout-minutes: 355
     name: ViewModel headless tests (WASM, slice, browser)
     steps:
       - name: Generate CI token

@@ -40,8 +40,9 @@ jobs:
     # Revisit once infra finds the slow host: metacraft-pm issue
     # 2026-11-17-one-garm-runner-ran-the-same-dev-shell-provisioning-eight-to-
     # fifteen-times-slower-than-its-siblings.md (recorded at 4ffa812).
-    # 180, plus 120 for a shell compiled on an empty store (docs/ci-server.md).
-    timeout-minutes: 300
+    # 180, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    # Cut to 355: the check allows less than GitHub's own 360.
+    timeout-minutes: 355
     name: Build ct and the windowed GPUI shim (once per run)
     steps:
       - name: Generate CI token
