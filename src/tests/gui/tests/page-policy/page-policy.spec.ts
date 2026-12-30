@@ -54,6 +54,8 @@ function watchRefusals(page: Page): () => string[] {
 
 async function openViewMenu(page: Page): Promise<void> {
   if (!(await page.locator("#menu-main").isVisible())) await page.locator("#menu-root").click();
+  // After a key, the menu follows the pointer again only once it moves.
+  await page.mouse.move(0, 0);
   await page.locator(".menu-folder-view").hover();
 }
 
@@ -91,8 +93,10 @@ test("every pane of the View menu opens and draws under the policy", async ({ ct
   const start = await ctPage.evaluate(async () => {
     await document.fonts.ready;
     const sheets = Array.from(document.querySelectorAll<HTMLLinkElement>("link[rel=stylesheet]"));
+    // `loader.css` has no rules on purpose (`styles/loader.styl`); it still has to load.
+    const mayBeEmpty = (l: HTMLLinkElement): boolean => l.href.endsWith("/frontend/styles/loader.css");
     return {
-      emptyStyles: sheets.filter((l) => l.sheet === null || l.sheet.cssRules.length === 0).map((l) => l.href),
+      emptyStyles: sheets.filter((l) => l.sheet === null || (l.sheet.cssRules.length === 0 && !mayBeEmpty(l))).map((l) => l.href),
       failedFonts: Array.from(document.fonts).filter((f) => f.status === "error").map((f) => `${f.family} ${f.weight}`),
     };
   });
@@ -388,7 +392,8 @@ test("a box as Agent Harbor's results use draws in the window, and runs nothing"
   await ctPage.evaluate(() => {
     const w = window as unknown as { __boxRan: number };
     w.__boxRan = 0;
-    window.addEventListener("message", () => { w.__boxRan++; });
+    // Only the box's word counts: Monaco posts messages to its own window to schedule work.
+    window.addEventListener("message", (event) => { if (event.data === "ran") w.__boxRan++; });
     const dot = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='30'%3E%3Crect width='30' height='30' fill='%2300f'/%3E%3C/svg%3E";
     const box = document.createElement("iframe");
     box.id = "ct-box";
@@ -417,10 +422,15 @@ test("a box as Agent Harbor's results use draws in the window, and runs nothing"
     };
     return { sheet: at(100, 20), attribute: at(100, 60), picture: at(15, 95) };
   }, shot.toString("base64"));
-  const ran = await ctPage.evaluate(() => {
+  const [ran, counted] = await ctPage.evaluate(async () => {
+    const w = window as unknown as { __boxRan: number };
+    const fromBox = w.__boxRan;
     document.getElementById("ct-box")?.remove();
-    return (window as unknown as { __boxRan: number }).__boxRan;
+    window.postMessage("ran", "*");
+    await new Promise((done) => setTimeout(done, 200));
+    return [fromBox, w.__boxRan - fromBox];
   });
+  expect(counted, "the count hears the word the box's script would post").toBe(1);
   expect({ ...drawn, ran }).toEqual({ sheet: [255, 0, 0], attribute: [0, 255, 0], picture: [0, 0, 255], ran: 0 });
   expect((await refusedSoFar(electronApp!)).length, "it asked the main process for nothing").toBe(before);
   console.log(`# results box: ${JSON.stringify({ drawn, ran, refused: refusals() })}`);

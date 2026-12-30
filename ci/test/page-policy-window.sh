@@ -11,7 +11,7 @@ trap 'own_xvfb_stop; rm -rf "$work"' EXIT
 nim js -d:nodejs --hints:off --warnings:off --nimcache:"$work/nimcache" \
 	--out:"$work/policy.js" "$here/page-policy-window/harness.nim"
 if [ "$(uname -s)" = Linux ]; then
-	unset WAYLAND_DISPLAY
+	unset WAYLAND_DISPLAY XDG_SESSION_TYPE # Electron would follow the login's Wayland session
 	own_xvfb_start -screen 0 1280x900x24 -nolisten tcp
 fi
 CT_PAGE_POLICY_MODULE="$work/policy.js" electron --no-sandbox --disable-gpu \

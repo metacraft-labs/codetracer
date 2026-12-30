@@ -24,7 +24,7 @@ const server = http.createServer((q, r) => {
   let body = "";
   q.on("data", (piece) => { body += piece; });
   q.on("end", () => {
-    seen.push({ call: `${q.method} ${q.url}`, key: String(q.headers["x-api-key"] ?? ""), body });
+    seen.push({ call: `${q.method} ${q.url}`, key: String(q.headers.authorization ?? ""), body });
     r.setHeader("content-type", "application/json");
     const session = "/api/v1/sessions/session-1";
     if (q.method === "POST") {
@@ -54,6 +54,11 @@ test.afterAll(() => {
 });
 
 test("the prompt starts a session and follows it, without the key in the page", async ({ ctPage }) => {
+  // Edit mode starts without the agent's pane (`editModeHiddenContentIds`): open it as a person does.
+  await ctPage.waitForSelector(".view-line, .ct-editor-line", { timeout: 90_000 });
+  if (!(await ctPage.locator("#menu-main").isVisible())) await ctPage.locator("#menu-root").click();
+  await ctPage.locator(".menu-folder-view").hover();
+  await ctPage.locator(".menu-element-agent-activity").first().click();
   const prompt = ctPage.locator("textarea[name=agent-query]").first();
   await expect(prompt).toBeVisible({ timeout: 90_000 });
   const held = await ctPage.evaluate(() => JSON.stringify([
@@ -69,5 +74,5 @@ test("the prompt starts a session and follows it, without the key in the page", 
   await expect.poll(() => seen.map((s) => s.call), { timeout: 30_000 }).toContain("GET /api/v1/sessions/session-1/info");
   const started = seen.find((s) => s.call === "POST /api/v1/tasks")!;
   expect(started.body).toContain("Say hello");
-  expect(new Set(seen.map((s) => s.key)), "every call carries the key, from the main process").toEqual(new Set([KEY]));
+  expect(new Set(seen.map((s) => s.key)), "every call carries the key, from the main process").toEqual(new Set([`ApiKey ${KEY}`]));
 });
