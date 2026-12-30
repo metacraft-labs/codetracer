@@ -2498,7 +2498,15 @@ test_lane_files() {
 				'/test_plugin_process_host\.nim$' \
 				'/test_ct_lens_plugins\.nim$' \
 				'/test_agent_harbor_task_link_native\.nim$' \
-				'/test_nested_tiling_socket\.nim$'
+				'/test_nested_tiling_socket\.nim$' \
+				'/test_constraints_planted_nargo\.nim$'
+		# SEVENTEEN entries since the constraints pane's planted-`nargo` suite:
+		# `test_constraints_planted_nargo` drives `host/native_constraints_host`,
+		# which runs whichever `nargo` PATH names (here one of two planted
+		# stand-in scripts) through `/bin/sh`. Its native imports also link a
+		# host library the wasm32 link has not got ("wasm-ld: error: unable to
+		# find library -lzstd"). The constraints ViewModel stays covered here by
+		# `test_constraints_stale_on_edit`.
 		# SIXTEEN entries since PLAT-98's socket client: `test_nested_tiling_socket`
 		# starts a scripted host in another process and talks to it over a Unix
 		# socket, as the native front-ends' NESTED_TILING_SOCKET client does.

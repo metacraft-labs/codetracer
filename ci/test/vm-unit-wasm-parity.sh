@@ -156,6 +156,7 @@ EXPECTED_WASM_EXCLUSIONS=(
 	src/frontend/viewmodel/tests/unit/test_vcs_content_id.nim
 	src/frontend/viewmodel/tests/unit/test_native_ci_host.nim
 	src/frontend/viewmodel/tests/unit/test_nested_tiling_socket.nim
+	src/frontend/viewmodel/tests/unit/test_constraints_planted_nargo.nim
 )
 
 failures=0
