@@ -17,6 +17,7 @@ from ui / native_dock import NativeDock, nativeDockOf, openPane, activatePane,
 from headless_app / desktop_panes import paneOfContent
 from std / options import get
 from headless_app / codetracer_panes import paneEditor
+from .. / common / source_paths import canonicalSourcePath, sameSourceFile
 
 proc jsHasKey(obj: JsObject; key: cstring): bool {.importjs: "#.hasOwnProperty(#)".}
 
@@ -481,16 +482,11 @@ proc makeTraceLogComponent*(data: Data, id: int): TraceLogComponent =
 proc canonicalSourceRevisionPath*(path: cstring): cstring =
   if path.isNil or path.len == 0:
     return cstring""
-  let pathText = $path
-  if pathText.startsWith("/private/var/"):
-    return cstring(pathText.substr("/private".len))
-  path
+  cstring(canonicalSourcePath($path))
 
 proc sameSourceRevisionPath*(left, right: cstring): bool =
-  let canonicalLeft = canonicalSourceRevisionPath(left)
-  let canonicalRight = canonicalSourceRevisionPath(right)
-  canonicalLeft.len > 0 and canonicalRight.len > 0 and
-    canonicalLeft == canonicalRight
+  sameSourceFile($canonicalSourceRevisionPath(left),
+                 $canonicalSourceRevisionPath(right))
 
 proc sourceRevisionHasIdentity*(location: types.Location): bool =
   location.sourceGeneration != 0 or

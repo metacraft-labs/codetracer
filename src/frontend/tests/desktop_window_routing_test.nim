@@ -29,6 +29,11 @@
 ## * A window opened for a tab is sent `init`, that tab's session messages
 ##   re-addressed to its first tab, `init-session` and the replay's latest
 ##   stop — and from then on the replay's events.
+## * Every page shakes hands for itself: the answer of the startup's window
+##   while the startup waits — from its first page, or from one that reloaded
+##   before the startup asked — is the startup's, and that page is then sent
+##   what the startup sends; a page reloaded after startup is sent the
+##   session and the replay's latest stop, on every reload.
 ## * Closing a tab (or Stop) in one window does not stop a replay another
 ##   window shows; closing the last window showing a replay names it to be
 ##   stopped.
@@ -157,6 +162,8 @@ proc resetWindows() =
   for w in windows:
     w.closed = true
   windows.setLen(0)
+  # Each case starts as a process does: the startup waiting for its answer.
+  startupAwaitsAnswer = true
 
 # ---------------------------------------------------------------------------
 
@@ -330,6 +337,73 @@ suite "two windows showing one replay":
     ck firstTold.channels == @["CODETRACER::welcome-screen", "CODETRACER::recent-items"]
     ck firstTold.said("CODETRACER::recent-items")[0]["recentTraces"].to(int) == 2
     ck firstTold.said("CODETRACER::init").len == 0
+
+  test "a page reloaded while the startup waits is the startup's page, and gets the session":
+    # The page reloaded before the startup had sent it anything (the startup
+    # was still starting its replay): `watchForReload` gives the new page its
+    # own handshake. A renderer answers `started` once per page, and that one
+    # answer used to go to the reload's bootstrap, which found no session to
+    # send; the startup then waited for an answer no page would give, and
+    # the window stayed empty for good.
+    resetWindows()
+    let (first, firstTold) = openWindow(1, "main.nr — CodeTracer")
+    var bootstrapped = 0
+    pageLoaded(first, proc() =
+      inc bootstrapped
+      bootstrapReloadedWindow(first, js{"layout": cstring"debug-layout"}))
+    let answer = answerStarted(first)
+    ck answer == saStartup
+    ck bootstrapped == 0
+    ck not startupAwaitsAnswer
+    # What `startup.onStarted` does with it: only the startup's answer lets
+    # the startup go on, and what it sends then reaches the reloaded page.
+    if answer == saStartup:
+      routeSend(cstring"CODETRACER::dap-replay-selected", js{"tab": 0, "replayId": 21})
+      routeSend(cstring"CODETRACER::init", js{"tab": 0, "layout": cstring"debug-layout"})
+      routeSend(cstring"CODETRACER::trace-loaded",
+                js{"tab": 0, "trace": js{"program": cstring"main.nr"}})
+      backendSays(moveEvent(21, 61))
+    ck firstTold.channels == @["CODETRACER::dap-replay-selected",
+      "CODETRACER::init", "CODETRACER::trace-loaded",
+      "CODETRACER::dap-receive-event"]
+    let stops = firstTold.said("CODETRACER::dap-receive-event")
+    ck stops.len == 1
+    if stops.len == 1:
+      ck stops[0]["sessionId"].to(int) == 0
+      ck stops[0]["body"]["marker"].to(int) == 61
+    # The page has answered; a repeat completes nothing.
+    ck answerStarted(first) == saNone
+
+  test "a trace window reloaded after startup is sent its session and its stop, every time":
+    resetWindows()
+    let (first, firstTold) = openWindow(1, "main.nr — CodeTracer")
+    # The first page's answer is the startup's, which then loads the trace
+    # and stops twice.
+    let started = answerStarted(first)
+    ck started == saStartup
+    routeSend(cstring"CODETRACER::dap-replay-selected", js{"tab": 0, "replayId": 22})
+    routeSend(cstring"CODETRACER::filenames-loaded", js{"tab": 0, "names": 2})
+    routeSend(cstring"CODETRACER::trace-loaded",
+              js{"tab": 0, "trace": js{"program": cstring"main.nr"}})
+    backendSays(moveEvent(22, 71))
+    backendSays(moveEvent(22, 72))
+    for _ in 1 .. 2:
+      firstTold.messages.setLen(0)
+      pageLoaded(first, proc() =
+        bootstrapReloadedWindow(first, js{"layout": cstring"debug-layout"}))
+      let reloaded = answerStarted(first)
+      ck reloaded == saBootstrapped
+      ck firstTold.channels == @["CODETRACER::init",
+        "CODETRACER::dap-replay-selected", "CODETRACER::filenames-loaded",
+        "CODETRACER::trace-loaded", "CODETRACER::init-session",
+        "CODETRACER::dap-receive-event"]
+      let stops = firstTold.said("CODETRACER::dap-receive-event")
+      ck stops.len == 1
+      if stops.len == 1:
+        # The latest stop, on the reloaded page's own first tab.
+        ck stops[0]["sessionId"].to(int) == 0
+        ck stops[0]["body"]["marker"].to(int) == 72
+      ck answerStarted(first) == saNone
 
   test "a replay another window shows is not stopped with one window's tab":
     resetWindows()

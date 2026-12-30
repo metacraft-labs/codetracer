@@ -448,7 +448,6 @@ jobs:
         # 'Build CodeTracer (nix dev shell)', which can take most of
         # one on a cold runner: hand them a token minted here, not the job's first
         # (ci/test/late-clone-token-test.py).
-        if: matrix.platform == 'macos'
         id: late_token
         uses: ./.github/actions/refresh-github-token
         with:
@@ -493,8 +492,9 @@ jobs:
           path: ${{ github.workspace }}/../codetracer-python-recorder
           gh-token: ${{ steps.late_token.outputs.token }}
 
-      - name: Clone ruby-recorder (macOS)
-        if: matrix.platform == 'macos'
+      - name: Clone ruby-recorder
+        # On both systems: provisioning from repro.lock clones only what the
+        # build needs, and the specs that record a Ruby program need this.
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
         with:
           repo: metacraft-labs/codetracer-ruby-recorder
@@ -502,8 +502,7 @@ jobs:
           path: ${{ github.workspace }}/../codetracer-ruby-recorder
           gh-token: ${{ steps.late_token.outputs.token }}
 
-      - name: Build ruby-recorder native extension (macOS)
-        if: matrix.platform == 'macos'
+      - name: Build ruby-recorder native extension
         # The clone above is NOT enough, and for a long time nothing here said
         # so. `grep -E 'rake compile|extconf|build-extension'` over `.github/`
         # returned ZERO hits: the extension was built only by
@@ -530,7 +529,10 @@ jobs:
         run: |
           set -euo pipefail
           cd "${{ github.workspace }}/../codetracer-ruby-recorder"
-          nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-ruby-recorder-shell" --no-write-lock-file --command just build-extension
+          # Into the gem's own folder, where the loader looks: the Linux runners
+          # export a CARGO_TARGET_DIR of their own.
+          CARGO_TARGET_DIR="$PWD/gems/codetracer-ruby-recorder/ext/native_tracer/target" \
+            nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-ruby-recorder-shell" --no-write-lock-file --command just build-extension
 
           # Assert the artefact, do not assume the exit code. `just
           # build-extension` succeeding is not the same claim as "the file the
@@ -580,7 +582,7 @@ jobs:
             lldb-sys.rs
 
       - name: Clone codetracer-js-recorder sibling
-        # NOT gated to macOS, unlike the two clones above, and not for symmetry
+        # NOT gated to macOS, unlike the Python recorder above, and not for symmetry
         # -- the suite below needs this on both legs and neither leg has it.
         #
         # `test-ui-tests` died here on 2026-09-03, run 33809372477, job

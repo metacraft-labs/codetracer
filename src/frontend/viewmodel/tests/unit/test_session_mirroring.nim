@@ -30,6 +30,7 @@ import std/[json, jsonutils, monotimes, options, sequtils, sets, strutils,
 from std/times import inNanoseconds
 
 import isonim/core/[async_compat, computation, owner, signals]
+from isonim/viewmodel import isDisposed
 
 import ../../backend/mock_backend
 import ../../sdk/[breakpoints, debugger_session, trace_source]
@@ -262,6 +263,26 @@ suite "a primary and its mirror":
       ck mirror.session.calltraceVM.selectedEntry.val == some(1'i64)
       ck mirror.session.stateVM.selectedPath.val == "w"
       mirror.dispose()
+      host.dispose()
+      done()
+
+  test "closing a mirror ends its toolbar ViewModel":
+    # The toolbar's ViewModel is built with no owner (`session_vm`), so the
+    # mirror's root does not end it; `MirrorSession.dispose` has to. A
+    # `ct host` tab and the VS Code panel close their mirror this way.
+    createRoot proc(done: proc()) =
+      let (primary, _) = newPrimary()
+      let host = newSyncHost(manual)
+      host.addPrimary("s1", primary)
+      let link = newInMemoryLink()
+      host.attach(link.a)
+      let mirror = createMirrorSession(link.b)
+      link.settle()
+      let toolbar = mirror.session.debugControlsVM
+      ck not toolbar.isNil
+      ck not toolbar.isDisposed
+      mirror.dispose()
+      ck toolbar.isDisposed
       host.dispose()
       done()
 

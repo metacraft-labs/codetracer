@@ -1889,6 +1889,11 @@ test_lane_files() {
 		# removes.
 		echo src/frontend/tests/index_startup_state_test.nim
 		#
+		# `index_startup_handshake_test.nim`: an answer to `CODETRACER::started`
+		# given before the startup asked (a page that reloaded while the replay
+		# was starting) lets `startup.started` resolve at once, with no ping.
+		echo src/frontend/tests/index_startup_handshake_test.nim
+		#
 		# `ci_bridge_main_process_test.nim` runs the CI panel's main-process
 		# side (`index/ci_bridge.nim`) over a stand-in `ct` started as a real
 		# child: a panel command, Open Trace from the request to the imported

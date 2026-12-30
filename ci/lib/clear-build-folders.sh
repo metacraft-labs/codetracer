@@ -16,13 +16,30 @@ fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 beside="$(dirname "$root")"
+# remove_folder <path>: when a job is cancelled, its build can still write for a
+# few seconds, and rm then finds the folder not empty. So it is tried again.
+remove_folder() {
+	local size try
+	size="$(du -sh -- "$1" 2>/dev/null | cut -f1)" || true
+	for try in 1 2 3 4 5; do
+		if rm -rf -- "$1"; then
+			echo "removed: $1 (${size:-size unknown})"
+			return 0
+		fi
+		[ "$try" = 5 ] || sleep 3
+	done
+	echo "clear-build-folders: $1 (${size:-size unknown}) could not be removed" >&2
+	return 1
+}
+
 echo "CARGO_TARGET_DIR: ${CARGO_TARGET_DIR:-unset, cargo builds in the checkout}"
 
+left=0
 for crate in "$root/src/db-backend" "$root/src/backend-manager" "$beside/codetracer-native-backend"; do
 	if [ -L "$crate" ] || [ -L "$crate/target" ]; then
 		echo "kept: $crate/target is reached through a link"
 	elif [ -d "$crate/target" ]; then
-		rm -rf -- "$crate/target"
-		echo "removed: $crate/target"
+		remove_folder "$crate/target" || left=1
 	fi
 done
+exit "$left"

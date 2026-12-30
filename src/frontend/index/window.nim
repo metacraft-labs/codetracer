@@ -464,22 +464,13 @@ proc startWindowHandshake(w: AppWindow) =
   w.rawSend(cstring"CODETRACER::started", js{})
   discard windowSetTimeout(proc() = startWindowHandshake(w), 100)
 
-proc windowAnswersStarted*(): bool =
+proc answerIsStartups*(): bool =
   ## The renderer of the window being served answered `CODETRACER::started`.
-  ## True when that window was opened after startup and its bootstrap now
-  ## runs; false for the startup's window, whose handshake is
-  ## `startup.started`.
-  let w = currentWindow()
-  if w.isNil:
-    return false
-  if w.handshakeDone:
-    return not w.onHandshake.isNil
-  w.handshakeDone = true
-  if w.onHandshake.isNil:
-    return false
-  let bootstrap = w.onHandshake
-  bootstrap()
-  true
+  ## True when the answer is the startup's (`startup.started`), from the
+  ## startup's window, whichever of its pages gave it; a window opened after
+  ## startup, or a page reloaded after it, is sent its session here instead
+  ## (`window_routing.answerStarted`).
+  answerStarted(currentWindow()) == saStartup
 
 proc panelOnlyLayout(base: JsObject; panel: JsObject): JsObject =
   ## A layout holding only `panel` (an unresolved component item config,
@@ -533,16 +524,17 @@ proc watchForReload*(w: AppWindow) =
   ## When `w`'s page loads again (a reload: the disconnect notice's Reconnect
   ## calls `location.reload()`, and Windows keeps Electron's hidden menu with
   ## its Ctrl+Shift+R), its new renderer is handshaken again and sent the
-  ## session it showed (`window_routing.bootstrapReloadedWindow`).
+  ## session it showed (`window_routing.bootstrapReloadedWindow`) — or, when
+  ## the startup still waits for its handshake, everything the startup sends
+  ## (`window_routing.answerStarted`).
   when not defined(server):
     var loads = 0
     w.window.webContents.on(cstring"did-finish-load", proc() =
       inc loads
       if loads < 2 or w.closed:
         return
-      infoPrint "index: window ", $w.id, " reloaded: sending it its session again"
-      w.handshakeDone = false
-      w.onHandshake = proc() =
+      infoPrint "index: window ", $w.id, " reloaded: its page shakes hands again"
+      pageLoaded(w, proc() =
         runAsWindow(w, proc() =
           bootstrapReloadedWindow(w, js{
             "home": paths.home.cstring,
@@ -551,7 +543,7 @@ proc watchForReload*(w: AppWindow) =
             "helpers": data.helpers,
             "startOptions": windowStartOptions(),
             "bypass": true})
-          pushWindowList())
+          pushWindowList()))
       startWindowHandshake(w))
 
 proc openSessionWindow*(source: AppWindow; sourceTab: int;

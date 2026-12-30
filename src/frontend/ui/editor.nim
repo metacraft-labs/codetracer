@@ -749,7 +749,7 @@ proc colorLines(self: EditorViewComponent): seq[MonacoLineStyle] =
   case self.editorView:
   of ViewSource:
     if stop.isExpanded:
-      if stop.line > 0 and cstring(stop.path) == tabInfo.name:
+      if stop.line > 0 and sameSourceRevisionPath(cstring(stop.path), tabInfo.name):
         # e.g. 2 - 1 + 1 -> 2. 2 - 2 + 1 -> 1
         let line = stop.line - stop.expansionFirstLine + 1
         lines.add(MonacoLineStyle(line: line, class: cstring(executionLineClass(line))))
@@ -759,7 +759,7 @@ proc colorLines(self: EditorViewComponent): seq[MonacoLineStyle] =
         lines.add(MonacoLineStyle(line: line, class: cstring(executionLineClass(line))))
 
   of ViewTargetSource:
-    if stop.cLine > 0 and cstring(stop.cPath) == tabInfo.name:
+    if stop.cLine > 0 and sameSourceRevisionPath(cstring(stop.cPath), tabInfo.name):
       let mappedLine = targetSourceFormattedLine(tabInfo.name, stop.cLine)
       lines.add(MonacoLineStyle(line: mappedLine, class: cstring(executionLineClass(mappedLine))))
 
@@ -4793,8 +4793,8 @@ proc syncCodeStateLine(self: EditorViewComponent; location: types.Location) =
   ## is given the move again once it is built (`InternalLastCompleteMove`
   ## from `register` and `initMonacoForEditor`), with its source loaded, so
   ## filling the line here does not depend on how long the open took.
-  if self.editorView != ViewSource or location.path != self.name or
-      self.tabInfo.isNil:
+  if self.editorView != ViewSource or self.tabInfo.isNil or
+      not sameSourceRevisionPath(location.path, self.name):
     return
   let line = location.line
   let lines = self.tabInfo.sourceLines
@@ -4856,7 +4856,7 @@ method onCompleteMove*(self: EditorViewComponent, response: MoveState) {.async.}
   # cdebug fmt"reset Flow {response.resetFlow}"
 
   if self.editorView == ViewTargetSource and self.data.trace.lang == LangNim and
-     response.cLocation.path == self.name:
+     sameSourceRevisionPath(response.cLocation.path, self.name):
     if not self.monacoEditor.isNil:
       let mappedLine = targetSourceFormattedLine(self.name, response.cLocation.line)
       self.monacoEditor.revealLineInCenterIfOutsideViewport(mappedLine, Immediate)

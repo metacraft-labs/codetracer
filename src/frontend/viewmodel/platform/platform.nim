@@ -105,6 +105,16 @@ proc degradedBehaviour*(self: Platform;
                         capability: PlatformCapability): string =
   self.profile.degradedBehaviour(capability)
 
+proc paneLinkOpener*(p: Platform; openWindow: proc(url: string)): proc(url: string) =
+  ## How a link drawn in a pane opens. On the desktop it is handed to
+  ## `openWindow`, the renderer's `window.open(url, "_blank", "noopener")`,
+  ## and the main process's window handling decides; elsewhere it goes to
+  ## the shell facade's `openExternalUrl` and its allow-list.
+  if p.profile.kind == pkDesktop:
+    result = proc(url: string) = openWindow(url)
+  else:
+    result = proc(url: string) = discard p.shell.openExternalUrl(url)
+
 proc newPlatform*(profile: PlatformProfile): Platform =
   ## A platform where every capability refuses. Instantiations build on this
   ## rather than on a zeroed object, so a facade field that a new instantiation
