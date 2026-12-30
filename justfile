@@ -2585,11 +2585,6 @@ test-frontend-js:
     --out:"$html_sinks_probe" js src/frontend/tests/html_sinks_probe.nim
   CT_HTML_SINKS_DONE="$html_sinks_done" node --no-warnings src/frontend/tests/htmlSinks.test.mjs "$html_sinks_probe"
   node --no-warnings src/frontend/tests/pagePolicy.test.mjs
-  page_policy_dir="$(mktemp -d "${TMPDIR:-/tmp}/codetracer-page-policy.XXXXXX")"
-  for t in page_policy_rule_test page_policy_forms_test system_code_fonts_test; do
-    nim -d:nodejs --out:"$page_policy_dir/$t.js" js "src/frontend/tests/$t.nim"
-    node --no-warnings "$page_policy_dir/$t.js"
-  done
   echo ""
   # Renderer modules RUN over jsdom (the `renderer-dom` lane): the web
   # renderer's `ct/load-locals` answers matched to the requests that produced

@@ -1732,6 +1732,13 @@ test_lane_files() {
 		# binary; writes only under one `mkdtemp` directory and the server's
 		# own `/tmp/ahk*` directory, both removed.
 		echo src/frontend/tests/agent_harbor_follower_test.nim
+		# The desktop page's rules (`index/page_policy.nim`,
+		# `lib/system_code_fonts.nim`): what its session's listeners answer,
+		# every installed form's folder built in a scratch directory, and the
+		# system's code font.
+		echo src/frontend/tests/page_policy_rule_test.nim
+		echo src/frontend/tests/page_policy_forms_test.nim
+		echo src/frontend/tests/system_code_fonts_test.nim
 		# `agent_harbor_window_feed_test.nim` joins a window's feed
 		# (`viewmodel/host/agent_harbor_window_feed.nim`) to the main
 		# process's follower through a loopback in place of Electron's IPC,
