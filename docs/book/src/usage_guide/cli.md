@@ -28,3 +28,21 @@ Think of debugging your application with CodeTracer as recording a video and the
 the information you need. This is why we use commands like `record` and `replay`.
 
 For native graphics programs, visual recordings are produced by the MCR recorder and opened in the GUI as `.ct` files. See [Visual recordings](./visual_recordings.md) for the `ct record --use-interpose` workflow and the Frame Viewer, Pixel History, and Shader Debugger panels.
+
+### Diagnostic reports
+
+`ct report` puts together a local report about CodeTracer and your system, for you to look at and, if you choose, give to someone who helps you. Nothing is sent anywhere.
+
+1. `ct report create` - Creates a report and lists its parts. By default it holds CodeTracer's version and your platform (operating system, its version, CPU and display server, with no host name or user name).
+   - `ct report create --recording <folder>` - Also lists the recording in `<folder>`.
+   - `ct report create --environment` - Also lists your environment variables.
+   - `ct report create --component <name> --exit <how it stopped> [--log <file>]` - Also describes a component that failed, with the last lines of its log.
+1. `ct report save <id> <file>` - Saves the report's parts that are ticked into the zip file `<file>`. It refuses a `<file>` that already exists.
+   - `--include recording,environment` - Also saves those parts. They are never saved unless you name them.
+   - `--exclude <part>,...` - Leaves those parts out.
+1. `ct report list` - Lists the reports you have, by id.
+1. `ct report delete <id>` - Deletes a report.
+
+The parts are `versions`, `platform`, `failure`, `recording` and `environment`. Each `ct report` command first removes the reports that are older than 30 days.
+
+A recording holds your program's data, and environment variables can hold secrets such as tokens and passwords. If you save a report with `--include recording` or `--include environment`, open the zip file and look at what is in it before you give it to anybody.
