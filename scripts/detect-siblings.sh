@@ -168,7 +168,7 @@ if [ -n "$_CT_WORKSPACE_ROOT" ] && [ -x "$_CT_WORKSPACE_ROOT/codetracer-native-b
 				# be a newer nixpkgs than the glibc this binary was linked against:
 				# on 2026-10-21 that gave an LLDB needing GLIBC_2.42 to a binary
 				# whose interpreter is glibc 2.40, and it could not start.
-				_ct_lldb_dir="$(nix build --no-link --print-out-paths --inputs-from "$_CT_ROOT_DIR" nixpkgs#lldb 2>/dev/null)/lib"
+				_ct_lldb_dir="$(nix build --no-link --print-out-paths --inputs-from "$_CT_ROOT_DIR" nixpkgs#lldb 2>/dev/null || true)/lib"
 			fi
 			_ct_stdcpp_dir=""
 			if command -v g++ >/dev/null 2>&1; then
@@ -191,11 +191,13 @@ if [ -n "$_CT_WORKSPACE_ROOT" ] && [ -x "$_CT_WORKSPACE_ROOT/codetracer-native-b
 	# without entering it has none, and recording fell back to the host's
 	# rr. Put the backend's own rr there, at the revision its flake.lock pins,
 	# as its dev shell does (once: the next shell finds it); where the folder
-	# cannot be written, name it in CT_RR_EXE instead.
-	if [ -z "${CT_RR_EXE:-}" ] && [ ! -e "$_CT_WORKSPACE_ROOT/codetracer-native-backend/target/debug/rr" ] &&
+	# cannot be written, name it in CT_RR_EXE instead. rr exists on Linux only.
+	# `|| true`: a caller that sources this file under `set -e` must get the
+	# warning below, not stop here without a word.
+	if [ "$(uname -s)" = Linux ] && [ -z "${CT_RR_EXE:-}" ] && [ ! -e "$_CT_WORKSPACE_ROOT/codetracer-native-backend/target/debug/rr" ] &&
 		command -v nix >/dev/null 2>&1; then
 		_ct_rr="$(nix build --no-link --print-out-paths \
-			--inputs-from "$_CT_WORKSPACE_ROOT/codetracer-native-backend" 'rr-soft#rr' 2>/dev/null | head -n 1)"
+			--inputs-from "$_CT_WORKSPACE_ROOT/codetracer-native-backend" 'rr-soft#rr' 2>/dev/null | head -n 1 || true)"
 		if [ -n "$_ct_rr" ] && [ -x "$_ct_rr/bin/rr" ]; then
 			ln -sfn "$_ct_rr/bin/rr" "$_CT_WORKSPACE_ROOT/codetracer-native-backend/target/debug/rr" 2>/dev/null ||
 				export CT_RR_EXE="$_ct_rr/bin/rr"

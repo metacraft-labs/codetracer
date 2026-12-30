@@ -141,18 +141,20 @@ trap cleanup EXIT
 # Out-links in the work directory, not `--no-link`: they are the GC roots that
 # keep these store paths alive while the VM, which reads them from the shared
 # store, is using them.
-if [ -z "${oci_archive}" ]; then
-	echo "==> building packages.codetracer-host-image"
-	ci/lib/build-quietly.sh "the host image" nix build --no-link '.?submodules=1#codetracer-host-image'
-	oci_archive="$(nix build --out-link "${work}/host-image" --print-out-paths \
-		'.?submodules=1#codetracer-host-image')"
-fi
+# sessionctl first: its repository is private, the job's token lasts one hour,
+# and the image alone can take longer than that.
 if [ -z "${sessionctl_bin}" ]; then
 	echo "==> building sessionctl (isonim-platform ${isonim_platform_rev})"
 	ci/lib/build-quietly.sh sessionctl nix build --no-link \
 		"github:metacraft-labs/isonim-platform/${isonim_platform_rev}#sessionctl"
 	sessionctl_bin="$(nix build --out-link "${work}/sessionctl" --print-out-paths \
 		"github:metacraft-labs/isonim-platform/${isonim_platform_rev}#sessionctl")/bin/sessionctl"
+fi
+if [ -z "${oci_archive}" ]; then
+	echo "==> building packages.codetracer-host-image"
+	ci/lib/build-quietly.sh "the host image" nix build --no-link '.?submodules=1#codetracer-host-image'
+	oci_archive="$(nix build --out-link "${work}/host-image" --print-out-paths \
+		'.?submodules=1#codetracer-host-image')"
 fi
 echo "==> building the Incus VM"
 vm_driver="$(nix build --out-link "${work}/incus-vm" --print-out-paths \

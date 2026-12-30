@@ -149,7 +149,6 @@ const PANEL_MARKUP = `
               <div class="build-ctrl-btn build-run-btn" title="Run build (no re-record)">&#9654;</div>
               <div class="build-ctrl-btn build-stop-btn disabled" title="Stop build">&#9632;</div>
               <div class="build-ctrl-btn build-clear-btn" title="Clear build output">&#10005;</div>
-              <div class="build-ctrl-btn build-scroll-btn active" title="Toggle auto-scroll">&#8595;</div>
               <div class="build-duration">nargo build</div>
             </div>
           </div>
@@ -184,15 +183,15 @@ const PANEL_MARKUP = `
  * Every tier in the panel that CSS paints, and what the reader loses if it is
  * unreadable.
  *
- * Derived from `lineClass` / `headerClass` / `stopButtonClass` /
- * `scrollButtonClass` in `isonim_build_view.nim` — i.e. from what the view can
+ * Derived from `lineClass` / `headerClass` / `stopButtonClass`
+ * in `isonim_build_view.nim` — i.e. from what the view can
  * emit, not from what the stylesheet happens to declare.  That distinction is
  * the whole finding: `.build-output-line` with no severity is a class the view
  * emits and NO stylesheet rule coloured, and a list derived from the
  * stylesheet could not contain it.
  *
  * All of these are `kind: "text"` — every one is prose or a text glyph the
- * user reads, so all are held to 4.5:1.  The control glyphs (`▶ ■ ✕ ↓`) are
+ * user reads, so all are held to 4.5:1.  The control glyphs (`▶ ■ ✕`) are
  * `<div>`s carrying text, not images, so `icon`'s 3:1 relaxation would be the
  * wrong threshold for them.
  */
@@ -232,12 +231,6 @@ const BUILD_PANEL_REGIONS: readonly ContrastRegion[] = [
     kind: "text",
     paintedBy: "color",
     why: "the Stop control in its disabled state — an `opacity: 0.3` on top of a translucent red drove this to 1.30:1",
-  },
-  {
-    selector: "#panel-running .build-scroll-btn.active",
-    kind: "text",
-    paintedBy: "color",
-    why: "the auto-scroll toggle when it is on; this glyph IS the only indication of that state",
   },
   {
     selector: "#build .build-stdout",
@@ -382,7 +375,7 @@ test.describe("build panel contrast (WCAG 1.4.3), /noir/demo BUILD pane", () => 
     // bd4998cd07f, so their ground is that look's `ui/surface/primary/default`,
     // again in each build's own mode.
     const isControl = (selector: string) => selector.includes(".build-ctrl-btn") ||
-      /\.build-(run|stop|clear|scroll)-btn/.test(selector);
+      /\.build-(run|stop|clear)-btn/.test(selector);
     const grounds: Record<string, { panel: string; controls: string }> = {};
     for (const theme of ["default_dark_theme_electron.css", "default_white_theme_electron.css"]) {
       await layOutPanel(page, theme);

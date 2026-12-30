@@ -80,6 +80,31 @@ if (process.platform === "linux" && !process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_
   }
 }
 
+// On macOS the dev shell's browsers are another revision than the one this
+// Playwright looks for, and older revisions also name the folder and the program
+// differently. Name the headless shell that is there, as on Linux.
+if (process.platform === "darwin" && !process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
+  const browsersDir = process.env.PLAYWRIGHT_BROWSERS_PATH;
+  const shellDir = browsersDir && fs.existsSync(browsersDir)
+    ? fs.readdirSync(browsersDir)
+        .filter((d: string) => d.startsWith("chromium_headless_shell-"))
+        .sort()
+        .pop()
+    : undefined;
+  if (browsersDir && shellDir) {
+    const shellExe = [
+      ["chrome-mac", "headless_shell"],
+      ["chrome-headless-shell-mac-arm64", "chrome-headless-shell"],
+      ["chrome-headless-shell-mac-x64", "chrome-headless-shell"],
+    ]
+      .map((names) => path.join(browsersDir, shellDir, ...names))
+      .find((exe) => fs.existsSync(exe));
+    if (shellExe) {
+      process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = shellExe;
+    }
+  }
+}
+
 (function resolveToolPathsFromSiblings() {
   const workspaceRoot = path.resolve(__dirname, "../../../..");
 
