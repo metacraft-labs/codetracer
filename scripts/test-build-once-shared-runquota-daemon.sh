@@ -141,6 +141,9 @@ chmod +x "$work/bin/repro"
 # world-writable).
 host_dir="$work/host"
 mkdir -m 700 "$host_dir"
+# This daemon is the user's own. Without this setting, daemon and client expect the
+# computer's `runquota` account, where there is one, to own that directory.
+export RUNQUOTA_ENDPOINT_SCOPE=private
 host_sock="$host_dir/runquotad.sock"
 "$rq_dir/runquotad" --socket "$host_sock" \
 	--host-config "$host_dir/host.toml" --host-identity-file "$host_dir/host-id" \
