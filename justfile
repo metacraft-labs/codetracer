@@ -8054,6 +8054,10 @@ ensure-ct-native-replay:
         exit 0
     fi
     sibling="$CT_CODETRACER_NATIVE_BACKEND_SIBLING"
+    # One of the backend's crates comes from a private git repository. A CI
+    # job's login is a credential helper in git's environment settings, which
+    # only the git program reads; cargo's own client doesn't.
+    export CARGO_NET_GIT_FETCH_WITH_CLI="${CARGO_NET_GIT_FETCH_WITH_CLI:-true}"
     # One line in the output, whatever the build prints.
     quietly="$PWD/ci/lib/build-quietly.sh"
     # Pick the backend just target that produces a working
