@@ -70,12 +70,23 @@ fn the_worker_is_told_the_runtime_directory_its_spawner_waits_in() {
 
     // The CI runner's case: the spawner resolves under CODETRACER_HOME, not
     // under XDG_RUNTIME_DIR, and not under TMPDIR (the worker's own fallback).
+    // On macOS it is the user's own short directory in /tmp, whatever these
+    // variables say (`paths::run_dir_for`).
     let base = runtime_base_dir().expect("runtime base dir");
-    assert!(
-        base.starts_with(&ct_home),
-        "with no XDG_RUNTIME_DIR the spawner's runtime dir is under CODETRACER_HOME, got {}",
-        base.display()
-    );
+    if cfg!(target_os = "macos") {
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let own = PathBuf::from(format!("/tmp/ct-{}", unsafe { libc::geteuid() }));
+        assert_eq!(
+            base, own,
+            "on macOS the spawner's runtime dir is the user's own in /tmp"
+        );
+    } else {
+        assert!(
+            base.starts_with(&ct_home),
+            "with no XDG_RUNTIME_DIR the spawner's runtime dir is under CODETRACER_HOME, got {}",
+            base.display()
+        );
+    }
 
     let out = temp.path().join("worker-env");
     let stub = write_env_recording_worker(temp.path(), &out);
