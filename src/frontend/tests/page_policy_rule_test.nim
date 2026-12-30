@@ -64,12 +64,23 @@ suite "the page rules on a session":
     allowLoopbackPort(4010, proc(): bool = alive)
     for url in [app & "other.html", app & "ui.js", app, app & "index.html/x", app & "index.html.d/x.html", app & "INDEX.html",
                 "http://127.0.0.1:4010/", "http://127.0.0.1:4010/index.html", "https://marketplace.codetracer.com/", "https://example.com/",
-                "blob:file:///0c1d", "blob:null/0c1d", "data:text/html,x", "about:blank", "javascript:0", "filesystem:file:///temporary/x.html", "ftp://example.com/"]:
+                "devtools://devtools/bundled/devtools_app.html", "blob:file:///0c1d", "blob:null/0c1d", "data:text/html,x", "about:blank", "javascript:0", "filesystem:file:///temporary/x.html", "ftp://example.com/"]:
       check ask(url, "mainFrame") == "refused"
     for url in [app & "index.html", app & "other.html", "http://127.0.0.1:4010/", "https://marketplace.codetracer.com/", "blob:null/0c1d", "data:text/html,x"]:
       check ask(url, "subFrame") == "refused"
     check ask("http://127.0.0.1:4010/", "xhr") == "loads"
     alive = false
+
+  test "the developer tools' addresses are for the developer tools alone":
+    let files = appFiles(root & "/app")
+    for kind in @Documents & @Kinds:
+      check requestAllowed("devtools://devtools/bundled/x", files, kind, fromWindow = false)
+      check not requestAllowed("devtools://devtools/bundled/x", files, kind, fromWindow = true)
+      check ask("devtools://devtools/bundled/x", kind) == "refused"
+    # Being the developer tools opens nothing else.
+    for url in ["file://" & root & "/x.js", "http://127.0.0.1:4999/", "https://example.com/"]:
+      check not requestAllowed(url, files, "script", fromWindow = false)
+    check not requestAllowed("file://" & root & "/app/other.html", files, "mainFrame", fromWindow = false)
 
   test "an address outside the app is refused without asking the file system":
     countCalls()
@@ -137,9 +148,10 @@ suite "files on other systems":
     for url in ["file://server/share/x", "file:////server/share/x", "file:///\\\\server\\share\\x", "file:///%5c%5cserver/x", "file:///\\\\?\\C:\\x",
                 "file:////?/C:/x", "file:///\\\\.\\pipe\\x", "file:////./pipe/x", "file:///Tools/x", "file:///C:x", "file:///C:/../../x",
                 "file:///C:/a/ui.js::$DATA", "file:///C:/a/ui.js.", "file:///C:/a/ui.js%20", "file:///C:/a/%2e%2e%5cx", "http://a/x",
-                "file:///C:/a/NUL", "file:///C:/a/com1.js", "file:///C:/aux/x.js", "file:///C:/a/Lpt9.tar.gz"]:
+                "file:///C:/a/NUL", "file:///C:/a/com1.js", "file:///C:/aux/x.js", "file:///C:/a/Lpt9.tar.gz",
+                "file:///C:/a/COM%C2%B9", "file:///C:/a/com%c2%b2.js", "file:///C:/a/LPT\u00B3.txt"]:
       check writtenPath(url, true) == ""
-    for url in ["file:///C:/a/null.js", "file:///C:/a/com.js", "file:///C:/console/x.js", "file:///C:/a/com10.js"]:
+    for url in ["file:///C:/a/null.js", "file:///C:/a/com.js", "file:///C:/console/x.js", "file:///C:/a/com10.js", "file:///C:/a/com%C2%B9%C2%B9.js", "file:///C:/a/com%C3%A9.js"]:
       check writtenPath(url, true) != ""
     let roots = writtenRoots("c:\\Tools\\ct", @["C:\\Tools\\ct"], true)
     check fileAllowed(writtenPath("file:///C:/tools/CT/ui.js", true), roots, "script", "win32", '\\')

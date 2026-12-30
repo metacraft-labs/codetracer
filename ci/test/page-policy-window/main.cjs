@@ -29,7 +29,7 @@ const check = (ok, what) => { if (!ok) failed++; console.log(`  [${ok ? 'OK' : '
 async function windowOf(name, ruled) {
   const ses = session.fromPartition(name);
   if (ruled) rules.install(ses, folder);
-  const w = new BrowserWindow({ show: false, webPreferences: { nodeIntegration: true, contextIsolation: false, backgroundThrottling: false, session: ses } });
+  const w = new BrowserWindow({ width: 600, height: 400, webPreferences: { nodeIntegration: true, contextIsolation: false, backgroundThrottling: false, session: ses } });
   await w.loadURL(`file://${folder}/index.html`);
   return w;
 }
@@ -82,6 +82,38 @@ app.whenReady().then(async () => {
   check(second === 'subwindow file:', 'the second page opens');
   check(again === 'index file:', 'the window reloads');
   check(row === 'shows row file:', 'a srcdoc frame shows its text');
+
+  // A plain press on a `javascript:` link: the policy's work, no request asks.
+  for (const ruled of [false, true]) {
+    const w = await windowOf(`javascript ${ruled}`, ruled);
+    const at = await w.webContents.executeJavaScript(`(() => { document.body.innerHTML = '<a style="font-size:40px" href="javascript:void(document.title=&quot;RAN &quot;+typeof require)">press</a>';
+      const r = document.querySelector('a').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
+    await w.webContents.executeJavaScript('window.pressed = 0; document.addEventListener("click", () => { window.pressed++; }, true)');
+    for (const type of ['mouseDown', 'mouseUp']) w.webContents.sendInputEvent({ type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+    await wait(500);
+    const pressed = await w.webContents.executeJavaScript('window.pressed');
+    const byHand = await titleOf(w);
+    await w.webContents.executeJavaScript('document.querySelector("a").click()');
+    await wait(300);
+    const byScript = await titleOf(w);
+    w.destroy();
+    check(pressed === 1, `the press reached the link (${pressed})`);
+    if (ruled) check(byHand === 'index file:' && byScript === 'index file:', `with the rules a javascript: link does nothing, pressed or clicked by script (${byHand}, ${byScript})`);
+    else check(byHand === 'RAN function file:', `without the rules a press on a javascript: link runs it (${byHand})`);
+  }
+
+  // The developer tools share the window's session and still open.
+  const tools = await windowOf('tools', true);
+  const shown = new Promise((done) => tools.webContents.once('devtools-opened', () => done(true)));
+  tools.webContents.openDevTools({ mode: 'detach' });
+  await Promise.race([shown, wait(5000)]);
+  await wait(1500);
+  const front = tools.webContents.devToolsWebContents;
+  const drawn = front ? await Promise.race([front.executeJavaScript('location.protocol + " " + document.querySelectorAll("*").length'), wait(3000).then(() => 'no answer')]) : 'none';
+  check(/^devtools: \d\d+$/.test(drawn), `the developer tools open and draw (${drawn})`);
+  tools.destroy();
+  const strayed = await goes('devtools', true, 'location.href = "devtools://devtools/bundled/devtools_app.html"');
+  check(!strayed.includes('devtools:'), `a window does not go to a devtools: address (${strayed})`);
 
   for (const ruled of [false, true]) {
     const unlisted = await serve((q, r) => r.end());

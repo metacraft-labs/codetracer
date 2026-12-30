@@ -30,8 +30,11 @@ func isDeviceName(name: string): bool =
   ## `NUL`, `CON`, `COM1` and the rest, with any extension: Windows opens the
   ## device, in whatever folder the name is written.
   let stem = name.split('.')[0].strip.toUpperAscii
-  stem in ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"] or
-    (stem.len == 4 and stem[0 .. 2] in ["COM", "LPT"] and stem[3] in {'0' .. '9'})
+  if stem in ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]: return true
+  # A digit, or one of the superscript ones Windows counts as such.
+  # https://learn.microsoft.com/windows/win32/fileio/naming-a-file
+  stem.len > 3 and stem[0 .. 2] in ["COM", "LPT"] and
+    stem[3 .. ^1] in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "\u00B9", "\u00B2", "\u00B3"]
 
 func plainPath*(path: string; windows = false): string =
   ## The absolute local `path` with `.`, `..` and doubled slashes worked out,

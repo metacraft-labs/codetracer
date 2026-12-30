@@ -149,12 +149,19 @@ function noteRefused(what) {
   if (refusedRequests.length < 200) refusedRequests.push(String(what).slice(0, 300));
 }
 globalThis.__ctRefusedRequests = refusedRequests;
+// Whoever cannot be told is taken for a window, which may do less.
+function askedByWindow(details) {
+  try {
+    if (typeof details.webContentsId !== 'number') return true;
+    return require('electron').BrowserWindow.getAllWindows().some((w) => w.webContents.id === details.webContentsId);
+  } catch (e) { return true; }
+}
 """.}
 
-proc onRequest(session: JsObject; mayLoad: proc(url, resourceType: cstring): bool)
+proc onRequest(session: JsObject; mayLoad: proc(url, resourceType: cstring; fromWindow: bool): bool)
   {.importjs: """#.webRequest.onBeforeRequest((details, answer) =>
     { let refused = true;
-      try { refused = !(#)(details.url, details.resourceType); } catch (e) {}
+      try { refused = !(#)(details.url, details.resourceType, askedByWindow(details)); } catch (e) {}
       if (refused) noteRefused(details.resourceType + ' ' + details.url);
       answer({ cancel: refused }); })""".}
 
@@ -187,6 +194,10 @@ func fileAllowed*(path: string; roots: openArray[string];
 
 const MarketplaceHost = "marketplace.codetracer.com"
 
+func samePath(path, other: string; windows: bool): bool =
+  path.len > 0 and
+    (if windows: path.toLowerAscii == other.toLowerAscii else: path == other)
+
 type AppFiles* = object
   ## Where the app's files lie: as addresses name them, and resolved.
   written*, resolved*: seq[string]
@@ -214,23 +225,25 @@ proc fileRequestAllowed(url: string; files: AppFiles; resourceType, platform: st
     fileAllowed($resolvedFilePath(cstring(written)), files.resolved, resourceType, platform, separator)
 
 proc requestAllowed*(url: string; files: AppFiles;
-                     resourceType = ""; platform = ""): bool =
-  ## Rule 2, for one request.
+                     resourceType = ""; platform = ""; fromWindow = true): bool =
+  ## Rule 2, for one request. `fromWindow`: one of the app's windows asks, and
+  ## not the developer tools, which share the session with the window they
+  ## belong to.
   let scheme = $urlPart(cstring(url), "protocol")
-  # The developer tools' own window; no page can go there.
-  if scheme == "devtools:": return true
   # A whole document is one of the app's two pages, by whatever scheme: 'self'
   # in the policy means the document's own origin, so a window that went to a
   # permitted server would run that server's scripts, with Node. A frame only
   # shows what the page writes into it (`srcdoc`), which asks for nothing.
+  if not fromWindow and scheme == "devtools:": return true
   if resourceType == "subFrame": return false
   if resourceType == "mainFrame":
     let windows = platform == "win32"
     return scheme == "file:" and
-      files.pages.anyIt(liesIn(writtenPath(url, windows), [it], (if windows: '\\' else: '/'))) and
+      files.pages.anyIt(samePath(writtenPath(url, windows), it, windows)) and
       fileRequestAllowed(url, files, resourceType, platform)
   # A scheme not named here (`data:`, `blob:`) is the policy's to judge.
   case scheme
+  of "devtools:": false
   of "file:": fileRequestAllowed(url, files, resourceType, platform)
   of "http:", "https:", "ws:", "wss:":
     # Named hosts, not refused ones: this machine has too many names to list
@@ -248,8 +261,8 @@ proc installPagePolicy*(session: JsObject; appFolder: string) =
   ## Electron keeps one of each.
   let platform = $hostPlatform()
   let files = appFiles(appFolder, platform = platform)
-  onRequest(session, proc(url, resourceType: cstring): bool =
-    requestAllowed($url, files, $resourceType, platform))
+  onRequest(session, proc(url, resourceType: cstring; fromWindow: bool): bool =
+    requestAllowed($url, files, $resourceType, platform, fromWindow))
   onAnswer(session, cstring(PagePolicy), cstring(SystemFontMimeType),
     proc(url, resourceType: cstring): bool =
       isSystemFontFile(writtenPath($url, platform == "win32"), $resourceType, platform))
