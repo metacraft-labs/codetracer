@@ -908,15 +908,15 @@ for i in "${!SUITES[@]}"; do
 	# emits a whitespace-separated flag list and each element has to reach
 	# `nim` as its own argument.
 	# shellcheck disable=SC2086
-	out="$(nim c -r --hints:off ${SUITE_FLAGS[$i]:-} -o:"${bin}" "${suite}" 2>&1)" || {
+	suite_output="$(nim c -r --hints:off ${SUITE_FLAGS[$i]:-} -o:"${bin}" "${suite}" 2>&1)" || {
 		echo "FAIL: ${suite} did not run green"
-		printf '%s\n' "${out}" | tail -30
+		printf '%s\n' "${suite_output}" | tail -30
 		exit 1
 	}
 	# `[OK]` blocks, the same unit §1.1 counted the reference suite in.
-	n="$(grep -cE '^[[:space:]]*\[OK\]' <<<"${out}" || true)"
-	failed="$(grep -cE '^[[:space:]]*\[FAILED\]' <<<"${out}" || true)"
-	checks="$(grep -oE '^[[:space:]]*CHECKS: [0-9]+' <<<"${out}" | grep -oE '[0-9]+' | head -1 || true)"
+	n="$(grep -cE '^[[:space:]]*\[OK\]' <<<"${suite_output}" || true)"
+	failed="$(grep -cE '^[[:space:]]*\[FAILED\]' <<<"${suite_output}" || true)"
+	checks="$(grep -oE '^[[:space:]]*CHECKS: [0-9]+' <<<"${suite_output}" | grep -oE '[0-9]+' | head -1 || true)"
 	if [ "${failed}" -ne 0 ]; then
 		echo "FAIL: ${suite} reported ${failed} failing case(s)"
 		exit 1

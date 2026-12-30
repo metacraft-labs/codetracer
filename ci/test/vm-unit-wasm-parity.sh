@@ -208,9 +208,12 @@ mkdir -p "${cache_root}" test-logs
 # "this file ran zero cases" are different events with different remedies, and
 # a single number that means both merges them at exactly the moment the
 # distinction matters.
+# The suite's output isn't kept in `out`: a Nix shell exports a variable of that
+# name, bash keeps the export, and a large output in the environment is
+# "Argument list too long" for every program started after it.
 measure_file() {
 	local lane="$1" f="$2"
-	local name backend cache artifact out rc oks fails checks
+	local name backend cache artifact suite_output rc oks fails checks
 	name="$(basename "${f}" .nim)"
 	backend="$(test_lane_backend "${lane}")"
 	cache="${cache_root}/parity-${lane}-${name}"
@@ -236,7 +239,7 @@ measure_file() {
 		# ci/lib/run-nim-test-lane.sh.
 		timeout 1800 node "${artifact}" >"${cache}/${name}.output" 2>&1 &&
 			rc=0 || rc=$?
-		out="$(cat -- "${cache}/${name}.output")"
+		suite_output="$(cat -- "${cache}/${name}.output")"
 	else
 		artifact="${cache}/${name}"
 		if ! nim c --hints:off --warnings:off \
@@ -246,21 +249,21 @@ measure_file() {
 			printf '0\t0\t0\tbuild-failed\n'
 			return
 		fi
-		out="$(LD_LIBRARY_PATH="${CT_LD_LIBRARY_PATH:-}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+		suite_output="$(LD_LIBRARY_PATH="${CT_LD_LIBRARY_PATH:-}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
 			timeout 1800 "${artifact}" 2>&1)" && rc=0 || rc=$?
 	fi
 	: "${rc}" # the status is carried by the [FAILED] count, which is compared
 
-	oks="$(printf '%s\n' "${out}" | grep -c '\[OK\]' || true)"
-	fails="$(printf '%s\n' "${out}" | grep -c '\[FAILED\]' || true)"
+	oks="$(printf '%s\n' "${suite_output}" | grep -c '\[OK\]' || true)"
+	fails="$(printf '%s\n' "${suite_output}" | grep -c '\[FAILED\]' || true)"
 
 	# The assertion count, by the same two routes ci/lib/run-nim-test-lane.sh
 	# reads it: a RUNTIME `CHECKS: <n>` wins, because a static one cannot see
 	# a case that returned early; otherwise the `const ExpectedAssertions`
 	# every declaring file also asserts against its own tally.
 	checks=0
-	if grep -qE '^[[:space:]]*CHECKS:[[:space:]]*[0-9]+' <<<"${out}"; then
-		checks="$(printf '%s\n' "${out}" |
+	if grep -qE '^[[:space:]]*CHECKS:[[:space:]]*[0-9]+' <<<"${suite_output}"; then
+		checks="$(printf '%s\n' "${suite_output}" |
 			grep -oE '^[[:space:]]*CHECKS:[[:space:]]*[0-9]+' |
 			grep -oE '[0-9]+' | awk '{s += $1} END {print s + 0}')"
 	elif grep -qE '^[[:space:]]*const[[:space:]]+ExpectedAssertions[[:space:]]*=[[:space:]]*[0-9]+' "${f}" 2>/dev/null; then

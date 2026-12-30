@@ -1435,7 +1435,7 @@ src/frontend/tui/tests/plat70f-pointer-mutation-control.sha256	src/db-backend/te
 # 2026-12-26: the wasm lane and its parity gate read a program's output from a file; the two
 # rows of ci/lib/run-nim-test-lane.sh above record those bytes too. plat17-wasm and plat70e
 # owe a re-grade.
-src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm-unit-wasm-parity.sh	755c73f37c2ec18dea4c4b7ef085542c7d81df91641b4f90d1d1b30920b5df2a	bd232bc5dd1bc82ebbb84fb9db2565a5243b350ed95b9729c930126bdaf975f6
+src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm-unit-wasm-parity.sh	755c73f37c2ec18dea4c4b7ef085542c7d81df91641b4f90d1d1b30920b5df2a	953445e1360ec835421828a3cc008ba0b8d651dadf5883e99bf70900405d1234
 src/frontend/viewmodel/tests/unit/plat17-wasm-mutation-control.sha256	ci/test/vm-unit-wasm-lane-test.sh	9c28c6234fae228dd052c5d1cd7d37a941aedd5e684b4a53dbf5b72cf16c851b	8ffc0e3ea61994b1c81a5a26b0491e21b392d4f51a8a3adbf43005924f04a244
 # 2026-12-26, the release-event conditions: a comment line in
 # .github/workflows/sibling-cargo-locks.yml moved with them. plat54 owes a
