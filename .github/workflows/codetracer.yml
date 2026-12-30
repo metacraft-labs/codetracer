@@ -607,6 +607,15 @@ jobs:
       - name: Build the dev shell within the container's memory
         run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
 
+      # A shell compiled on an empty store takes longer than the hour a token
+      # lives, and the checks below read flake inputs the shell doesn't fetch.
+      - name: Refresh the GitHub token
+        uses: ./.github/actions/refresh-github-token
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: codetracer-native-recorder
+
       - run: "nix develop .#devShells.x86_64-linux.default -c ./ci/lint/nix.sh"
 
   lint-rust:

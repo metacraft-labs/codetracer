@@ -85,13 +85,16 @@ suite "M2.1: Noir Field decimal + BN254 prime-proximity + tooltips across panes"
       findAllByClass(panel, "value-expanded-text", valueNodes)
       check valueNodes.len == 4
       check textOf(valueNodes[0]) == "10000"
-      check valueNodes[0].attributes.getOrDefault("title", "") == "10000 (0x2710)"
+      # The title leads with the variable's type (`variableValueTooltip`).
+      check valueNodes[0].attributes.getOrDefault("title", "") ==
+        "Type: Field\n10000 (0x2710)"
       check textOf(valueNodes[1]) == "30"
-      check valueNodes[1].attributes.getOrDefault("title", "") == "30 (0x1e)"
+      check valueNodes[1].attributes.getOrDefault("title", "") ==
+        "Type: Field\n30 (0x1e)"
       check textOf(valueNodes[2]) == "450"
       check textOf(valueNodes[3]) == "p - 250 (0x3064…ff07)"
       check valueNodes[3].attributes.getOrDefault("title", "") ==
-        "p - 250 (" & HexPMinus250 & ")"
+        "Type: Field\np - 250 (" & HexPMinus250 & ")"
       vm.dispose()
     if not rootDispose.isNil: rootDispose()
 

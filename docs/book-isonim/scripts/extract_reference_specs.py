@@ -32,6 +32,17 @@ def _unquote_nim_concat(expr: str) -> str:
     return out.replace('\\"', '"').replace("\\n", "\n")
 
 
+# The string constants that the description names in place of a literal.
+_CLI_TEXTS: dict[str, str] = {
+    name: _unquote_nim_concat(value)
+    for name, value in re.findall(
+        r'^  (\w+)\* = ("(?:[^"\\]|\\.)*"(?:\s*&\s*"(?:[^"\\]|\\.)*")*)',
+        (REPO_ROOT / "src" / "ct" / "cli" / "ct_cli_texts.nim").read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+}
+
+
 def _extract_attr(line: str, name: str) -> str:
     """Extracts `<name> = ...` from a Nim clispec declaration line."""
     m = re.search(rf'\b{name}\s*=\s*', line)
@@ -76,7 +87,8 @@ def _extract_attr(line: str, name: str) -> str:
         return rest[1:end] if end > 0 else ""
     # bare scalar up to comma
     m3 = re.match(r"([^,]+)", rest)
-    return m3.group(1).strip() if m3 else ""
+    scalar = m3.group(1).strip() if m3 else ""
+    return _CLI_TEXTS.get(scalar, scalar)
 
 
 def _parse_ct_cli_nim(src_path: Path) -> dict[str, Any]:

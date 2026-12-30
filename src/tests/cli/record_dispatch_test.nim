@@ -552,6 +552,79 @@ suite "ct record dispatch table":
       # command to run.
       check ("help:" in message)
 
+  test "a package says what it can't record and what it can, not how to build it":
+    for row in DispatchRows:
+      checkpoint("language: " & row.lang.toName)
+      var absent: seq[RecorderArtifact] = @[]
+      for artifact in recorderRequirements(sel(row.lang)):
+        absent.add(RecorderArtifact(kind: artifact.kind, label: artifact.label,
+                                    envVar: artifact.envVar, path: ""))
+      let message = missingRecorderMessage(sel(row.lang), absent, inPackage = true,
+                                           recordable = @["Noir", "Ruby", "WebAssembly"])
+      let tool = recorderToolFor(sel(row.lang))
+      var expected = @["error: this package can't record " & label(row.lang) & " programs yet."]
+      expected.add "help: it can record " &
+        (if label(row.lang) == "Noir": "Ruby and WebAssembly"
+         elif label(row.lang) == "Ruby": "Noir and WebAssembly"
+         else: "Noir, Ruby and WebAssembly") & " programs."
+      if tool.recorderEnvVar.len > 0:
+        expected.add "help: one that you have yourself is named with " &
+          tool.recorderEnvVar & "=/path/to/it."
+      check message == expected
+    check notInThisPackage(NativePrograms, @["Ruby"]) == @[
+      "error: this package can't record native programs yet.",
+      "help: it can record Ruby programs."]
+    check notInThisPackage(NativePrograms, newSeq[string]()).len == 1
+    # Only the language's own runtime is missing: that is the user's to install.
+    let ruby = missingRecorderMessage(sel(LangRubyDb), @[RecorderArtifact(
+      kind: raRuntime, label: "ruby", envVar: "CODETRACER_RUBY_EXE_PATH")],
+      inPackage = true, recordable = @["Noir"]).join("\n")
+    check "install Ruby" in ruby
+    check "dev shell" notin ruby and "direnv" notin ruby
+
+  test "what a package's list is made from, and what it is given":
+    # Which languages a package with known recorders lists is asked of a real
+    # `ct`, by name (`record_missing_recorder_test`, "in a package").
+    check NativePrograms notin recordableHere()
+    check NativePrograms in recordableHere(nativeRecorder = true)
+    check "Python" notin recordableHere()
+    check "Python" in recordableHere(RecorderCommand(exe: getAppFilename()))
+    for row in DispatchRows: check sel(row.lang) in recordableSelectors()
+    # Any `nim` would make it one, and only one that can trace records it.
+    let nimScript = selector(slNim, tiNimVm, raInstrumentedRuntime)
+    check nimScript notin recordableSelectors()
+    check programsName(nimScript) == "NimScript"
+    check programsName(sel(LangNim)) == "Nim"
+
+  test "the refused programs are never in the list of what can be recorded":
+    check notInThisPackage("Nim", @["Nim", "Noir"]) == @[
+      "error: this package can't record Nim programs yet.",
+      "help: it can record Noir programs."]
+    check notInThisPackage("Nim", @["Nim"]).len == 1
+
+  test "a package's --server text names only servers it can record, and no recipe":
+    let message = serverUnsupportedMessage(sel(LangNoir), inPackage = true,
+                                           servers = @["Python", "Ruby"])
+    check message == @["error: `ct record --server` is not supported for Noir.",
+      "help: this package can record Python and Ruby servers.",
+      "help: record the run without --server."]
+    check serverUnsupportedMessage(sel(LangNoir), inPackage = true).len == 2
+    check serversHere(["Noir", "Ruby", "WebAssembly"]) == @["Ruby"]
+    check serversHere(["Noir"]).len == 0
+
+  test "a source tree is known by where the program lies":
+    let tree = getTempDir() / "ct-checkout-test-" & $getCurrentProcessId()
+    defer: removeDir(tree)
+    let bin = tree / "src" / "build" / "bin"
+    createDir(bin)
+    createDir(tree / "src" / "ct")
+    check not developmentCheckout([bin])
+    createDir(tree / "scripts")
+    writeFile(tree / "scripts" / "detect-siblings.sh", "")
+    check developmentCheckout([bin])
+    check developmentCheckout(["/nonexistent", bin])
+    check not developmentCheckout([tree.parentDir, ""])
+
   test "the server-unsupported message names the flag and the alternatives":
     let message = serverUnsupportedMessage(sel(LangNim)).join("\n")
     check "--server" in message

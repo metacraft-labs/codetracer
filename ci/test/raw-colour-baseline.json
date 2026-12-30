@@ -29,7 +29,7 @@
     "src/frontend/styles/components/terminal.styl": 1,
     "src/frontend/styles/components/text_editor.styl": 13,
     "src/frontend/styles/components/toggle.styl": 4,
-    "src/frontend/styles/components/tracepoint.styl": 10,
+    "src/frontend/styles/components/tracepoint.styl": 8,
     "src/frontend/styles/components/unified_diff.styl": 25,
     "src/frontend/styles/components/vcs.styl": 10,
     "src/frontend/styles/components/video_player.styl": 36,

@@ -8,6 +8,7 @@
 import ../../common/[command_start, tool_lookup]
 import std/[json, options, os, osproc, posix, streams,
             strformat, strtabs, strutils, sysrand, tables, times]
+import ../cli/ct_cli_texts
 import ../online_sharing/[api_client, remote_config]
 import ../utilities/zip
 from ../../common/git_args import args, ok, GitCallKind
@@ -990,11 +991,20 @@ proc ciTokenCommand*(auth: MclAuthResolution,
 # Producer commands: start, attach, exec, finish, run, log
 # ---------------------------------------------------------------------------
 
+proc sayWhatMonitoringSends() =
+  ## On standard error, before the first request of the run and before the
+  ## command starts.
+  try: stderr.writeLine(MonitorProcessesHelp)
+  except IOError: discard
+
 proc ciStartCommand*(token, baseUrl: string,
                      repo, commit, branch, baseCommit,
                      label: Option[string],
                      monitorProcesses: bool,
                      tenantId: string = "") =
+  if monitorProcesses:
+    sayWhatMonitoringSends()
+
   if hasActiveRun():
     echo "Warning: overwriting existing active CI run."
     clearState()
@@ -1162,8 +1172,12 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
                     args: seq[string], record: bool,
                     monitorProcesses: bool = false,
                     uploadDeadlineMs = 0,
-                    answerLimitMs = 0, silencePauseMs = SilencePauseMs): int =
+                    answerLimitMs = 0, silencePauseMs = SilencePauseMs;
+                    monitoringAnnounced = false): int =
+  ## ``monitoringAnnounced``: the caller has said already what monitoring sends.
   var state = loadState()
+  if monitorProcesses and not monitoringAnnounced:
+    sayWhatMonitoringSends()
   var client = initApiClient(baseUrl)
   defer: client.close()
 
@@ -1399,7 +1413,7 @@ proc ciRunCommand*(token, baseUrl: string,
   var exitCode = 1
   try:
     exitCode = ciExecCommand(token, baseUrl, program, args, record,
-                             monitorProcesses)
+                             monitorProcesses, monitoringAnnounced = true)
   except CatchableError as e:
     echo fmt"Error during exec: {e.msg}"
     exitCode = 1

@@ -39,6 +39,7 @@ on:
       - 'flake.lock'
       - 'scripts/test-sibling-cargo-locks.sh'
       - 'ci/test/sibling-cargo-locks-test.sh'
+      - 'nix/shells/cargo-locks.nix'
       - '.github/workflows/sibling-cargo-locks.yml'
   pull_request:
     branches-ignore: [agents]
@@ -49,6 +50,7 @@ on:
       - 'flake.lock'
       - 'scripts/test-sibling-cargo-locks.sh'
       - 'ci/test/sibling-cargo-locks-test.sh'
+      - 'nix/shells/cargo-locks.nix'
       - '.github/workflows/sibling-cargo-locks.yml'
   workflow_dispatch:
 
@@ -69,7 +71,7 @@ jobs:
     # And not for a pull request from a fork: this is our own machine.
     if: ${{ github.ref != 'refs/heads/agents' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
-    # 30, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    # Far more than the check needs: this shell is downloaded, not compiled.
     timeout-minutes: 270
     name: Cargo.locks agree with the pinned trace-format
     steps:
@@ -102,7 +104,7 @@ jobs:
         run: bash ci/fetch-nim-source.sh
 
       - name: Build the dev shell within the container's memory
-        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
+        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.cargo-locks --command true
 
       - name: Fill the cargo registry index
         # The check re-resolves each lock OFFLINE, from the local registry
@@ -112,19 +114,19 @@ jobs:
         # "--locked was passed"; the committed locks are then restored, since
         # the check compares the committed bytes.
         #
-        # The restore runs with git hooks OFF. Entering the dev shell installs
-        # reprobuild's managed hooks into this checkout, and `git checkout --
-        # <paths>` fires post-checkout, which then runs whatever `repro` is
-        # on PATH. A runner without one skips it; the ephemeral runners carry
-        # /usr/local/bin/repro, whose post-checkout failed here with
-        # "repro hooks: error: No such file or directory" and failed the job
-        # (run 44495818924). A file restore needs no workspace
+        # The restore runs with git hooks OFF. A checkout can carry
+        # reprobuild's managed hooks (entering devShells.default installs
+        # them), and `git checkout -- <paths>` fires post-checkout, which then
+        # runs whatever `repro` is on PATH. A runner without one skips it; the
+        # ephemeral runners carry /usr/local/bin/repro, whose post-checkout
+        # failed here with "repro hooks: error: No such file or directory" and
+        # failed the job (run 44495818924). A file restore needs no workspace
         # reconciliation, so the job's verdict must not depend on which
         # runner it landed on.
         run: |
           set -euo pipefail
           for crate in src/db-backend src/backend-manager; do
-            nix develop .#devShells.x86_64-linux.default --command \
+            nix develop .#devShells.x86_64-linux.cargo-locks --command \
               cargo fetch --manifest-path "$crate/Cargo.toml"
           done
           git -c core.hooksPath=/dev/null \
@@ -133,5 +135,5 @@ jobs:
       - name: Check the sibling Cargo.locks
         # STRICT: a check that could not run is a failure here, not a SKIP.
         run: |
-          nix develop .#devShells.x86_64-linux.default --command \
+          nix develop .#devShells.x86_64-linux.cargo-locks --command \
             env CT_SIBLING_CARGO_LOCKS_STRICT=1 just test-sibling-cargo-locks

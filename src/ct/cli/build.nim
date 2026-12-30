@@ -3,7 +3,8 @@ import
   std / [os, osproc, strformat, strutils, strtabs],
   json_serialization,
   json_serialization / std / tables,
-  ../../common/[ config, ct_logging ]
+  ../../common/[ config, ct_logging ],
+  ../trace/[python_recorder, recorder_dispatch]
 
 type
   PathsConfig = Table[string, string]
@@ -26,7 +27,28 @@ proc setupEnv*(configPath: string): StringTableRef =
   result = env
 
 
-proc build*(programPath: string, outputPath: string, nimcachePath: string = ""): string =
+proc sayNoNativeRecorder(program: string; kindKnown: bool) =
+  let lines =
+    if kindKnown:
+      nativeRecorderMissingLines(rrBackendMissingGuidanceLines(),
+                                 resolvePythonRecorder().command)
+    else: unknownProgramLines(program)
+  for line in lines:
+    outputLine line
+
+proc noNativeRecorder*(program: string; kindKnown: bool) =
+  ## Says that native programs cannot be recorded here, or, of a program that
+  ## nothing recognized, that its kind is not known; and ends the command with 1.
+  sayNoNativeRecorder(program, kindKnown)
+  quit(1)
+
+proc build*(programPath: string, outputPath: string, nimcachePath: string = "";
+            kindKnown = true; recorderRequired = true): string =
+  ## ``kindKnown``: the caller recognized the program as a native one.
+  ## ``recorderRequired``: without a native recorder the command ends with 1.
+  ## `ct build` by itself says so and ends with 0: the desktop window runs it
+  ## before `ct record` for whatever it doesn't recognize, a Noir folder or a
+  ## WebAssembly module too, and goes on only then.
   let ctConfig = loadConfig(folder=getCurrentDir(), inTest=false)
   if ctConfig.rrBackend.enabled:
     try:
@@ -57,5 +79,5 @@ proc build*(programPath: string, outputPath: string, nimcachePath: string = ""):
       errorPrint "[codetracer] error: ct build plugin error: ", getCurrentExceptionMsg()
       quit(1)
   else:
-    for line in rrBackendMissingGuidanceLines():
-      errorPrint line
+    if recorderRequired: noNativeRecorder(programPath, kindKnown)
+    sayNoNativeRecorder(programPath, kindKnown)

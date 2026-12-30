@@ -384,7 +384,8 @@ proc record*(lang: string,
     if isExistingExecutable(program):
       programToRecord = program
     else:
-      programToRecord = build(program, "", nimcachePath)
+      programToRecord = build(program, "", nimcachePath,
+                              kindKnown = detectedLang != LangUnknown)
       # The Nim compiler's macro source maps belong at the recording's root,
       # where the replay reads them (`macro_sourcemap.rs`); the MCR route
       # copies them the same way (`db_backend_record.copyMacroSourcemaps`).
@@ -462,11 +463,7 @@ proc record*(lang: string,
         storeTraceFolderForPid,
         upload)
     else:
-      let guidance = rrBackendMissingGuidanceLines()
-      outputLine fmt"Assuming recording language {detectedLang}:"
-      for line in guidance:
-        outputLine "  " & line
-      quit(1)
+      noNativeRecorder(program, kindKnown = true)
 
 proc recordTest*(testName: string, path: string, line: int, column: int, withDiff: string, storeTraceFolderForPid: int) =
   # TODO: not sure about wasm, for now not supported for tests
@@ -508,11 +505,7 @@ proc recordTest*(testName: string, path: string, line: int, column: int, withDif
       #let exitCode = waitForExit(process)
       #quit(exitCode)
     else:
-      let guidance = rrBackendMissingGuidanceLines()
-      outputLine fmt"Assuming recording language {lang}:"
-      for line in guidance:
-        outputLine "  " & line
-      quit(1)
+      noNativeRecorder(fullPath, kindKnown = lang != LangUnknown)
   elif assessedSelector(fullPath, lang).targetIsa == tiAcir:
     # NOIR: `nargo trace --test-name <test>` in the package, through the SAME
     # route `ct record <package>` takes — `db-backend-record`, whose

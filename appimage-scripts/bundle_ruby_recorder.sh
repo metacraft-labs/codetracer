@@ -14,7 +14,8 @@
 #
 # Lays out
 #
-#   <APP_DIR>/codetracer-ruby-recorder/       the checkout
+#   <APP_DIR>/codetracer-ruby-recorder/       the checkout's gems, licence and
+#                                             version, and nothing else of it
 #   <APP_DIR>/bin/codetracer-ruby-recorder    link to the recorder's script,
 #                                             which `ct` finds through PATH
 #
@@ -43,7 +44,11 @@ for checkout in "$@"; do
 		echo "ERROR: ${checkout} has no executable ${script}: this is not a codetracer-ruby-recorder checkout the package can use." >&2
 		exit 1
 	fi
-	cp -Lr "${checkout}" "${app_dir}/codetracer-ruby-recorder"
+	# Not the whole checkout: its git history and test data alone are over 400 MB.
+	mkdir "${app_dir}/codetracer-ruby-recorder"
+	for part in gems LICENSE version.txt; do
+		cp -Lr "${checkout}/${part}" "${app_dir}/codetracer-ruby-recorder/"
+	done
 	gem="${app_dir}/codetracer-ruby-recorder/gems/codetracer-ruby-recorder"
 	# What the checkout's own build left there may be for another Ruby.
 	chmod -R u+w "${gem}"

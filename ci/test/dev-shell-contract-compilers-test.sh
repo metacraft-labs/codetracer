@@ -54,7 +54,13 @@ enters_full() { # enters_full FILE COMMAND: every line that runs COMMAND in a de
 	! grep -vqF 'devShells.x86_64-linux.full ' <<<"$lines"
 }
 check "the recorder siblings are built in full" \
-	enters_full .github/workflows/cross-repo-tests.yml 'just build-recorder-siblings'
+	enters_full .github/actions/build-recorder-sibling/action.yml 'ci/test/build-recorder-siblings.sh'
+# cross-repo-tests.yml has a build step for each recorder of the justfile's
+# list, in its order.
+recorders_of_justfile() { sed -n 's/^recorder_siblings := "\(.*\)"$/\1/p' "$REPO/justfile" | tr ' ' '\n'; }
+recorders_of_workflow() { sed -n 's/^          recorder: \(codetracer-[a-z-]*-recorder\)$/\1/p' "$REPO/.github/workflows/cross-repo-tests.yml"; }
+check "the justfile names the recorder siblings" test "$(recorders_of_justfile | wc -l)" -gt 10
+check "each recorder sibling has its build step" test "$(recorders_of_workflow)" = "$(recorders_of_justfile)"
 check "the recorder tests run in full" \
 	enters_full .github/workflows/cross-repo-tests.yml 'just test-recorder-siblings'
 check "the scenario lanes run in full" \

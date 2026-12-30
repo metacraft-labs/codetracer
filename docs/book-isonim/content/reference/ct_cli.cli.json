@@ -1852,7 +1852,7 @@
                 "valueName": "bool",
                 "metavar": "",
                 "required": false,
-                "help": "Enable BPF process tree monitoring",
+                "help": "Uploads the process tree of the command to the CI server, including each process's environment variables with their values.",
                 "default": "false",
                 "envVars": [
                   "CODETRACER_MONITOR_PROCESSES"
@@ -1895,7 +1895,7 @@
                 "valueName": "bool",
                 "metavar": "",
                 "required": false,
-                "help": "Enable BPF-based process tree monitoring",
+                "help": "Uploads the process tree of the command to the CI server, including each process's environment variables with their values.",
                 "default": "false",
                 "envVars": [
                   "CODETRACER_MONITOR_PROCESSES"
@@ -2057,7 +2057,7 @@
                 "valueName": "bool",
                 "metavar": "",
                 "required": false,
-                "help": "Enable BPF process tree monitoring",
+                "help": "Uploads the process tree of the command to the CI server, including each process's environment variables with their values.",
                 "default": "false",
                 "envVars": [
                   "CODETRACER_MONITOR_PROCESSES"

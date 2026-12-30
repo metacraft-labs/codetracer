@@ -127,6 +127,10 @@ proc runRecord(ct, program, outDir: string; env: seq[(string, string)]):
           " 2>&1")
   execCmdEx(cmd)
 
+proc noRecorder(output: string): bool =
+  ## Both of `ct`'s texts for it: a source tree's build and a package's.
+  "was not found" in output or "this package can't record" in output
+
 suite "ct record end-to-end dispatch":
 
   let ct = ctBinary()
@@ -155,7 +159,7 @@ suite "ct record end-to-end dispatch":
       let (output, exitCode) = runRecord(ct, program, outDir, e2e.extraEnv)
       checkpoint("ct output:\n" & output)
 
-      if exitCode != 0 and "was not found" in output:
+      if exitCode != 0 and noRecorder(output):
         # The recorder sibling is not usable here. Report it the way the
         # rest of the repo does, and let the zero-test guard below decide
         # whether an all-skipped run is acceptable (it is not).
@@ -210,7 +214,7 @@ puts half(3)
     let outDir = dir / "out"
     let (output, exitCode) = runRecord(ct, dir / "raises.rb", outDir, @[])
     checkpoint(output)
-    if "was not found" in output:
+    if noRecorder(output):
       echo "MISSING-RECORDER SKIP: Ruby, a program that raises"
       skip()
     else:
@@ -232,7 +236,7 @@ puts half(3)
       writeFile(dir / (name & ".py"), "import sys\nprint('before')\n" & ending & "\n")
       let (output, exitCode) = runRecord(ct, dir / (name & ".py"), dir / name, @[])
       checkpoint(output)
-      if "is not installed for interpreter" in output or "was not found" in output or
+      if "is not installed for interpreter" in output or noRecorder(output) or
           "no Python interpreter" in output:
         echo "MISSING-RECORDER SKIP: Python, ", name
         skip()

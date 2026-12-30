@@ -56,6 +56,7 @@ else:
 from codetracer_trace_writer/multi_stream_writer import
   initMultiStreamWriter, registerPath, registerStep, close, closeCtfs
 import ../../common/lang
+from ../../ct/trace/recorder_dispatch import developmentCheckout
 
 const
   RecordTimeoutSeconds = 120
@@ -135,7 +136,8 @@ const ClearedOverrides = [
   "CODETRACER_PHP_EXE_PATH", "CODETRACER_PHP_RECORDER_EXTENSION",
   "CODETRACER_PHP_RECORDER_PATH",
   "CODETRACER_RUBY_EXE_PATH", "CODETRACER_RUBY_RECORDER_PATH",
-  "CODETRACER_JS_RECORDER_PATH",
+  "CODETRACER_JS_RECORDER_PATH", "CODETRACER_NODE_EXE_PATH",
+  "CODETRACER_CT_NATIVE_REPLAY_CMD",
   "CODETRACER_BEAM_RECORDER_BIN", "CODETRACER_ELIXIR_RECORDER_BIN",
   "CODETRACER_ELIXIR_EXE_PATH", "CODETRACER_ESCRIPT_EXE_PATH",
   "CODETRACER_PYTHON_INTERPRETER", "PYTHON_EXECUTABLE", "PYTHONEXECUTABLE",
@@ -298,6 +300,7 @@ proc pythonFixture(dir: string, staleVersion = 0): PythonFixture =
       "  esac\n" &
       "fi\n" &
       "if [ \"$*\" = \"--version\" ]; then echo \"$version\"; exit 0; fi\n" &
+      "if [ \"$*\" = \"--help\" ]; then echo '[--out-dir DIR]'; exit 0; fi\n" &
       "echo \"$who $*\" >> " & quoteShell(result.log) & "\n" &
       "out=\"\"\n" &
       "while [ $# -gt 0 ]; do\n" &
@@ -340,6 +343,17 @@ proc writeNoirPackage(root: string): string =
 suite "ct record missing-recorder diagnostics":
 
   let ct = ctBinary()
+  # `ct` has two texts, and which one it prints is decided by where it lies: a
+  # build in a source tree names the recorder and its variable, a package says
+  # that it can't record such programs. The cases below check the one of the `ct`
+  # they run; "in a package: ..." checks a package's whatever `ct` that is.
+  let inSourceTree = fileExists(ct) and
+    developmentCheckout([ct.expandFilename.parentDir])
+  echo "ct is ", (if inSourceTree: "a source tree's build" else: "a package's"),
+    ": ", ct
+  proc saysMissing(output, language, recorder: string): bool =
+    if inSourceTree: recorder in output
+    else: "this package can't record " & language & " programs yet." in output
   let scratch = getTempDir() / "ct-missing-recorder-test"
   let emptyDir = scratch / "empty-path"
 
@@ -380,14 +394,151 @@ suite "ct record missing-recorder diagnostics":
       #    built from the selector, so this is what a user reads.
       check displayName(sourceLanguageOf(missing.lang)) in output
 
-      # 3. The message names the remedy.
-      for fragment in missing.remedyFragments:
+      # 3. The message names the remedy; a package has none to offer.
+      if not inSourceTree:
+        check output.saysMissing(displayName(sourceLanguageOf(missing.lang)), "")
+      for fragment in (if inSourceTree: missing.remedyFragments else: @[]):
         checkpoint("  remedy must mention: " & fragment)
         check fragment in output
 
       # 4. And never silently falls through to a different backend.
       check "unsupported trace kind" notin output
       check "recordingId:" notin output
+
+  test "in a package: what it can't record and what it can, with no word on building":
+    require fileExists(ct)
+    # The same programs away from the source tree, as a package has them.
+    let package = scratch / "package"
+    removeDir(package)
+    createDir(package / "bin")
+    for kind, path in walkDir(ct.parentDir.parentDir):
+      if path.extractFilename != "bin": createSymlink(path, package / path.extractFilename)
+    for kind, path in walkDir(ct.parentDir):
+      let name = path.extractFilename
+      if name in ["ct", "db-backend-record"]: copyFileWithPermissions(path, package / "bin" / name)
+      else: createSymlink(path, package / "bin" / name)
+    # It has the recorders of three languages. `nim` is on PATH, as at anybody's
+    # who writes Nim; it makes neither Nim nor NimScript recordable.
+    proc program(path: string): string =
+      createDir(path.parentDir)
+      writeFile(path, "#!/bin/sh\nexit 0\n")
+      setFilePermissions(path, {fpUserRead, fpUserWrite, fpUserExec})
+      path
+    let tools = scratch / "package-tools"
+    removeDir(tools)
+    discard program(tools / "nim")
+    let home = scratch / "package-home"
+    createDir(home)
+    let has = @[("CODETRACER_HOME", home), ("CODETRACER_PREFIX", package),
+      ("CODETRACER_WASM_VM_PATH", program(scratch / "has" / "wazero")),
+      ("CODETRACER_NOIR_EXE_PATH", program(scratch / "has" / "nargo")),
+      ("CODETRACER_RUBY_EXE_PATH", program(scratch / "has" / "ruby")),
+      ("CODETRACER_RUBY_RECORDER_PATH", program(scratch / "has" / "codetracer-ruby-recorder"))]
+    proc record(name, source: string; vars: seq[(string, string)] = @[];
+                extra: seq[string] = @[]): tuple[output: string, exitCode: int] =
+      let file = scratch / name
+      writeFile(file, source)
+      result = runWithoutRecorders(package / "bin" / "ct", file,
+        scratch / ("out-" & name), tools, extra = extra, setVars = has & vars)
+      checkpoint("ct record " & extra.join(" ") & " " & name & ":\n" & result.output)
+    proc clean(output: string): bool =
+      ## No word for our own developers, no internal name, nothing said twice.
+      for word in ["build it", "direnv", "detect-siblings", "` repo", "github.com",
+                   "`just ", "Lang", "Assuming"]:
+        if word in output:
+          checkpoint("must not say: " & word)
+          return false
+      output.count("it can record") <= 1
+
+    const All = "it can record Noir, Ruby and WebAssembly programs."
+    for (name, file, source) in [
+        ("JavaScript", "p.js", "console.log(1)\n"), ("PHP", "p.php", "<?php echo 1;\n"),
+        ("native", "p.c", "int main() { return 0; }\n"), ("Nim", "p.nim", "echo 1\n")]:
+      checkpoint(name)
+      let (output, exitCode) = record(file, source)
+      check exitCode != 0
+      check ("this package can't record " & name & " programs yet.") in output
+      check All in output
+      check output.clean
+      if name == "JavaScript":
+        check "CODETRACER_JS_RECORDER_PATH=" in output
+      if name == "native":
+        check exitCode == 1
+        check "CODETRACER_CT_NATIVE_REPLAY_CMD=" in output
+    # A native recorder that only the variable names is in the list as well.
+    let withNative = record("p.js", "console.log(1)\n", @[(
+      "CODETRACER_CT_NATIVE_REPLAY_CMD", program(scratch / "has" / "ct-native-replay"))])
+    check "it can record native, Noir, Ruby and WebAssembly programs." in withNative.output
+    # A variable that is refused: its own line, and not that the package can't.
+    let refused = record("p.js", "console.log(1)\n",
+                         @[("CODETRACER_JS_RECORDER_PATH", scratch / "absent.js")])
+    check refused.exitCode != 0
+    check "there is no such file" in refused.output
+    check "this package can't record" notin refused.output
+    # Also one that nothing else speaks of, and one with an older name: the line
+    # names the variable that is set, and no second one is advised.
+    let absent = scratch / "absent-recorder"
+    for (file, source, variable) in [
+        ("p.php", "<?php echo 1;\n", "CODETRACER_PHP_RECORDER_EXTENSION"),
+        ("p.nim", "echo 1\n", "CODETRACER_CT_MCR_PATH"),
+        ("p.exs", "IO.puts 1\n", "CODETRACER_ELIXIR_RECORDER_BIN"),
+        ("p.c", "int main() { return 0; }\n", "CODETRACER_CT_NATIVE_REPLAY_CMD")]:
+      let (output, exitCode) = record(file, source, @[(variable, absent)])
+      check exitCode != 0
+      check (variable & " is set to '" & absent & "', which cannot be used") in output
+      check "this package can't record" notin output
+      check "=/path/to" notin output
+    # Not a program of any kind.
+    let unknown = record("notes.txt", "milk, eggs\n")
+    check unknown.exitCode != 0
+    check "programs yet" notin unknown.output
+    check unknown.output.clean
+    # The desktop window runs `ct build` before `ct record` for whatever it does
+    # not recognize, and goes on only when that ends with 0.
+    let noir = scratch / "noir-project"
+    createDir(noir)
+    writeFile(noir / "Nargo.toml", "[package]\nname = \"p\"\ntype = \"bin\"\n")
+    let cargo = scratch / "wasm-project"
+    createDir(cargo / ".cargo")
+    writeFile(cargo / "Cargo.toml", "[package]\nname = \"p\"\nversion = \"0.1.0\"\n")
+    writeFile(cargo / ".cargo" / "config.toml",
+              "[build]\ntarget = \"wasm32-unknown-unknown\"\n")
+    let wasm = scratch / "p.wasm"
+    writeFile(wasm, "\0asm\1\0\0\0")
+    for program in [noir, cargo, wasm]:
+      let (output, status) = runCtWithoutRecorders(
+        package / "bin" / "ct", @["build", program], tools, setVars = has)
+      checkpoint("ct build " & program & ":\n" & output)
+      check status == 0
+      check "this package can't record native programs yet." in output
+    # A server in a language that has no server recording.
+    let server = record("p.nim", "echo 1\n", extra = @["--server"])
+    check server.exitCode != 0
+    check "this package can record Ruby servers." in server.output
+    check "record the run without --server" in server.output
+    check server.output.clean
+
+    # `ct doctor` and `ct record` say the same of the same Python.
+    let python = scratch / "package-python" / "python"
+    createDir(python.parentDir)
+    for (answer, said) in [
+        ("{\\\"status\\\": \\\"missing\\\"}", "is not installed for interpreter"),
+        ("{\\\"status\\\": \\\"ok\\\", \\\"too_old\\\": true, \\\"version\\\": \\\"0.3.0\\\"}",
+         "is version 0.3.0, which is too old")]:
+      writeFile(python, "#!/bin/sh\necho \"CODETRACER_PYTHON_RECORDER_CHECK::" & answer & "\"\n")
+      setFilePermissions(python, {fpUserRead, fpUserWrite, fpUserExec})
+      let vars = @[("CODETRACER_PYTHON_INTERPRETER", python)]
+      let recorded = record("p.py", "print(1)\n", vars)
+      let (doctor, status) = runCtWithoutRecorders(
+        package / "bin" / "ct", @["doctor", "python"], tools, setVars = has & vars)
+      checkpoint("ct doctor python:\n" & doctor)
+      check status != 0
+      check "FAIL" in doctor
+      check "not started" notin doctor
+      for output in [recorded.output, doctor]:
+        check said in output
+        check "pip install" notin output
+        check "was not on PyPI when this package was made" in output
 
   test "a recorder that writes a refused container version is named, with both versions, and no re-record advice (#909)":
     require fileExists(ct)
@@ -680,6 +831,62 @@ suite "ct record missing-recorder diagnostics":
     check fx.dir in failed
     check "recordingId:" notin failed
 
+  test "JavaScript: the recorder that CODETRACER_JS_RECORDER_PATH names is the one that runs":
+    require fileExists(ct)
+    let dir = scratch / "js-variable"
+    removeDir(dir)
+    createDir(dir / "home")
+    createDir(dir / "repository")
+    discard writeContainerAtVersion(dir, 5)     # leaves the writer's fresh.ct
+    let program = dir / "program.js"
+    writeFile(program, "console.log(1)\n")
+    proc standIn(path, who: string) =
+      writeFile(path, "#!/bin/sh\necho \"" & who & " $*\" >> " &
+        quoteShell(dir / "ran.log") & "\nout=\"\"\n" &
+        "while [ $# -gt 0 ]; do\n" &
+        "  if [ \"$1\" = \"--out-dir\" ]; then out=\"$2\"; fi\n  shift\ndone\n" &
+        quoteShell(StandInCp) & " " & quoteShell(dir / "fresh.ct") &
+        " \"$out/trace.ct\" || exit 3\n")
+      setFilePermissions(path, {fpUserRead, fpUserWrite, fpUserExec})
+    standIn(dir / "recorder", "recorder")
+    standIn(dir / "node", "node")
+    # As `tsc` leaves it: not executable. The stand-in node does not read it.
+    writeFile(dir / "index.js", "#!/usr/bin/env node\n")
+    for (value, ran) in [(dir / "recorder", "recorder record "),
+                         (dir / "index.js", "node " & dir / "index.js" & " record ")]:
+      checkpoint(value)
+      removeFile(dir / "ran.log")
+      let (output, exitCode) = runWithoutRecorders(
+        ct, program, dir / ("out-" & value.extractFilename), emptyDir,
+        setVars = @[("CODETRACER_HOME", dir / "home"),
+                    ("CODETRACER_NODE_EXE_PATH", dir / "node"),
+                    ("CODETRACER_JS_RECORDER_PATH", value)])
+      checkpoint("ct output:\n" & output)
+      check exitCode == 0
+      check "recordingId:" in output
+      check fileExists(dir / "ran.log")
+      if fileExists(dir / "ran.log"): check readFile(dir / "ran.log").startsWith(ran)
+    # None of these is a recorder, and each is said by its own line. The last
+    # needs node, and there is none.
+    removeFile(dir / "ran.log")
+    writeFile(dir / "plain", "not executable\n")
+    for (value, said) in [(dir / "absent.js", "there is no such file"),
+                          (dir / "absent", "not a program that can be started"),
+                          (dir / "plain", "not a program that can be started"),
+                          (dir / "repository", "not a program that can be started"),
+                          ("tools/js", "not an absolute path"),
+                          (dir / "index.js", "`node` was not found")]:
+      checkpoint(value)
+      let (output, exitCode) = runWithoutRecorders(
+        ct, program, dir / "out-none", emptyDir,
+        setVars = @[("CODETRACER_HOME", dir / "home"),
+                    ("CODETRACER_JS_RECORDER_PATH", value)])
+      checkpoint("ct output:\n" & output)
+      check exitCode != 0
+      check "recordingId:" notin output
+      check said in output
+    check not fileExists(dir / "ran.log")
+
   test "Python: with no recorder at all, the error names only remedies that work":
     require fileExists(ct)
     let fx = pythonFixture(scratch / "python-none")
@@ -806,7 +1013,7 @@ suite "ct record missing-recorder diagnostics":
       ct, program, dir / "out-ruby", emptyDir, extra = @["--lang", "ruby"])
     checkpoint("ct --lang ruby output:\n" & plain)
     check plainExit != 0
-    check "codetracer-ruby-recorder" in plain
+    check plain.saysMissing("Ruby", "codetracer-ruby-recorder")
     check "retired" notin plain
     check "no recorder for Ruby" notin plain
     check note notin plain
@@ -815,7 +1022,7 @@ suite "ct record missing-recorder diagnostics":
       ct, program, dir / "out-rubydb", emptyDir, extra = @["--lang", "ruby(db)"])
     checkpoint("ct --lang ruby(db) output:\n" & aliased)
     check aliasedExit != 0
-    check "codetracer-ruby-recorder" in aliased
+    check aliased.saysMissing("Ruby", "codetracer-ruby-recorder")
     check note in aliased
     check aliased.count(note) == 1     # once: ct prints it, db-backend-record does not
 
@@ -880,14 +1087,14 @@ suite "ct record missing-recorder diagnostics":
     check "polkavm" in refused
     # ...and it must refuse BEFORE doing any work: no recorder was looked up,
     # so the missing-recorder diagnostic must not appear.
-    check "codetracer-ruby-recorder" notin refused
+    check not refused.saysMissing("Ruby", "codetracer-ruby-recorder")
 
     # The control: the same target with NO `--lang` still gets as far as the
     # recorder lookup.  Before the fix these two outputs were identical.
     let (bare, _) = runWithoutRecorders(
       ct, program, dir / "out-bare", emptyDir)
     checkpoint("ct (no --lang) output:\n" & bare)
-    check "codetracer-ruby-recorder" in bare
+    check bare.saysMissing("Ruby", "codetracer-ruby-recorder")
     check refused != bare
 
     # The two ISA-only spellings are NOT refused: they name a target rather
@@ -911,4 +1118,6 @@ suite "ct record missing-recorder diagnostics":
       checkpoint("ct --lang " & spelling & " output:\n" & accepted)
       check acceptedExit != 0                   # no recorder on the scrubbed PATH
       check "neither a language nor a target" notin accepted
-      check ("codetracer-" & spelling & "-recorder") in accepted
+      check accepted.saysMissing(
+        (if spelling == "solana": "Solana" else: "PolkaVM"),
+        "codetracer-" & spelling & "-recorder")

@@ -437,6 +437,25 @@ proc executableAvailable(name: string): bool =
 
 const JsRecorderRepo = "codetracer-js-recorder"
 
+proc isRecorderCliFile(configured: string): bool =
+  ## The recorder's CLI file, which its build does not make executable: node
+  ## runs it.
+  configured.endsWith(".js") and configured.isFullyQualified and
+    fileExists(configured)
+
+proc jsRecorderProblem*(): string =
+  ## Why ``jsRecorderCommandPrefix`` has no recorder.
+  if getEnv("CODETRACER_JS_RECORDER_PATH").isRecorderCliFile and
+      not executableAvailable("node"):
+    # The words of `ct record` (``recorder_dispatch.missingRecorderMessage``).
+    "the JavaScript runtime `node` was not found. " &
+      "Install Node.js and put `node` on PATH"
+  else:
+    "codetracer-js-recorder is required for node:test recording. " &
+      "Set CODETRACER_JS_RECORDER_PATH, put codetracer-js-recorder on " &
+      "PATH, or install it beside ct. A recorder in or beside the " &
+      "workspace under test is not used"
+
 proc jsRecorderCommandPrefix*(): seq[string] =
   ## Resolve the argv prefix that invokes the JavaScript recorder, in strict
   ## precedence order:
@@ -457,6 +476,8 @@ proc jsRecorderCommandPrefix*(): seq[string] =
   ## The workspace under test is not asked: a recorder checkout in or beside a
   ## project does not record it.
   let configured = getEnv("CODETRACER_JS_RECORDER_PATH", "")
+  if configured.isRecorderCliFile:
+    return if executableAvailable("node"): @["node", configured] else: @[]
   if configured.len > 0:
     let named = configuredTool("CODETRACER_JS_RECORDER_PATH", configured,
                                batchFiles = true)
@@ -897,12 +918,7 @@ proc recordNodeTestCommand*(providerId: string;
     let recorderPrefix = jsRecorderCommandPrefix()
     if recorderPrefix.len == 0:
       return ProviderResult[seq[TestEvent]](
-        diagnostics: @[diagnostic(dsError,
-            "codetracer-js-recorder is required for node:test recording. " &
-            "Set CODETRACER_JS_RECORDER_PATH, put codetracer-js-recorder on " &
-            "PATH, or install it beside ct. A recorder in or beside the " &
-            "workspace under test is not used",
-            scope.file)],
+        diagnostics: @[diagnostic(dsError, jsRecorderProblem(), scope.file)],
         value: @[])
 
     let

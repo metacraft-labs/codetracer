@@ -572,7 +572,7 @@ proc renderInboxGroup*[R, N](
   ## sessions-bar frames) places it on its own. Its width is the stylesheet's
   ## (`session_tabs.styl`); a frame reads it with `inboxGroupWidthPx` once it
   ## is drawn.
-  mixin setAttribute
+  mixin setAttribute, appendChild
   var bell, prev, next: N
   result = ui(r):
     tdiv(class = SessionTabInboxGroupClass, role = "group"):

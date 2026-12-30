@@ -21,8 +21,6 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
   background-color: blue
   color: white
 
-  .read-file-path
-    color: #eee
   .read-file-content
     height: 6.25rem
     overflow: hidden
@@ -332,9 +330,6 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
       background-color: inherit
 
 
-.current-trace
-  border-color: #00a
-
 .trace-menu
   min-height: 2.25rem
   // width: 100%
@@ -404,65 +399,12 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
     z-index: TRACE_LOG_EDITOR_Z_INDEX + 7
     top: 0
 
-  .trace-dropdown-menu
-    display: none
-
-    &.active
-      background: #b8c0cf !important
-      position: absolute
-      border: 0.0625rem solid
-      // The menus' corners (DROPDOWN_RADIUS, 6px; D-61, D-114).  It was 8px.
-      border-radius: DROPDOWN_RADIUS
-      // A dropdown's outline: the primary border token in the light theme
-      // (`by-mode`, defaults.styl).
-      border-color: by-mode(darkgrey, colors-ui-border-primary)
-      padding-top: 0
-      padding-left: 0.3125rem
-      padding-right: 0.625rem
-      padding-bottom: 0.625rem
-      margin-top: 0.3125rem
-      z-index: 56
-      top: 0
-      right: 1.25rem
-      transform: translate3d(0, 1.625rem, 0)
-      display: block
-      color: black
-
   .trace-search-unselected
     flex-basis: 75%
 
   .trace-right
     position: relative
   // right: 0px
-
-  .trace-menu-header
-    height: 1.875rem
-    margin-top: 0.3125rem
-
-    // button
-    //   background-color: TRACE_HEADER_BACKGROUND_COLOR
-    //   color: colors-ui-text-primary-body
-    //   height: 25px
-    //   margin-top: 0
-    //   margin-left: 0
-    //   margin-right: 0
-    //   padding: 0
-    //   width: 50%
-    //   float: left
-
-    .dropdown
-      border-radius: 0.8125rem
-      color:#434f6a
-      height: CONTROL_HEIGHT_SM // D-90: the panel height (was 30px)
-      margin-top: 0.625rem
-      background-color: colors-ui-surface-input-default
-      padding-top: 0.125rem
-      padding-left: 0.9375rem
-      padding-right: 1.875rem
-      right: 0.625rem
-      width: 1.875rem
-      position: absolute
-      z-index: 1
 
   .search-traces
     flex-basis: 50%
@@ -534,10 +476,6 @@ LIST_HOVER_BG ?= colors-ui-surface-primary-secondary-hover
 
 .trace-data
   font-size: 1rem
-
-.links line
-  stroke: #999
-  stroke-opacity: 0.6
 
 .nodes circle
   stroke: colors-base-white
