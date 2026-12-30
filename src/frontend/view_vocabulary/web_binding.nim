@@ -92,6 +92,7 @@ import ../../common/view_vocabulary
 import ../../common/view_vocabulary/markdown_blocks
 import ./fact_reader
 import ./graphemes
+from ../viewmodel/platform/shell import allowedExternalUrlScheme
 
 when defined(js):
   import isonim/web/dom_api
@@ -326,7 +327,10 @@ proc renderSpans[R, N](r: R; parent: N; spans: seq[MdSpan]) =
         of mskStrong: "strong"
         else: "a"
       let e = r.createElement(tag)
-      if s.kind == mskLink: r.setAttribute(e, "href", s.url)
+      # A link of any other scheme (`javascript:`, `file:`) keeps its text and
+      # goes nowhere: the Markdown is a plugin's.
+      if s.kind == mskLink and allowedExternalUrlScheme(s.url):
+        r.setAttribute(e, "href", s.url)
       renderSpans[R, N](r, e, s.children)
       r.appendChild(parent, e)
 

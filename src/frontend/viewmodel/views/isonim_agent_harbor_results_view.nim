@@ -74,12 +74,12 @@ when defined(js):
       var n = 0; var tick = function () { mark(); if (++n < 60) requestAnimationFrame(tick); };
       requestAnimationFrame(tick);
     })(#)""".}
-  proc fillRichBox(frame: isonim_dom.Node; html: cstring; trusted: bool;
-                   maxHeight: int) {.importjs: """
-    (function (f, html, trusted, maxHeight) {
+  proc fillRichBox(frame: isonim_dom.Node; html: cstring) {.importjs: """
+    (function (f, html) {
       // A rich row's box (P2c D45, OMNI-AREQ4): a sandboxed frame, never
-      // same-origin, scripts only for a trusted source, and a policy that
-      // refuses every network request. The page's design-system roles reach
+      // same-origin, no scripts from any source, and a policy that refuses
+      // every network request. The box keeps the height its source asked
+      // for. The page's design-system roles reach
       // the box as custom properties, read from the results' own element,
       // whose stylesheet sets them from the tokens -- once the frame is in
       // the page (a detached element has no computed style).
@@ -91,6 +91,9 @@ when defined(js):
       // type, not the platform's default face.
       var fontsFor = function () {
         if (window.__ahBoxFonts) return window.__ahBoxFonts;
+        // The desktop window's policy allows no `data:` font; its boxes use
+        // the platform's default face.
+        if (location.protocol === 'file:') return Promise.resolve('');
         var want = {};
         try {
           for (var i = 0; i < document.styleSheets.length; i++) {
@@ -140,38 +143,16 @@ when defined(js):
         var vars = names.map(function (n) {
           return '--ct-' + n + ':' + cs.getPropertyValue('--ah-box-' + n).trim() + ';';
         }).join('');
-        var policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:" +
-          (trusted ? "; script-src 'unsafe-inline'" : "");
-        // A trusted box says how tall its content is, so the frame takes
-        // that height up to the cap; an untrusted one runs no script and
-        // keeps the height its source asked for.
-        var report = trusted ?
-          '<script>(function(){var s=function(){parent.postMessage({ahBox:' +
-          'document.body.scrollHeight},"*")};' +
-          'new ResizeObserver(s).observe(document.body);s();})()</' + 'script>' : '';
-        f.setAttribute('sandbox', trusted ? 'allow-scripts' : '');
+        var policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+        f.setAttribute('sandbox', '');
         f.setAttribute('srcdoc',
           '<!doctype html><html><head><meta charset="utf-8">' +
           '<meta http-equiv="Content-Security-Policy" content="' + policy + '">' +
           '<style>' + faces + ':root{' + vars + '}html,body{margin:0;background:var(--ct-ground);' +
           'color:var(--ct-body);font-family:var(--ct-font);font-size:var(--ct-size);' +
           'line-height:var(--ct-line)}body{padding:8px 10px}</style></head><body>' +
-          html + report + '</body></html>');
+          html + '</body></html>');
       };
-      if (trusted && !f.__ahBox) {
-        f.__ahBox = function (e) {
-          if (e.source !== f.contentWindow || !e.data || typeof e.data.ahBox !== 'number') return;
-          f.style.height = Math.min(maxHeight, Math.ceil(e.data.ahBox) + 2) + 'px';
-          // Taller than the cap: it scrolls, and the line under it says so.
-          var wrap = f.parentElement;
-          if (wrap) {
-            if (e.data.ahBox + 2 > maxHeight) wrap.setAttribute('data-ah-box-more', '');
-            else wrap.removeAttribute('data-ah-box-more');
-          }
-          if (f.__ahClip) f.__ahClip();
-        };
-        window.addEventListener('message', f.__ahBox);
-      }
       // While the sheet's body cuts the box off, the box's own line is
       // hidden: the body's `More below` says there is more.
       var clip = function () {
@@ -201,7 +182,7 @@ when defined(js):
         else if (++tries < 120) requestAnimationFrame(wait);
       };
       wait();
-    })(#, #, #, #)""".}
+    })(#, #)""".}
 
 import ./agent_harbor_results_words
 
@@ -300,8 +281,11 @@ proc renderRow[R, N](r: R; vm: ResultCommandsVM; g: ShownGroup; index: int;
     r.appendRendered(after, box)
     when defined(js):
       when N is isonim_dom.Element:
-        fillRichBox(isonim_dom.Node(frame), cstring(boxHtml(row)), row.trusted, height)
-    if vm.scriptsBlocked(row):
+        fillRichBox(isonim_dom.Node(frame), cstring(withoutScripts(row.html)))
+    # A trusted source's scripts are not run either: the window's policy runs
+    # no inline script, and a frame cannot loosen its page's policy.
+    if vm.scriptsBlocked(row) or
+        (row.trusted and withoutScripts(row.html) != row.html):
       r.appendRendered(after, textNode(r, "ah-results-note", ScriptsNotRun))
   node
 

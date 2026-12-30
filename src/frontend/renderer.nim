@@ -1085,62 +1085,21 @@ proc ensureBundledDesignFontsImpl() {.importjs: """
   var baseHref = (document.baseURI || (typeof location !== 'undefined' ? location.href : '')) || '';
   var cssLines = [];
   var isFile = baseHref.indexOf('file://') === 0;
-  var nodeFs = null, nodePath = null, nodeUrl = null;
-  if (isFile && typeof require === 'function') {
-    try {
-      nodeFs = require('fs');
-      nodePath = require('path');
-      nodeUrl = require('url');
-    } catch (_) {}
-  }
-  function toFileUrl(p) {
-    if (nodeUrl && nodeUrl.pathToFileURL) return nodeUrl.pathToFileURL(p).href;
-    return 'file://' + encodeURI(p);
-  }
-  var appDir = '';
-  if (isFile && nodeUrl && nodeUrl.fileURLToPath && nodePath) {
-    try { appDir = nodePath.dirname(nodeUrl.fileURLToPath(baseHref)); } catch (_) {}
-  }
-  var cwd = (typeof process !== 'undefined' && process.cwd) ? process.cwd() : '';
-  var envInstall = (typeof process !== 'undefined' && process.env && process.env.CODETRACER_INSTALL_DIR) ? process.env.CODETRACER_INSTALL_DIR : '';
+  // Only from the app's own folder, `public/resources/fonts`: every package
+  // carries every file named above, and the window loads nothing from outside
+  // that folder (`index/page_policy.nim`).
 
   for (var i = 0; i < faces.length; i++) {
     var f = faces[i];
     var srcs = [];
-    if (isFile && nodeFs && nodePath) {
-      var candidates = [];
-      if (appDir) {
-        candidates.push(nodePath.join(appDir, 'public', 'resources', 'fonts', f.file));
-        if (f.dsRel) candidates.push(nodePath.resolve(appDir, '..', '..', 'libs', 'codetracer-design-system', f.dsRel));
-        candidates.push(nodePath.resolve(appDir, '..', '..', 'src', 'public', 'resources', 'fonts', f.file));
-      }
-      if (envInstall) {
-        candidates.push(nodePath.join(envInstall, 'public', 'resources', 'fonts', f.file));
-        if (f.dsRel) candidates.push(nodePath.join(envInstall, 'libs', 'codetracer-design-system', f.dsRel));
-      }
-      if (cwd) {
-        candidates.push(nodePath.join(cwd, 'src', 'public', 'resources', 'fonts', f.file));
-        if (f.dsRel) candidates.push(nodePath.join(cwd, 'libs', 'codetracer-design-system', f.dsRel));
-      }
-      for (var c = 0; c < candidates.length; c++) {
-        try {
-          if (nodeFs.existsSync(candidates[c])) {
-            srcs.push("url('" + toFileUrl(candidates[c]) + "') format('" + f.fmt + "')");
-            break;
-          }
-        } catch (_) {}
-      }
+    try {
+      var u1 = new URL('public/resources/fonts/' + f.file, baseHref).href;
+      srcs.push("url('" + u1 + "') format('" + f.fmt + "')");
+    } catch (_) {
+      srcs.push("url('public/resources/fonts/" + f.file + "') format('" + f.fmt + "')");
     }
-    if (srcs.length === 0) {
-      try {
-        var u1 = new URL('public/resources/fonts/' + f.file, baseHref).href;
-        srcs.push("url('" + u1 + "') format('" + f.fmt + "')");
-      } catch (_) {
-        srcs.push("url('public/resources/fonts/" + f.file + "') format('" + f.fmt + "')");
-      }
-      if (!isFile && f.dsRel) {
-        srcs.push("url('/libs/codetracer-design-system/" + f.dsRel + "') format('" + f.fmt + "')");
-      }
+    if (!isFile && f.dsRel) {
+      srcs.push("url('/libs/codetracer-design-system/" + f.dsRel + "') format('" + f.fmt + "')");
     }
     cssLines.push(
       "@font-face { font-family: '" + f.fam + "'; font-weight: " + f.weight +

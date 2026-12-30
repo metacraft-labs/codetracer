@@ -1293,9 +1293,7 @@ const FORBIDDEN = [
   ['document.write', /document\s*\.\s*write(ln)?\s*\(/, 'document.write(x)'],
   ['an Electron <webview>', /<webview|createElement\((cstring)?"webview"/, '<webview src="x">'],
   ['eval', /(^|[^\w.])eval\s*\(/, 'eval(userInput)'],
-  // The live-session client's one use; its argument is pinned below.
-  ['new Function', /new Function\s*\(/, 'new Function(src)',
-    'src/frontend/viewmodel/collab/transport/ws_client.nim'],
+  ['new Function', /new Function\s*\(/, 'new Function(src)'],
   ['a string-bodied timer', /set(Timeout|Interval)\s*\(\s*["'`]/, 'setTimeout("alert(1)", 0)'],
   ["karax's verbatim", /\bverbatim\s*\(/, 'verbatim(html)'],
 ];
@@ -1306,19 +1304,13 @@ for (const [name, pattern, sample, allowed = ''] of FORBIDDEN) {
     `the shipped front end never uses ${name}${allowed && ' outside one triaged file'}`);
   forbiddenChecked++;
 }
-assertEqual(shippedMatchesAcross(/\bexecWsClient\([^\n]*|const WsClientSource = [^\n]*/g), [
-  'src/frontend/viewmodel/collab/transport/ws_client.nim:const WsClientSource = """',
-  "src/frontend/viewmodel/collab/transport/ws_client.nim:execWsClient(WsClientSource.cstring, handlers)",
-  "src/frontend/viewmodel/collab/transport/ws_client.nim:execWsClient(code: cstring; handlers: JsObject): JsObject {.importjs: \"(new Function('handlers', #))(#)\".}",
-].join(' | '),
-  'the one new Function runs a source constant');
 assertEqual(forbiddenChecked, FORBIDDEN.length,
   `every one of the ${FORBIDDEN.length} forbidden sinks was scanned`);
 
 // TRIAGED 2026-12-07 (4d1889eb6): one iframe srcdoc, the Agent Harbor results
 // box, which shows an agent's HTML result. It is closed by construction: the
-// frame's `sandbox` is set before its `srcdoc` and never grants
-// `allow-same-origin` (so even a trusted box's script cannot reach the
+// frame's `sandbox` is set before its `srcdoc` and grants nothing, neither
+// `allow-scripts` nor `allow-same-origin` (so no script of it can reach the
 // renderer), and the document carries `default-src 'none'`. Any other srcdoc,
 // or this one losing either guard, is red.
 assert(/srcdoc/.test('frame.srcdoc = x'), 'the iframe srcdoc pattern matches a known instance');
@@ -1327,12 +1319,12 @@ assertEqual(shippedMatching(/srcdoc/),
   'the only iframe srcdoc is the Agent Harbor results box');
 {
   const box = shipped.get('src/frontend/viewmodel/views/isonim_agent_harbor_results_view.nim') ?? '';
-  const sandboxAt = box.indexOf("f.setAttribute('sandbox', trusted ? 'allow-scripts' : '');");
+  const sandboxAt = box.indexOf("f.setAttribute('sandbox', '');");
   const srcdocAt = box.indexOf("f.setAttribute('srcdoc',");
   assert(sandboxAt >= 0 && srcdocAt > sandboxAt,
-    'and its frame is sandboxed (scripts at most) before the srcdoc is set');
-  assert(!/allow-same-origin/.test(box) && /default-src 'none'/.test(box),
-    "and it never grants allow-same-origin, and its document's policy is default-src 'none'");
+    'and its frame is sandboxed, with nothing granted, before the srcdoc is set');
+  assert(!/allow-(same-origin|scripts)/.test(box) && /default-src 'none'/.test(box),
+    "and it never grants allow-scripts or allow-same-origin, and its document's policy is default-src 'none'");
 }
 
 // The URL-bearing sinks that DO exist, pinned to their exact population.
@@ -1454,7 +1446,9 @@ assertEqual(shippedMatchesAcross(/"nodeIntegration": true/g),
 // that replace the three-writer pin, +1), driven with each hostile path (four
 // assertions each, the probe entry point and the path count, +18) and with a
 // Windows path (+3, one of them a control).
-const EXPECTED_ASSERTIONS = 252;
+// 252 -> 251 on 2026-12-28: the pin on the live-session client's `new Function`
+// went with the call; S4 now finds none anywhere.
+const EXPECTED_ASSERTIONS = 251;
 const total = passed + failed;
 console.log(`\n\x1b[1m${total} assertions, ${failed} failed\x1b[0m`);
 // Trap 4b again, at the top level: a silent skip anywhere above moves this.

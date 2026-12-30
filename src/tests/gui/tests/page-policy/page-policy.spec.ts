@@ -1,0 +1,197 @@
+/**
+ * The desktop window under its page policy (`src/frontend/index/page_policy.nim`),
+ * in the real program on a real recording.
+ *
+ *  1. Every pane the View menu offers opens and draws, and none of them asks
+ *     for anything the policy refuses. The panes are read from the menu, so a
+ *     pane added later is covered without a change here.
+ *  2. Markup and scripts put into the page do not run, and a file from outside
+ *     the app's folder does not load, by any kind of request.
+ *
+ * `CT_PAGE_POLICY=off` runs the same steps on a build without the policy: the
+ * control (part 2 must then find everything running) and the pictures "before".
+ * The pictures and what each pane asked for go to `CT_PAGE_POLICY_OUT`.
+ */
+
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+import { pathToFileURL } from "url";
+
+import * as http from "http";
+import type { AddressInfo } from "net";
+
+import type { ElectronApplication, Page } from "@playwright/test";
+import { test, expect, readyOnEntryTest as readyOnEntry } from "../../lib/fixtures";
+
+test.use({ sourcePath: "noir_space_ship/", launchMode: "trace" });
+test.setTimeout(300_000);
+
+const policyOn = process.env.CT_PAGE_POLICY !== "off";
+const outDir = process.env.CT_PAGE_POLICY_OUT ?? "";
+
+/** View menu entries that change how the window looks and open no pane. */
+const NOT_A_PANE = /theme|font|zoom|full-?screen|layout|word-wrap|scroll|preview|multiline|single-line|toggle|sidebar/;
+
+const picture = async (page: Page, name: string): Promise<void> => {
+  if (outDir === "") return;
+  fs.mkdirSync(outDir, { recursive: true });
+  await page.mouse.move(2, 2);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(outDir, `${name}.png`) });
+};
+
+/** What the browser refused, as it says so in the console. */
+function watchRefusals(page: Page): () => string[] {
+  const seen: string[] = [];
+  page.on("console", (m) => {
+    if (/Content Security Policy|ERR_BLOCKED_BY_CLIENT/.test(m.text())) {
+      seen.push(`${m.text().slice(0, 220)} @ ${m.location().url.slice(-80)}`);
+    }
+  });
+  return () => seen.splice(0);
+}
+
+async function openViewMenu(page: Page): Promise<void> {
+  if (!(await page.locator("#menu-main").isVisible())) await page.locator("#menu-root").click();
+  await page.locator(".menu-folder-view").hover();
+}
+
+const menuEntries = (page: Page): Promise<string[]> =>
+  page.evaluate(() => {
+    const names = new Set<string>();
+    for (const e of Array.from(document.querySelectorAll<HTMLElement>("[class*='menu-element-']"))) {
+      if (e.getClientRects().length === 0) continue;
+      for (const c of Array.from(e.classList)) if (c.startsWith("menu-element-")) names.add(c);
+    }
+    return Array.from(names);
+  });
+
+/** What the main process refused since the program started (`page_policy.nim`). */
+const refusedSoFar = (app: ElectronApplication): Promise<string[]> =>
+  app.evaluate(() => (globalThis as { __ctRefusedRequests?: string[] }).__ctRefusedRequests ?? []);
+
+test("every pane of the View menu opens and draws under the policy", async ({ ctPage, electronApp }) => {
+  const refusals = watchRefusals(ctPage);
+  await readyOnEntry(ctPage);
+  await ctPage.waitForSelector(".view-line, .ct-editor-line", { timeout: 90_000 });
+  await picture(ctPage, "00-window");
+  // Start-up is over before this test can listen to the page, so the start is
+  // judged by what the main process noted and by what the page ended up with.
+  const start = await ctPage.evaluate(async () => {
+    await document.fonts.ready;
+    const sheets = Array.from(document.querySelectorAll<HTMLLinkElement>("link[rel=stylesheet]"));
+    return {
+      emptyStyles: sheets.filter((l) => l.sheet === null || l.sheet.cssRules.length === 0).map((l) => l.href),
+      failedFonts: Array.from(document.fonts).filter((f) => f.status === "error").map((f) => `${f.family} ${f.weight}`),
+    };
+  });
+  const report: Record<string, unknown> = { window: refusals(), start, refusedAtStart: await refusedSoFar(electronApp!) };
+
+  const main = new Set(await (async () => {
+    if (!(await ctPage.locator("#menu-main").isVisible())) await ctPage.locator("#menu-root").click();
+    return menuEntries(ctPage);
+  })());
+  await openViewMenu(ctPage);
+  await expect.poll(async () => (await menuEntries(ctPage)).length).toBeGreaterThan(main.size);
+  const entries = (await menuEntries(ctPage)).filter((e) => !main.has(e));
+  await ctPage.keyboard.press("Escape");
+  const panes = entries.filter((e) => !NOT_A_PANE.test(e));
+  report["entries left out"] = entries.filter((e) => NOT_A_PANE.test(e));
+  expect(panes.length, "the View menu offers panes").toBeGreaterThan(5);
+
+  const drewNothing: string[] = [];
+  const refused: string[] = [];
+  for (const [i, entry] of panes.entries()) {
+    const name = entry.replace("menu-element-", "");
+    await openViewMenu(ctPage);
+    await ctPage.locator(`.${entry}`).first().click();
+    await ctPage.waitForTimeout(700);
+    // The shown tab of the stack that has the focus is the pane just opened.
+    const drawn = await ctPage.evaluate(() => {
+      const shown = Array.from(document.querySelectorAll<HTMLElement>(".lm_item_container"))
+        .filter((e) => e.getClientRects().length > 0);
+      return shown.filter((e) => e.querySelectorAll("*").length < 2).length;
+    });
+    const asked = refusals();
+    report[name] = { emptyPanes: drawn, refused: asked };
+    if (drawn > 0) drewNothing.push(name);
+    if (asked.length > 0) refused.push(`${name}: ${asked.join(" | ")}`);
+    await picture(ctPage, `${String(i + 1).padStart(2, "0")}-${name}`);
+  }
+  if (outDir !== "") fs.writeFileSync(path.join(outDir, "panes.json"), JSON.stringify(report, null, 1));
+  expect(drewNothing, "every pane draws something").toEqual([]);
+  if (policyOn) {
+    expect(start, "the start-up's styles and fonts are all there").toEqual({ emptyStyles: [], failedFonts: [] });
+    expect(await refusedSoFar(electronApp!), "the main process refused nothing, from the start on").toEqual([]);
+    expect(report.window, "the window asks for nothing the policy refuses").toEqual([]);
+    expect(refused, "no pane asks for anything the policy refuses").toEqual([]);
+  }
+});
+
+test("what is put into the page does not run, and nothing loads from outside the app", async ({ ctPage }) => {
+  await readyOnEntry(ctPage);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ct-outside-"));
+  try {
+    fs.writeFileSync(path.join(outside, "x.js"), "(top.__ran = top.__ran || {}).outsideFile = typeof top.require;");
+    fs.writeFileSync(path.join(outside, "x.css"), "#ct-probe{color:rgb(1,2,3)}");
+    fs.writeFileSync(path.join(outside, "x.json"), "{}");
+    fs.writeFileSync(path.join(outside, "x.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>");
+    const got = await ctPage.evaluate(async (base) => {
+      const w = window as unknown as { __ran: Record<string, unknown> };
+      w.__ran = {};
+      const mark = (n: string): string => `(top.__ran = top.__ran || {}).${n} = 1`;
+      const host = document.createElement("div");
+      document.body.append(host);
+      const add = (html: string): void => { host.insertAdjacentElement("beforeend", document.createElement("div"))!.innerHTML = html; };
+      add(`<img src="data:x" onerror="${mark("handler")}"><p id="ct-probe">x</p>`);
+      add(`<a id="ct-probe-link" href="javascript:${mark("javascriptLink")};void 0">x</a>`);
+      document.getElementById("ct-probe-link")!.click();
+      const inline = document.createElement("script");
+      inline.textContent = mark("inlineScript");
+      host.append(inline);
+      add(`<iframe srcdoc="<script src='${base}/x.js'></${"script"}>"></iframe>`);
+      const settles = (e: HTMLElement): Promise<string> => new Promise((done) => {
+        e.addEventListener("load", () => done("loads"));
+        e.addEventListener("error", () => done("refused"));
+      });
+      const link = Object.assign(document.createElement("link"), { rel: "stylesheet", href: `${base}/x.css` });
+      const image = Object.assign(document.createElement("img"), { src: `${base}/x.svg` });
+      const style = settles(link), pic = settles(image);
+      host.append(link, image);
+      const outsideFiles = {
+        style: await style, picture: await pic,
+        fetch: await fetch(`${base}/x.json`).then(() => "loads", () => "refused"),
+      };
+      await new Promise((done) => setTimeout(done, 1_000));
+      host.remove();
+      return { ran: Object.keys(w.__ran).sort(), outsideFiles };
+    }, pathToFileURL(outside).href);
+    expect(got).toEqual(policyOn
+      ? { ran: [], outsideFiles: { style: "refused", picture: "refused", fetch: "refused" } }
+      : { ran: ["handler", "inlineScript", "javascriptLink", "outsideFile"],
+          outsideFiles: { style: "loads", picture: "loads", fetch: "loads" } });
+  } finally {
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("the page does not reach a local server the program did not start", async ({ ctPage }) => {
+  await readyOnEntry(ctPage);
+  let requests = 0;
+  const server = http.createServer((_q, r) => { requests++; r.end("ok"); });
+  server.on("upgrade", (_q, socket) => { requests++; socket.destroy(); });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  try {
+    await ctPage.evaluate(async (port) => {
+      await fetch(`http://127.0.0.1:${port}/`, { mode: "no-cors" }).catch(() => undefined);
+      await new Promise<void>((done) => {
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/`);
+        socket.onerror = socket.onclose = (): void => done();
+      });
+    }, (server.address() as AddressInfo).port);
+    expect(requests).toBe(policyOn ? 0 : 2);
+  } finally {
+    server.close();
+  }
+});

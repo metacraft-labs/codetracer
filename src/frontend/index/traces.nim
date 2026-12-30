@@ -8,7 +8,7 @@ import
   ../lib/[ jslib, electron_lib ],
   ../[ trace_metadata, config, types, file_conflicts ],
   ../viewmodel/viewmodels/visual_replay_layout,
-  visual_replay_player,
+  visual_replay_player, page_policy,
   ../../common/[ ct_logging, paths, trace_source_paths ],
   ../../ct/trace/recorder_output,
   # ../../common/common_types/codetracer_features/notifications,
@@ -560,6 +560,9 @@ proc startVisualReplayForTrace(trace: Trace): Future[VisualReplayPlayerResult] {
     let result = await lifecycle.start()
     if result.ok and selectedReplayId >= 0:
       registerVisualReplayPlayer(selectedReplayId, lifecycle)
+      # The page plays from it, as long as this player runs.
+      allowLoopbackPort(lifecycle.port, proc(): bool =
+        lifecycle.state == vrpReady and lifecycle.process.isRunning())
     else:
       lifecycle.shutdown()
     return result

@@ -2,6 +2,8 @@
 <html>
   <head>
       <meta charset="UTF-8">
+      <!-- As in index.html, whose comment says what this allows. -->
+      <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* https://marketplace.codetracer.com; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
       <title>Install CodeTracer</title>
 
         <link rel='stylesheet' href='frontend/styles/subwindow.css'>
@@ -10,10 +12,7 @@
 
     <div id="ROOT"></div>
 
-    <script>
-      window.electron = require('electron');
-      let inElectron = true
-    </script>
+    <script src="public/window/subwindow_bootstrap.js"></script>
     <script type="text/javascript" src="subwindow.js"></script>
 
   </body>

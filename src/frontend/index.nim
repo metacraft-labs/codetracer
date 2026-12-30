@@ -2,9 +2,10 @@ import
   std/[jsffi, jsconsole, strutils],
   lib/[ jslib, electron_lib ],
   index/[ args, ipc_utils, electron_vars, server_config, config, window,
-          navigation_guard ],
+          navigation_guard, page_policy ],
   index/ipc_subsystems/ui_mcp_bridge,
   ../common/ct_home
+from ../common/paths import codetracerExeDir
 
 when defined(server):
   import index/server_lifetime
@@ -164,6 +165,8 @@ when not defined(server):
   electron_vars.app.on("ready") do ():
     electron_vars.app.js.setName "CodeTracer"
     electron_vars.app.js.setAppUserModelId "com.codetracer.CodeTracer"
+    # Before the first window opens: every window uses this session.
+    installPagePolicy(electron.session.defaultSession, $codetracerExeDir)
     discard ready()
 else:
   readyVar = functionAsJs(ready)

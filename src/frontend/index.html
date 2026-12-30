@@ -7,6 +7,12 @@
 <html>
     <head>
         <meta charset='utf-8'>
+        <!-- What may run in this window: script files of the app. No
+             inline script or handler, no javascript: link, no
+             eval, no script from elsewhere, and no frame but a srcdoc one.
+             Keep it before every script. Put a new script in a file under
+             `src/public/window/`; do not loosen this. -->
+        <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* https://marketplace.codetracer.com; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
         <title>CodeTracer</title>
 
         <!--
@@ -43,35 +49,7 @@
         <link rel="stylesheet" href="public/third_party/@exuanbo/file-icons-js/dist/css/file-icons.css" type="text/css" />
         <link rel="stylesheet" href="public/third_party/devicon-base.css" type="text/css" />
 
-        <script>
-          // V8 keeps only the innermost 10 frames by default, and this
-          // renderer's frames are Nim runtime helpers: a reactive write
-          // spends `nimCopy` -> `nimCopyAux` -> `nimCopy` -> the generic
-          // store before it reaches a single line of application code.
-          // Ten frames therefore truncate *exactly* at the runtime/app
-          // boundary, and the report names the helper that threw while
-          // hiding the caller that chose the arguments.
-          //
-          // That is not hypothetical: the editor-mount defect (a JS name
-          // collision under `--hotCodeReloading`, see `repro.nim`) was
-          // only identifiable once the caller's frame was visible, and a
-          // day of hypotheses was built on a stack that stopped one frame
-          // short of the answer.  The cost is a deeper array on thrown
-          // errors; this renderer already serialises stacks through its
-          // BROWSER_ERROR_INSPECT reporter, so deeper is strictly better.
-          //
-          // Set first, before any other statement, so it also covers
-          // throws from the bootstrap below.
-          Error.stackTraceLimit = 200;
-
-          self.module = undefined
-          self.process.browser = true
-
-          window.electron = require('electron');
-
-          inElectron = true
-          loadScripts = true
-      </script>
+        <script src="public/window/bootstrap.js"></script>
 
     </head>
     <body>
@@ -164,12 +142,12 @@
              `src/tests/gui/tests/benchmarks/frontend-startup-budget.spec.ts`.
              Cost is three `performance.mark()` calls (microseconds); nothing
              reads them at runtime. -->
-        <script>performance.mark('ct:scripts-start');</script>
+        <script src="public/window/mark.js" data-mark="ct:scripts-start"></script>
         <script src="public/dist/frontend_bundle.js" type="text/javascript"> </script>
-        <script>performance.mark('ct:bundle-done');</script>
+        <script src="public/window/mark.js" data-mark="ct:bundle-done"></script>
         <script src='public/third_party/jstree.min.js' type='text/javascript'></script>
         <script src='ui.js'></script>
-        <script>performance.mark('ct:ui-done');</script>
+        <script src="public/window/mark.js" data-mark="ct:ui-done"></script>
 
     </body>
 </html>
