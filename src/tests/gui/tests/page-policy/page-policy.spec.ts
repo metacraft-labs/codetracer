@@ -67,6 +67,16 @@ const menuEntries = (page: Page): Promise<string[]> =>
     return Array.from(names);
   });
 
+/** The parts of Electron's main process these tests use; its own types are not installed here. */
+interface MainWindow {
+  webContents: { getURL(): string; on(kind: "console-message", heard: (e: { message: string }) => void): unknown };
+  destroy(): void;
+}
+interface MainProcess {
+  app: { on(kind: "browser-window-created", made: (e: unknown, w: MainWindow) => void): unknown };
+  BrowserWindow: { getAllWindows(): MainWindow[] };
+}
+
 /** What the main process refused since the program started (`page_policy.nim`). */
 const refusedSoFar = (app: ElectronApplication): Promise<string[]> =>
   app.evaluate(() => (globalThis as { __ctRefusedRequests?: string[] }).__ctRefusedRequests ?? []);
@@ -291,8 +301,72 @@ test("a click on an outside link does not take the window away from the app", as
     link.click();
   });
   await ctPage.waitForTimeout(1_500);
-  const shown = await electronApp!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.webContents.getURL()));
+  const shown = await electronApp!.evaluate((main) => (main as unknown as MainProcess).BrowserWindow.getAllWindows().map((w) => w.webContents.getURL()));
   console.log(`# windows after the click: ${JSON.stringify(shown)}`);
   if (outDir !== "") fs.writeFileSync(path.join(outDir, "outside-link.json"), JSON.stringify(shown));
   for (const url of shown) expect(url).not.toContain("example.com");
+});
+
+test("no press on a javascript: link in a pane runs it", async ({ ctPage, electronApp }) => {
+  await readyOnEntry(ctPage);
+  // Heard in the main process, from every window, one the press opens included.
+  await electronApp!.evaluate((main) => {
+    const { app, BrowserWindow } = main as unknown as MainProcess;
+    const heard = { ran: [] as string[], opened: 0 };
+    (globalThis as unknown as { __ctPresses: typeof heard }).__ctPresses = heard;
+    const listen = (w: MainWindow): void => {
+      w.webContents.on("console-message", (e) => { if (e.message.startsWith("CT-RAN ")) heard.ran.push(e.message); });
+    };
+    BrowserWindow.getAllWindows().forEach(listen);
+    app.on("browser-window-created", (_e, w) => { heard.opened++; listen(w); });
+  });
+  const pane = ctPage.locator("div[id^='eventLogComponent']").first();
+  await expect(pane).toBeVisible({ timeout: 60_000 });
+  const presses = [
+    { name: "plain", button: "left", target: "", rel: "" },
+    { name: "middle", button: "middle", target: "", rel: "" },
+    { name: "_blank", button: "left", target: "_blank", rel: "" },
+    { name: "_blank with its opener", button: "left", target: "_blank", rel: "opener" },
+  ] as const;
+  const got: Record<string, { reached: string[]; ran: string[]; opened: number }> = {};
+  for (const { name, button, target, rel } of presses) {
+    await pane.evaluate((host, link) => {
+      const a = Object.assign(document.createElement("a"), {
+        id: "ct-press", textContent: "press", ...link,
+        href: "javascript:void console.log('CT-RAN ' + typeof (window.opener || window).require)",
+      });
+      a.style.cssText = "position:absolute;left:8px;top:8px;z-index:9999;font-size:24px;background:#fff";
+      const w = window as unknown as { __ctReached: string[] };
+      w.__ctReached = [];
+      for (const kind of ["click", "auxclick"]) a.addEventListener(kind, (e) => w.__ctReached.push(e.type));
+      host.append(a);
+    }, { target, rel });
+    await ctPage.locator("#ct-press").click({ button, noWaitAfter: true });
+    await ctPage.waitForTimeout(1_000);
+    const reached = await ctPage.evaluate(() => {
+      document.getElementById("ct-press")?.remove();
+      return (window as unknown as { __ctReached: string[] }).__ctReached;
+    });
+    got[name] = { reached, ...await electronApp!.evaluate((main, own) => {
+      const { BrowserWindow } = main as unknown as MainProcess;
+      const heard = (globalThis as unknown as { __ctPresses: { ran: string[]; opened: number } }).__ctPresses;
+      const now = { ran: heard.ran.splice(0), opened: heard.opened };
+      heard.opened = 0;
+      for (const w of BrowserWindow.getAllWindows()) if (w.webContents.getURL() !== own) w.destroy();
+      return now;
+    }, ctPage.url()) };
+  }
+  console.log(`# presses: ${JSON.stringify(got)}`);
+  if (outDir !== "") {
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, "presses.json"), JSON.stringify(got, null, 1));
+  }
+  for (const [name, seen] of Object.entries(got)) {
+    expect(seen.reached, `${name}: the press reached the link`).toEqual([name === "middle" ? "auxclick" : "click"]);
+    if (policyOn) expect(seen, name).toMatchObject({ ran: [], opened: 0 });
+  }
+  if (!policyOn) {
+    expect(got["plain"].ran, "without the policy a plain press runs it, with Node").toEqual(["CT-RAN function"]);
+    expect(got["_blank with its opener"].ran, "and in a new window").toEqual(["CT-RAN function"]);
+  }
 });
