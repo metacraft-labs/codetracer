@@ -53,8 +53,15 @@ suite "a motion's cost does not grow with the document":
     # size), so the bound there is that budget per key: 2,000 keys in under
     # 8,400 ms. Natively a motion costs ~0.1 ms, and the tighter 600 ms is
     # what tells the handle comparison from the byte comparison it replaced.
+    # Under WebAssembly (wasm32 under node), measured 30 December 2026: on
+    # nixos-ci-bare-001 193 and 201 ms, and 3,255 and 4,716 ms with the byte
+    # comparison put back; 855 ms on a CI runner. 1,600 ms is 8 times the
+    # first and half the byte comparison on the same host, and leaves the
+    # slower runner nearly twice its time.
     when defined(js):
       check ms < 2_000 * 4.2
+    elif defined(emscripten) or defined(wasm32):
+      check ms < 1_600.0
     else:
       check ms < 600.0
 
