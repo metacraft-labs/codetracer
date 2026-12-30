@@ -78,6 +78,8 @@
         # of ./lint.nix. Passing `self'` or `inputs'` here would force the
         # evaluation this shell exists to avoid, and it would do so silently.
         lint = import ./lint.nix { inherit pkgs; };
+        # What the check of the sibling Cargo.locks calls, and nothing else.
+        cargo-locks = import ./cargo-locks.nix { inherit pkgs inputs; };
       };
     };
 }
