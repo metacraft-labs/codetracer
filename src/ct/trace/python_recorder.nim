@@ -39,12 +39,17 @@
 import ../../common/tool_lookup
 import std/[json, os, osproc, strutils]
 import ../../common/paths
-import recorder_dispatch
+import recorder_dispatch, recorder_version_probe
 
 const
   PythonRecorderModule* = "codetracer_python_recorder"
   PythonRecorderCommandName* = "codetracer-python-recorder"
   PythonRecorderEnvVar* = "CODETRACER_PYTHON_RECORDER_PATH"
+  PythonRecorderNeeded* = "0.4.0"
+    ## The first release that works with this `ct`. The one place it stands in.
+  PythonRecorderOnPyPI* = false
+    ## Whether ``PythonRecorderNeeded`` is published. On the day it is, this is
+    ## what changes: the messages then say how to install it.
   InterpreterOption = "--python-interpreter"
   PythonInterpreterEnvVars* = [
     "CODETRACER_PYTHON_INTERPRETER",
@@ -124,6 +129,8 @@ type
     interpreter*: string
       ## the interpreter whose module ``command`` runs; "" when ``command`` is
       ## an executable of its own
+    version*: string
+      ## of the installed recorder package, "" when it does not say
     note*: string
       ## something the user should know about a command that WAS found, ready to
       ## print; "" when there is nothing.  `db-backend-record` prints it, and
@@ -143,6 +150,12 @@ type
   ModuleCheck = object
     status: ModuleStatus
     diagnostics: string
+    tooOld: bool
+      ## the recorder has no `--out-dir`, which `ct` passes. Asked of the module
+      ## like ``passesExit``, and for the same reason.
+    version: string
+      ## of the installed package, "" when it has none. The releases before
+      ## `--out-dir` have no `--version` either, so it is not asked that way.
     passesExit: bool
       ## the recorder can end with the program's status and takes `sys.exit()`
       ## as Python does. Asked of the module: recorders with and without it call
@@ -243,6 +256,9 @@ try:
         try:
             cli = importlib.import_module("$1.cli")
             result["passes_exit"] = hasattr(cli, "_system_exit_status")
+            result["too_old"] = hasattr(cli, "_parse_args") and not hasattr(cli, "resolve_out_dir")
+            from importlib import metadata
+            result["version"] = metadata.version("$3")
         except Exception:
             pass
 except Exception as exc:
@@ -251,7 +267,7 @@ except Exception as exc:
     result["traceback"] = traceback.format_exc()
 
 print("$2" + json.dumps(result))
-""" % [PythonRecorderModule, PythonRecorderCheckPrefix]
+""" % [PythonRecorderModule, PythonRecorderCheckPrefix, PythonRecorderCommandName]
   var lines: seq[string]
   try:
     let process = startProcess(
@@ -269,6 +285,8 @@ print("$2" + json.dumps(result))
       case node{"status"}.getStr()
       of "ok":
         return ModuleCheck(status: msPresent,
+                           tooOld: node{"too_old"}.getBool(false),
+                           version: node{"version"}.getStr(),
                            passesExit: node{"passes_exit"}.getBool(false))
       of "missing":
         return ModuleCheck(status: msMissing)
@@ -313,9 +331,51 @@ proc overrideProblem(path: string): string =
     return "that file cannot be inspected: " & error.msg
   ""
 
-proc resolveOverride(value: string): PythonRecorder =
+func neededRecorder*(python: string, published = PythonRecorderOnPyPI): string =
+  ## What a package says about where the recorder comes from.
+  if published:
+    "help: install it: `" & python & " -m pip install '" &
+      PythonRecorderCommandName & ">=" & PythonRecorderNeeded & "'`"
+  else:
+    "help: this package needs " & PythonRecorderCommandName & " " &
+      PythonRecorderNeeded & " or newer, which was not on PyPI when this " &
+      "package was made."
+
+func remedies(interpreter: string, inPackage: bool): seq[string] =
+  ## What to do when no recorder was found.  Each line works by itself.
+  ##
+  ## Installing is described as "from a checkout" on purpose.  The newest
+  ## release on PyPI when this was written (0.3.0) names its output directory
+  ## `--trace-dir`, not the `--out-dir` that `ct` passes, so `pip install
+  ## codetracer_python_recorder` ends in a recorder `ct` cannot run.
+  let python = if interpreter.len > 0: quoteShell(interpreter) else: "python3"
+  @[if inPackage: neededRecorder(python)
+    else: "help: install the recorder for that interpreter: in a checkout of " &
+      "https://github.com/metacraft-labs/codetracer-python-recorder run `" &
+      python & " -m pip install ./codetracer-python-recorder`",
+    "help: or set CODETRACER_PYTHON_INTERPRETER=/path/to/python to use an " &
+      "interpreter that has the `" & PythonRecorderModule & "` module",
+    "help: or set " & PythonRecorderEnvVar & "=/path/to/" &
+      PythonRecorderCommandName & " to use that executable"]
+
+func tooOldLines(what, version, interpreter: string, inPackage: bool): seq[string] =
+  let found = if version.len > 0: " is version " & version & ", which" else: ""
+  @["error: " & what & found & " is too old for this `ct`: it needs " &
+    PythonRecorderNeeded & " or newer."] &
+    remedies(interpreter, inPackage)
+
+proc commandTooOld(exe: string): bool =
+  ## Whether the command is a recorder from before `--out-dir`. One that does
+  ## not answer is not refused for it.
+  let help = recorderAnswer(exe, "--help")
+  "--trace-dir" in help and "--out-dir" notin help
+
+proc resolveOverride(value: string, inPackage: bool): PythonRecorder =
   let path = overrideExecutable(expandTilde(overridePath(value)))
   let problem = overrideProblem(path)
+  if problem.len == 0 and commandTooOld(path):
+    return PythonRecorder(errorLines: tooOldLines("the recorder " & path &
+      ", which " & PythonRecorderEnvVar & " names,", "", "", inPackage))
   if problem.len == 0:
     return PythonRecorder(
       command: RecorderCommand(exe: path, fromOverride: true))
@@ -327,23 +387,7 @@ proc resolveOverride(value: string): PythonRecorder =
       "environment it is installed in), or unset it to use the recorder " &
       "installed for your Python interpreter."])
 
-func remedies(interpreter: string): seq[string] =
-  ## What to do when no recorder was found.  Each line works by itself.
-  ##
-  ## Installing is described as "from a checkout" on purpose.  The newest
-  ## release on PyPI when this was written (0.3.0) names its output directory
-  ## `--trace-dir`, not the `--out-dir` that `ct` passes, so `pip install
-  ## codetracer_python_recorder` ends in a recorder `ct` cannot run.
-  let python = if interpreter.len > 0: quoteShell(interpreter) else: "python3"
-  @["help: install the recorder for that interpreter: in a checkout of " &
-      "https://github.com/metacraft-labs/codetracer-python-recorder run `" &
-      python & " -m pip install ./codetracer-python-recorder`",
-    "help: or set CODETRACER_PYTHON_INTERPRETER=/path/to/python to use an " &
-      "interpreter that has the `" & PythonRecorderModule & "` module",
-    "help: or set " & PythonRecorderEnvVar & "=/path/to/" &
-      PythonRecorderCommandName & " to use that executable"]
-
-proc resolveInstalled(namedInterpreter: string): PythonRecorder =
+proc resolveInstalled(namedInterpreter: string, inPackage: bool): PythonRecorder =
   ## Steps 2 and 3 of the header: the recorder to use when no override names an
   ## executable.
   let interpreter = resolvePythonInterpreter(namedInterpreter)
@@ -353,17 +397,24 @@ proc resolveInstalled(namedInterpreter: string): PythonRecorder =
   var check = ModuleCheck(status: msMissing)
   if interpreter.path.len > 0:
     check = checkModule(interpreter.path)
+    if check.status == msPresent and check.tooOld:
+      return PythonRecorder(errorLines: tooOldLines(
+        PythonRecorderCommandName & " for " & interpreter.path, check.version,
+        interpreter.path, inPackage))
     if check.status == msPresent:
       return PythonRecorder(
         command: RecorderCommand(exe: interpreter.path,
                                  passesExit: check.passesExit,
                                  args: @["-c", PythonRecorderLauncher],
                                  shownArgs: @["-m", PythonRecorderModule]),
-        interpreter: interpreter.path)
+        interpreter: interpreter.path, version: check.version)
 
   if interpreter.namedBy.len == 0:
     let onPath = findTool(PythonRecorderCommandName)
     if onPath.len > 0:
+      if commandTooOld(onPath):
+        return PythonRecorder(errorLines: tooOldLines("the recorder " & onPath,
+          "", interpreter.path, inPackage))
       return PythonRecorder(command: RecorderCommand(exe: onPath))
 
   if interpreter.path.len == 0:
@@ -388,20 +439,21 @@ proc resolveInstalled(namedInterpreter: string): PythonRecorder =
       else:
         "note: that interpreter was found on PATH, and no `" &
           PythonRecorderCommandName & "` was.")
-  result.errorLines.add(remedies(interpreter.path))
+  result.errorLines.add(remedies(interpreter.path, inPackage))
 
-proc resolvePythonRecorder*(namedInterpreter = ""): PythonRecorder =
+proc resolvePythonRecorder*(namedInterpreter = "";
+                            inPackage = not developmentCheckout()): PythonRecorder =
   ## The command that records a Python program, or why there is none.  See the
   ## header for the order.
   let overrideValue = getEnv(PythonRecorderEnvVar, "")
   # Set-but-blank counts as unset, as it does for the interpreter variables:
   # `VAR= ct record ...` is how a shell user switches an override off.
   if overrideValue.strip().len == 0:
-    return resolveInstalled(namedInterpreter)
+    return resolveInstalled(namedInterpreter, inPackage)
   if not dirExists(expandTilde(overridePath(overrideValue))):
-    return resolveOverride(overrideValue)
+    return resolveOverride(overrideValue, inPackage)
 
-  result = resolveInstalled(namedInterpreter)
+  result = resolveInstalled(namedInterpreter, inPackage)
   let problem = "note: " & PythonRecorderEnvVar &
     " names a directory, not a recorder executable"
   if not result.found:

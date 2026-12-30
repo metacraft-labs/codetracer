@@ -447,7 +447,8 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
     #   # eventually enable?
     #   # downloadCommand(conf.traceRegistryId)
     of StartupCommand.build:
-      discard build(conf.buildProgramPath, conf.buildOutputPath)
+      discard build(conf.buildProgramPath, conf.buildOutputPath,
+                    recorderRequired = false)
     of StartupCommand.record:
       discard record(
         conf.recordLang, conf.recordOutputFolder,

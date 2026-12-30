@@ -220,7 +220,7 @@ suite "which command records a Python program":
       checkpoint("a Python on PATH: " & $withPython)
       if withPython:
         writeInterpreter(binDir / "python3", "missing")
-      let recorder = resolvePythonRecorder()
+      let recorder = resolvePythonRecorder(inPackage = false)
       check not recorder.found
       let text = recorder.errorLines.join("\n")
       checkpoint(text)
@@ -235,6 +235,38 @@ suite "which command records a Python program":
     delEnv("CODETRACER_PYTHON_INTERPRETER")
     putEnv(PythonRecorderEnvVar, standalone)
     check resolvePythonRecorder().found
+
+  test "a package names the version it needs, and no way to build the recorder":
+    let text = resolvePythonRecorder(inPackage = true).errorLines.join("\n")
+    checkpoint(text)
+    check neededRecorder("python3") in text
+    check PythonRecorderNeeded in text
+    check "checkout" notin text and "github.com" notin text
+    # The day it is published only the constant changes.
+    check "not on PyPI" in neededRecorder("python3", published = false)
+    check "pip install" notin neededRecorder("python3", published = false)
+    check ("python3 -m pip install 'codetracer-python-recorder>=" &
+      PythonRecorderNeeded & "'") in neededRecorder("python3", published = true)
+
+  test "a command from before --out-dir is refused, one that does not answer is not":
+    for (help, refused) in {"usage: x [--trace-dir DIR] script": true,
+                            "usage: x [--out-dir DIR] [--trace-dir DIR] script": false,
+                            "": false}:
+      checkpoint help
+      for variable in [false, true]:
+        let exe = if variable: standalone else: onPath
+        writeScript(exe, "[ \"$1\" = --help ] && echo '" & help & "'\nexit 0\n")
+        if variable: putEnv(PythonRecorderEnvVar, standalone)
+        let recorder = resolvePythonRecorder(inPackage = true)
+        delEnv(PythonRecorderEnvVar)
+        check recorder.found == not refused
+        if refused:
+          let text = recorder.errorLines.join("\n")
+          checkpoint(text)
+          check exe in text
+          check "too old" in text
+          check PythonRecorderNeeded in text
+          check (PythonRecorderEnvVar & " names") in text == variable
 
   test "a real Python answers the import check":
     if hostPython.len == 0:
@@ -277,6 +309,7 @@ suite "which command records a Python program":
       for (cli, passes) in {
           "def _system_exit_status(exc): return 0\n": true,
           "def main(): return 0\n": false,
+          "def _parse_args(argv): pass\ndef resolve_out_dir(v): pass\n": false,
           "raise ImportError('on purpose')\n": false}:
         checkpoint cli
         writeFile(site / PythonRecorderModule / "cli.py", cli)
@@ -284,6 +317,20 @@ suite "which command records a Python program":
         let recorder = resolvePythonRecorder()
         check recorder.found
         check recorder.command.passesExit == passes
+      # The release from before `--out-dir`, installed as pip leaves it.
+      writeFile(site / PythonRecorderModule / "cli.py", "def _parse_args(argv): pass\n")
+      removeDir(site / PythonRecorderModule / "__pycache__")
+      createDir(site / "codetracer_python_recorder-0.3.0.dist-info")
+      writeFile(site / "codetracer_python_recorder-0.3.0.dist-info" / "METADATA",
+        "Metadata-Version: 2.1\nName: codetracer-python-recorder\nVersion: 0.3.0\n")
+      let old = resolvePythonRecorder(inPackage = true)
+      check not old.found
+      let text = old.errorLines.join("\n")
+      checkpoint text
+      check "is version 0.3.0, which is too old" in text
+      check hostPython in text
+      check PythonRecorderNeeded in text
+      removeDir(site / "codetracer_python_recorder-0.3.0.dist-info")
       # No `cli` at all: still a recorder.
       removeFile(site / PythonRecorderModule / "cli.py")
       removeDir(site / PythonRecorderModule / "__pycache__")

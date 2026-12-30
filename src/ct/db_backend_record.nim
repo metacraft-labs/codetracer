@@ -16,6 +16,7 @@ import std/[ options, os, osproc, strutils, strformat, sequtils, json ],
   trace/recorder_version_probe,
   trace/record_assessment,
   trace/shell
+from ../common/config import loadConfig
 
 var recordedTargetExitCode = 0
   ## Non-zero exit code of the recorded program when its recorder still left a
@@ -36,6 +37,28 @@ proc requireRecordingOfThisRun(traceFolder: string) =
     errorMessage "help: name a folder that holds no other recording; anything this run wrote is in " &
       traceFolder
     quit(1)
+
+proc recordableInPackage(): seq[string] =
+  recordableHere(resolvePythonRecorder().command,
+    loadConfig(folder = getCurrentDir(), inTest = false).rrBackend.enabled)
+
+proc missingRecorderLines(sel: RecorderSelector;
+                          missing: seq[RecorderArtifact]): seq[string] =
+  for artifact in missing:
+    # The user named one: what else could be recorded, named or installed would
+    # only hide that it is not usable.
+    let refused = refusedLines(artifact.envVar,
+                               "this " & displayName(sel) & " program is")
+    if refused.len > 0: return refused
+  if developmentCheckout(): missingRecorderMessage(sel, missing)
+  else:
+    missingRecorderMessage(sel, missing, inPackage = true,
+      recordable = recordableInPackage())
+
+proc sayMissingRecorder(sel: RecorderSelector; missing: seq[RecorderArtifact]) =
+  for line in missingRecorderLines(sel, missing):
+    errorMessage line
+  quit(1)
 
 template importRecorderOutput(traceFolder: string,
                               recorderName: string, recorder: RecorderArtifact,
@@ -66,7 +89,9 @@ template importRecorderOutput(traceFolder: string,
       else: recorderVersionLine(artifact.path, args = artifact.args)
     for line in staleRecorderMessage(recorderName, artifact, reported,
                                      refusal.part, refusal.found,
-                                     refusal.readable, sibling, installHint):
+                                     refusal.readable,
+                                     (if developmentCheckout(): sibling else: ""),
+                                     installHint):
       errorMessage line
     quit(1)
 
@@ -323,9 +348,8 @@ proc recordNim(
   # Default (``.nim`` and any other Nim-recognised extension we may add
   # later): compile to a native binary then hand off to MCR.
   if mcrRecorderExe().len == 0:
-    echo "error: MCR (ct-mcr) not found. Set CODETRACER_CT_MCR_PATH or build " &
-        "codetracer-native-recorder/ct_cli/ct_cli and add it to PATH."
-    quit(1)
+    let sel = selector(slNim, tiNative, raMcr)
+    sayMissingRecorder(sel, missingArtifacts(sel))
 
   let compiledName = program.splitFile.name
   let binaryPath = traceFolder / compiledName
@@ -391,6 +415,9 @@ proc recordNativeServer(
   ## request spans from the recording's own syscall payloads.  That is the
   ## flow `just demo-request-panel native` runs by hand; this is the same
   ## flow behind the flag.
+  if nativeServerRecorderExe().len == 0 and not developmentCheckout():
+    errorMessage "error: this package can't record native servers yet."
+    quit(1)
   if nativeServerRecorderExe().len == 0:
     errorMessage "error: the native server recorder `codetracer-native-recorder` " &
       "was not found, so `ct record --server` cannot record this program."
@@ -458,9 +485,7 @@ proc requireRecorder(sel: RecorderSelector,
   let tool = recorderToolFor(sel)
   if tool.supported and missing.len == 0:
     return
-  for line in missingRecorderMessage(sel, missing):
-    errorMessage line
-  quit(1)
+  sayMissingRecorder(sel, missing)
 
 proc requirePythonRecorder(pythonInterpreter: string): RecorderCommand =
   ## The command that records a Python program, or a message and exit 1.  The
@@ -700,7 +725,9 @@ proc record(
   # sourceFolders / shellID / calltraceMode / traceDir / env) are dead too.
 
   if server and serverSupport(sel) == ssUnsupported:
-    for line in serverUnsupportedMessage(sel):
+    let inPackage = not developmentCheckout()
+    for line in serverUnsupportedMessage(sel, inPackage,
+        (if inPackage: serversHere(recordableInPackage()) else: @[])):
       errorMessage line
     quit(1)
 
@@ -777,9 +804,7 @@ proc record(
       # do instead, rather than blaming the trace kind — "ERROR: unsupported
       # trace kind db" was the message `ct record app.php` used to print, and
       # it named neither the language nor a remedy.
-      for line in missingRecorderMessage(sel, missingArtifacts(sel)):
-        errorMessage line
-      quit(1)
+      sayMissingRecorder(sel, missingArtifacts(sel))
   except CatchableError as recordError:
     # Never fall through to ``recordTrace`` on an exception: that registered a
     # trace for a recording that never happened, and `ct record` then printed

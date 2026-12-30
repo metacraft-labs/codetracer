@@ -60,7 +60,7 @@
 ## script already exports, plus ``CODETRACER_PHP_RECORDER_EXTENSION`` for the
 ## PHP extension, which had no entry at all.
 
-import std/[os, strutils]
+import std/[algorithm, os, sequtils, strutils]
 import ../../common/[lang, paths, target_assessment]
 
 type
@@ -695,13 +695,27 @@ proc serverSupport*(sel: RecorderSelector): ServerSupport =
   of raVmEmulation, raUnknown:
     ssUnsupported
 
-proc serverUnsupportedMessage*(sel: RecorderSelector): seq[string] =
+func enumerated(names: seq[string]): string =
+  ## "A", "A and B", "A, B and C".
+  if names.len == 1: names[0]
+  else: names[0 .. ^2].join(", ") & " and " & names[^1]
+
+proc serverUnsupportedMessage*(sel: RecorderSelector; inPackage = false;
+                               servers: seq[string] = @[]): seq[string] =
   ## What ``ct record --server`` prints for a target that has no
   ## server-recording story yet.  Never silently degrade to a plain run: a
   ## plain run of a server records a process that never returns and produces
   ## no request spans, which looks like a hang rather than an error.
+  ##
+  ## ``inPackage``: with the languages whose servers this installation can
+  ## record (``servers``, from ``serversHere``) and no recipe of the source tree.
   result.add("error: `ct record --server` is not supported for " &
     displayName(sel) & ".")
+  if inPackage:
+    if servers.len > 0:
+      result.add("help: this package can record " & servers.enumerated & " servers.")
+    result.add("help: record the run without --server.")
+    return
   result.add("help: --server is implemented for the languages whose " &
     "recorders publish web-request spans:")
   result.add("help:   Python, Ruby, PHP, Elixir, Erlang, JavaScript, and " &
@@ -797,12 +811,121 @@ proc missingArtifacts*(sel: RecorderSelector,
     if artifact.path.len == 0:
       result.add(artifact)
 
+proc developmentCheckout*(starts: openArray[string] = [getAppDir(),
+                                                       codetracerPrefix]): bool =
+  ## Whether this `ct` runs from CodeTracer's own source tree. Only there does
+  ## advice to build a recorder beside it make sense. Asked of where the
+  ## program lies, never of the working directory.
+  for start in starts:
+    var folder = start
+    for level in 0 .. 5:
+      if folder.len == 0: break
+      if fileExists(folder / "scripts" / "detect-siblings.sh") and
+          dirExists(folder / "src" / "ct"):
+        return true
+      folder = folder.parentDir
+
+const NativePrograms* = "native"
+  ## What a message calls the programs that ``ct-native-replay`` records.
+
+proc recordableSelectors*(): seq[RecorderSelector] =
+  ## What a package's list is made from: every selector the table has a recorder
+  ## for, one for each language, and the targets that no language of ``Lang``
+  ## stands for. Without NimScript: its recorder is a Nim compiler that can
+  ## trace, and that the one on ``PATH`` is one cannot be seen before it is run.
+  for lang in Lang:
+    if lang != LangUnknown:
+      result.add selectorOfLang(lang)
+  for isa in [tiWasm, tiSolanaSbf, tiPolkaVm]:
+    result.add selector(slUnknown, isa, raVmEmulation)
+
+func programsName*(sel: RecorderSelector): string =
+  ## What a package calls the programs of ``sel``. For a target that takes
+  ## programs in a language that also has a recorder of its own, the target.
+  case sel.targetIsa
+  of tiWasm: "WebAssembly"
+  of tiSolanaSbf: "Solana"
+  of tiPolkaVm: "PolkaVM"
+  of tiNimVm: "NimScript"
+  else: displayName(sel)
+
+proc recordableHere*(pythonRecorder = RecorderCommand();
+                     nativeRecorder = false): seq[string] =
+  ## What this installation can record, by name and in order, decided by what
+  ## decides each recording: ``missingArtifacts``, and for native programs
+  ## ``nativeRecorder``, the configuration's answer (``rrBackend.enabled``).
+  for sel in recordableSelectors():
+    if recorderToolFor(sel).supported and
+        missingArtifacts(sel, pythonRecorder).len == 0:
+      let name = programsName(sel)
+      if name notin result:
+        result.add name
+  if nativeRecorder:
+    result.add NativePrograms
+  result.sort(cmpIgnoreCase)
+
+func notInThisPackage*(name: string, recordable: openArray[string]): seq[string] =
+  ## What a package says about programs it has no recorder for.
+  result.add "error: this package can't record " & name & " programs yet."
+  let others = recordable.filterIt(it != name)
+  if others.len > 0:
+    result.add "help: it can record " & others.enumerated & " programs."
+
+proc serversHere*(recordable: openArray[string]): seq[string] =
+  ## Of the languages in ``recordable`` those whose servers can be recorded.
+  for sel in recordableSelectors():
+    let name = programsName(sel)
+    if serverSupport(sel) in {ssMiddleware, ssWorkerDir} and
+        name in recordable and name notin result:
+      result.add name
+  if NativePrograms in recordable and nativeServerRecorderExe().len > 0:
+    result.add NativePrograms
+
+func unknownProgramLines*(program: string): seq[string] =
+  ## For a file that no recorder is known to be for.
+  @["error: `ct record` does not know what kind of program " & program & " is.",
+    "help: name its language with --lang."]
+
+proc refusedLines*(variable, programs: string): seq[string] =
+  ## For a recorder or runtime that is missing though ``variable``, or the older
+  ## name that is read after it, names one: which variable, and what it names.
+  ## ``programs``: what is not recorded, with its verb. Empty when neither is set.
+  let older =
+    case variable
+    of "CODETRACER_CT_MCR_CMD": "CODETRACER_CT_MCR_PATH"
+    of "CODETRACER_BEAM_RECORDER_BIN": "CODETRACER_ELIXIR_RECORDER_BIN"
+    else: ""
+  for name in [variable, older]:
+    if name.len > 0 and getEnv(name).len > 0:
+      return @["error: " & name & " is set to '" & getEnv(name) &
+        "', which cannot be used, so " & programs & " not recorded."]
+
+func ownRecorderLine(variable: string): string =
+  "help: one that you have yourself is named with " & variable & "=/path/to/it."
+
+proc nativeRecorderMissingLines*(inCheckout: seq[string];
+                                 pythonRecorder = RecorderCommand()): seq[string] =
+  ## For the native programs, which this table does not describe: ``inCheckout``
+  ## in a source tree, else what a package says.
+  const variable = "CODETRACER_CT_NATIVE_REPLAY_CMD"
+  if developmentCheckout(): return inCheckout
+  result = refusedLines(variable, "native programs are")
+  if result.len == 0:
+    result = notInThisPackage(NativePrograms, recordableHere(pythonRecorder))
+    result.add ownRecorderLine(variable)
+
 proc missingRecorderMessage*(sel: RecorderSelector,
-                             missing: seq[RecorderArtifact]): seq[string] =
+                             missing: seq[RecorderArtifact],
+                             inPackage = false,
+                             recordable: seq[string] = @[]): seq[string] =
   ## The message ``ct`` prints when a recording cannot even be attempted.
   ## Modelled on the Python diagnostic (``trace/python_recorder.nim``), which
   ## is the quality bar: name the language, name the artifact, and give the
   ## command that installs it — never fall through to another backend.
+  ##
+  ## ``inPackage``: the reader has no source tree beside `ct`. A recorder that
+  ## the package does not have is said to be missing from it, with what it can
+  ## record (``recordable``), and nothing about how CodeTracer is built.
   let tool = recorderToolFor(sel)
   let name = displayName(sel)
   if not tool.supported:
@@ -810,6 +933,15 @@ proc missingRecorderMessage*(sel: RecorderSelector,
     for line in tool.installHint:
       result.add("help: " & line)
     return
+
+  if inPackage:
+    for artifact in missing:
+      # Without the recorder, installing the runtime would not help.
+      if artifact.kind == raRecorder:
+        result = notInThisPackage(programsName(sel), recordable)
+        if artifact.envVar.len > 0:
+          result.add ownRecorderLine(artifact.envVar)
+        return
 
   var recorderMissing = false
   for artifact in missing:
@@ -838,7 +970,7 @@ proc missingRecorderMessage*(sel: RecorderSelector,
   # recorder is the thing that is missing — except that the sibling name is
   # still worth naming when only the runtime is absent, because that repo's
   # dev shell is where a working runtime lives.
-  if tool.sibling.len > 0:
+  if tool.sibling.len > 0 and not inPackage:
     if recorderMissing:
       result.add("help: it is built by the `" & tool.sibling & "` repo:")
       for line in tool.installHint:
