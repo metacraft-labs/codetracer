@@ -104,7 +104,7 @@ template ck(condition: untyped) =
   inc countedAssertions
   check condition
 
-const ExpectedAssertions = 819
+const ExpectedAssertions = 821
   ## Written from a run. See the whole-run check at the end of the file. (353 until 2026-09-26, before
   ## the shared-script, Markdown-outline and Menu-Enter cases existed; eight
   ## more assertions cover a nonzero initial List highlight.)
@@ -576,6 +576,22 @@ suite "PLAT-3: one view, two media, the same state":
       elif c.tag == "a": anchors.add c
     ck anchors.len == 1 and mr.getAttribute(anchors[0], "href") == "https://x/y"
     ck text == "[j](javascript:alert(1)) [k](JaVaScRiPt:x) "
+    # A click (and Enter, which the browser turns into one) and an auxclick
+    # each cancel the page's own action and hand the address to `openLink`.
+    var opened: seq[string]
+    w.openLink = proc(url: string) = opened.add url
+    if anchors.len == 1:
+      let click = MockEvent(`type`: "click", target: anchors[0],
+                            currentTarget: anchors[0])
+      fireEventWith(anchors[0], "click", click)
+      ck click.defaultPrevented and opened == @["https://x/y"]
+      let aux = MockEvent(`type`: "auxclick", target: anchors[0],
+                          currentTarget: anchors[0])
+      fireEventWith(anchors[0], "auxclick", aux)
+      ck aux.defaultPrevented and opened == @["https://x/y", "https://x/y"]
+    else:
+      ck false
+      ck false
 
   test "the shared script: every expected value, on both media, and agreement after every key":
     # `cross_medium_script.scriptedCases()` is also what the Chromium suite

@@ -75,6 +75,10 @@ import ../view_vocabulary/graphemes
 
 proc ctPress(selector, key: cstring): Future[void] {.importjs:
   "window.ctPress(#, #)".}
+proc ctClick(selector, button: cstring): Future[void] {.importjs:
+  "window.ctClick(#, #)".}
+proc ctKey(kind, key: cstring): Future[void] {.importjs:
+  "window.ctKey(#, #)".}
 proc ctFinish(code: int) {.importjs: "window.ctFinish(#)".}
 
 proc body(): Element {.importjs: "(document.body)".}
@@ -142,8 +146,8 @@ proc endCase(name: string) =
     echo "  [OK] " & name
 
 const
-  ExpectedChecksMac = 594
-  ExpectedChecksElsewhere = 583
+  ExpectedChecksMac = 608
+  ExpectedChecksElsewhere = 597
   ## Written from a run. See the end of `main`. Two numbers because the
   ## closed-`<select>` group of "what the browser does on its own" asserts
   ## each platform's own facts: 17 checks on macOS, 6 elsewhere.
@@ -476,6 +480,50 @@ proc caseLinkSchemes() {.async.} =
     "[b](javascript:alert(1)) [d](data:text/html,x) [e](JaVaScRiPt:x)"]
   endCase("a Markdown link is drawn only for an http, https or mailto address")
 
+proc installClickProbe() {.importjs:
+  "(window.__ctClicks = [], window.addEventListener('click', e => window.__ctClicks.push('click:' + e.defaultPrevented)), window.addEventListener('auxclick', e => window.__ctClicks.push('auxclick' + e.button + ':' + e.defaultPrevented)))".}
+proc clicksSeen(): cstring {.importjs: "(window.__ctClicks.join(' '))".}
+proc clearClicks() {.importjs: "(window.__ctClicks = [])".}
+proc locationHref(): cstring {.importjs: "(location.href)".}
+
+proc caseLinkClicks() {.async.} =
+  beginCase()
+  # Every kind of click on a drawn link reaches `openLink` with the address,
+  # and the page's own action (follow it, open a window or a tab) is
+  # cancelled: a plain, Ctrl, Cmd and Shift click, the middle button, and
+  # Enter on the focused link. Real input, through Chromium's pipeline.
+  let c = renderWeb[WebRenderer, Element](WebRenderer(), viewMarkdown("lk",
+    "[go](https://example.invalid/p)"))
+  mountWeb(c, freshHost())
+  var opened: seq[string]
+  c.openLink = proc(url: string) = opened.add url
+  installClickProbe()
+  let sel = cstring("[data-view-id=\"lk\"] a")
+  let before = $locationHref()
+  ck qsa(sel).len == 1
+  var n = 0
+  for (label, modifier) in [("plain", ""), ("Ctrl", "Control"),
+                            ("Cmd", "Meta"), ("Shift", "Shift")]:
+    clearClicks()
+    if modifier.len > 0: await ctKey("down", cstring(modifier))
+    await ctClick(sel, "left")
+    if modifier.len > 0: await ctKey("up", cstring(modifier))
+    inc n
+    ck opened.len == n and opened[^1] == "https://example.invalid/p", label & ": " & $opened
+    ck $clicksSeen() == "click:true", label & ": " & $clicksSeen()
+  clearClicks()
+  await ctClick(sel, "middle")
+  inc n
+  ck opened.len == n, "middle: " & $opened
+  ck "auxclick1:true" in $clicksSeen(), "middle: " & $clicksSeen()
+  clearClicks()
+  await ctPress(sel, "Enter")
+  inc n
+  ck opened.len == n, "Enter: " & $opened
+  ck $clicksSeen() == "click:true", "Enter: " & $clicksSeen()
+  ck $locationHref() == before
+  endCase("every kind of click on a drawn link goes to openLink, never to the page")
+
 proc main() {.async.} =
   installTrustProbe()
   echo ""
@@ -487,6 +535,7 @@ proc main() {.async.} =
   await caseModalExclusivity()
   await caseNativeSemantics()
   await caseLinkSchemes()
+  await caseLinkClicks()
   beginCase()
   ck cases.len == 13
   # THE TALLY. Compared with a number written from a run, so a case that

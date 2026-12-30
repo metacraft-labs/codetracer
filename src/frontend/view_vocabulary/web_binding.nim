@@ -124,6 +124,11 @@ type
       ## state without passing through here would mean some other path —
       ## the browser's own default action — did the work.
     lastOutcome*: KeyOutcome
+    openLink*: proc(url: string) {.closure.}
+      ## Where a drawn Markdown link goes when it is clicked (the left or
+      ## the middle button, with any modifier, or Enter on it): the page
+      ## itself never follows one. Nil opens nothing; whoever mounts the view
+      ## decides how an address is opened.
 
 func tagFor*(k: ViewKind): string =
   ## The DOM tag each entry becomes. Exhaustive over `ViewKind`; the suite
@@ -225,6 +230,7 @@ func keyFromDom*(name: string): KeyPress =
 when defined(js):
   proc jsKey(ev: Event): cstring {.importjs: "#.key".}
   proc jsPreventDefault(ev: Event) {.importjs: "#.preventDefault()".}
+  proc jsButton(ev: Event): int {.importjs: "#.button".}
   proc jsStopPropagation(ev: Event) {.importjs: "#.stopPropagation()".}
   proc jsFocus(el: Element) {.importjs: "#.focus()".}
   proc jsIsConnected(el: Element): bool {.importjs: "(#.isConnected === true)".}
@@ -311,6 +317,25 @@ proc applyFacts[R, N](r: R; el: N; v: ViewNode) =
   for f in nodeFacts(v):
     r.setAttribute(el, factAttributeName(f.field), f.value)
 
+proc installLinkHandlers[R, N](wb: WebBinding[R, N]; a: N; url: string) =
+  ## A drawn link is opened through `wb.openLink` and never by the page: a
+  ## `click` (a plain, Ctrl, Cmd or Shift click, or Enter on the link) and an
+  ## `auxclick` (the middle button) each cancel the browser's own action.
+  when isWebR(R):
+    wb.renderer.addEventListener(a, "click", proc(ev: Event) =
+      jsPreventDefault(ev)
+      if not wb.openLink.isNil: wb.openLink(url))
+    wb.renderer.addEventListener(a, "auxclick", proc(ev: Event) =
+      jsPreventDefault(ev)
+      if jsButton(ev) == 1 and not wb.openLink.isNil: wb.openLink(url))
+  else:
+    wb.renderer.addEventListener(a, "click", proc(ev: MockEvent) =
+      ev.preventDefault()
+      if not wb.openLink.isNil: wb.openLink(url))
+    wb.renderer.addEventListener(a, "auxclick", proc(ev: MockEvent) =
+      ev.preventDefault()
+      if not wb.openLink.isNil: wb.openLink(url))
+
 proc drawMarkdownSpans*[R, N](wb: WebBinding[R, N]; parent: N; spans: seq[MdSpan]) =
   ## Draw Markdown inline spans into `parent`. Exported so a suite can hand
   ## it spans directly, links the parser would never make included.
@@ -337,7 +362,9 @@ proc drawMarkdownSpans*[R, N](wb: WebBinding[R, N]; parent: N; spans: seq[MdSpan
         of mskStrong: "strong"
         else: "a"
       let e = r.createElement(tag)
-      if s.kind == mskLink: r.setAttribute(e, "href", s.url)
+      if s.kind == mskLink:
+        r.setAttribute(e, "href", s.url)
+        installLinkHandlers[R, N](wb, e, s.url)
       drawMarkdownSpans[R, N](wb, e, s.children)
       r.appendChild(parent, e)
 

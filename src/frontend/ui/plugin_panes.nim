@@ -45,6 +45,7 @@ import ../viewmodel/session_vm
 import ../viewmodel/sync/[transport, sync_host, plugin_follow]
 import ./plugin_hooks
 import ../viewmodel/input/dom_pointer
+from ../platform_host import ctPlatform
 
 const
   PluginPaneKind* = "pluginPane"
@@ -228,6 +229,9 @@ proc renderPane(m: MountedPane) =
     note.setText("(stale: computed at an earlier stop)")
     m.host.appendEl(note)
   let b = renderWeb[WebRenderer, Element](WebRenderer(), tree)
+  # A link in the pane's Markdown opens through the shell facade, whose
+  # allow-list (http, https, mailto) decides; the page never follows it.
+  b.openLink = proc(url: string) = discard ctPlatform().shell.openExternalUrl(url)
   mountWeb(b, m.host)
 
 proc renderPanesOf(tab: int) =
