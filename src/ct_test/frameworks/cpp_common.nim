@@ -1,4 +1,5 @@
 import std/[algorithm, options, os, osproc, sequtils, strutils, tables, times]
+import ../../common/tool_lookup
 
 import ../contracts
 import ../discovery
@@ -518,7 +519,7 @@ proc runNativeCommand*(providerId: string; kind: CppFrameworkKind;
             "native test executable is required but was not found under the project build directory",
             scope.file)],
         value: @[])
-    if kind == cfkCTest and findExe("ctest").len == 0:
+    if kind == cfkCTest and findTool("ctest").len == 0:
       return ProviderResult[seq[TestEvent]](
         diagnostics: @[diagnostic(dsError,
             "ctest is required for CTest execution but was not found on PATH",

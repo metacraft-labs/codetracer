@@ -7,6 +7,7 @@
 ## the renewals staged beside it, and whether the sign-in still works. Without
 ## one, the sharing service's license-info query as before.
 
+import ../utilities/ct_output
 import std/[os, osproc, strutils, times]
 import remote_config, api_client, licensing_activate, licence_renewal
 import ../identity/licensing_session
@@ -38,21 +39,31 @@ proc stagedLines*(licence: string): seq[string] =
       (if w.expiresAt == 0: "no expiry" else: day(w.expiresAt)) &
       ", used when the present one ends"
 
-proc checkLicenseLocally(rc: RemoteConfig) =
-  echo signInLine(rc)
-  let licence = licencePath()
-  for line in stagedLines(licence): echo line
-  echo ""
+proc nativeStatus*(): tuple[exitCode: int, lines: seq[string]] =
+  ## Runs `ct-native-replay license status`, which prints for itself. `lines`
+  ## is what to say when it could not be run.
   let replay = nativeReplayExecutable()
   if replay.len == 0:
-    echo "error: ct-native-replay was not found; it decides the licence. " &
-      "Reinstall CodeTracer or set " & NativeReplayPathEnv & "."
-    quit(1)
-  let p = startProcess(replay, args = @["license", "status"],
-                       options = {poParentStreams})
-  let code = p.waitForExit()
-  p.close()
-  quit(code)
+    return (1, nativePartMissingLines())
+  try:
+    let p = startProcess(replay, args = @["license", "status"],
+                         options = {poParentStreams})
+    result.exitCode = p.waitForExit()
+    p.close()
+  except CatchableError as e:
+    result = (1, @["error: ct-native-replay could not be run (" & replay &
+      "): " & e.msg.splitLines()[0]])
+
+proc checkLicenseLocally(rc: RemoteConfig) =
+  outputLine signInLine(rc)
+  let licence = licencePath()
+  for line in stagedLines(licence): outputLine line
+  outputLine ""
+  # The program writes to the same stream itself.
+  stdout.flushFile()
+  let status = nativeStatus()
+  for line in status.lines: outputLine line
+  quit(status.exitCode)
 
 proc checkLicenseCommand*(remoteConfig: RemoteConfig, cliToken = "",
     cliBaseUrl = "") =
@@ -67,7 +78,7 @@ proc checkLicenseCommand*(remoteConfig: RemoteConfig, cliToken = "",
     defer: client.close()
 
     let info = client.getLicenseInfo(bearerToken)
-    echo "License status: " & info.licenseInfo
+    outputLine "License status: " & info.licenseInfo
   except CatchableError as e:
-    echo "error: " & e.msg
+    outputLine "error: " & e.msg
     quit(1)

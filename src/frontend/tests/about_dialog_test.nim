@@ -56,7 +56,7 @@ proc textOf(n: DialogNode): string =
       result.add (if result.len > 0: "\n" else: "") & t
 
 suite "the dialog":
-  let model = aboutModel(afDesktop, platform = "linux-x64")
+  let model = aboutModel(afDesktop, loadNotices(), platform = "linux-x64")
   let tree = buildAboutDialog(model)
 
   test "a dialog titled About CodeTracer":

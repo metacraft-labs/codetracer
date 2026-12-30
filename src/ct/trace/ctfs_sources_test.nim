@@ -1020,3 +1020,111 @@ suite "ct trace export --portable takes only an own recording's container":
       else: putEnv("CODETRACER_CT_MCR_CMD", saved)
     check traceExportCommand(ct, root / "out.ct", portable = true) == 0
     check fileExists(mark)
+
+suite "what a recorder that failed left":
+  let root = getTempDir() / ("ct-unusable-" & $getCurrentProcessId())
+  createDir(root)
+
+  proc written(name: string; steps: int; finish = true): string =
+    ## A container by the writer that every recorder uses.
+    result = root / name
+    var w = initMultiStreamWriter(result, "/src/program.rb").get()
+    let path = w.registerPath("/src/program.rb").get()
+    for i in 1 .. steps: w.registerStep(path, uint64(i), []).get()
+    if finish:
+      w.close().get()
+      w.closeCtfs().get()
+
+  proc loseBlocks(path, member: string) =
+    ## Points `member` at a block that the file does not have.
+    var data = readFile(path)
+    let first = if data[5].ord == 6: 24 else: 16
+    var name = ""
+    name.putU64Le(base40Encode(member))
+    var lost = ""
+    lost.putU64Le((1'u64 shl 63) or 0xFFFFFF'u64)
+    var found = false
+    for at in countup(first, 4096 - 24, 24):
+      if data[at + 16 ..< at + 24] == name:
+        for i in 0 ..< 8: data[at + 8 + i] = lost[i]
+        found = true
+    doAssert found, member & " is not in the container"
+    writeFile(path, data)
+
+  test "a whole container is a recording, one without steps is not":
+    check unusableContainer(written("whole.ct", 3)) == ""
+    let empty = written("empty.ct", 0)
+    check "no recorded step reached " & empty == unusableContainer(empty)
+    check unusableContainer(empty, withSteps = false) == ""
+    check "cannot be read" in unusableContainer(root / "absent.ct")
+
+  test "a container of another version is unusable, and a reader still says which":
+    let path = written("version.ct", 3)
+    var data = readFile(path)
+    data[5] = char(110)
+    writeFile(path, data)
+    check "cannot be read: its CTFS container version is 110" in unusableContainer(path)
+    check "Re-record" notin unusableContainer(path)
+    expect TraceFormatVersionRefused: discard readCtfsMetaDat(path)
+
+  test "a length or an offset beyond the file is an answer, wherever it stands":
+    # Eight bytes of ff .. 7f and of ff .. ff over every word that is in use.
+    # Before, some of them ended the program with a Defect.
+    let path = written("damaged.ct", 3)
+    let whole = readFile(path)
+    var tried, refused = 0
+    for word in ["\xff\xff\xff\xff\xff\xff\xff\x7f", "\xff\xff\xff\xff\xff\xff\xff\xff"]:
+      for at in countup(0, whole.len - 8, 8):
+        if whole[at ..< at + 8] == "\0\0\0\0\0\0\0\0" and at mod 4096 > 24: continue
+        writeFile(path, whole[0 ..< at] & word & whole[at + 8 .. ^1])
+        inc tried
+        try:
+          if unusableContainer(path).len > 0: inc refused
+        except Defect as e:
+          checkpoint "a Defect at " & $at & ": " & e.msg
+          fail()
+    checkpoint $tried & " tried, " & $refused & " refused"
+    check tried > 100
+    check refused > 20
+
+  test "a stream whose blocks are past the end of the file, with readable metadata":
+    let path = written("lost.ct", 3)
+    loseBlocks(path, "steps.dat")
+    check readCtfsMetaDat(path).program == "/src/program.rb"
+    for withSteps in [true, false]:
+      check "steps.dat" in unusableContainer(path, withSteps)
+
+  test "a cut-off container is an answer at every length":
+    let path = written("cut.ct", 3)
+    let whole = readFile(path)
+    for length in countup(0, whole.len - 1, 256):
+      writeFile(path, whole[0 ..< length])
+      try: discard unusableContainer(path)
+      except Defect as e:
+        checkpoint "a Defect at length " & $length & ": " & e.msg
+        fail()
+    writeFile(path, whole[0 ..< whole.len div 2])
+    check unusableContainer(path).len > 0
+
+  when defined(posix):
+    test "a real kill -9 of the writer":
+      # The writer keeps the last steps in memory: after a few of them nothing
+      # is in the file, and that is what is said.
+      for steps in [3, 20_000]:
+        let path = root / ("killed-" & $steps & ".ct")
+        let pid = fork()
+        if pid == 0:
+          discard written("killed-" & $steps & ".ct", steps, finish = false)
+          discard kill(getpid(), SIGKILL)
+        var status: cint
+        check waitpid(pid, status, 0) == pid
+        check WIFSIGNALED(status)
+        let problem = unusableContainer(path)
+        checkpoint $steps & " steps: " & problem
+        if steps == 3:
+          check "no recorded step reached" in problem or "cannot be read" in problem
+        else:
+          check problem == ""
+          check readCtfsMetaDat(path).program.len > 0
+
+  removeDir(root)

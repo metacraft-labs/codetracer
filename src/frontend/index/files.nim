@@ -3,6 +3,7 @@ import
   electron_vars, config, tab_answers, window_routing, source_reads,
   ../[ types, lang ],
   ../lib/[ jslib, electron_lib ],
+  ../../common/git_args,
   ../../common/[ ct_logging, trace_source_paths ]
 
 type FileFilter = ref object
@@ -25,6 +26,19 @@ proc showSaveDialog(dialog: JsObject, browserWindow: JsObject, options: JsObject
   ## `showOpenDialog` and in the same shape, because both are host dialogs this
   ## module awaits and neither has a Nim wrapper anywhere else.
 proc getClass(icons: js, name: cstring, options: js): Future[cstring] {.importjs: "#.getClass(#,#)".}
+
+proc customIconForExt(name: string): string =
+  ## Return the icon class for file extensions that ``@exuanbo/file-icons-js``
+  ## does not cover.  Mirrors the ``ICON_MAP`` entries in
+  ## ``ui/filesystem.nim`` for the same extensions (kept in sync by hand).
+  ## Returns "" when the extension has no custom mapping.
+  let dotIdx = name.rfind('.')
+  if dotIdx < 0:
+    return ""
+  let ext = name[dotIdx + 1 .. ^1].toLowerAscii()
+  case ext
+  of "nr": "custom-noir-icon"
+  else: ""
 
 when defined(ctIndex) or defined(ctTest) or defined(ctInCentralExtensionContext):
   proc pathExists*(path: cstring): Future[bool] {.async.} =
@@ -281,11 +295,17 @@ proc loadFile(
                                      payloadPath: payloadPath))
 
   elif cast[bool](data.isFile()) or cast[bool](data.isSymbolicLink()):
-    let icon = await fileIcons.getClass(name, js{})
+    # ``getClass`` resolves to a CSS class string, or ``false`` (the boolean)
+    # when the library does not recognise the file type.  Stringify so the
+    # Nim ``len`` check works, then reject the ``"false"`` sentinel so the
+    # custom map below gets a clean "no match" signal.
+    let fileIconsClass = $(await fileIcons.getClass(name, js{}))
+    let icon = if fileIconsClass.len > 0 and fileIconsClass != "false": fileIconsClass
+               else: customIconForExt($name)
     res = CodetracerFile(
       text: name,
       children: @[],
-      icon: $icon,
+      icon: icon,
       index: index,
       parentIndices: parentIndices,
       original: CodetracerFileData(text: name, path: path,
@@ -887,6 +907,31 @@ proc collectDirectoryFilenamesRelative(
       return
     await collectDirectoryFilenamesRelative(root, nodePath.join(path, entry), res, limit)
 
+proc execFileText(program: cstring, args: seq[cstring], cwd: cstring,
+                  env: seq[seq[cstring]]): Future[JsObject] {.importjs: """
+(new Promise(resolve => {
+  require('child_process').execFile(#, #, { cwd: #, maxBuffer: 5000000,
+      env: Object.assign({}, process.env, Object.fromEntries(#)) },
+    (err, stdout) => resolve(err ? null : stdout));
+}))""".}
+
+proc gitText(path: cstring, args: seq[string]): Future[JsObject] {.async.} =
+  ## What git prints for a read in the folder `path`; null when it failed or was
+  ## not made.
+  if needsGitVersion(gckRead, args):
+    let version = await gitText(path, @GitVersionArgs)
+    if not version.isNull:
+      rememberGitVersion((code: 0, output: $version.to(cstring)))
+  let line = gitCommandLineFor(gckRead, args)
+  if not line.ok:
+    return jsNull
+  var argv: seq[cstring] = @[]
+  for arg in line.args: argv.add cstring(arg)
+  var env: seq[seq[cstring]] = @[]
+  for (name, value) in gitCallEnv(gckRead, args):
+    env.add @[cstring(name), cstring(value)]
+  return await execFileText(cstring"git", argv, path, env)
+
 proc loadFilenames*(paths: seq[cstring], traceFolder: cstring, selfContained: bool): Future[seq[string]] {.async.} =
   var res: seq[string] = @[]
 
@@ -897,15 +942,12 @@ proc loadFilenames*(paths: seq[cstring], traceFolder: cstring, selfContained: bo
       # to a local owned cstring before passing into the closures.
       let path = pathLent
       try:
-        let repoCheck =
-          await childProcessExec(cstring(&"git rev-parse --show-toplevel"), js{cwd: path})
-        let errRoot = repoCheck[2]
-        if errRoot.isNil:
+        let repoCheck = await gitText(path, @["rev-parse", "--show-toplevel"])
+        if not repoCheck.isNull:
           let pathPrefix = path.stripLastChar(cstring"/")
-          let (stdout, stderr, err) =
-            await childProcessExec(cstring(&"git ls-files -- ."), js{cwd: path})
-          if err.isNil:
-            res = res.concat(($stdout).splitLines().filterIt(it.len > 0).mapIt($pathPrefix & "/" & it))
+          let listed = await gitText(path, @["ls-files", "--", "."])
+          if not listed.isNull:
+            res = res.concat(($listed.to(cstring)).splitLines().filterIt(it.len > 0).mapIt($pathPrefix & "/" & it))
       except:
         discard
     if res.len == 0:

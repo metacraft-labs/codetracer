@@ -393,6 +393,15 @@ test.describe("status bar render stability", () => {
         match: "Unimplemented worker javascript (workerMain.js)",
         why: "monaco language-client worker is unconfigured in the Electron renderer",
       },
+      {
+        // Emitted by Electron's sandboxed renderer (via the seccomp filter)
+        // when the kernel does not handle `prlimit64` from within the sandbox.
+        // This is a system-level OS/kernel compatibility warning, not a
+        // CodeTracer code defect; it appears consistently on Linux hosts where
+        // the seccomp policy blocks that syscall.
+        match: "warning: unsupported syscall: __syscall_prlimit64",
+        why: "seccomp sandbox blocks prlimit64 on this Linux kernel — OS-level, not a CodeTracer defect",
+      },
     ];
 
     // Restrict to the error-level entries before asserting.  The bucket is

@@ -8,8 +8,8 @@
 # each of the following was a real state of this tree, not a hypothetical:
 #
 #   * PASSING A /nix/store SYMLINK BECAUSE THE STORE EXISTS HERE. This is the
-#     defect, and it is the reason it shipped: the builder and the
-#     `dmg-lib-check` runner are the same aarch64-darwin host, so
+#     defect, and it is the reason it shipped: the
+#     packaged app is started on the aarch64-darwin host that built it, so
 #     `Contents/MacOS/node_modules -> /nix/store/dfpgz…` is NOT BROKEN there.
 #     A guard written as "find broken symlinks" is green on the exact artefact
 #     that is broken for every user. One arm plants an absolute store symlink
@@ -695,8 +695,8 @@ expect_line "@rpath/Mantle.framework/Mantle" \
 
 echo
 echo "--- arm: an absolute /nix/store load command WHOSE TARGET EXISTS HERE"
-# The Mach-O twin of the symlink arm above, and the same trap: the builder and
-# `dmg-lib-check` are the same aarch64-darwin host, so a store path in a load
+# The Mach-O twin of the symlink arm above, and the same trap: the
+# packaged app is started on the host that built it, so a store path in a load
 # command is perfectly loadable there. Refusal must be about being OUTSIDE THE
 # BUNDLE, never about being broken on the machine running the check.
 make_fixture

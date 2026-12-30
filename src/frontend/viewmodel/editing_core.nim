@@ -88,7 +88,7 @@ import ./keymap/kakoune_keymap
 import ./keymap/keymap_selection
 from ./keymap/vim_import import VimImport, ImportReportEntry, ImportReason,
   importVimConfig, coverageFraction, describeReport, ignoredOptionLines,
-  ignoredOptions
+  ignoredOptions, appliedOptions
 
 export editor_state, selection, wrap, horizontal_scroll
 export editing_keymap, base_rows, base_keymaps, cua_keymap, emacs_keymap,
@@ -97,7 +97,8 @@ export keymap_selection
 export document_version, reconcile
 export folding, brackets
 export VimImport, ImportReportEntry, ImportReason, importVimConfig,
-  coverageFraction, describeReport, ignoredOptionLines, ignoredOptions
+  coverageFraction, describeReport, ignoredOptionLines, ignoredOptions,
+  appliedOptions
 
 # `Annotation` IS WITHHELD, and the reason is a name collision rather than a
 # boundary. `operations` re-exports `editor/transaction`, whose `Annotation` is
@@ -496,6 +497,9 @@ type
       ## Every `set` line naming an option the import recognises and nothing
       ## applies (`vim_import.ignoredOptions`): counted as ignored, never as
       ## handled.
+    settingItems*: seq[tuple[word, value: string]]
+      ## The applied options as `:set` items, for the front end to run on
+      ## its editor settings (`editor_settings.applySetWord`).
 
 proc sourceVimConfig*(source, text: string): SourcedConfig =
   ## Import `text` (a `.vimrc` / `init.vim`) ON TOP OF the shipped Vim
@@ -509,7 +513,8 @@ proc sourceVimConfig*(source, text: string): SourcedConfig =
     imported: ImportedKeymap(source: source, keymap: imp.keymap,
                              macros: imp.macros),
     translated: translated, mappings: mappings, report: imp.report,
-    ignoredOptions: ignoredOptions(imp))
+    ignoredOptions: ignoredOptions(imp),
+    settingItems: appliedOptions(imp))
 
 func sourcedSummary*(c: SourcedConfig): string =
   ## One status line: §6.3's *"a count, not a list"* — N of M — and, when
@@ -523,6 +528,8 @@ func sourcedSummary*(c: SourcedConfig): string =
     let first = c.report[0]
     result.add "; " & $c.report.len & " not translated, first at line " &
                $first.line & ": " & $first.reason
+  if c.settingItems.len > 0:
+    result.add "; " & $c.settingItems.len & " option setting(s) applied"
   if c.ignoredOptions.len > 0:
     result.add "; " & $c.ignoredOptions.len & " option setting(s) ignored " &
                "(no CodeTracer setting for them yet), first at line " &
@@ -544,6 +551,17 @@ proc prepareDerivation*(d: EditingDocument) =
   ## Cheap to repeat: a document already derived at these settings is a
   ## memo hit.
   discard initOpEnv(d.state.docText, d.keySettings, d.viewportRows)
+
+proc releaseDocument*(d: EditingDocument) =
+  ## The document is closed: the core forgets what it derived from it
+  ## (`operations.forgetDerivations`), which it otherwise keeps for a
+  ## possible switch back. The document itself is untouched.
+  forgetDerivations(d.state.docText)
+
+proc derivationsHeld*(d: EditingDocument): bool =
+  ## Whether the core still keeps something derived from `d`'s document:
+  ## what `releaseDocument` lets go of.
+  memoHolds(d.state.docText)
 
 var prepareSteps* = 0
   ## How many `prepareDerivationStep` calls ran: a host's slices.

@@ -19,6 +19,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -42,6 +47,11 @@ PARSED
   cmd = login
   loginDefaultOrg = some("acme")
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -65,6 +75,11 @@ PARSED
   cmd = login
   loginDefaultOrg = some("acme")
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -88,6 +103,11 @@ PARSED
   cmd = login
   loginDefaultOrg = some("acme")
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -111,6 +131,11 @@ PARSED
   cmd = login
   loginDefaultOrg = some("acme")
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -134,6 +159,11 @@ PARSED
   cmd = login
   loginDefaultOrg = some("acme")
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -157,6 +187,11 @@ PARSED
   cmd = login
   loginDefaultOrg = some("")
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -180,6 +215,11 @@ PARSED
   cmd = login
   loginDefaultOrg = some("")
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -203,6 +243,11 @@ PARSED
   cmd = login
   loginDefaultOrg = some("acme")
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -226,6 +271,11 @@ PARSED
   cmd = login
   loginDefaultOrg = some("-x")
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -249,6 +299,11 @@ PARSED
   cmd = login
   loginDefaultOrg = some("--x")
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -282,6 +337,11 @@ PARSED
   cmd = login
   loginDefaultOrg = some("acme")
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -315,6 +375,11 @@ PARSED
   cmd = login
   loginDefaultOrg = some("acme")
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -338,6 +403,11 @@ PARSED
   cmd = login
   loginDefaultOrg = some("acme")
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -381,6 +451,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = some("https://b.test")
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -404,6 +479,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = some("https://b.test")
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -427,6 +507,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = some("https://b.test")
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -450,6 +535,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = some("https://b.test")
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -473,6 +563,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = some("https://b.test")
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -496,6 +591,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = some("")
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -519,6 +619,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = some("")
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -542,6 +647,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = some("https://b.test")
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -565,6 +675,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = some("-x")
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -588,6 +703,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = some("--x")
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -621,6 +741,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = some("https://b.test")
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -654,6 +779,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = some("https://b.test")
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -677,6 +807,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = some("https://b.test")
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -790,6 +925,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end
@@ -813,6 +953,11 @@ PARSED
   cmd = login
   loginDefaultOrg = none
   loginBaseUrl = none
+  loginLicensingIssuer = none
+  loginLicensingClientId = none
+  loginLicensingAudience = none
+  loginLicensingCaFile = none
+  loginLicensingServer = none
 VALIDATED replayInteractive = false
 --- stderr
 --- end

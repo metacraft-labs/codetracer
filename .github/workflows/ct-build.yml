@@ -40,22 +40,31 @@ jobs:
     # Revisit once infra finds the slow host: metacraft-pm issue
     # 2026-11-17-one-garm-runner-ran-the-same-dev-shell-provisioning-eight-to-
     # fifteen-times-slower-than-its-siblings.md (recorded at 4ffa812).
-    timeout-minutes: 180
+    # 180, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    # Cut to 355: the check allows less than GitHub's own 360.
+    timeout-minutes: 355
     name: Build ct and the windowed GPUI shim (once per run)
     steps:
       - name: Generate CI token
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Read the isonim-gpui pin
         # The ONE pin this repo keeps for isonim-gpui is flake.lock's; the
@@ -113,6 +122,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
           # From the test lock, ci/test/siblings/repro.lock: the scenario lane builds
           # its runner and backend from these (ci/test/scenarios.sh).
           test-siblings: DemoVideoScript,DemoVideoScript-GuiAssert,GuiAssert
@@ -142,7 +156,7 @@ jobs:
 
       - name: Upload the build-once stall diagnostics
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: build-once-diagnostics
           path: ${{ runner.temp }}/build-once-diagnostics
@@ -162,6 +176,9 @@ jobs:
         # nix-runtime-closure.txt lists the store paths those binaries run
         # against, which a shard realises after unpacking: ct is linked
         # through repro's own Nix provisioning, not the dev shell's.
+        # The archive holds public builds only (ci/build/public-products.py).
+        # The emulator's library stays out; the jobs that restore the products
+        # build it (ci/build/emulator-library.sh).
         run: |
           nix develop .#devShells.x86_64-linux.default --command bash ci/build/record-runtime-closure.sh \
             src/build-debug-repro/nix-runtime-closure.txt \
@@ -169,14 +186,16 @@ jobs:
             ../isonim-gpui/rust/target/windowed/debug/libgpui_nim_shim.so \
             ../isonim-gpui/build/virtual-pointer
           cd ..
-          tar -czf "${RUNNER_TEMP}/ct-build-products.tar.gz" \
+          tar --exclude='*mcr_emulator*' -czf "${RUNNER_TEMP}/ct-build-products.tar.gz" \
             codetracer/src/build-debug-repro \
             isonim-gpui/rust/target/windowed/debug/libgpui_nim_shim.so \
             isonim-gpui/build/virtual-pointer
           ls -la "${RUNNER_TEMP}/ct-build-products.tar.gz"
+          cd "${GITHUB_WORKSPACE}"
+          nix develop .#devShells.x86_64-linux.default --command python3 ci/build/public-products.py "${RUNNER_TEMP}/ct-build-products.tar.gz"
 
       - name: Upload the products
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ct-build-products
           path: ${{ runner.temp }}/ct-build-products.tar.gz

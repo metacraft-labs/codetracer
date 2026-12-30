@@ -278,12 +278,11 @@ proc recordCrystal(scope: TestScope): ProviderResult[seq[
             ":" & getEnv("CRYSTAL_PATH")
           else:
             "")
-      buildCommand = "env CRYSTAL_PATH=" & quoteShell(crystalPath) & " " &
-          commandWithNixFallback(buildArgs, @CrystalNixPackages)
     createDir(buildRoot)
     writeFile(wrapper, "at_exit { |status| LibC._exit(status) }\n" &
         "require " & crystalStringLiteral(requirePath) & "\n")
-    let build = execCapturedShell(buildCommand, cwd = scope.projectRoot)
+    let build = execCaptured(argvWithNixFallback(buildArgs, @CrystalNixPackages),
+        cwd = scope.projectRoot, env = @["CRYSTAL_PATH=" & crystalPath])
     if build.exitCode != 0:
       return ProviderResult[seq[TestEvent]](
         diagnostics: @[diagnostic(dsError,

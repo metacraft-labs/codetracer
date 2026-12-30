@@ -70,16 +70,13 @@ on:
         required: true
         type: string
     secrets:
-      CI_TOKEN_PROVIDER_APP_ID:
-        # Optional because some repos hold the App ID as a repository VARIABLE
-        # rather than a secret; the steps fall back to
-        # vars.CI_TOKEN_PROVIDER_APP_ID. Callers pass `secrets: inherit`.
-        required: false
-      CI_TOKEN_PROVIDER_PRIVATE_KEY:
-        required: false
       ATTIC_TOKEN:
         # The private substituter's read token, for the dev shell. Reaches
         # this workflow through the caller's `secrets: inherit`.
+        required: false
+      ATTIC_PULL_TOKEN:
+        # The pull-only token of the same substituter, used in place of
+        # ATTIC_TOKEN when set; a pull request reads only this one.
         required: false
 
 permissions:
@@ -89,9 +86,12 @@ jobs:
   image-diff-downstream:
     runs-on: [self-hosted, linux, x64] # CIP-5 nix job
     name: codetracer image-diff consumers
+    # Not for a pull request from a fork: this is our own machine.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     # Realising the ci dev shell on a cold runner dominates; bounded so a hung
     # step frees the runner.
-    timeout-minutes: 60
+    # 60, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 300
 
     steps:
       - name: Plan the workspace layout
@@ -128,21 +128,13 @@ jobs:
             echo "ct-rev=${CT_REV}"
           } >>"${GITHUB_OUTPUT}"
 
-      - name: Mint installation token for cross-repo sibling access
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout the library under test (the workspace root)
         # `github.sha` inside a reusable workflow is the CALLER's commit: the
         # pushed commit, or the pull request's merge commit.
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ github.sha }}
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
           # setup-dev-env gives every later git call a credential; a second
           # persisted one makes GitHub refuse the request ("Duplicate header").
           persist-credentials: false
@@ -156,7 +148,7 @@ jobs:
           CT_DIR: ${{ steps.plan.outputs.ct-dir }}
           CT_REV: ${{ steps.plan.outputs.ct-rev }}
         with:
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
           working-directory: ${{ github.workspace }}
           run: |
             set -euo pipefail
@@ -198,20 +190,15 @@ jobs:
         # (clone-siblings skips an entry naming the triggering repository, and
         # an empty list would fall back to the caller's own
         # .github/sibling-repos).
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
         with:
           env-flavor: nix
-          gh-token: ${{ steps.ci_token.outputs.token }}
-          # With the App's id and key the credential broker re-mints the Nix
-          # GitHub credential in place if realising the dev shell outlives the
-          # token's hour.
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
-          app-private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          gh-token: ${{ github.token }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           # The substituter is private: without its token nix reads it
           # anonymously, gets 401 and builds the dev shell from source.
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
           siblings: |
             ${{ steps.plan.outputs.self }}
@@ -227,5 +214,6 @@ jobs:
         run: |
           set -euo pipefail
           cd "${CT_DIR}"
+          if [ -f ci/fetch-nim-source.sh ]; then bash ci/fetch-nim-source.sh; fi
           nix develop --no-update-lock-file '.?submodules=1#ci' --command \
             just test-image-diff-consumers --expect-image-diff-rev "${SELF_SHA}"

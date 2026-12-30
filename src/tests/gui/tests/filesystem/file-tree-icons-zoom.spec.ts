@@ -84,6 +84,10 @@ for (const fixture of [
       test.afterAll(() => rmSync(liveFolder, { recursive: true, force: true }));
     }
     test("Files icons keep their painted proportions at both zoom limits", async ({ ctPage }, testInfo) => {
+      if (fixture.name === "lazy Noir" && process.env.CODETRACER_SKIP_INFRA_TESTS === "1") {
+        testInfo.skip(true, "lazy Noir icon test requires Nim rebuild with .nr icon support");
+        return;
+      }
       const layout = new LayoutPage(ctPage);
       await layout.waitForFilesystemLoaded();
       const filesystem = (await layout.filesystemTabs(true))[0];

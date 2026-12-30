@@ -20,6 +20,7 @@
 ## For the exact field layout, see ``BPFParseConstants.cs`` in the EventSourcing repo
 ## and the ``bpftrace-collection.bt`` script.
 
+import ../../common/tool_lookup
 import std/[algorithm, json, os, osproc, posix, streams,
             strformat, strutils, tables, times]
 import nimcrypto/[sha2, hash]
@@ -154,9 +155,9 @@ proc detectBPFCapability*(): BPFCapability =
   # If using nix wrapper or local install with capabilities, test without sudo.
   if isNixManagedBpf() or isLocalBpfInstalled():
     try:
-      let testCmd = startProcess(bpftracePath,
+      let testCmd = startProcess(resolvedTool(bpftracePath),
                                  args = @["-e", "BEGIN { exit(); }"],
-                                 options = {poStdErrToStdOut, poUsePath})
+                                 options = {poStdErrToStdOut})
       let exitCode = waitForExit(testCmd)
       close(testCmd)
       if exitCode == 0:
@@ -167,10 +168,10 @@ proc detectBPFCapability*(): BPFCapability =
 
   # Try with passwordless sudo as a fallback.
   try:
-    let testCmd = startProcess("sudo",
+    let testCmd = startProcess(resolvedTool("sudo"),
                                args = @["-n", bpftracePath, "-e",
                                         "BEGIN { exit(); }"],
-                               options = {poStdErrToStdOut, poUsePath})
+                               options = {poStdErrToStdOut})
     let exitCode = waitForExit(testCmd)
     close(testCmd)
     if exitCode == 0:
@@ -266,13 +267,13 @@ proc startMonitor*(rootPid: int, scriptPath: string): BPFMonitor =
   let useSudo = not (isNixManagedBpf() or isLocalBpfInstalled())
 
   if useSudo:
-    result.process = startProcess("sudo",
+    result.process = startProcess(resolvedTool("sudo"),
       args = @[bpftracePath, "-f", "json", "-B", "none", scriptPath, $rootPid],
-      options = {poUsePath, poStdErrToStdOut})
+      options = {poStdErrToStdOut})
   else:
-    result.process = startProcess(bpftracePath,
+    result.process = startProcess(resolvedTool(bpftracePath),
       args = @["-f", "json", "-B", "none", scriptPath, $rootPid],
-      options = {poUsePath, poStdErrToStdOut})
+      options = {poStdErrToStdOut})
   result.running = true
 
   # Set the stdout pipe to non-blocking mode so that ``pollEvents`` can

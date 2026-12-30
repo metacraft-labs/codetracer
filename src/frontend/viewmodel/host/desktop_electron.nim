@@ -44,7 +44,8 @@ import ../platform/platform
 import ../platform/paths
 import ./node_certificate_host
 import ./main_process_wire
-import ../../../common/config_file_write
+import ../../../common/[config_file_write, git_own_directory_node,
+  git_own_settings, git_version_queue]
 
 # ---------------------------------------------------------------------------
 # Node and Electron bindings
@@ -93,6 +94,15 @@ proc electronUserConfigDir(): string =
 proc nodeExecFileSync(program: cstring; args: seq[cstring];
                       cwd: cstring; input: cstring): cstring
   {.importjs: "require('child_process').execFileSync(#, #, { cwd: (# || undefined), input: (# || undefined), encoding: 'utf8', windowsHide: true })".}
+
+proc nodeExecWithEnvSync(program: cstring; args: seq[cstring];
+                         env: seq[seq[cstring]]; cwd: cstring;
+                         input: cstring): cstring
+  {.importjs: "require('child_process').execFileSync(#, #, { env: Object.assign({}, process.env, Object.fromEntries(#)), cwd: (# || undefined), input: (# || undefined), encoding: 'utf8', windowsHide: true })".}
+
+proc envJs(env: openArray[tuple[key, value: string]]): seq[seq[cstring]] =
+  for (name, value) in env:
+    result.add @[cstring(name), cstring(value)]
 
 proc electronClipboardWrite(text: cstring)
   {.importjs: "require('electron').clipboard.writeText(#)".}
@@ -520,8 +530,8 @@ proc electronProcess*(profile: PlatformProfile): ProcessFacade =
     var args: seq[cstring] = @[]
     for a in spec.args: args.add a.cstring
     jsGuard:
-      let output = $nodeExecFileSync(
-        spec.command.cstring, args, spec.workingDir.cstring,
+      let output = $nodeExecWithEnvSync(
+        spec.command.cstring, args, envJs(spec.env), spec.workingDir.cstring,
         spec.stdinText.cstring)
       resolvedOk(ProcessRunResult(
         exit: ProcessExit(exitCode: 0, signalled: false),
@@ -644,16 +654,68 @@ proc gitReadLater[T](runner: AsyncContentGitRunner; repository: string;
   let shown = "git " & args.join(" ")
   jsGuard:
     settledLater(proc(settle: proc(value: PlatformOutcome[T])) =
-      runner(GitCall(argv: @["git"] & noIndexLockGitArgs(args), cwd: repository),
-        proc(reply: GitReply) {.closure, gcsafe.} =
-          {.cast(gcsafe).}:
-            if reply.exitCode == 0 and reply.complete:
-              settle(succeeded(parse(reply.stdout)))
+      proc start(line: GitCommandLine; directory = "") =
+        if gitRefusal().len > 0:
+          settle(failed[T](pkNotSupported, gitRefusal()))
+          return
+        if not line.ok:
+          removeOwnDirectory(directory)
+          settle(failed[T](pkFailed, shown & " failed", line.problem))
+          return
+        runner(GitCall(argv: @["git"] & noIndexLockGitArgs(line),
+                       cwd: repository, env: line.env),
+          proc(reply: GitReply) {.closure, gcsafe.} =
+            {.cast(gcsafe).}:
+              removeOwnDirectory(directory)
+              if reply.exitCode == 0 and reply.complete:
+                settle(succeeded(parse(reply.stdout)))
+              else:
+                settle(failed[T](pkFailed, shown & " failed",
+                  if reply.stderr.strip().len > 0: reply.stderr.strip()
+                  elif not reply.complete: "the output was more than could be captured"
+                  else: "exit " & $reply.exitCode)))
+      var own = ownSettings(args)
+      proc step() =
+        ## The questions of `git_own_settings`, one after the other, and the read.
+        let question = own.next
+        if not question.more:
+          let made = if own.problem.len > 0: (directory: "", problem: own.problem)
+                     else: makeOwnDirectory(own)
+          if made.problem.len > 0:
+            settle(failed[T](pkFailed, shown & " failed", made.problem))
+          else:
+            start(ownCommandLine(own, made.directory), made.directory)
+          return
+        runner(GitCall(argv: @["git"] & noIndexLockGitArgs(question.line),
+                       cwd: repository),
+          proc(reply: GitReply) {.closure, gcsafe.} =
+            {.cast(gcsafe).}:
+              if reply.exitCode < 0 or (reply.exitCode > 1 and reply.stderr.strip().len > 0):
+                # git's reason, or why there is no git.
+                settle(failed[T](pkFailed, shown & " failed", reply.stderr.strip()))
+              else:
+                own.told((code: (if reply.complete: reply.exitCode else: -1),
+                          output: reply.stdout))
+                step())
+      proc go() =
+        if comparesFiles(gckRead, args) and gitRefusal().len == 0: step()
+        else: start(gitCommandLineFor(gckRead, args))
+      if not needsGitVersion(gckRead, args):
+        go()
+      else:
+        afterGitVersion(
+          proc(done: proc(answer: GitAnswer; problem: string)) =
+            runner(GitCall(argv: @["git"] & noIndexLockGitArgs(gitVersionLine()),
+                           cwd: repository),
+              proc(reply: GitReply) {.closure, gcsafe.} =
+                {.cast(gcsafe).}:
+                  done((code: reply.exitCode, output: reply.stdout),
+                       reply.stderr.strip())),
+          proc(problem: string) =
+            if problem.len > 0:
+              settle(failed[T](pkFailed, shown & " failed", problem))
             else:
-              settle(failed[T](pkFailed, shown & " failed",
-                if reply.stderr.strip().len > 0: reply.stderr.strip()
-                elif not reply.complete: "the output was more than could be captured"
-                else: "exit " & $reply.exitCode))))
+              go()))
   do:
     resolvedErr[T](pkFailed, shown & " failed", errorText())
 
@@ -695,19 +757,57 @@ proc electronVcs*(profile: PlatformProfile): VcsFacade =
   ## facade's `runLater`, which does not block either.
   result = unavailableVcs(profile)
 
-  proc git(repository: string; args: seq[string]): PlatformOutcome[string] =
+  proc gitAs(kind: GitCallKind; repository: string;
+             args: seq[string]): PlatformOutcome[string] =
     ## Every git call this facade makes is built by `noIndexLockGitArgs`, so
     ## the pane's refresh never writes the index nor takes its lock
     ## (`platform/vcs.NoIndexLockGitOptions`).
-    var jsArgs: seq[cstring] = @[]
-    for a in noIndexLockGitArgs(args): jsArgs.add a.cstring
+    proc start(line: GitCommandLine; env: seq[tuple[key, value: string]]): string =
+      var jsArgs: seq[cstring] = @[]
+      for a in noIndexLockGitArgs(line): jsArgs.add a.cstring
+      $nodeExecWithEnvSync(cstring"git", jsArgs, envJs(env),
+                           repository.cstring, cstring"")
+    var why = ""
+    proc ask(question: GitCommandLine): GitAnswer =
+      try: (code: 0, output: start(question, gitCallEnv(gckRead, [])))
+      except:
+        why = errorText()
+        (code: 1, output: "")
+    var directory = ""
+    defer: removeOwnDirectory(directory)
+    var line = gitCommandLineOf(kind, args, question, ask(question))
+    if comparesFiles(kind, args) and not needsGitVersion(kind, args) and
+       gitRefusal().len == 0:
+      var own = ownSettings(args)
+      while own.next.more:
+        own.told(ask(own.next.line))
+      if own.problem.len == 0:
+        why = ""
+        let made = makeOwnDirectory(own)
+        directory = made.directory
+        why = made.problem
+        line = ownCommandLine(own, directory)
+      elif why.len == 0:
+        why = own.problem
+    if not line.ok or why.len > 0:
+      if kind == gckRead and gitRefusal().len > 0:
+        return failed[string](pkNotSupported, gitRefusal())
+      return failed[string](pkFailed, "git " & args.join(" ") & " failed",
+                            if why.len > 0: why else: line.problem)
     jsGuard:
-      succeeded($nodeExecFileSync(cstring"git", jsArgs, repository.cstring, cstring""))
+      succeeded(start(line, gitCallEnv(kind, args) & line.env))
     do:
       failed[string](pkFailed, "git " & args.join(" ") & " failed", errorText())
 
+  proc git(repository: string; args: seq[string]): PlatformOutcome[string] =
+    gitAs(gckRead, repository, args)
+  proc userGit(repository: string; args: seq[string]): PlatformOutcome[string] =
+    gitAs(gckUser, repository, args)
+
   result.isRepository = proc(path: string): PlatformFuture[PlatformOutcome[bool]] =
     let res = git(path, @["rev-parse", "--is-inside-work-tree"])
+    if gitRefusal().len > 0:
+      return resolvedErr[bool](pkNotSupported, gitRefusal())
     resolvedOk(res.ok and res.value.strip() == "true")
 
   # The three reads below settle later and share one runner and one outcome
@@ -814,27 +914,30 @@ proc electronVcs*(profile: PlatformProfile): VcsFacade =
 
   result.stage = proc(repository: string;
                       paths: seq[string]): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(repository, @["add", "--"] & paths)
+    let res = userGit(repository, @["add", "--"] & paths)
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
   result.unstage = proc(repository: string;
                         paths: seq[string]): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(repository, @["restore", "--staged", "--"] & paths)
+    let res = userGit(repository, @["restore", "--staged", "--"] & paths)
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
   result.discardChanges = proc(repository: string;
                                paths: seq[string]): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(repository, @["restore", "--"] & paths)
+    let res = userGit(repository, @["restore", "--"] & paths)
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
   result.applyPatch = proc(repository, patch: string;
                            reverse: bool): PlatformFuture[PlatformOutcome[Nothing]] =
     var jsArgs: seq[cstring] = @[]
-    for a in noIndexLockGitArgs(if reverse: @["apply", "--reverse", "-"]
-                                else: @["apply", "-"]):
+    for a in noIndexLockGitArgs(gitCommandLineFor(gckUser,
+                                if reverse: @["apply", "--reverse", "-"]
+                                else: @["apply", "-"])):
       jsArgs.add a.cstring
     jsGuard:
-      discard nodeExecFileSync(cstring"git", jsArgs, repository.cstring, patch.cstring)
+      discard nodeExecWithEnvSync(cstring"git", jsArgs,
+                                  envJs(gitCallEnv(gckUser, ["apply"])),
+                                  repository.cstring, patch.cstring)
       resolvedOk()
     do:
       resolvedErr[Nothing](pkConflict, "the patch did not apply", errorText())
@@ -844,7 +947,7 @@ proc electronVcs*(profile: PlatformProfile): VcsFacade =
     var args = @["commit", "-m", message]
     if authorName.len > 0 and authorEmail.len > 0:
       args.add "--author=" & authorName & " <" & authorEmail & ">"
-    let res = git(repository, args)
+    let res = userGit(repository, args)
     if not res.ok:
       return resolved(failed[VcsCommit](res.error))
     let head = git(repository, @["rev-parse", "HEAD"])
@@ -853,16 +956,16 @@ proc electronVcs*(profile: PlatformProfile): VcsFacade =
     resolvedOk(VcsCommit(id: head.value.strip(), subject: message))
 
   result.initRepository = proc(path: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(path, @["init", "-q"])
+    let res = userGit(path, @["init", "-q"])
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
   result.fetch = proc(repository, remote: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(repository, @["fetch", remote])
+    let res = userGit(repository, @["fetch", remote])
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
   result.push = proc(repository, remote,
                      refspec: string): PlatformFuture[PlatformOutcome[Nothing]] =
-    let res = git(repository, @["push", remote, refspec])
+    let res = userGit(repository, @["push", remote, refspec])
     if res.ok: resolvedOk() else: resolved(failed[Nothing](res.error))
 
 # ---------------------------------------------------------------------------

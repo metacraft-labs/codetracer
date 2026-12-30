@@ -94,7 +94,7 @@ use crate::expr_loader::ExprLoader;
 use crate::flow_preloader::FlowPreloader;
 use crate::in_memory_trace_reader::InMemoryTraceReader;
 use crate::materialized_source::open_materialized_trace;
-use crate::task::{CoreTrace, FlowMode, FlowViewUpdate, RRTicks, TraceKind};
+use crate::task::{CoreTrace, FlowMode, FlowViewUpdate, Loop, LoopIterationSteps, Position, RRTicks, TraceKind};
 use crate::trace_reader::TraceReader;
 
 use super::json::{
@@ -446,7 +446,14 @@ fn convert_flow(
 /// `first`/`last` at `NO_POSITION` that every view update carries whether or
 /// not the function has a loop — so it is skipped rather than exported as a
 /// loop spanning line -1.
-fn record_loops(acc: &mut FileAcc, view: &FlowViewUpdate) {
+///
+/// `header_lines` gives the lines of the header of the loop registered at a
+/// line (`ExprLoader::loop_header_lines`).
+fn record_loops(
+    acc: &mut FileAcc,
+    view: &FlowViewUpdate,
+    header_lines: impl Fn(Position) -> Option<std::ops::Range<i64>>,
+) {
     for (index, entry) in view.loops.iter().enumerate() {
         if entry.first.0 < 0 || entry.last.0 < 0 {
             continue;
@@ -466,8 +473,21 @@ fn record_loops(acc: &mut FileAcc, view: &FlowViewUpdate) {
         });
         // Several executions of the same function share one loop; the review
         // reports the total across them.
-        record.total_iterations += entry.iteration.0.max(0) as u32;
+        let passes = view.loop_iteration_steps.get(index).map_or(&[][..], Vec::as_slice);
+        record.total_iterations += rounds_run(entry, passes, header_lines(entry.first));
     }
+}
+
+/// How many rounds of the loop `entry` ran; `Loop.iteration` is the index of
+/// its last pass, not a count. A pass that visited only the loop's header is
+/// a check that let no round run. That can't be told for a loop on one line,
+/// nor for one without a header the recorder steps on: there every pass counts.
+fn rounds_run(entry: &Loop, passes: &[LoopIterationSteps], header: Option<std::ops::Range<i64>>) -> u32 {
+    let ran = |pass: &&LoopIterationSteps| match &header {
+        Some(header) if entry.first < entry.last => pass.table.keys().any(|&line| !header.contains(&(line as i64))),
+        _ => true,
+    };
+    passes.iter().filter(ran).count() as u32
 }
 
 /// Build the call tree of one recording, breadth-first, up to `budget` nodes.
@@ -1000,7 +1020,10 @@ fn collect_one(
             continue;
         }
         let acc = &mut accumulators[file_index];
-        record_loops(acc, view);
+        let path = PathBuf::from(&view.location.path);
+        record_loops(acc, view, |first| {
+            flow_preloader.expr_loader.loop_header_lines(first, &path)
+        });
         acc.flow.push(convert_flow(
             view,
             &function_key,
@@ -1136,5 +1159,48 @@ mod structure_cap_tests {
         // one produces a degenerate budget.
         assert_eq!(structure_caps(0), (2, 8));
         assert_eq!(structure_caps(usize::MAX), (8, 256));
+    }
+}
+
+#[cfg(test)]
+mod loop_count_tests {
+    use super::{FileAcc, record_loops};
+    use crate::task::{FlowViewUpdate, Iteration, Loop, LoopIterationSteps, Position};
+
+    /// The rounds reported for one execution of a loop on lines 3 to `last`,
+    /// given the lines each of its passes visited.
+    fn rounds(last: i64, header: Option<std::ops::Range<i64>>, passes: &[&[usize]]) -> u32 {
+        let mut view = FlowViewUpdate::new(Default::default());
+        view.loops.push(Loop {
+            first: Position(3),
+            last: Position(last),
+            registered_line: Position(3),
+            iteration: Iteration(passes.len() as i64 - 1),
+            ..Default::default()
+        });
+        let table = |lines: &&[usize]| lines.iter().map(|&line| (line, 0)).collect();
+        view.loop_iteration_steps
+            .push(passes.iter().map(|p| LoopIterationSteps { table: table(p) }).collect());
+        let mut acc = FileAcc::default();
+        record_loops(&mut acc, &view, |_| header.clone());
+        let once = acc.loops[&(3, last as u32)].total_iterations;
+        record_loops(&mut acc, &view, |_| header.clone());
+        assert_eq!(acc.loops[&(3, last as u32)].total_iterations, 2 * once);
+        once
+    }
+
+    #[test]
+    fn a_loop_counts_the_rounds_that_ran() {
+        assert_eq!(rounds(6, Some(3..4), &[&[3, 4]]), 1);
+        assert_eq!(rounds(6, Some(3..4), &[&[3, 4], &[3, 4], &[3]]), 2, "the last check");
+        assert_eq!(rounds(6, Some(3..4), &[&[3]]), 0, "never entered");
+        assert_eq!(rounds(6, Some(3..4), &[&[3], &[3]]), 0, "reached twice, never entered");
+        assert_eq!(rounds(6, Some(3..5), &[&[3, 4]]), 0, "a header on two lines");
+    }
+
+    #[test]
+    fn a_loop_without_lines_beside_its_header_counts_its_passes() {
+        assert_eq!(rounds(6, None, &[&[3], &[3, 4]]), 2, "a Ruby block");
+        assert_eq!(rounds(3, Some(3..4), &[&[3], &[3]]), 2, "a loop on one line");
     }
 }

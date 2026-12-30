@@ -189,7 +189,7 @@ found", for a binary that is obviously installed.
 |---|---|---|
 | `codetracer.yml:5516` (`test-ui-tests`, ct-mcr) | `PATH="$PATH:/usr/bin"` | `3ac64e9f2` |
 | `codetracer.yml:3727` (`dmg-build`) | `PATH="$PATH:/usr/bin:/usr/sbin"` | `5f6ab33ce` |
-| `codetracer.yml:4252` (`dmg-lib-check`) | `PATH="$PATH:/usr/bin"` | `bf7bfd54d` |
+| `codetracer.yml` (`dmg-build`, unpacking the dmg) | `PATH="$PATH:/usr/bin"` | `bf7bfd54d` |
 | `codetracer.yml:5590` (`test-ui-tests`, build-once) | `PATH="$PATH:/usr/bin"` | `bed00876f` |
 
 **Append, never prepend** — the devShell toolchain must keep winning; the point

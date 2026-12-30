@@ -13,7 +13,7 @@
 # cry wolf on every normal run:
 #   origin-dap-windows-nightly, origin-dap-macos-nightly  (schedule/dispatch)
 #   create-release                                        (tag-only)
-#   push-to-attic, build-and-deploy-docs                  (main-only)
+#   push-to-attic, build-docs, publish-docs               (branch-scoped)
 #
 # Pure publication side-effects (push-gpg-public-key, push-install-script,
 # push-tag) are also omitted: they ship artifacts, they do not provide test
@@ -42,9 +42,6 @@ dev-build
 nix-build
 appimage-build
 dmg-build
-appimage-lib-check
-appimage-cross-distro
-dmg-lib-check
 
 # --- test suites -----------------------------------------------------
 test-non-gui

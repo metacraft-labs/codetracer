@@ -65,7 +65,7 @@ type
       ## "" for a role that tints text rather than painting a mark.
 
 const
-  PermittedMerges*: array[25, (SemanticRole, SemanticRole, string)] = [
+  PermittedMerges*: array[28, (SemanticRole, SemanticRole, string)] = [
     (srChromeText, srEditorText,
      "PLAT-51: the omnibox's text is the EDITOR's foreground" &
      " (`editor/theme/rule/default`, Commands-And-Omnibox.md 'Omnibox colours" &
@@ -157,7 +157,19 @@ const
      " ui/border/primary."),
     (srBorderMenu, srDividerStrip,
      "A dropdown's frame and the strip-coloured divider: told apart by their" &
-     " glyphs as above, and by colour on every colour rung.")]
+     " glyphs as above, and by colour on every colour rung."),
+    (srEditorWhitespace, srSyntaxPlain,
+     "Rendered whitespace (`editor.renderWhitespace`) and plain text: the" &
+     " whitespace marks are told apart by their GLYPH (`·`, `→`; `.`, `>` on" &
+     " ASCII), never by colour alone, so on a monochrome rung they may take" &
+     " the plain text's ink. Colour rungs draw them in the faint mark token."),
+    (srEditorWhitespace, srSyntaxIdentifier,
+     "Rendered whitespace and an identifier: as above — an identifier is" &
+     " plain text's ink on a monochrome rung, and the mark is told by its" &
+     " glyph."),
+    (srEditorWhitespace, srSyntaxVariable,
+     "Rendered whitespace and a variable: as above — a variable is plain" &
+     " text's ink on a monochrome rung, and the mark is told by its glyph.")]
     ## Pairs of roles in one group that share an appearance at some tier ON
     ## PURPOSE, each with the argument for it. The COUNT is asserted by
     ## `app/tests/test_degraded_style_tables.nim`.

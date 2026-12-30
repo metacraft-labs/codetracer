@@ -32,11 +32,11 @@ const
     ## A version is one line; the bound only keeps a chatty recorder from
     ## filling memory.
 
-proc recorderVersionLine*(exe: string,
-                          timeoutMs = RecorderVersionProbeTimeoutMs,
-                          args: seq[string] = @[]): string =
-  ## The first non-empty line, stripped, that ``<exe> <args> --version`` prints
-  ## when it exits 0 within ``timeoutMs``; "" otherwise -- when ``exe`` is
+proc recorderAnswer*(exe, question: string,
+                     timeoutMs = RecorderVersionProbeTimeoutMs,
+                     args: seq[string] = @[]): string =
+  ## What ``<exe> <args> <question>`` prints, stdout first, when it exits 0
+  ## within ``timeoutMs``; "" otherwise -- when ``exe`` is
   ## not an executable file, cannot be started, does not answer in time
   ## (it is killed with its process group), is killed by a signal, or exits
   ## non-zero (what a failing ``--version`` prints is an error, not a
@@ -49,7 +49,7 @@ proc recorderVersionLine*(exe: string,
     if fpUserExec notin getFilePermissions(exe):
       return ""
     var child = launchProcess(commandSpec(
-      argv = @[exe] & args & @["--version"],
+      argv = @[exe] & args & @[question],
       stdoutLimit = RecorderVersionCaptureLimit,
       stderrLimit = RecorderVersionCaptureLimit,
       createProcessGroup = true))
@@ -58,10 +58,17 @@ proc recorderVersionLine*(exe: string,
     if done.timedOut or not done.exited or done.exitCode != 0:
       return ""
     # POSIX launches merge stderr into stdout; a backend that keeps them
-    # apart still has its version looked for in both, stdout first.
-    for line in (done.stdout & "\n" & done.stderr).splitLines():
-      if line.strip().len > 0:
-        return line.strip()
+    # apart still has its answer looked for in both, stdout first.
+    return done.stdout & "\n" & done.stderr
   except CatchableError:
     discard
+  ""
+
+proc recorderVersionLine*(exe: string,
+                          timeoutMs = RecorderVersionProbeTimeoutMs,
+                          args: seq[string] = @[]): string =
+  ## The first non-empty line, stripped, of the answer to ``--version``.
+  for line in recorderAnswer(exe, "--version", timeoutMs, args).splitLines():
+    if line.strip().len > 0:
+      return line.strip()
   ""

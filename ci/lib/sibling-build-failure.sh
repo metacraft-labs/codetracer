@@ -45,13 +45,23 @@ report_sibling_build_failure() {
 	# script's output.  In BUILD_SIBLINGS_VERBOSE=1 mode the row names no log,
 	# because the build was streamed into <build-siblings-output> itself.
 	local -a logs=()
+	local kept=0
 	while IFS= read -r row; do
 		log="${row##* — see }"
 		[[ $log != "$row" && -s $log ]] || continue
+		# build-siblings.sh's output_stays_in_its_log: named above, not quoted.
+		if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+			case "${log##*/}" in
+			codetracer-native-backend* | codetracer-native-recorder* | codetracer-visual-replay*)
+				kept=1
+				continue
+				;;
+			esac
+		fi
 		logs+=("$log")
 	done < <(grep -E '^\s+FAIL\s' "$out" || true)
 
-	if [[ ${#logs[@]} -eq 0 ]]; then
+	if [[ ${#logs[@]} -eq 0 && $kept -eq 0 ]]; then
 		echo "---- last $lines lines of $out (no per-repo build log found) ----" >&2
 		tail -n "$lines" "$out" | sed 's/^/  | /' >&2
 		echo "---- end of $out ----" >&2

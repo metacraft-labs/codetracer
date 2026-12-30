@@ -264,16 +264,7 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
 
       # Step 4: Agent Harbor (all platforms, requires root for Linux).
       if conf.installAgentHarbor:
-        reporter.report(
-          stepAgentHarbor, statusStarted,
-          "Installing Agent Harbor")
-        let ahResult = installAgentHarbor()
-        if ahResult.isErr:
-          reporter.report(stepAgentHarbor, statusFailed, ahResult.error)
-        else:
-          reporter.report(
-          stepAgentHarbor, statusCompleted,
-          "Agent Harbor installed")
+        agentHarborStep(reporter)
       else:
         reporter.report(
           stepAgentHarbor, statusSkipped,
@@ -447,7 +438,8 @@ proc runInitial*(conf: CodetracerConf; uiSelection: string = "") =
     #   # eventually enable?
     #   # downloadCommand(conf.traceRegistryId)
     of StartupCommand.build:
-      discard build(conf.buildProgramPath, conf.buildOutputPath)
+      discard build(conf.buildProgramPath, conf.buildOutputPath,
+                    recorderRequired = false)
     of StartupCommand.record:
       discard record(
         conf.recordLang, conf.recordOutputFolder,

@@ -29,7 +29,7 @@
 ##   6. A splitter drag does what `RowOrColumn`'s splitter handlers do: the
 ##      frame names each splitter's container and place; the drag's limits
 ##      are the pixels either side less the total of each side's OWN
-##      children's minimums (a pane's 200 px on the desktop per tab of a
+##      children's minimums (a pane's 50 px on the desktop per tab of a
 ##      stack or for a bare pane, GoldenLayout's default per child of a nested
 ##      row or column: 10 px across a row, 0 down a column); the
 ##      offset is clamped to them; on release the two children share their
@@ -351,14 +351,16 @@ suite "dock_tree_ops: splitters":
     ck clampSplitter(-1000.0, lim) == -380.0
     ck clampSplitter(37.5, lim) == 37.5
 
-  test "on the desktop every pane holds 200 px, one per tab":
+  test "on the desktop every pane holds 50 px, one per tab":
+    # `DesktopDockDimensions.componentMinSize` is `MIN_STACK_PX` (50 px).
+    # Two tabs before hold 100 px of their 400, the pane after 50 of its 600.
     let s = stack([pane(paneState), pane(paneCalltrace)], weight = 40.0)
     let root = row([s, pane(paneEventLog, weight = 60.0)])
     let frame = dockFrame(root, 1004, 600)
     let span = splitterSpan(frame, splittersOf(frame)[0])
     let lim = splitterLimits(root, span, DesktopDockDimensions)
-    ck lim.lo == 0.0
-    ck lim.hi == 400.0
+    ck lim.lo == -300.0
+    ck lim.hi == 550.0
 
   test "a nested row or column counts its container's default per child":
     let col = column([pane(paneState), pane(paneEventLog), pane(paneCalltrace)],
@@ -368,9 +370,9 @@ suite "dock_tree_ops: splitters":
     let span = splitterSpan(frame, splittersOf(frame)[0])
     let lim = splitterLimits(root, span, DesktopDockDimensions)
     ck lim.lo == -float(span.beforePx - 30)
-    ck lim.hi == float(span.afterPx - 200)
+    ck lim.hi == float(span.afterPx - 50)
 
-  test "a pane's 200 px holds down a column too":
+  test "a pane's 50 px holds down a column too":
     let root = column([pane(paneState, weight = 30.0),
                        pane(paneEventLog, weight = 70.0)])
     let frame = dockFrame(root, 800, 1004)
@@ -378,8 +380,8 @@ suite "dock_tree_ops: splitters":
     ck not span.horizontal
     ck span.beforePx == 300 and span.afterPx == 700
     let lim = splitterLimits(root, span, DesktopDockDimensions)
-    ck lim.lo == -100.0
-    ck lim.hi == 500.0
+    ck lim.lo == -250.0
+    ck lim.hi == 650.0
 
   test "a column's default minimum is 0":
     var glDims = DesktopDockDimensions
@@ -393,17 +395,18 @@ suite "dock_tree_ops: splitters":
     ck lim.hi == float(span.afterPx)
 
   test "a side under its minimum pushes the splitter away (unordered limits)":
-    # Three tabs need 600 px and have 300: the lower limit is +300, and
+    # Three tabs need 150 px and have 100: the lower limit is +50, and
     # GoldenLayout applies it before the upper one.
     let s = stack([pane(paneState), pane(paneCalltrace), pane(paneScratchpad)],
-                  weight = 30.0)
-    let root = column([s, pane(paneEventLog, weight = 70.0)])
+                  weight = 10.0)
+    let root = column([s, pane(paneEventLog, weight = 90.0)])
     let frame = dockFrame(root, 800, 1004)
     let span = splitterSpan(frame, splittersOf(frame)[0])
+    ck span.beforePx == 100 and span.afterPx == 900
     let lim = splitterLimits(root, span, DesktopDockDimensions)
-    ck lim.lo == 300.0
-    ck lim.hi == 500.0
-    ck clampSplitter(-50.0, lim) == 300.0
+    ck lim.lo == 50.0
+    ck lim.hi == 850.0
+    ck clampSplitter(-50.0, lim) == 50.0
 
   test "a release shares the two sides' size at the release point":
     let a = stack([pane(paneState)], weight = 40.0)

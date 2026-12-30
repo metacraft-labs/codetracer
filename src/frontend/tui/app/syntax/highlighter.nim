@@ -132,6 +132,9 @@ type
     entryContext*: string
       ## The tokenizer state the window starts in (PLAT-47 B4): the same text
       ## entered from a different state is coloured differently.
+    tabSize*: int
+      ## The columns a tab draws in (`editor.tabSize`): the spans are in
+      ## cells, so the same text at another tab size is cut elsewhere.
 
   HighlighterCache* = ref object
     ## `(path, generation, digest, window)` -> spans, BOUNDED.
@@ -504,7 +507,8 @@ proc tomlByteSpans(tree: Tree): seq[ByteSpan] =
   finally:
     ts_tree_cursor_delete(addr c)
 
-proc treeSitterSpans(grammar: GrammarId; lines: seq[string]):
+proc treeSitterSpans(grammar: GrammarId; lines: seq[string];
+                     tabSize = DefaultColumnPolicy.tabSize):
     seq[seq[SyntaxSpan]] =
   ## Parse the whole window at once and project each leaf onto its line.
   ##
@@ -565,8 +569,8 @@ proc treeSitterSpans(grammar: GrammarId; lines: seq[string]):
         let localEnd = min(e, hi) - lo
         if localEnd > localStart:
           perLine[i].add SyntaxSpan(
-            startCell: cellOffsetAtByte(lines[i], localStart),
-            endCell: cellOffsetAtByte(lines[i], localEnd),
+            startCell: cellOffsetAtByte(lines[i], localStart, tabSize),
+            endCell: cellOffsetAtByte(lines[i], localEnd, tabSize),
             class: cls)
       inc i
   for i in 0 ..< lines.len:
@@ -576,7 +580,8 @@ proc treeSitterSpans(grammar: GrammarId; lines: seq[string]):
 # Tier 2: the desktop's own tokenizers (`lexical.nim`), as cell spans
 # ---------------------------------------------------------------------------
 
-proc spansOfTokens(line: string; tokens: seq[MonarchToken]): seq[SyntaxSpan] =
+proc spansOfTokens(line: string; tokens: seq[MonarchToken];
+                   tabSize = DefaultColumnPolicy.tabSize): seq[SyntaxSpan] =
   var raw: seq[SyntaxSpan] = @[]
   for i, t in tokens:
     let stop = if i + 1 < tokens.len: tokens[i + 1].start else: line.len
@@ -585,23 +590,26 @@ proc spansOfTokens(line: string; tokens: seq[MonarchToken]): seq[SyntaxSpan] =
     let cls = classForMonacoToken(t.tokenType)
     if cls == tcPlain:
       continue
-    raw.add SyntaxSpan(startCell: cellOffsetAtByte(line, t.start),
-                       endCell: cellOffsetAtByte(line, min(stop, line.len)),
+    raw.add SyntaxSpan(startCell: cellOffsetAtByte(line, t.start, tabSize),
+                       endCell: cellOffsetAtByte(line, min(stop, line.len),
+                                                 tabSize),
                        class: cls)
   mergeSpans(raw)
 
 proc lexicalLineSpans*(lexer: LexerId; line: string;
-                       context: var string): seq[SyntaxSpan] =
+                       context: var string;
+                       tabSize = DefaultColumnPolicy.tabSize): seq[SyntaxSpan] =
   ## One line classified as the desktop's Monaco classifies it, starting in
   ## `context` and leaving `context` as the line leaves it.
-  spansOfTokens(line, monacoLineTokens(lexer, line, context))
+  spansOfTokens(line, monacoLineTokens(lexer, line, context), tabSize)
 
 # ---------------------------------------------------------------------------
 # The public entry point
 # ---------------------------------------------------------------------------
 
 proc highlightWindow*(path: string; firstLine: int; lines: seq[string];
-                      entryContext = ""): FileHighlight =
+                      entryContext = "";
+                      tabSize = DefaultColumnPolicy.tabSize): FileHighlight =
   ## Classify `lines` (line `firstLine` onwards) of `path`. Never raises for a
   ## path this module does not recognise: the answer is `hmNone` and no spans.
   ##
@@ -609,6 +617,9 @@ proc highlightWindow*(path: string; firstLine: int; lines: seq[string];
   ## (`lexerContexts`); "" means the file's initial state, which is right for
   ## a window that starts at line 1 and the best that can be done for one
   ## whose provider supplied no context.
+  ##
+  ## `tabSize` is the columns a tab draws in, which the cells are counted by
+  ## (`editor.tabSize`, the pane's draw policy).
   result = FileHighlight(
     mode: modeForPath(path),
     grammar: grammarForPath(path),
@@ -621,13 +632,13 @@ proc highlightWindow*(path: string; firstLine: int; lines: seq[string];
     for i in 0 ..< lines.len:
       result.lines[i] = @[]
   of hmTreeSitter:
-    result.lines = treeSitterSpans(result.grammar, lines)
+    result.lines = treeSitterSpans(result.grammar, lines, tabSize)
   of hmLexical:
     result.lines = newSeq[seq[SyntaxSpan]](lines.len)
     var context =
       if entryContext.len > 0: entryContext else: initialContext(result.lexer)
     for i, line in lines:
-      result.lines[i] = lexicalLineSpans(result.lexer, line, context)
+      result.lines[i] = lexicalLineSpans(result.lexer, line, context, tabSize)
 
 proc spansForLine*(h: FileHighlight; line: int): seq[SyntaxSpan] =
   ## The spans of one 1-based line, or none when it is outside the window.
@@ -656,32 +667,34 @@ proc newHighlighterCache*(): HighlighterCache =
 
 proc highlightKey*(path: string; sourceGeneration: int; sourceDigest: string;
                    firstLine: int; lines: seq[string];
-                   entryContext = ""): HighlightKey =
+                   entryContext = "";
+                   tabSize = DefaultColumnPolicy.tabSize): HighlightKey =
   var textLen = 0
   for line in lines:
     textLen += line.len + 1
   HighlightKey(path: path, sourceGeneration: sourceGeneration,
                sourceDigest: sourceDigest, firstLine: firstLine,
                textLen: textLen, textHash: textChecksum(lines),
-               entryContext: entryContext)
+               entryContext: entryContext, tabSize: tabSize)
 
 proc highlight*(cache: HighlighterCache; path: string; sourceGeneration: int;
                 sourceDigest: string; firstLine: int;
-                lines: seq[string]; entryContext = ""): FileHighlight =
+                lines: seq[string]; entryContext = "";
+                tabSize = DefaultColumnPolicy.tabSize): FileHighlight =
   ## The cached spans for this window of this revision, parsing only on a miss.
   ##
   ## This is the proc CTUI-5's latency gate is measured through, and
   ## `parseCount` is what makes "measured on the cached path" checkable rather
   ## than asserted.
   if cache.isNil:
-    return highlightWindow(path, firstLine, lines, entryContext)
+    return highlightWindow(path, firstLine, lines, entryContext, tabSize)
   inc cache.lookupCount
   let key = highlightKey(path, sourceGeneration, sourceDigest, firstLine, lines,
-                         entryContext)
+                         entryContext, tabSize)
   if cache.entries.hasKey(key):
     return cache.entries[key]
   inc cache.parseCount
-  result = highlightWindow(path, firstLine, lines, entryContext)
+  result = highlightWindow(path, firstLine, lines, entryContext, tabSize)
   cache.entries[key] = result
   cache.order.add key
   while cache.order.len > MaxCachedWindows:

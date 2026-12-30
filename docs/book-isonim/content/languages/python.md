@@ -16,14 +16,15 @@ Record Python scripts, test suites, and web servers on Linux using `codetracer_p
 
 ## 1. Install the Python recorder in your environment
 
-Install `codetracer_python_recorder` inside the virtual environment that runs your project:
+`codetracer_python_recorder` has to be installed inside the virtual environment that runs your project. The recorder that is on PyPI today is too old for this version of CodeTracer. Python recording needs a newer one, which comes with the next release.
+
+Check what `ct` finds:
 
 ```sh
-pip install codetracer_python_recorder
 ct doctor python
 ```
 
-`ct doctor python` prints which interpreter `ct` resolves and confirms that `codetracer_python_recorder` is importable. To target a specific virtual environment without activating it, set `CODETRACER_PYTHON_INTERPRETER`:
+`ct doctor python` prints which interpreter `ct` resolves and whether `ct record` can use its `codetracer_python_recorder`. To target a specific virtual environment without activating it, set `CODETRACER_PYTHON_INTERPRETER`:
 
 ```sh
 export CODETRACER_PYTHON_INTERPRETER=/path/to/venv/bin/python

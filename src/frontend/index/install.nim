@@ -1,10 +1,9 @@
 import
   std / [ async, jsffi, json, os, sequtils, strutils ],
-  results,
   electron_vars,
   ../lib/[ jslib, electron_lib ],
   ../[ types ],
-  ../../common/[ paths, ct_logging, config_file_write ]
+  ../../common/[ paths, ct_logging, config_file_write, install_prompt ]
 
 type
   InstallResponseKind* {.pure.} = enum Ok, Problem, Dismissed
@@ -15,6 +14,8 @@ type
       discard
     of Problem:
       message*: string
+
+proc installOffer*(): InstallBoxes
 
 var
   installResponseResolve: proc(response: InstallResponse)
@@ -33,7 +34,9 @@ proc createInstallSubwindow*(): js =
           "nodeIntegration": true,
           "contextIsolation": false,
           "webviewTag": false,
-          "spellcheck": false
+          "spellcheck": false,
+          "additionalArguments": [
+            cstring(OfferArgument & installOffer().stepNames.join(","))]
         },
         "frame": false,
         "transparent": false,
@@ -74,101 +77,112 @@ proc onDismissCtFrontend*(sender: js, dontAskAgain: bool) {.async.} =
   if not installResponseResolve.isNil:
     installResponseResolve(InstallResponse(kind: InstallResponseKind.Dismissed))
 
-proc forwardJsonLine(line: cstring) =
-  ## Parses a JSON progress line from ``ct install --json`` and forwards
-  ## it to the install dialog subwindow as an IPC step event.
-  ## Non-JSON lines (from sub-processes) are silently ignored.
-  let lineStr = $line
-  if lineStr.len == 0 or lineStr[0] != '{':
-    return  # Skip non-JSON output from sub-processes.
+proc tellDialog(data: JsObject) =
+  if not installDialogWindow.isNil:
+    installDialogWindow.webContents.send("CODETRACER::ct-install-status", data)
 
-  try:
-    let parsed = parseJson(lineStr)
-    let stepData = js{
-      "kind": cstring"step",
-      "step": cstring(parsed["step"].getStr),
-      "status": cstring(parsed["status"].getStr),
-      "message": cstring(parsed["message"].getStr),
-    }
-    if not installDialogWindow.isNil:
-      installDialogWindow.webContents.send(
-        "CODETRACER::ct-install-status",
-        stepData)
-  except JsonParsingError:
-    discard  # Ignore malformed JSON.
+type StepReports = ref object
+  ## What the dialog has been told of the steps.
+  hidden: seq[string]   ## steps whose reports aren't passed on
+  open: string          ## the step that has started and not ended, or ""
+  done: seq[string]     ## those that ended, one way or the other
+  allWell: bool
+  anyCompleted: bool
+
+proc report(reports: StepReports; step, status, message: string) =
+  if step in reports.hidden:
+    return
+  if status == "started":
+    reports.open = step
+  else:
+    if reports.open == step: reports.open = ""
+    reports.done.add step
+    if status in ["failed", StatusCancelled]: reports.allWell = false
+    if status == "completed": reports.anyCompleted = true
+  tellDialog(js{
+    "kind": cstring"step",
+    "step": cstring(step),
+    "status": cstring(status),
+    "message": cstring(message),
+  })
+
+proc forwarder(reports: StepReports): proc(line: cstring) =
+  ## Passes the JSON progress lines of ``ct install --json`` on to the dialog.
+  ## Other lines come from the programs it starts and are ignored.
+  result = proc(line: cstring) =
+    let text = $line
+    if not text.startsWith("{"):
+      return
+    try:
+      let parsed = parseJson(text)
+      reports.report(parsed["step"].getStr, parsed["status"].getStr,
+                     parsed["message"].getStr)
+    except CatchableError:
+      discard  # Ignore malformed JSON.
+
+proc existsHere(path: string): bool = fs.existsSync(cstring(path))
+
+proc variable(name: cstring): string =
+  let value = nodeProcess.env[name]
+  if value.isNil or value.toJs.isUndefined: "" else: $value
+
+proc installOffer*(): InstallBoxes =
+  ## The boxes that the prompt has for this installation.
+  offeredBoxes(
+    linux = $nodeProcess.platform == "linux",
+    hasBpfPrograms = existsHere(codetracerPrefix & "/share/monitor.bpf.o"),
+    fromAppImage = variable("APPIMAGE").len > 0,
+    ctOnPath = findOnPath("ct", variable("PATH"), codetracerPrefix & "/bin",
+                          existsHere).len > 0)
+
+proc isTrue(value: JsObject): bool {.importjs: "(# === true)".}
+
+proc tickedBoxes(response: js): InstallBoxes =
+  ## Only a real `true` ticks a box; a text such as "false" doesn't.
+  proc on(name: cstring): bool = isTrue(response[name])
+  InstallBoxes(path: on("path"), desktop: on("desktop"), bpf: on("bpf"),
+               agentHarbor: on("agent-harbor"))
 
 proc onInstallCtFrontend*(sender: js, response: js) {.async.} =
-  # Step 1: Non-privileged install (PATH + desktop file).
-  # BPF and Agent Harbor are excluded — they require privilege elevation
-  # and are handled in step 2 via pkexec.
-  var args = @[
-    cstring"install",
-    cstring"--no-bpf",
-    cstring"--no-agent-harbor",
-    cstring"--json",
-  ]
+  let offered = installOffer()
+  let boxes = both(tickedBoxes(response), offered)
+  let reports = StepReports(allWell: true)
 
-  if response["desktop"].to(bool):
-    args.add(cstring"--desktop")
+  # Step 1, as the user: everything but BPF. Of BPF this run can only say that it
+  # was skipped, and a box that wasn't shown needs no line.
+  for step in ["path", "desktop", "bpf", "agent-harbor"]:
+    if step notin offered.stepNames or (step == "bpf" and boxes.bpf):
+      reports.hidden.add step
+  let run = await readProcessOutputStreaming(
+    codetracerExe, userArguments(boxes).mapIt(cstring(it)), reports.forwarder)
+  let isOk = run.exitCode == 0
+  if not isOk and reports.allWell:
+    # It ended without saying which step failed, or never started.
+    reports.report(
+      (if reports.open.len > 0: reports.open else: "ct install"), "failed",
+      (if run.spawnError.len > 0: $run.spawnError
+       else: "it ended with exit status " & $run.exitCode))
 
-  if response["path"].to(bool):
-    args.add(cstring"--path")
-
-  let res = await readProcessOutputStreaming(
-    codetracerExe.cstring,
-    args,
-    forwardJsonLine)
-
-  var isOk = res.isOk
-
-  # Step 2: Privileged install (BPF + Agent Harbor) via pkexec.
-  # Both require root: BPF for setcap, Agent Harbor for package installation.
-  # A single pkexec invocation covers both, so the user only sees one
-  # password prompt.
-  when defined(linux):
-    let needsBpf = not response["bpf"].isNil and response["bpf"].to(bool)
-    let needsAH =
-      not response["agent-harbor"].isNil and
-      response["agent-harbor"].to(bool)
-
-    if isOk and (needsBpf or needsAH):
-      var privArgs = @[
-        codetracerExe.cstring,
-        cstring"install",
-        cstring"--no-path",
-        cstring"--no-desktop",
-        cstring"--json",
-      ]
-      if needsBpf:
-        privArgs.add(cstring"--bpf")
-      else:
-        privArgs.add(cstring"--no-bpf")
-      if needsAH:
-        privArgs.add(cstring"--agent-harbor")
-      else:
-        privArgs.add(cstring"--no-agent-harbor")
-
-      let privRes = await readProcessOutputStreaming(
-        cstring"pkexec", privArgs, forwardJsonLine)
-      if not privRes.isOk:
-        # Privileged setup failure is non-fatal; PATH install still succeeded.
-        echo "Warning: privileged install via pkexec failed."
+  # Step 2, as the administrator: BPF, which needs root for setcap.
+  if isOk and boxes.bpf:
+    reports.hidden = @["path", "desktop", "agent-harbor"]
+    reports.report("bpf", "started", "")
+    let pkexec = findOnPath(AdministratorProgram, variable("PATH"), "", existsHere)
+    var problem = administratorProblem(-1, "it is not installed")
+    if pkexec.len > 0:
+      let privileged = await readProcessOutputStreaming(
+        cstring(pkexec),
+        (@[$codetracerExe] & administratorArguments()).mapIt(cstring(it)),
+        reports.forwarder)
+      problem = administratorProblem(privileged.exitCode, $privileged.spawnError)
+    if "bpf" notin reports.done:
+      reports.report("bpf", problem.status, problem.message)
 
   # Send completion event to the subwindow.
-  let doneData = js{
-    "kind": cstring"done",
-    "status": if isOk: cstring"ok" else: cstring"problem",
-  }
-
-  if not installDialogWindow.isNil:
-    installDialogWindow.webContents.send(
-      "CODETRACER::ct-install-status",
-      doneData)
-  else:
-    if isOk:
-      echo "Installation complete."
-    else:
-      echo "Installation encountered errors."
+  let ending = promptResult(reports.allWell, reports.anyCompleted)
+  tellDialog(js{"kind": cstring"done", "status": cstring(ending)})
+  if installDialogWindow.isNil:
+    echo "Installation prompt: ", ending
 
 proc isCtInstalled*(config: Config): bool =
   when defined(server):

@@ -80,7 +80,13 @@ description: |
   (declare a from-source dependency in ``repro.nim``, relock, and it is
   cloned here with no list to edit).
 
-  THE CREDENTIAL. Not every build input is public: ``codetracer-image-diff``
+  THE CREDENTIAL. A caller gives either ``gh-token``, a ready-made token, or
+  ``app-id`` and ``private-key``. With ``gh-token`` the action uses that token
+  for the clone and for the job's later steps, mints none and starts no
+  refresher; it wins when both are given. The rest of this section is about
+  the App credentials.
+
+  Not every build input is public: ``codetracer-image-diff``
   is a private repository, and ``repro.nim`` uses it, so the clone needs a
   token. The action mints that token itself, from the ``app-id`` and
   ``private-key`` inputs (the per-repo App secrets), and only AFTER it has
@@ -192,15 +198,30 @@ inputs:
       mints the clone's installation token itself, after it has realised the
       dev shell, so the token is fresh when git uses it (see "THE CREDENTIAL"
       above). A composite action cannot read secrets, so it arrives as an
-      input. Required: codetracer-image-diff, a build input, is a private
-      repository, and an empty value fails the mint rather than clone
-      anonymously.
-    required: true
+      input. Required, with private-key, unless gh-token is given: with
+      neither, the action fails in its first step rather than clone
+      anonymously. Not used when gh-token is given.
+    required: false
+    default: ""
   private-key:
     description: >
       The GitHub App private key (the CI_TOKEN_PROVIDER_PRIVATE_KEY secret).
       See app-id.
-    required: true
+    required: false
+    default: ""
+  gh-token:
+    description: >
+      A ready-made GitHub token, in place of app-id and private-key. The
+      clone uses it, and later steps get it wherever the job stores its
+      token. It wins over the App credentials when both are given: the action
+      then mints no token and starts no refresher, and `repositories` is not
+      used. The token needs `contents: read` on every private repository the
+      clone reads, and has to be valid until the clone ends, which is after
+      this action has realised the dev shell: realise that shell first, then
+      mint the token right before this action. Renewing it is up to the
+      caller.
+    required: false
+    default: ""
   repositories:
     description: >
       The metacraft-labs repositories the job's tokens may read, separated by
@@ -250,6 +271,18 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Check that there is a credential
+      shell: bash
+      env:
+        HAS_TOKEN: ${{ inputs.gh-token != '' }}
+        HAS_APP: ${{ inputs.app-id != '' && inputs.private-key != '' }}
+      run: |
+        if [ "$HAS_TOKEN" = true ]; then
+          echo "provision-repro-lock-siblings: using the caller's gh-token; no App token is minted"
+        elif [ "$HAS_APP" != true ]; then
+          echo "::error::provision-repro-lock-siblings: pass gh-token, or both app-id and private-key." >&2
+          exit 1
+        fi
     - name: Resolve the codetracer checkout
       shell: bash
       env:
@@ -294,7 +327,9 @@ runs:
     # new `nix` process reads. The runner ends it with the job. grep, sed and
     # awk come from the shell below because a nix-darwin runner has none on
     # its PATH outside the dev shell.
+    # Only with the App credentials: a caller's gh-token is not renewed here.
     - name: Keep the token fresh for the rest of the job
+      if: ${{ inputs.gh-token == '' }}
       shell: bash
       working-directory: ${{ inputs.codetracer-dir || github.workspace }}
       env:
@@ -314,25 +349,14 @@ runs:
     # input the evaluation reaches only late (it builds as it evaluates) got
     # "401 Bad credentials" 81 minutes in (codetracer-python-recorder's
     # tarball, macOS, run 43765077986). Best effort: a Nix without
-    # `flake prefetch-inputs` fetches them lazily, as before.
+    # `flake prefetch-inputs` fetches them lazily, as before, and so it does
+    # with a private input that `repositories` leaves out.
     - name: Realise the CI dev shell
       shell: bash
       working-directory: ${{ inputs.codetracer-dir || github.workspace }}
       run: |
-        # A fetch that fails on the network (run 43996043232, GPUI shard 19:
-        # "Could not resolve host: github.com" from one garm VM) is retried,
-        # three attempts in all, 30 s then 60 s apart; nix's own retry inside a
-        # download lasts seconds, not the minute a resolver hiccup can.
-        retry_net() {
-          local attempt
-          for attempt in 1 2 3; do
-            "$@" && return 0
-            [ "$attempt" = 3 ] && return 1
-            echo "::warning::'$*' failed (attempt $attempt of 3); retrying in $((attempt * 30)) s" >&2
-            sleep $((attempt * 30))
-          done
-        }
-        retry_net nix flake prefetch-inputs || echo "nix flake prefetch-inputs failed or is unsupported; inputs are fetched lazily" >&2
+        bash "${CT_PROVISION_DIR}/ci/prefetch-flake-inputs.sh"
+        bash "${CT_PROVISION_DIR}/ci/fetch-nim-source.sh"
         # GC ROOTS FOR THE JOB'S DEV SHELLS, in RUNNER_TEMP (the runner empties
         # it when the job ends). `nix develop --command` replaces itself with
         # the command, so the store paths a long build runs from are rooted by
@@ -342,22 +366,26 @@ runs:
         # std/private/osseps`). The sibling dev shells the job enters root
         # themselves the same way, under CT_GCROOT_DIR
         # (ci/test/dev-shell-gcroot-test.sh).
+        # Retries, and builds no more at once than the container's memory holds.
+        realise="${CT_PROVISION_DIR}/ci/realise-within-memory.sh"
         roots="$RUNNER_TEMP/ct-gcroots"
         mkdir -p "$roots"
         echo "CT_GCROOT_DIR=$roots" >>"$GITHUB_ENV"
-        retry_net nix develop .#ci --profile "$roots/codetracer-ci" --command true
+        bash "$realise" nix develop .#ci --profile "$roots/codetracer-ci" --command true
         if [ "${{ inputs.root-default-shell }}" = true ]; then
-          retry_net nix develop --profile "$roots/codetracer-default" --command true
+          bash "$realise" nix develop --profile "$roots/codetracer-default" --command true
         fi
 
     # The clone's own token, minted only now, so that its hour starts after
-    # the slow part. The caller's job token cannot be used: it was minted in
+    # the slow part. The token of a caller's first step would not do: it was minted in
     # the job's first step, before Nix was installed, and has been ageing
     # through all of the setup since. The next step is the clone itself, and
     # nothing may be put between the two
-    # (ci/test/sibling-provisioning-test.sh holds that order).
+    # (ci/test/sibling-provisioning-test.sh holds that order). Skipped when the
+    # caller gave a gh-token.
     - name: Mint the clone's installation token
       id: sibling_token
+      if: ${{ inputs.gh-token == '' }}
       uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
       with:
         app-id: ${{ inputs.app-id }}
@@ -383,7 +411,7 @@ runs:
     - name: Clone the lock-pinned dependency siblings
       uses: metacraft-labs/metacraft-github-actions/git-auth@a190f3a8b37c5a239d88b8c964b6d13f64fbaa0d
       with:
-        gh-token: ${{ steps.sibling_token.outputs.token }}
+        gh-token: ${{ inputs.gh-token || steps.sibling_token.outputs.token }}
         working-directory: ${{ inputs.codetracer-dir || github.workspace }}
         run: |
           # The selector uses bash builtins only: it runs outside the dev
@@ -448,8 +476,14 @@ runs:
       shell: bash
       working-directory: ${{ inputs.codetracer-dir || github.workspace }}
       env:
-        NEW_TOKEN: ${{ steps.sibling_token.outputs.token }}
+        NEW_TOKEN: ${{ inputs.gh-token || steps.sibling_token.outputs.token }}
+        GIVEN_TOKEN: ${{ inputs.gh-token }}
       run: |
+        # setup-dev-env's git credential helper for later steps reads this
+        # variable; a caller's gh-token goes there too.
+        if [ -n "$GIVEN_TOKEN" ] && [ -n "${MCL_COMPAT_GITHUB_TOKEN:-}" ]; then
+          echo "MCL_COMPAT_GITHUB_TOKEN=$GIVEN_TOKEN" >>"$GITHUB_ENV"
+        fi
         nix develop .#ci --command \
           bash "${CT_PROVISION_DIR}/.github/actions/refresh-github-token/refresh.sh"
 

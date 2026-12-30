@@ -105,6 +105,27 @@ else
 	fi
 fi
 
+# `ct test` takes no recorder from a checkout in or beside the project, so the
+# native and the JavaScript one built above are named by their variables (the
+# Ruby suite names its own). The dev shell names the native one too, but only
+# if it was built before the shell was entered. A value from outside is kept.
+native_cli="$(dirname "$repo_root")/codetracer-native-recorder/ct_cli/ct_cli"
+if [ -z "${CODETRACER_CT_MCR_CMD:-}" ] && [ -x "$native_cli" ]; then
+	export CODETRACER_CT_MCR_CMD="$native_cli"
+fi
+echo "ct-providers: native recorder: ${CODETRACER_CT_MCR_CMD:-none; m11_native_languages_test will fail}"
+
+# The JavaScript one is a program that runs the sibling's CLI through node.
+js_cli="$(dirname "$repo_root")/codetracer-js-recorder/packages/cli/dist/index.js"
+if [ -z "${CODETRACER_JS_RECORDER_PATH:-}" ] && [ -f "$js_cli" ]; then
+	js_recorder="$cache_root/ct-providers-js-recorder/codetracer-js-recorder"
+	mkdir -p "$(dirname "$js_recorder")"
+	printf '#!/bin/sh\nexec node %q "$@"\n' "$js_cli" >"$js_recorder"
+	chmod 755 "$js_recorder"
+	export CODETRACER_JS_RECORDER_PATH="$js_recorder"
+fi
+echo "ct-providers: JavaScript recorder: ${CODETRACER_JS_RECORDER_PATH:-none; js_providers_test will fail}"
+
 # ---------------------------------------------------------------------------
 # Step 2 — compile + run each provider suite.
 #

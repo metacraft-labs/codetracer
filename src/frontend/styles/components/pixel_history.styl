@@ -141,6 +141,13 @@ PH_LINE = 0.0625rem solid colors-ui-border-secondary
     &.failed
       ds-badge-type('error')
 
+  // D-139: on a row that changes colour the pill steps darker, so it keeps
+  // its edge (the row's hover and chosen greys are next to the pill's).
+  .pixel-history-entry:hover,
+  .pixel-history-entry.selected
+    .pixel-history-pass
+      ds-badge-on-row()
+
   // Pre, Shader, Post: they wrap, never cut a value short.
   .pixel-history-colors
     display: flex

@@ -5,10 +5,14 @@
 ## credentials; pipeline producer steps `start`/`attach`/`exec`/`finish`/`run`/`log`
 ## also accept CI runner tokens via `CODETRACER_TOKEN` / `--token`).
 
+import ../../common/[command_start, tool_lookup]
 import std/[json, options, os, osproc, posix, streams,
             strformat, strtabs, strutils, sysrand, tables, times]
+import ../cli/ct_cli_texts
 import ../online_sharing/[api_client, remote_config]
 import ../utilities/zip
+from ../../common/git_args import args, ok, GitCallKind
+from ../../common/git_process_env import gitProcessEnv, nativeGitLine
 from ../utilities/bounded_http import newPrivateTempDir
 import ci_state, ci_api_client, ci_safe_file, mcl_credentials, bpf_monitor
 when defined(linux):
@@ -171,13 +175,16 @@ proc formatBytesShort(b: int64): string =
   return fmt"{b.float / (1024.0 * 1024.0):.1f} MB"
 
 proc detectGitInfo(dir: string): tuple[repo, commit, branch: string] =
-  let gitExe = findExe("git")
+  let gitExe = findTool("git")
   if gitExe.len == 0:
     return ("", "", "")
 
   proc runGit(args: seq[string]): string =
     try:
-      let cmd = startProcess(gitExe, args = args, workingDir = dir,
+      let line = nativeGitLine(dir, args)
+      if not line.ok: return ""
+      let cmd = startProcess(gitExe, args = line.args, workingDir = dir,
+                             env = gitProcessEnv(gckRead, args),
                              options = {poStdErrToStdOut})
       let output = cmd.outputStream.readAll().strip()
       let exitCode = waitForExit(cmd)
@@ -984,11 +991,20 @@ proc ciTokenCommand*(auth: MclAuthResolution,
 # Producer commands: start, attach, exec, finish, run, log
 # ---------------------------------------------------------------------------
 
+proc sayWhatMonitoringSends() =
+  ## On standard error, before the first request of the run and before the
+  ## command starts.
+  try: stderr.writeLine(MonitorProcessesHelp)
+  except IOError: discard
+
 proc ciStartCommand*(token, baseUrl: string,
                      repo, commit, branch, baseCommit,
                      label: Option[string],
                      monitorProcesses: bool,
                      tenantId: string = "") =
+  if monitorProcesses:
+    sayWhatMonitoringSends()
+
   if hasActiveRun():
     echo "Warning: overwriting existing active CI run."
     clearState()
@@ -1064,9 +1080,9 @@ proc ciTraceFileName*(program, recordingId: string): string =
 
 proc recordingCt(): string =
   ## The `ct` that `ct ci exec --record` records with: `ct` on PATH, as
-  ## `startProcess(poUsePath)` resolves it, so the recording is looked up in
+  ## `ciExecCommand` starts it, so the recording is looked up in
   ## the trace store it was written to. This `ct` when none is on PATH.
-  result = findExe("ct")
+  result = findTool("ct")
   if result.len == 0:
     result = getAppFilename()
 
@@ -1156,8 +1172,12 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
                     args: seq[string], record: bool,
                     monitorProcesses: bool = false,
                     uploadDeadlineMs = 0,
-                    answerLimitMs = 0, silencePauseMs = SilencePauseMs): int =
+                    answerLimitMs = 0, silencePauseMs = SilencePauseMs;
+                    monitoringAnnounced = false): int =
+  ## ``monitoringAnnounced``: the caller has said already what monitoring sends.
   var state = loadState()
+  if monitorProcesses and not monitoringAnnounced:
+    sayWhatMonitoringSends()
   var client = initApiClient(baseUrl)
   defer: client.close()
 
@@ -1166,10 +1186,10 @@ proc ciExecCommand*(token, baseUrl: string, program: string,
 
   let recordRunKey = if record: newRecordRunKey() else: 0'i64
 
-  let process = startProcess(actualProgram, args = actualArgs,
+  let process = startProcess(commandToStart(actualProgram), args = actualArgs,
                              env = (if record: envForRecording(recordRunKey)
                                     else: nil),
-                             options = {poUsePath, poStdErrToStdOut})
+                             options = CommandStartOptions + {poStdErrToStdOut})
   let pid = processID(process)
   let startTime = epochTime()
 
@@ -1393,7 +1413,7 @@ proc ciRunCommand*(token, baseUrl: string,
   var exitCode = 1
   try:
     exitCode = ciExecCommand(token, baseUrl, program, args, record,
-                             monitorProcesses)
+                             monitorProcesses, monitoringAnnounced = true)
   except CatchableError as e:
     echo fmt"Error during exec: {e.msg}"
     exitCode = 1

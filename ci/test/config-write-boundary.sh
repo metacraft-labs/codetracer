@@ -79,6 +79,7 @@ ROUTED_WRITERS=(
 	src/frontend/gpui/layout_memory.nim
 	src/frontend/host/plugin_processes.nim
 	src/frontend/index/config.nim
+	src/frontend/index/editor_setting_state.nim
 	src/frontend/index/facade_endpoint.nim
 	src/frontend/index/install.nim
 	src/frontend/index/keybindings.nim
@@ -90,6 +91,7 @@ ROUTED_WRITERS=(
 	src/frontend/tui/host/terminal_cache.nim
 	src/frontend/viewmodel/host/desktop_electron.nim
 	src/frontend/viewmodel/host/desktop_native.nim
+	src/frontend/viewmodel/host/editor_settings_preference.nim
 	src/frontend/viewmodel/host/icons_preference.nim
 	src/frontend/viewmodel/host/keybindings_file.nim
 	src/frontend/viewmodel/host/keymap_preference.nim

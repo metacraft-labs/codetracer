@@ -92,6 +92,14 @@ showMinimap: true
 #   wordWrapPersistence: ephemeral | persistent
 #     whether a file's toggle is remembered across restarts (in the state
 #     directory, beside the remembered layouts) or lasts for the session
+#   tabSize: columns per tab stop, and the indent size with insertSpaces
+#   insertSpaces: Tab and indentation insert spaces
+#   detectIndentation: a file's own indentation decides the two above
+#   cursorSurroundingLines: lines kept between the caret and the window's edge
+#   lineNumbers: on | off | relative
+#   renderWhitespace: none | boundary | selection | trailing | all
+#   matchBrackets: always | near | never
+#   occurrencesHighlight: off | singleFile
 editor:
   wordWrap: "off"
   wordWrapColumn: 80
@@ -128,6 +136,14 @@ editor:
     showKeymapMode: true
   lowLevel:
     demangleNimIdentifiers: true
+  tabSize: 4
+  insertSpaces: true
+  detectIndentation: true
+  cursorSurroundingLines: 0
+  lineNumbers: "on"
+  renderWhitespace: "selection"
+  matchBrackets: "always"
+  occurrencesHighlight: "singleFile"
 
 # # you can use KEY+OTHER
 # # use PageUp, PageDown, CTRL, ALT, SHIFT

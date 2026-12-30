@@ -103,6 +103,11 @@ type
       ## A plugin's source marker that names no glyph of its own (the
       ## extension's `markers` contribution), drawn in the gutter.
       ## An action's later lines.
+    grWhitespaceSpace = "whitespace space"
+      ## A rendered space (`editor.renderWhitespace`): Monaco's `·`. Under
+      ## ambiguous-wide the middle dot is two cells, so the ASCII `.`.
+    grWhitespaceTab = "whitespace tab"
+      ## A rendered tab, on its first cell: Monaco's `→`.
 
   GlyphColumn* = enum
     gcolExtended = "extended"
@@ -185,7 +190,9 @@ const
     grShellOk:             ["●",      "●",    "*",   "*"],
     grShellError:          ["✕",      "x",    "x",   "✕"],
     grShellRange:          ["│",      "│",    "|",   "|"],
-    grPluginMarker:        ["▶",      "►",    ">",   "▸"]]
+    grPluginMarker:        ["▶",      "►",    ">",   "▸"],
+    grWhitespaceSpace:     ["·",      "·",    ".",   "."],
+    grWhitespaceTab:       ["→",      "→",    ">",   ">"]]
 
   DefaultGlyphs* = GlyphProfile()
     ## Extended, narrow, classic: the screen before profiles.

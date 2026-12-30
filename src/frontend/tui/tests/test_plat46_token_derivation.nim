@@ -156,6 +156,10 @@ proc buildProbe(scratchTree, tokensNim, root: string): string =
   # constant every front-end shares.
   copyFile(root / "src" / "frontend" / "styles" / "contrast_floors.nim",
            scratchTree / "src" / "frontend" / "styles" / "contrast_floors.nim")
+  # ...and the editor marks' interim tokens (whitespace, the bracket pair,
+  # occurrences), which its whitespace role reads.
+  copyFile(root / "src" / "frontend" / "styles" / "editor_mark_tokens.nim",
+           scratchTree / "src" / "frontend" / "styles" / "editor_mark_tokens.nim")
   copyFile(tokensNim,
            scratchTree / "src" / "frontend" / "styles" / "generated" /
              "design_tokens.nim")

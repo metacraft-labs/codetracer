@@ -160,6 +160,8 @@ DOCS_ENV_SCRUB=(
 	-u DOCS_DEPLOY_BRANCH
 	-u DOCS_DEPLOY_BASELINE
 	-u DOCS_DEPLOY_REMOTE
+	-u DEPLOY_TOKEN
+	-u GITHUB_SHA
 )
 
 # Run docs.sh as a dry run against a baseline, leaving the staged tree behind.
@@ -666,6 +668,172 @@ else
 	assert_identical "$TEST_ROOT/published-before2/nightly" "$PUB/nightly" "the published /nightly"
 	assert_identical "$TEST_ROOT/published-before2/old" "$PUB/old" "the published /old"
 	assert_root_identical "$TEST_ROOT/published-before2" "$PUB" "the published root"
+fi
+
+# --- 7. building and publishing as two steps --------------------------------
+
+# $1 = phase, then env assignments. The build is stubbed for `build` only:
+# `publish` has to find what it needs by itself, as in CI.
+run_phase() {
+	local phase="$1"
+	shift
+	local -a stub=()
+	[ "$phase" != "build" ] || stub=(DOCS_DEPLOY_SKIP_BUILD=1)
+	(
+		cd "$TEST_ROOT/repo"
+		env "${DOCS_ENV_SCRUB[@]}" "${stub[@]}" DOCS_DEPLOY_REMOTE="$REMOTE_URL" "$@" bash "$DOCS_SH" "$phase"
+	) >"$TEST_ROOT/run.log" 2>&1
+}
+published_tip() { git -C "$BARE" rev-parse gh-pages; }
+
+# $1 label, $2 expected message, $3 phase, then env assignments: the phase
+# fails for that reason and gh-pages has not moved.
+assert_phase_refused() {
+	local label="$1" expect="$2" phase="$3" rc=0 before
+	shift 3
+	before="$(published_tip)"
+	run_phase "$phase" "$@" || rc=$?
+	if [ "$rc" = "0" ]; then
+		fail "$label: accepted (exit 0)"
+	elif ! grep -qF "$expect" "$TEST_ROOT/run.log"; then
+		fail "$label: refused, but not for the stated reason (wanted '$expect')"
+		sed 's/^/        /' "$TEST_ROOT/run.log" >&2
+	elif [ "$(published_tip)" != "$before" ]; then
+		fail "$label: refused, but gh-pages moved"
+	else
+		pass "$label is refused"
+	fi
+}
+
+begin "build publishes nothing, publish publishes that build"
+make_fake_repo "$TEST_ROOT/repo"
+echo "<html>built in a step of its own</html>" >"$TEST_ROOT/repo/docs/book-isonim/public/index.html"
+NIGHTLY=(DOCS_DEPLOY_CHANNEL=nightly DOCS_DEPLOY_BRANCH=dev GITHUB_SHA=aaaa)
+RELEASED=(DOCS_DEPLOY_CHANNEL=released DOCS_DEPLOY_BRANCH=stable GITHUB_SHA=aaaa)
+assert_phase_refused "publishing with no build" "run 'docs.sh build' first" publish "${NIGHTLY[@]}"
+tip="$(published_tip)"
+if run_phase build "${NIGHTLY[@]}" && [ "$(published_tip)" = "$tip" ]; then
+	pass "the build step leaves gh-pages alone"
+else
+	fail "the build step failed or moved gh-pages"
+	sed 's/^/        /' "$TEST_ROOT/run.log" >&2
+fi
+assert_phase_refused "a build for another channel" "run 'docs.sh build' first" publish "${RELEASED[@]}"
+assert_phase_refused "a build of another commit" "run 'docs.sh build' first" publish "${NIGHTLY[@]}" GITHUB_SHA=bbbb
+
+# A git setting the build could have left in the user's file: it would send the
+# push, and the token in its address, to another repository.
+git init -q --bare "$TEST_ROOT/elsewhere.git"
+mkdir -p "$TEST_ROOT/home"
+git config --file "$TEST_ROOT/home/.gitconfig" "url.file://$TEST_ROOT/elsewhere.git.insteadOf" "$REMOTE_URL"
+if run_phase publish "${NIGHTLY[@]}" HOME="$TEST_ROOT/home" &&
+	assert_identical "$BOOK" "$(checkout_published)/nightly" "the published /nightly" &&
+	[ -z "$(git -C "$TEST_ROOT/elsewhere.git" for-each-ref)" ]; then
+	pass "a rewritten address in the user's git settings is not followed"
+else
+	fail "publish failed, or followed the user's git settings"
+	sed 's/^/        /' "$TEST_ROOT/run.log" >&2
+fi
+
+begin "no build while the write token is there"
+rc=0
+(
+	cd "$TEST_ROOT/repo"
+	env "${DOCS_ENV_SCRUB[@]}" DEPLOY_TOKEN=x DOCS_DEPLOY_REMOTE="$REMOTE_URL" "${NIGHTLY[@]}" bash "$DOCS_SH" build
+) >"$TEST_ROOT/run.log" 2>&1 || rc=$?
+if [ "$rc" != "0" ] && grep -qF "refusing to build while DEPLOY_TOKEN is set" "$TEST_ROOT/run.log"; then
+	pass "docs.sh build with DEPLOY_TOKEN is refused"
+else
+	fail "docs.sh build ran with DEPLOY_TOKEN set (exit $rc)"
+fi
+
+begin "a built tree cannot lead the publishing step elsewhere"
+echo "untouched" >"$TEST_ROOT/outside"
+PUBLIC="$TEST_ROOT/repo/docs/book-isonim/public"
+hostile() {
+	# $1 label, $2 expected message, $3 channel (nightly|released), then a
+	# command that spoils a fresh build.
+	local label="$1" expect="$2" channel="$3"
+	shift 3
+	local -a as=("${NIGHTLY[@]}")
+	[ "$channel" != "released" ] || as=("${RELEASED[@]}")
+	make_fake_repo "$TEST_ROOT/repo"
+	run_phase build "${as[@]}" || fail "$label: the stubbed build failed"
+	"$1"
+	assert_phase_refused "$label" "$expect" publish "${as[@]}"
+}
+odd="links, special files or a .git"
+link_file() { ln -sf "$TEST_ROOT/outside" "$PUBLIC/robots.txt"; }
+link_dir() { ln -s "$TEST_ROOT" "$PUBLIC/assets/up"; }
+git_dir() { git init -q "$PUBLIC" && git -C "$PUBLIC" config core.hooksPath "$TEST_ROOT/hooks"; }
+git_deep() { mkdir -p "$PUBLIC/assets/.GIT"; }
+a_pipe() { mkfifo "$PUBLIC/pipe"; }
+whole_link() { mv "$PUBLIC" "$TEST_ROOT/moved-public" && ln -s "$TEST_ROOT/moved-public" "$PUBLIC"; }
+other_channel() { mkdir "$PUBLIC/nightly" && echo x >"$PUBLIC/nightly/index.html"; }
+old_link() { ln -s "$TEST_ROOT/outside" "$TEST_ROOT/repo/docs/book/book-old/x.html"; }
+hostile "a link in place of robots.txt" "$odd" released link_file
+hostile "a link to a directory" "$odd" nightly link_dir
+hostile "a .git at the top" "$odd" released git_dir
+hostile "a .GIT further down" "$odd" nightly git_deep
+hostile "a named pipe" "$odd" nightly a_pipe
+hostile "a link in the old book" "$odd" released old_link
+hostile "a build folder that is a link" "reached through a link" nightly whole_link
+hostile "another channel's directory" "which it does not own" released other_channel
+if [ "$(cat "$TEST_ROOT/outside")" = "untouched" ]; then
+	pass "nothing was written through a link"
+else
+	fail "a file outside the staging tree was changed"
+fi
+make_fake_repo "$TEST_ROOT/repo"
+if run_phase build "${RELEASED[@]}" && run_phase publish "${RELEASED[@]}"; then
+	pass "positive control: the unspoiled released build is published"
+else
+	fail "the unspoiled released build was refused"
+	sed 's/^/        /' "$TEST_ROOT/run.log" >&2
+fi
+
+begin "the publishing job takes the build from a folder outside its checkout"
+make_fake_repo "$TEST_ROOT/repo"
+echo "<html>built by the job before</html>" >"$PUBLIC/index.html"
+run_phase build "${NIGHTLY[@]}" || fail "the stubbed build failed"
+BUILT="$TEST_ROOT/built"
+rm -rf "$BUILT"
+mv "$TEST_ROOT/repo/docs" "$BUILT"
+mkdir -p "$TEST_ROOT/repo/docs"
+if run_phase publish "${NIGHTLY[@]}" DOCS_DEPLOY_BUILT="$BUILT" &&
+	assert_identical "$BUILT/book-isonim/public" "$(checkout_published)/nightly" "the published /nightly"; then
+	pass "the downloaded build is published"
+else
+	fail "the downloaded build was not published"
+	sed 's/^/        /' "$TEST_ROOT/run.log" >&2
+fi
+ln -s "$TEST_ROOT/outside" "$BUILT/book-isonim/public/x.html"
+assert_phase_refused "a link in the downloaded build" "$odd" publish "${NIGHTLY[@]}" DOCS_DEPLOY_BUILT="$BUILT"
+rm "$BUILT/book-isonim/public/x.html"
+mkdir "$BUILT/book-isonim/public/.git"
+assert_phase_refused "a .git in the downloaded build" "$odd" publish "${NIGHTLY[@]}" DOCS_DEPLOY_BUILT="$BUILT"
+rmdir "$BUILT/book-isonim/public/.git"
+
+begin "a link already on gh-pages is not written through"
+# robots.txt, CNAME and .nojekyll are written, and subtrees replaced, by name
+# in the fetched tree.
+git clone -q -b gh-pages "$REMOTE_URL" "$TEST_ROOT/plant"
+for planted in CNAME robots.txt pr; do
+	git -C "$TEST_ROOT/plant" fetch -q origin gh-pages
+	git -C "$TEST_ROOT/plant" reset -q --hard origin/gh-pages
+	good="$(git -C "$TEST_ROOT/plant" rev-parse HEAD)"
+	rm -rf "${TEST_ROOT:?}/plant/$planted"
+	ln -s "$TEST_ROOT/outside" "$TEST_ROOT/plant/$planted"
+	git -C "$TEST_ROOT/plant" add -A
+	git -C "$TEST_ROOT/plant" -c user.name=t -c user.email=t@example.invalid commit -q --no-gpg-sign -m "plant $planted"
+	git -C "$TEST_ROOT/plant" push -q origin HEAD:gh-pages
+	assert_phase_refused "a planted link '$planted'" "gh-pages holds links" publish "${NIGHTLY[@]}" DOCS_DEPLOY_BUILT="$BUILT"
+	git -C "$BARE" update-ref refs/heads/gh-pages "$good"
+done
+if [ "$(cat "$TEST_ROOT/outside")" = "untouched" ]; then
+	pass "nothing was written through it"
+else
+	fail "a file outside the staging tree was changed"
 fi
 
 echo

@@ -1,4 +1,5 @@
 import std/os
+from ../process_exec import nixToolWord
 
 import ../discovery
 import m12_fallback_common
@@ -8,7 +9,7 @@ const
   LeanFallbackVersion* = "m12"
 
 proc leanFileCommand(projectRoot, filePath: string): string {.gcsafe.} =
-  "lean --run " & shellQuote(filePath)
+  nixToolWord("lean") & " --run " & shellQuote(filePath)
 
 proc leanProjectCommand(projectRoot: string): string {.gcsafe.} =
   leanFileCommand(projectRoot, projectRoot / "Main.lean")

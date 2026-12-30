@@ -54,7 +54,7 @@ from ../../common/flow_condition_types import isConditionMarkClass
 from ../view_vocabulary/diff_regions import mergeSpans
 import ../viewmodel/viewmodels/find_vm
 import ../viewmodel/viewmodels/editor_chrome_settings
-import ../viewmodel/viewmodels/editor_settings
+import ../viewmodel/viewmodels/[editor_settings, editor_display]
 import ../viewmodel/editor/find_match
 from ../viewmodel/viewmodels/word_wrap_setting import parseWordWrapMode,
   wrapColumnsFor, wrapRowsOf, rowOfByte, wrapSettingsFor, DefaultWordWrapColumn,
@@ -237,6 +237,8 @@ type
     lexer: LexerId
     readOnly*: bool
     options*: JsObject
+    settings*: EditorSettings
+      ## The editor settings it was made with (`reconfigureIndentation`).
     lineNumbersFn: JsObject
     darkTheme*: bool
     # DOM
@@ -1679,7 +1681,7 @@ proc render*(ed: SharedEditor) =
     let line0 = line1 - 1
     let top = lay.topOfLine(line1)
     let lt = ed.index.lineText(ed.doc.state.doc, line0)
-    widestChars = max(widestChars, visualColumns(lt))
+    widestChars = max(widestChars, visualColumns(lt, ed.doc.viewPolicy.tabSize))
     var deco = decoByLine.getOrDefault(line0)
     if ed.semanticVersion == ed.doc.timeline.version and
        ed.semanticSpans.hasKey(line0):
@@ -1924,13 +1926,51 @@ proc render*(ed: SharedEditor) =
       let fc = (if line0 == la: a - ls else: 0)
       let tc = (if line0 == lb: b - ls else: le - ls)
       addRects(line1, fc, tc, "cslr selected-text", "", "", line0 < lb)
-  let bm = matchingBracket(ed.doc.state.doc, ed.primaryOffset)
+  # The editor's display options (`editor_display`), from the Monaco-shaped
+  # options the desktop hands every source editor (`ui/editor_options`): the
+  # matching brackets (`matchBrackets`; `always` also boxes the pair around
+  # the caret), the occurrences of the word at it (`occurrencesHighlight`),
+  # and the rendered whitespace (`renderWhitespace`).
+  var display = defaultEditorSettings()
+  var problems: seq[string]
+  for key in [MatchBracketsKey, OccurrencesHighlightKey, RenderWhitespaceKey]:
+    let v = ed.optionOr("", cstring(key), nil)
+    if not isNilOrUndef(v):
+      applyEditorEntry(display, key, $v.to(cstring), problems)
+  let bm = bracketHighlight(ed.doc.state.doc, ed.primaryOffset,
+                            display.matchBrackets)
   if bm.found:
     for off in [bm.a, bm.b]:
       let l0 = ed.index.lineOfOffset(off)
       if (l0 + 1) notin lines: continue
       let ls = ed.index.lineStart(l0)
       addRects(l0 + 1, off - ls, off - ls + 1, "bracket-match", "", "")
+  if display.occurrencesHighlight != ohOff and lines.len > 0:
+    let main = ed.doc.state.selection.mainRange
+    let fromLine0 = max(0, min(lines) - 1)
+    let toLine0 = min(ed.index.lineCount - 1, max(lines) - 1)
+    for (a, b) in occurrenceRanges(ed.doc.state.doc, main.head, main.isEmpty,
+                                   display.occurrencesHighlight,
+                                   (if ed.doc.state.wordSeparators.len > 0:
+                                      ed.doc.state.wordSeparators
+                                    else: UsualWordSeparators),
+                                   ed.index.lineStart(fromLine0),
+                                   ed.index.lineEnd(toLine0)):
+      let l0 = ed.index.lineOfOffset(a)
+      if (l0 + 1) notin lines or ed.index.lineOfOffset(b) != l0: continue
+      let ls = ed.index.lineStart(l0)
+      addRects(l0 + 1, a - ls, b - ls, "ct-occurrence wordHighlight", "", "")
+  if display.renderWhitespace != rwNone:
+    let sel = ed.doc.selectionCells
+    for line1 in lines:
+      var cols: seq[tuple[a, b: int]] = @[]
+      for c in sel:
+        if c.line == line1: cols.add (c.fromColumn - 1, c.toColumn - 1)
+      for m in whitespaceMarks(ed.lineText(line1), ed.doc.viewPolicy,
+                               display.renderWhitespace, cols):
+        addRects(line1, m.byteInLine, m.byteInLine + 1,
+                 "ct-whitespace " & (if m.tab: "ct-whitespace-tab"
+                                     else: "ct-whitespace-space"), "", "")
   # Range `className` decorations (Monaco's word-level diff marks): a
   # rectangle over the range's columns, in the overlay layer.
   for line1 in lines:
@@ -3503,6 +3543,13 @@ proc installSharedEditorStyles() =
 .ct-shared-editor .current-line { box-sizing: border-box; border: none; }
 .ct-shared-editor .bracket-match { box-sizing: border-box;
   border: 1px solid var(--vscode-editorBracketMatch-border, #888); }
+.ct-shared-editor .ct-occurrence {
+  background: var(--vscode-editor-wordHighlightBackground, rgba(87,87,87,0.72)); }
+.ct-shared-editor .ct-whitespace { position: relative; }
+.ct-shared-editor .ct-whitespace::before { position: absolute; left: 0;
+  color: var(--vscode-editorWhitespace-foreground, rgba(227,228,226,0.16)); }
+.ct-shared-editor .ct-whitespace-space::before { content: '\00b7'; }
+.ct-shared-editor .ct-whitespace-tab::before { content: '\2192'; }
 .ct-shared-editor:not(.focused) .cursor { visibility: hidden; }
 .ct-shared-editor.focused .cursor { animation: ct-shared-editor-blink 1s step-end infinite; }
 @keyframes ct-shared-editor-blink { 50% { visibility: hidden; } }
@@ -3644,6 +3691,22 @@ proc schedulePrepare(ed: SharedEditor) =
       if ed.disposed: return
       idleSlice(proc(remainingMs: float) = ed.prepareSlice(remainingMs)), 0))
 
+proc reconfigureIndentation*(ed: SharedEditor) =
+  ## The tab size and indentation the editor's Monaco-shaped options give
+  ## (`tabSize`, `insertSpaces`, `detectIndentation`, set from the editor
+  ## settings by `ui/editor_options`), over the settings the editor was made
+  ## with, detected from the text as Monaco does (`configureDocument`).
+  var settings = ed.settings
+  if not ed.options.isNil:
+    var problems: seq[string]
+    for key in [TabSizeKey, InsertSpacesKey, DetectIndentationKey]:
+      let v = ed.options[cstring(key)]
+      if not isNilOrUndef(v):
+        var word: cstring
+        {.emit: [word, " = String(", v, ");"].}
+        applyEditorEntry(settings, key, $word, problems)
+  settings.configureDocument(ed.doc)
+
 proc newSharedEditor*(host: JsObject; text, path, language: string;
                       readOnly: bool; fontSize: int; fontFamily: string;
                       darkTheme: bool; options: JsObject;
@@ -3662,7 +3725,8 @@ proc newSharedEditor*(host: JsObject; text, path, language: string;
   var settings = defaultEditorSettings()
   if not options.isNil and not isNilOrUndef(options["wordSeparators"]):
     settings.wordSeparators = $options["wordSeparators"].to(cstring)
-  settings.applyTo(ed.doc.state)
+  ed.settings = settings
+  ed.reconfigureIndentation()
   ed.doc.setReadOnly(readOnly)
   ed.lastVersionSeen = ed.doc.timeline.version
   ed.decos = initDecorationTable(ed.doc.timeline.version)
@@ -4072,6 +4136,7 @@ proc observeSize*(ed: SharedEditor) =
 proc dispose*(ed: SharedEditor) =
   if ed.disposed: return
   ed.disposed = true
+  ed.doc.releaseDocument()
   let rootEl = ed.root
   {.emit: ["if (", rootEl, " && ", rootEl, ".__ctResize) ", rootEl, ".__ctResize.disconnect();"].}
   if not ed.root.isNil: ed.root.removeEl()

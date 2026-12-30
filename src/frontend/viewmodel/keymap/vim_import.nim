@@ -1233,21 +1233,43 @@ func recognisedOptionLines*(imp: VimImport): int =
   for o in imp.outcomes:
     if o.kind == lkSet and o.outcome == okOption: inc result
 
+const
+  AppliedVimOptions* = {voTabstop, voExpandtab, voScrolloff, voNumber,
+                        voRelativenumber}
+    ## The options a CodeTracer setting applies (Editor-Configuration-
+    ## Options.md §8.1: `editor.tabSize`, `editor.insertSpaces`,
+    ## `editor.cursorSurroundingLines`, `editor.lineNumbers`). Every other
+    ## recognised option is ignored, and counted so.
+
 func ignoredOptionLines*(imp: VimImport): int =
-  ## The recognised `set` lines that change nothing, because no CodeTracer
-  ## setting applies a Vim option's value yet. Today that is every recognised
-  ## one; when a setting is wired to an option, the lines naming it leave
-  ## this count.
-  recognisedOptionLines(imp)
+  ## The recognised `set` lines that change nothing: an option outside
+  ## `AppliedVimOptions`.
+  for o in imp.outcomes:
+    if o.kind == lkSet and o.outcome == okOption and
+       o.option notin AppliedVimOptions:
+      inc result
 
 func ignoredOptions*(imp: VimImport): seq[ImportReportEntry] =
   ## The ignored option lines, one row each, for a report that lists them.
   for o in imp.outcomes:
-    if o.kind == lkSet and o.outcome == okOption:
+    if o.kind == lkSet and o.outcome == okOption and
+       o.option notin AppliedVimOptions:
       result.add ImportReportEntry(
         line: o.line, text: o.text, reason: irNoOption,
         detail: "'" & $o.option & "' is recognised but ignored: " &
                 "CodeTracer has no setting for it yet")
+
+func appliedOptions*(imp: VimImport): seq[tuple[word, value: string]] =
+  ## The applied options, in file order, as `:set` items
+  ## (`editor_settings.applySetWord`): `("tabstop", "8")`, `("noexpandtab",
+  ## "")`.
+  for o in imp.outcomes:
+    if o.kind == lkSet and o.outcome == okOption and
+       o.option in AppliedVimOptions:
+      if o.option in BooleanOptions:
+        result.add ((if o.value == "off": "no" else: "") & $o.option, "")
+      else:
+        result.add ($o.option, o.value)
 
 func reportedOptionLines*(imp: VimImport): int =
   for o in imp.outcomes:

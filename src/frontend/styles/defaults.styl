@@ -129,6 +129,14 @@ mix-ink(a, b, percent)
   t = unit(percent / 100, '')
   rgb(round(red(a) * (1 - t) + red(b) * t), round(green(a) * (1 - t) + green(b) * t), round(blue(a) * (1 - t) + blue(b) * t))
 
+// alpha-tint(tok, pct) — the token `tok` at `pct` opacity: the same colour as
+// `rgba(tok, pct)`, written through `color-mix` so a component stylesheet
+// carries the token and not a raw `rgba()`. Here and not in flow.styl, where
+// it was first written, so every component sheet (and editor_pane.styl, which
+// does not import flow.styl) can call it.
+alpha-tint(tok, pct)
+  unquote("color-mix(in srgb, %s %s, transparent)" % (tok pct))
+
 // recessed-fill(on) — D-130: the fill of a box that has no border and must
 // still show as a box (a command to type, a list well, a header band).  It
 // sits RECESSED_STEP % of the way from the surface under it (`on`, the panel

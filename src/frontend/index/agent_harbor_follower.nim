@@ -50,6 +50,7 @@ import ../types
 import ../viewmodel/host/[agent_harbor_hub, main_process_wire]
 import ../headless_app/agent_harbor_words
 import electron_vars, window_routing
+from agent_harbor_calls import configuredHarborKey
 
 type
   AgentHarborChoice* = object
@@ -87,8 +88,7 @@ proc chooseAgentHarborServer*(config: Config;
       config.agentHarbor.baseUrl.len > 0:
     return AgentHarborChoice(found: true, origin: "configuration",
       baseUrl: $config.agentHarbor.baseUrl,
-      apiKey: (if config.agentHarbor.apiKey.isNil: ""
-               else: $config.agentHarbor.apiKey))
+      apiKey: configuredHarborKey(config))
   let local = findLocalServer(env)
   if local.found:
     return AgentHarborChoice(found: true, origin: "local daemon",

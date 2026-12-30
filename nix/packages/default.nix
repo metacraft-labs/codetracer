@@ -9,6 +9,10 @@
     let
       inherit (pkgs) stdenv;
 
+      # The Node.js and Electron these packages carry, and the brotli their curl
+      # links: those versions are chosen there, not by the nixpkgs pin.
+      shipped = import ./shipped-runtimes.nix { inherit pkgs; };
+
       # THE PACKAGES' SOURCE: an explicit list, never "the repository minus X".
       # With the whole checkout here, every commit -- a scenario, a test, a CI
       # script -- changed every package's derivation, so the cache never held
@@ -774,8 +778,10 @@
             };
           };
 
-        # curl = pkgs.curl;
-        inherit (pkgs) curl;
+        # build_appimage.sh copies these two into the AppImage.
+        inherit (shipped) curl;
+        shipped-nodejs = shipped.nodejs;
+        shipped-electron = shipped.electron;
 
         inherit (pkgs)
           sqlite
@@ -853,18 +859,17 @@
             pkgs.which
 
             # pkgs.nodejs-18_x
-            # `npm` comes from `nodejs_20` above. `pkgs.nodePackages.npm` is
+            # `npm` comes from `shipped.nodejs` below. `pkgs.nodePackages.npm` is
             # nixpkgs' alias for the default Node.js with its main program
             # set to npm, a separate derivation that cache.nixos.org does not
             # build for aarch64-darwin, so it cost every macOS build a Node.js
-            # compiled from source -- for links that `nodejs_20`'s, joined
+            # compiled from source -- for links that this one's, joined
             # first, already shadowed.
-            pkgs.nodejs_20
-            pkgs.nodePackages.webpack-cli
+            shipped.nodejs
             pkgs.bashInteractive
             pkgs.zip
             pkgs.unzip
-            pkgs.curl
+            shipped.curl
             pkgs.tree
 
             pkgs.gcc # gcc, g++
@@ -1041,11 +1046,15 @@
           '';
         };
 
-        # tree-sitter-nim's generated parser, built ONCE and substituted from
-        # the cache. `src/parser.c` (and `src/node-types.json`) are generated
-        # from `grammar.js` and never committed, so every fresh checkout --
-        # every CI runner's dev shell, and db-backend's and backend-manager's
-        # builds -- ran `tree-sitter generate`: about 6 minutes at a 7.6 GB
+        # tree-sitter-nim's generated parser, unpacked from the copy in
+        # ./tree-sitter-nim-parser (update.sh there renews it). Generating it
+        # needs more memory than a 10 GiB runner has, and a job that cannot
+        # read our cache would generate it itself.
+        # `src/parser.c` (and `src/node-types.json`) are generated
+        # from `grammar.js` and not in the grammar's own repository, so every
+        # fresh checkout -- every CI runner's dev shell, and db-backend's and
+        # backend-manager's builds -- ran `tree-sitter generate`: about 6
+        # minutes at a 7.6 GB
         # peak RSS on each garm shard of run 44269676398, over a third of the
         # runner's 20 GiB cap. Its only inputs are the grammar and the CLI:
         # `grammar.js` (which `require`s nothing), `tree-sitter.json` and
@@ -1095,7 +1104,24 @@
               echo "the fetched tree-sitter-nim has no grammar.js" >&2
               exit 1
             }
-            tree-sitter generate
+            # What a generated parser depends on. The repository's copy is used
+            # only when all of it is the same; anything else generates.
+            {
+              for f in grammar.js tree-sitter.json package.json; do
+                if [ -e "$f" ]; then sha256sum "$f"; fi
+              done
+              tree-sitter --version
+            } >generated-from.txt
+            if cmp -s generated-from.txt ${./tree-sitter-nim-parser/generated-from.txt}; then
+              mkdir -p src
+              xz -dc ${./tree-sitter-nim-parser/parser.c.xz} >src/parser.c
+              xz -dc ${./tree-sitter-nim-parser/node-types.json.xz} >src/node-types.json
+              echo repository >origin
+            else
+              echo "the repository's parser is of another grammar or tree-sitter: generating (8 GB, several minutes)"
+              tree-sitter generate
+              echo generated >origin
+            fi
             runHook postBuild
           '';
           installPhase = ''
@@ -1104,6 +1130,7 @@
             cp src/parser.c src/node-types.json $out/src/
             sha256sum grammar.js | cut -d' ' -f1 >$out/grammar.js.sha256
             tree-sitter --version >$out/tree-sitter.version
+            cp generated-from.txt origin $out/
             runHook postInstall
           '';
         };
@@ -1173,6 +1200,8 @@
             buildInputs = [ ];
 
             nativeCheckInputs = [
+              # deepreview::cli's tests make a repository and read its diff.
+              pkgs.gitMinimal
               pkgs.python3
               pkgs.ruby
               noir
@@ -1899,7 +1928,7 @@
         # Two directories behind one name, decided by a compile-time define.
         #
         # WHAT THIS DROPS relative to `runtimeDeps`, and why each is safe:
-        # `pkgs.electron` (the host serves a browser, it does not open a
+        # `shipped.electron` (the host serves a browser, it does not open a
         # window), `pkgs.ruby` / `ruby-recorder-native` / `noir` / `wazero` /
         # `pkgs.universal-ctags` / `cargo-stylus` (recorders and language
         # tooling — hosting REPLAYS a trace someone else recorded), and
@@ -1941,7 +1970,7 @@
             # derivation whose entire purpose is to be the small one.
             #
             # `which` because `findTool` resolves through it.
-            pkgs.nodejs_20
+            shipped.nodejs
             pkgs.which
           ];
 
@@ -1993,7 +2022,7 @@
             codetracer-electron
             node-modules-derivation
             stdenv.cc
-            pkgs.electron
+            shipped.electron
             pkgs.ruby
             indexJavascript
             uiJavascript
@@ -2102,7 +2131,7 @@
             project =
               pkgs.callPackage ../../node-packages/yarn-project.nix
                 {
-                  nodejs = pkgs.nodejs_20;
+                  inherit (shipped) nodejs;
                 }
                 {
                   src = ../../node-packages;
@@ -2146,7 +2175,7 @@
 
           nativeBuildInputs = [
             # pkgs.nodejs-18_x
-            pkgs.nodejs_20
+            shipped.nodejs
             node-modules-derivation
             # Runs scripts/package-design-system-fonts.py (installPhase).
             pkgs.python3
@@ -2536,7 +2565,7 @@
 
             cp ./ct $out/bin/
             # The About dialog's license notices, where the native front ends
-            # look beside their bin/ (`about_vm.noticesCandidates`).
+            # look beside their bin/ (`host/native_notices.noticesCandidates`).
             cp ./resources/third-party-notices.json $out/share/codetracer/
             # The WASM plugin host, under the prefix the desktop's main process
             # and `ct host` resolve it from (`$CODETRACER_PREFIX/bin`).
@@ -2620,7 +2649,7 @@
           meta.mainProgram = "ct";
 
           # For `ci/test/nix-package-bin-slice.nix`, which lays out the same
-          # `bin/` and `lib/` without the heavy runtime closure.
+          # `bin/` and `libexec/codetracer/` without the heavy runtime closure.
           passthru.ctIoMon = ct-io-mon;
 
           # Nim tracing (Trace Static Block / Trace Macro Execution) needs the
@@ -2635,10 +2664,10 @@
           #
           # `ct replay` starts the desktop with the `electron` it finds on
           # PATH (`electronExe`, src/common/paths.nim), and this package put
-          # none there: `runtimeDeps` carries `pkgs.electron`, but only
+          # none there: `runtimeDeps` carries `shipped.electron`, but only
           # `$out/bin` was on the wrapper's PATH, so an installed `ct replay`
           # exec'd an empty path and exited 1 with no message. The same
-          # `pkgs.electron` now goes on PATH after `$out/bin`.
+          # `shipped.electron` now goes on PATH after `$out/bin`.
           #
           # The libraries `ct` loads with dlopen go on the loader's search
           # path: `LD_LIBRARY_PATH` on Linux. On macOS dyld reads neither that
@@ -2655,7 +2684,7 @@
               --prefix PATH : $out/bin:${
                 pkgs.lib.makeBinPath [
                   cargo-stylus
-                  pkgs.electron
+                  shipped.electron
                 ]
               } \
               --prefix ${
@@ -2810,7 +2839,7 @@
           installPhase = ''
             mkdir -p $out/bin $out/share/codetracer-tui $out/share/codetracer
             cp ./codetracer-tui $out/bin/
-            # The About dialog's license notices (`about_vm.noticesCandidates`).
+            # The About dialog's license notices (`host/native_notices.noticesCandidates`).
             cp ./resources/third-party-notices.json $out/share/codetracer/
             # Beside the binary, where the terminal looks for it (§11.9).
             cp ${ct-plugin-host}/bin/ct-plugin-host $out/bin/

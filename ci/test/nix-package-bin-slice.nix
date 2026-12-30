@@ -12,7 +12,8 @@
 # `CODETRACER_PREFIX`, which `ct test run` does not read).
 #
 # The asserts are on the EVALUATED derivation, not on the recipe's text: the
-# package must compile `ct-test` with `--mm:orc` and install it to `$out/bin`.
+# package must compile `ct-test` with `--mm:orc`, install it to `$out/bin`, and
+# wrap it with the io-mon pair it installs under `libexec/codetracer/`.
 {
   repo,
   system ? builtins.currentSystem,
@@ -29,6 +30,11 @@ let
     in
     builtins.appendContext (builtins.unsafeDiscardStringContext s) ctx;
   keepLine = l: !(lib.hasPrefix "ls -al" (lib.trim l));
+  sharedLibrary =
+    flake.inputs.nixpkgs.legacyPackages.${system}.stdenv.hostPlatform.extensions.sharedLibrary;
+  # The pins `ct-test`'s wrapper sets, as the package writes them.
+  ioMonPin = "--set-default IO_MON $out/libexec/codetracer/bin/io-mon";
+  shimPin = "--set-default REPRO_MONITOR_SHIM_LIB $out/libexec/codetracer/lib/librepro_monitor_shim${sharedLibrary}";
 in
 assert lib.assertMsg (lib.hasInfix "--out:ct-test c ./src/ct_test/ct_test.nim" pkg.buildPhase)
   "the codetracer package does not compile ct-test";
@@ -36,26 +42,32 @@ assert lib.assertMsg (lib.hasInfix "--mm:orc" pkg.buildPhase)
   "the codetracer package does not compile anything with --mm:orc";
 assert lib.assertMsg (lib.hasInfix "cp ./ct-test $out/bin" pkg.installPhase)
   "the codetracer package does not install ct-test into $out/bin";
-assert lib.assertMsg (lib.hasInfix "/bin/io-mon $out/bin/" pkg.installPhase)
-  "the codetracer package does not install the io-mon CLI into $out/bin";
-assert lib.assertMsg (lib.hasInfix "/lib/librepro_monitor_shim.* $out/lib/" pkg.installPhase)
-  "the codetracer package does not install the io-mon shim into $out/lib";
+assert lib.assertMsg (lib.hasInfix "/bin/io-mon $out/libexec/codetracer/bin/" pkg.installPhase)
+  "the codetracer package does not install the io-mon CLI into $out/libexec/codetracer/bin";
+assert lib.assertMsg
+  (lib.hasInfix "/lib/librepro_monitor_shim.* $out/libexec/codetracer/lib/" pkg.installPhase)
+  "the codetracer package does not install the io-mon shim into $out/libexec/codetracer/lib";
+assert lib.assertMsg (lib.hasInfix ioMonPin pkg.installPhase)
+  "the codetracer package does not point ct-test at the io-mon CLI it ships";
+assert lib.assertMsg (lib.hasInfix shimPin pkg.installPhase)
+  "the codetracer package does not point ct-test at the io-mon shim it ships";
 pkg.overrideAttrs (old: {
   name = "codetracer-bin-slice";
   nativeBuildInputs = builtins.filter (d: !(heavy (d.name or ""))) old.nativeBuildInputs;
   buildPhase = dropHeavy (
     lib.concatStringsSep "\n" (builtins.filter keepLine (lib.splitString "\n" pkg.buildPhase))
   );
-  # The package's `bin/` and `lib/` as its installPhase lays them out: `ct`
-  # and `ct-test` side by side, and the io-mon monitor `ct-test` captures its
-  # read set with -- the CLI in `bin/`, the shim in `lib/` (`db-backend-record`
-  # and `ct-remote` play no part here).
+  # The package's layout as its installPhase makes it: `ct` and `ct-test` side
+  # by side in `bin/`, and the io-mon monitor `ct-test` captures its read set
+  # with under `libexec/codetracer/`, named by `ct-test`'s wrapper
+  # (`db-backend-record` and `ct-remote` play no part here).
   installPhase = ''
-    mkdir -p $out/bin $out/lib
+    mkdir -p $out/bin $out/libexec/codetracer/bin $out/libexec/codetracer/lib
     cp ./ct $out/bin
     cp ./ct-test $out/bin
-    cp ${pkg.ctIoMon}/bin/io-mon $out/bin/
-    cp ${pkg.ctIoMon}/lib/librepro_monitor_shim.* $out/lib/
+    cp ${pkg.ctIoMon}/bin/io-mon $out/libexec/codetracer/bin/
+    cp ${pkg.ctIoMon}/lib/librepro_monitor_shim.* $out/libexec/codetracer/lib/
+    wrapProgram $out/bin/ct-test ${ioMonPin} ${shimPin}
   '';
   postFixup = dropHeavy old.postFixup;
 })

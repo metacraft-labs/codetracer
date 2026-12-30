@@ -21,6 +21,7 @@
 ## save); an unsaved edit marks the counts stale (`noteEdited`), as the
 ## desktop's editor hook does.
 
+import ../../../common/tool_lookup
 import std/[algorithm, monotimes, os, osproc, strutils, times]
 when defined(posix):
   import std/posix
@@ -105,7 +106,7 @@ proc programMissing(program: string): bool =
   ## before starting.
   if program.contains(DirSep) or program.contains('/'):
     return not fileExists(program)
-  findExe(program).len == 0
+  findTool(program).len == 0
 
 proc settle(h: NativeConstraintsHost; root: string; run: NargoInfoRun) =
   ## The shared rule over a finished (or refused) run, into the pane.
@@ -148,17 +149,19 @@ proc startRun(h: NativeConstraintsHost; root: string) =
   try:
     when defined(posix):
       # THE SHELL ONLY REDIRECTS: the command is `$0 "$@"`, an argument
-      # vector, as `native_test_host.startJob` runs its own.
+      # vector, as `native_test_host.startJob` runs its own. It gets the
+      # resolved program: it would search for a bare name by its own rules.
       let script = "exec \"$0\" \"$@\" </dev/null >" & quoteShell(job.outPath) &
                    " 2>" & quoteShell(job.errPath)
       job.process = startProcess("/bin/sh", workingDir = root,
-                                 args = @["-c", script, program] &
+                                 args = @["-c", script,
+                                          resolvedTool(program)] &
                                         @NargoInfoArgs,
                                  options = {poDaemon})
     else:
-      job.process = startProcess(program, workingDir = root,
+      job.process = startProcess(resolvedTool(program), workingDir = root,
                                  args = @NargoInfoArgs,
-                                 options = {poUsePath, poDaemon})
+                                 options = {poDaemon})
     job.pid = job.process.processID
   except CatchableError as e:
     h.settle(root, NargoInfoRun(message: "could not start " & program & ": " &

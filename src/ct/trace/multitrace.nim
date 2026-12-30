@@ -1,14 +1,21 @@
-import std / [os, osproc, strformat, sequtils, strutils]
+import ../utilities/ct_output
+import std / [os, osproc, streams, strformat, sequtils, strutils]
 import json_serialization, results
+import .. / .. / common / [git_args, git_process_env]
 import .. / .. / common / trace_index
 import .. / .. / common / types
 import .. / utilities / [git, zip]
 # import replay
 
-proc findDiff(diffSpecification: string): string =
+proc gitDiff(range: string): string =
+  ## git's own diff of `range`, in the current folder.
+  let run = runNativeGit(gckRead, "", ["diff", range])
+  if run.problem.len == 0: run.output else: ""
+
+proc findDiff*(diffSpecification: string): string =
   if diffSpecification.len > 0:
     if diffSpecification == "last-commit":
-      execProcess(findExe("git"), args = @["diff", "HEAD~..HEAD"], options = {})
+      gitDiff("HEAD~..HEAD")
     else:
       var path = diffSpecification
       try:
@@ -23,7 +30,7 @@ proc findDiff(diffSpecification: string): string =
         readFile(path)
       else:
         # for now assume git range syntax
-        execProcess(findExe("git"), args = @["diff", diffSpecification], options = {})
+        gitDiff(diffSpecification)
   else:
     ""
 
@@ -38,8 +45,8 @@ proc parseDiff(rawDiff: string): Diff =
 
       let repoRootPathResult = getGitTopLevel(getCurrentDir())
       if not repoRootPathResult.isOk:
-        echo "ERROR: maybe not called from a git repo?"
-        echo "  error, trying to load the git top level directory: ", repoRootPathResult.error
+        outputLine "ERROR: maybe not called from a git repo?"
+        outputLine "  error, trying to load the git top level directory: ", repoRootPathResult.error
         quit(1)
       let repoRootPath = repoRootPathResult.value
 

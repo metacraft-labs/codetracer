@@ -9,6 +9,8 @@ set -euo pipefail
 env_file="${1:?usage: visual-replay-tools.sh <env-file>}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WS="$(dirname "${root}")"
+# Every build here is reported in one line; its output goes to a file.
+quietly="${root}/ci/lib/build-quietly.sh"
 visual="${CODETRACER_VISUAL_REPLAY_REPO_PATH:-${WS}/codetracer-visual-replay}"
 backend="${CODETRACER_NATIVE_BACKEND_REPO_PATH:-${WS}/codetracer-native-backend}"
 recorder="${NATIVE_RECORDER_REPO:-${WS}/codetracer-native-recorder}"
@@ -35,8 +37,8 @@ done
 # built it and then failed on `ct-native-replay: No such file or directory`.
 native_replay="${backend}/target/debug/ct-native-replay"
 if [ ! -x "${native_replay}" ]; then
-	git -C "${backend}" submodule update --init --recursive
-	(cd "${backend}" && CARGO_NET_GIT_FETCH_WITH_CLI=true nix develop '.?submodules=1' --command cargo build --bin ct-native-replay --target-dir target)
+	"${quietly}" "ct-native-replay's submodules" git -C "${backend}" submodule update --init --recursive
+	(cd "${backend}" && CARGO_NET_GIT_FETCH_WITH_CLI=true "${quietly}" ct-native-replay nix develop '.?submodules=1' --command cargo build --bin ct-native-replay --target-dir target)
 fi
 
 # shellcheck source=ci/test/visual-replay-private-cargo-env.sh
@@ -44,21 +46,21 @@ source "${root}/ci/test/visual-replay-private-cargo-env.sh"
 
 license_dir="$(dirname "${env_file}")/visual-replay-license"
 mkdir -p "${license_dir}"
-"${native_replay}" license generate-visual-replay-test-license \
+"${quietly}" "visual replay test licence" "${native_replay}" license generate-visual-replay-test-license \
 	--license-file "${license_dir}/visual-replay-test.license.dat" \
 	--env-file "${license_dir}/visual-replay-test.env"
 
-# CT_VISUAL_REPLAY_TOOLS_PREBUILT=1: the job restored ct_gfx_player, its
-# companion and ct-mcr from the visual-replay-tools job (built once per run), so
-# they are not rebuilt here. Only that flag, never a binary merely being
+# CT_VISUAL_REPLAY_TOOLS_PREBUILT=1: an earlier step of this job built
+# ct_gfx_player, its companion and ct-mcr (the provide-visual-replay-tools
+# action), so they are not rebuilt here. Only that flag, never a binary merely being
 # present, skips the build: a persistent runner keeps an older build from
 # another revision in the same paths.
 if [ "${CT_VISUAL_REPLAY_TOOLS_PREBUILT:-}" = 1 ] && [ -x "${visual}/ct_gfx_player" ] &&
 	[ -x "${recorder}/ct_cli/ct_cli" ]; then
-	echo "visual-replay-tools: ct_gfx_player and ct-mcr are prebuilt (the visual-replay-tools job)"
+	echo "visual-replay-tools: ct_gfx_player and ct-mcr are prebuilt (an earlier step of this job)"
 	[ -x "${visual}/ct-native-replay" ] || cp "${native_replay}" "${visual}/ct-native-replay"
 else
-	(cd "${visual}" && CODETRACER_NATIVE_REPLAY="${native_replay}" nix develop --command bash -c \
+	(cd "${visual}" && CODETRACER_NATIVE_REPLAY="${native_replay}" "${quietly}" "ct_gfx_player and ct-mcr" nix develop --command bash -c \
 		'nimble build && ./scripts/install-native-replay-companion.sh && just build-ct-mcr')
 fi
 

@@ -111,6 +111,8 @@ from ../viewmodel/viewmodels/test_results_vm import TraceOpenPolicy,
   noteTestTab, forgetTestTab   # Test-Results-Pane.md §9
 import ./host/build_output_source   # PLAT-56
 import ./host/word_wrap_host        # soft word wrap: the default and the remembered toggles
+import ./host/editor_settings_host  # the editor settings: the configuration file's editor block
+import ./host/about_host            # Help > About: the license notices, read beside bin/
 import ../host/plugin_processes      # Extensibility-Model.md §11: plugins
 import ../host/extensions_port_native
 from ../viewmodel/viewmodels/extensions_page_vm import createExtensionsPageVM
@@ -924,7 +926,9 @@ proc interactive(command: TuiCommand): int =
   app.projectRoot = projectRoot
   let rt = newTuiRuntime(app, negotiation.caps, size.cols, size.rows)
   rt.extensionsVM = createExtensionsPageVM(nil, createNativeExtensionsPort())
+  wireAbout(rt)
   wireWordWrap(rt)
+  wireEditorSettings(rt)
   # A MOVE IN FLIGHT IS DRAWN AS ONE. The frame painted just before a move
   # is sent carries the desktop's busy state on the status line
   # (`stable: <operation>`), so a long move visibly shows it is in progress
@@ -2400,7 +2404,9 @@ proc editInteractive(command: TuiCommand): int =
 
   let rt = newTuiRuntime(app, negotiation.caps, size.cols, size.rows)
   rt.extensionsVM = createExtensionsPageVM(nil, createNativeExtensionsPort())
+  wireAbout(rt)
   wireWordWrap(rt)
+  wireEditorSettings(rt)
   rt.eraseByte = driver.eraseByte()
   rt.themeService = themeSwitch(negotiation, driver, rt)
   wireTerminalService(rt, negotiation, driver)

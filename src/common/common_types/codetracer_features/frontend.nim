@@ -399,7 +399,24 @@ type
     aCodeFont5,                   # View > Fonts > Victor Mono
     aCodeFont6,                   # View > Fonts > SF Mono
     aCodeFont7,                   # View > Fonts > Recursive Mono
-    aExtensions                   # View > Extensions (opens Extensions virtual page tab)
+    aExtensions,                  # View > Extensions (opens Extensions virtual page tab)
+    # The editor settings' menu items (`viewmodels/editor_menu`,
+    # Editor-Configuration-Options.md §8.2). Appended, for the same reason.
+    aToggleRenderWhitespace,      # View > Render Whitespace
+    aLineNumbersOn,               # View > Line Numbers > On
+    aLineNumbersRelative,         # View > Line Numbers > Relative
+    aLineNumbersOff,              # View > Line Numbers > Off
+    aToggleInsertSpaces,          # View > Indentation > Indent Using Spaces
+    aToggleDetectIndentation,     # View > Indentation > Detect Indentation
+    aTabWidth2,                   # View > Indentation > Tab Width > 2
+    aTabWidth4,                   # View > Indentation > Tab Width > 4
+    aTabWidth8,                   # View > Indentation > Tab Width > 8
+    aCursorSurroundingLines0,     # File > Preferences > Editor > Cursor Surrounding Lines > 0
+    aCursorSurroundingLines3,     # ... > 3
+    aCursorSurroundingLines5,     # ... > 5
+    aCursorSurroundingLines10,    # ... > 10
+    aToggleMatchBrackets,         # File > Preferences > Editor > Highlight Matching Brackets
+    aToggleOccurrencesHighlight   # File > Preferences > Editor > Highlight Occurrences
 
   InputShortcutMap* = TableLike[langstring, langstring]
 

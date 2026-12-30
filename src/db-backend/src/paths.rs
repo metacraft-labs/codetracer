@@ -976,6 +976,20 @@ mod tests {
         take_owner_lock(dir).expect("owner lock")
     }
 
+    /// Sweeps until `expected` directories are gone, for two seconds at most.
+    /// A dropped lock is not free at once in here: a process another test
+    /// starts at that moment holds a copy of the descriptor until its `exec`.
+    #[cfg(unix)]
+    fn sweep_until(base: &Path, probe: &FakeProbe, expected: usize) -> usize {
+        let started = std::time::Instant::now();
+        let mut removed = gc_stale_run_dirs_in(base, 12345, probe);
+        while removed < expected && started.elapsed() < std::time::Duration::from_secs(2) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            removed += gc_stale_run_dirs_in(base, 12345, probe);
+        }
+        removed
+    }
+
     /// A run directory is judged by its owner lock, whatever its
     /// name and however old it is — a live owner's UUIDv7 directory stays even
     /// when its mtime is a month old, and one whose owner exited is removed,
@@ -1001,15 +1015,14 @@ mod tests {
         let probe = FakeProbe {
             alive: [4243u32].iter().copied().collect(),
         };
-        let removed = gc_stale_run_dirs_in(base, 12345, &probe);
-        assert_eq!(removed, 2);
+        assert_eq!(sweep_until(base, &probe, 2), 2);
         assert!(base.join(live).is_dir(), "a live owner's old directory is kept");
         assert!(base.join(live).join("replay-server.log").is_file());
         assert!(!base.join(dead).exists());
         assert!(!base.join(dead_pid).exists());
         drop(held);
         // Its owner gone, the next sweep removes it too.
-        assert_eq!(gc_stale_run_dirs_in(base, 12345, &probe), 1);
+        assert_eq!(sweep_until(base, &probe, 1), 1);
         assert!(!base.join(live).exists());
     }
 
@@ -1060,7 +1073,15 @@ mod tests {
         let mut probe_held = None;
         assert_eq!(owner_lock_released(&dir, &mut probe_held), Some(false));
         drop(lock);
-        assert_eq!(owner_lock_released(&dir, &mut probe_held), Some(true));
+        // Two seconds at most, for the reason `sweep_until` gives.
+        let started = std::time::Instant::now();
+        while owner_lock_released(&dir, &mut probe_held) != Some(true) {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(2),
+                "a dropped owner lock is released"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     /// A real owner process holding the directory's owner lock shared, the
@@ -1120,7 +1141,7 @@ mod tests {
             age(&base.join(name));
         }
         let probe = FakeProbe { alive: HashSet::new() };
-        assert_eq!(gc_stale_run_dirs_in(base, 12345, &probe), 1);
+        assert_eq!(sweep_until(base, &probe, 1), 1);
         assert!(
             base.join(live).join("replay-server.log").is_file(),
             "a live session is kept"
@@ -1128,7 +1149,7 @@ mod tests {
         assert!(!base.join(killed).exists(), "a killed owner's directory is removed");
         live_owner.kill().expect("kill owner");
         live_owner.wait().expect("reap owner");
-        assert_eq!(gc_stale_run_dirs_in(base, 12345, &probe), 1);
+        assert_eq!(sweep_until(base, &probe, 1), 1);
         assert!(!base.join(live).exists());
     }
 

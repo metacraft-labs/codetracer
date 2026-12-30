@@ -51,7 +51,8 @@ proc ctBinary(): string =
 
 proc recorderMissing(output: string): bool =
   ## `requireRecorder`'s wording and the Nim compiler check.
-  "was not found" in output or "Nim compiler not found" in output
+  "was not found" in output or "this package can't record" in output or
+    "Nim compiler not found" in output
 
 suite "ct record --backend=rr of a .nim":
   test "makes an rr recording, not an MCR one":

@@ -3,7 +3,7 @@
 
 import std / [ strutils, sequtils, streams, strformat, os ]
 import json_serialization/std/tables, yaml
-import .. / common / [paths, types, config_file_write]
+import .. / common / [paths, types, config_file_write, tool_lookup]
 
 type
   RRBackendConfig* = object
@@ -148,6 +148,23 @@ type
     lowLevel* {.defaultVal: EditorLowLevelConfigObj(
       demangleNimIdentifiers: true
     ).}: EditorLowLevelConfigObj
+    # The approved editor options (codetracer-pm
+    # GUI/Editor-Configuration-Options.md §8.1; every key is documented in
+    # Configuration/CodeTracer-Configuration.md §5.3). Parsed by
+    # `viewmodels/editor_settings.applyEditorEntry`; declared here so the
+    # strict NimYAML load accepts them.
+    tabSize* {.defaultVal: 4.}: int
+    insertSpaces* {.defaultVal: true.}: bool
+    detectIndentation* {.defaultVal: true.}: bool
+    cursorSurroundingLines* {.defaultVal: 0.}: int
+    lineNumbers* {.defaultVal: "on".}: string
+      ## on | off | relative
+    renderWhitespace* {.defaultVal: "selection".}: string
+      ## none | boundary | selection | trailing | all
+    matchBrackets* {.defaultVal: "always".}: string
+      ## always | near | never
+    occurrencesHighlight* {.defaultVal: "singleFile".}: string
+      ## off | singleFile
 
   AgentHarborConfigObj* = object
     ## The `agentHarbor:` block (codetracer-pm
@@ -249,7 +266,11 @@ type
       ),
       lowLevel: EditorLowLevelConfigObj(
         demangleNimIdentifiers: true
-      )
+      ),
+      tabSize: 4, insertSpaces: true, detectIndentation: true,
+      cursorSurroundingLines: 0, lineNumbers: "on",
+      renderWhitespace: "selection", matchBrackets: "always",
+      occurrencesHighlight: "singleFile"
     ).}:                                                  EditorConfigObj
 
     ## PLAT-69: how the window opens (`window_policy`).
@@ -396,12 +417,21 @@ proc parseConfig*(raw: string): Config =
   result.shortcutMap = initShortcutMap(config.bindings)
 
 proc withDiscoveredReplay(c: Config): Config =
-  ## `c`, with `ct-native-replay` found on PATH when the configuration names
-  ## no rr backend of its own.
+  ## `c`, with `ct-native-replay` from `CODETRACER_CT_NATIVE_REPLAY_CMD`, or
+  ## else from PATH, when the configuration names no rr backend of its own.
+  ## A relative path in either is refused (`configuredTool`).
   result = c
-  if result.rrBackend.path == "":
-    let nativeReplayPath = findExe("ct-native-replay")
-    if nativeReplayPath != "":
+  if result.rrBackend.path != "":
+    result.rrBackend.path = configuredTool("rrBackend.path", result.rrBackend.path)
+    if result.rrBackend.path == "":
+      result.rrBackend.enabled = false
+  else:
+    const variable = "CODETRACER_CT_NATIVE_REPLAY_CMD"
+    let named = getEnv(variable)
+    let nativeReplayPath =
+      if named.len > 0: configuredTool(variable, named)
+      else: findTool("ct-native-replay")
+    if nativeReplayPath != "" and fileExists(nativeReplayPath):
       result.rrBackend.enabled = true
       result.rrBackend.path = nativeReplayPath
 

@@ -8,7 +8,7 @@
 ## the desktop by `ui/panel_host`.
 ##
 ## Structure:
-##   div.point-list-component
+##   div.point-list-component              data-empty="true" while there are none
 ##     div.point-list-items                 indexEach over the points
 ##     div.point-list-empty                 shown while there are none
 ##     span.point-selected-indicator       text + class reactive
@@ -107,6 +107,11 @@ proc pointLocationText(point: PointListEntry): string =
 proc emptyDisplay(vm: PointListVM): string =
   if vm.points.val.len == 0: "block" else: "none"
 
+proc emptyAttr(vm: PointListVM): string =
+  ## `data-empty` on the panel: the stylesheet keys the empty layout on it,
+  ## not on the message's inline `display` (css-has-invalidation).
+  if vm.points.val.len == 0: "true" else: "false"
+
 proc renderPointRow[R, N](r: R; vm: PointListVM; point: proc(): PointListEntry;
                           index: int): N =
   ## One point. `indexEach` reuses a row for whatever point now sits at
@@ -128,7 +133,8 @@ proc renderPointListPanel*[R, N](r: R; vm: PointListVM): N =
   ## the pane opened appears without re-rendering the panel.
   var items: N
   let panel = ui(r):
-    tdiv(class = "point-list-component isonim-point-list"):
+    tdiv(class = "point-list-component isonim-point-list",
+         `data-empty` = emptyAttr(vm)):
       tdiv(class = "point-list-items", ref = items):
         discard
       tdiv(class = "point-list-empty", display = emptyDisplay(vm)):

@@ -297,7 +297,10 @@ suite "PLAT-29 Tier 2: the highlighter off the render path, on a real thread":
       discard pump()
       sleep(20)
     ck buf.highlights.parsedVersion == buf.doc.version
-    let fresh = computeHighlight(HighlightRequest(path: path, text: buf.text))
+    # The answer at the document's own tab size: `editor.detectIndentation`
+    # can make it 2, and the edits insert tabs (`corpusClusters`).
+    let fresh = computeHighlight(HighlightRequest(
+      path: path, text: buf.text, tabSize: buf.doc.viewPolicy.tabSize))
     let shown = buf.highlights.spansForWindow(buf.doc, 1, EditRegionLines)
     var agree = 0
     for i in 0 ..< EditRegionLines:

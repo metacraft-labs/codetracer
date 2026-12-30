@@ -105,6 +105,7 @@
 ## usable hash it is not certain about.
 
 import std/[os, osproc, strutils, tables, algorithm, hashes, sets, streams]
+import ../../common/tool_lookup
 import results
 
 export results
@@ -131,13 +132,13 @@ type
 proc runTool(cmd: string; args: openArray[string]):
     Result[string, string] =
   ## Run an external binary-inspection tool and capture stdout. A non-zero exit
-  ## or an exec failure is an `Err` (so the engine re-runs). `cmd` is resolved
-  ## via PATH (the dev shell puts `nm`/`otool`/`objdump` on PATH).
+  ## or an exec failure is an `Err` (so the engine re-runs). `cmd` is looked
+  ## up as every tool is (the dev shell puts `nm`/`otool`/`objdump` on PATH).
   var p: Process
   try:
     p = startProcess(
-      cmd, args = args,
-      options = {poUsePath, poStdErrToStdOut})
+      resolvedTool(cmd), args = args,
+      options = {poStdErrToStdOut})
   except CatchableError as e:
     return err("failed to start '" & cmd & "': " & e.msg)
   var captured = ""

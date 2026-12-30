@@ -15,6 +15,18 @@ proc readFile(path: cstring): Future[cstring] {.importjs: "require('fs').promise
 proc read(path: cstring): Future[cstring] = readFile(path)
 proc compile(cache, source: cstring) {.importjs: "require('child_process').execFileSync('nim', ['c', '--compileOnly', '--hints:off', '--sourcemap:on', '--nimcache:' + #, #], {stdio:'inherit'})".}
 proc failProcess() {.importjs: "(process.exitCode = 1)".}
+# The third-party bundle's `window.sourceMapJs`, as a browser renderer sees it:
+# the real package behind a constructor that counts its uses.
+proc installBundledDecoder() {.importjs: """(function() {
+  const real = require('source-map-js');
+  globalThis.__ctBundledDecodes = 0;
+  globalThis.sourceMapJs = { SourceMapConsumer: function(text) {
+    globalThis.__ctBundledDecodes += 1;
+    return new real.SourceMapConsumer(text);
+  } };
+})()""".}
+proc bundledDecodes(): int {.importjs: "(globalThis.__ctBundledDecodes | 0)".}
+proc removeBundledDecoder() {.importjs: "(delete globalThis.sourceMapJs)".}
 
 let scratch = tempDir()
 let cache = $scratch / "nimcache"
@@ -93,6 +105,17 @@ proc main(): Future[void] {.async.} =
       let id = sm.cToNim[cstring(cPath)][1][0]
       doAssert sm.nimSources[id] == cstring"/src/relative.nim"
     )
+    await runCase("the third-party bundle's decoder is preferred over require where both are present", proc(): Future[void] {.async.} =
+      installBundledDecoder()
+      try:
+        let sm = await loadFrontendSourcemap(@[cstring(first & ".map")], read)
+        doAssert bundledDecodes() == 1,
+          "expected one decode through window.sourceMapJs, got " & $bundledDecodes()
+        doAssert sm.loaded
+        doAssert sm.cToNim[cstring(first)][3][1] == 2
+      finally:
+        removeBundledDecoder()
+    )
     await runCase("missing and malformed maps do not mark an empty mapping loaded", proc(): Future[void] {.async.} =
       let absent = await loadFrontendSourcemap(@[], read)
       doAssert not absent.loaded
@@ -133,7 +156,7 @@ proc main(): Future[void] {.async.} =
         "expected the two module C files, sorted, got " & $cPaths
       doAssert findNimcacheCPaths(cstring($scratch / "absent")).len == 0
     )
-    doAssert cases == 7
+    doAssert cases == 8
     if failures > 0:
       failProcess()
   finally:

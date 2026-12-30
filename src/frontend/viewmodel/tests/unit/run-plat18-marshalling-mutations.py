@@ -421,7 +421,7 @@ ARMS = [
         why="THE HANDLE STOPS CROSSING on element creation. §3's whole point "
             "about DOM nodes is that a WASM core holds an INDEX rather than a "
             "node, so the index is part of what every create costs — 4 bytes "
-            "× 11,401 creates on the expand alone",
+            "× 10,800 creates on the expand alone",
         control_name="the handle is written through a local",
         control_find="  op(boCreateElement):\n    wirePutU32(int(result))\n    wirePutStr(tag)\n",
         control_replace="  let handle = int(result)\n  op(boCreateElement):\n    wirePutU32(handle)\n    wirePutStr(tag)\n",
@@ -435,9 +435,9 @@ ARMS = [
         killer="(the wire/meter cross-check)",
         expect="verdict-fails",
         why="A TREE OPERATION LOSES ONE OF ITS TWO HANDLES. `AppendChild` is "
-            "the single commonest operation the pane issues — 15,002 appends on the "
+            "the single commonest operation the pane issues — 14,400 appends on the "
             "expand — so undercharging it by four bytes moves "
-            "the headline figure by 60,008 bytes while the stream still applies",
+            "the headline figure by 57,600 bytes while the stream still applies",
         control_name="the two handles are written from a tuple",
         control_find="  op(boAppendChild):\n    wirePutU32(int(parent))\n    wirePutU32(int(child))\n",
         control_replace="  let pair = (int(parent), int(child))\n  op(boAppendChild):\n    wirePutU32(pair[0])\n    wirePutU32(pair[1])\n",
@@ -933,24 +933,29 @@ ARMS = [
 # and Continue tracing through the pointer keymap (839937d0c5):
 # the State view draws more per value, so the wire sizes M1 - M7 quote
 # moved by those bytes alone. Every arm still died on the same refusals.
+# RE-COLLECTED 2026-12-30 at codetracer 66180606d36 with isonim at its pin
+# 621bb98cdd9: the State view's D-97 to D-137 markup (data-variable-type,
+# tooltips, floors, aria-expanded) and the Call Trace pane's D-117/D-123
+# moved the wire sizes and the parity snippets. Changed and pasted verbatim:
+# M1, M2, M3, M4, M5, M6, M7, P1, E2.
 BECAUSE: dict = {
     # --- the probe's refusals: COUNTS, quoted verbatim ----------------------
     # Several arms are told apart by WHICH refusals fired together and by the
     # SIZE of the disagreement, so the clauses are ` && `-joined and the
     # numbers are kept. See `derived_because` for why that is the opposite of
     # §17a's usual rule here and why it is right.
-    'M1': 'decode returned 393 byte(s) of 0 && decode returned 4026 byte(s) of 0 && decode returned 6475 byte(s) of 0 && decode returned 675628 byte(s) of 0 && wire/meter disagree on EXPAND: meter 662811 byte(s), wire 1338439 && wire/meter disagree on MOUNT: meter 2803 byte(s), wire 9284',
-    'M2': 'frame size disagreed with frameBytesFor 177 time(s) && frame size disagreed with frameBytesFor 25 time(s) && frame size disagreed with frameBytesFor 31 time(s) && frame size disagreed with frameBytesFor 41430 time(s)',
+    'M1': 'decode returned 4161 byte(s) of 0 && decode returned 546 byte(s) of 0 && decode returned 6812 byte(s) of 0 && decode returned 734457 byte(s) of 0 && wire/meter disagree on EXPAND: meter 645435 byte(s), wire 1379892 && wire/meter disagree on MOUNT: meter 2872 byte(s), wire 9690',
+    'M2': 'frame size disagreed with frameBytesFor 186 time(s) && frame size disagreed with frameBytesFor 31 time(s) && frame size disagreed with frameBytesFor 34 time(s) && frame size disagreed with frameBytesFor 41434 time(s)',
     # M3 is M2's set PLUS the cross-check's, and that is what separates them:
     # M2 breaks the size predicate alone, M3 stops measuring the bytes at all.
-    'M3': 'frame size disagreed with frameBytesFor 177 time(s) && frame size disagreed with frameBytesFor 25 time(s) && frame size disagreed with frameBytesFor 31 time(s) && frame size disagreed with frameBytesFor 41430 time(s) && wire/meter disagree on EXPAND: meter 662811 byte(s), wire 1338439 && wire/meter disagree on MOUNT: meter 2803 byte(s), wire 9284',
-    'M4': 'decode returned 0 byte(s) of 393 && decode returned 0 byte(s) of 4026 && decode returned 0 byte(s) of 6475 && decode returned 0 byte(s) of 675628',
-    'M5': 'structural figures not stable across samples (26/702 vs 26/703)',
+    'M3': 'frame size disagreed with frameBytesFor 186 time(s) && frame size disagreed with frameBytesFor 31 time(s) && frame size disagreed with frameBytesFor 34 time(s) && frame size disagreed with frameBytesFor 41434 time(s) && wire/meter disagree on EXPAND: meter 645435 byte(s), wire 1379892 && wire/meter disagree on MOUNT: meter 2872 byte(s), wire 9690',
+    'M4': 'decode returned 0 byte(s) of 4161 && decode returned 0 byte(s) of 546 && decode returned 0 byte(s) of 6812 && decode returned 0 byte(s) of 734457',
+    'M5': 'structural figures not stable across samples (32/937 vs 32/938)',
     # M6 and M7 print the same SENTENCE and different totals: on the EXPAND
-    # each undercharges four bytes per operation, so 45,604 bytes is 11,401
-    # element creations and 60,008 is 15,002 appends (2026-10-26 figures).
-    'M6': 'wire/meter disagree on EXPAND: meter 1338439 byte(s), wire 1288035 && wire/meter disagree on MOUNT: meter 9284 byte(s), wire 9068',
-    'M7': 'wire/meter disagree on EXPAND: meter 1338439 byte(s), wire 1271231 && wire/meter disagree on MOUNT: meter 9284 byte(s), wire 9004',
+    # each undercharges four bytes per operation, so 43,200 bytes is 10,800
+    # element creations and 57,600 is 14,400 appends (2026-12-30 figures).
+    'M6': 'wire/meter disagree on EXPAND: meter 1379892 byte(s), wire 1336692 && wire/meter disagree on MOUNT: meter 9690 byte(s), wire 9490',
+    'M7': 'wire/meter disagree on EXPAND: meter 1379892 byte(s), wire 1322292 && wire/meter disagree on MOUNT: meter 9690 byte(s), wire 9434',
     # M8 counts three elements per row; M9 wires no rows at all.
     'M8': 'COLLAPSE drew 6 row(s), expected 2 && EXPAND drew 1806 row(s), expected 602 && MOUNT drew 6 row(s), expected 2 && STEP drew 1806 row(s), expected 602',
     'M9': 'COLLAPSE drew 0 row(s), expected 2 && EXPAND drew 0 row(s), expected 602 && MOUNT drew 0 row(s), expected 2 && STEP drew 0 row(s), expected 602',
@@ -972,7 +977,7 @@ BECAUSE: dict = {
     # in every refusal, which is also what keeps S1 and C1 apart.
     'C1': 'calltrace pane, js-crossing/MOUNT: the panel never reached the document — the container holds 0 child element(s)',
     'C2': 'calltrace pane, js-direct/MOUNT: core says 600 row(s), the document holds 2, expected 2',
-    'P1': 'parity js-direct/js-crossing MOUNT (rows): item 0 differs at character 120: "0\\" data-variable-name=\\"counter\\" data-variable-path=\\"counter\\" style=\\"padding-left: 0px;\\"><div class=\\"value-expanded-',
+    'P1': 'parity js-direct/js-crossing MOUNT (rows): item 0 differs at character 145: "unter\\" data-variable-path=\\"counter\\" data-variable-type=\\"int\\" style=\\"padding-left: 0px;\\"><div class=\\"value-expanded-',
 
     # P2 is the shell's count of the driver's parity lines; B1 stops before
     # it, at the arm registration only the driver reports.
@@ -996,7 +1001,7 @@ BECAUSE: dict = {
     # values (E4) or, once the form's submit navigates the page, every line
     # before the reload (E5).
     'E1': 'FAIL: a step crossed N operations for N rows (ceiling N) — unchanged writes are not elided',
-    'E2': 'parity js-direct/js-crossing EXPAND (rows): item 2 differs at character 484: " data-ct-cell=\\"call-trace|2|call\\" data-ct-full=\\"worker_2 #2(item=Record(id=2, stage=\'parse\'), budget=6)\\" data-ct-calle',
+    'E2': 'parity js-direct/js-crossing EXPAND (rows): item 2 differs at character 479: " data-ct-cell=\\"call-trace|2|call\\" data-ct-full=\\"worker_2 #2(item: Record(id=2, stage=\'parse\'), budget: 6) → Ok(4)\\" dat',
     'E3': "FAIL: c: a child change makes the parent's next text write cross",
     'E4': 'FAIL: chromium/js: the log reads "click N\\nclick N\\nfocus\\ninput \\nblur \\nchange \\nsubmit go\\nkeydown ctrl+V\\npaste ls -la\\nkeydown ctrl+shift+ArrowDown\\nwheel down\\ninner"',
     'E5': 'FAIL: chromium/js: the log reads "keydown ctrl+V\\npaste ls -la\\nkeydown ctrl+shift+ArrowDown\\nwheel down\\ninner"',

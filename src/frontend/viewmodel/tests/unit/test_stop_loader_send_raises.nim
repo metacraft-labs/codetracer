@@ -20,9 +20,8 @@
 ## (CodeTracer-Embed-SDK.md §3.1); here its `send` is wrapped so that one
 ## command raises, which is what the stdio backend's `send` does on a stall
 ## or an interrupt. A real replay server cannot be made to stall on cue.
-## The stall and interrupt errors are the stdio backend's own types, which
-## exist on the native backend only; the case with a plain `CatchableError`
-## runs on both backends.
+## The stall and interrupt errors are the stdio backend's own types, kept in
+## `backend/dap_errors` so that every case runs on every backend.
 ##
 ## Compile and run, on BOTH backends:
 ##   nim c -r --path:src/frontend/viewmodel \
@@ -34,9 +33,7 @@ import std/[importutils, json, strutils, unittest]
 
 import isonim/core/[signals, async_compat]
 
-import backend/[backend_service, mock_backend]
-when not defined(js):
-  import backend/stdio_backend
+import backend/[backend_service, dap_errors, mock_backend]
 import session_vm
 import store/[replay_data_store, types]
 import viewmodels/[flow_vm, low_level_code_vm, source_vm]
@@ -139,54 +136,53 @@ suite "a send that raises comes out of loadStop":
     check loader.status[spLocals].val == plsFailed
     check mock.sent("ct/load-flow") == 0
 
-  when not defined(js):
-    test "locals: a stall comes out as DapStalledError":
-      let mock = newMockBackendService(autoRespond = true)
-      let session = newSession(mock.raisingOn("ct/load-locals", proc() =
-        raise newException(DapStalledError, "no answer within the deadline")))
-      session.store.stopAt(10)
-      let loader = createStopLoader(session, {spLocals, spFlow})
-      expect DapStalledError:
-        loader.loadStop()
-      check session.store.locals.loadingState.val == lsError
-      check mock.sent("ct/load-flow") == 0
+  test "locals: a stall comes out as DapStalledError":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newSession(mock.raisingOn("ct/load-locals", proc() =
+      raise newException(DapStalledError, "no answer within the deadline")))
+    session.store.stopAt(10)
+    let loader = createStopLoader(session, {spLocals, spFlow})
+    expect DapStalledError:
+      loader.loadStop()
+    check session.store.locals.loadingState.val == lsError
+    check mock.sent("ct/load-flow") == 0
 
-    test "locals: an interrupt comes out as DapInterruptedError":
-      let mock = newMockBackendService(autoRespond = true)
-      let session = newSession(mock.raisingOn("ct/load-locals", proc() =
-        raise newException(DapInterruptedError, "interrupted")))
-      session.store.stopAt(10)
-      let loader = createStopLoader(session, {spLocals, spFlow})
-      expect DapInterruptedError:
-        loader.loadStop()
-      check session.store.locals.loadingState.val == lsError
-      check mock.sent("ct/load-flow") == 0
+  test "locals: an interrupt comes out as DapInterruptedError":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newSession(mock.raisingOn("ct/load-locals", proc() =
+      raise newException(DapInterruptedError, "interrupted")))
+    session.store.stopAt(10)
+    let loader = createStopLoader(session, {spLocals, spFlow})
+    expect DapInterruptedError:
+      loader.loadStop()
+    check session.store.locals.loadingState.val == lsError
+    check mock.sent("ct/load-flow") == 0
 
-    test "flow: the window fails, the error comes out, the next pane is not asked":
-      let mock = newMockBackendService(autoRespond = true)
-      let session = newSession(mock.raisingOn("ct/load-flow", proc() =
-        raise newException(DapStalledError, "no answer within the deadline")))
-      session.store.stopAt(10)
-      mock.expect("ct/load-locals", localsAnswer())
-      let loader = createStopLoader(session,
-        {spLocals, spFlow, spCallStackFallback})
-      expect DapStalledError:
-        loader.loadStop()
-      check session.flowVM.loadingState.val == lsError
-      check not session.flowVM.flowEventsOwed()
-      check loader.status[spFlow].val == plsFailed
-      check mock.sent("stackTrace") == 0
+  test "flow: the window fails, the error comes out, the next pane is not asked":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newSession(mock.raisingOn("ct/load-flow", proc() =
+      raise newException(DapStalledError, "no answer within the deadline")))
+    session.store.stopAt(10)
+    mock.expect("ct/load-locals", localsAnswer())
+    let loader = createStopLoader(session,
+      {spLocals, spFlow, spCallStackFallback})
+    expect DapStalledError:
+      loader.loadStop()
+    check session.flowVM.loadingState.val == lsError
+    check not session.flowVM.flowEventsOwed()
+    check loader.status[spFlow].val == plsFailed
+    check mock.sent("stackTrace") == 0
 
-    test "low-level code: the pane shows the failure, the error comes out":
-      let mock = newMockBackendService(autoRespond = true)
-      let session = newSession(mock.raisingOn("ct/load-asm-function", proc() =
-        raise newException(DapInterruptedError, "interrupted")))
-      session.lowLevelCodeVM.setShown(true)
-      session.store.stopAt(10)
-      mock.expect("ct/load-locals", localsAnswer())
-      mock.expect("ct/load-flow", flowWindow())
-      let loader = createStopLoader(session, {spLocals, spLowLevelCode})
-      expect DapInterruptedError:
-        loader.loadStop()
-      check loader.status[spLowLevelCode].val == plsFailed
-      check session.lowLevelCodeVM.errorMessage.val.contains("interrupted")
+  test "low-level code: the pane shows the failure, the error comes out":
+    let mock = newMockBackendService(autoRespond = true)
+    let session = newSession(mock.raisingOn("ct/load-asm-function", proc() =
+      raise newException(DapInterruptedError, "interrupted")))
+    session.lowLevelCodeVM.setShown(true)
+    session.store.stopAt(10)
+    mock.expect("ct/load-locals", localsAnswer())
+    mock.expect("ct/load-flow", flowWindow())
+    let loader = createStopLoader(session, {spLocals, spLowLevelCode})
+    expect DapInterruptedError:
+      loader.loadStop()
+    check loader.status[spLowLevelCode].val == plsFailed
+    check session.lowLevelCodeVM.errorMessage.val.contains("interrupted")

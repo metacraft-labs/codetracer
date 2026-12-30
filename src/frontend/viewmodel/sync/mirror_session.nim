@@ -405,3 +405,8 @@ proc dispose*(m: MirrorSession) =
   if not m.disposeRoot.isNil:
     m.disposeRoot()
     m.disposeRoot = nil
+  # The mirror's root ends every panel ViewModel built under it but one: the
+  # toolbar's, which `initializePanelViewModels` builds with no owner
+  # (`session_vm`), so it ends here. Disposing it twice does nothing.
+  if not m.session.isNil and not m.session.debugControlsVM.isNil:
+    m.session.debugControlsVM.dispose()

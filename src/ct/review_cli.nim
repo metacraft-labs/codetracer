@@ -91,6 +91,7 @@
 ## two.  Both routes therefore leave the same file in the same place, which is
 ## what lets `ct review <DIR>` stay indifferent to which one ran.
 
+import ../common/tool_lookup
 import std/strutils
 
 import trace/trace_kind
@@ -646,12 +647,12 @@ when not defined(js):
     ## already uses) is the normal answer and `PATH` is only the fallback for a
     ## development tree.  Returns "" when it is not installed; callers must
     ## diagnose that rather than spawning an empty path.
-    result = getEnv(ReplayServerExeEnvVar, "")
-    if result.len > 0:
-      return
+    let named = getEnv(ReplayServerExeEnvVar, "")
+    if named.len > 0:
+      return configuredTool(ReplayServerExeEnvVar, named)
     if dbBackendExe.len > 0 and fileExists(dbBackendExe):
       return dbBackendExe
-    result = findExe("replay-server")
+    result = findTool("replay-server")
 
   func missingReplayServerMessage*(): string =
     ## Diagnostic for a materialized collection with no db-backend installed.
@@ -674,10 +675,10 @@ when not defined(js):
     ## an explicit override, then the current name on `PATH`.  Returns ""
     ## when it is not installed; callers must diagnose that rather than
     ## spawning an empty path.
-    result = getEnv(NativeReplayExeEnvVar, "")
-    if result.len > 0:
-      return
-    result = findExe("ct-native-replay")
+    let named = getEnv(NativeReplayExeEnvVar, "")
+    if named.len > 0:
+      return configuredTool(NativeReplayExeEnvVar, named)
+    result = findTool("ct-native-replay")
 
   func missingNativeReplayMessage*(verb: string): string =
     ## Diagnostic for `ct review <verb>` with no native backend installed.

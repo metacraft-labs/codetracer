@@ -19,6 +19,7 @@
 # Usage:
 #   docs-preview-comment.sh published <pr> <url> <sha>
 #   docs-preview-comment.sh removed   <pr>
+#   docs-preview-comment.sh is-open   <pr>    prints `open=true` or `open=false`
 #
 # Environment:
 #   GITHUB_TOKEN        a token with `pull-requests: write` (or `issues: write`)
@@ -41,7 +42,7 @@ die() {
 
 MODE="${1:-}"
 PR="${2:-}"
-[ -n "$MODE" ] || die "usage: $0 published <pr> <url> <sha> | removed <pr>"
+[ -n "$MODE" ] || die "usage: $0 published <pr> <url> <sha> | removed <pr> | is-open <pr>"
 # Enumerated digits, not the ranges `[1-9]`/`[0-9]`: a bracket-expression range
 # is locale-collated, and under a UTF-8 locale `[0-9]` also matches non-ASCII
 # decimal digits. The number goes straight into an API path, so it is pinned to
@@ -142,6 +143,15 @@ BODY
 }
 
 case "$MODE" in
+is-open)
+	STATE="$(api GET "/repos/${GITHUB_REPOSITORY}/pulls/${PR}" | jq -r .state)"
+	case "$STATE" in
+	open) echo "open=true" ;;
+	closed) echo "open=false" ;;
+	*) die "pull request $PR has the unknown state '$STATE'" ;;
+	esac
+	exit 0
+	;;
 published)
 	URL="${3:-}"
 	SHA="${4:-}"
@@ -153,7 +163,7 @@ removed)
 	BODY="$(build_removed_body)"
 	;;
 *)
-	die "unknown mode '$MODE' (expected 'published' or 'removed')"
+	die "unknown mode '$MODE' (expected 'published', 'removed' or 'is-open')"
 	;;
 esac
 

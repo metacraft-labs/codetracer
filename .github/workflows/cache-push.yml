@@ -73,18 +73,23 @@ jobs:
       - name: Mint installation token for cross-repo sibling access
         if: steps.upload_login.outputs.build == 'true'
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+          permission-contents: read
 
       - name: Checkout
         if: steps.upload_login.outputs.build == 'true'
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Install Nix
         if: steps.upload_login.outputs.build == 'true'
@@ -102,6 +107,9 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
           keep-refreshing: "true"
 
       # The flake's locked inputs are fetched while the token is fresh: a

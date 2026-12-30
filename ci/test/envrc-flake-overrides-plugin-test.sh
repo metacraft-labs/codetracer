@@ -251,7 +251,7 @@ else
 	fail "direnv exec loads and runs the command" \
 		"exit $status, output '$out'; direnv log:" "$(sed 's/^/  /' "$SCRATCH/direnv.log")"
 fi
-if grep -qx -- ".?submodules=1 --override-input envrc-test-input path:/envrc-test" \
+if grep -qx -- ".?submodules=1#full --override-input envrc-test-input path:/envrc-test" \
 	"$SCRATCH/use_flake.log" 2>/dev/null; then
 	ok "use flake receives the plugin's override arguments"
 else

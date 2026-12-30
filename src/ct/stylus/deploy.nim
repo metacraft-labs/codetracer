@@ -1,3 +1,4 @@
+import ../../common/tool_lookup
 import std/[os, osproc, streams, strutils]
 import arb_node_utils
 
@@ -5,14 +6,14 @@ import arb_node_utils
 proc doDeploy(): string {.raises: [OSError, IOError, CatchableError, Exception].} =
   # TODO: get endpoint and private key and other params from args
   let process = startProcess(
-    "cargo",
+    resolvedTool("cargo"),
     args=[
       "stylus", "deploy",
       "--endpoint=" & DEFAULT_NODE_URL,
       "--private-key=0xb6b15c8cb491557369f3c7d2c287b053eb229daa9c22138887752191c9520659",
       "--no-verify" # Don't run in docker container
     ],
-    options={poEchoCmd, poUsePath, poStdErrToStdOut}
+    options={poEchoCmd, poStdErrToStdOut}
   )
   defer: process.close()
 
@@ -51,9 +52,9 @@ proc doDeploy(): string {.raises: [OSError, IOError, CatchableError, Exception].
 proc doDebugBuild(): string {.raises: [OSError, IOError, CatchableError, Exception].} =
   # TODO: get endpoint and private key and other params from args
   let process = startProcess(
-    "cargo",
+    resolvedTool("cargo"),
     args=["build", "--target", "wasm32-unknown-unknown"],
-    options={poEchoCmd, poUsePath, poStdErrToStdOut}
+    options={poEchoCmd, poStdErrToStdOut}
   )
   defer: process.close()
 

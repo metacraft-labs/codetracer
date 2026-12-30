@@ -450,11 +450,19 @@ jobs:
         # `vars.*` is the fallback for repos that hold the App ID as a variable
         # (both spellings exist across this org today).
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-launcher
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
+          permission-contents: read
 
       - name: Checkout the triggering repository (the workspace root)
         # The PRIMARY checkout is the repo that triggered the run -- see
@@ -471,11 +479,12 @@ jobs:
         # needs libs/tree-sitter-nim, a PRIVATE submodule of this public repo,
         # which is why this step needs the App token.  On the other two edges
         # it is a no-op for repos that have no submodules.
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ github.sha }}
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Resolve the codetracer revision under test
         # SIBLING PINNING (2026-11-24). Every repo this gate clones is pinned by
@@ -570,7 +579,7 @@ jobs:
         # entry naming the triggering repository, so it is a no-op that keeps
         # the list non-empty (an empty list would fall back to the caller's own
         # .github/sibling-repos).
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
 
         with:
           env-flavor: nix
@@ -629,6 +638,13 @@ jobs:
           root-default-shell: "false"
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID || vars.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-launcher
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
 
       - name: Check the workspace has the shape the driver expects
         # Cheap, and it turns the one class of failure a local rehearsal cannot
@@ -1035,7 +1051,7 @@ jobs:
 
       - name: Upload the build-once stall diagnostics
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: launcher-recorder-e2e-build-once-diagnostics
           path: ${{ runner.temp }}/build-once-diagnostics

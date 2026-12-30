@@ -84,7 +84,7 @@ proc makeWindowResponse(startIdx, count, totalCount: int;
         "processId": "prysm-id",
         "tick": int64(idx * 10 + 3),
         "stepId": int64(idx * 10 + 3),
-        "timestampNs": int64(1_000_000_000 + idx * 1_000_000 + 400_000),
+        "timestampNs": 1_000_000_000'i64 + int64(idx) * 1_000_000 + 400_000,
         "sourcePath": "sync.go",
         "sourceLine": 42,
       })
@@ -93,7 +93,7 @@ proc makeWindowResponse(startIdx, count, totalCount: int;
           "processId": "lighthouse-id",
           "tick": int64(idx * 10 + 5),
           "stepId": int64(idx * 10 + 5),
-          "timestampNs": int64(1_000_000_000 + idx * 1_000_000 + 800_000),
+          "timestampNs": 1_000_000_000'i64 + int64(idx) * 1_000_000 + 800_000,
           "sourcePath": "network.rs",
           "sourceLine": 99,
         })
@@ -111,7 +111,7 @@ proc makeWindowResponse(startIdx, count, totalCount: int;
         "processId": "nimbus-id",
         "tick": int64(idx * 10),
         "stepId": int64(idx * 10),
-        "timestampNs": int64(1_000_000_000 + idx * 1_000_000),
+        "timestampNs": 1_000_000_000'i64 + int64(idx) * 1_000_000,
         "sourcePath": "gossip.nim",
         "sourceLine": 12,
       },

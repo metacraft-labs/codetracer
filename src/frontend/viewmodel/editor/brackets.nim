@@ -110,3 +110,36 @@ func firstBracketOnLineFrom*(doc: string; offset: int;
     if pairs.isBracket(doc[i]): return i
     inc i
   -1
+
+func enclosingBracketPair*(doc: string; offset: int; pairs = CodeBracketPairs;
+                           limit = 200_000): BracketPair =
+  ## The innermost pair of `pairs` whose brackets enclose `offset` (an
+  ## opening bracket before it whose partner is at or after it). What
+  ## Monaco's `matchBrackets: "always"` highlights when the caret is next to
+  ## no bracket. At most `limit` bytes before `offset` are scanned.
+  ##
+  ## At most ONE forward scan per kind of bracket fails: an opener left
+  ## unclosed means every earlier unbalanced opener of its kind is unclosed
+  ## too (its partner would have to come after the one that is missing), so
+  ## those are skipped. Several unclosed openers before the caret cost one
+  ## scan, not one each.
+  var depth = newSeq[int](pairs.opens.len)
+  var unclosed = newSeq[bool](pairs.opens.len)
+  var i = min(offset, doc.len) - 1
+  while i >= 0 and offset - i <= limit:
+    let c = doc[i]
+    let o = pairs.opens.find(c)
+    let k = pairs.closes.find(c)
+    if k >= 0:
+      inc depth[k]
+    elif o >= 0:
+      if depth[o] > 0:
+        dec depth[o]
+      elif not unclosed[o]:
+        let j = matchForward(doc, i, c, pairs.closes[o], limit)
+        if j >= offset: return BracketPair(found: true, a: i, b: j)
+        if j < 0: unclosed[o] = true
+        # Unclosed (j < 0) or closed before `offset` by a partner the
+        # backward count did not see: not an enclosing pair; keep looking.
+    dec i
+  BracketPair()

@@ -644,18 +644,20 @@ MUTATIONS: list[Mutation] = [
     ),
     Mutation(
         "P18", IO,
-        "    findExe(name, followSymlinks = false)",
-        "    findExe(name)",
+        "    findTool(name)",
+        "    proc realpath(path, into: cstring): cstring {.importc, header: \"<stdlib.h>\".}\n"
+        "    let found = findTool(name)\n"
+        "    if found.len > 0: $realpath(found.cstring, nil) else: found",
         I_INJECT, NIM_IO,
         "RESOLUTION FOLLOWS THE SYMLINK AGAIN. This is not a hypothetical: on "
-        "this workspace's nixpkgs coreutils, `findExe(\"printf\")` resolves to "
+        "this workspace's nixpkgs coreutils, the link `printf` leads to "
         "`…/bin/coreutils`, a multi-call binary that dispatches on its own "
         "argv[0] and exits 1 having printed nothing. §8.1.1 gives the host "
         "resolution so the plugin's declaration reaches the program it named.",
         control_name="the resolution flag is hoisted into a named binding",
-        control_find="    findExe(name, followSymlinks = false)",
-        control_replace="    let keepLinks = false\n"
-                        "    findExe(name, followSymlinks = keepLinks)",
+        control_find="    findTool(name)",
+        control_replace="    let program = name\n"
+                        "    findTool(program)",
     ),
     Mutation(
         "P19", IO,

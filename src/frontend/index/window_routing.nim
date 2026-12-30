@@ -500,6 +500,63 @@ proc bootstrapReloadedWindow*(w: AppWindow; init: JsObject) =
       w.forgetTab(tab)
 
 # ---------------------------------------------------------------------------
+# Each page's handshake
+# ---------------------------------------------------------------------------
+
+type
+  StartedAnswer* = enum
+    ## What a page's answer to `CODETRACER::started` completed.
+    saNone
+      ## Nothing: the page had already answered (a repeat, or a window the
+      ## routing does not know).
+    saStartup
+      ## The startup's handshake (`startup.started`): the startup goes on and
+      ## sends this page everything it starts — the replay's announcement,
+      ## `init`, the trace and, through the replay, its first stop.
+    saBootstrapped
+      ## The page's own handshake: it has just been sent its window's session
+      ## as it stands (`onHandshake`).
+
+var startupAwaitsAnswer* = true
+  ## Whether the startup still waits for its window's renderer to answer
+  ## `CODETRACER::started`. Until it is answered the startup has sent its
+  ## window nothing, so the answer of ANY page of that window — the first
+  ## one, or one that replaced it by reloading — is the startup's.
+
+proc pageLoaded*(w: AppWindow; bootstrap: proc()) =
+  ## A new page of `w` loaded (a reload, Reconnect): it knows nothing and has
+  ## its own handshake to complete. `bootstrap` sends it the window's session
+  ## once it answers, unless its answer is the startup's (`answerStarted`).
+  if w.isNil or w.closed:
+    return
+  w.handshakeDone = false
+  w.onHandshake = bootstrap
+
+proc answerStarted*(w: AppWindow): StartedAnswer =
+  ## A page of `w` (nil: no registered window) answered
+  ## `CODETRACER::started`: complete the handshake its answer is for.
+  ##
+  ## Each page answers once (`renderer.onStarted`). A page that reloaded
+  ## while the startup still waited used to have that one answer taken by its
+  ## reload's bootstrap, which found no session to send yet, and the startup
+  ## then waited for an answer that could no longer come: the window stayed
+  ## empty for good. So the startup's pending handshake comes first, and the
+  ## page then receives what the startup sends.
+  if startupAwaitsAnswer and (w.isNil or w == primaryWindow()):
+    startupAwaitsAnswer = false
+    if not w.isNil:
+      w.handshakeDone = true
+    return saStartup
+  if w.isNil or w.handshakeDone:
+    return saNone
+  w.handshakeDone = true
+  if w.onHandshake.isNil:
+    return saNone
+  let bootstrap = w.onHandshake
+  bootstrap()
+  saBootstrapped
+
+# ---------------------------------------------------------------------------
 # `mainWindow` on the desktop
 # ---------------------------------------------------------------------------
 

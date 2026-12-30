@@ -208,6 +208,12 @@ suite "the native host's W, H and S equal git's own":
     ck scoped != idOf(desktop.vcs, repo, vbsWorkingTree)
     # The scoped tree still holds `src/x.nim` under `src/`, and nothing else.
     let tree = scoped["git-tree-sha1:".len .. ^1]
+    # (Computing it leaves no object in the repository, so git makes it here.)
+    copyFile(repo / ".git/index", repo / ".git/scoped")
+    putEnv("GIT_INDEX_FILE", repo / ".git/scoped")
+    discard git(repo, "rm", "-q", "--cached", "docs/y.md")
+    ck git(repo, "write-tree") == tree
+    delEnv("GIT_INDEX_FILE")
     ck git(repo, "ls-tree", "-r", "--name-only", tree) == "src/x.nim"
     # An edit outside the scope does not move it; one inside does.
     put(repo, "docs/y.md", "changed\n")

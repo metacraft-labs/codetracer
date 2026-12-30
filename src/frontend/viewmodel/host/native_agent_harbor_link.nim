@@ -42,6 +42,7 @@ import std/[os, osproc, streams, strutils]
 when defined(posix):
   import std/posix
 import ../platform/shell
+import ../../../common/tool_lookup
 
 type
   NativeSurface* = enum
@@ -81,13 +82,7 @@ proc localGraphicalSession*(env: LinkEnv; os = hostOS): bool =
 proc onPath(name: string; env: LinkEnv): string =
   ## `name` in a directory of `env`'s `PATH` that holds it as an executable
   ## file; "" when none does.
-  for dir in env("PATH").split(PathSep):
-    if dir.len == 0: continue
-    let candidate = dir / name
-    if fileExists(candidate) and
-        fpUserExec in getFilePermissions(candidate):
-      return candidate
-  ""
+  findTool(name, searchPath = env("PATH"))
 
 proc answerOf(exe: string; args: openArray[string]; withinMs = 3_000): string =
   ## What `exe args` wrote on stdout, stripped, when it exited 0 within

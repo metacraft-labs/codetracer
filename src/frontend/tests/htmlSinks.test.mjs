@@ -92,6 +92,17 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '../../..');
 const SELF = path.relative(REPO, fileURLToPath(import.meta.url));
 
+// `just test-frontend-js` names a new, empty file here for each run, and this
+// file writes it only at its very end (see the bottom). A marker that is
+// missing or already written means it is not this run's, so the run stops.
+if (process.env.CT_HTML_SINKS_DONE) {
+  let early = -1;
+  try { early = fs.statSync(process.env.CT_HTML_SINKS_DONE).size; } catch { /* missing */ }
+  if (early !== 0) {
+    console.error(`htmlSinks.test.mjs: the run marker ${process.env.CT_HTML_SINKS_DONE} must exist and be empty at the start`);
+    process.exit(2);
+  }
+}
 const probePath = process.argv[2];
 if (!probePath || !fs.existsSync(probePath)) {
   console.error(
@@ -699,16 +710,63 @@ assert(/statusEl\.textContent = status/.test(
 // title carries a native absolute path (its own comment says so) and the
 // component host interpolated a panel label into an unquoted `id=`.
 //
-// Three places write that title: the layout when it builds the tab, the editor
-// on the first edit after a save, and the saved-file handler.  All three are
-// quoted, so each one has to stay a text write by itself.
-assertEqual(shippedMatchesAcross(/titleElement\.textContent = [^\n]*/g),
-  'src/frontend/ui/editor.nim:titleElement.textContent = cstring(displayLabel & " *") | '
-  + 'src/frontend/ui/layout.nim:titleElement.textContent = editorTabText(state.label) | '
-  + 'src/frontend/ui_js.nim:titleElement.textContent = cstring(displayLabel)',
-  'the three writers of the editor tab title, which carries a path, write text');
+// Three places set that title: the layout when it builds the tab, the editor
+// on the first edit after a save, and the saved-file handler.  All three call
+// one writer, `setEditorTabTitle` in `ui/editor_tab_title`, which writes text.
+assertEqual(filesMatching(/titleElement\.textContent = /),
+  'src/frontend/ui/editor_tab_title.nim',
+  'the one writer of the editor tab title, which carries a path, is the only file that sets it');
 assertEqual(filesMatching(/titleElement\.innerHTML/), '',
   'and it is never written as markup');
+// Read from the shipped code with comments stripped, so a call that is only a
+// comment does not count.
+assertEqual(shippedMatching(/setEditorTabTitle\(/),
+  'src/frontend/ui/editor.nim,src/frontend/ui/layout.nim,src/frontend/ui_js.nim',
+  'every place that sets the title of an editor tab\'s GoldenLayout element calls setEditorTabTitle');
+
+// --- the editor tab title, driven: every hostile path through the writer ---
+assertEqual(typeof globalThis.__ctSetEditorTabTitle, 'function',
+  'the compiled probe published __ctSetEditorTabTitle');
+
+let checkedTabTitles = 0;
+for (const [name, value] of Object.entries(HOSTILE_PATHS)) {
+  const parts = value.split(/[\\/]/);
+  const shown = parts.length >= 2 ? `${parts[parts.length - 2]}/${parts[parts.length - 1]}` : value;
+  // CONTROL: the same title written as markup renders the payload, so a clean
+  // result below is the writer's doing and not a harmless input.
+  const control = renderAsMarkup(`${shown} *`);
+  const after = doc.createElement('span');
+  globalThis.__ctSetEditorTabTitle(after, value, true);
+  checkedTabTitles++;
+
+  assert(payloadElements(control) > 0 || hasEventHandlerAttr(control),
+    `${name}: CONTROL: the same title written as markup renders it`);
+  assertEqual(payloadElements(after), 0,
+    `${name}: the shipped tab title renders no element`);
+  assert(!hasEventHandlerAttr(after),
+    `${name}: and carries no event-handler attribute`);
+  assertEqual(after.textContent, `${shown} *`,
+    `${name}: the title is the path's last two parts and the edit mark, as text`);
+}
+assertEqual(checkedTabTitles, HOSTILE_PATH_COUNT,
+  'every hostile path went through the tab title writer');
+
+// A Windows path: the title after an edit or a save is the same last two parts
+// the layout shows, not the whole path.  The control is a split on '/' only,
+// which leaves such a path whole.
+{
+  const winPath = 'D:\\repo\\src\\main.nr';
+  const edited = doc.createElement('span');
+  globalThis.__ctSetEditorTabTitle(edited, winPath, true);
+  assertEqual(edited.textContent, 'src/main.nr *',
+    'a Windows path after an edit: its last two parts and the edit mark');
+  const saved = doc.createElement('span');
+  globalThis.__ctSetEditorTabTitle(saved, winPath, false);
+  assertEqual(saved.textContent, 'src/main.nr',
+    'a Windows path after a save: its last two parts, no mark');
+  assert(winPath.split('/').length === 1,
+    'CONTROL: a split on / alone leaves the Windows path whole');
+}
 // Anchored on the PARAMETER LIST, not on the `*`. This read
 // `/proc mountComponentContainer\*/` until the proc stopped being exported
 // (it has no caller outside its own module, and the `*` was costing a
@@ -1235,12 +1293,21 @@ const FORBIDDEN = [
   ['document.write', /document\s*\.\s*write(ln)?\s*\(/, 'document.write(x)'],
   ['an Electron <webview>', /<webview|createElement\((cstring)?"webview"/, '<webview src="x">'],
   ['eval', /(^|[^\w.])eval\s*\(/, 'eval(userInput)'],
-  // The live-session client's one use; its argument is pinned below.
-  ['new Function', /new Function\s*\(/, 'new Function(src)',
-    'src/frontend/viewmodel/collab/transport/ws_client.nim'],
+  ['new Function', /new Function\s*\(/, 'new Function(src)'],
   ['a string-bodied timer', /set(Timeout|Interval)\s*\(\s*["'`]/, 'setTimeout("alert(1)", 0)'],
   ["karax's verbatim", /\bverbatim\s*\(/, 'verbatim(html)'],
 ];
+// TRIAGED 2026-12-28 (47a1aa1aa): the main process's guard names two of these
+// to refuse or judge them, and creates neither: the message it logs when it
+// refuses a webview, and the address a frame has whose text the page wrote.
+// Exactly those words are left out below; anything else there is still found.
+const GUARD = 'src/frontend/index/navigation_guard.nim';
+for (const words of ['"index: refused to attach a <webview>"', 'cstring"about:srcdoc"']) {
+  const text = shipped.get(GUARD) ?? '';
+  assertEqual(text.split(words).length - 1, 1, `the guard says ${words} once`);
+  shipped.set(GUARD, text.replace(words, '""'));
+}
+
 let forbiddenChecked = 0;
 for (const [name, pattern, sample, allowed = ''] of FORBIDDEN) {
   assert(pattern.test(sample), `the ${name} pattern matches a known instance`);
@@ -1248,19 +1315,13 @@ for (const [name, pattern, sample, allowed = ''] of FORBIDDEN) {
     `the shipped front end never uses ${name}${allowed && ' outside one triaged file'}`);
   forbiddenChecked++;
 }
-assertEqual(shippedMatchesAcross(/\bexecWsClient\([^\n]*|const WsClientSource = [^\n]*/g), [
-  'src/frontend/viewmodel/collab/transport/ws_client.nim:const WsClientSource = """',
-  "src/frontend/viewmodel/collab/transport/ws_client.nim:execWsClient(WsClientSource.cstring, handlers)",
-  "src/frontend/viewmodel/collab/transport/ws_client.nim:execWsClient(code: cstring; handlers: JsObject): JsObject {.importjs: \"(new Function('handlers', #))(#)\".}",
-].join(' | '),
-  'the one new Function runs a source constant');
 assertEqual(forbiddenChecked, FORBIDDEN.length,
   `every one of the ${FORBIDDEN.length} forbidden sinks was scanned`);
 
 // TRIAGED 2026-12-07 (4d1889eb6): one iframe srcdoc, the Agent Harbor results
 // box, which shows an agent's HTML result. It is closed by construction: the
-// frame's `sandbox` is set before its `srcdoc` and never grants
-// `allow-same-origin` (so even a trusted box's script cannot reach the
+// frame's `sandbox` is set before its `srcdoc` and grants nothing, neither
+// `allow-scripts` nor `allow-same-origin` (so no script of it can reach the
 // renderer), and the document carries `default-src 'none'`. Any other srcdoc,
 // or this one losing either guard, is red.
 assert(/srcdoc/.test('frame.srcdoc = x'), 'the iframe srcdoc pattern matches a known instance');
@@ -1269,12 +1330,12 @@ assertEqual(shippedMatching(/srcdoc/),
   'the only iframe srcdoc is the Agent Harbor results box');
 {
   const box = shipped.get('src/frontend/viewmodel/views/isonim_agent_harbor_results_view.nim') ?? '';
-  const sandboxAt = box.indexOf("f.setAttribute('sandbox', trusted ? 'allow-scripts' : '');");
+  const sandboxAt = box.indexOf("f.setAttribute('sandbox', '');");
   const srcdocAt = box.indexOf("f.setAttribute('srcdoc',");
   assert(sandboxAt >= 0 && srcdocAt > sandboxAt,
-    'and its frame is sandboxed (scripts at most) before the srcdoc is set');
-  assert(!/allow-same-origin/.test(box) && /default-src 'none'/.test(box),
-    "and it never grants allow-same-origin, and its document's policy is default-src 'none'");
+    'and its frame is sandboxed, with nothing granted, before the srcdoc is set');
+  assert(!/allow-(same-origin|scripts)/.test(box) && /default-src 'none'/.test(box),
+    "and it never grants allow-scripts or allow-same-origin, and its document's policy is default-src 'none'");
 }
 
 // The URL-bearing sinks that DO exist, pinned to their exact population.
@@ -1345,8 +1406,18 @@ assertEqual(shippedMatching(/openExternalUrl\*?\s*[:=]\s*proc/),
   + 'src/frontend/viewmodel/platform/shell.nim',
   'and the set of files that implement the field has not grown');
 assertEqual(shippedMatchesAcross(/window\.open\([^)]*\)/g),
-  "src/frontend/viewmodel/host/browser_tab.nim:window.open(u, '_blank', 'noopener,noreferrer')",
-  'there is exactly one window.open in the front end, behind that check');
+  "src/frontend/ui/plugin_panes.nim:window.open(#, '_blank', 'noopener') | "
+  + 'src/frontend/ui/shell.nim:window.open(address, cstring"_blank", cstring"noopener") | '
+  + "src/frontend/viewmodel/host/browser_tab.nim:window.open(u, '_blank', 'noopener,noreferrer')",
+  'there are exactly three window.open in the front end, one behind that check');
+// A plugin pane's link: only http, https and mailto addresses are drawn as
+// links there, and the main process asks before anything opens.
+// The terminal's is a link in its output. xterm hands it web addresses
+// only, and only the desktop installs it, where the main process asks the user
+// before anything opens (`index/navigation_guard`).
+assertEqual(shippedMatchesAcross(/[^\n]*\n[^\n]*openTerminalLink\}[^\n]*/g),
+  'src/frontend/ui/shell.nim:  if inElectron:\n    options.linkHandler = js{activate: openTerminalLink}',
+  'and the terminal\'s is the desktop\'s link, which its window asks about');
 
 // The reason all of this is code execution rather than a defaced panel.  If
 // the renderer is ever hardened, this goes red and the assessment gets reread
@@ -1392,12 +1463,27 @@ assertEqual(shippedMatchesAcross(/"nodeIntegration": true/g),
 // outputs and for the tick column, the corpus count, three plain-row checks
 // and the no-warning check), its two probe entry points, and five
 // column-wiring assertions in arm S.  Raised in the same diff that adds them.
-const EXPECTED_ASSERTIONS = 230;
+// 230 -> 252 on 2026-12-27: the editor tab title set through its one writer (the two pins
+// that replace the three-writer pin, +1), driven with each hostile path (four
+// assertions each, the probe entry point and the path count, +18) and with a
+// Windows path (+3, one of them a control).
+// 252 -> 251 on 2026-12-28: the pin on the live-session client's `new Function`
+// went with the call; S4 now finds none anywhere.
+// 251 -> 254 on 2026-12-28: the guard's two sayings and the terminal's link.
+const EXPECTED_ASSERTIONS = 254;
 const total = passed + failed;
 console.log(`\n\x1b[1m${total} assertions, ${failed} failed\x1b[0m`);
 // Trap 4b again, at the top level: a silent skip anywhere above moves this.
 if (total !== EXPECTED_ASSERTIONS) {
   console.log(`\x1b[31m  FAIL\x1b[0m the suite ran ${total} assertions, not ${EXPECTED_ASSERTIONS} — something was skipped or added without updating the count`);
   process.exit(1);
+}
+// THIS FILE RAN TO ITS END, its assertion count compared above.  `just
+// test-frontend-js` passes a new, empty file per run to write here, and its exit
+// trap fails the recipe, naming this suite, while the file is still empty: an
+// earlier suite that stopped the recipe, or a stop part-way through this one,
+// cannot hide the result of this one.
+if (process.env.CT_HTML_SINKS_DONE) {
+  fs.writeFileSync(process.env.CT_HTML_SINKS_DONE, `${total} ${failed}\n`);
 }
 if (failed > 0) process.exit(1);

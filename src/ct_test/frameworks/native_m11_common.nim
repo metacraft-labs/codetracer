@@ -1,4 +1,7 @@
 import std/[algorithm, options, os, osproc, sequtils, strutils, tables, times]
+import ../../common/tool_lookup
+import ../recorder_location
+from ../../ct/trace/ctfs_sources import unusableContainer
 
 import ../contracts
 import ../discovery
@@ -11,22 +14,28 @@ proc commandLine*(args: seq[string]): string =
   args.mapIt(quoteCommandArg(it)).join(" ")
 
 proc toolAvailable*(name: string): bool =
-  findExe(name).len > 0
+  findTool(name).len > 0
 
 proc nixAvailable*(): bool =
-  findExe("nix").len > 0
+  findTool("nix").len > 0
 
-proc commandWithNixFallback*(args, nixPackages: seq[string]): string =
-  let direct = commandLine(args)
+proc argvWithNixFallback*(args, nixPackages: seq[string]): seq[string] =
+  ## `args`, or `nix shell` with the packages around it when its tool is not
+  ## installed. That environment has the packages in front of PATH, so the bare
+  ## name in the command is found there.
   if args.len > 0 and toolAvailable(args[0]):
-    return direct
+    return args
   if nixPackages.len > 0 and nixAvailable():
     var prefixed = @["nix", "shell"]
     for pkg in nixPackages:
       prefixed.add "nixpkgs#" & pkg
-    prefixed.add @["-c", "sh", "-lc", direct]
-    return commandLine(prefixed)
-  direct
+    prefixed.add @["-c", "/bin/sh", "-lc", commandLine(args)]
+    return prefixed
+  args
+
+proc commandWithNixFallback*(args, nixPackages: seq[string]): string =
+  ## The same as one line, for a reader.
+  commandLine(argvWithNixFallback(args, nixPackages))
 
 proc missingToolDiagnostic*(tool: string; nixPackages: seq[string];
     file = ""): TestDiagnostic =
@@ -162,7 +171,8 @@ proc runCommand*(providerId: string; scope: TestScope; args,
       event(tekTestStarted, providerId, runId, testId, message = scope.selector)
     ]
     let started = epochTime()
-    let outcome = execCapturedShell(command, cwd = scope.projectRoot)
+    let outcome = execCaptured(argvWithNixFallback(args, nixPackages),
+        cwd = scope.projectRoot)
     let duration = int((epochTime() - started) * 1000)
     if outcome.output.len > 0:
       events.add event(tekOutput, providerId, runId, testId,
@@ -186,24 +196,16 @@ proc runCommand*(providerId: string; scope: TestScope; args,
 proc nativeRecorderPrefix*(): seq[string] =
   let configured = getEnv("CODETRACER_CT_MCR_CMD", "")
   if configured.len > 0:
-    return @[configured]
-  let onPath = findExe("ct-mcr")
+    let named = configuredTool("CODETRACER_CT_MCR_CMD", configured)
+    return if named.len > 0: @[named] else: @[]
+  let onPath = findTool("ct-mcr")
   if onPath.len > 0:
     return @[onPath]
-  let start = getCurrentDir()
-  var dir = start
-  while true:
-    for sibling in [
-      dir / "codetracer-native-recorder" / "ct_cli",
-      dir.parentDir / "codetracer-native-recorder" / "ct_cli"]:
-      for name in ["ct_cli-debug", "ct_cli"]:
-        let path = sibling / name
-        if fileExists(path):
-          return @[path]
-    let parent = dir.parentDir
-    if parent == dir:
-      break
-    dir = parent
+  for found in [recorderBesideCt("ct-mcr"),
+                developmentRecorder("codetracer-native-recorder/ct_cli/ct_cli-debug",
+                                    "codetracer-native-recorder/ct_cli/ct_cli")]:
+    if found.len > 0:
+      return @[found]
   @[]
 
 proc nativeRecorderEnvironmentPrefix*(): seq[string] =
@@ -229,8 +231,8 @@ proc recordCommand*(providerId: string; scope: TestScope; args,
       return ProviderResult[seq[TestEvent]](
         diagnostics: @[diagnostic(dsError,
             "ct-mcr native recorder is required for file-level native " &
-            "test recording. Set CODETRACER_CT_MCR_CMD or build " &
-            "codetracer-native-recorder/ct_cli/ct_cli",
+            "test recording. Set CODETRACER_CT_MCR_CMD or put ct-mcr on " &
+            "PATH",
             scope.file)],
         value: @[])
     if args.len == 0:
@@ -238,17 +240,21 @@ proc recordCommand*(providerId: string; scope: TestScope; args,
         diagnostics: @[diagnostic(dsError, "empty test command", scope.file)],
         value: @[])
 
+    if not toolAvailable(args[0]) and not (nixPackages.len > 0 and nixAvailable()):
+      return ProviderResult[seq[TestEvent]](
+        diagnostics: @[missingToolDiagnostic(args[0], nixPackages, scope.file)],
+        value: @[])
+
     let
       outputRoot = getTempDir() / ("ct-m11-record-" & $getCurrentProcessId() &
           "-" & $epochTime().int & "-" & $cpuTime())
       tracePath = outputRoot / "file.ct"
-      directCommandAvailable = toolAvailable(args[0])
-      testCommand = commandWithNixFallback(args, nixPackages)
+      # The recorder starts it, and would search for a bare name itself: the
+      # first word, the test's tool or `nix`, is an absolute path.
+      started = argvWithNixFallback(args, nixPackages)
       traceTargetArgs =
-        if directCommandAvailable:
-          args
-        else:
-          @["sh", "-lc", testCommand]
+        @[if started[0].isBareName: resolvedTool(started[0]) else: started[0]] &
+        started[1 .. ^1]
       # ``--interpose`` is the recorder's spelling; ct's own public flag is
       # ``--use-interpose`` and the two must not be confused. ``recorder`` here
       # is ct_cli/ct-mcr, whose parser retired ``--use-interpose`` and rejects
@@ -266,7 +272,7 @@ proc recordCommand*(providerId: string; scope: TestScope; args,
       event(tekRecordStarted, providerId, runId, testId, message = command),
       event(tekTestStarted, providerId, runId, testId, message = scope.selector)
     ]
-    let outcome = execCapturedShell(command, cwd = scope.projectRoot)
+    let outcome = execCaptured(recordArgs, cwd = scope.projectRoot)
     if outcome.output.len > 0:
       events.add event(tekOutput, providerId, runId, testId,
           output = outcome.output)
@@ -274,19 +280,25 @@ proc recordCommand*(providerId: string; scope: TestScope; args,
     # RECORDING path cannot lose the `tekTestFinished` the counters read the
     # way its run-path twin above did. One event per unit: `ct-mcr` is launched
     # once per file here and only its exit code and its artifact are read.
-    if outcome.exitCode != 0:
+    # ct-mcr exits with the program's status: with a recording there, a status
+    # that is not 0 is the program's, not a recorder that failed.
+    let traces =
+      if fileExists(tracePath): @[tracePath] else: ctFilesUnder(outputRoot)
+    if outcome.exitCode != 0 and
+        (traces.len == 0 or unusableContainer(traces[0], withSteps = false).len > 0):
+      let signalled = outcome.endedBySignal
       events.add unitOutcomeEvents(providerId, runId, testId,
-          statusForExitCode(outcome.exitCode),
-          "ct-mcr exited with " & $outcome.exitCode, outcome.output,
+          if signalled: tsErrored else: statusForExitCode(outcome.exitCode),
+          if signalled: "the recorder was ended by a signal"
+          else: "ct-mcr exited with " & $outcome.exitCode, outcome.output,
           finishedKind = tekRecordFinished)
       return ProviderResult[seq[TestEvent]](
         diagnostics: @[diagnostic(dsError,
-            "native recording failed with exit code " & $outcome.exitCode,
+            if signalled: "native recording failed: the recorder was ended by a signal"
+            else: "native recording failed with exit code " & $outcome.exitCode,
             scope.file)],
         value: events)
 
-    let traces =
-      if fileExists(tracePath): @[tracePath] else: ctFilesUnder(outputRoot)
     if traces.len == 0 or getFileSize(traces[0]) <= 0:
       # `tsErrored`, not `tsFailed`: the recorder reported success and left
       # nothing to replay, which is a broken harness rather than a failing
@@ -320,9 +332,18 @@ proc recordCommand*(providerId: string; scope: TestScope; args,
         testId: testId, status: none(TestResultStatus), message: "recorded",
         output: "", durationMs: 0, trace: some(trace),
         diagnostic: none(TestDiagnostic))
-    events.add unitOutcomeEvents(providerId, runId, testId, tsPassed, "",
-        finishedKind = tekRecordFinished, trace = some(trace))
-    ProviderResult[seq[TestEvent]](diagnostics: @[], value: events)
+    # A signal ended ct-mcr, not the program: ct-mcr gives a status for that.
+    let status = if outcome.endedBySignal: tsErrored
+                 else: statusForExitCode(outcome.exitCode)
+    let reason = if outcome.endedBySignal: "the recorder was ended by a signal"
+                 else: "the recorded program exited with " & $outcome.exitCode
+    events.add unitOutcomeEvents(providerId, runId, testId, status, reason,
+        outcome.output, finishedKind = tekRecordFinished, trace = some(trace))
+    var diagnostics: seq[TestDiagnostic]
+    if status != tsPassed:
+      diagnostics.add diagnostic(dsError, reason &
+          "; its recording is kept and reported", scope.file)
+    ProviderResult[seq[TestEvent]](diagnostics: diagnostics, value: events)
 
 proc parseProviderEventLine*(providerId: string; raw: string): ProviderResult[
     TestEvent] =

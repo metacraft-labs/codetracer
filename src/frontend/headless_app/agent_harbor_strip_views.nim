@@ -12,7 +12,11 @@
 ## `viewmodel/tests/unit/test_ctf_m3_agent_harbor_strip_views.nim`.
 
 import isonim/core/signals
-import nim_agents_isonim_viewmodels
+# The strip's own module (it exports `session_items`), not the umbrella
+# `nim_agents_isonim_viewmodels`, which links `std/osproc` through
+# `activity_vm`; `viewmodels/agent_harbor_tab_records` imports this module
+# and has to stay host-free (ci/test/hostfree-build.sh).
+import nim_agents_isonim_viewmodels/agent_harbor/session_tabs_vm
 import ./[agent_harbor_words, agent_session_model, context_menu_model]
 
 export agent_harbor_words, agent_session_model

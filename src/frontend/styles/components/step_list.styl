@@ -149,6 +149,12 @@ STEP_SMALL = unit(type-ui-size-caption-md / 16, 'rem')
   .step-line-kind
     ds-badge('.step-line-no-dot')
 
+  // D-139: on a row that changes colour the pill steps darker, so it keeps
+  // its edge (the row's hover and chosen greys are next to the pill's).
+  .step-line:hover .step-line-kind,
+  .active-step-line .step-line-kind
+    ds-badge-on-row()
+
   .step-line-kind-name
     min-width: 0
     overflow: hidden

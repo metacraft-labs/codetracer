@@ -59,19 +59,23 @@ jobs:
     name: Terminal front-end and plugin host (x86_64-linux)
     runs-on: [self-hosted, linux, x64]
     # Setup is the ViewModel jobs' (provisioning siblings 3-37 minutes in
-    # run 45590873552), then one `just build-tui` and three suites.
-    timeout-minutes: 90
+    # run 45590873552), then one `just build-tui` and three suites. A runner
+    # with an empty store compiles the dev shell first: more than 86 minutes in
+    # run 52569208426.
+    timeout-minutes: 240
     steps:
       - name: Generate CI token
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-pm
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
           submodules: recursive
@@ -95,7 +99,7 @@ jobs:
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
@@ -106,6 +110,7 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: codetracer-pm
 
       - name: Assert every sibling the terminal front-end imports is staged for its Nix package
         # Static over the imports, repro.lock and nix/packages/default.nix.

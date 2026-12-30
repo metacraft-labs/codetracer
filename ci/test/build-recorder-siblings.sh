@@ -24,6 +24,10 @@
 #   first with that repo's own `nimble buildSharedLib`, in the PHP recorder's
 #   shell, which provides nim and nimble for that purpose.
 #
+# - The Cardano recorder builds against ../aiken, at the revision its own
+#   repro.lock pins. CI checks that revision out; a workspace that already has
+#   an ../aiken keeps it as it is.
+#
 # A recorder whose build succeeds but whose artefact is missing fails here,
 # naming the path, rather than later as a test that cannot find it.
 set -euo pipefail
@@ -31,6 +35,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORKSPACE_ROOT="$(cd "$REPO_ROOT/.." && pwd)"
 export GITHUB_WORKSPACE="${GITHUB_WORKSPACE:-$REPO_ROOT}"
+# shellcheck source=ci/lib/recorder-lock-sibling.sh
+source "$REPO_ROOT/ci/lib/recorder-lock-sibling.sh"
 
 # The file each recorder's build must leave behind: what the test harness
 # (src/db-backend/tests/test_harness/mod.rs, find_*_recorder) opens.
@@ -69,6 +75,11 @@ for repo in "$@"; do
 	started=$SECONDS
 
 	direnv allow "$dir"
+	if [ "$repo" = codetracer-cardano-recorder ]; then
+		if [ -n "${GITHUB_ACTIONS:-}" ] || [ ! -e "$WORKSPACE_ROOT/aiken/Cargo.toml" ]; then
+			sibling_from_recorder_lock "$WORKSPACE_ROOT" "$repo" aiken || die "$repo needs its aiken sibling"
+		fi
+	fi
 	if [ "$repo" = codetracer-php-recorder ]; then
 		# The PHP recorder's shell carries nim + nimble for exactly this.
 		nim_dir="$WORKSPACE_ROOT/codetracer-trace-format-nim"

@@ -4,6 +4,7 @@ import
   confutils/clispec_config,
   cli/logging,
   cli/ct_completion,
+  cli/ct_cli_texts,
   globals
 
 # TODO check if the values with special characters

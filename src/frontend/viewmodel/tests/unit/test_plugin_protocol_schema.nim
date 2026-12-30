@@ -99,6 +99,26 @@ suite "§11.4.4: the message set":
                     reg).contains("without 'surface'")
     check violation(%*[1, 2], reg).contains("not a JSON object")
 
+  test "§11.4.5: decorations name the document version they were computed against":
+    let reg = @["acme.a"]
+    check violation(%*{"type": "decorations", "plugin": "acme.a",
+                       "document": "/src/a.nim", "version": 0,
+                       "items": []}, reg) == ""
+    check violation(%*{"type": "decorations", "plugin": "acme.a",
+                       "document": "/src/a.nim", "version": 7,
+                       "items": []}, reg) == ""
+    # The two-argument form the SDK used to send is a violation now, not a
+    # set the front ends would draw against whatever text is current.
+    check violation(%*{"type": "decorations", "plugin": "acme.a",
+                       "document": "/src/a.nim", "items": []},
+                    reg).contains("without 'version'")
+    check violation(%*{"type": "decorations", "plugin": "acme.a",
+                       "document": "/src/a.nim", "version": "3",
+                       "items": []}, reg).contains("not a document version")
+    check violation(%*{"type": "decorations", "plugin": "acme.a",
+                       "document": "/src/a.nim", "version": -1,
+                       "items": []}, reg).contains("not a document version")
+
 suite "§11.4.2, §11.4.3: the handshake":
 
   test "the host's hello carries the protocol, the front-end and the features":

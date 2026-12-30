@@ -46,9 +46,12 @@ import
   # Extensibility-Model.md §11: the installed plugins' panes, palette
   # entries, status item and keys (`ui/plugin_panes`, over `plugin_hooks`).
   ui/[plugin_panes, plugin_hooks],
+  # A click on a `javascript:` link is cancelled (`installScriptLinkGuard`).
+  ui/script_link_guard,
   # ONE LAYOUT PER MODE. `applyModeLayout` below is this module's only caller;
   # everything about where a mode's arrangement lives is in there.
   ui/mode_layouts,
+  ui/editor_tab_title,  # writes an editor tab's GoldenLayout title as text
   # WHAT A READ-ONLY TRANSITION MUST DO, decided in an importless module so it
   # can be exercised headlessly. `Mode-Transitions.md` §5a states the transition
   # as an arrival; it was implemented as a diff, and the two disagree exactly
@@ -67,6 +70,7 @@ import
   ui/theme_menu,
   ui/panel_menu,
   ui/about_dialog,
+  ui/editor_options,
   # THE CONTAINER DEPLOYMENT'S CLIENT — WD1b. `container_boot` performs §6.3's
   # handshake over the socket `startIPC` opens below and installs the platform
   # the server describes; `browser_tab` supplies the ten operations that are
@@ -125,6 +129,7 @@ from viewmodel/viewmodels/build_tasks import hasProjectFolder,
   NoProjectFolderBuildText
 from viewmodel/viewmodels/build_output_model import BuildSnapshot
 from recording_runs import readsBesideProgram
+from build_sources import listedBuildSources
 
 
 # Desktop-test machinery: it drives an agentic worktree by running arbitrary
@@ -182,12 +187,12 @@ proc parseJsonFromJsObject(o: JsObject): JsonNode =
   ## modules would otherwise pull their whole dependency graph in here.
   parseJson($stringifyJsObject(o))
 
-proc fsExistsSync(path: cstring): bool {.importjs: """
-  ((typeof require === 'function') && require('fs').existsSync(#))
-""".}
-proc fsReadFileSync(path: cstring, encoding: cstring): cstring {.importjs: """
-  ((typeof require === 'function') ? require('fs').readFileSync(#, #) : '')
-""".}
+proc fileExistsHere(path: string): bool =
+  ## Whether `path` names an existing entry, asked of the platform facade. A
+  ## host that cannot answer (a browser tab, a page `ct host` serves) counts
+  ## as "no".
+  let answer = ctAwaitSync(ctPlatform().fs.exists(path))
+  answer.ok and answer.value
 
 proc nimSourceCandidate(program: string): cstring =
   if program.len == 0:
@@ -195,17 +200,15 @@ proc nimSourceCandidate(program: string): cstring =
   if program.endsWith(".nim"):
     return cstring(program)
 
-  let adjacentSource = cstring(program & ".nim")
-  if fsExistsSync(adjacentSource):
-    return adjacentSource
+  let adjacentSource = program & ".nim"
+  if fileExistsHere(adjacentSource):
+    return cstring(adjacentSource)
 
-  let buildSourcesPath = cstring(program & ".ct-build-sources.json")
-  if fsExistsSync(buildSourcesPath):
+  let buildSourcesPath = program & ".ct-build-sources.json"
+  if fileExistsHere(buildSourcesPath):
     try:
-      let sources = cast[seq[cstring]](
-        JSON.parse(fsReadFileSync(buildSourcesPath, cstring"utf8")))
-      for source in sources:
-        if ($source).endsWith(".nim") and fsExistsSync(source):
+      for source in listedBuildSources(buildSourcesPath):
+        if ($source).endsWith(".nim") and fileExistsHere($source):
           return source
     except:
       cwarn "failed to inspect Nim build sources for " & program & ": " &
@@ -2018,6 +2021,18 @@ proc configure(data: Data) =
       markWordWrapChecked(data.ui.menuNode, activeWraps(data))
       registerMenu(data.ui.menuNode)
     if not data.redraw.isNil: data.redraw()
+  # The editor settings' items (`ui/editor_options`): every open editor takes
+  # the new settings, its line numbers redrawn; the menu re-ticks.
+  onEditorSettingsChanged = proc() =
+    if not data.ui.editors.isNil:
+      for _, editor in data.ui.editors:
+        if not editor.monacoEditor.isNil:
+          applyEditorOptionsTo(data, editor.monacoEditor.toJs)
+          editor.updateLineNumbersOnly()
+    if not data.ui.menuNode.isNil:
+      markEditorItemsChecked(data.ui.menuNode)
+      registerMenu(data.ui.menuNode)
+    if not data.redraw.isNil: data.redraw()
   toggleMacroExpansionHook = proc(editor: EditorViewComponent) =
     # The line under the pointer is in `pointerEditor`; `editor` (the active
     # one) only when the pointer has not been over an editor yet.
@@ -2030,6 +2045,8 @@ proc configure(data: Data) =
     # `keybindings.json` (re)load re-reads them.
     wireDebugToolbarShortcuts()
     if not data.ui.menu.isNil: data.ui.menu.requestMenuRender()
+    # The shortcuts dialog, if open, shows the new chords (D-138).
+    refreshShortcutsDialog()
 
   domwindow.onresize = proc(e: js) =
     if not data.isNil and not data.ui.isNil and not data.ui.layout.isNil:
@@ -2187,6 +2204,8 @@ proc refreshCommandPaletteMenuIndex*(data: Data) =
                           # The editor's soft wrap (the natives'
                           # `omnibar_sources.wordWrapCommands`).
                           (ToggleWordWrapLabel, aToggleWordWrap),
+                          # The palette's View: Toggle Render Whitespace.
+                          (ToggleRenderWhitespaceLabel, aToggleRenderWhitespace),
                           # Test-Results-Pane.md §9.3 (the natives'
                           # `omnibar_sources.replayOpenCommands`).
                           (OpenRecordingsInNewTabLabel, aTestsOpenInNewTab),
@@ -2589,6 +2608,9 @@ proc onDapReceiveEvent*(sender: JsObject, raw: JsObject) =
   deliverDapEvent(data, raw)
 
 proc onReady(event: dom.Event) =
+  # First of all, before anything is drawn: from here on a click on a
+  # `javascript:` link anywhere in the document is cancelled.
+  installScriptLinkGuard()
   if cast[cstring](cast[js](dom.document).readyState) == cstring"complete":
     data.ui.pageLoaded = true
     data.tryInitLayout()
@@ -5131,13 +5153,11 @@ proc onSavedFile(sender: js, response: jsobject(name=cstring)) =
         data.services.search.pathsPrepared.add(fuzzysort.prepare(response.name))
         data.services.search.paths[response.name] = true
       # editor.contentItem (GoldenTab) is never assigned and is always nil;
-      # the real tab is at editor.layoutItem.tab.  Reset the title directly, as
-      # text (a path is not markup), using the same two-component path format
-      # that layout.nim sets during tab initialisation.
-      let nameParts = ($response.name).split('/')
-      let displayLabel = if nameParts.len >= 2: nameParts[^2] & "/" & nameParts[^1] else: $response.name
+      # the real tab is at editor.layoutItem.tab.  Its title is reset through
+      # `setEditorTabTitle`, the one writer of editor tab titles, as text and in
+      # the same form the layout gives it (a Windows path included).
       if not editor.layoutItem.isNil and not editor.layoutItem.tab.isNil:
-        editor.layoutItem.tab.titleElement.textContent = cstring(displayLabel)
+        setEditorTabTitle(editor.layoutItem.tab.titleElement, response.name)
       if not editor.contentItem.isNil:
         editor.contentItem.config.componentState.label = response.name
         editor.contentItem.config.componentState.fullPath = response.name
@@ -7556,6 +7576,24 @@ var actions*: array[ClientAction, ClientActionHandler] = [
   aCodeFont6: proc(actionData: JsObject) = data.selectCodeFont(6),
   aCodeFont7: proc(actionData: JsObject) = data.selectCodeFont(7),
   aExtensions: proc(actionData: JsObject) = openExtensionsVirtualTab(data),
+  # The editor settings' items (`viewmodels/editor_menu`, `ui/editor_options`):
+  # View › Render Whitespace, View › Line Numbers, View › Indentation and
+  # File › Preferences › Editor.
+  aToggleRenderWhitespace: proc(actionData: JsObject) = runEditorMenuAction(data, aToggleRenderWhitespace),
+  aLineNumbersOn: proc(actionData: JsObject) = runEditorMenuAction(data, aLineNumbersOn),
+  aLineNumbersRelative: proc(actionData: JsObject) = runEditorMenuAction(data, aLineNumbersRelative),
+  aLineNumbersOff: proc(actionData: JsObject) = runEditorMenuAction(data, aLineNumbersOff),
+  aToggleInsertSpaces: proc(actionData: JsObject) = runEditorMenuAction(data, aToggleInsertSpaces),
+  aToggleDetectIndentation: proc(actionData: JsObject) = runEditorMenuAction(data, aToggleDetectIndentation),
+  aTabWidth2: proc(actionData: JsObject) = runEditorMenuAction(data, aTabWidth2),
+  aTabWidth4: proc(actionData: JsObject) = runEditorMenuAction(data, aTabWidth4),
+  aTabWidth8: proc(actionData: JsObject) = runEditorMenuAction(data, aTabWidth8),
+  aCursorSurroundingLines0: proc(actionData: JsObject) = runEditorMenuAction(data, aCursorSurroundingLines0),
+  aCursorSurroundingLines3: proc(actionData: JsObject) = runEditorMenuAction(data, aCursorSurroundingLines3),
+  aCursorSurroundingLines5: proc(actionData: JsObject) = runEditorMenuAction(data, aCursorSurroundingLines5),
+  aCursorSurroundingLines10: proc(actionData: JsObject) = runEditorMenuAction(data, aCursorSurroundingLines10),
+  aToggleMatchBrackets: proc(actionData: JsObject) = runEditorMenuAction(data, aToggleMatchBrackets),
+  aToggleOccurrencesHighlight: proc(actionData: JsObject) = runEditorMenuAction(data, aToggleOccurrencesHighlight)
 ]
 
 data.actions = actions

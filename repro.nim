@@ -46,6 +46,24 @@ let buildType = block:
     explicitId = "", descriptionFile = info.filename,
     descriptionLine = info.line, descriptionColumn = 0, site = s)
 
+# Hot reload in the renderer: "on" only for `just build` (`scripts/build.sh`),
+# which starts the LiveReload server the page then connects to. It is a variant
+# of its own and not `buildType`, because the packages are built in the debug
+# configuration too. `scripts/check-shipped-renderer.py` refuses to package a
+# renderer that has it.
+let hotReload = block:
+  let info = instantiationInfo(fullPaths = true)
+  let s = newSourceSite(info.filename, info.line, info.column, ckDefault)
+  declareVariant[string](
+    defaultValue = "off", scopeName = "hotReload",
+    description = "Hot reload in the renderer: on or off.",
+    explicitId = "", descriptionFile = info.filename,
+    descriptionLine = info.line, descriptionColumn = 0, site = s)
+
+proc hotReloadOn(): bool =
+  try: hotReload.value == "on"
+  except EVariantNotResolved: false
+
 proc resolvedBuildType(): string =
   ## The resolved ``buildType`` variant; ``debug`` if read before finalisation.
   try: buildType.value
@@ -768,7 +786,7 @@ package codeTracer:
     # and keeping the programs found through PATH, plus a reading of the
     # paths those runs did not take (`ci/lib/repro-cargo-slot.sh`,
     # `ci/lib/nim-cache-root.sh`, `ci/lib/web-core-build.sh`) and of
-    # `docs-book-assets`' capture script. The Windows branch is left out, as
+    # the book's capture script. The Windows branch is left out, as
     # in reprobuild's own recipe: there `bash` resolves into Git's `usr/bin`,
     # which carries these utilities beside it. The names the reprobuild stdlib
     # does not define are defined in repro_support/shell_tools.nim and
@@ -1010,7 +1028,7 @@ package codeTracer:
       description = "Run the continuous development build",
       activities = ["frontend"]
     task "nix-develop",
-      command = "nix develop '.?submodules=1' ${CODETRACER_NIX_OVERRIDE_FLAGS:-} -c bash",
+      command = "nix develop '.?submodules=1#full' ${CODETRACER_NIX_OVERRIDE_FLAGS:-} -c bash",
       description = "Enter the Nix shell with the detected sibling overrides"
     task "test", command = "just test",
       description = "Run the non-GUI test suite",
@@ -1359,7 +1377,9 @@ package codeTracer:
     # (`-d:ctWasmPanes`, `web_core/renderer_transport.nim`), which loads
     # from `wasm-panes/` beside `ui.js`; `frontend-wasm-panes` builds it.
     let frontendUiJs = ctNimJs(
-      definesValue = CommonNimDefines & HmrRendererDefines & @["ctWasmPanes"],
+      definesValue = CommonNimDefines &
+        (if hotReloadOn(): HmrRendererDefines else: RendererDefines) &
+        @["ctWasmPanes"],
       outputPath = buildDebugPath("ui.js"),
       sourcePath = "src/frontend/ui_js.nim",
       debugInfoOnValue = true)
@@ -2063,6 +2083,7 @@ package codeTracer:
           "RESOURCES=\"$CONTENTS/Resources\"\n" &
           "rm -rf \"$APP_ROOT\"\n" &
           "mkdir -p \"$MACOS\" \"$RESOURCES\"\n" &
+          "python3 scripts/check-shipped-renderer.py " & buildDebugPath("ui.js") & "\n" &
           "cp -a " & buildDebugPath(".") & "/. \"$MACOS\"/\n" &
           # The io-mon monitor `ct test run` captures its tests' reads with
           # (`ct-io-mon` above): `bin/io-mon` beside `ct-test`, the shim in
@@ -2488,6 +2509,7 @@ package codeTracer:
           # stylesheets' development-tree paths reach above the app folder.
           "const PAGES=['index.html','subwindow.html','src/index.html','src/subwindow.html']" &
             ".map(p=>path.join(APP_ROOT,p)).filter(p=>fs.existsSync(p));" &
+          "py(['scripts/check-shipped-renderer.py',path.join(APP_ROOT,'ui.js')]);" &
           "py(['scripts/package-design-system-fonts.py'," &
             "path.join(APP_ROOT,'frontend','styles'),...PAGES]);"
         let windowsApp = node(
@@ -2879,7 +2901,6 @@ package codeTracer:
     # the declaration only orders the edge before its first monitored run.
     const SiblingProvisioningWorkflowInputs = [
       ".github/workflows/beam-flow.yml",
-      ".github/workflows/cla.yml",
       ".github/workflows/codetracer.yml",
       ".github/workflows/cross-repo-tests.yml",
       ".github/workflows/deploy-get.yml",
@@ -3040,27 +3061,11 @@ package codeTracer:
         afterValue = @[bookNimCfg])
       target("docs-book", bookSite)
 
-      # Regenerating the book's screenshots is a SEPARATE target, deliberately
-      # not a dependency of `docs-book`.  The capture drives a real GL trace
-      # through the real visual-replay player, so it needs a GPU-capable
-      # player and two recorder siblings; making the doc build depend on that
-      # would make the docs unpublishable whenever the capture environment is
-      # unavailable.  The images are therefore checked in, and this is the
-      # documented way to refresh them.
-      #
-      # The images cannot silently rot: the book's own suite resolves every
-      # `/assets/...` link against the static tree, so a page may only
-      # reference an image that exists.
-      let bookAssets = ctShell(
-        actionIdValue = "docs-book-assets",
-        commandValue = "CODETRACER_BOOK_SCREENSHOT_DIR=$PWD/" & bookDir &
-          "/static/img/visual_recordings " &
-          "CODETRACER_REAL_VISUAL_TRACE=$PWD/examples/recordings/mcr/linux-x86_64/visual-gl-scene/trace.ct " &
-          "bash scripts/docs/capture-visual-recording-screenshots.sh",
-        extraInputsValue =
-          @["scripts/docs/capture-visual-recording-screenshots.sh"],
-        cacheableValue = false)
-      target("docs-book-assets", bookAssets)
+      # `just capture-book-assets` refreshes the book's screenshots. It is no
+      # target here: `repro build .` runs every target, and the capture needs a
+      # built recorder and a built visual-replay player, and rewrites images
+      # that are checked in. The book's own suite resolves every `/assets/...`
+      # link against the static tree, so a page names only images that exist.
 
     if not (hasFrontendInputs and hasDbBackendRecordInput and hasCtInput):
       # A source-subset checkout intentionally exposes every action whose

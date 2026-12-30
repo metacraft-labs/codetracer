@@ -1,12 +1,14 @@
+import ../utilities/ct_output
+import ../../common/tool_lookup
 import std/[os, osproc, streams, strutils, sequtils, strtabs, strformat, options],
   multitrace,
   native_backend_selection,
   record_assessment, recorder_dispatch, portable_route, python_recorder,
   recorder_env,
   recorder_output, recorder_spawn, record_lang_forwarding,
-  ../../common/[ lang, paths, types, trace_index, config, ct_logging,
+  ../../common/[ lang, paths, types, trace_index, config,
                  ct_state_dir ],
-  ../utilities/[language_detection ],
+  ../utilities/[language_detection, ct_log ],
   ../cli/build,
   ../online_sharing/upload,
   ../globals
@@ -20,7 +22,7 @@ proc pythonRecorderArgs(): seq[string] =
   let recorder = resolvePythonRecorder()
   if not recorder.found:
     for line in recorder.errorLines:
-      echo line
+      outputLine line
     quit(1)
   if recorder.interpreter.len > 0:
     result = @["--python-interpreter", recorder.interpreter]
@@ -96,7 +98,7 @@ proc recordInternal(exe: string, args: seq[string], withDiff: string, storeTrace
         # ct record + ct upload
         discard uploadTrace(result, org)
     else:
-      echo "ERROR: maybe something wrong with record; couldn't read trace id after recording"
+      outputLine "ERROR: maybe something wrong with record; couldn't read trace id after recording"
       quit(1)
   else:
     # The recorder failed and has already explained why on the stream we
@@ -202,17 +204,16 @@ proc record*(lang: string,
   let detectedLang = recognized.lang
   if recognized.recognitionRan and recognized.recognition.isSome:
     let recognition = recognized.recognition.get
-    var summary = "recognition: kind=" & recognition.kind &
-      " components=" & $recognition.components.len &
-      " diagnostics=" & $recognition.diagnostics.len
-    if recognition.format.isSome:
-      summary.add(" container=" & recognition.format.get.container)
-    if recognition.recommended.isSome:
-      summary.add(" recommended-backend=" & recognition.recommended.get.backend)
-    # Ridden on the shipping CODETRACER_LOG_LEVEL rather than on Q10's `-vv`,
-    # which does not exist yet (see the NTR-2 report and §9 Q10).  This is a
-    # trace of the carry, not the user-facing diagnostics display NTR-3 owes.
-    debugPrint summary
+    let container =
+      if recognition.format.isSome: recognition.format.get.container else: ""
+    let recommendedBackend =
+      if recognition.recommended.isSome: recognition.recommended.get.backend
+      else: ""
+    # A log record (`ct --debug`), not the user-facing diagnostics display
+    # NTR-3 owes.
+    ctDebug "target recognized", kind = recognition.kind,
+      components = recognition.components.len,
+      diagnostics = recognition.diagnostics.len, container, recommendedBackend
 
   # LRS-2B: the ROUTE — through the dispatch table in db-backend-record, or
   # through the native `ct-native-replay` path — is decided by the assessment
@@ -237,12 +238,13 @@ proc record*(lang: string,
   # `--backend rr` / `ttd` for a compiled `.nim` (`honouringBackend`).
   let recorderSel = recorderSelectorFor(assessment, detectedLang).honouringBackend(recordBackend)
   let viaDispatchTable = recorderToolFor(recorderSel).isDeclared
-  debugPrint "assessment: kind=" & assessment.kind.specificKinds.join(",") &
-    " family=" & token(assessment.kind.family) &
-    " isa=" & token(assessment.targetIsa) &
-    " approach=" & token(assessment.recordingApproach) &
-    " toolchain=" & token(assessment.toolchain) &
-    " via-dispatch-table=" & $viaDispatchTable
+  ctDebug "target assessed",
+    kind = assessment.kind.specificKinds.join(","),
+    family = token(assessment.kind.family),
+    isa = token(assessment.targetIsa),
+    approach = token(assessment.recordingApproach),
+    toolchain = token(assessment.toolchain),
+    viaDispatchTable
 
   # NTR-2 / Q6: resolve `--backend` HERE — after recognition, before any build,
   # any recorder spawn and any trace-folder creation — so a value this host
@@ -285,7 +287,7 @@ proc record*(lang: string,
     getEnv(PortableEnvVar, ""), upload)
   if portableDecision.refusal.len > 0:
     for line in portableDecision.refusal:
-      echo line
+      outputLine line
     quit(1)
   for line in portableDecision.warning:
     stderr.writeLine(line)
@@ -340,10 +342,10 @@ proc record*(lang: string,
     # LangCppWasm}` — the ISA welded onto the language; LRS-5's second
     # deletion round removed both members and this branch is unchanged.
     let buildProcess = osproc.execProcess(
-      "cargo",
+      resolvedTool("cargo"),
       workingDir = program,
       args = @["build", "--target", "wasm32-wasip1"],
-      options = {poUsePath, poStdErrToStdOut})
+      options = {poStdErrToStdOut})
     # Read the package name from Cargo.toml to find the .wasm binary.
     var pkgName = ""
     for line in readFile(program / "Cargo.toml").splitLines:
@@ -353,14 +355,14 @@ proc record*(lang: string,
           pkgName = parts[1].strip.strip(chars = {'"', '\''})
           break
     if pkgName.len == 0:
-      echo "error: could not determine package name from Cargo.toml"
+      outputLine "error: could not determine package name from Cargo.toml"
       quit(1)
     # Replace hyphens with underscores (Cargo convention for binary names).
     let binaryName = pkgName.replace('-', '_')
     let wasmPath = program / "target" / "wasm32-wasip1" / "debug" / (binaryName & ".wasm")
     if not fileExists(wasmPath):
-      echo "error: WASM build failed or binary not found at: ", wasmPath
-      echo buildProcess
+      outputLine "error: WASM build failed or binary not found at: ", wasmPath
+      outputLine buildProcess
       quit(1)
     programToRecord = wasmPath
   elif not viaDispatchTable:
@@ -382,7 +384,8 @@ proc record*(lang: string,
     if isExistingExecutable(program):
       programToRecord = program
     else:
-      programToRecord = build(program, "", nimcachePath)
+      programToRecord = build(program, "", nimcachePath,
+                              kindKnown = detectedLang != LangUnknown)
       # The Nim compiler's macro source maps belong at the recording's root,
       # where the replay reads them (`macro_sourcemap.rs`); the MCR route
       # copies them the same way (`db_backend_record.copyMacroSourcemaps`).
@@ -418,8 +421,8 @@ proc record*(lang: string,
       # The interpose recorder is graphics-API specific and lives in
       # the MCR backend.  A dedicated recorder (e.g. Python's) cannot honour
       # --use-interpose, so fail fast rather than silently dropping the flag.
-      echo "error: --use-interpose is only supported for native MCR recordings; "
-      echo "  the detected language (" & $detectedLang & ") is recorded by a dedicated recorder (" &
+      outputLine "error: --use-interpose is only supported for native MCR recordings; "
+      outputLine "  the detected language (" & $detectedLang & ") is recorded by a dedicated recorder (" &
         token(recorderSel.approach) & ")."
       quit(1)
     return recordInternal(
@@ -435,8 +438,8 @@ proc record*(lang: string,
       # refused) right after recognition, above.
       let traceKind = nativeReplayTraceKindForBackend(nativeBackend)
       if useInterpose and nativeBackend != "mcr":
-        echo "error: --use-interpose requires the MCR backend; current backend is '" & nativeBackend & "'."
-        echo "  Pass --backend=mcr explicitly or unset --use-interpose."
+        outputLine "error: --use-interpose requires the MCR backend; current backend is '" & nativeBackend & "'."
+        outputLine "  Pass --backend=mcr explicitly or unset --use-interpose."
         quit(1)
       var nativeArgs =
         pargs.concat(@["--trace-kind", traceKind,
@@ -449,7 +452,7 @@ proc record*(lang: string,
           # program, and the recorder never saw it.
           let fwd = recorderForwarding(["--use-interpose"])
           if fwd.refusal.len > 0:
-            for line in fwd.refusal: echo line
+            for line in fwd.refusal: outputLine line
             quit(1)
           for (k, v) in fwd.env:
             putEnv(k, v)
@@ -460,11 +463,7 @@ proc record*(lang: string,
         storeTraceFolderForPid,
         upload)
     else:
-      let guidance = rrBackendMissingGuidanceLines()
-      echo fmt"Assuming recording language {detectedLang}:"
-      for line in guidance:
-        echo "  " & line
-      quit(1)
+      noNativeRecorder(program, kindKnown = true)
 
 proc recordTest*(testName: string, path: string, line: int, column: int, withDiff: string, storeTraceFolderForPid: int) =
   # TODO: not sure about wasm, for now not supported for tests
@@ -498,19 +497,15 @@ proc recordTest*(testName: string, path: string, line: int, column: int, withDif
         let trace = trace_index.find(traceId, test=false)
         writeFile(trace.outputFolder / "custom-entrypoint.txt", testName)
 
-        echo output
+        outputLine output
         quit(0)
 
-      echo output
+      outputLine output
       quit(1)
       #let exitCode = waitForExit(process)
       #quit(exitCode)
     else:
-      let guidance = rrBackendMissingGuidanceLines()
-      echo fmt"Assuming recording language {lang}:"
-      for line in guidance:
-        echo "  " & line
-      quit(1)
+      noNativeRecorder(fullPath, kindKnown = lang != LangUnknown)
   elif assessedSelector(fullPath, lang).targetIsa == tiAcir:
     # NOIR: `nargo trace --test-name <test>` in the package, through the SAME
     # route `ct record <package>` takes — `db-backend-record`, whose
@@ -526,7 +521,7 @@ proc recordTest*(testName: string, path: string, line: int, column: int, withDif
     # segment when several match — so neither is rewritten here.
     let packageDir = noirPackageRoot(fullPath)
     if packageDir.len == 0:
-      echo "error: " & fullPath & " is not inside a Noir package: no " &
+      outputLine "error: " & fullPath & " is not inside a Noir package: no " &
         NoirPackageManifest & " was found in its directory or any above it, " &
         "so there is no crate for nargo to trace the test in."
       quit(1)
@@ -539,10 +534,10 @@ proc recordTest*(testName: string, path: string, line: int, column: int, withDif
       storeTraceFolderForPid,
       upload=false)
     if trace.isNil:
-      echo "error: nargo traced the test " & testName & ", but no recording " &
+      outputLine "error: nargo traced the test " & testName & ", but no recording " &
         "was registered for it."
       quit(1)
-    echo fmt"recordingId:{trace.recordingId}"
+    outputLine fmt"recordingId:{trace.recordingId}"
     quit(0)
   elif lang == LangPythonDb:
     # Python test recording using pytest
@@ -576,11 +571,11 @@ proc recordTest*(testName: string, path: string, line: int, column: int, withDif
 
     if not trace.isNil:
       # M-REC-6: stdout marker renamed to ``recordingId:``.
-      echo fmt"recordingId:{trace.recordingId}"
+      outputLine fmt"recordingId:{trace.recordingId}"
       quit(0)
     else:
-      echo "error: Failed to record pytest test"
+      outputLine "error: Failed to record pytest test"
       quit(1)
   else:
-    echo fmt"Assuming recording language {lang}: currently `ct record-test` not supported for this db-based language"
+    outputLine fmt"Assuming recording language {lang}: currently `ct record-test` not supported for this db-based language"
     quit(1)

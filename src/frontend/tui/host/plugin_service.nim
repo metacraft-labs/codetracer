@@ -10,7 +10,7 @@ import codetracer_embed
 import ../../viewmodel/viewmodels/omnibar_vm
 import ../../viewmodel/session_vm
 import ../../viewmodel/store/types as store_types
-import viewmodels/[calltrace_vm, debug_controls_vm, event_log_vm, flow_vm,
+import viewmodels/[calltrace_vm, editor_vm, debug_controls_vm, event_log_vm, flow_vm,
                    origin_chain_types,
                    origin_chain_vm, request_panel_vm, terminal_output_vm,
                    timeline_vm, trace_log_vm]
@@ -42,6 +42,12 @@ proc service*(p: SessionPlugins): PluginsService =
     decorations: proc(document: string):
         seq[tuple[line: int; glyph, text, plugin: string]] =
       panes.decorationsFor(document),
+    decorationsIn: proc(document: string; timeline: var VersionedDocument):
+        seq[tuple[line: int; glyph, text, plugin: string]] =
+      if not p.sup.session.isNil and not p.sup.session.editorVM.isNil:
+        p.sup.session.editorVM.setDocumentVersion(document,
+                                                   int(timeline.version))
+      panes.decorationsFor(document, timeline),
     markers: proc(document: string):
         seq[tuple[line: int; glyph, text, plugin: string]] =
       panes.markersFor(document),

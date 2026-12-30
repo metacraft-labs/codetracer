@@ -123,6 +123,7 @@ import ../../tui/app/syntax/lexical
 import ../../tui/app/theme/editor_theme
 import ../../styles/generated/design_tokens
 import codetracer_ui_components
+import ../../styles/editor_mark_tokens
 import ../devicon_marks
 import ../element_reuse
 from std/hashes import hash
@@ -334,6 +335,12 @@ const
     ## PLAT-51: on the read-only editor's caret, `<line>:<column>`.
   EditorSelectionAttribute* = "data-ct-selection"
   FindMatchAttribute* = "data-ct-find-match"
+  EditorOccurrenceAttribute* = "data-ct-occurrence"
+    ## An occurrence of the word at the caret (`editor.occurrencesHighlight`).
+  EditorBracketMatchAttribute* = "data-ct-bracket-match"
+    ## One of the matching brackets (`editor.matchBrackets`).
+  EditorWhitespaceAttribute* = "data-ct-whitespace"
+    ## A rendered blank (`editor.renderWhitespace`).
     ## PLAT-70 Part C: a find highlight's band, `line:from-to` (1-based cell
     ## columns, `find_vm.FindMark`'s).
   FindCurrentAttribute* = "data-ct-find-current"
@@ -691,7 +698,8 @@ type
       ## gutter's own line-number colour — resting, or Monaco's active one on
       ## the execution row — and `mark` carries `markColour`'s.
 
-func gutterRuns*(row: EditorRow; numberWidth: int): array[3, GutterRun] =
+func gutterRuns*(row: EditorRow; numberWidth: int;
+                 label = ""): array[3, GutterRun] =
   ## **THE GUTTER, AS THE THREE RUNS IT IS DRAWN AS:**
   ## `<pointer><mark><lane gap><right-aligned number><GutterGap>`.
   ##
@@ -761,7 +769,10 @@ func gutterRuns*(row: EditorRow; numberWidth: int): array[3, GutterRun] =
   ## `gpuiMetricFor(trGutterLineNumber)`), and the total width is still a
   ## constant for a surface — `2 + 1 + numberWidth + 4` cells, one more than
   ## before — which is what keeps `PLAT35-F16` closed.
-  let number = $row.line
+  # `label`: `editor.lineNumbers`' text for the row (`lineNumberLabel`:
+  # relative, or "" with no number field when off); "" with a field: the line.
+  let number = if numberWidth <= 0: "" elif label.len > 0: label
+               else: $row.line
   # THE GUTTER'S OWN COLOUR, UNCHANGED: Monaco's resting line number, and its
   # active one on the execution line.
   let own = if row.pointer == eptExecution: EditorActiveLineNumberColour
@@ -1581,7 +1592,12 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
                      markersView = HorizontalView();
                      diagnostics: openArray[EditorDiagnostic] = [];
                      pluginMarks: openArray[EditorPluginMark] = [];
-                     continuation = false):
+                     continuation = false;
+                     numberLabel = "";
+                     whitespace: openArray[WhitespaceMark] = [];
+                     bracketCols: openArray[int] = [];
+                     occurrences: openArray[tuple[fromColumn,
+                                                  toColumn: int]] = []):
                      GpuiElement =
   ## One row of the source editor. `stickyHeader`: drawn as Monaco's sticky
   ## widget draws a scope's first line — no number, a dim chevron after the
@@ -1644,7 +1660,7 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
   r.setStyle(gutter, "color",
              if row.pointer == eptExecution: EditorActiveLineNumberColour
              else: EditorLineNumberColour)
-  let runs3 = gutterRuns(row, numberWidth)
+  let runs3 = gutterRuns(row, numberWidth, numberLabel)
   for band in resolveBands(CodeFontPx, EditorGutterPx):
     let lane = r.createElement("div")
     r.setAttribute(lane, "data-ct-gutter-band", $band.band)
@@ -1826,6 +1842,48 @@ proc renderEditorRow(r: GpuiRenderer; row: EditorRow; runs: seq[TokenRun];
     r.setStyle(band, "height", "100%")
     r.setStyle(band, "background", (if m.current: FindMatchCurrentColour
                                     else: FindMatchColour))
+    r.appendChild(column, band)
+  # THE EDITOR'S DISPLAY MARKS (`editor_display`), in the colours of
+  # `styles/editor_mark_tokens` — the one place they are chosen. An
+  # occurrence of the word at the caret is underlined in the text's colour,
+  # with no ground, so it never reads as a find match; the matching brackets
+  # are boxed; a rendered blank shows Monaco's glyph.
+  proc markBand(fromColumn, toColumn: int; attr: string): GpuiElement =
+    let fromCol = max(fromColumn, skipCols + 1)
+    if toColumn <= fromCol: return nil
+    r.setStyle(column, "position", "relative")
+    let band = r.createElement("div")
+    r.setAttribute(band, attr, $row.line & ":" & $fromColumn & "-" & $toColumn)
+    r.setStyle(band, "position", "absolute")
+    r.setStyle(band, "left", formatFloat(float(fromCol - 1 - skipCols) *
+                                         EditorColumnPx, ffDecimal, 1) & "px")
+    r.setStyle(band, "width", formatFloat(float(toColumn - fromCol) *
+                                          EditorColumnPx, ffDecimal, 1) & "px")
+    band
+  for o in occurrences:
+    let band = markBand(o.fromColumn, o.toColumn, EditorOccurrenceAttribute)
+    if band.isNil: continue
+    r.setStyle(band, "top", $(EditorLinePx - 2) & "px")
+    r.setStyle(band, "height", "1px")
+    r.setStyle(band, "background", EditorTextColour)
+    r.appendChild(column, band)
+  for c in bracketCols:
+    let band = markBand(c, c + 1, EditorBracketMatchAttribute)
+    if band.isNil: continue
+    r.setStyle(band, "top", "0px")
+    r.setStyle(band, "height", "100%")
+    r.setStyle(band, "border-width", "1px")
+    r.setStyle(band, "border-color",
+               DesignTokenHex[BracketMatchBorderToken][dmDark])
+    r.appendChild(column, band)
+  for m in whitespace:
+    let band = markBand(m.column + 1, m.column + 1 + m.cells,
+                        EditorWhitespaceAttribute)
+    if band.isNil: continue
+    r.setStyle(band, "top", "0px")
+    r.setStyle(band, "height", "100%")
+    r.setStyle(band, "color", DesignTokenHex[WhitespaceMarkToken][dmDark])
+    r.appendChild(band, r.createTextNode(m.glyphOf))
     r.appendChild(column, band)
   for want in [blsInfo, blsWarning, blsError]:
     for d in diagnostics:
@@ -2406,7 +2464,10 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
       r.appendChild(msg, r.createTextNode(surface.degradedMessage))
       msg
     r.appendChild(parent, msg)
-  let widest = editorNumberWidth(surface.rows)
+  # No number field while `editor.lineNumbers` is off.
+  let widest = if showsLineNumbers(surface.lineNumbers):
+                 editorNumberWidth(surface.rows)
+               else: 0
   # PLAT-47 B1: the editor's own ground, Monaco's `editor.background`.
   r.setStyle(parent, "background-color", EditorGround)
   # `PLAT35-F3`. The extent is decided ONCE, before the rows are drawn, and
@@ -2532,10 +2593,35 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
     # Every input of the row's draw: `renderEditorRow` reads nothing else
     # that can change while the window is open (its colours and sizes are
     # constants of the build).
+    # The display marks of this piece of the row (`editor_display`).
+    let numberLabel = lineNumberLabel(surface.lineNumbers, row.line,
+                                      surface.caretLine)
+    let pieceEnd = if last: high(int) div 2 else: w.endCol
+    var ownWhitespace: seq[WhitespaceMark] = @[]
+    var whitespaceKey: seq[(int, int, bool)] = @[]
+    for (line, marks) in surface.whitespace:
+      if line == row.line:
+        for m in marks:
+          if m.column >= w.startCol and m.column < pieceEnd:
+            ownWhitespace.add m
+            whitespaceKey.add (m.column, m.cells, m.tab)
+    var ownBrackets: seq[int] = @[]
+    for b in surface.bracketCells:
+      if b.line == row.line and b.column - 1 >= w.startCol and
+         b.column - 1 < pieceEnd:
+        ownBrackets.add b.column
+    var ownOccurrences: seq[tuple[fromColumn, toColumn: int]] = @[]
+    for o in surface.occurrences:
+      if o.line == row.line:
+        let a = max(o.fromColumn, w.startCol + 1)
+        let b = min(o.toColumn, pieceEnd + 1)
+        if b > a: ownOccurrences.add (a, b)
     let digest = hash((row, rowRuns, widest, skip, caretColumn,
                        extras, selected, found, folds[i], depths[i],
                        guides, markersView, ownDiagnostics, crossRef,
-                       inset, ownPluginMarks, w.rowInLine, w.rowsInLine))
+                       inset, ownPluginMarks, w.rowInLine, w.rowsInLine,
+                       numberLabel, whitespaceKey, ownBrackets,
+                       ownOccurrences))
     let key = if w.rowsInLine == 1: "row:" & $row.line
               else: "row:" & $row.line & ":" & $w.rowInLine
     let rowEl = pool.keyed(key, digest):
@@ -2546,7 +2632,11 @@ proc renderEditor*(r: GpuiRenderer; parent: GpuiElement;
                                   markersView = markersView,
                                   diagnostics = ownDiagnostics,
                                   pluginMarks = ownPluginMarks,
-                                  continuation = not first)
+                                  continuation = not first,
+                                  numberLabel = numberLabel,
+                                  whitespace = ownWhitespace,
+                                  bracketCols = ownBrackets,
+                                  occurrences = ownOccurrences)
       if w.rowsInLine > 1:
         r.setAttribute(rowEl, EditorWrapRowAttribute,
                        $w.rowInLine & "/" & $w.rowsInLine)

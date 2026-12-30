@@ -8,8 +8,8 @@
 ## falls behind the ViewModels the day one of them grows a signal, and a
 ## mirror that silently lacks a field shows a webview that disagrees with the
 ## primary in exactly that field. Walking the objects' fields means a new
-## signal is mirrored without anyone remembering to, and the one signal that
-## cannot be (it holds closures) is reported by name rather than lost:
+## signal is mirrored without anyone remembering to, and the signals that
+## cannot be (they hold closures) are reported by name rather than lost:
 ## `skippedKeys` is what a test asserts on.
 ##
 ## Memos are not registered — `Memo` is not a `Signal` — because they are
@@ -34,6 +34,8 @@ import isonim/core/[graph, signals]
 import ../session_vm
 import ../store/replay_data_store
 import ../viewmodels/flow_layout
+from ../viewmodels/chronology_presets import ChronologyPreset,
+  ChronologySortCol
 
 type
   SyncedSignal* = object
@@ -210,6 +212,34 @@ proc fromJsonHook*(v: var FlowValueText; jsonNode: JsonNode; opt = Joptions()) =
         fromJson(field, jsonNode[name], opt)
   if v.text.len == 0 and not v.value.isNil and v.value.kind != JNull:
     v.presented = FlowPresented()
+
+# A chronology preset and a typed table's sort column, by their names. Both
+# were enums with string values and were mirrored as those strings; agents
+# `bdf58ebf7` made them `distinct string` (an open set: a registered typed
+# table brings its own). The probe in `walk` stopped compiling for them
+# (jsonutils' distinct path, `a.distinctBase.fromJson(b)`; most likely its
+# private `distinctBase` meeting the `std/typetraits` one imported here), and
+# `eventLog.presetSignal` and `eventLog.typedSortCol` went to `skippedKeys`: a
+# mirror showed the primary's sort direction over its own sort column. A hook
+# is tried before that path, in both directions, so the fix does not depend on
+# the cause, and puts the same strings on the wire as the enums did.
+proc toJsonHook*(v: ChronologyPreset; opt: ToJsonOptions): JsonNode =
+  newJString(string(v))
+
+proc fromJsonHook*(v: var ChronologyPreset; jsonNode: JsonNode;
+                   opt = Joptions()) =
+  if jsonNode.isNil or jsonNode.kind != JString:
+    raise newException(ValueError, "a chronology preset is a JSON string")
+  v = ChronologyPreset(jsonNode.getStr)
+
+proc toJsonHook*(v: ChronologySortCol; opt: ToJsonOptions): JsonNode =
+  newJString(string(v))
+
+proc fromJsonHook*(v: var ChronologySortCol; jsonNode: JsonNode;
+                   opt = Joptions()) =
+  if jsonNode.isNil or jsonNode.kind != JString:
+    raise newException(ValueError, "a typed table's sort column is a JSON string")
+  v = ChronologySortCol(jsonNode.getStr)
 
 proc copyNilAsNull(node: JsonNode): JsonNode =
   ## A copy of `node` in which every nil node is a JSON `null`.

@@ -63,12 +63,13 @@ jobs:
       tui-exclude: ${{ steps.select.outputs.tui-exclude }}
       gpui-exclude: ${{ steps.select.outputs.gpui-exclude }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           sparse-checkout: |
             .github/workflows/codetracer.yml
             ci/ci-job-select.sh
           sparse-checkout-cone-mode: false
+          persist-credentials: false
       - id: select
         env:
           JOBS: ${{ inputs.jobs }}
@@ -160,7 +161,8 @@ jobs:
     # Run 44269676398 took 14.5m (6.5m setup, ~8m of suites); on 44379188088
     # a garm runner spent 9.5m on setup and the 15m limit cut the suites off
     # mid-way. 30m is ~2x the slowest measured body plus setup.
-    timeout-minutes: 30
+    # 30, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 270
     steps:
       - name: Mint installation token for cross-repo sibling access
         # GitHub free plan restricts org-level secrets with visibility
@@ -169,14 +171,20 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-visual-replay
+            isonim-zgui
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
@@ -250,7 +258,8 @@ jobs:
     # by that runner's measured speed puts a complete stage at ~30m; 45m is
     # 1.5x that. It is a HANG bound, so it should be re-derived from green runs
     # once there are some -- and lowered if they come in well under it.
-    timeout-minutes: 45
+    # 45, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 285
     steps:
       - name: Mint installation token for cross-repo sibling access
         # GitHub free plan restricts org-level secrets with visibility
@@ -259,14 +268,16 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-pm
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
@@ -302,6 +313,7 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: codetracer-pm
           root-default-shell: "false"  # lint-nim enters only the lint shell
 
       - name: Mint a token for the clone below
@@ -314,6 +326,7 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: codetracer-pm
 
       - name: Clone codetracer-pm sibling
         # `ci/test/cua-keymap-extractor.sh` (PLAT-68's CUA keymap step in
@@ -375,33 +388,32 @@ jobs:
           CT_VSCODE_SRC_CACHE: ${{ github.workspace }}/../ct-vscode-src-cache
 
   wasm-recordings:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['wasm-recordings']) }}
+    # Not for a pull request from a fork: this is our own machine.
+    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['wasm-recordings']) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: select
     name: WebAssembly boundary recording fixtures
     runs-on: [self-hosted, linux, x64]
-    timeout-minutes: 120
+    # 120, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    # Cut to 355: the check allows less than GitHub's own 360.
+    timeout-minutes: 355
     env:
       CARGO_BUILD_JOBS: '2'
       GOMAXPROCS: '2'
     steps:
-      - name: Generate CI token
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
           persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
       - name: Setup dev env and lock-pinned recording dependencies
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
         with:
           env-flavor: nix
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
@@ -411,8 +423,16 @@ jobs:
             codetracer-wasm-instrumenter
             codetracer-trace-format
             codetracer-trace-format-nim
+
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
       - name: Assert the fixture CI contract
         run: bash ci/test/wasm-recordings-ci-test.sh
+      - name: Build the recorder's dev shell within the container's memory
+        working-directory: ../codetracer-wasm-recorder
+        run: bash "$GITHUB_WORKSPACE/ci/realise-within-memory.sh" nix develop . --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-wasm-recorder-shell" --command true
+
       # Each producer owns its compiler and trace-writer dependencies.
       - name: Build the wazero replayer
         working-directory: ../codetracer-wasm-recorder
@@ -422,14 +442,19 @@ jobs:
         run: nix develop . --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-wasm-instrumenter-shell" --command just build
       - name: Build the canonical recording decoder
         working-directory: ../codetracer-trace-format-nim
-        run: nix develop . --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-trace-format-nim-shell" --command just build
+        run: nix develop . --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-trace-format-nim-shell" --command just build-ct-print
       - name: Build the browser recording daemon
         run: nix develop .#ci --command cargo build --locked --manifest-path src/backend-manager/Cargo.toml
       - name: Re-record and verify the boundary fixtures
         run: nix develop .#ci --command just verify-wasm-recordings
 
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
+
   dev-shell-hygiene:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['dev-shell-hygiene']) }}
+    # Not for a pull request from a fork: this is our own machine.
+    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['dev-shell-hygiene']) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: select
     runs-on: [self-hosted, linux, x64]
     # NEW, NO SAMPLE YET. Three gates that `shell-gate-coverage.sh` reported as
@@ -438,22 +463,15 @@ jobs:
     # this runner class) and one serves the web front door's Functions with
     # the `.#ci` shell's pinned wrangler on localhost. 45m is a first bound,
     # to be tightened from the first green runs.
-    timeout-minutes: 45
+    # 45, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 285
     name: Dev shell hygiene and the local web front door
     steps:
-      - name: Generate CI token
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
           persist-credentials: false
 
       - name: Install Nix
@@ -462,7 +480,10 @@ jobs:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
+
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
 
       # Entering the dev shell from ANOTHER repository writes nothing there
       # (no `node_modules` link, no hook config): the header of
@@ -504,6 +525,13 @@ jobs:
       - name: Scripts that start their own Xvfb wait for it to answer
         run: nix develop .#devShells.x86_64-linux.default --command just test-own-xvfb
 
+      # The desktop's page rules in real Electron windows, with and without
+      # them (ci/test/page-policy-window.sh). Here because this job enters the
+      # dev shell that has Electron and Xvfb; it needs no built app.
+      - name: The desktop's page rules hold in real windows
+        if: always()
+        run: nix develop .#devShells.x86_64-linux.default --command just test-page-policy-window
+
       # The front door's Functions served by the pinned wrangler, on
       # localhost — no network, no deploy (ci/test/web-front-door-local.sh).
       - name: The web front door's logic, served locally
@@ -524,7 +552,8 @@ jobs:
     # The ct-mcr test recorder and the license check left those inputs when
     # backend-manager's check phase stopped running the CPUID-faulting
     # recording test; the limit is kept until the lane is measured again.
-    timeout-minutes: 90
+    # 90, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 330
     steps:
       - name: Mint installation token for cross-repo sibling access
         # GitHub free plan restricts org-level secrets with visibility
@@ -533,14 +562,16 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-native-recorder
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
@@ -573,6 +604,18 @@ jobs:
           # anonymous one. Never printed; see the action.
           gh-token: ${{ steps.ci_token.outputs.token }}
 
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
+
+      # A shell compiled on an empty store takes longer than the hour a token
+      # lives, and the checks below read flake inputs the shell doesn't fetch.
+      - name: Refresh the GitHub token
+        uses: ./.github/actions/refresh-github-token
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: codetracer-native-recorder
+
       - run: "nix develop .#devShells.x86_64-linux.default -c ./ci/lint/nix.sh"
 
   lint-rust:
@@ -585,7 +628,8 @@ jobs:
     # ct_emulator nimble dependencies: 24m of setup on PR #903 (14m and 10m),
     # which left the old 30m bound too little for the lints themselves. 50m
     # covers that setup plus the slowest green.
-    timeout-minutes: 50
+    # 50, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 290
     steps:
       - name: Mint installation token for cross-repo sibling access
         # GitHub free plan restricts org-level secrets with visibility
@@ -594,14 +638,18 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
@@ -613,6 +661,9 @@ jobs:
           # as the visual-replay gate; the long form is in that job.
           persist-credentials: false
 
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
       - name: Setup dev env
         # setup-dev-env installs Nix (with the Attic substituter/keys) and
         # clones the cross-repo siblings adjacent to this checkout at the
@@ -621,7 +672,7 @@ jobs:
         # Nix steps. The direnv-allow + ct_emulator nimble steps below remain
         # bespoke because they operate inside the cloned native-recorder
         # sibling's own dev env.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
@@ -635,7 +686,11 @@ jobs:
             # revision (setup-db-backend-siblings/action.yml explains both).
             codetracer-trace-format
             codetracer-trace-format-nim
-            codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
+            codetracer-native-recorder=0368e526a7f6225b76a2acc8b14986af4fb7c034
+
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
       # MEASURE THE FETCH ENVIRONMENT BEFORE NIX TOUCHES THE NETWORK, and
       # before the FIRST `nix develop` in this job rather than before the
       # lint one -- a job whose earlier `nix develop` dies never reaches a
@@ -648,6 +703,9 @@ jobs:
           # Two authenticated probes as paired controls against the
           # anonymous one. Never printed; see the action.
           gh-token: ${{ steps.ci_token.outputs.token }}
+
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
 
       - name: Allow direnv in cloned codetracer-native-recorder
         # src/db-backend/build.rs invokes ``direnv exec <recorder-root>
@@ -673,7 +731,8 @@ jobs:
         # codetracer_trace_writer_nim's build.rs does in the trace-
         # format crate.
         run: |
-          nix develop .#devShells.x86_64-linux.default -c \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default -c \
             direnv exec "${{ github.workspace }}/../codetracer-native-recorder" \
               bash -c 'cd "${{ github.workspace }}/../codetracer-native-recorder/ct_emulator" && nimble install --depsOnly -y'
 
@@ -692,13 +751,19 @@ jobs:
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
         run: nix develop .#devShells.x86_64-linux.default -c ./ci/lint/rust.sh
 
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
+
   reprobuild-macos-smoke:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['reprobuild-macos-smoke']) }}
     needs: select
     runs-on: aarch64-darwin  # CIP-5: nix macOS job -> self-hosted m3 (aarch64-darwin)
-    # 200-run window: 48 green, median 6.5m, max 19.1m. The spread is cache
-    # warmth, not work, so the bound is set off the MAX (~2.1x), not the median.
-    timeout-minutes: 40
+    # 40 fitted the runs that found their sibling programs already built (48
+    # green, max 19.1m). A job now builds ct-mcr and ct-native-replay itself and
+    # reaches the first test's own build after about 15 minutes. NO GREEN SAMPLE
+    # of that kind yet: set this from the first ones.
+    timeout-minutes: 80
     steps:
       - name: Mint installation token for cross-repo sibling access
         # GitHub free plan restricts org-level secrets with visibility
@@ -707,11 +772,18 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
+          permission-contents: read
 
       - name: Evict stale git credentials from this runner's persistent home
         # Before any git operation: a stale owner-scoped extraHeader in this
@@ -720,7 +792,7 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/evict-stale-git-credentials@2c12f82a56d5000bd47c42ad8c25a3596820057c
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           token: ${{ steps.ci_token.outputs.token }}
           # Do not leave the installation token in `.git/config` for the rest
@@ -730,6 +802,11 @@ jobs:
           # a remote is handed the token explicitly (`gh-token:`). Same reasoning
           # as the visual-replay gate; the long form is in that job.
           persist-credentials: false
+          # The debug server's build reads libs/tree-sitter-* and libs/nim-stew.
+          submodules: recursive
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Install Nix
         uses: ./.github/actions/setup-nix
@@ -741,15 +818,23 @@ jobs:
 
       - name: Read the HCR tests' sibling pins
         # The HCR MCR DAP test builds ../codetracer-native-recorder (whose
-        # ct_interpose imports ../nim-stackable-hooks) and
-        # ../codetracer-native-backend. Unprovisioned, it built whatever an
-        # earlier job left in this reused workspace (run 44864106832).
+        # ct_interpose imports ../nim-stackable-hooks, and its ct_cli
+        # ../codetracer-trace-format-nim and ../codetracer-visual-replay) and
+        # ../codetracer-native-backend, whose Cargo workspace takes crates from
+        # ../codetracer-trace-format. Both HCR tests hand Reprobuild the sources
+        # of ../reprobuild-test-adapters.
+        # Unprovisioned, it built whatever an earlier job left in this reused
+        # workspace (run 44864106832).
         id: hcr_pins
         run: >-
           nix develop . --command bash ci/lib/sibling-pin-outputs.sh
           native_recorder=flake:codetracer-native-recorder
           native_backend=flake:codetracer-native-backend
           stackable_hooks=lock:nim-stackable-hooks
+          test_adapters=lock:reprobuild-test-adapters
+          trace_format=lock:codetracer-trace-format
+          trace_format_nim=lock:codetracer-trace-format-nim
+          visual_replay=flake:codetracer-visual-replay
 
       - name: Mint a token for the clones below
         id: late_token
@@ -757,6 +842,12 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
 
       - name: Clone codetracer-native-recorder
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -785,6 +876,42 @@ jobs:
           gh-token: ${{ steps.late_token.outputs.token }}
           submodules: 'false'
 
+      - name: Clone reprobuild-test-adapters
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/reprobuild-test-adapters
+          ref: ${{ steps.hcr_pins.outputs.test_adapters }}
+          path: ${{ github.workspace }}/../reprobuild-test-adapters
+          gh-token: ${{ steps.late_token.outputs.token }}
+          submodules: 'false'
+
+      - name: Clone codetracer-trace-format
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/codetracer-trace-format
+          ref: ${{ steps.hcr_pins.outputs.trace_format }}
+          path: ${{ github.workspace }}/../codetracer-trace-format
+          gh-token: ${{ steps.late_token.outputs.token }}
+          submodules: 'false'
+
+      - name: Clone codetracer-trace-format-nim
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/codetracer-trace-format-nim
+          ref: ${{ steps.hcr_pins.outputs.trace_format_nim }}
+          path: ${{ github.workspace }}/../codetracer-trace-format-nim
+          gh-token: ${{ steps.late_token.outputs.token }}
+          submodules: 'false'
+
+      - name: Clone codetracer-visual-replay
+        uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
+        with:
+          repo: metacraft-labs/codetracer-visual-replay
+          ref: ${{ steps.hcr_pins.outputs.visual_replay }}
+          path: ${{ github.workspace }}/../codetracer-visual-replay
+          gh-token: ${{ steps.late_token.outputs.token }}
+          submodules: 'false'
+
       - name: Run Reprobuild macOS smoke
         run: nix develop . --command just test-reprobuild-macos-smoke
 
@@ -795,13 +922,29 @@ jobs:
         run: bash ci/test/dev-shell-rust-unwinds-test.sh
 
       - name: Run Reprobuild HCR MCR DAP test (macOS arm64)
-        run: nix develop . --command just test-reprobuild-hcr-mcr-dap
+        # This dev shell has nim: without the first line the debug server's
+        # build.rs opens the recorder's own environment through `repro exec`.
+        env:
+          CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
+          CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
+        # This step once printed nothing for 26 minutes until the job's limit.
+        run: bash ci/lib/stop-when-quiet.sh 20 nix develop . --command just test-reprobuild-hcr-mcr-dap
 
       - name: Run Reprobuild HCR in CodeTracer test (macOS arm64)
-        run: nix develop . --command just test-reprobuild-hcr-in-codetracer
+        # This dev shell has nim: without the first line the debug server's
+        # build.rs opens the recorder's own environment through `repro exec`.
+        env:
+          CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
+          CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
+        run: bash ci/lib/stop-when-quiet.sh 20 nix develop . --command just test-reprobuild-hcr-in-codetracer
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
 
   reprobuild-linux-smoke:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['reprobuild-linux-smoke']) }}
+    # Not for a pull request from a fork: this is our own machine.
+    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['reprobuild-linux-smoke']) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: select
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
     # 200-run window: 48 green, median 1.8m, max 5.1m -- measured before the
@@ -809,25 +952,13 @@ jobs:
     # green in 7.7m (dev 3266ab28aa) and 12.6m (PR #903's first run), and
     # cancelled at the old 15m on dev ef129742ac and twice on PR #903, each
     # time still in that build. 30m covers the slowest green with margin.
-    timeout-minutes: 30
+    # 30, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 270
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        # GitHub free plan restricts org-level secrets with visibility
-        # ALL from being readable inside private repos, so we mint
-        # per-run installation tokens from the repo-local
-        # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
-        # secrets via the CI Token Provider GitHub App.
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
           # Do not leave the installation token in `.git/config` for the rest
           # of the job: these runners reuse their work tree. Nothing here needs
           # the persisted header -- `submodules:` is fetched by actions/checkout
@@ -842,7 +973,10 @@ jobs:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
+
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop . --command true
 
       - name: Run Reprobuild Linux smoke
         run: nix develop . --command just test-reprobuild-linux-smoke
@@ -898,6 +1032,9 @@ jobs:
     needs: select
     name: origin-DAP (materialized Python, macOS)
     runs-on: aarch64-darwin  # CIP-5: nix macOS job -> self-hosted m3 (aarch64-darwin)
+    env:
+      # The suites read no debug information of this repository's own binaries.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     # 200-run window: 50 green, median 4.2m, max 15.8m. Set off the max (~2.2x):
     # the p90 is 12.1m, so the tail is real and a median-based bound would fire.
     timeout-minutes: 35
@@ -909,11 +1046,13 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-native-recorder
+          permission-contents: read
 
       - name: Evict stale git credentials from this runner's persistent home
         # Before any git operation: a stale owner-scoped extraHeader in this
@@ -922,7 +1061,7 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/evict-stale-git-credentials@2c12f82a56d5000bd47c42ad8c25a3596820057c
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # No later step in this job talks to a git remote, so the token has
           # nothing to do after the checkout and should not outlive it: these
@@ -933,6 +1072,9 @@ jobs:
           persist-credentials: false
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Install Nix
         uses: ./.github/actions/setup-nix
@@ -956,6 +1098,10 @@ jobs:
           CT_TEST_LANGS: python
         run: nix develop . --command just test-origin-dap
 
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
+
   # M12: Definition of the eventual macOS nightly routed matrix — currently
   # Python, Ruby and JavaScript. This workflow has only push and PR triggers,
   # so the guarded job remains inactive until a scheduled or manual trigger
@@ -964,6 +1110,9 @@ jobs:
     needs: select
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['origin-dap-macos-nightly']) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: aarch64-darwin  # CIP-5: nix macOS job -> self-hosted m3 (aarch64-darwin)
+    env:
+      # The suites read no debug information of this repository's own binaries.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     # NO GREEN SAMPLE. This job is `workflow_dispatch`-only and has never run
     # green in the window; its 3 records are failures at 5.5m, which is a LOWER
     # bound (they die early), not a duration. Bound chosen by sibling analogy:
@@ -978,11 +1127,13 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-native-recorder
+          permission-contents: read
 
       - name: Evict stale git credentials from this runner's persistent home
         # Before any git operation: a stale owner-scoped extraHeader in this
@@ -991,7 +1142,7 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/evict-stale-git-credentials@2c12f82a56d5000bd47c42ad8c25a3596820057c
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # No later step in this job talks to a git remote, so the token has
           # nothing to do after the checkout and should not outlive it: these
@@ -1002,6 +1153,9 @@ jobs:
           persist-credentials: false
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Install Nix
         uses: ./.github/actions/setup-nix
@@ -1024,6 +1178,10 @@ jobs:
           CT_TEST_LANGS: all
         run: nix develop . --command just test-origin-dap
 
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
+
   # M29 cross-process value-origin envelope. Drives the 2-trace + 3-trace
   # DAP suites and the gated 3-trace Playwright specs through the single
   # `just test-cross-process` entrypoint canonicalised in
@@ -1041,22 +1199,33 @@ jobs:
     # so the 9.7m worst failure is a LOWER bound on green, not a duration.
     # 45m is ~4.6x that lower bound -- deliberately generous, because the
     # unmeasured tail is the part that does the work.
-    timeout-minutes: 45
+    # 45, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 285
     name: cross-process value-origin (Linux)
     steps:
       - name: Generate CI token
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Setup db-backend siblings
         uses: ./.github/actions/setup-db-backend-siblings
@@ -1075,6 +1244,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
 
       - name: Mint a token for the clones below
         # An installation token lives an hour, and the clones below come after
@@ -1086,6 +1260,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
 
       # The envelope records the three-tier demo from this tree, and
       # scripts/materialize-recording.sh refuses without `ct-instrument` and a
@@ -1159,6 +1338,10 @@ jobs:
           CT_CROSS_PROCESS_REQUIRED: "1"
         run: nix develop .#devShells.x86_64-linux.default --command just test-cross-process
 
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
+
   ct-host-container-gate:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['ct-host-container-gate']) }}
     needs: select
@@ -1183,7 +1366,9 @@ jobs:
     # deploy-web-codetracer.yml) bracket; the VM boot, the ~400 MB import and
     # the gate's own waits add minutes, not tens. 120m covers a cold build
     # with room, and is still a bound rather than the 360m default.
-    timeout-minutes: 120
+    # 120, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    # Cut to 355: the check allows less than GitHub's own 360.
+    timeout-minutes: 355
     name: ct host serves from an Incus container (Linux, KVM)
     steps:
       - name: Mint installation token for cross-repo sibling access
@@ -1191,19 +1376,24 @@ jobs:
         # lets nix fetch the private `github:metacraft-labs/isonim-platform`
         # flake that provides `sessionctl`.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            isonim-platform
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # The gate's fixture trace is `examples/recordings`, a submodule,
           # and the image build is `.?submodules=1`.
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Install Nix
         uses: ./.github/actions/setup-nix
@@ -1233,6 +1423,9 @@ jobs:
   viewmodel-tests-wasm:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['viewmodel-tests-wasm']) }}
     needs: select
+    # One of two large jobs at a time: docs/ci-server.md, "Large jobs in pairs".
+    concurrency:
+      group: large-b-${{ github.run_id }}
     # The job is in .github/workflows/viewmodel-tests-wasm.yml.
     permissions:
       contents: read
@@ -1271,33 +1464,14 @@ jobs:
       CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
       CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
-  visual-replay-tools:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['visual-replay-tools']) }}
-    needs: select
-    # The job is in visual-replay-tools.yml: ct-native-replay, ct_gfx_player
-    # and ct-mcr, once per run and in parallel with ct-build, for GPUI shard 1
-    # and the TUI shard that opens a visual recording. The shards need it but
-    # run without it (`needs.ct-build.result` below): a missing artifact makes
-    # them build the tools themselves, as before.
-    uses: ./.github/workflows/visual-replay-tools.yml
-    secrets:
-      ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
-      ATTIC_TOKEN: ${{ github.event_name != 'pull_request' && secrets.ATTIC_TOKEN || '' }}
-      CI_TOKEN_PROVIDER_APP_ID: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-      CI_TOKEN_PROVIDER_PRIVATE_KEY: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-
   tui-tests:
     # The job is in tui-tests.yml; it takes ct from ct-build. The shards that
-    # use the visual replay tools wait for visual-replay-tools' artifact
-    # themselves (ci/wait-for-run-artifact.sh): as a `needs` it held every
-    # shard back until the tools job ended, 43 minutes after ct-build in run
-    # 44384977215.
+    # use the visual replay tools build them.
     needs: [select, ct-build]
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['tui-tests']) && (!cancelled() && needs.ct-build.result == 'success') }}
     permissions:
       contents: read
       id-token: write
-      actions: read
     uses: ./.github/workflows/tui-tests.yml
     secrets:
       ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
@@ -1309,14 +1483,13 @@ jobs:
 
   scenario-lanes:
     # The job is in scenario-lanes.yml: the desktop and Firefox scenario lanes,
-    # in shards. It takes ct from ct-build; its legs wait for
-    # visual-replay-tools' artifact themselves (ci/wait-for-run-artifact.sh).
+    # in shards. It takes ct from ct-build; each leg builds the visual
+    # replay tools.
     needs: [select, ct-build]
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['scenario-lanes']) && (!cancelled() && needs.ct-build.result == 'success') }}
     permissions:
       contents: read
       id-token: write
-      actions: read
     uses: ./.github/workflows/scenario-lanes.yml
     secrets:
       ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
@@ -1340,7 +1513,9 @@ jobs:
     # reusing the smoke's bundle and daemon; count it as 18. 45 + 15 + 18 is
     # 78; 120 leaves half again for sibling provisioning and a cold Nix store.
     # Tighten it from the first green runs.
-    timeout-minutes: 120
+    # 120, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    # Cut to 355: the check allows less than GitHub's own 360.
+    timeout-minutes: 355
     name: IsoNim Editor instance smoke
     # WHY THIS JOB EXISTS. `scripts/isonim-editor-codetracer.sh --smoke` is a
     # check: it builds StoryBook and the IsoNim Editor instance over the same
@@ -1358,17 +1533,24 @@ jobs:
     steps:
       - name: Generate CI token
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       # Every authenticated clone is in this block, at the top of the job: the
       # installation token minted above expires an hour after it is minted.
@@ -1411,6 +1593,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
 
       - name: Build ct and the frontend stylesheets
         # The editor's preview frames and StoryBook link the built stylesheets
@@ -1452,7 +1639,7 @@ jobs:
 
       - name: Upload smoke artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: isonim-editor-smoke
           path: build/isonim-editor-codetracer-smoke/smoke/
@@ -1461,7 +1648,7 @@ jobs:
 
       - name: Upload layouts artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: isonim-editor-layouts-fit-and-100
           path: build/isonim-editor-codetracer-layouts/layouts/
@@ -1490,16 +1677,12 @@ jobs:
 
   gpui-window-captures:
     # The job is in gpui-window-captures.yml; it takes ct from ct-build. The shards that
-    # use the visual replay tools wait for visual-replay-tools' artifact
-    # themselves (ci/wait-for-run-artifact.sh): as a `needs` it held every
-    # shard back until the tools job ended, 43 minutes after ct-build in run
-    # 44384977215.
+    # use the visual replay tools build them.
     needs: [select, ct-build]
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['gpui-window-captures']) && (!cancelled() && needs.ct-build.result == 'success') }}
     permissions:
       contents: read
       id-token: write
-      actions: read
     uses: ./.github/workflows/gpui-window-captures.yml
     secrets:
       ATTIC_PULL_TOKEN: ${{ secrets.ATTIC_PULL_TOKEN }}
@@ -1522,7 +1705,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
 
@@ -1543,28 +1726,18 @@ jobs:
 
   push-gpg-public-key:
     # Signing and publishing jobs run only for release events.
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-gpg-public-key']) }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     needs: [select, check-release-public-key]
     runs-on: [self-hosted, linux, x64, ephemeral, incus]  # CIP-5 nix job
     # 200-run window: 42 green, median 1.4m, max 5.7m. 15m is ~2.6x the slowest
     # green; the tail is the keyserver round trip.
     timeout-minutes: 15
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        # GitHub free plan restricts org-level secrets with visibility
-        # ALL from being readable inside private repos, so we mint
-        # per-run installation tokens from the repo-local
-        # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
-        # secrets via the CI Token Provider GitHub App.
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # No later step in this job talks to a git remote, so the token has
           # nothing to do after the checkout and should not outlive it:
@@ -1573,7 +1746,7 @@ jobs:
           # (`nix develop` is unaffected either way -- Nix's fetcher does not
           # read gitconfig; its credentials come from netrc/access-tokens.)
           persist-credentials: false
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
 
       - name: Install Nix
         # WITHOUT THIS, THIS JOB USES WHATEVER NIX THE RUNNER IMAGE SHIPS.
@@ -1593,7 +1766,7 @@ jobs:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
 
       - name: "Upload public key"
         # Only from a push to a signing branch: a pull request can change the
@@ -1607,7 +1780,10 @@ jobs:
 
   push-install-script:
     # Signing and publishing jobs run only for release events.
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-install-script']) }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     # Waits for lint-bash, which runs the installer it publishes
     # (ci/test/install-on-distributions-test.sh). With no status function in
     # `if:`, a skipped, cancelled or failed lint-bash keeps this job from
@@ -1617,21 +1793,8 @@ jobs:
     # 200-run window: 43 green, median 1.3m, max 5.6m. As above (~2.7x max).
     timeout-minutes: 15
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        # GitHub free plan restricts org-level secrets with visibility
-        # ALL from being readable inside private repos, so we mint
-        # per-run installation tokens from the repo-local
-        # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
-        # secrets via the CI Token Provider GitHub App.
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # No later step in this job talks to a git remote, so the token has
           # nothing to do after the checkout and should not outlive it:
@@ -1640,7 +1803,7 @@ jobs:
           # (`nix develop` is unaffected either way -- Nix's fetcher does not
           # read gitconfig; its credentials come from netrc/access-tokens.)
           persist-credentials: false
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
 
       - name: Install Nix
         # WITHOUT THIS, THIS JOB USES WHATEVER NIX THE RUNNER IMAGE SHIPS.
@@ -1660,7 +1823,7 @@ jobs:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
 
       - name: Upload script
         env:
@@ -1675,7 +1838,8 @@ jobs:
     # 200-run window: 14 green, median 7.3m, max 8.0m. Very tight distribution,
     # so 30m is ~3.8x the slowest green -- headroom is for a cold Nix cache,
     # which this window never sampled.
-    timeout-minutes: 30
+    # 30, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 270
     needs:
       - select
       - lint-bash
@@ -1691,17 +1855,27 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Setup db-backend siblings
         uses: ./.github/actions/setup-db-backend-siblings
@@ -1724,6 +1898,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
 
       - name: Mint a token for the clone below
         # An installation token lives an hour, and the clone below comes after
@@ -1735,6 +1914,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
 
       - name: Clone runquota sibling
         # The build (`just build-once`) compiles `ct`, and src/ct/codetracer.nim
@@ -1773,7 +1957,8 @@ jobs:
         # ct_emulator (inside the recorder's direnv env so nim/nimble resolve
         # from the recorder's flake) is idempotent -- same fixup lint-rust does.
         run: |
-          nix develop .#devShells.x86_64-linux.default -c \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default -c \
             direnv exec "${{ github.workspace }}/../codetracer-native-recorder" \
               bash -c 'cd "${{ github.workspace }}/../codetracer-native-recorder/ct_emulator" && nimble install --depsOnly -y'
 
@@ -1796,12 +1981,22 @@ jobs:
         # (src/build-debug-repro).
         run: "nix develop .#devShells.x86_64-linux.default --command bash ci/test/products-parity.sh"
 
+      # Every package refuses a renderer that carries the development hot
+      # reload; here `just build-once`, which they ship, is held to the same.
+      - name: The built renderer carries no development hot reload
+        run: nix develop .#devShells.x86_64-linux.default --command python3 scripts/check-shipped-renderer.py src/build-debug-repro/ui.js
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
+
   nix-build:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['nix-build']) }}
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 200-run window: 7 green, median 8.7m, max 10.9m. Only 7 greens, so the bound
     # is set wide (~3.2x max) rather than trusting a small sample's tail.
-    timeout-minutes: 35
+    # 35, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 275
     needs:
       - select
       - lint-bash
@@ -1817,17 +2012,20 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-native-recorder
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Install Nix
         uses: ./.github/actions/setup-nix
@@ -1837,6 +2035,9 @@ jobs:
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
+
       - run: "nix develop .#devShells.x86_64-linux.default --command ./ci/build/nix.sh"
 
   appimage-build:
@@ -1844,7 +2045,9 @@ jobs:
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
     # 200-run window: 13 green, median 9.7m, max 18.8m. Set off the max (~2.1x);
     # the p90 of 17.0m shows the cold-cache arm is a normal outcome, not a fluke.
-    timeout-minutes: 40
+    # 40, plus 240 for a shell compiled on an empty store (docs/ci-server.md),
+    # plus 60 for five distributions at up to 12.5 minutes each.
+    timeout-minutes: 340
     needs:
       - select
       - lint-bash
@@ -1862,17 +2065,25 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Setup db-backend siblings
         # ``./ci/build/appimage.sh`` -> ``build_db_backend.sh`` runs
@@ -1904,6 +2115,9 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
 
       - name: Allow direnv in cloned codetracer-native-recorder
         # db-backend's build.rs invokes ``direnv exec <recorder-root> bash
@@ -1919,7 +2133,8 @@ jobs:
         # ``results`` package (ct_emulator.nimble ``requires "results"``);
         # install it once inside the recorder's direnv env, same as lint-rust.
         run: |
-          nix develop .#devShells.x86_64-linux.default -c \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default -c \
             direnv exec "${{ github.workspace }}/../codetracer-native-recorder" \
               bash -c 'cd "${{ github.workspace }}/../codetracer-native-recorder/ct_emulator" && nimble install --depsOnly -y'
 
@@ -1941,14 +2156,46 @@ jobs:
           sum="$(sha256sum CodeTracer.AppImage)"
           echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
 
-      - name: Hand the AppImage to the signing job and the checks
+      - name: ct starts from the AppImage
+        # Extracted, not mounted: these runners have no FUSE.
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          chmod +x ./CodeTracer.AppImage
+          ./CodeTracer.AppImage --version
+
+      - name: Record -> replay smoke on the packaged AppImage
+        # Informational, NOT a gate: records a tiny Noir package and reads it
+        # back with the SHIPPED ct and its bundled recorder. Catches packaging
+        # regressions that `--version` cannot, a missing or mis-linked recorder.
+        # A known bug here may ship in an internal release.
+        continue-on-error: true
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          CT: ${{ github.workspace }}/CodeTracer.AppImage --appimage-extract-and-run
+        run: bash scripts/test-packaged-record-replay.sh
+
+      - name: The AppImage runs on other distributions
+        # The build host has the libraries the AppImage was built against; five
+        # stock images don't, so they catch a glibc symbol version or a missing
+        # patchelf entry. In Docker, which every runner of this class has.
+        run: bash scripts/test-appimage-cross-distro.sh ./CodeTracer.AppImage
+
+      - name: Hand the AppImage to the signing job
         # sign-appimage signs it on a fresh runner; this job never sees the key.
+        # Off with sign-appimage. Only a release uploads its packages
+        # (ci/test/packages-uploaded-for-releases-only-test.py).
+        if: ${{ false }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: codetracer-appimage
           path: CodeTracer.AppImage
           if-no-files-found: error
           retention-days: 3
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
 
   sign-appimage:
     # Signs the AppImage with the release key in a job of its own, on a fresh
@@ -1959,7 +2206,10 @@ jobs:
     # stable (or main, should it be created and admitted), so no pull request or
     # dispatch build is ever signed. Uploads come after the key is gone.
     needs: [select, appimage-build]
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     # Download, check, sign and upload: minutes, not a build.
     timeout-minutes: 20
@@ -2129,11 +2379,16 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-visual-replay
+          permission-contents: read
 
       - name: Evict stale git credentials from this runner's persistent home
         # Before any git operation: a stale owner-scoped extraHeader in this
@@ -2142,10 +2397,11 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/evict-stale-git-credentials@2c12f82a56d5000bd47c42ad8c25a3596820057c
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Install Nix
         uses: ./.github/actions/setup-nix
@@ -2203,19 +2459,20 @@ jobs:
           non-nix-build/CodeTracer.app/Contents/MacOS/node_modules/electron
 
       - name: Gate the app bundle before packaging it
-        # Two gates, both pointed at the tree that is about to become the dmg.
+        # Three gates, all pointed at the tree that is about to become the dmg.
         # This is the only moment it exists, and it is BEFORE the upload, so a
         # bundle that would dangle on a user's Mac cannot be published.
         #
-        # `dmg-lib-check` cannot substitute for this: it runs on the same
-        # self-hosted aarch64-darwin host that built the bundle, where the
-        # /nix/store path in the old symlink RESOLVES. That is precisely how a
-        # bundle with no dependency tree passed every release check.
+        # Starting ct below cannot substitute for this: it happens on the host
+        # that built the bundle, where the /nix/store path in the old symlink
+        # RESOLVES. That is precisely how a bundle with no dependency tree
+        # passed every release check.
         run: |
           nix develop . --command bash -c '
             set -eu
             bash ci/test/desktop-bundle-self-contained.sh non-nix-build/CodeTracer.app
             bash ci/test/electron-supply-chain.sh non-nix-build/CodeTracer.app
+            python3 ci/test/shipped-runtimes.py --need electron non-nix-build/CodeTracer.app
           '
 
       - name: Package DMG
@@ -2261,8 +2518,39 @@ jobs:
           sum="$(nix develop . --command sha256sum non-nix-build/CodeTracer.dmg)"
           echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
 
-      - name: Hand the dmg to the signing job and the checks
+      - name: Unpack the dmg as a user would
+        run: |
+          set -euo pipefail
+          # hdiutil exists only in /usr/bin, which this runner's PATH lacks.
+          # Appended, so that the dev shell's tools keep winning.
+          export PATH="$PATH:/usr/bin"
+          mountpoint="$(mktemp -d "${RUNNER_TEMP:-/tmp}/codetracer-dmg-XXXXXX")"
+          # Detached on every exit: a leaked mount outlives the job here and
+          # makes the next run's attach fail.
+          trap 'hdiutil detach "$mountpoint" -force >/dev/null 2>&1 || true' EXIT
+          hdiutil attach non-nix-build/CodeTracer.dmg -mountpoint "$mountpoint" -nobrowse -readonly
+          rm -rf ./unpacked-dmg
+          mkdir -p ./unpacked-dmg
+          # -R keeps the mode bits; -p would add the image's ownership.
+          cp -R "$mountpoint"/*.app ./unpacked-dmg/
+          test -x ./unpacked-dmg/CodeTracer.app/Contents/MacOS/bin/ct \
+            || { echo "::error::the DMG ships bin/ct without an executable bit"; exit 1; }
+
+      - name: ct starts from the dmg
+        run: ./unpacked-dmg/CodeTracer.app/Contents/MacOS/bin/ct --version
+
+      - name: Record -> replay smoke on the packaged dmg
+        # Informational, NOT a gate, as for the AppImage in appimage-build.
+        continue-on-error: true
+        env:
+          CT: ${{ github.workspace }}/unpacked-dmg/CodeTracer.app/Contents/MacOS/bin/ct
+        run: bash scripts/test-packaged-record-replay.sh
+
+      - name: Hand the dmg to the signing job
         # sign-dmg signs it on a fresh runner; this job never sees the key.
+        # Off with sign-dmg. Only a release uploads its packages
+        # (ci/test/packages-uploaded-for-releases-only-test.py).
+        if: ${{ false }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: codetracer-dmg
@@ -2279,7 +2567,10 @@ jobs:
     # stable (or main, should it be created and admitted), so no pull request or
     # dispatch build is ever signed. Uploads come after the key is gone.
     needs: [select, dmg-build]
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/main') }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     # Download, check, sign and upload: minutes, not a build.
     timeout-minutes: 20
@@ -2485,17 +2776,23 @@ jobs:
 
       - name: Generate CI token
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-visual-replay
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup dev env
         # windows-diy provisions the DIY Windows toolchain via env.ps1's
@@ -2511,7 +2808,7 @@ jobs:
             # revision (setup-db-backend-siblings/action.yml explains both).
             codetracer-trace-format
             codetracer-trace-format-nim
-            codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
+            codetracer-native-recorder=0368e526a7f6225b76a2acc8b14986af4fb7c034
             # Required by scripts/require-siblings.sh, which build-once.sh runs first.
             # nim-shm-gset travels with io-mon: its capture modules import it.
             io-mon
@@ -2578,6 +2875,9 @@ jobs:
           echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Upload installer artifact
+        # Off with windows-installer-publish. Only a release uploads its packages
+        # (ci/test/packages-uploaded-for-releases-only-test.py).
+        if: ${{ false }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: codetracer-setup-exe
@@ -2599,7 +2899,10 @@ jobs:
     # (which does not exist today), so no pull request or dispatch build is ever
     # signed. Uploads come after the key is gone.
     needs: [select, windows-installer-build]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     # Download, check, sign and upload: minutes, not a build.
     timeout-minutes: 30
@@ -2765,309 +3068,6 @@ jobs:
               "s3://$BUCKET/CodeTracer-$slot-win-x64.exe.asc" --checksum-algorithm CRC32
           done
 
-  dmg-lib-check:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['dmg-lib-check']) }}
-    # CIP-5 Wave 4: migrated to the self-hosted nix-darwin runner. The DIY
-    # `brew install awscli` / `brew install sevenzip` steps are gone; the dmg
-    # comes from dmg-build as a workflow artifact and is extracted with
-    # `hdiutil`. This job only
-    # downloads + extracts + smoke-runs the dmg, so it needs no
-    # Homebrew build toolchain.
-    runs-on: aarch64-darwin  # CIP-5: nix macOS job -> self-hosted m3 (aarch64-darwin)
-    # NO GREEN SAMPLE: 0 success in 7 records (failures at 0.8m, cancels at 0.0m).
-    # Bound by sibling: `appimage-lib-check` is the same shape (walk a built
-    # bundle's dynamic deps) and measures 1.2m max green, bounded at 15m. 20m
-    # here for the slower macOS runner. Not measured on this job.
-    timeout-minutes: 20
-    needs:
-      - select
-      - dmg-build
-    steps:
-
-      - name: Evict stale git credentials from this runner's persistent home
-        # Before any git operation: a stale owner-scoped extraHeader in this
-        # reused runner's ~/.gitconfig outranks checkout's fresh one. A remote
-        # action, so it needs no checkout; the rationale is in its action.yml.
-        uses: metacraft-labs/metacraft-github-actions/evict-stale-git-credentials@2c12f82a56d5000bd47c42ad8c25a3596820057c
-
-      - name: Checkout
-        # Only so that `uses: ./.github/actions/setup-nix` below resolves; no
-        # other step in this job reads the tree. No submodules and no token:
-        # this repository is public and nothing here talks to a remote, and
-        # these runners reuse their work tree, so a persisted credential would
-        # outlive the job that minted nothing.
-        uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-
-      - name: Install Nix
-        # WITHOUT THIS, THIS JOB USES WHATEVER NIX THE RUNNER IMAGE SHIPS.
-        # `eph-linux-x64`'s ambient nix.conf does not enable the experimental
-        # features `nix develop` / `nix shell` need, so the step below died with
-        #
-        #     error: experimental Nix feature 'nix-command' is disabled;
-        #     add '--extra-experimental-features nix-command' to enable it
-        #
-        # in every one of the last twelve completed `dev` runs. Every other nix
-        # job in this workflow provisions Nix first; these did not, and the
-        # omission is invisible in review because `nix develop` reads as
-        # self-contained. `ci/test/nix-provisioning-test.sh` now fails when a
-        # job runs nix without provisioning it.
-        uses: ./.github/actions/setup-nix
-        with:
-          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
-          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ github.token }}
-
-      - name: Download the dmg
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: codetracer-dmg
-          path: .
-
-      - name: Extract dmg
-        # WHY `hdiutil` AND NOT `7z x`.
-        #
-        # This step used to run `nix shell nixpkgs#p7zip --command 7z x
-        # ./CodeTracer.dmg`, and the "Check if ct starts" step below then died:
-        #
-        #     .../<step>.sh: line 1: ./CodeTracer/CodeTracer.app/Contents/MacOS/bin/ct: Permission denied
-        #     ##[error]Process completed with exit code 126.
-        #
-        # Run 33742876598, job 100624879771, on m3-mcl-005. Exit 126 is
-        # "found but not executable", not "not found" and not a crash of `ct`:
-        # 7z reported `Everything is Ok` and unpacked all 32177 files first.
-        #
-        # 7z reads the DMG's HFS+ image as an archive and does not restore
-        # POSIX mode bits, so every extracted file lands non-executable. That
-        # makes the check unable to pass no matter what the DMG contains, which
-        # is why this is an instrument defect and not a packaging one.
-        #
-        # It went unseen because it was unreachable: `dmg-lib-check` needs
-        # `dmg-build`, and 33742876598 is the first run in ~30 where dmg-build
-        # reached a runner at all. The step is as old as the job; the exposure
-        # is new.
-        #
-        # `hdiutil attach` mounts the real HFS+ volume with its permissions
-        # intact, so the executable bit is the one the DMG actually ships. That
-        # matters beyond making the check pass: `chmod +x` after 7z would also
-        # turn the job green, but it would forge the very property this job
-        # exists to assert, and a genuinely non-executable `ct` in a shipped
-        # DMG would then pass unnoticed. This way the check still fails if the
-        # artifact is really broken.
-        #
-        # `-nobrowse` keeps the volume out of Finder; `-readonly` avoids any
-        # write-back to the artifact we just gpg-verified. The contents are
-        # copied out to ./CodeTracer so the paths every later step uses are
-        # unchanged, and the volume is detached before those steps run so
-        # nothing holds a mount on this persistent runner.
-        run: |
-          set -euo pipefail
-          # THIRD confirmed instance of one root cause: this step's shell is the
-          # devShell's bash, and on a nix-darwin self-hosted runner its PATH has
-          # no /usr/bin. `hdiutil` exists ONLY at /usr/bin/hdiutil -- no nixpkgs
-          # input provides it -- so the first version of this step died with
-          #
-          #     .../<step>.sh: line 6: hdiutil: command not found
-          #     ##[error]Process completed with exit code 127.
-          #
-          # (run 33750724496, job 100642345443, on m3-mcl-004), which is the
-          # same 127 that `codesign` and then `sw_vers` produced earlier today
-          # in the ct-mcr and build-once steps. APPEND, never prepend, so the
-          # devShell toolchain keeps winning for git/python/clang.
-          export PATH="$PATH:/usr/bin"
-          mountpoint="$(mktemp -d "${RUNNER_TEMP:-/tmp}/codetracer-dmg-XXXXXX")"
-          # Detach on every exit path: a leaked mount outlives the job on these
-          # persistent macOS runners and the next run's attach then fails.
-          trap 'hdiutil detach "$mountpoint" -force >/dev/null 2>&1 || true' EXIT
-          hdiutil attach ./CodeTracer.dmg -mountpoint "$mountpoint" -nobrowse -readonly
-          rm -rf ./CodeTracer
-          mkdir -p ./CodeTracer
-          # -R preserves the mode bits; -p would also preserve them but drags in
-          # ownership, which cannot be reproduced off the image.
-          cp -R "$mountpoint"/*.app ./CodeTracer/
-          test -x ./CodeTracer/CodeTracer.app/Contents/MacOS/bin/ct \
-            || { echo "::error::the DMG ships bin/ct without an executable bit"; exit 1; }
-
-      - name: Check if ct starts
-        run: |
-          ./CodeTracer/CodeTracer.app/Contents/MacOS/bin/ct --version
-
-      - name: Record -> replay smoke on the packaged dmg
-        # Informational, NOT a gate (continue-on-error): records a tiny Noir
-        # package and reads it back with the SHIPPED ct + bundled recorder
-        # (nargo / wazero / db-backend-record). Catches packaging regressions
-        # that `--version` cannot -- a missing or mis-linked bundled recorder.
-        # A known bug here may ship in an internal release and be fixed by a
-        # follow-up; it must not block the release from cutting.
-        continue-on-error: true
-        env:
-          CT: ${{ github.workspace }}/CodeTracer/CodeTracer.app/Contents/MacOS/bin/ct
-        run: bash scripts/test-packaged-record-replay.sh
-
-  appimage-lib-check:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['appimage-lib-check']) }}
-    # CIP-5 Wave 4: migrated to the self-hosted NixOS runner. The DIY
-    # `sudo snap install aws-cli` step is gone (the AppImage now comes from
-    # appimage-build as a workflow artifact), and the `sudo apt-get install fuse
-    # libfuse2` step is dropped entirely: the ephemeral NixOS runner has no
-    # fusermount setuid wrapper / /dev/fuse, so we smoke-run the AppImage with
-    # `APPIMAGE_EXTRACT_AND_RUN=1` (self-extract, no FUSE) — the same mode
-    # nix/shells/ci-base.nix documents for AppImages on these runners.
-    runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
-    # 200-run window: 5 green, median 1.1m, max 1.2m. 15m is ~12x the slowest
-    # green; the floor dominates because the job itself is seconds of work.
-    timeout-minutes: 15
-    needs:
-      - select
-      - appimage-build
-    steps:
-      - name: Checkout
-        # Only so that `uses: ./.github/actions/setup-nix` below resolves; no
-        # other step in this job reads the tree. No submodules and no token:
-        # this repository is public and nothing here talks to a remote, and
-        # these runners reuse their work tree, so a persisted credential would
-        # outlive the job that minted nothing.
-        uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-
-      - name: Install Nix
-        # WITHOUT THIS, THIS JOB USES WHATEVER NIX THE RUNNER IMAGE SHIPS.
-        # `eph-linux-x64`'s ambient nix.conf does not enable the experimental
-        # features `nix develop` / `nix shell` need, so the step below died with
-        #
-        #     error: experimental Nix feature 'nix-command' is disabled;
-        #     add '--extra-experimental-features nix-command' to enable it
-        #
-        # in every one of the last twelve completed `dev` runs. Every other nix
-        # job in this workflow provisions Nix first; these did not, and the
-        # omission is invisible in review because `nix develop` reads as
-        # self-contained. `ci/test/nix-provisioning-test.sh` now fails when a
-        # job runs nix without provisioning it.
-        uses: ./.github/actions/setup-nix
-        with:
-          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
-          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ github.token }}
-
-      - name: Download the AppImage
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: codetracer-appimage
-          path: .
-
-      - name: Check if ct starts
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: |
-          chmod +x ./CodeTracer.AppImage
-          ./CodeTracer.AppImage --version
-
-      - name: Record -> replay smoke on the packaged AppImage
-        # Informational, NOT a gate (continue-on-error): records a tiny Noir
-        # package and reads it back with the SHIPPED ct + bundled recorder
-        # (nargo / wazero / db-backend-record). Catches packaging regressions
-        # that `--version` cannot -- a missing or mis-linked bundled recorder.
-        # A known bug here may ship in an internal release and be fixed by a
-        # follow-up; it must not block the release from cutting.
-        continue-on-error: true
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: "1"
-          CT: ${{ github.workspace }}/CodeTracer.AppImage --appimage-extract-and-run
-        run: bash scripts/test-packaged-record-replay.sh
-
-  # Cross-distro AppImage smoke.  ubuntu-latest (the appimage-lib-check
-  # runner above) shares too many runtime libs with the build host to
-  # catch glibc/libgcc/libstdc++ symbol-version regressions or a missing
-  # patchelf entry.  This matrix runs `--version`, `--help`, and a tiny
-  # `ct record` of a Python script on five distinct base images via
-  # Docker, using AppImage's `--appimage-extract-and-run` mode so we
-  # don't need FUSE in the runner.  See
-  # scripts/test-appimage-cross-distro.sh.
-  appimage-cross-distro:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['appimage-cross-distro']) }}
-    # Self-hosted: this job's core is a 5-distro Docker matrix
-    # (scripts/test-appimage-cross-distro.sh pulls ubuntu/debian/fedora/arch
-    # images and runs the AppImage inside each), so it needs an in-guest Docker
-    # daemon. Every `eph-linux-x64` container now provides one: the runner-image
-    # consolidation folded the retired nested golden's capability into the single
-    # `gosti-linux-runner` image (security.nesting + nested KVM + docker/fuse3
-    # baked), so nested Docker is no longer a separate class. The AppImage comes
-    # from appimage-build as a workflow artifact.
-    runs-on: [self-hosted, linux, x64]
-    # 200-run window: 22 green across the five distro legs, median 9.9m,
-    # slowest leg 12.5m (ubuntu:24.04). 40m is ~3.2x the slowest leg.
-    # One bound covers the matrix, so it is set off the SLOWEST leg.
-    timeout-minutes: 40
-    needs:
-      - select
-      - appimage-build
-    strategy:
-      fail-fast: false
-      matrix:
-        distro:
-          - ubuntu:22.04
-          - ubuntu:24.04
-          - debian:12
-          - fedora:40
-          - archlinux:latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-        with:
-          # No later step in this job talks to a git remote, so the token has
-          # nothing to do after the checkout and should not outlive it: these
-          # runners reuse their work tree, and actions/checkout otherwise
-          # leaves the credential in `.git/config` for whatever runs next.
-          # (`nix develop` is unaffected either way -- Nix's fetcher does not
-          # read gitconfig; its credentials come from netrc/access-tokens.)
-          persist-credentials: false
-
-      - name: Install Nix
-        # WITHOUT THIS, THIS JOB USES WHATEVER NIX THE RUNNER IMAGE SHIPS.
-        # `eph-linux-x64`'s ambient nix.conf does not enable the experimental
-        # features `nix develop` / `nix shell` need, so the step below died with
-        #
-        #     error: experimental Nix feature 'nix-command' is disabled;
-        #     add '--extra-experimental-features nix-command' to enable it
-        #
-        # in every one of the last twelve completed `dev` runs. Every other nix
-        # job in this workflow provisions Nix first; these did not, and the
-        # omission is invisible in review because `nix develop` reads as
-        # self-contained. `ci/test/nix-provisioning-test.sh` now fails when a
-        # job runs nix without provisioning it.
-        #
-        # This step (and a since-removed "Install AWS CLI" step) used to be
-        # gated to `refs/tags/` while the Download AppImage + Smoke-test steps
-        # that DEPEND on them were not, so on every branch (main/dev) run those
-        # two ran without aws/nix installed and the job died at
-        # `aws: command not found` — the AppImage's off-nix portability went
-        # untested. Ungating them was necessary but NOT sufficient: the job
-        # kept dying at the identical `aws: command not found` afterwards, for
-        # a second and unrelated reason. The AppImage now comes from
-        # appimage-build as a workflow artifact, with no aws at all.
-        uses: ./.github/actions/setup-nix
-        with:
-          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
-          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ github.token }}
-
-      - name: Download the AppImage
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: codetracer-appimage
-          path: .
-
-      - name: Smoke-test on ${{ matrix.distro }}
-        run: |
-          bash scripts/test-appimage-cross-distro.sh \
-            --distro ${{ matrix.distro }} \
-            ./CodeTracer.AppImage
-
   test-non-gui:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['test-non-gui']) }}
     needs: select
@@ -3090,7 +3090,8 @@ jobs:
     # (max 13.0m) so they are lower bounds; more usefully, a CANCELLED macOS leg
     # was still executing at 40.1m, which is a hard lower bound on how long a
     # healthy run can take. 60m clears that with ~1.5x margin.
-    timeout-minutes: 60
+    # 60, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 300
     # macOS tests are new and may have pre-existing failures; don't block PRs
     continue-on-error: ${{ matrix.platform == 'macos' }}
     # NOTE: this job deliberately does NOT declare `needs: [lint-bash,
@@ -3117,11 +3118,17 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            lldb-sys.rs
+          permission-contents: read
 
       - name: Evict stale git credentials from this runner's persistent home
         # Before any git operation: a stale owner-scoped extraHeader in this
@@ -3130,10 +3137,14 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/evict-stale-git-credentials@2c12f82a56d5000bd47c42ad8c25a3596820057c
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Install Nix
         # Both legs drive the tests through ``nix develop`` now. On the
@@ -3157,6 +3168,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            lldb-sys.rs
 
       # --- macOS setup ---
       # No open-coded just / Python / Rust / cargo-nextest toolchain steps and
@@ -3197,6 +3213,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            lldb-sys.rs
 
       - name: Clone codetracer-native-recorder
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
@@ -3351,6 +3372,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            lldb-sys.rs
 
       # ---------------------------------------------------------------------
       # codetracer-js-recorder. This lane runs `./ci/test/non-gui.sh` ->
@@ -3440,6 +3466,11 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            lldb-sys.rs
 
       # ---------------------------------------------------------------------
       # codetracer-wasm-instrumenter. Seven db-backend integration tests in
@@ -3614,6 +3645,10 @@ jobs:
           # codetracer's vendored copies, as every other db-backend lane does.
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
 
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
+
   test-ui-tests:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['test-ui-tests']) }}
     needs: select
@@ -3645,6 +3680,9 @@ jobs:
   visual-replay-regression-gate:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['visual-replay-regression-gate']) }}
     needs: select
+    # One of two large jobs at a time: docs/ci-server.md, "Large jobs in pairs".
+    concurrency:
+      group: large-b-${{ github.run_id }}
     # Visual-replay specs cross-validate HW rasterisation (gfx-real, the
     # Vulkan / OpenGL output the user actually sees) against SW
     # rasterisation (lavapipe), then diff at the pixel level.  Without
@@ -3667,11 +3705,19 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-native-test-programs
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
+          permission-contents: read
           skip-token-revoke: false
 
       - name: Sweep stale git lock files from the persistent work directory
@@ -3753,7 +3799,7 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/evict-stale-git-credentials@2c12f82a56d5000bd47c42ad8c25a3596820057c
 
       - name: Checkout CodeTracer
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
@@ -3762,7 +3808,7 @@ jobs:
           # runner. This is ordinary least-persistence hygiene — the same reason
           # actions/checkout v6 moved the credential out of `.git/config`
           # entirely — and NOT a boundary the private-Cargo preflight depends
-          # on: that header carries the org-wide CI App token, which by policy
+          # on: that header carries the CI App token, which by policy
           # also authenticates the private lldb-sys dependency, so its presence
           # is never a leak and the preflight no longer asserts anything about
           # it. See the long note in
@@ -3781,6 +3827,9 @@ jobs:
           #     directory inside a *sibling* repo provisioned by setup-dev-env.
           persist-credentials: false
 
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
+
       - name: Setup dev env
         # setup-dev-env installs Nix (with the Attic substituter/keys) and
         # clones every source dependency used by the visual gate adjacent to
@@ -3797,7 +3846,7 @@ jobs:
         # `../runquota/...`. Its absence is what made this job
         # die on `cannot open file: runquota_process` (issue #641), fifteen
         # minutes into the Nim compile rather than here.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
@@ -3831,8 +3880,11 @@ jobs:
             # revisions, and ci/toolchain.pin's for the native test programs.
             codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
             codetracer-native-backend=599b25facf20c1d811ac08a840c69f6219ac248c
-            codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
+            codetracer-native-recorder=0368e526a7f6225b76a2acc8b14986af4fb7c034
             codetracer-native-test-programs=0d0d64e2ebe2cb261284778fa7959bb7cf761604
+
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
 
       - name: Check out codetracer-native-backend's submodules
         # setup-dev-env clones the sibling without them. Where the gate has to
@@ -3843,7 +3895,12 @@ jobs:
         # build in run 44081496736). Checked out, Nix reads them in place. Here,
         # because libs/rr is private and the gate step runs with no credential
         # but the lldb-sys header (ci/test/native-backend-submodules-test.sh).
-        run: git -C "${{ github.workspace }}/../codetracer-native-backend" submodule update --init --recursive
+        run: |
+          ci/lib/build-quietly.sh "ct-native-replay's submodules" \
+            git -C "${{ github.workspace }}/../codetracer-native-backend" submodule update --init --recursive
+
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
 
       - name: Build ct for the gate and the Visual Replay capture
         # Its own step, so the capture below can wait on it (the gate rebuilds).
@@ -3958,14 +4015,14 @@ jobs:
           mkdir -p "${STAGE}/sibling/tests/output" \
                    "${STAGE}/sibling/bench-results" \
                    "${STAGE}/tmp"
-          if [ -d ../codetracer-visual-replay/tests/output ]; then
-            cp -a ../codetracer-visual-replay/tests/output/. \
-                  "${STAGE}/sibling/tests/output/" 2>/dev/null || true
-          fi
-          if [ -d ../codetracer-visual-replay/bench-results ]; then
-            cp -a ../codetracer-visual-replay/bench-results/. \
-                  "${STAGE}/sibling/bench-results/" 2>/dev/null || true
-          fi
+          # Of the sibling's folders, the pictures and frames only.
+          for dir in tests/output bench-results; do
+            [ -d "../codetracer-visual-replay/${dir}" ] || continue
+            find "../codetracer-visual-replay/${dir}" -type f \
+              \( -name '*.png' -o -name '*.ppm' -o -name '*.rgba' \) -printf '%P\0' |
+              tar -C "../codetracer-visual-replay/${dir}" --null -T - -cf - |
+              tar -C "${STAGE}/sibling/${dir}" -xf - || true
+          done
           shopt -s nullglob
           for f in /tmp/*_diff.rgba /tmp/*_sw.rgba /tmp/*_hw.rgba; do
             cp -a "$f" "${STAGE}/tmp/" 2>/dev/null || true
@@ -3973,7 +4030,7 @@ jobs:
 
       - name: Upload visual replay artifacts
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: visual-replay-regression-artifacts
           path: |
@@ -3985,6 +4042,10 @@ jobs:
             visual-replay-regression-staging/
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
 
   # ---------------------------------------------------------------------------
   # ct-test gates.
@@ -4014,7 +4075,8 @@ jobs:
   # recording assertions into no-ops.
   # ---------------------------------------------------------------------------
   ct-test-release-gate:
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['ct-test-release-gate']) }}
+    # Not for a pull request from a fork: this is our own machine.
+    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['ct-test-release-gate']) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: select
     # Moved -g2 -> -g1 as the counterweight to test-ui-tests-rr (22.1 min)
     # landing on -g2 in this same commit; without it the always-on subset skews
@@ -4028,26 +4090,15 @@ jobs:
     # #903's runs, provisioning in up to 15.3m, were cancelled mid-gate, as
     # dev ef129742ac was. 45m covers the slowest provisioning seen plus the
     # gate, with margin.
-    timeout-minutes: 45
+    # 45, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 285
     name: ct-test release gate (M16 provider matrix)
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        # GitHub free plan restricts org-level secrets with visibility ALL from
-        # being readable inside private repos, so we mint per-run installation
-        # tokens from the repo-local CI_TOKEN_PROVIDER_APP_ID +
-        # CI_TOKEN_PROVIDER_PRIVATE_KEY secrets via the CI Token Provider App.
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
           # Do not leave the installation token in `.git/config` for the rest
           # of the job: these runners reuse their work tree. Nothing here needs
           # the persisted header -- `submodules:` is fetched by actions/checkout
@@ -4062,7 +4113,7 @@ jobs:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
 
       - name: Provision dependency siblings from repro.lock
         # The gate's last two suites are ViewModel tests under
@@ -4072,8 +4123,7 @@ jobs:
         # because the action reaches ``repro`` through this repo's dev shell.
         uses: ./.github/actions/provision-repro-lock-siblings
         with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          gh-token: ${{ github.token }}
 
       - name: Run the M16 ct-test release gate
         # The ct_test sources import runquota_process; the dev shell exports
@@ -4088,23 +4138,35 @@ jobs:
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
     # NO GREEN SAMPLE: 0 success in 46 records. Failures stop at step 6 of 11
     # (the provider gate itself), so 19.3m is a LOWER bound. 60m is ~3.1x it.
-    timeout-minutes: 60
+    # 60, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 300
     name: ct-test cross-language provider gate
     steps:
       - name: Mint installation token for cross-repo sibling access
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-visual-replay
+            lldb-sys.rs
+          permission-contents: read
           skip-token-revoke: false
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Setup dev env
         # ci/test/ct-providers.sh requires three recorder siblings checked out
@@ -4153,7 +4215,7 @@ jobs:
         # `visual-replay-regression-gate` already lists it. Same missing-sibling
         # class as the backend above, uncovered only because fixing the first
         # one let the build run far enough to hit the second.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
@@ -4181,9 +4243,16 @@ jobs:
             nim-entrypoints
             reprobuild
             # Private, so the public repro.lock cannot pin them: flake.lock's revisions.
-            codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
+            codetracer-native-recorder=0368e526a7f6225b76a2acc8b14986af4fb7c034
             codetracer-native-backend=599b25facf20c1d811ac08a840c69f6219ac248c
             codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
+
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
+
       - name: Allow direnv in the cloned recorder siblings
         # scripts/build-siblings.sh runs every sibling build as
         # `direnv exec <repo> …` so the repo's own flake pins its toolchain. A
@@ -4219,15 +4288,24 @@ jobs:
 
       - name: Upload sibling build logs
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: ct-test-providers-sibling-logs
           # scripts/build-siblings.sh captures each recorder build into
           # .tools/build-siblings-logs/<repo>.log (LOG_DIR in that script);
           # without them a sibling build failure reports only its exit code.
-          path: .tools/build-siblings-logs/
+          # The siblings build-siblings.sh names without their output stay out.
+          path: |
+            .tools/build-siblings-logs/
+            !.tools/build-siblings-logs/codetracer-native-backend*
+            !.tools/build-siblings-logs/codetracer-native-recorder*
+            !.tools/build-siblings-logs/codetracer-visual-replay*
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh
 
   ct-test-certificates:
     if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['ct-test-certificates']) }}
@@ -4241,7 +4319,8 @@ jobs:
     # the second run of PR #903) and were cancelled at the old 30m in the lane,
     # as dev's own run on ef129742ac was. 45m covers the slowest provisioning
     # seen plus the lane, with a margin.
-    timeout-minutes: 45
+    # 45, plus 240 for a shell compiled on an empty store (docs/ci-server.md).
+    timeout-minutes: 285
     name: ct-test certificates and conformance vectors
     env:
       # A fixed nimcache root so the step after the lane can find the
@@ -4250,19 +4329,22 @@ jobs:
     steps:
       - name: Generate CI token
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-native-recorder
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # libs/nim-result and libs/nim-stew are submodules the certificate
           # suites compile against.
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Clone test-certificates-spec sibling
         # The conformance-vector walker reads the standard's vectors at the
@@ -4334,6 +4416,7 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: codetracer-native-recorder
 
       - name: Run the ct-test-certificates lane
         # No CT_TEST_CERTIFICATE_VECTORS: setting it would walk an exported
@@ -4395,6 +4478,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: nix develop .#devShells.x86_64-linux.default --command just test-packaged-io-mon-capture
 
+      - name: No Linux package is made without its recorders
+        # The check `appimage-scripts/build_appimage.sh` runs on its finished
+        # tree, on a small tree with the real recorders: it passes, and it
+        # fails without each of them, without the Ruby recorder's native
+        # extension and with a wazero built without cgo.
+        if: ${{ !cancelled() }}
+        run: nix develop .#devShells.x86_64-linux.default --command just test-appimage-recorders-check
+
       - name: Show the pinned conformance walk
         # The lane prints one headline per suite; this re-runs the walker the
         # lane already built, so the log names the pin it walked and its case
@@ -4434,9 +4525,8 @@ jobs:
     # WHY A SEPARATE JOB AND NOT A FIRST STEP. A job-level `if:` is evaluated
     # before a runner is allocated; a step-level one is not. Deciding this in a
     # step would have every pull request occupy one of the six self-hosted
-    # `eph-linux-x64` slots just to conclude it had nothing to do -- the same
-    # waste `cla.yml` documents having had to fix. This job needs no Nix and no
-    # checkout, so it runs on the free hosted class.
+    # `eph-linux-x64` slots just to conclude it had nothing to do. This job
+    # needs no Nix and no checkout, so it runs on the free hosted class.
     runs-on: ubuntu-latest
     # 200-run window: 53 green, median 0.1m, max 0.7m. Pure path filtering.
     # 15m is the floor and is ~20x the slowest green.
@@ -4451,7 +4541,7 @@ jobs:
     steps:
       - name: Decide whether the docs channel has anything to publish
         id: scope
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         with:
           script: |
             // A branch deploy republishes its channel unconditionally: the
@@ -4487,13 +4577,14 @@ jobs:
             }
             core.setOutput('publish', touched.length > 0 ? 'true' : 'false');
 
-  build-and-deploy-docs:
+  build-docs:
+    # Builds and tests the book, with a token that only reads. The job after
+    # it, publish-docs, has the token that writes and runs none of this code.
     needs: [select, docs-scope]
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
-    # 200-run window: 14 green, median 4.5m, max 5.3m. 20m is ~3.8x the slowest
-    # green; headroom is for the gh-pages push, which contends with its own
-    # `docs-gh-pages-*` group below.
-    timeout-minutes: 20
+    # Median 4.5m, max 5.3m over 14 green runs. On a slow runner the book's
+    # suites alone, which compile their Nim each time, passed 20m.
+    timeout-minutes: 90
     # The docs site is INDEPENDENT content: it is built by its own isonim-docs
     # SSG consumer (docs/book-isonim via ci/deploy/docs.sh) and consumes NO
     # artifact from the app build or the attic-cache push. It must therefore not
@@ -4505,7 +4596,7 @@ jobs:
     # read-through cache that works whether or not cache-push.yml has
     # populated it.
     #
-    # THREE PUBLISH CHANNELS, one job, chosen by the event and the branch
+    # THREE PUBLISH CHANNELS, one pair of jobs, chosen by the event and the branch
     # (`ci/deploy/docs.sh` derives the channel; see its header):
     #
     #   stable       -> docs.codetracer.com/          (the released book, plus /old)
@@ -4523,8 +4614,7 @@ jobs:
     # executing attacker-controlled build code with a token that can write to
     # `gh-pages` -- the classic supply-chain hole. `pull_request_target` is NOT
     # the answer: it would hand that write token to exactly the same untrusted
-    # code. (`cla.yml` uses `pull_request_target` safely because it never
-    # checks out or runs the pull request's code; this job does both.)
+    # code.
     #
     # So fork pull requests get NO preview and NO explanatory comment. The
     # comment is not withheld out of preference -- with a read-only token this
@@ -4540,7 +4630,98 @@ jobs:
     # change" gate: on a pull request it is false unless the diff touches
     # `docs/` or the deploy script, so such a run publishes nothing AND
     # comments nothing. On a branch push it is always true.
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['build-and-deploy-docs']) && (!github.event['codetracer-ci'] && needs.docs-scope.outputs.publish == 'true' && ( github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/dev' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) )) }}
+    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['build-docs']) && (!github.event['codetracer-ci'] && needs.docs-scope.outputs.publish == 'true' && ( github.ref == 'refs/heads/stable' || github.ref == 'refs/heads/dev' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) )) }}
+    # One build at a time per channel: publish-docs then starts in the order of
+    # the builds, so an older one cannot be published over a newer one.
+    concurrency:
+      group: >-
+        docs-build-${{
+          github.event_name == 'pull_request'
+            && format('pr-{0}', github.event.pull_request.number)
+            || github.ref_name
+        }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Mint a read-only token for the checkout and Nix
+        # Everything this job fetches is public: the submodules, the book's
+        # siblings and the inputs of its shell. The token only has to read
+        # this repository, and public ones need no entry.
+        id: ci_token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          owner: metacraft-labs
+          repositories: codetracer
+          permission-contents: read
+
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          submodules: recursive
+          token: ${{ steps.ci_token.outputs.token }}
+          # The checkout keeps no credential. No later step needs one from it:
+          # the siblings are fetched anonymously, and publishing is another
+          # job's.
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: ./.github/actions/setup-nix
+        with:
+          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
+          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
+          gh-token: ${{ steps.ci_token.outputs.token }}
+
+      - name: Check out the book's siblings at their pinned revisions
+        # The book compiles against checkouts beside this repository
+        # (ci/lib/book-isonim-nimcfg.sh). Their revisions come from this
+        # commit, never from a branch tip; the script says which file pins
+        # which one. They are public, so no token is handed to it.
+        run: |
+          nix develop path:docs/book-isonim/shell --command \
+            bash ci/lib/book-isonim-siblings.sh --replace "$GITHUB_WORKSPACE"
+
+      - name: Run the book's suites (just test-book-isonim)
+        # The book's own tests -- navigation, the CLI reference's pinned facts
+        # (the `ct test` section among them), links -- against the siblings
+        # checked out above. Before the publish, so a book whose tests are red
+        # is not published, and on every pull request that changes `docs/`
+        # (the `docs-scope` gate above), the promotion pull request included.
+        # CT_BOOK_ISONIM_REQUIRED makes a missing isonim-docs sibling a
+        # failure here rather than the recipe's local "skip".
+        env:
+          CT_BOOK_ISONIM_REQUIRED: "1"
+        run: nix develop path:docs/book-isonim/shell --command just test-book-isonim
+
+      - name: Build the book
+        env:
+          DOCS_DEPLOY_PR: ${{ github.event.pull_request.number }}
+        run: nix develop path:docs/book-isonim/shell --command ./ci/deploy/docs.sh build
+
+      - name: Hand the book to publish-docs
+        # With hidden files: publish-docs refuses a build that holds a `.git`,
+        # and could not see one that was left out here.
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: built-docs
+          path: |
+            docs/book-isonim/public
+            docs/book-isonim/build/docs-build-note
+            docs/book/book-old
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-docs:
+    # The only job that writes gh-pages. It runs git and this repository's two
+    # deploy scripts, on a machine that never ran the build.
+    needs: [select, build-docs]
+    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['publish-docs']) && needs.build-docs.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     # PER-CHANNEL concurrency groups, not one shared group.
     #
     # All channels commit to the same `gh-pages` branch, so a single shared
@@ -4575,62 +4756,55 @@ jobs:
     permissions:
       # `contents: write` publishes gh-pages. `pull-requests: write` posts the
       # single preview comment, and is the narrowest grant that can: GitHub has
-      # no finer scope for "edit one comment". It is deliberately NOT a
-      # separate job -- splitting one out would duplicate the whole nix +
-      # sibling-checkout preamble, and this job already holds `contents:
-      # write`, which is strictly the more powerful of the two.
+      # no finer scope for "edit one comment".
       contents: "write"
       pull-requests: "write"
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        # GitHub free plan restricts org-level secrets with visibility
-        # ALL from being readable inside private repos, so we mint
-        # per-run installation tokens from the repo-local
-        # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
-        # secrets via the CI Token Provider GitHub App.
-        id: ci_token
-        uses: actions/create-github-app-token@v2
+      - name: Download the built book
+        # Outside the checkout, and before it: nothing in the download can take
+        # the place of a script that runs below.
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
+          name: built-docs
+          path: ${{ runner.temp }}/built-docs
 
-      - name: Checkout
-        uses: actions/checkout@v5
+      - name: Checkout the deploy scripts
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          submodules: recursive
-          token: ${{ steps.ci_token.outputs.token }}
+          submodules: false
+          persist-credentials: false
 
-      - name: Install Nix
-        uses: ./.github/actions/setup-nix
-        with:
-          trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
-          substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
-
-      - name: Check out the book's siblings at their pinned revisions
-        # The book compiles against checkouts beside this repository
-        # (ci/lib/book-isonim-nimcfg.sh). Their revisions come from this
-        # commit, never from a branch tip; the script says which file pins
-        # which one. They are public, so no token is handed to it.
-        run: |
-          nix develop path:docs/book-isonim/shell --command \
-            bash ci/lib/book-isonim-siblings.sh --replace "$GITHUB_WORKSPACE"
-
-      - name: Run the book's suites (just test-book-isonim)
-        # The book's own tests -- navigation, the CLI reference's pinned facts
-        # (the `ct test` section among them), links -- against the siblings
-        # checked out above. Before the publish, so a book whose tests are red
-        # is not published, and on every pull request that changes `docs/`
-        # (the `docs-scope` gate above), the promotion pull request included.
-        # CT_BOOK_ISONIM_REQUIRED makes a missing isonim-docs sibling a
-        # failure here rather than the recipe's local "skip".
+      - name: Is the pull request still open?
+        # It may have been closed during the build. Its preview must then not
+        # come back. A pull request closed after this step is cleaned up after
+        # this job: both hold the same group.
+        if: ${{ github.event_name == 'pull_request' }}
+        id: pr
         env:
-          CT_BOOK_ISONIM_REQUIRED: "1"
-        run: nix develop path:docs/book-isonim/shell --command just test-book-isonim
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: ./ci/deploy/docs-preview-comment.sh is-open "$PR_NUMBER" >>"$GITHUB_OUTPUT"
 
-      - env:
+      - name: Remove the preview of a closed pull request
+        # Usually docs-preview-cleanup.yml has done it, and this changes
+        # nothing. But a group keeps only its newest waiting run, so this job
+        # may have replaced a cleanup that was still waiting.
+        if: ${{ steps.pr.outputs.open == 'false' }}
+        env:
+          DEPLOY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOCS_DEPLOY_CHANNEL: preview-cleanup
+          DOCS_DEPLOY_PR: ${{ github.event.pull_request.number }}
+          DOCS_DEPLOY_BRANCH: ${{ github.event.pull_request.base.ref }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ./ci/deploy/docs.sh
+          ./ci/deploy/docs-preview-comment.sh removed "$DOCS_DEPLOY_PR"
+
+      - name: Publish the built book
+        # docs.sh says what it reads of the build and what it refuses.
+        if: ${{ steps.pr.outputs.open != 'false' }}
+        env:
+          DOCS_DEPLOY_BUILT: ${{ runner.temp }}/built-docs
           # docs.sh reads AND pushes gh-pages with this (the job's GITHUB_TOKEN +
           # the contents:write permission above) -- the same reliable mechanism
           # the isonim/isonim-docs docs deploys use. It is now used for both
@@ -4655,12 +4829,7 @@ jobs:
           # published path comes from the event payload GitHub itself
           # populated.
           DOCS_DEPLOY_PR: ${{ github.event.pull_request.number }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git config init.defaultBranch main
-
-          nix develop path:docs/book-isonim/shell --command ./ci/deploy/docs.sh
+        run: ./ci/deploy/docs.sh publish
 
       - name: Link the preview from the pull request
         # Only on a pull request, and only after the publish above succeeded --
@@ -4672,7 +4841,7 @@ jobs:
         # exactly one preview comment rather than one per push. It names the
         # head commit so a reviewer can tell whether what they are looking at
         # includes the push they just made.
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' && steps.pr.outputs.open != 'false' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -4681,13 +4850,15 @@ jobs:
           # nowhere the reviewer can see it.
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          nix develop path:docs/book-isonim/shell --command \
-            ./ci/deploy/docs-preview-comment.sh published \
+          ./ci/deploy/docs-preview-comment.sh published \
             "$PR_NUMBER" "https://docs.codetracer.com/pr/${PR_NUMBER}/" "$HEAD_SHA"
 
   push-tag:
     # Signing and publishing jobs run only for release events.
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && (!inputs.jobs || fromJSON(needs.select.outputs.run)['push-tag']) }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-002
     # 200-run window: only 2 green (1.5m, 1.6m) -- a thin sample, but the job is a
     # single annotated-tag push. 15m is ~9x the slower of the two.
@@ -4705,22 +4876,24 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer
+          permission-contents: write
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
       - name: Install Nix and configure private repository authentication
         # The shared action keeps the Git credential in job-scoped headers,
         # scoped to our organization, and removes stale token-bearing rewrites
-        # from reused runner homes. Keep checkout's credentials above: the tag
-        # push authenticates through its repository-local header.
+        # from reused runner homes.
         uses: metacraft-labs/metacraft-github-actions/setup-nix@a190f3a8b37c5a239d88b8c964b6d13f64fbaa0d
         with:
           gh-token: ${{ steps.ci_token.outputs.token }}
@@ -4732,6 +4905,8 @@ jobs:
       - name: Create tag
         if: ${{ github.ref == 'refs/heads/main' }}
         id: tag
+        env:
+          TAG_PUSH_TOKEN: ${{ steps.ci_token.outputs.token }}
         run: |
           YEAR=$(bash -c 'grep "CodeTracerYear\*" src/ct/version.nim | sed "s/.*CodeTracerYear\* = //g"')
           MONTH=$(bash -c "printf '%02d' \$(grep \"CodeTracerMonth\*\" src/ct/version.nim | sed \"s/.*CodeTracerMonth\* = //g\")")
@@ -4741,50 +4916,30 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config init.defaultBranch main
 
-          # `origin` is deliberately NOT re-pointed at a credentialed URL.
-          #
-          # It used to be, at `CODETRACER_PUSH_GITHUB_TOKEN` -- a long-lived
-          # PAT, and the last rotation-bearing GitHub credential in this
-          # workflow. That userinfo could never be the credential that pushed.
-          # The `Checkout` step above runs with `persist-credentials` at its
-          # default of true, so actions/checkout leaves
-          # `http.https://github.com/.extraheader` in `.git/config` carrying
-          # the App installation token, and Git prefers a configured
-          # Authorization header over userinfo in the remote URL.
-          #
-          # That preference is total, not merely a first choice, which is what
-          # makes deleting the line safe rather than a gamble. Against a server
-          # that answers 401, `git push` retries with the SAME header and then
-          # gives up; the userinfo is never put on the wire at all, so it is not
-          # a fallback either. (Reproducible without any real credential: point
-          # a checkout at a local HTTP server with both an `extraHeader` and
-          # userinfo configured, and read the `Authorization` it receives.)
-          #
-          # So the App token was already performing this push, and removing the
-          # rewrite changes which credential authenticates not at all -- it only
-          # stops expanding a PAT into `.git/config` on a self-hosted runner
-          # that reuses its workspace. `persist-credentials` must therefore STAY
-          # enabled on the checkout above: here the persisted header is
-          # load-bearing, which is the opposite of the situation in most jobs.
+          # The push asks this helper for the App token. git gets the text of
+          # the helper on its command line, with the variable's name in it; the
+          # token itself goes through the helper's output.
           #
           # VERIFIED 2026-08, for whoever runs the next release. The
           # metacraft-labs-ci-token-provider App installation (app id 3115338)
           # carries `contents: write` at the org level -- confirmed against
           # `GET /orgs/metacraft-labs/installations`. `create-github-app-token`
-          # is called above with no `permissions:` input, so the minted token
-          # inherits the installation's full permission set, contents:write
-          # included, and the persisted `extraheader` push below authenticates
-          # with it. If the tag push nonetheless 403s, re-check that permission
-          # set (it may have been narrowed) rather than reintroducing a PAT --
-          # the old PAT was already inert and restoring it would not help.
+          # is asked above for `contents: write` on this repository. If the tag
+          # push nonetheless 403s, re-check that permission set (it may have
+          # been narrowed) rather than reintroducing a PAT.
+          # shellcheck disable=SC2016 # expanded by the shell git starts
+          helper='!f() { test "$1" = get && printf "username=x-access-token\npassword=%s\n" "$TAG_PUSH_TOKEN"; }; f'
           git tag -a "$YEAR.$MONTH.$BUILD" -m "Release $YEAR.$MONTH.$BUILD" || echo "Tag already exists"
-          (git push origin "$YEAR.$MONTH.$BUILD" && echo "tag=$YEAR.$MONTH.$BUILD" >> $GITHUB_OUTPUT) || echo "Tag already exists"
+          (git -c credential.helper= -c credential.helper="$helper" push origin "$YEAR.$MONTH.$BUILD" && echo "tag=$YEAR.$MONTH.$BUILD" >> $GITHUB_OUTPUT) || echo "Tag already exists"
 
   release-resources:
     # Packs resources/ for the release and hands it to sign-release-resources.
     # It waits for the signed AppImage and dmg, which create-release promotes.
     needs: [select, push-tag, sign-appimage, sign-dmg]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-tag.outputs.tag != '' }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     # A checkout and one tar: a few minutes.
     timeout-minutes: 10
@@ -4822,7 +4977,10 @@ jobs:
     # (which does not exist today), so no pull request or dispatch build is ever
     # signed. Uploads come after the key is gone.
     needs: [push-tag, release-resources]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-tag.outputs.tag != '' }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     # Download, check, sign and upload: minutes, not a build.
     timeout-minutes: 15
@@ -4964,7 +5122,10 @@ jobs:
     needs: [select, push-tag, sign-release-resources]
     # Signing runs only on a push to main (sign-release-resources), so a
     # dispatch on a tag ref no longer creates a release.
-    if: ${{ (!inputs.jobs || fromJSON(needs.select.outputs.run)['create-release']) && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.push-tag.outputs.tag != '' && !github.event['codetracer-ci'] }}
+    # OFF: this workflow publishes nothing. Releases are made by hand, from a
+    # version tag, through release.yml. Turn a publishing job on again only
+    # together with a check of the owner's proof for that exact release.
+    if: ${{ false }}
     permissions:
       contents: "write"
     steps:
@@ -4975,16 +5136,19 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer
+          permission-contents: read
 
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Install Nix and configure private repository authentication
         # The shared action keeps the Git credential in job-scoped headers,
@@ -5201,13 +5365,15 @@ jobs:
       # `contents: read` only, so this must be named here or every poll 403s
       # and the watchdog retries forever without ever reaching a verdict.
       actions: read
-    # Must exceed --deadline-minutes, or the job is killed before it can
-    # report. It exits as soon as nothing is queued, so a healthy run releases
-    # this runner early rather than holding it for the ceiling.
-    timeout-minutes: 300
+    # Must exceed --stop-after-minutes plus --deadline-minutes: a stall that is
+    # being timed when the watch would end is still timed to its deadline, and
+    # the job must live to report it. It exits as soon as nothing is queued, so
+    # a healthy run releases this runner early rather than holding it for the
+    # ceiling.
+    timeout-minutes: 330
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: false
           persist-credentials: false
@@ -5223,7 +5389,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           bash ci/verdict/queue-watchdog.sh --poll \
-            --deadline-minutes 30 --interval-seconds 30
+            --deadline-minutes 30 --interval-seconds 30 --stop-after-minutes 285
 
   ci-contract-suites:
     needs: select
@@ -5280,7 +5446,7 @@ jobs:
     steps:
       - name: Checkout
         id: checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # Same reasoning as `ci-verdict`: no step here talks to a git remote
           # after the checkout, and these runners reuse their work tree.
@@ -5346,7 +5512,7 @@ jobs:
         # shrink-only ceiling; the `workspace-lock-freshness` job checks that
         # the lock pins every bare one.
         #
-        # WHICH CREDENTIAL: one org-scoped installation token per job, minted
+        # WHICH CREDENTIAL: at most one installation token per job, minted
         # from the per-repo secret. The org-variable form of the app id
         # resolves only because this repo is public and evaluates to the empty
         # string anywhere else; a job that minted two tokens made it ambiguous
@@ -5430,6 +5596,10 @@ jobs:
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: python3 ci/test/launcher-suites-build-launcher-test.py
 
+      - name: Only a release uploads a package
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 ci/test/packages-uploaded-for-releases-only-test.py
+
       - name: A long build's dev shell is GC-rooted for the job
         # `nix develop --command` roots nothing while the command runs; a host
         # collecting below min-free deleted Nim's lib/ under a build (macOS
@@ -5445,6 +5615,12 @@ jobs:
         # python3 and PyYAML.
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: python3 ci/test/late-clone-token-test.py
+
+      - name: Every checkout says persist-credentials false
+        # A step that needs a token takes it in its own `env:`. python3 and
+        # PyYAML.
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 ci/test/checkout-credential-test.py
 
       - name: Every pin of the release key names the committed key
         # The committed public key, RELEASE_KEY_FINGERPRINT in this workflow and
@@ -5468,6 +5644,10 @@ jobs:
         # python3, PyYAML and bash, like the launcher suite above.
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: python3 ci/test/native-recording-suites-run-where-rr-is-test.py
+
+      - name: The packages' check of their renderer refuses hot reload, and nothing else
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 ci/test/check-shipped-renderer-test.py
 
       - name: Check every build-once job provisions the workspace the build needs
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
@@ -5612,7 +5792,7 @@ jobs:
 
       - name: Self-test the docs publish channels
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        # `build-and-deploy-docs` writes three channels -- the released site,
+        # `publish-docs` writes three channels -- the released site,
         # the nightly book and one preview per open pull request -- into ONE
         # `gh-pages` branch, each run replacing only its own subtree. Nothing
         # in a green CI run would notice if that stopped being true: the
@@ -5774,9 +5954,6 @@ jobs:
       - nix-build
       - appimage-build
       - dmg-build
-      - appimage-lib-check
-      - appimage-cross-distro
-      - dmg-lib-check
       - test-non-gui
       - test-ui-tests
       - test-ui-tests-rr
@@ -5810,7 +5987,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # No later step in this job talks to a git remote, so the token has
           # nothing to do after the checkout and should not outlive it: these
@@ -5902,23 +6079,14 @@ jobs:
     # logic were broken, not the mechanism that bounds the wait.
     timeout-minutes: 20
     steps:
-      - name: Mint installation token
-        # Org-scoped: it fetches the private siblings' pinned commits and, in
-        # record-store mode, clones the manifests repo.
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout
         # depth 2 so HEAD's first parent is present: record-store mode probes
         # it as the second candidate. Committed mode reads only HEAD's tree.
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: false
           fetch-depth: 2
+          persist-credentials: false
 
       - name: Which lock store does CI read?
         id: store
@@ -5927,6 +6095,17 @@ jobs:
           store="$(bash ci/verdict/workspace-lock-freshness.sh --print-lock-store)"
           echo "lock-store: ${store}"
           echo "lock_store=${store}" >> "$GITHUB_OUTPUT"
+
+      - name: Mint a token for the manifests repo (record-store only)
+        if: steps.store.outputs.lock_store == 'record-store'
+        id: ci_token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          owner: metacraft-labs
+          repositories: metacraft-manifests
+          permission-contents: read
 
       - name: Clone the manifests repo (record-store only)
         if: steps.store.outputs.lock_store == 'record-store'
@@ -5949,14 +6128,15 @@ jobs:
 
       - name: Assert this commit's workspace lock pins every declared sibling
         env:
-          GH_TOKEN: ${{ steps.ci_token.outputs.token }}
+          # Every sibling repro.lock pins is public.
+          GH_TOKEN: ${{ steps.ci_token.outputs.token || github.token }}
           LOCK_STORE: ${{ steps.store.outputs.lock_store }}
         run: |
           set -uo pipefail
           if [ "${LOCK_STORE}" = "committed" ]; then
             # The commit's own repro.lock, exactly as clone-siblings reads it.
             # --verify-remote fetches each pinned commit (shallow, treeless)
-            # from the url the lock records, with the installation token.
+            # from the url the lock records, with the token above.
             bash ci/verdict/workspace-lock-freshness.sh \
               --lock-store committed \
               --verify-remote \

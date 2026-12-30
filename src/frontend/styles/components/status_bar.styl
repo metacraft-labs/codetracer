@@ -1127,7 +1127,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       transition: background-color 120ms ease
 
       &:hover
-        background-color: by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.06))
+        background-color: by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 6%))
 
     .editor-cursor-position
       white-space: nowrap
@@ -1148,8 +1148,8 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       position: absolute
       right: 0
       bottom: 0
-      width: 1px
-      height: 1px
+      width: 0.0625rem
+      height: 0.0625rem
       overflow: hidden
       opacity: 0
       pointer-events: none
@@ -1256,7 +1256,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       transition: background-color 120ms ease
 
       &:hover
-        background-color: by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.06))
+        background-color: by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 6%))
 
     // PLAT-56 (Build-Output-Pane.md §3.10): the build indicator. Like the
     // certificate readout it paints no colour of its own — the verdict is in
@@ -1274,7 +1274,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       transition: background-color 120ms ease
 
       &:hover
-        background-color: by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.06))
+        background-color: by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 6%))
 
     // THE DISCLOSURE IS OUT OF FLOW, ON PURPOSE.
     //
@@ -1301,7 +1301,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
       border-radius: 0.1875rem
       background-color: colors-ui-surface-base-panel
       color: colors-ui-text-primary-label
-      box-shadow: 0 0.125rem 0.5rem rgba(0, 0, 0, 0.45)
+      box-shadow: 0 0.125rem 0.5rem alpha-tint(colors-base-black, 45%)
 
       .test-certificate-summary
         margin-bottom: 0.375rem
@@ -1370,7 +1370,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
         transition: background-color 120ms ease, color 120ms ease
 
         &:hover
-          background-color: by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.06))
+          background-color: by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 6%))
           color: colors-ui-text-primary-body
 
         &:focus-visible
@@ -1383,7 +1383,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
             color: colors-ui-text-primary-body
 
         &.ct-collab-status-trigger--open
-          background-color: by-mode(rgba(255, 255, 255, 0.10), rgba(0, 0, 0, 0.08))
+          background-color: by-mode(alpha-tint(colors-base-white, 10%), alpha-tint(colors-base-black, 8%))
           color: colors-ui-text-primary-body
 
         .ct-collab-status-icon
@@ -1667,7 +1667,7 @@ NOTIFICATION_STACK_BOTTOM = STATUS_BAR_OUTER_HEIGHT + NOTIFICATION_STACK_GAP
     border: 0.03125rem solid colors-ui-border-primary
     border-radius: DIALOG_RADIUS
     // Figma elevation/lg. Static: no animation, so no repaint cost.
-    box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.36), 0 0.25rem 0.5rem rgba(0, 0, 0, 0.24)
+    box-shadow: 0 0.5rem 1rem alpha-tint(colors-base-black, 36%), 0 0.25rem 0.5rem alpha-tint(colors-base-black, 24%)
     font-family: FONT_UI
     // 300 dark / 400 light. Not `type-ui-fontweight-body`, which compiles to
     // the string "Light", an invalid weight the browser drops (part96).

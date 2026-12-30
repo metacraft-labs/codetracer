@@ -454,6 +454,17 @@ mkdir -p test-logs "${cache_root}"
 # is absent altogether. CT_WASM_CC=emcc forces the old path.
 wasm_cc=emcc
 if [ "${backend}" = "wasm" ]; then
+	# EMSCRIPTEN'S CACHE, NOT /tmp. Unset, nixpkgs' emcc wrapper puts it in
+	# `/tmp/<emscripten>_cache`, which a tmp cleaner or a reboot empties under
+	# the lane (and on macOS /tmp is a symlink, which breaks emcc's system
+	# library builds). The web core's build already takes its cache from
+	# em-cache.sh; the wasm lanes now use the same one, seeded from the install's
+	# prebuilt sysroot. A caller's EM_CACHE still wins.
+	# shellcheck source=ci/lib/em-cache.sh
+	# shellcheck disable=SC1091 # resolved at runtime from $repo_root
+	source "${repo_root}/ci/lib/em-cache.sh"
+	ct_em_cache_prepare "${repo_root}" ||
+		echo "run-nim-test-lane: no persistent Emscripten cache; emcc keeps its default" >&2
 	# shellcheck source=ci/lib/wasm-dev-profile.sh
 	# shellcheck disable=SC1091 # resolved at runtime from $repo_root
 	source "${repo_root}/ci/lib/wasm-dev-profile.sh"
@@ -529,8 +540,25 @@ _ct_now() {
 # excerpt is what a reader scans; the whole output is what a reader who has to
 # find the cause needs, and with files running in parallel it is no longer
 # next to anything else that might show it. Folded on GitHub Actions.
+#
+# In a workflow the zgui lane prints verdicts, counts and case names alone: the
+# text goes to build-quietly.sh's folder for this run and job.
+lane_quiet=0
+if [ "${lane}" = "zgui" ] && [ "${GITHUB_ACTIONS:-}" = "true" ]; then lane_quiet=1; fi
+# lane_excerpt: stdin, indented; nothing in a quiet lane.
+lane_excerpt() {
+	if [ "${lane_quiet}" -eq 1 ]; then cat >/dev/null; else sed 's/^/      /'; fi
+}
+# lane_failed_names: the failed cases of a quiet lane's file.
+lane_failed_names() {
+	if [ "${lane_quiet}" -eq 1 ]; then printf '%s\n' "${output}" | grep '^ *\[FAILED\]' | sed 's/^/      /'; fi
+}
 lane_full_output() {
 	local file="$1" what="$2" text="$3"
+	if [ "${lane_quiet}" -eq 1 ]; then
+		"${repo_root}/ci/lib/build-quietly.sh" "${lane} ${what}" cat <<<"${text}" >/dev/null
+		return
+	fi
 	if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
 		echo "::group::${file}: full ${what}"
 	else
@@ -875,7 +903,8 @@ lane_score_output() {
 		;;
 	esac
 	if [ -n "${kf_out}" ]; then
-		printf '%s\n' "${kf_out}" | sed 's/^/      /'
+		printf '%s\n' "${kf_out}" | lane_excerpt
+		if [ "${lane_quiet}" -eq 1 ]; then echo "      known-failure ledger: status ${kf_rc}"; fi
 	fi
 	if [ "${kf_rc}" -eq 1 ]; then
 		lane_full_output "${f}" "test output" "${output}"
@@ -916,7 +945,7 @@ lane_score_output() {
 		if [ "${skips}" -gt 0 ]; then
 			printf '%s\n' "${output}" |
 				grep -E 'MISSING-(RECORDER|PREREQ) SKIP:|^[[:space:]]*SKIP:' |
-				sort -u | head -10 | sed 's/^/      /'
+				sort -u | head -10 | lane_excerpt
 		fi
 		;;
 	no-results)
@@ -924,7 +953,7 @@ lane_score_output() {
 		# or ran and reported nothing. Show all of its output — the reason is in
 		# there, and filtering is exactly what lost it last time (a
 		# `could not load: libsqlite3.so` line that matched no `Error:` grep).
-		printf '%s\n' "${output}" | head -20 | sed 's/^/      /'
+		printf '%s\n' "${output}" | head -20 | lane_excerpt
 		lane_full_output "${f}" "test output" "${output}"
 		failed=$((failed + 1))
 		;;
@@ -932,14 +961,15 @@ lane_score_output() {
 		# What it managed to report AND how it died: the traceback in the tail
 		# names the line, which is what turns "it crashed" into "here is the
 		# case that crashed it".
-		printf '%s\n' "${output}" | grep '\[FAILED\]' | sed 's/^/      /'
-		printf '%s\n' "${output}" | tail -20 | sed 's/^/      /'
+		printf '%s\n' "${output}" | grep '\[FAILED\]' | lane_excerpt
+		lane_failed_names
+		printf '%s\n' "${output}" | tail -20 | lane_excerpt
 		lane_full_output "${f}" "test output" "${output}"
 		failed=$((failed + 1))
 		;;
 	silent-failure)
 		printf '%s\n' "${output}" |
-			grep -E 'Check failed|Error|Exception|SIGSEGV' | head -20 | sed 's/^/      /'
+			grep -E 'Check failed|Error|Exception|SIGSEGV' | head -20 | lane_excerpt
 		lane_full_output "${f}" "test output" "${output}"
 		failed=$((failed + 1))
 		;;
@@ -959,7 +989,8 @@ lane_score_output() {
 		# kind of change that quietly loses a lesson like that, so it is
 		# recorded here rather than left to the reader of a diff.
 		printf '%s\n' "${output}" |
-			grep -B 25 -A 12 '\[FAILED\]' | head -120 | sed 's/^/      /'
+			grep -B 25 -A 12 '\[FAILED\]' | head -120 | lane_excerpt
+		lane_failed_names
 		lane_full_output "${f}" "test output" "${output}"
 		failed=$((failed + 1))
 		;;
@@ -977,7 +1008,7 @@ lane_run_one_file() {
 	if ! compile_output="$(timeout "${lane_timeout}" "${compile_cmd[@]}" 2>&1)"; then
 		_ct_compiled="$(_ct_now)"
 		echo "COMPILE ERROR"
-		printf '%s\n' "${compile_output}" | grep -E 'Error:' | head -3 | sed 's/^/      /'
+		printf '%s\n' "${compile_output}" | grep -E 'Error:' | head -3 | lane_excerpt
 		lane_full_output "${f}" "compiler output" "${compile_output}"
 		failed=$((failed + 1))
 		return 0
@@ -1174,7 +1205,7 @@ ${cfgs}}"
 	if ! compile_output="$(timeout "$((lane_timeout * n))" "${compile_cmd[@]}" 2>&1)"; then
 		_ct_compiled="${_ct_compiled:-$(_ct_now)}"
 		echo "  [the batch did not compile; compiling its files one by one to say which]"
-		printf '%s\n' "${compile_output}" | grep -E 'Error:' | head -3 | sed 's/^/      /'
+		printf '%s\n' "${compile_output}" | grep -E 'Error:' | head -3 | lane_excerpt
 		for f in "$@"; do lane_run_one_file "${f}"; done
 		return 0
 	fi
@@ -1249,7 +1280,8 @@ ${cfgs}}"
 	# guarantees this ends.
 	if [ ! -f "${bstate}/1.state" ]; then
 		local half=$(((n + 1) / 2))
-		echo "  [the batch program reached none of its ${n} files (exit ${batch_rc}: $(printf '%s\n' "${output}" | grep -m1 . | cut -c1-120)); splitting it in two]"
+		echo "  [the batch program reached none of its ${n} files (exit ${batch_rc}); splitting it in two]"
+		printf '%s\n' "${output}" | grep -m1 . | cut -c1-120 | lane_excerpt
 		local -a first=("${@:1:half}") second=("${@:half+1}")
 		if [ "${#first[@]}" -eq 1 ]; then lane_run_one_file "${first[0]}"; else lane_run_batch "${first[@]}"; fi
 		if [ "${#second[@]}" -eq 1 ]; then lane_run_one_file "${second[0]}"; else lane_run_batch "${second[@]}"; fi
@@ -1335,7 +1367,7 @@ ${cfgs}}"
 	# teardown still leaves an empty line or two: those are not shown.)
 	if grep -q '[^[:space:]]' "${bstate}/teardown.out" 2>/dev/null; then
 		echo "  [the batch program's teardown, after its last file:]"
-		sed 's/^/      /' "${bstate}/teardown.out"
+		lane_excerpt <"${bstate}/teardown.out"
 	fi
 	# The files the batch never reached run in a NEW batch of their own (one
 	# file: a program of its own). Each restart is one more compile, never

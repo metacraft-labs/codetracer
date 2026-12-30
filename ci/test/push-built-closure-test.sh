@@ -180,7 +180,6 @@ job_timeout() {
 }
 for spec in \
 	".github/workflows/tui-tests.yml|Push the dev shells this shard realised to the cache|1" \
-	".github/workflows/visual-replay-tools.yml|Push the dev shells this job realised to the cache|1" \
 	".github/workflows/test-ui-tests.yml|Push the build to the cache|1" \
 	".github/workflows/test-ui-tests-rr.yml|Push the build to the cache|1"; do
 	IFS='|' read -r f name want <<<"$spec"

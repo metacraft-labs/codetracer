@@ -33,6 +33,7 @@
 import ui_imports
 
 import git_cli
+from ../../common/git_args import gitRefusal
 from ../viewmodel/platform/vcs import parsePorcelainV2
 from ../viewmodel/viewmodels/vcs_vm import workingTreeRowsOf
 
@@ -347,7 +348,9 @@ proc panelStateOf*(reads: VcsReloadReads): VcsPanelState =
   ## synchronous reload did when it returned after `isGitRepository`.
   if reads.insideWorkTree != cstring"true":
     return VcsPanelState(isGitRepo: false,
-                         errorMessage: cstring(NotAGitRepositoryText))
+                         errorMessage:
+                           if gitRefusal().len > 0: cstring(gitRefusal())
+                           else: cstring(NotAGitRepositoryText))
   result = VcsPanelState(
     isGitRepo: true,
     errorMessage: cstring"",

@@ -383,8 +383,9 @@ of which is not written down anywhere else and is the decisive one.
    ceiling for the run. All forty-two are now bounded, and the longest path
    through `needs:` that a PUSH can take is
      test-ui-tests (150) -> push-to-attic (60) = 210 minutes
-   (now test-ui-tests alone: the cache push left this file).
-   A started mainline run can hold its group for at most three and a half
+   (since the cache push left this file, 2026-11-16:
+   ct-build (300) -> tui-tests or scenario-lanes (355 each) = 655).
+   A started mainline run can hold its group for at most about eleven
    hours of EXECUTION, and the argument for `false` no longer has to appeal
    to an unbounded quantity.
 
@@ -406,6 +407,25 @@ WHAT WOULD CHANGE THIS. If the publish tail were moved out of this workflow
 into a separate workflow keyed on a successful run of this one, reason 1
 would stop applying and `true` would become arguable. Until then, do not
 flip line 182 to a constant.
+
+### Large jobs in pairs
+
+The rr suites, the two ViewModel suites and the visual replay gate write more
+than 20 GB each, and together they can fill a runner host's disk. Two pairs
+share a job-level concurrency group, so one of the two waits until the other has
+ended, whatever its result:
+
+- `visual-replay-regression-gate` with `viewmodel-tests-wasm`, in a group named
+  after the run;
+- `test-ui-tests-rr` with `rr-backend-tests`, in a group named after the commit,
+  because they are in two workflows. Both run on the hosts themselves
+  (`bare-metal`), where rr keeps the processor it recorded on, and end with an
+  error when less than 45 GB of the disk is free.
+
+A group is used rather than `needs:`, so a dispatch of one job does not start
+the other. A group must hold two jobs only: GitHub keeps one waiting job per
+group and cancels an older one that waits. So do not start a second run of a
+commit while both rr jobs of the first are still open.
 
 ## The codetracer workflow: sibling refs and the Windows bootstrap
 
@@ -542,6 +562,14 @@ multiple of the MAX green, not the median -- for `dmg-build` the max green is
 not an anomaly. 15 minutes is used as a floor for jobs whose whole body is
 seconds of work, because below that the bound would be measuring runner setup.
 
+A SHELL COMPILED ON AN EMPTY STORE COMES ON TOP. An ephemeral Linux runner may
+start with an empty Nix store, and compiling the dev shell there was still going
+on after 176 minutes in run 52652192322 (2026-12-30), with 6,617 packages built.
+The jobs that say "plus 240" above their bound add those minutes to the number
+their comment derives, up to 355: `ci/verdict/job-timeouts.py` refuses 360,
+GitHub's own default. Take them off again when such a runner fetches the shell
+from a cache.
+
 ERRING GENEROUS, DELIBERATELY. A timeout that fires on healthy work is worse
 than no timeout: it converts a slow green into a red and teaches people to
 ignore reds. Every bound here is at least ~2x the slowest green ever observed
@@ -567,27 +595,16 @@ wider than a naive reading would give:
     durations are used below only to check that a bound clears them by a wide
     margin, never as the duration itself.
 
-TEN JOBS HAVE NO GREEN SAMPLE AT ALL in this window, which is a finding in its
+NINE JOBS HAVE NO GREEN SAMPLE AT ALL in this window, which is a finding in its
 own right and is recorded on each of them rather than papered over:
 `origin-dap-macos-nightly`, `cross-process-linux`, `viewmodel-tests`,
-`dmg-lib-check`, `test-non-gui` (both legs), `test-ui-tests` (both legs),
+`test-non-gui` (both legs), `test-ui-tests` (both legs),
 `ct-test-providers`, `push-to-attic`, `create-release`, `ci-verdict`. Of
 these, `push-to-attic` and `create-release` have no sample of ANY kind -- only
 zero-length cancellations, meaning they never started. (`push-to-attic` has
 since moved to its own workflow, cache-push.yml, 2026-11-16.) Their bounds are
 structural, not measured, and say so. Nine of the twelve ALREADY-bounded jobs
 have no green sample either; the whole Windows family is red.
-
-AN EXISTING BOUND THIS MEASUREMENT CALLS INTO QUESTION. `test-ui-tests-rr`
-carries `timeout-minutes: 120`, but that job was observed still EXECUTING at
-128.7m (run 33732534675) and at 120.3m (run 33733277454) before its run was
-cancelled. Those are lower bounds, so it is not proven that a healthy
-`test-ui-tests-rr` exceeds 120m -- but it is not proven that it does not, and
-120 is below a length this job has demonstrably reached. The new bound on its
-sibling `test-ui-tests` is set to 150 for exactly this reason. `-rr`'s 120 is
-left as-is here rather than changed on lower-bound evidence alone; the first
-time it times out at 120 with the suite still progressing, raise it to 150 to
-match.
 
 THIS IS NOT WHAT `queue-watchdog` DOES, DESPITE THE NAME. Read that job before
 assuming otherwise -- an earlier attempt to reason about it went wrong exactly
@@ -596,8 +613,9 @@ question: is anything servicing THIS run, or are all its jobs `queued` with
 none `in_progress`? It watches for a runner-provisioning outage, not for a job
 that holds a runner and will not give it back. It never looks at another run
 and never looks at a concurrency group, so it cannot see the condition these
-bounds address. Its own 300-minute bound is likewise not a duration: it polls
-until the run is fully scheduled, which is why its greens run 77-122 minutes.
+bounds address. Its own 330-minute bound is likewise not a duration: it polls
+until the run is fully scheduled, or for 285 minutes, and only a stall it is
+timing at that moment keeps it longer.
 
 The bounds above are the structural answer to "how long can one run hold this
 group", and they answer it WITHOUT a watchdog. With every job bounded and
@@ -605,7 +623,7 @@ group", and they answer it WITHOUT a watchdog. With every job bounded and
 longest path through `needs:`, computable from this file alone. For a push
 that is test-ui-tests (150) -> push-to-attic (60) = 210 minutes. (Since
 2026-11-16 the cache push is cache-push.yml, outside this graph, so the
-longest path is now test-ui-tests alone.) A watchdog
+longest path is now ct-build (300) -> tui-tests or scenario-lanes (355).) A watchdog
 would report the same fact later, and only after a runner had already been
 stranded for the afternoon.
 ```

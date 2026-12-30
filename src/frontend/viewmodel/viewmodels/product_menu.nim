@@ -24,6 +24,7 @@
 import ./menu_vm
 from ./about_vm import AboutMenuLabel, AboutAction
 import ./code_font_setting
+import ./editor_menu
 
 export menu_vm
 
@@ -105,6 +106,9 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
       item("Next File", "switchTabRight"),
       item("Previous File", "switchTabLeft"),
       sep(item("Switch File", "switchTabHistory")),
+      # File › Preferences › Editor: the editor settings without a View
+      # place (`editor_menu`).
+      sep(folder("Preferences", @[editorPreferencesFolder()])),
       item("Exit CodeTracer", "aExit", os = OsNonHost or OsNonMac)]),
     folder("Edit", mnemonic = 'i', children = @[
       # macOS requires application-menu items with the standard roles for
@@ -147,6 +151,11 @@ proc productMenuTree*(program: string; shellUi = false): MenuItem =
       # A toggle: the active file's soft wrap (`word_wrap_setting`), ticked
       # by each front end from that state.
       toggleItem("Word Wrap", "aToggleWordWrap"),
+      # The editor's display settings (`editor_menu`, Editor-Configuration-
+      # Options.md §8.2), ticked by each front end from `EditorSettings`.
+      renderWhitespaceItem(),
+      lineNumbersFolder(),
+      sep(indentationFolder()),
       # Agent
       item("Start Agent Worktree Session", "aStartAgenticWorktreeSession")]),
     folder("Build", mnemonic = 'b', children = @[

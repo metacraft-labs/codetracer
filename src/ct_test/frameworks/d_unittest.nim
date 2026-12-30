@@ -1,4 +1,5 @@
 import std/[algorithm, options, os, osproc, strutils, tables, times]
+import ../process_exec
 
 import ../contracts
 import ../discovery
@@ -185,10 +186,9 @@ proc recordD(scope: TestScope): ProviderResult[seq[TestEvent]] {.gcsafe.} =
       runner = buildRoot / "d-unittest-runner"
       rel = normalizedRelative(scope.projectRoot, scope.file)
       buildArgs = @["ldc2", "-unittest", "-main", "-g", "-of=" & runner, rel]
-      buildCommand = commandWithNixFallback(buildArgs, @DNixPackages)
     createDir(buildRoot)
-    let build = execCmdEx(buildCommand, options = {poUsePath},
-        workingDir = scope.projectRoot)
+    let build = execCaptured(argvWithNixFallback(buildArgs, @DNixPackages),
+        cwd = scope.projectRoot)
     if build.exitCode != 0:
       return ProviderResult[seq[TestEvent]](
         diagnostics: @[diagnostic(dsError,

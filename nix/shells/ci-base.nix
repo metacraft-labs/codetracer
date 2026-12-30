@@ -412,8 +412,8 @@ with pkgs;
     # CI lanes that ship in this repo. Add new ones here as they
     # come online; keep the dev-only lang compilers in main.nix.
     ourPkgs.noir # codetracer-noir-recorder runtime
-    ourPkgs.circom # codetracer-circom-recorder runtime
-    ourPkgs.cargo-stylus # M28 (Stylus three-way parity)
+    # circom and cargo-stylus are in devShells.full: `contractCompilers` in
+    # ./main.nix.
     ourPkgs.wazero # wasm + Stylus replay recorder (origin and flow tests)
     foundry # M28: cast / forge / anvil
     solc # codetracer-evm-recorder compiles Solidity (the Solidity scenarios record with it)
@@ -810,6 +810,19 @@ with pkgs;
 
     # Playwright (M5 + codetracer's own TS e2e).
     export PLAYWRIGHT_BROWSERS_PATH=${pkgs.playwright-driver.browsers}
+    ${pkgs.lib.optionalString stdenv.isDarwin ''
+      # A Playwright from npm looks for its own browser revision, not this one,
+      # so name the headless shell that is here; the folder names changed over
+      # time.
+      for ct_headless_shell in \
+        "$PLAYWRIGHT_BROWSERS_PATH"/chromium_headless_shell-*/chrome-mac/headless_shell \
+        "$PLAYWRIGHT_BROWSERS_PATH"/chromium_headless_shell-*/chrome-headless-shell-mac-*/chrome-headless-shell; do
+        if [ -z "''${PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH:-}" ] && [ -x "$ct_headless_shell" ]; then
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$ct_headless_shell"
+        fi
+      done
+      unset ct_headless_shell
+    ''}
     export PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true
 
     # The font path for that browser. Only Linux reads it — macOS Chromium

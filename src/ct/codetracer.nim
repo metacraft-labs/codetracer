@@ -18,7 +18,10 @@ import
 # Nix store libraries (SQLite, PCRE, etc.) are found at runtime.
 when not defined(js):
   import std / os
+  import ../common/tool_lookup
   import shell_session_command   # `ct shell-session` (CodeTracer-Shell.md §7.2)
+  import utilities/ct_log
+  import report/report_cli
 
 when not defined(js) and not defined(windows):
   block:
@@ -85,7 +88,7 @@ try:
   var uiSelectionValue = ""
 
   when not defined(js):
-    let args = commandLineParams()
+    let rawArgs = commandLineParams()
 
     # A shell completion script's request, `ct __complete <shell> <words...>`
     # (the scripts `ct completion <shell>` prints run it on every Tab), is
@@ -97,8 +100,13 @@ try:
     # their own CLIs, and the `record ... --` split would probe the line.
     # The words of a completion request are a half-typed command line and
     # must never run anything, so nothing may look at them first.
-    if ctAnswerCompletionRequest(args):
+    if ctAnswerCompletionRequest(rawArgs):
       quit(QuitSuccess)
+
+    # `ct`'s global logging flags (`--log-level <level>`, `--debug`) come
+    # off the front of the line next, so that every dispatch below sees the
+    # line without them, and records written from here on follow the level.
+    let args = initCtLogging(rawArgs)
 
     # THE `--ui` PROLOGUE, AND IT IS FIRST ON PURPOSE.
     #
@@ -141,6 +149,13 @@ try:
                        of uiGpui: gpuiBinaryEnvVar
                        of uiZgui: zguiBinaryEnvVar
                        else: tuiBinaryEnvVar
+          let named = getEnv(envVar, "")
+          if named.len > 0:
+            # The variable decided. A path in it was refused with a message.
+            if named.isBareName:
+              stderr.writeLine("ct: " & envVar & " is set to '" & named &
+                               "', which was not found on PATH")
+            quit(2)
           stderr.writeLine(
             "ct: '--ui=" & $plan.frontEnd & "' needs the '" &
             plan.componentName & "' component and it is not installed; " &
@@ -246,6 +261,11 @@ try:
       of "extensions":
         # Extensions Marketplace client (`ct extensions search|info|install|update|uninstall|list|enable|disable|publish`).
         quit(extensionsCommand(args[1 .. ^1]))
+      of "report":
+        # The local diagnostic report (`report/report_cli.nim`). Before
+        # confutils, as `shell-session` is: its subcommands carry options ct
+        # does not declare.
+        quit(runReportCli(args[1 .. ^1]))
       else:
         discard
 

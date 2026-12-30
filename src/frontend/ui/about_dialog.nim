@@ -111,7 +111,10 @@ when defined(js):
     ## Help > About CodeTracer (the application menu's on macOS). A second
     ## choice while it is open replaces it.
     closeAboutDialog()
-    let model = aboutModel(aboutFrontEnd(), platform = electronPlatform())
+    # The bundle's notices: neither the Electron renderer nor a browser tab
+    # has an install directory to read them from.
+    let model = aboutModel(aboutFrontEnd(), loadNotices(),
+                           platform = electronPlatform())
     let host = mountShortcutDialog(buildAboutDialog(model))
     host.setAttribute("id", cstring(AboutDialogHostId))
     # Over the window, as the Keyboard Shortcuts dialog is, with its look

@@ -95,6 +95,15 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
+# The checks below change directory, so a package named relative to the caller's
+# directory, as release.yml does, is made absolute first.
+for package in appimage deb rpm; do
+	case "${!package}" in
+	'' | /*) ;;
+	*) printf -v "$package" '%s/%s' "$PWD" "${!package}" ;;
+	esac
+done
+
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ct-packages-completion.XXXXXX")"
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 

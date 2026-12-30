@@ -46,7 +46,8 @@ fn a_query_answered_at_once_does_not_sweep_proc() {
     let _ = std::fs::remove_file(&socket_path);
     let listener = UnixListener::bind(&socket_path).expect("bind worker socket");
 
-    // The worker: answers its first 20 queries at once, then one a second late.
+    // The worker: answers the question every session starts with (whether it
+    // can interrupt a motion) and 20 queries at once, then one a second late.
     let server = thread::spawn(move || {
         let Ok((stream, _)) = listener.accept() else {
             return;
@@ -55,6 +56,10 @@ fn a_query_answered_at_once_does_not_sweep_proc() {
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         let mut index = 0;
+        if reader.read_line(&mut line).is_err() || writer.write_all(b"false\n").is_err() {
+            return;
+        }
+        line.clear();
         while reader.read_line(&mut line).map(|n| n > 0).unwrap_or(false) {
             if index == 20 {
                 thread::sleep(Duration::from_secs(1));

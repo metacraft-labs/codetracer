@@ -1994,6 +1994,19 @@ the same fix (Nikolay, 2026-12-17): the body text dims to 60 % (was 50 %,
 4.47:1; now about 5.8:1), and coloured words (green 2.4:1, yellow 2.88:1)
 show in that dimmed body colour until printed.
 
+The Instructions (low-level code) panel's quiet text failed it too, in both
+themes (Nikolay, 2026-12-29, part123): the `<no instructions>` placeholder,
+generated-C bookkeeping calls and a disassembly line's trailing note were
+their syntax colour at 52 % opacity (placeholder 1.8:1 dark / 2.1:1 light,
+keywords and numbers 2.7:1, the best 4.7:1). Quiet text now takes the
+caption grey at full strength (7.1:1 dark, 6.0:1 light), as the
+`<no step id>` placeholder beside it and the TUI and GPUI panes already did.
+
+```guard
+src/frontend/styles/components/low_level_code.styl :: .ll-tok.ll-tok-muted
+src/frontend/styles/components/low_level_code.styl :: color: colors-ui-text-primary-caption
+```
+
 **Standing rule, now checked (Nikolay, 2026-12-19).** Every panel's empty
 message sits in the middle of the panel: centred across, and centred down the
 space the panel's header rows (toolbar, search, column headings) leave above
@@ -2135,7 +2148,10 @@ and the terminal's text. Now (Nikolay, 2026-12-17):
   24px below the content, 6px apart. The dialog's main action is primary
   (Allow on a grant screen), every other secondary; with no main action,
   Close is primary. The primary button takes the focus on opening, so Enter
-  never runs a destructive action by accident.
+  never runs a destructive action by accident. Except Keyboard shortcuts
+  (D-138, Nikolay 2026-12-29: "there are 2 close buttons, why?"): a
+  reference to read with nothing to confirm, it has no foot; its × and
+  Escape close it.
 - **Recovery words.** On the desktop the recovery dialog writes its own text:
   title "Keyboard taken back from a plugin" (or "from plugins"), a sentence
   saying what happened and what to do, one row per plugin with
@@ -2160,7 +2176,8 @@ and the terminal's text. Now (Nikolay, 2026-12-17):
   dialog, "File changed on disk", the breakpoint condition, Live edit (HCR),
   Report a problem, Keyboard shortcuts and About. One value, `DIALOG_RADIUS`
   in `button.styl` (the design system has no 16px radius token; its scale
-  goes 14, 18); the two dialogs styled inline in Nim write 16px. Not dialog
+  goes 14, 18); About, still styled inline in Nim, writes 16px (Keyboard
+  shortcuts has its stylesheet since D-138). Not dialog
   windows, so not changed: the editor's Find box, the Agent Harbor composer
   sheet (a dropdown surface) and the small separate windows.
 - **A dialog window's × is the panel tab's ×** (Nikolay, 2026-12-17): the
@@ -2206,7 +2223,7 @@ src/frontend/styles/components/file_conflict_dialog.styl :: border-radius DIALOG
 src/frontend/styles/components/text_editor.styl :: border-radius: DIALOG_RADIUS
 src/frontend/styles/components/hcr_live_edit_panel.styl :: border-radius DIALOG_RADIUS
 src/frontend/styles/components/status_bar.styl :: border-radius: DIALOG_RADIUS
-src/frontend/ui/shortcuts.nim :: border-radius: 16px;
+src/frontend/styles/components/shortcut_dialog.styl :: border-radius: DIALOG_RADIUS
 src/frontend/ui/about_dialog.nim :: border-radius: 16px;
 src/frontend/styles/components/button.styl :: color: by-mode(colors-ui-text-primary-body, colors-ui-text-on-action-primary)
 src/frontend/styles/generated/mapped.styl :: colors-ui-surface-action-primary = colors-brand-600
@@ -4696,6 +4713,404 @@ src/frontend/viewmodel/views/isonim_agent_harbor_inbox_view.nim :: "ct-check-but
 src/frontend/viewmodel/views/isonim_terminal_output_view.nim :: "ct-check-button terminal-raw-overlay-btn"
 src/frontend/viewmodel/views/isonim_agent_activity_view.nim :: "ct-check-button agent-settings-toggle"
 src/frontend/viewmodel/views/isonim_agent_harbor_tests_view.nim :: "ct-checkmark ah-tests-platform-box"
+```
+
+### D-138: The Keyboard shortcuts dialog is a design-system dialog you can search
+
+Part 120. Nikolay, 2026-12-29: "redesign the keyboard shortcuts dialog",
+after the 2026-12-28 check of areas never reviewed found it had no
+stylesheet at all: the browser's own headings, a white "Close" button, each
+preset's name and sentence run together ("CodeTracerWhat CodeTracer has
+always bound…"), and the binding list as raw text ("move-char-left",
+"base:editor", the full focus path as a heading). The spec
+(`GUI/Keyboard-Shortcuts-System.md`, "Shortcut discovery") asks for "a
+searchable shortcuts reference panel … all available shortcuts, their
+current bindings, and which ones are active in the current context".
+
+- **The app's dialog (D-80).** Panel surface, `border/secondary`, 16px
+  corners (`DIALOG_RADIUS`), 24px padding, a dimmed backdrop (black at
+  42 %), 44rem wide and a set height (52rem, less on a short window), so the
+  search field stays put while the lists shrink as you type. The title
+  (20px, heading-lg, 300 dark / 500 light) and the dialog × (D-80) on one
+  row, then the search field, a line saying where "here" is ("Shortcuts
+  that work here: Editor · main.rb"), then the lists, which scroll.
+  `shortcut_dialog.styl`; the inline style the dialog was opened with is
+  gone.
+- **One close button.** The × in the title row; Escape closes too. No Close
+  at the foot (Nikolay, 2026-12-29: "there are 2 close buttons, why?"): the
+  dialog is a reference with nothing to confirm, so D-80's "with no main
+  action, Close is primary" does not apply to it.
+  The × is the design system's full-size close icon (`close-lg`: a 12px ×
+  in its 16px frame, where panels use the 8px `close-sm`), and on hover the
+  24px button fills a shade lighter in dark, a shade darker in light: every
+  button's hover fill, `CONTROL_HOVER_FILL` (D-103) (Nikolay, 2026-12-29:
+  "make the close icon 16x16px and make a hover on the button fill"). Other
+  dialogs' × keep D-80's fill-less hover.
+- **16px to read** (Nikolay, 2026-12-29: "if it's 14 make it 16"). Names,
+  the search field and the preset tabs at 16px; group titles (14px
+  capitals, on their box's line), notes, the preset's sentence and "where"
+  words at 14px; rows 32px; key caps 24px tall
+  with the code font at 14px.
+- **Search first.** The panels' search field (magnifier, D-39) under the
+  title, focused on opening. Typing narrows both lists to the rows whose
+  name or keys hold the text; a group or section left empty hides with its
+  heading; nothing left says "No shortcuts match “…”." While searching, the
+  preset switcher and the notes step aside. The field's clear × is the
+  design system's close icon in the icon grey. Escape closes the dialog
+  (`dismissals`).
+- **The stepping keys choice comes first, on its own.** First in the
+  lists: the four presets (CodeTracer, VS Code, Browser-safe, None) as one
+  tab-switcher track (D-132, the selected preset in the brand tint, D-105),
+  centred, the chosen preset's sentence centred under them. No box and no
+  visible label (Nikolay, 2026-12-29: "remove the border of this section,
+  center the tabs, remove the title"): the sentence and the Stepping box
+  under it say what the tabs choose; a screen reader still hears the tabs
+  named "Stepping keys". Under the box the nine
+  moves are a list group like the others, headed "Stepping", with the
+  platform notes at its foot. A "Stepping" heading used to sit above the
+  tabs and read as their title, and with None it headed nothing (Nikolay,
+  2026-12-29: "What is this 'Stepping' title?"). With None there is no
+  list and one sentence, the preset's own ("No stepping shortcuts are
+  bound. The toolbar buttons and letter keys still work."); it
+  used to be said twice. The Stepping list holds the chosen preset's keys
+  only: a one-key binding (`n`, `r c`) belongs to no preset and is listed
+  under Letter keys (with None and the code focused it showed `c`, `n`, `s`
+  under "No stepping shortcuts are bound").
+- **Then every shortcut here, in groups** (Nikolay, 2026-12-29: "organize
+  them in some logic, use other IDEs for ideas"). Every binding live where
+  the focus was (the spec's shortcut reference), sorted the way VS Code's
+  and JetBrains' keyboard references sort theirs: Debugging, Letter keys,
+  Values in code, General, Navigation, Search, Editing, Cursor and
+  selection, Multiple cursors, Folding, Tabs, Panes and layout, View, Build
+  and test, Lists, Other (`ShortcutCategories`, `shortcutCategory`). Each
+  group is a box of its own: the shared control outline, 12px corners, 48px
+  between boxes ("add more space between the categories"). Its title, in 14px capitals, sits centred on the box's top
+  line, which breaks around it, with where it works in quiet words beside
+  it ("in the editor", "yours · in the editor") (Nikolay, 2026-12-29: "each group …
+  surrounded by border 12px corner radius and the title on the border").
+  The layers keep the spec's order (your rows first, §5.1), each
+  once; inside a layer the groups follow that list. "Letter keys" holds the
+  one-key bindings (`n`, `g g`, `Shift+G`, `/`), which work only while you
+  aren't typing (CUA-Keymap.md §4): listed apart, as editors list their
+  Vim-style keys apart. A debugger row the Stepping list already shows is
+  not drawn twice.
+- **Choosing a preset keeps the dialog open.** The choice is marked at once
+  and the dialog redraws with the new keys when `keybindings.json` reloads
+  (`refreshShortcutsDialog`, from `onKeymapChanged`). It used to close.
+- **One left and one right edge for every section** (Nikolay, 2026-12-29:
+  "align all sections"). The title, the search field, the scope line, the
+  presets (centred on the same middle) and every group box share the
+  dialog's 24px padding on both sides. The scrollbar sits 1px inside the
+  dialog's border ("move the scrollbar on the right 1px from the edge"),
+  outside the boxes, and its room is kept when the list is too short to
+  scroll, so nothing shifts sideways as you search.
+- **A row lights up under the pointer** (Nikolay, 2026-12-29: "add hover
+  effect on the rows"): the panels' row hover, `LIST_HOVER_BG` (D-64), square
+  corners, running 8px past the text either side and stopping short of the
+  box's line, so the eye can follow a name across to its keys. It is the one
+  exception to D-64's "a row that does nothing when clicked has no hover":
+  these rows do nothing when clicked, and are read across a wide gap.
+- **A row is a name and its keys.** The name at the left, the keys at the
+  right as key caps: one recessed box per key (D-130), a quiet "+" between
+  keys. The "+" and the
+  space between two-step chords stay real text, so a row still reads
+  `Shift+F8` whole. An operation with no reading name of its own is said in
+  words (`move-char-left` → "Move char left", "Re-record"). A key another row replaces
+  is struck through, with "shadowed by your row N" (the spec's word, §5.6).
+- **"with Fn", in words, not a warning sign.** On a Mac every F-key is a
+  media key first, so its row says "with Fn" in quiet caption text just
+  before the key caps — in the Stepping list and in the full list. Under the
+  Stepping list one plain line says how to do without it ("To press F-keys
+  without Fn, turn on “Use F1, F2, etc. keys as standard function keys” in
+  System Settings › Keyboard."). The warning sign is gone: on a Mac it sat
+  on every stepping row, read as "broken", and said nothing until the line
+  under the list was found (Nikolay, 2026-12-29: "replace it with 'with
+  Fn'").
+- **The desktop app says nothing about a browser.** Nothing above the
+  desktop app takes F5, F11 or F12, so there it never warns "taken by the
+  browser" or "replaces reload", and the presets' sentences leave the
+  browser out ("What CodeTracer has always bound: the function keys.").
+  The browser build keeps those hints, as the same quiet words.
+- **What did not load is a warning box** at the top of the lists (the
+  `keybindings.json` load report, PLAT-68), in the warning text and line.
+- **Keys keep this machine's names.** The stepping keys as before
+  (`describeChord`: Cmd / Option on a Mac). The reference keeps the router's
+  `Ctrl` on a Mac too, because there it IS the Control key (checked
+  2026-12-29: Ctrl+P opens Go to File, Cmd+P does not); only `Alt` reads
+  "Option", the same key.
+- **No browser tooltips.** The names, presets and hints carry no `title`;
+  what a tooltip said is on the page (the preset's sentence, the notes).
+
+```guard
+src/frontend/styles/codetracer.styl :: @import "components/shortcut_dialog"
+src/frontend/styles/components/shortcut_dialog.styl :: The Keyboard shortcuts dialog (D-138)
+src/frontend/styles/components/shortcut_dialog.styl :: border-radius: DIALOG_RADIUS
+src/frontend/styles/components/shortcut_dialog.styl :: segmented-tabs()
+src/frontend/styles/components/shortcut_dialog.styl :: recessed-box()
+src/frontend/styles/components/shortcut_dialog.styl :: -webkit-mask: ICON_CLOSE_SM center / 1rem no-repeat
+src/frontend/ui/shortcut_dialog.nim :: proc chordCaps*(chord, cls: string): DialogNode =
+src/frontend/ui/shortcut_dialog.nim :: proc hazardNote*(h: ChordHazard): string =
+src/frontend/ui/shortcut_dialog.nim :: "ct-input-panel ct-input-search-image kb-search"
+src/frontend/styles/components/shortcut_dialog.styl :: KB_GROUP_GAP = 3rem
+src/frontend/styles/components/shortcut_dialog.styl :: background: LIST_HOVER_BG
+src/frontend/styles/components/shortcut_dialog.styl :: justify-content: center
+src/frontend/styles/components/shortcut_dialog.styl :: font-size: 1rem
+src/frontend/ui/shortcut_dialog.nim :: const ShortcutCategories* = [
+src/frontend/ui/shortcut_dialog.nim :: proc referenceCategory*(operation, keyText: string): string =
+src/frontend/ui/shortcut_dialog.nim :: ("role", "radiogroup"), ("aria-label", "Stepping keys")])
+src/frontend/ui/shortcut_dialog.nim :: ("data-kb-close", "true")
+src/frontend/ui/shortcut_dialog.nim :: of chMacFunctionRow: "with Fn"
+src/frontend/ui/shortcut_dialog.nim :: proc dialogHazard*(chord: string; mac, desktop: bool): ChordHazard =
+src/frontend/ui/shortcuts.nim :: desktop = inElectron)
+src/frontend/styles/components/shortcut_dialog.styl :: .kb-key-hint
+src/frontend/styles/components/shortcut_dialog.styl :: KB_GROUP_RADIUS = 0.75rem
+src/frontend/styles/components/shortcut_dialog.styl :: padding-right: KB_PAD - KB_SCROLLBAR_INSET - PANEL_SCROLLBAR_SIZE
+src/frontend/styles/components/shortcut_dialog.styl :: scrollbar-gutter: stable
+src/frontend/styles/components/shortcut_dialog.styl :: mask-icon(ICON_CLOSE_LG, 1rem)
+src/frontend/styles/components/button.styl :: ICON_CLOSE_LG = embedurl('../../../public/resources/shared/close_lg.svg') // icons-lg=close-lg
+src/frontend/styles/components/shortcut_dialog.styl :: background: colors-ui-surface-base-panel
+src/frontend/ui/shortcuts.nim :: proc filterShortcuts(host: Element; query: string) =
+src/frontend/ui/shortcuts.nim :: proc refreshShortcutsDialog*() =
+src/frontend/ui/shortcuts.nim :: registerDismissal(proc(): bool =
+src/frontend/ui_js.nim :: refreshShortcutsDialog()
+```
+
+### D-139: A pill on a row that changes colour steps darker
+
+Part 121. Nikolay, 2026-12-29, on the Low Level Code listing: "The hover is
+too close to the pill, so the contrast is bad on hover with the pill. On some
+other panels there is a solution for that. The pill gets darker on hover,
+confirm and establish solution for this kind of contrast issues."
+
+Measured in the app (dark): the panel is #282828, the pill (D-90,
+`surface/primary/tertiary`) #333333, a row under the pointer (D-64,
+`LIST_HOVER_BG`) #2F2F2F and the chosen row (`surface/primary/secondary-hover`)
+#333333. So on a hovered row the "unmapped" pill was 4 shades off its row,
+and on a chosen row it was the same grey and vanished. Confirmed: the
+Command Palette already darkened its pill there (to the list's own ground),
+while the Call Trace process picker did the opposite (it went lighter, to
+`surface/primary/tertiary-hover`). Two answers to one problem; this is the one.
+
+- **The rule.** A pill on a row that changes colour (under the pointer,
+  chosen, the debugger's line, a cross-reference) steps DARKER there, in both
+  themes, so it keeps its edge. At rest it keeps D-90's grey.
+- **The colour.** Dark: the recessed fill (D-130, `recessed-fill()`), #222222,
+  13 shades under a hovered row and 17 under a chosen one. Light: the pill
+  grey's hover shade, `surface/primary/tertiary-hover` (#C5C2BC), 35 and 20
+  under the rows; the recessed fill would be the row's own grey there. No new
+  colour: both come from the `mapped` tokens.
+- **One helper.** `ds-badge-on-row()` in `shared_widgets.styl` (the fill alone:
+  `ds-badge-on-row-fill()`). A panel lists its rows' changed states and calls
+  it on the pill inside:
+
+      .my-row:hover, .my-row.selected
+        .my-pill
+          ds-badge-on-row()
+
+- **Where (10 places).** Low Level Code (the mapping word: hover, chosen,
+  cross-referenced, the debugger's line), Step List (call/return word: hover,
+  current step), Cell History (kind and image pills), Pixel History (pass
+  pill), Extensions list (Installed / Update / Disabled), CI rows (trace
+  pill), Sequence Diagram (a participant's language), Agent Harbor tests
+  (chips on a hovered or chosen test), and the two that had their own answer:
+  Command Palette (was the list's ground) and Call Trace process picker (was
+  lighter).
+- **Checked, not changed.** Pills whose fill is not the row grey keep their
+  look: Chronology and Event Log (raised/card fills, already darker than the
+  row), Origin Chain and Requests (information tint), Agent Harbor inbox chips
+  (`surface/primary/secondary`, already darker than the inbox row), the
+  gutter card badge (a card, not a row), Verification chips (not in rows).
+  Agent Activity's tool-call row changes its outline, not its fill.
+- **A new pill on a row** calls `ds-badge-on-row()` for every state where the
+  row's fill changes.
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: by-mode(recessed-fill(), colors-ui-surface-primary-tertiary-hover)
+src/frontend/styles/components/shared_widgets.styl :: background: ds-badge-on-row-fill()
+src/frontend/styles/components/low_level_code.styl :: .low-level-code .low-level-code-instruction.execution-pointer
+src/frontend/styles/components/step_list.styl :: .active-step-line .step-line-kind
+src/frontend/styles/components/cell_history.styl :: ds-badge-on-row()
+src/frontend/styles/components/pixel_history.styl :: ds-badge-on-row()
+src/frontend/styles/components/extensions_page.styl :: .ct-ext-card.selected .ct-ext-badge
+src/frontend/styles/components/ci_panel.styl :: .ci-row.selected .ci-trace-pill
+src/frontend/styles/components/sequence_diagram.styl :: .ct-seq-participant:hover .ct-seq-lang-pill
+src/frontend/styles/components/agent_harbor_tests.styl :: .ah-tests-line.selected .ah-tests-chip
+src/frontend/styles/components/command-palette.styl :: ds-badge-on-row()
+src/frontend/styles/components/calltrace.styl :: ds-badge-on-row()
+```
+
+### D-140: An unticked checkbox has no dark fill
+
+Part 122. Nikolay, 2026-12-29, on the Sync checkbox: "the check fill is too
+dark find a lighter color from our design system". The shared checkbox's
+empty box was filled with `surface/primary/default`, the Figma Checkbox
+page's value. In the dark theme that token is the canvas colour (#1B1B1B),
+the darkest background in the app, so on a panel (#282828) the box read as
+a hole cut into it.
+
+- **Dark theme: the panel's shade.** The unticked box fills with
+  `surface/primary/secondary` (#282828), the panel's own colour, so only its
+  1px outline (`border/primary`) shows. Chosen from three design-system
+  fills shown side by side: `surface/input/default` (#242424, the text
+  fields') was still dark; `surface/primary/tertiary` (#333333) raised the
+  box and left the hover only a small step above it. Same direction as
+  D-132: a control's track or box carries no dark fill of its own.
+- **Light theme unchanged.** The box keeps `surface/primary/default`, the
+  near-white it already had.
+- **Everything else unchanged.** Hover (the buttons' hover fill, D-137),
+  ticked (the brand tint, D-103), disabled and error keep their looks.
+- **Every checkbox.** The fill is set once, on the shared `.ct-checkmark`
+  (`checkmark.styl`); no checkbox draws its own box, so the change reaches
+  every one (toolbars, menus, dialogs, Agent Harbor). In a menu, on the
+  darker raised surface (#161616), the box shows a shade lighter than the
+  menu.
+- **Figma.** On the ❖ Checkbox page (node 69:2282, set 598:2395) the box's
+  resting fill — the 18 variants of status default and error that used
+  `surface/primary/default` — is bound to `surface/field/panel`: #282828 in
+  Dark, #F7F6F4 in Light, the same pair the code draws with `by-mode()`.
+  Hover and disabled keep their bindings. The ticked and half-ticked boxes
+  now carry D-137's brand tint there too (Nikolay, 2026-12-29: "update the
+  Figma ticked checkbox to the brand tint"): at rest, under the pointer and
+  focused they are bound to D-103's variables, `surface/on-tint/default`
+  (`surface/on-tint/hover` under the pointer), `border/on-tint` and
+  `text/on-tint` for the mark, the code's `ON_TINT_*`; the focused box keeps
+  its focus outline. Error and disabled are unchanged, as in the code.
+
+```guard
+src/frontend/styles/components/checkmark.styl :: CHECK_REST_FILL = by-mode(colors-ui-surface-primary-secondary, colors-ui-surface-primary-default)
+```
+
+### D-141: Pill text is 12px; a pill in capitals is 10px
+
+Part 121. Nikolay, 2026-12-29, after asking the size of Low Level Code's
+"unmapped" pill (10px): "make the pill text 12px everywhere". Amends D-90,
+which set the pill label at 10px (`label/sm`); 12px is the interface's
+smallest text everywhere else (D-117), and 10px read too small beside 14px
+code.
+
+- **The shared pill** (`ds-badge()`, `shared_widgets.styl`) writes its word at
+  12px, `label/md` (was `label/sm`, 10px). Weight unchanged (300 dark, 400
+  light). The capsule stays 18px tall, so the word now has 3px above and below.
+  That covers about 25 pills: Low Level Code, Step List, Cell History, Pixel
+  History, Extensions, CI, Command Palette, Call Trace process picker, Frame
+  Viewer, Video Player, Verification, Sequence Diagram.
+- **A pill in CAPITALS stays 10px** (Nikolay, 2026-12-29: "Make the pill with
+  UPPERCASE text 10px"): capitals fill the line, so at 12px they shout next
+  to the sentence-case pills. Three pills set `text-transform: uppercase`:
+  Chronology's event badge, Requests' method badge (GET, POST) and Find in
+  Files' field badge. They write 0.625rem (10px); Requests' was 0.9167em
+  (11px). No other pill's word is written in capitals ("Live", "Read-only").
+- **Hand-written pills** that set their own 10–11px now write 0.75rem (12px):
+  the Chronology / Event Log search counts, Chronology process pill and its
+  "before/after" badge, the Sequence Diagram tag, the editor's gutter card
+  badge, Agent Activity's tool-call status and Agent Workspace's coverage and
+  flow badges.
+  Those that size to their text grow by about 2px. Pills that were already
+  12px (Agent Harbor chips, Agent Activity's decision badge, Value origin's
+  cross-process badge) are unchanged.
+- **Find in Files' badge** keeps its 4.75rem width (its capitals stay 10px)
+  and takes the pill's 18px height (was 16px).
+- **Buttons that look like pills** (`ds-badge-button()`) were already 12px.
+- **Figma:** the library `badge` (4137:55) matches: all 10 variants use the
+  `label/label-md` text style (12px, line height 16), still 18px tall. Figma
+  has no capitals badge, so the 10px capitals rule lives in code only.
+
+```guard
+src/frontend/styles/components/shared_widgets.styl :: font-size: unit(type-ui-size-label-md / 16, 'rem')
+src/frontend/styles/components/chronology.styl :: font-size: 0.625rem // D-141: a pill in CAPITALS is 10px
+src/frontend/styles/components/request_panel.styl :: font-size: 0.625rem // D-141: a pill in CAPITALS is 10px
+src/frontend/styles/components/search_results.styl :: font-size: 0.625rem // D-141: a pill in CAPITALS is 10px
+src/frontend/styles/components/search_results.styl :: height: 1.125rem // the pill height (D-90)
+src/frontend/styles/components/text_editor.styl :: font-size: 0.75rem // D-141: pill text is 12px
+src/frontend/styles/components/sequence_diagram.styl :: font-size: 0.75rem // D-141: pill text is 12px
+src/frontend/styles/components/event_log.styl :: font-size: 0.75rem // D-141: pill text is 12px
+```
+
+### D-142: A code comment is readable: the editor's comment colour everywhere
+
+Part 125. Nikolay, 2026-12-29, after part123 found that the design system's
+comment colour, Dracula's blue-grey `#6272a4`, reads 3.1:1 on the dark panel
+(2.8:1 on a hovered row, 2.2:1 on the current line), under WCAG AA's 4.5:1.
+He chose, from three side by side, the editor's own comment green over a
+lighter blue-grey: it is already the app's colour (no new hex), and the main
+code editor, the terminal pane and GPUI already paint comments with it, so the
+desktop's panels were the odd ones out.
+
+- **Comments in the dark theme** are the editor theme's comment colour,
+  `#94bb8a` (doc comments `#8fbd84`): 6.8:1 on the panel, 6.2:1 hovered,
+  4.8:1 on the current line. In the Instructions panel (disassembly, generated
+  C and circuit opcodes, `low_level_code.styl`) and in Shader Debug
+  (`shader_debug.styl`). The colour comes from the Monaco theme file, as the
+  terminal pane's does: `scripts/tokens-to-styl.sh` now also writes its
+  `comment` and `comment.doc` rules into `editor-theme.styl`
+  (`editor-theme-rule-comment`, `-comment-doc`), so an edit of the editor
+  theme moves the panels with it.
+- **The light theme keeps its comment colour** (Alucard `#6c664b`, 5.3:1 on
+  the panel); its stylesheet compiles byte-identically.
+- **The terminal's two dim colours** (a recorded program's output in Terminal
+  Output, Shell and BUILD, dark theme): black was the tertiary code grey
+  `#727272` and bright black the comment blue-grey, both 3.1:1. They are now
+  the design system's grey-300 `#919191` (4.7:1) and grey-250 `#a2a2a2`
+  (5.8:1), a step below white (`#c8c8c8`), so dim output still reads as dim.
+  Their background tints follow. Reverse-video text (black on the white
+  tint) goes from 2.1:1 to 3.2:1, still under 4.5:1 because its ground is a
+  faint grey tint; the PLAT-52 desktop answer records the new black. The
+  terminal and GPUI front-ends draw a program's output from their own shared
+  palette (`AnsiPalette16`) and are not changed here.
+- **Not changed:** the design system's `colors/editor/syntax/comment` token
+  itself (other products may use Dracula as published); the main editor's
+  light comment red `#a53746`, which is 5.9:1 on the editor but 4.48:1 on its
+  current-line fill.
+
+```guard
+scripts/tokens-to-styl.sh :: STYL_RULE_SCOPES = ("comment", "comment.doc")
+src/frontend/styles/generated/editor-theme.styl :: editor-theme-rule-comment = #94bb8a
+src/frontend/styles/components/low_level_code.styl :: color: by-mode(editor-theme-rule-comment, colors-editor-syntax-comment)
+src/frontend/styles/components/low_level_code.styl :: color: by-mode(editor-theme-rule-comment-doc, colors-editor-syntax-comment)
+src/frontend/styles/components/shader_debug.styl :: color: by-mode(editor-theme-rule-comment, colors-editor-syntax-comment)
+src/frontend/styles/components/ansi_palette.styl :: ANSI_DARK = colors-neutral-cold-300 colors-editor-syntax-error
+src/frontend/styles/components/ansi_palette.styl :: colors-editor-syntax-secondary colors-neutral-cold-250 colors-editor-syntax-error
+```
+
+### D-143: A disabled checkbox keeps its box
+
+Part 126. Nikolay, 2026-12-29, after D-140: a disabled, empty checkbox was
+invisible in the dark theme. Its box dropped its outline and took a flat
+`surface/primary/disabled` fill, which there is the panel's own grey
+(#282828), so only the words showed. The checkbox with its words (D-137,
+`.ct-check-button`) did something else again: the whole control faded to
+45 %, so a ticked one still showed a faint brand tint.
+
+- **The box stays, its outline steps down.** A disabled checkbox keeps its
+  resting fill (D-140: `surface/primary/secondary` in Dark,
+  `surface/primary/default` in Light) and draws its 1px outline in
+  `border/secondary` (#3A3A3A in Dark, #CFCCC7 in Light), quieter than an
+  enabled box's `border/primary` (#565656 / #A8A49C). Chosen from three
+  looks shown side by side: `border/disabled` (#333333) all but vanished in
+  Dark; a filled `surface/primary/tertiary` square read as a control that is
+  on, against D-140's empty box.
+- **The mark is grey, never the brand tint.** A ticked or half-ticked
+  disabled box shows its tick or bar in `icon/primary/disabled`, so it never
+  reads as switched on.
+- **Never faded.** As D-20 keeps a disabled button's fill and greys only its
+  words, icon or border, the checkbox with its words is no longer faded with
+  `opacity`: its words take `text/primary/disabled` and its box the look
+  above. Disabled by `disabled` or `aria-disabled="true"`, on the button or
+  on a box that is a checkbox itself.
+- **Every checkbox.** Set once in `checkmark.styl`: the real input
+  (`:disabled`), the field (`data-disabled`), the menu row
+  (`.ct-menu-item--disabled`), the checkbox with its words and the box
+  itself.
+- **Figma.** On the ❖ Checkbox page (set 598:2395) the nine
+  `status=disabled` variants fill with `surface/field/panel` and carry a 1px
+  inside stroke in `border/secondary`; their marks keep
+  `icon/primary/disabled`.
+
+```guard
+src/frontend/styles/components/checkmark.styl :: --ct-checkmark-border: colors-ui-border-secondary !important
+src/frontend/styles/components/checkmark.styl :: --ct-checkmark-bg: CHECK_REST_FILL !important
+src/frontend/styles/components/checkmark.styl :: .ct-check-button:disabled .ct-checkmark
+src/frontend/styles/components/checkmark.styl :: color: colors-ui-text-primary-disabled
 ```
 
 ## Standing rules

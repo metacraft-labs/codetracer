@@ -128,6 +128,7 @@ import std/[os, osproc, strutils, streams, strtabs, times, options, tempfiles,
             unittest]
 import confutils/defs
 import confutils/clispec_config
+import ../../common/agent_harbor_install
 import ../../ct/[codetracerconf, globals, ui_selection, version]
 import ../../ct/trace/record_child_argv
 
@@ -401,6 +402,8 @@ proc installCases(): seq[Case] =
   c.add "env <APP>_PATH=false", pre, @[("<APP>_PATH", "false")]
   c.add "env <APP>_AGENT_HARBOR=0", pre, @[("<APP>_AGENT_HARBOR", "0")]
   c.commonTail(pre, post)
+  c.add "Agent Harbor alone, the command `ct install --json` names",
+    AgentHarborCommand.split(' ')[1 .. ^1]
   c
 
 proc listCases(): seq[Case] =

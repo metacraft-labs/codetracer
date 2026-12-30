@@ -729,6 +729,11 @@ proc readRepository*(facade: platform_vcs.VcsFacade; directory: string;
   if facade.isNil or directory.len == 0:
     return
   let isRepo = awaitSync(facade.isRepository(directory))
+  if not isRepo.ok and isRepo.error.kind == pkNotSupported:
+    # Whether there is a repository is not known: the pane shows why.
+    result.repository = true
+    result.status = failed[platform_vcs.VcsStatus](pkNotSupported, isRepo.error.message)
+    return
   result.repository = isRepo.ok and isRepo.value
   if not result.repository:
     return
@@ -756,7 +761,9 @@ proc applyRefreshRead*(vm: VCSVM; read: VcsRefreshRead) =
     vm.setCommits([], [])
     return
   if not read.status.ok:
-    vm.setGitRepoState(false, $read.status.error)
+    vm.setGitRepoState(false,
+      if read.status.error.kind == pkNotSupported: read.status.error.message
+      else: $read.status.error)
     return
   vm.applyWorkingTreeStatus(read.status.value)
   var rows: seq[VCSCommitRow] = @[]

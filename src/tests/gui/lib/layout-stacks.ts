@@ -28,6 +28,8 @@ export const FilesystemContent = 9;
 export const TestResultsContent = 48;
 /** `Content.Constraints` — the CONSTRAINTS pane. */
 export const ConstraintsContent = 49;
+/** `Content.CI` — the CI pane. */
+export const CIContent = 52;
 /** What a tab whose component state names no `content` reads as. */
 export const UnknownContent = -1;
 
@@ -163,10 +165,13 @@ export function fileStacks(file: string): number[][] {
  */
 export function debugDefaultStacks(bundled: number[][]): number[][] {
   const out = bundled
-    .map((s) => s.filter((c) => c !== TestResultsContent && c !== ConstraintsContent))
+    .map((s) => s.filter((c) => c !== TestResultsContent && c !== ConstraintsContent && c !== CIContent))
     .filter((s) => s.length !== EmptyStackTabs);
   const files = out.find((s) => s.includes(FilesystemContent));
-  if (files !== undefined) files.push(TestResultsContent);
+  if (files !== undefined) {
+    files.push(TestResultsContent);
+    files.push(CIContent);
+  }
   return out;
 }
 

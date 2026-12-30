@@ -57,6 +57,7 @@
 when defined(js):
   {.error: "src/frontend/tui/host is native-only: it owns the tty.".}
 
+import ../../../common/tool_lookup
 import std/[monotimes, os, osproc, posix, streams, strutils, times]
 
 import ./capabilities
@@ -366,9 +367,9 @@ type
 proc startTmuxQuery*(): TmuxQuery =
   ## Spawn the one `tmux display -p`. Called before the round is written.
   try:
-    result.process = startProcess("tmux", args = ["display", "-p",
+    result.process = startProcess(resolvedTool("tmux"), args = ["display", "-p",
                                   tmuxFormatString()],
-                                  options = {poUsePath, poStdErrToStdOut})
+                                  options = {poStdErrToStdOut})
     result.started = true
   except CatchableError, Defect:
     result.started = false

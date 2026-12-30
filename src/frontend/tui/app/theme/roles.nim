@@ -47,6 +47,7 @@ import ../../../styles/generated/design_tokens
 import ../../../styles/contrast_floors
 import ./colour_math
 import ./editor_theme
+import ../../../styles/editor_mark_tokens
 
 export design_tokens, contrast_floors
 
@@ -161,6 +162,10 @@ type
     srSurfaceFindMatchCurrent = "surface-find-match-current"
       ## The CURRENT match, in a distinct style — Monaco's
       ## `editor.findMatchBackground`.
+    srEditorWhitespace = "editor-whitespace"
+      ## A rendered blank's glyph (`editor.renderWhitespace`): Monaco's
+      ## `editorWhitespace.foreground`, interim token in
+      ## `styles/editor_mark_tokens`.
     srSurfaceCurrentLine = "surface-current-line"
     srSurfaceActiveRow = "surface-active-row"
       ## PLAT-49 part B: the ground of a list's ACTIVE row — the call the
@@ -558,6 +563,9 @@ const
                                mono = {raUnderline}),
     srSurfaceFindMatchCurrent: bgOnly(dgSurface, dtEditorThemeFindMatch,
                                       mono = {raReverse, raBold}),
+    # Rendered whitespace (`editor.renderWhitespace`): a syntax-group ink,
+    # merged with plain text on a monochrome rung (`degradation`).
+    srEditorWhitespace: fgOnly(dgSyntax, WhitespaceMarkToken),
     srSurfaceCurrentLine: bgOnly(dgSurface, dtEditorThemeExecutionLine,
                                  mono = {raReverse}),
     # PLAT-49 part B: THE ACTIVE ROW'S GROUND. The desktop's call trace puts

@@ -22,7 +22,7 @@ suite "the editor settings value":
     let s = defaultEditorSettings()
     check s.tabSize == DefaultColumnPolicy.tabSize
     check s.columnPolicyOf == DefaultColumnPolicy
-    check s.indentUnit == DefaultIndentUnit
+    check s.indentUnitOf == DefaultIndentUnit
     check s.wordSeparators == UsualWordSeparators
     check s.scrollMarginOf == 0
     check s.wrapIndent == wiNone
@@ -61,7 +61,7 @@ suite "the editor settings value":
 
   test "applyTo puts the state's settings on a document":
     var s = defaultEditorSettings()
-    s.indentUnit = "\t"
+    s.insertSpaces = false
     s.wordSeparators = "."
     s.undoGroupDelayMs = 900
     var st = initEditorState("x")

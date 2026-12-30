@@ -3,8 +3,9 @@
 ##
 ## No mocks: the build stamp is the one this test program was compiled with,
 ## the notices are the shipped `resources/third-party-notices.json` (read from
-## the checkout on the C backend, from the bundle on the JavaScript backend,
-## exactly as the front ends read it), and the menu is the shipped
+## the checkout on the C backend by the native front ends' reader,
+## `host/native_notices`, from the bundle on the JavaScript backend, exactly
+## as the front ends read it), and the menu is the shipped
 ## `product_menu` tree.
 ##
 ## C and JavaScript backends.
@@ -12,6 +13,8 @@
 import std/[strutils, unittest]
 
 import ../../viewmodels/[about_vm, product_menu]
+when not defined(js):
+  import ../../host/native_notices   # `loadNotices`: the native front ends' reader
 from ../../../../ct/version import CodeTracerVersionStr
 
 proc findAction(item: MenuItem; action: string; path: var seq[string]): bool =
@@ -92,7 +95,7 @@ proc folderOf(root: MenuItem; label: string; os: int): MenuItem =
 
 suite "the Version and Build fields":
   test "the version is the release number, with the revision when the build knew it":
-    let m = aboutModel(afGpui, platform = "linux-amd64")
+    let m = aboutModel(afGpui, Notices(), platform = "linux-amd64")
     check m.version.startsWith(CodeTracerVersionStr)
     check m.version.len > 0
     if BuildCommit.len > 0:
@@ -107,9 +110,9 @@ suite "the Version and Build fields":
 
   test "the build line names the front end, the profile and the platform":
     for fe in AboutFrontEnd:
-      let m = aboutModel(fe, platform = "linux-amd64")
+      let m = aboutModel(fe, Notices(), platform = "linux-amd64")
       check m.build == $fe & " · " & BuildProfile & " · linux-amd64"
-    check aboutModel(afWeb, platform = "").build == "Web · " & BuildProfile
+    check aboutModel(afWeb, Notices(), platform = "").build == "Web · " & BuildProfile
     check BuildProfile in ["release", "debug"]
 
   test "every front end is named differently":
@@ -126,7 +129,7 @@ suite "the Version and Build fields":
       check nativePlatform() == hostOS & "-" & hostCPU
 
   test "the fields are labelled Version and Build, in that order":
-    let m = aboutModel(afTerminal, platform = "linux-amd64")
+    let m = aboutModel(afTerminal, Notices(), platform = "linux-amd64")
     check m.title == "About CodeTracer"
     check m.fieldLines == @[("Version", m.version), ("Build", m.build)]
 

@@ -14,6 +14,8 @@
 ## modules — those live in the codetracer-native-recorder repo. We rely solely
 ## on the 5-byte CTFS magic header to identify MCR traces.
 
+import ../utilities/ct_output
+import ../../common/tool_lookup
 import
   std/[os, osproc, strutils, strformat, memfiles, sets],
   results,
@@ -531,25 +533,21 @@ proc findCtMcrBinary*(): string =
   ## Locate the ct-mcr binary. Search order:
   ##   1. $CODETRACER_CT_MCR_CMD environment variable
   ##   2. Sibling of the running ct binary (same directory)
-  ##   3. Anywhere on $PATH (via `which`)
+  ##   3. Anywhere on $PATH (`findTool`)
   ##
   ## Returns the absolute path, or "" if not found.
   let envCmd = getEnv("CODETRACER_CT_MCR_CMD")
-  if envCmd.len > 0 and fileExists(envCmd):
-    return envCmd
+  if envCmd.len > 0:
+    let named = configuredTool("CODETRACER_CT_MCR_CMD", envCmd)
+    if named.len > 0 or not envCmd.isBareName:
+      return named
 
   let siblingPath = getAppDir() / "ct-mcr"
   if fileExists(siblingPath):
     return siblingPath
 
   # Fall back to PATH lookup.
-  let (output, exitCode) = execCmdEx("which ct-mcr")
-  if exitCode == 0:
-    let resolved = output.strip()
-    if resolved.len > 0 and fileExists(resolved):
-      return resolved
-
-  return ""
+  findTool("ct-mcr")
 
 proc findSlicesDir*(outputFolder: string): string =
   ## Find a pre-split slices directory within the output folder.
@@ -619,9 +617,9 @@ proc enrichMcrTraceIfNeeded*(outputFolder: string, noPortable: bool = false): bo
 
   let ctMcr = findCtMcrBinary()
   if ctMcr.len == 0:
-    echo "WARNING: MCR trace detected but ct-mcr binary not found."
-    echo "  The trace will be uploaded without portable binaries/symbols."
-    echo "  Install ct-mcr or set CODETRACER_CT_MCR_CMD to enable enrichment."
+    outputLine "WARNING: MCR trace detected but ct-mcr binary not found."
+    outputLine "  The trace will be uploaded without portable binaries/symbols."
+    outputLine "  Install ct-mcr or set CODETRACER_CT_MCR_CMD to enable enrichment."
     return false
 
   # Run ct-mcr export --portable in-place. The --portable flag causes ct-mcr
@@ -636,16 +634,16 @@ proc enrichMcrTraceIfNeeded*(outputFolder: string, noPortable: bool = false): bo
       symlinkExists(enrichedPath):
     # The export makes this file itself, and the cleanup below removes it:
     # nothing may be there yet.
-    echo "WARNING: " & enrichedPath & " is already there; the trace is " &
+    outputLine "WARNING: " & enrichedPath & " is already there; the trace is " &
          "uploaded without portable binaries/symbols."
     return false
   let cmd = fmt"{ctMcr.quoteShell} export --portable -o {enrichedPath.quoteShell} {ctFilePath.quoteShell}"
   let (output, exitCode) = execCmdEx(cmd)
 
   if exitCode != 0:
-    echo "WARNING: ct-mcr export --portable failed (exit code " & $exitCode & ")."
-    echo "  Output: " & output.strip()
-    echo "  The trace will be uploaded without portable binaries/symbols."
+    outputLine "WARNING: ct-mcr export --portable failed (exit code " & $exitCode & ")."
+    outputLine "  Output: " & output.strip()
+    outputLine "  The trace will be uploaded without portable binaries/symbols."
     # Clean up the partial output, if any.
     if fileExists(enrichedPath):
       try: removeFile(enrichedPath)
@@ -664,9 +662,9 @@ proc enrichMcrTraceIfNeeded*(outputFolder: string, noPortable: bool = false): bo
   # `codetracer-specs/Trace-Files/CTFS-Binary-Format.md` §5d.
   let kept = exportKeptEveryMember(ctFilePath, enrichedPath)
   if not kept.ok:
-    echo "WARNING: ct-mcr export --portable exited 0 but the export is not a " &
+    outputLine "WARNING: ct-mcr export --portable exited 0 but the export is not a " &
          "superset of the recording: " & kept.reason & "."
-    echo "  Keeping the original trace; it will be uploaded without portable " &
+    outputLine "  Keeping the original trace; it will be uploaded without portable " &
          "binaries/symbols."
     if fileExists(enrichedPath):
       try: removeFile(enrichedPath)
@@ -677,7 +675,7 @@ proc enrichMcrTraceIfNeeded*(outputFolder: string, noPortable: bool = false): bo
   try:
     moveFile(enrichedPath, ctFilePath)
   except OSError as e:
-    echo "WARNING: failed to replace trace with enriched version: " & e.msg
+    outputLine "WARNING: failed to replace trace with enriched version: " & e.msg
     if fileExists(enrichedPath):
       try: removeFile(enrichedPath)
       except OSError: discard

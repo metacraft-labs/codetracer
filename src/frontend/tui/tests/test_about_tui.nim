@@ -4,17 +4,20 @@
 ## overlay — the Version and Build fields and the Licenses section — and Esc
 ## closes it.
 ##
-## No mocks: the shipped runtime over its real menu, router and overlay; the
-## About model reads the shipped `resources/third-party-notices.json` from the
-## checkout this suite was compiled in, as a development build does.
+## No mocks: the shipped runtime over its real menu, router and overlay, given
+## its notices by the shipped host (`host/about_host.wireAbout`, as `main.nim`
+## does); the reader finds the shipped `resources/third-party-notices.json` in
+## the checkout this suite was compiled in, as a development build does.
 
-import std/[strutils, unittest]
+import std/[os, strutils, unittest]
 
 import codetracer_embed
 
 import ../app/runtime
 import ../app/tui_app
 import ../app/theme/capabilities
+import ../host/about_host
+from ../../viewmodel/host/native_notices import loadNotices
 
 const
   Cols = 120
@@ -31,6 +34,12 @@ proc screenText(rt: TuiRuntime): string = rt.shellScreenOf().rows.join("\n")
 proc newRuntime(): TuiRuntime =
   result = newTuiRuntime(newTuiApp(), caps(), Cols, Rows)
   discard result.enableLayoutBinding()
+  result.wireAbout()
+
+proc callsIn(source, call: string): int =
+  ## How many lines of `source` that are not comments make `call`.
+  for line in source.splitLines:
+    if not line.strip.startsWith("#") and call in line: inc result
 
 suite "Help > About CodeTracer":
   test "the item closes the Help folder and the terminal can run it":
@@ -58,7 +67,7 @@ suite "Help > About CodeTracer":
     check not rt.app.menu.isOpen
     check rt.app.content.open
     check rt.app.content.title == "About CodeTracer"
-    let m = aboutModel(afTerminal)
+    let m = aboutModel(afTerminal, loadNotices())
     check rt.app.content.text == aboutText(m)
     let screen = rt.screenText()
     checkpoint screen
@@ -79,6 +88,13 @@ suite "Help > About CodeTracer":
         checkpoint "missing: " & disclosureHeading(d)
         check false
         break
+
+  test "both of the terminal's sessions hand the runtime its notices":
+    # `main.nim` builds a runtime in two places (a recording's session and
+    # Edit mode's); each is given the reader, or its About shows no notice.
+    const mainNim = staticRead(currentSourcePath().parentDir.parentDir / "main.nim")
+    check callsIn(mainNim, "newTuiRuntime(") == 2
+    check callsIn(mainNim, "wireAbout(rt)") == 2
 
   test "Esc closes it":
     let rt = newRuntime()

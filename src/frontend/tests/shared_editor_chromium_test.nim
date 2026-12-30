@@ -46,6 +46,7 @@ import ../tui/app/theme/editor_theme
 import ../styles/generated/design_tokens
 from ../viewmodel/editor/wrap import linesRewrapped, linesMeasured
 from ../viewmodel/editor/operations import derivationSpanBytes
+from ../view_vocabulary/diff_regions import BandHeightPx
 
 proc ctPress(selector, key: cstring): Future[void] {.importjs:
   "window.ctPress(#, #)".}
@@ -141,8 +142,9 @@ proc endCase(name: string) =
 
 const
   Source = "def main():\n    x = 1\n    if x:\n        y = 2\n\n    return x\nprint(main())\n"
-  ExpectedChecks = 342
-    ## Written from a run. See the end of `main`.
+  ExpectedChecks = 343
+    ## Written from a run. See the end of `main`. 343 since a5bed7bba (the
+    ## fold chevron's centring check).
   HugeKeyRatio = 25.0
     ## `caseHugeFile`'s bound: a keystroke at 200,000 lines against one at
     ## 1,000. Measured 2-6 at host load ~140 (see the case); a bound with
@@ -778,8 +780,11 @@ proc caseUnifiedDiff() {.async.} =
   var removed: seq[string] = @[]
   for i in 0 ..< num(deleted.length).int: removed.add $textOf(deleted[i])
   ck removed == @["b = 2", "d = 4"], "removed lines " & $removed
-  # The added lines carry the insert class.
-  ck num(qsa(qs(".modified-in-monaco-diff-editor"), ".view-overlays .cdr.line-insert").length) == 2
+  # The added lines carry the insert class, in the text layer. A whole-row
+  # mark is drawn again under the vertical bar (`.ct-vbar-rows`, which also
+  # carries `view-overlays`: D-59, a25caaf62); that copy is not counted.
+  ck num(qsa(qs(".modified-in-monaco-diff-editor"),
+             ".lines-content > .view-overlays .cdr.line-insert").length) == 2
   let changes = diff.getLineChanges()
   ck num(changes.length) == 2
   # The view's own decorations go on each side (`createDecorationsCollection`).
@@ -860,8 +865,10 @@ proc caseUnifiedDiffRegions() {.async.} =
   ck abs(num(rectOf(band1.parentNode).top) - num(rectOf(holder1).top)) < 1.0,
      "the band is drawn where its zone is"
   # The band's zone takes its room although the line after it is hidden
-  # (`showInHiddenAreas`): the next shown line (28) starts below the band.
-  ck abs(topOf(gutterRow("modified", 28)) - (num(rectOf(band1.parentNode).top) + 24.0)) < 1.0,
+  # (`showInHiddenAreas`): the next shown line (28) starts below the band,
+  # which is `BandHeightPx` tall (one code row since 51c42bb5b).
+  ck abs(topOf(gutterRow("modified", 28)) -
+         (num(rectOf(band1.parentNode).top) + float(BandHeightPx))) < 1.0,
      "the line after a collapsed region starts below its band"
   ck not isNull(bands[0].querySelector(cstring":scope > .top")) and
      not isNull(bands[0].querySelector(cstring":scope > .bottom[role=button]"))
@@ -870,8 +877,10 @@ proc caseUnifiedDiffRegions() {.async.} =
   ck not isNull(qs(".modified-in-monaco-diff-editor .view-line[data-line=\"17\"]"))
   # Word-level marks: only the changed word, in each revision.
   # As Monaco draws them: rectangles in the overlay layer, one over the
-  # changed word, one over the added-only line.
-  let ins = qsa(modRoot, ".view-overlays .cdr.char-insert")
+  # changed word, one over the added-only line. The text layer's only: the
+  # added line's mark is drawn again under the vertical bar (`.ct-vbar-rows`,
+  # D-59, a25caaf62).
+  let ins = qsa(modRoot, ".lines-content > .view-overlays .cdr.char-insert")
   var widths: seq[float] = @[]
   for i in 0 ..< num(ins.length).int: widths.add num(rectOf(ins[i]).width)
   ck widths.len == 2, "the inserted word and the added line are marked: " & $widths
@@ -966,7 +975,8 @@ proc caseUnifiedDiffRegions() {.async.} =
   var lateTop = 0.0
   {.emit: [lateTop, " = parseFloat(", late, ".style.top);"].}
   ck $late.style.display.to(cstring) != "none" and
-     abs(lateTop + 30.0 + 24.0 - num(modFacade.getTopForLineNumber(7))) < 1.0,
+     abs(lateTop + 30.0 + float(BandHeightPx) -
+         num(modFacade.getTopForLineNumber(7))) < 1.0,
      "a zone after a hidden line stays, above the band and line 7 (" & $lateTop & ", " &
      $num(modFacade.getTopForLineNumber(7)) & ")"
   # A drag on the upper handle of the middle region, three lines down.
@@ -1032,10 +1042,12 @@ proc caseUnifiedDiffBandPresses() {.async.} =
   ## what tells a routed press from a handler the view holds itself.
   beginCase()
   routePresses()
-  # The desktop loads the codicon font, which gives the unfold control's
-  # icon its box; this page does not, so a rule gives the icon the size the
-  # font would, or the control would have no area to press.
-  setHtml("""<style>.codicon { display: inline-block; width: 16px; height: 16px; }</style>
+  # The desktop's stylesheet gives the unfold control its box
+  # (`.ct-diff-unfold`, styles/components/unified_diff.styl:651, a 1rem
+  # square since 51c42bb5b replaced the codicon with `.ct-diff-unfold-icon`);
+  # this page does not load it, so a rule gives the control that box, or it
+  # would have no area to press.
+  setHtml("""<style>.ct-diff-unfold { display: inline-flex; width: 16px; height: 16px; }</style>
     <div data-scope-kind="pane" data-scope-id="vcs">
     <div id="host" style="width: 800px; height: 600px; position: relative"></div></div>""")
   let all = sharedEditors

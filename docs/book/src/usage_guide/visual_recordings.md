@@ -88,8 +88,8 @@ Development builds can point CodeTracer at non-default underlying binaries. The 
 
 | Variable | Description |
 | -------- | ----------- |
-| `CODETRACER_CT_MCR_CMD` | Path to the internal MCR binary that `ct trace extract-gfx` invokes to read the graphics stream from a `.ct` container. |
-| `CODETRACER_CT_GFX_PLAYER_CMD` | Path to the internal player binary that `ct gfx-replay` launches. |
+| `CODETRACER_CT_MCR_CMD` | Absolute path to the internal MCR binary that `ct trace extract-gfx` invokes to read the graphics stream from a `.ct` container. |
+| `CODETRACER_CT_GFX_PLAYER_CMD` | Absolute path to the internal player binary that `ct gfx-replay` launches. |
 | `CODETRACER_CT_GFX_PLAYER_BACKEND` | Optional player backend override (equivalent to passing `--backend` to `ct gfx-replay`), for example `software`. |
 
 These variables are mainly useful when working from sibling development repositories. Installed builds should find the bundled tools without extra configuration.

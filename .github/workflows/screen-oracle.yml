@@ -35,17 +35,23 @@ jobs:
     steps:
       - name: Generate CI token
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-pm
+            codetracer-rr
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup db-backend siblings
         uses: ./.github/actions/setup-db-backend-siblings
@@ -62,13 +68,17 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-pm
+            codetracer-rr
           # The oracle's pixel readers (GuiAssert) and its case floor
           # (codetracer-pm), at the test lock's pins.
           test-siblings: GuiAssert,codetracer-pm
 
       - name: Restore ct and the desktop bundles from the ct-build job
         id: ct
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ct-build-products
           path: ${{ runner.temp }}/ct-build
@@ -76,12 +86,19 @@ jobs:
       - name: Unpack them beside the siblings
         run: bash ci/unpack-ct-build-products.sh "${RUNNER_TEMP}/ct-build"
 
+      - name: Build the emulator's library
+        # The products leave it out; replay-server loads it from beside itself.
+        env:
+          CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
+          CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
+        run: nix develop .#devShells.x86_64-linux.default --command bash ci/build/emulator-library.sh
+
       - name: The Electron frames (PLAT-35's capture)
         # Its own Xvfb at -dpi 96; records the `calc` fixture when absent.
         run: nix develop .#devShells.x86_64-linux.default --command just plat35-capture-electron
 
       - name: Restore the GPUI window frames
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: plat35-gpui-window-frames
           path: build/plat35/gpui-window
@@ -93,7 +110,7 @@ jobs:
 
       - name: Upload the frames when the oracle fails
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: screen-oracle-frames
           path: |

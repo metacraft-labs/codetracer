@@ -39,6 +39,7 @@ on:
       - 'flake.lock'
       - 'scripts/test-sibling-cargo-locks.sh'
       - 'ci/test/sibling-cargo-locks-test.sh'
+      - 'nix/shells/cargo-locks.nix'
       - '.github/workflows/sibling-cargo-locks.yml'
   pull_request:
     branches-ignore: [agents]
@@ -49,6 +50,7 @@ on:
       - 'flake.lock'
       - 'scripts/test-sibling-cargo-locks.sh'
       - 'ci/test/sibling-cargo-locks-test.sh'
+      - 'nix/shells/cargo-locks.nix'
       - '.github/workflows/sibling-cargo-locks.yml'
   workflow_dispatch:
 
@@ -66,24 +68,19 @@ permissions:
 jobs:
   sibling-cargo-locks:
     # Dispatch accepts a ref, so enforce the same no-CI agent role manually.
-    if: ${{ github.ref != 'refs/heads/agents' }}
+    # And not for a pull request from a fork: this is our own machine.
+    if: ${{ github.ref != 'refs/heads/agents' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, linux, x64]  # CIP-5 nix job; H4: routed to GPU host gpu-server-001
-    timeout-minutes: 30
+    # Far more than the check needs: this shell is downloaded, not compiled.
+    timeout-minutes: 270
     name: Cargo.locks agree with the pinned trace-format
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout codetracer
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
+          persist-credentials: false
 
       - name: Setup dev env
         # BARE entries: `setup-dev-env` resolves them from this commit's own
@@ -91,17 +88,23 @@ jobs:
         # the check compares against (its checks 2 and 3 need that revision's
         # objects). Its `-nim` half comes with it: the two are one FFI
         # boundary, and the Rust half's build script reads the other.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
         with:
           env-flavor: nix
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           attic-cache: ${{ vars.ATTIC_CACHE }}
           siblings: |
             codetracer-trace-format
             codetracer-trace-format-nim
+
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.cargo-locks --command true
 
       - name: Fill the cargo registry index
         # The check re-resolves each lock OFFLINE, from the local registry
@@ -111,19 +114,19 @@ jobs:
         # "--locked was passed"; the committed locks are then restored, since
         # the check compares the committed bytes.
         #
-        # The restore runs with git hooks OFF. Entering the dev shell installs
-        # reprobuild's managed hooks into this checkout, and `git checkout --
-        # <paths>` fires post-checkout, which then runs whatever `repro` is
-        # on PATH. A runner without one skips it; the ephemeral runners carry
-        # /usr/local/bin/repro, whose post-checkout failed here with
-        # "repro hooks: error: No such file or directory" and failed the job
-        # (run 44495818924). A file restore needs no workspace
+        # The restore runs with git hooks OFF. A checkout can carry
+        # reprobuild's managed hooks (entering devShells.default installs
+        # them), and `git checkout -- <paths>` fires post-checkout, which then
+        # runs whatever `repro` is on PATH. A runner without one skips it; the
+        # ephemeral runners carry /usr/local/bin/repro, whose post-checkout
+        # failed here with "repro hooks: error: No such file or directory" and
+        # failed the job (run 44495818924). A file restore needs no workspace
         # reconciliation, so the job's verdict must not depend on which
         # runner it landed on.
         run: |
           set -euo pipefail
           for crate in src/db-backend src/backend-manager; do
-            nix develop .#devShells.x86_64-linux.default --command \
+            nix develop .#devShells.x86_64-linux.cargo-locks --command \
               cargo fetch --manifest-path "$crate/Cargo.toml"
           done
           git -c core.hooksPath=/dev/null \
@@ -132,5 +135,5 @@ jobs:
       - name: Check the sibling Cargo.locks
         # STRICT: a check that could not run is a failure here, not a SKIP.
         run: |
-          nix develop .#devShells.x86_64-linux.default --command \
+          nix develop .#devShells.x86_64-linux.cargo-locks --command \
             env CT_SIBLING_CARGO_LOCKS_STRICT=1 just test-sibling-cargo-locks

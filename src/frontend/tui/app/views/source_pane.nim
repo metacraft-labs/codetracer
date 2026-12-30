@@ -82,8 +82,19 @@ import ./wrap_rows
 from codetracer_embed import HorizontalView, setViewport, overflows, barModel,
   ScrubberModel, scrubberModel, ConditionHighlightSpan, ConditionHighlightKind,
   chkTrue, chkFalse, chkSkipped
+from codetracer_embed import LineNumbersMode, RenderWhitespace,
+  lineNumberLabel, showsLineNumbers, WhitespaceMark, whitespaceMarks, glyphOf,
+  SpaceGlyph, TabGlyph, AsciiSpaceGlyph, AsciiTabGlyph, bracketHighlight,
+  occurrenceRanges, bracketCellsOf, occurrenceCellsOf
+import ../../../styles/editor_mark_tokens
 
 export gutter, heatmap, inline_annotations, styled_row, highlighter, profile
+export LineNumbersMode, RenderWhitespace, lineNumberLabel, showsLineNumbers,
+  WhitespaceMark, whitespaceMarks, glyphOf, SpaceGlyph, TabGlyph,
+  AsciiSpaceGlyph, AsciiTabGlyph, bracketHighlight, occurrenceRanges,
+  bracketCellsOf, occurrenceCellsOf, WhitespaceMarkToken,
+  BracketMatchBorderToken, OccurrenceUnderlined, BracketMatchBold,
+  BracketMatchUnderlined
 
 type
   SourcePaneModel* = object
@@ -151,6 +162,16 @@ type
       ## mode): per line, the 1-based cell columns `[fromColumn, toColumn)`
       ## painted on the selection ground. `toColumn` past the line's end
       ## covers the line break, as a selection that continues does.
+    policy*: ColumnPolicy
+      ## The shown document's column policy (`EditingDocument.viewPolicy`:
+      ## its tab size, detected or configured). The zero value is the editing
+      ## core's default (`drawPolicy`).
+    lineNumbers*: LineNumbersMode
+      ## `editor.lineNumbers`, in the line-number gutter mode.
+    renderWhitespace*: RenderWhitespace
+    bracketCells*: seq[tuple[line, column: int]]
+    occurrences*: seq[tuple[line, fromColumn, toColumn: int]]
+      ## The editor's display marks, as `EditPaneModel`'s (`editor_display`).
     findMarks*: seq[tuple[line, fromColumn, toColumn: int; current: bool]]
       ## PLAT-70 Part C (Find-And-Incremental-Search.md §3.3 step 4): the find
       ## session's matches on the drawn lines (`find_vm.marksInWindow`), the
@@ -422,13 +443,23 @@ proc largestGutterNumber*(model: SourcePaneModel): int =
   of gutLineNumbers: model.totalLineCount
   of gutExecutionCounts: model.heat.largestCount()
 
-proc paneGutterWidth*(model: SourcePaneModel): int =
-  gutterWidth(gutterNumberWidth(largestGutterNumber(model)))
+proc paneNumberWidth*(model: SourcePaneModel): int =
+  ## The gutter's number field: none while `editor.lineNumbers` is off (in the
+  ## line-number mode; the heat map keeps its counts).
+  if model.gutterMode == gutLineNumbers and
+     not showsLineNumbers(model.lineNumbers): 0
+  else: gutterNumberWidth(largestGutterNumber(model))
 
-proc drawnWidth(raw: string): int =
+proc paneGutterWidth*(model: SourcePaneModel): int =
+  gutterWidth(model.paneNumberWidth)
+
+func drawPolicy*(model: SourcePaneModel): ColumnPolicy =
+  if model.policy.tabSize > 0: model.policy else: DefaultColumnPolicy
+
+proc drawnWidth(raw: string; policy = DefaultColumnPolicy): int =
   ## A line's width as the pane draws it: tabs expanded to the editing
   ## core's tab stops (`wrap.expandTabs`).
-  cellWidthOf(expandTabs(raw, DefaultColumnPolicy))
+  cellWidthOf(expandTabs(raw, policy))
 
 func caretCellColumn(model: SourcePaneModel): int =
   ## The caret's 1-based DRAWN column: the editing core's view column
@@ -451,7 +482,8 @@ proc maxAnnotationContentCols*(model: SourcePaneModel): int =
     if annotations.len > 0:
       let text = annotationText(annotations)
       if text.len > 0:
-        let width = drawnWidth(raw) + AnnotationGap + cellWidthOf(text)
+        let width = drawnWidth(raw, model.drawPolicy) + AnnotationGap +
+                    cellWidthOf(text)
         if width > result:
           result = width
 
@@ -603,7 +635,7 @@ proc sourceRowPlan*(model: SourcePaneModel; area: CellArea): seq[PaneRow] =
   let lineCount = if model.totalLineCount > 0: model.totalLineCount
                   else: model.firstHeldLine + model.heldLines.len - 1
   planPaneRows(model.viewportTop, lineCount, layout.bodyRows, cols,
-               DefaultColumnPolicy, model.sourceRowText, model.caretLine,
+               model.drawPolicy, model.sourceRowText, model.caretLine,
                (if model.caretLine > 0: model.caretCellColumn - 1 else: -1))
 
 proc sourceBarOf(model: SourcePaneModel; area: CellArea):
@@ -638,6 +670,44 @@ proc paintCellBand*(g: var StyledGrid; row, codeCol, codeW, left,
     g.restyle(row, codeCol + first - 1, last - first,
               proc(s: CellStyle): CellStyle = s.withBackground(role))
 
+proc paintCellMark*(g: var StyledGrid; row, codeCol, codeW, left,
+                    fromColumn, toColumn: int; bold, underline: bool) =
+  ## The editor display marks that keep the cells' colours and add an
+  ## attribute (`editor_mark_tokens`): an occurrence is underlined, a matching
+  ## bracket bold and underlined. 1-based line columns `[from, to)`, cut to
+  ## the code area as `paintCellBand` cuts.
+  if toColumn <= fromColumn: return
+  let first = max(1, fromColumn - left)
+  let last = min(codeW + 1, toColumn - left)
+  if last > first:
+    g.restyle(row, codeCol + first - 1, last - first,
+              proc(s: CellStyle): CellStyle =
+                var o = s
+                if bold: o.bold = true
+                if underline: o.underline = true
+                o)
+
+proc paintWhitespaceMarks*(g: var StyledGrid; row, codeCol, codeW, left: int;
+                           marks: openArray[WhitespaceMark]) =
+  ## `editor.renderWhitespace`'s glyphs (`editor_display.whitespaceMarks`) on
+  ## the cells their blanks are drawn on, in the whitespace role; a tab's
+  ## glyph on its first cell. `left` is the row's first view column.
+  for m in marks:
+    let c = m.column - left
+    if c < 0 or c >= codeW: continue
+    # A style naming no surface keeps the cell's (a selection's ground).
+    g.paint(row, codeCol + c,
+            g.glyphs.glyph(if m.tab: grWhitespaceTab else: grWhitespaceSpace),
+            CellStyle(role: srEditorWhitespace))
+
+proc selectedColumnsOn*(cells: openArray[tuple[line, fromColumn,
+                                               toColumn: int]];
+                        line: int): seq[tuple[a, b: int]] =
+  ## A line's selected view columns, 0-based `[a, b)`, from the panes'
+  ## 1-based selection cells (`editor_display.whitespaceMarks`' input).
+  for c in cells:
+    if c.line == line: result.add (c.fromColumn - 1, c.toColumn - 1)
+
 proc paintSourcePane*(g: var StyledGrid; area: CellArea;
                       model: SourcePaneModel;
                       cache: HighlighterCache = nil): SourcePaneScreen =
@@ -658,7 +728,7 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
   let layout = model.sourcePaneLayout(area)
   let gutW = layout.gutterWidth
   let codeW = layout.codeWidth
-  let numberWidth = gutterNumberWidth(largestGutterNumber(model))
+  let numberWidth = model.paneNumberWidth
   result.gutterWidth = gutW
   result.codeWidth = codeW
 
@@ -670,14 +740,15 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
     return
 
   # The syntax spans for the whole held window, once. `highlight` is the cached
-  # entry point; `highlightWindow` behind it is the parse.
+  # entry point; `highlightWindow` behind it is the parse. Its cells are
+  # counted at the tab size the text is drawn at (`editor.tabSize`).
   let file =
     if cache.isNil:
       highlightWindow(model.path, model.firstHeldLine, model.heldLines,
-                      model.entryContext)
+                      model.entryContext, model.drawPolicy.tabSize)
     else:
       cache.highlight(model.path, 0, "", model.firstHeldLine, model.heldLines,
-                      model.entryContext)
+                      model.entryContext, model.drawPolicy.tabSize)
 
   # PLAT-70: THE HORIZONTAL VIEW, at this pane's code width; the bar takes
   # the last row only while the content overflows (Horizontal-Overflow §4.7).
@@ -720,6 +791,9 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
     if model.gutterMode == gutExecutionCounts:
       spec.numberText = model.heat.heatCountText(line, g.glyphs)
       spec.numberStyle = model.heat.heatStyle(line)
+    else:
+      spec.numberText = lineNumberLabel(model.lineNumbers, line,
+                                        model.caretLine)
 
     var at = area.col
     # A continuation row draws no gutter: the line's number, mark and
@@ -749,8 +823,8 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
       # (`wrap.expandTabs`), the columns the caret, the selection cells and
       # the spans are stated in.
       let text =
-        if wrapped: rowCellsText(raw, pr, DefaultColumnPolicy, codeW)
-        else: cellSlice(expandTabs(raw, DefaultColumnPolicy), left, left + codeW)
+        if wrapped: rowCellsText(raw, pr, model.drawPolicy, codeW)
+        else: cellSlice(expandTabs(raw, model.drawPolicy), left, left + codeW)
       g.paint(row, codeCol, text, DefaultCellStyle)
       let shown = cellWidthOf(text)
       for span in file.spansForLine(line):
@@ -781,8 +855,9 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
         let condSpans = model.conditionSpansFor(line)
         for cspan in condSpans:
           if cspan.startCol >= 1 and cspan.endCol > cspan.startCol:
-            let startCell = cellOffsetAtByte(raw, cspan.startCol - 1)
-            let endCell = cellOffsetAtByte(raw, cspan.endCol - 1)
+            let tabSize = model.drawPolicy.tabSize
+            let startCell = cellOffsetAtByte(raw, cspan.startCol - 1, tabSize)
+            let endCell = cellOffsetAtByte(raw, cspan.endCol - 1, tabSize)
             let lo = codeCol + max(0, startCell - rowLeft)
             let hi = codeCol + min(shown, endCell - rowLeft)
             if hi > lo:
@@ -816,7 +891,7 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
       let annotations = if pr.isLast: model.annotationsAt(line, raw)
                         else: @[]
       if annotations.len > 0:
-        let rawWidth = drawnWidth(raw)
+        let rawWidth = drawnWidth(raw, model.drawPolicy)
         let visAnnotCol = rawWidth + AnnotationGap - left
         if visAnnotCol < codeW:
           let leftHidden = max(0, -visAnnotCol)
@@ -835,7 +910,8 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
                 g.paint(row, codeCol + max(0, visAnnotCol), fitted,
                         AnnotationStyle)
       if model.overflowMarkers and not wrapped:
-        paintOverflowMarkers(g, row, codeCol, drawnWidth(raw), view)
+        paintOverflowMarkers(g, row, codeCol, drawnWidth(raw, model.drawPolicy),
+                             view)
 
     if line == model.executionLine and line > 0:
       # §3.3.2's "background highlight on current active execution line",
@@ -891,6 +967,23 @@ proc paintSourcePane*(g: var StyledGrid; area: CellArea;
         paintCellBand(g, row, codeCol, bandW, rowLeft, m.fromColumn, m.toColumn,
                       (if m.current: srSurfaceFindMatchCurrent
                        else: srSurfaceFindMatch))
+    # The editor's display marks (`editor_display`), as the Edit pane draws
+    # them.
+    for o in model.occurrences:
+      if o.line == line:
+        paintCellMark(g, row, codeCol, bandW, rowLeft, o.fromColumn,
+                      o.toColumn, bold = not OccurrenceUnderlined,
+                      underline = OccurrenceUnderlined)
+    for b in model.bracketCells:
+      if b.line == line:
+        paintCellMark(g, row, codeCol, bandW, rowLeft, b.column, b.column + 1,
+                      bold = BracketMatchBold,
+                      underline = BracketMatchUnderlined)
+    if model.renderWhitespace != rwNone and model.holdsLine(line):
+      let marks = whitespaceMarks(model.heldTextAt(line), model.drawPolicy,
+                                  model.renderWhitespace,
+                                  selectedColumnsOn(model.selected, line))
+      paintWhitespaceMarks(g, row, codeCol, bandW, rowLeft, marks)
     for extra in model.extraCarets:
       if extra.line == line and extra.column - rowLeft >= 1 and
          extra.column - rowLeft <= codeW and
@@ -1026,7 +1119,7 @@ proc sourceClickTargetAt*(model: SourcePaneModel; area: CellArea;
   let annotations = if pr.isLast: model.annotationsAt(line, raw) else: @[]
   if annotations.len > 0:
     let left = view.leftCol
-    let rawWidth = drawnWidth(raw)
+    let rawWidth = drawnWidth(raw, model.drawPolicy)
     let visAnnotCol = rawWidth + AnnotationGap - left
     if visAnnotCol < codeW:
       let leftHidden = max(0, -visAnnotCol)

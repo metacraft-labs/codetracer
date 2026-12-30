@@ -82,6 +82,18 @@ CodeTracer's production native HCR path integrates with **Reprobuild**:
 
 ![Hot Code Reloading generation marker placed directly on the live timeline scrubber](/assets/img/hcr/hcr-reload-marker.png)
 
+## Commands that a launch configuration runs
+
+A configuration in the project's `.vscode/launch.json` can carry an `hcr` block. Its commands belong to the project, like its build tasks, and run on your computer with your rights:
+
+| Setting | When its command runs |
+| --- | --- |
+| `coordinator` | When you start the configuration. CodeTracer then also starts the program that the configuration names. |
+| `applyEditCommand` (with `applyEditInterpreter`, if set) | Each time you apply an edit to the running program. |
+| `applyOnSave: true` | Runs `applyEditCommand` at each save of a file in the project folder too, for as long as the session is open. |
+
+Opening a project doesn't start any of them. Read the `hcr` block of a project that you didn't write before you start its configuration.
+
 ## Language and state-migration notes
 
 - **Native (C, C++, Nim) via Reprobuild + MCR:** Supports function-level hot patching across code generations while keeping live heap state intact. Structural layout changes to existing live structs or global memory require a full restart (`Ctrl+R`).

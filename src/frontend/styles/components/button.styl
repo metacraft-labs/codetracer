@@ -128,6 +128,7 @@ ICON_STOP = embedurl('../../../public/resources/shared/build_stop.svg') // icons
 ICON_REC_AND_REPLAY = embedurl('../../../public/resources/shared/run_test_img.svg') // nav-icons=rec-and-replay
 ICON_COPY = embedurl('../../../public/resources/shared/copy.svg') // icons-lg=copy
 ICON_CLOSE_SM = embedurl('../../../public/resources/shared/close_sm.svg') // icons-lg=close-sm
+ICON_CLOSE_LG = embedurl('../../../public/resources/shared/close_lg.svg') // icons-lg=close-lg
 ICON_DELETE_CIRCLE = embedurl('../../../public/resources/shared/delete_circle.svg') // extended-icon-set type=delete-circle
 ICON_USER_CIRCLE = embedurl('../../../public/resources/shared/user_circle.svg') // extended-icon-set type=user-circle
 ICON_CODE_HIDDEN = embedurl('../../../public/resources/shared/code_icons_hidden.svg') // code-icons=hidden
@@ -1167,7 +1168,9 @@ tooltip-look()
   max-height: calc(100vh - 1rem)
   overflow-wrap: anywhere
   white-space: normal
-  transition: opacity 0.3s ease, visibility 0.3s ease
+  // The property list only: the `transition` shorthand here would reset the
+  // delay that the `:hover` rule above sets, and the tooltip would show at once.
+  transition-property: opacity, visibility
 
 
 // The value-origin button: "where did this value come from?".  It sits on

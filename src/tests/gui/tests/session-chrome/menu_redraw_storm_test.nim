@@ -145,6 +145,22 @@ proc hostIntact(sim: MenuChromeSim): bool =
 proc controlsHost(sim: MenuChromeSim): MockNode =
   findById(sim.shell, "isonim-debug-controls")
 
+proc debugShell(sim: MenuChromeSim): MockNode =
+  ## `#debug`: the host `ui/debug_toolbar` renders the command palette's
+  ## host into.
+  findById(sim.shell, "debug")
+
+proc mountPalette(sim: MenuChromeSim): MockNode =
+  ## What `requestDebugShellRender` and the panel host do once `#debug` is on
+  ## screen: the palette's host, with the palette's rows mounted in it.
+  let r = MockRenderer()
+  result = r.createElement("div")
+  r.setAttribute(result, "id", "commandPaletteComponent-0")
+  let row = r.createElement("div")
+  r.setAttribute(row, "class", "command-result")
+  r.appendChild(result, row)
+  r.appendChild(sim.debugShell, result)
+
 proc redraw(sim: MenuChromeSim; model: MenuShellModel;
             keyNavigation = false; owner = "session-0") =
   sim.redraws += 1
@@ -470,6 +486,56 @@ suite "a menu-shell rebuild must not replace the topbar host":
     check sim.controlsHost.id == host.id
     check sim.controlsHost.children[0].id == toolbar.id
     check sim.controlMounts == 1
+
+  test "the command palette's host survives a rebuild, never detached":
+    # `#debug` holds the command palette. A press on a palette row whose
+    # `mousedown` closes the menu (`ui/menu`'s outside-press listener, then a
+    # redraw) rebuilt the shell before the press reached the row; `mouseup`
+    # landed on the re-mounted palette's row and no `click` ran the command
+    # (word-wrap-toggles-for-the-session). Same property as the toolbar's
+    # host: the same node, still in the document throughout.
+    let sim = newMenuChromeSim()
+    sim.redraw(traceMenuModel("hello"))
+    let debug = sim.debugShell
+    check not debug.isNil
+    let palette = sim.mountPalette()
+    let row = palette.children[0]
+    # Focus on `#debug` itself: `MockRenderer` clears it only when that node
+    # is removed, so finding it still focused is "never detached".
+    let r = MockRenderer()
+    r.focus(debug)
+    check r.activeElement == debug
+
+    sim.redraw(traceMenuModel("hello", launchConfigs = 1))
+    check sim.shellRenders == 2
+    check sim.debugShell.id == debug.id
+    check sim.debugShell.children.len == 1
+    check sim.debugShell.children[0].id == palette.id
+    check sim.debugShell.children[0].children[0].id == row.id
+    check r.activeElement == debug
+
+  test "the pre-fix rebuild replaces the palette's host — the arm for the check above":
+    let sim = newMenuChromeSim(preserveHost = false)
+    sim.redraw(traceMenuModel("hello"))
+    let debug = sim.debugShell
+    discard sim.mountPalette()
+    sim.redraw(traceMenuModel("hello", launchConfigs = 1))
+    check sim.shellRenders == 2
+    check sim.debugShell.id != debug.id
+    check sim.debugShell.children.len == 0
+
+  test "both kept hosts keep their places among the shell's children":
+    proc order(sim: MenuChromeSim): seq[string] =
+      for child in sim.shell.children:
+        result.add child.attributes.getOrDefault("id", "")
+    let sim = newMenuChromeSim()
+    sim.redraw(traceMenuModel("hello"))
+    discard sim.mountPalette()
+    let before = sim.order
+    check "isonim-debug-controls" in before
+    check "debug" in before
+    sim.redraw(traceMenuModel("hello", launchConfigs = 1))
+    check sim.order == before
 
   test "a host that is genuinely gone is re-created and re-mounted":
     # The preservation must not become a refusal to recover: when something

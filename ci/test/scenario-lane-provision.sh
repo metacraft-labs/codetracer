@@ -9,8 +9,8 @@
 # the codetracer checkout. What the job does not build here: `ct` and
 # replay-server (build-once's src/build-debug-repro, restored from the
 # ct-build job, where the stages and the Playwright binding look first), and
-# ct-native-replay, ct_gfx_player and ct-mcr (restored from the
-# visual-replay-tools job, or built by ci/test/visual-replay-tools.sh).
+# ct-native-replay, ct_gfx_player and ct-mcr (built by
+# ci/test/visual-replay-tools.sh).
 #
 #   beam    the BEAM recorder in its target/debug, with elixir and erl from
 #           ITS dev shell appended to $GITHUB_PATH (codetracer's dev shell
@@ -51,11 +51,13 @@
 #           finds a recorder on PATH or through its
 #           CODETRACER_<NAME>_RECORDER_PATH (src/common/paths.nim); the
 #           variables are appended to $GITHUB_ENV for the lane's step. The
-#           lane's cargo-build-sbf, solc and anvil come from codetracer's dev
-#           shell, which the lane step runs in. Cairo's corelib comes from the
+#           lane's cargo-build-sbf, solc and anvil come from codetracer's `full`
+#           dev shell, which the lane step runs in. Cairo's corelib comes from the
 #           Cairo recorder's own scripts/fetch-cairo-corelib.sh (CAIRO_CORELIB_DIR).
 set -euo pipefail
 ws="$(cd .. && pwd)"
+# shellcheck source=ci/lib/recorder-lock-sibling.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/recorder-lock-sibling.sh"
 
 beam() {
 	# shellcheck disable=SC2016 # expanded by the inner bash, in the recorder's shell
@@ -113,6 +115,8 @@ provide_instrument() {
 }
 
 hcr() {
+	local quietly
+	quietly="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib" && pwd)/build-quietly.sh"
 	local rev="${HCR_ENGINE_REV:?the codetracer-godot revision}"
 	local engine="$ws/codetracer-engine-godot"
 	local bin="$engine/bin/godot.linuxbsd.template_debug.x86_64.hcrgpu"
@@ -136,7 +140,7 @@ hcr() {
 	fi
 	# shellcheck disable=SC2016 # expanded by the inner bash, in the flame demo's shell
 	(cd "$ws/codetracer-flame-demo" && git submodule update --init --depth 1 third_party/godot-cpp &&
-		nix develop --no-write-lock-file --command bash -c '
+		"$quietly" "the flame demo's extension" nix develop --no-write-lock-file --command bash -c '
 			set -euo pipefail
 			cmake -S gdextension -B gdextension/build-hcr -DCMAKE_BUILD_TYPE=RelWithDebInfo \
 				-DGODOTCPP_TARGET=template_debug -DGODOTCPP_BUILD_PROFILE="$PWD/gdextension/build_profile.json" \
@@ -149,32 +153,6 @@ hcr() {
 	test -d "$ws/codetracer-flame-demo/.godot"
 }
 
-# sibling_from_recorder_lock <recorder repo> <sibling>: check the sibling out
-# beside the recorder at the revision the RECORDER's own repro.lock pins. The
-# Cardano recorder builds against ../aiken by path (its Cargo.toml), which the
-# lane never cloned ("failed to read .../aiken/crates/aiken-lang/Cargo.toml",
-# run 46242607127); its lock is the one home of that revision.
-sibling_from_recorder_lock() {
-	local recorder="$1" sibling="$2" lock rev url dir
-	lock="$ws/$recorder/repro.lock"
-	rev="$(grep -o "{ name = \"$sibling\", coord_kind[^}]*" "$lock" 2>/dev/null |
-		sed -n 's/.*revision = "\([0-9a-f]\{40\}\)".*/\1/p' | head -n 1)"
-	url="$(grep -o "{ name = \"$sibling\", coord_kind[^}]*" "$lock" 2>/dev/null |
-		sed -n 's/.*url = "\([^"]*\)".*/\1/p' | head -n 1)"
-	if [ -z "$rev" ] || [ -z "$url" ]; then
-		echo "scenario-lane-provision: $recorder's repro.lock pins no $sibling" >&2
-		return 1
-	fi
-	dir="$ws/$sibling"
-	if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)" != "$rev" ]; then
-		mkdir -p "$dir"
-		git -C "$dir" init -q
-		git -C "$dir" fetch -q --depth 1 "$url" "$rev"
-		git -C "$dir" checkout -q --force FETCH_HEAD
-	fi
-	echo "$sibling at $rev (from $recorder's repro.lock)"
-}
-
 recorders() {
 	local repos=() name repo bin
 	IFS=, read -r -a names <<<"${SCENARIO_LANE_RECORDERS-solana,polkavm,evm}"
@@ -185,7 +163,7 @@ recorders() {
 	local failed=()
 	for repo in "${repos[@]}"; do
 		echo "=== $repo"
-		if [ "$repo" = codetracer-cardano-recorder ] && ! sibling_from_recorder_lock "$repo" aiken; then
+		if [ "$repo" = codetracer-cardano-recorder ] && ! sibling_from_recorder_lock "$ws" "$repo" aiken; then
 			failed+=("$repo (its aiken sibling)")
 			continue
 		fi

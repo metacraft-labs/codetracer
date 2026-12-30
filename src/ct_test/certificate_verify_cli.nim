@@ -86,6 +86,7 @@ import certificate_content_id_native
 import certificate_store
 import certificate_store_roots_native
 import certificate_verification
+import ../common/git_args
 import ../ct/launch/project_definitions_dir
 
 const
@@ -215,8 +216,7 @@ proc git(host: ContentIdHost; cwd: string; args: openArray[string]): GitReply =
   ## purpose — inside a hook, ``GIT_INDEX_FILE`` names the index being
   ## committed — and ``GIT_OPTIONAL_LOCKS=0`` keeps git from refreshing an
   ## index while answering.
-  host.git(GitCall(argv: @["git"] & @args, cwd: cwd,
-                   env: @[("GIT_OPTIONAL_LOCKS", "0")]))
+  readGit(host, cwd, args, @[("GIT_OPTIONAL_LOCKS", "0")])
 
 proc oneLine(reply: GitReply): string =
   result = reply.stdout

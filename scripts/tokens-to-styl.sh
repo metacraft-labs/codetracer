@@ -565,10 +565,22 @@ def emit_nim(out_file):
         for path, hexes in block_rows:
             variable = re.sub(r"([a-z])([A-Z])", r"\1-\2", path).replace("/", "-").lower()
             styl.append(f"{variable} = {hexes[default_mode]}")
+        # D-142: the panels that colour code themselves (Instructions, Shader
+        # Debug) paint a comment in the editor's own comment colour, as the
+        # terminal and GPUI panes already do, so these rules are emitted too.
+        styl_rules = [(path, hexes) for _ident, path, hexes in editor
+                      if path[len("editor-theme/rule/"):] in STYL_RULE_SCOPES
+                      and path.startswith("editor-theme/rule/")]
+        def styl_name(path):
+            return re.sub(r"([a-z])([A-Z])", r"\1-\2", path).replace("/", "-").replace(".", "-").lower()
+        for path, hexes in styl_rules:
+            styl.append(f"{styl_name(path)} = {hexes[default_mode]}")
         styl.append('if COLOR_MODE is defined and COLOR_MODE == "Light"')
         for path, hexes in block_rows:
             variable = re.sub(r"([a-z])([A-Z])", r"\1-\2", path).replace("/", "-").lower()
             styl.append(f"  {variable} = {hexes[1]}")
+        for path, hexes in styl_rules:
+            styl.append(f"  {styl_name(path)} = {hexes[1]}")
         (OUT_DIR / "editor-theme.styl").write_text("\n".join(styl) + "\n", encoding="utf-8")
         index = OUT_DIR / "index.styl"
         index.write_text(index.read_text(encoding="utf-8") + '@import "editor-theme.styl"\n', encoding="utf-8")
@@ -609,6 +621,10 @@ def emit_nim(out_file):
     Path(out_file).parent.mkdir(parents=True, exist_ok=True)
     Path(out_file).write_text("\n".join(lines), encoding="utf-8")
     print(f"[OK] wrote      : {Path(out_file).resolve()}")
+
+STYL_RULE_SCOPES = ("comment", "comment.doc")
+  # Editor token rules also given to the stylesheets (`editor-theme-rule-*` in
+  # editor-theme.styl), for panels that colour code without Monaco (D-142).
 
 EDITOR_THEME_FILES = {"Dark": "codetracerDark.json", "Light": "codetracerWhite.json"}
   # Which Monaco theme document is which design-system mode: the pair

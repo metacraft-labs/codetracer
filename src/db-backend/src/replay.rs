@@ -381,6 +381,14 @@ pub trait ReplaySession: std::fmt::Debug {
 
     fn current_step_id(&mut self) -> StepId;
 
+    /// The steps where Reverse Continue and Continue end when nothing stops
+    /// them: the step the recording opens on and its last source step.
+    /// `None` when the session doesn't know them (a recreated replay) or the
+    /// recording has no steps.
+    fn record_limits(&mut self) -> Option<(StepId, StepId)> {
+        None
+    }
+
     /// Enumerate the processes captured in this trace.
     ///
     /// Multi-process traces (fork / exec) record multiple processes; this

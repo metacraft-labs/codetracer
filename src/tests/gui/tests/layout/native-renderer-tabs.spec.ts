@@ -126,6 +126,11 @@ for (const deploymentMode of ["electron", "web"] as const) {
         await settled(ctPage, true);
         for (const step of steps) {
           reference.results.push(await step.run(ctPage, electronApp));
+          // Move to a corner so the tooltip system restores any title attribute
+          // it temporarily removed: on pointerdown it only hides the tooltip box
+          // (not the title), so a hover-and-click leaves title="" until the
+          // pointer moves to another element and leave() fires.
+          await ctPage.mouse.move(1, 1);
           await still(ctPage, true);
           reference.shots.push(await snapshot(ctPage, true));
         }
@@ -142,6 +147,7 @@ for (const deploymentMode of ["electron", "web"] as const) {
         for (let i = 0; i < steps.length; i++) {
           const result = await steps[i].run(ctPage, electronApp);
           expect(result, `${steps[i].name}: the step's own result`).toEqual(reference.results[i]);
+          await ctPage.mouse.move(1, 1);
           await still(ctPage, true);
           expectSame(await snapshot(ctPage, true), reference.shots[i], steps[i].name);
         }

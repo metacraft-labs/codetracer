@@ -323,7 +323,7 @@ else
 fi
 
 # The About dialog's license notices, where the terminal looks beside its
-# bin/ (viewmodel/viewmodels/about_vm.nim, `noticesCandidates`).
+# bin/ (viewmodel/host/native_notices.nim, `noticesCandidates`).
 mkdir -p "$BUNDLE_DIR/share/codetracer"
 cp "$ROOT_DIR/resources/third-party-notices.json" "$BUNDLE_DIR/share/codetracer/"
 

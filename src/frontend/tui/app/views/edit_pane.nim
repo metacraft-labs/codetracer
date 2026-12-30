@@ -169,6 +169,16 @@ type
     wrapPolicy*: ColumnPolicy
       ## The editing document's column policy, so the pane breaks rows where
       ## the core's display motions do.
+    lineNumbers*: LineNumbersMode
+      ## `editor.lineNumbers` (`editor_display.lineNumberLabel`).
+    renderWhitespace*: RenderWhitespace
+      ## `editor.renderWhitespace` (`editor_display.whitespaceMarks`).
+    bracketCells*: seq[tuple[line, column: int]]
+      ## The matching-bracket highlight's two brackets, 1-based line and view
+      ## column (`editor_display.bracketHighlight`), boxed.
+    occurrences*: seq[tuple[line, fromColumn, toColumn: int]]
+      ## The occurrence highlight's ranges (`editor_display.occurrenceRanges`),
+      ## 1-based view columns `[from, to)`.
 
   EditPaneScreen* = object
     ## One painted pane, plus the counts a test asserts on. Same shape as
@@ -270,8 +280,13 @@ type
       ## 1-based view column of the text, 0 on the gutter.
     pixelColumn*: float
 
+proc paneNumberWidth*(model: EditPaneModel): int =
+  ## The gutter's number field: none while `editor.lineNumbers` is off.
+  if not showsLineNumbers(model.lineNumbers): 0
+  else: gutterNumberWidth(max(1, model.lineCount))
+
 proc paneGutterWidth*(model: EditPaneModel): int =
-  gutterWidth(gutterNumberWidth(max(1, model.lineCount)))
+  gutterWidth(model.paneNumberWidth)
 
 proc editWrapColumns*(model: EditPaneModel; area: CellArea): int =
   ## The view columns a display row holds in the pane painted into `area`
@@ -474,7 +489,7 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
     return
 
   let gw = paneGutterWidth(model)
-  let numberWidth = gutterNumberWidth(max(1, model.lineCount))
+  let numberWidth = model.paneNumberWidth
   result.gutterWidth = gw
   result.codeWidth = max(0, area.width - gw)
 
@@ -517,14 +532,20 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
       let line = firstVisible + i
       if line >= 1 and line <= model.lineCount:
         window.add model.lineAt(line)
+  # The cells are counted at the tab size the text is drawn at (a model
+  # built by hand carries no policy: the default).
+  let tab = if model.wrapPolicy.tabSize > 0: model.wrapPolicy.tabSize
+            else: DefaultColumnPolicy.tabSize
   let file =
     if model.spansProvided:
       FileHighlight(mode: hmNone, firstLine: model.spansFrom,
                     lines: model.spans)
     elif cache.isNil:
-      highlightWindow(model.path, firstVisible, window)
+      highlightWindow(model.path, firstVisible, window,
+                      tabSize = tab)
     else:
-      cache.highlight(model.path, 0, "", firstVisible, window)
+      cache.highlight(model.path, 0, "", firstVisible, window,
+                      tabSize = tab)
 
   # SOFT WRAP: the rows to draw, from the plan every read-back walks
   # (`editRowPlan`); unwrapped, one row per line from the top, as always.
@@ -555,6 +576,7 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
     else:
       var spec = initGutterLineSpec(
         line = line, numberWidth = numberWidth, mark = markFor(model, line),
+        numberText = lineNumberLabel(model.lineNumbers, line, model.caretLine),
         isExecutionLine = false, numberStyle = EditLineNumberStyle)
       spec.hinted = line == model.hintLine
       # THE EXECUTION POINTER IS NOT DRAWN, and the flags above are how: both
@@ -679,6 +701,23 @@ proc paintEditPane*(g: var StyledGrid; area: CellArea; model: EditPaneModel;
                         m.toColumn,
                         (if m.current: srSurfaceFindMatchCurrent
                          else: srSurfaceFindMatch))
+      # The editor's display marks (`editor_display`): occurrences of the
+      # word at the caret, the matching brackets, and rendered whitespace.
+      for o in model.occurrences:
+        if o.line == line:
+          paintCellMark(g, row, codeCol, bandW, rowLeft, o.fromColumn,
+                        o.toColumn, bold = not OccurrenceUnderlined,
+                        underline = OccurrenceUnderlined)
+      for b in model.bracketCells:
+        if b.line == line:
+          paintCellMark(g, row, codeCol, bandW, rowLeft, b.column,
+                        b.column + 1, bold = BracketMatchBold,
+                        underline = BracketMatchUnderlined)
+      if model.renderWhitespace != rwNone:
+        let marks = whitespaceMarks(model.lineAt(line), model.wrapPolicy,
+                                    model.renderWhitespace,
+                                    selectedColumnsOn(model.selected, line))
+        paintWhitespaceMarks(g, row, codeCol, bandW, rowLeft, marks)
   if bar.shown:
     # §4.7: the last row, one cell high, over the code columns; the gutter's
     # cells of the row are left to the editor's ground.

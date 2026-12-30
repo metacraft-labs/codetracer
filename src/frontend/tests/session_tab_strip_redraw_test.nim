@@ -21,8 +21,8 @@
 ## makes) and the window's `data` from `types`, over jsdom's DOM. No stand-in:
 ## `legacy_loop_dom_bootstrap` supplies the import-time Monaco models the
 ## legacy UI tree builds when it loads, as for the other renderer suites.
-## jsdom has no layout, so the strip's width reads 0 and every tab is shown
-## (`visibleTabCapacity`).
+## jsdom has no layout, so every width reads 0, and a strip without room
+## holds no tab (`captionStripWebFitOf`): the suite gives it its width.
 ##
 ## Lane: `renderer-dom` (`nim js -d:ctRenderer`, run by `jsdom-run.mjs`).
 ## Without `-d:nodejs` `std/unittest` cannot set the exit status, so this
@@ -77,6 +77,9 @@ echo ""
 echo "[Suite] the session strip and the redraws around a press"
 
 block:
+  requestSessionTabsRender(data)
+  setClientWidth(document.getElementById(cstring"session-tab-bar"), 900)
+  dispatchWindowResize()
   requestSessionTabsRender(data)
   let pressed = plus()
   ck not pressed.isNil, "the strip draws its \"+\""

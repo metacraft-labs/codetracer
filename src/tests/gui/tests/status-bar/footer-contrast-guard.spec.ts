@@ -42,7 +42,7 @@
  * guard's list, two thirds of which only exist after a local `just
  * build-once`.  They paint this bar from DIFFERENT palettes: the light theme
  * sets `COLOR_MODE = "Light"`, so every design-token colour in the bar takes
- * the design system's Light value (`#f8f6f2` ground where the dark theme has
+ * the design system's Light value (`#e4e2df` ground where the dark theme has
  * `#1b1b1b`).  `verify_the_light_theme_paints_the_light_palette` states that;
  * the light run's per-theme check holds it to AA except for the pairs the
  * design system itself fails, which are filed and COUNTED in
@@ -101,18 +101,12 @@ const THEMES = [
  * The light theme's footer pairs that the DESIGN SYSTEM fails: its Light text
  * tiers on its Light grounds, filed in `DESIGN_SYSTEM_CONTRAST_ISSUE`. COUNTED
  * — see `lib/light-theme-contrast.ts`. Measured with the light build of
- * `default_white_theme_electron.css`; the ground is `ui/surface/primary/default`
- * Light (#f8f6f2) unless a row says otherwise.
+ * `default_white_theme_electron.css`; the ground is `ui/surface/base/canvas`
+ * Light unless a row says otherwise.
  */
-const LIGHT_FILED_PAIRS: readonly FiledLightPair[] = [
-  { selector: "#status-base #stable-status", ratio: 3.05, measured: "ui/text/success/primary #16a34a, 3.05:1" },
-  { selector: "#status-base .disconnected-status", ratio: 3.30, measured: "ui/text/warning/primary #ea580c, 3.30:1" },
-  {
-    selector: "#status-base .auto-hide-strip-tab:not(.active) .auto-hide-strip-tab-label",
-    ratio: 2.76,
-    measured: "ui/text/primary/label-subtle #8e8778 on ui/surface/base/panel #e6e2db, 2.76:1",
-  },
-];
+// None left: the darker light-theme text colours of December 2026 bring all
+// three filed pairs over the threshold.
+const LIGHT_FILED_PAIRS: readonly FiledLightPair[] = [];
 
 /**
  * The built stylesheet is the artefact under test, so it is resolved by
@@ -283,9 +277,9 @@ test.describe("status bar contrast (WCAG 1.4.3 / 1.4.11)", () => {
   }
 
   test("verify_the_light_theme_paints_the_light_palette", async ({ page }) => {
-    // The light theme's bar sits on the design system's LIGHT surface and the
-    // dark theme's on its Dark one — the same token, `ui/surface/primary/
-    // default`, in each mode. Until the light theme set `COLOR_MODE`, both
+    // The light theme's bar sits on the design system's Light canvas and the
+    // dark theme's on its Dark `ui/surface/primary/default` (status_bar.styl,
+    // `#status-base`). Until the light theme set `COLOR_MODE`, both
     // builds painted this bar identically dark; this is the assertion that
     // it no longer does, and that the light run above is measuring a
     // different surface rather than the dark one twice.
@@ -298,7 +292,7 @@ test.describe("status bar contrast (WCAG 1.4.3 / 1.4.11)", () => {
     }
     expect(grounds).toEqual({
       [THEMES[0]]: designTokenHex(repoRoot, "dtColorsUiSurfacePrimaryDefault", "Dark"),
-      [THEMES[1]]: designTokenHex(repoRoot, "dtColorsUiSurfacePrimaryDefault", "Light"),
+      [THEMES[1]]: designTokenHex(repoRoot, "dtColorsUiSurfaceBaseCanvas", "Light"),
     });
   });
 

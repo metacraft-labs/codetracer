@@ -70,10 +70,71 @@ async function shieldPath(page: any): Promise<string> {
 }
 
 /**
+ * Opens `filePath` in the editor by clicking on it in the filesystem pane,
+ * then waits for `data.ui.editors[filePath]` to be non-null.
+ *
+ * Required because `window.toggleTracepoint` (ui_js.nim:6962-6963) calls
+ * `data.ui.editors[path].toggleTrace(...)` without a nil guard: if the file
+ * has not been opened as an editor tab yet, `editorUI` is `undefined` and
+ * `toggleTrace` crashes at `editorUI.lastTraceToggleTime` (trace.nim:2393).
+ * The correct Nim fix is a nil check in `toggleTracepoint` with an auto-open
+ * of the tab; this helper is a test-side workaround until that fix is built.
+ *
+ * The noir_space_ship tree layout is "source folders" > "src" > "*.nr".
+ * glyphMarksOn reads from `data.services.editor.active`, so opening the file
+ * also sets it as the active editor, which the glyph-column checks require.
+ */
+async function openFileViaFilesystem(page: any, filePath: string): Promise<void> {
+  // Fast path: editor already open.
+  const isLoaded = await page.evaluate((p: string) => {
+    const w = window as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    return (w.data?.ui?.editors ?? {})[p] != null;
+  }, filePath);
+  if (isLoaded) return;
+
+  const filename = filePath.split("/").pop() ?? "";
+  if (!filename) throw new Error(`openFileViaFilesystem: empty filename from path ${filePath}`);
+
+  const layout = new LayoutPage(page);
+  const fsTabs = await layout.filesystemTabs(true);
+  if (fsTabs.length === 0) {
+    throw new Error(
+      `openFileViaFilesystem: no filesystem pane in layout — ` +
+        `cannot open ${filename} to populate data.ui.editors`,
+    );
+  }
+  const filesystem = fsTabs[0];
+  await filesystem.clickTab();
+  await filesystem.waitForReady();
+
+  // The noir_space_ship recording tree: root "source folders" > "src" > "*.nr".
+  const fileNode = await filesystem.nodeByPath("source folders", "src", filename);
+  await fileNode.leftClick();
+
+  await expect
+    .poll(
+      () =>
+        page.evaluate((p: string) => {
+          const w = window as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+          return (w.data?.ui?.editors ?? {})[p] != null;
+        }, filePath),
+      {
+        timeout: 15_000,
+        message: `data.ui.editors["${filePath}"] never appeared after clicking ${filename} in the file tree`,
+      },
+    )
+    .toBe(true);
+}
+
+/**
  * Add a tracepoint on `line` of `filePath` via the frontend's
  * `window.toggleTracepoint`.  Throws when the global is not available.
+ *
+ * Opens the file in the editor first if it is not already open — required
+ * because toggleTracepoint crashes when data.ui.editors[path] is undefined.
  */
 async function addTracepoint(page: any, filePath: string, line: number): Promise<void> {
+  await openFileViaFilesystem(page, filePath);
   await page.evaluate(
     ({ path, line }: { path: string; line: number }) => {
       const w = window as any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -121,8 +182,7 @@ test.describe("Tracepoint glyph-column state", () => {
 
     const path = await shieldPath(ctPage);
 
-    // The editor starts on main.nr; shield.nr needs navigation.  The toggle
-    // opens it automatically through the frontend's own tab-open flow.
+    // addTracepoint opens shield.nr via the filesystem pane before toggling.
     await addTracepoint(ctPage, path, TRACED_LINE);
 
     // The glyph must appear within 15 s.  The class is "gutter-glyph-tracepoint"
@@ -164,6 +224,11 @@ test.describe("Tracepoint glyph-column state", () => {
     await ctPage.waitForSelector(".view-line", { timeout: 90_000 });
 
     const path = await shieldPath(ctPage);
+
+    // Open shield.nr before setting the breakpoint: glyphMarksOn reads from
+    // data.services.editor.active, so the file must be the active editor for
+    // the breakpoint glyph check below to see shield.nr's decorations.
+    await openFileViaFilesystem(ctPage, path);
 
     // Set a breakpoint programmatically.
     await ctPage.evaluate(

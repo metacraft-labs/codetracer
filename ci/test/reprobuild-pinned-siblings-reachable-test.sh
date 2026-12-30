@@ -187,7 +187,7 @@ if bash "$script" "$root" 2>"$tmp/err5"; then
 else
 	not_ok "5: the step failed: $(cat "$tmp/err5")"
 fi
-if grep '^::warning::' "$tmp/err5" | grep -q "recorder.*${revs[2]:0:12}" && grep '^::warning::' "$tmp/err5" | grep -q "recorder.*${gone:0:12}"; then
+if grep -q "^::warning::.*recorder.*${revs[2]:0:12}" "$tmp/err5" && grep -q "^::warning::.*recorder.*${gone:0:12}" "$tmp/err5"; then
 	ok "5: both pins are named with their recipe"
 else
 	not_ok "5: the warnings do not name the pins: $(cat "$tmp/err5")"

@@ -72,7 +72,7 @@ static NODE_NAMES: Lazy<HashMap<Lang, NodeNames>> = Lazy::new(|| {
         NodeNames {
             if_conditions: vec!["if".to_string()],
             else_conditions: vec!["elsif".to_string(), "else".to_string()],
-            loops: vec!["while".to_string(), "until".to_string()],
+            loops: vec!["while".to_string(), "until".to_string(), "for".to_string()],
             branches_body: vec!["then".to_string(), "call".to_string()],
             branches: vec!["then".to_string(), "call".to_string()],
             functions: vec!["method".to_string()],
@@ -537,6 +537,9 @@ static NODE_NAMES: Lazy<HashMap<Lang, NodeNames>> = Lazy::new(|| {
 pub struct FileInfo {
     loop_shapes: Vec<LoopShape>,
     position_loops: HashMap<Position, LoopShapeId>,
+    /// The line each loop's `body` node starts on, keyed like
+    /// `position_loops`, for the loops whose header spans several lines.
+    loop_body_first: HashMap<Position, Position>,
     variables: HashMap<Position, Vec<String>>,
     functions: HashMap<Position, Vec<(String, Position, Position)>>,
     source_code: String,
@@ -557,6 +560,7 @@ impl FileInfo {
         FileInfo {
             loop_shapes: vec![LoopShape::default()],
             position_loops: HashMap::new(),
+            loop_body_first: HashMap::new(),
             variables: HashMap::new(),
             functions: HashMap::new(),
             file_lines: vec!["".to_string()],
@@ -1477,6 +1481,16 @@ impl ExprLoader {
         }
 
         None
+    }
+
+    /// The line of the first statement in a body node (comments skipped),
+    /// if it has one.
+    #[cfg(feature = "syntax-highlight")]
+    fn first_statement_line(body: &Node) -> Option<Position> {
+        let mut cursor = body.walk();
+        body.named_children(&mut cursor)
+            .find(|child| child.kind() != "comment")
+            .map(|child| Position((child.start_position().row + 1) as i64))
     }
 
     #[cfg(feature = "syntax-highlight")]
@@ -2873,18 +2887,39 @@ impl ExprLoader {
                 self.loop_index = 1;
             }
         } else if NODE_NAMES[&lang].loops.contains(&node.kind().to_string()) && start != end {
-            self.register_loop(start, end, path)
+            let body_first = if lang == Lang::RubyDb {
+                // A Ruby loop is registered at its body's first statement.
+                node.child_by_field_name("body")
+                    .and_then(|body| Self::first_statement_line(&body))
+            } else {
+                // Where the body begins, when the header is written over
+                // several lines; see `loop_body_first`.
+                node.child_by_field_name("body")
+                    .map(|body| self.get_first_line(&body))
+                    .filter(|body_first| body_first.0 > start.0 + 1)
+            };
+            // A Ruby loop with no statement in its body has no line to mark
+            // a pass by: it is not registered, rather than at a line that is
+            // not its body's (its `end`, a comment).
+            if lang != Lang::RubyDb || body_first.is_some() {
+                self.register_loop(start, end, path, body_first)
+            }
         } else if lang == Lang::RubyDb && node.kind() == "call" {
+            // Any block may run several times (`times`, `loop`, `each`,
+            // `map`, `upto`, a project's own iterators), and the parser
+            // cannot know how often a method calls its block: each run of a
+            // block is a pass. A block that runs once is a loop of one pass.
+            // A block on one line has no line of its own to mark a pass by,
+            // and is left as it is.
             if let Some(block_node) = node.child_by_field_name("block")
-                && let Some(method_node) = node.child_by_field_name("method")
+                && let Some(body_first) = block_node
+                    .child_by_field_name("body")
+                    .and_then(|body| Self::first_statement_line(&body))
+                && body_first.0 > self.get_first_line(&block_node).0
             {
-                let row = method_node.start_position().row + 1;
-                let method_name = self.extract_expr(&method_node, path, row);
-                if method_name == "each" {
-                    let start = self.get_first_line(&block_node);
-                    let end = self.get_last_line(&block_node);
-                    self.register_loop(start, end, path);
-                }
+                let start = self.get_first_line(&block_node);
+                let end = self.get_last_line(&block_node);
+                self.register_loop(start, end, path, Some(body_first));
             }
         } else if NODE_NAMES[&lang].if_conditions.contains(&node.kind().to_string()) {
             self.extract_branches(node, &start, path, &NO_BRANCH_ID);
@@ -3182,14 +3217,20 @@ impl ExprLoader {
         // && !file_info.active_loops.contains(start)
     }
 
-    pub fn register_loop(&mut self, start: Position, end: Position, path: &PathBuf) {
+    pub fn register_loop(&mut self, start: Position, end: Position, path: &PathBuf, body_first: Option<Position>) {
         let lang = self.get_current_language(path);
-        // Ruby blocks begin at their first body line. Rust's parsed start is
+        // The Ruby recorder does not step on a loop's or block's header again
+        // from its body, so a Ruby loop is registered at its body's first
+        // statement (`body_first`), which runs at every pass, or at the line
+        // after the header when that is not known. Rust's parsed start is
         // already the loop header: the first body statement may have no
         // executable stop, so shifting there can hide the loop entirely.
-        let offset = if lang == Lang::RubyDb { 1 } else { 0 };
+        let start_with_offset = if lang == Lang::RubyDb {
+            body_first.unwrap_or(Position(start.0 + 1))
+        } else {
+            start
+        };
         info!("current lang: {lang:?}");
-        let start_with_offset = Position(start.0 + offset);
         if self.is_new_loop_shape(&start_with_offset, &self.processed_files[path]) {
             info!("new loop shape: {start_with_offset:?}");
             let loop_shape = LoopShape::new(
@@ -3210,7 +3251,42 @@ impl ExprLoader {
                 .unwrap()
                 .position_loops
                 .insert(start_with_offset, loop_shape.base);
+            if let Some(body_first) = body_first.filter(|_| lang != Lang::RubyDb) {
+                self.processed_files
+                    .get_mut(path)
+                    .unwrap()
+                    .loop_body_first
+                    .insert(start_with_offset, body_first);
+            }
         }
+    }
+
+    /// The first line of the body of the loop whose header is `header`, when
+    /// the header is written over several lines (`for i in range(` / `n):`).
+    /// CPython reports such a header as `10, 11, 10` before the first pass:
+    /// the lines from the header to the one before the body are all the
+    /// header. It is the line the grammar's `body` node starts on: for a
+    /// brace language that is the line of the opening `{`, which may still
+    /// hold header text (`i++) {`). `None` when that is the header's own line
+    /// or the next one, and for a loop the parser did not register.
+    pub fn loop_body_first(&self, header: Position, path: &PathBuf) -> Option<Position> {
+        self.processed_files
+            .get(path)
+            .and_then(|file| file.loop_body_first.get(&header))
+            .copied()
+    }
+
+    /// The lines of the header of the loop registered at `first`, as
+    /// `first .. body_first` (the body's first line, or the line after the
+    /// header when it is written on one line). `None` for a loop without a
+    /// header the recorder steps on: a Ruby loop or block, registered at its
+    /// body's first statement.
+    pub fn loop_header_lines(&self, first: Position, path: &PathBuf) -> Option<std::ops::Range<i64>> {
+        if self.get_current_language(path) == Lang::RubyDb {
+            return None;
+        }
+        let body_first = self.loop_body_first(first, path).map_or(first.0 + 1, |b| b.0);
+        Some(first.0..body_first)
     }
 
     // line: &Line
@@ -5200,6 +5276,85 @@ fn compute_reward(stake: u128, rate: u128) -> u128 {
     fn get_current_language_maps_php_extension() {
         let loader = ExprLoader::reading_host(CoreTrace::default());
         assert_eq!(loader.get_current_language(Path::new("src/pricing.php")), Lang::Php);
+    }
+
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn a_loop_header_over_several_lines_knows_where_its_body_begins() {
+        let py = "def f(n):\n    t = 0\n    for k in range(\n            n):\n        t += k\n    while (t > 0 and\n           n > 0):\n        t -= 1\n    for j in range(n):\n        t += j\n    return t\n";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("loops.py");
+        std::fs::write(&path, py).unwrap();
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
+        loader.load_file(&path).expect("load loops.py");
+        let body: Vec<Option<i64>> = [3, 6, 9]
+            .iter()
+            .map(|&h| {
+                assert!(
+                    loader.get_loop_shape(Position(h), &path).is_some(),
+                    "no loop at line {h}"
+                );
+                loader.loop_body_first(Position(h), &path).map(|b| b.0)
+            })
+            .collect();
+        // A header of one line has no span to record.
+        assert_eq!(body, vec![Some(5), Some(8), None]);
+    }
+
+    /// Every Ruby block that spans lines is a loop, registered at its first
+    /// statement (the line the recorder steps on at every run of the block),
+    /// and so is a `for`; a block on one line is not.
+    #[cfg(feature = "syntax-highlight")]
+    #[test]
+    fn ruby_blocks_and_for_loops_are_registered_at_their_first_statement() {
+        let rb = "\
+def f(items)
+  total = 0
+  items.each do |v|
+    # a comment
+    total += v
+  end
+  items.map { |v| v * 2 }
+  3.times do |i|
+    total += i
+  end
+  for i in
+      0..2
+    total += i
+  end
+  loop do
+    break
+  end
+  [1].each do |v| total += v end
+  items.select {
+    |v| v > 1
+  }
+  while total < 0
+  end
+  items.each do |v|
+    # nothing
+  end
+  for v in items
+    # nothing
+  end
+  total
+end
+";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("blocks.rb");
+        std::fs::write(&path, rb).unwrap();
+        let mut loader = ExprLoader::reading_host(CoreTrace::default());
+        loader.load_file(&path).expect("load blocks.rb");
+        // Loops with an empty body or only a comment are not loops.
+        let registered: Vec<i64> = (1..=32)
+            .filter(|&line| loader.get_loop_shape(Position(line), &path).is_some())
+            .collect();
+        assert_eq!(registered, vec![5, 9, 13, 16, 20]);
+        let ends: Vec<i64> = registered
+            .iter()
+            .map(|&line| loader.get_loop_shape(Position(line), &path).unwrap().last.0)
+            .collect();
+        assert_eq!(ends, vec![6, 10, 14, 17, 21], "each loop ends at its block's end");
     }
 
     #[cfg(feature = "syntax-highlight")]

@@ -86,7 +86,8 @@ proc runWithRestart(
       let program = if viaDispatchTable:
           recordArgs[0]
         else:
-          let binary = build(recordArgs[0], "", nimcachePath)
+          let binary = build(recordArgs[0], "", nimcachePath,
+                             kindKnown = lang != LangUnknown)
           binary
 
       recordedTrace = record(lang=extension,

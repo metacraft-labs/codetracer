@@ -171,14 +171,14 @@ readonly BOOTSTRAP_URL_PREFIX="https://raw.githubusercontent.com/metacraft-labs/
 readonly BOOTSTRAP_REVISION_BINDING='CODETRACER_GIT_BOOTSTRAP_REVISION: ${{ github.sha }}'
 
 # --- Section 5's needles ----------------------------------------------------
-# The function that owns the system-scoped opt-in, and the two `git config`
+# The function that owns the opt-in in the account's own configuration, and the two `git config`
 # argument vectors it must run, quoted as PowerShell source. Asserting the
 # DECLARATION FORM rather than the bare word `longpaths` is deliberate: the
 # word already appears in this script's own comments and in the job-scoped
 # environment channel, so a bare grep is green before the fix exists.
-readonly LONGPATHS_FUNCTION="Enable-CodeTracerGitSystemLongPaths"
-readonly LONGPATHS_SET_FORM='@("config", "--system", "--replace-all", "core.longpaths", "true")'
-readonly LONGPATHS_GET_FORM='@("config", "--system", "--get", "core.longpaths")'
+readonly LONGPATHS_FUNCTION="Enable-CodeTracerGitGlobalLongPaths"
+readonly LONGPATHS_SET_FORM='@("config", "--global", "--replace-all", "core.longpaths", "true")'
+readonly LONGPATHS_GET_FORM='@("config", "--global", "--get", "core.longpaths")'
 # The comparison that turns the read-back into a gate. `-cne` is PowerShell's
 # case-sensitive inequality; git writes the canonical lowercase `true`.
 readonly LONGPATHS_READBACK_GUARD='-cne "true"'
@@ -193,10 +193,10 @@ readonly LONGPATHS_READBACK_GUARD='-cne "true"'
 # point that declares the seam and never uses it, and by one that invokes it
 # after returning. Both of those mutations survived exactly that reading.
 readonly BOOTSTRAP_ENTRY_FUNCTION="Ensure-CodeTracerGitForCheckout"
-# `$EnableSystemLongPaths` and `$git` are PowerShell variables quoted verbatim.
+# `$EnableGlobalLongPaths` and `$git` are PowerShell variables quoted verbatim.
 # shellcheck disable=SC2016
-readonly BOOTSTRAP_ENTRY_INVOCATION='& $EnableSystemLongPaths $git.Path'
-readonly BOOTSTRAP_ENTRY_SEAM_DEFAULT="Enable-CodeTracerGitSystemLongPaths -GitPath"
+readonly BOOTSTRAP_ENTRY_INVOCATION='& $EnableGlobalLongPaths $git.Path'
+readonly BOOTSTRAP_ENTRY_SEAM_DEFAULT="Enable-CodeTracerGitGlobalLongPaths -GitPath"
 readonly BOOTSTRAP_ENTRY_RETURN='return [PSCustomObject]@{'
 # Floors for the two scans section 5 performs. Both exist so that a stripper or
 # an extractor that stopped matching FAILS here instead of reporting "no
@@ -848,21 +848,21 @@ done
 #   * the environment channel is process state. It reaches git processes that
 #     are launched with it intact, which is every git a `run:` step of this job
 #     spawns.
-#   * the system configuration is a FILE. Every git process on the machine
-#     reads it, whatever environment it was handed and whoever its parent is.
+#   * the global configuration is a FILE, the runner account's ~/.gitconfig.
+#     Every git process of the account reads it, in each submodule's repository
+#     too. actions/checkout copies it to its temporary HOME first.
 #
 # `actions/checkout` is a node action with its own git invocation, not a child
 # of the bootstrap, and the submodule processes underneath it are two more
-# levels removed again. The system scope is the channel that does not depend on
+# levels removed again. The global scope is the channel that does not depend on
 # any of that plumbing surviving.
 #
 # What is asserted, against the committed script rather than against a mock:
 #
 #   a. The two `git config` argument vectors are present in CODE (comments
-#      stripped), in the `--system` scope, with the value `true`.
+#      stripped), in the `--global` scope, with the value `true`.
 #   b. The value is READ BACK and the script fails when it is not `true`. A
-#      `git config` that exits 0 without persisting -- an unwritable system
-#      config, a scope the runner's account cannot reach -- would otherwise
+#      `git config` that exits 0 without persisting would otherwise
 #      leave the job to fail minutes later, in the checkout, with the original
 #      "Filename too long".
 #   c. Neither the write nor the read-back is swallowed: no `SilentlyContinue`
@@ -876,13 +876,13 @@ done
 #      assumed.
 #
 # NOT PROVEN HERE: that git accepts the write on a real eph-win-x64 runner.
-# `--system` writes into the git installation's own config, and whether the
-# runner account may do so is a property of that host. The read-back is the
+# `--global` writes ~/.gitconfig of the runner account, and whether the account
+# may do so is a property of that host. The read-back is the
 # part of that question this repository can answer, and it answers it at the
 # earliest step of the job rather than in the middle of a checkout.
 # ---------------------------------------------------------------------------
 echo
-echo "system-scoped long-path opt-in"
+echo "long-path opt-in in the account's configuration"
 
 # Full-line comments are prose, not configuration -- the same rule section 4
 # already applies to `uses:`. The floor asserted immediately below is what
@@ -900,26 +900,26 @@ else
 		"'not found' for reasons that have nothing to do with the contract."
 fi
 
-# How many lines of CODE mention the system scope at all. Two are required (the
+# How many lines of CODE mention the global scope at all. Two are required (the
 # write and the read-back); asserting the count before asserting the forms
 # means a fix that collapsed to a single unverified write is visible as such.
-system_scope_lines="$(printf '%s\n' "$bootstrap_code" | grep -cF -- '"--system"' || true)"
-if [ "$system_scope_lines" -ge 2 ]; then
-	ok "the bootstrap configures git's --system scope on $system_scope_lines lines of code"
+global_scope_lines="$(printf '%s\n' "$bootstrap_code" | grep -cF -- '"--global"' || true)"
+if [ "$global_scope_lines" -ge 2 ]; then
+	ok "the bootstrap configures git's --global scope on $global_scope_lines lines of code"
 else
-	fail "the bootstrap configures git's --system scope on at least 2 lines of code" \
-		"found $system_scope_lines. The opt-in has to be written AND read back," \
+	fail "the bootstrap configures git's --global scope on at least 2 lines of code" \
+		"found $global_scope_lines. The opt-in has to be written AND read back," \
 		"and both halves name the scope. Anything less is either missing or" \
-		"unverified. Note that a --local or --global opt-in does not help: the" \
+		"unverified. Note that a --local opt-in does not help: the" \
 		"deep paths are inside submodules, and a submodule is its own repository" \
 		"with its own config, cloned by a process that never reads the" \
 		"superproject's."
 fi
 
 if grep -qF -- "$LONGPATHS_SET_FORM" <<<"$bootstrap_code"; then
-	ok "the bootstrap enables core.longpaths in the system scope"
+	ok "the bootstrap enables core.longpaths in the global scope"
 else
-	fail "the bootstrap enables core.longpaths in the system scope" \
+	fail "the bootstrap enables core.longpaths in the global scope" \
 		"expected the literal argument vector" \
 		"  $LONGPATHS_SET_FORM" \
 		"in code (not in a comment). Without core.longpaths, git refuses paths" \
@@ -929,9 +929,9 @@ else
 fi
 
 if grep -qF -- "$LONGPATHS_GET_FORM" <<<"$bootstrap_code"; then
-	ok "the bootstrap reads the system core.longpaths value back"
+	ok "the bootstrap reads the global core.longpaths value back"
 else
-	fail "the bootstrap reads the system core.longpaths value back" \
+	fail "the bootstrap reads the global core.longpaths value back" \
 		"expected the literal argument vector" \
 		"  $LONGPATHS_GET_FORM" \
 		"in code (not in a comment). A write that is not read back can report" \
@@ -1117,7 +1117,7 @@ done
 # six per Windows job, six fixed OS-mutation safety assertions, four
 # fixed dev-env-flavor assertions (site count, no matrix-hidden Windows leg,
 # one direct, one via composite), two per dev-env site, and ten fixed
-# long-path assertions (code-line floor, system-scope line count, the write
+# long-path assertions (code-line floor, global-scope line count, the write
 # form, the read-back form, the function-body floor, the read-back guard, no
 # suppression, ordering inside the entry point, the seam's default, and the
 # jobs that run the bootstrap), plus the timeout section: one for its own

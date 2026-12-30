@@ -373,12 +373,13 @@ suite "CODETRACER_HOME — the sweeps":
     const fixtures = "src/tests/gui/lib/fixtures.ts"
     let lines = codeLines(readFile(repoRoot / fixtures), repoRoot / fixtures)
     for needle in ["process.env.CODEX_HOME = guiTestCodexHome;",
-                   "env.CODEX_HOME = guiTestCodexHome;"]:
+                   "env.CODEX_HOME = guiTestCodexHome;",
+                   "process.env.PATH = `${agentDir}${path.delimiter}"]:
       let present = lines.anyIt(needle in it)
       if not present:
         checkpoint(fixtures & " no longer contains `" & needle & "`: every " &
-          "GUI launch would start codex-acp against the developer's real " &
-          "Codex login and session list.")
+          "GUI launch would start the real codex-acp, or start it against " &
+          "the developer's own Codex login and session list.")
       check present
 
   test "B2: every config.nims under src/ keeps its tree isolated":

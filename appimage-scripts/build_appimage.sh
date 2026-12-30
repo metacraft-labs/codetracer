@@ -62,20 +62,11 @@ EOF
 
 # ruby recorder — prefer sibling repo, fall back to submodule (deprecated)
 WORKSPACE_ROOT="$(cd "${ROOT_PATH}/.." 2>/dev/null && pwd)"
-if [ -d "${WORKSPACE_ROOT}/codetracer-ruby-recorder" ]; then
-	cp -Lr "${WORKSPACE_ROOT}/codetracer-ruby-recorder" "${APP_DIR}/"
-elif [ -d "${ROOT_PATH}/libs/codetracer-ruby-recorder" ]; then
-	cp -Lr "${ROOT_PATH}/libs/codetracer-ruby-recorder" "${APP_DIR}/"
-else
-	echo "WARNING: codetracer-ruby-recorder not found; AppImage will lack Ruby tracing support"
-fi
-
-# Make the ruby recorder discoverable via PATH (in ${APP_DIR}/bin/)
-if [ -x "${APP_DIR}/codetracer-ruby-recorder/gems/codetracer-ruby-recorder/bin/codetracer-ruby-recorder" ]; then
-	ln -sf "../codetracer-ruby-recorder/gems/codetracer-ruby-recorder/bin/codetracer-ruby-recorder" "${APP_DIR}/bin/codetracer-ruby-recorder"
-fi
-
 CURRENT_NIX_SYSTEM=$(nix eval --impure --raw --expr 'builtins.currentSystem')
+RUBY_RECORDER_NATIVE=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.ruby-recorder-native")
+bash "${ROOT_PATH}"/appimage-scripts/bundle_ruby_recorder.sh "${APP_DIR}" "${RUBY_RECORDER_NATIVE}" \
+	"${WORKSPACE_ROOT}/codetracer-ruby-recorder" "${ROOT_PATH}/libs/codetracer-ruby-recorder"
+
 CURRENT_ARCH=$(uname -m)
 
 # Copy over needed Nim libs
@@ -97,8 +88,6 @@ nix build "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.libzip"
 
 LIBZIP=$(nix eval --raw "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.libzip.out")
 cp -L "${LIBZIP}"/lib/libzip.so.5 "${APP_DIR}"/lib
-
-nix build "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.curl"
 
 OPENSSL=$(nix eval --raw "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.openssl.out")
 cp -L "${OPENSSL}"/lib/libssl.so.3 "${APP_DIR}"/lib
@@ -177,8 +166,10 @@ chmod +x "${APP_DIR}/bin/ctags"
 # shellcheck disable=SC2046
 cp -n $(lddtree -l "${APP_DIR}/bin/ctags" | grep -v glibc | grep /nix) "${APP_DIR}"/lib
 
-# curl
-cp -L "$(which curl)" "${APP_DIR}/bin/curl"
+# curl, with the brotli it links, and node below: the versions CodeTracer ships
+# (nix/packages/shipped-runtimes.nix), never whichever the dev shell has.
+SHIPPED_CURL=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.curl^bin")
+cp -L "${SHIPPED_CURL}"/bin/curl "${APP_DIR}/bin/curl"
 chmod +x "${APP_DIR}/bin/curl"
 # shellcheck disable=SC2046
 cp -n $(lddtree -l "${APP_DIR}/bin/curl" | grep -v glibc | grep /nix) "${APP_DIR}"/lib
@@ -195,7 +186,8 @@ fi
 ls -al "${APP_DIR}"/lib
 
 # node
-cp -L "$(which node)" "${APP_DIR}/bin/node"
+SHIPPED_NODEJS=$(nix build --no-link --print-out-paths "${ROOT_PATH}#packages.${CURRENT_NIX_SYSTEM}.shipped-nodejs")
+cp -L "${SHIPPED_NODEJS}"/bin/node "${APP_DIR}/bin/node"
 chmod +x "${APP_DIR}/bin/node"
 
 # shellcheck disable=SC2046
@@ -213,6 +205,8 @@ chmod -R 777 "${APP_DIR}"
 
 cp "${ROOT_PATH}/src/helpers.js" "${APP_DIR}/src/helpers.js"
 cp "${ROOT_PATH}/src/helpers.js" "${APP_DIR}/helpers.js"
+
+python3 "${ROOT_PATH}/scripts/check-shipped-renderer.py" "${APP_DIR}/ui.js"
 
 cp "${ROOT_PATH}/src/frontend/index.html" "${APP_DIR}/src/index.html"
 cp "${ROOT_PATH}/src/frontend/index.html" "${APP_DIR}/index.html"
@@ -625,12 +619,20 @@ done
 # starts it.
 sh "${ROOT_PATH}"/scripts/release/ct-stage-completion.sh "${APP_DIR}/usr/share" "${APP_DIR}/AppRun"
 
+# Each bundled recorder records a program, or there is no package. On the
+# finished tree: the library paths are rewritten and the wrappers are in place.
+# The .deb and .rpm carry this tree (scripts/release/ct-build-packages.sh).
+bash "${ROOT_PATH}"/appimage-scripts/check_recorders.sh "${APP_DIR}"
+
 # Measure the staged tree before it is sealed. This is the only moment the
 # artefact's contents are readable without unpacking a squashfs: `cleanup` on
 # EXIT deletes ${APP_DIR}. The guard reports the RESOLVED Electron version and
 # every package outside the production dependency closure, by name, and fails
 # the build rather than publishing a signed artefact nobody has looked inside.
 bash "${ROOT_PATH}"/ci/test/electron-supply-chain.sh "${APP_DIR}"
+
+# The versions of Node.js, Electron and brotli, read from the staged programs.
+python3 "${ROOT_PATH}"/ci/test/shipped-runtimes.py --need node,electron,brotli "${APP_DIR}"
 
 APPIMAGE_ARCH=$CURRENT_ARCH
 if [[ $APPIMAGE_ARCH == "aarch64" ]]; then

@@ -54,8 +54,9 @@ fn a_late_answer_is_never_returned_for_the_next_query() {
     let _ = std::fs::remove_file(&socket_path);
     let listener = UnixListener::bind(&socket_path).expect("bind worker socket");
 
-    // The worker: answers the first query two seconds late (past the one
-    // second timeout), and every later query at once.
+    // The worker: answers the question every session starts with (whether it
+    // can interrupt a motion), then the first query two seconds late (past
+    // the one second timeout), and every later query at once.
     let server = thread::spawn(move || {
         let Ok((stream, _)) = listener.accept() else {
             return;
@@ -64,6 +65,10 @@ fn a_late_answer_is_never_returned_for_the_next_query() {
         let mut reader = BufReader::new(stream);
         let mut index = 0;
         let mut line = String::new();
+        if reader.read_line(&mut line).is_err() || writer.write_all(b"false\n").is_err() {
+            return;
+        }
+        line.clear();
         while reader.read_line(&mut line).map(|n| n > 0).unwrap_or(false) {
             if index == 0 {
                 thread::sleep(Duration::from_secs(2));

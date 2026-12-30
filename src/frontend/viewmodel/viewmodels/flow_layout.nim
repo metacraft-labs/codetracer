@@ -96,6 +96,9 @@ const
     ## No step of the current flow window satisfies the query. Mirrors
     ## `ui/flow.nim`'s `NO_STEP_COUNT`, restated rather than imported because
     ## that constant lives in an `include`d module of the desktop types.
+  NoPass* = -1
+    ## No pass of a loop: it has none selected, or its selected pass ran in
+    ## another pass of a loop around it.
 
   FirstIterationIndex* = 0
     ## Mirrors `FLOW_ITERATION_START`; see `flow_loop_math`'s header for why
@@ -656,6 +659,17 @@ type
     functionFirst*: int
     functionLast*: int
 
+  FlowStopPlace* = object
+    ## Where the debugger stands, as far as `sameCallAsWindow` compares it.
+    key*: string
+      ## The function call (`Location.key`); "" where the engine names none.
+    path*: string
+    functionFirst*, functionLast*: int
+      ## The function's lines, 0 where the engine knows none.
+    rrTicks*: int
+      ## 0 in a recording without ticks.
+    line*: int
+
   FlowLayoutWindow* = object
     ## Everything a placement decision needs about one loaded flow window.
     ##
@@ -1036,6 +1050,235 @@ func iterationStepAt*(window: FlowLayoutWindow;
         return entry.stepCount
       return NoStep
   NoStep
+
+func passStepForLine*(window: FlowLayoutWindow;
+                      loopIndex, iteration, line, intervalStep: int): int =
+  ## The step whose values stand beside `line` while pass `iteration` of loop
+  ## `loopIndex` is selected, given `intervalStep`, the step the line's own
+  ## tick search chose (`stepIndexForTicks`).
+  ##
+  ## The pass's own step when the pass ran the line. When it did not, and the
+  ## line is one of THIS loop's lines (the interval step is this loop's),
+  ## `NoStep`: the pass has no value for the line, and the interval step is a
+  ## step of ANOTHER pass, usually the previous one. Showing it put a wrong
+  ## value beside the code, where the rule is "not available, never wrong"
+  ## (Omniscience-Flow.md, "A loop line the selected pass did not run"): a
+  ## line after a `continue`, an arm the pass did not take, a pass the walker
+  ## split. A line outside the loop keeps its interval step, and so does a
+  ## selection that names no pass of the window.
+  if loopIndex < 0 or loopIndex >= window.loops.len:
+    return intervalStep
+  if iteration < 0 or iteration >= window.loops[loopIndex].iterationSteps.len:
+    return intervalStep
+  let own = window.iterationStepAt(loopIndex, iteration, line)
+  if own != NoStep:
+    return own
+  if intervalStep >= 0 and intervalStep < window.steps.len and
+     window.steps[intervalStep].loopIndex == loopIndex:
+    # A step of this very pass on a line no table of the loop names: the
+    # check that ended an inner loop, which the replay server gives to the
+    # round it ran in without entering it in a table. It is this pass's
+    # value; `beforeItsLoopEnded` holds it back until the debugger has
+    # passed it.
+    if window.steps[intervalStep].iteration == iteration and
+       window.steps[intervalStep].line == line:
+      return intervalStep
+    return NoStep
+  intervalStep
+
+func sameCallAsWindow*(window: FlowLayoutWindow;
+                       previous, next: FlowStopPlace): bool =
+  ## Whether `next` is a stop in the function call `window` was loaded for at
+  ## `previous`, so that the window can stay and only its selection moves.
+  ##
+  ## Different keys are different calls: two calls of one function share their
+  ## lines, and a caller's ticks span every call it makes. An equal key proves
+  ## less, since the emulator's is only the call's depth, so the function's
+  ## lines are compared too, if they are known for both. Known for one of them
+  ## only, these are two functions (a script's top level has no lines), unless
+  ## the engine gave both one key: a top level that stands on the `def` line of
+  ## a function reports that function's lines. What is left goes by the ticks
+  ## or the lines the window covers.
+  if previous.path != next.path:
+    return false
+  let keyed = previous.key.len > 0 and next.key.len > 0
+  if keyed and previous.key != next.key:
+    return false
+  if previous.functionFirst > 0 and next.functionFirst > 0:
+    return previous.functionFirst == next.functionFirst and
+           previous.functionLast == next.functionLast
+  if not keyed and (previous.functionFirst > 0 or next.functionFirst > 0):
+    return false
+  if window.steps.len == 0:
+    return false
+  let at = if next.rrTicks != 0: next.rrTicks else: next.line
+  var first = high(int)
+  var last = low(int)
+  for step in window.steps:
+    let covered = if next.rrTicks != 0: step.rrTicks else: step.line
+    first = min(first, covered)
+    last = max(last, covered)
+  at in first .. last
+
+func tickInSelectedEnclosingPasses(window: FlowLayoutWindow;
+                                   loopIndex, ticks: int;
+                                   selectedPass: openArray[int]): bool =
+  ## Whether trace tick `ticks` lies in the selected pass of every loop that
+  ## encloses loop `loopIndex` (see `inSelectedEnclosingPasses`).
+  let inner = window.loops[loopIndex]
+  for k, outer in window.loops:
+    if k == loopIndex or k >= selectedPass.len or
+       outer.first > inner.first or inner.last > outer.last or
+       (outer.first == inner.first and outer.last == inner.last):
+      continue
+    let pass = selectedPass[k]
+    if pass < 0 or pass >= outer.rrTicksForIterations.len:
+      continue
+    if Tick(ticks) < outer.rrTicksForIterations[pass]:
+      return false
+    if pass + 1 < outer.rrTicksForIterations.len and
+       Tick(ticks) >= outer.rrTicksForIterations[pass + 1]:
+      return false
+  true
+
+func inSelectedEnclosingPasses*(window: FlowLayoutWindow; loopIndex, step: int;
+                                selectedPass: openArray[int]): bool =
+  ## Whether `step`, chosen through a pass of loop `loopIndex`, lies within
+  ## the selected pass of every loop that encloses that loop (by source
+  ## lines). `selectedPass[k]` is loop `k`'s selected pass, or a negative
+  ## number when it has none.
+  ##
+  ## A nested loop that did not run in the selected pass of an enclosing loop
+  ## still has passes of its own, from earlier passes of the enclosing loop,
+  ## and its own selection is the last of them begun before the debugger's
+  ## position. Its step is then another pass's value; the line shows nothing
+  ## instead (Omniscience-Flow.md, "A loop line the selected pass did not
+  ## run"). A pass spans `[rrTicksForIterations[i], rrTicksForIterations[i+1])`,
+  ## the last to the end of the loop.
+  if loopIndex < 0 or loopIndex >= window.loops.len or
+     step < 0 or step >= window.steps.len:
+    return true
+  window.tickInSelectedEnclosingPasses(
+    loopIndex, window.steps[step].rrTicks, selectedPass)
+
+func shownPass*(window: FlowLayoutWindow; loopIndex: int;
+                selectedPass: openArray[int]): int =
+  ## The pass of loop `loopIndex` whose values the editor shows:
+  ## `selectedPass[loopIndex]`, or `NoPass` when that pass did not run within
+  ## the selected pass of every loop around it. A nested loop that the
+  ## selected outer pass skipped keeps the last pass of an EARLIER outer pass
+  ## as its own selection; its lines show nothing instead of that pass's
+  ## values (`inSelectedEnclosingPasses` is the same rule for one step).
+  if loopIndex < 0 or loopIndex >= window.loops.len or
+     loopIndex >= selectedPass.len:
+    return NoPass
+  let pass = selectedPass[loopIndex]
+  if pass < 0 or pass >= window.loops[loopIndex].rrTicksForIterations.len:
+    return NoPass
+  let began = int(window.loops[loopIndex].rrTicksForIterations[pass])
+  if window.tickInSelectedEnclosingPasses(loopIndex, began, selectedPass):
+    pass
+  else:
+    NoPass
+
+func selectionWithPass*(window: FlowLayoutWindow; loopIndex, pass: int;
+                        selectedPass: openArray[int]): seq[int] =
+  ## `selectedPass` once the user has chosen pass `pass` of loop `loopIndex`:
+  ## every loop around it moves to the pass the chosen one ran in.
+  ##
+  ## A nested loop's passes are numbered through all passes of the loops
+  ## around it, so its control reaches passes of other outer passes. Without
+  ## moving those loops along, `shownPass` finds the chosen pass outside the
+  ## selected outer one, and its lines show nothing until the debugger has
+  ## arrived there. A pass the window does not have changes nothing.
+  result = @selectedPass
+  if loopIndex < 0 or loopIndex >= window.loops.len or
+     loopIndex >= result.len or
+     pass < 0 or pass >= window.loops[loopIndex].rrTicksForIterations.len:
+    return
+  result[loopIndex] = pass
+  let inner = window.loops[loopIndex]
+  for k, outer in window.loops:
+    if k == loopIndex or k >= result.len or
+       outer.first > inner.first or inner.last > outer.last or
+       (outer.first == inner.first and outer.last == inner.last):
+      continue
+    for outerPass, began in outer.rrTicksForIterations:
+      if began <= inner.rrTicksForIterations[pass]:
+        result[k] = outerPass
+
+func loopControlStep*(window: FlowLayoutWindow; loopIndex, pass: int): int =
+  ## The step a loop's control is built from while pass `pass` is selected:
+  ## the pass's own step on the loop's registered line, else the last one an
+  ## earlier pass has there, else the first there is, else `NoStep`.
+  ##
+  ## Not the line's tick search: once the debugger has left the loop, that
+  ## search lands on the check that ended it, which belongs to no pass of
+  ## this loop (`beforeItsLoopEnded`), and the loop was left without its
+  ## control and its body without values.
+  if loopIndex < 0 or loopIndex >= window.loops.len:
+    return NoStep
+  let line = window.loops[loopIndex].registeredLine
+  result = window.iterationStepAt(loopIndex, pass, line)
+  if result != NoStep:
+    return
+  var bestPass = -1
+  for stepCount, step in window.steps:
+    if step.loopIndex != loopIndex or step.line != line:
+      continue
+    if result == NoStep or (step.iteration <= pass and step.iteration > bestPass):
+      result = stepCount
+      bestPass = step.iteration
+
+func innermostLoopAt*(window: FlowLayoutWindow; line: int): int =
+  ## The narrowest loop that has `line` among its lines, or `-1`. Reads the
+  ## loops in place: a `let` of one copies all its steps on the JS backend.
+  result = -1
+  var narrowest = high(int)
+  for k in 1 ..< window.loops.len:
+    let first = window.loops[k].first
+    let last = window.loops[k].last
+    if first > 0 and first <= line and line <= last and last - first < narrowest:
+      narrowest = last - first
+      result = k
+
+func linesOfSeveralLoops*(window: FlowLayoutWindow): seq[int] =
+  ## The lines of a loop that also have a step which is not that loop's:
+  ## every line of a header over several lines that the check which ended the
+  ## loop reached (`beforeItsLoopEnded`), and two loops written on one line.
+  ## No single loop's pass decides what stands beside such a line.
+  var innermost: Table[int, int]
+  for k in 0 ..< window.steps.len:
+    let line = window.steps[k].line
+    if line notin innermost:
+      innermost[line] = window.innermostLoopAt(line)
+    if innermost[line] > 0 and innermost[line] != window.steps[k].loopIndex and
+       line notin result:
+      result.add line
+
+func beforeItsLoopEnded*(window: FlowLayoutWindow; stepCount, stopTicks: int): bool =
+  ## Whether step `stepCount` must not be shown yet with the debugger at
+  ## `stopTicks`: it is the check that ended a loop, and the debugger has not
+  ## passed it.
+  ##
+  ## The replay server takes that check out of the loop: it is no round of
+  ## the loop, so its steps belong to the round of the loop around it, or to
+  ## no loop. It is then the one step that lies on a line of a loop it does
+  ## not belong to, after that loop first began. A reader that
+  ## shows a step regardless of where the debugger is (the tick search clamps
+  ## a position before a line's first step to that step; the values outside
+  ## every loop and an enclosing round's values are shown for the whole
+  ## window) would otherwise show the check while the debugger is still
+  ## inside the loop, or before it.
+  if stepCount < 0 or stepCount >= window.steps.len:
+    return false
+  let step = window.steps[stepCount]
+  if step.rrTicks <= stopTicks:
+    return false
+  let innermost = window.innermostLoopAt(step.line)
+  innermost > 0 and innermost != step.loopIndex and
+    window.loops[innermost].rrTicksForIterations.len > 0 and
+    Tick(step.rrTicks) >= window.loops[innermost].rrTicksForIterations[0]
 
 func firstBodyStepForIteration*(window: FlowLayoutWindow;
                                 loopIndex, iteration: int): int =
@@ -1469,6 +1712,8 @@ func computeFlowLayout*(window: FlowLayoutWindow;
 
     for stepIndex in group.stepCounts:
       let step = window.steps[stepIndex]
+      if window.beforeItsLoopEnded(stepIndex, locationTicks):
+        continue
       if step.loopIndex > 0 and step.loopIndex < window.loops.len:
         if step.iteration != selectedFor(step.loopIndex):
           continue
@@ -2922,4 +3167,3 @@ proc passAtTick*(window: FlowLayoutWindow; ticks: int): int =
       latest = i
   if latest >= 0:
     result = passOfStep(window, window.steps[latest])
-

@@ -156,8 +156,8 @@ proc commandWithNixShell(command, runTool: string;
     var args = @["nix", "shell"]
     for pkg in nixPackages:
       args.add "nixpkgs#" & pkg
-    args.add @["-c", "sh", "-lc", command]
-    return commandLine(args)
+    args.add @["-c", "/bin/sh", "-lc", command]
+    return toolWord("nix") & " " & commandLine(args[1 .. ^1])
   command
 
 proc runShellCommand*(spec: M12FallbackSpec; scope: TestScope;
@@ -218,7 +218,7 @@ proc unsupportedSingle*(spec: M12FallbackSpec; scope: TestScope;
         scope.file)],
     value: @[])
 
-proc fallbackRun*(spec: M12FallbackSpec; scope: TestScope): ProviderResult[
+proc fallbackRunWithTools(spec: M12FallbackSpec; scope: TestScope): ProviderResult[
     seq[TestEvent]] {.gcsafe.} =
   if scope.kind == tskSingle:
     return unsupportedSingle(spec, scope, "single-test execution")
@@ -229,7 +229,7 @@ proc fallbackRun*(spec: M12FallbackSpec; scope: TestScope): ProviderResult[
       spec.fileCommand(scope.projectRoot, scope.file)
   runShellCommand(spec, scope, command)
 
-proc fallbackRecord*(spec: M12FallbackSpec; scope: TestScope): ProviderResult[
+proc fallbackRecordWithTools(spec: M12FallbackSpec; scope: TestScope): ProviderResult[
     seq[TestEvent]] {.gcsafe.} =
   if scope.kind == tskSingle:
     return unsupportedSingle(spec, scope, "single-test recording")
@@ -258,7 +258,8 @@ proc fallbackRecord*(spec: M12FallbackSpec; scope: TestScope): ProviderResult[
         exe = tempExecutable("ct-m12-pascal", scope.file)
         buildDir = exe & "-build"
         buildCommand = commandWithNixShell(
-          "mkdir -p " & shellQuote(buildDir) & " && fpc -g -FU" &
+          toolWord("mkdir") & " -p " & shellQuote(buildDir) & " && " &
+            nixToolWord("fpc") & " -g -FU" &
             shellQuote(buildDir) & " -o" & shellQuote(exe) & " " &
             shellQuote(scope.file),
           spec.runTool, spec.nixPackages)
@@ -278,7 +279,7 @@ proc fallbackRecord*(spec: M12FallbackSpec; scope: TestScope): ProviderResult[
       let
         exe = tempExecutable("ct-m12-fortran", scope.file)
         buildCommand = commandWithNixShell(
-          "gfortran -g -O0 -o " & shellQuote(exe) & " " &
+          nixToolWord("gfortran") & " -g -O0 -o " & shellQuote(exe) & " " &
             shellQuote(scope.file),
           spec.runTool, spec.nixPackages)
         build = execCapturedShell(buildCommand, cwd = scope.projectRoot)
@@ -297,7 +298,7 @@ proc fallbackRecord*(spec: M12FallbackSpec; scope: TestScope): ProviderResult[
       let
         exe = tempExecutable("ct-m12-asm", scope.file)
         buildCommand = commandWithNixShell(
-          "gcc -g -no-pie -x assembler-with-cpp -o " & shellQuote(exe) &
+          nixToolWord("gcc") & " -g -no-pie -x assembler-with-cpp -o " & shellQuote(exe) &
             " " & shellQuote(scope.file),
           spec.runTool, spec.nixPackages)
         build = execCapturedShell(buildCommand, cwd = scope.projectRoot)
@@ -352,10 +353,11 @@ proc fallbackRecord*(spec: M12FallbackSpec; scope: TestScope): ProviderResult[
         parsed = splitFile(scope.file)
         buildFile = buildDir / (parsed.name & parsed.ext)
         buildCommand = commandWithNixShell(
-          "rm -rf " & shellQuote(buildDir) & " && mkdir -p " &
-            shellQuote(buildDir) & " && cp " & shellQuote(scope.file) & " " &
+          toolWord("rm") & " -rf " & shellQuote(buildDir) & " && " &
+            toolWord("mkdir") & " -p " &
+            shellQuote(buildDir) & " && " & toolWord("cp") & " " & shellQuote(scope.file) & " " &
             shellQuote(buildFile) & " && cd " & shellQuote(buildDir) &
-            " && gnatmake -g -o " & shellQuote(exe) & " " &
+            " && " & nixToolWord("gnatmake") & " -g -o " & shellQuote(exe) & " " &
             shellQuote(buildFile),
           spec.runTool, spec.nixPackages)
         build = execCapturedShell(buildCommand, cwd = scope.projectRoot)
@@ -377,9 +379,25 @@ proc fallbackRecord*(spec: M12FallbackSpec; scope: TestScope): ProviderResult[
     else:
       discard
   let command = spec.fileCommand(scope.projectRoot, scope.file)
-  recordCommand(spec.providerId, scope, @["sh", "-lc", commandWithNixShell(
+  recordCommand(spec.providerId, scope, @["/bin/sh", "-lc", commandWithNixShell(
       command, spec.runTool, spec.nixPackages)], @[],
       normalizedRelative(scope.projectRoot, scope.file))
+
+template withTools(call, file: untyped): untyped =
+  ## A tool that the command needs and that is not there is said, not searched
+  ## for by a shell.
+  try: call
+  except OSError as missing:
+    ProviderResult[seq[TestEvent]](
+      diagnostics: @[diagnostic(dsError, missing.msg, file)], value: @[])
+
+proc fallbackRun*(spec: M12FallbackSpec; scope: TestScope): ProviderResult[
+    seq[TestEvent]] {.gcsafe.} =
+  withTools(fallbackRunWithTools(spec, scope), scope.file)
+
+proc fallbackRecord*(spec: M12FallbackSpec; scope: TestScope): ProviderResult[
+    seq[TestEvent]] {.gcsafe.} =
+  withTools(fallbackRecordWithTools(spec, scope), scope.file)
 
 proc newM12FallbackProvider*(spec: M12FallbackSpec): M1Provider =
   var provider = TestProvider(info: providerInfo(spec))

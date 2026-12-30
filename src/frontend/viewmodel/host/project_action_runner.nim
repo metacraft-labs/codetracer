@@ -42,6 +42,7 @@ import std/[options, os, strutils, times]
 
 import runquota_process
 
+import ../../../common/command_start
 import ../viewmodels/project_actions
 import ../viewmodels/verification_payload
 import ../viewmodels/verification_vm
@@ -170,7 +171,11 @@ proc startAction*(vm: VerificationVM; action: ProjectAction;
   # direction and none in the other.
   result.startedAtUnixMs = int64(epochTime() * 1000.0)
   try:
-    result.child = launchProcess(launchSpec(action, projectRoot))
+    var spec = launchSpec(action, projectRoot)
+    # A tool the task names is looked up as every tool is; one it names by a
+    # path is the project's own.
+    spec.argv[0] = commandToStart(spec.argv[0])
+    result.child = launchProcess(spec)
     result.active = true
     vm.noteRunning()
   except CatchableError as err:

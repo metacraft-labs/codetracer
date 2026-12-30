@@ -709,14 +709,14 @@
     ds-badge-type('neutral')
 
   // On a highlighted row or the open trigger the ground is the pill's own
-  // grey (tertiary) or next to it, and the pill vanished: it steps to the
-  // grey's hover shade there.
+  // grey (tertiary) or next to it, and the pill vanished: it steps darker
+  // there (D-139; it stepped lighter, to the grey's hover shade, before).
   .calltrace-process-picker-trigger:hover,
   .calltrace-process-picker[data-open="true"] .calltrace-process-picker-trigger,
   .calltrace-process-picker-option:hover,
   .calltrace-process-picker-option.active
     .calltrace-process-picker-pill
-      background: colors-ui-surface-primary-tertiary-hover
+      ds-badge-on-row()
 
   .calltrace-process-picker-count
     flex: 0 0 auto

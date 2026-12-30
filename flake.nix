@@ -67,7 +67,7 @@
     # THIS INPUT WAS A FLAKE.  Dropping ``flake = true`` is what let the pin
     # move to a branch that produces a trace this product can open.
     noir = {
-      url = "git+https://github.com/metacraft-labs/noir.git?ref=codetracer&rev=01677c19a001f0709b8bbd5140e0824645f6e6d5";
+      url = "git+https://github.com/metacraft-labs/noir.git?ref=codetracer&rev=3e8544256a971064c0f169d01a7f8ab7fbe45ba9";
       flake = false;
     };
 

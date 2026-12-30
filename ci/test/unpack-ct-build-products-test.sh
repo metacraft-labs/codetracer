@@ -83,12 +83,8 @@ if command -v readelf >/dev/null 2>&1 && command -v nix-store >/dev/null 2>&1 &&
 else
 	echo "  skip the recorder checks: readelf or nix-store is not on PATH"
 fi
-for f in .github/workflows/ct-build.yml .github/workflows/visual-replay-tools.yml; do
-	check "$f records the runtime closure into what it packs" "$f does not record it" \
-		grep -qF 'bash ci/build/record-runtime-closure.sh' "$f"
-done
-check "visual-replay-tools packs its closure list" "visual-replay-tools.yml does not pack it" \
-	grep -qF 'files+=(codetracer-visual-replay/nix-runtime-closure.txt)' .github/workflows/visual-replay-tools.yml
+check "ct-build.yml records the runtime closure into what it packs" "ct-build.yml does not record it" \
+	grep -qF 'bash ci/build/record-runtime-closure.sh' .github/workflows/ct-build.yml
 
 # shellcheck disable=SC2016 # the workflow lines, literally
 for f in .github/workflows/gpui-window-captures.yml .github/workflows/tui-tests.yml .github/workflows/scenario-lanes.yml; do
@@ -110,6 +106,75 @@ if [ -n "$out_root" ] && grep -qF " codetracer/${out_root} \\" .github/workflows
 else
 	fail "ct-build does not pack build-once's output directory '${out_root}' (justfile require-runtime-assets OUT_ROOT)"
 fi
+
+# The workflow's own packing step, over a planted tree.
+awk '/- name: Pack the products the shards use/ { p = 1 } p && /^          cd \.\.$/ { q = 1 } p && q && !/^          / { exit } q { print }' \
+	.github/workflows/ct-build.yml >"$work/pack.sh"
+ws="$work/ws"
+debug="$ws/codetracer/src/build-debug-repro"
+mkdir -p "$debug/bin" "$debug/wasm-panes" "$ws/codetracer/ci/build" "$ws/codetracer/ci/test" "$ws/isonim-gpui/rust/target/windowed/debug" "$ws/isonim-gpui/build" "$work/packbin"
+cp ci/build/*.py "$ws/codetracer/ci/build/" 2>/dev/null || true
+cp ci/test/quiet-siblings.py "$ws/codetracer/ci/test/"
+# An ELF header that says it has no sections: the packing step reads the
+# sections of what it packs, and refuses a file it cannot read.
+elf() { printf '\177ELF\2\1\1' && head -c 57 /dev/zero; }
+for f in "$debug/bin/ct" "$debug/bin/replay-server" "$debug/bin/libmcr_emulator.so" \
+	"$ws/isonim-gpui/rust/target/windowed/debug/libgpui_nim_shim.so" "$ws/isonim-gpui/build/virtual-pointer"; do
+	{ elf && printf planted; } >"$f"
+done
+printf '\0asm planted' >"$debug/wasm-panes/core_wasm.wasm"
+echo '{}' >"$debug/index.js"
+# `nix develop SHELL --command CMD...` runs CMD here.
+# shellcheck disable=SC2016 # the planted script's own text
+printf '#!/usr/bin/env bash\nwhile [ "$1" != --command ]; do shift; done\nshift\nexec "$@"\n' >"$work/packbin/nix"
+chmod +x "$work/packbin/nix"
+pack() { (cd "$ws/codetracer" && env PATH="$work/packbin:$PATH" GITHUB_WORKSPACE="$PWD" RUNNER_TEMP="$work" bash -e "$1") >"$work/out" 2>&1; }
+
+check "ct-build's packing step passes over public builds" "it failed: $(cat "$work/out")" pack "$work/pack.sh"
+members="$(tar -tzf "$work/ct-build-products.tar.gz")"
+check "it packs replay-server" "it is not in: $members" grep -q 'bin/replay-server$' <<<"$members"
+check "it leaves the emulator's library out" "the library is packed" test "$(grep -c mcr_emulator <<<"$members")" = 0
+sed "s/--exclude='[^']*' //" "$work/pack.sh" >"$work/pack-all.sh"
+if ! pack "$work/pack-all.sh" && grep -q 'bin/libmcr_emulator.so is not one of the public builds' "$work/out"; then
+	ok "packing the library fails the step and names it"
+else
+	fail "the step packs the library and passes: $(cat "$work/out")"
+fi
+for kind in 'bin/helper|\177ELF' 'lib/plugin.so|\177ELF' 'public/dist/data.bin|\0asm' 'lib/objects.a|!<arch>\n'; do
+	planted="$debug/${kind%%|*}"
+	mkdir -p "$(dirname "$planted")"
+	# shellcheck disable=SC2059 # the magic number is the format
+	printf "${kind#*|}planted" >"$planted"
+	if ! pack "$work/pack.sh" && grep -qF "${kind%%|*} is not one of the public builds" "$work/out"; then
+		ok "a compiled file that is not listed (${kind%%|*}) fails the step"
+	else
+		fail "${kind%%|*} is packed: $(cat "$work/out")"
+	fi
+	rm "$planted"
+done
+
+# What a listed file holds: an absolute path into a private checkout fails.
+holds() { { elf && printf '\0%s\0' "$1"; } >"$debug/bin/ct"; }
+for path in /w/codetracer-native-recorder/ct_emulator/build /w/codetracer/../isonim-zgui/src/a.nim; do
+	holds "$path"
+	if ! pack "$work/pack.sh" && grep -q 'bin/ct holds a path into a checkout' "$work/out"; then
+		ok "a path into a private checkout ($path) fails the step"
+	else
+		fail "$path is packed: $(cat "$work/out")"
+	fi
+done
+for text in ../codetracer-native-recorder/ct_cli https://github.com/metacraft-labs/codetracer-native-recorder /w/codetracer-trace-format/a.rs; do
+	holds "$text"
+	check "$text in a listed file passes" "it fails: $(cat "$work/out")" pack "$work/pack.sh"
+done
+
+# Each job that unpacks the products builds the library after its last unpack.
+late="$(awk '
+	FNR == 1 { if (u > b) print f; u = b = 0; f = FILENAME }
+	/unpack-ct-build-products\.sh "\$\{RUNNER_TEMP\}\/ct-build(-retry)?"$/ { u = FNR; n++ }
+	/bash ci\/build\/emulator-library\.sh$/ { b = FNR }
+	END { if (u > b) print f; if (n < 7) print "only " n " unpack steps found" }' .github/workflows/*.yml)"
+check "each job that restores the products builds the library after" "not in: $late" test -z "$late"
 
 echo
 if [ "$failures" -gt 0 ]; then

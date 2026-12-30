@@ -135,6 +135,7 @@ from ../viewmodel/viewmodels/source_vm import SourceLineRequest
 # HSF-E11: Edit mode's generated C — the compile, and the listing's own
 # ViewModels for a window with no replay session.
 import ../viewmodel/host/native_nim_c_compiler
+import ../viewmodel/host/native_notices   # the About dialog's license notices, read beside bin/
 from ../viewmodel/viewmodels/low_level_code_vm import createLowLevelCodeVM
 from ../viewmodel/viewmodels/generated_code_vm import createGeneratedCodeVM,
   GeneratedCodeVM, noteBuildStarted,
@@ -173,6 +174,7 @@ import ../viewmodel/keymap/alt_tap
 import ../viewmodel/host/keybindings_file
 import ../viewmodel/host/layout_preferences
 import ../viewmodel/host/word_wrap_preference   # soft word wrap: the setting, the toggle, the remembered state
+import ../viewmodel/host/editor_settings_preference   # the editor settings: the configuration's editor block
 import ../viewmodel/host/table_column_widths
 import ../viewmodel/host/native_state
 import ./host/gpui_host
@@ -1390,6 +1392,9 @@ proc editLowLevelShown(): bool =
   ## arm, and only it makes this listing.
   not openArm.isNil and not gEditLowLevel.isNil and gEditLowLevel.shown.val
 
+proc gEditorSettings(): EditorSettings
+  ## The window's editor settings (defined with `gEditorPrefs` below).
+
 proc redrawEditor() =
   ## PLAT-44. Redraw the editor pane from the arm's CURRENT document.
   ##
@@ -1408,9 +1413,9 @@ proc redrawEditor() =
     r.removeChild(editPane, nthChild(editPane, childCount(editPane) - 1))
   # OQ-F7: the window's find session, when it is open over this document.
   if gFind.open and gFind.owner == "editor:" & openArm.path:
-    gEditorSurface = openArm.surfaceOf(editViewportRows, gFind)
+    gEditorSurface = openArm.surfaceOf(editViewportRows, gFind, gEditorSettings())
   else:
-    gEditorSurface = openArm.surfaceOf(editViewportRows)
+    gEditorSurface = openArm.surfaceOf(editViewportRows, gEditorSettings())
   for row in gEditorSurface.rows.mitems:
     row.hinted = row.line == gEditorPointer.hintLine and row.mark == emNone
   # HSF-E11: the generated-C listing's cross-reference, both ways, as a
@@ -1809,10 +1814,26 @@ proc heldCardContext(): AgentHarborInboxItemContext =
   ## What the session tab's held card is drawn and measured with.
   AgentHarborInboxItemContext(onOpenInAgentHarbor: openInAgentHarbor())
 
+var gEditorPrefs = defaultEditorSettings()
+  ## The window's editor settings from the configuration file
+  ## (`loadWordWrap` reads them with word wrap), changed by the menu's editor
+  ## items and `:set` (`editorSettingsChanged`).
+var gEditorConfigFile = ""
+  ## The configuration file `gEditorPrefs` was read from, which a change is
+  ## written back to (`saveEditorSetting`).
+
+proc ensureWordWrap()
+  ## Loads the configuration's editor settings into `gEditorPrefs` (defined
+  ## with word wrap below).
+
 proc gEditorSettings(): EditorSettings =
   ## The window's editor settings (`viewmodels/editor_settings`): the
-  ## defaults with the layout preferences' editor entries over them.
-  defaultEditorSettings().withLayoutSettings(gLayoutSettings)
+  ## configuration's, with the layout preferences' editor entries over them.
+  ## Loaded from the configuration on first use, so the first document a
+  ## window opens (`ct edit --ui=gpui`'s file) is configured from the user's
+  ## settings, not the defaults.
+  ensureWordWrap()
+  gEditorPrefs.withLayoutSettings(gLayoutSettings)
 
 proc mainShell(): GpuiShell =
   if gMainShell.isNil: gShell else: gMainShell
@@ -1947,7 +1968,15 @@ proc editorPluginMarks(path: string): seq[EditorPluginMark] =
   ## is told when they change.
   if gPluginPanes.isNil or path.len == 0:
     return
-  for d in gPluginPanes.editorDecorations(path):
+  # §11.4.5: a shown file the user made writable and edited is reconciled
+  # against its edit timeline; one never edited is at `InitialVersion`.
+  let decorations =
+    if gDebugDocs.hasKey(path) and
+       gDebugDocs[path].timeline.version != InitialVersion:
+      gPluginPanes.editorDecorations(path, gDebugDocs[path].timeline)
+    else:
+      gPluginPanes.editorDecorations(path)
+  for d in decorations:
     result.add EditorPluginMark(line: d.line, glyph: d.glyph, text: d.text,
                                 plugin: d.plugin, gutter: false)
   for m in gPluginPanes.editorMarkers(path):
@@ -3087,6 +3116,8 @@ proc ensureWordWrap() =
   let (setting, problems) = wordWrapSettingOfConfigFile(file)
   for p in problems:
     stderr.writeLine("codetracer-gpui: " & file & ": " & p)
+  gEditorPrefs = editorSettingsOfConfigFile(file).settings
+  gEditorConfigFile = editorConfigFileToWrite(file, ctConfigDir())
   let load = loadWordWrapState(setting)
   gWordWrap = load.state
   if load.message.len > 0:
@@ -3210,6 +3241,38 @@ proc toggleWordWrap(r: GpuiRenderer) =
     redrawEditorRows(r)
   markWordWrapChecked(mode.wraps)
 
+proc syncEditorMenuChecks()
+  ## The editor settings' menu ticks (defined with the menu below).
+
+proc editorSettingsChanged(r: GpuiRenderer;
+                           outcomes: openArray[EditorSetOutcome]) =
+  ## The editor settings changed (a menu item, `:set`): every open document
+  ## takes them (`configureDocument`: a new tab size re-measures it), the
+  ## menu re-ticks, each changed key is persisted, the editor is drawn
+  ## again.
+  let s = gEditorSettings()
+  for _, d in gDebugDocs.mpairs:
+    s.configureDocument(d)
+  for _, arm in gFolderArms.mpairs:
+    if not arm.isNil: s.configureDocument(arm.doc)
+  for _, arm in gEditArms.mpairs:
+    # The Edit-mode files opened earlier, which switching back reuses.
+    if not arm.isNil: s.configureDocument(arm.doc)
+  if not openArm.isNil: s.configureDocument(openArm.doc)
+  syncEditorMenuChecks()
+  var note = describe(outcomes)
+  for o in outcomes:
+    if o.ok and o.key.len > 0:
+      let failure = saveEditorSetting(gEditorConfigFile, o.key, o.value)
+      if failure.len > 0:
+        note.add " (" & failure & ")"
+        break
+  traceGesture(note)
+  if not openArm.isNil and gEditorSurface.productMode == pmEdit:
+    redrawEditor()
+  else:
+    redrawEditorRows(r)
+
 proc recordedLines(path: string): tuple[lines: seq[string], detail: string] =
   ## The whole of `path` as the recording holds it, read through the source
   ## service's provider.
@@ -3239,6 +3302,7 @@ proc debugDocumentFor(path: string; executionLine: int): bool =
     return false
   var d = initEditingDocument(path, read.lines.join("\n") & "\n",
                               gRouter.base, delivery = GpuiDelivery)
+  gEditorSettings().configureDocument(d)
   d.setReadOnly(true)
   d.moveCaretTo(max(1, executionLine) - 1, 0)
   gDebugDocs[path] = d
@@ -3263,10 +3327,11 @@ proc withDebugDocument(surface: EditorSurface): EditorSurface =
       d, GpuiMedium, mutableHere = true,
       viewportTop = followedViewportTop(max(1, top), d.caretLine, rows,
                                         gEditorSettings().scrollMarginOf),
-      viewportHeight = rows)
+      viewportHeight = rows, display = gEditorSettings())
   else:
     result.caretLine = d.caretLine
     result.caretColumn = d.caretColumn + 1
+    result.applyDisplay(d, gEditorSettings())
   result.selection = d.selectionCells
   result.extraCarets = d.secondaryCarets
   for row in result.rows.mitems:
@@ -5560,6 +5625,9 @@ type
     gmrExtensions
       ## View › Extensions: opens the Extensions Marketplace virtual page tab
       ## inside the main editor leaf (`ExtensionsPageVM`, EXT-AREQ1).
+    gmrEditorSetting
+      ## An editor setting's item (`editor_menu`): View › Render Whitespace,
+      ## View › Line Numbers, View › Indentation, File › Preferences › Editor.
     gmrExit
       ## File › Exit CodeTracer: the event loop stopped (`gpui_quit`), which
       ## ends the window as its own close does.
@@ -5594,6 +5662,11 @@ const
     ## files; a GPUI edit tab is one file (`GpuiEditArm`).
 
 
+proc syncEditorMenuChecks() =
+  if gMenu.isNil: return
+  for a in EditorMenuAction:
+    gMenu.setChecked($a, gEditorSettings().isChecked(a))
+
 proc markWordWrapChecked(on: bool) =
   if not gMenu.isNil:
     gMenu.setChecked(ToggleWordWrapAction, on)
@@ -5608,6 +5681,8 @@ proc gpuiMenuRouteOf(action: string): GpuiMenuRoute =
   for c in TransportControls:
     if c.clientAction.len > 0 and c.clientAction == action:
       return GpuiMenuRoute(kind: gmrControl, control: c.id)
+  if isEditorMenuAction(action):
+    return GpuiMenuRoute(kind: gmrEditorSetting, control: action)
   case action
   of "findSymbol": GpuiMenuRoute(kind: gmrFindSymbol)
   of "findInFiles": GpuiMenuRoute(kind: gmrFindInFiles)
@@ -7430,7 +7505,7 @@ proc openEditFile(path: string): bool =
     except CatchableError as e:
       filesSay(e.msg)
       return false
-    arm = newGpuiEditArm(root, rel, text, openArm.doc.model)
+    arm = newGpuiEditArm(root, rel, text, openArm.doc.model, gEditorSettings())
     gEditArms[path] = arm
   openArm = arm
   if folderShown():
@@ -7515,7 +7590,7 @@ proc showFolderTab(r: GpuiRenderer; index: int): string =
     let preference = sessionKeymap(gOpenCmd.keymap)
     arm = newGpuiEditArm(tab.folder, listing.files[0],
                          readProjectFile(tab.folder, listing.files[0]),
-                         preference.model)
+                         preference.model, gEditorSettings())
     if preference.status in {kplRefused, kplMigrated}:
       arm.status = preference.message
     gFolderArms[tab.serial] = arm
@@ -7551,7 +7626,7 @@ proc showFolderTab(r: GpuiRenderer; index: int): string =
   openArm = arm
   if editViewportRows <= 0:
     editViewportRows = max(1, editorRowsOf(gGeom))
-  gEditorSurface = arm.surfaceOf(editViewportRows)
+  gEditorSurface = arm.surfaceOf(editViewportRows, gEditorSettings())
   gEditorTab = editorTabLabel(arm.root / arm.path, arm.isDirty)
   # The editor leaf is drawn again for this surface (`adoptNewLeaves`).
   for id in [$paneEditor, $paneFileTree, $paneVcs]:
@@ -7636,6 +7711,12 @@ proc closeWelcomeTabAt(r: GpuiRenderer; index: int) =
     # session list and keeps running (nothing is stopped).
     discard gAgentHarbor.closeSessionTab(gWelcomeTabs, index)
   else:
+    let closing = gWelcomeTabs.tabs[index]
+    if closing.kind == wtkFolder:
+      # Its files are closed with it: the core lets their documents go.
+      let arm = gFolderArms.getOrDefault(closing.serial)
+      releaseFolder(gFolderArms, gEditArms, closing.serial,
+                    if arm.isNil: closing.folder else: arm.root)
     gWelcomeTabs.closeWelcomeTab(index)
   if index < gWelcomes.len:
     gWelcomes.delete(index)
@@ -8399,6 +8480,11 @@ proc runGpuiMenuAction(r: GpuiRenderer; action: string) =
     of ToggleWordWrapOperation:
       # The omnibox's **View: Toggle Word Wrap**.
       toggleWordWrap(r)
+    of ToggleRenderWhitespaceOperation:
+      # The omnibox's **View: Toggle Render Whitespace**.
+      ensureWordWrap()   # the configuration's settings first, then the change
+      editorSettingsChanged(r, [
+        gEditorPrefs.applyEditorMenuAction(emaToggleRenderWhitespace)])
     else: traceGesture(operation.operation & " is not available here")
     drawTopBar(r)
     return
@@ -8436,13 +8522,18 @@ proc runGpuiMenuAction(r: GpuiRenderer; action: string) =
   of gmrFindSymbol: openOmnibar(r, ":sym ")
   of gmrFindInFiles: openFindInFiles(r)
   of gmrWordWrap: toggleWordWrap(r)
-  of gmrAbout: showContent(r, AboutTitle, aboutText(aboutModel(afGpui)))
+  of gmrAbout: showContent(r, AboutTitle, aboutText(aboutModel(afGpui, loadNotices())))
   of gmrExtensions:
     if gExtensionsVM.isNil:
       let edVm = if not gSession.isNil and not gSession.session.isNil: gSession.session.editorVM else: nil
       gExtensionsVM = createExtensionsPageVM(edVm, createNativeExtensionsPort())
     gExtensionsVM.openExtensionsPage()
     showPaneFromMenu(r, paneEditor)
+  of gmrEditorSetting:
+    let (_, which) = parseEditorMenuAction(route.control)
+    ensureWordWrap()
+    let o = gEditorPrefs.applyEditorMenuAction(which)
+    editorSettingsChanged(r, [o])
   of gmrPane: showPaneFromMenu(r, route.pane)
   of gmrGeneratedC: showGeneratedC(r)
   of gmrExit:
@@ -8770,6 +8861,18 @@ proc acceptOmnibar(r: GpuiRenderer) =
       gOmnibar.close()
       drawTopBar(r)
       runPluginsWords(r, typed.words)
+      return
+  # The editor settings' `:set` items (`editor_settings.runEditorSetLine`):
+  # `:set ts=8 noet`, `:set relativenumber`, `:set scrolloff=3`.
+  if mode == omCommand and needle.strip.startsWith("set "):
+    ensureWordWrap()
+    var probe = gEditorPrefs
+    let es = probe.runEditorSetLine(needle.strip)
+    if es.handled:
+      gEditorPrefs = probe
+      gOmnibar.close()
+      drawTopBar(r)
+      editorSettingsChanged(r, es.outcomes)
       return
   # PLAT-58 (Request-Panel.md § N.4): `:requests <text>` is the Requests
   # pane's URL search; `:requests` alone keeps the field open; `:requests `
@@ -14835,6 +14938,10 @@ proc buildWindowOperationTables(r: GpuiRenderer) =
   window.bindOp(ToggleWordWrapOperation, act do:
     # `Alt+Z` under CUA: the shown file's soft wrap.
     toggleWordWrap(r))
+  window.bindOp(ToggleRenderWhitespaceOperation, act do:
+    ensureWordWrap()
+    editorSettingsChanged(r, [
+      gEditorPrefs.applyEditorMenuAction(emaToggleRenderWhitespace)]))
   window.bindOp("editor.toggle-read-only", act do:
     let path = editorPath()
     if not debugDocumentFor(path, gEditorSurface.executionLine):
@@ -15079,7 +15186,7 @@ const EditWindowRoutedOperations = ["search.find-in-files",
   "search.next-result", "search.previous-result",
   "build.run", "problems.next", "problems.previous",
   "palette.quick-open-file", "palette.open-commands",
-  ToggleWordWrapOperation]
+  ToggleWordWrapOperation, ToggleRenderWhitespaceOperation]
   ## The window operations an Edit window's keys run through the router
   ## rather than typing into the document: Find in Files' (it searches the
   ## project in Edit mode, Find-And-Incremental-Search.md §5.1); the build
@@ -18035,12 +18142,12 @@ proc editSurfaceFor(cmd: GpuiCommand; rows: int): EditorSurface =
   let preference = sessionKeymap(cmd.keymap)
   openArm = newGpuiEditArm(cmd.traceFolder, relative,
                            readProjectFile(cmd.traceFolder, relative),
-                           preference.model)
+                           preference.model, gEditorSettings())
   if preference.status in {kplRefused, kplMigrated}:
     openArm.status = preference.message
   editViewportRows = rows
   gEditorTab = editorTabLabel(openArm.root / openArm.path, openArm.isDirty)
-  openArm.surfaceOf(editViewportRows)
+  openArm.surfaceOf(editViewportRows, gEditorSettings())
 
 proc runEdit(cmd: GpuiCommand): int =
   ## `ct edit --ui=gpui <project>`, end to end, with NO recording open.
@@ -18142,6 +18249,10 @@ proc runEdit(cmd: GpuiCommand): int =
   if gMenu.isNil:
     gMenu = newMenuVM(nativeFrontEndMenu("CodeTracer"))
     refreshGpuiMenuAvailability()
+    # The editor settings' ticks from the configuration, before the menu is
+    # first opened.
+    ensureWordWrap()
+    syncEditorMenuChecks()
   if gOmnibar.isNil:
     gOmnibar = newOmnibarVM()
   # Edit-Mode-Toolbar.md §9.4 (EMT-D33): this window's Run is the palette
@@ -18691,6 +18802,8 @@ proc runOpen(cmd: GpuiCommand): int =
   # the index the terminal builds for the same recording.
   gMenu = newMenuVM(nativeFrontEndMenu("CodeTracer"))
   refreshGpuiMenuAvailability()
+  ensureWordWrap()
+  syncEditorMenuChecks()
   # CTF-M3 4e: the caption strip's overflow, as the user's configuration
   # says (`sessionsBarOverflow`).
   if opensWindow(cmd):

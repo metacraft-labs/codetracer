@@ -70,7 +70,8 @@ ARMS = [
      "  vm.steps.val = flowStepEntriesOf(windows[0], flowStepFileOf(view))",
      "  discard",
      [PARITY], "the flow window's steps are dropped again"),
-    ("X3", STORE, "  if maxTicks > store.timeline.val.maxRRTicks:",
+    # Re-aimed 2026-12-29: b9f7f10a28 moved the raise to `raiseRecordingEnd`.
+    ("X3", STORE, "  if ticks > store.timeline.val.maxRRTicks:",
      "  if false:", [PARITY],
      "the timeline's extent stops following the event log"),
     ("X4", HOST, "    files.setRoot(recordingFileTree(s.tracePath,\n      readsNamedFolders = ownRecordingAt(s.tracePath)))",

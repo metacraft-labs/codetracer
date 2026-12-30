@@ -708,8 +708,8 @@
 .monaco-editor .diff-hidden-lines:has(> .center.ct-diff-expand-enhanced)
   position relative
   height 1.5rem !important
-  margin-left var(--ct-diff-gutter-left, 0px)
-  width calc(100% - var(--ct-diff-gutter-left, 0px)) !important
+  margin-left var(--ct-diff-gutter-left, 0rem)
+  width calc(100% - var(--ct-diff-gutter-left, 0rem)) !important
   box-sizing border-box
 
   > .ct-diff-expand-boundary
@@ -734,7 +734,7 @@
       transform translateX(-50%)
       width 2.25rem
       height 0.125rem
-      border-radius 999px
+      border-radius 62.5rem
       background-color by-mode(rgba(255, 255, 255, 0.14), rgba(0, 0, 0, 0.14))
       opacity 0
       transition opacity 0.12s ease-out, background-color 0.12s ease-out, width 0.12s ease-out
@@ -814,7 +814,7 @@
       opacity 1
 
   &:active
-    transform translateY(0.5px)
+    transform translateY(0.03125rem)
 
 // D-86: the arrows are icons, so in the dark theme they take the icon colour,
 // #C8C8C8 / #F3F3F3 under the pointer, at full strength.  Also under the

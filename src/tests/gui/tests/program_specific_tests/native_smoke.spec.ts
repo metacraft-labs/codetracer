@@ -37,7 +37,7 @@ async function runSmokeVerifications(ctPage: Page): Promise<void> {
 
   // Entry point arrow present.
   await expect(
-    ctPage.locator(".monaco-editor .gutter:has(> .gutter-highlight-active)"),
+    ctPage.locator(".monaco-editor .line-numbers:has(.gutter-highlight-active)"),
   ).toBeVisible({ timeout: 5_000 });
 
   // Toolbar buttons visible.

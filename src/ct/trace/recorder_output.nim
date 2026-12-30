@@ -125,13 +125,6 @@ proc recordingMadeSince*(recordingId: string; sinceMs: float): bool =
     inc digits
   digits == 12 and madeMs >= sinceMs
 
-proc shouldPreserveNonZeroMcrTrace*(exitCode: int; traceExists: bool;
-                                    traceSize: int64): bool =
-  ## True when `ct-mcr record` exited non-zero because the recorded target
-  ## failed (e.g. a failing unit test or assertion) YET still wrote a non-empty
-  ## CTFS container (`trace.ct`) that must be imported and registered.
-  exitCode != 0 and traceExists and traceSize > 0
-
 proc shouldAcceptRecordedTrace*(exitCode: int; recordingId: string): bool =
   ## True when `recordInternal` should accept and register a recording produced
   ## by the recorder subprocess: either the recorder exited 0, or it emitted a

@@ -745,7 +745,7 @@ ci/test/identity-device-approve.mjs
 #
 # Checked against every job in `codetracer.yml`: the macOS jobs
 # (`reprobuild-macos-smoke`, `origin-dap-macos{,-nightly}`, `dmg-build`,
-# `dmg-lib-check`, the macOS legs of `test-non-gui` and `test-ui-tests`) run on
+# the macOS legs of `test-non-gui` and `test-ui-tests`) run on
 # `aarch64-darwin`, none of them captures a window, and none of their hosts is
 # recorded as holding the grant. The Linux window lanes (`gpui-window-captures`,
 # headless sway) cannot stand in: these gates exist precisely to measure the

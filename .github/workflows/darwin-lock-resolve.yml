@@ -29,6 +29,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   resolve:
     name: re-solve locks/arm64-macosx.lock (aarch64-darwin)
@@ -37,41 +40,24 @@ jobs:
     # hours on the loaded m3 host when nothing was cached.
     timeout-minutes: 420
     steps:
-      - name: Mint installation token for cross-repo sibling access
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
           submodules: recursive
-          token: ${{ steps.ci_token.outputs.token }}
+          token: ${{ github.token }}
 
       - name: Install Nix
         uses: ./.github/actions/setup-nix
         with:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
-          attic-token: ${{ secrets.ATTIC_TOKEN }}
+          attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
 
       - name: Realise the CI dev shell
         timeout-minutes: 60
         run: nix develop .#ci --command repro --version
-
-      # The checkout and the shell can take most of the first token's hour on
-      # a macOS runner, so the clone below gets a token of its own.
-      - name: Mint a token for the clone below
-        id: clone_token
-        uses: ./.github/actions/refresh-github-token
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
 
       # Every dependency, not only the build inputs: the solve records the
       # revision of each one it finds beside the project. `--reset` puts a
@@ -83,7 +69,7 @@ jobs:
       - name: Clone repro.lock's develop set at its locked revisions
         uses: metacraft-labs/metacraft-github-actions/git-auth@a190f3a8b37c5a239d88b8c964b6d13f64fbaa0d
         with:
-          gh-token: ${{ steps.clone_token.outputs.token }}
+          gh-token: ${{ github.token }}
           working-directory: ${{ github.workspace }}
           run: |
             siblings_root="$(cd .. && pwd)"
@@ -110,7 +96,7 @@ jobs:
 
       - name: Upload the re-solved lock
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: arm64-macosx-lock
           path: ${{ runner.temp }}/arm64-macosx-lock

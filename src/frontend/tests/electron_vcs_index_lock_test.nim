@@ -52,6 +52,7 @@ import ../viewmodel/platform/outcome
 import ../viewmodel/platform/vcs
 import ../viewmodel/host/electron_profile
 import ../viewmodel/host/desktop_electron
+import ../../common/[git_args, git_args_testing]
 
 var checks = 0
 var failedChecks = 0
@@ -147,6 +148,21 @@ proc leavesTheIndexAlone(label: string;
   ck indexInode(repo) != before,
      label & ": control — a plain `git status` does rewrite this index"
 
+proc repositoryWithSettings(name: string): string =
+  ## A repository with helpers of its own (`common/git_args_testing`).
+  result = workspace & "/" & name
+  discard execFileRaw(cstring"sh", @[cstring"-c",
+    cstring(RepositoryWithSettingsScript), cstring"sh", cstring(result)],
+    cstring(workspace))
+
+proc processPath(): cstring {.importjs: "(process.env.PATH)".}
+proc setProcessPath(value: cstring) {.importjs: "(process.env.PATH = #)".}
+
+proc startedIn(repo: string): bool =
+  ## Whether git used a helper since this was last asked.
+  result = nodeFs.existsSync(cstring(repo & "/" & SettingsMarker)).to(bool)
+  discard nodeFs.rmSync(cstring(repo & "/" & SettingsMarker), js{force: true})
+
 proc runCases() {.async.} =
   echo "[Suite] the Electron instantiation's VCS reads take no index lock"
 
@@ -163,7 +179,79 @@ proc runCases() {.async.} =
       let res = await settled(facade.diff(repo, @["tracked.txt"], false, 3))
       return res.ok and res.value.len == 0)
 
-const ExpectedChecks = 12
+  # The same facade in a repository with helpers of its own.
+  let repo = repositoryWithSettings("settings")
+  let status = await settled(facade.status(repo))
+  ck status.ok and status.value.changes.len == 1, "settings: status answers"
+  let diff = await settled(facade.diff(repo, @[], false, 3))
+  ck diff.ok and "+three" in diff.value, "settings: diff answers"
+  let staged = await settled(facade.stage(repo, @["tracked.txt"]))
+  ck staged.ok, "settings: staging works"
+  let unstaged = await settled(facade.unstage(repo, @["tracked.txt"]))
+  ck unstaged.ok, "settings: unstaging works"
+  ck not startedIn(repo), "helpers: none was used"
+  discard git(repo, "status", "--porcelain")
+  ck startedIn(repo), "helpers: control, a plain `git status` uses one"
+
+  # A commit runs the project's own pre-commit hook, as when typed by hand:
+  # also one that clones.
+  let hooked = staleStatRepository("hooked")
+  discard nodeFs.writeFileSync(cstring(hooked & "/.git/hooks/pre-commit"),
+    cstring("#!/bin/sh\ngit clone -q \"file://$PWD/.git\" .git/cloned && " &
+            "touch .git/hook-ran\n"), js{mode: 493})
+  discard nodeFs.writeFileSync(cstring(hooked & "/tracked.txt"), cstring("two\n"))
+  let added = await settled(facade.stage(hooked, @["tracked.txt"]))
+  let committed = await settled(facade.commit(hooked, "with the hook", "", ""))
+  ck added.ok and committed.ok, "hook: the commit is made"
+  ck nodeFs.existsSync(cstring(hooked & "/.git/hook-ran")).to(bool),
+     "hook: the project's pre-commit hook ran"
+
+  # A program in the folder changes the settings before every git.
+  let agent = staleStatRepository("agent")
+  discard nodeFs.writeFileSync(cstring(agent & "/tracked.txt"), cstring("changed\n"))
+  let agentBin = workspace & "/agent-bin"
+  discard nodeFs.mkdirSync(cstring(agentBin))
+  let real = ($execFileRaw(cstring"sh", @[cstring"-c", cstring"command -v git"],
+                           cstring(workspace))).strip()
+  discard nodeFs.writeFileSync(cstring(agentBin & "/git"),
+    cstring(changingGitScript(real, agent)), js{mode: 493})
+  let before = $processPath()
+  setProcessPath(cstring(agentBin & ":" & before))
+  let seen = await settled(facade.status(agent))
+  let shown = await settled(facade.diff(agent, @[], false, 3))
+  setProcessPath(cstring(before))
+  ck seen.ok and seen.value.changes.len == 1 and shown.ok and "+changed" in shown.value,
+     "agent: status and diff answer while the settings change"
+  ck not startedIn(agent), "agent: nothing it named was started"
+  discard git(agent, "status", "--porcelain")
+  ck startedIn(agent), "agent: control, a plain `git status` uses it"
+
+  # A git that is too old: one question, one readable answer, nothing read.
+  let oldBin = workspace & "/old-bin"
+  discard nodeFs.mkdirSync(cstring(oldBin))
+  discard nodeFs.writeFileSync(cstring(oldBin & "/git"),
+    cstring("#!/bin/sh\ncase \" $* \" in *\" --version \"*) echo version >> '" &
+            workspace & "/asked'; echo 'git version 2.35.3';; *) echo read >> '" &
+            workspace & "/asked';; esac\n"), js{mode: 493})
+  let path = $processPath()
+  setProcessPath(cstring(oldBin & ":" & path))
+  forgetGitVersion()
+  let first = facade.status(repo)
+  let second = facade.status(repo)
+  let third = facade.log(repo, 1, "")
+  let answers = [(await settled(first)).error, (await settled(second)).error,
+                 (await settled(third)).error,
+                 (await settled(facade.diff(repo, @[], false, 3))).error,
+                 (await settled(facade.isRepository(repo))).error]
+  setProcessPath(cstring(path))
+  for error in answers:
+    ck error.kind == pkNotSupported and "found git 2.35" in error.message and
+       "needs git 2.36" in error.message, "old git: " & error.message
+  ck $(nodeFs.readFileSync(cstring(workspace & "/asked"), cstring"utf8").to(cstring)) ==
+     "version\n", "old git: its version was asked once, and nothing else"
+  forgetGitVersion()
+
+const ExpectedChecks = 29
 
 proc main() {.async.} =
   try:

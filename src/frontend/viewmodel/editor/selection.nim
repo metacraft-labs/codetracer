@@ -165,6 +165,9 @@ import ./change_set
 
 export change_set
 export widthMod.AmbiguousWidth   ## the enum, and with it `awNarrow`/`awWide`
+# The clusters a line is walked in, for the ViewModels above the core
+# (`viewmodels/editor_display`), which import no renderer themselves.
+export widthMod.graphemeClusters
 
 type
   Assoc* = enum

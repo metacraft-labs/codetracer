@@ -15,7 +15,12 @@ and the [branching policy](https://github.com/metacraft-labs/metacraft-dev-guide
    * `CHANGELOG.md`: the `## Unreleased` section becomes `## <version> - <date>`,
      with a fresh empty `## Unreleased` above it. Don't write release notes for
      unfinished or undocumented features.
-3. **Dry-run the release on that exact commit.** Until `release.yml` is on the
+3. **Dry-run the release on that exact commit.** First check that the four
+   repository variables `CT_LICENSING_ISSUER`, `CT_LICENSING_CLIENT_ID`,
+   `CT_LICENSING_AUDIENCE` and `CT_LICENSING_SERVER` are set (what plain
+   `ct login` signs in with; public identifiers). Set them together: a dry run
+   passes with all four or none, and a release is refused unless all four are
+   set. Until `release.yml` is on the
    default branch, push the commit to a dry-run branch:
 
        git push origin <sha>:refs/heads/release-dry-run/<version>

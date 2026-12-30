@@ -15,9 +15,13 @@
 when defined(js):
   import std/jsffi
 
-  proc execWsClient(code: cstring; handlers: JsObject): JsObject {.importjs: "(new Function('handlers', #))(#)".}
-
-  const WsClientSource = """
+  proc installWebCollabClient*(handlers: JsObject): JsObject =
+    ## Install the client (once per page) and answer its API object.
+    ##
+    ## The client is part of the bundle: it is emitted as ordinary code, not
+    ## compiled from a string at run time, so a page whose Content Security
+    ## Policy refuses `eval` and `new Function` still runs it.
+    {.emit: [result, """ = (function (handlers) {
     if (typeof window === "undefined") return null;
     if (window.__ctCollab && window.__ctCollab.__installed) {
       window.__ctCollab.setHandlers(handlers);
@@ -376,7 +380,21 @@ when defined(js):
       });
     }
 
+    // The desktop window (a `file:` page) connects to no other machine: its
+    // Content Security Policy refuses it. Say so instead of trying, and open
+    // the popover, since a session named at start has nobody looking at it.
+    function refusedInThisWindow() {
+      if (!window.location || window.location.protocol !== "file:") return false;
+      state.connecting = false;
+      state.errorMsg = "Live sessions are not available in the desktop app in this version. " +
+        "Open the session's link in a browser instead.";
+      state.popoverOpen = true;
+      renderUI();
+      return true;
+    }
+
     function connect(targetInput, opts) {
+      if (refusedInThisWindow()) return false;
       const options = opts || {};
       const resolved = normalizeRoomTarget(targetInput);
       if (!resolved) {
@@ -500,6 +518,7 @@ when defined(js):
     }
 
     async function startRoom(opts) {
+      if (refusedInThisWindow()) return null;
       const options = opts || {};
       state.errorMsg = "";
       const hubBase = options.hubUrl ||
@@ -918,7 +937,4 @@ when defined(js):
     } catch (_err) {}
 
     return api;
-  """
-
-  proc installWebCollabClient*(handlers: JsObject): JsObject =
-    execWsClient(WsClientSource.cstring, handlers)
+  })(""", handlers, ");"].}

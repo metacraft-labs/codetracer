@@ -1,4 +1,14 @@
 # Codebase insights
+- 2026-12-28: `window.toggleTracepoint(path, line)` (ui_js.nim:6962) calls
+  `data.ui.editors[path].toggleTrace(...)` without a nil guard. If the file has
+  not been opened as an editor tab yet, `data.ui.editors[path]` is `undefined`
+  and `toggleTrace` crashes at `editorUI.lastTraceToggleTime` (trace.nim:2393).
+  Nim fix needed: add a nil check in `toggleTracepoint` and open the tab when
+  `data.ui.editors[path]` is nil. Test-side workaround: open the file via the
+  filesystem pane before calling `toggleTracepoint`. See
+  src/tests/gui/tests/editor/tracepoints.spec.ts `openFileViaFilesystem`.
+  Also: `glyphMarksOn` reads from `data.services.editor.active`, so the target
+  file must be the active editor for glyph checks to see its decorations.
 - 2026-07-04: macOS reprobuild monitoring cannot safely byte-copy Apple
   platform binaries into sandbox tool directories. SIP/system binaries such as
   `/usr/bin/iconutil`, `/usr/bin/hdiutil`, `/usr/bin/sw_vers`, and
@@ -8599,7 +8609,7 @@ ONE ROUTER ON EVERY FRONT-END (2026-10-12, PLAT-68 Phase B).
 - The desktop's `mainWindow` is a JS Proxy (`window_routing.windowRouter`): property access resolves to the window whose IPC request is being served (else the first window still open), and `webContents.send` is `window_routing.routeSend`. Electron APIs that need a real `BrowserWindow` (a dialog's parent, DevTools) must get `requestingBrowserWindow()`, not `mainWindow`: a Proxy is refused by the native binding.
 - Every `ipcMain` handler runs inside the sending window's AsyncLocalStorage context (`server_config` desktop `on` -> `runForSender`, the same `served_client` store `ct host` uses for its clients). Work a handler STARTS inherits it — a long-lived resource started from one window's request (a watcher, a child process) keeps sending to that window; wrap it in `forEveryClient` when it belongs to every window.
 - Tab ids are per window (each window's first tab is 0). Across windows a session is named by its replay id: `AppWindow.tabReplays` (tab -> replay) per window, `viewersOf(replay)` for the event fan-out, and `list-windows-reply` / `windows-changed` carry each window's `replayIds`.
-- A window opened after startup gets no startup of its own: `window.openSessionWindow` handshakes it (`started` until its renderer answers; `startup.onStarted` -> `windowAnswersStarted`) and `window_routing.bootstrapWindow` replays the source tab's recorded session messages (`SessionChannels`) re-addressed to tab 0, plus the replay's latest `ct/complete-move`. Its layout is never saved (`window.layoutIsSaved`): a pane window's one-pane layout would replace the user's.
+- A window opened after startup gets no startup of its own: `window.openSessionWindow` handshakes it (`started` until its renderer answers; `startup.onStarted` -> `window.answerIsStartups` -> `window_routing.answerStarted`). Every page shakes hands for itself: while the startup still waits, an answer from any page of the startup's window (its first page, or one that reloaded) is the startup's (`saStartup`), and the startup then sends that page everything; a page reloaded after startup is sent the window's session (`saBootstrapped`, via `pageLoaded` in `window.watchForReload`) and `window_routing.bootstrapWindow` replays the source tab's recorded session messages (`SessionChannels`) re-addressed to tab 0, plus the replay's latest `ct/complete-move`. Its layout is never saved (`window.layoutIsSaved`): a pane window's one-pane layout would replace the user's.
 - In test mode (`config.test`) the main process refuses to close only the LAST window, so a scenario's `close-client` can close either of two windows.
 
 

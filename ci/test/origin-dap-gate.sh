@@ -129,8 +129,8 @@ fi
 	fail "Windows per-PR origin-DAP job must select Python exactly once"
 [ "$(printf '%s\n' "$windows_per_pr" | grep -c 'CT_ORIGIN_DAP_REQUIRED: "1"$')" -eq 1 ] ||
 	fail "Windows per-PR origin-DAP job must enable required mode exactly once"
-[ "$(printf '%s\n' "$windows_nightly" | grep -c 'CT_TEST_LANGS: all$')" -eq 1 ] ||
-	fail "Windows nightly origin-DAP job must use the documented routed 'all' selector"
+[ "$(printf '%s\n' "$windows_nightly" | grep -c 'CT_TEST_LANGS: python,javascript$')" -eq 1 ] ||
+	fail "Windows nightly origin-DAP job must select the languages it provisions, Python and JavaScript, exactly once"
 
 if grep -Eiq 'python[[:space:]]*\+[[:space:]]*rust|python,rust|full matrix|all languages|MCP/CLI smoke' \
 	<<<"$windows_per_pr"$'\n'"$windows_nightly"; then
@@ -367,7 +367,7 @@ expect_checkout_refused() { # label, expected reason prefix, job text
 	if reason="$(check_windows_checkout_contract "$3")"; then
 		fail "the Windows checkout contract accepted a job $1"
 	fi
-	[[ "$reason" == "$2"* ]] ||
+	[[ $reason == "$2"* ]] ||
 		fail "the Windows checkout contract refused a job $1 for the wrong reason: $reason"
 }
 

@@ -6,7 +6,7 @@
  * Run with: npx playwright test tests/program_specific_tests/python_smoke.spec.ts
  */
 
-import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR } from "../../lib/fixtures";
+import { test, expect, readyOnEntryTest as readyOnEntry, executionLine, executionLeavesLine } from "../../lib/fixtures";
 import { LayoutPage } from "../../page-objects/layout-page";
 import { pythonSpecSkipReason } from "../../lib/value-origin-fixtures";
 
@@ -23,7 +23,7 @@ test.describe("python_smoke — basic debugging workflow", () => {
     await readyOnEntry(ctPage);
     // The READY_ON_ENTRY_SELECTOR guarantees the arrow is visible.
     await expect(
-      ctPage.locator(".monaco-editor .gutter:has(> .gutter-highlight-active)"),
+      ctPage.locator(".monaco-editor .line-numbers:has(.gutter-highlight-active)"),
     ).toBeVisible({ timeout: 5_000 });
   });
 
@@ -43,29 +43,12 @@ test.describe("python_smoke — basic debugging workflow", () => {
     await layout.clickRunToEntryButton();
     await ctPage.waitForTimeout(500);
 
-    // Record the initial active line from the gutter container (data-line is on
-    // the parent .gutter row, not on the .gutter-highlight-active child).
-    const lineBefore = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
+    // The line the arrow stands on before the step.
+    const lineBefore = await executionLine(ctPage);
 
     // Step over (F10 / Next).
     await layout.clickNextButton();
-    await ctPage.waitForTimeout(600);
-
-    // The active line should have changed.
-    const lineAfter = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
-
-    // Verify the execution-pointer arrow is still visible.
-    await expect(ctPage.locator(READY_ON_ENTRY_SELECTOR).first()).toBeVisible({ timeout: 5_000 });
-
-    if (lineBefore !== null && lineAfter !== null) {
-      expect(lineAfter).not.toBe(lineBefore);
-    }
+    await executionLeavesLine(ctPage, lineBefore, "step over should move the arrow");
   });
 
   test("variables pane shows at least one variable after stepping", async ({ ctPage }) => {

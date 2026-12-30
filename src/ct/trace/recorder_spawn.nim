@@ -24,6 +24,8 @@
 ##
 ## Asserted by `recorder_spawn_test.nim` beside this file.
 
+import ../utilities/ct_output
+import ../../common/tool_lookup
 import std/[os, osproc, streams, strutils, tempfiles, terminal]
 import recorder_output
 
@@ -43,7 +45,7 @@ proc relayRecorderOutput(p: Process): tuple[lines: seq[string], exitCode: int] =
   let stream = p.outputStream
   var line = ""
   while stream.readLine(line):
-    echo line
+    outputLine line
     flushFile(stdout)
     lines.add(line)
   (lines, p.waitForExit)
@@ -55,7 +57,7 @@ proc runRecorder*(exe: string; args: seq[string]; interactive: bool;
   ## relayed from the merged output, or rebuilt from the id file the recorder
   ## wrote (`interactive`, which hands it our own streams).
   if not interactive:
-    let p = startProcess(exe, args = args, options = {poStdErrToStdOut, poUsePath})
+    let p = startProcess(resolvedTool(exe), args = args, options = {poStdErrToStdOut})
     # NOTHING WILL EVER WRITE THE RECORDER'S STDIN, so it is closed at once:
     # the recorder, and whatever it runs, reads end-of-file there rather than
     # waiting on a pipe that stays open for as long as `ct` does. A tool that
@@ -76,8 +78,8 @@ proc runRecorder*(exe: string; args: seq[string]; interactive: bool;
   let (idHandle, idFile) = createTempFile("ct-recording-id-", "", idFileDir)
   idHandle.close()
   try:
-    let p = startProcess(exe, args = @[RecordingIdFileArg, idFile] & args,
-                         options = {poParentStreams, poUsePath})
+    let p = startProcess(resolvedTool(exe), args = @[RecordingIdFileArg, idFile] & args,
+                         options = {poParentStreams})
     result.exitCode = p.waitForExit
     p.close()
     let id = readFile(idFile).strip

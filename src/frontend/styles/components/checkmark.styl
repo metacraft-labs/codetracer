@@ -18,9 +18,11 @@
  *
  *   status    fill                       border                mark
  *   default   surface/primary/default    border/primary        icon/primary/default
+ *             (dark theme: surface/primary/secondary, D-140 — see below)
  *   hover     surface/primary/default-…  border/primary/hover  icon/primary/default
  *   focused   none                       border/contrast       icon/primary/default
  *   disabled  surface/primary/disabled   none                  icon/primary/disabled
+ *             (in the app: the resting fill + border/secondary, D-143 — see below)
  *   error     surface/primary/default    border/error          icon/error/primary
  *
  * The marks are the page's own paths, drawn as masks over the box and painted
@@ -49,13 +51,21 @@ CHECKMARK_BAR_18 = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/
 CHECKMARK_CHECK_24 = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M5.92 12.078L10.38 16.285L18.08 7.715' stroke='black' stroke-width='1.5' stroke-linecap='square'/%3E%3C/svg%3E")
 CHECKMARK_BAR_24 = url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M7 12L17 12' stroke='black' stroke-width='1' stroke-linecap='square'/%3E%3C/svg%3E")
 
+// D-140: the box's fill at rest, also kept when the box is disabled (D-143).
+CHECK_REST_FILL = by-mode(colors-ui-surface-primary-secondary, colors-ui-surface-primary-default)
+
 .ct-checkmark
   --ct-checkmark-size: 1rem
   --ct-checkmark-radius: 0.125rem
   --ct-checkmark-check: CHECKMARK_CHECK_16
   --ct-checkmark-bar: CHECKMARK_BAR_16
 
-  --ct-checkmark-bg: colors-ui-surface-primary-default
+  // D-140: in the dark theme the empty box takes the panel's own shade,
+  // `surface/primary/secondary`, so only its outline shows.  The Figma
+  // page's `surface/primary/default` is the canvas colour there (#1B1B1B),
+  // and on a panel the box read as a hole (Nikolay, 2026-12-29: "the check
+  // fill is too dark").  The light theme keeps `surface/primary/default`.
+  --ct-checkmark-bg: CHECK_REST_FILL
   --ct-checkmark-border: colors-ui-border-primary
   --ct-checkmark-icon: colors-ui-icon-primary-default
 
@@ -181,17 +191,26 @@ CHECK_HOVER = '.ct-checkmark-input:hover + .ct-checkmark, .ct-checkmark-field:ho
   key-focus()
 
 
-// Disabled — a flat fill, no border, a dimmed mark.  Last, so it wins over
+// D-143: disabled — the box keeps its resting fill (D-140) and its outline
+// steps down to `border/secondary`; the mark turns `icon/primary/disabled`.
+// Never the brand tint, never faded: as D-20 keeps a disabled button's fill
+// and greys only its words, icon or border.  It was a flat
+// `surface/primary/disabled` fill with no outline, which in the dark theme
+// is the panel's own grey, so an empty disabled box vanished (Nikolay,
+// 2026-12-29, chose the `border/secondary` outline).  Last, so it wins over
 // hover and error.
 .ct-checkmark-input:disabled + .ct-checkmark
 .ct-checkmark-field[data-disabled="true"] .ct-checkmark
 .ct-menu-item--disabled .ct-checkmark
+.ct-check-button:disabled .ct-checkmark
+.ct-check-button[aria-disabled="true"] .ct-checkmark
 .ct-checkmark[data-disabled="true"]
+.ct-checkmark[role="checkbox"][aria-disabled="true"]
   // `!important`: the hover and "on" looks above are written with `:is()`,
   // which takes its strongest selector's weight, so they would outweigh
   // these; a disabled box shows neither (D-137).
-  --ct-checkmark-bg: colors-ui-surface-primary-disabled !important
-  --ct-checkmark-border: transparent !important
+  --ct-checkmark-bg: CHECK_REST_FILL !important
+  --ct-checkmark-border: colors-ui-border-secondary !important
   --ct-checkmark-icon: colors-ui-icon-primary-disabled !important
 
 
@@ -258,9 +277,12 @@ CHECK_HOVER = '.ct-checkmark-input:hover + .ct-checkmark, .ct-checkmark-field:ho
   &:focus-visible
     key-focus()
 
-  &:disabled
+  // D-143: disabled — the words take the disabled text grey and the box its
+  // disabled look (above); the row is never faded with `opacity` (D-20).
+  &:disabled,
+  &[aria-disabled="true"]
     cursor: default
-    opacity: 0.45
+    color: colors-ui-text-primary-disabled
 
 
 // ---------------------------------------------------------------------------

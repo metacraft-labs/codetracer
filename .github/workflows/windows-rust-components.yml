@@ -88,18 +88,24 @@ jobs:
 
       - name: Generate CI token
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            lldb-sys.rs
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           path: wr3-${{ github.run_id }}-${{ github.run_attempt }}/codetracer
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Setup dev env
         id: dev_env
@@ -173,7 +179,7 @@ jobs:
         # never got far enough to write anything, and a missing report must not
         # become a second, misleading failure.
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-env-decomposition
           include-hidden-files: true
@@ -218,7 +224,7 @@ jobs:
           cd "$backend"
           # The tests look for it under the sibling's own target/, not under a
           # runner-wide CARGO_TARGET_DIR.
-          CARGO_TARGET_DIR="$backend/target" dev-exec just build
+          CARGO_TARGET_DIR="$backend/target" bash ../codetracer/ci/lib/build-quietly.sh ct-native-replay dev-exec just build
           if [ ! -f "$backend/target/debug/ct-native-replay.exe" ]; then
             echo "::error::just build succeeded but target/debug/ct-native-replay.exe is missing; the TTD tests cannot replay."
             exit 1

@@ -87,12 +87,13 @@ import ../viewmodel/host/container_platform
 import ../index/facade_endpoint
 import ../index/content_id_service
 import ../index/content_id_worker
+import ../../common/[git_args, git_args_testing, git_own_settings]
 
 # +2 on 2026-12-03: `capOpenAgentHarborTask` (b6cc0b052, "open an Agent Harbor
 # session in Agent Harbor") is one more capability the tabbed profile lacks, and
 # "the composed profile still explains every absence" checks each absence twice
 # (a degradation is declared, and it is not the placeholder).
-const ExpectedAssertions = 1033
+const ExpectedAssertions = 1072
 var counted = 0
 var failedChecks = 0
 
@@ -163,6 +164,8 @@ proc nodeRequire(module: cstring): JsObject {.importjs: "require(#)".}
 proc setEnv(name, value: cstring) {.importjs: "process.env[#] = #".}
 
 proc unsetEnv(name: cstring) {.importjs: "delete process.env[#]".}
+proc nodeEnvPath(): cstring {.importjs: "(process.env.PATH)".}
+proc setNodeEnvPath(value: cstring) {.importjs: "(process.env.PATH = #)".}
 proc isMainThread(): bool {.importjs: "require('worker_threads').isMainThread".}
 proc thisBundle(): cstring {.importjs: "(__filename)@".}
 
@@ -916,6 +919,123 @@ proc main() {.async.} =
       ck indexInode(diffRepo) == diffBefore
       ck not nodeFs.existsSync(cstring(diffRepo & "/.git/index.lock")).to(bool)
       ck (await controlRewritesIndex(diffRepo, diffBefore))
+
+    test "no verb uses the repository's helpers":
+      let repo = workspace & "/settings-repo"
+      ck (await runScript(workspace, "set -- sh '" & repo & "'; shift\n" &
+                          RepositoryWithSettingsScript)).exit.exitCode == 0
+      let marker = cstring(repo & "/" & SettingsMarker)
+      let status = decodeVcsStatus(
+        (await payloadOf("vcs.status", %*{"repository": repo})))
+      ck status.changes.len == 1
+      ck "+three" in decodeText((await payloadOf("vcs.diff", %*{
+        "repository": repo, "paths": [], "staged": false, "contextLines": 3})))
+      ck (await answer("vcs.stage", %*{
+        "repository": repo, "paths": ["tracked.txt"]})).ok
+      ck (await answer("vcs.unstage", %*{
+        "repository": repo, "paths": ["tracked.txt"]})).ok
+      ck not nodeFs.existsSync(marker).to(bool)
+      # The control: a plain git in the same repository does use one.
+      ck (await runScript(repo, "git status --porcelain")).exit.exitCode == 0
+      ck nodeFs.existsSync(marker).to(bool)
+
+    test "a program that changes the settings before every read starts nothing":
+      let repo = (await staleStatRepository("agent"))
+      let bin = workspace & "/agent-bin"
+      let real = (await runScript(workspace, "mkdir -p '" & bin & "' && command -v git")).stdout.strip()
+      discard nodeFs.writeFileSync(cstring(repo & "/tracked.txt"), cstring("changed\n"))
+      discard nodeFs.writeFileSync(cstring(bin & "/git"),
+        cstring(changingGitScript(real, repo)), js{mode: 493})
+      let marker = cstring(repo & "/" & SettingsMarker)
+      let path = $nodeEnvPath()
+      setNodeEnvPath(cstring(bin & ":" & path))
+      let status = await answer("vcs.status", %*{"repository": repo})
+      let diff = await answer("vcs.diff", %*{
+        "repository": repo, "paths": [], "staged": false, "contextLines": 3})
+      setNodeEnvPath(cstring(path))
+      ck status.ok and diff.ok
+      ck decodeVcsStatus(status.payload).changes.len == 1
+      ck "+changed" in decodeText(diff.payload)
+      ck not nodeFs.existsSync(marker).to(bool)
+      ck (await runScript(repo, "git status --porcelain")).exit.exitCode == 0
+      ck nodeFs.existsSync(marker).to(bool)
+
+    test "a branch name that is a shell command stays a name":
+      # What `git_cli` sends to a container: `sh` with a script and the
+      # arguments beside it. Nothing on the way joins them.
+      let repo = workspace & "/branch-name"
+      const name = "$(>ran-1)`>ran-2`;>ran-3|>ran-4"
+      ck (await runScript(workspace, "git init -q -b main '" & repo & "' && cd '" & repo &
+        "' && echo a >a.txt && git add . && git -c user.name=t -c user.email=t@t.invalid " &
+        "commit -qm 1 && echo b >a.txt")).exit.exitCode == 0
+
+      proc runArguments(command: string; arguments: seq[string];
+                        env: seq[tuple[key, value: string]]):
+          Future[ProcessRunResult] {.async.} =
+        var pairs = newJArray()
+        for (key, value) in env: pairs.add %*{"key": key, "value": value}
+        return decodeProcessRunResult((await payloadOf("process.run", %*{"spec": {
+          "command": command, "args": arguments, "workingDir": repo,
+          "clearEnv": false, "stdinText": "", "timeoutMs": 0, "env": pairs}})))
+
+      proc started(): Future[string] {.async.} =
+        return (await runScript(repo, "ls | grep ran- | tr '\n' ' '")).stdout.strip()
+
+      ck (await runArguments("git", @["checkout", "-q", "-b", name], @[])).exit.exitCode == 0
+      var own = ownSettings(["status", "--porcelain=v2", "--branch"])
+      while own.next.more:
+        let asked = await runArguments("git", own.next.line.args,
+                                       gitCallEnv(gckRead, own.next.line.args))
+        own.told((code: asked.exit.exitCode, output: asked.stdout))
+      let (arguments, line) = ownScriptArguments(own)
+      ck line.ok
+      let ran = await runArguments("sh", arguments,
+        gitCallEnv(gckRead, ["status"]) & line.env &
+        @[(key: "XDG_CACHE_HOME", value: workspace & "/branch-cache")])
+      ck ran.exit.exitCode == 0
+      ck ("# branch.head " & name) in ran.stdout and "a.txt" in ran.stdout
+      # The verbs, which start git without a shell.
+      let status = decodeVcsStatus((await payloadOf("vcs.status", %*{"repository": repo})))
+      ck status.branch == name and status.changes.len == 1
+      ck "+b" in decodeText((await payloadOf("vcs.diff", %*{
+        "repository": repo, "paths": [], "staged": false, "contextLines": 3})))
+      ck (await started()) == ""
+      # The control: joined into one line, all four start.
+      discard await runScript(repo, "echo " & name)
+      ck (await started()) == "ran-1 ran-2 ran-3 ran-4"
+
+    test "with a git that is too old no verb reads, and says which it found":
+      let repo = workspace & "/settings-repo"
+      let bin = workspace & "/old-bin"
+      ck (await runScript(workspace, "mkdir -p '" & bin & "' && printf " &
+        "'#!/bin/sh\\necho \"$*\" >> \"%s/asked\"\\necho git version nonsense\\n' '" &
+        workspace & "' > '" & bin & "/git' && chmod +x '" & bin & "/git'")).exit.exitCode == 0
+      let path = $nodeEnvPath()
+      setNodeEnvPath(cstring(bin & ":" & path))
+      forgetGitVersion()
+      var frames: seq[ReplyFrame]
+      frames.add (await answer("vcs.status", %*{"repository": repo}))
+      frames.add (await answer("vcs.isRepository", %*{"path": repo}))
+      frames.add (await answer("vcs.diff", %*{
+        "repository": repo, "paths": [], "staged": false, "contextLines": 3}))
+      setNodeEnvPath(cstring(path))
+      forgetGitVersion()
+      for frame in frames:
+        ck not frame.ok
+        ck "needs git 2.36 or newer" in frame.errorMessage
+        ck "does not say which version" in frame.errorMessage
+      let asked = $(nodeFs.readFileSync(cstring(workspace & "/asked"), cstring"utf8").to(cstring))
+      ck asked.count('\n') == 1 and "--version" in asked
+
+    test "vcs.commit runs the project's pre-commit hook, which may clone":
+      let repo = (await staleStatRepository("hooked"))
+      ck (await runScript(repo, "printf '#!/bin/sh\\ngit clone -q \"file://$PWD/.git\" .git/cloned && touch .git/hook-ran\\n' " &
+        "> .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && " &
+        "git config user.name t && git config user.email t@test.invalid && " &
+        "echo two > tracked.txt && git add tracked.txt")).exit.exitCode == 0
+      ck (await answer("vcs.commit", %*{"repository": repo,
+        "message": "with the hook", "authorName": "", "authorEmail": ""})).ok
+      ck nodeFs.existsSync(cstring(repo & "/.git/hook-ran")).to(bool)
 
   # ---------------------------------------------------------------------------
   # 5b. vcs.contentId — SB-2a: the content facts W, H and S, and the store roots

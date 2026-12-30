@@ -166,6 +166,9 @@ fi
 # ---------------------------------------------------------------------------
 ct_build_env_file="$(mktemp "${TMPDIR:-/tmp}/codetracer-build-env.XXXXXX")"
 export CODETRACER_BUILD_ENV_FILE="$ct_build_env_file"
+# The one build whose renderer connects to the LiveReload server started below
+# (`hotReload` in repro.nim). The watcher at the end inherits it.
+export REPRO_VARIANTS="${REPRO_VARIANTS:+$REPRO_VARIANTS,}hotReload=on"
 
 bash "$SCRIPT_DIR/build-once.sh"
 

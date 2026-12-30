@@ -349,9 +349,12 @@ proc copyRecordingPayload*(c: RecordingCopy) =
       storeOwnRecordingSources(c.paths, output, c.workdir,
         projectFolderToo = c.projectFolderToo)
   elif c.paths.len > 0 and not dirExists(output / RecordingFilesFolder):
-    echo "ct: this recording carries no copy of its sources; record the " &
-      "program again, or import the recording together with its files/ " &
-      "folder"
+    # On standard error: `ct download` prints the imported recording's id,
+    # and nothing else, on standard output, and a script or the desktop app
+    # takes the whole of it as that id.
+    stderr.writeLine "ct: this recording carries no copy of its sources; " &
+      "record the program again, or import the recording together with its " &
+      "files/ folder"
   if hadList:
     fillRecordingPathList(output, c.sourceFolder,
                           recordingRoot = absolutePath(c.sourceFolder))

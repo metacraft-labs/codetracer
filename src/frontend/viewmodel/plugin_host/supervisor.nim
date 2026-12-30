@@ -184,6 +184,18 @@ type
     ## A push past the bucket's limit. `key` names the value a latest-value
     ## push replaces; it is "" for a push whose order matters.
 
+  DecorationSet* = object
+    ## One `decorations` message, kept as sent (Extensibility-Model.md
+    ## §11.4.5): `version` is the `DocumentVersion` of the text the plugin
+    ## computed `items` from, so a front end can tell a set about today's text
+    ## from one about text the user has since typed over (the editor core's
+    ## `pkPluginDecorations`, an `srTextDerived` producer). `serial` grows by
+    ## one with every set the supervisor stores, so a reader can tell a new set
+    ## from the one it already reconciled.
+    version*: int
+    items*: JsonNode
+    serial*: int
+
   PluginSlot* = ref object
     id*: string
     package*: string
@@ -229,7 +241,9 @@ type
     lastFault*: string
     views*: Table[string, ViewEntry]
     status*: OrderedTable[string, ViewNode]
-    decorations*: Table[string, JsonNode]
+    decorations*: Table[string, DecorationSet]
+      ## The last set the plugin sent for each document, with the version of
+      ## the text it computed them from (§11.4.5).
     truncatedDecorations*: int
     enablement*: Table[string, tuple[enabled: bool, reason: string, epoch: Epoch]]
     context*: Table[string, JsonNode]
@@ -332,6 +346,8 @@ type
     allDisabledForSession*: bool
     packages*: OrderedTable[string, PackageRecord]
     slots*: OrderedTable[string, PluginSlot]
+    decorationSerial*: int
+      ## The last `DecorationSet.serial` handed out.
     session*: SessionViewModel
     sessionId*: string
     position*: int64
@@ -1559,7 +1575,10 @@ proc applyMessage(sup: Supervisor; inst: Instance; s: PluginSlot; t: string;
       inc s.truncatedDecorations
       items = cut
       sup.refuse(s, "decorations truncated to " & $MaxDecorationsPerDocument)
-    s.decorations[msg{"document"}.getStr("")] = items
+    inc sup.decorationSerial
+    s.decorations[msg{"document"}.getStr("")] = DecorationSet(
+      version: msg{"version"}.getInt(0), items: items,
+      serial: sup.decorationSerial)
     sup.changed()
   of "enablement":
     s.enablement[msg{"op"}.getStr("")] =

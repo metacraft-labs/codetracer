@@ -44,6 +44,7 @@
 ## so a pane can never show rows of two searches (PLAT-51's latest-wins rule;
 ## the ViewModel also drops a batch whose run id is not its latest).
 
+import ../../../common/tool_lookup
 import std/[algorithm, base64, json, strutils]
 
 import ../store/types
@@ -373,7 +374,7 @@ else:
       # is backed by Node. The walker remains available on that filesystem.
       ""
     else:
-      findExe(RipgrepProgram)
+      findTool(RipgrepProgram)
 
   proc directoryExists*(path: string): bool =
     dirExists(path)

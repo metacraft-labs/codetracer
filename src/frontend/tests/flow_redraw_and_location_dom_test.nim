@@ -131,6 +131,37 @@ suite "Flagship integration Flow, Trace, and jslib JS-DOM regressions":
     ck not adopted
     ck $fc.key == "k-1"
 
+  test "FlowComponent.adoptWindows takes another call's window in place of the one it holds":
+    let path = "/tmp/demo/src/settlement.nr"
+    let (_, fc) = makeLiveFlowFixture(path)
+    fc.flow.steps = @[FlowLayoutStep(line: 1, rrTicks: 5)]
+    fc.activeStep = fc.flow.steps[0]
+    fc.selectedLine = 1
+    fc.selectedLineInGroup = 0
+    fc.selectedStepCount = 0
+    fc.loopLineSteps = JsAssoc[int, int]{}
+    fc.loopLineSteps[1] = 0
+    proc window(key: string; ticks: int): FlowLayoutWindow =
+      FlowLayoutWindow(key: key, highLevelPath: path, functionName: "check_solvency",
+                       finished: true, steps: @[FlowLayoutStep(line: 1, rrTicks: ticks)])
+
+    # The same call: the window held stays, its step indices are in use.
+    ck fc.adoptWindows(@[window("k-1", 7)])
+    ck fc.flow.steps[0].rrTicks == 5
+
+    # Another call of the same function, or a function called from this one.
+    ck fc.adoptWindows(@[window("k-2", 9)])
+    ck $fc.key == "k-2"
+    ck fc.flow.steps.len == 1 and fc.flow.steps[0].rrTicks == 9
+    # Nothing still names a step or a line of the window it replaced.
+    ck fc.activeStep.rrTicks == -1
+    ck fc.selectedLine == -1
+    ck fc.selectedLineInGroup == -1
+    ck fc.selectedStepCount == -1
+    ck not fc.loopLineSteps.hasKey(1)
+    # Retired, so that its deferred redraws end with the test.
+    fc.clear()
+
   test "TraceComponent.refreshTraceViewZoneDom skips disconnected viewZone.domNode safely":
     let detached = document.createElement(cstring"div")
     detached.innerHTML = cstring"<span class='keep'>untouched</span>"
@@ -260,7 +291,7 @@ suite "Flagship integration Flow, Trace, and jslib JS-DOM regressions":
 
     let box = document.createElement(cstring"div")
     let valChild = document.createElement(cstring"div")
-    valChild.classList.add(cstring"flow-multiline-value")
+    valChild.classList.add(cstring"ct-omni-value")
     valChild.textContent = cstring"0 => 150"
     box.appendChild(valChild)
 
@@ -275,7 +306,7 @@ suite "Flagship integration Flow, Trace, and jslib JS-DOM regressions":
 
     # Move to skipped iteration (rrTicks 200 -> iter 1): stale pill removed & hidden.
     fc.updateFlowOnMove(200, 2)
-    ck box.querySelector(cstring".flow-multiline-value").isNil
+    ck box.querySelector(cstring".ct-omni-value").isNil
     ck box.classList.contains(cstring"hidden")
 
     # Scrub back to taken iteration (rrTicks 105 -> iter 0): pill restored & visible.

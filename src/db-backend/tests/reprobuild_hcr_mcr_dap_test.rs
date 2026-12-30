@@ -299,6 +299,27 @@ fn require_success(output: Output, context: &str) -> Result<(), TestError> {
     .into())
 }
 
+/// Sign `binary` so that macOS lets the recorder attach to it: Reprobuild links
+/// the program without `com.apple.security.get-task-allow`, and `ct-mcr` refuses
+/// such a program and names this remedy. By full path, since a Nix dev shell can
+/// put a `codesign` that knows no entitlements first on PATH.
+fn sign_for_recording(binary: &Path, scratch: &Path) -> Result<(), TestError> {
+    let entitlements = scratch.join("get-task-allow.plist");
+    fs::write(
+        &entitlements,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>
+"#,
+    )?;
+    let output = Command::new("/usr/bin/codesign")
+        .args(["--sign", "-", "--force", "--entitlements"])
+        .arg(&entitlements)
+        .arg(binary)
+        .output()?;
+    require_success(output, "codesign")
+}
+
 fn command_output_text(program: &Path, args: &[&str], cwd: &Path) -> String {
     match Command::new(program).args(args).current_dir(cwd).output() {
         Ok(output) => {
@@ -524,6 +545,7 @@ fn reprobuild_hcr_binary_records_with_mcr_and_exposes_dap_flow_values() -> Resul
         "HCR output must include patch plan and transaction evidence: {hcr_output}"
     );
 
+    sign_for_recording(&binary_path, temp_dir.path())?;
     let trace_base = temp_dir.path().join("trace");
     let record_output = Command::new(&ct_native_replay)
         .args([

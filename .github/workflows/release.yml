@@ -63,6 +63,13 @@ permissions:
 # this fingerprint, and so does the publish job, from the committed key.
 env:
   RELEASE_KEY_FINGERPRINT: 03894920AC595EDF9B795B0DA9417A0B6297F790
+  # What plain `ct login` signs in with: public identifiers, set as repository
+  # variables and nowhere else (appimage-scripts/licensing_values.sh). A real
+  # release is refused while one is missing.
+  CT_LICENSING_ISSUER: ${{ vars.CT_LICENSING_ISSUER }}
+  CT_LICENSING_CLIENT_ID: ${{ vars.CT_LICENSING_CLIENT_ID }}
+  CT_LICENSING_AUDIENCE: ${{ vars.CT_LICENSING_AUDIENCE }}
+  CT_LICENSING_SERVER: ${{ vars.CT_LICENSING_SERVER }}
 
 # The AppImage build runs on `eph-linux-x64-release`, the release lane (infra
 # lib/infra-constants.nix `releaseLane`), which a tag push can reach by name and
@@ -91,7 +98,7 @@ jobs:
       publish: ${{ steps.plan.outputs.publish }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
 
@@ -114,6 +121,12 @@ jobs:
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "::notice::CodeTracer $version (publish=$publish)"
 
+      # Here as well as in the build, which would say it hours later.
+      - name: Check the licensing sign-in values
+        env:
+          CT_REQUIRE_LICENSING_DEFAULTS: ${{ steps.plan.outputs.publish }}
+        run: bash appimage-scripts/licensing_values.sh
+
   linux:
     name: Linux (x86_64) release build
     needs: plan
@@ -134,18 +147,22 @@ jobs:
     steps:
       - name: Mint installation token for cross-repo sibling access
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+          permission-contents: read
 
-      # The persisted credential is used by the sibling provisioning below.
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       # The build steps below are appimage-build's in codetracer.yml; see the
       # notes there for why each one exists.
@@ -168,6 +185,9 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
 
       # The job's first token expires after an hour, and a cold runner spends
       # most of that provisioning (see .github/actions/refresh-github-token).
@@ -177,6 +197,9 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
 
       - name: Allow direnv in cloned codetracer-native-recorder
         run: |
@@ -188,10 +211,14 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
 
       - name: Resolve ct_emulator nimble dependencies
         run: |
-          nix develop .#devShells.x86_64-linux.default -c \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#devShells.x86_64-linux.default -c \
             direnv exec "${{ github.workspace }}/../codetracer-native-recorder" \
               bash -c 'cd "${{ github.workspace }}/../codetracer-native-recorder/ct_emulator" && nimble install --depsOnly -y'
 
@@ -200,11 +227,15 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
           # The build alone outlasts a token (dry run 36832102898).
           keep-refreshing: "true"
 
       - name: Build the AppImage
         env:
+          CT_REQUIRE_LICENSING_DEFAULTS: ${{ needs.plan.outputs.publish }}
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
         run: |
           set -euo pipefail
@@ -266,6 +297,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          for f in "CodeTracer-${VERSION}-amd64.AppImage" "codetracer_${VERSION}-1_amd64.deb" \
+            "codetracer-${VERSION}-1.x86_64.rpm" resources.tar.xz; do
+            [ -s "$f" ] || { echo "::error::$f is missing or empty"; exit 1; }
+          done
           {
             echo 'sha256sums<<SHA256SUMS_END'
             sha256sum "CodeTracer-${VERSION}-amd64.AppImage" "codetracer_${VERSION}-1_amd64.deb" \
@@ -273,7 +308,26 @@ jobs:
             echo 'SHA256SUMS_END'
           } >> "$GITHUB_OUTPUT"
 
+      - name: Dry run summary
+        if: needs.plan.outputs.publish != 'true'
+        shell: bash
+        env:
+          SUMS: ${{ steps.digests.outputs.sha256sums }}
+        run: |
+          {
+            echo "### Dry run of CodeTracer ${VERSION}: every asset built and verified"
+            echo
+            echo '```'
+            echo "$SUMS"
+            echo '```'
+            echo
+            echo "Nothing was uploaded, published or signed: that needs a version tag push. Tag this commit \`${VERSION}\` to release it."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload build artifact
+        # Only a release uploads its packages
+        # (ci/test/packages-uploaded-for-releases-only-test.py).
+        if: needs.plan.outputs.publish == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-linux-x86_64
@@ -436,7 +490,8 @@ jobs:
   verify-assets:
     name: Verify the release assets
     needs: [choose, plan, linux]
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # A dry run uploads nothing to verify; its `linux` job checks the files.
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ${{ fromJSON(needs.choose.outputs.runs_on) }}
     timeout-minutes: 30
     permissions:
@@ -469,28 +524,6 @@ jobs:
           for f in "${expected[@]}"; do
             [ -s "dist/$f" ] || { echo "::error::dist/$f is empty"; exit 1; }
           done
-
-      - name: List the digests of an unsigned dry run
-        if: needs.plan.outputs.publish != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd dist
-          sha256sum -- * > SHA256SUMS
-          cat SHA256SUMS
-
-      - name: Dry run summary
-        if: needs.plan.outputs.publish != 'true'
-        run: |
-          {
-            echo "### Dry run of CodeTracer ${VERSION}: every asset built and verified"
-            echo
-            echo '```'
-            cat dist/SHA256SUMS
-            echo '```'
-            echo
-            echo "Nothing was published or signed: only a version tag push is signed. Tag this commit \`${VERSION}\` to release it."
-          } >> "$GITHUB_STEP_SUMMARY"
 
   publish:
     name: Publish release (all-or-nothing)
@@ -650,7 +683,7 @@ jobs:
       - name: Mint a token for the organisation's package publisher
         if: needs.plan.outputs.publish == 'true'
         id: packages_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}

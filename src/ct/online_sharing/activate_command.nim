@@ -12,6 +12,7 @@
 ## On the sharing service's path this module does not verify the signature;
 ## `ct-native-replay` does, every time the licence is used.
 
+import ../utilities/ct_output
 import std/[asyncdispatch, strformat, strutils, times]
 import remote_config, api_client, licensing_activate, licence_renewal
 import ../identity/licensing_session
@@ -34,7 +35,7 @@ proc activateFromLicensingServerCommand*(remoteConfig: RemoteConfig) =
     outcome = ActivateResult(exitCode: ActivateExitFailed,
       lines: @["error: " & e.msg.splitLines()[0]])
   for line in outcome.lines:
-    echo line
+    outputLine line
   quit(outcome.exitCode)
 
 proc activateCommand*(remoteConfig: RemoteConfig, cliToken = "",
@@ -47,7 +48,7 @@ proc activateCommand*(remoteConfig: RemoteConfig, cliToken = "",
     let bearerToken = remoteConfig.getBearerToken(cliToken)
     let baseUrl = remoteConfig.resolveBaseRemoteUrl(cliBaseUrl)
 
-    echo "Activating license..."
+    outputLine "Activating license..."
     var client = initApiClient(baseUrl)
     defer: client.close()
 
@@ -66,9 +67,9 @@ proc activateCommand*(remoteConfig: RemoteConfig, cliToken = "",
     let written = writeConfigFile(licensePath, licenseBlob)
     if not written.ok:
       raise newException(IOError, written.message)
-    echo fmt"License activated successfully."
-    echo fmt"  Saved to: {licensePath}"
-    echo fmt"  Size: {licenseBlob.len} bytes"
+    outputLine fmt"License activated successfully."
+    outputLine fmt"  Saved to: {licensePath}"
+    outputLine fmt"  Size: {licenseBlob.len} bytes"
   except CatchableError as e:
-    echo "error: " & e.msg
+    outputLine "error: " & e.msg
     quit(1)

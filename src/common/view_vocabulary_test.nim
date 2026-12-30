@@ -48,8 +48,8 @@ template ck(condition: untyped) =
   check condition
 
 const
-  ExpectedAssertionsWithGpui = 801
-  ExpectedAssertionsWithoutGpui = 730
+  ExpectedAssertionsWithGpui = 836
+  ExpectedAssertionsWithoutGpui = 765
     ## Both written from a run. See the whole-run check at the end of the file.
     ##
     ## **RE-TAKEN ON 2026-09-26** (762 -> 790, 691 -> 719): the new
@@ -828,6 +828,51 @@ suite "PLAT-3: the web's Markdown renderer (markdown_blocks)":
     ck ol("para\n\n    indented") == @["p para", "code |indented"]
     ck ol("> q\n> r") == @["quote{", "p q r", "}"]
     ck ol("***") == @["hr"]
+
+  test "only an http, https or mailto address becomes a link; any other is text":
+    # Only an http, https or mailto address becomes a link; any other address
+    # stays its source, as text. An address is read the way a browser reads
+    # it: blanks and control characters before it dropped, a tab or line
+    # break anywhere removed, the scheme in any case.
+    ck ol("[e](https://f/g)") == @["p [a:https://f/g:e]"]
+    ck ol("[e](http://f)") == @["p [a:http://f:e]"]
+    ck ol("[e](mailto:a@b.c)") == @["p [a:mailto:a@b.c:e]"]
+    ck ol("[e](HTTPS://f)") == @["p [a:HTTPS://f:e]"]
+    ck ol("[e](MAILTO:a@b.c)") == @["p [a:MAILTO:a@b.c:e]"]
+    ck ol("[e](http:host)") == @["p [a:http:host:e]"]
+    ck ol("[e](http:\\\\host)") == @["p [a:http:\\\\host:e]"]
+    for refused in ["javascript:alert(1)", "JaVaScRiPt:alert(1)",
+                    "\tjavascript:alert(1)", "java\tscript:alert(1)",
+                    "\x01javascript:alert(1)", "data:text/html,x",
+                    "DATA:text/html,x", "file:///etc/passwd", "vbscript:x",
+                    "ftp://f", "//f/g", "/a", "#top", "rel/a", "",
+                    "\x00javascript:x", "\x7fjavascript:x",
+                    "&#106;avascript:x", "%6aavascript:x",
+                    "\\\\host\\x", "javascript\\:x", "command:x.y"]:
+      let o = ol("[e](" & refused & ")")
+      ck o.len == 1 and "[a:" notin o[0]
+    # Blanks before the address: the parser stops at the blank, the link is
+    # refused, and the source shows as text.
+    ck ol("[e]( javascript:alert(1))") == @["p [e]( javascript:alert(1))"]
+    ck ol("[e](javascript:x) and [f](https://g)") ==
+      @["p [e](javascript:x) and [a:https://g:f]"]
+    # A refused link around an allowed one, and an allowed one around a
+    # refused one: each address is judged on its own.
+    ck ol("[x [y](https://a) z](javascript:b)") ==
+      @["p [x [a:https://a:y] z](javascript:b)"]
+    ck ol("[a [b](javascript:c) d](https://e)") ==
+      @["p [a:https://e:a [b](javascript:c) d]"]
+    # The one rule, on its own.
+    ck linkTargetAllowed("https://x") and linkTargetAllowed("http://x") and
+      linkTargetAllowed("mailto:a@b") and linkTargetAllowed(" \tHtTpS://x") and
+      linkTargetAllowed("\x00https://x") and linkTargetAllowed("MAILTO:a@b")
+    ck not linkTargetAllowed("javascript:x") and
+      not linkTargetAllowed("  JAVASCRIPT:x") and
+      not linkTargetAllowed("ja\nvascript:x") and
+      not linkTargetAllowed("data:x") and not linkTargetAllowed("file:x") and
+      not linkTargetAllowed("httpx://x") and not linkTargetAllowed("") and
+      not linkTargetAllowed("\x7fhttps://x") and
+      not linkTargetAllowed("command:x") and not linkTargetAllowed("%68ttps://x")
 
 whenEveryTestRan "every assertion above ran":
   let expected =

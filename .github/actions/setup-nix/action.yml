@@ -29,6 +29,14 @@ inputs:
 runs:
   using: "composite"
   steps:
+    # The next step installs the Nix of metacraft-github-actions' pins/nix.json
+    # at the commit a lock file names: by default devops-modules' own. This
+    # file names the commit of the setup-dev-env that the other jobs run, so
+    # both install the same Nix. A runner that brings its own Nix keeps it.
+    - name: Name the Nix version to install
+      shell: bash
+      run: echo "SETUP_NIX_FLAKE_LOCK=$GITHUB_ACTION_PATH/nix-pin.lock.json" >>"$GITHUB_ENV"
+
     - uses: metacraft-labs/devops-modules/.github/setup-nix@dev
       with:
         push-to-cache: false
@@ -47,3 +55,7 @@ runs:
         # store UPLOADS from twenty-four more jobs. This change is about making
         # the cache READABLE; widening who writes to it is a separate decision.
         attic-token: ${{ inputs.attic-token }}
+
+    - name: Fetch the Nim source
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../../../ci/fetch-nim-source.sh"

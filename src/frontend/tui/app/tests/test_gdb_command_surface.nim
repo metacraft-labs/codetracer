@@ -163,7 +163,14 @@ const
     ("onCancelLoad", "origin_binding.nim"),
   ]
 
-  ExpectedAppModules = 137
+  ExpectedAppModules = 149
+    ## 2026-12-28: 137 → 149. Nine modules: `agent_harbor_hooks.nim` and
+    ## `views/agent_session_view.nim`, `views/pie_glyph.nim`,
+    ## `input/move_keys.nim`, `layout/drop_overlay_leaf.nim`,
+    ## `syntax/css_shader_tokens.nim`, `syntax/condition_ast.nim`,
+    ## `views/ci_panel_pane.nim`, `views/extensions_view.nim`; and three
+    ## suites: `test_toml_line_tokenizer.nim`, `test_neighbour_differential.nim`,
+    ## `test_flow_condition_tui_ast.nim`.
     ## 2026-12-02: 134 → 137. `views/wrap_rows.nim` (soft word wrap's rows),
     ## `syntax/asm_tokens.nim` (599f77f10) and
     ## `tests/test_config_formats_highlighting.nim` landed without re-counting.
@@ -332,7 +339,15 @@ const
     ## parse, requested and reconciled off the render path). Their threads are
     ## `host/`'s, so nothing else under `app/` moved.
 
-  ExpectedStyleLiterals = 404
+  ExpectedStyleLiterals = 446
+    ## 2026-12-29: 445 → 446, counted by the test's rule (the suite reads
+    ## codetracer-pm; it was run on arch before landing) — the
+    ## rendered-whitespace mark's `CellStyle` in `views/source_pane.nim`
+    ## (`editor.renderWhitespace`).
+    ## 2026-12-28: 404 → 445, measured, by file: the agent session view (5),
+    ## the CI panel (6) and the extensions tab (6), all new files; the frame
+    ## viewer (7), the top bar's inbox group (5), the visual replay panes (4),
+    ## the source pane (4), the shell (3) and the test results' button (1).
     ## 2026-11-29: 403 → 404, measured — the Edit-mode toolbar buttons'
     ## `CellStyle` in `views/top_bar.nim`.
     ## 2026-11-24: 400 → 403, measured — the docked plugin panes' two
@@ -495,7 +510,9 @@ const
     ## reachability guard's bucket B). They were deleted to bring that ratchet
     ## back under its ceiling, and `views/search.nim` had no other literal, so
     ## it leaves the styled-file count. No painted colour changed.
-  ExpectedStyledFiles = 50
+  ExpectedStyledFiles = 53
+    ## 2026-12-28: +3, `views/agent_session_view.nim`,
+    ## `views/ci_panel_pane.nim` and `views/extensions_view.nim`.
     ## 2026-11-20: +1, `views/tooltip.nim`: `CellTooltipStyle` moved there
     ## from `views/shell.nim`, which keeps other literals, so the literal
     ## count does not move.

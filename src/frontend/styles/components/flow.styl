@@ -714,7 +714,7 @@ ICON_CODE_HIDDEN ?= embedurl('../../../public/resources/shared/code_icons_hidden
   text-overflow: ellipsis
   font-family: monospace
   background: colors-editor-surface-primary
-  box-shadow: 0.0625rem 0.0625rem 0.0625rem colors-ui-surface-input-default//#9A9DA7
+  box-shadow: 0.0625rem 0.0625rem 0.0625rem colors-ui-surface-input-default
   margin-top: 0.09375rem
   color: colors-ui-text-primary-body
 
@@ -1075,7 +1075,7 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
       height: 1.1em !important
       top: -0.5em !important
       border-radius: calc(max(0rem, 0.35em - 0.125rem)) !important
-      box-shadow: 0 0 0 0.0625rem rgba(0, 0, 0, 0.55) !important
+      box-shadow: 0 0 0 0.0625rem alpha-tint(colors-base-black, 55%) !important
 
 // The review's Omniscience values (RV-5, UD-3; §4.4 / §7).
 //
@@ -1241,7 +1241,7 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
   // light palette's own dimmed text (`by-mode`, defaults.styl).
   .review-flow-more,
   .review-flow-more-passes
-    color: by-mode(#a2a2a2, colors-ui-text-primary-caption)
+    color: by-mode(colors-grey-250, colors-ui-text-primary-caption)
     padding: 0 0.4em
     align-self: center
     flex: 0 0 auto
@@ -1331,17 +1331,17 @@ FLOW_POPUP_HEADER_GAP = 0.25rem
 // (`.cdr.flow-cond-*` below), and an underline read as a border (Nikolay,
 // 2026-12-14).
 .flow-cond-true
-  background: by-mode(rgba(34, 197, 94, 0.28), rgba(22, 163, 74, 0.22))
+  background: by-mode(alpha-tint(colors-green-500, 28%), alpha-tint(colors-green-600, 22%))
   border-radius: 0.1875rem
 
 .flow-cond-false
-  background: by-mode(rgba(239, 68, 68, 0.42), rgba(220, 38, 38, 0.28))
+  background: by-mode(alpha-tint(colors-red-500, 42%), alpha-tint(colors-red-600, 28%))
   border-radius: 0.1875rem
 
 // Over green diff-addition lines inside LiveDiff, keep false conditions
 // unmistakably crimson rather than alpha-blending to olive-brown.
 .monaco-diff-editor .flow-cond-false
-  background: rgba(220, 38, 38, 0.58) !important
+  background: alpha-tint(colors-red-600, 58%) !important
 
 .flow-cond-skipped
   opacity: 0.45
@@ -1411,25 +1411,11 @@ FLOW_COND_SIDE = 0.125rem
   font-weight: 400
   font-style: normal
 
-@keyframes flow-width
-  0%
-    background-color: #00f
-
-  100%
-    background-color: #0f0
-
 .status-timer
   margin-left: 0.625rem
 
   #slower-message
     padding-left: 0.625rem
-
-.flow-inline-value-before:after
-  content: attr(data-content)
-  border: 0.0625rem solid colors-ui-text-primary-body
-  height: 1.125rem
-  background-color: #0ff
-  display: inline-block
 
 // A line's chips, fitted to the editor (ui/flow_chip_fit.nim gives the row
 // the room left before the editor's right edge, Nikolay 2026-12-13).  Inside
@@ -1476,9 +1462,6 @@ FLOW_COND_SIDE = 0.125rem
 // ---------------------------------------------------------------------------
 // Real Monaco In-Editor Omniscience / Flow Display Modes & Zoomable Loop Table
 // ---------------------------------------------------------------------------
-
-alpha-tint(tok, pct)
-  unquote("color-mix(in srgb, %s %s, transparent)" % (tok pct))
 
 .ct-flow-editor-surface
   display: flex
@@ -2364,13 +2347,13 @@ html[data-ct-if-cond-style="underline"]
   flex: 0 0 auto
   height: 0.9375rem
   box-sizing: border-box
-  border-right: 0.0625rem solid by-mode(rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.10))
+  border-right: 0.0625rem solid by-mode(alpha-tint(colors-base-white, 8%), alpha-tint(colors-base-black, 10%))
   background: by-mode(rgba(156, 163, 175, 0.26), rgba(100, 96, 90, 0.24))
   cursor: pointer
 
   &.is-not-taken
     background: by-mode(rgba(18, 18, 18, 0.86), rgba(235, 233, 229, 0.92))
-    border-right-color: by-mode(rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.05))
+    border-right-color: by-mode(alpha-tint(colors-base-white, 4%), alpha-tint(colors-base-black, 5%))
 
   &.is-active-iter
     box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(255, 255, 255, 0.78), rgba(28, 25, 23, 0.72))
@@ -2629,18 +2612,18 @@ html[data-ct-if-cond-style="underline"]
 .ct-flow-inline-inlay.ct-omni-on-added
   background: by-mode(rgba(16, 36, 23, 0.82), rgba(188, 232, 202, 0.90)) !important
   color: by-mode(#F0FDF4, #0F2918) !important
-  box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(134, 239, 172, 0.15), rgba(22, 101, 52, 0.16))
+  box-shadow: inset 0 0 0 0.0625rem by-mode(alpha-tint(colors-green-300, 15%), alpha-tint(colors-green-800, 16%))
 
   &.ct-flow-inline-seg-arrow
-    color: by-mode(rgba(187, 247, 208, 0.66), rgba(20, 83, 45, 0.70)) !important
+    color: by-mode(alpha-tint(colors-green-200, 66%), alpha-tint(colors-green-900, 70%)) !important
 
   &.ct-flow-inline-seg-before
-    color: by-mode(rgba(187, 247, 208, 0.74), rgba(20, 83, 45, 0.76)) !important
+    color: by-mode(alpha-tint(colors-green-200, 74%), alpha-tint(colors-green-900, 76%)) !important
 
 .ct-flow-inline-inlay.ct-omni-on-removed
   background: by-mode(rgba(48, 20, 24, 0.82), rgba(247, 206, 210, 0.90)) !important
   color: by-mode(#FEF2F2, #3B0D11) !important
-  box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(252, 165, 165, 0.16), rgba(153, 27, 27, 0.16))
+  box-shadow: inset 0 0 0 0.0625rem by-mode(alpha-tint(colors-red-300, 16%), alpha-tint(colors-red-800, 16%))
 
 // Timeline sub-line ViewZones & loop slider headers inside an added diff hunk
 // match Monaco's exact composited green diff wash (insertedTextBackground over
@@ -2656,19 +2639,19 @@ html[data-ct-if-cond-style="underline"]
 
 .ct-flow-ml-zone.ct-omni-on-added,
 .ct-flow-loop-hdr-zone.ct-omni-on-added
-  background: linear-gradient(var(--vscode-diffEditor-insertedTextBackground, transparent), var(--vscode-diffEditor-insertedTextBackground, transparent)), var(--vscode-diffEditor-insertedLineBackground, by-mode(rgba(74, 222, 128, 0.15), rgba(34, 197, 94, 0.14)))
+  background: linear-gradient(var(--vscode-diffEditor-insertedTextBackground, transparent), var(--vscode-diffEditor-insertedTextBackground, transparent)), var(--vscode-diffEditor-insertedLineBackground, by-mode(alpha-tint(colors-green-400, 15%), alpha-tint(colors-green-500, 14%)))
 
 .ct-flow-ml-zone.ct-omni-on-removed,
 .ct-flow-loop-hdr-zone.ct-omni-on-removed
-  background: linear-gradient(var(--vscode-diffEditor-removedTextBackground, transparent), var(--vscode-diffEditor-removedTextBackground, transparent)), var(--vscode-diffEditor-removedLineBackground, by-mode(rgba(248, 113, 113, 0.15), rgba(239, 68, 68, 0.14)))
+  background: linear-gradient(var(--vscode-diffEditor-removedTextBackground, transparent), var(--vscode-diffEditor-removedTextBackground, transparent)), var(--vscode-diffEditor-removedLineBackground, by-mode(alpha-tint(colors-red-400, 15%), alpha-tint(colors-red-500, 14%)))
 
 .ct-omni-on-added
   .ct-flow-loop-init-cell
     background: by-mode(rgba(16, 36, 23, 0.78), rgba(188, 232, 202, 0.88))
-    box-shadow: inset 0 0 0 0.0625rem by-mode(rgba(134, 239, 172, 0.14), rgba(22, 101, 52, 0.16))
+    box-shadow: inset 0 0 0 0.0625rem by-mode(alpha-tint(colors-green-300, 14%), alpha-tint(colors-green-800, 16%))
 
     .ct-flow-loop-init-name
-      color: by-mode(rgba(187, 247, 208, 0.74), rgba(20, 83, 45, 0.76))
+      color: by-mode(alpha-tint(colors-green-200, 74%), alpha-tint(colors-green-900, 76%))
 
     &.is-var-focus-btn:hover
       background: by-mode(rgba(26, 58, 38, 0.88), rgba(168, 224, 186, 0.94))
@@ -2678,7 +2661,7 @@ html[data-ct-if-cond-style="underline"]
 
   .ct-flow-loop-val-cell
     background: by-mode(rgba(16, 36, 23, 0.78), rgba(188, 232, 202, 0.88))
-    border-right-color: by-mode(rgba(134, 239, 172, 0.14), rgba(22, 101, 52, 0.16))
+    border-right-color: by-mode(alpha-tint(colors-green-300, 14%), alpha-tint(colors-green-800, 16%))
     color: by-mode(#F0FDF4, #0F2918)
 
     &.is-active-iter
@@ -2689,16 +2672,16 @@ html[data-ct-if-cond-style="underline"]
       background: by-mode(rgba(12, 27, 17, 0.62), rgba(204, 238, 214, 0.72))
 
   .ct-flow-loop-scroll-box
-    border-left-color: by-mode(rgba(134, 239, 172, 0.22), rgba(22, 101, 52, 0.22))
+    border-left-color: by-mode(alpha-tint(colors-green-300, 22%), alpha-tint(colors-green-800, 22%))
 
   .ct-omni-connector-path
-    stroke: by-mode(rgba(134, 239, 172, 0.34), rgba(22, 101, 52, 0.30))
+    stroke: by-mode(alpha-tint(colors-green-300, 34%), alpha-tint(colors-green-800, 30%))
 
   .ct-omni-connector-dot
-    fill: by-mode(rgba(134, 239, 172, 0.52), rgba(22, 101, 52, 0.48))
+    fill: by-mode(alpha-tint(colors-green-300, 52%), alpha-tint(colors-green-800, 48%))
 
   .ct-flow-loop-inline-leader
-    border-top-color: by-mode(rgba(134, 239, 172, 0.34), rgba(22, 101, 52, 0.30))
+    border-top-color: by-mode(alpha-tint(colors-green-300, 34%), alpha-tint(colors-green-800, 30%))
 
 // The main editor's Inline and Timeline modes (right-click menu, "Omniscience ·
 // This Editor"; `ui/editor_omniscience_modes.nim`) draw their own values, so

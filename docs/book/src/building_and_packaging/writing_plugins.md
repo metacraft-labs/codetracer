@@ -255,12 +255,35 @@ jp.onViewEvent = proc(p: Plugin; surface: string; event: JsonNode) =
 
 ### Editor decorations
 
-`pushDecorations(document, items)` sets the plugin's decorations for one
-source file (the path the mirrored session names); each item is
+`pushDecorations(document, version, items)` sets the plugin's decorations
+for one source file (the path the mirrored session names); each item is
 `{"line", "glyph", "text", "kind": "marker"}`. The terminal draws the glyph
 and text on that line of the source pane, and repeats the one on the current
 line on the status line. Push an empty array to clear a document; line
 history clears the file it decorated when the debugger moves to another.
+
+`version` is the version of the document's text the decorations were
+computed from. Read it with `p.documentVersion(document)` when you read the
+text: it comes from the editor ViewModel's mirrored `documentVersions`, and
+is `0` for a document nobody edited, which is every source of a replay. The
+front ends do not draw a decoration on text it was not computed from. If the
+user edits the document before your decorations arrive, an item that names
+its range with `"from"` and `"to"` (byte offsets in the text you read) is
+moved with its text when the edit was elsewhere, and dropped when the edit
+was inside it; an item that names only a line is dropped, and you push the
+document again at its new version.
+
+```nim
+let v = p.documentVersion(doc)
+p.pushDecorations(doc, v, %*[{"line": 4, "from": 31, "to": 44,
+                              "glyph": "±", "text": "history: 3f2a1c"}])
+```
+
+**Protocol change.** A `decorations` message must carry `version`, a
+non-negative integer. A message without one is a protocol violation, and the
+two-argument `pushDecorations(document, items)` has been removed: a plugin
+built against it no longer compiles, and one that writes the message by hand
+without `version` has the message refused.
 
 ### Visualisers
 

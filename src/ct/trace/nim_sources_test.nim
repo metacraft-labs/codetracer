@@ -55,8 +55,27 @@ suite "the Nim sources a native recording carries":
     let paths = parseJson(readFile(trace / "trace_paths.json"))
     var listed: seq[string]
     for p in paths: listed.add p.getStr
+    # The maps are read in name order: @mhelper's lists helper.nim, then
+    # @mmain's adds main.nim (its helper.nim is already listed).
     check listed == @[trace / "nimcache" / "@mmain.nim.c",
-                      project / "main.nim", project / "helper.nim"]
+                      project / "helper.nim", project / "main.nim"]
+
+  test "the sources come in the maps' name order, whatever the directory's order":
+    # Sixteen maps, written in REVERSE name order, each naming one source of
+    # its own. A reader that keeps the directory's order gets name order only
+    # where the file system lists entries sorted: not creation order (that is
+    # reversed here), not a hash order (one ordering of sixteen in 16!).
+    let root = scratch("order")
+    defer: removeDir(root)
+    createDir(root / "nimcache")
+    var expected: seq[string]
+    for i in 0 ..< 16:
+      expected.add root / ("m" & $char(ord('a') + i) & ".nim")
+    for i in countdown(15, 0):
+      let name = "@m" & $char(ord('a') + i) & ".nim.c.map"
+      writeFile(root / "nimcache" / name,
+                $(%*{"version": 3, "sources": [expected[i]], "mappings": ""}))
+    check nimSourceMapSources(root / "nimcache") == expected
 
   test "a recording with no nimcache carries nothing more":
     let root = scratch("empty")

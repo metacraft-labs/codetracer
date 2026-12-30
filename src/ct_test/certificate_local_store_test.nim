@@ -105,6 +105,22 @@ template ck(condition: untyped) =
   inc checksRun
   check condition
 
+const PruneCommands = @[
+  # Sorted, object ids as `<id>`. The index is a temporary one, never the
+  # repository's, and is filled from a tree, not from the folder.
+  "--literal-pathspecs ls-tree -r -z --full-tree <id> -- tests",
+  "-c core.splitIndex=false -c core.fsmonitor=false read-tree --empty",
+  "-c core.splitIndex=false -c core.fsmonitor=false update-index -z --index-info",
+  "-c core.splitIndex=false -c core.fsmonitor=false write-tree --missing-ok",
+  "cat-file --batch",
+  "config -z --get-regexp ^testcertificatesscope\\.",
+  "ls-tree -r -z --full-tree <id>",
+  "rev-parse --git-dir",
+  "rev-parse --show-object-format",
+  "rev-parse --show-toplevel",
+  "rev-parse --verify --quiet <id>^{tree}",
+  "rev-parse --verify --quiet HEAD^{tree}"]
+
 # ---------------------------------------------------------------------------
 # The in-process fixture provider
 # ---------------------------------------------------------------------------
@@ -956,6 +972,44 @@ suite "CTC-3e: the local certificate store":
     checkpoint $outcome
     ck dirExists(scopedDir)
     ck outcome.pruned.errors.len == 0
+
+  when defined(posix):
+    test "nothing a prune asks git about HEAD compares or prints a file of the folder":
+      ## The reference library starts these by itself. Every command is listed: a
+      ## new one has to be read before it is added here. None compares, converts
+      ## or prints a file of the folder.
+      let repo = committedRepo("prune-commands")
+      writeFile(repo / "README", "not in the scope\n")
+      discard run("git", ["add", "README"], repo)
+      discard run("git", ["commit", "-m", "readme"], repo)
+      discard run("git", ["config", "testCertificatesScope.tests.path", "tests"],
+                  repo)
+      let bin = scratchDir("prune-commands-bin")
+      let log = scratchRoot / "prune-commands.log"
+      writeFile(bin / "git", "#!/bin/sh\necho \"$*\" >>" & quoteShell(log) &
+        "\nexec " & quoteShell(findExe("git")) & " \"$@\"\n")
+      setFilePermissions(bin / "git", {fpUserRead, fpUserWrite, fpUserExec})
+      let path = getEnv("PATH")
+      let before = headPruneProtection(repo)
+      putEnv("PATH", bin & PathSep & path)
+      let asked = headPruneProtection(repo)
+      putEnv("PATH", path)
+      ck before.ok and before.dirs.len == 4 # Two algorithms, whole and scoped.
+      ck asked == before
+      var commands: seq[string]
+      for line in readFile(log).strip.splitLines:
+        var words: seq[string]
+        for word in line.splitWhitespace:
+          words.add(if word.len >= 40 and word[0 .. 39].allCharsInSet(HexDigits):
+                      "<id>" & word[40 .. ^1] else: word)
+        let command = words.join(" ")
+        if command notin commands: commands.add command
+      commands.sort()
+      checkpoint commands.join("\n")
+      ck commands == PruneCommands
+      # And the answer is the same with every file of the folder gone.
+      removeDir(repo / "tests")
+      ck headPruneProtection(repo) == before
 
   test "a certificate issued in one clone is found from another with identical content":
     let root = useStoreRoot("clones")

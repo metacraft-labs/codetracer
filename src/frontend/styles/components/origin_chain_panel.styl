@@ -347,7 +347,7 @@ body > #ct-origin-chain-side-panel
   white-space: nowrap
   // Light theme: the information blue at 15 % behind blue-900 ink, a tint
   // not a slab (Nikolay, 2026-12-14); the dark sheets keep the solid tag.
-  background-color: by-mode(colors-ui-surface-alert-information, rgba(colors-blue-900, 0.15))
+  background-color: by-mode(colors-ui-surface-alert-information, alpha-tint(colors-blue-900, 15%))
   color: by-mode(on-status-text('information'), colors-blue-900)
 
 // D-90: on a hop the name is a label, so it is a pill (fully round).  The

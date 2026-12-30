@@ -45,7 +45,9 @@ jobs:
     # Raised to 210m with the scenario lanes, which have since moved to
     # scenario-lanes.yml; kept, as the macOS leg's dev-shell build alone has
     # run past 150 (run 45755922336).
-    timeout-minutes: 210
+    # Raised to 355, the most the check allows, while a shell compiled on an
+    # empty store takes about three hours (docs/ci-server.md).
+    timeout-minutes: 355
     # macOS tests are new and may have pre-existing failures; don't block PRs
     continue-on-error: ${{ matrix.platform == 'macos' }}
     steps:
@@ -61,11 +63,19 @@ jobs:
         # CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY
         # secrets via the CI Token Provider GitHub App.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
+          permission-contents: read
 
       - name: Evict stale git credentials from this runner's persistent home
         # Before any git operation: a stale owner-scoped extraHeader in this
@@ -74,10 +84,14 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/evict-stale-git-credentials@2c12f82a56d5000bd47c42ad8c25a3596820057c
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
+
+      - name: Clear the build folders an earlier job left
+        run: bash ci/lib/clear-build-folders.sh
 
       - name: Setup dev env
         # setup-dev-env (nix) installs Nix via the shared setup-nix (a fast
@@ -97,7 +111,7 @@ jobs:
         # input alone -- but scripts/require-siblings.sh requires the checkout
         # on every driver so there is a single workspace-completeness rule (see
         # the notes in that script).
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@54d0470e71c6e0c63e0c15adb454633fff5d53aa
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@8dbeb85223c8802e127716d0a1a9a8bccf5e9acb
         with:
           env-flavor: nix
           gh-token: ${{ steps.ci_token.outputs.token }}
@@ -113,7 +127,7 @@ jobs:
             codetracer-trace-format
             codetracer-trace-format-nim
             # Private, so the public repro.lock cannot pin them: flake.lock's revisions.
-            codetracer-native-recorder=a050f09a929c2eded4edda90ba48665a5eb15fd5
+            codetracer-native-recorder=0368e526a7f6225b76a2acc8b14986af4fb7c034
             codetracer-visual-replay=4682289ac45d22320d066518a8bf29b8cb843f9f
             codetracer-native-backend=599b25facf20c1d811ac08a840c69f6219ac248c
             # The BEAM recorder.
@@ -124,6 +138,9 @@ jobs:
             codetracer-snapshot-codecs=3e503da83b73e805f30096d4baa45c18d138f6d3
             codetracer-image-diff
             runquota
+
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
 
       - name: Stage codetracer-trace-format into libs/
         # The nix flake build below overrides the codetracer-trace-format input
@@ -177,7 +194,7 @@ jobs:
         # pins (sibling-provisioning-test holds the spellings to it), and
         # overriding them changed Noir's derivation, which then built from
         # source for 1h36m on a cold runner (run 43935388749, cancelled).
-        run: nix build --print-build-logs '.?submodules=1#codetracer'
+        run: bash ci/lib/build-quietly.sh "the codetracer package" bash ci/realise-within-memory.sh nix build --print-build-logs '.?submodules=1#codetracer'
 
       - name: Push the build to the cache
         # #codetracer and the realised paths it was built from, so the next run
@@ -189,7 +206,7 @@ jobs:
         # (ci/test/push-built-closure-test.sh).
         # Right after the build, so a job that then runs out of time has
         # still pushed; a warm cache leaves little to upload. The budget is
-        # capped at what the job's 210 minutes leave (CT_JOB_TIMEOUT_MINUTES,
+        # capped at what the job's 355 minutes leave (CT_JOB_TIMEOUT_MINUTES,
         # held equal to timeout-minutes by push-built-closure-test.sh).
         if: ${{ !cancelled() && matrix.platform == 'nixos' && steps.ct.conclusion == 'success' && (github.ref_name == 'dev' || github.ref_name == 'agents') }}
         continue-on-error: true
@@ -198,7 +215,7 @@ jobs:
           ATTIC_ENDPOINT: ${{ vars.ATTIC_ENDPOINT }}
           ATTIC_CACHE: ${{ vars.ATTIC_CACHE }}
           ATTIC_TOKEN: ${{ secrets.ATTIC_TOKEN }}
-          CT_JOB_TIMEOUT_MINUTES: 210
+          CT_JOB_TIMEOUT_MINUTES: 355
         run: bash ci/deploy/push-built-closure.sh --codetracer --flake-inputs
 
       # The build above can outlast the job's first token on a cold runner.
@@ -209,6 +226,13 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
           keep-refreshing: "true"
 
       # --- macOS setup ---
@@ -247,6 +271,13 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
           # The scenario runner and its Playwright arm, for "The packaged app
           # draws its panes with the WebAssembly core".
           test-siblings: DemoVideoScript,DemoVideoScript-Playwright
@@ -333,7 +364,7 @@ jobs:
           # for git/python/clang etc.  This only has to make reachable the one
           # command that exists nowhere else.
           PATH="$PATH:/usr/bin" \
-            nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-native-recorder-shell" --no-write-lock-file --command just build-ct-mcr
+            bash "$GITHUB_WORKSPACE/ci/lib/build-quietly.sh" ct-mcr nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-native-recorder-shell" --no-write-lock-file --command just build-ct-mcr
 
       - name: Build ct_gfx_player via codetracer-visual-replay nix develop
         # Both legs: the macOS Playwright suite needs it, and so does the
@@ -348,7 +379,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "${{ github.workspace }}/../codetracer-visual-replay"
-          nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-visual-replay-shell" --no-write-lock-file --command just build
+          bash "$GITHUB_WORKSPACE/ci/lib/build-quietly.sh" ct_gfx_player nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-visual-replay-shell" --no-write-lock-file --command just build
 
       - name: Build CodeTracer (nix dev shell)
         id: ct-darwin
@@ -417,12 +448,18 @@ jobs:
         # 'Build CodeTracer (nix dev shell)', which can take most of
         # one on a cold runner: hand them a token minted here, not the job's first
         # (ci/test/late-clone-token-test.py).
-        if: matrix.platform == 'macos'
         id: late_token
         uses: ./.github/actions/refresh-github-token
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
 
       - name: Clone python-recorder (macOS)
         if: matrix.platform == 'macos'
@@ -455,8 +492,9 @@ jobs:
           path: ${{ github.workspace }}/../codetracer-python-recorder
           gh-token: ${{ steps.late_token.outputs.token }}
 
-      - name: Clone ruby-recorder (macOS)
-        if: matrix.platform == 'macos'
+      - name: Clone ruby-recorder
+        # On both systems: provisioning from repro.lock clones only what the
+        # build needs, and the specs that record a Ruby program need this.
         uses: metacraft-labs/metacraft-github-actions/clone-repo@dev
         with:
           repo: metacraft-labs/codetracer-ruby-recorder
@@ -464,8 +502,7 @@ jobs:
           path: ${{ github.workspace }}/../codetracer-ruby-recorder
           gh-token: ${{ steps.late_token.outputs.token }}
 
-      - name: Build ruby-recorder native extension (macOS)
-        if: matrix.platform == 'macos'
+      - name: Build ruby-recorder native extension
         # The clone above is NOT enough, and for a long time nothing here said
         # so. `grep -E 'rake compile|extconf|build-extension'` over `.github/`
         # returned ZERO hits: the extension was built only by
@@ -492,7 +529,10 @@ jobs:
         run: |
           set -euo pipefail
           cd "${{ github.workspace }}/../codetracer-ruby-recorder"
-          nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-ruby-recorder-shell" --no-write-lock-file --command just build-extension
+          # Into the gem's own folder, where the loader looks: the Linux runners
+          # export a CARGO_TARGET_DIR of their own.
+          CARGO_TARGET_DIR="$PWD/gems/codetracer-ruby-recorder/ext/native_tracer/target" \
+            nix develop --profile "${CT_GCROOT_DIR:-$RUNNER_TEMP}/codetracer-ruby-recorder-shell" --no-write-lock-file --command just build-extension
 
           # Assert the artefact, do not assume the exit code. `just
           # build-extension` succeeding is not the same claim as "the file the
@@ -533,9 +573,16 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-backend
+            codetracer-native-recorder
+            codetracer-rr
+            codetracer-snapshot-codecs
+            codetracer-visual-replay
+            lldb-sys.rs
 
       - name: Clone codetracer-js-recorder sibling
-        # NOT gated to macOS, unlike the two clones above, and not for symmetry
+        # NOT gated to macOS, unlike the Python recorder above, and not for symmetry
         # -- the suite below needs this on both legs and neither leg has it.
         #
         # `test-ui-tests` died here on 2026-09-03, run 33809372477, job
@@ -609,6 +656,29 @@ jobs:
       # Electron. Every one of those surfaced -- when it surfaced at all -- as
       # a suite-wide timeout an hour into the run, or as a user report weeks
       # after release. See ci/test/css-contrast-guards.sh.
+      - name: The tools for the cross-process recording
+        # scripts/materialize-recording.sh refuses without ct-instrument and
+        # session-manager. The first is built here; the second is the one the
+        # packaged ct runs, in the prefix its wrapper names. The Playwright
+        # suite below makes the same recording.
+        if: ${{ !cancelled() && matrix.platform == 'nixos' && steps.ct.outcome == 'success' }}
+        run: |
+          bash ci/test/scenario-lane-provision.sh instrument
+          prefix=""
+          while IFS= read -r line; do
+            case "$line" in
+            "export CODETRACER_PREFIX='"*"'")
+              prefix="${line#*\'}"
+              prefix="${prefix%\'}"
+              ;;
+            esac
+          done <result/bin/ct
+          if [ -z "$prefix" ] || [ ! -x "$prefix/bin/session-manager" ]; then
+            echo "::error::no session-manager in the packaged ct's prefix '$prefix'"
+            exit 1
+          fi
+          echo "CODETRACER_RECORD_WEB_BIN=$prefix/bin/session-manager" >>"$GITHUB_ENV"
+
       - name: The packaged app draws its panes with the WebAssembly core
         # The shipped default, in real Electron: the nix-built ct (result/)
         # opens a recording made ahead of time, and its WebAssembly core must
@@ -630,11 +700,14 @@ jobs:
               src/tests/scenarios/wasm-panes/packaged-app-draws-its-panes-with-the-core.yaml'
 
       - name: Stylesheet guards (footer visibility + contrast, build panel contrast)
+        # With a ct, this and the suite below run whatever an earlier check said.
+        if: ${{ !cancelled() && (steps.ct.outcome == 'success' || steps.ct-darwin.outcome == 'success') }}
         run: ./ci/test/css-contrast-guards.sh
         env:
           CODETRACER_CI_PLATFORM: ${{ matrix.platform }}
 
       - name: Run TypeScript Playwright UI tests (DB-based only)
+        if: ${{ !cancelled() && (steps.ct.outcome == 'success' || steps.ct-darwin.outcome == 'success') }}
         run: ./ci/test/ui-tests-db.sh
         env:
           CODETRACER_CI_PLATFORM: ${{ matrix.platform }}
@@ -668,3 +741,7 @@ jobs:
         env:
           CODETRACER_CI_PLATFORM: ${{ matrix.platform }}
           CODETRACER_DB_TESTS_ONLY: "1"
+
+      - name: Clear this job's build folders
+        if: always()
+        run: bash ci/lib/clear-build-folders.sh

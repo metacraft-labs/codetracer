@@ -18,6 +18,7 @@
 
 #![cfg(unix)]
 
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -42,27 +43,47 @@ fn write_short_lived_worker(dir: &Path) -> PathBuf {
     path
 }
 
+/// A worker session on a stub, with its socket in this test's hands.
+struct StubbedWorker {
+    worker: ReplayWorker,
+    /// What `start` returned.
+    started: Result<(), Box<dyn std::error::Error>>,
+    /// For the cleanup.
+    socket_path: PathBuf,
+}
+
 /// Start a worker whose socket is held open, by this test, after the stub
-/// exits. Returns the worker, the thread holding the socket, and the socket
-/// path (for cleanup).
-fn start_worker_with_orphaned_socket(name: &str, temp: &Path) -> (ReplayWorker, thread::JoinHandle<()>, PathBuf) {
+/// exits. With `answers_first` the session's first query (whether the worker
+/// can interrupt a motion, asked by `start`) is answered, and nothing after
+/// it.
+fn start_worker_with_orphaned_socket(name: &str, temp: &Path, answers_first: bool) -> StubbedWorker {
     let stub = write_short_lived_worker(temp);
     let trace_folder = temp.join("trace");
     std::fs::create_dir_all(&trace_folder).expect("create trace folder");
     let socket_path = recreator_socket_path("", name, 0, &std::process::id().to_string()).expect("socket path");
     let _ = std::fs::remove_file(&socket_path);
     let listener = UnixListener::bind(&socket_path).expect("bind worker socket");
-    let holder = thread::spawn(move || {
-        if let Ok((stream, _)) = listener.accept() {
-            // Hold the connection open, answering nothing, well past the
+    thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            if answers_first {
+                let mut query = String::new();
+                let mut reader = BufReader::new(stream.try_clone().expect("clone worker stream"));
+                reader.read_line(&mut query).expect("read the first query");
+                stream.write_all(b"false\n").expect("answer the first query");
+            }
+            // Hold the connection open, answering nothing more, well past the
             // test's patience; dropped when the test process ends.
             thread::sleep(Duration::from_secs(90));
             drop(stream);
         }
     });
     let mut worker = ReplayWorker::new(name, 0, &stub, &trace_folder);
-    worker.start().expect("the session connects to the worker socket");
-    (worker, holder, socket_path)
+    let started = worker.start();
+    StubbedWorker {
+        worker,
+        started,
+        socket_path,
+    }
 }
 
 fn assert_died_promptly(what: &str, started: Instant, result: Result<String, Box<dyn std::error::Error>>) {
@@ -90,8 +111,12 @@ fn a_worker_that_exits_after_connecting_fails_its_queries_at_once() {
     let pid = std::process::id();
 
     // The worker exits while the query waits on it.
-    let (mut worker, _holder, socket_path) =
-        start_worker_with_orphaned_socket(&format!("exits-mid-query-{pid}"), temp.path());
+    let StubbedWorker {
+        mut worker,
+        started,
+        socket_path,
+    } = start_worker_with_orphaned_socket(&format!("exits-mid-query-{pid}"), temp.path(), true);
+    started.expect("the session connects to the worker socket");
     let started = Instant::now();
     let result = worker.dispatch_replay_query(ReplayQuery::LoadLocation);
     assert_died_promptly("a worker that exits during a query", started, result);
@@ -112,12 +137,32 @@ fn a_worker_that_exits_after_connecting_fails_its_queries_at_once() {
 
     // The worker exits between queries: the next query is not sent into a
     // socket nothing will answer.
-    let (mut worker, _holder, socket_path) =
-        start_worker_with_orphaned_socket(&format!("exits-idle-{pid}"), temp.path());
+    let StubbedWorker {
+        mut worker,
+        started,
+        socket_path,
+    } = start_worker_with_orphaned_socket(&format!("exits-idle-{pid}"), temp.path(), true);
+    started.expect("the session connects to the worker socket");
     thread::sleep(Duration::from_secs(2));
     let started = Instant::now();
     let result = worker.dispatch_replay_query(ReplayQuery::LoadLocation);
     assert_died_promptly("a worker that exited between queries", started, result);
+    drop(worker);
+    let _ = std::fs::remove_file(&socket_path);
+
+    // The worker exits while `start` still waits on the first answer: it has
+    // not started, and `start` says how it ended.
+    let began = Instant::now();
+    let StubbedWorker {
+        worker,
+        started,
+        socket_path,
+    } = start_worker_with_orphaned_socket(&format!("exits-starting-{pid}"), temp.path(), false);
+    assert_died_promptly(
+        "a worker that exits while it starts",
+        began,
+        started.map(|()| "started".to_string()),
+    );
     drop(worker);
 
     // The run directory is this test process's own (named after its pid): it

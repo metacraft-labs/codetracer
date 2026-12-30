@@ -53,9 +53,11 @@ import ../gpui/host/gpui_host
 import ../gpui/replay_ops
 import ../host/[native_host, session_driver]
 import ../view_vocabulary/[editor_surface, zgui_binding]
-import ../viewmodel/viewmodels/[menu_vm, product_menu]
+import ../viewmodel/viewmodels/[menu_vm, product_menu, editor_menu]
 import ../viewmodel/host/keymap_preference
 import ../viewmodel/host/word_wrap_preference
+import ../viewmodel/host/editor_settings_preference
+import ../viewmodel/host/native_notices   # the About dialog's license notices, read beside bin/
 from ../../common/window_policy import findUserConfigFile
 from ../../common/ct_home import ctConfigDir
 import ../viewmodel/keymap/[keymap_router, editing_keymap, context_keys,
@@ -266,10 +268,17 @@ const SourceWindowRowPx = 20
 
 proc paneWidth(paneId: string): int
 
+var gEditorPrefs = defaultEditorSettings()
+  ## The window's editor settings, from the configuration file
+  ## (`loadWordWrap`), changed by the menu's editor items.
+var gEditorConfigFile = ""
+
 proc loadWordWrap() =
   ## The configuration file the desktop reads, and in a persistent session
   ## the toggles remembered in the native state root.
   let file = findUserConfigFile(ctConfigDir())
+  gEditorPrefs = editorSettingsOfConfigFile(file).settings
+  gEditorConfigFile = editorConfigFileToWrite(file, ctConfigDir())
   let (setting, problems) = wordWrapSettingOfConfigFile(file)
   for p in problems: stderr.writeLine("codetracer-zgui: " & file & ": " & p)
   let load = loadWordWrapState(setting)
@@ -300,6 +309,9 @@ proc currentSurfaceRaw(): EditorSurface
 proc currentSurface(): EditorSurface =
   result = currentSurfaceRaw()
   syncWordWrap(result.path)
+  # The editor settings the frame draws with (`editor.lineNumbers`,
+  # `editor.renderWhitespace`).
+  if not gLeaves.isNil: gLeaves.display = gEditorPrefs
 
 proc currentSurfaceRaw(): EditorSurface =
   editorSurfaceFor(
@@ -307,7 +319,8 @@ proc currentSurfaceRaw(): EditorSurface =
     state = gSession.session.stateVM, flow = gSession.session.flowVM,
     availability = gSource.availability(), budget = gpuiRowBudget(),
     medium = ZguiMedium,
-    points = editorPointsOf(gSession.session.store.pointList.rows.val))
+    points = editorPointsOf(gSession.session.store.pointList.rows.val),
+    display = gEditorPrefs)
 
 proc bodyRows(paneId: string; rowPx: int; fallback: int): int =
   ## How many rows a pane's body holds, read off the box zgui laid it out in.
@@ -915,6 +928,9 @@ proc toggleWordWrap() =
        (if saved.len > 0: " (" & saved & ")" else: ""))
   gLeaves.updateEditor(currentSurface())
 
+proc onAction(action: string)
+  ## A menu item chosen (defined with the menu below).
+
 proc runOperation(operation, argument: string) =
   if operation == ToggleWordWrapOperation:
     toggleWordWrap()
@@ -925,6 +941,9 @@ proc runOperation(operation, argument: string) =
   let (arrangeOp, ev) = operationEvent(operation)
   if arrangeOp:
     arrangeEvent(ev)
+    return
+  if operation == ToggleRenderWhitespaceOperation:
+    onAction($emaToggleRenderWhitespace)
     return
   let control = controlForOperation(operation)
   if control.len > 0:
@@ -1028,6 +1047,21 @@ proc onAction(action: string) =
   if control.len > 0:
     runControl(control, action)
     return
+  if isEditorMenuAction(action):
+    # An editor setting's item (`editor_menu`): the setting changed, the menu
+    # re-ticked, the key persisted, the editor drawn again.
+    let (_, which) = parseEditorMenuAction(action)
+    let o = gEditorPrefs.applyEditorMenuAction(which)
+    for a in EditorMenuAction:
+      gMenu.setChecked($a, gEditorPrefs.isChecked(a))
+    if o.ok:
+      # A failed save is reported, as the terminal and GPUI report it; the
+      # setting still holds for this session.
+      let failure = saveEditorSetting(gEditorConfigFile, o.key, o.value)
+      if failure.len > 0:
+        stderr.writeLine("codetracer-zgui: editor." & o.key & ": " & failure)
+    gLeaves.updateEditor(currentSurface())
+    return
   case action
   of ToggleWordWrapAction: toggleWordWrap()
   of "aViewGeneratedCSource": viewGeneratedC()
@@ -1036,7 +1070,7 @@ proc onAction(action: string) =
   of AboutAction:
     # Help > About CodeTracer (About-Dialog.md): the shared model, drawn by
     # `zgui_about` over the window.
-    if not gAbout.isNil: gAbout.openAbout(gTopBar.el, aboutModel(afZgui))
+    if not gAbout.isNil: gAbout.openAbout(gTopBar.el, aboutModel(afZgui, loadNotices()))
   else: discard
 
 # ---------------------------------------------------------------------------
@@ -1547,6 +1581,9 @@ proc run(cmd: Command): int =
 
   gMenu = newMenuVM(nativeFrontEndMenu("CodeTracer"))
   loadWordWrap()
+  # The editor settings' menu ticks, from the configuration's `editor:` block.
+  for a in EditorMenuAction:
+    gMenu.setChecked($a, gEditorPrefs.isChecked(a))
   # The base every native host starts under: the flag, else the remembered
   # preference, else CUA (`keymap_preference.sessionKeymap`).
   let preference = sessionKeymap(cmd.keymap)

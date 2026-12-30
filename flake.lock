@@ -1282,11 +1282,11 @@
     "codetracer-native-recorder": {
       "flake": false,
       "locked": {
-        "lastModified": 1796899722,
-        "narHash": "sha256-Vlvn4tB13yw+hROUxlw+uhcxIuGq847dF7Zsg9ITEbs=",
+        "lastModified": 1798589490,
+        "narHash": "sha256-g6iR6+RWeO2vfKFLiRKdzMXkO3xDh+ya0hEMPKRBnis=",
         "owner": "metacraft-labs",
         "repo": "codetracer-native-recorder",
-        "rev": "a050f09a929c2eded4edda90ba48665a5eb15fd5",
+        "rev": "0368e526a7f6225b76a2acc8b14986af4fb7c034",
         "type": "github"
       },
       "original": {
@@ -1304,17 +1304,18 @@
         "codetracer-trace-format-nim": [
           "codetracer-trace-format-nim"
         ],
+        "fenix": "fenix_2",
         "nixpkgs": [
           "nixpkgs"
         ],
         "pre-commit-hooks": "pre-commit-hooks_2"
       },
       "locked": {
-        "lastModified": 1795646114,
-        "narHash": "sha256-fq67H0Divxe90chFl5dpqcc91EL0L4pzLXr4m9Dacaw=",
+        "lastModified": 1798574154,
+        "narHash": "sha256-KAWcpivi1uk4I/VroFPaSUL2pvggTiZjDQaFt+wbnf0=",
         "owner": "metacraft-labs",
         "repo": "codetracer-python-recorder",
-        "rev": "af832ca8aed137cd1c006b8cdebcd88f56117d62",
+        "rev": "5cdde464aefbb550d1c5ae01d397b30a8db026ca",
         "type": "github"
       },
       "original": {
@@ -1332,7 +1333,7 @@
         "codetracer-trace-format-nim": [
           "codetracer-trace-format-nim"
         ],
-        "fenix": "fenix_2",
+        "fenix": "fenix_3",
         "nim-results": "nim-results_2",
         "nim-stew": "nim-stew_2",
         "nixpkgs": [
@@ -1341,11 +1342,11 @@
         "pre-commit-hooks": "pre-commit-hooks_3"
       },
       "locked": {
-        "lastModified": 1796154031,
-        "narHash": "sha256-reOT1TjWo+bjClDQF1O2lDISJZv+KPdhiED22gjHNec=",
+        "lastModified": 1798449928,
+        "narHash": "sha256-4YLROFTOD5WNFqkdbnff+3id2GBnIZXC2sBlzQAPfyQ=",
         "owner": "metacraft-labs",
         "repo": "codetracer-ruby-recorder",
-        "rev": "60bd1a3ce6a9c2ad2dc82416fe272cdecb5de04a",
+        "rev": "8bc7f3b032c812cdbc7807b68497de88020f3e55",
         "type": "github"
       },
       "original": {
@@ -1362,7 +1363,7 @@
         "codetracer-trace-format-nim": [
           "codetracer-trace-format-nim"
         ],
-        "fenix": "fenix_3",
+        "fenix": "fenix_4",
         "nim-results": "nim-results_3",
         "nim-stew": "nim-stew_3",
         "nixpkgs": [
@@ -1402,7 +1403,7 @@
     },
     "codetracer-toolchains": {
       "inputs": {
-        "fenix": "fenix_4",
+        "fenix": "fenix_5",
         "flake-parts": [
           "codetracer-toolchains",
           "nixos-modules",
@@ -1430,7 +1431,7 @@
     },
     "codetracer-toolchains_2": {
       "inputs": {
-        "fenix": "fenix_6",
+        "fenix": "fenix_7",
         "flake-parts": [
           "codetracer-trace-format-nim",
           "codetracer-toolchains",
@@ -3186,34 +3187,9 @@
         "nixpkgs": [
           "nix-blockchain-development",
           "nixos-modules",
-          "reprobuild",
-          "nixos-modules",
           "nixpkgs"
         ],
         "rust-analyzer-src": "rust-analyzer-src_10"
-      },
-      "locked": {
-        "lastModified": 1776673701,
-        "narHash": "sha256-3rHmpU0phsXWJtSNbiolAeMzwLN+51G1Ji4FVENurMw=",
-        "owner": "nix-community",
-        "repo": "fenix",
-        "rev": "d0ff0a903e7db7f8e71d5f7862446b7c92f12df7",
-        "type": "github"
-      },
-      "original": {
-        "owner": "nix-community",
-        "repo": "fenix",
-        "type": "github"
-      }
-    },
-    "fenix_11": {
-      "inputs": {
-        "nixpkgs": [
-          "reprobuild",
-          "nixos-modules",
-          "nixpkgs"
-        ],
-        "rust-analyzer-src": "rust-analyzer-src_11"
       },
       "locked": {
         "lastModified": 1778314245,
@@ -3229,13 +3205,61 @@
         "type": "github"
       }
     },
+    "fenix_11": {
+      "inputs": {
+        "nixpkgs": [
+          "nix-blockchain-development",
+          "nixos-modules",
+          "reprobuild",
+          "nixos-modules",
+          "nixpkgs"
+        ],
+        "rust-analyzer-src": "rust-analyzer-src_11"
+      },
+      "locked": {
+        "lastModified": 1776673701,
+        "narHash": "sha256-3rHmpU0phsXWJtSNbiolAeMzwLN+51G1Ji4FVENurMw=",
+        "owner": "nix-community",
+        "repo": "fenix",
+        "rev": "d0ff0a903e7db7f8e71d5f7862446b7c92f12df7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "repo": "fenix",
+        "type": "github"
+      }
+    },
     "fenix_12": {
+      "inputs": {
+        "nixpkgs": [
+          "reprobuild",
+          "nixos-modules",
+          "nixpkgs"
+        ],
+        "rust-analyzer-src": "rust-analyzer-src_12"
+      },
+      "locked": {
+        "lastModified": 1778314245,
+        "narHash": "sha256-a8p3JMunVzj0o86V9CNTyEFw7z4105QWl+bEz6Du8Jw=",
+        "owner": "nix-community",
+        "repo": "fenix",
+        "rev": "f54d645218048a7abe226983a922cdaca63cd845",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "repo": "fenix",
+        "type": "github"
+      }
+    },
+    "fenix_13": {
       "inputs": {
         "nixpkgs": [
           "wazero",
           "nixpkgs"
         ],
-        "rust-analyzer-src": "rust-analyzer-src_12"
+        "rust-analyzer-src": "rust-analyzer-src_13"
       },
       "locked": {
         "lastModified": 1759387261,
@@ -3254,10 +3278,32 @@
     "fenix_2": {
       "inputs": {
         "nixpkgs": [
-          "codetracer-ruby-recorder",
+          "codetracer-python-recorder",
           "nixpkgs"
         ],
         "rust-analyzer-src": "rust-analyzer-src_2"
+      },
+      "locked": {
+        "lastModified": 1768632427,
+        "narHash": "sha256-Y6kP10exkn5UiK9ead2Gky8TFsFZSsyT4f69DMKm0Wo=",
+        "owner": "nix-community",
+        "repo": "fenix",
+        "rev": "edd560269f0d9ad75bd3da292ce4d9d27efdd22a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "repo": "fenix",
+        "type": "github"
+      }
+    },
+    "fenix_3": {
+      "inputs": {
+        "nixpkgs": [
+          "codetracer-ruby-recorder",
+          "nixpkgs"
+        ],
+        "rust-analyzer-src": "rust-analyzer-src_3"
       },
       "locked": {
         "lastModified": 1754462708,
@@ -3273,13 +3319,13 @@
         "type": "github"
       }
     },
-    "fenix_3": {
+    "fenix_4": {
       "inputs": {
         "nixpkgs": [
           "codetracer-shell-recorders",
           "nixpkgs"
         ],
-        "rust-analyzer-src": "rust-analyzer-src_3"
+        "rust-analyzer-src": "rust-analyzer-src_4"
       },
       "locked": {
         "lastModified": 1773213034,
@@ -3295,13 +3341,13 @@
         "type": "github"
       }
     },
-    "fenix_4": {
+    "fenix_5": {
       "inputs": {
         "nixpkgs": [
           "codetracer-toolchains",
           "nixpkgs"
         ],
-        "rust-analyzer-src": "rust-analyzer-src_4"
+        "rust-analyzer-src": "rust-analyzer-src_5"
       },
       "locked": {
         "lastModified": 1768632427,
@@ -3317,14 +3363,14 @@
         "type": "github"
       }
     },
-    "fenix_5": {
+    "fenix_6": {
       "inputs": {
         "nixpkgs": [
           "codetracer-toolchains",
           "nixos-modules",
           "nixpkgs"
         ],
-        "rust-analyzer-src": "rust-analyzer-src_5"
+        "rust-analyzer-src": "rust-analyzer-src_6"
       },
       "locked": {
         "lastModified": 1773471952,
@@ -3340,14 +3386,14 @@
         "type": "github"
       }
     },
-    "fenix_6": {
+    "fenix_7": {
       "inputs": {
         "nixpkgs": [
           "codetracer-trace-format-nim",
           "codetracer-toolchains",
           "nixpkgs"
         ],
-        "rust-analyzer-src": "rust-analyzer-src_6"
+        "rust-analyzer-src": "rust-analyzer-src_7"
       },
       "locked": {
         "lastModified": 1768632427,
@@ -3363,7 +3409,7 @@
         "type": "github"
       }
     },
-    "fenix_7": {
+    "fenix_8": {
       "inputs": {
         "nixpkgs": [
           "codetracer-trace-format-nim",
@@ -3371,7 +3417,7 @@
           "nixos-modules",
           "nixpkgs"
         ],
-        "rust-analyzer-src": "rust-analyzer-src_7"
+        "rust-analyzer-src": "rust-analyzer-src_8"
       },
       "locked": {
         "lastModified": 1778314245,
@@ -3379,27 +3425,6 @@
         "owner": "nix-community",
         "repo": "fenix",
         "rev": "f54d645218048a7abe226983a922cdaca63cd845",
-        "type": "github"
-      },
-      "original": {
-        "owner": "nix-community",
-        "repo": "fenix",
-        "type": "github"
-      }
-    },
-    "fenix_8": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ],
-        "rust-analyzer-src": "rust-analyzer-src_8"
-      },
-      "locked": {
-        "lastModified": 1782036485,
-        "narHash": "sha256-ZnsNxobD7iHArxSYWHW7xhRq61kNGHtalYObLyTuOJ8=",
-        "owner": "nix-community",
-        "repo": "fenix",
-        "rev": "dd2c80d0b88463ccc0402c86e9e72dbb354ac091",
         "type": "github"
       },
       "original": {
@@ -3411,18 +3436,16 @@
     "fenix_9": {
       "inputs": {
         "nixpkgs": [
-          "nix-blockchain-development",
-          "nixos-modules",
           "nixpkgs"
         ],
         "rust-analyzer-src": "rust-analyzer-src_9"
       },
       "locked": {
-        "lastModified": 1778314245,
-        "narHash": "sha256-a8p3JMunVzj0o86V9CNTyEFw7z4105QWl+bEz6Du8Jw=",
+        "lastModified": 1782036485,
+        "narHash": "sha256-ZnsNxobD7iHArxSYWHW7xhRq61kNGHtalYObLyTuOJ8=",
         "owner": "nix-community",
         "repo": "fenix",
-        "rev": "f54d645218048a7abe226983a922cdaca63cd845",
+        "rev": "dd2c80d0b88463ccc0402c86e9e72dbb354ac091",
         "type": "github"
       },
       "original": {
@@ -7183,11 +7206,11 @@
     "isonim-gpui": {
       "flake": false,
       "locked": {
-        "lastModified": 1795939755,
-        "narHash": "sha256-DifTOt1jqh7pbw8MDCB0iFWrgrTCroJBR3d/Ttzx9V8=",
+        "lastModified": 1796468952,
+        "narHash": "sha256-OoyTWZa+/GdJF+JISnCXonFUWxMIJLWlQyfchUs/XNw=",
         "owner": "metacraft-labs",
         "repo": "isonim-gpui",
-        "rev": "1be560b4345913481fe6ea3330dc59ce092125a7",
+        "rev": "2b7deaeb6de1b14f46eea9888d7da1bdb5753826",
         "type": "github"
       },
       "original": {
@@ -7626,11 +7649,11 @@
     "nim-agent-harbor": {
       "flake": false,
       "locked": {
-        "lastModified": 1798456912,
-        "narHash": "sha256-ls3W6/3Je4DHdffNPam/to9BlHJMyRh9DHdPgpCb198=",
+        "lastModified": 1798538946,
+        "narHash": "sha256-hzX2w8crwYe5otoUoqFpTj9oaru/vWD8n5vghDJJqQ4=",
         "owner": "metacraft-labs",
         "repo": "nim-agent-harbor",
-        "rev": "65521a69854cc20be788a1e9888a5ebbe84d249d",
+        "rev": "d1bcf2e36b3e5b7489d797a0b5d5b00f5e822884",
         "type": "github"
       },
       "original": {
@@ -7830,11 +7853,11 @@
     "nim-everywhere_2": {
       "flake": false,
       "locked": {
-        "lastModified": 1798212339,
-        "narHash": "sha256-yT9qYu7mpYL8NK7Q3NQPtVt300YADO62lGbR2zciZ9A=",
+        "lastModified": 1798465175,
+        "narHash": "sha256-VkDb1HvPcPXhPJDyYPiyA5AkvSp9VvTKxxxNZI39yAM=",
         "owner": "metacraft-labs",
         "repo": "nim-everywhere",
-        "rev": "d391bfc8c2a8f552704906a8a898a11a05fd12b1",
+        "rev": "0763529831e70cd57c83f4a7243e675866c144f1",
         "type": "github"
       },
       "original": {
@@ -11581,7 +11604,7 @@
         "disko": "disko",
         "dlang-nix": "dlang-nix",
         "ethereum-nix": "ethereum-nix",
-        "fenix": "fenix_5",
+        "fenix": "fenix_6",
         "flake-compat": "flake-compat_7",
         "flake-parts": "flake-parts_3",
         "flake-utils": "flake-utils_2",
@@ -11638,7 +11661,7 @@
         "disko": "disko_2",
         "dlang-nix": "dlang-nix_2",
         "ethereum-nix": "ethereum-nix_2",
-        "fenix": "fenix_7",
+        "fenix": "fenix_8",
         "flake-compat": "flake-compat_13",
         "flake-parts": "flake-parts_7",
         "flake-utils": "flake-utils_7",
@@ -11702,7 +11725,7 @@
         "disko": "disko_3",
         "dlang-nix": "dlang-nix_3",
         "ethereum-nix": "ethereum-nix_3",
-        "fenix": "fenix_9",
+        "fenix": "fenix_10",
         "flake-compat": "flake-compat_21",
         "flake-parts": "flake-parts_13",
         "flake-utils": "flake-utils_13",
@@ -11761,7 +11784,7 @@
         "disko": "disko_4",
         "dlang-nix": "dlang-nix_4",
         "ethereum-nix": "ethereum-nix_4",
-        "fenix": "fenix_10",
+        "fenix": "fenix_11",
         "flake-compat": "flake-compat_26",
         "flake-parts": "flake-parts_17",
         "flake-utils": "flake-utils_18",
@@ -11824,7 +11847,7 @@
         "disko": "disko_5",
         "dlang-nix": "dlang-nix_5",
         "ethereum-nix": "ethereum-nix_5",
-        "fenix": "fenix_11",
+        "fenix": "fenix_12",
         "flake-compat": "flake-compat_32",
         "flake-parts": "flake-parts_21",
         "flake-utils": "flake-utils_23",
@@ -12992,17 +13015,17 @@
     "noir": {
       "flake": false,
       "locked": {
-        "lastModified": 1795999991,
-        "narHash": "sha256-QAk3J+TUci3pNXYNejGCFFh9pzv1jVjkHI9Wxu0z634=",
+        "lastModified": 1798620213,
+        "narHash": "sha256-ydIMAtF0RFsyhdy/bQgod8AvDSggDLeLJ83LOy2rKVc=",
         "ref": "codetracer",
-        "rev": "01677c19a001f0709b8bbd5140e0824645f6e6d5",
-        "revCount": 8658,
+        "rev": "3e8544256a971064c0f169d01a7f8ab7fbe45ba9",
+        "revCount": 8660,
         "type": "git",
         "url": "https://github.com/metacraft-labs/noir.git"
       },
       "original": {
         "ref": "codetracer",
-        "rev": "01677c19a001f0709b8bbd5140e0824645f6e6d5",
+        "rev": "3e8544256a971064c0f169d01a7f8ab7fbe45ba9",
         "type": "git",
         "url": "https://github.com/metacraft-labs/noir.git"
       }
@@ -13821,7 +13844,7 @@
         "codetracer-trace-format": "codetracer-trace-format",
         "codetracer-trace-format-nim": "codetracer-trace-format-nim",
         "codetracer-visual-replay": "codetracer-visual-replay",
-        "fenix": "fenix_8",
+        "fenix": "fenix_9",
         "flake-parts": "flake-parts_10",
         "flake-utils": "flake-utils_11",
         "git-hooks-nix": "git-hooks-nix_3",
@@ -14058,6 +14081,23 @@
     "rust-analyzer-src_10": {
       "flake": false,
       "locked": {
+        "lastModified": 1778246258,
+        "narHash": "sha256-RUZuOfzouSaK/VjcOCU/P5Nb3EhpM8qGnIcHWIIo4Sw=",
+        "owner": "rust-lang",
+        "repo": "rust-analyzer",
+        "rev": "73ca1d4ef136e2367627d698f00db94882b49440",
+        "type": "github"
+      },
+      "original": {
+        "owner": "rust-lang",
+        "ref": "nightly",
+        "repo": "rust-analyzer",
+        "type": "github"
+      }
+    },
+    "rust-analyzer-src_11": {
+      "flake": false,
+      "locked": {
         "lastModified": 1776636258,
         "narHash": "sha256-F3vhhEDyiPPWuYFxjFw+sv7BnLAGeb2bgS6xV+snvVQ=",
         "owner": "rust-lang",
@@ -14072,7 +14112,7 @@
         "type": "github"
       }
     },
-    "rust-analyzer-src_11": {
+    "rust-analyzer-src_12": {
       "flake": false,
       "locked": {
         "lastModified": 1778246258,
@@ -14089,7 +14129,7 @@
         "type": "github"
       }
     },
-    "rust-analyzer-src_12": {
+    "rust-analyzer-src_13": {
       "flake": false,
       "locked": {
         "lastModified": 1759301569,
@@ -14109,6 +14149,23 @@
     "rust-analyzer-src_2": {
       "flake": false,
       "locked": {
+        "lastModified": 1768468158,
+        "narHash": "sha256-DfifO/Se9ogmp5rxe/OwmRIz20/w6BsbWC1s4kL1Bzc=",
+        "owner": "rust-lang",
+        "repo": "rust-analyzer",
+        "rev": "adbff8baedae53f9955fe60c0d470ecd77b4f548",
+        "type": "github"
+      },
+      "original": {
+        "owner": "rust-lang",
+        "ref": "nightly",
+        "repo": "rust-analyzer",
+        "type": "github"
+      }
+    },
+    "rust-analyzer-src_3": {
+      "flake": false,
+      "locked": {
         "lastModified": 1754428884,
         "narHash": "sha256-a+hFq6zFCDhGrW7yK9le4Do80dbQIaYS0ijpOY53i7A=",
         "owner": "rust-lang",
@@ -14123,7 +14180,7 @@
         "type": "github"
       }
     },
-    "rust-analyzer-src_3": {
+    "rust-analyzer-src_4": {
       "flake": false,
       "locked": {
         "lastModified": 1773182115,
@@ -14140,7 +14197,7 @@
         "type": "github"
       }
     },
-    "rust-analyzer-src_4": {
+    "rust-analyzer-src_5": {
       "flake": false,
       "locked": {
         "lastModified": 1768468158,
@@ -14157,7 +14214,7 @@
         "type": "github"
       }
     },
-    "rust-analyzer-src_5": {
+    "rust-analyzer-src_6": {
       "flake": false,
       "locked": {
         "lastModified": 1773326183,
@@ -14174,7 +14231,7 @@
         "type": "github"
       }
     },
-    "rust-analyzer-src_6": {
+    "rust-analyzer-src_7": {
       "flake": false,
       "locked": {
         "lastModified": 1768468158,
@@ -14191,7 +14248,7 @@
         "type": "github"
       }
     },
-    "rust-analyzer-src_7": {
+    "rust-analyzer-src_8": {
       "flake": false,
       "locked": {
         "lastModified": 1778246258,
@@ -14199,23 +14256,6 @@
         "owner": "rust-lang",
         "repo": "rust-analyzer",
         "rev": "73ca1d4ef136e2367627d698f00db94882b49440",
-        "type": "github"
-      },
-      "original": {
-        "owner": "rust-lang",
-        "ref": "nightly",
-        "repo": "rust-analyzer",
-        "type": "github"
-      }
-    },
-    "rust-analyzer-src_8": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1781975540,
-        "narHash": "sha256-ODHXraP8Sobq7inJ7HqS7PR6/7cuNwQAaeCV+HmbSj0=",
-        "owner": "rust-lang",
-        "repo": "rust-analyzer",
-        "rev": "c229d592b2cc38511c016ab2abaa6e3d1b9faa90",
         "type": "github"
       },
       "original": {
@@ -14228,11 +14268,11 @@
     "rust-analyzer-src_9": {
       "flake": false,
       "locked": {
-        "lastModified": 1778246258,
-        "narHash": "sha256-RUZuOfzouSaK/VjcOCU/P5Nb3EhpM8qGnIcHWIIo4Sw=",
+        "lastModified": 1781975540,
+        "narHash": "sha256-ODHXraP8Sobq7inJ7HqS7PR6/7cuNwQAaeCV+HmbSj0=",
         "owner": "rust-lang",
         "repo": "rust-analyzer",
-        "rev": "73ca1d4ef136e2367627d698f00db94882b49440",
+        "rev": "c229d592b2cc38511c016ab2abaa6e3d1b9faa90",
         "type": "github"
       },
       "original": {
@@ -15802,7 +15842,7 @@
         "codetracer-trace-format-nim": [
           "codetracer-trace-format-nim"
         ],
-        "fenix": "fenix_12",
+        "fenix": "fenix_13",
         "flake-parts": "flake-parts_23",
         "nixpkgs": [
           "nixpkgs"

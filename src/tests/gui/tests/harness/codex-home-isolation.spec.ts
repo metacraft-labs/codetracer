@@ -112,3 +112,35 @@ for (const deploymentMode of ["electron", "web"] as const) {
     });
   });
 }
+
+/**
+ * A launch that asks for no agent gets the stub too: `lib/fixtures.ts` puts it
+ * first on the worker's `PATH`. The stub writes the methods it receives to
+ * `CT_FAKE_ACP_LOG`, which a real `codex-acp` never does.
+ */
+const defaultAgentLog = path.join(stub.dir || os.tmpdir(), "default-agent.log");
+
+for (const deploymentMode of ["electron", "web"] as const) {
+  test.describe(`harness: a ${deploymentMode} launch that names no agent starts the stub`, () => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-expressions
+    test.skip(isWindows, "the stub codex-acp wrapper is a POSIX shell script");
+
+    test.use({
+      sourcePath: "py_console_logs/main.py",
+      launchMode: "trace",
+      deploymentMode,
+      launchEnv: { CT_FAKE_ACP_LOG: defaultAgentLog },
+    });
+
+    test.setTimeout(240_000);
+
+    test.beforeEach(() => {
+      fs.writeFileSync(defaultAgentLog, "");
+    });
+
+    test("codex-acp is the stub agent", async ({ ctPage }) => {
+      await openAgentActivity(ctPage);
+      await waitForMethodCount(defaultAgentLog, "session/new", 1);
+    });
+  });
+}

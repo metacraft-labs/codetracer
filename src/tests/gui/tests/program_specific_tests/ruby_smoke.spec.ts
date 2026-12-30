@@ -6,11 +6,11 @@
  * Run with: npx playwright test tests/program_specific_tests/ruby_smoke.spec.ts
  */
 
-import { test, expect, readyOnEntryTest as readyOnEntry } from "../../lib/fixtures";
+import { test, expect, readyOnEntryTest as readyOnEntry, executionLine, executionLeavesLine } from "../../lib/fixtures";
 import { LayoutPage } from "../../page-objects/layout-page";
 import { rubySpecSkipReason } from "../../lib/value-origin-fixtures";
 
-test.use({ sourcePath: "rb_sudoku_solver", launchMode: "trace" });
+test.use({ sourcePath: "rb_sudoku_solver/sudoku_solver.rb", launchMode: "trace" });
 test.setTimeout(180_000);
 
 test.beforeAll(() => {
@@ -22,7 +22,7 @@ test.describe("ruby_smoke — basic debugging workflow", () => {
   test("editor opens at entry point with execution-pointer arrow", async ({ ctPage }) => {
     await readyOnEntry(ctPage);
     await expect(
-      ctPage.locator(".monaco-editor .gutter:has(> .gutter-highlight-active)"),
+      ctPage.locator(".monaco-editor .line-numbers:has(.gutter-highlight-active)"),
     ).toBeVisible({ timeout: 5_000 });
   });
 
@@ -44,13 +44,12 @@ test.describe("ruby_smoke — basic debugging workflow", () => {
     const arrowSelector = ".monaco-editor .gutter-highlight-active";
     await expect(ctPage.locator(arrowSelector)).toBeVisible({ timeout: 10_000 });
 
+    const lineBefore = await executionLine(ctPage);
     await layout.clickNextButton();
-    await ctPage.waitForTimeout(600);
-
-    await expect(ctPage.locator(arrowSelector)).toBeVisible({ timeout: 5_000 });
+    await executionLeavesLine(ctPage, lineBefore, "step over should move the arrow");
   });
 
-  test("variables pane shows at least one variable after stepping into the solver", async ({
+  test("variables pane shows at least one variable once the boards are defined", async ({
     ctPage,
   }) => {
     await readyOnEntry(ctPage);
@@ -59,7 +58,9 @@ test.describe("ruby_smoke — basic debugging workflow", () => {
     await layout.clickRunToEntryButton();
     await ctPage.waitForTimeout(500);
 
-    for (let i = 0; i < 5; i++) {
+    // The first steps define the class and its methods, where there is no variable.
+    // Two steps more end inside a method of the class.
+    for (let i = 0; i < 10; i++) {
       await layout.clickNextButton();
       await ctPage.waitForTimeout(400);
     }

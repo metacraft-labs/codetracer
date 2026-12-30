@@ -84,7 +84,7 @@ export GIT_CONFIG_KEY_1=tag.gpgsign GIT_CONFIG_VALUE_1=false
 # while `command -v python3` said yes throughout. Requirements are declared here
 # in the form `require-tools.sh` can actually check.
 lint_step "tools this stage invokes are present" \
-	bash ci/lib/require-tools.sh shellcheck bash just git python3 python3:yaml node awk diff sort comm timeout openssl sha256sum curl pre-commit prek direnv
+	bash ci/lib/require-tools.sh shellcheck bash just git python3 python3:yaml node awk diff sort comm timeout openssl sha256sum curl pre-commit prek direnv jq yq
 
 # In parallel, a few files per shellcheck: with `external-sources=true` every
 # script re-analyses what it sources, so single files take 10-30 s, and one
@@ -402,6 +402,21 @@ lint_step "contract suite: the sibling Cargo.lock guard runs on agents" \
 lint_step "workflow files stay under GitHub's size limit" \
 	bash ci/test/workflow-file-size-test.sh
 
+lint_step "third-party actions are named by their full commits" \
+	bash ci/test/action-pins-test.sh
+
+lint_step "every App token names its repositories and only reads" \
+	bash ci/test/app-token-scope-test.sh
+
+lint_step "the shared build products hold no path into a quiet checkout" \
+	bash ci/test/public-products-test.sh
+
+lint_step "a prefetch of the flake inputs is not repeated for 404s alone" \
+	bash ci/test/prefetch-flake-inputs-test.sh
+
+lint_step "the Nim source is fetched from GitHub before the first build" \
+	bash ci/test/fetch-nim-source-test.sh
+
 # A CI job runs a scenario lane in shards (SCENARIO_LANE_SHARD); the shards
 # must cover the lane exactly, or a scenario silently stops running.
 lint_step "scenario lane shards cover their lane exactly" \
@@ -464,6 +479,10 @@ lint_step "cache-push without an upload login skips its work, or only builds on 
 lint_step "a shard that fails uploads what held its memory" \
 	bash ci/test/memory-sampler-test.sh
 
+# A container with little memory builds the dev shell one package at a time.
+lint_step "a dev shell is built within the container's memory" \
+	bash ci/test/realise-within-memory-test.sh
+
 # On a CI runner the dev shell re-anchors Repro hooks an older pinned build
 # wrote into a persistent runner's checkout; on a workstation it does not.
 lint_step "a CI dev shell re-anchors hooks another Repro build wrote" \
@@ -485,6 +504,20 @@ lint_step "a refused foreign Repro hook names both builds and the remedy" \
 lint_step "native-backend's submodules are checked out before the visual replay policy" \
 	bash ci/test/native-backend-submodules-test.sh
 
+# A build of the replay and recording tools is reported in one line; what the
+# compiler prints goes to a file.
+lint_step "the replay and recording tools' builds are reported in one line" \
+	bash ci/test/build-quietly-test.sh
+
+# A command that hangs is ended, and the log says what it was waiting for.
+lint_step "a command that has gone quiet is ended and its processes are named" \
+	bash ci/test/stop-when-quiet-test.sh
+
+# A job that builds this repository's Rust crates clears their target folders
+# after its checkout and as its last step.
+lint_step "the jobs clear the build folders they fill" \
+	bash ci/test/clear-build-folders-test.sh
+
 # A short ct-build products download is caught before extraction and
 # downloaded again, rather than failing the shard in tar.
 lint_step "a short ct-build products download is retried" \
@@ -493,10 +526,8 @@ lint_step "a short ct-build products download is retried" \
 lint_step "the Windows bootstrap cannot open the PowerShell debugger" \
 	bash ci/test/windows-debugger-guard-test.sh
 
-# A shard that uses the visual replay tools waits for their artifact itself,
-# and stops waiting when the tools job failed or the bound passes.
-lint_step "a shard waits for the visual replay tools only while waiting can help" \
-	bash ci/test/wait-for-run-artifact-test.sh
+lint_step "a filtered dispatch runs the jobs and legs it names" \
+	bash ci/test/ci-job-select-test.sh
 
 # Every job that hands trace-format-nim codetracer's libraries lists
 # libs/nim-result last, so `import results` is not stew's legacy copy.
@@ -512,6 +543,11 @@ lint_step "a stalled build-once is bounded, dumped and retried without the daemo
 # never compiles io-mon's CLI against another checkout's clispec.
 lint_step "build-once takes CLI_SPEC_SRC from the checkout it builds" \
 	bash ci/test/build-once-cli-spec-src-test.sh
+
+# repro's build actions have no network: build-once fetches every crate of the
+# recipe's cargo builds before it starts repro.
+lint_step "build-once fetches the recipe's crates before the build" \
+	bash ci/test/build-once-crates-test.sh
 
 # The IsoNim Editor instance is built from the sibling checkout; one older than
 # repro.lock's revision is named instead of failing to compile.
@@ -837,6 +873,12 @@ lint_step "Electron pin + dev-dependency prune (static half)" \
 # A guard whose red path has never executed is a guard nobody has tested.
 lint_step "contract suite: Electron pin + dev-dependency prune" \
 	bash ci/test/electron-supply-chain-test.sh
+
+# The versions of Node.js, Electron and brotli in a finished package. The check
+# itself runs on the staged AppDir and on the macOS app; its failure paths run
+# here, on small planted files.
+lint_step "contract suite: shipped runtime versions" \
+	python3 ci/test/shipped-runtimes-test.py
 
 # Whether every path inside a shipped desktop bundle resolves inside it. Run
 # WITHOUT a bundle here, which exercises the half that needs no build: the

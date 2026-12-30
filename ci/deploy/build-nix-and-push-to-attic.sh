@@ -49,9 +49,12 @@ esac
 for target in \
 	.#devShells.x86_64-linux.ci.inputDerivation \
 	.#devShells.x86_64-linux.default.inputDerivation \
+	.#devShells.x86_64-linux.full.inputDerivation \
 	"github:metacraft-labs/codetracer-native-recorder/${recorder_rev}#devShells.x86_64-linux.default.inputDerivation" \
 	".?submodules=1#codetracer"; do
 	echo "== building ${target}"
+	# Built first, so that a failure is one line and not the end of its log.
+	ci/lib/build-quietly.sh "${target}" nix build --no-link "${target}"
 	out="$(nix build --no-link --print-out-paths "${target}")"
 	echo "== pushing ${out}"
 	# shellcheck disable=SC2086 # one store path per line

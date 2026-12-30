@@ -15,10 +15,11 @@
 import std/[json, os, osproc, streams, strtabs, strutils, tempfiles, unittest]
 import ../../../common/assertion_tally
 import ./gpui_child_env
+import host/native_notices   # the shipped notices, as the window reads them
 
 # One line, deliberately: `ci/lib/run-nim-test-lane.sh` reads this spelling
 # as the suite's RUNTIME assertion count.
-const ExpectedAssertions = 12
+const ExpectedAssertions = 14
 
 var countedAssertions = 0
 
@@ -118,6 +119,11 @@ suite "Help > About CodeTracer in the GPUI window":
     ck "Licenses" in text
     # The first notices of the shipped file, under the heading.
     ck " — " in text
+    let shipped = loadNotices()
+    ck shipped.problem == "" and shipped.entries.len > 0
+    # The first shipped component's heading: the window was handed the
+    # notices, not an empty Licenses section.
+    ck shipped.entries.len > 0 and disclosureHeading(shipped.entries[0]) in text
     ck "gesture content About CodeTracer" in t
 
   test "Escape closes it":

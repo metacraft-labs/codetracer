@@ -22,6 +22,7 @@
 
 import std/jsffi
 
+import ../lib/system_code_fonts
 import ../types
 import ../viewmodel/viewmodels/code_font_setting
 
@@ -69,41 +70,19 @@ proc jsWhenFacesLoaded(face: cstring; then: proc()) {.importjs: """
     setTimeout(finish, 3000);
   })(#, #)""".}
 
-proc registerSystemCodeFaces() {.importjs: """
-  (function() {
+proc addSystemCodeFaces(css, platform: cstring) {.importjs: """
+  (function(css, platform) {
     if (typeof document === 'undefined' || !document.head) return;
     if (document.getElementById('ct-system-code-fonts')) return;
-    if (typeof process === 'undefined' || process.platform !== 'darwin') return;
-    if (typeof require !== 'function') return;
-    var fs = null, url = null;
-    try { fs = require('fs'); url = require('url'); } catch (_) { return; }
-    // Terminal.app's copy, on every macOS since 10.15 (Catalina). Read where
-    // it lies; nothing is copied.
-    var dir = '/System/Applications/Utilities/Terminal.app/Contents/Resources/Fonts/';
-    var faces = [
-      { weight: 400, style: 'normal', file: 'SF-Mono-Regular.otf', ps: 'SFMono-Regular' },
-      { weight: 700, style: 'normal', file: 'SF-Mono-Bold.otf', ps: 'SFMono-Bold' },
-      { weight: 400, style: 'italic', file: 'SF-Mono-RegularItalic.otf', ps: 'SFMono-RegularItalic' },
-      { weight: 700, style: 'italic', file: 'SF-Mono-BoldItalic.otf', ps: 'SFMono-BoldItalic' }
-    ];
-    var lines = [];
-    for (var i = 0; i < faces.length; i++) {
-      var f = faces[i];
-      var srcs = ["local('" + f.ps + "')"];
-      try {
-        if (fs.existsSync(dir + f.file)) {
-          srcs.push("url('" + url.pathToFileURL(dir + f.file).href + "') format('opentype')");
-        }
-      } catch (_) {}
-      lines.push("@font-face { font-family: 'SF Mono'; font-weight: " + f.weight +
-                 "; font-style: " + f.style + "; font-display: swap; src: " +
-                 srcs.join(', ') + "; }");
-    }
+    if (typeof process === 'undefined' || process.platform !== platform) return;
     var st = document.createElement('style');
     st.id = 'ct-system-code-fonts';
-    st.textContent = lines.join('\n');
+    st.textContent = css;
     document.head.appendChild(st);
-  })()""".}
+  })(#, #)""".}
+
+proc registerSystemCodeFaces() =
+  addSystemCodeFaces(cstring(systemFontCss()), cstring(SystemFontPlatform))
 
 proc seqIsNil[T](s: seq[T]): bool {.importjs: "(# == null)".}
 

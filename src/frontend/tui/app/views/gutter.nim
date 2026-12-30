@@ -278,7 +278,10 @@ proc gutterRow*(spec: GutterLineSpec; glyphs = DefaultGlyphs): StyledRow =
       # lifted to the label tier, as Monaco's `.active-line-number` is.
       ActiveLineNumberStyle
     else: lineNumberStyle(spec.provenance)
-  result.add StyledSpan(text: padLeft(number, spec.numberWidth),
+  # A number field of no cells (`editor.lineNumbers: off`) draws nothing;
+  # the span stays, so the row keeps its shape.
+  result.add StyledSpan(text: (if spec.numberWidth <= 0: ""
+                               else: padLeft(number, spec.numberWidth)),
                         style: numStyle)
   result.add StyledSpan(text: repeat(' ', GutterGapCells),
                         style: DefaultCellStyle)

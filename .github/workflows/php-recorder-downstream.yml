@@ -155,6 +155,7 @@ jobs:
           repositories: |
             codetracer-native-backend
             codetracer-native-recorder
+            codetracer-rr
             codetracer-visual-replay
             isonim-zgui
             lldb-sys.rs
@@ -163,10 +164,11 @@ jobs:
       - name: Checkout the recorder under test (the workspace root)
         # `github.sha` inside a reusable workflow is the CALLER's commit: the
         # pushed commit, or the pull request's merge commit.
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ github.sha }}
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Clone codetracer at that revision
         uses: metacraft-labs/metacraft-github-actions/git-auth@a190f3a8b37c5a239d88b8c964b6d13f64fbaa0d
@@ -278,6 +280,7 @@ jobs:
           repositories: |
             codetracer-native-backend
             codetracer-native-recorder
+            codetracer-rr
             codetracer-visual-replay
             isonim-zgui
             lldb-sys.rs
@@ -348,7 +351,8 @@ jobs:
           set -euo pipefail
           cd "${CT_DIR}"
           RECORDER_DIR="$(cd .. && pwd)/codetracer-native-recorder"
-          nix develop '.?submodules=1#ci' --command \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop '.?submodules=1#ci' --command \
             direnv exec "${RECORDER_DIR}" \
               bash -c "cd '${RECORDER_DIR}/ct_emulator' && nimble install --depsOnly -y"
 

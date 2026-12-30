@@ -15,25 +15,11 @@
  */
 
 import type { Page } from "@playwright/test";
-import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR } from "../../lib/fixtures";
+import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR, executionLine, executionLeavesLine } from "../../lib/fixtures";
 import { LayoutPage } from "../../page-objects/layout-page";
+import { withSharedSession } from "../../lib/shared-ct-session";
 
-test.use({ sourcePath: "noir_space_ship/", launchMode: "trace" });
 test.setTimeout(120_000);
-
-test.beforeEach(async ({ ctPage }) => {
-  await readyOnEntry(ctPage);
-});
-
-/** Read the highlighted line number from Monaco's gutter. 0 means not found. */
-async function activeLine(page: Page): Promise<number> {
-  return page.evaluate(() => {
-    const el = document.querySelector(
-      ".monaco-editor .margin .line-numbers.active-line-number",
-    );
-    return el ? Number(el.textContent ?? "0") : 0;
-  });
-}
 
 /** Step forward `count` times then wait for the UI to settle. */
 async function stepForward(layout: LayoutPage, page: Page, count: number): Promise<void> {
@@ -43,180 +29,191 @@ async function stepForward(layout: LayoutPage, page: Page, count: number): Promi
   }
 }
 
-// ---------------------------------------------------------------------------
-// Reverse Next (reverse step over)
-// ---------------------------------------------------------------------------
+withSharedSession(
+  "reverse debugging",
+  { sourcePath: "noir_space_ship/", launchMode: "trace" },
+  (getPage) => {
+    test.describe.configure({ mode: "serial" });
 
-test("reverse next moves the execution pointer backward", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  await layout.clickRunToEntryButton();
-  await ctPage.waitForTimeout(500);
+    test.beforeEach(async () => {
+      await readyOnEntry(getPage());
+    });
 
-  // Build some forward history.
-  await stepForward(layout, ctPage, 5);
-  const lineAfterForward = await activeLine(ctPage);
-  expect(lineAfterForward, "must land on a valid line after stepping forward").toBeGreaterThan(0);
+    // ---------------------------------------------------------------------------
+    // Reverse Next (reverse step over)
+    // ---------------------------------------------------------------------------
 
-  // Reverse step once.
-  await layout.clickReverseNextButton();
-  await ctPage.waitForTimeout(600);
+    test("reverse next moves the execution pointer backward", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      await layout.clickRunToEntryButton();
+      await ctPage.waitForTimeout(500);
 
-  // The execution-pointer arrow must still be visible.
-  await expect(
-    ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
-  ).toBeVisible({ timeout: 10_000 });
+      // Build some forward history.
+      await stepForward(layout, ctPage, 5);
+      const lineAfterForward = await executionLine(ctPage);
+      expect(lineAfterForward, "must land on a valid line after stepping forward").toBeGreaterThan(0);
 
-  const lineAfterReverse = await activeLine(ctPage);
-  expect(lineAfterReverse, "must be on a valid line after reverse next").toBeGreaterThan(0);
-});
+      // Reverse step once.
+      await layout.clickReverseNextButton();
+      await ctPage.waitForTimeout(600);
 
-// ---------------------------------------------------------------------------
-// Reverse Next — multiple reverse steps
-// ---------------------------------------------------------------------------
+      // The execution-pointer arrow must still be visible.
+      await expect(
+        ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
+      ).toBeVisible({ timeout: 10_000 });
 
-test("multiple reverse-next steps stay coherent", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  await layout.clickRunToEntryButton();
-  await ctPage.waitForTimeout(500);
+      await executionLeavesLine(ctPage, lineAfterForward, "reverse next should move the arrow");
+    });
 
-  await stepForward(layout, ctPage, 8);
+    // ---------------------------------------------------------------------------
+    // Reverse Next — multiple reverse steps
+    // ---------------------------------------------------------------------------
 
-  // Three reverse steps.
-  for (let i = 0; i < 3; i++) {
-    await layout.clickReverseNextButton();
-    await ctPage.waitForTimeout(400);
-    await expect(
-      ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
-    ).toBeVisible({ timeout: 8_000 });
-  }
+    test("multiple reverse-next steps stay coherent", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      await layout.clickRunToEntryButton();
+      await ctPage.waitForTimeout(500);
 
-  const line = await activeLine(ctPage);
-  expect(line, "execution pointer must be on a valid line after three reverse steps").toBeGreaterThan(0);
-});
+      await stepForward(layout, ctPage, 8);
 
-// ---------------------------------------------------------------------------
-// Reverse Step In
-// ---------------------------------------------------------------------------
+      // Three reverse steps.
+      for (let i = 0; i < 3; i++) {
+        await layout.clickReverseNextButton();
+        await ctPage.waitForTimeout(400);
+        await expect(
+          ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
+        ).toBeVisible({ timeout: 8_000 });
+      }
 
-test("reverse step-in moves pointer backward across a call boundary", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  await layout.clickRunToEntryButton();
-  await ctPage.waitForTimeout(500);
+      const line = await executionLine(ctPage);
+      expect(line, "execution pointer must be on a valid line after three reverse steps").toBeGreaterThan(0);
+    });
 
-  // Step into a callee first.
-  await layout.clickStepInButton();
-  await ctPage.waitForTimeout(500);
+    // ---------------------------------------------------------------------------
+    // Reverse Step In
+    // ---------------------------------------------------------------------------
 
-  // Now reverse step-in should move backward past the call site.
-  await layout.clickReverseStepInButton();
-  await ctPage.waitForTimeout(600);
+    test("reverse step-in moves pointer backward across a call boundary", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      await layout.clickRunToEntryButton();
+      await ctPage.waitForTimeout(500);
 
-  await expect(
-    ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
-  ).toBeVisible({ timeout: 10_000 });
+      // Step into a callee first.
+      await layout.clickStepInButton();
+      await ctPage.waitForTimeout(500);
 
-  const line = await activeLine(ctPage);
-  expect(line, "execution pointer must be valid after reverse step-in").toBeGreaterThan(0);
-});
+      // Now reverse step-in should move backward past the call site.
+      await layout.clickReverseStepInButton();
+      await ctPage.waitForTimeout(600);
 
-// ---------------------------------------------------------------------------
-// Reverse Step Out
-// ---------------------------------------------------------------------------
+      await expect(
+        ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
+      ).toBeVisible({ timeout: 10_000 });
 
-test("reverse step-out returns inside the function that was stepped out of", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  await layout.clickRunToEntryButton();
-  await ctPage.waitForTimeout(500);
+      const line = await executionLine(ctPage);
+      expect(line, "execution pointer must be valid after reverse step-in").toBeGreaterThan(0);
+    });
 
-  // Step into, then out of, a function.
-  await layout.clickStepInButton();
-  await ctPage.waitForTimeout(500);
-  await layout.clickStepOutButton();
-  await ctPage.waitForTimeout(500);
+    // ---------------------------------------------------------------------------
+    // Reverse Step Out
+    // ---------------------------------------------------------------------------
 
-  // Reverse step-out should return inside the function.
-  await layout.clickReverseStepOutButton();
-  await ctPage.waitForTimeout(600);
+    test("reverse step-out returns inside the function that was stepped out of", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      await layout.clickRunToEntryButton();
+      await ctPage.waitForTimeout(500);
 
-  await expect(
-    ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
-  ).toBeVisible({ timeout: 10_000 });
+      // Step into, then out of, a function.
+      await layout.clickStepInButton();
+      await ctPage.waitForTimeout(500);
+      await layout.clickStepOutButton();
+      await ctPage.waitForTimeout(500);
 
-  const line = await activeLine(ctPage);
-  expect(line, "execution pointer must be valid after reverse step-out").toBeGreaterThan(0);
-});
+      // Reverse step-out should return inside the function.
+      await layout.clickReverseStepOutButton();
+      await ctPage.waitForTimeout(600);
 
-// ---------------------------------------------------------------------------
-// Reverse Continue
-// ---------------------------------------------------------------------------
+      await expect(
+        ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
+      ).toBeVisible({ timeout: 10_000 });
 
-test("reverse continue runs backward and stops at a prior event", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  await layout.clickRunToEntryButton();
-  await ctPage.waitForTimeout(500);
+      const line = await executionLine(ctPage);
+      expect(line, "execution pointer must be valid after reverse step-out").toBeGreaterThan(0);
+    });
 
-  // Step forward to build history.
-  await stepForward(layout, ctPage, 6);
+    // ---------------------------------------------------------------------------
+    // Reverse Continue
+    // ---------------------------------------------------------------------------
 
-  // Reverse continue runs backward — the pointer should end up somewhere valid.
-  await layout.clickReverseContinueButton();
-  await ctPage.waitForTimeout(1_500);
+    test("reverse continue runs backward and stops at a prior event", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      await layout.clickRunToEntryButton();
+      await ctPage.waitForTimeout(500);
 
-  await expect(
-    ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
-  ).toBeVisible({ timeout: 20_000 });
+      // Step forward to build history.
+      await stepForward(layout, ctPage, 6);
 
-  const line = await activeLine(ctPage);
-  expect(line, "execution pointer must be valid after reverse continue").toBeGreaterThan(0);
-});
+      // Reverse continue runs backward — the pointer should end up somewhere valid.
+      await layout.clickReverseContinueButton();
+      await ctPage.waitForTimeout(1_500);
 
-// ---------------------------------------------------------------------------
-// Round-trip: forward → reverse → forward
-// ---------------------------------------------------------------------------
+      await expect(
+        ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
+      ).toBeVisible({ timeout: 20_000 });
 
-test("forward → reverse → forward round-trip keeps the UI in sync", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  await layout.clickRunToEntryButton();
-  await ctPage.waitForTimeout(500);
+      const line = await executionLine(ctPage);
+      expect(line, "execution pointer must be valid after reverse continue").toBeGreaterThan(0);
+    });
 
-  // Forward 4 steps.
-  await stepForward(layout, ctPage, 4);
-  const lineAfterForward = await activeLine(ctPage);
+    // ---------------------------------------------------------------------------
+    // Round-trip: forward → reverse → forward
+    // ---------------------------------------------------------------------------
 
-  // Reverse 2 steps.
-  await layout.clickReverseNextButton();
-  await ctPage.waitForTimeout(400);
-  await layout.clickReverseNextButton();
-  await ctPage.waitForTimeout(400);
+    test("forward → reverse → forward round-trip keeps the UI in sync", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      await layout.clickRunToEntryButton();
+      await ctPage.waitForTimeout(500);
 
-  // Forward 2 steps again.
-  await layout.clickNextButton();
-  await ctPage.waitForTimeout(400);
-  await layout.clickNextButton();
-  await ctPage.waitForTimeout(400);
+      // Forward 4 steps.
+      await stepForward(layout, ctPage, 4);
+      const lineAfterForward = await executionLine(ctPage);
 
-  const lineAfterRoundTrip = await activeLine(ctPage);
+      // Reverse 2 steps.
+      await layout.clickReverseNextButton();
+      await ctPage.waitForTimeout(400);
+      await layout.clickReverseNextButton();
+      await ctPage.waitForTimeout(400);
+      // Without this, steps that do nothing would pass the comparison below.
+      await executionLeavesLine(ctPage, lineAfterForward, "two reverse steps should move the arrow");
 
-  // After 4 forward, 2 reverse, 2 forward the pointer must be on the same
-  // line as after the initial 4 forward steps.
-  if (lineAfterForward > 0 && lineAfterRoundTrip > 0) {
-    expect(lineAfterRoundTrip).toBe(lineAfterForward);
-  } else {
-    // If the gutter attribute is unavailable, just verify the arrow is still drawn.
-    await expect(
-      ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
-    ).toBeVisible({ timeout: 10_000 });
-  }
-});
+      // Forward 2 steps again.
+      await layout.clickNextButton();
+      await ctPage.waitForTimeout(400);
+      await layout.clickNextButton();
+      await ctPage.waitForTimeout(400);
 
-// ---------------------------------------------------------------------------
-// Reverse buttons are present in the toolbar
-// ---------------------------------------------------------------------------
+      // After 4 forward, 2 reverse, 2 forward the pointer must be on the same
+      // line as after the initial 4 forward steps.
+      await expect.poll(() => executionLine(ctPage), { timeout: 10_000 }).toBe(lineAfterForward);
+    });
 
-test("reverse control buttons are rendered in the debug toolbar", async ({ ctPage }) => {
-  const layout = new LayoutPage(ctPage);
-  await expect(layout.reverseNextButton()).toBeVisible({ timeout: 8_000 });
-  await expect(layout.reverseContinueButton()).toBeVisible({ timeout: 5_000 });
-  await expect(layout.reverseStepInButton()).toBeVisible({ timeout: 5_000 });
-  await expect(layout.reverseStepOutButton()).toBeVisible({ timeout: 5_000 });
-});
+    // ---------------------------------------------------------------------------
+    // Reverse buttons are present in the toolbar
+    // ---------------------------------------------------------------------------
+
+    test("reverse control buttons are rendered in the debug toolbar", async () => {
+      const ctPage = getPage();
+      const layout = new LayoutPage(ctPage);
+      await expect(layout.reverseNextButton()).toBeVisible({ timeout: 8_000 });
+      await expect(layout.reverseContinueButton()).toBeVisible({ timeout: 5_000 });
+      await expect(layout.reverseStepInButton()).toBeVisible({ timeout: 5_000 });
+      await expect(layout.reverseStepOutButton()).toBeVisible({ timeout: 5_000 });
+    });
+  },
+);

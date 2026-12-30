@@ -126,10 +126,15 @@ type
     classes*: seq[string]
     attrs*: seq[AttrMatcher]
 
+  RichSelector* = object
+    parts*: seq[CompoundSelector]
+    specificity*: CssSpecificity
+
   RichCssRule* = object
     selector*: string
     parts*: seq[CompoundSelector]
     specificity*: CssSpecificity
+    others*: seq[RichSelector]   ## the other selectors of its list, which share `props`
     order*: int
     props*: seq[RichStyleProp]
 
@@ -794,6 +799,7 @@ proc parseLightweightCss*(css: string): seq[RichCssRule] =
   ## W3C Selectors Level 3 stylesheet parser supporting `*`, `tag`, `.class`,
   ## `#id`, `[attr]`, `[attr="val"]`, compound (`tag.class#id`), descendant
   ## (`A B`), child (`A > B`), comma lists (`h1, h2`), comments, and `!important`.
+  ## A list is one rule, so its declarations are kept once.
   let cleaned = stripCssComments(css)
   var i = 0
   var order = 0
@@ -807,19 +813,22 @@ proc parseLightweightCss*(css: string): seq[RichCssRule] =
     let body = cleaned[openB + 1 ..< closeB]
     let props = parseSafeInlineStyle(body)
     if selList.len > 0 and props.len > 0:
+      var rule = RichCssRule(order: order + 1)
       for part in selList.split(','):
         let s = part.strip()
         if s.len > 0:
           let (parsedParts, spec) = parseComplexSelector(s)
           if parsedParts.len > 0:
-            inc order
-            result.add RichCssRule(
-              selector: s,
-              parts: parsedParts,
-              specificity: spec,
-              order: order,
-              props: props,
-            )
+            if rule.parts.len == 0:
+              rule.selector = s
+              rule.parts = parsedParts
+              rule.specificity = spec
+            else:
+              rule.others.add RichSelector(parts: parsedParts, specificity: spec)
+      if rule.parts.len > 0:
+        inc order
+        rule.props = props
+        result.add rule
     i = closeB + 1
 
 func getNodeAttrForSelector(node: RichNode; attrName: string): tuple[present: bool, val: string] =
@@ -873,13 +882,35 @@ proc matchesSelectorParts(parts: seq[CompoundSelector]; partIdx: int;
   of scNone:
     return true
 
-proc matchesRule*(rule: RichCssRule; node: RichNode; ancestors: seq[RichNode]): bool =
+func cmpSpecificity(a, b: CssSpecificity): int =
+  result = cmp(a.inline, b.inline)
+  if result != 0: return
+  result = cmp(a.ids, b.ids)
+  if result != 0: return
+  result = cmp(a.classes, b.classes)
+  if result != 0: return
+  result = cmp(a.tags, b.tags)
+
+proc matchedSpecificity(rule: RichCssRule; node: RichNode; ancestors: seq[RichNode];
+                        spec: var CssSpecificity): bool =
+  ## Whether a selector of `rule` matches, and the specificity of the strongest
+  ## that does.
+  template consider(selector: seq[CompoundSelector]; its: CssSpecificity) =
+    if not result or cmpSpecificity(its, spec) > 0:
+      if matchesSelectorParts(selector, selector.len - 1, node, ancestors, ancestors.len - 1):
+        spec = its
+        result = true
   if rule.parts.len == 0:
     # Fallback for hand-constructed `RichCssRule(selector: ..., props: ...)`
     let parsed = parseComplexSelector(rule.selector)
-    if parsed.parts.len == 0: return false
-    return matchesSelectorParts(parsed.parts, parsed.parts.len - 1, node, ancestors, ancestors.len - 1)
-  matchesSelectorParts(rule.parts, rule.parts.len - 1, node, ancestors, ancestors.len - 1)
+    if parsed.parts.len > 0: consider(parsed.parts, parsed.spec)
+  else:
+    consider(rule.parts, rule.specificity)
+  for other in rule.others: consider(other.parts, other.specificity)
+
+proc matchesRule*(rule: RichCssRule; node: RichNode; ancestors: seq[RichNode]): bool =
+  var spec: CssSpecificity
+  matchedSpecificity(rule, node, ancestors, spec)
 
 # ---------------------------------------------------------------------------
 # CSS Shorthand Expansion, Units & ComputedStyle Cascade
@@ -897,13 +928,7 @@ type
 func cmpDecl(a, b: MatchedDecl): int =
   result = cmp(a.important, b.important)
   if result != 0: return
-  result = cmp(a.spec.inline, b.spec.inline)
-  if result != 0: return
-  result = cmp(a.spec.ids, b.spec.ids)
-  if result != 0: return
-  result = cmp(a.spec.classes, b.spec.classes)
-  if result != 0: return
-  result = cmp(a.spec.tags, b.spec.tags)
+  result = cmpSpecificity(a.spec, b.spec)
   if result != 0: return
   result = cmp(a.order, b.order)
   if result != 0: return
@@ -1152,6 +1177,9 @@ func rootComputedStyle*(opts: LayoutOptions): ComputedStyle =
     opacity: 1.0'f32,
   )
 
+const MaxFontSize = 10_000'f32
+  ## The largest font size, in pixels, as browsers have it; an `int` everywhere.
+
 proc resolveComputedStyle*(node: RichNode; ancestors: seq[RichNode];
                            parentStyle: ComputedStyle;
                            opts: LayoutOptions): ComputedStyle =
@@ -1251,8 +1279,8 @@ proc resolveComputedStyle*(node: RichNode; ancestors: seq[RichNode];
   var decls: seq[MatchedDecl] = @[]
   var subIdx = 0
   for rIdx, rule in opts.cssRules:
-    if matchesRule(rule, node, ancestors):
-      let effSpec = if rule.parts.len > 0: rule.specificity else: parseSelectorSpecificity(rule.selector)
+    var effSpec: CssSpecificity
+    if matchedSpecificity(rule, node, ancestors, effSpec):
       let effOrder = if rule.order > 0: rule.order else: rIdx + 1
       for sp in rule.props:
         addExpandedDecl(decls, sp.prop, sp.val, sp.important, effSpec, effOrder, subIdx)
@@ -1285,7 +1313,7 @@ proc resolveComputedStyle*(node: RichNode; ancestors: seq[RichNode];
       else:
         let parsed = tryParseCssLength(low, parentStyle.fontSize, remBase, parentStyle.fontSize)
         if parsed.ok and parsed.px > 0.0'f32:
-          result.fontSize = parsed.px
+          result.fontSize = min(parsed.px, MaxFontSize)
     of "color":
       if low == "inherit":
         result.color = parentStyle.color

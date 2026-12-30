@@ -52,6 +52,7 @@ import ../../common/value_presentation/json_adapter
 from ../../common/value_visualisers import inProgramVisualiser,
   InProgramVisualiserFunction
 import session_vm
+import ../../common/tool_lookup
 import app/app_vm
 import sdk/[debugger_session, trace_source, breakpoints]
 import viewmodels/[state_vm, calltrace_vm, scratchpad_vm, event_log_vm,
@@ -1782,8 +1783,13 @@ proc findCtBinary*(): string =
   ## Locate the ``ct`` binary for recording traces.
   ## Falls back to the CT_BIN environment variable.
   let envBin = getEnv("CT_BIN", "")
-  if envBin.len > 0 and fileExists(envBin):
-    return envBin
+  if envBin.len > 0:
+    let named = configuredTool("CT_BIN", envBin)
+    if named.len > 0:
+      return named
+    let refused = relativePathProblem("CT_BIN", envBin)
+    if refused.len > 0:
+      raise newException(IOError, refused)
   # headless_session.nim is at src/frontend/viewmodel/headless_session.nim
   # so 4 parentDir calls reach the repo root.
   let thisFile = currentSourcePath()
@@ -1816,7 +1822,7 @@ proc recordTrace*(programPath: string; outputDir: string = "";
   args.add(programPath)
 
   let process = startProcess(ctBin, args = args,
-                             options = {poStdErrToStdOut, poUsePath})
+                             options = {poStdErrToStdOut})
   let exitCode = process.waitForExit()
   let output = process.outputStream.readAll()
   process.close()

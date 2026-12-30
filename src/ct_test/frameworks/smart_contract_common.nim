@@ -1,10 +1,13 @@
 import std/[algorithm, options, os, osproc, sequtils, strutils, tables, times]
+import ../../common/tool_lookup
+import ../recorder_location
 
 import ../contracts
 import ../discovery
 import native_m11_common
 import ../process_exec
 import ../workspace_scope
+from ../../ct/trace/ctfs_sources import unusableContainer
 
 type
   SmartHarnessRecordMode* = enum
@@ -117,7 +120,7 @@ proc isWithinDir(path, dir: string): bool =
 proc recorderHelpLooksReal(spec: SmartHarnessSpec; command: string): bool =
   if not command.isExecutableCandidate:
     return false
-  let help = execCapturedShell(commandLine(@[command, "--help"]))
+  let help = execCaptured(@[command, "--help"])
   if help.exitCode != 0:
     return false
   let output = help.output.toLowerAscii
@@ -135,27 +138,29 @@ proc configuredRecorderCommand*(spec: SmartHarnessSpec;
     projectRoot: string): seq[string] =
   let configured = getEnv(spec.envCommand, "")
   if configured.len > 0:
-    if spec.trustedRecorderCommand(projectRoot, configured):
-      return @[configured]
+    let named = configuredTool(spec.envCommand, configured)
+    if named.len > 0 and spec.trustedRecorderCommand(projectRoot, named):
+      return @[named]
     return @[]
-  let onPath = findExe(spec.recorderBinary)
+  let onPath = findTool(spec.recorderBinary)
   if onPath.len > 0 and spec.trustedRecorderCommand(projectRoot, onPath):
     return @[onPath]
-  let repo = spec.findRecorderRepo(projectRoot)
-  if repo.len > 0:
-    for candidate in [
-      repo / "target" / "debug" / spec.recorderBinary,
-      repo / "target" / "release" / spec.recorderBinary
-    ]:
-      if candidate.isExecutableCandidate:
-        return @[candidate]
+  # The fixtures come from the recorder's checkout in the workspace; the
+  # recorder does not (`recorder_location`).
+  for candidate in [
+      recorderBesideCt(spec.recorderBinary),
+      developmentRecorder(
+        spec.recorderRepo / "target" / "debug" / spec.recorderBinary,
+        spec.recorderRepo / "target" / "release" / spec.recorderBinary)]:
+    if candidate.len > 0 and candidate.isExecutableCandidate:
+      return @[candidate]
   @[]
 
 proc canInvokeRecorder*(spec: SmartHarnessSpec; projectRoot: string): bool =
   proc toolsAvailable(spec: SmartHarnessSpec): bool =
     for tool in spec.requiredTools:
-      if findExe(tool).len == 0:
-        return spec.nixPackages.len > 0 and findExe("nix-shell").len > 0
+      if findTool(tool).len == 0:
+        return spec.nixPackages.len > 0 and findTool("nix-shell").len > 0
     true
 
   spec.recordMode != shrmUnsupported and
@@ -270,14 +275,13 @@ proc catalogDiagnostics(spec: SmartHarnessSpec; projectRoot,
   elif spec.configuredRecorderCommand(projectRoot).len == 0:
     result.add diagnostic(dsWarning,
       spec.displayName & " recording is unavailable: " & spec.recorderBinary &
-      " was not found on PATH or in " & spec.recorderRepo &
-      "/target/{debug,release}. Set " & spec.envCommand &
+      " was not found on PATH or beside ct. Set " & spec.envCommand &
       " to an executable recorder binary.",
       filePath)
   else:
     for tool in spec.requiredTools:
-      if findExe(tool).len == 0:
-        if spec.nixPackages.len == 0 or findExe("nix-shell").len == 0:
+      if findTool(tool).len == 0:
+        if spec.nixPackages.len == 0 or findTool("nix-shell").len == 0:
           result.add diagnostic(dsWarning,
             spec.displayName & " recording is unavailable: required tool " &
             tool & " was not found on PATH.",
@@ -344,17 +348,15 @@ proc recordArgs(spec: SmartHarnessSpec; scope: TestScope;
 
 proc missingRequiredTools(spec: SmartHarnessSpec): seq[string] =
   for tool in spec.requiredTools:
-    if findExe(tool).len == 0:
+    if findTool(tool).len == 0:
       result.add tool
 
-proc recordCommand(spec: SmartHarnessSpec; args: seq[string]): string =
-  let direct = commandLine(args)
+proc recordArgv(spec: SmartHarnessSpec; args: seq[string]): seq[string] =
   if spec.missingRequiredTools.len == 0:
-    return direct
-  if spec.nixPackages.len > 0 and findExe("nix-shell").len > 0:
-    var wrapped = @["nix-shell", "-p"] & spec.nixPackages & @["--run", direct]
-    return commandLine(wrapped)
-  direct
+    return args
+  if spec.nixPackages.len > 0 and findTool("nix-shell").len > 0:
+    return @["nix-shell", "-p"] & spec.nixPackages & @["--run", commandLine(args)]
+  args
 
 proc runRecorderCommand(spec: SmartHarnessSpec; scope: TestScope;
     mode: TestRunMode): ProviderResult[seq[TestEvent]] {.gcsafe.} =
@@ -374,7 +376,7 @@ proc runRecorderCommand(spec: SmartHarnessSpec; scope: TestScope;
       outputRoot = getTempDir() / ("ct-m13-" & providerId & "-" &
           $getCurrentProcessId() & "-" & $epochTime().int & "-" & $cpuTime())
       args = spec.recordArgs(scope, outputRoot)
-      command = spec.recordCommand(args)
+      command = commandLine(spec.recordArgv(args))
       runId = providerId & ":" & $mode & ":" & scope.selector
       testId = if scope.testId.len > 0: scope.testId else: scope.selector
     createDir(outputRoot)
@@ -385,7 +387,8 @@ proc runRecorderCommand(spec: SmartHarnessSpec; scope: TestScope;
       event(tekTestStarted, providerId, runId, testId, message = scope.selector)
     ]
     let started = epochTime()
-    let outcome = execCapturedShell(command, cwd = spec.findRecorderRepo(scope.projectRoot))
+    let outcome = execCaptured(spec.recordArgv(args),
+        cwd = spec.findRecorderRepo(scope.projectRoot))
     let duration = int((epochTime() - started) * 1000)
     if outcome.output.len > 0:
       events.add event(tekOutput, providerId, runId, testId,
@@ -410,17 +413,24 @@ proc runRecorderCommand(spec: SmartHarnessSpec; scope: TestScope;
       finishedKind =
         if mode == trmRecord: tekRecordFinished else: tekRunFinished
       commandStatus = statusForExitCode(outcome.exitCode)
-    if commandStatus != tsPassed:
-      events.add unitOutcomeEvents(providerId, runId, testId, commandStatus,
-          "recorder command exited with " & $outcome.exitCode, outcome.output,
+    # A recorder exits with the program's status: with a recording that can be
+    # read, a status that is not 0 is the program's.
+    let artifacts = nonEmptyTraceArtifacts(outputRoot)
+    if commandStatus != tsPassed and
+        (artifacts.len == 0 or unusableContainer(artifacts[0]).len > 0):
+      let signalled = outcome.endedBySignal
+      events.add unitOutcomeEvents(providerId, runId, testId,
+          if signalled: tsErrored else: commandStatus,
+          if signalled: "the recorder was ended by a signal"
+          else: "recorder command exited with " & $outcome.exitCode, outcome.output,
           duration, finishedKind)
       return ProviderResult[seq[TestEvent]](
         diagnostics: @[diagnostic(dsError,
-            "recorder command failed with exit code " & $outcome.exitCode,
+            if signalled: "recorder command failed: the recorder was ended by a signal"
+            else: "recorder command failed with exit code " & $outcome.exitCode,
             scope.file)],
         value: events)
 
-    let artifacts = nonEmptyTraceArtifacts(outputRoot)
     if artifacts.len == 0:
       # `tsErrored`, not `tsFailed`: the recorder reported success and left
       # nothing to replay, which is a broken harness rather than a failing
@@ -454,40 +464,22 @@ proc runRecorderCommand(spec: SmartHarnessSpec; scope: TestScope;
         testId: testId, status: none(TestResultStatus), message: "recorded",
         output: "", durationMs: duration, trace: some(trace),
         diagnostic: none(TestDiagnostic))
-    events.add unitOutcomeEvents(providerId, runId, testId, tsPassed, "",
-        durationMs = duration, finishedKind = finishedKind,
-        trace = some(trace))
-    ProviderResult[seq[TestEvent]](diagnostics: @[], value: events)
+    let reason = if outcome.endedBySignal: "the recorder was ended by a signal"
+                 else: "the recorded program exited with " & $outcome.exitCode
+    let status = if outcome.endedBySignal: tsErrored else: commandStatus
+    events.add unitOutcomeEvents(providerId, runId, testId, status,
+        reason, outcome.output, durationMs = duration,
+        finishedKind = finishedKind, trace = some(trace))
+    var diagnostics: seq[TestDiagnostic]
+    if commandStatus != tsPassed:
+      diagnostics.add diagnostic(dsError, reason &
+          "; its recording is kept and reported", scope.file)
+    ProviderResult[seq[TestEvent]](diagnostics: diagnostics, value: events)
 
 proc newSmartHarnessProvider*(spec: SmartHarnessSpec): M1Provider =
-  ## KNOWN GAP — the registry-stored capabilities are computed with no project
-  ## root, and dispatch is gated on them.
-  ##
-  ## ``providerInfo(spec)`` defaults ``projectRoot`` to ``""``, so the
-  ## ``canRunFile``/``canRecordFile`` stored on the provider can only see the
-  ## two root-independent ways to reach a recorder: ``<SPEC>_CMD`` and
-  ## ``PATH``. ``runRecorderCommand`` re-resolves from ``scope.projectRoot``
-  ## and additionally accepts ``<repo>/target/{debug,release}/<binary>`` —
-  ## the location ``just build-siblings`` actually produces, and one nothing
-  ## in this tree exports as either env var or ``PATH`` entry.
-  ##
-  ## So a workspace whose recorder was built but never installed yields a
-  ## catalog that correctly advertises ``canRunFile: true`` (computed with the
-  ## real root) while ``run_orchestration.runUnitOutcome`` consults the stored
-  ## value, finds ``false``, and marks every unit *unrunnable* without ever
-  ## invoking the provider that would have recorded it.
-  ##
-  ## Closing it needs a project-root-aware capability hook that the
-  ## ``TestProvider`` interface does not have: the registry is built once,
-  ## before any workspace is known, and is caller-supplied (a library consumer
-  ## may install its own providers), so it cannot simply be rebuilt per run.
-  ## Gating dispatch on the *catalog's* capabilities instead would contradict
-  ## ``run_orchestration_test``'s "a provider that declares it cannot run is
-  ## never dispatched to", which deliberately makes the registered provider the
-  ## authority. Left as-is rather than half-fixed — but note it is now at least
-  ## *deterministic*: before ``findRecorderRepo`` stopped consulting the
-  ## working directory, the stored value additionally varied with where the
-  ## shell happened to be.
+  ## The capabilities stored here are computed with no project root. That is
+  ## enough: a recorder is found by its variable, PATH or this program's own
+  ## place (`recorder_location`), none of which depends on the project.
   var provider = TestProvider(info: providerInfo(spec))
   provider.detect = proc(projectRoot: string): ProviderResult[bool] {.gcsafe.} =
     ProviderResult[bool](diagnostics: @[],

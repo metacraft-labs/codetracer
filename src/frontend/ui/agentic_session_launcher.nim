@@ -22,6 +22,8 @@ import ../viewmodel/agent_harbor_task
 import ../viewmodel/agent_evidence
 import ../viewmodel/store/replay_data_store
 import ../viewmodel/store/types
+when defined(js):
+  import ../viewmodel/host/agent_harbor_page_calls
 import ../viewmodel/viewmodels/[agent_activity_vm, agent_workspace_vm,
   agentic_session_vm, deepreview_vm, editor_vm, review_entry, vcs_vm]
 import agent_activity, agent_workspace, caption_bar_progress, vcs
@@ -95,9 +97,21 @@ proc parseResponseHeaders(raw: string): seq[HttpHeader] =
     if idx > 0:
       result.add header(line[0 ..< idx].strip(), line[idx + 1 .. ^1].strip())
 
-proc rendererHttpTransport*(): HttpTransport =
+proc rendererHttpTransport*(baseUrl: string): HttpTransport =
+  ## Calls to the Agent Harbor server at `baseUrl`. In the desktop window the
+  ## main process makes them (`index/agent_harbor_calls`), to the server of the
+  ## user's configuration and with its key; the page names the path alone. A
+  ## page in a browser makes them itself.
+  let base = baseUrl.strip(leading = false, chars = {'/'})
   proc(req: HttpRequest): HttpResponse =
     when defined(js):
+      if mainProcessMakesHarborCalls():
+        let path = if req.url.startsWith(base): req.url[base.len .. ^1] else: req.url
+        let answer = callHarborThroughMain(cstring req.httpMethod.methodName(),
+          cstring path, cstring req.body)
+        result.status = answer.status.to(int)
+        result.body = $answer.body.to(cstring)
+        return
       let raw = syncHttpRequest(cstring req.httpMethod.methodName(),
         cstring req.url, cstring req.body, req.headers)
       result.status = raw.status.to(int)
@@ -151,7 +165,7 @@ proc installHarborService(launcher: AgenticSessionLauncher; payload: JsonNode) =
   let auth =
     if apiKey.len > 0: apiKeyAuth(apiKey)
     else: HarborAuth(kind: akNone)
-  let harborClient = newHarborClient(baseUrl, rendererHttpTransport(), auth)
+  let harborClient = newHarborClient(baseUrl, rendererHttpTransport(baseUrl), auth)
   launcher.service = newCodeTracerAgentService(launcher.store,
     fromHarbor(harborClient))
   let editor = createEditorVM(launcher.store)
@@ -862,7 +876,7 @@ proc pollHarborEvidence*(launcher: AgenticSessionLauncher): bool =
   let session = launcher.activeEntry()
   if session.sessionId.len == 0:
     return false
-  let response = rendererHttpTransport()(newRequest(hmGet,
+  let response = rendererHttpTransport(launcher.harborBaseUrl)(newRequest(hmGet,
     launcher.harborUrl("/api/v1/sessions/" & session.sessionId &
       "/events/history?limit=200"), "", launcher.harborHeaders()))
   if response.status < 200 or response.status >= 300:
@@ -932,12 +946,12 @@ proc stopWorktreeSession*(launcher: AgenticSessionLauncher): bool =
   if entry.taskId.len == 0 or entry.lifecycle in {aslCancelled, aslError,
                                                     aslCompleted}:
     return false
-  let response = rendererHttpTransport()(newRequest(hmDelete,
+  let response = rendererHttpTransport(launcher.harborBaseUrl)(newRequest(hmDelete,
     launcher.harborUrl("/api/v1/tasks/" & entry.taskId), "",
     launcher.harborHeaders()))
   if response.status < 200 or response.status >= 300:
-    data.viewsApi.errorMessage(cstring("Agent Harbor did not stop the task: HTTP " &
-      $response.status))
+    data.viewsApi.errorMessage(cstring("Agent Harbor did not stop the task: " &
+      (if response.status == 0: response.body else: "HTTP " & $response.status)))
     return true
   launcher.service.markSessionCancelled(launcher.activeTabId)
   launcher.vm.activateAgentTab(launcher.activeTabId)

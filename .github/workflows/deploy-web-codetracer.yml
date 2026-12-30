@@ -337,17 +337,22 @@ jobs:
         # CI_TOKEN_PROVIDER_PRIVATE_KEY secrets so the private sibling
         # codetracer-native-recorder can be cloned.
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+          permission-contents: read
 
       - name: Checkout codetracer
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Resolve the sibling pins this commit specifies
         # The three siblings below are BUILD INPUTS of the bundle this job
@@ -644,6 +649,9 @@ jobs:
 
           echo "the runner's own PATH carries every tool this job asks it for"
 
+      - name: Fetch the Nim source
+        run: bash ci/fetch-nim-source.sh
+
       - name: Realise the .#ci shell — direnv, the tool contract, repro's compiler
         # THIS IS THE STEP THAT PAYS FOR `.#ci`, AND EVERYTHING THAT NEEDS
         # THAT SHELL REALISED IS DONE HERE SO IT IS PAID FOR ONCE.
@@ -755,7 +763,8 @@ jobs:
         # build.rs panics. Mirrors the equivalent step in cross-repo-tests.yml.
         run: |
           RECORDER_DIR="$(pwd)/../codetracer-native-recorder"
-          nix develop .#ci --command \
+          ci/lib/build-quietly.sh "the emulator's dependencies" \
+            nix develop .#ci --command \
             direnv exec "$RECORDER_DIR" \
               bash -c "cd '$RECORDER_DIR/ct_emulator' && nimble install --depsOnly -y"
 
@@ -822,7 +831,7 @@ jobs:
         # Keyed on the PINNED revision, so the ~100s is paid once per bump and
         # not once per deploy. A cache miss is not a failure — the build step
         # below simply runs cold.
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         continue-on-error: true
         with:
           path: |
@@ -1277,7 +1286,7 @@ jobs:
         # wrote its report per arm; it was landing in a temp dir and being
         # thrown away before anyone could read it.
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: pre-publish-mount-observations
           path: mount-shots/
@@ -2544,7 +2553,7 @@ jobs:
 
       - name: Upload what the browser saw on the deployed page
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: deployed-page-evidence
           path: deployed-shots/

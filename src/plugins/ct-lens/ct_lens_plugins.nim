@@ -86,7 +86,17 @@ proc keyOf(t: HistoryTarget): string =
 
 proc historyArgv(git, file: string; first, last, limit: int): seq[string] =
   ## `git log -L` over one range of one file, one commit per line, no diff.
-  @[git, "-C", file.parentDir, "log", "-n", $limit, "--date=short",
+  ## The options before it are CodeTracer's own (`common/git_args`, which a
+  ## plugin cannot import).
+  result = @[git, "-C", file.parentDir, "--no-optional-locks",
+    "--no-pager", "-c", "credential.helper=", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+    "-c", "log.showSignature=false", "-c", "protocol.allow=never"]
+  for transport in ["ssh", "ext", "fd", "file", "git", "http", "https", "ftp",
+                    "ftps"]:
+    result.add ["-c", "protocol." & transport & ".allow=never"]
+  result.add ["log", "--no-ext-diff", "--no-textconv", "--submodule=short",
+    "-n", $limit,
+    "--date=short",
     "--format=%h%x09%ad%x09%an%x09%s", "-s",
     "-L", $first & "," & $last & ":" & file.extractFilename]
 
@@ -129,7 +139,8 @@ proc pushHistory(p: Plugin; h: HistoryState) =
   # last changed it, the way a blame lens reads.
   let doc = h.target.file
   if h.decorated.len > 0 and h.decorated != doc:
-    p.pushDecorations(h.decorated, newJArray())
+    p.pushDecorations(h.decorated, p.documentVersion(h.decorated),
+                      newJArray())
     h.decorated = ""
   if doc.len > 0:
     var items = newJArray()
@@ -137,7 +148,7 @@ proc pushHistory(p: Plugin; h: HistoryState) =
       let r = h.rows[0]
       items.add %*{"line": h.target.first, "glyph": "±", "kind": "marker",
                    "text": "history: " & r[0] & " " & r[1] & " " & r[3]}
-    p.pushDecorations(doc, items)
+    p.pushDecorations(doc, p.documentVersion(doc), items)
     h.decorated = doc
 
 proc startHistory(p: Plugin; h: HistoryState; force = false) =
@@ -165,7 +176,9 @@ proc startHistory(p: Plugin; h: HistoryState; force = false) =
       let r = p.runTool(argv[0], argv[1 .. ^1], workingDir = t.file.parentDir,
                         timeoutMs = timeout,
                         env = @[("PATH", getEnv("PATH")),
-                                ("HOME", getEnv("HOME"))])
+                                ("HOME", getEnv("HOME")),
+                                ("GIT_NO_LAZY_FETCH", "1"),
+                                ("GIT_ALLOW_PROTOCOL", ":")])
       h.run = r
       r.finished.addCallback(proc() =
         if r != state.run or r.cancelled: return

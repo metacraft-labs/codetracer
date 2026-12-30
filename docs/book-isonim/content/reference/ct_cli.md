@@ -161,7 +161,7 @@ Smart-contract and ZK languages (Circom, Cairo, Aiken, Cadence, Move, Sway, Mide
 :::
 
 :::note
-**Exit status:** `ct record` exits with the exit code of the program it recorded, after the recording is stored, when the recorder reports that code. Not every recorder does; then it exits with 0. When there is a recording, also one of a program that failed, the output has a line `recordingId:<id>`. For some languages no recording is kept of a program that fails; the exit code is then not zero. When the recording itself failed, there is a message, no such line, and a non-zero exit code. That is also so when `-o` names a folder with another recording that the run leaves as it was. For a native program, `--server` needs a folder that holds no recording. `ct ci exec --record` exits the same way.
+**Exit status:** `ct record` exits with the exit code of the program it recorded, after the recording is stored, when the recorder reports that code. Not every recorder does; then it exits with 0. That is so for Python when the program calls `sys.exit` and the recorder was started as a command (named by `CODETRACER_PYTHON_RECORDER_PATH`, or `codetracer-python-recorder` found on `PATH`) or is older than 0.4.0; the recorder then prints a line with the program's status. A Python program that ends with an uncaught exception always gives a code that is not zero. When there is a recording, also one of a program that failed, the output has a line `recordingId:<id>`. For a program that fails, `ct` also says the status it ended with and that its recording is kept; it does not say that the recording reaches the program's end: the last steps before a crash can be missing, and a recorder that crashed by itself after the first steps looks the same as a program that failed. When the exit code is not zero and the recorder left nothing that can be read, or no recorded step reached the file, the recording failed: then there is a message, no such line, and a non-zero exit code. That is also so when `-o` names a folder with another recording that the run leaves as it was. For a native program, `--server` needs a folder that holds no recording. `ct ci exec --record` exits the same way.
 :::
 
 :::note
@@ -771,7 +771,7 @@ for the full surface.
 
 | Variable                        | Description                                                             |
 | ------------------------------- | ----------------------------------------------------------------------- |
-| `CODETRACER_PYTHON_INTERPRETER` | Path to the Python interpreter for recording                            |
+| `CODETRACER_PYTHON_INTERPRETER` | Absolute path or name of the Python interpreter for recording          |
 | `CODETRACER_NOIR_EXE_PATH`      | Path to the Noir tracer binary                                          |
 | `CODETRACER_WASM_VM_PATH`       | Path to the WASM VM binary (wazero)                                     |
 | `CODETRACER_RECORDING`          | Set to `1` during recording                                             |

@@ -28,22 +28,27 @@ jobs:
     # steps 25, editor-model 11. The 90 minutes measured before (runs
     # 45069526428, 45118976975) were the length of a job whose first red
     # suite skipped every step after it. 240 is 1.25x the measured run.
-    timeout-minutes: 240
+    # Raised to 355, the most the check allows, while a shell compiled on an
+    # empty store takes about three hours (docs/ci-server.md).
+    timeout-minutes: 355
     name: ViewModel headless tests (native + JS)
     steps:
       - name: Generate CI token
         id: ci_token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
           owner: metacraft-labs
+          repositories: codetracer-pm
+          permission-contents: read
 
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: recursive
           token: ${{ steps.ci_token.outputs.token }}
+          persist-credentials: false
 
       - name: Clone codetracer-trace-format-nim sibling
         # Nine ViewModel suites -- the eight request-panel ones plus
@@ -153,6 +158,7 @@ jobs:
         with:
           app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
           private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: codetracer-pm
 
       - name: Read the isonim-gpui revision the GPUI-loading suites build against
         # `test_collab_m8_cross_frontend` and the GPUI suites
@@ -172,7 +178,7 @@ jobs:
         # build per isonim-gpui revision.
         id: gpui_shim_cache
         if: ${{ !cancelled() && steps.gpui_shim_rev.outputs.rev != '' }}
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ../isonim-gpui/rust/target/debug/libgpui_nim_shim.so
           key: gpui-shim-featureless-v1-${{ steps.gpui_shim_rev.outputs.rev }}
@@ -190,7 +196,7 @@ jobs:
       - name: Save isonim-gpui's featureless shim
         if: ${{ !cancelled() && steps.gpui_shim_build.outcome == 'success' }}
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ../isonim-gpui/rust/target/debug/libgpui_nim_shim.so
           key: gpui-shim-featureless-v1-${{ steps.gpui_shim_rev.outputs.rev }}
@@ -951,20 +957,20 @@ jobs:
         # src/frontend/viewmodel/benchmarks/editor_core_bench.nim.
         run: nix develop .#devShells.x86_64-linux.default --command just bench-editor-core --check --sizes=100k,1M --rounds=5 --json=test-logs/editor-core-bench/native.json
 
-      - name: The editing core's keystroke on the desktop's JavaScript build (gated)
+      - name: The editing core on the desktop's JavaScript build (gated)
         if: ${{ !cancelled() }}
-        # A keystroke gets a quarter of a 60 Hz frame (4.2 ms) on every
-        # backend. JavaScript typing at 100,000 lines measures ~3.5 ms
-        # (median of 5 rounds), so the suite's ceiling for it (twice the
-        # budget) is enforced here, with enough rounds that warm-up and
-        # garbage-collection spikes do not decide the median.
-        run: nix develop .#devShells.x86_64-linux.default --command just bench-editor-core-js --check --sizes=100k --rounds=7 --only=type-char/100k
+        # The budgets hold on every backend. Each scenario JavaScript meets
+        # is gated here, in a process of its own (`--isolate`: in one shared
+        # process a scenario's figure carried the garbage the others left),
+        # on the main thread's CPU clock. A scenario joins this list when a
+        # change brings it within its ceiling; the rest are reported below.
+        run: nix develop .#devShells.x86_64-linux.default --command just bench-editor-core-js --check --isolate --sizes=100k --rounds=7 --only=type-char/100k,session-type/100k,undo/100k,page-down/100k,extend-page-up/100k,line-down/100k,extend-doc-end/100k,select-all/100k,add-cursor-each-line-1k/100k,find-all/100k,split-lines/100k,open/100k,caret-reads/100k,viewport-after-key/100k,type-char-wrap80/100k,page-down-wrap80/100k,line-down-wrap80/100k,line-end/long-lines-10kB
 
       - name: The editing core's speed on the desktop's JavaScript build (reported)
         if: ${{ !cancelled() }}
-        # The same scenarios on the backend the desktop's shared editor runs.
-        # Reported, not gated: the ceilings in the suite are the native ones.
-        run: nix develop .#devShells.x86_64-linux.default --command just bench-editor-core-js --rounds=3 --json=test-logs/editor-core-bench/js.json
+        # Every scenario on the backend the desktop's shared editor runs,
+        # each in its own process: the ones not gated above are reported.
+        run: nix develop .#devShells.x86_64-linux.default --command just bench-editor-core-js --isolate --rounds=3 --json=test-logs/editor-core-bench/js.json
 
       - name: Editor-model conformance — every milestone's published case floor
         if: ${{ !cancelled() }}

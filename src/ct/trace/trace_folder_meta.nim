@@ -10,6 +10,7 @@
 ## here to find its source folders on the disk when the recording carries no
 ## copy of them (GitHub #892).
 
+import ../utilities/ct_output
 import std/[json, os]
 
 import ctfs_sources, trace_container
@@ -77,7 +78,7 @@ proc readMaterializedTraceMeta*(folder: string): CtfsMetaDat =
           if path.kind == JString:
             paths.add(path.getStr)
     except CatchableError as e:
-      echo "WARNING: ignoring malformed ", MATERIALIZED_TRACE_PATHS_FILE,
+      outputLine "WARNING: ignoring malformed ", MATERIALIZED_TRACE_PATHS_FILE,
         " in ", folder, ": ", e.msg
 
   # ``program`` seeds language detection and is what the trace list

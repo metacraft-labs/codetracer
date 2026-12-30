@@ -9,7 +9,8 @@
 ##   * every `ContextAction` member but `caNone` is one operation, and no two
 ##     members run one;
 ##   * every `ClientAction` member is an operation, or a Monaco command, or
-##     retired, and exactly one of those;
+##     retired, or a declared menu-only item (`MenuOnlyClientActions`), and
+##     exactly one of those;
 ##   * nothing in the three tables names an operation the catalogue does not
 ##     have, nor a member the enums do not have (the other direction);
 ##   * an operation table refuses a name no catalogue has, and refuses a name
@@ -80,7 +81,7 @@ suite "the mapping table (Input-Routing §3.2)":
       if op in seen: checkpoint($a & " repeats " & op)
       check not seen.containsOrIncl(op)
 
-  test "every ClientAction is an operation, a Monaco command or retired":
+  test "every ClientAction is an operation, a Monaco command, retired or menu-only":
     var members = initHashSet[string]()
     check clientActionMembers().len > 150
     for name in clientActionMembers():
@@ -88,10 +89,11 @@ suite "the mapping table (Input-Routing §3.2)":
       let mapped = operationOfClientAction(name).len > 0
       let monaco = name in MonacoClientActions
       let retired = name in RetiredClientActions
-      if int(mapped) + int(monaco) + int(retired) != 1:
+      let menuOnly = name in MenuOnlyClientActions
+      if int(mapped) + int(monaco) + int(retired) + int(menuOnly) != 1:
         checkpoint(name & ": mapped=" & $mapped & " monaco=" & $monaco &
-                   " retired=" & $retired)
-      check int(mapped) + int(monaco) + int(retired) == 1
+                   " retired=" & $retired & " menuOnly=" & $menuOnly)
+      check int(mapped) + int(monaco) + int(retired) + int(menuOnly) == 1
     # The other direction: no table names a member that does not exist.
     for (op, action) in ClientActionOperations:
       if action notin members: checkpoint(action & " is no ClientAction")
@@ -103,6 +105,7 @@ suite "the mapping table (Input-Routing §3.2)":
       check named(op)
     for action in MonacoClientActions: check action in members
     for action in RetiredClientActions: check action in members
+    for action in MenuOnlyClientActions: check action in members
 
   test "an action is one operation, except the one named twice on purpose":
     # `findOrFilter` is the editor's find and the list's filter: one desktop

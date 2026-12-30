@@ -53,6 +53,19 @@
             config
             ;
         };
+        # `default` and the contract compilers, for developers (.envrc) and for
+        # the CI lanes that compile contracts. See `contractCompilers` in
+        # ./main.nix.
+        full = import ./main.nix {
+          inherit
+            pkgs
+            inputs
+            self'
+            inputs'
+            config
+            ;
+          contractCompilers = true;
+        };
         ci = import ./ci.nix {
           inherit
             pkgs
@@ -65,6 +78,8 @@
         # of ./lint.nix. Passing `self'` or `inputs'` here would force the
         # evaluation this shell exists to avoid, and it would do so silently.
         lint = import ./lint.nix { inherit pkgs; };
+        # What the check of the sibling Cargo.locks calls, and nothing else.
+        cargo-locks = import ./cargo-locks.nix { inherit pkgs inputs; };
       };
     };
 }

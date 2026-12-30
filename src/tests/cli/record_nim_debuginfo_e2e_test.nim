@@ -141,7 +141,8 @@ proc elfSectionNames*(path: string): seq[string] =
 proc recorderMissing(output: string): bool =
   ## `requireRecorder`'s wording (src/ct/trace/recorder_dispatch.nim
   ## `missingRecorderMessage`) and `recordNim`'s compiler check.
-  "was not found" in output or "Nim compiler not found" in output
+  "was not found" in output or "this package can't record" in output or
+    "Nim compiler not found" in output
 
 # ---------------------------------------------------------------------------
 # A minimal DAP client: stdout is the protocol, stderr goes to a file

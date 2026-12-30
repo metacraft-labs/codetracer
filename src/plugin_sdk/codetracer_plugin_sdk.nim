@@ -96,7 +96,7 @@ import ../frontend/viewmodel/store/[replay_data_store, types as store_types]
 import ../frontend/viewmodel/sync/[mirror_session, transport]
 import ../frontend/viewmodel/viewmodels/[state_vm, value_changes,
                                          origin_chain_types, calltrace_vm,
-                                         debug_controls_vm]
+                                         debug_controls_vm, editor_vm]
 import ../frontend/viewmodel/plugin_host/protocol
 import ../common/view_vocabulary/vocabulary as view_vocabulary
 when not defined(wasm32):
@@ -597,9 +597,25 @@ proc pushStatus*(p: Plugin; item: string; tree: ViewNode) =
   p.send(%*{"type": "status", "item": item, "tree": tree.toJson,
             "epoch": p.sdk.epoch.toJson})
 
-proc pushDecorations*(p: Plugin; document: string; items: JsonNode) =
-  p.send(%*{"type": "decorations", "document": document, "items": items,
-            "epoch": p.sdk.epoch.toJson})
+proc documentVersion*(p: Plugin; document: string): int =
+  ## The version of `document` the plugin's mirror last received
+  ## (Extensibility-Model.md §11.4.4): the editor's mirrored
+  ## `documentVersions`, 0 for a document nobody edited (a replay's source).
+  ## Read it when reading the text the decorations are computed from, and
+  ## name it in `pushDecorations`.
+  let s = p.session
+  if s.isNil or s.editorVM.isNil: 0 else: s.editorVM.documentVersion(document)
+
+proc pushDecorations*(p: Plugin; document: string; version: int;
+                      items: JsonNode) =
+  ## Decorations for `document`, computed from its text at `version`
+  ## (Extensibility-Model.md §11.4.5). Each item is `{"line": N, "text": …,
+  ## "glyph": …}`, and may add `"from"`/`"to"` — byte offsets of its range in
+  ## that text — so a front end can move it through edits made since; one
+  ## without them is drawn only while the document is still at `version`. A
+  ## message without a version is a protocol violation.
+  p.send(%*{"type": "decorations", "document": document, "version": version,
+            "items": items, "epoch": p.sdk.epoch.toJson})
 
 proc pushEnablement*(p: Plugin; op: string; enabled: bool; reason = "") =
   p.send(%*{"type": "enablement", "op": op, "enabled": enabled,

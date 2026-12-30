@@ -1,3 +1,4 @@
+import ../utilities/[ct_output, ct_log]
 import
   std / [ options, strformat, strutils, osproc, os, json, uri, sets, strtabs, sequtils ],
   ../../common/[ types, trace_index, paths, lang ],
@@ -90,7 +91,7 @@ proc replayProblemJson(code, title, detail: string): string =
 
 proc emitReplayProblemForHostFailure(message: string) =
   if isStorageFailureMessage(message):
-    echo REPLAY_PROBLEM_MARKER, " ", replayProblemJson(
+    outputLine REPLAY_PROBLEM_MARKER, " ", replayProblemJson(
       "storage_failure",
       "Storage failure",
       "Replay storage objects could not be read from any available replica.")
@@ -124,7 +125,7 @@ template importOrQuit(importedPath: string; body: untyped): untyped =
     body
   except CatchableError as e:
     emitReplayProblemForHostFailure(e.msg)
-    echo "ct host: error: cannot import ", importedPath, ": ", e.msg
+    outputLine "ct host: error: cannot import ", importedPath, ": ", e.msg
     quit(1)
 
 const DefaultHostBind* = "127.0.0.1"
@@ -285,9 +286,9 @@ proc importCtFile(ctFilePath: string; privateFolder = false): string =
   # handler for a manifest).
   let trace = importContainerFile(ctFilePath, tempDir,
     folderIsRecording = privateFolder,
-    report = proc(message: string) = echo "ct host: ", message)
+    report = proc(message: string) = outputLine "ct host: ", message)
   if trace.isNil:
-    echo "ct host: error: failed to import trace from ", ctFilePath
+    outputLine "ct host: error: failed to import trace from ", ctFilePath
     quit(1)
 
   result = trace.recordingId
@@ -305,20 +306,20 @@ proc importSessionFolder(manifestPath: string): string =
   try:
     trace = importSessionManifest(
       manifestPath,
-      proc (message: string) = echo "ct host: ", message)
+      proc (message: string) = outputLine "ct host: ", message)
   except SessionManifestError as e:
     emitReplayProblemForHostFailure(e.msg)
-    echo "ct host: error: ", e.msg
+    outputLine "ct host: error: ", e.msg
     quit(1)
   except CatchableError as e:
     emitReplayProblemForHostFailure(e.msg)
-    echo "ct host: error: failed to open session manifest ", manifestPath,
+    outputLine "ct host: error: failed to open session manifest ", manifestPath,
       ": ", e.msg
     quit(1)
   if trace.isNil:
-    echo "ct host: error: failed to register session ", manifestPath
+    outputLine "ct host: error: failed to register session ", manifestPath
     quit(1)
-  echo "ct host: opened session ", manifestPath
+  outputLine "ct host: opened session ", manifestPath
   result = trace.recordingId
 
 proc importTraceFolder(traceFolderPath: string): string =
@@ -363,7 +364,7 @@ proc importTraceFolder(traceFolderPath: string): string =
     # no container to extract sources from.
     discard
   else:
-    echo "ct host: error: ", describeMissingTraceContainer(fullPath)
+    outputLine "ct host: error: ", describeMissingTraceContainer(fullPath)
     quit(1)
 
   if shape.kind != TraceShapeMaterialized:
@@ -379,7 +380,7 @@ proc importTraceFolder(traceFolderPath: string): string =
     LangUnknown,
     traceKind = "rr")
   if trace.isNil:
-    echo "ct host: error: failed to import trace from folder ", traceFolderPath
+    outputLine "ct host: error: failed to import trace from folder ", traceFolderPath
     quit(1)
 
   if shape.kind == TraceShapeMaterialized:
@@ -570,7 +571,7 @@ proc importLegacyMaterializedFolder(traceFolderPath: string): string =
           if a.kind == JString:
             args.add(a.getStr())
   except CatchableError as e:
-    echo "ct host: error: failed to parse ", metaPath, ": ", e.msg
+    outputLine "ct host: error: failed to parse ", metaPath, ": ", e.msg
     quit(1)
   if workdir.len == 0:
     workdir = program.parentDir
@@ -585,7 +586,7 @@ proc importLegacyMaterializedFolder(traceFolderPath: string): string =
           if p.kind == JString:
             paths.add(p.getStr())
     except CatchableError as e:
-      echo "ct host: warning: failed to parse ", pathsPath, ": ", e.msg
+      outputLine "ct host: warning: failed to parse ", pathsPath, ": ", e.msg
 
   var lang = LangUnknown
   for p in paths:
@@ -638,7 +639,7 @@ proc importLegacyMaterializedFolder(traceFolderPath: string): string =
           isCtfsContainer = false
         if isCtfsContainer:
           copyFile(payloadPath, outputFolder / "trace.ct")
-          echo "ct host: materialized payload ", payloadName,
+          outputLine "ct host: materialized payload ", payloadName,
             " is a CTFS container — exposed as trace.ct"
           break
 
@@ -672,10 +673,10 @@ proc importLegacyMaterializedFolder(traceFolderPath: string): string =
     calltraceMode = CalltraceMode.FullRecord,
     fileId = "")
   if trace.isNil:
-    echo "ct host: error: failed to register legacy materialized trace from ",
+    outputLine "ct host: error: failed to register legacy materialized trace from ",
       traceFolderPath
     quit(1)
-  echo "ct host: registered legacy materialized trace from ", traceFolderPath
+  outputLine "ct host: registered legacy materialized trace from ", traceFolderPath
   result = trace.recordingId
 
 proc applyReplayStartEnv(start: HostStartCoordinates) =
@@ -801,7 +802,7 @@ proc fetchStorageObjectTo(obj: JsonNode, options: StorageProtocolOptions,
   ## one redirect and that one without the token).
   requireReadableObject(obj, label)
   let url = storageObjectUrl(obj, options)
-  echo "ct host: fetching ", label, " from storage: ", url
+  outputLine "ct host: fetching ", label, " from storage: ", url
   fetchStorageUrlTo(url, path, label, options.baseUrl, options.token)
 
 proc writeStorageObjectToTemp(
@@ -965,7 +966,7 @@ proc importShardedSegment(
           break
         except CatchableError as e:
           lastError = e.msg
-          echo "ct host: CTFS shard replica read failed; trying next replica: ", lastError
+          outputLine "ct host: CTFS shard replica read failed; trying next replica: ", lastError
       if not read:
         raise newException(ValueError, "no readable CTFS shard replica: " & lastError)
       var shardFile = open(shardPath, fmRead)
@@ -1036,11 +1037,11 @@ proc resolveSharedManifest(
     let fileNode = selected.jsonField(["file"])
     let path = resolveLocalReference(fileNode.jsonString(["uri", "path", "object_id"]), manifestPath, manifestKey)
     if path.len > 0 and fileExists(path):
-      echo "ct host: selected split_ctfs segment: ", path
+      outputLine "ct host: selected split_ctfs segment: ", path
       result.recordingId = importCtFile(path)
     else:
       let storagePath = writeStorageObjectToTempWithSupport(fileNode, selected, storageOptions, "split CTFS segment", ".ct")
-      echo "ct host: selected split_ctfs segment: ", storagePath
+      outputLine "ct host: selected split_ctfs segment: ", storagePath
       result.recordingId = importDownloadedCtFile(storagePath)
     result.start = start
   of "materialized_artifact":
@@ -1137,7 +1138,7 @@ proc resolveRecordingManifest(
         raise newException(ValueError, "mcr_slices manifest has no retained slices")
       requireReadableObject(slice, "MCR slice")
       let sliceKey = slice.jsonString(["sliceKey", "slice_key"])
-      echo "ct host: selected mcr slice: ", sliceKey
+      outputLine "ct host: selected mcr slice: ", sliceKey
       let path = resolveLocalReference(sliceKey, manifestPath, manifestKey)
       if path.len > 0 and fileExists(path):
         result.recordingId = importCtFile(path)
@@ -1183,7 +1184,7 @@ proc importLocalManifest(
   else:
     result = resolveRecordingManifest(fullPath, manifest, storageOptions)
   applyReplayStartEnv(result.start)
-  echo "ct host: loaded local manifest: ", fullPath
+  outputLine "ct host: loaded local manifest: ", fullPath
   flushFile(stdout)
 
 
@@ -1272,7 +1273,7 @@ proc hostCommand*(
   let parsedIdleTimeout = parseIdleTimeoutMs(
     if idleTimeoutRaw.len > 0: idleTimeoutRaw else: envIdleTimeout)
   if not parsedIdleTimeout.ok:
-    echo "ct host: error: ", parsedIdleTimeout.error
+    outputLine "ct host: error: ", parsedIdleTimeout.error
     quit(1)
   let idleTimeoutMs = parsedIdleTimeout.value
   var storageOptions: StorageProtocolOptions
@@ -1280,23 +1281,23 @@ proc hostCommand*(
     storageOptions = readStorageProtocolOptions(
       storageBaseUrl, storageTenantId, storageToken, storageProtocol)
   except CatchableError as e:
-    echo "ct host: error: ", e.msg
+    outputLine "ct host: error: ", e.msg
     quit(1)
 
   # `-1` is what `--port`'s default looks like and means "the operator said
   # nothing"; anything else negative is a caller mistake. The resolution below
   # turns absence into auto-assign.
   if port < -1:
-    echo fmt"ct host: error: no valid port specified: {port}"
+    outputLine fmt"ct host: error: no valid port specified: {port}"
     quit(1)
   let resolvedPort = resolveHostPort(port, getEnv("CODETRACER_HOST_PORT", ""))
   if resolvedPort.error.len > 0:
-    echo "ct host: error: ", resolvedPort.error
+    outputLine "ct host: error: ", resolvedPort.error
     quit(1)
 
   if isSetBackendSocketPort and not isSetFrontendSocketPort or
       not isSetBackendSocketPort and isSetFrontendSocketPort:
-    echo "ct host: error: pass either both backend and frontend port or neither"
+    outputLine "ct host: error: pass either both backend and frontend port or neither"
     quit(1)
 
   let localManifestPath =
@@ -1313,11 +1314,11 @@ proc hostCommand*(
     try:
       let resolved = importLocalManifest(localManifestPath, storageOptions)
       traceId = resolved.recordingId
-      echo "ct host: imported manifest trace as trace id ", traceId
+      outputLine "ct host: imported manifest trace as trace id ", traceId
       flushFile(stdout)
     except CatchableError as e:
       emitReplayProblemForHostFailure(e.msg)
-      echo "ct host: error: failed to load local manifest: ", e.msg
+      outputLine "ct host: error: failed to load local manifest: ", e.msg
       quit(1)
   elif tracePath.len > 0:
     # --trace-path provided: auto-import the trace before hosting.
@@ -1328,21 +1329,21 @@ proc hostCommand*(
     # caller passed.  `findSessionManifest` accepts either spelling.
     let sessionManifest = findSessionManifest(tracePath)
     if sessionManifest.len > 0:
-      echo "ct host: importing session manifest: ", sessionManifest
+      outputLine "ct host: importing session manifest: ", sessionManifest
       traceId = importSessionFolder(sessionManifest)
-      echo "ct host: imported as trace id ", traceId
+      outputLine "ct host: imported as trace id ", traceId
     elif fileExists(tracePath) and tracePath.endsWith(".ct"):
-      echo "ct host: importing .ct file: ", tracePath
+      outputLine "ct host: importing .ct file: ", tracePath
       traceId = importOrQuit(tracePath):
         importCtFile(tracePath)
-      echo "ct host: imported as trace id ", traceId
+      outputLine "ct host: imported as trace id ", traceId
     elif dirExists(tracePath):
-      echo "ct host: importing trace folder: ", tracePath
+      outputLine "ct host: importing trace folder: ", tracePath
       traceId = importOrQuit(tracePath):
         importTraceFolder(tracePath)
-      echo "ct host: imported as trace id ", traceId
+      outputLine "ct host: imported as trace id ", traceId
     else:
-      echo "ct host: error: --trace-path not found: ", tracePath
+      outputLine "ct host: error: --trace-path not found: ", tracePath
       quit(1)
   elif traceArg.len > 0:
     # M-REC-2: ``traceArg`` is now either a UUIDv7 recording-id
@@ -1358,23 +1359,23 @@ proc hostCommand*(
       try:
         traceFolderFullPath = expandFilename(expandTilde(traceFolder))
       except OsError as e:
-        echo "ct host error: folder os error: ", e.msg
+        outputLine "ct host error: folder os error: ", e.msg
         quit(1)
       var trace = trace_index.findByPath(traceFolderFullPath, test=false)
       if trace.isNil:
         trace = trace_index.findByPath(traceFolderFullPath & "/", test=false)
         if trace.isNil:
-          echo "ct host error: trace not found: maybe you should import it first"
+          outputLine "ct host error: trace not found: maybe you should import it first"
           quit(1)
       traceId = trace.recordingId
   else:
-    echo "ct host: error: no trace specified. " &
+    outputLine "ct host: error: no trace specified. " &
       "Provide a trace ID or folder as a positional argument, " &
       "or use --trace-path to auto-import a .ct file or trace folder."
     quit(1)
 
   let callerPid = getCurrentProcessId()
-  echo "server index ", codetracerExeDir
+  ctDebug "server index", dir = codetracerExeDir
 
   # ``ct host`` passes the trace identity and listening ports to the
   # Electron index process via explicit CLI arguments
@@ -1444,7 +1445,7 @@ proc hostCommand*(
   let exitStatus = waitForExit(process)
   when defined(posix):
     stopForwardingTerminationSignals()
-  echo "status code:", exitStatus
+  outputLine "status code:", exitStatus
   # The server's failure is `ct host`'s: a server that exits non-zero could
   # not serve (its session manager could not start, its log says why), and a
   # supervisor or a test reads that from `ct host`'s exit status, not from a

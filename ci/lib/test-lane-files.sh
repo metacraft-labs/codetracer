@@ -406,7 +406,7 @@ test_lane_description() {
 	docking-layout) echo "the docking-layout package's own suites (libs/ct-docking-layout/tests), compiled with nothing of CodeTracer's on the path" ;;
 	vm-unit-js) echo "the same ViewModel unit suites, JS backend via node" ;;
 	vm-unit-wasm) echo "the same ViewModel unit suites, WASM backend (nim c --cpu:wasm32 via Emscripten) under node" ;;
-	plugin-tls) echo "plugins' TLS connections against a real TLS server (needs -d:ssl and openssl)" ;;
+	plugin-tls) echo "plugins' and the Agent Harbor source's TLS connections against real TLS servers (needs -d:ssl and openssl)" ;;
 	plugin-host-wasm) echo "WebAssembly plugins in one real ct-plugin-host (needs just build-plugin-host and emcc)" ;;
 	vm-collab-units) echo "collaboration ViewModel unit suites" ;;
 	vm-collab-integration) echo "collaboration integration + soak suites" ;;
@@ -1732,6 +1732,19 @@ test_lane_files() {
 		# binary; writes only under one `mkdtemp` directory and the server's
 		# own `/tmp/ahk*` directory, both removed.
 		echo src/frontend/tests/agent_harbor_follower_test.nim
+		# The desktop page's rules (`index/page_policy.nim`,
+		# `lib/system_code_fonts.nim`): what its session's listeners answer,
+		# every installed form's folder built in a scratch directory, and the
+		# system's code font; and the Agent Harbor calls the main process makes
+		# for the page (`index/agent_harbor_calls.nim`), against a server the
+		# test starts on a loopback port of its own.
+		echo src/frontend/tests/page_policy_rule_test.nim
+		echo src/frontend/tests/page_policy_forms_test.nim
+		echo src/frontend/tests/system_code_fonts_test.nim
+		echo src/frontend/tests/agent_harbor_calls_test.nim
+		# The source list a Nim build leaves (`build_sources.nim`), as the
+		# renderer reads it: a broken one is refused, not taken for empty.
+		echo src/frontend/tests/build_sources_test.nim
 		# `agent_harbor_window_feed_test.nim` joins a window's feed
 		# (`viewmodel/host/agent_harbor_window_feed.nim`) to the main
 		# process's follower through a loopback in place of Electron's IPC,
@@ -1783,6 +1796,10 @@ test_lane_files() {
 		# with real async handlers that reject, throw, or settle and then fail,
 		# on the JS backend where a rejection arrives as a foreign exception.
 		echo src/frontend/tests/settle_once_test.nim
+		# The first-run installation prompt's own handler, with stand-ins for
+		# `ct` and `pkexec`: which steps run for which boxes, and what the
+		# dialog is told. It needs /bin/sh.
+		echo src/frontend/tests/install_prompt_run_test.nim
 		# `child_library_path_test.nim` starts real children through
 		# `lib/electron_lib` and reads the library path each was given.
 		echo src/frontend/tests/child_library_path_test.nim
@@ -1792,6 +1809,9 @@ test_lane_files() {
 		# a real state directory, and reads it back as the next start does.
 		echo src/frontend/tests/word_wrap_state_test.nim
 		echo src/frontend/tests/config_file_write_node_test.nim
+		# `config_defaults_test.nim` lays a partial `.config.yaml` over the
+		# shipped one with js-yaml, as `index/config.loadConfig` does.
+		echo src/frontend/tests/config_defaults_test.nim
 		#
 		# `index_serves_deployment_cache_classes_test.nim` asks the running
 		# server for two files and compares the `Cache-Control` it sends with
@@ -1868,6 +1888,11 @@ test_lane_files() {
 		# used to swallow. Writes only under one `mkdtemp` directory, which it
 		# removes.
 		echo src/frontend/tests/index_startup_state_test.nim
+		#
+		# `index_startup_handshake_test.nim`: an answer to `CODETRACER::started`
+		# given before the startup asked (a page that reloaded while the replay
+		# was starting) lets `startup.started` resolve at once, with no ping.
+		echo src/frontend/tests/index_startup_handshake_test.nim
 		#
 		# `ci_bridge_main_process_test.nim` runs the CI panel's main-process
 		# side (`index/ci_bridge.nim`) over a stand-in `ct` started as a real
@@ -2099,9 +2124,11 @@ test_lane_files() {
 		# lane imports a JS-only module, and proves the discovery on synthetic
 		# suites nobody listed.
 		_tlf_vm_unit_candidates | _tlf_js_only_suites reject |
-			_tlf_reject '/test_plugin_tls\.nim$' '/test_plugin_host_wasm\.nim$'
-		# `test_plugin_tls` opens real TLS connections, which need a build with
-		# an SSL backend and OpenSSL at run time: it is `plugin-tls`'s.
+			_tlf_reject '/test_plugin_tls\.nim$' '/test_plugin_host_wasm\.nim$' \
+				'/test_agent_harbor_tls_name\.nim$'
+		# `test_plugin_tls` and `test_agent_harbor_tls_name` open real TLS
+		# connections, which need a build with an SSL backend and OpenSSL at
+		# run time: they are `plugin-tls`'s.
 		;;
 
 	plugin-host-wasm)
@@ -2122,6 +2149,10 @@ test_lane_files() {
 		# libraries at run time (`test_lane_run_library_path`), which no other
 		# ViewModel suite does.
 		echo src/frontend/viewmodel/tests/unit/test_plugin_tls.nim
+		# The Agent Harbor source of the native front-ends against a real TLS
+		# server whose certificate names another host. The same two needs, and
+		# `unshare` for its trust store.
+		echo src/frontend/viewmodel/tests/unit/test_agent_harbor_tls_name.nim
 		;;
 
 	vm-unit-js)
@@ -2466,7 +2497,22 @@ test_lane_files() {
 				'/test_agent_ui_mcp_config_native\.nim$' \
 				'/test_plugin_process_host\.nim$' \
 				'/test_ct_lens_plugins\.nim$' \
-				'/test_agent_harbor_task_link_native\.nim$'
+				'/test_agent_harbor_task_link_native\.nim$' \
+				'/test_nested_tiling_socket\.nim$' \
+				'/test_constraints_planted_nargo\.nim$'
+		# SEVENTEEN entries since the constraints pane's planted-`nargo` suite:
+		# `test_constraints_planted_nargo` drives `host/native_constraints_host`,
+		# which runs whichever `nargo` PATH names (here one of two planted
+		# stand-in scripts) through `/bin/sh`. Its native imports also link a
+		# host library the wasm32 link has not got ("wasm-ld: error: unable to
+		# find library -lzstd"). The constraints ViewModel stays covered here by
+		# `test_constraints_stale_on_edit`.
+		# SIXTEEN entries since PLAT-98's socket client: `test_nested_tiling_socket`
+		# starts a scripted host in another process and talks to it over a Unix
+		# socket, as the native front-ends' NESTED_TILING_SOCKET client does.
+		# Under Emscripten the socket call fails ("Address family not supported
+		# by protocol"), and the module could not start the host anyway. The
+		# portable cases stay in `test_nested_tiling`, which runs here.
 		# FIFTEEN entries since the native CI panel host (CTFEAT-M4):
 		# `test_native_ci_host` starts a stand-in `ct` as a child process
 		# through `std/osproc`, as the native front-ends' `ct ci` runner does.
@@ -2808,6 +2854,7 @@ test_lane_files() {
 			src/ct_test/discovery_test.nim \
 			src/ct_test/run_store_test.nim \
 			src/ct_test/run_orchestration_test.nim \
+			src/ct_test/planted_starts_test.nim \
 			src/ct_test/nim_lexer_test.nim \
 			src/ct_test/nim_unittest_provider_test.nim \
 			src/ct_test/python_providers_test.nim \

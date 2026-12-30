@@ -15,6 +15,7 @@
 
 import std/options
 
+import std/tables
 import isonim/core/[signals, computation, owner]
 import isonim/viewmodel
 
@@ -75,6 +76,13 @@ type
     hasOpenVirtualFile*: Memo[bool]
     onOpenVirtualFile*: Signal[OpenVirtualFileProc]
     onOpenTraceFromVirtualFile*: Signal[OpenTraceFromVirtualFileProc]
+    documentVersions*: Signal[Table[string, int]]
+      ## Each open document's current `DocumentVersion`, by path
+      ## (Extensibility-Model.md §11.4.5). A document absent from the table
+      ## is at `InitialVersion` (0): a replay's sources are never edited. It
+      ## is mirrored with the rest of the session, which is how a plugin
+      ## learns the version its decorations must name (§11.4.4); the editing
+      ## core is its only writer (`setDocumentVersion`).
 
     # -- Derived state --
     activeFileName*: Memo[string]
@@ -109,6 +117,20 @@ proc setCursor*(vm: EditorVM; line: int; column: int) =
 
 proc toggleFlowOverlay*(vm: EditorVM) =
   vm.showFlowOverlay.val = not vm.showFlowOverlay.val
+
+proc setDocumentVersion*(vm: EditorVM; path: string; version: int) =
+  ## Record that the document at `path` is now at `version`, after an edit
+  ## the editing core applied. Writes only on a change, so a mirror sees one
+  ## batch per edit rather than one per frame.
+  if path.len == 0 or version < 0: return
+  if vm.documentVersions.val.getOrDefault(path, 0) == version: return
+  var t = vm.documentVersions.val
+  t[path] = version
+  vm.documentVersions.val = t
+
+proc documentVersion*(vm: EditorVM; path: string): int =
+  ## The version of the document at `path`; 0 for one never edited.
+  if vm.isNil: 0 else: vm.documentVersions.val.getOrDefault(path, 0)
 
 proc toggleBreakpointGutter*(vm: EditorVM) =
   vm.showBreakpointGutter.val = not vm.showBreakpointGutter.val
@@ -436,6 +458,7 @@ proc createEditorVM*(store: ReplayDataStore): EditorVM =
 
     let hasOpenVirtualFile = createMemo[bool] proc(): bool =
       activeVirtualFile.val.isSome
+    let documentVersions = createSignal(initTable[string, int]())
 
     let activeFileName = createMemo[string] proc(): string =
       let vf = activeVirtualFile.val
@@ -485,6 +508,7 @@ proc createEditorVM*(store: ReplayDataStore): EditorVM =
       onOpenTraceFromVirtualFile: onOpenTraceFromVirtualFile,
       virtualTabs: virtualTabs,
       activeVirtualTabUri: activeVirtualTabUri,
+      documentVersions: documentVersions,
       activeFileName: activeFileName,
       activeSourceGeneration: activeSourceGeneration,
       activeSourceDigest: activeSourceDigest,

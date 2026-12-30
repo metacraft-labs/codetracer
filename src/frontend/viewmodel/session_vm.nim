@@ -218,8 +218,8 @@ type
 
     # -- Bidirectional timeline synced scrolling (Sequence Diagram <-> Event Log)
     syncScrollTimeline*: Signal[bool]
-      ## Persisted session toggle for synchronized chronological scrolling
-      ## between Sequence Diagram and Event Log panes.
+      ## This person's own setting (not the session's) for synchronized
+      ## chronological scrolling between Sequence Diagram and Event Log panes.
     syncScrollGuard: bool
       ## Re-entrancy guard preventing bidirectional scroll feedback loops.
     syncScrollWired: bool
@@ -410,11 +410,19 @@ proc initializePanelViewModels*(session: SessionViewModel) =
   if session.timelineVM.isNil:
     session.timelineVM = createTimelineVM(session.store)
   if session.debugControlsVM.isNil:
-    session.debugControlsVM = createDebugControlsVM(session.store,
-      if session.debugCommands.step.isNil:
-        defaultDebugCommands(session.store)
-      else:
-        session.debugCommands)
+    # WITH NO OWNER: the toolbar's ViewModel lives as long as the session,
+    # not as long as whatever owner is current here. Created under an owner
+    # it does not outlive (a pane's root), its memos would end with that
+    # owner and `topbarSurface` would stop following `toolbarMode`
+    # (`mountTopbar`). So whoever ends the session ends it explicitly:
+    # `dispose` below, and `MirrorSession.dispose`, whose root ends the
+    # other panel ViewModels.
+    runWithOwner(nil, proc() =
+      session.debugControlsVM = createDebugControlsVM(session.store,
+        if session.debugCommands.step.isNil:
+          defaultDebugCommands(session.store)
+        else:
+          session.debugCommands))
   if session.searchVM.isNil:
     session.searchVM = createSearchVM(session.store)
   if session.searchResultsVM.isNil:

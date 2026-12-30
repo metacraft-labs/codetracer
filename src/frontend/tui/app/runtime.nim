@@ -553,7 +553,13 @@ type
       ## A click on content row `row` of a plugin pane (`view-event`).
     decorations*: proc(document: string):
       seq[tuple[line: int; glyph, text, plugin: string]] {.closure.}
-      ## The plugins' editor decorations for a document (§11.4.4).
+      ## The plugins' editor decorations for a document nobody edited
+      ## (§11.4.4): a set computed against any other version is not drawn.
+    decorationsIn*: proc(document: string; timeline: var VersionedDocument):
+      seq[tuple[line: int; glyph, text, plugin: string]] {.closure.}
+      ## The same for a document being edited (§11.4.5): each set reconciled
+      ## through the edits since its version — moved, or dropped when an edit
+      ## fell inside it. It also tells the plugins the document's version.
     markers*: proc(document: string):
       seq[tuple[line: int; glyph, text, plugin: string]] {.closure.}
       ## The plugins' declared `marker` surfaces for a document: gutter
@@ -743,10 +749,20 @@ type
       ## remembered, when persistent). The host loads it
       ## (`host/word_wrap_preference.loadWordWrapState`); a runtime built
       ## without one runs the default, off.
+    aboutNotices*: proc(): Notices {.closure.}
+      ## The host's reader of the About dialog's license notices
+      ## (`host/about_host.wireAbout`, over
+      ## `viewmodel/host/native_notices.loadNotices`): `app/` reads no file,
+      ## so the host hands it in. Asked each time the dialog opens. Nil: the
+      ## Licenses section says no reader was given.
     wordWrapSaver*: proc(state: WordWrapState): string
       ## The host's writer of the remembered toggles (`saveWordWrapState`),
       ## called after every toggle; "" or why it could not save. Nil: nothing
       ## is remembered.
+    editorSettingsSaver*: proc(key, value: string): string
+      ## Persists one `editor:` key to the configuration file (the host's,
+      ## through the configuration writer); "" when saved, else why not.
+      ## Nil: the session keeps its settings without saving them.
     keyCheck*: KeyCheck
       ## PLAT-68: `:keys check` (Help: Check Key Delivery) while it runs.
     clipboardRead*: ClipboardRead
@@ -1505,6 +1521,39 @@ proc wordWrapPath*(rt: TuiRuntime): string =
     return (if buf.isNil: "" else: rt.wrapKey(buf.path))
   rt.wrapKey(rt.app.source.path)
 
+proc newEditSessionHere(rt: TuiRuntime; model: BaseKeymap): EditSession =
+  ## An Edit session under this runtime's key delivery and editor settings.
+  result = newEditSession(model, rt.keyDelivery)
+  result.editorSettings = rt.app.editorSettings
+
+proc syncEditorMenuChecks*(rt: TuiRuntime) =
+  ## The editor settings' menu ticks (`editor_menu`).
+  if rt.isNil or rt.app.isNil or rt.app.menu.isNil: return
+  for a in EditorMenuAction:
+    rt.app.menu.setChecked($a, rt.app.editorSettings.isChecked(a))
+
+proc editorSettingsChanged*(rt: TuiRuntime;
+                            outcomes: openArray[EditorSetOutcome];
+                            persist = true): string =
+  ## The editor settings changed (a menu item, a `:set` line, a sourced
+  ## vimrc): every open buffer takes them, the menu re-ticks, and — with
+  ## `persist`, a menu item's or a `:set` line's — each changed key is
+  ## persisted (`editorSettingsSaver`). A sourced vimrc's options last for
+  ## the session, as in Vim: the vimrc stays where they are set. Answers the
+  ## status line.
+  if not rt.app.editSession.isNil:
+    rt.app.editSession.editorSettings = rt.app.editorSettings
+    rt.app.editSession.reconfigure()
+  rt.syncEditorMenuChecks()
+  result = describe(outcomes)
+  if persist and not rt.editorSettingsSaver.isNil:
+    for o in outcomes:
+      if o.ok and o.key.len > 0:
+        let failure = rt.editorSettingsSaver(o.key, o.value)
+        if failure.len > 0:
+          result.add " (" & failure & ")"
+          break
+
 proc syncWordWrapCheck*(rt: TuiRuntime) =
   ## View > Word Wrap's checkmark: the shown file's wrap.
   if rt.isNil or rt.app.isNil or rt.app.menu.isNil: return
@@ -1774,7 +1823,7 @@ proc chooseKeymap*(rt: TuiRuntime; name: string) =
     rt.note(selection.refusal)
     return
   if rt.app.editSession.isNil:
-    rt.app.editSession = newEditSession(selection.model, rt.keyDelivery)
+    rt.app.editSession = rt.newEditSessionHere(selection.model)
   rt.selectBase(selection.model, ksCommand)
   let saved =
     if rt.editServices.saveKeymap.isNil:
@@ -1874,7 +1923,7 @@ proc openProjectFile(rt: TuiRuntime; relative: string): bool =
     rt.note(opened.message)
     return false
   if rt.app.editSession.isNil:
-    rt.app.editSession = newEditSession(rt.keymapModel, rt.keyDelivery)
+    rt.app.editSession = rt.newEditSessionHere(rt.keymapModel)
   discard rt.app.editSession.openFile(relative, opened.text,
                                       max(1, rt.sourcePaneRows()))
   rt.app.fileTree.openPath = relative
@@ -2119,6 +2168,16 @@ proc runCommandLine(rt: TuiRuntime; line: string; outcome: var RuntimeOutcome;
       text = text[1 .. ^1].strip()
     if rt.runFilesFieldLine(text):
       outcome.repaint = true
+      outcome.detail = rt.app.notification
+      return
+
+  # The editor settings' `:set` items (`editor_settings.runEditorSetLine`):
+  # `:set ts=8 noet`, `:set relativenumber`, `:set scrolloff=3`.
+  block:
+    let es = rt.app.editorSettings.runEditorSetLine(line)
+    if es.handled:
+      outcome.repaint = true
+      rt.note(rt.editorSettingsChanged(es.outcomes))
       outcome.detail = rt.app.notification
       return
 
@@ -2510,11 +2569,19 @@ proc runCommandLine(rt: TuiRuntime; line: string; outcome: var RuntimeOutcome;
         else:
           let sourced = sourceVimConfig(rest, read.text)
           if rt.app.editSession.isNil:
-            rt.app.editSession = newEditSession(bkVim, rt.keyDelivery)
+            rt.app.editSession = rt.newEditSessionHere(bkVim)
           rt.app.editSession.installImported(sourced.imported)
           rt.router.switchBase(bkVim, ksCommand)
           rt.router.importedEditor = sourced.imported.keymap
           rt.router.hasImported = true
+          # The vimrc's applied options (`tabstop`, `expandtab`, `scrolloff`,
+          # `number`, `relativenumber`) onto the editor settings, for this
+          # session only: nothing is written to the configuration file.
+          var applied: seq[EditorSetOutcome]
+          for (word, value) in sourced.settingItems:
+            applied.add rt.app.editorSettings.applySetWord(word, value)
+          if applied.len > 0:
+            discard rt.editorSettingsChanged(applied, persist = false)
           rt.note(sourcedSummary(sourced))
       outcome.detail = rt.app.notification
       return
@@ -2546,7 +2613,7 @@ proc runCommandLine(rt: TuiRuntime; line: string; outcome: var RuntimeOutcome;
         let opened = rt.editServices.readFile(rest)
         if opened.ok:
           if rt.app.editSession.isNil:
-            rt.app.editSession = newEditSession(rt.keymapModel, rt.keyDelivery)
+            rt.app.editSession = rt.newEditSessionHere(rt.keymapModel)
           discard rt.app.editSession.openFile(
             rest, opened.text, max(1, rt.sourcePaneRows()))
           rt.app.fileTree.openPath = rest
@@ -3245,6 +3312,15 @@ proc editorPaneModel(rt: TuiRuntime; model: var ShellModel; follow: bool) =
     model.source.caretViewColumn = buf.doc.caretViewColumn
     model.source.overflowMarkers = markers
     model.source.findMarks = marks
+    # The shown document's columns and the editor's display options
+    # (`editor_display`), as the Edit pane takes them (`editPaneModelFor`).
+    let es = rt.app.editorSettings
+    model.source.policy = buf.doc.viewPolicy
+    model.source.lineNumbers = es.lineNumbers
+    model.source.renderWhitespace = es.renderWhitespace
+    model.source.bracketCells = buf.doc.bracketCellsOf(es.matchBrackets)
+    model.source.occurrences = buf.doc.occurrenceCellsOf(
+      es.occurrencesHighlight, first, rows)
 
 proc syncOutputViews(rt: TuiRuntime) =
   ## The output panes' widths, before a frame: Build Output's content (the
@@ -4582,7 +4658,7 @@ proc openWorkingFileAt*(rt: TuiRuntime; path: string; line, col: int): string =
   if not opened.ok:
     return opened.message
   if rt.app.editSession.isNil:
-    rt.app.editSession = newEditSession(rt.keymapModel, rt.keyDelivery)
+    rt.app.editSession = rt.newEditSessionHere(rt.keymapModel)
   let rows = max(1, rt.sourcePaneRows())
   discard rt.app.editSession.openFile(rel, opened.text, rows)
   let buf = rt.app.editSession.activeBuffer()
@@ -7519,7 +7595,7 @@ proc ensureEditWorkspace*(rt: TuiRuntime): string =
   if rt.isNil or rt.app.isNil:
     return ""
   if rt.app.editSession.isNil:
-    rt.app.editSession = newEditSession(rt.keymapModel, rt.keyDelivery)
+    rt.app.editSession = rt.newEditSessionHere(rt.keymapModel)
   if rt.app.editSession.furnished or rt.editServices.listFiles.isNil:
     return ""
   rt.app.editSession.furnished = true
@@ -7923,6 +7999,9 @@ type
     mrExtensions
       ## View > Extensions: opens the Extensions Marketplace virtual page tab
       ## in the main editor pane (`ExtensionsPageVM`, EXT-AREQ1).
+    mrEditorSetting
+      ## An editor setting's item (`editor_menu`): View › Render Whitespace,
+      ## View › Line Numbers, View › Indentation, File › Preferences › Editor.
 
   MenuBufferOp* = enum
     mboClose, mboReopen, mboNext, mboPrevious, mboSwitch
@@ -8020,6 +8099,8 @@ proc menuRouteOf*(rt: TuiRuntime; action: string): MenuRoute =
   let ka = menuKeyAction(action)
   if ka != kaNone:
     return MenuRoute(kind: mrKey, key: ka)
+  if isEditorMenuAction(action):
+    return MenuRoute(kind: mrEditorSetting, line: action)
   let (isPane, pane) = menuPaneOf(action)
   if isPane:
     return MenuRoute(kind: mrPane, pane: pane)
@@ -8711,6 +8792,10 @@ proc runMenuAction*(rt: TuiRuntime; action: string;
     of ToggleWordWrapOperation:
       # **View: Toggle Word Wrap** (`omnibar_sources.wordWrapCommands`).
       rt.toggleWordWrap(outcome)
+    of ToggleRenderWhitespaceOperation:
+      # **View: Toggle Render Whitespace** (`omnibar_sources`).
+      rt.note(rt.editorSettingsChanged([
+        rt.app.editorSettings.applyEditorMenuAction(emaToggleRenderWhitespace)]))
     else: rt.note(operation.operation & " is not available in the terminal")
     outcome.repaint = true
     return
@@ -8792,12 +8877,21 @@ proc runMenuAction*(rt: TuiRuntime; action: string;
   of mrWordWrap:
     rt.toggleWordWrap(outcome)
   of mrAbout:
-    rt.showContent(AboutTitle, aboutText(aboutModel(afTerminal)),
+    let notices =
+      if rt.aboutNotices.isNil:
+        Notices(problem: "the license notices were not handed to the terminal")
+      else: rt.aboutNotices()
+    rt.showContent(AboutTitle, aboutText(aboutModel(afTerminal, notices)),
                    outcome = outcome)
   of mrExtensions:
     if rt.extensionsVM.isNil:
       rt.extensionsVM = createExtensionsPageVM()
     rt.extensionsVM.openExtensionsPage()
+    outcome.repaint = true
+  of mrEditorSetting:
+    let (_, which) = parseEditorMenuAction(route.line)
+    let o = rt.app.editorSettings.applyEditorMenuAction(which)
+    rt.note(rt.editorSettingsChanged([o]))
     outcome.repaint = true
   of mrNone:
     # Unreachable: `menuRouteOf` gives `mrNone` a reason.
@@ -9327,7 +9421,7 @@ proc debugBuffer*(rt: TuiRuntime): EditBuffer =
     return nil
   let path = rt.app.source.path
   if rt.app.editSession.isNil:
-    rt.app.editSession = newEditSession(rt.keymapModel, rt.keyDelivery)
+    rt.app.editSession = rt.newEditSessionHere(rt.keymapModel)
   let at = rt.app.editSession.indexOfPath(path)
   if at >= 0:
     return rt.app.editSession.buffers[at]
@@ -11294,6 +11388,9 @@ proc buildOperationTables(rt: TuiRuntime) =
           elif not rt.app.agentHarbor.canStep(forward):
             operationDisabled("nothing waits in the Agent Harbor inbox")
           else: AlwaysEnabled)
+  session.bindOp(ToggleRenderWhitespaceOperation, act do:
+    rt.note(rt.editorSettingsChanged([
+      rt.app.editorSettings.applyEditorMenuAction(emaToggleRenderWhitespace)])))
   session.bindOp("editor.toggle-tab-moves-focus", act do:
     rt.tabMovesFocus = not rt.tabMovesFocus
     rt.note(if rt.tabMovesFocus: "Tab moves the focus (Ctrl+M again to indent)"
@@ -12192,7 +12289,17 @@ proc contributedPaneModel(rt: TuiRuntime; model: var ShellModel) =
         model.contributedViews[id] = ContributedPaneView(
           lines: v.lines, cursor: v.cursor, stale: v.stale)
   if not rt.plugins.decorations.isNil and model.source.path.len > 0:
-    for d in rt.plugins.decorations(model.source.path):
+    # §11.4.5: a source the user made writable and edited is reconciled
+    # against its edit timeline; one never edited is at `InitialVersion`.
+    let buf = rt.editorBuffer()
+    let marks =
+      if not buf.isNil and buf.path == model.source.path and
+         buf.doc.timeline.version != InitialVersion and
+         not rt.plugins.decorationsIn.isNil:
+        rt.plugins.decorationsIn(model.source.path, buf.doc.timeline)
+      else:
+        rt.plugins.decorations(model.source.path)
+    for d in marks:
       model.sourceDecorations.add SourceDecorationMark(
         line: d.line, glyph: d.glyph, text: d.text, plugin: d.plugin)
   if not rt.plugins.markers.isNil and model.source.path.len > 0:

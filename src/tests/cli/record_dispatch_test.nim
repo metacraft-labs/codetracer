@@ -281,6 +281,20 @@ suite "ct record dispatch table":
     check invocation.args == command.args &
       @["--out-dir", TraceFolder, "--pytest", "t.py::test_a", "-v"]
 
+  test "a Python recorder that can is asked for the program's status":
+    for (passes, flag) in {true: @["--propagate-script-exit"], false: newSeq[string]()}:
+      let command = RecorderCommand(exe: "/venv/bin/python",
+        args: @["-m", "codetracer_python_recorder"], passesExit: passes)
+      let script = recorderInvocation(sel(LangPythonDb), Program, TraceFolder,
+        RecorderOptions(pythonRecorder: command))
+      check script.args == command.args & @["--out-dir", TraceFolder] & flag & Program
+      # The test runner takes the rest of the line, so the option is before it.
+      let tests = recorderInvocation(sel(LangPythonDb), "pytest", TraceFolder,
+        RecorderOptions(pythonRecorder: command, pythonTestFramework: "pytest",
+                        pythonTestArgs: @["t.py"]))
+      check tests.args == command.args & @["--out-dir", TraceFolder] & flag &
+        @["--pytest", "t.py"]
+
   test "server support is declared per language":
     for row in DispatchRows:
       checkpoint("language: " & row.lang.toName)
@@ -537,6 +551,79 @@ suite "ct record dispatch table":
       # The remedy has to be actionable: either an env var to set or a
       # command to run.
       check ("help:" in message)
+
+  test "a package says what it can't record and what it can, not how to build it":
+    for row in DispatchRows:
+      checkpoint("language: " & row.lang.toName)
+      var absent: seq[RecorderArtifact] = @[]
+      for artifact in recorderRequirements(sel(row.lang)):
+        absent.add(RecorderArtifact(kind: artifact.kind, label: artifact.label,
+                                    envVar: artifact.envVar, path: ""))
+      let message = missingRecorderMessage(sel(row.lang), absent, inPackage = true,
+                                           recordable = @["Noir", "Ruby", "WebAssembly"])
+      let tool = recorderToolFor(sel(row.lang))
+      var expected = @["error: this package can't record " & label(row.lang) & " programs yet."]
+      expected.add "help: it can record " &
+        (if label(row.lang) == "Noir": "Ruby and WebAssembly"
+         elif label(row.lang) == "Ruby": "Noir and WebAssembly"
+         else: "Noir, Ruby and WebAssembly") & " programs."
+      if tool.recorderEnvVar.len > 0:
+        expected.add "help: one that you have yourself is named with " &
+          tool.recorderEnvVar & "=/path/to/it."
+      check message == expected
+    check notInThisPackage(NativePrograms, @["Ruby"]) == @[
+      "error: this package can't record native programs yet.",
+      "help: it can record Ruby programs."]
+    check notInThisPackage(NativePrograms, newSeq[string]()).len == 1
+    # Only the language's own runtime is missing: that is the user's to install.
+    let ruby = missingRecorderMessage(sel(LangRubyDb), @[RecorderArtifact(
+      kind: raRuntime, label: "ruby", envVar: "CODETRACER_RUBY_EXE_PATH")],
+      inPackage = true, recordable = @["Noir"]).join("\n")
+    check "install Ruby" in ruby
+    check "dev shell" notin ruby and "direnv" notin ruby
+
+  test "what a package's list is made from, and what it is given":
+    # Which languages a package with known recorders lists is asked of a real
+    # `ct`, by name (`record_missing_recorder_test`, "in a package").
+    check NativePrograms notin recordableHere()
+    check NativePrograms in recordableHere(nativeRecorder = true)
+    check "Python" notin recordableHere()
+    check "Python" in recordableHere(RecorderCommand(exe: getAppFilename()))
+    for row in DispatchRows: check sel(row.lang) in recordableSelectors()
+    # Any `nim` would make it one, and only one that can trace records it.
+    let nimScript = selector(slNim, tiNimVm, raInstrumentedRuntime)
+    check nimScript notin recordableSelectors()
+    check programsName(nimScript) == "NimScript"
+    check programsName(sel(LangNim)) == "Nim"
+
+  test "the refused programs are never in the list of what can be recorded":
+    check notInThisPackage("Nim", @["Nim", "Noir"]) == @[
+      "error: this package can't record Nim programs yet.",
+      "help: it can record Noir programs."]
+    check notInThisPackage("Nim", @["Nim"]).len == 1
+
+  test "a package's --server text names only servers it can record, and no recipe":
+    let message = serverUnsupportedMessage(sel(LangNoir), inPackage = true,
+                                           servers = @["Python", "Ruby"])
+    check message == @["error: `ct record --server` is not supported for Noir.",
+      "help: this package can record Python and Ruby servers.",
+      "help: record the run without --server."]
+    check serverUnsupportedMessage(sel(LangNoir), inPackage = true).len == 2
+    check serversHere(["Noir", "Ruby", "WebAssembly"]) == @["Ruby"]
+    check serversHere(["Noir"]).len == 0
+
+  test "a source tree is known by where the program lies":
+    let tree = getTempDir() / "ct-checkout-test-" & $getCurrentProcessId()
+    defer: removeDir(tree)
+    let bin = tree / "src" / "build" / "bin"
+    createDir(bin)
+    createDir(tree / "src" / "ct")
+    check not developmentCheckout([bin])
+    createDir(tree / "scripts")
+    writeFile(tree / "scripts" / "detect-siblings.sh", "")
+    check developmentCheckout([bin])
+    check developmentCheckout(["/nonexistent", bin])
+    check not developmentCheckout([tree.parentDir, ""])
 
   test "the server-unsupported message names the flag and the alternatives":
     let message = serverUnsupportedMessage(sel(LangNim)).join("\n")
@@ -1077,6 +1164,40 @@ suite "the refused-version message names the stale party (#909)":
     check "CODETRACER_PYTHON_RECORDER_PATH" in text
     check "for `/venv/bin/python`" in text
     check "on PATH" notin text
+
+  test "what a message shows of a recorder is not the program text that starts it":
+    let s = sel(LangPythonDb)
+    let tool = recorderToolFor(s)
+    let viaModule = RecorderCommand(
+      exe: "/venv/bin/python", args: @["-c", "PROGRAM TEXT"],
+      shownArgs: @["-m", "codetracer_python_recorder"])
+    # Started with the text...
+    check recorderInvocation(s, Program, TraceFolder,
+      RecorderOptions(pythonRecorder: viaModule)).args[0 .. 1] == viaModule.args
+    # ...asked for its version with the text, and shown without it.
+    let artifact = recorderRequirements(s, viaModule)[^1]
+    check artifact.args == viaModule.args
+    let text = staleRecorderMessage("Python", artifact, "recorder 0.1",
+                                    "CTFS container", 4, @[5, 6],
+                                    tool.sibling, tool.installHint).join("\n")
+    checkpoint(text)
+    check "`/venv/bin/python -m codetracer_python_recorder --version` reports" in text
+    check "PROGRAM TEXT" notin text
+
+  test "PATH is offered for a recorder found there, not for one the override named":
+    let s = sel(LangPythonDb)
+    let tool = recorderToolFor(s)
+    for fromOverride in [false, true]:
+      checkpoint("from the override: " & $fromOverride)
+      let artifact = recorderRequirements(s, RecorderCommand(
+        exe: "/opt/bin/codetracer-python-recorder",
+        fromOverride: fromOverride))[^1]
+      let text = staleRecorderMessage("Python", artifact, "recorder 0.1",
+                                      "CTFS container", 4, @[5, 6],
+                                      tool.sibling, tool.installHint).join("\n")
+      checkpoint(text)
+      check "set CODETRACER_PYTHON_RECORDER_PATH=" in text
+      check ("first on PATH" in text) == (not fromOverride)
 
   test "a version above what ct reads: ct is out of date, and the advice is to update ct (#909 review)":
     # The recorder is NEWER than this `ct`.  Telling the user the recorder

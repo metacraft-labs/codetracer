@@ -1,9 +1,11 @@
 import
   std / [ async, jsffi, os, strformat, strutils, sequtils, jsconsole ],
-  electron_vars, served_client, tab_answers, source_reads,
+  electron_vars, served_client, tab_answers, source_reads, agent_harbor_calls,
   ../[ config, types, lang ],
   ../lib/[ jslib, electron_lib, misc_lib ],
   ./layout_config_repair,
+  ./config_defaults,
+  ./editor_setting_state,
   ./mode_default_layout,
   ../ui/layout_renderer_flag,
   ../../common/[ paths, ct_logging, trace_source_paths, review_source_paths,
@@ -469,12 +471,19 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
   # made 0600.
   discard tightenConfigFileMode($file)
   infoPrint "index: load config ", file
+  editorSettingsFile = $file
   let (s, err) = await fsreadFileWithErr(file)
   if not err.isNil:
     errorPrint "read config file error: ", err
     quit(1)
   try:
-    let config = cast[Config](yaml.load(s))
+    # The shipped configuration under the user's, so a key the user did not
+    # write takes its default (`config_defaults.withShippedDefaults`). The
+    # shipped file is the one compiled in (`config.defaultConfigYaml`), so a
+    # missing or edited copy on disk cannot take the defaults away.
+    let loaded = withShippedDefaults(yaml.load(s),
+                                     yaml.load(cstring(defaultConfigYaml)))
+    let config = cast[Config](loaded)
     config.shortcutMap = initShortcutMap(config.bindings)
     # The developer setting's per-launch override (`common/config.nim`,
     # `sharedEditor`): `1` turns the shared editor on, `0` off.
@@ -507,6 +516,9 @@ proc loadConfig*(main: js, startOptions: StartOptions, home: cstring = cstring""
       let argsEnv = envOrEmpty(cstring"CODETRACER_AGENT_HARBOR_AGENT_ARGS")
       if argsEnv.len > 0:
         config.agentHarbor.agentArgs = parseJsonStringArray(argsEnv)
+    when not defined(server):
+      # The windows are sent this object: the server's key stays here.
+      keepHarborKey(config)
     return config
   except CatchableError:
     errorPrint "load config or init shortcut map error: ", getCurrentExceptionMsg()

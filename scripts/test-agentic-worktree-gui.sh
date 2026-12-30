@@ -125,6 +125,9 @@ if [ -z "$base_url" ]; then
 fi
 
 export AGENT_HARBOR_M7_BASE_URL="$base_url"
+# The desktop calls the server of its own configuration (`index/agent_harbor_calls`).
+export CODETRACER_AGENT_HARBOR_URL="$base_url"
+[ -z "${AGENT_HARBOR_M7_API_KEY:-}" ] || export CODETRACER_AGENT_HARBOR_API_KEY="$AGENT_HARBOR_M7_API_KEY"
 export AGENT_HARBOR_M7_SCENARIO="$scenario"
 export AGENT_HARBOR_M7_MOCK_AGENT_BINARY="$mock_agent_binary"
 export AGENT_HARBOR_LOG_PATH="$stderr_log"

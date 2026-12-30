@@ -21,6 +21,7 @@
 ## one `.ct` container the compiler wrote and the sources it steps through
 ## (`files/`) — the shape `replay-server` opens.
 
+import ../../../common/tool_lookup
 import std/[os, osproc, streams, strutils, times]
 
 import ../viewmodels/nim_tracing_vm
@@ -59,8 +60,9 @@ proc newNativeNimTracer*(): NativeNimTracer =
 proc resolveTool(envVar, name: string): string =
   let fromEnv = getEnv(envVar).strip
   if fromEnv.len > 0:
-    return (if fileExists(fromEnv): fromEnv else: "")
-  findExe(name)
+    let named = configuredTool(envVar, fromEnv)
+    return (if fileExists(named): named else: "")
+  findTool(name)
 
 proc findNimsuggest(): string = resolveTool(NimsuggestEnvVar, "nimsuggest")
 proc findTracingNim(): string = resolveTool(NimEnvVar, "nim")

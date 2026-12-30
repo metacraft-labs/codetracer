@@ -294,10 +294,10 @@ if [ -n "$ct_reprobuild_host" ]; then
 	# intact and bind the separately committed Apple-arm solve through repro's
 	# whole-build --lock API. The watch CLI has no --lock flag; retain its
 	# existing invocation when build.sh starts its incremental watcher.
-	# `.` schedules every declared target. Two of them cannot pass on a Mac:
-	# `dmg` shells out to system tools the hermetic PATH does not carry, and
-	# `docs-book-assets` needs recorder and player builds. CI builds this same
-	# target (.github/workflows/codetracer.yml); `just build-dmg` names its own.
+	# `.` schedules every declared target. One of them cannot pass on a Mac:
+	# `dmg` shells out to system tools the hermetic PATH does not carry. CI
+	# builds this same target (.github/workflows/codetracer.yml); `just
+	# build-dmg` names its own.
 	#
 	# CODETRACER_REPROBUILD_TARGET may name several selectors, separated by any
 	# whitespace, newlines included (`.#frontend-styles .#frontend-public-resources`):
@@ -321,9 +321,8 @@ if [ -n "$ct_reprobuild_host" ]; then
 			[ "$ct_reprobuild_host" = linux ] &&
 			[ -z "${CI:-}" ]; then
 			# On Linux dev machines (non-CI), use the `codetracer` aggregate which
-			# builds the core app without docs-book-assets. That target requires a
-			# full Playwright/display environment and belongs to CI only.
-			# CI sets $CI and falls through to `.` which includes docs-book-assets.
+			# builds the core app. CI sets $CI and falls through to `.`, which
+			# schedules every declared target, the documentation's included.
 			ct_repro_targets=("codetracer")
 		fi
 	fi
@@ -805,6 +804,31 @@ PY
 			"--log=${CODETRACER_REPROBUILD_LOG:-quiet}"
 		)
 	fi
+	# A build action has no network, so cargo cannot download a crate there.
+	# Every crate the recipe's four cargo builds lock is put into cargo's own
+	# cache first (`--locked` refuses to change a lock file). `--offline` comes
+	# first, so a machine that has them all asks nobody. A failure is only
+	# reported: a cargo action whose result is cached needs no crate, and one
+	# that lacks a crate names it. The part builds below compile no Rust.
+	# ci/test/build-once-crates-test.sh holds this.
+	ct_fetch_crates() {
+		local crate manifest
+		command -v cargo >/dev/null 2>&1 || {
+			echo "build-once: no cargo on PATH; the crates are not fetched ahead of the build" >&2
+			return 0
+		}
+		for crate in ci/lib/repro-cargo-probe src/backend-manager src/db-backend src/plugin-host/engine; do
+			manifest="$CT_ROOT/$crate/Cargo.toml"
+			[ -f "$manifest" ] || continue
+			cargo fetch --quiet --locked --offline --manifest-path "$manifest" >/dev/null 2>&1 ||
+				CARGO_NET_RETRY=1 CARGO_HTTP_TIMEOUT=15 cargo fetch --quiet --locked --manifest-path "$manifest" ||
+				echo "build-once: WARNING: the crates of $crate could not all be fetched" >&2
+		done
+	}
+	if [ "${CODETRACER_REPROBUILD_PARTIAL:-0}" != 1 ]; then
+		ct_fetch_crates
+	fi
+
 	"$repro_bin" "${CODETRACER_REPROBUILD_COMMAND:-build}" "${ct_repro_targets[@]}" \
 		${ct_lock_args[@]+"${ct_lock_args[@]}"} \
 		"${ct_repro_flags[@]}" || ct_repro_status=$?

@@ -120,7 +120,12 @@ proc describedTree(text: string): tuple[ok: bool; tree: LayoutNode;
                                else: zmRegion),
                         pane: keyPane(maxKey))
     (true, tree, j{"focused"}.getInt(-1), zoom)
-  except CatchableError:
+  except:
+    # Bare: on the JavaScript backend a malformed description makes `parseJson` raise a foreign
+    # exception (the engine's SyntaxError), which `except CatchableError` does not catch, so the
+    # desktop crashed where the C build answers "unavailable" (`test_desktop_structure`'s
+    # unreadable case, red in vm-unit-js at agents 37f86891c7ec). As in
+    # `constraints_listing.decodedDebugSymbols`.
     (false, nil, -1, LayoutZoom(mode: zmOff))
 
 proc describedLayout(text: string): tuple[ok: bool; layout: Layout;

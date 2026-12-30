@@ -33,9 +33,25 @@ function recording(): string {
   return path.join(cache, hits[hits.length - 1]);
 }
 
-function shippedNoticeCount(): number {
+interface ShippedEntry {
+  name: string;
+  version: string;
+  license: string;
+}
+
+function shippedEntries(): ShippedEntry[] {
   const file = path.join(repoRoot, "resources", "third-party-notices.json");
-  return JSON.parse(fs.readFileSync(file, "utf8")).entries.length;
+  return JSON.parse(fs.readFileSync(file, "utf8")).entries;
+}
+
+function shippedNoticeCount(): number {
+  return shippedEntries().length;
+}
+
+/** The first shipped component's notice, as the dialog heads it (`about_vm.disclosureHeading`). */
+function firstShippedNotice(): { key: string; heading: string } {
+  const first = shippedEntries()[0];
+  return { key: `${first.name}@${first.version}`, heading: `${first.name} ${first.version} — ${first.license}` };
 }
 
 test.use({ sourcePath: recording(), launchMode: "trace-folder" });
@@ -65,6 +81,10 @@ test("Help > About CodeTracer shows the version, the build and the licenses", as
   const count = await dialog.locator(".about-licenses").getAttribute("data-about-licenses");
   expect(Number(count)).toBe(shippedNoticeCount());
   expect(await dialog.locator("[data-about-license]").count()).toBe(shippedNoticeCount());
+  // A notice is shown, not only counted: the first shipped component's, by
+  // its heading (the renderer is handed the bundle's notices, about_dialog.nim).
+  const first = firstShippedNotice();
+  await expect(dialog.locator(`[data-about-license="${first.key}"] .about-license-heading`)).toHaveText(first.heading);
 
   await dialog.locator("[data-about-close]").click();
   await expect(ctPage.locator("#about-codetracer-dialog")).toHaveCount(0);

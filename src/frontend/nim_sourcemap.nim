@@ -13,8 +13,17 @@ type
     originalLine: int
   V3Consumer = ref object of JsRoot
 
-proc consumer(text: cstring): V3Consumer
-  {.importjs: "(new (require('source-map-js').SourceMapConsumer)(#))".}
+# THE DECODER ON BOTH ARMS. A browser has no `require`, so the web renderer
+# reads source-map-js from the third-party bundle, which exposes it as
+# `window.sourceMapJs` (`frontend_imports.js`), as it does tippy, fuzzysort
+# and the rest. Electron loads the same bundle, so the desktop decodes with
+# the same copy. Node, where the frontend tests run, has no bundle and
+# resolves the package itself. The `typeof require` guard is the shape
+# `ci/test/renderer-browser-build.sh` counts as guarded.
+proc sourceMapJsAvailable(): bool {.importjs:
+  "((typeof globalThis.sourceMapJs === 'object' && globalThis.sourceMapJs !== null) || (typeof require === 'function'))".}
+proc consumer(text: cstring): V3Consumer {.importjs:
+  "(new (((typeof globalThis.sourceMapJs === 'object' && globalThis.sourceMapJs !== null) ? globalThis.sourceMapJs : ((typeof require === 'function') && require('source-map-js'))).SourceMapConsumer)(#))".}
 proc eachMapping(map: V3Consumer; visit: proc(mapping: V3Mapping))
   {.importjs: "#.eachMapping(#)".}
 
@@ -32,6 +41,11 @@ proc loadFrontendSourcemap*(paths: seq[cstring]; reader: ReadSourcemapText): Fut
   ## Source Map V3 decoding and sourceRoot resolution use source-map-js, shared
   ## with the JS toolchain, rather than a second handwritten VLQ decoder.
   var sm = emptySourcemap()
+  if paths.len > 0 and not sourceMapJsAvailable():
+    # A deployment that lost the third-party bundle. The editor then works
+    # without Nim-to-C line sync, as it does for a trace with no sidecars.
+    console.log cstring"sourcemap: source-map-js is not loaded; Nim-to-C line sync is off"
+    return sm
   var nimIDs = initTable[string, int]()
   var nextCID = 0
   for path in paths:

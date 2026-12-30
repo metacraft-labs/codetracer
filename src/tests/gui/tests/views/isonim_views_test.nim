@@ -4018,12 +4018,14 @@ suite "IsoNim Point List Panel — structure":
       let panel = renderPointListPanel[MockRenderer, MockNode](r, vm)
       let empty = findByClass(panel, "point-list-empty")
       check empty.styles.getOrDefault("display", "") == "block"
+      check panel.attributes.getOrDefault("data-empty", "") == "true"
 
       store.pointList.rows.val = @[PointListEntry(kind: PointKindBreakpoint,
         label: "breakpoint", path: "/src/main.py", line: 3, enabled: true)]
 
       check findAllByClass(panel, "point-list-row").len == 1
       check empty.styles.getOrDefault("display", "") == "none"
+      check panel.attributes.getOrDefault("data-empty", "") == "false"
       check findByClass(panel, "point-list-location").textContent ==
         "/src/main.py:3"
 

@@ -265,6 +265,9 @@ W_NATIVE_WIRE = ("each stop is asked about once, in its file's language, over "
 R_SESSIONS = "two sessions' requests with the same seq, answered out of order"
 W_WEB_OVERTAKEN = ("an answer overtaken by a later one is still judged by its "
                    "own stop")
+# A move replaces a FOLLOWING loader's load, whose answer then ends before the
+# store sees it; the stop an answer names decides for a loader driven by hand.
+W_WEB_LEFT = "a hand-driven loader's answer for a stop left behind is dropped"
 W_WEB_SESSION = ("an answer is named by the session that sent it, not the one "
                  "on screen")
 W_MIRROR = ("one move mirrored twice is one version, so its own request "
@@ -273,7 +276,8 @@ W_MOVE = "a move — tick, line, file or HCR generation — drops it"
 
 NAMED_CASES = [
     W_STALE, W_REMAP, W_SHIFT, W_RELOAD, W_WRITE, W_VALUES,
-    W_INORDER, W_MIRROR, W_MOVE, W_WEB, W_WEB_OVERTAKEN, W_WEB_SESSION,
+    W_INORDER, W_MIRROR, W_MOVE, W_WEB, W_WEB_LEFT, W_WEB_OVERTAKEN,
+    W_WEB_SESSION,
     W_WEB_REPEAT, W_WEB_STATUS, W_NATIVE_WIRE, R_SESSIONS,
     V1_CLASS1, V2_INLINE_DROP, V2_TREE_MAP, V3, V4, V5_SIDES, V5_ORACLE,
     N_CLAMP, N_FORGOTTEN, N_LAWSET, N_ORACLE, N_RECON, N_DIR, N_NOTINT,
@@ -784,7 +788,7 @@ ARMS = [
         "W2", STOPLOADER,
         "      answer.requestedAt = requestedAt\n",
         "      answer.requestedAt = store.stopStamp()\n",
-        W_WEB,
+        W_WEB_LEFT,
         "**THE ANSWER ARRIVES ANONYMOUS.** Every request is still recorded "
         "at its stop, but the body the subscribers receive no longer says "
         "which request it answers, so it is taken for an answer about the "
@@ -796,7 +800,7 @@ ARMS = [
         "W3", STORE,
         "  if not store.stops.admit(requestedAt):\n    return false\n",
         "  if false:\n    return false\n",
-        W_WEB,
+        W_WEB_LEFT,
         "**THE BRIDGE DROPS THE IDENTITY IT WAS HANDED.** The transport "
         "names the request and stamps the answer; the State pane's bridge "
         "reconciles against the present instead. The same stale apply as "

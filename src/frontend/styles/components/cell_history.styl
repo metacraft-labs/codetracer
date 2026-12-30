@@ -201,6 +201,14 @@ CH_SWATCH = 1.25rem
     ds-badge()
     ds-badge-type('info')
 
+  // D-139: on a row that changes colour the pill steps darker, so it keeps
+  // its edge (the row's hover and chosen greys are next to the pill's).
+  .cell-history-entry:hover,
+  .cell-history-entry.selected
+    .cell-history-kind-chip,
+    .cell-history-graphics-badge
+      ds-badge-on-row()
+
   .cell-history-actions
     display: inline-flex
     align-items: center
@@ -210,13 +218,16 @@ CH_SWATCH = 1.25rem
   // --- Empty ------------------------------------------------------------
   // The message is the shared one (empty_states.styl, D-78). The view writes
   // `display: block` on it inline, so it is centred the block way, and the
-  // (empty) list gives up its height while it shows.
+  // (empty) list gives up its height while it shows. The view also writes
+  // `data-empty` on the panel; that is what the list rule reads, because a
+  // `:has()` over the inline style is re-checked on every style write
+  // (ci/test/css-has-invalidation.sh).
   > .cell-history-empty
     flex: 1 1 0
     min-height: 0
     align-content: center
 
-  &:has(> .cell-history-empty:not([style*="none"])) > .cell-history-list
+  &[data-empty="true"] > .cell-history-list
     flex: 0 0 0
     height: 0
     min-height: 0

@@ -127,7 +127,7 @@ BUILD_SIBLINGS="${SUITE_ROOT}/scripts/build-siblings.sh"
 # Every contract this suite claims to check. A suite that silently runs fewer
 # assertions than it advertises is a suite that stops protecting anything, so
 # the count is asserted at the end and has to be changed deliberately.
-EXPECTED_ASSERTIONS=238
+EXPECTED_ASSERTIONS=239
 
 ASSERTIONS=0
 FAILURES=0
@@ -1209,10 +1209,12 @@ chmod +x "${BO_BIN}/nix" "${BO_BIN}/repro"
 # The selectors the fake received: the arguments after `build` and before the
 # first option. The fake writes each argument shell-quoted (`%q`) on its own
 # line, so one argument that carries a newline reads as one quoted line, not
-# as two selectors.
+# as two selectors. A run counts as CI's unless BO_CI is set empty, wherever
+# this suite runs: the default target depends on it.
 bo_selectors() {
 	rm -f "${BO_ARGS}"
 	(cd "${BO}" && PATH="${BO_BIN}:${PATH}" REPROBUILD_BIN="${BO_BIN}/repro" \
+		CI="${BO_CI-true}" \
 		CODETRACER_REPROBUILD_TARGET="$1" CODETRACER_REPROBUILD_COMMAND=build CODETRACER_REPROBUILD_PARTIAL=1 \
 		CODETRACER_TRACE_FORMAT_NIM_TOOL_PATHS="${TEST_ROOT}/build-once-targets-tool-paths.json" \
 		CODETRACER_REPROBUILD_REPO_PATH='' REPRO_VARIANTS='' CODETRACER_BUILD_ENV_FILE='' \
@@ -1240,6 +1242,9 @@ bo_default="."
 [[ "$(uname -s)" != Darwin ]] || bo_default=".#macos-app"
 bo_expect $' \n\t ' "${bo_default}" \
 	"...and a value of only whitespace builds the default target, as an unset one does"
+[[ "$(uname -s)" == Darwin ]] || bo_default="codetracer"
+BO_CI='' bo_expect "" "${bo_default}" \
+	"...which on a developer's Linux machine leaves out the book's assets"
 
 # ---------------------------------------------------------------------------
 section "the storybook-build chain's own rewrites in a walked checkout are not a change"
@@ -2093,6 +2098,8 @@ for sourced in "${XREPO_SOURCED[@]}"; do
 	mkdir -p "${XREPO}/$(dirname -- "${sourced}")"
 	cp "${SUITE_ROOT}/${sourced}" "${XREPO}/${sourced}"
 done
+# And the one it runs: every build and lane goes through it.
+cp "${SUITE_ROOT}/ci/lib/build-quietly.sh" "${XREPO}/ci/lib/build-quietly.sh"
 
 for stub in cargo rustc rr; do
 	# shellcheck disable=SC2016

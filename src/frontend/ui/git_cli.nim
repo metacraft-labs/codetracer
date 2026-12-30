@@ -22,9 +22,26 @@ from ../platform_host import
   capProcessArbitraryPrograms, capVcsRead, capVcsWrite, ProcessSpec, Platform,
   PlatformOutcome, PlatformFutureT, ProcessRunResult, Nothing, process, fs, vcs,
   succeededExit, onComplete, pkTimeout, pkFailed, noIndexLockGitArgs, `$`,
+  GitCallKind, gitCallEnv, GitAnswer, GitCommandLine, gitCommandLineFor,
+  GitFilterNamesArgs, readsFilters, ok, needsGitVersion, rememberGitVersion,
+  gitRefusal, comparesFiles, pkContainer,
   VcsStatus, resolvedErr, drainPlatformCallbacks
 
 import std/tables
+from ../../common/git_args import args, env
+import ../../common/[git_own_settings, git_version_queue]
+# The directory of `git_own_settings` is made with node, on the machine git
+# runs on, and a tab has neither: `capProcessArbitraryPrograms` is absent on
+# the web, so no git runs there to read it. So the module stays out of the web
+# bundle (its own {.error.} says why), and the web arm answers as a directory
+# that could not be made does on the desktop: no directory, so `ownSpec` is
+# not ok and the read answers "".
+when defined(ctWeb):
+  proc makeOwnDirectory(own: var OwnSettings): tuple[directory, problem: string] =
+    (directory: "", problem: "a web build has no folder of its own to compare in")
+  proc removeOwnDirectory(directory: string) = discard
+else:
+  import ../../common/git_own_directory_node
 
 import ../viewmodel/viewmodels/no_project_folder
 export no_project_folder.NoProjectFolderText
@@ -99,7 +116,29 @@ proc remember(key: string; value: tuple[output: string, ok: bool]) =
     gitRedraw()
 
 
-proc runGit(args: seq[cstring]; cwd: cstring): tuple[output: string, ok: bool] =
+proc ownSpec(own: var OwnSettings; cwd: cstring):
+    tuple[ok: bool; spec: ProcessSpec; directory: string] =
+  ## The read of `own`, its questions answered. On this machine with the
+  ## directory made here, for the caller to remove; in a container with one made
+  ## there by the process itself.
+  if own.problem.len > 0: return
+  result.spec = ProcessSpec(command: "git",
+                            workingDir: (if cwd.isNil: "" else: $cwd),
+                            timeoutMs: gitTimeoutMs)
+  var line: GitCommandLine
+  if ctPlatform().profile.kind == pkContainer:
+    result.spec.command = "sh"
+    (result.spec.args, line) = ownScriptArguments(own)
+  else:
+    result.directory = makeOwnDirectory(own).directory
+    if result.directory.len == 0: return
+    line = ownCommandLine(own, result.directory)
+    result.spec.args = noIndexLockGitArgs(line)
+  result.spec.env = gitCallEnv(gckRead, ["status"]) & line.env
+  result.ok = line.ok
+
+proc runGit(args: seq[cstring]; cwd: cstring;
+            kind: GitCallKind): tuple[output: string, ok: bool] =
   ## One git invocation, through the platform facade.
   ##
   ## NS1: this used to be `require('child_process').execFileSync` inline, which
@@ -143,7 +182,48 @@ proc runGit(args: seq[cstring]; cwd: cstring): tuple[output: string, ok: bool] =
   var plain: seq[string] = @[]
   for arg in args:
     plain.add $arg
-  let argv = noIndexLockGitArgs(plain)
+  var answers: seq[GitAnswer]
+  if needsGitVersion(kind, plain):
+    let asked = runGit(@[cstring"--version"], cwd, gckRead)
+    if not asked.ok:
+      return ("", false)
+    rememberGitVersion((code: 0, output: asked.output))
+  if kind == gckRead and gitRefusal().len > 0:
+    return ("", false)
+  if readsFilters(kind, plain):
+    # The names of the repository's filters first, by the same way: not there
+    # yet, or not to be had, is the answer of this call too.
+    var question: seq[cstring] = @[]
+    for a in GitFilterNamesArgs: question.add cstring(a)
+    let asked = runGit(question, cwd, gckRead)
+    if not asked.ok:
+      return ("", false)
+    answers.add (code: 0, output: asked.output)
+  var directory = ""
+  defer: removeOwnDirectory(directory)
+  var spec: ProcessSpec
+  if comparesFiles(kind, plain):
+    var own = ownSettings(plain)
+    while own.next.more:
+      var question: seq[cstring] = @[]
+      for a in own.next.args: question.add cstring(a)
+      let asked = runGit(question, cwd, gckRead)
+      if gitInFlight.hasKey(memoKey("run", question, cwd)):
+        return ("", false)   # not there yet: the redraw asks again
+      own.told((code: (if asked.ok: 0 else: 1), output: asked.output))
+    let made = ownSpec(own, cwd)
+    if not made.ok:
+      return ("", false)
+    directory = made.directory
+    spec = made.spec
+  else:
+    let line = gitCommandLineFor(kind, plain, answers)
+    if not line.ok:
+      return ("", false)
+    spec = ProcessSpec(command: "git", args: noIndexLockGitArgs(line),
+                       env: gitCallEnv(kind, plain),
+                       workingDir: (if cwd.isNil: "" else: $cwd),
+                       timeoutMs: gitTimeoutMs)
   let key = memoKey("run", args, cwd)
   if gitInFlight.hasKey(key):
     # A call for this exact question is already out. Issuing a second one here
@@ -152,11 +232,7 @@ proc runGit(args: seq[cstring]; cwd: cstring): tuple[output: string, ok: bool] =
     # settle. On the desktop this map is never populated, so this branch is
     # unreachable there.
     return (if gitMemo.hasKey(key): gitMemo[key] else: ("", false))
-  let future = ctPlatform().process.run(ProcessSpec(
-    command: "git",
-    args: argv,
-    workingDir: (if cwd.isNil: "" else: $cwd),
-    timeoutMs: gitTimeoutMs))
+  let future = ctPlatform().process.run(spec)
   let outcome = ctAwaitSync(future)
   if outcome.ok:
     return (outcome.value.stdout, outcome.value.exit.succeededExit)
@@ -179,9 +255,16 @@ proc runGit(args: seq[cstring]; cwd: cstring): tuple[output: string, ok: bool] =
   if gitMemo.hasKey(key): gitMemo[key] else: ("", false)
 
 proc gitExec*(args: seq[cstring], cwd: cstring): cstring =
-  ## Run a git command in the given working directory.
+  ## Run a git command that only reads in the given working directory.
   ## Returns the trimmed stdout output, or an empty string on error.
-  let (output, ok) = runGit(args, cwd)
+  let (output, ok) = runGit(args, cwd, gckRead)
+  if not ok:
+    return cstring""
+  output.strip().cstring
+
+proc gitUserExec*(args: seq[cstring], cwd: cstring): cstring =
+  ## `gitExec` for a command the user started that changes something.
+  let (output, ok) = runGit(args, cwd, gckUser)
   if not ok:
     return cstring""
   output.strip().cstring
@@ -202,7 +285,29 @@ proc gitExec*(args: seq[cstring], cwd: cstring): cstring =
 # `execFileSync`.
 # ---------------------------------------------------------------------------
 
-proc gitReadLater*(args: seq[cstring]; cwd: cstring; done: proc(output: cstring)) =
+proc launchGitLater(spec: ProcessSpec;
+                    done: proc(ran: bool; code: int; output: string)) =
+  ## `spec`, not waited for. `ran` is false when it could not be started or did
+  ## not end.
+  let future =
+    try:
+      ctPlatform().process.runLater(spec)
+    except:
+      resolvedErr[ProcessRunResult](pkFailed, "process.runLater raised",
+                                    getCurrentExceptionMsg())
+  future.onComplete(
+    proc(settled: PlatformOutcome[ProcessRunResult]) =
+      if settled.ok:
+        done(true, settled.value.exit.exitCode, settled.value.stdout)
+      else:
+        done(false, -1, ""),
+    proc(message: string) = done(false, -1, ""))
+  # An answer the platform already had is delivered through nim-everywhere's
+  # queue; see the same call in `readRefreshSnapshot`.
+  drainPlatformCallbacks()
+
+proc gitReadLater*(args: seq[cstring]; cwd: cstring; done: proc(output: cstring);
+                   answers: seq[GitAnswer] = @[]) =
   ## Run one git command in `cwd` and call `done` exactly once with what
   ## `gitExec` would have returned for it.
   ##
@@ -222,26 +327,53 @@ proc gitReadLater*(args: seq[cstring]; cwd: cstring; done: proc(output: cstring)
   var plain: seq[string] = @[]
   for arg in args:
     plain.add $arg
-  let future =
-    try:
-      ctPlatform().process.runLater(ProcessSpec(
-        command: "git",
-        args: noIndexLockGitArgs(plain),
-        workingDir: (if cwd.isNil: "" else: $cwd),
-        timeoutMs: gitTimeoutMs))
-    except:
-      resolvedErr[ProcessRunResult](pkFailed, "process.runLater raised",
-                                    getCurrentExceptionMsg())
-  future.onComplete(
-    proc(settled: PlatformOutcome[ProcessRunResult]) =
-      if settled.ok and settled.value.exit.succeededExit:
-        answer(settled.value.stdout.strip().cstring)
-      else:
-        answer(cstring""),
-    proc(message: string) = answer(cstring""))
-  # An answer the platform already had is delivered through nim-everywhere's
-  # queue; see the same call in `readRefreshSnapshot`.
-  drainPlatformCallbacks()
+  if needsGitVersion(gckRead, plain):
+    afterGitVersion(
+      proc(told: proc(answer: GitAnswer; problem: string)) =
+        gitReadLater(@[cstring"--version"], cwd, proc(output: cstring) =
+          told((code: (if output.len > 0: 0 else: 1), output: $output), "")),
+      proc(problem: string) =
+        if problem.len > 0: answer(cstring"")
+        else: gitReadLater(args, cwd, answer, answers))
+    return
+  if comparesFiles(gckRead, plain) and gitRefusal().len == 0:
+    var own = ownSettings(plain)
+    proc step() =
+      ## The questions of `git_own_settings`, one after the other, and the read.
+      let question = own.next
+      if question.more:
+        launchGitLater(ProcessSpec(command: "git",
+            args: noIndexLockGitArgs(question.line),
+            env: gitCallEnv(gckRead, question.args),
+            workingDir: (if cwd.isNil: "" else: $cwd), timeoutMs: gitTimeoutMs),
+          proc(ran: bool; code: int; output: string) =
+            if not ran:
+              answer(cstring"")
+            else:
+              own.told((code: code, output: output))
+              step())
+        return
+      let made = ownSpec(own, cwd)
+      if not made.ok:
+        answer(cstring"")
+        return
+      launchGitLater(made.spec, proc(ran: bool; code: int; output: string) =
+        removeOwnDirectory(made.directory)
+        answer(if ran and code == 0: output.strip().cstring else: cstring""))
+    step()
+    return
+  let line = gitCommandLineFor(gckRead, plain, answers)
+  if not line.ok:
+    answer(cstring"")
+    return
+  launchGitLater(ProcessSpec(
+      command: "git",
+      args: noIndexLockGitArgs(line),
+      env: gitCallEnv(gckRead, plain),
+      workingDir: (if cwd.isNil: "" else: $cwd),
+      timeoutMs: gitTimeoutMs),
+    proc(ran: bool; code: int; output: string) =
+      answer(if ran and code == 0: output.strip().cstring else: cstring""))
 
 proc gitReadAllLater*(calls: seq[seq[cstring]]; cwd: cstring;
                       done: proc(outputs: seq[cstring])) =
@@ -511,7 +643,7 @@ proc gitFileText*(revision, path, cwd: cstring): cstring =
   # file's content is not a command's output — a blob whose last line is blank
   # must come back with it.
   let (output, ok) = runGit(
-    @[cstring"show", cstring($revision & ":" & $path)], cwd)
+    @[cstring"show", cstring($revision & ":" & $path)], cwd, gckRead)
   if not ok:
     return cstring""
   cstring(stripTrailingNewline(output))

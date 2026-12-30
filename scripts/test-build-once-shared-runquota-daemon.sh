@@ -120,11 +120,13 @@ for tool in nim tup nix xcrun; do
 done
 chmod +x "$ct/scripts/"*.sh "$work/bin/"*
 
-# The stand-in `repro`. It records the endpoint it used and takes a lease.
+# The stand-in `repro`. It records the endpoint it used and takes a lease. Its
+# version is a current one: for an older one build-once.sh looks for a real
+# repro in the Nix store and runs that.
 cat >"$work/bin/repro" <<'TOOL'
 #!/usr/bin/env bash
 set -euo pipefail
-if [ "${1:-}" = --version ]; then echo 'repro stand-in'; exit 0; fi
+if [ "${1:-}" = --version ]; then echo 'repro 0.2.999 stand-in'; exit 0; fi
 # repro's discovery: an explicit endpoint wins, otherwise the host's.
 endpoint="${RUNQUOTA_SOCKET:-$TEST_HOST_SOCKET}"
 printf '%s\n' "$endpoint" >"$TEST_WORK/endpoint.$TEST_RUN"
@@ -139,6 +141,9 @@ chmod +x "$work/bin/repro"
 # world-writable).
 host_dir="$work/host"
 mkdir -m 700 "$host_dir"
+# This daemon is the user's own. Without this setting, daemon and client expect the
+# computer's `runquota` account, where there is one, to own that directory.
+export RUNQUOTA_ENDPOINT_SCOPE=private
 host_sock="$host_dir/runquotad.sock"
 "$rq_dir/runquotad" --socket "$host_sock" \
 	--host-config "$host_dir/host.toml" --host-identity-file "$host_dir/host-id" \
