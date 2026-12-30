@@ -2497,7 +2497,14 @@ test_lane_files() {
 				'/test_agent_ui_mcp_config_native\.nim$' \
 				'/test_plugin_process_host\.nim$' \
 				'/test_ct_lens_plugins\.nim$' \
-				'/test_agent_harbor_task_link_native\.nim$'
+				'/test_agent_harbor_task_link_native\.nim$' \
+				'/test_nested_tiling_socket\.nim$'
+		# SIXTEEN entries since PLAT-98's socket client: `test_nested_tiling_socket`
+		# starts a scripted host in another process and talks to it over a Unix
+		# socket, as the native front-ends' NESTED_TILING_SOCKET client does.
+		# Under Emscripten the socket call fails ("Address family not supported
+		# by protocol"), and the module could not start the host anyway. The
+		# portable cases stay in `test_nested_tiling`, which runs here.
 		# FIFTEEN entries since the native CI panel host (CTFEAT-M4):
 		# `test_native_ci_host` starts a stand-in `ct` as a child process
 		# through `std/osproc`, as the native front-ends' `ct ci` runner does.
