@@ -19,6 +19,7 @@ import
 when not defined(js):
   import std / os
   import shell_session_command   # `ct shell-session` (CodeTracer-Shell.md §7.2)
+  import utilities/ct_log
   import report/report_cli
 
 when not defined(js) and not defined(windows):
@@ -86,7 +87,7 @@ try:
   var uiSelectionValue = ""
 
   when not defined(js):
-    let args = commandLineParams()
+    let rawArgs = commandLineParams()
 
     # A shell completion script's request, `ct __complete <shell> <words...>`
     # (the scripts `ct completion <shell>` prints run it on every Tab), is
@@ -98,8 +99,13 @@ try:
     # their own CLIs, and the `record ... --` split would probe the line.
     # The words of a completion request are a half-typed command line and
     # must never run anything, so nothing may look at them first.
-    if ctAnswerCompletionRequest(args):
+    if ctAnswerCompletionRequest(rawArgs):
       quit(QuitSuccess)
+
+    # `ct`'s global logging flags (`--log-level <level>`, `--debug`) come
+    # off the front of the line next, so that every dispatch below sees the
+    # line without them, and records written from here on follow the level.
+    let args = initCtLogging(rawArgs)
 
     # THE `--ui` PROLOGUE, AND IT IS FIRST ON PURPOSE.
     #

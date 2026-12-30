@@ -1,4 +1,4 @@
-import ../utilities/ct_output
+import ../utilities/[ct_output, ct_log]
 import
   std / [ options, strformat, strutils, osproc, os, json, uri, sets, strtabs, sequtils ],
   ../../common/[ types, trace_index, paths, lang ],
@@ -1375,7 +1375,7 @@ proc hostCommand*(
     quit(1)
 
   let callerPid = getCurrentProcessId()
-  echo "server index ", codetracerExeDir
+  ctDebug "server index", dir = codetracerExeDir
 
   # ``ct host`` passes the trace identity and listening ports to the
   # Electron index process via explicit CLI arguments

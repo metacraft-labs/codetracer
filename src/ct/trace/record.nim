@@ -5,9 +5,9 @@ import std/[os, osproc, streams, strutils, sequtils, strtabs, strformat, options
   record_assessment, recorder_dispatch, portable_route, python_recorder,
   recorder_env,
   recorder_output, recorder_spawn, record_lang_forwarding,
-  ../../common/[ lang, paths, types, trace_index, config, ct_logging,
+  ../../common/[ lang, paths, types, trace_index, config,
                  ct_state_dir ],
-  ../utilities/[language_detection ],
+  ../utilities/[language_detection, ct_log ],
   ../cli/build,
   ../online_sharing/upload,
   ../globals
@@ -203,17 +203,16 @@ proc record*(lang: string,
   let detectedLang = recognized.lang
   if recognized.recognitionRan and recognized.recognition.isSome:
     let recognition = recognized.recognition.get
-    var summary = "recognition: kind=" & recognition.kind &
-      " components=" & $recognition.components.len &
-      " diagnostics=" & $recognition.diagnostics.len
-    if recognition.format.isSome:
-      summary.add(" container=" & recognition.format.get.container)
-    if recognition.recommended.isSome:
-      summary.add(" recommended-backend=" & recognition.recommended.get.backend)
-    # Ridden on the shipping CODETRACER_LOG_LEVEL rather than on Q10's `-vv`,
-    # which does not exist yet (see the NTR-2 report and §9 Q10).  This is a
-    # trace of the carry, not the user-facing diagnostics display NTR-3 owes.
-    debugPrint summary
+    let container =
+      if recognition.format.isSome: recognition.format.get.container else: ""
+    let recommendedBackend =
+      if recognition.recommended.isSome: recognition.recommended.get.backend
+      else: ""
+    # A log record (`ct --debug`), not the user-facing diagnostics display
+    # NTR-3 owes.
+    ctDebug "target recognized", kind = recognition.kind,
+      components = recognition.components.len,
+      diagnostics = recognition.diagnostics.len, container, recommendedBackend
 
   # LRS-2B: the ROUTE — through the dispatch table in db-backend-record, or
   # through the native `ct-native-replay` path — is decided by the assessment
@@ -238,12 +237,13 @@ proc record*(lang: string,
   # `--backend rr` / `ttd` for a compiled `.nim` (`honouringBackend`).
   let recorderSel = recorderSelectorFor(assessment, detectedLang).honouringBackend(recordBackend)
   let viaDispatchTable = recorderToolFor(recorderSel).isDeclared
-  debugPrint "assessment: kind=" & assessment.kind.specificKinds.join(",") &
-    " family=" & token(assessment.kind.family) &
-    " isa=" & token(assessment.targetIsa) &
-    " approach=" & token(assessment.recordingApproach) &
-    " toolchain=" & token(assessment.toolchain) &
-    " via-dispatch-table=" & $viaDispatchTable
+  ctDebug "target assessed",
+    kind = assessment.kind.specificKinds.join(","),
+    family = token(assessment.kind.family),
+    isa = token(assessment.targetIsa),
+    approach = token(assessment.recordingApproach),
+    toolchain = token(assessment.toolchain),
+    viaDispatchTable
 
   # NTR-2 / Q6: resolve `--backend` HERE — after recognition, before any build,
   # any recorder spawn and any trace-folder creation — so a value this host

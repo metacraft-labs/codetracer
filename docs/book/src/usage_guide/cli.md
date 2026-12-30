@@ -46,3 +46,34 @@ For native graphics programs, visual recordings are produced by the MCR recorder
 The parts are `versions`, `platform`, `failure`, `recording` and `environment`. Each `ct report` command first removes the reports that are older than 30 days.
 
 A recording holds your program's data, and environment variables can hold secrets such as tokens and passwords. If you save a report with `--include recording` or `--include environment`, open the zip file and look at what is in it before you give it to anybody.
+
+### Log records
+
+`ct` can also write records about its own work, such as what it found out
+about the program it is about to record. They are off by default and go to
+standard error, so a command's standard output is the same with or without
+them.
+
+```bash
+ct --debug record hello.py
+ct --log-level info record hello.py
+CODETRACER_LOG_LEVEL=debug ct record hello.py
+```
+
+- `--log-level <level>` (or `--log-level=<level>`) writes the records at that
+  level and above. The levels are `trace`, `debug`, `info`, `notice`, `warn`,
+  `error`, `fatal` and `none`.
+- `--debug` is the same as `--log-level debug`.
+- The flags go before the command: `ct --debug record hello.py`. In
+  `ct record --debug hello.py` the flag belongs to `record`, which doesn't
+  accept it.
+- `CODETRACER_LOG_LEVEL=<level>` sets the level when no flag does. A level you
+  give by flag is passed on to the programs `ct` starts.
+- An unknown level given by flag is an error and `ct` exits with status 2. An
+  unknown level in `CODETRACER_LOG_LEVEL` is ignored.
+
+Each record is one line:
+
+```text
+DBG 2026-12-30 2:48:41.98+02:00 target assessed    kind= family=single-file isa=interpreted ...
+```
