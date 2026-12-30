@@ -36,7 +36,9 @@
 #     lane;
 #   - the shell recorders (Bash, Zsh): the recorder-tests lane;
 #   - /proc: compact_profile_peak_memory_test reads its peak from
-#     /proc/self/status. The Linux leg of this job runs it.
+#     /proc/self/status. The Linux leg of this job runs it;
+#   - a built Reprobuild (librepro_monitor_shim.dylib) and a built `ct`: the two
+#     hot reload tests, which the reprobuild-macos-smoke job runs.
 #
 # Format and checks: as in non-gui-not-provided.linux.txt
 # (ci/test/lane-not-provided-test.sh).
@@ -55,6 +57,9 @@ binary(rust_mcr_streaming_flow_test)    | ct-mcr, ct-native-replay | mcr-dap-flo
 binary(mcr_streaming_unified_reader_test) | ct-mcr, ct-native-replay | mcr-dap-flow (Linux)
 
 binary(compact_profile_peak_memory_test) | /proc/self/status | test-non-gui (nixos)
+
+binary(reprobuild_hcr_mcr_dap_test)     | reprobuild | reprobuild-macos-smoke (codetracer.yml, macOS)
+binary(reprobuild_hcr_in_codetracer_test) | reprobuild, ct | reprobuild-macos-smoke (codetracer.yml, macOS)
 
 binary(origin_aiken_dap_test)           | codetracer-cardano-recorder | recorder-tests (cross-repo-tests.yml, Linux)
 binary(origin_cairo_dap_test)           | codetracer-cairo-recorder | recorder-tests (cross-repo-tests.yml, Linux)
