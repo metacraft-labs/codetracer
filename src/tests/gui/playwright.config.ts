@@ -358,6 +358,10 @@ export default defineConfig({
   ...(process.env.CODETRACER_DB_TESTS_ONLY === "1" && {
     testIgnore: ["**/sudoku/**", ...ignoreRecordedElsewhere(path.join(__dirname, "tests"))],
   }),
+  // The rr-only CI job makes none of those recordings either.
+  ...(process.env.CODETRACER_RR_TESTS_ONLY === "1" && {
+    testIgnore: ignoreRecordedElsewhere(path.join(__dirname, "tests")),
+  }),
   // Tests that throw at module load time when required infra is absent cannot
   // be excluded with --grep-invert (which only matches registered test names).
   // Skip them via testIgnore when the env var is set, so a plain `just test-e2e`

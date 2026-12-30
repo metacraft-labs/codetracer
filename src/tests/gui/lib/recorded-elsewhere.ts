@@ -4,9 +4,9 @@ import * as path from "node:path";
 /**
  * Specs that take a recording from another lane, and throw while they load
  * when it is not there. One such file is enough for Playwright to run no test
- * at all, and no `--grep` leaves it out, so the DB-only CI job, which makes
- * none of these recordings, names them here. Each is run by what stands beside
- * it.
+ * at all, and no `--grep` leaves it out, so the DB-only and the rr-only CI job,
+ * which make none of these recordings, leave out the ones named here. Each is
+ * run by what stands beside it.
  */
 export const recordedElsewhere: Record<string, string[]> = {
   "the terminal lanes' recordings (just test-tui, or the spec's scripts/plat*-electron.sh)": [
