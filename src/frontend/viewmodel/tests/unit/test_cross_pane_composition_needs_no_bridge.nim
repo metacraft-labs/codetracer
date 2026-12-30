@@ -104,6 +104,14 @@ suite "M2b — cross-pane composition needs no bridge":
 
       check caption.val == "no row"
 
+      # The rows the click is on: the fifth, a storage write at tick 21, is
+      # where the debugger then goes. The event log drops a selection whose
+      # row is not at the debugger's new tick (a stale click), so the row
+      # clicked has to be a real one at that tick.
+      for i in 0 .. 4:
+        eventLog.appendLiveDebuggerStop(storageWriteRow(
+          i, "vault.nr", 9, (if i == 4: 21'u64 else: uint64(i + 1))))
+
       eventLog.selectRow(some(4))
       check caption.val == "4@"
       store.updateDebuggerPosition(21'u64, file = "vault.nr", line = 9)
