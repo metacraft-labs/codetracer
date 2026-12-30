@@ -324,6 +324,7 @@ test("no press on a javascript: link in a pane runs it", async ({ ctPage, electr
   await expect(pane).toBeVisible({ timeout: 60_000 });
   const presses = [
     { name: "plain", button: "left", target: "", rel: "" },
+    { name: "Enter", button: "none", target: "", rel: "" },
     { name: "middle", button: "middle", target: "", rel: "" },
     { name: "_blank", button: "left", target: "_blank", rel: "" },
     { name: "_blank with its opener", button: "left", target: "_blank", rel: "opener" },
@@ -341,7 +342,12 @@ test("no press on a javascript: link in a pane runs it", async ({ ctPage, electr
       for (const kind of ["click", "auxclick"]) a.addEventListener(kind, (e) => w.__ctReached.push(e.type));
       host.append(a);
     }, { target, rel });
-    await ctPage.locator("#ct-press").click({ button, noWaitAfter: true });
+    if (button === "none") {
+      await ctPage.locator("#ct-press").focus();
+      await ctPage.keyboard.press("Enter");
+    } else {
+      await ctPage.locator("#ct-press").click({ button, noWaitAfter: true });
+    }
     await ctPage.waitForTimeout(1_000);
     const reached = await ctPage.evaluate(() => {
       document.getElementById("ct-press")?.remove();
@@ -367,6 +373,55 @@ test("no press on a javascript: link in a pane runs it", async ({ ctPage, electr
   }
   if (!policyOn) {
     expect(got["plain"].ran, "without the policy a plain press runs it, with Node").toEqual(["CT-RAN function"]);
+    expect(got["Enter"].ran, "and Enter on the focused link").toEqual(["CT-RAN function"]);
     expect(got["_blank with its opener"].ran, "and in a new window").toEqual(["CT-RAN function"]);
   }
+});
+
+// The program has no pane yet that mounts the results list of Agent Harbor;
+// this is the list's rich box (`isonim_agent_harbor_results_view.nim`): the
+// same sandbox, the same policy in its text.
+test("a box as Agent Harbor's results use draws in the window, and runs nothing", async ({ ctPage, electronApp }) => {
+  const refusals = watchRefusals(ctPage);
+  await readyOnEntry(ctPage);
+  const before = (await refusedSoFar(electronApp!)).length;
+  await ctPage.evaluate(() => {
+    const w = window as unknown as { __boxRan: number };
+    w.__boxRan = 0;
+    window.addEventListener("message", () => { w.__boxRan++; });
+    const dot = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='30'%3E%3Crect width='30' height='30' fill='%2300f'/%3E%3C/svg%3E";
+    const box = document.createElement("iframe");
+    box.id = "ct-box";
+    box.style.cssText = "position:fixed;left:0;top:0;width:200px;height:120px;z-index:9999;border:0;background:#fff";
+    box.setAttribute("sandbox", "");
+    box.setAttribute("srcdoc", `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">
+      <style>body{margin:0}#sheet{width:200px;height:40px;background:rgb(255,0,0)}</style><div id="sheet"></div>
+      <div style="width:200px;height:40px;background:rgb(0,255,0)"></div><img src="${dot}" style="display:block">
+      <script>parent.postMessage("ran", "*")</${"script"}>`);
+    document.body.append(box);
+  });
+  await ctPage.waitForTimeout(1_500);
+  // The page cannot look into the box, so the picture is asked.
+  const shot = await ctPage.locator("#ct-box").screenshot();
+  if (outDir !== "") {
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, "results-box.png"), shot);
+  }
+  const drawn = await electronApp!.evaluate(({ nativeImage }, png) => {
+    const image = nativeImage.createFromBuffer(Buffer.from(png, "base64"));
+    const { width, height } = image.getSize();
+    const at = (x: number, y: number): number[] => {
+      const i = (Math.round(y * height / 120) * width + Math.round(x * width / 200)) * 4;
+      const [b, g, r] = image.toBitmap().subarray(i, i + 3);
+      return [r, g, b];
+    };
+    return { sheet: at(100, 20), attribute: at(100, 60), picture: at(15, 95) };
+  }, shot.toString("base64"));
+  const ran = await ctPage.evaluate(() => {
+    document.getElementById("ct-box")?.remove();
+    return (window as unknown as { __boxRan: number }).__boxRan;
+  });
+  expect({ ...drawn, ran }).toEqual({ sheet: [255, 0, 0], attribute: [0, 255, 0], picture: [0, 0, 255], ran: 0 });
+  expect((await refusedSoFar(electronApp!)).length, "it asked the main process for nothing").toBe(before);
+  console.log(`# results box: ${JSON.stringify({ drawn, ran, refused: refusals() })}`);
 });
