@@ -206,6 +206,8 @@ chmod -R 777 "${APP_DIR}"
 cp "${ROOT_PATH}/src/helpers.js" "${APP_DIR}/src/helpers.js"
 cp "${ROOT_PATH}/src/helpers.js" "${APP_DIR}/helpers.js"
 
+python3 "${ROOT_PATH}/scripts/check-shipped-renderer.py" "${APP_DIR}/ui.js"
+
 cp "${ROOT_PATH}/src/frontend/index.html" "${APP_DIR}/src/index.html"
 cp "${ROOT_PATH}/src/frontend/index.html" "${APP_DIR}/index.html"
 

@@ -54,6 +54,9 @@ when defined(ctHmr):
   proc nodeProcessEnv(name: cstring): cstring
     {.importjs: "(globalThis.process && globalThis.process.env && globalThis.process.env[#])".}
 
+  proc documentIsFile(): bool {.importjs:
+    "(typeof location !== 'undefined' && location.protocol === 'file:')".}
+
   proc isHmrRequested*(): bool =
     ## HMR is on by default for `-d:ctHmr` builds. `CT_HMR=0`
     ## (or `false` / `off`) opts out for a launch.
@@ -83,6 +86,11 @@ when defined(ctHmr):
     ## browser-native cache-busted `<script src>` path, which is
     ## unreliable on file:// in Electron.
     if not isHmrRequested():
+      return nil
+    # Not in the desktop window: the transport puts the new bundle into the
+    # page as an inline script, which the window's policy does not run
+    # (`index/page_policy.nim`). A page a browser shows still reloads.
+    if documentIsFile():
       return nil
     let url = resolveLiveReloadUrl()
     installLiveReloadTransport(url = url, bundleUrl = bundleUrl)

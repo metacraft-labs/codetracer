@@ -46,6 +46,24 @@ let buildType = block:
     explicitId = "", descriptionFile = info.filename,
     descriptionLine = info.line, descriptionColumn = 0, site = s)
 
+# Hot reload in the renderer: "on" only for `just build` (`scripts/build.sh`),
+# which starts the LiveReload server the page then connects to. It is a variant
+# of its own and not `buildType`, because the packages are built in the debug
+# configuration too. `scripts/check-shipped-renderer.py` refuses to package a
+# renderer that has it.
+let hotReload = block:
+  let info = instantiationInfo(fullPaths = true)
+  let s = newSourceSite(info.filename, info.line, info.column, ckDefault)
+  declareVariant[string](
+    defaultValue = "off", scopeName = "hotReload",
+    description = "Hot reload in the renderer: on or off.",
+    explicitId = "", descriptionFile = info.filename,
+    descriptionLine = info.line, descriptionColumn = 0, site = s)
+
+proc hotReloadOn(): bool =
+  try: hotReload.value == "on"
+  except EVariantNotResolved: false
+
 proc resolvedBuildType(): string =
   ## The resolved ``buildType`` variant; ``debug`` if read before finalisation.
   try: buildType.value
@@ -1359,7 +1377,9 @@ package codeTracer:
     # (`-d:ctWasmPanes`, `web_core/renderer_transport.nim`), which loads
     # from `wasm-panes/` beside `ui.js`; `frontend-wasm-panes` builds it.
     let frontendUiJs = ctNimJs(
-      definesValue = CommonNimDefines & HmrRendererDefines & @["ctWasmPanes"],
+      definesValue = CommonNimDefines &
+        (if hotReloadOn(): HmrRendererDefines else: RendererDefines) &
+        @["ctWasmPanes"],
       outputPath = buildDebugPath("ui.js"),
       sourcePath = "src/frontend/ui_js.nim",
       debugInfoOnValue = true)
@@ -2063,6 +2083,7 @@ package codeTracer:
           "RESOURCES=\"$CONTENTS/Resources\"\n" &
           "rm -rf \"$APP_ROOT\"\n" &
           "mkdir -p \"$MACOS\" \"$RESOURCES\"\n" &
+          "python3 scripts/check-shipped-renderer.py " & buildDebugPath("ui.js") & "\n" &
           "cp -a " & buildDebugPath(".") & "/. \"$MACOS\"/\n" &
           # The io-mon monitor `ct test run` captures its tests' reads with
           # (`ct-io-mon` above): `bin/io-mon` beside `ct-test`, the shim in
@@ -2488,6 +2509,7 @@ package codeTracer:
           # stylesheets' development-tree paths reach above the app folder.
           "const PAGES=['index.html','subwindow.html','src/index.html','src/subwindow.html']" &
             ".map(p=>path.join(APP_ROOT,p)).filter(p=>fs.existsSync(p));" &
+          "py(['scripts/check-shipped-renderer.py',path.join(APP_ROOT,'ui.js')]);" &
           "py(['scripts/package-design-system-fonts.py'," &
             "path.join(APP_ROOT,'frontend','styles'),...PAGES]);"
         let windowsApp = node(
