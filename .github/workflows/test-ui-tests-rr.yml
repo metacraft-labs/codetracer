@@ -277,6 +277,7 @@ jobs:
           keep-refreshing: "true"
 
       - name: Setup rr-backend
+        id: rr
         # `ci/setup-rr-backend.sh` resolves codetracer-native-backend's revision
         # from `$RR_BACKEND_REF` first and otherwise from the workspace lock via
         # `scripts/resolve-sibling-rev.sh`. That second route cannot work on a
@@ -361,8 +362,12 @@ jobs:
       # failed with "no built ct at src/build-debug/bin/ct". A no-op after it.
       - name: Build ct for the native capture and lanes
         id: ct
-        if: ${{ !cancelled() }}
-        run: nix develop .#devShells.x86_64-linux.default --command just build-once
+        # Not without rr: the lanes below then skip the suites they are for,
+        # and two of them end green without having opened one rr recording.
+        if: ${{ !cancelled() && steps.rr.outcome == 'success' }}
+        run: |
+          nix develop .#devShells.x86_64-linux.default --command just build-once
+          nix develop .#devShells.x86_64-linux.default --command just ensure-ct-native-replay
 
       - name: The desktop's Low Level Code view on a native recording is the reference
         if: ${{ !cancelled() && steps.ct.outcome == 'success' }}
