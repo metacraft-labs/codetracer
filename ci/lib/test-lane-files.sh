@@ -1739,6 +1739,9 @@ test_lane_files() {
 		echo src/frontend/tests/page_policy_rule_test.nim
 		echo src/frontend/tests/page_policy_forms_test.nim
 		echo src/frontend/tests/system_code_fonts_test.nim
+		# The source list a Nim build leaves (`build_sources.nim`), as the
+		# renderer reads it: a broken one is refused, not taken for empty.
+		echo src/frontend/tests/build_sources_test.nim
 		# `agent_harbor_window_feed_test.nim` joins a window's feed
 		# (`viewmodel/host/agent_harbor_window_feed.nim`) to the main
 		# process's follower through a loopback in place of Electron's IPC,

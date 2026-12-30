@@ -126,6 +126,7 @@ from viewmodel/viewmodels/build_tasks import hasProjectFolder,
   NoProjectFolderBuildText
 from viewmodel/viewmodels/build_output_model import BuildSnapshot
 from recording_runs import readsBesideProgram
+from build_sources import listedBuildSources
 
 
 # Desktop-test machinery: it drives an agentic worktree by running arbitrary
@@ -203,10 +204,7 @@ proc nimSourceCandidate(program: string): cstring =
   let buildSourcesPath = program & ".ct-build-sources.json"
   if fileExistsHere(buildSourcesPath):
     try:
-      # A list that cannot be read is empty text here, which does not parse.
-      let listing = ctAwaitSync(ctPlatform().fs.readText(buildSourcesPath)).valueOr("")
-      let sources = cast[seq[cstring]](JSON.parse(cstring(listing)))
-      for source in sources:
+      for source in listedBuildSources(buildSourcesPath):
         if ($source).endsWith(".nim") and fileExistsHere($source):
           return source
     except:
