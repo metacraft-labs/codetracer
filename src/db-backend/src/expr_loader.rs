@@ -3276,6 +3276,19 @@ impl ExprLoader {
             .copied()
     }
 
+    /// The lines of the header of the loop registered at `first`, as
+    /// `first .. body_first` (the body's first line, or the line after the
+    /// header when it is written on one line). `None` for a loop without a
+    /// header the recorder steps on: a Ruby loop or block, registered at its
+    /// body's first statement.
+    pub fn loop_header_lines(&self, first: Position, path: &PathBuf) -> Option<std::ops::Range<i64>> {
+        if self.get_current_language(path) == Lang::RubyDb {
+            return None;
+        }
+        let body_first = self.loop_body_first(first, path).map_or(first.0 + 1, |b| b.0);
+        Some(first.0..body_first)
+    }
+
     // line: &Line
     pub fn get_first_last_fn_lines(&self, location: &Location) -> (i64, i64) {
         info!("get_first_last_fn_lines {:?}:{}", location.path, location.line);

@@ -1061,6 +1061,14 @@ func passStepForLine*(window: FlowLayoutWindow;
     return own
   if intervalStep >= 0 and intervalStep < window.steps.len and
      window.steps[intervalStep].loopIndex == loopIndex:
+    # A step of this very pass on a line no table of the loop names: the
+    # check that ended an inner loop, which the replay server gives to the
+    # round it ran in without entering it in a table. It is this pass's
+    # value; `beforeItsLoopEnded` holds it back until the debugger has
+    # passed it.
+    if window.steps[intervalStep].iteration == iteration and
+       window.steps[intervalStep].line == line:
+      return intervalStep
     return NoStep
   intervalStep
 
@@ -1097,6 +1105,36 @@ func inSelectedEnclosingPasses*(window: FlowLayoutWindow; loopIndex, step: int;
        Tick(ticks) >= outer.rrTicksForIterations[pass + 1]:
       return false
   true
+
+func beforeItsLoopEnded*(window: FlowLayoutWindow; stepCount, stopTicks: int): bool =
+  ## Whether step `stepCount` must not be shown yet with the debugger at
+  ## `stopTicks`: it is the check that ended a loop, and the debugger has not
+  ## passed it.
+  ##
+  ## The replay server takes that check out of the loop: it is no round of
+  ## the loop, so its steps belong to the round of the loop around it, or to
+  ## no loop. It is then the one step that lies on a line of a loop it does
+  ## not belong to, after that loop first began. A reader that
+  ## shows a step regardless of where the debugger is (the tick search clamps
+  ## a position before a line's first step to that step; the values outside
+  ## every loop and an enclosing round's values are shown for the whole
+  ## window) would otherwise show the check while the debugger is still
+  ## inside the loop, or before it.
+  if stepCount < 0 or stepCount >= window.steps.len:
+    return false
+  let step = window.steps[stepCount]
+  if step.rrTicks <= stopTicks:
+    return false
+  var innermost = -1
+  for k in 1 ..< window.loops.len:
+    let lp = window.loops[k]
+    if lp.first > 0 and lp.first <= step.line and step.line <= lp.last and
+       (innermost < 0 or
+        lp.last - lp.first < window.loops[innermost].last - window.loops[innermost].first):
+      innermost = k
+  innermost > 0 and innermost != step.loopIndex and
+    window.loops[innermost].rrTicksForIterations.len > 0 and
+    Tick(step.rrTicks) >= window.loops[innermost].rrTicksForIterations[0]
 
 func firstBodyStepForIteration*(window: FlowLayoutWindow;
                                 loopIndex, iteration: int): int =
@@ -1530,6 +1568,8 @@ func computeFlowLayout*(window: FlowLayoutWindow;
 
     for stepIndex in group.stepCounts:
       let step = window.steps[stepIndex]
+      if window.beforeItsLoopEnded(stepIndex, locationTicks):
+        continue
       if step.loopIndex > 0 and step.loopIndex < window.loops.len:
         if step.iteration != selectedFor(step.loopIndex):
           continue

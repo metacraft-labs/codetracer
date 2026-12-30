@@ -67,6 +67,7 @@
 
 import std/[strutils, tables]
 from std/os import extractFilename
+from ../viewmodel/viewmodels/flow_layout import beforeItsLoopEnded
 
 import ../viewmodel/codetracer_embed
 
@@ -431,8 +432,14 @@ proc flowValuesByLine*(flow: FlowVM; path: string; tick: int;
       if shown(ev.loop, ev.iteration):
         eventsOf.mgetOrPut(ev.step, @[]).add EditorValue(
           name: "<" & ev.name & ">", value: ev.text)
+  let window = flow.layoutWindow.val
   for st in flow.steps.val:
     if not shown(st.loop, st.iteration):
+      continue
+    # The check that ended a loop is shown once the debugger has passed it.
+    if st.step >= 0 and st.step < window.steps.len and
+       window.steps[st.step].stepCount == st.step and
+       window.beforeItsLoopEnded(st.step, tick):
       continue
     let line = lineOf(st.location)
     if line <= 0 or line < firstLine or line > lastLine:

@@ -157,3 +157,97 @@ suite "Omniscience — a nested loop whose selected pass is not in the enclosing
     check window.inSelectedEnclosingPasses(2, 1, [])
     check window.inSelectedEnclosingPasses(7, 1, [-1, 3, 1, 3, 3, 0])
     check window.inSelectedEnclosingPasses(2, NoStep, [-1, 3, 1, 3, 3, 0])
+
+proc endedLoopWindow(): FlowLayoutWindow =
+  ## A `while (k < n or` / `total < 0):` loop over lines 2..4 (header 2..3,
+  ## body 4) with two rounds, beginning at ticks 10 and 20. The check that
+  ## ended it, at ticks 30 (line 2) and 31 (line 3, which only that check
+  ## reached), is no round: the replay server gives it to no loop. Line 6
+  ## runs after the loop, at tick 40.
+  FlowLayoutWindow(
+    loops: @[
+      FlowLayoutLoop(),
+      FlowLayoutLoop(first: 2, last: 4, registeredLine: 2,
+                     rrTicksForIterations: @[10, 20],
+                     iterationSteps: @[@[(line: 2, stepCount: 0), (line: 4, stepCount: 1)],
+                                       @[(line: 2, stepCount: 2), (line: 4, stepCount: 3)]])],
+    steps: @[
+      st(0, 2, 1, 0, 10), st(1, 4, 1, 0, 12), st(2, 2, 1, 1, 20),
+      st(3, 4, 1, 1, 22), st(4, 2, 0, 0, 30), st(5, 3, 0, 0, 31),
+      st(6, 6, 0, 0, 40)])
+
+proc innerAgainWindow(): FlowLayoutWindow =
+  ## An outer loop over lines 2..8 with three rounds (ticks 0, 100, 200),
+  ## and an inner loop over lines 4..6 that runs two rounds in each (ticks
+  ## 10, 20; 110, 120; 210, 220). Each entry's ending check, on line 4, is a
+  ## step of the outer round it ran in, in no table: ticks 30, 130 and 230.
+  FlowLayoutWindow(
+    loops: @[
+      FlowLayoutLoop(),
+      FlowLayoutLoop(first: 2, last: 8, registeredLine: 2,
+                     rrTicksForIterations: @[0, 100, 200],
+                     iterationSteps: @[@[(line: 2, stepCount: 0)],
+                                       @[(line: 2, stepCount: 4)],
+                                       @[(line: 2, stepCount: 8)]]),
+      FlowLayoutLoop(first: 4, last: 6, registeredLine: 4,
+                     rrTicksForIterations: @[10, 20, 110, 120, 210, 220],
+                     iterationSteps: @[@[(line: 4, stepCount: 1)], @[(line: 4, stepCount: 2)],
+                                       @[(line: 4, stepCount: 5)], @[(line: 4, stepCount: 6)],
+                                       @[(line: 4, stepCount: 9)], @[(line: 4, stepCount: 10)]])],
+    steps: @[
+      st(0, 2, 1, 0, 0), st(1, 4, 2, 0, 10), st(2, 4, 2, 1, 20), st(3, 4, 1, 0, 30),
+      st(4, 2, 1, 1, 100), st(5, 4, 2, 2, 110), st(6, 4, 2, 3, 120), st(7, 4, 1, 1, 130),
+      st(8, 2, 1, 2, 200), st(9, 4, 2, 4, 210), st(10, 4, 2, 5, 220), st(11, 4, 1, 2, 230)])
+
+suite "Omniscience — the check that ended a loop, shown once the debugger has passed it":
+
+  test "stopped before the loop: neither the check nor a line only it reached":
+    let window = endedLoopWindow()
+    check window.beforeItsLoopEnded(4, 5)
+    check window.beforeItsLoopEnded(5, 5)
+
+  test "stopped inside the last round, on the header as it begins included":
+    let window = endedLoopWindow()
+    check window.beforeItsLoopEnded(4, 22)
+    check window.beforeItsLoopEnded(5, 22)
+    check window.beforeItsLoopEnded(4, 20)
+
+  test "stopped on the check, or after the loop: it is shown":
+    let window = endedLoopWindow()
+    check not window.beforeItsLoopEnded(4, 30)
+    check window.beforeItsLoopEnded(5, 30)
+    check not window.beforeItsLoopEnded(4, 31)
+    check not window.beforeItsLoopEnded(5, 40)
+
+  test "the loop's own steps and the lines outside it are never held back":
+    let window = endedLoopWindow()
+    for step in 0 .. 3:
+      check not window.beforeItsLoopEnded(step, 5)
+    check not window.beforeItsLoopEnded(6, 5)
+    check not window.beforeItsLoopEnded(NoStep, 5)
+    check not window.beforeItsLoopEnded(99, 5)
+
+  test "an inner loop run again: stopped in the second outer round, no other round's check":
+    let window = innerAgainWindow()
+    # Before the inner loop, inside its last round, and after it.
+    check window.beforeItsLoopEnded(7, 105)
+    check window.beforeItsLoopEnded(11, 105)
+    check window.beforeItsLoopEnded(7, 125)
+    check window.beforeItsLoopEnded(11, 125)
+    check not window.beforeItsLoopEnded(7, 135)
+    check window.beforeItsLoopEnded(11, 135)
+    # The first round's check has been passed: the outer round's own
+    # selection decides whether it is shown, as for any outer step.
+    check not window.beforeItsLoopEnded(3, 105)
+    # The inner loop's own steps are never held back.
+    check not window.beforeItsLoopEnded(10, 105)
+
+  test "after the inner loop, its header shows its ending check through the outer round":
+    let window = innerAgainWindow()
+    # Stopped after the inner loop in the second outer round: the tick search
+    # on line 4 chose that round's ending check, step 7.
+    check window.passStepForLine(1, 1, 4, intervalStep = 7) == 7
+    check not window.beforeItsLoopEnded(7, 135)
+    # Another outer round selected: not its value.
+    check window.passStepForLine(1, 2, 4, intervalStep = 7) == NoStep
+    check window.passStepForLine(1, 0, 4, intervalStep = 7) == NoStep

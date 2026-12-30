@@ -90,7 +90,7 @@ from ../viewmodel/viewmodels/flow_layout import
   stepIndexForTicks, orderIterationSteps, activeLoopBodyLineVisibility, firstBodyStepIn,
   closestIterationStepCount, FlowLayoutLoop, FlowLayoutStep, FlowLayoutWindow,
   FlowLayoutEvent, FlowValueText, groupStepsByLine, passStepForLine,
-  inSelectedEnclosingPasses, NoStep,
+  inSelectedEnclosingPasses, beforeItsLoopEnded, NoStep,
   textOf, truncatedOf, tooltipOf
 from isonim/web/dom_api import nil
 
@@ -4055,7 +4055,8 @@ proc activeLoopIterationStepCounts(self: FlowComponent, loopIndex: int, iteratio
     if stepCount < 0 or stepCount >= self.flow.steps.len:
       continue
     let step = self.flow.steps[stepCount]
-    if step.loopIndex == loopIndex and step.iteration == iteration:
+    if step.loopIndex == loopIndex and step.iteration == iteration and
+       not self.flow[].beforeItsLoopEnded(stepCount, self.location.rrTicks):
       candidates.add((stepCount: stepCount, line: step.line))
 
   result = orderIterationSteps(candidates)
@@ -4187,6 +4188,9 @@ proc getCurrentStepCount*(self: FlowComponent, line: int): int =
 
           stepCount = self.updateIterationStepCount(line, stepCount, loopId, iteration)
 
+    # The check that ended a loop is shown once the debugger has passed it.
+    if self.flow[].beforeItsLoopEnded(stepCount, self.location.rrTicks):
+      return NO_STEP_COUNT
     return stepCount
   except IndexDefect:
     cerror cstring(fmt"flow: getCurrentStepCount IndexDefect for line {line}")
@@ -4252,7 +4256,8 @@ proc renderActiveLoopIterationValues(self: FlowComponent) =
       continue
 
     let loopStep = self.flowLoops[registeredLine].loopStep
-    if loopStep.loopIndex == step.loopIndex:
+    if loopStep.loopIndex == step.loopIndex and
+       not self.flow[].beforeItsLoopEnded(stepCount, self.location.rrTicks):
       let activeIter = self.activeLoopIterationFor(loopStep)
       if step.loopIndex notin seenLoopIds:
         seenLoopIds.add(step.loopIndex)
@@ -5169,7 +5174,8 @@ proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
           let steps = self.flow.steps.filterIt(
             it.line == line and
             it.loopIndex == activeLoop and
-            it.iteration == activeIteration)
+            it.iteration == activeIteration and
+            not self.flow[].beforeItsLoopEnded(it.stepCount, self.location.rrTicks))
           if steps.len > 0:
             let step = steps[0]
             let existing = node.findNodeInElement(".flow-multiline-value")
@@ -5200,7 +5206,8 @@ proc updateFlowOnMove*(self: FlowComponent, rrTicks: int, line: int) =
           let steps = self.flow.steps.filterIt(
             it.line == line and
             it.loopIndex == activeLoop and
-            it.iteration == activeIteration)
+            it.iteration == activeIteration and
+            not self.flow[].beforeItsLoopEnded(it.stepCount, self.location.rrTicks))
           if steps.len > 0:
             let step = steps[0]
             let valueNode = flowSimpleValue(

@@ -58,17 +58,17 @@ const TOTAL_ITERATIONS: usize = 10;
 /// Number of `rr_ticks_for_iterations` entries the backend reports for that
 /// loop.
 ///
-/// It is `TOTAL_ITERATIONS + 1`, not `TOTAL_ITERATIONS`: `process_loops` starts
-/// a new iteration every time the walker passes the loop HEADER line, and
-/// CPython executes `for i in range(n):` one extra time — the visit that
-/// exhausts the iterator and leaves the loop. So a 10-body-execution Python
-/// `for` reports 11 header visits.
+/// It is `TOTAL_ITERATIONS`: `process_loops` starts a new iteration every time
+/// the walker passes the loop HEADER line, and CPython executes
+/// `for i in range(n):` one extra time — the visit that exhausts the iterator
+/// and leaves the loop. The replay server folds that visit into the last
+/// iteration, so a 10-body-execution Python `for` has 10 entries: the loop
+/// control counts the rounds that ran.
 ///
-/// This is a property of the language/recorder, not of the window, and it is
-/// deliberately NOT what this test is about. What matters here is that the
-/// count is the same at every stop; the assertion is written against a literal
-/// so a change in either direction is noticed rather than absorbed.
-const EXPECTED_ITERATION_ENTRIES: usize = TOTAL_ITERATIONS + 1;
+/// The count is not what this test is about. What matters here is that it is
+/// the same at every stop; the assertion is written against a literal so a
+/// change in either direction is noticed rather than absorbed.
+const EXPECTED_ITERATION_ENTRIES: usize = TOTAL_ITERATIONS;
 
 /// 1-based breakpoint hits to inspect; each maps to 0-based iteration hit - 1.
 const HITS_TO_INSPECT: [u32; 3] = [1, 4, 8];

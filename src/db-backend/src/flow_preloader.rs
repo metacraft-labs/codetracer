@@ -534,6 +534,9 @@ struct LoopPassMarks {
     /// The last step drawn was a visit of the header from the body; the next
     /// step says which kind it was.
     return_pending: bool,
+    /// The check that ended the loop since that entry was taken out of the
+    /// loop; the loop's last pass is now a round, never taken out too.
+    exit_taken_out: bool,
 }
 
 impl<'a> CallFlowPreloader<'a> {
@@ -1426,6 +1429,7 @@ impl<'a> CallFlowPreloader<'a> {
                     // that is the call's last statement settles here.
                     let path_buf = PathBuf::from(&self.location.path);
                     flow_view_update = self.settle_header_returns(flow_view_update, None, &path_buf);
+                    flow_view_update = self.fold_exit_checks(flow_view_update, None, &path_buf);
                 }
                 if !progressing {
                     info!("  not progressing in stepping anymore");
@@ -1662,6 +1666,125 @@ impl<'a> CallFlowPreloader<'a> {
         flow_view_update
     }
 
+    /// Fold the check that ended a loop into the round before it.
+    ///
+    /// A loop with a header (`loop_header_lines`) steps on it once
+    /// more when the loop ends: CPython's `for` asks for the next item, a
+    /// `while` tests its condition. That visit opens a pass holding nothing
+    /// but the header's lines, and stopped after the loop the window selects
+    /// it: the body lines, which it did not run, showed nothing where the
+    /// last round's values belong. Once the walk leaves the loop (`line`
+    /// outside it, or `None` when it left the call), such a last pass goes
+    /// back into the round before it. Not when the visit that opened it
+    /// entered the loop: a loop that ran zero rounds keeps its one pass, and
+    /// an entry never joins an earlier entry's round. A loop without a header
+    /// (a Ruby block or loop, registered at its first statement) has no such
+    /// check: a pass that ran only its first line is a round. Only a call
+    /// flow folds, for the reason `settle_header_returns` gives.
+    fn fold_exit_checks(
+        &mut self,
+        mut flow_view_update: FlowViewUpdate,
+        line: Option<Position>,
+        path_buf: &PathBuf,
+    ) -> FlowViewUpdate {
+        if self.mode != FlowMode::Call {
+            return flow_view_update;
+        }
+        for idx in 1..flow_view_update.loops.len() {
+            let first = flow_view_update.loops[idx].first.0;
+            let last = flow_view_update.loops[idx].last.0;
+            if line.is_some_and(|line| first <= line.0 && line.0 <= last) {
+                continue;
+            }
+            let Some(header) = self
+                .flow_preloader
+                .expr_loader
+                .loop_header_lines(Position(first), path_buf)
+            else {
+                continue;
+            };
+            let Some(exit) = flow_view_update.loop_iteration_steps[idx].len().checked_sub(1) else {
+                continue;
+            };
+            let entry = self.loop_pass_marks.get(&idx).map_or(0, |marks| marks.entry_pass);
+            if self.loop_pass_marks.get(&idx).is_some_and(|marks| marks.exit_taken_out) {
+                continue;
+            }
+            let only_header = flow_view_update.loop_iteration_steps[idx][exit]
+                .table
+                .keys()
+                .all(|&l| header.contains(&(l as i64)));
+            if exit > entry && only_header {
+                info!("    take the exit check of loop {idx} out of the loop");
+                Self::move_exit_check_out(&mut flow_view_update, &mut self.pending_branches, idx, exit);
+                self.loop_pass_marks.entry(idx).or_default().exit_taken_out = true;
+            }
+        }
+        flow_view_update
+    }
+
+    /// Take the check that ended loop `idx`, its last pass `exit`, out of the
+    /// loop: it is no round of the loop, so the loop keeps a pass per round
+    /// that ran. Its steps and branch states go to where the walk was when
+    /// the loop ended: the round of the innermost loop around `idx` that is
+    /// running, or outside every loop. A branch state already seen `Taken`
+    /// there is not overridden. Its lines enter no table: a pass's table
+    /// holds only the lines whose innermost loop is the pass's own, so no
+    /// round of the loop around shows the check as one of its values
+    /// (`flow_layout.beforeItsLoopEnded` holds it back until the debugger has
+    /// passed it).
+    fn move_exit_check_out(
+        flow_view_update: &mut FlowViewUpdate,
+        pending_branches: &mut [PendingBranch],
+        idx: usize,
+        exit: usize,
+    ) {
+        if exit == 0 || exit + 1 != flow_view_update.loop_iteration_steps[idx].len() {
+            return;
+        }
+        let (first, last) = (flow_view_update.loops[idx].first.0, flow_view_update.loops[idx].last.0);
+        let outer = flow_view_update
+            .loops
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(k, lp)| {
+                *k != idx && lp.first.0 <= first && last <= lp.last.0 && lp.last.0 - lp.first.0 > last - first
+            })
+            .min_by_key(|(_, lp)| lp.last.0 - lp.first.0)
+            .map(|(k, _)| k);
+        let (outer_idx, outer_base) = outer.map_or((0, LoopId(0)), |k| (k, flow_view_update.loops[k].base.clone()));
+        let outer_pass = flow_view_update.loop_iteration_steps[outer_idx].len() - 1;
+        flow_view_update.loop_iteration_steps[idx].remove(exit);
+        let branches = flow_view_update.branches_taken[idx].remove(exit);
+        flow_view_update.loops[idx].rr_ticks_for_iterations.truncate(exit);
+        flow_view_update.loops[idx].iteration = Iteration(exit as i64 - 1);
+        let base = flow_view_update.loops[idx].base.clone();
+        let mut moved = vec![];
+        for step in flow_view_update.steps.iter_mut() {
+            if step.r#loop == base && step.iteration.0 == exit as i64 {
+                step.r#loop = outer_base.clone();
+                step.iteration = Iteration(outer_pass as i64);
+                moved.push(step.step_count.clone());
+            }
+        }
+        flow_view_update.loops[idx].step_counts.retain(|c| !moved.contains(c));
+        if outer_idx > 0 {
+            flow_view_update.loops[outer_idx].step_counts.extend(moved);
+        }
+        let target = &mut flow_view_update.branches_taken[outer_idx][outer_pass];
+        for (line, state) in branches.table {
+            if target.table.get(&line) != Some(&BranchState::Taken) {
+                target.table.insert(line, state);
+            }
+        }
+        for pending in pending_branches.iter_mut() {
+            if pending.cell == (idx, exit) {
+                pending.cell = (outer_idx, outer_pass);
+            }
+        }
+    }
+
     /// Fold passes `into + 1 ..= last` of loop `idx` back into pass `into`,
     /// and renumber the passes after them.
     ///
@@ -1749,6 +1872,7 @@ impl<'a> CallFlowPreloader<'a> {
         step_count: i64,
     ) -> FlowViewUpdate {
         flow_view_update = self.settle_header_returns(flow_view_update, Some(line), path_buf);
+        flow_view_update = self.fold_exit_checks(flow_view_update, Some(line), path_buf);
         if let Some(loop_shape) = self.flow_preloader.expr_loader.get_loop_shape(line, path_buf) {
             info!("  loop shape {:?}", loop_shape);
             if loop_shape.first.0 == line.0 {
@@ -1791,6 +1915,7 @@ impl<'a> CallFlowPreloader<'a> {
                         marks.return_passes.clear();
                         marks.return_then_body = false;
                         marks.return_pending = false;
+                        marks.exit_taken_out = false;
                     } else if !marks.header_comes_back {
                         marks.return_passes.push(opened);
                         marks.return_pending = true;
@@ -3446,10 +3571,55 @@ mod tests {
     /// `loop_passes_of_walk` over `source`, for the loop whose header is at
     /// line `header`. Every step drawn in that loop must name a pass that
     /// holds its line, and the loop's pass counter its last pass.
-    #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     fn loop_passes_of_walk_in(source_text: &str, header: i64, lines: &[Option<i64>]) -> Vec<Vec<usize>> {
+        loop_passes_of_walk_in_file("f.py", source_text, header, lines)
+    }
+
+    /// `loop_passes_of_walk_in` with the source saved as `file_name`, whose
+    /// extension names its language.
+    fn loop_passes_of_walk_in_file(
+        file_name: &str,
+        source_text: &str,
+        header: i64,
+        lines: &[Option<i64>],
+    ) -> Vec<Vec<usize>> {
+        loop_tables_of_walk_in_file(file_name, source_text, header, lines)
+            .into_iter()
+            .map(|table| table.into_keys().collect())
+            .collect()
+    }
+
+    /// Each pass's table of the loop at line `header`: line, and the place in
+    /// `lines` of the step the table names for it.
+    fn loop_tables_of_walk_in_file(
+        file_name: &str,
+        source_text: &str,
+        header: i64,
+        lines: &[Option<i64>],
+    ) -> Vec<std::collections::BTreeMap<usize, i64>> {
+        loop_tables_and_steps_of_walk_in_file(file_name, source_text, header, lines).0
+    }
+
+    /// Per pass of the loop whose header is `header`, the walk steps that
+    /// belong to it, in order.
+    fn loop_steps_of_walk_in_file(
+        file_name: &str,
+        source_text: &str,
+        header: i64,
+        lines: &[Option<i64>],
+    ) -> Vec<Vec<i64>> {
+        loop_tables_and_steps_of_walk_in_file(file_name, source_text, header, lines).1
+    }
+
+    #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::type_complexity)]
+    fn loop_tables_and_steps_of_walk_in_file(
+        file_name: &str,
+        source_text: &str,
+        header: i64,
+        lines: &[Option<i64>],
+    ) -> (Vec<std::collections::BTreeMap<usize, i64>>, Vec<Vec<i64>>) {
         let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("f.py");
+        let source = dir.path().join(file_name);
         let other = dir.path().join("g.py");
         std::fs::write(&source, source_text).unwrap();
         std::fs::write(&other, "def g():\n    pass\n").unwrap();
@@ -3471,7 +3641,10 @@ mod tests {
         walk.push(at(&source, 1, 100 + lines.len() as i64, "1"));
         let request = walk[0].clone();
         let mut flow_preloader = FlowPreloader::reading_host();
-        flow_preloader.expr_loader.load_file(&source).expect("f.py parses");
+        flow_preloader
+            .expr_loader
+            .load_file(&source)
+            .expect("the source parses");
         let mut replay = MockReplay::scripted(walk);
         let mut preloader = CallFlowPreloader::new(
             &flow_preloader,
@@ -3504,26 +3677,65 @@ mod tests {
             view.loop_iteration_steps[idx].len() - 1,
             "the pass counter names the last pass"
         );
-        for step in view.steps.iter().filter(|step| step.r#loop == view.loops[idx].base) {
+        // Every step, of any loop or of none, names a pass that holds its
+        // line, except the check that ended a loop: it lies on that loop's
+        // lines, belongs to the round of the loop around it or to none, and
+        // is in no table.
+        for step in &view.steps {
+            let innermost = CallFlowPreloader::innermost_loop_index(&view.loops, step.position).unwrap_or(0);
+            if view.loops[innermost].base != step.r#loop {
+                assert!(
+                    view.loop_iteration_steps
+                        .iter()
+                        .flatten()
+                        .all(|pass| pass.table.get(&(step.position.0 as usize)) != Some(&(step.step_count.0 as usize))),
+                    "the check that ended a loop, step {}, is in no table",
+                    step.step_count.0
+                );
+                continue;
+            }
+            let k = view
+                .loops
+                .iter()
+                .position(|l| l.base == step.r#loop)
+                .unwrap_or_else(|| panic!("step {} names a loop the flow has", step.step_count.0));
             let pass = step.iteration.0 as usize;
             assert!(
-                view.loop_iteration_steps[idx]
+                view.loop_iteration_steps[k]
                     .get(pass)
                     .is_some_and(|table| table.table.contains_key(&(step.position.0 as usize))),
-                "step {} on line {} names pass {pass}, which does not hold its line: {:?}",
+                "step {} on line {} names pass {pass} of loop {k}, which does not hold its line: {:?}",
                 step.step_count.0,
                 step.position.0,
-                view.loop_iteration_steps[idx]
+                view.loop_iteration_steps[k]
             );
         }
-        view.loop_iteration_steps[idx]
+        let tables = view.loop_iteration_steps[idx]
             .iter()
             .map(|pass| {
-                let mut lines: Vec<usize> = pass.table.keys().copied().collect();
-                lines.sort();
-                lines
+                pass.table
+                    .iter()
+                    .map(|(&line, &step_count)| {
+                        let step = view
+                            .steps
+                            .iter()
+                            .find(|step| step.step_count.0 == step_count as i64)
+                            .unwrap_or_else(|| panic!("the table names step {step_count}, which the flow has"));
+                        (line, step.rr_ticks.0 - 100)
+                    })
+                    .collect()
             })
-            .collect()
+            .collect();
+        let steps = (0..view.loop_iteration_steps[idx].len())
+            .map(|pass| {
+                view.steps
+                    .iter()
+                    .filter(|step| step.r#loop == view.loops[idx].base && step.iteration.0 == pass as i64)
+                    .map(|step| step.rr_ticks.0 - 100)
+                    .collect()
+            })
+            .collect();
+        (tables, steps)
     }
 
     /// A header the recorder steps on at every pass marks the passes, and a
@@ -3535,8 +3747,8 @@ mod tests {
         let walk: Vec<Option<i64>> = [&pass[..], &pass[..], &[Some(3), Some(8)][..]].concat();
         assert_eq!(
             loop_passes_of_walk(&walk),
-            vec![vec![3, 4, 5, 6, 7], vec![3, 4, 5, 6, 7], vec![3]],
-            "two passes and the exit visit"
+            vec![vec![3, 4, 5, 6, 7], vec![3, 4, 5, 6, 7]],
+            "two passes; the exit visit is no pass"
         );
     }
 
@@ -3549,8 +3761,8 @@ mod tests {
         let walk = [3, 4, 7, 4, 7, 4, 7, 3, 8].map(Some);
         assert_eq!(
             loop_passes_of_walk(&walk),
-            vec![vec![3, 4, 7], vec![4, 7], vec![4, 7], vec![3]],
-            "three passes and the exit visit"
+            vec![vec![3, 4, 7], vec![4, 7], vec![4, 7]],
+            "three passes; the exit visit is no pass"
         );
     }
 
@@ -3560,11 +3772,18 @@ mod tests {
     #[test]
     fn a_header_met_again_after_another_files_steps_is_a_new_pass() {
         let walk = [Some(3), None, Some(3), None, Some(3), Some(8)];
-        assert_eq!(loop_passes_of_walk(&walk), vec![vec![3], vec![3], vec![3]]);
+        // Each visit after another file's steps enters the loop again, so the
+        // last one is not folded into the round before: the body ran in the
+        // other file, and this file has no body line to show.
+        assert_eq!(
+            loop_passes_of_walk(&walk),
+            vec![vec![3], vec![3], vec![3]],
+            "every visit after another file's steps is its own pass"
+        );
         let walk = [3, 3, 4, 7, 3, 3, 4, 7, 3, 8].map(Some);
         assert_eq!(
             loop_passes_of_walk(&walk),
-            vec![vec![3, 4, 7], vec![3, 4, 7], vec![3]],
+            vec![vec![3, 4, 7], vec![3, 4, 7]],
             "a doubled header is one visit"
         );
     }
@@ -3613,8 +3832,8 @@ mod tests {
         let walk: Vec<Option<i64>> = [&pass[..], &pass[..], &[Some(3)][..]].concat();
         assert_eq!(
             loop_passes_of_walk(&walk),
-            vec![vec![3, 4, 5, 6, 7], vec![3, 4, 5, 6, 7], vec![3]],
-            "two passes and the exit visit"
+            vec![vec![3, 4, 5, 6, 7], vec![3, 4, 5, 6, 7]],
+            "two passes; the exit visit is no pass"
         );
     }
 
@@ -3640,12 +3859,114 @@ mod tests {
             vec![
                 vec![4, 5, 6, 7, 8],
                 vec![4, 5, 6, 7, 8],
-                vec![4],
                 vec![4, 5, 6, 7, 8],
                 vec![4, 5, 6, 7, 8],
-                vec![4],
             ],
-            "per entry: two passes and the exit visit"
+            "per entry: two passes; the exit visits are no passes"
+        );
+    }
+
+    /// The check that ends a loop is no round of it, and a loop that ran zero
+    /// rounds keeps its one pass.
+    #[test]
+    fn the_check_that_ends_a_loop_is_no_round() {
+        let source = "def f(n):\n    t = 0\n    while t < n:\n        t += 1\n    return t\n";
+        assert_eq!(
+            loop_passes_of_walk_in(source, 3, &[3, 4, 3, 4, 3, 5].map(Some)),
+            vec![vec![3, 4], vec![3, 4]],
+            "two rounds; the last check is no round"
+        );
+        assert_eq!(
+            loop_passes_of_walk_in(source, 3, &[3, 5].map(Some)),
+            vec![vec![3]],
+            "zero rounds: the one check stays a pass"
+        );
+    }
+
+    /// The round's table keeps the check it began with: stopped there, the
+    /// header shows that check, not the later one that ended the loop.
+    #[test]
+    fn the_last_round_keeps_its_own_check_in_its_table() {
+        let source = "def f(n):\n    t = 0\n    while t < n:\n        t += 1\n    return t\n";
+        let tables = loop_tables_of_walk_in_file("f.py", source, 3, &[3, 4, 3, 4, 3, 5].map(Some));
+        assert_eq!(tables.len(), 2, "two rounds");
+        assert_eq!(
+            tables[1].get(&3),
+            Some(&2),
+            "line 3 in the last round: its own check, walk step 2, not 4"
+        );
+        assert_eq!(tables[1].get(&4), Some(&3));
+        let source = "def f(n):\n    t = 0\n    while (t < 9 and\n           t < n):\n        t += 1\n    return t\n";
+        let tables = loop_tables_of_walk_in_file("f.py", source, 3, &[3, 4, 5, 3, 4, 5, 3, 4, 6].map(Some));
+        assert_eq!(tables.len(), 2, "two rounds, over a header of two lines");
+        assert_eq!(tables[1].get(&3), Some(&3));
+        assert_eq!(tables[1].get(&4), Some(&4), "the second header line too");
+    }
+
+    /// A header line only the check that ended the loop reached (`or`
+    /// short-circuits in every round): that check is no round either, so the
+    /// loop counts the rounds that ran and no round holds that line.
+    #[test]
+    fn a_header_line_only_the_exit_check_reached_stays_out_of_the_round() {
+        let source = "def f(n):\n    t = 0\n    while (t < n or\n           t < 0):\n        t += 1\n    return t\n";
+        assert_eq!(
+            loop_passes_of_walk_in(source, 3, &[3, 5, 3, 5, 3, 4, 6].map(Some)),
+            vec![vec![3, 5], vec![3, 5]],
+            "two rounds; line 4, which only the check that ended the loop ran, in neither table"
+        );
+    }
+
+    /// An inner loop entered again in the next pass of its enclosing loop:
+    /// the check that ends each entry is no round of it, and an entry that
+    /// runs zero rounds never joins an earlier entry's round.
+    #[test]
+    fn an_entry_that_runs_zero_rounds_keeps_its_own_pass() {
+        let source = "def f(a):\n    for i in a:\n        for j in range(i):\n            t = j\n    return 0\n";
+        assert_eq!(
+            loop_passes_of_walk_in(source, 3, &[2, 3, 4, 3, 4, 3, 2, 3, 2, 5].map(Some)),
+            vec![vec![3, 4], vec![3, 4], vec![3]],
+            "the first entry's two rounds, then the second entry's zero"
+        );
+    }
+
+    /// The check that ends an inner loop belongs to the round of the loop
+    /// around it in which it ran, not to the outer loop's last round.
+    #[test]
+    fn an_inner_loops_ending_check_is_in_the_outer_round_it_ran_in() {
+        let source = "def f(a):\n    for i in a:\n        for j in range(i):\n            t = j\n    return 0\n";
+        let walk = [2, 3, 4, 3, 4, 3, 2, 3, 4, 3, 2, 5].map(Some);
+        assert_eq!(
+            loop_passes_of_walk_in(source, 3, &walk),
+            vec![vec![3, 4], vec![3, 4], vec![3, 4]],
+            "the inner loop: two rounds, then one"
+        );
+        let outer = loop_steps_of_walk_in_file("f.py", source, 2, &walk);
+        assert_eq!(outer.len(), 2, "two outer rounds");
+        assert!(
+            outer[0].contains(&5),
+            "the first entry's ending check, in the first outer round: {outer:?}"
+        );
+        assert!(
+            outer[1].contains(&9),
+            "the second entry's ending check, in the second outer round: {outer:?}"
+        );
+        let tables = loop_tables_of_walk_in_file("f.py", source, 2, &walk);
+        assert!(
+            tables.iter().all(|table| !table.contains_key(&3)),
+            "no outer round's table holds the inner loop's line: {tables:?}"
+        );
+    }
+
+    /// A Ruby loop is registered at its first statement and has no header:
+    /// a round that ran only that statement (`next if`) is a round, not the
+    /// check that ended the loop.
+    #[test]
+    fn a_ruby_round_that_ran_only_its_first_statement_stays_a_round() {
+        let source = "def f(n)\n  t = 0\n  n.times do |i|\n    next if i.even?\n    t = i\n  end\n  t\nend\n";
+        assert_eq!(
+            loop_passes_of_walk_in_file("f.rb", source, 4, &[3, 4, 5, 4, 5, 4, 7].map(Some)),
+            vec![vec![4, 5], vec![4, 5], vec![4]],
+            "three rounds; the last ran only its first statement"
         );
     }
 }
