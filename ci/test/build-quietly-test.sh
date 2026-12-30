@@ -157,13 +157,13 @@ echo "== the suites run-cross-repo-tests.sh runs inside the native backend"
 warn() { echo "$*" >&2; }
 build_replay_server() { echo /planted/replay-server; }
 CT_NATIVE_REPLAY_PATH=/none SOFT_MODE= OVERALL_EXIT=0 PASSED=() FAILED=() SKIPPED=()
-run_test "$1"
+for selector in "$@"; do run_test "$selector"; done
 exit "$OVERALL_EXIT"'
 } >"$work/run-suite.sh"
 backend="$work/flow-backend"
 mkdir -p "$backend" "$work/flow-bin"
 # shellcheck disable=SC2016 # expanded by the stand-in
-printf '#!/usr/bin/env bash\ncase "$* REPLAY_SERVER_BIN=${REPLAY_SERVER_BIN:-}" in\n*REPLAY_SERVER_BIN=/planted/replay-server*) exec "%s/build" ;;\nesac\nexit 9\n' "$work" |
+printf '#!/usr/bin/env bash\ngrep -oE "CODETRACER_HOME=[^; ]+" <<<"$* CODETRACER_HOME=${CODETRACER_HOME:-}" | head -n 1 >>"${HOMES:-/dev/null}"\ncase "$* REPLAY_SERVER_BIN=${REPLAY_SERVER_BIN:-}" in\n*REPLAY_SERVER_BIN=/planted/replay-server*) exec "%s/build" ;;\nesac\nexit 9\n' "$work" |
 	tee "$work/flow-bin/cargo" >"$work/flow-bin/nix"
 chmod +x "$work/flow-bin/cargo" "$work/flow-bin/nix"
 for want in 0 7; do
@@ -175,11 +175,31 @@ for want in 0 7; do
 			mkdir -p "$work/flow-logs"
 			rc=0
 			env PATH="$work/flow-bin:$PATH" BACKEND="$backend" REPO_ROOT="$repo" LOG_DIR="$work/flow-logs" \
+				CODETRACER_HOME="$work/flow-home" \
 				bash "$work/run-suite.sh" "$selector" >"$work/out" 2>&1 || rc=$?
 			[ "$rc" -eq 0 ] || rc="$want"
 			cat "$work/flow-logs"/*.log >>"$work/out"
 			reported "$selector, $shape" "$selector" "$rc" "$want" "$work/out"
 		done
+	done
+	rm -f "$backend/flake.nix"
+done
+# ct-native-replay counts the free tier's replays in CODETRACER_HOME, so each
+# suite of a run gets an empty one, whatever became of the suite before it.
+for shape in "without a flake.nix" "with a flake.nix"; do
+	[ "$shape" = "without a flake.nix" ] || : >"$backend/flake.nix"
+	for want in 0 7; do
+		rm -rf "$work/flow-logs" "$work/flow-home" "$work/homes"
+		mkdir -p "$work/flow-logs"
+		env PLANTED_RC="$want" PATH="$work/flow-bin:$PATH" BACKEND="$backend" REPO_ROOT="$repo" LOG_DIR="$work/flow-logs" \
+			CODETRACER_HOME="$work/flow-home" HOMES="$work/homes" \
+			bash "$work/run-suite.sh" c-flow d-flow pascal-flow >"$work/out" 2>&1 || :
+		homes="$(sed -n "s,^CODETRACER_HOME=$work/flow-home/,,p" "$work/homes" 2>/dev/null | sort -u | tr '\n' ' ')"
+		if [ "$homes" = "s0 s1 s2 " ] && [ "$(cd "$work/flow-home" && find . -type f | sort | tr '\n' ' ')" = "./s0/.codetracer-test-home ./s1/.codetracer-test-home ./s2/.codetracer-test-home " ]; then
+			ok "three suites that exit $want have three empty homes, $shape"
+		else
+			fail "three suites that exit $want, $shape: homes '$homes': $(cat "$work/out")"
+		fi
 	done
 	rm -f "$backend/flake.nix"
 done

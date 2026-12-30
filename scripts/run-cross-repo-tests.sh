@@ -72,6 +72,12 @@ source "$REPO_ROOT/ci/lib/codetracer-home.sh"
 # On Linux the run happens again inside a sandbox over the user's state, so
 # only its own writes can fail it (ci/lib/codetracer-home.sh). Elsewhere the
 # call returns and the comparison in the EXIT trap is the guard.
+#
+# In a workflow, ci/lib/build-quietly.sh keeps the output of a suite in
+# ~/.local/state/codetracer-build-output. Without a ~/.local/state/codetracer
+# the sandbox covers all of ~/.local/state and that output is lost with it, so
+# the directory is made first.
+[[ ${GITHUB_ACTIONS:-} != true ]] || mkdir -p "$HOME/.local/state/codetracer" || :
 ct_user_state_stage_sandbox cross-repo bash "$0" "$@" || :
 ct_export_scratch_codetracer_home cross-repo
 # Remove the home this run made, and only that (`ct_scratch_home_created` is
@@ -790,6 +796,17 @@ run_test() {
 			fi
 			env_vars+=("REPLAY_SERVER_BIN=$replay_server")
 		fi
+
+		# A home of its own for each suite. ct-native-replay counts the replays
+		# of the free tier in it, and these suites replay under that limit: in
+		# one shared home the first suites use it up and the later ones are
+		# refused. The name is short because sockets are made below it.
+		local suite_home
+		suite_home="$CODETRACER_HOME/s$((${#PASSED[@]} + ${#FAILED[@]} + ${#SKIPPED[@]}))"
+		if ! mkdir -p "$suite_home" || ! : >"$suite_home/.codetracer-test-home"; then
+			die "cannot make a CODETRACER_HOME for $selector"
+		fi
+		env_vars+=("CODETRACER_HOME=$suite_home")
 
 		local rr_repo
 		if ! rr_repo="$(find_rr_backend_repo)"; then
