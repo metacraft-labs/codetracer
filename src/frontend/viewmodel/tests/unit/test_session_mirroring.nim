@@ -133,8 +133,20 @@ suite "the mirrored signals":
         checkpoint owner
         ck n > 0
       # A new signal that cannot be mirrored must be noticed here, not
-      # discovered as a webview that disagrees with its primary.
-      ck reg.skippedKeys == @["state.lastContextMenu"]
+      # discovered as a webview that disagrees with its primary. Each one
+      # here holds closures, which no transport carries:
+      ck reg.skippedKeys == @[
+        # the last right-click menu, its entries' actions;
+        "state.lastContextMenu",
+        # hooks to open a virtual file and the trace a log line names:
+        # closures; `ci_panel_bridge.bindEditorVM` sets the second, nothing in
+        # production sets the first. The virtual files themselves are mirrored.
+        "editor.onOpenVirtualFile",
+        "editor.onOpenTraceFromVirtualFile"]
+      # The chronology's preset and typed sort column are names, and are
+      # mirrored (`synced_signals`' hooks for the two distinct strings).
+      ck "eventLog.presetSignal" in reg.keys
+      ck "eventLog.typedSortCol" in reg.keys
       done()
 
 suite "the publisher":
