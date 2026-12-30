@@ -170,6 +170,13 @@ budget_for() {
 	# (`child_process`). A tab cannot start a process, so the module refuses
 	# a web build.
 	src/frontend/viewmodel/plugin_host/process_link.nim) echo "3 webexcluded" ;;
+	# A benchmark program, not renderer code: viewmodel/benchmarks/ sits in the
+	# region, but nothing in the renderer imports it, and its JavaScript build
+	# runs under node (`just bench-editor-core-js`). Its --json report is
+	# written with `fs` (caf31720e, which added the suite) and `--isolate`
+	# runs each scenario in a process of its own with `child_process`
+	# (1ef0c3bfc). The module refuses a web build by name.
+	src/frontend/viewmodel/benchmarks/editor_core_bench.nim) echo "2 webexcluded" ;;
 	*) echo "0 none" ;;
 	esac
 }

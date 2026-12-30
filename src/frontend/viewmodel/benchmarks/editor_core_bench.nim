@@ -41,6 +41,12 @@
 ## No mocks: the documents are generated text, and every operation is the
 ## shipped core's, reached the way a front end reaches it.
 
+when defined(ctWeb):
+  {.error: "editor_core_bench is a benchmark program, run natively or " &
+    "under node (`just bench-editor-core-js`): it writes its --json report " &
+    "with node's `fs` and, under --isolate, starts a process per scenario " &
+    "with `child_process`. It is never part of a web build.".}
+
 import std/[algorithm, json, options, os, sequtils, strutils]
 
 import ../editing_core

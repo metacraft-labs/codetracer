@@ -153,6 +153,18 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 #                                                web, so nothing reads the folder.
 #   common/git_own_directory_node.nim         1  {.error.}: the same module,
 #                                                refusing a web build by name.
+#   frontend/viewmodel/benchmarks/editor_core_bench.nim
+#                                             1  {.error.}: the editing core's
+#                                                benchmark, a native and node
+#                                                program. RECORDED 2026-12-30, the
+#                                                same kind as process_link: the
+#                                                refusal lets
+#                                                renderer-host-reach-budget.sh
+#                                                count its `fs` report write
+#                                                (caf31720e) and its --isolate
+#                                                `child_process` run (1ef0c3bfc)
+#                                                as `webexcluded`. It never was in
+#                                                a web build.
 expected="frontend/lib/electron_lib.nim 1
 common/git_own_directory_node.nim 1
 frontend/ui/git_cli.nim 1
@@ -165,6 +177,7 @@ frontend/ui/layout.nim 6
 frontend/ui/panel_transfer.nim 1
 frontend/ui_js.nim 9
 frontend/viewmodel/plugin_host/process_link.nim 1
+frontend/viewmodel/benchmarks/editor_core_bench.nim 1
 frontend/vscode.nim 1"
 
 actual="$(
