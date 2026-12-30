@@ -14,6 +14,7 @@ on:
       - 'scripts/run-cross-repo-tests.sh'
       - 'ci/lib/recorder-lock-sibling.sh'
       - 'ci/test/build-recorder-siblings.sh'
+      - '.github/actions/build-recorder-sibling/action.yml'
       - '.github/workflows/cross-repo-tests.yml'
   push:
     branches: [main, dev, stable]
@@ -28,6 +29,7 @@ on:
       - 'scripts/run-cross-repo-tests.sh'
       - 'ci/lib/recorder-lock-sibling.sh'
       - 'ci/test/build-recorder-siblings.sh'
+      - '.github/actions/build-recorder-sibling/action.yml'
       - '.github/workflows/cross-repo-tests.yml'
   workflow_dispatch:
     inputs:
@@ -595,16 +597,138 @@ jobs:
           submodules: "false"
           gh-token: ${{ steps.late_token.outputs.token }}
 
-      - name: Build recorder siblings
-        # Each recorder is built in its own dev shell with its own `just`
-        # targets; codetracer's shell only supplies direnv and just.
-        env:
-          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-        # The recorders' own shells are entered from inside this one, so the
-        # limit goes through the environment.
-        run: |
-          export NIX_CONFIG="${NIX_CONFIG:-}"$'\n''max-jobs = 3'$'\n''cores = 4'
-          nix develop .#devShells.x86_64-linux.full --command just build-recorder-siblings
+      # Each recorder is built in its own dev shell with its own `just` targets,
+      # one step each, with a new token at the start of each. The list is the
+      # justfile's `recorder_siblings` (ci/test/dev-shell-contract-compilers-test.sh).
+      - name: Build codetracer-cairo-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-cairo-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-circom-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-circom-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-leo-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-leo-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-cardano-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-cardano-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-solana-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-solana-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-fuel-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-fuel-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-php-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-php-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-evm-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-evm-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-flow-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-flow-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-miden-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-miden-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-move-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-move-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-polkavm-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-polkavm-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
+
+      - name: Build codetracer-ton-recorder
+        uses: ./.github/actions/build-recorder-sibling
+        with:
+          recorder: codetracer-ton-recorder
+          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
+          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
+          repositories: |
+            codetracer-native-recorder
+            codetracer-rr
 
       - name: Run recorder integration tests
         # Graceful skipping OFF (the recipe sets it): every recorder these tests
