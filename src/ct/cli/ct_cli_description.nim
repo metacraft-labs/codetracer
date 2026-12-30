@@ -186,11 +186,11 @@ cliConfiguration(CtCli, "ct", exported = true):
       flag ciStartBranch is Option[string], perSource = [cli = "branch"], help = "Git branch name " & "(auto-detected if omitted)", env = ["BRANCH"]
       flag ciStartBaseCommit is Option[string], perSource = [cli = "base-commit"], help = "Base commit SHA " & "for diffing", env = ["BASE_COMMIT"]
       flag ciStartLabel is Option[string], perSource = [cli = "label"], help = "Human-readable label " & "for the run", env = ["LABEL"]
-      boolFlag ciStartMonitorProcesses is bool, perSource = [cli = "monitor-processes"], default = false, help = "Enable BPF process " & "tree monitoring", env = ["MONITOR_PROCESSES"]
+      boolFlag ciStartMonitorProcesses is bool, perSource = [cli = "monitor-processes"], default = false, help = MonitorProcessesHelp, env = ["MONITOR_PROCESSES"]
     subcmd "attach":
       pos ciAttachRunId is string, help = "Run ID to attach to", env = ["CIATTACHRUNID"]
     subcmd "exec":
-      boolFlag ciExecMonitorProcesses is bool, perSource = [cli = "monitor-processes"], default = false, help = "Enable BPF-based " & "process tree monitoring", env = ["MONITOR_PROCESSES"]
+      boolFlag ciExecMonitorProcesses is bool, perSource = [cli = "monitor-processes"], default = false, help = MonitorProcessesHelp, env = ["MONITOR_PROCESSES"]
       boolFlag ciExecRecord is bool, perSource = [cli = "record"], default = false, help = "Record the command with " & "ct record and upload " & "the recording to the CI run", env = ["RECORD"]
       pos ciExecProgram is string, help = "Command to execute", env = ["CIEXECPROGRAM"]
       pos ciExecArgs is seq[string], repeated = true, required = false, help = "Arguments for " & "the command", env = ["CIEXECARGS"]
@@ -202,7 +202,7 @@ cliConfiguration(CtCli, "ct", exported = true):
       flag ciRunBranch is Option[string], perSource = [cli = "branch"], help = "Git branch name " & "(auto-detected if omitted)", env = ["BRANCH"]
       flag ciRunBaseCommit is Option[string], perSource = [cli = "base-commit"], help = "Base commit SHA " & "for diffing", env = ["BASE_COMMIT"]
       flag ciRunLabel is Option[string], perSource = [cli = "label"], help = "Human-readable label " & "for the run", env = ["LABEL"]
-      boolFlag ciRunMonitorProcesses is bool, perSource = [cli = "monitor-processes"], default = false, help = "Enable BPF process " & "tree monitoring", env = ["MONITOR_PROCESSES"]
+      boolFlag ciRunMonitorProcesses is bool, perSource = [cli = "monitor-processes"], default = false, help = MonitorProcessesHelp, env = ["MONITOR_PROCESSES"]
       boolFlag ciRunRecord is bool, perSource = [cli = "record"], default = false, help = "Record the command with " & "ct record and upload " & "the recording to the CI run", env = ["RECORD"]
       pos ciRunProgram is string, help = "Command to execute", env = ["CIRUNPROGRAM"]
       pos ciRunArgs is seq[string], repeated = true, required = false, help = "Arguments for " & "the command", env = ["CIRUNARGS"]
