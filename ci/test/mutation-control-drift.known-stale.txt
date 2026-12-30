@@ -1563,3 +1563,8 @@ src/frontend/gpui/tests/plat44-editing-mutation-control.sha256	src/frontend/gpui
 # 2026-12-30, a plugin's Markdown link of any other scheme goes nowhere:
 # plat3-vocabulary owes the arms on web_binding.nim.
 src/frontend/tui/tests/plat3-vocabulary-mutation-control.sha256	src/frontend/view_vocabulary/web_binding.nim	7ef6f088197c2618973d4378acc11c1a1441b94a83b0b0efc281ce25f20671da	7774994ecb01424c8387eb8820cec3dec63d160c097235d598be75a0f5c9d79c
+
+# 2026-12-30, the suite follows the rule that a replaced load's answer is never
+# applied: plat29-async owes a full grade. The seven arms whose killer is in this
+# suite were run against it one at a time, and each was killed by its named case.
+src/frontend/viewmodel/tests/unit/plat29-async-mutation-control.sha256	src/frontend/tests/locals_answer_identity_test.nim	a55a908b3b4e9977748e7b300e1700a95b2502b6ee70fd9484eddea762ecc9dc	70020899119c51074a8bc4132499e849fca2685cef7d5bb9ebc12612cb5aea96
