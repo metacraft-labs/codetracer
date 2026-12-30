@@ -152,7 +152,7 @@ const FIXTURES: readonly Fixture[] = [
   {
     name: "cell history",
     markup: `
-      <div class="cell-history-component isonim-cell-history">
+      <div class="cell-history-component isonim-cell-history" data-empty="true">
         <div class="cell-history-header" style="display: none;"><div class="cell-history-header-left"><span class="cell-history-cell">No cell selected</span></div><div class="cell-history-live-swatch"></div></div>
         <div class="cell-history-empty" style="display: block;">Click a terminal cell</div>
         <div class="cell-history-list"></div>

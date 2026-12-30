@@ -152,9 +152,13 @@ proc renderCellHistoryPanel*[R, N](
       r.appendChild(meta, r.createTextNode(fgHex & " / " & bgHex))
       r.appendChild(liveBadge, meta)
 
-  # Reactive empty hint
+  # Reactive empty hint. The panel carries the state as `data-empty` too:
+  # the stylesheet collapses the list on it, not on the inline `display`, so
+  # writing a style does not re-check a `:has()` (css-has-invalidation).
   createRenderEffect proc() =
-    r.setStyle(emptyEl, "display", displayIf(vm.showsEmptyHint()))
+    let shows = vm.showsEmptyHint()
+    r.setStyle(emptyEl, "display", displayIf(shows))
+    r.setAttribute(panel, "data-empty", if shows: "true" else: "false")
 
   # ONE MESSAGE IN AN EMPTY PANEL (D-78, part89). Until a cell is picked the
   # header would only say "No cell selected" above the centred "Click a

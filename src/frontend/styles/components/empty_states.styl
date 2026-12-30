@@ -198,8 +198,8 @@
   align-items: center
 
 .pixel-history-component:has(.pixel-history-empty) > .pixel-history-list,
-.point-list-component:has(> .point-list-empty:not([style*="none"])) > .point-list-items,
-.build-panel:has(> .build-empty:not([style*="none"])) > .build-output-container
+.point-list-component[data-empty="true"] > .point-list-items,
+.build-panel[data-empty="true"] > .build-output-container
   flex: 0 0 0
   // BUILD's output area is also `height: 100%` (#build), and empty here.
   height: 0
@@ -349,7 +349,7 @@ table:has(> tbody > tr > .dataTables_empty)
   padding-top: 0
   padding-bottom: 0
 
-.isonim-cell-history.cell-history-component:has(> .cell-history-empty:not([style*="none"])) > .cell-history-list
+.isonim-cell-history.cell-history-component[data-empty="true"] > .cell-history-list
   flex: 0 0 0
 
 // - Sequence Diagram: the message is drawn inside the diagram's scrolling

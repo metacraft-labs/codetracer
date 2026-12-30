@@ -25,7 +25,7 @@ import ../../viewmodels/[
 import ../../views/[isonim_terminal_output_view, isonim_cell_history_view]
 
 # Single-line declaration read by `ci/lib/run-nim-test-lane.sh`.
-const ExpectedAssertions = 341
+const ExpectedAssertions = 343
 
 var countedAssertions = 0
 
@@ -578,6 +578,8 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
       onShowValueOrigin = proc(idx: int) =
         inc originClicks
         discard cellVm.showValueOriginForEntry(idx, originVm))
+    # No cell picked yet: the panel says so for the stylesheet (data-empty).
+    ck cellPanel.attributes.getOrDefault("data-empty", "") == "true"
 
     # Unified scrubber bar controls (zero top toolbar, zero emoji, bespoke SVG icons!)
     ck findAllByAttr(termPanel, "data-view", "screen").len == 1
@@ -644,6 +646,7 @@ suite "Terminal Output & Cell History IsoNim DOM Views (MockRenderer)":
     ck "Event 0 · Cell (0, 1)" in collectText(cellPanel)
     let histRows = findAllByClass(cellPanel, "cell-history-entry")
     ck histRows.len >= 1
+    ck cellPanel.attributes.getOrDefault("data-empty", "") == "false"
     ck "ct_drop_overlay_split_rect:46" in collectText(cellPanel)
     ck "drop_overlay_leaf.nim" in collectText(cellPanel)
     ck findAllByClass(cellPanel, "cell-history-kind-chip").len >= 1

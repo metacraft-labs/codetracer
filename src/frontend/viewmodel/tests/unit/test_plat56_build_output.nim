@@ -58,7 +58,7 @@ template ck(condition: untyped) =
   inc asserted
   check condition
 
-const ExpectedAssertions = 205
+const ExpectedAssertions = 207
 
 proc newVM(): BuildVM = createBuildVM(nil)
 
@@ -329,11 +329,13 @@ suite "the desktop's view draws the runs":
       ck empty.len == 1
       ck textOf(empty[0]) == BuildIdleText
       ck empty[0].style("display") == "block"
+      ck panel.attr("data-empty") == "true"
       vm.beginBuild(Plat56FailCommand, 1.0)
       vm.feedAll(Plat56FailTranscript)
       vm.feedAll(@["<b onclick=go>bold</b>"], isStdout = true)
       vm.finishBuild(1, 2.0)
       ck empty[0].style("display") == "none"
+      ck panel.attr("data-empty") == "false"
       let header = allByClass(panel, "build-header")
       ck header.len == 1
       ck header[0].attr("class") == "build-header build-failed"

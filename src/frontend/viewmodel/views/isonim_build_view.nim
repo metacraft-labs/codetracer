@@ -11,7 +11,7 @@
 ## fold what passed, open what broke". The structure (the Playwright contract
 ## in ``src/tests/gui/page-objects/panes/build/build-pane.ts``):
 ##
-##   div.build-panel
+##   div.build-panel[data-empty="true" while there is no build]
 ##     div.build-header[.build-failed | .build-succeeded | .build-cancelled]
 ##       div.build-verdict
 ##         span.build-verdict-icon.build-icon--{state}
@@ -440,9 +440,11 @@ proc renderBuildPanel*[R, N](r: R; vm: BuildVM): N =
   createRenderEffect proc() =
     let shown = vm.shownSnapshot()
     discard vm.folds.val
-    r.setStyle(empty, "display",
-               (if shown.status == bsIdle and shown.output.len == 0: "block"
-                else: "none"))
+    let idle = shown.status == bsIdle and shown.output.len == 0
+    r.setStyle(empty, "display", (if idle: "block" else: "none"))
+    # The stylesheet keys the empty layout on this, not on the inline
+    # `display` (css-has-invalidation).
+    r.setAttribute(panel, "data-empty", if idle: "true" else: "false")
     r.clearChildren(output)
     hasLive = false
     let steps = shown.buildSteps
