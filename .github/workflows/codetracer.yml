@@ -886,7 +886,8 @@ jobs:
         env:
           CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
-        run: nix develop . --command just test-reprobuild-hcr-mcr-dap
+        # This step once printed nothing for 26 minutes until the job's limit.
+        run: bash ci/lib/stop-when-quiet.sh 20 nix develop . --command just test-reprobuild-hcr-mcr-dap
 
       - name: Run Reprobuild HCR in CodeTracer test (macOS arm64)
         # This dev shell has nim: without the first line the debug server's
@@ -894,7 +895,7 @@ jobs:
         env:
           CODETRACER_DB_BACKEND_SKIP_DIRENV: "1"
           CT_EMULATOR_EXTRA_NIM_PATHS: ${{ github.workspace }}/libs/nim-stew/stew:${{ github.workspace }}/libs/nim-stew:${{ github.workspace }}/libs/nim-result
-        run: nix develop . --command just test-reprobuild-hcr-in-codetracer
+        run: bash ci/lib/stop-when-quiet.sh 20 nix develop . --command just test-reprobuild-hcr-in-codetracer
 
       - name: Clear this job's build folders
         if: always()
