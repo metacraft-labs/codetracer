@@ -41,13 +41,15 @@ proc onStarted*(sender: js, response: js) {.async.} =
   # whenever the file changes.
   startKeybindings()
   tellRunningEdit()
-  # A window opened after startup answers its own handshake, and is sent its
-  # session then (`window.windowAnswersStarted`); the startup's window goes on
-  # below.
-  if windowAnswersStarted():
+  # Every page answers its own handshake. A window opened after startup, or a
+  # page reloaded after it, is sent its session then; the answer of the
+  # startup's window — its first page, or one that reloaded while the startup
+  # still waited — is the startup's, which goes on below and sends that page
+  # everything (`window.answerIsStartups`).
+  if not answerIsStartups():
     return
+  startedReceived = true
   if not startedFuture.isNil:
-    startedReceived = true
     startedFuture()
 
     echo "Trying to send acp msg"
@@ -65,6 +67,12 @@ const StartupAnnouncesAtStart = defined(server)
 
 proc started*: Future[void] =
   var future = newPromise() do (resolve: (proc: void)):
+    if startedReceived:
+      # Already answered: a page that reloaded while the startup was still
+      # starting its replay answered its own handshake before the startup
+      # asked, and answers only once.
+      resolve()
+      return
     if startedFuture.isNil:
       startedFuture = resolve
     mainWindow.webContents.send "CODETRACER::started", js{}
