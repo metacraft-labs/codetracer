@@ -203,7 +203,8 @@ proc nimSourceCandidate(program: string): cstring =
   let buildSourcesPath = program & ".ct-build-sources.json"
   if fileExistsHere(buildSourcesPath):
     try:
-      let listing = ctAwaitSync(ctPlatform().fs.readText(buildSourcesPath)).valueOrRaise
+      # A list that cannot be read is empty text here, which does not parse.
+      let listing = ctAwaitSync(ctPlatform().fs.readText(buildSourcesPath)).valueOr("")
       let sources = cast[seq[cstring]](JSON.parse(cstring(listing)))
       for source in sources:
         if ($source).endsWith(".nim") and fileExistsHere($source):
