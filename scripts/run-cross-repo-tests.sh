@@ -16,6 +16,7 @@
 #   calltrace-jump-rr  Run the native rr/Delve call-trace and low-level listing tests
 #               (native_calltrace_jump_test, its `_rr_` tests; its MCR ones run
 #               in mcr-dap-flow)
+#   rr-pause    Run the tests of DAP pause on an rr replay (rr_pause_test)
 #
 # Selectors (backend-manager tests, need ct-native-replay + replay-server):
 #   backend-manager-rr  Run backend-manager's rr tests (real_recording_integration):
@@ -147,13 +148,13 @@ expand_selectors() {
 	for sel in "${SELECTORS[@]}"; do
 		case "$sel" in
 		all)
-			expanded+=(nim-flow rust-flow go-flow lean-flow origin-rr origin-rr-smoke calltrace-jump-rr backend-manager-rr c-flow cpp-flow d-flow pascal-flow)
+			expanded+=(nim-flow rust-flow go-flow lean-flow origin-rr origin-rr-smoke calltrace-jump-rr rr-pause backend-manager-rr c-flow cpp-flow d-flow pascal-flow)
 			;;
-		nim-flow | rust-flow | go-flow | lean-flow | origin-rr | origin-rr-smoke | calltrace-jump-rr | backend-manager-rr | c-flow | cpp-flow | d-flow | pascal-flow)
+		nim-flow | rust-flow | go-flow | lean-flow | origin-rr | origin-rr-smoke | calltrace-jump-rr | rr-pause | backend-manager-rr | c-flow | cpp-flow | d-flow | pascal-flow)
 			expanded+=("$sel")
 			;;
 		*)
-			die "Unknown selector: $sel (valid: nim-flow, rust-flow, go-flow, lean-flow, origin-rr, origin-rr-smoke, calltrace-jump-rr, backend-manager-rr, c-flow, cpp-flow, d-flow, pascal-flow, all)"
+			die "Unknown selector: $sel (valid: nim-flow, rust-flow, go-flow, lean-flow, origin-rr, origin-rr-smoke, calltrace-jump-rr, rr-pause, backend-manager-rr, c-flow, cpp-flow, d-flow, pascal-flow, all)"
 			;;
 		esac
 	done
@@ -558,7 +559,7 @@ fi
 # Returns "db-backend" or "rr-backend" depending on where the test lives
 selector_test_location() {
 	case "$1" in
-	nim-flow | rust-flow | go-flow | lean-flow | origin-rr | origin-rr-smoke | calltrace-jump-rr) echo "db-backend" ;;
+	nim-flow | rust-flow | go-flow | lean-flow | origin-rr | origin-rr-smoke | calltrace-jump-rr | rr-pause) echo "db-backend" ;;
 	backend-manager-rr) echo "backend-manager" ;;
 	c-flow | cpp-flow | d-flow | pascal-flow) echo "rr-backend" ;;
 	*) die "Unknown selector: $1" ;;
@@ -575,6 +576,7 @@ selector_to_test_name() {
 	origin-rr) echo "rr::test_origin_rr" ;;
 	origin-rr-smoke) echo "test_origin_rr_smoke" ;;
 	calltrace-jump-rr) echo "_rr_" ;;
+	rr-pause) echo "pause" ;;
 	*) die "Unknown db-backend selector: $1" ;;
 	esac
 }
@@ -729,6 +731,8 @@ run_test() {
 		local -a cargo_test_args=("$test_name")
 		if [[ $selector == calltrace-jump-rr ]]; then
 			cargo_test_args=(--test native_calltrace_jump_test "$test_name")
+		elif [[ $selector == rr-pause ]]; then
+			cargo_test_args=(--test rr_pause_test "$test_name")
 		fi
 
 		env_vars+=("CT_NATIVE_REPLAY_PATH=$CT_NATIVE_REPLAY_PATH")
@@ -746,10 +750,10 @@ run_test() {
 			log "$selector: no $test_name test ran; refusing to report it as passed"
 			exit_code=1
 		fi
-		# The same for the native call-trace/listing tests, whose names carry the filter
+		# The same for the native call-trace/listing and pause tests, whose names carry the filter
 		# in the middle and whose output interleaves with the `test` lines, so
 		# it is read from the binaries' summaries instead.
-		if [[ $selector == calltrace-jump-rr && $exit_code -eq 0 ]] &&
+		if [[ $selector =~ ^(calltrace-jump-rr|rr-pause)$ && $exit_code -eq 0 ]] &&
 			! grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log_file"; then
 			log "$selector: no $test_name test ran; refusing to report it as passed"
 			exit_code=1
