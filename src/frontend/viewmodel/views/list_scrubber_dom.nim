@@ -62,11 +62,6 @@ when defined(js):
         ## Optional, with `firstVisible`: how many rows show.
       jumpTo*: proc(row: int)
         ## Optional: bring `row` to the top of the view, for such a container.
-      onSeek*: proc(absoluteRow: int)
-        ## Optional: seek the replay to the event at `absoluteRow` (absolute
-        ## index in the full population). Called on each drag move and on a
-        ## track click, so the scrubber drives the debug cursor — not just
-        ## the view's scroll position.
       visibleHeight*: proc(): int
         ## Optional: how much of the container is not covered by the pane's
         ## own chrome (the event log's footer overlaps its body) — the track
@@ -294,12 +289,10 @@ when defined(js):
                            firstVisible: proc(): int = nil;
                            visibleRows: proc(): int = nil;
                            jumpTo: proc(row: int) = nil;
-                           visibleHeight: proc(): int = nil;
-                           onSeek: proc(absoluteRow: int) = nil): ListScrubberDom =
+                           visibleHeight: proc(): int = nil): ListScrubberDom =
     ## Draw a scrubber over `container` inside `host`, and route its presses.
-    ## `onSeek`, when provided, is called with the absolute row index on every
-    ## drag-move and on a track click, so the caller can seek the replay cursor
-    ## in addition to scrolling the view.
+    ## It moves the view, never the debugger (Scrollbar-Scrubbers.md §3,
+    ## point 5): moving the recording position is a press on a row.
     let s = ListScrubberDom(container: container, host: host, total: total,
                             current: current, rowHeight: rowHeight,
                             totalKnown: (if totalKnown.isNil:
@@ -307,7 +300,6 @@ when defined(js):
                                          else: totalKnown),
                             firstVisible: firstVisible,
                             visibleRows: visibleRows, jumpTo: jumpTo,
-                            onSeek: onSeek,
                             visibleHeight: visibleHeight)
     container.addClassJs("ct-scrubbed")
     host.setStyleJs("position", "relative")
@@ -334,12 +326,6 @@ when defined(js):
       # where on the thumb it was grabbed.
       let p = s.projection(m)
       s.moveViewTo(p.model.dragTo(y / float(h)), p.physical)
-      # Seek the replay to the event under the pointer, not just scroll the
-      # view.  `y + grab` recovers the pointer's raw Y (before grab is
-      # subtracted), i.e. the fraction the pointer is at on the track.
-      if not s.onSeek.isNil:
-        let pointerFraction = trackFractionAt(int(y + grab), h)
-        s.onSeek(p.model.rowAtFraction(pointerFraction))
     onUp = proc(ev: JsObject) =
       s.dragging = false
       unlistenDoc("mousemove", onMove)
@@ -363,9 +349,7 @@ when defined(js):
         # §3.2: a click on the track JUMPS there (the row at the fraction
         # centred), instead of the platform's page-by-page step.
         let f = trackFractionAt(int(y), h)
-        s.moveViewTo(p.model.clickAt(f), p.physical)
-        if not s.onSeek.isNil:
-          s.onSeek(p.model.rowAtFraction(f)))
+        s.moveViewTo(p.model.clickAt(f), p.physical))
     container.listen("scroll", proc(ev: JsObject) = s.refresh())
     # The total and "now" change without a scroll (a filter, a move): the
     # track follows them.

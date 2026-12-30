@@ -375,9 +375,6 @@ export default defineConfig({
       // Scratchpad hover-button tests require the add-to-scratchpad button to be
       // implemented in the Variables pane (currently only in tooltip/flow mode)
       "**/scratchpad/scratchpad-pane.spec.ts",
-      // Scrollbar scrubber seek-on-drag tests are marked intentionally failing in
-      // the spec comment: the implementation only scrolls, not seeks
-      "**/scrollbar/event-log-scrubber-drag.spec.ts",
       // Agent Harbor inbox tests require FAKE_INBOX_HARBOR_CLI (a Nim binary
       // built by scripts/test-agent-harbor-inbox-gui.sh), not available on dev machines
       "**/session-chrome/agent-harbor-inbox.spec.ts",
