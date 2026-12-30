@@ -1046,11 +1046,15 @@
           '';
         };
 
-        # tree-sitter-nim's generated parser, built ONCE and substituted from
-        # the cache. `src/parser.c` (and `src/node-types.json`) are generated
-        # from `grammar.js` and never committed, so every fresh checkout --
-        # every CI runner's dev shell, and db-backend's and backend-manager's
-        # builds -- ran `tree-sitter generate`: about 6 minutes at a 7.6 GB
+        # tree-sitter-nim's generated parser, unpacked from the copy in
+        # ./tree-sitter-nim-parser (update.sh there renews it). Generating it
+        # needs more memory than a 10 GiB runner has, and a job that cannot
+        # read our cache would generate it itself.
+        # `src/parser.c` (and `src/node-types.json`) are generated
+        # from `grammar.js` and not in the grammar's own repository, so every
+        # fresh checkout -- every CI runner's dev shell, and db-backend's and
+        # backend-manager's builds -- ran `tree-sitter generate`: about 6
+        # minutes at a 7.6 GB
         # peak RSS on each garm shard of run 44269676398, over a third of the
         # runner's 20 GiB cap. Its only inputs are the grammar and the CLI:
         # `grammar.js` (which `require`s nothing), `tree-sitter.json` and
@@ -1100,7 +1104,24 @@
               echo "the fetched tree-sitter-nim has no grammar.js" >&2
               exit 1
             }
-            tree-sitter generate
+            # What a generated parser depends on. The repository's copy is used
+            # only when all of it is the same; anything else generates.
+            {
+              for f in grammar.js tree-sitter.json package.json; do
+                if [ -e "$f" ]; then sha256sum "$f"; fi
+              done
+              tree-sitter --version
+            } >generated-from.txt
+            if cmp -s generated-from.txt ${./tree-sitter-nim-parser/generated-from.txt}; then
+              mkdir -p src
+              xz -dc ${./tree-sitter-nim-parser/parser.c.xz} >src/parser.c
+              xz -dc ${./tree-sitter-nim-parser/node-types.json.xz} >src/node-types.json
+              echo repository >origin
+            else
+              echo "the repository's parser is of another grammar or tree-sitter: generating (8 GB, several minutes)"
+              tree-sitter generate
+              echo generated >origin
+            fi
             runHook postBuild
           '';
           installPhase = ''
@@ -1109,6 +1130,7 @@
             cp src/parser.c src/node-types.json $out/src/
             sha256sum grammar.js | cut -d' ' -f1 >$out/grammar.js.sha256
             tree-sitter --version >$out/tree-sitter.version
+            cp generated-from.txt origin $out/
             runHook postInstall
           '';
         };

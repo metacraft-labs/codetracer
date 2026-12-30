@@ -6,7 +6,7 @@
 # Every fresh checkout used to run `tree-sitter generate` for
 # libs/tree-sitter-nim/src/parser.c (about 6 minutes at a 7.6 GB peak on each
 # garm shard of run 44269676398). The tree-sitter-nim-parser package now
-# generates it once and the dev shells copy it
+# unpacks the repository's copy and the dev shells use that
 # (non-nix-build/ensure_tree_sitter_nim_parser.sh). This holds:
 #   * the package was generated from the checkout's grammar.js (its recorded
 #     sha256), with the tree-sitter CLI the dev shells carry;
@@ -17,6 +17,7 @@
 #     regenerated rather than shadowed by a stale copy;
 #   * without submodules the package and the dev shell still evaluate, and
 #     the shell names the package either way;
+#   * the package unpacks the repository's copy instead of generating;
 #   * the package fetches the grammar at the submodule's gitlink.
 # Run by ci/lint/nix.sh.
 set -euo pipefail
@@ -47,6 +48,10 @@ nix build --no-link "$(dirname "$(dirname "$cli")")" "$(dirname "$node_bin")" >/
 [ -x "$node_bin/node" ] || fail "no node at ${node_bin}: the comparison below cannot run"
 
 grammar=libs/tree-sitter-nim/grammar.js
+# A package that generates needs more memory than a 10 GiB runner has.
+check "the package unpacks the repository's copy of the parser" \
+	"the repository's copy is of another grammar or tree-sitter: run nix/packages/tree-sitter-nim-parser/update.sh and commit" \
+	test "$(<"$pkg/origin")" = repository
 check "the package was generated from the checkout's grammar.js" \
 	"the package's grammar.js.sha256 is not the checkout's" \
 	test "$(<"$pkg/grammar.js.sha256")" = "$(sha256sum "$grammar" | cut -d' ' -f1)"

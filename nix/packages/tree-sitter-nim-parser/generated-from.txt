@@ -1,0 +1,4 @@
+796f5208850dd3afbaf4bfecbf73fc13ec8f08b4c01d802dcc27778d35c46f01  grammar.js
+f39e8928d279339f88a0ae581c8f5f9002e6d003b9aff1dea465fbb007bda02b  tree-sitter.json
+75e4f6c94acf86886db83379c218473da048d09a0676c8041c3f68dba5d19d48  package.json
+tree-sitter 0.25.10
