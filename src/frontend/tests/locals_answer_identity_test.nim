@@ -92,7 +92,8 @@ from ../viewmodel/viewmodels/state_vm import addWatch, removeWatch
 import ../viewmodel/store/replay_data_store
 import ../viewmodel/session_vm
 import ../viewmodel/sdk/[debugger_session, trace_source]
-from ../viewmodel/sdk/stop_loader import claimLocalsLoading
+from ../viewmodel/sdk/stop_loader import claimLocalsLoading, createStopLoader,
+  loadStop, spLocals
 from ../viewmodel/store/types as store_types import nil
 import ../viewmodel/editor/reconcile
 import isonim/core/signals
@@ -486,6 +487,32 @@ proc sessionChecks() {.async.} =
     # A real move afterwards is asked about, once.
     moveTo(900, 90)
     ck newSince(base).len == 1
+
+  endCase()
+  beginCase("a hand-driven loader's answer for a stop left behind is dropped")
+  block:
+    # A loader that does not follow the debugger: no move replaces its load,
+    # so its answer does reach the store, and the stop it was asked at is all
+    # that tells it from an answer for the stop the debugger is at now.
+    moveTo(1000, 100)
+    let base = localsRequests().len
+    let byHand = createStopLoader(session.session, {spLocals})
+    byHand.loadStop()
+    let asked = newSince(base)
+    ck asked.len == 1 and ticksOf(asked[0]) == 1000
+    moveTo(1100, 110)
+    let atStop11 = newSince(base + 1)
+    ck atStop11.len == 1 and ticksOf(atStop11[0]) == 1100
+    let droppedBefore = dropped()
+    deliver(localsAnswer(seqOf(asked[0]), 100))
+    await settle()
+    ck "initial_shield=100" notin shown()
+    ck dropped() - droppedBefore == 1
+    # The answer for the stop the debugger is at is drawn all the same.
+    deliver(localsAnswer(seqOf(atStop11[0]), 110))
+    await settle()
+    ck shown() == @["initial_shield=110"]
+    ck dropped() - droppedBefore == 1
 
   endCase()
   beginCase("every move the State component is handed completes")
