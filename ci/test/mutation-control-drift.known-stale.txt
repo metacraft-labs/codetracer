@@ -736,7 +736,6 @@ src/common/terminal_graphics/plat15-visual-mutation-control.sha256	src/frontend/
 src/common/terminal_graphics/plat15-visual-mutation-control.sha256	src/frontend/tui/app/views/frame_viewer.nim	a12d8b9f8937e53a028dede2c18c159ebdf9b0d243da39de2cbc9cfbef8b0fd4	c24ed158dc156527812db247f021a59204f35407f53dcb31d469e92e9199ab58
 src/frontend/gpui/tests/gpui-plugins-mutation-control.sha256	src/frontend/host/plugin_processes.nim	9879f05fc67a2041642f9a5ad036906274331f33a0adb97ac4a9a15333aa0cab	852a3852495a7d7d5e0ba1380628b617204e92277681a241fe2b463f01815593
 src/frontend/gpui/tests/gpui-visualiser-mutation-control.sha256	src/frontend/gpui/main.nim	b75aacb92d8354abde86ff9da15afd7504868a9b845f924377c92b81849061bf	dce15bb1f5a1dc324b13b15620c6558c91ec21cb664832741cb9059391d369ad
-src/frontend/gpui/tests/plat20-mutation-control.sha256	src/frontend/tui/app/layout/binding.nim	49103ace030e0020ebb16a9f14e6b4b91db86377d8d88e875d6824a5ba5ba828	937f5ccfde113ac7f97367575e1cc7ec2a24da64318ac27327d5657ab39d9039
 src/frontend/gpui/tests/plat37-window-mutation-control.sha256	src/frontend/gpui/chrome.nim	0587764dba7f18066eeb0ff826504824bdad1db9b8e8ae07c3054fa3c7d90be8	5c87e8aabacc4622af77524b91633d103f4ae9b405f47db180c19ddfc3c4c059
 src/frontend/gpui/tests/plat37-window-mutation-control.sha256	src/frontend/gpui/tests/test_gpui_window_frame.nim	40f5de09b1e97db5d711bbbc47ea609c1b675e2f73e2a80c8adb382d3f709677	f4f3f7dff181a4cf21e80824afcaf199d690e42e9e1939d2bd51f4473689bd0c
 src/frontend/tests/plat67-large-file-mutation-control.sha256	src/frontend/tests/shared_editor_chromium_test.nim	2cba07f78a508597512ce648ef10eaededcb5ad939b53166a54168dde0664656	142ccab07cd2dda65f2da29fc03a652c7c8fa8e5885012136843da64be63c77e
@@ -1370,7 +1369,7 @@ ci/test/plat70i-fit-mutation-control.sha256	src/frontend/viewmodel/views/table_f
 src/common/terminal_graphics/plat14-image-mutation-control.sha256	src/frontend/tui/app/cli.nim	d3327df7945cbf8d56a24efac2a5c695c80e7d65c8c1fe76fa4f1c2913bb4e17	eaeb7710da152abe3b2c98c10b574d0dc1f7bc3929a87332921276ada37cb7b5
 src/frontend/gpui/tests/gpui-plugins-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	01339eefad5bd69ad25443a41990aab6bc74151f220032a9358ae83ddba9e91d	c9f4e506d692692a7808e7bb2f880ddf41b2002e0c4d1f7ceeef82fe1c18762b
 src/frontend/gpui/tests/gpui-visualiser-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	01339eefad5bd69ad25443a41990aab6bc74151f220032a9358ae83ddba9e91d	c9f4e506d692692a7808e7bb2f880ddf41b2002e0c4d1f7ceeef82fe1c18762b
-src/frontend/gpui/tests/plat20-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	01339eefad5bd69ad25443a41990aab6bc74151f220032a9358ae83ddba9e91d	c9f4e506d692692a7808e7bb2f880ddf41b2002e0c4d1f7ceeef82fe1c18762b
+src/frontend/gpui/tests/plat20-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	adfc6dc6ec277641c53498428f6738a50b6fa4b1d408e88039cd744a6fdc0036	c9f4e506d692692a7808e7bb2f880ddf41b2002e0c4d1f7ceeef82fe1c18762b
 src/frontend/gpui/tests/plat22-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	01339eefad5bd69ad25443a41990aab6bc74151f220032a9358ae83ddba9e91d	c9f4e506d692692a7808e7bb2f880ddf41b2002e0c4d1f7ceeef82fe1c18762b
 src/frontend/gpui/tests/plat35-visual-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	01339eefad5bd69ad25443a41990aab6bc74151f220032a9358ae83ddba9e91d	c9f4e506d692692a7808e7bb2f880ddf41b2002e0c4d1f7ceeef82fe1c18762b
 src/frontend/gpui/tests/plat85-keyed-redraw-mutation-control.sha256	src/frontend/gpui/app/leaves.nim	01339eefad5bd69ad25443a41990aab6bc74151f220032a9358ae83ddba9e91d	c9f4e506d692692a7808e7bb2f880ddf41b2002e0c4d1f7ceeef82fe1c18762b
@@ -1447,27 +1446,20 @@ src/frontend/tui/tests/plat54-agent-activity-mutation-control.sha256	.github/wor
 # The stop loader's per-pane async values (stop_loader.nim, the store's answer-rule
 # doc in replay_data_store.nim, test_stop_loader.nim, and the hsf-sdk arms R and LC
 # re-aimed); these re-grades are owed.
-src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/sdk/stop_loader.nim	f5236a75d8b322044be8b35b71b7ce0b0be4af2afee8f8ddb8b22a93f5c6f00b	2468512453f9f6633c8c3e90a139193b612404ab3d06fdadc12c27d0b1638e8d
-src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/store/replay_data_store.nim	69469d9fcd9c7c358d2e612c03ce9c66477f26f213f4203ce1aff6eb36effae9	c6e412f8258e3b71fd4d1ba5505298dfbb8548cc0206ace8f5b968885742b581
-src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_stop_loader.nim	d3f4a9fdce1354aeb0b78af49b823c0bad84a9fae3a07aa5a3484896a1f161a9	728fc7db1a897a55271fe79c35c912b0707ad2cdfbaedccf6fe263d6ddb16be7
 # The transactions table and the keymaps out of the SDK facade
 # (editor/operations.nim builds its vocabulary on first use, event_log_vm.nim
 # loses the typed transactions table, keymap_router.nim routes pointer gestures
 # through the shipped pointer rows); these re-grades are owed.
-src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/event_log_vm.nim	f9b22e62a1b608181eb779f14d778df4ef9f76f0faab842904e54d07ff68b338	e4ee77a29c0eb9fbdb404ca8e7491f3ec2d023616660bafbdc98aa6644257306
 # # The stop loader and the flow window let a raising transport's error reach the host again (each pane runs its error path, and loadStop raises it); the arms whose needles sit in these subjects owe a re-grade.
-src/frontend/viewmodel/tests/unit/hsf-sdk-mutation-control.sha256	src/frontend/viewmodel/viewmodels/flow_vm.nim	8d940c115057aa0f0d9523d8f0107205b8b711df85ad51ae163f2630b217842f	d975200b8c8616a82593cb5e4ef9a40312f56c1447029a3851fdbad5c38d7ca2
 # The facade change (keymaps and transactions out of the SDK facade) re-recorded these
 # controls' digests without a re-grade; the parent digests are restored and the
 # controls are owed until re-graded.
 ci/test/plat70c-find-mutation-control.sha256	src/frontend/viewmodel/keymap/vim_keymap.nim	8e40f5491c1b8bae589feb6917fc32386ed71c4efb7147a3faf278d274689736	b703cb05070fd4f42d704f3751e49d3e14cc891c7f5961fb58fc5f1f1c2adbd1
 ci/test/plat70c-find-mutation-control.sha256	src/frontend/viewmodel/keymap/kakoune_keymap.nim	9f7f54a15e453c3c646234e9a4ec13268d8395698dfae3bc09975a3c5f85814a	79642d74e39062eb3ed0d1a721b74197824bb3f8a148210228def2b353fca92c
 src/frontend/viewmodel/tests/unit/plat68-keymaps-mutation-control.sha256	src/frontend/viewmodel/keymap/keymap_router.nim	5aa56d7fc405efc67a11f057aa79cfdbfb817022055c34f6f5712254138ff772	82cc80c7ffbf8ec765a1acc5489ddfa29ac2999617aa64391b5d09f7896ff541
-src/frontend/viewmodel/tests/unit/plat8-io-mutation-control.sha256	ci/test/sdk-facade-boundary.sh	778a7bf0ac698a4a8abd835f9da72d5b3fdbaea1474d482697409713b515c55d	207efebc50c1c58146836d2ac584a89cf90dbce51c48f548c7dafc8962434805
 
 # 2026-12-28, the sessions-bar fit moved to src/common/view_vocabulary: one import
 # line of each subject below changed and nothing else in it.
-src/frontend/gpui/tests/plat20-mutation-control.sha256	src/frontend/gpui/window_geometry.nim	0b7d1df71d6c7668de576db718300187b0d94441f14b0ef722c2fea139b3a553	7d7feb29aedf491cb08fe70f84803629f776c45d015757230c2528c86c6ba46c
 
 # The plugin process counts are read from /proc, by program (running_pids.nim); the
 # re-grade of the plat81 control is owed.
@@ -1480,7 +1472,7 @@ ci/test/plat70-find-decisions-mutation-control.sha256	src/frontend/gpui/app/edit
 ci/test/plat70i-fit-mutation-control.sha256	src/frontend/tui/app/views/call_trace.nim	39ec24369108878de5042030e08c8c9374891605c424fba71949fbebed1ff6fa	d3e4f93909ac93ff05c6a2f5e673a83083999beb88589735e5c68cc4e59b2445
 ci/test/plat70i-fit-mutation-control.sha256	src/frontend/viewmodel/tests/unit/test_plat70i_table_fit.nim	73de896c0fc0c0284ae0856e6eff03b2781d2674e8e00bb5bc1856b56e435e95	5994257fb6bd54698a855defa9ca9afbb49b035843da3d453e31b3140bd7bef9
 ci/test/plat70i-fit-mutation-control.sha256	src/tests/gui/tests/layout/plat70i-fit-or-scroll.spec.ts	a86362fdef9e17ab9df7ffbcf338a42a7d0dc0813fd36d5c1ae2ee7a74b00b6a	6017605970c7b0b4f1fdd21fde036955ab7cbc72e41cbd186fee3d888181a876
-src/frontend/gpui/tests/plat20-mutation-control.sha256	src/ct/launch/ui_dispatch.nim	2ccbf371ada562a14c0692f64d2afc84190949d0a8d25e8494452e3150cd8fce	2abbf12ea38930383a394aeeed8263a7107b3eb09d322bf848d997650bc73e46
+src/frontend/gpui/tests/plat20-mutation-control.sha256	src/ct/launch/ui_dispatch.nim	4ef91226c3acb9e9f388b7f84f26da0fd31ef7786b4dd6c738c27f63eafe8c57	2abbf12ea38930383a394aeeed8263a7107b3eb09d322bf848d997650bc73e46
 src/frontend/gpui/tests/plat21-mutation-control.sha256	src/frontend/view_vocabulary/pane_views.nim	813945eeb1fc1e3df17daec4c9a1d424165f01c7f98fcf61435c5fa6656e0517	a75fe072cc7bffe7056c7645bc20b2560b7920582a1f524b0f4be818a9f3ea9d
 src/frontend/gpui/tests/plat22-mutation-control.sha256	src/frontend/headless_app/headless_app.nim	6c7801eeb92fa97939e1d8e2e89dd3f44c4d3debb4b2bfefc231ca8bfe0356a8	1242cca181d796399d628236576a14196c143a3790cf48875a3efe541facc43f
 src/frontend/gpui/tests/plat44-editing-mutation-control.sha256	src/frontend/gpui/app/edit_arm.nim	e2b0e14dd3141e2a234b45cc4efbe385d9eb6a48814066a984307cea739dd3fc	c6fab0f5d485dd7146569e4e0eaacbc1eca8b8de1a3923b934e0261e896bc1b4
