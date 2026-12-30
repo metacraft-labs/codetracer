@@ -204,6 +204,9 @@ jobs:
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
 
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop . --command true
+
       - name: Read the codetracer-native-recorder pin
         # `just build-once` below runs scripts/require-siblings.sh first, which
         # requires ../codetracer-native-recorder; without it the build refuses

@@ -101,6 +101,9 @@ jobs:
       - name: Fetch the Nim source
         run: bash ci/fetch-nim-source.sh
 
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
+
       - name: Fill the cargo registry index
         # The check re-resolves each lock OFFLINE, from the local registry
         # index, and a fresh runner has none (in `just test` it is `test-rust`

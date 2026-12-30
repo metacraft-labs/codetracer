@@ -93,6 +93,12 @@ same "beam-flow.yml builds its dev shell with it" \
 	"$(grep -c 'bash ci/realise-within-memory.sh nix develop' .github/workflows/beam-flow.yml)" 1
 same "cross-repo-tests.yml builds its dev shells with it" \
 	"$(grep -c 'bash ci/realise-within-memory.sh nix develop' .github/workflows/cross-repo-tests.yml)" 2
+same "codetracer.yml's jobs that build a dev shell themselves do so with it" \
+	"$(grep -c 'run: bash ci/realise-within-memory.sh nix develop' .github/workflows/codetracer.yml)" 7
+for workflow in mcr-dap-flow sibling-cargo-locks viewmodel-tests-wasm test-ui-tests; do
+	same "$workflow.yml builds with it" \
+		"$(grep -c 'bash ci/realise-within-memory.sh nix' ".github/workflows/$workflow.yml")" 1
+done
 
 # A limit the job sets itself is a line above the script's, and Nix takes the
 # last one.

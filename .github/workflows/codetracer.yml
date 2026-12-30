@@ -429,6 +429,10 @@ jobs:
 
       - name: Assert the fixture CI contract
         run: bash ci/test/wasm-recordings-ci-test.sh
+      - name: Build the recorder's dev shell within the container's memory
+        working-directory: ../codetracer-wasm-recorder
+        run: bash "$GITHUB_WORKSPACE/ci/realise-within-memory.sh" nix develop . --command true
+
       # Each producer owns its compiler and trace-writer dependencies.
       - name: Build the wazero replayer
         working-directory: ../codetracer-wasm-recorder
@@ -477,6 +481,9 @@ jobs:
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ github.token }}
+
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
 
       # Entering the dev shell from ANOTHER repository writes nothing there
       # (no `node_modules` link, no hook config): the header of
@@ -597,6 +604,9 @@ jobs:
           # anonymous one. Never printed; see the action.
           gh-token: ${{ steps.ci_token.outputs.token }}
 
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
+
       - run: "nix develop .#devShells.x86_64-linux.default -c ./ci/lint/nix.sh"
 
   lint-rust:
@@ -684,6 +694,9 @@ jobs:
           # Two authenticated probes as paired controls against the
           # anonymous one. Never printed; see the action.
           gh-token: ${{ steps.ci_token.outputs.token }}
+
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
 
       - name: Allow direnv in cloned codetracer-native-recorder
         # src/db-backend/build.rs invokes ``direnv exec <recorder-root>
@@ -952,6 +965,9 @@ jobs:
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ github.token }}
+
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop . --command true
 
       - name: Run Reprobuild Linux smoke
         run: nix develop . --command just test-reprobuild-linux-smoke
@@ -2009,6 +2025,9 @@ jobs:
           attic-token: ${{ github.event_name != 'pull_request' && (secrets.ATTIC_PULL_TOKEN || secrets.ATTIC_TOKEN) || secrets.ATTIC_PULL_TOKEN }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
           gh-token: ${{ steps.ci_token.outputs.token }}
+
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
 
       - run: "nix develop .#devShells.x86_64-linux.default --command ./ci/build/nix.sh"
 
@@ -3871,6 +3890,9 @@ jobs:
           ci/lib/build-quietly.sh "ct-native-replay's submodules" \
             git -C "${{ github.workspace }}/../codetracer-native-backend" submodule update --init --recursive
 
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
+
       - name: Build ct for the gate and the Visual Replay capture
         # Its own step, so the capture below can wait on it (the gate rebuilds).
         id: ct
@@ -4218,6 +4240,9 @@ jobs:
 
       - name: Fetch the Nim source
         run: bash ci/fetch-nim-source.sh
+
+      - name: Build the dev shell within the container's memory
+        run: bash ci/realise-within-memory.sh nix develop .#devShells.x86_64-linux.default --command true
 
       - name: Allow direnv in the cloned recorder siblings
         # scripts/build-siblings.sh runs every sibling build as
