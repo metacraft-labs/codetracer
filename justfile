@@ -800,9 +800,6 @@ test-reprobuild-hcr-mcr-dap:
       export REPRO_MONITOR_SHIM_LIB="$reprobuild_root/build/lib/librepro_monitor_shim.dylib"
     fi
   fi
-  if [ -z "${REPRO_PUBLIC_CLI_PATH:-}" ] && [ -n "$repro_bin" ]; then
-    export REPRO_PUBLIC_CLI_PATH="$repro_bin"
-  fi
 
 
   # --- ct-native-replay (codetracer-native-backend sibling) ---
