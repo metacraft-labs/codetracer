@@ -1317,8 +1317,7 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
   # Sequence Diagram and the Extensions page (all three landed 2026-12-17),
   # and the fields their commits and later ones gave panes already listed.
   # Classified by the rule above and Collaborative-ViewModel-Sessions.md's
-  # State Taxonomy. CiPanelVM data fields and EditorVM virtual-file fields:
-  # classified separately.
+  # State Taxonomy.
   entries.addEntry("SessionViewModel", "syncScrollTimeline", vscRendererLocal,
     "Couples this viewer's Sequence Diagram and Event Log scrolling; each " &
     "pane's scroll position is local, so the toggle is this person's setting.")
@@ -1336,6 +1335,10 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
     "Whether this front-end's layout has the Sequence Diagram open beside it.")
   entries.addEntry("EventLogVM", "syncScrollRequest", vscRendererLocal,
     "A scroll the sibling pane asks this pane's view for, like `CalltraceVM.revealScroll`.")
+  entries.addMany("EditorVM",
+    ["virtualTabs", "activeVirtualTabUri", "virtualFiles", "activeVirtualUri"],
+    vscRendererLocal,
+    "The pages and logs this user opened in the editor area, and which one is in front: a peer opens its own.")
   entries.addMany("EditorVM", ["onOpenVirtualFile", "onOpenTraceFromVirtualFile"],
     vscRendererLocal,
     "Host-installed closures; like `TestResultsVM.runTests`, they only mean anything inside the process that installed them.")
@@ -1356,12 +1359,23 @@ proc collabSignalRegistry*(): seq[SignalRegistryEntry] =
   entries.addEntry("VideoPlayerVM", "stageCssRev", vscRendererLocal,
     "Bumped by this front-end's stage resize, a local measurement, like `scrubRevision`.")
 
-  # The CI panel's login identity, measured width, host closures and
-  # derived views.
+  # The CI panel: its login identity, the CI data and its selections and
+  # filters, measured width, host closures and derived views.
   entries.addMany("CiPanelVM",
     ["authState", "authUser", "authProfile", "authError", "authRemedy"],
     vscRendererLocal,
     "This participant's own `mcl login` identity and why it failed: a fact of the local host, like `TestResultsVM.runAbsence`.")
+  entries.addMany("CiPanelVM",
+    ["tenants", "projects", "runs", "runProcesses", "runTraces", "runLogs",
+     "runLogSequences", "runLogFinal", "isLoading", "isStreaming",
+     "errorMessage"],
+    vscRendererLocal,
+    "Read with the user's own login: a peer reads its own.")
+  entries.addMany("CiPanelVM",
+    ["selectedTenantId", "selectedProjectSlug", "branchFilter",
+     "statusFilter", "searchQuery", "selectedRunId", "expandedRunIds"],
+    vscRendererLocal,
+    "Selections and filters over the CI data this user's own login read.")
   entries.addEntry("CiPanelVM", "panelWidthPx", vscRendererLocal,
     "Measured pane width is renderer-local.")
   entries.addMany("CiPanelVM",
