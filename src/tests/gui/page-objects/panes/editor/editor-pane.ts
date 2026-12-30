@@ -457,7 +457,7 @@ export class EditorPane {
 
   gutterHighlightElementsLocator(): Locator {
     return this.root.locator(
-      ".monaco-editor .margin-view-overlays > .gutter.gutter-highlight-active",
+      ".monaco-editor .margin-view-overlays [data-line]:has(.gutter-highlight-active)",
     );
   }
 

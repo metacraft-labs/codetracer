@@ -8,7 +8,7 @@
  *   npx playwright test tests/program_specific_tests/python_comprehensive.spec.ts
  */
 
-import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR } from "../../lib/fixtures";
+import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR, executionLine } from "../../lib/fixtures";
 import { LayoutPage } from "../../page-objects/layout-page";
 import { assertEditorLoadsFile, assertEventLogPopulated } from "../../lib/language-smoke-test-helpers";
 import { pythonSpecSkipReason } from "../../lib/value-origin-fixtures";
@@ -55,10 +55,7 @@ test.describe("python_comprehensive — sudoku solver debugging workflow", () =>
     await layout.clickRunToEntryButton();
     await ctPage.waitForTimeout(500);
 
-    const startLine = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
+    const startLine = await executionLine(ctPage);
 
     for (let i = 0; i < 8; i++) {
       await layout.clickNextButton();
@@ -68,15 +65,10 @@ test.describe("python_comprehensive — sudoku solver debugging workflow", () =>
     // Arrow must still be visible.
     await expect(ctPage.locator(READY_ON_ENTRY_SELECTOR).first()).toBeVisible({ timeout: 10_000 });
 
-    const endLine = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
+    const endLine = await executionLine(ctPage);
 
     // Over 8 steps, the active line must have moved at least once.
-    if (startLine !== null && endLine !== null) {
-      expect(endLine, "active line should differ from start after 8 steps").not.toBe(startLine);
-    }
+    expect(endLine, "active line should differ from start after 8 steps").not.toBe(startLine);
   });
 
   test("event log populates after several steps + continue", async ({ ctPage }) => {

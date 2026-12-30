@@ -8,7 +8,7 @@
  *   npx playwright test tests/program_specific_tests/js_comprehensive.spec.ts
  */
 
-import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR } from "../../lib/fixtures";
+import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR, executionLine } from "../../lib/fixtures";
 import { LayoutPage } from "../../page-objects/layout-page";
 import { assertEditorLoadsFile } from "../../lib/language-smoke-test-helpers";
 import { javascriptSpecSkipReason } from "../../lib/value-origin-fixtures";
@@ -53,13 +53,10 @@ test.describe("js_comprehensive — flow test debugging workflow", () => {
     await layout.clickRunToEntryButton();
     await ctPage.waitForTimeout(500);
 
-    const lines: (string | null)[] = [];
+    const lines: number[] = [];
 
     for (let i = 0; i < 5; i++) {
-      const line = await ctPage
-        .locator(READY_ON_ENTRY_SELECTOR)
-        .first()
-        .getAttribute("data-line");
+      const line = await executionLine(ctPage);
       lines.push(line);
 
       await layout.clickNextButton();
@@ -67,20 +64,14 @@ test.describe("js_comprehensive — flow test debugging workflow", () => {
     }
 
     // Collect the final line.
-    const finalLine = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .first()
-      .getAttribute("data-line");
+    const finalLine = await executionLine(ctPage);
     lines.push(finalLine);
 
     await expect(ctPage.locator(READY_ON_ENTRY_SELECTOR).first()).toBeVisible({ timeout: 10_000 });
 
     // Verify at least one line transition occurred.
-    const nonNull = lines.filter((l) => l !== null);
-    if (nonNull.length >= 2) {
-      const changed = nonNull.some((l, i) => i > 0 && l !== nonNull[i - 1]);
-      expect(changed, "active line should change at least once over 5 steps").toBe(true);
-    }
+    const changed = lines.some((l, i) => i > 0 && l !== lines[i - 1]);
+    expect(changed, "active line should change at least once over 5 steps").toBe(true);
   });
 
   test("flow values in gutter after stepping (soft check — does not fail if none visible)", async ({ ctPage }) => {

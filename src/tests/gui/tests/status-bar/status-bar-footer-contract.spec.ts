@@ -61,7 +61,7 @@ import {
   test,
   expect,
   readyOnEntryTest,
-  READY_ON_ENTRY_SELECTOR,
+  executionLine,
 } from "../../lib/fixtures";
 import {
   BOTTOM_STRIP_IN_FOOTER_SELECTOR,
@@ -159,21 +159,13 @@ test.describe("status bar footer contract (Auto-Hide-Panes §3.1 / §10.3)", () 
     // Monaco's `data-uri` is an `inmemory://model/N` id, not the file, so the
     // file is taken from the location the status bar still renders (hidden):
     // the arrow must be on the line of that location, in `program.js`.
-    // data-line is on the parent ct-gutter-exec-row, not on .line-numbers itself
-    const arrowLine = await ctPage
-      .locator(READY_ON_ENTRY_SELECTOR)
-      .filter({ visible: true })
-      .first()
-      .locator("..")
-      .getAttribute("data-line");
+    const arrowLine = await executionLine(ctPage);
     const reported = parseStatusLocation(
       (await ctPage.locator("#status-base .location-path").textContent()) ?? "",
     );
     expect(reported, "the status bar holds the entry location").not.toBeNull();
     expect(reported!.path).toMatch(/program\.js$/);
-    expect(arrowLine, "the arrow is on the reported entry line").toBe(
-      String(reported!.line),
-    );
+    expect(arrowLine, "the arrow is on the reported entry line").toBe(reported!.line);
 
     // -- §3.1: the bar's own readouts are live ---------------------------
     await expect(ctPage.locator("#status-base #file-info-status")).toBeVisible();

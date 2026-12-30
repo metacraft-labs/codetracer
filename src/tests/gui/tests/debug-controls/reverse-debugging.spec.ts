@@ -15,21 +15,11 @@
  */
 
 import type { Page } from "@playwright/test";
-import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR } from "../../lib/fixtures";
+import { test, expect, readyOnEntryTest as readyOnEntry, READY_ON_ENTRY_SELECTOR, executionLine, executionLeavesLine } from "../../lib/fixtures";
 import { LayoutPage } from "../../page-objects/layout-page";
 import { withSharedSession } from "../../lib/shared-ct-session";
 
 test.setTimeout(120_000);
-
-/** Read the highlighted line number from Monaco's gutter. 0 means not found. */
-async function activeLine(page: Page): Promise<number> {
-  return page.evaluate(() => {
-    const el = document.querySelector(
-      ".monaco-editor .margin .line-numbers.active-line-number",
-    );
-    return el ? Number(el.textContent ?? "0") : 0;
-  });
-}
 
 /** Step forward `count` times then wait for the UI to settle. */
 async function stepForward(layout: LayoutPage, page: Page, count: number): Promise<void> {
@@ -61,7 +51,7 @@ withSharedSession(
 
       // Build some forward history.
       await stepForward(layout, ctPage, 5);
-      const lineAfterForward = await activeLine(ctPage);
+      const lineAfterForward = await executionLine(ctPage);
       expect(lineAfterForward, "must land on a valid line after stepping forward").toBeGreaterThan(0);
 
       // Reverse step once.
@@ -73,8 +63,7 @@ withSharedSession(
         ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
       ).toBeVisible({ timeout: 10_000 });
 
-      const lineAfterReverse = await activeLine(ctPage);
-      expect(lineAfterReverse, "must be on a valid line after reverse next").toBeGreaterThan(0);
+      await executionLeavesLine(ctPage, lineAfterForward, "reverse next should move the arrow");
     });
 
     // ---------------------------------------------------------------------------
@@ -98,7 +87,7 @@ withSharedSession(
         ).toBeVisible({ timeout: 8_000 });
       }
 
-      const line = await activeLine(ctPage);
+      const line = await executionLine(ctPage);
       expect(line, "execution pointer must be on a valid line after three reverse steps").toBeGreaterThan(0);
     });
 
@@ -124,7 +113,7 @@ withSharedSession(
         ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
       ).toBeVisible({ timeout: 10_000 });
 
-      const line = await activeLine(ctPage);
+      const line = await executionLine(ctPage);
       expect(line, "execution pointer must be valid after reverse step-in").toBeGreaterThan(0);
     });
 
@@ -152,7 +141,7 @@ withSharedSession(
         ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
       ).toBeVisible({ timeout: 10_000 });
 
-      const line = await activeLine(ctPage);
+      const line = await executionLine(ctPage);
       expect(line, "execution pointer must be valid after reverse step-out").toBeGreaterThan(0);
     });
 
@@ -177,7 +166,7 @@ withSharedSession(
         ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
       ).toBeVisible({ timeout: 20_000 });
 
-      const line = await activeLine(ctPage);
+      const line = await executionLine(ctPage);
       expect(line, "execution pointer must be valid after reverse continue").toBeGreaterThan(0);
     });
 
@@ -193,13 +182,15 @@ withSharedSession(
 
       // Forward 4 steps.
       await stepForward(layout, ctPage, 4);
-      const lineAfterForward = await activeLine(ctPage);
+      const lineAfterForward = await executionLine(ctPage);
 
       // Reverse 2 steps.
       await layout.clickReverseNextButton();
       await ctPage.waitForTimeout(400);
       await layout.clickReverseNextButton();
       await ctPage.waitForTimeout(400);
+      // Without this, steps that do nothing would pass the comparison below.
+      await executionLeavesLine(ctPage, lineAfterForward, "two reverse steps should move the arrow");
 
       // Forward 2 steps again.
       await layout.clickNextButton();
@@ -207,18 +198,9 @@ withSharedSession(
       await layout.clickNextButton();
       await ctPage.waitForTimeout(400);
 
-      const lineAfterRoundTrip = await activeLine(ctPage);
-
       // After 4 forward, 2 reverse, 2 forward the pointer must be on the same
       // line as after the initial 4 forward steps.
-      if (lineAfterForward > 0 && lineAfterRoundTrip > 0) {
-        expect(lineAfterRoundTrip).toBe(lineAfterForward);
-      } else {
-        // If the gutter attribute is unavailable, just verify the arrow is still drawn.
-        await expect(
-          ctPage.locator(READY_ON_ENTRY_SELECTOR).first(),
-        ).toBeVisible({ timeout: 10_000 });
-      }
+      await expect.poll(() => executionLine(ctPage), { timeout: 10_000 }).toBe(lineAfterForward);
     });
 
     // ---------------------------------------------------------------------------
