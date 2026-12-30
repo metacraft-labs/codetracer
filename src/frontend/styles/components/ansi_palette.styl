@@ -38,12 +38,14 @@ if COLOR_MODE is defined and COLOR_MODE == "Light"
 // pure 187/255 primaries are not the Design System's). The same roles as the
 // light set, in the editor's dark code colours (Dracula): red = error,
 // green = function, yellow = string, blue = number, magenta = keyword,
-// cyan = type. Black is the tertiary code grey, so it still reads on the dark
-// panel (pure black did not); white the secondary grey; bright black the
-// comment colour; bright white the primary code colour. Backgrounds are tints,
-// as in the light theme.
+// cyan = type. Black and bright black are two design-system greys a step
+// below white (D-142: they were the tertiary code grey #727272 and Dracula's
+// comment blue-grey #6272a4, both 3.1:1 on the panel; now grey-300 4.7:1
+// and grey-250 5.8:1), so a program's dim output still reads; white the
+// secondary grey; bright white the primary code colour. Backgrounds are
+// tints, as in the light theme.
 else
-  ANSI_DARK = colors-editor-syntax-tertiary colors-editor-syntax-error colors-editor-syntax-function colors-editor-syntax-string colors-editor-syntax-number colors-editor-syntax-keyword colors-editor-syntax-type colors-editor-syntax-secondary colors-editor-syntax-comment colors-editor-syntax-error colors-editor-syntax-function colors-editor-syntax-string colors-editor-syntax-number colors-editor-syntax-keyword colors-editor-syntax-type colors-editor-syntax-primary
+  ANSI_DARK = colors-neutral-cold-300 colors-editor-syntax-error colors-editor-syntax-function colors-editor-syntax-string colors-editor-syntax-number colors-editor-syntax-keyword colors-editor-syntax-type colors-editor-syntax-secondary colors-neutral-cold-250 colors-editor-syntax-error colors-editor-syntax-function colors-editor-syntax-string colors-editor-syntax-number colors-editor-syntax-keyword colors-editor-syntax-type colors-editor-syntax-primary
 
   for c, i in ANSI_DARK
     .ansi-fg-{i}

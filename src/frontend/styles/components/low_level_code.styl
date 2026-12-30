@@ -303,10 +303,14 @@ LL_CROSS_REF_BG = mix-ink(colors-ui-surface-base-panel, colors-editor-action-pri
     color: colors-editor-syntax-parameter
   .ll-tok-tcNumber
     color: colors-editor-syntax-number
+  // D-142: a comment is the editor's own comment colour in the dark theme
+  // (green, 6.8:1 on the panel; Dracula's blue-grey was 3.1:1), as the main
+  // editor, the terminal pane and GPUI paint it. The light theme keeps its
+  // comment colour, which passes there (5.3:1).
   .ll-tok-tcComment
-    color: colors-editor-syntax-comment
+    color: by-mode(editor-theme-rule-comment, colors-editor-syntax-comment)
   .ll-tok-tcCommentDoc
-    color: colors-editor-syntax-comment
+    color: by-mode(editor-theme-rule-comment-doc, colors-editor-syntax-comment)
   .ll-tok-tcOperator
     color: colors-editor-syntax-punctuation
   .ll-tok-tcPunctuation

@@ -242,8 +242,10 @@ sd-icon-button(img)
   .shader-tok-string
     color: colors-editor-syntax-string
 
+  // D-142: the editor's comment colour in the dark theme (6.8:1; Dracula's
+  // blue-grey was 3.1:1); the light theme keeps its own, which passes.
   .shader-tok-comment
-    color: colors-editor-syntax-comment
+    color: by-mode(editor-theme-rule-comment, colors-editor-syntax-comment)
 
   .shader-tok-preproc
     color: colors-editor-syntax-secondary
