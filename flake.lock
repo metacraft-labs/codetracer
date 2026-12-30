@@ -1341,11 +1341,11 @@
         "pre-commit-hooks": "pre-commit-hooks_3"
       },
       "locked": {
-        "lastModified": 1796154031,
-        "narHash": "sha256-reOT1TjWo+bjClDQF1O2lDISJZv+KPdhiED22gjHNec=",
+        "lastModified": 1798449928,
+        "narHash": "sha256-4YLROFTOD5WNFqkdbnff+3id2GBnIZXC2sBlzQAPfyQ=",
         "owner": "metacraft-labs",
         "repo": "codetracer-ruby-recorder",
-        "rev": "60bd1a3ce6a9c2ad2dc82416fe272cdecb5de04a",
+        "rev": "8bc7f3b032c812cdbc7807b68497de88020f3e55",
         "type": "github"
       },
       "original": {
