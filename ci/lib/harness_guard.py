@@ -457,7 +457,8 @@ def undeclared_case_counts(pairs, expected: dict) -> list:
     return [p for p in pairs if p not in expected]
 
 
-def lane_run_env(lane, needs_gpui_shim=False, root=None, environ=None):
+def lane_run_env(lane, needs_gpui_shim=False, root=None, environ=None,
+                 dev_shell_libs=False):
     """`(env, problem)`: the environment a suite of test lane `lane` RUNS with,
     or `(None, why)` when it cannot run as the lane runs it.
 
@@ -474,7 +475,17 @@ def lane_run_env(lane, needs_gpui_shim=False, root=None, environ=None):
     built"), and so, on Linux, is an empty run library path: outside the dev
     shell the shim's window-stack libraries are not on any path (the variable
     the helper reads is the dev shell's), and the run would be vacuous the
-    same way."""
+    same way.
+
+    With `dev_shell_libs`, the dev shell's run-time libraries
+    (`CT_LD_LIBRARY_PATH`, else `CODETRACER_LD_LIBRARY_PATH`: its sqlite, pcre,
+    glib and OpenSSL) go between the lane's directories and the inherited
+    `LD_LIBRARY_PATH`, the order `lane_run_artifact` in
+    `ci/lib/run-nim-test-lane.sh` gives a native suite. Without them a suite,
+    or a program it starts, dies at its start with `could not load:
+    libcrypto.so`. Use it only for a run that does not compile: the lane
+    keeps these libraries off the Nim compiler's loader path, so a harness
+    that wants them compiles first and runs the program it built."""
     import os
     import subprocess
     import sys
@@ -491,9 +502,14 @@ def lane_run_env(lane, needs_gpui_shim=False, root=None, environ=None):
         return None, (f"could not read the `{lane}` lane's run library path out "
                       f"of ci/lib/test-lane-files.sh: {proc.stderr.strip()}")
     extra = proc.stdout.strip()
-    if extra:
-        old = env.get("LD_LIBRARY_PATH", "")
-        env["LD_LIBRARY_PATH"] = extra + (":" + old if old else "")
+    # The dev shell's libraries go on the suite's path only, not on the helper
+    # that read the lane's: lane, then dev shell, then inherited.
+    shell_libs = ((env.get("CT_LD_LIBRARY_PATH")
+                   or env.get("CODETRACER_LD_LIBRARY_PATH") or "")
+                  if dev_shell_libs else "")
+    parts = [x for x in (extra, shell_libs, env.get("LD_LIBRARY_PATH", "")) if x]
+    if parts:
+        env["LD_LIBRARY_PATH"] = ":".join(parts)
     if needs_gpui_shim:
         shim = gpui_shim_path(root, env)
         if not shim.exists():
@@ -786,6 +802,35 @@ def _self_test() -> int:
         if env is None or env.get("LD_LIBRARY_PATH") != "/old":
             print(f"harness_guard self-test: lane_run_env without the shim need -> {why!r}")
             failed += 1
+        # dev_shell_libs: the dev shell's libraries between the lane's and the
+        # inherited ones; CODETRACER_LD_LIBRARY_PATH when CT_ is unset; no
+        # empty element when neither is set.
+        env, why = lane_run_env("tui", True, dev_shell_libs=True,
+                                environ=dict(base, CT_LD_LIBRARY_PATH="/ct"))
+        if env is None or env["LD_LIBRARY_PATH"] != "/gpui/lib:/ct:/old":
+            print(f"harness_guard self-test: lane_run_env with the dev shell's "
+                  f"libraries -> {why!r} {env and env.get('LD_LIBRARY_PATH')!r}")
+            failed += 1
+        env, why = lane_run_env("vm-native", False, dev_shell_libs=True,
+                                environ=dict(bare, CODETRACER_LD_LIBRARY_PATH="/c2"))
+        if env is None or env.get("LD_LIBRARY_PATH") != "/c2:/old":
+            print(f"harness_guard self-test: lane_run_env with "
+                  f"CODETRACER_LD_LIBRARY_PATH -> {why!r}")
+            failed += 1
+        env, why = lane_run_env("vm-native", False, dev_shell_libs=True,
+                                environ=dict(bare, CT_LD_LIBRARY_PATH="/ct",
+                                             CODETRACER_LD_LIBRARY_PATH="/c2"))
+        if env is None or env.get("LD_LIBRARY_PATH") != "/ct:/old":
+            print(f"harness_guard self-test: lane_run_env with both dev shell "
+                  f"variables -> {env and env.get('LD_LIBRARY_PATH')!r}")
+            failed += 1
+        env, why = lane_run_env("vm-native", False, dev_shell_libs=True,
+                                environ={k: v for k, v in bare.items()
+                                         if k != "LD_LIBRARY_PATH"})
+        if env is None or "LD_LIBRARY_PATH" in env:
+            print("harness_guard self-test: lane_run_env with no libraries "
+                  f"set LD_LIBRARY_PATH -> {env and env.get('LD_LIBRARY_PATH')!r}")
+            failed += 1
         envs, why = shim_suite_envs({"a.nim": "tui", "b.nim": "gpui-shell"},
                                     environ=base)
         if envs is None or set(envs) != {"a.nim", "b.nim"}:
@@ -874,7 +919,7 @@ def _self_test() -> int:
         failed += 1
     if failed == 0:
         print(f"harness_guard self-test: "
-              f"{len(cases) + 1 + len(subject_cases) + 2 + len(timeout_cases) + 3 + 6 + 2 + len(run_cases) + len(count_cases) + len(shortfall_cases) + 1}"
+              f"{len(cases) + 1 + len(subject_cases) + 2 + len(timeout_cases) + 3 + 10 + 2 + len(run_cases) + len(count_cases) + len(shortfall_cases) + 1}"
               " cases as required")
     return 1 if failed else 0
 

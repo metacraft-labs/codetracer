@@ -640,14 +640,46 @@ def lane_flags(lane):
         cwd=REPO, capture_output=True, text=True, check=True).stdout.split()
 
 
-def suite_flags(suite):
+def suite_lane(suite):
+    """The test lane (ci/lib/test-lane-files.sh) a Nim suite of the native
+    path belongs to; its flags and its run environment are that lane's."""
     if suite in (PTY, PTYB, PTYC):
-        return lane_flags("tui-real-terminal")
+        return "tui-real-terminal"
     if suite.startswith("src/frontend/tui/"):
-        return lane_flags("tui")
+        return "tui"
     if suite.startswith("src/frontend/gpui/"):
-        return lane_flags("gpui-shell") + ["--path:src/frontend/viewmodel"]
-    return ["--path:src/frontend/viewmodel"]
+        return "gpui-shell"
+    return "vm-unit"
+
+
+def suite_flags(suite):
+    lane = suite_lane(suite)
+    if lane == "vm-unit":
+        return ["--path:src/frontend/viewmodel"]
+    if lane == "gpui-shell":
+        return lane_flags(lane) + ["--path:src/frontend/viewmodel"]
+    return lane_flags(lane)
+
+
+# A program that cannot load a shared library, or finds one without a symbol
+# it needs, prints one of these and exits before it does anything (Nim's
+# dynlib loader: "could not load" / "could not import"; ld.so: "error while
+# loading shared libraries" / "symbol lookup error"). A suite that starts
+# `codetracer-gpui` or `codetracer-tui` reports the child's line as a failed
+# check, so it reads like a kill.
+LOAD_FAILURE = re.compile(r"could not (?:load|import): \S+|error while loading "
+                          r"shared libraries: [^:]+|symbol lookup error: [^:]+")
+
+
+def suite_run_env(suite):
+    """`(env, why)`: the environment a native-path suite runs in, as its lane
+    runs it (ci/lib/run-nim-test-lane.sh): the lane's run library path, the
+    dev shell's run-time libraries, the inherited LD_LIBRARY_PATH. The GPUI
+    suites need the built shim."""
+    return lane_run_env(suite_lane(suite),
+                        needs_gpui_shim=suite in GPUI_SUITES, root=REPO,
+                        environ=dict(os.environ, CODETRACER_REPO_ROOT=str(REPO)),
+                        dev_shell_libs=True)
 
 
 def needle_scan():
@@ -751,6 +783,11 @@ def run_suite(suite, test_filter):
     NIMCACHE.mkdir(parents=True, exist_ok=True)
     stem = Path(suite).stem
     env = dict(os.environ, CODETRACER_REPO_ROOT=str(REPO))
+    # Every path but isonim-tui's own suite compiles first and then runs the
+    # program: there no "execution of an external program failed" line says
+    # that a run ended early, so the run's result lines decide (below).
+    compiled_then_run = suite != PROPAGATION
+    built = ""
     try:
         if suite == DIALOG_T:
             # `frontend-js`: compiled to JavaScript with the lane's flags, run
@@ -802,18 +839,40 @@ def run_suite(suite, test_filter):
                  str(path_of(suite))], cwd=root, capture_output=True,
                 text=True, timeout=TIMEOUT, env=env)
         else:
-            cmd = ["nim", "c", "-r", "--hints:off", "--warnings:off",
-                   f"--nimcache:{NIMCACHE}/{stem}",
-                   f"-o:{NIMCACHE}/{stem}.out"] + suite_flags(suite) + [suite]
-            if test_filter and test_filter != "GREEN":
-                cmd.append(test_filter)
-            p = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True,
-                               timeout=TIMEOUT, env=env)
+            # As the lane runs it: compiled in the plain environment, then the
+            # program run with the lane's LD_LIBRARY_PATH and the dev shell's
+            # run-time libraries, which stay off the compiler's own loader.
+            run_env, why = suite_run_env(suite)
+            if run_env is None:
+                return "DID-NOT-START", [why]
+            artifact = NIMCACHE / f"{stem}.out"
+            c = subprocess.run(
+                ["nim", "c", "--hints:off", "--warnings:off",
+                 f"--nimcache:{NIMCACHE}/{stem}", f"-o:{artifact}"] +
+                suite_flags(suite) + [suite],
+                cwd=REPO, capture_output=True, text=True, timeout=TIMEOUT,
+                env=env)
+            built = (c.stdout or "") + (c.stderr or "")
+            if c.returncode != 0:
+                return "DID-NOT-COMPILE", [ln.strip() for ln in built.splitlines()
+                                           if "Error:" in ln][:1]
+            argv = [str(artifact)] + ([test_filter] if test_filter and
+                                      test_filter != "GREEN" else [])
+            p = subprocess.run(argv, cwd=REPO, capture_output=True, text=True,
+                               timeout=TIMEOUT, env=run_env)
     except subprocess.TimeoutExpired:
         return "HUNG", []
-    out = (p.stdout or "") + (p.stderr or "")
+    except OSError as e:
+        # `nim`, `node` or the program it built cannot be started.
+        return "DID-NOT-START", [f"could not start {e.filename or 'a program'}: {e}"]
+    out = built + (p.stdout or "") + (p.stderr or "")
     if p.returncode == 124:
         return "HUNG", []
+    load = LOAD_FAILURE.search(out)
+    if load:
+        # Not graded: the run says nothing about the subjects.
+        return "DID-NOT-START", [f"a program could not load a library: "
+                                 f"{load.group(0)}"]
     failures = [ln.strip().split("Check failed: ", 1)[1]
                 for ln in out.splitlines() if "Check failed: " in ln]
     if p.returncode == 0:
@@ -831,9 +890,18 @@ def run_suite(suite, test_filter):
                if "BaseRowError" in ln and "unhandled exception" in ln.lower()]
     if refused:
         return "RED", refused[:1]
-    if not failures and "Error:" in out and "[FAILED]" not in out:
-        # A run that could not start is not one that did not compile (ci/lib/harness_guard.py).
-        return classify_unfinished_run(out), failures
+    if not failures and "[FAILED]" not in out:
+        if not compiled_then_run and "Error:" in out:
+            # `nim c -r`: a run that could not start is not one that did not
+            # compile (ci/lib/harness_guard.py).
+            return classify_unfinished_run(out), failures
+        # It exited non-zero with no failed case, so no check saw the mutant:
+        # it died before its first case or between two (a program that
+        # compiled and was run, or `nim c -r` killed by a signal, which
+        # prints no `Error:` line) (ci/lib/harness_guard.py,
+        # classify_unfinished_run).
+        return ("DID-NOT-START" if unittest_cases_ran(out) == 0
+                else "DID-NOT-FINISH"), failures
     if not failures:
         failures = [portable_cause(ln.strip()) for ln in out.splitlines()
                     if "[FAILED]" in ln or "Unhandled exception" in ln][:1]
@@ -880,6 +948,7 @@ from harness_guard import run_log_tag, start_run_log  # noqa: E402
 from harness_guard import classify_unfinished_run, UNFINISHED_RUN  # noqa: E402
 from harness_guard import WRONG_CASE_COUNT, case_count_shortfall  # noqa: E402
 from harness_guard import undeclared_case_counts, unittest_cases_ran  # noqa: E402
+from harness_guard import lane_run_env  # noqa: E402
 
 
 def main():
@@ -917,6 +986,15 @@ def main():
         return 2
     needs_binary = any(s in (PTY, PTYB, PTYC) for arm in selected for s, _ in arm[2])
     needs_gpui = any(s in GPUI_SUITES for arm in selected for s, _ in arm[2])
+    # A native-path suite that cannot run as its lane runs it (no shim, no run
+    # library path) is refused before the builds, which take hours.
+    for s in sorted({s for arm in selected for s, _ in arm[2]}
+                    - {EXTRACTOR, DIALOG_T, MONACO_T, PROPAGATION}):
+        env, why = suite_run_env(s)
+        if env is None:
+            print(f"ABORT: {s} cannot run as its lane runs it: {why}; "
+                  "nothing was built or mutated.")
+            return 2
     binary_digest = None
     gpui_digest = None
     if needs_binary:
@@ -966,6 +1044,9 @@ def main():
         finally:
             for rel in files:
                 shutil.move(backups[rel], path_of(rel))
+                # The backup carries the old file time, and a builder that
+                # goes by times could take the mutated output as fresh.
+                os.utime(path_of(rel))
                 if sha(rel) != digests[rel]:
                     print(f"ABORT: restore of {rel} failed after {arm_id}.")
                     return 1
@@ -989,12 +1070,6 @@ def main():
             print(f"       because: {first!r}")
         if not ok:
             bad.append(arm_id)
-    if a.derive:
-        merged = dict(because)
-        merged.update({k: v for k, v in derived.items()
-                       if k not in DECLARED_SURVIVORS})
-        BECAUSE.write_text(json.dumps(merged, indent=2, sort_keys=True) + "\n")
-        print(f"derived {len(derived)} because line(s)")
     if binary_digest is not None:
         if not build_binary()[0] or sha_path(BIN) != binary_digest:
             print("FAIL: the binary rebuilt from the restored tree differs "
@@ -1005,10 +1080,27 @@ def main():
             print("FAIL: the GPUI binary rebuilt from the restored tree "
                   "differs from the one the run started with.")
             return 1
+    # The restored tree, rebuilt above, must be green again: a restore that
+    # left an arm's mutation in a source or in a build shows here.
+    run_log_tag("final")
+    for s in graded:
+        v, f = run_suite(s, None)
+        if v != "GREEN":
+            print(f"FAIL: {s} is {v} on the restored tree: {f[:1]}")
+            return 1
+    print(f"restored tree GREEN ({len(graded)} suite(s))")
     for rel in SUBJECTS:
         if sha(rel) != digests[rel]:
             print(f"FAIL: {rel} does not match its digest at exit.")
             return 1
+    # Written only now, after every check on the restored tree passed, so
+    # a grade that fails one leaves the committed because file as it was.
+    if a.derive:
+        merged = dict(because)
+        merged.update({k: v for k, v in derived.items()
+                       if k not in DECLARED_SURVIVORS})
+        BECAUSE.write_text(json.dumps(merged, indent=2, sort_keys=True) + "\n")
+        print(f"derived {len(derived)} because line(s)")
     print(f"RESULT: {len(bad)} arm(s) not as required: {', '.join(bad) or '-'}")
     return 0 if not bad else 1
 
