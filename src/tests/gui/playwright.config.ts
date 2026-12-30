@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { defineConfig, type ReporterDescription } from "@playwright/test";
+import { ignoreRecordedElsewhere } from "./lib/recorded-elsewhere";
 import { installSyncChildTimeouts } from "./lib/sync-child-timeout";
 
 // Playwright loads this file in every worker: from here every synchronous
@@ -352,9 +353,10 @@ export default defineConfig({
   // locally, `just test-gui` runs everything.
   testDir: "./tests",
   // In the DB-only CI job, exclude per-language sudoku tests (they need
-  // language-specific recorders not available in that job).
+  // language-specific recorders not available in that job), and the specs whose
+  // recordings another lane makes.
   ...(process.env.CODETRACER_DB_TESTS_ONLY === "1" && {
-    testIgnore: "**/sudoku/**",
+    testIgnore: ["**/sudoku/**", ...ignoreRecordedElsewhere(path.join(__dirname, "tests"))],
   }),
   // Tests that throw at module load time when required infra is absent cannot
   // be excluded with --grep-invert (which only matches registered test names).
