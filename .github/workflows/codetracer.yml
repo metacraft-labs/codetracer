@@ -5611,6 +5611,10 @@ jobs:
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: python3 ci/test/native-recording-suites-run-where-rr-is-test.py
 
+      - name: The packages' check of their renderer refuses hot reload, and nothing else
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 ci/test/check-shipped-renderer-test.py
+
       - name: Check every build-once job provisions the workspace the build needs
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         # The other end of the sibling contract. The suite above asks whether a

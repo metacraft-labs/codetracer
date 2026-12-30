@@ -10,15 +10,23 @@ Usage: check-shipped-renderer.py <ui.js> [<ui.js> ...]
 """
 
 import pathlib
+import re
 import sys
 
 # The server's port and path, and the name of the protocol the transport
-# greets it with (isonim/web/hmr_livereload.nim).
-TRACES = ("35729", "/livereload", "livereload.com/protocols", "hmr_livereload")
+# greets it with (isonim/web/hmr_livereload.nim). The port counts as a number
+# of its own only: the compiler numbers its types (`NTI5922357299`), and the
+# same digits come up inside such a number by chance.
+TRACES = {
+    "35729": re.compile(r"(?<![\w.])35729(?!\w)"),
+    "/livereload": re.compile(re.escape("/livereload")),
+    "livereload.com/protocols": re.compile(re.escape("livereload.com/protocols")),
+    "hmr_livereload": re.compile(re.escape("hmr_livereload")),
+}
 
 
 def traces_in(text: str) -> list[str]:
-    return [trace for trace in TRACES if trace in text]
+    return [trace for trace, pattern in TRACES.items() if pattern.search(text)]
 
 
 def main(paths: list[str]) -> int:
